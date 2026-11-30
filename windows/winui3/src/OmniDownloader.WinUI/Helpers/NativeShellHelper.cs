@@ -292,6 +292,7 @@ public static partial class NativeShellHelper
     private static SolidColorBrush? _aeroDarkBgBrush;
     private static SolidColorBrush? _aeroLightBgBrush;
     private static SolidColorBrush? _wallpaperMicaBrush;
+    private static readonly ConditionalWeakTable<Microsoft.UI.Xaml.Controls.Panel, SolidColorBrush> RootSurfaceBrushes = new();
     private static long _backdropEpoch;
     private static readonly ConditionalWeakTable<Window, BoxedBackdropState> AppliedWindowBackdrops = new();
 
@@ -536,14 +537,14 @@ public static partial class NativeShellHelper
         if (kind == EffectiveBackdropKind.Aero)
         {
             return isDark
-                ? (Color.FromArgb(255, 16, 23, 34), 0.035f, 0.08f, Color.FromArgb(255, 22, 25, 32))
-                : (Color.FromArgb(255, 238, 246, 255), 0.045f, 0.10f, Color.FromArgb(255, 240, 244, 250));
+                ? (Color.FromArgb(255, 16, 23, 34), 0.035f, 0.65f, Color.FromArgb(255, 22, 25, 32))
+                : (Color.FromArgb(255, 238, 246, 255), 0.045f, 0.60f, Color.FromArgb(255, 240, 244, 250));
         }
 
-        // Base Acrylic uses a much denser neutral tint/luminosity than Thin Aero. No software blur.
+        // Base keeps the soft native frosting, but lets the environment color through.
         return isDark
-            ? (Color.FromArgb(255, 25, 28, 35), 0.62f, 0.82f, Color.FromArgb(255, 28, 30, 38))
-            : (Color.FromArgb(255, 247, 249, 252), 0.68f, 0.86f, Color.FromArgb(255, 244, 246, 250));
+            ? (Color.FromArgb(255, 25, 28, 35), 0.28f, 0.67f, Color.FromArgb(255, 28, 30, 38))
+            : (Color.FromArgb(255, 247, 249, 252), 0.28f, 0.52f, Color.FromArgb(255, 244, 246, 250));
     }
 
     private static Color ResolveSurfaceColor(EffectiveBackdropKind kind, bool isDark, bool pureBlackDark)
@@ -667,6 +668,7 @@ public static partial class NativeShellHelper
 
     private static Color _sysAccent, _sysLight1, _sysLight2, _sysLight3, _sysDark1, _sysDark2, _sysDark3;
     private static string? _lastAccentKey;
+    private static (bool Glass, bool Dark) _lastAccentTextContext;
 
     /// <summary>
     /// 防止主题切换或刷新期间触发重复的 ActualThemeChanged 回调
@@ -722,10 +724,10 @@ public static partial class NativeShellHelper
         ApplyAccentResources(initialAccentColor ?? ThemeAccentHelper.SystemKey, forceApply: true);
     }
 
-    private static bool ApplyAccentResources(string accentSetting, bool forceApply = false)
+    private static bool ApplyAccentResources(string accentSetting, bool forceApply = false, bool glassText = false, bool dark = false)
     {
         var normalized = ThemeAccentHelper.NormalizeSetting(accentSetting);
-        if (!forceApply && string.Equals(_lastAccentKey, normalized, StringComparison.Ordinal) &&
+        if (!forceApply && _lastAccentTextContext == (glassText, dark) && string.Equals(_lastAccentKey, normalized, StringComparison.Ordinal) &&
             normalized != ThemeAccentHelper.SystemKey)
         {
             return false;
@@ -886,10 +888,25 @@ public static partial class NativeShellHelper
             ApplyColorKeys(darkDict);
             ApplyBrushMap(lightDict, lightMap);
             ApplyBrushMap(darkDict, darkMap);
+            if (glassText && !dark)
+            {
+                // Bright system accents can otherwise remain nearly white on light
+                // glass. Keep the user's hue, using its dark shade for small text.
+                // Default still executes the exact native palette path above.
+                ApplyBrushMap(lightDict, new Dictionary<string, Color>
+                {
+                    ["AccentTextFillColorPrimaryBrush"] = d3,
+                    ["AccentTextFillColorSecondaryBrush"] = d3,
+                    ["AccentTextFillColorTertiaryBrush"] = d3,
+                    ["HyperlinkButtonForeground"] = d3,
+                    ["HyperlinkButtonForegroundPointerOver"] = d3
+                });
+            }
         }
 
         var changed = !string.Equals(_lastAccentKey, normalized, StringComparison.Ordinal);
         _lastAccentKey = normalized;
+        _lastAccentTextContext = (glassText, dark);
         return changed;
     }
 
@@ -919,7 +936,9 @@ public static partial class NativeShellHelper
             root.IsLoaded && root.RequestedTheme == ElementTheme.Default,
             root.ActualTheme == ElementTheme.Dark);
 
-        ApplyAccentResources(accentColorHex ?? ThemeAccentHelper.SystemKey);
+        var requestedStyle = BackdropStyleLogic.NormalizeStyle(backdropStyle ?? AppServices.Current.LocalState.Current.BackdropStyle);
+        ApplyAccentResources(accentColorHex ?? ThemeAccentHelper.SystemKey,
+            glassText: !(isDark && pureBlackDark) && requestedStyle is "acrylic" or "aero", dark: isDark);
 
         var hasExtendedChrome = AppWindowTitleBar.IsCustomizationSupported() && window.ExtendsContentIntoTitleBar;
         var shouldManageBackdrop = enableBackdrop || hasExtendedChrome;
@@ -1019,22 +1038,33 @@ public static partial class NativeShellHelper
             }
             else
             {
-                // Thin glass retains scene color. Theme-specific veils bound text
-                // contrast even over a white desktop in dark mode or black in light.
+                // The glass itself supplies the scene. Readability belongs to
+                // local surfaces rather than an opaque veil over the whole window.
                 targetBrush = appliedKind == EffectiveBackdropKind.Aero
                     ? isDark
-                        ? (_aeroDarkBgBrush ??= new SolidColorBrush(Color.FromArgb(160, 12, 18, 28)))
-                        : (_aeroLightBgBrush ??= new SolidColorBrush(Color.FromArgb(128, 250, 252, 255)))
+                        ? (_aeroDarkBgBrush ??= new SolidColorBrush(Color.FromArgb(5, 12, 18, 28)))
+                        : (_aeroLightBgBrush ??= new SolidColorBrush(Color.FromArgb(3, 250, 252, 255)))
                     : (_transparentBrush ??= new SolidColorBrush(Colors.Transparent));
             }
 
-            if (!ReferenceEquals(rootPanel.Background, targetBrush)) rootPanel.Background = targetBrush;
+            if (appliedKind is EffectiveBackdropKind.WallpaperMica or EffectiveBackdropKind.WallpaperMicaAlt)
+            {
+                // Preserve the async wallpaper fallback's existing live brush.
+                if (!ReferenceEquals(rootPanel.Background, targetBrush)) rootPanel.Background = targetBrush;
+            }
+            else
+            {
+                var rootBrush = RootSurfaceBrushes.GetValue(rootPanel, _ => new SolidColorBrush(targetBrush.Color));
+                Motion.AnimateColor(rootBrush, targetBrush.Color, animateSurfaces, MotionProfile.Backdrop - 80);
+                if (!ReferenceEquals(rootPanel.Background, rootBrush)) rootPanel.Background = rootBrush;
+            }
         }
 
         if (navView is not null)
         {
             ApplyNavigationBackdropColors(navView, appliedKind, appliedStyleKey, surfaceBase, isDark, pureBlackDark, animateSurfaces);
         }
+        if (shouldManageBackdrop) GlassReadability.Apply(root, appliedKind, animateSurfaces);
 
         if (AppWindowTitleBar.IsCustomizationSupported() && window.ExtendsContentIntoTitleBar)
         {
@@ -1075,18 +1105,18 @@ public static partial class NativeShellHelper
             switch (kind)
             {
                 case EffectiveBackdropKind.Aero:
-                    // Ghost Aero 经典清透玻璃卡片：适度透光但保有清晰明度差与高光琉璃描边
-                    lightSurface = Color.FromArgb(186, 250, 253, 255);
-                    lightBorder = Color.FromArgb(62, 255, 255, 255);
-                    darkSurface = Color.FromArgb(168, 24, 31, 43);
+                    // Thin glass surfaces, with a restrained light edge in both themes.
+                    lightSurface = Color.FromArgb(46, 250, 253, 255);
+                    lightBorder = Color.FromArgb(105, 255, 255, 255);
+                    darkSurface = Color.FromArgb(46, 24, 31, 43);
                     darkBorder = Color.FromArgb(64, 255, 255, 255);
                     break;
 
                 case EffectiveBackdropKind.Acrylic:
-                    // Dense frosted cards keep text readable over the opaque Base Acrylic treatment.
-                    lightSurface = Color.FromArgb(238, 255, 255, 255);
+                    // One local surface over Base Acrylic; no repeated heavy root/content veils.
+                    lightSurface = Color.FromArgb(102, 255, 255, 255);
                     lightBorder = Color.FromArgb(34, 0, 0, 0);
-                    darkSurface = Color.FromArgb(228, 34, 36, 44);
+                    darkSurface = Color.FromArgb(102, 34, 36, 44);
                     darkBorder = Color.FromArgb(40, 255, 255, 255);
                     break;
 
@@ -1140,7 +1170,7 @@ public static partial class NativeShellHelper
             {
                 if (dict.TryGetValue(brushKey, out var val) && val is SolidColorBrush b)
                 {
-                    Motion.AnimateColor(b, color, animate, 160);
+                    Motion.AnimateColor(b, color, animate, MotionProfile.Backdrop - 80);
                 }
                 else
                 {
@@ -1184,15 +1214,13 @@ public static partial class NativeShellHelper
                     break;
 
                 case EffectiveBackdropKind.Aero:
-                    // Ghost Aero：极低画布遮罩（~14%），凸显大比例通透玻璃底层，靠高亮分割线划分区域
-                    contentBg = isDark ? Color.FromArgb(20, 16, 24, 36) : Color.FromArgb(30, 240, 247, 255);
+                    contentBg = isDark ? Color.FromArgb(6, 16, 24, 36) : Color.FromArgb(5, 240, 247, 255);
                     paneBg = Colors.Transparent;
                     contentBorder = isDark ? Color.FromArgb(56, 255, 255, 255) : Color.FromArgb(48, 0, 0, 0);
                     break;
 
                 case EffectiveBackdropKind.Acrylic:
-                    // Frosted content veil reinforces obscuration independently of the native blur radius.
-                    contentBg = isDark ? Color.FromArgb(144, 27, 30, 37) : Color.FromArgb(188, 250, 251, 253);
+                    contentBg = isDark ? Color.FromArgb(31, 27, 30, 37) : Color.FromArgb(31, 250, 251, 253);
                     paneBg = Colors.Transparent;
                     contentBorder = isDark ? Color.FromArgb(38, 255, 255, 255) : Color.FromArgb(28, 0, 0, 0);
                     break;
@@ -1240,7 +1268,7 @@ public static partial class NativeShellHelper
     {
         if (resources.TryGetValue(key, out var val) && val is SolidColorBrush rootBrush)
         {
-            Motion.AnimateColor(rootBrush, color, animate, 160);
+            Motion.AnimateColor(rootBrush, color, animate, MotionProfile.Backdrop - 80);
         }
         foreach (var dictKey in new[] { "Light", "Default" })
         {
@@ -1249,7 +1277,7 @@ public static partial class NativeShellHelper
                 dict.TryGetValue(key, out var tVal) &&
                 tVal is SolidColorBrush themeBrush)
             {
-                Motion.AnimateColor(themeBrush, color, animate, 160);
+                Motion.AnimateColor(themeBrush, color, animate, MotionProfile.Backdrop - 80);
             }
         }
     }

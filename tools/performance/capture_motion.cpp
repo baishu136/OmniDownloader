@@ -22,6 +22,7 @@
 #include <iostream>
 #include <set>
 #include <wincodec.h>
+#include <tlhelp32.h>
 
 using namespace winrt;
 using namespace winrt::Windows::Graphics::Capture;
@@ -30,6 +31,12 @@ using namespace winrt::Windows::Graphics::DirectX::Direct3D11;
 
 static long long Now() { LARGE_INTEGER q, f; QueryPerformanceCounter(&q); QueryPerformanceFrequency(&f); return (long long)((long double)q.QuadPart * 10000000 / f.QuadPart); }
 static unsigned long long Cpu(HANDLE process) { FILETIME c,e,k,u; if(!GetProcessTimes(process,&c,&e,&k,&u))return 0; return ((unsigned long long)k.dwHighDateTime<<32)+k.dwLowDateTime+((unsigned long long)u.dwHighDateTime<<32)+u.dwLowDateTime; }
+static DWORD SessionDwm(DWORD target) {
+    DWORD session=0;ProcessIdToSessionId(target,&session);auto snapshot=CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS,0);
+    if(snapshot==INVALID_HANDLE_VALUE)return 0;PROCESSENTRY32W entry{};entry.dwSize=sizeof(entry);DWORD found=0;
+    if(Process32FirstW(snapshot,&entry))do{DWORD current=0;if(_wcsicmp(entry.szExeFile,L"dwm.exe")==0&&ProcessIdToSessionId(entry.th32ProcessID,&current)&&current==session){found=entry.th32ProcessID;break;}}while(Process32NextW(snapshot,&entry));
+    CloseHandle(snapshot);return found;
+}
 
 static void SavePng(std::wstring const& path, BYTE* pixels, UINT width, UINT height, UINT stride) {
     com_ptr<IWICImagingFactory> factory; check_hresult(CoCreateInstance(CLSID_WICImagingFactory,nullptr,CLSCTX_INPROC_SERVER,IID_PPV_ARGS(factory.put())));
@@ -37,6 +44,16 @@ static void SavePng(std::wstring const& path, BYTE* pixels, UINT width, UINT hei
     com_ptr<IWICBitmapEncoder> encoder;check_hresult(factory->CreateEncoder(GUID_ContainerFormatPng,nullptr,encoder.put()));check_hresult(encoder->Initialize(stream.get(),WICBitmapEncoderNoCache));
     com_ptr<IWICBitmapFrameEncode> frame;check_hresult(encoder->CreateNewFrame(frame.put(),nullptr));check_hresult(frame->Initialize(nullptr));check_hresult(frame->SetSize(width,height));
     WICPixelFormatGUID format=GUID_WICPixelFormat32bppBGRA;check_hresult(frame->SetPixelFormat(&format));check_hresult(frame->WritePixels(height,stride,stride*height,pixels));check_hresult(frame->Commit());check_hresult(encoder->Commit());
+}
+
+static void SaveJpeg(std::wstring const& path, BYTE* pixels, UINT width, UINT height, UINT stride) {
+    com_ptr<IWICImagingFactory> factory;check_hresult(CoCreateInstance(CLSID_WICImagingFactory,nullptr,CLSCTX_INPROC_SERVER,IID_PPV_ARGS(factory.put())));
+    com_ptr<IWICBitmap> bitmap;check_hresult(factory->CreateBitmapFromMemory(width,height,GUID_WICPixelFormat32bppBGRA,stride,stride*height,pixels,bitmap.put()));
+    com_ptr<IWICFormatConverter> converter;check_hresult(factory->CreateFormatConverter(converter.put()));check_hresult(converter->Initialize(bitmap.get(),GUID_WICPixelFormat24bppBGR,WICBitmapDitherTypeNone,nullptr,0,WICBitmapPaletteTypeCustom));
+    com_ptr<IWICStream> stream;check_hresult(factory->CreateStream(stream.put()));check_hresult(stream->InitializeFromFilename(path.c_str(),GENERIC_WRITE));
+    com_ptr<IWICBitmapEncoder> encoder;check_hresult(factory->CreateEncoder(GUID_ContainerFormatJpeg,nullptr,encoder.put()));check_hresult(encoder->Initialize(stream.get(),WICBitmapEncoderNoCache));
+    com_ptr<IWICBitmapFrameEncode> frame;check_hresult(encoder->CreateNewFrame(frame.put(),nullptr));check_hresult(frame->Initialize(nullptr));check_hresult(frame->SetSize(width,height));
+    WICPixelFormatGUID format=GUID_WICPixelFormat24bppBGR;check_hresult(frame->SetPixelFormat(&format));check_hresult(frame->WriteSource(converter.get(),nullptr));check_hresult(frame->Commit());check_hresult(encoder->Commit());
 }
 
 static int SetPrimaryRefresh(DWORD rate) {
@@ -72,13 +89,14 @@ int wmain(int argc, wchar_t** argv) {
         std::filesystem::path prefix=argv[3], stop=argv[4];
         HANDLE process=OpenProcess(SYNCHRONIZE|PROCESS_QUERY_INFORMATION|PROCESS_VM_READ,FALSE,pid);
         if(!process)throw std::runtime_error("Target process unavailable");
+        auto dwmPid=SessionDwm(pid);auto dwmProcess=OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION,FALSE,dwmPid);
         com_ptr<ID3D11Device> nativeDevice;
         check_hresult(D3D11CreateDevice(nullptr,D3D_DRIVER_TYPE_HARDWARE,nullptr,D3D11_CREATE_DEVICE_BGRA_SUPPORT,nullptr,0,D3D11_SDK_VERSION,nativeDevice.put(),nullptr,nullptr));
         auto dxgi=nativeDevice.as<IDXGIDevice>(); com_ptr<::IInspectable> inspectable;
         check_hresult(CreateDirect3D11DeviceFromDXGIDevice(dxgi.get(),inspectable.put()));
         auto device=inspectable.as<IDirect3DDevice>();
         {std::ofstream armed(prefix.wstring()+L"-armed.json");armed<<"{\"armed\":true}";}
-        for(int i=0;!IsWindowVisible(hwnd);i++){if(i>3000||WaitForSingleObject(process,0)==WAIT_OBJECT_0)throw std::runtime_error("Target window was not shown");Sleep(2);}
+        for(int i=0;!IsWindowVisible(hwnd);i++){if(i>150000||WaitForSingleObject(process,0)==WAIT_OBJECT_0)throw std::runtime_error("Target window was not shown");Sleep(2);}
         GraphicsCaptureItem item{nullptr};
         auto interop=get_activation_factory<GraphicsCaptureItem,IGraphicsCaptureItemInterop>();
         check_hresult(interop->CreateForWindow(hwnd,guid_of<GraphicsCaptureItem>(),put_abi(item)));
@@ -88,6 +106,9 @@ int wmain(int argc, wchar_t** argv) {
         struct FrameSample { long long time; unsigned long long hash; double green,mean,black,white; };
         double scale=GetDpiForWindow(hwnd)/96.0;
         std::mutex mutex; std::vector<FrameSample> frames;std::wstring snapshot;
+        wchar_t videoPath[32768]{};std::filesystem::path videoDir;
+        if(GetEnvironmentVariableW(L"OMNI_CAPTURE_VIDEO_DIR",videoPath,32768)){videoDir=videoPath;std::filesystem::create_directories(videoDir);}
+        std::vector<std::pair<long long,std::string>> recorded;unsigned long long recordedHash=0;
         auto token=pool.FrameArrived([&](auto const& sender,auto const&) {
             while(auto frame=sender.TryGetNextFrame()) {
                 auto t=frame.SystemRelativeTime().count();
@@ -113,37 +134,52 @@ int wmain(int argc, wchar_t** argv) {
                 int cx=size.Width-(int)(104*scale),cy=size.Height-(int)(48*scale);
                 for(int y=cy-4;y<cy+4;y++)for(int x=cx-4;x<cx+4;x++)if(x>=0&&y>=0&&x<(int)desc.Width&&y<(int)desc.Height){auto p=(BYTE*)mapped.pData+y*mapped.RowPitch+x*4;green+=(int)p[1]-(int)p[2];count++;}
                 if(!snapshot.empty()){SavePng(snapshot,(BYTE*)mapped.pData,std::min(desc.Width,(UINT)size.Width),std::min(desc.Height,(UINT)size.Height),mapped.RowPitch);snapshot.clear();}
+                // Optional HWND-only recording. Encoding is offline and never
+                // enabled during performance measurements or in the application.
+                if(!videoDir.empty()&&(recorded.empty()||(t-recorded.back().first>=166666&&hash!=recordedHash))) {
+                    auto filename=std::to_string(recorded.size())+".jpg";
+                    SaveJpeg((videoDir/filename).wstring(),(BYTE*)mapped.pData,std::min(desc.Width,(UINT)size.Width),std::min(desc.Height,(UINT)size.Height),mapped.RowPitch);
+                    recorded.push_back({t,filename});recordedHash=hash;
+                }
                 context->Unmap(staging.get(),0);frames.push_back({t,hash,count?green/count:0,sampled?sum/sampled:0,sampled?black/sampled:0,sampled?white/sampled:0});frame.Close();
             }
         });
         auto session=pool.CreateCaptureSession(item); session.IsCursorCaptureEnabled(false);
+        // Start frame delivery before the comparatively slow PDH counter setup.
+        // HWND capture requires visibility; do not delay the product's entrance.
+        session.StartCapture();
         PDH_HQUERY query=nullptr; PDH_HCOUNTER gpu=nullptr;
         bool gpuAvailable=PdhOpenQueryW(nullptr,0,&query)==ERROR_SUCCESS && PdhAddEnglishCounterW(query,L"\\GPU Engine(*)\\Utilization Percentage",0,&gpu)==ERROR_SUCCESS;
         if(gpuAvailable)PdhCollectQueryData(query);
         DWM_TIMING_INFO timing{}; timing.cbSize=sizeof(timing); DwmGetCompositionTimingInfo(nullptr,&timing);
-        std::ofstream samples(prefix.wstring()+L"-resources.csv"); samples<<"qpc100ns,cpu100ns,workingSetBytes,privateBytes,gpuEnginePercent\n";
-        session.StartCapture();
+        std::ofstream samples(prefix.wstring()+L"-resources.csv"); samples<<"qpc100ns,cpu100ns,workingSetBytes,privateBytes,gpuEnginePercent,dwmCpu100ns,dwmGpuEnginePercent\n";
         {std::ofstream ready(prefix.wstring()+L"-ready.json"); ready<<"{\"refreshNumerator\":"<<timing.rateRefresh.uiNumerator<<",\"refreshDenominator\":"<<timing.rateRefresh.uiDenominator<<",\"captureSupported\":true,\"changedFrameHashes\":true,\"gpuCountersAvailable\":"<<(gpuAvailable?"true":"false")<<"}";}
         std::wstring pidMarker=L"pid_"+std::to_wstring(pid)+L"_";
+        std::wstring dwmMarker=L"pid_"+std::to_wstring(dwmPid)+L"_";
         while(!std::filesystem::exists(stop) && WaitForSingleObject(process,0)!=WAIT_OBJECT_0) {
             auto request=std::filesystem::path(prefix.wstring()+L"-snapshot-request.txt");
             if(std::filesystem::exists(request)){std::wifstream input(request);std::wstring requested;std::getline(input,requested);input.close();std::filesystem::remove(request);if(!requested.empty()){std::lock_guard lock(mutex);snapshot=(prefix.parent_path()/requested).wstring();}}
             PROCESS_MEMORY_COUNTERS_EX memory{}; memory.cb=sizeof(memory); GetProcessMemoryInfo(process,(PROCESS_MEMORY_COUNTERS*)&memory,sizeof(memory));
-            double utilization=0; bool valid=false;
+            double utilization=0,dwmUtilization=0; bool valid=false,dwmValid=false;
             if(gpuAvailable && PdhCollectQueryData(query)==ERROR_SUCCESS) {
                 DWORD size=0,count=0;
                 if(PdhGetFormattedCounterArrayW(gpu,PDH_FMT_DOUBLE,&size,&count,nullptr)==PDH_MORE_DATA) {
                     std::vector<BYTE> buffer(size); auto data=(PDH_FMT_COUNTERVALUE_ITEM_W*)buffer.data();
                     if(PdhGetFormattedCounterArrayW(gpu,PDH_FMT_DOUBLE,&size,&count,data)==ERROR_SUCCESS)
-                        for(DWORD i=0;i<count;i++) if(std::wstring(data[i].szName).find(pidMarker)!=std::wstring::npos && data[i].FmtValue.CStatus==ERROR_SUCCESS) {utilization+=data[i].FmtValue.doubleValue; valid=true;}
+                        for(DWORD i=0;i<count;i++) if(data[i].FmtValue.CStatus==ERROR_SUCCESS) {
+                            auto name=std::wstring(data[i].szName);
+                            if(name.find(pidMarker)!=std::wstring::npos){utilization+=data[i].FmtValue.doubleValue;valid=true;}
+                            if(dwmPid&&name.find(dwmMarker)!=std::wstring::npos){dwmUtilization+=data[i].FmtValue.doubleValue;dwmValid=true;}
+                        }
                 }
             }
-            samples<<Now()<<','<<Cpu(process)<<','<<memory.WorkingSetSize<<','<<memory.PrivateUsage<<','; if(valid)samples<<utilization; samples<<'\n';
+            samples<<Now()<<','<<Cpu(process)<<','<<memory.WorkingSetSize<<','<<memory.PrivateUsage<<',';if(valid)samples<<utilization;samples<<',';if(dwmProcess)samples<<Cpu(dwmProcess);samples<<',';if(dwmValid)samples<<dwmUtilization;samples<<'\n';
             Sleep(100);
         }
         session.Close(); pool.FrameArrived(token); pool.Close();
+        if(!videoDir.empty()) {std::ofstream output(videoDir/L"frames.csv");output<<"qpc100ns,file\n";std::lock_guard lock(mutex);for(auto const& frame:recorded)output<<frame.first<<','<<frame.second<<'\n';output<<Now()<<",\n";}
         {std::ofstream output(prefix.wstring()+L"-frames.csv"); output<<"qpc100ns,pixelHash,feedbackGreen,meanRgb,nearBlackFraction,nearWhiteFraction\n"; std::lock_guard lock(mutex); for(auto f:frames)output<<f.time<<','<<f.hash<<','<<f.green<<','<<f.mean<<','<<f.black<<','<<f.white<<'\n';}
-        if(query)PdhCloseQuery(query); CloseHandle(process); return 0;
+        if(query)PdhCloseQuery(query);if(dwmProcess)CloseHandle(dwmProcess);CloseHandle(process);return 0;
     } catch(hresult_error const& e) {std::cerr<<to_string(e.message())<<"\n";return 1;}
       catch(std::exception const& e) {std::cerr<<e.what()<<"\n";return 1;}
 }

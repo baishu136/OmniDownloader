@@ -154,10 +154,10 @@ public static class Motion
 
     private static Target Get(UIElement element) => Targets.GetValue(element, e => new Target(e));
 
-    public static void Arrive(UIElement? element, int duration = MotionProfile.Page, float y = MotionProfile.EntryDistance, float x = 0, float initialOpacity = 0)
+    public static void Arrive(UIElement? element, int duration = MotionProfile.Page, float y = MotionProfile.EntryDistance, float x = 0, float initialOpacity = 0, int delay = 0)
     {
         if (element is null || element.Visibility != Visibility.Visible) return;
-        try { Get(element).Fade(true, duration, new Vector3(x, y, 0), arrival: true, initialOpacity); }
+        try { Get(element).Fade(true, duration, new Vector3(x, y, 0), arrival: true, initialOpacity, delay); }
         catch { if (Targets.TryGetValue(element, out var target)) target.Settle(); element.Opacity = 1; }
     }
 
@@ -171,9 +171,9 @@ public static class Motion
     public static void Move(UIElement element, Vector3 target, bool animate)
         => Get(element).Move(target, animate);
 
-    internal static void PrepareArrival(UIElement element, float opacity, float y)
+    internal static void PrepareArrival(UIElement element, float opacity, float y, float x = 0)
     {
-        if (Enabled) Get(element).Prepare(opacity, new Vector3(0, y, 0));
+        if (Enabled) Get(element).Prepare(opacity, new Vector3(x, y, 0));
     }
 
     internal static CompositionEasingFunction Ease(Compositor compositor) =>
@@ -297,7 +297,7 @@ public static class Motion
             start(); batch.End();
         }
 
-        public void Fade(bool visible, int duration, Vector3 offset, bool arrival, float initialOpacity = 0)
+        public void Fade(bool visible, int duration, Vector3 offset, bool arrival, float initialOpacity = 0, int delay = 0)
         {
             if (_batch is not null && !_position && _visible == visible) return;
             var running = _batch is not null;
@@ -313,7 +313,18 @@ public static class Motion
                 Element.Visibility = Visibility.Visible;
             }
             else if (Element.Visibility != Visibility.Visible) { Settle(); return; }
-            Begin(() => { _visual.StartAnimation("Opacity", Scalar(visible ? 1 : 0, duration)); if (offset != Vector3.Zero || running) _visual.StartAnimation("Translation", Vector(Vector3.Zero, duration)); });
+            Begin(() =>
+            {
+                using var opacity = Scalar(visible ? 1 : 0, duration);
+                opacity.DelayTime = TimeSpan.FromMilliseconds(delay);
+                _visual.StartAnimation("Opacity", opacity);
+                if (offset != Vector3.Zero || running)
+                {
+                    using var translation = Vector(Vector3.Zero, duration);
+                    translation.DelayTime = TimeSpan.FromMilliseconds(delay);
+                    _visual.StartAnimation("Translation", translation);
+                }
+            });
         }
 
         public void Move(Vector3 destination, bool animate)

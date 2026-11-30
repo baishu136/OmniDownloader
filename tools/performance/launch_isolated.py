@@ -18,7 +18,9 @@ def main():
     (state/'config.json').write_text(json.dumps({'download_dir':str(downloads),'follow_default_dir':True,'enable_web_service':False}),encoding='utf-8')
     (state/'rules.json').write_text(json.dumps({'settings':{'rulesSystemEnabled':False,'clipboardWatchEnabled':False},'rules':[]}),encoding='utf-8')
     (state/'winui_state.json').write_text(json.dumps({'HasCompletedOnboarding':True,'SavedCloseBehavior':'exit','AlwaysRememberCloseBehavior':True,'ShowRecentTasksOnHome':True,'Language':'zh-CN'}),encoding='utf-8')
-    with socket.socket() as reserve:reserve.bind(('127.0.0.1',0));port=reserve.getsockname()[1]
+    while True:
+        with socket.socket() as reserve:reserve.bind(('127.0.0.1',0));port=reserve.getsockname()[1]
+        if port <= 65000:break  # Same valid range as BackendProcessManager.
     url=f'http://127.0.0.1:{port}'
     env=os.environ.copy();env.update(OMNI_STATE_DIR=str(state),OMNI_API_BASE_URL=url,OMNI_PORT=str(port),OMNI_HEADLESS='1',OMNI_AUTOMATIC_BROWSER='off',PYTHONUTF8='1')
     # Explicit child environment and unique port prevent attaching to an existing engine.

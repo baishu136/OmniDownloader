@@ -4,6 +4,7 @@ import json
 import pathlib
 import statistics
 import re
+import argparse
 
 root=pathlib.Path(__file__).resolve().parents[2]/'.local/backdrop'
 def pct(values,q):
@@ -25,11 +26,16 @@ def analyze(prefix):
             all_frames=[r for r in frames if p['start']<=r['qpc100ns']<=p['end']]
             gaps=[(b['qpc100ns']-a['qpc100ns'])/10000 for a,b in zip(f,f[1:])]
             gpu=[r['gpuEnginePercent'] for r in resources if p['start']<=r['qpc100ns']<=p['end'] and r['gpuEnginePercent'] is not None]
-            samples.append({**{k:p[k] for k in ['elapsedMs','cpuMs','queueP95Ms','queueMaxMs','layoutEvents']},'cpuOneCorePercent':p['cpuMs']/p['elapsedMs']*100,'privateMiB':p['privateBytes']/1048576,'gpuP50Percent':pct(gpu,.5),'gpuP95Percent':pct(gpu,.95),'changedFrames':len(f),'frameIntervalP50Ms':pct(gaps,.5),'frameIntervalP95Ms':pct(gaps,.95),'frameIntervalP99Ms':pct(gaps,.99),'nearBlankFrames':sum(r.get('nearBlackFraction',0)>.99 or r.get('nearWhiteFraction',0)>.99 for r in all_frames)})
+            phase_resources=[r for r in resources if p['start']<=r['qpc100ns']<=p['end']]
+            dwm_gpu=[r['dwmGpuEnginePercent'] for r in phase_resources if r.get('dwmGpuEnginePercent') is not None]
+            dwm_cpu=[r['dwmCpu100ns'] for r in phase_resources if r.get('dwmCpu100ns') is not None]
+            samples.append({**{k:p[k] for k in ['elapsedMs','cpuMs','queueP95Ms','queueMaxMs','layoutEvents']},**{k:p.get(k) for k in ['readabilityScanNodes','readabilityInkRefreshes','readabilityInkRecomputations']},'cpuOneCorePercent':p['cpuMs']/p['elapsedMs']*100,'privateMiB':p['privateBytes']/1048576,'gpuP50Percent':pct(gpu,.5),'gpuP95Percent':pct(gpu,.95),'dwmGpuP50Percent':pct(dwm_gpu,.5),'dwmGpuP95Percent':pct(dwm_gpu,.95),'dwmCpuMs':(dwm_cpu[-1]-dwm_cpu[0])/10000 if len(dwm_cpu)>1 else None,'changedFrames':len(f),'frameIntervalP50Ms':pct(gaps,.5),'frameIntervalP95Ms':pct(gaps,.95),'frameIntervalP99Ms':pct(gaps,.99),'nearBlankFrames':sum(r.get('nearBlackFraction',0)>.99 or r.get('nearWhiteFraction',0)>.99 for r in all_frames)})
         if samples:phases[name]={k:statistics.median(v for s in samples if (v:=s[k]) is not None) if any(s[k] is not None for s in samples) else None for k in samples[0]}
     return {'constructorMs':data['constructorMs'],'launchToWindowMetadataMs':data['launchToWindowMetadataMs'],'animationsEnabled':data['animationsEnabled'],'advancedEffectsEnabled':data['advancedEffectsEnabled'],'capture':json.loads(pathlib.Path(str(prefix)+'-capture-ready.json').read_text()),'materials':data['materials'],'checks':data['checks'],'phases':phases}
 
 if __name__=='__main__':
+    parser=argparse.ArgumentParser();parser.add_argument('--directory',type=pathlib.Path);args=parser.parse_args()
+    if args.directory:root=args.directory.resolve()
     result={p.stem:analyze(p.with_suffix('')) for p in root.glob('final-*.json') if re.fullmatch(r'final-(baseline|optimized)-\d+',p.stem)}
     cold={}
     for p in root.glob('cold-*.json'):

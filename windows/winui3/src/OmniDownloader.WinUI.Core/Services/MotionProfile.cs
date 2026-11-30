@@ -9,8 +9,10 @@ public static class MotionProfile
     public const int Panel = 210;
     public const int Page = 220;
     public const int Layout = 260;
-    public const int Backdrop = 240;
-    public const int Startup = 280;
+    public const int Backdrop = 320;
+    public const int Startup = 370;
+    public const int StartupTitle = 240;
+    public const int StartupNavigation = 300;
     public const float EntryDistance = 6;
-    public static int Bounded(int milliseconds) => Math.Clamp(milliseconds, 80, 320);
+    public static int Bounded(int milliseconds) => Math.Clamp(milliseconds, 80, 420);
 }

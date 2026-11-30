@@ -44,6 +44,8 @@ public sealed partial class MainWindow : Window
     private bool _allowNoticeClose;
     private long _noticeVisibilityToken;
     private bool _startupPlayed;
+    private bool _startupStarting;
+    private FrameworkElement? _startupPane;
 #if PERFORMANCE_PROBE
     internal int StartupPlayCount { get; private set; }
     internal long StartupAnimationStartedClock { get; private set; }
@@ -142,10 +144,26 @@ public sealed partial class MainWindow : Window
         AppWindow.Changed += AppWindow_Changed;
         Closed += MainWindow_Closed;
 
+        ContentFrame.Navigated += (_, args) =>
+        {
+            if (args.Content is FrameworkElement page)
+            {
+                page.Loaded -= GlassReadability.PageLoaded;
+                page.Loaded += GlassReadability.PageLoaded;
+            }
+        };
         ContentFrame.Navigate(typeof(HomePage), null, new SuppressNavigationTransitionInfo());
         RootGrid.Loaded += (_, _) =>
         {
             Localized.RefreshTree(RootGrid);
+            GlassReadability.Refresh(RootGrid);
+            // SplitView may realize its pane only during the first layout.
+            // Prepare that visual before submitting the initial content scene.
+            if (!_startupPlayed && !_isMiniMode && _startupPane is null)
+            {
+                _startupPane = FindStartupPane(MainNavView);
+                if (_startupPane is not null) Motion.PrepareArrival(_startupPane, .12f, 0, -10);
+            }
             UpdateTitleBarControlVisuals();
             PlayInitialEntrance();
             if (!_onboardingAutoChecked)
@@ -169,8 +187,15 @@ public sealed partial class MainWindow : Window
         }
         else
         {
-            Motion.PrepareArrival(AppTitleBar, .92f, 0);
-            Motion.PrepareArrival(_isMiniMode ? MiniModeHost : MainNavigationHost, .88f, 8);
+            MainNavView.ApplyTemplate();
+            _startupPane = FindStartupPane(MainNavView);
+            Motion.PrepareArrival(AppTitleBar, .12f, 0);
+            if (!_isMiniMode)
+            {
+                if (_startupPane is not null) Motion.PrepareArrival(_startupPane, .12f, 0, -10);
+                Motion.PrepareArrival(NavIndicatorCanvas, .12f, 0, -10);
+            }
+            Motion.PrepareArrival(_isMiniMode ? MiniModeHost : ContentFrame, .10f, 24);
         }
 
         // 先让首帧窗口完成绘制，再立即异步连接本地无头核心引擎
@@ -193,21 +218,36 @@ public sealed partial class MainWindow : Window
         Vm.SetWindowActiveOrVisible(true);
     }
 
+    private static FrameworkElement? FindStartupPane(DependencyObject parent)
+    {
+        if (parent is FrameworkElement { Name: "PaneContentGrid" } pane) return pane;
+        for (var i = 0; i < Microsoft.UI.Xaml.Media.VisualTreeHelper.GetChildrenCount(parent); i++)
+            if (FindStartupPane(Microsoft.UI.Xaml.Media.VisualTreeHelper.GetChild(parent, i)) is { } child) return child;
+        return null;
+    }
+
     private async void PlayInitialEntrance()
     {
-        if (_startupPlayed || _isClosed) return;
-        _startupPlayed = true;
+        if (_startupPlayed || _startupStarting || _isClosed || !AppWindow.IsVisible || !RootGrid.IsLoaded) return;
+        _startupStarting = true;
         // Keep the prepared first frame visible while XAML commits; start content
         // motion after the first scene submission rather than spending it in layout.
         try { await Microsoft.UI.Xaml.Hosting.ElementCompositionPreview.GetElementVisual(RootGrid).Compositor.RequestCommitAsync(); }
         catch { /* Fall back to the same immediate, nonblocking reveal. */ }
-        if (_isClosed) return;
+        _startupStarting = false;
+        if (_isClosed || !AppWindow.IsVisible) return;
+        _startupPlayed = true;
 #if PERFORMANCE_PROBE
         StartupPlayCount++;
         StartupAnimationStartedClock = (long)(System.Diagnostics.Stopwatch.GetTimestamp() * (10000000d / System.Diagnostics.Stopwatch.Frequency));
 #endif
-        Motion.Arrive(AppTitleBar, MotionProfile.Startup, 0, 0, .92f);
-        Motion.Arrive(_isMiniMode ? MiniModeHost : MainNavigationHost, MotionProfile.Startup, 8, 0, .88f);
+        Motion.Arrive(AppTitleBar, MotionProfile.StartupTitle, 0, initialOpacity: .12f);
+        if (!_isMiniMode)
+        {
+            Motion.Arrive(_startupPane, MotionProfile.StartupNavigation, 0, -10, .12f, delay: 30);
+            Motion.Arrive(NavIndicatorCanvas, MotionProfile.StartupNavigation, 0, -10, .12f, delay: 30);
+        }
+        Motion.Arrive(_isMiniMode ? MiniModeHost : ContentFrame, MotionProfile.Startup, 24, initialOpacity: .10f, delay: 50);
     }
 
     private async void AppWindow_Closing(AppWindow sender, AppWindowClosingEventArgs args)
@@ -341,6 +381,7 @@ public sealed partial class MainWindow : Window
             if (sender.IsVisible && !isMinimized)
             {
                 _hiddenToTray = false;
+                PlayInitialEntrance();
             }
             Vm.SetWindowActiveOrVisible(sender.IsVisible && !isMinimized && !_hiddenToTray);
         }

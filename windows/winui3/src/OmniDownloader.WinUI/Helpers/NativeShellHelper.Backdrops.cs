@@ -208,7 +208,9 @@ public static partial class NativeShellHelper
                 _visual = ElementCompositionPreview.GetElementVisual(_mask); _visual.Opacity = 0;
             }
             else if (_mask.Background is Microsoft.UI.Xaml.Media.SolidColorBrush brush) Motion.AnimateColor(brush, surface, true, 80);
-            Animate(1, 80, () => _ = ApplyCoveredAsync(_version));
+            // A thin neutral bridge hides controller handover without filling the
+            // window with a flat color. The actual glass remains visible throughout.
+            Animate(.24f, 80, () => _ = ApplyCoveredAsync(_version));
         }
 
         private async Task ApplyCoveredAsync(int version)

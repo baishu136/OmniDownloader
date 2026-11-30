@@ -7,6 +7,9 @@ Requested 2026-11-29. Baseline: commit `29ab203` **plus the current dirty workin
 | [001](001-windows-performance.md) | P1 | none | DONE |
 | [002](002-windows-motion.md) | P1 | 001 | DONE |
 | [003](003-windows-backdrops.md) | P1 | 002 | DONE |
+| [004](004-windows-glass-visual.md) | P1 | 003 | DONE（本机范围；见验证边界） |
+
+2026-11-30 背景材质与启动二次优化完成：Acrylic/Aero 减少表面叠加、320ms 切换和 420ms 重叠入场；58 组实拍最低文字对比度 4.66:1。连续切换 CPU 在 60Hz/240Hz 实测分别降低 30.0%/9.5%，普通 Release 真实下载通过。[本轮结果及未验证项](004-windows-glass-visual-results.md)。独立验收入口仍为 `tools/performance/launch_backdrop.cmd`；安装版和用户数据未替换。
 
 2026-11-30 完成四种背景材质、240ms 切换、280ms 首次入场与异步壁纸采样。Windows 10 的 60Hz/240Hz、深浅色及纯黑、39 项原生检查和真实下载均通过，Windows 11 实机验证按用户要求取消。[材质验收数据及局部回退](003-windows-backdrops-results.md)。入口：`tools/performance/launch_backdrop.cmd`。
 

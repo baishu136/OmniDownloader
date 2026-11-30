@@ -1,7 +1,7 @@
 """Measure native backdrop materials, transitions and fresh-process startup."""
-import argparse, ctypes, json, os, pathlib, shutil, socket, subprocess, sys, time, urllib.request, uuid
+import argparse, csv, ctypes, json, os, pathlib, shutil, socket, subprocess, sys, time, urllib.request, uuid
 
-p=argparse.ArgumentParser();p.add_argument('--root',type=pathlib.Path,required=True);p.add_argument('--label',required=True);p.add_argument('--output',type=pathlib.Path,required=True);p.add_argument('--build',action='store_true');p.add_argument('--prepare-baseline',action='store_true');p.add_argument('--startup-only',action='store_true');p.add_argument('--screenshots',action='store_true');p.add_argument('--style',default='auto');p.add_argument('--theme',default='light');p.add_argument('--build-only',action='store_true');p.add_argument('--start-in-tray',action='store_true');p.add_argument('--qa-only',action='store_true');a=p.parse_args()
+p=argparse.ArgumentParser();p.add_argument('--root',type=pathlib.Path,required=True);p.add_argument('--label',required=True);p.add_argument('--output',type=pathlib.Path,required=True);p.add_argument('--build',action='store_true');p.add_argument('--prepare-baseline',action='store_true');p.add_argument('--startup-only',action='store_true');p.add_argument('--screenshots',action='store_true');p.add_argument('--style',default='auto');p.add_argument('--theme',default='light');p.add_argument('--build-only',action='store_true');p.add_argument('--start-in-tray',action='store_true');p.add_argument('--qa-only',action='store_true');p.add_argument('--visual',action='store_true');p.add_argument('--record',action='store_true');p.add_argument('--visual-case',default='');p.add_argument('--video-only',action='store_true');p.add_argument('--interactive',action='store_true');p.add_argument('--extremes',action='store_true');a=p.parse_args()
 root=a.root.resolve();source=pathlib.Path(__file__).resolve().parents[2];out=a.output.resolve();out.parent.mkdir(parents=True,exist_ok=True)
 app=root/'windows/winui3/src/OmniDownloader.WinUI'
 if a.prepare_baseline:
@@ -21,11 +21,13 @@ if a.build:
         subprocess.run(['dotnet','publish',str(app/'OmniDownloader.WinUI.csproj'),'-c','Release','-r','win-x64','-p:Platform=x64','-p:PerformanceProbe=true','--self-contained','true','-p:WindowsAppSDKSelfContained=true','-o',str(root/'windows/build/backdrop-probe'),'-v','minimal'],stdout=log,stderr=subprocess.STDOUT,check=True,cwd=root)
 if a.build_only:raise SystemExit(0)
 state=source/'.local/backdrop'/('state-'+uuid.uuid4().hex);state.mkdir();downloads=state/'downloads';downloads.mkdir()
-(state/'config.json').write_text(json.dumps({'download_dir':str(downloads),'enable_web_service':False}),encoding='utf-8')
+(state/'config.json').write_text(json.dumps({'download_dir':str(downloads),'enable_web_service':False,'theme':a.theme if a.theme in ('light','dark') else 'auto'}),encoding='utf-8')
 (state/'rules.json').write_text(json.dumps({'settings':{'rulesSystemEnabled':False,'clipboardWatchEnabled':False},'rules':[]}),encoding='utf-8')
 (state/'winui_state.json').write_text(json.dumps({'HasCompletedOnboarding':True,'SavedCloseBehavior':'exit','AlwaysRememberCloseBehavior':True,'Language':'zh-CN','Theme':a.theme,'BackdropStyle':a.style}),encoding='utf-8')
-with socket.socket() as reserve:reserve.bind(('127.0.0.1',0));port=reserve.getsockname()[1]
-url=f'http://127.0.0.1:{port}';env=os.environ.copy();env.update(OMNI_STATE_DIR=str(state),OMNI_API_BASE_URL=url,OMNI_HEADLESS='1',OMNI_AUTOMATIC_BROWSER='off',OMNI_BACKDROP_OUTPUT=str(out),OMNI_MOTION_LABEL=a.label,OMNI_BACKDROP_STARTUP_ONLY='1' if a.startup_only else '0',OMNI_BACKDROP_TRAY='1' if a.start_in_tray else '0',OMNI_BACKDROP_QA_ONLY='1' if a.qa_only else '0',OMNI_BACKDROP_SCREENSHOTS='1' if a.screenshots else '0',PYTHONUTF8='1')
+while True:
+    with socket.socket() as reserve:reserve.bind(('127.0.0.1',0));port=reserve.getsockname()[1]
+    if port <= 65000:break
+url=f'http://127.0.0.1:{port}';env=os.environ.copy();env.update(OMNI_STATE_DIR=str(state),OMNI_API_BASE_URL=url,OMNI_HEADLESS='1',OMNI_AUTOMATIC_BROWSER='off',OMNI_BACKDROP_OUTPUT=str(out),OMNI_MOTION_LABEL=a.label,OMNI_BACKDROP_STARTUP_ONLY='1' if a.startup_only else '0',OMNI_BACKDROP_TRAY='1' if a.start_in_tray else '0',OMNI_BACKDROP_QA_ONLY='1' if a.qa_only else '0',OMNI_BACKDROP_SCREENSHOTS='1' if a.screenshots or (a.visual and not a.video_only) else '0',OMNI_GLASS_VISUAL='1' if a.visual else '0',OMNI_GLASS_CASE=a.visual_case,OMNI_GLASS_VIDEO_ONLY='1' if a.video_only else '0',OMNI_GLASS_INTERACTIVE='1' if a.interactive else '0',OMNI_GLASS_EXTREMES='1' if a.extremes else '0',PYTHONUTF8='1')
 corelog=(state/'core.log').open('w',encoding='utf-8');core=subprocess.Popen([sys.executable,str(root/'windows/omni_core.py'),'--port',str(port),'--parent-pid',str(os.getpid())],env=env,stdout=corelog,stderr=subprocess.STDOUT,creationflags=subprocess.CREATE_NO_WINDOW)
 client=None;observer=None
 try:
@@ -46,19 +48,42 @@ try:
         time.sleep(.05)
     else:raise RuntimeError('No owned window metadata')
     launch_to_window_ms=(time.perf_counter()-launch_started)*1000
-    data=json.loads(window.read_text());observer=subprocess.Popen([str(capture),str(data['hwnd']),str(data['pid']),str(out)+'-capture',str(out)+'-capture-stop'],stdout=subprocess.PIPE,stderr=subprocess.PIPE)
-    code=client.wait(timeout=300);stdout,stderr=observer.communicate(timeout=15)
+    data=json.loads(window.read_text())
+    observer_env=os.environ.copy()
+    if a.record:
+        assert a.visual, 'Record only the owned HWND in visual mode'
+        video_dir=pathlib.Path(str(out)+'-video-frames')
+        if video_dir.exists():raise RuntimeError('Use a fresh output prefix for immutable recordings')
+        observer_env['OMNI_CAPTURE_VIDEO_DIR']=str(video_dir)
+    else:observer_env.pop('OMNI_CAPTURE_VIDEO_DIR',None)
+    observer=subprocess.Popen([str(capture),str(data['hwnd']),str(data['pid']),str(out)+'-capture',str(out)+'-capture-stop'],stdout=subprocess.PIPE,stderr=subprocess.PIPE,env=observer_env)
+    code=client.wait(timeout=600 if a.interactive else 300);stdout,stderr=observer.communicate(timeout=15)
     if observer.returncode:raise RuntimeError(stderr.decode(errors='replace'))
     if not pathlib.Path(str(out)+'.json').exists():raise RuntimeError(f'Client exited {code} without results; state={state}')
     result=json.loads(pathlib.Path(str(out)+'.json').read_text())
     assert not code and 'error' not in result,result
+    if a.record:
+        rows=list(csv.DictReader((video_dir/'frames.csv').open()))
+        assert len(rows)>1, 'No owned-window recording frames'
+        lines=['ffconcat version 1.0']
+        for row,next_row in zip(rows,rows[1:]):
+            lines += [f"file '{row['file']}'",f"duration {max(.001,(int(next_row['qpc100ns'])-int(row['qpc100ns']))/10000000):.7f}"]
+        lines += [f"file '{rows[-2]['file']}'"]
+        concat=video_dir/'frames.ffconcat';concat.write_text('\n'.join(lines)+'\n',encoding='utf-8')
+        with pathlib.Path(str(out)+'-record.log').open('w',encoding='utf-8') as log:
+            subprocess.run([str(source/'windows/bin/ffmpeg.exe'),'-y','-hide_banner','-f','concat','-safe','0','-i',str(concat),'-vf','pad=ceil(iw/2)*2:ceil(ih/2)*2','-r','60','-fps_mode','cfr','-c:v','libx264','-threads','4','-preset','fast','-crf','18','-pix_fmt','yuv420p','-movflags','+faststart',str(out)+'.mp4'],stdout=log,stderr=subprocess.STDOUT,check=True,creationflags=subprocess.CREATE_NO_WINDOW)
+        result['recording']=dict(file=str(out)+'.mp4',source='owned HWND via Windows Graphics Capture; timestamped JPEG frames encoded offline',capturedFrames=len(rows)-1)
+    if a.visual and not a.startup_only:assert result['checks'] and all(result['checks'].values()),result['checks']
     if a.label=='optimized' and a.startup_only:assert result['startupPlayCount']==(0 if a.start_in_tray else 1),result
-    if a.label=='optimized' and not a.startup_only:
+    if a.label=='optimized' and not a.startup_only and not a.visual:
         assert result['checks'] and all(result['checks'].values()),result['checks']
         crash_log=state/'winui_crash.log'
         assert not crash_log.exists() or not crash_log.stat().st_size,f'UI exception log: {crash_log}'
     result['launchToWindowMetadataMs']=launch_to_window_ms
     result['normalizedProcessToContentLoadedMs']=launch_to_window_ms+max(0,(result['firstLoadedClock']-result['phases'][0]['start'])/10000)
+    if data.get('metadataClock'):
+        result['normalizedProcessToContentLoadedMs']=(data['metadataClock']-launch_started*10000000+result['firstLoadedClock']-result['phases'][0]['start'])/10000
+        result['startupTimingMethod']='QPC launch-to-native-metadata plus activation-to-loaded; capture setup excluded'
     pathlib.Path(str(out)+'.json').write_text(json.dumps(result,indent=2),encoding='utf-8')
     print(json.dumps({'label':a.label,'phases':len(result['phases']),'raw':str(out)+'.json','capture':json.loads(pathlib.Path(str(out)+'-capture-ready.json').read_text())}))
 finally:
