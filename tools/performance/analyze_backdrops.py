@@ -42,6 +42,8 @@ if __name__=='__main__':
         if '-capture-' in p.stem or p.stem.endswith('-window'):continue
         d=json.loads(p.read_text());assert 'error' not in d,d
         key=p.stem.rsplit('-',1)[0];cold.setdefault(key,[]).append(d)
-    result['cold']={key:{'samples':len(rows),'constructorMs':statistics.median(r['constructorMs'] for r in rows),'launchToWindowMetadataMs':statistics.median(r['launchToWindowMetadataMs'] for r in rows),'normalizedProcessToContentLoadedMs':statistics.median(r['normalizedProcessToContentLoadedMs'] for r in rows)} for key,rows in cold.items()}
+    # Older captures have no in-app metadata QPC. Derive the common observer
+    # clock metric for both sides rather than mixing exact and polling clocks.
+    result['cold']={key:{'samples':len(rows),'constructorMs':statistics.median(r['constructorMs'] for r in rows),'launchToWindowMetadataMs':statistics.median(r['launchToWindowMetadataMs'] for r in rows),'normalizedProcessToContentLoadedMs':statistics.median(r['launchToWindowMetadataMs']+max(0,(r['firstLoadedClock']-r['phases'][0]['start'])/10000) for r in rows)} for key,rows in cold.items()}
     (root/'comparison.json').write_text(json.dumps(result,indent=2),encoding='utf-8')
     print(json.dumps({'captures':list(result),'startupCases':len(result['cold'])}))

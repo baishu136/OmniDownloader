@@ -40,6 +40,12 @@ public sealed class LocalClientState
     public bool IsMiniMode { get; set; } = false;
     public int MiniWindowWidth { get; set; } = 420;
     public int MiniWindowHeight { get; set; } = 560;
+    public int? MiniWindowX { get; set; }
+    public int? MiniWindowY { get; set; }
+    public bool MiniWindowAlwaysOnTop { get; set; }
+    public bool MiniParametersExpanded { get; set; }
+    public int MiniCollapsedHeight { get; set; } = 310;
+    public int MiniExpandedHeight { get; set; } = 720;
     public MiniDownloadPreferences MiniPreferences { get; set; } = new();
     public bool GpuAccelerationEnabled { get; set; } = true;
     public string GpuPreferredVendor { get; set; } = "auto"; // auto | nvidia | intel | amd | software

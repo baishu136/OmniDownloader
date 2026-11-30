@@ -34,6 +34,19 @@ public sealed partial class MiniModeViewModel : ObservableObject
     private double _trackedTaskProgress;
     private bool _isTrackedTaskActive;
 
+    private bool _isParametersExpanded;
+    public bool IsParametersExpanded
+    {
+        get => _isParametersExpanded;
+        set
+        {
+            if (!SetProperty(ref _isParametersExpanded, value)) return;
+            _services.LocalState.Current.MiniParametersExpanded = value;
+            _services.LocalState.SaveDeferred();
+        }
+    }
+    public string ParametersSummary => $"{(MaxHeight == 0 ? Loc.T("最高可用画质") : MaxHeight + "p")} · {(DownloadType == "AUDIO_ONLY" ? AudioFormat : Container).ToUpperInvariant()} · {Loc.T(UseRulesIfMatched ? "优先匹配下载规则" : "自定义参数直下")}";
+
     public LocalizationService Loc => _services.Loc;
 
     public string InputUrl
@@ -200,11 +213,13 @@ public sealed partial class MiniModeViewModel : ObservableObject
     public MiniModeViewModel(AppServices services, MainViewModel main)
     {
         _services = services;
+        _isParametersExpanded = services.LocalState.Current.MiniParametersExpanded;
         _main = main;
         LoadFromState();
 
         _services.Loc.LanguageChanged += (_, _) =>
         {
+            OnPropertyChanged(nameof(ParametersSummary));
             OnPropertyChanged(nameof(InlineActionToolTip));
             OnPropertyChanged(nameof(DownloadButtonText));
         };
@@ -234,6 +249,7 @@ public sealed partial class MiniModeViewModel : ObservableObject
     private void SavePreferencesIfReady()
     {
         if (_syncingPrefs) return;
+        OnPropertyChanged(nameof(ParametersSummary));
         var st = _services.LocalState.Current;
         st.MiniPreferences ??= new MiniDownloadPreferences();
         st.MiniPreferences.DownloadType = DownloadType;

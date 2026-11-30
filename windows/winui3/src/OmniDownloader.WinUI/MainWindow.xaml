@@ -12,6 +12,11 @@
             <RowDefinition Height="*" />
         </Grid.RowDefinitions>
 
+        <Grid x:Name="ShellContent" Grid.RowSpan="2">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="42" />
+                <RowDefinition Height="*" />
+            </Grid.RowDefinitions>
         <!-- 自定义扩展标题栏：左侧品牌标识，右侧集成主题切换/窗口置顶/小窗模式快捷控制 -->
         <Grid x:Name="AppTitleBar" Grid.Row="0" Padding="14,0,148,0" Background="Transparent">
             <Grid.ColumnDefinitions>
@@ -254,10 +259,12 @@
             </Canvas>
         </Grid>
 
-        <!-- 小窗模式主机视图（在标准与小窗形态间无缝切换，共享单实例与置顶状态） -->
-        <controls:MiniModePanel x:Name="MiniModeHost" Grid.Row="1" Visibility="Collapsed" />
+        </Grid>
 
         <!-- Windows 10 无边框模式八方向透明尺寸拖拽手柄 -->
         <Grid x:Name="Win10ResizeLayer" Grid.RowSpan="2" Visibility="Collapsed" />
+        <Grid x:Name="StartupSplash" Grid.RowSpan="2" Visibility="Collapsed" IsHitTestVisible="False">
+            <Image x:Name="StartupIcon" Width="96" Height="96" Stretch="Uniform" HorizontalAlignment="Center" VerticalAlignment="Center" />
+        </Grid>
     </Grid>
 </Window>

@@ -11,7 +11,7 @@
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
             <RowDefinition Height="Auto" />
-            <RowDefinition Height="*" />
+            <RowDefinition x:Name="ParametersRow" Height="Auto" />
             <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
 
@@ -78,13 +78,28 @@
 
         <!-- 3. 自定义下载参数主区 -->
         <Border Grid.Row="2" Style="{StaticResource OmniCardBorderStyle}" Padding="14,12">
-            <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="0,0,4,0">
+            <Grid>
+                <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="*" /></Grid.RowDefinitions>
+                <ToggleButton x:Name="ParametersToggle" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch"
+                    Background="Transparent" Foreground="{ThemeResource TextFillColorPrimaryBrush}" BorderThickness="0" Padding="0,2" IsChecked="{x:Bind Vm.IsParametersExpanded, Mode=TwoWay}"
+                    Checked="ParametersToggle_Changed" Unchecked="ParametersToggle_Changed">
+                    <ToggleButton.Resources>
+                        <SolidColorBrush x:Key="ToggleButtonBackgroundChecked" Color="Transparent" />
+                        <SolidColorBrush x:Key="ToggleButtonBackgroundCheckedPointerOver" Color="Transparent" />
+                        <SolidColorBrush x:Key="ToggleButtonBackgroundCheckedPressed" Color="Transparent" />
+                    </ToggleButton.Resources>
+                    <Grid ColumnSpacing="10">
+                        <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                        <StackPanel Spacing="4">
+                            <TextBlock locui:Localized.Text="自定义下载参数" Style="{StaticResource BodyStrongTextBlockStyle}" Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
+                            <TextBlock Text="{x:Bind Vm.ParametersSummary, Mode=OneWay}" Style="{StaticResource CaptionTextBlockStyle}" TextTrimming="CharacterEllipsis" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                        </StackPanel>
+                        <FontIcon x:Name="ParametersChevron" Grid.Column="1" Glyph="&#xE70D;" FontSize="12" VerticalAlignment="Center" />
+                    </Grid>
+                </ToggleButton>
+            <ScrollViewer x:Name="ParametersContent" Grid.Row="1" Visibility="Collapsed" VerticalScrollBarVisibility="Auto" Padding="0,10,4,0">
                 <StackPanel Spacing="10">
                     <Grid>
-                        <TextBlock
-                            locui:Localized.Text="自定义下载参数"
-                            Style="{StaticResource BodyStrongTextBlockStyle}"
-                            VerticalAlignment="Center" />
                         <HyperlinkButton
                             HorizontalAlignment="Right"
                             Padding="6,2"
@@ -205,6 +220,7 @@
                         IsOn="{x:Bind Vm.UseRulesIfMatched, Mode=TwoWay}" />
                 </StackPanel>
             </ScrollViewer>
+            </Grid>
         </Border>
 
         <!-- 4. 精简状态反馈与快捷跳转底部栏 -->

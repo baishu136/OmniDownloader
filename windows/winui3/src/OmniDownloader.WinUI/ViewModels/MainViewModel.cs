@@ -32,6 +32,11 @@ public sealed partial class MainViewModel : ObservableObject
     private volatile bool _pendingRestoreSync;
 
     public bool IsWindowActiveOrVisible => _isWindowActiveOrVisible;
+    public bool IsMainWindowVisible { get; private set; } = true;
+    internal void SetMainWindowVisible(bool visible)
+    {
+        IsMainWindowVisible = visible;
+    }
 
     public void SetWindowActiveOrVisible(bool visible)
     {

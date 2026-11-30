@@ -1,0 +1,43 @@
+using System.Runtime.InteropServices;
+
+namespace OmniDownloader.WinUI.Helpers;
+
+public static partial class NativeShellHelper
+{
+    private static readonly HashSet<IntPtr> TransparentWindows = new();
+    [StructLayout(LayoutKind.Sequential)]
+    private struct BlurRegion { public uint Flags; public int Enabled; public IntPtr Region; public int Transition; }
+    [DllImport("dwmapi.dll")] private static extern int DwmEnableBlurBehindWindow(IntPtr hwnd, ref BlurRegion region);
+    [DllImport("gdi32.dll")] private static extern IntPtr CreateRectRgn(int left, int top, int right, int bottom);
+    [DllImport("user32.dll")] private static extern bool GetClientRect(IntPtr hwnd, out Win32Rect rect);
+    [DllImport("user32.dll")] private static extern IntPtr GetDC(IntPtr hwnd);
+
+    internal static void SetTransparentComposition(IntPtr hwnd, bool enabled)
+    {
+        if (hwnd == IntPtr.Zero) return;
+        lock (SubclassLock) { if (enabled) TransparentWindows.Add(hwnd); else TransparentWindows.Remove(hwnd); }
+        // Enable per-pixel DWM composition with an off-client 1px region. There
+        // is no blur region over the client area, no tint and no layered opacity.
+        var region = enabled ? CreateRectRgn(-2, -2, -1, -1) : IntPtr.Zero;
+        try
+        {
+            var state = new BlurRegion { Flags = enabled ? 3u : 1u, Enabled = enabled ? 1 : 0, Region = region };
+            var result = DwmEnableBlurBehindWindow(hwnd, ref state);
+            if (enabled) Marshal.ThrowExceptionForHR(result);
+            if (enabled)
+            {
+                var margins = new DwmMargins();
+                Marshal.ThrowExceptionForHR(DwmExtendFrameIntoClientArea(hwnd, ref margins));
+                var dc = GetDC(hwnd);
+                try { ClearTransparentClient(hwnd, dc); }
+                finally { if (dc != IntPtr.Zero) ReleaseDC(hwnd, dc); }
+            }
+        }
+        finally { if (region != IntPtr.Zero) DeleteObject(region); }
+    }
+
+    private static void ClearTransparentClient(IntPtr hwnd, IntPtr dc)
+    {
+        if (dc != IntPtr.Zero && GetClientRect(hwnd, out var rect)) FillRect(dc, ref rect, GetStockObject(4));
+    }
+}

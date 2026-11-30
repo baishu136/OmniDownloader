@@ -38,6 +38,7 @@ public static class Motion
         PreferencesChanged?.Invoke();
     }
     internal static int ActiveAnimationCount { get { lock(Gate) return Active.Count(w=>w.TryGetTarget(out var t)&&t.IsAnimating); } }
+    internal static int ActiveColorAnimationCount { get { lock(Gate) return ActiveColors.Count(w=>w.TryGetTarget(out var t)&&t.IsAnimating); } }
 #endif
     public static bool Enabled
     {
@@ -153,6 +154,7 @@ public static class Motion
     }
 
     private static Target Get(UIElement element) => Targets.GetValue(element, e => new Target(e));
+    internal static void Settle(UIElement element) { if (Targets.TryGetValue(element, out var target)) target.Settle(); }
 
     public static void Arrive(UIElement? element, int duration = MotionProfile.Page, float y = MotionProfile.EntryDistance, float x = 0, float initialOpacity = 0, int delay = 0)
     {
@@ -171,10 +173,35 @@ public static class Motion
     public static void Move(UIElement element, Vector3 target, bool animate)
         => Get(element).Move(target, animate);
 
+    // Only the auxiliary window's requested disclosure height changes. Startup
+    // uses compositor transforms exclusively. No layout measurement per tick,
+    // no timer survives the short resize, and reversal begins at the live size.
+    internal static async Task ResizeHeightAsync(Window window, int width, int from, int to, bool animate, CancellationToken cancel)
+    {
+        var started = System.Diagnostics.Stopwatch.GetTimestamp();
+        var last = from;
+        while (animate && Enabled && window.AppWindow.IsVisible)
+        {
+            cancel.ThrowIfCancellationRequested();
+            var progress = Math.Min(1, System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds / 240);
+            var eased = 1 - Math.Pow(1 - progress, 3);
+            var height = (int)Math.Round(from + (to - from) * eased);
+            if (height != last) { window.AppWindow.Resize(new Windows.Graphics.SizeInt32(width, height)); last = height; }
+            if (progress >= 1) return;
+            await Task.Delay(16, cancel);
+        }
+        cancel.ThrowIfCancellationRequested();
+        window.AppWindow.Resize(new Windows.Graphics.SizeInt32(width, to));
+    }
+
     internal static void PrepareArrival(UIElement element, float opacity, float y, float x = 0)
     {
         if (Enabled) Get(element).Prepare(opacity, new Vector3(x, y, 0));
     }
+
+    // x(t)=t and y(t)=3t²−2t³: exactly the Android Smoothstep scale curve.
+    internal static CompositionEasingFunction Smoothstep(Compositor compositor) =>
+        compositor.CreateCubicBezierEasingFunction(new(1f / 3, 0), new(2f / 3, 1));
 
     internal static CompositionEasingFunction Ease(Compositor compositor) =>
         compositor.CreateCubicBezierEasingFunction(new(.16f, 1f), new(.30f, 1f));
@@ -194,6 +221,9 @@ public static class Motion
 
     private sealed class ColorTarget(SolidColorBrush brush)
     {
+#if PERFORMANCE_PROBE
+        internal bool IsAnimating => _storyboard is not null;
+#endif
         public SolidColorBrush Brush { get; } = brush;
         private Storyboard? _storyboard;
         private EventHandler<object>? _completion;

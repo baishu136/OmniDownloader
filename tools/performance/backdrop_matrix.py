@@ -8,7 +8,7 @@ import subprocess
 import sys
 import argparse
 
-parser=argparse.ArgumentParser();parser.add_argument('--skip-cold',action='store_true');parser.add_argument('--baseline-root',type=pathlib.Path);parser.add_argument('--optimized-root',type=pathlib.Path);parser.add_argument('--output',type=pathlib.Path);parser.add_argument('--cold-runs',type=int,default=3);args=parser.parse_args()
+parser=argparse.ArgumentParser();parser.add_argument('--skip-cold',action='store_true');parser.add_argument('--baseline-root',type=pathlib.Path);parser.add_argument('--optimized-root',type=pathlib.Path);parser.add_argument('--output',type=pathlib.Path);parser.add_argument('--cold-runs',type=int,default=3);parser.add_argument('--resume',action='store_true');args=parser.parse_args()
 
 root=pathlib.Path(__file__).resolve().parents[2]
 capture=root/'.local/motion/capture_motion.exe'
@@ -24,6 +24,11 @@ try:
     for rate in rates:
         subprocess.run([str(capture),'--refresh',str(rate)],check=True)
         for label,case_root in [('baseline',baseline),('optimized',optimized)]:
+            previous=out/f'final-{label}-{rate}.json'
+            if args.resume and previous.exists():
+                result=json.loads(previous.read_text())
+                if 'error' not in result and result.get('checks') and all(result['checks'].values()):
+                    print('REUSED_VALID_CAPTURE',previous.name,flush=True);continue
             command=[sys.executable,str(root/'tools/performance/backdrop_probe.py'),'--root',str(case_root),'--label',label,'--output',str(out/f'final-{label}-{rate}')]
             if rate==original:command.append('--screenshots')
             subprocess.run(command,check=True)

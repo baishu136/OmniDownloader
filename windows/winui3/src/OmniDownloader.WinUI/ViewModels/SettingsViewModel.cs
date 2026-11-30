@@ -185,6 +185,8 @@ public sealed partial class SettingsViewModel : ObservableObject
     {
         get
         {
+            if (SelectedBackdropStyle == "aero" && Helpers.GlassEnvironment.FallbackReason is not null)
+                return _services.Loc.T("透明玻璃不可用，当前已回退为纯色背景");
             return _services.Loc.T("按预期性能开销排列：纯色、原生默认、磨砂玻璃、通透玻璃；实际开销取决于系统和显卡");
         }
     }
@@ -478,6 +480,7 @@ public sealed partial class SettingsViewModel : ObservableObject
     public SettingsViewModel(AppServices services, MainViewModel main)
     {
         _services = services;
+        Helpers.GlassEnvironment.Changed += () => OnPropertyChanged(nameof(BackdropStyleDescription));
         _main = main;
         _selectedLanguage = services.LocalState.Current.Language;
         _selectedTheme = services.LocalState.Current.Theme;

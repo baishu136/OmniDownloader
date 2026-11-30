@@ -35,7 +35,7 @@ public static class TrayMenuCatalog
         var items = new List<TrayMenuItemSpec>
         {
             new(TrayMenuAction.ShowWindow, t("显示窗口")),
-            new(TrayMenuAction.ToggleMiniMode, isMiniMode ? t("切换标准窗口") : t("切换小窗模式"))
+            new(TrayMenuAction.ToggleMiniMode, t("进入小窗模式"))
         };
 
         if (clipboardWatchActive)

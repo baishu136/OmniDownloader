@@ -23,6 +23,7 @@
 #include <set>
 #include <wincodec.h>
 #include <tlhelp32.h>
+#include <atomic>
 
 using namespace winrt;
 using namespace winrt::Windows::Graphics::Capture;
@@ -56,6 +57,37 @@ static void SaveJpeg(std::wstring const& path, BYTE* pixels, UINT width, UINT he
     WICPixelFormatGUID format=GUID_WICPixelFormat24bppBGR;check_hresult(frame->SetPixelFormat(&format));check_hresult(frame->WriteSource(converter.get(),nullptr));check_hresult(frame->Commit());check_hresult(encoder->Commit());
 }
 
+// Visual QA only: transparent HWND capture preserves alpha and omits the scene.
+// Read the displayed client rectangle only when BOTH foreground and covering
+// underlay HWNDs belong to the test PID. Never enabled for performance runs.
+struct ScenePixels { std::vector<BYTE> data; UINT width=0,height=0,stride=0; };
+static ScenePixels ReadOwnedScene(HWND target, HWND underlay, DWORD pid) {
+    SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+    DWORD owner=0;GetWindowThreadProcessId(underlay,&owner);
+    DWORD foregroundOwner=0;GetWindowThreadProcessId(GetForegroundWindow(),&foregroundOwner);
+    if(owner!=pid || foregroundOwner!=pid || GetForegroundWindow()==underlay) return {};
+    RECT client{},scene{};GetClientRect(target,&client);GetWindowRect(underlay,&scene);
+    POINT origin{};ClientToScreen(target,&origin);
+    if(origin.x<scene.left||origin.y<scene.top||origin.x+client.right>scene.right||origin.y+client.bottom>scene.bottom) return {};
+    RECT captured{origin.x,origin.y,origin.x+client.right,origin.y+client.bottom};
+    // Reject unrelated toast/overlay windows above the owned fixture as well.
+    for(auto window=GetTopWindow(nullptr);window && window!=underlay;window=GetWindow(window,GW_HWNDNEXT)) {
+        DWORD windowOwner=0;GetWindowThreadProcessId(window,&windowOwner);
+        if(windowOwner==pid||!IsWindowVisible(window))continue;
+        DWORD cloaked=0;if(SUCCEEDED(DwmGetWindowAttribute(window,DWMWA_CLOAKED,&cloaked,sizeof(cloaked)))&&cloaked)continue;
+        RECT rect{},overlap{};if(GetWindowRect(window,&rect)&&IntersectRect(&overlap,&rect,&captured))return {};
+    }
+    ScenePixels result;result.width=client.right;result.height=client.bottom;result.stride=result.width*4;
+    auto screen=GetDC(nullptr);auto dc=CreateCompatibleDC(screen);BITMAPINFO info{};
+    info.bmiHeader.biSize=sizeof(BITMAPINFOHEADER);info.bmiHeader.biWidth=result.width;info.bmiHeader.biHeight=-(LONG)result.height;info.bmiHeader.biPlanes=1;info.bmiHeader.biBitCount=32;info.bmiHeader.biCompression=BI_RGB;
+    void* pixels=nullptr;auto bitmap=CreateDIBSection(screen,&info,DIB_RGB_COLORS,&pixels,nullptr,0);auto old=SelectObject(dc,bitmap);
+    if(pixels&&BitBlt(dc,0,0,result.width,result.height,screen,origin.x,origin.y,SRCCOPY|CAPTUREBLT)) {
+        result.data.assign((BYTE*)pixels,(BYTE*)pixels+result.stride*result.height);
+        for(size_t i=3;i<result.data.size();i+=4)result.data[i]=255;
+    }
+    SelectObject(dc,old);DeleteObject(bitmap);DeleteDC(dc);ReleaseDC(nullptr,screen);return result;
+}
+
 static int SetPrimaryRefresh(DWORD rate) {
     for(DWORD i=0;;i++) {
         DISPLAY_DEVICEW display{};display.cb=sizeof(display);if(!EnumDisplayDevicesW(nullptr,i,&display,0))break;
@@ -74,6 +106,7 @@ static int SetPrimaryRefresh(DWORD rate) {
 }
 
 int wmain(int argc, wchar_t** argv) {
+    SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     if(argc==3 && std::wstring(argv[1])==L"--refresh")return SetPrimaryRefresh(wcstoul(argv[2],nullptr,10));
     if(argc==4 && std::wstring(argv[1])==L"--restore-after") {auto parent=OpenProcess(SYNCHRONIZE,FALSE,wcstoul(argv[2],nullptr,10));if(parent){WaitForSingleObject(parent,INFINITE);CloseHandle(parent);}return SetPrimaryRefresh(wcstoul(argv[3],nullptr,10));}
     if(argc==2 && std::wstring(argv[1])==L"--displays") {
@@ -95,6 +128,11 @@ int wmain(int argc, wchar_t** argv) {
         auto dxgi=nativeDevice.as<IDXGIDevice>(); com_ptr<::IInspectable> inspectable;
         check_hresult(CreateDirect3D11DeviceFromDXGIDevice(dxgi.get(),inspectable.put()));
         auto device=inspectable.as<IDirect3DDevice>();
+        wchar_t sceneValue[64]{};HWND scene=nullptr;
+        if(GetEnvironmentVariableW(L"OMNI_CAPTURE_SCENE_HWND",sceneValue,64)) {
+            scene=(HWND)_wcstoui64(sceneValue,nullptr,10);DWORD sceneOwner=0;GetWindowThreadProcessId(scene,&sceneOwner);
+            if(sceneOwner!=pid)throw std::runtime_error("Scene underlay is not owned by test PID");
+        }
         {std::ofstream armed(prefix.wstring()+L"-armed.json");armed<<"{\"armed\":true}";}
         for(int i=0;!IsWindowVisible(hwnd);i++){if(i>150000||WaitForSingleObject(process,0)==WAIT_OBJECT_0)throw std::runtime_error("Target window was not shown");Sleep(2);}
         GraphicsCaptureItem item{nullptr};
@@ -109,6 +147,7 @@ int wmain(int argc, wchar_t** argv) {
         wchar_t videoPath[32768]{};std::filesystem::path videoDir;
         if(GetEnvironmentVariableW(L"OMNI_CAPTURE_VIDEO_DIR",videoPath,32768)){videoDir=videoPath;std::filesystem::create_directories(videoDir);}
         std::vector<std::pair<long long,std::string>> recorded;unsigned long long recordedHash=0;
+        std::atomic<bool> sceneLoopRunning=false;
         auto token=pool.FrameArrived([&](auto const& sender,auto const&) {
             while(auto frame=sender.TryGetNextFrame()) {
                 auto t=frame.SystemRelativeTime().count();
@@ -128,18 +167,26 @@ int wmain(int argc, wchar_t** argv) {
                 for(UINT y=0;y<std::min(desc.Height,(UINT)size.Height);y+=8)
                     for(UINT x=0;x<std::min(desc.Width,(UINT)size.Width);x+=8) {
                         auto pixel=*(unsigned int*)((BYTE*)mapped.pData+y*mapped.RowPitch+x*4);hash=(hash^pixel)*1099511628211ull;
-                        auto p=(BYTE*)&pixel;sum+=(p[0]+p[1]+p[2])/3.0;black+=(p[0]<3&&p[1]<3&&p[2]<3);white+=(p[0]>252&&p[1]>252&&p[2]>252);sampled++;
+                        auto p=(BYTE*)&pixel;sum+=(p[0]+p[1]+p[2])/3.0;black+=(p[3]>250&&p[0]<3&&p[1]<3&&p[2]<3);white+=(p[3]>250&&p[0]>252&&p[1]>252&&p[2]>252);sampled++;
                     }
                 double green=0;unsigned count=0;
                 int cx=size.Width-(int)(104*scale),cy=size.Height-(int)(48*scale);
                 for(int y=cy-4;y<cy+4;y++)for(int x=cx-4;x<cx+4;x++)if(x>=0&&y>=0&&x<(int)desc.Width&&y<(int)desc.Height){auto p=(BYTE*)mapped.pData+y*mapped.RowPitch+x*4;green+=(int)p[1]-(int)p[2];count++;}
-                if(!snapshot.empty()){SavePng(snapshot,(BYTE*)mapped.pData,std::min(desc.Width,(UINT)size.Width),std::min(desc.Height,(UINT)size.Height),mapped.RowPitch);snapshot.clear();}
+                if(!snapshot.empty()){
+                    if(scene){auto shot=ReadOwnedScene(hwnd,scene,pid);if(!shot.data.empty()){SavePng(snapshot,shot.data.data(),shot.width,shot.height,shot.stride);snapshot.clear();}}
+                    else {SavePng(snapshot,(BYTE*)mapped.pData,std::min(desc.Width,(UINT)size.Width),std::min(desc.Height,(UINT)size.Height),mapped.RowPitch);snapshot.clear();}
+                }
                 // Optional HWND-only recording. Encoding is offline and never
                 // enabled during performance measurements or in the application.
-                if(!videoDir.empty()&&(recorded.empty()||(t-recorded.back().first>=166666&&hash!=recordedHash))) {
+                if(!videoDir.empty()&&(!scene||!sceneLoopRunning.load())&&(recorded.empty()||(t-recorded.back().first>=166666&&hash!=recordedHash))) {
                     auto filename=std::to_string(recorded.size())+".jpg";
-                    SaveJpeg((videoDir/filename).wstring(),(BYTE*)mapped.pData,std::min(desc.Width,(UINT)size.Width),std::min(desc.Height,(UINT)size.Height),mapped.RowPitch);
-                    recorded.push_back({t,filename});recordedHash=hash;
+                    if(scene) {
+                        auto shot=ReadOwnedScene(hwnd,scene,pid);
+                        if(!shot.data.empty()){SaveJpeg((videoDir/filename).wstring(),shot.data.data(),shot.width,shot.height,shot.stride);recorded.push_back({Now(),filename});recordedHash=hash;}
+                    } else {
+                        SaveJpeg((videoDir/filename).wstring(),(BYTE*)mapped.pData,std::min(desc.Width,(UINT)size.Width),std::min(desc.Height,(UINT)size.Height),mapped.RowPitch);
+                        recorded.push_back({t,filename});recordedHash=hash;
+                    }
                 }
                 context->Unmap(staging.get(),0);frames.push_back({t,hash,count?green/count:0,sampled?sum/sampled:0,sampled?black/sampled:0,sampled?white/sampled:0});frame.Close();
             }
@@ -156,9 +203,32 @@ int wmain(int argc, wchar_t** argv) {
         {std::ofstream ready(prefix.wstring()+L"-ready.json"); ready<<"{\"refreshNumerator\":"<<timing.rateRefresh.uiNumerator<<",\"refreshDenominator\":"<<timing.rateRefresh.uiDenominator<<",\"captureSupported\":true,\"changedFrameHashes\":true,\"gpuCountersAvailable\":"<<(gpuAvailable?"true":"false")<<"}";}
         std::wstring pidMarker=L"pid_"+std::to_wstring(pid)+L"_";
         std::wstring dwmMarker=L"pid_"+std::to_wstring(dwmPid)+L"_";
+        sceneLoopRunning=true;long long lastScene=0,lastResources=0;
         while(!std::filesystem::exists(stop) && WaitForSingleObject(process,0)!=WAIT_OBJECT_0) {
             auto request=std::filesystem::path(prefix.wstring()+L"-snapshot-request.txt");
-            if(std::filesystem::exists(request)){std::wifstream input(request);std::wstring requested;std::getline(input,requested);input.close();std::filesystem::remove(request);if(!requested.empty()){std::lock_guard lock(mutex);snapshot=(prefix.parent_path()/requested).wstring();}}
+            if(std::filesystem::exists(request)){
+                std::wifstream input(request);std::wstring requested;std::getline(input,requested);input.close();std::filesystem::remove(request);
+                if(!requested.empty()){
+                    auto path=(prefix.parent_path()/requested).wstring();
+                    auto shot=scene?ReadOwnedScene(hwnd,scene,pid):ScenePixels{};
+                    if(!shot.data.empty())SavePng(path,shot.data.data(),shot.width,shot.height,shot.stride);
+                    else {std::lock_guard lock(mutex);snapshot=path;}
+                }
+            }
+            if(scene&&!videoDir.empty()&&Now()-lastScene>=166666) {
+                lastScene=Now();auto shot=ReadOwnedScene(hwnd,scene,pid);
+                if(!shot.data.empty()) {
+                    unsigned long long hash=1469598103934665603ull;
+                    for(UINT y=0;y<shot.height;y+=8)for(UINT x=0;x<shot.width;x+=8)hash=(hash^*(unsigned int*)(shot.data.data()+y*shot.stride+x*4))*1099511628211ull;
+                    std::lock_guard lock(mutex);
+                    if(recorded.empty()||hash!=recordedHash) {
+                        auto filename=std::to_string(recorded.size())+".jpg";auto timestamp=Now();
+                        SaveJpeg((videoDir/filename).wstring(),shot.data.data(),shot.width,shot.height,shot.stride);recorded.push_back({timestamp,filename});recordedHash=hash;
+                    }
+                }
+            }
+            if(Now()-lastResources<1000000){Sleep(scene&&!videoDir.empty()?8:50);continue;}
+            lastResources=Now();
             PROCESS_MEMORY_COUNTERS_EX memory{}; memory.cb=sizeof(memory); GetProcessMemoryInfo(process,(PROCESS_MEMORY_COUNTERS*)&memory,sizeof(memory));
             double utilization=0,dwmUtilization=0; bool valid=false,dwmValid=false;
             if(gpuAvailable && PdhCollectQueryData(query)==ERROR_SUCCESS) {
@@ -174,7 +244,7 @@ int wmain(int argc, wchar_t** argv) {
                 }
             }
             samples<<Now()<<','<<Cpu(process)<<','<<memory.WorkingSetSize<<','<<memory.PrivateUsage<<',';if(valid)samples<<utilization;samples<<',';if(dwmProcess)samples<<Cpu(dwmProcess);samples<<',';if(dwmValid)samples<<dwmUtilization;samples<<'\n';
-            Sleep(100);
+            Sleep(scene&&!videoDir.empty()?8:100);
         }
         session.Close(); pool.FrameArrived(token); pool.Close();
         if(!videoDir.empty()) {std::ofstream output(videoDir/L"frames.csv");output<<"qpc100ns,file\n";std::lock_guard lock(mutex);for(auto const& frame:recorded)output<<frame.first<<','<<frame.second<<'\n';output<<Now()<<",\n";}

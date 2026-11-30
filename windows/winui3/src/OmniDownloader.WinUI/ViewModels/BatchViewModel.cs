@@ -334,7 +334,7 @@ public sealed partial class BatchViewModel : ObservableObject
     }
 
     public Task RefreshBatchesIfVisibleAsync() =>
-        _main.SelectedNavKey == "batch" ? RefreshBatchesAsync() : Task.CompletedTask;
+        _main.IsMainWindowVisible && _main.SelectedNavKey == "batch" ? RefreshBatchesAsync() : Task.CompletedTask;
 
     [RelayCommand]
     private async Task CancelBatchJobAsync(string? jobId)

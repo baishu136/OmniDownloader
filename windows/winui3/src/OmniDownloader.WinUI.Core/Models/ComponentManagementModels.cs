@@ -175,7 +175,8 @@ public static class BackdropStyleLogic
         bool isDark,
         bool pureBlackDark,
         bool micaSupported,
-        bool acrylicSupported)
+        bool acrylicSupported,
+        bool? transparentSupported = null)
     {
         if (isDark && pureBlackDark)
         {
@@ -186,7 +187,7 @@ public static class BackdropStyleLogic
         return norm switch
         {
             SolidKey => EffectiveBackdropKind.Solid,
-            AeroKey => acrylicSupported ? EffectiveBackdropKind.Aero : EffectiveBackdropKind.Solid,
+            AeroKey => (transparentSupported ?? acrylicSupported) ? EffectiveBackdropKind.Aero : EffectiveBackdropKind.Solid,
             AcrylicKey => acrylicSupported ? EffectiveBackdropKind.Acrylic : EffectiveBackdropKind.Solid,
             // 默认材质（auto）：完整回归添加 Ghost 背景前的原版原生参数（Win11 原生 Mica Base / Win10 原生 DesktopAcrylic）
             _ => (micaSupported || acrylicSupported)

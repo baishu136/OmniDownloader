@@ -66,6 +66,9 @@ public static partial class NativeShellHelper
 
     private static void ApplyTransientSurfaceResources(ResourceDictionary resources, EffectiveBackdropKind kind, bool isDark, bool animate)
     {
+        // Let WinUI's HighContrast theme supply native system menu/dialog ink
+        // and surfaces instead of imposing our normal custom solid palette.
+        if (GlassEnvironment.HighContrast) kind = EffectiveBackdropKind.NativeOriginal;
         _transientKind = kind; _transientDark = isDark;
         TrackedFlyouts.RemoveAll(weak => !weak.TryGetTarget(out _));
         foreach (var weak in TrackedFlyouts) if (weak.TryGetTarget(out var binding)) binding.Refresh(animate);
@@ -106,6 +109,8 @@ public static partial class NativeShellHelper
 
     static NativeShellHelper()
     {
+        GlassEnvironment.Initialize();
+        GlassEnvironment.Changed += () => VisitBackdropStates(state => state.RefreshAction?.Invoke());
         Motion.PreferencesChanged += () => VisitBackdropStates(state => { if (!Motion.Enabled) state.CompleteImmediately(); });
         DesktopWallpaperTintHelper.TintChanged += (_, _) => VisitBackdropStates(state => state.RefreshWallpaper());
     }
@@ -136,7 +141,8 @@ public static partial class NativeShellHelper
         var style = BackdropStyleLogic.NormalizeStyle(backdropStyle ?? Services.AppServices.Current.LocalState.Current.BackdropStyle);
         var dark = ThemeAppearanceLogic.ResolveEffectiveDark(themePreference, IsOsDarkTheme(),
             root.IsLoaded && root.RequestedTheme == ElementTheme.Default, root.ActualTheme == ElementTheme.Dark);
-        var kind = BackdropStyleLogic.ResolveEffectiveKind(style, dark, pureBlackDark, IsMicaSupportedSafe(), IsAcrylicSupportedSafe());
+        var kind = BackdropStyleLogic.ResolveEffectiveKind(style, dark, pureBlackDark, IsMicaSupportedSafe(), IsAcrylicSupportedSafe(),
+            transparentSupported: style == BackdropStyleLogic.AeroKey ? GlassEnvironment.FallbackReason is null : null);
         var key = $"{style}|{dark}|{pureBlackDark}|{enableBackdrop}";
         state.RefreshAction = () => ApplyThemeAndTitleBarColors(window, themePreference, pureBlackDark, accentColorHex, style, enableBackdrop, navView);
         state.Request(key, ResolveSurfaceColor(kind, dark, pureBlackDark), dark, animate =>
@@ -169,7 +175,21 @@ public static partial class NativeShellHelper
         public BackdropTransition(Window window)
         {
             Window = window;
-            window.Closed += (_, _) => { _closed = true; _pending = null; _version++; ReleaseMask(); RefreshAction = null; };
+            window.AppWindow.Changed += OnWindowChanged;
+            window.Closed += OnClosed;
+        }
+
+        private void OnClosed(object sender, WindowEventArgs args)
+        {
+            Window.Closed -= OnClosed;
+            Window.AppWindow.Changed -= OnWindowChanged;
+            if (Window.Content is FrameworkElement root) GlassReadability.Detach(root);
+            _closed = true; _pending = null; _version++; ReleaseMask(); RefreshAction = null;
+        }
+
+        private void OnWindowChanged(Microsoft.UI.Windowing.AppWindow sender, Microsoft.UI.Windowing.AppWindowChangedEventArgs args)
+        {
+            if (!sender.IsVisible || sender.Presenter is Microsoft.UI.Windowing.OverlappedPresenter { State: Microsoft.UI.Windowing.OverlappedPresenterState.Minimized }) CompleteImmediately();
         }
 
         public void RefreshWallpaper()
@@ -185,7 +205,7 @@ public static partial class NativeShellHelper
             _requestedDark = dark;
             // Native theme changes atomically update foreground and background.
             // Keep that behavior instead of fading old foreground over a new theme.
-            if (!Motion.Enabled || Window.Content is not Grid { IsLoaded: true } root || _appliedKey is null || (_appliedDark is { } oldDark && oldDark != dark) || (_mask is null && _appliedKey == key))
+            if (!Motion.Enabled || !Window.AppWindow.IsVisible || Window.Content is not Grid { IsLoaded: true } root || _appliedKey is null || (_appliedDark is { } oldDark && oldDark != dark) || (_mask is null && _appliedKey == key))
             {
                 _pending = null; _version++; ReleaseMask();
                 apply(false); _requestedKey = _appliedKey = key; _appliedDark = dark;

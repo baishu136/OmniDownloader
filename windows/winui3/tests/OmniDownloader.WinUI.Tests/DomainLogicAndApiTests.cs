@@ -135,6 +135,12 @@ public sealed class DomainLogicAndApiTests
             svc.Current.IsMiniMode = true;
             svc.Current.MiniWindowWidth = 440;
             svc.Current.MiniWindowHeight = 580;
+            svc.Current.MiniWindowX = -1000;
+            svc.Current.MiniWindowY = 120;
+            svc.Current.MiniWindowAlwaysOnTop = true;
+            svc.Current.MiniParametersExpanded = true;
+            svc.Current.MiniCollapsedHeight = 320;
+            svc.Current.MiniExpandedHeight = 700;
             svc.Current.MiniPreferences.MaxHeight = 2160;
             svc.Current.MiniPreferences.CodecPreference = "hev1";
             svc.Current.Language = "en";
@@ -146,6 +152,12 @@ public sealed class DomainLogicAndApiTests
             Assert.True(reloaded.Current.IsMiniMode);
             Assert.Equal(440, reloaded.Current.MiniWindowWidth);
             Assert.Equal(580, reloaded.Current.MiniWindowHeight);
+            Assert.Equal(-1000, reloaded.Current.MiniWindowX);
+            Assert.Equal(120, reloaded.Current.MiniWindowY);
+            Assert.True(reloaded.Current.MiniWindowAlwaysOnTop);
+            Assert.True(reloaded.Current.MiniParametersExpanded);
+            Assert.Equal(320, reloaded.Current.MiniCollapsedHeight);
+            Assert.Equal(700, reloaded.Current.MiniExpandedHeight);
             Assert.Equal(2160, reloaded.Current.MiniPreferences.MaxHeight);
             Assert.Equal("hev1", reloaded.Current.MiniPreferences.CodecPreference);
             Assert.Equal("en", reloaded.Current.Language);
@@ -543,11 +555,11 @@ public sealed class DomainLogicAndApiTests
     }
 
     [Theory]
-    [InlineData("zh-CN", false, "显示窗口", "切换小窗模式", "退出程序")]
-    [InlineData("zh-CN", true, "显示窗口", "切换标准窗口", "退出程序")]
-    [InlineData("en", false, "Show window", "Switch to Mini Mode", "Exit")]
-    [InlineData("ja", false, "ウィンドウを表示", "ミニウィンドウに切替", "終了")]
-    public void TrayMenuCatalog_ExcludesWebLaunchAndTogglesMiniMode(
+    [InlineData("zh-CN", false, "显示窗口", "进入小窗模式", "退出程序")]
+    [InlineData("zh-CN", true, "显示窗口", "进入小窗模式", "退出程序")]
+    [InlineData("en", false, "Show window", "Enter Mini Mode", "Exit")]
+    [InlineData("ja", false, "ウィンドウを表示", "ミニウィンドウへ切替", "終了")]
+    public void TrayMenuCatalog_AlwaysOffersIndependentMiniWindow(
         string language,
         bool isMiniMode,
         string expectedShow,
@@ -679,6 +691,15 @@ public sealed class DomainLogicAndApiTests
         Assert.Equal(EffectiveBackdropKind.Aero, BackdropStyleLogic.ResolveEffectiveKind("aero", isDark: true, pureBlackDark: false, micaSupported: false, acrylicSupported: true));
         Assert.Equal(EffectiveBackdropKind.Solid, BackdropStyleLogic.ResolveEffectiveKind("acrylic", isDark: true, pureBlackDark: true, micaSupported: true, acrylicSupported: true));
         Assert.Equal(EffectiveBackdropKind.Solid, BackdropStyleLogic.ResolveEffectiveKind("solid", isDark: false, pureBlackDark: false, micaSupported: true, acrylicSupported: true));
+    }
+
+    [Fact]
+    public void BackdropStyleLogic_ClearGlassUsesIndependentCapabilityAndRespectsOpaqueFallback()
+    {
+        Assert.Equal(EffectiveBackdropKind.Aero, BackdropStyleLogic.ResolveEffectiveKind("aero", true, false, false, false, transparentSupported: true));
+        Assert.Equal(EffectiveBackdropKind.Solid, BackdropStyleLogic.ResolveEffectiveKind("aero", true, false, true, true, transparentSupported: false));
+        Assert.Equal(EffectiveBackdropKind.Solid, BackdropStyleLogic.ResolveEffectiveKind("aero", true, true, true, true, transparentSupported: true));
+        Assert.Equal(EffectiveBackdropKind.NativeOriginal, BackdropStyleLogic.ResolveEffectiveKind("auto", true, false, false, true, transparentSupported: false));
     }
 
     [Fact]

@@ -36,19 +36,19 @@ public sealed partial class MainWindow : Window
     private bool _isClosingPromptOpen;
     private bool _onboardingAutoChecked;
     private bool _isAlwaysOnTop;
-    private bool _isMiniMode;
-    private Windows.Graphics.RectInt32? _savedNormalBounds;
     private TrayIconManager? _trayIcon;
     private ClipboardWatcherService? _clipboardWatcher;
     private BorderlessWindowChromeHelper? _win10ChromeHelper;
     private bool _allowNoticeClose;
     private long _noticeVisibilityToken;
     private bool _startupPlayed;
-    private bool _startupStarting;
-    private FrameworkElement? _startupPane;
+    private bool _miniLaunchRestored;
+    private SplashTransition? _splash;
 #if PERFORMANCE_PROBE
     internal int StartupPlayCount { get; private set; }
     internal long StartupAnimationStartedClock { get; private set; }
+    internal Task SplashCompletion => _splash?.Completion ?? Task.CompletedTask;
+    internal bool SplashRemoved => !RootGrid.Children.Contains(StartupSplash) || StartupSplash.Visibility == Visibility.Collapsed;
 #endif
 
     public MainWindow(bool startInTray = false)
@@ -82,24 +82,17 @@ public sealed partial class MainWindow : Window
         }
 
         var localState = AppServices.Current.LocalState.Current;
+        AppServices.Current.AttachMainWindow(this, !startInTray);
         ApplyCurrentTheme();
         SetAlwaysOnTop(localState.IsAlwaysOnTop, save: false);
-        if (localState.IsMiniMode)
-        {
-            ApplyMiniMode(true, save: false, captureNormalBounds: false);
-        }
 
         try
         {
             _trayIcon = new TrayIconManager(
                 () => DispatcherQueue.TryEnqueue(RestoreFromTrayOrActivate),
                 () => DispatcherQueue.TryEnqueue(() => _ = PerformFullExitAsync()),
-                () => _isMiniMode,
-                () => DispatcherQueue.TryEnqueue(() =>
-                {
-                    RestoreFromTrayOrActivate();
-                    ApplyMiniMode(!_isMiniMode, save: true, captureNormalBounds: true);
-                }),
+                () => AppServices.Current.MiniWindow is not null,
+                () => DispatcherQueue.TryEnqueue(() => AppServices.Current.ShowMiniWindow()),
                 () => (Vm.RulesVm.RulesSystemEnabled && Vm.RulesVm.ClipboardWatchEnabled, Vm.RulesVm.ClipboardPaused),
                 () => DispatcherQueue.TryEnqueue(() => _ = Vm.RulesVm.ToggleClipboardPauseAsync()));
         }
@@ -126,6 +119,7 @@ public sealed partial class MainWindow : Window
             {
                 ApplyCurrentTheme();
             }
+            _splash?.UpdateTheme();
             UpdateTitleBarControlVisuals();
         };
         Vm.ThemeAppearanceChanged += (_, _) => ApplyCurrentTheme();
@@ -150,6 +144,7 @@ public sealed partial class MainWindow : Window
             {
                 page.Loaded -= GlassReadability.PageLoaded;
                 page.Loaded += GlassReadability.PageLoaded;
+                GlassReadability.ContentShown(page);
             }
         };
         ContentFrame.Navigate(typeof(HomePage), null, new SuppressNavigationTransitionInfo());
@@ -157,21 +152,19 @@ public sealed partial class MainWindow : Window
         {
             Localized.RefreshTree(RootGrid);
             GlassReadability.Refresh(RootGrid);
-            // SplitView may realize its pane only during the first layout.
-            // Prepare that visual before submitting the initial content scene.
-            if (!_startupPlayed && !_isMiniMode && _startupPane is null)
-            {
-                _startupPane = FindStartupPane(MainNavView);
-                if (_startupPane is not null) Motion.PrepareArrival(_startupPane, .12f, 0, -10);
-            }
             UpdateTitleBarControlVisuals();
             PlayInitialEntrance();
+            if (!_miniLaunchRestored)
+            {
+                _miniLaunchRestored = true;
+                if (AppServices.Current.LocalState.Current.IsMiniMode) AppServices.Current.ShowMiniWindow();
+            }
             if (!_onboardingAutoChecked)
             {
                 _onboardingAutoChecked = true;
                 if (!startInTray && !AppServices.Current.LocalState.Current.HasCompletedOnboarding)
                 {
-                    _ = ShowOnboardingDialogAsync();
+                    _ = ShowInitialOnboardingAsync();
                 }
             }
         };
@@ -182,20 +175,13 @@ public sealed partial class MainWindow : Window
         if (startInTray)
         {
             _hiddenToTray = true;
-            Vm.SetWindowActiveOrVisible(false);
+            AppServices.Current.SetWindowVisibility(this, false);
             TrayIconManager.HideToTray(this);
         }
         else
         {
-            MainNavView.ApplyTemplate();
-            _startupPane = FindStartupPane(MainNavView);
-            Motion.PrepareArrival(AppTitleBar, .12f, 0);
-            if (!_isMiniMode)
-            {
-                if (_startupPane is not null) Motion.PrepareArrival(_startupPane, .12f, 0, -10);
-                Motion.PrepareArrival(NavIndicatorCanvas, .12f, 0, -10);
-            }
-            Motion.PrepareArrival(_isMiniMode ? MiniModeHost : ContentFrame, .10f, 24);
+            StartupIcon.Source = TitleAppIcon.Source;
+            if (Motion.Enabled) _splash = new SplashTransition(RootGrid, ShellContent, StartupSplash, StartupIcon);
         }
 
         // 先让首帧窗口完成绘制，再立即异步连接本地无头核心引擎
@@ -215,39 +201,20 @@ public sealed partial class MainWindow : Window
         {
             NativeShellHelper.SetAlwaysOnTop(this, true);
         }
-        Vm.SetWindowActiveOrVisible(true);
+        AppServices.Current.SetWindowVisibility(this, true);
     }
 
-    private static FrameworkElement? FindStartupPane(DependencyObject parent)
+    private void PlayInitialEntrance()
     {
-        if (parent is FrameworkElement { Name: "PaneContentGrid" } pane) return pane;
-        for (var i = 0; i < Microsoft.UI.Xaml.Media.VisualTreeHelper.GetChildrenCount(parent); i++)
-            if (FindStartupPane(Microsoft.UI.Xaml.Media.VisualTreeHelper.GetChild(parent, i)) is { } child) return child;
-        return null;
-    }
-
-    private async void PlayInitialEntrance()
-    {
-        if (_startupPlayed || _startupStarting || _isClosed || !AppWindow.IsVisible || !RootGrid.IsLoaded) return;
-        _startupStarting = true;
-        // Keep the prepared first frame visible while XAML commits; start content
-        // motion after the first scene submission rather than spending it in layout.
-        try { await Microsoft.UI.Xaml.Hosting.ElementCompositionPreview.GetElementVisual(RootGrid).Compositor.RequestCommitAsync(); }
-        catch { /* Fall back to the same immediate, nonblocking reveal. */ }
-        _startupStarting = false;
-        if (_isClosed || !AppWindow.IsVisible) return;
+        if (_startupPlayed || _isClosed || !AppWindow.IsVisible || !RootGrid.IsLoaded) return;
         _startupPlayed = true;
-#if PERFORMANCE_PROBE
-        StartupPlayCount++;
-        StartupAnimationStartedClock = (long)(System.Diagnostics.Stopwatch.GetTimestamp() * (10000000d / System.Diagnostics.Stopwatch.Frequency));
-#endif
-        Motion.Arrive(AppTitleBar, MotionProfile.StartupTitle, 0, initialOpacity: .12f);
-        if (!_isMiniMode)
+        _splash?.Start(() =>
         {
-            Motion.Arrive(_startupPane, MotionProfile.StartupNavigation, 0, -10, .12f, delay: 30);
-            Motion.Arrive(NavIndicatorCanvas, MotionProfile.StartupNavigation, 0, -10, .12f, delay: 30);
-        }
-        Motion.Arrive(_isMiniMode ? MiniModeHost : ContentFrame, MotionProfile.Startup, 24, initialOpacity: .10f, delay: 50);
+#if PERFORMANCE_PROBE
+            StartupPlayCount++;
+            StartupAnimationStartedClock = (long)(System.Diagnostics.Stopwatch.GetTimestamp() * (10000000d / System.Diagnostics.Stopwatch.Frequency));
+#endif
+        });
     }
 
     private async void AppWindow_Closing(AppWindow sender, AppWindowClosingEventArgs args)
@@ -263,7 +230,7 @@ public sealed partial class MainWindow : Window
             if (string.Equals(st.SavedCloseBehavior, "tray", StringComparison.OrdinalIgnoreCase))
             {
                 _hiddenToTray = true;
-                Vm.SetWindowActiveOrVisible(false);
+                AppServices.Current.SetWindowVisibility(this, false);
                 TrayIconManager.HideToTray(this);
                 return;
             }
@@ -291,7 +258,7 @@ public sealed partial class MainWindow : Window
             if (result.Decision == CloseAppDecision.MinimizeToTray)
             {
                 _hiddenToTray = true;
-                Vm.SetWindowActiveOrVisible(false);
+                AppServices.Current.SetWindowVisibility(this, false);
                 TrayIconManager.HideToTray(this);
             }
             else if (result.Decision == CloseAppDecision.Exit)
@@ -303,6 +270,12 @@ public sealed partial class MainWindow : Window
         {
             _isClosingPromptOpen = false;
         }
+    }
+
+    private async Task ShowInitialOnboardingAsync()
+    {
+        if (_splash is { } splash) await splash.Completion;
+        if (!_isClosed && AppWindow.IsVisible && AppWindow.Presenter is not OverlappedPresenter { State: OverlappedPresenterState.Minimized }) await ShowOnboardingDialogAsync();
     }
 
     private async Task ShowOnboardingDialogAsync()
@@ -352,28 +325,6 @@ public sealed partial class MainWindow : Window
     private void AppWindow_Changed(Microsoft.UI.Windowing.AppWindow sender, Microsoft.UI.Windowing.AppWindowChangedEventArgs args)
     {
         if (_isClosed) return;
-        if (args.DidSizeChange && _isMiniMode)
-        {
-            try
-            {
-                var scale = RootGrid.XamlRoot?.RasterizationScale ?? 1.0;
-                if (scale > 0 && sender.Size.Width > 200 && sender.Size.Height > 200)
-                {
-                    var dipW = (int)Math.Round(sender.Size.Width / scale);
-                    var dipH = (int)Math.Round(sender.Size.Height / scale);
-                    if (dipW >= 320 && dipW <= 760 && dipH >= 400 && dipH <= 1080)
-                    {
-                        var st = AppServices.Current.LocalState;
-                        st.Current.MiniWindowWidth = dipW;
-                        st.Current.MiniWindowHeight = dipH;
-                        st.SaveDeferred(500);
-                    }
-                }
-            }
-            catch
-            {
-            }
-        }
         if (args.DidPresenterChange || args.DidVisibilityChange)
         {
             var isMinimized = sender.Presenter is Microsoft.UI.Windowing.OverlappedPresenter op
@@ -383,13 +334,16 @@ public sealed partial class MainWindow : Window
                 _hiddenToTray = false;
                 PlayInitialEntrance();
             }
-            Vm.SetWindowActiveOrVisible(sender.IsVisible && !isMinimized && !_hiddenToTray);
+            var visible = sender.IsVisible && !isMinimized && !_hiddenToTray;
+            if (!visible) _splash?.Finish();
+            AppServices.Current.SetWindowVisibility(this, visible);
         }
     }
 
     private void MainWindow_Closed(object sender, WindowEventArgs args)
     {
         _isClosed = true;
+        _splash?.Dispose();
         Vm.PropertyChanged -= NoticeStateChanged;
         GlobalNotice.UnregisterPropertyChangedCallback(UIElement.VisibilityProperty, _noticeVisibilityToken);
         AppWindow.Changed -= AppWindow_Changed;
@@ -498,20 +452,20 @@ public sealed partial class MainWindow : Window
 
     private void RootGrid_SizeChanged(object sender, SizeChangedEventArgs e)
     {
-        var compact = _isMiniMode || e.NewSize.Width < 580;
+        var compact = e.NewSize.Width < 580;
         TitleAppNameText.Visibility = e.NewSize.Width < 330 ? Visibility.Collapsed : Visibility.Visible;
-        TitleBadge.Visibility = (_isMiniMode || compact) ? Visibility.Collapsed : Visibility.Visible;
-        TitleMiniBadge.Visibility = (_isMiniMode && e.NewSize.Width >= 360) ? Visibility.Visible : Visibility.Collapsed;
+        TitleBadge.Visibility = compact ? Visibility.Collapsed : Visibility.Visible;
+        TitleMiniBadge.Visibility = Visibility.Collapsed;
 
         if (_win10ChromeHelper is not null)
         {
             AppTitleBar.Padding = compact ? new Thickness(12, 0, 0, 0) : new Thickness(14, 0, 0, 0);
-            if (!_isMiniMode) ScheduleNavPillUpdate(animate: false);
+            ScheduleNavPillUpdate(animate: false);
             return;
         }
 
         // 动态按真实标题栏系统按钮右留白计算内边距，避免高 DPI 窄窗口溢出到关闭/最大化按钮下方
-        double rightInset = _isMiniMode ? 96 : 148;
+        double rightInset = 148;
         try
         {
             if (Microsoft.UI.Windowing.AppWindowTitleBar.IsCustomizationSupported())
@@ -519,7 +473,7 @@ public sealed partial class MainWindow : Window
                 var scale = RootGrid.XamlRoot?.RasterizationScale ?? 1.0;
                 if (scale > 0 && AppWindow.TitleBar.RightInset > 0)
                 {
-                    rightInset = Math.Max(_isMiniMode ? 94 : 142, Math.Ceiling(AppWindow.TitleBar.RightInset / scale) + 6);
+                    rightInset = Math.Max(142, Math.Ceiling(AppWindow.TitleBar.RightInset / scale) + 6);
                 }
             }
         }
@@ -530,7 +484,7 @@ public sealed partial class MainWindow : Window
         AppTitleBar.Padding = compact
             ? new Thickness(12, 0, rightInset, 0)
             : new Thickness(14, 0, Math.Max(148, rightInset), 0);
-        if (!_isMiniMode) ScheduleNavPillUpdate(animate: false);
+        ScheduleNavPillUpdate(animate: false);
     }
 
     private void MainNavView_DisplayModeChanged(NavigationView sender, NavigationViewDisplayModeChangedEventArgs args)
@@ -729,109 +683,7 @@ public sealed partial class MainWindow : Window
         UpdateTitleBarControlVisuals();
     }
 
-    private void ApplyMiniMode(bool mini, bool save, bool captureNormalBounds)
-    {
-        if (_isMiniMode == mini && !(!captureNormalBounds && mini))
-        {
-            UpdateTitleBarControlVisuals();
-            return;
-        }
-
-        if (mini)
-        {
-            if (captureNormalBounds)
-            {
-                if (_win10ChromeHelper is not null && _win10ChromeHelper.IsMaximized)
-                {
-                    _win10ChromeHelper.ToggleMaximizeRestore();
-                }
-                else if (AppWindow.Presenter is OverlappedPresenter op && op.State == OverlappedPresenterState.Maximized)
-                {
-                    op.Restore();
-                }
-
-                if (AppWindow.Size.Width >= 560 && AppWindow.Size.Height >= 440)
-                {
-                    _savedNormalBounds = new Windows.Graphics.RectInt32(
-                        AppWindow.Position.X,
-                        AppWindow.Position.Y,
-                        AppWindow.Size.Width,
-                        AppWindow.Size.Height);
-                }
-            }
-
-            // 切换小窗时将首页已输入文本带入小窗
-            if (string.IsNullOrWhiteSpace(Vm.MiniVm.InputUrl) && !string.IsNullOrWhiteSpace(Vm.HomeVm.InputUrl))
-            {
-                Vm.MiniVm.InputUrl = Vm.HomeVm.InputUrl;
-            }
-
-            _isMiniMode = true;
-            MainNavigationHost.Visibility = Visibility.Collapsed;
-            MiniModeHost.Visibility = Visibility.Visible;
-            if (_win10ChromeHelper is not null)
-            {
-                _win10ChromeHelper.ConfigureBoundsLimits(340, 440, allowMaximize: false);
-                Win10MaxBtn.Visibility = Visibility.Collapsed;
-            }
-            else if (AppWindow.Presenter is OverlappedPresenter opWin11)
-            {
-                opWin11.IsMaximizable = false;
-            }
-
-            var st = AppServices.Current.LocalState.Current;
-            NativeShellHelper.ResizeWindowInDips(this, st.MiniWindowWidth, st.MiniWindowHeight);
-        }
-        else
-        {
-            // 返回标准窗口时保留小窗当前输入的链接
-            if (!string.IsNullOrWhiteSpace(Vm.MiniVm.InputUrl))
-            {
-                Vm.HomeVm.InputUrl = Vm.MiniVm.InputUrl;
-            }
-
-            _isMiniMode = false;
-            MiniModeHost.Visibility = Visibility.Collapsed;
-            MainNavigationHost.Visibility = Visibility.Visible;
-            if (_win10ChromeHelper is not null)
-            {
-                _win10ChromeHelper.ConfigureBoundsLimits(600, 480, allowMaximize: true);
-                Win10MaxBtn.Visibility = Visibility.Visible;
-            }
-            else if (AppWindow.Presenter is OverlappedPresenter opWin11)
-            {
-                opWin11.IsMaximizable = true;
-            }
-
-            if (_savedNormalBounds is { Width: >= 580, Height: >= 440 } bounds)
-            {
-                AppWindow.MoveAndResize(bounds);
-            }
-            else
-            {
-                NativeShellHelper.ResizeWindowInDips(this, 1100, 760);
-            }
-
-            ScheduleNavPillUpdate(animate: false);
-        }
-
-        if (save)
-        {
-            AppServices.Current.LocalState.Current.IsMiniMode = _isMiniMode;
-            AppServices.Current.LocalState.SaveDeferred();
-        }
-        _trayIcon?.RefreshTooltip();
-        UpdateTitleBarControlVisuals();
-    }
-
-    private void ExpandFromMiniModeToTasks()
-    {
-        if (_isMiniMode)
-        {
-            ApplyMiniMode(false, save: true, captureNormalBounds: true);
-        }
-        Vm.NavigateTo("tasks");
-    }
+    private void ExpandFromMiniModeToTasks() => AppServices.Current.ShowMainTasks();
 
     private void UpdateTitleBarControlVisuals()
     {
@@ -885,10 +737,10 @@ public sealed partial class MainWindow : Window
 
         if (TitleMiniModeBtn is not null && TitleMiniModeIcon is not null)
         {
-            TitleMiniModeIcon.Glyph = _isMiniMode ? "\uE73F" : "\uE8A7";
-            TitleMiniBadge.Visibility = (_isMiniMode && RootGrid.ActualWidth >= 360) ? Visibility.Visible : Visibility.Collapsed;
-            TitleBadge.Visibility = (_isMiniMode || RootGrid.ActualWidth < 580) ? Visibility.Collapsed : Visibility.Visible;
-            ToolTipService.SetToolTip(TitleMiniModeBtn, loc.T(_isMiniMode ? "返回标准窗口" : "进入小窗模式"));
+            TitleMiniModeIcon.Glyph = "\uE8A7";
+            TitleMiniBadge.Visibility = Visibility.Collapsed;
+            TitleBadge.Visibility = (RootGrid.ActualWidth < 580) ? Visibility.Collapsed : Visibility.Visible;
+            ToolTipService.SetToolTip(TitleMiniModeBtn, loc.T("进入小窗模式"));
         }
     }
 
@@ -905,7 +757,7 @@ public sealed partial class MainWindow : Window
 
     private void TitleMiniModeBtn_Click(object sender, RoutedEventArgs e)
     {
-        ApplyMiniMode(!_isMiniMode, save: true, captureNormalBounds: true);
+        AppServices.Current.ShowMiniWindow();
     }
 
     private void Win10MinBtn_Click(object sender, RoutedEventArgs e) => _win10ChromeHelper?.Minimize();

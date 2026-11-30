@@ -17,19 +17,65 @@ public sealed partial class MiniModePanel : UserControl
     public MiniModeViewModel Vm => AppServices.Current.MainVm.MiniVm;
 
     private bool _syncingCombos;
+    private bool _attached;
+    public event EventHandler? ParametersExpansionChanged;
 
     public MiniModePanel()
     {
         InitializeComponent();
         DataContext = Vm;
 
-        Loaded += (_, _) =>
+        Loaded += OnLoaded;
+        Unloaded += (_, _) =>
         {
-            Localized.RefreshTree(this);
-            SyncCombosFromVm();
+            Detach();
         };
+        ParametersContent.RegisterPropertyChangedCallback(UIElement.VisibilityProperty, (_, _) =>
+        {
+            if (ParametersContent.Visibility == Visibility.Collapsed) ParametersRow.Height = GridLength.Auto;
+        });
+    }
+
+    internal void Detach()
+    {
+        _attached = false;
+        AppServices.Current.Loc.LanguageChanged -= OnLanguageChanged;
+        Vm.PropertyChanged -= Vm_PropertyChanged;
+        Bindings.StopTracking();
+    }
+
+    private void OnLoaded(object sender, RoutedEventArgs args)
+    {
+        if (_attached) return;
+        Bindings.Initialize(); Bindings.Update();
+        _attached = true;
         AppServices.Current.Loc.LanguageChanged += OnLanguageChanged;
         Vm.PropertyChanged += Vm_PropertyChanged;
+        Localized.RefreshTree(this); SyncCombosFromVm();
+        ApplyParameters(false);
+        GlassReadability.Refresh(this);
+    }
+
+    private void ParametersToggle_Changed(object sender, RoutedEventArgs args)
+    {
+        if (!_attached) return;
+        Vm.IsParametersExpanded = ParametersToggle.IsChecked == true;
+        ApplyParameters(true);
+        ParametersExpansionChanged?.Invoke(this, EventArgs.Empty);
+    }
+
+    private void ApplyParameters(bool animate)
+    {
+        var expanded = Vm.IsParametersExpanded;
+        ParametersChevron.Glyph = expanded ? "\uE70E" : "\uE70D";
+        if (expanded) ParametersRow.Height = new GridLength(1, GridUnitType.Star);
+        if (animate) Motion.SetVisible(ParametersContent, expanded, 240, 4);
+        else
+        {
+            ParametersContent.Visibility = expanded ? Visibility.Visible : Visibility.Collapsed;
+            ParametersRow.Height = expanded ? new GridLength(1, GridUnitType.Star) : GridLength.Auto;
+        }
+        if (expanded) GlassReadability.ContentShown(ParametersContent);
     }
 
     private void OnLanguageChanged(object? sender, string e)

@@ -14,7 +14,7 @@ using Windows.UI;
 
 namespace OmniDownloader.WinUI.Diagnostics;
 
-internal static class BackdropProbe
+internal static partial class BackdropProbe
 {
     private static MainWindow _window = null!;
     private static Window? _underlay;
@@ -42,7 +42,7 @@ internal static class BackdropProbe
         ((FrameworkElement)_window.Content).Loaded+=(_,_)=>{if(_firstLoadedClock==0)_firstLoadedClock=Clock();};
         var hwnd=WinRT.Interop.WindowNative.GetWindowHandle(_window);
         if(Environment.GetEnvironmentVariable("OMNI_GLASS_VISUAL")=="1")PatternUnderlay(false);
-        File.WriteAllText(output+"-window.json",JsonSerializer.Serialize(new{hwnd=hwnd.ToInt64(),pid=Environment.ProcessId,constructorMs=_constructMs,metadataClock=Clock(),x=_window.AppWindow.Position.X,y=_window.AppWindow.Position.Y,width=_window.AppWindow.Size.Width,height=_window.AppWindow.Size.Height}));
+        File.WriteAllText(output+"-window.json",JsonSerializer.Serialize(new{hwnd=hwnd.ToInt64(),sceneHwnd=_underlay is null?0:WinRT.Interop.WindowNative.GetWindowHandle(_underlay).ToInt64(),pid=Environment.ProcessId,constructorMs=_constructMs,metadataClock=Clock(),x=_window.AppWindow.Position.X,y=_window.AppWindow.Position.Y,width=_window.AppWindow.Size.Width,height=_window.AppWindow.Size.Height}));
         _window.DispatcherQueue.TryEnqueue(async()=>
         {
             try
@@ -50,16 +50,17 @@ internal static class BackdropProbe
                 for(var i=0;!File.Exists(output+"-capture-armed.json");i++){if(i>250)throw new TimeoutException("Capture setup");await Task.Delay(20);}
                 if(Environment.GetEnvironmentVariable("OMNI_GLASS_VISUAL")=="1"&&_underlay is not null)
                     for(var i=0;GetForegroundWindow()!=WinRT.Interop.WindowNative.GetWindowHandle(_underlay);i++){if(i>3000)throw new TimeoutException("Owned pattern window needs foreground input before visual/startup capture");await Task.Delay(50);}
-                await Phase("startup",1,async()=>{if(Environment.GetEnvironmentVariable("OMNI_BACKDROP_TRAY")=="1")_window.RestoreFromTrayOrActivate();else _window.Activate();for(var i=0;!File.Exists(output+"-capture-ready.json");i++){if(i>200)throw new TimeoutException("Visible capture setup");await Task.Delay(5);}await Task.Delay(450);},false);
+                await Phase("startup",1,async()=>{if(Environment.GetEnvironmentVariable("OMNI_BACKDROP_TRAY")=="1")_window.RestoreFromTrayOrActivate();else _window.Activate();for(var i=0;!File.Exists(output+"-capture-ready.json");i++){if(i>200)throw new TimeoutException("Visible capture setup");await Task.Delay(5);}await Task.Delay(450);if(typeof(MainWindow).GetProperty("SplashCompletion",Instance)?.GetValue(_window) is Task splash)await splash.WaitAsync(TimeSpan.FromSeconds(3));},false);
                 if(Environment.GetEnvironmentVariable("OMNI_GLASS_VISUAL")=="1"&&Environment.GetEnvironmentVariable("OMNI_BACKDROP_STARTUP_ONLY")!="1")
                 {
-                    if(Environment.GetEnvironmentVariable("OMNI_GLASS_VIDEO_ONLY")=="1")await RunVideoAsync();
+                    if(Environment.GetEnvironmentVariable("OMNI_WINDOW_QA")=="1")await RunWindowsAsync();
+                    else if(Environment.GetEnvironmentVariable("OMNI_GLASS_VIDEO_ONLY")=="1")await RunVideoAsync();
                     else await RunVisualAsync();
                 }
                 else if(Environment.GetEnvironmentVariable("OMNI_BACKDROP_STARTUP_ONLY")!="1")await RunAsync();
                 if(Environment.GetEnvironmentVariable("OMNI_GLASS_INTERACTIVE")=="1")await HoldForNativeInputAsync();
                 var ui=new Windows.UI.ViewManagement.UISettings();
-                File.WriteAllText(output+".json",JsonSerializer.Serialize(new{label=Environment.GetEnvironmentVariable("OMNI_MOTION_LABEL"),constructorMs=_constructMs,firstLoadedClock=_firstLoadedClock,startupPanePrepared=typeof(MainWindow).GetField("_startupPane",Instance)?.GetValue(_window) is not null,startupPlayCount=typeof(MainWindow).GetProperty("StartupPlayCount",Instance)?.GetValue(_window),startupAnimationStartedClock=typeof(MainWindow).GetProperty("StartupAnimationStartedClock",Instance)?.GetValue(_window),animationsEnabled=ui.AnimationsEnabled,advancedEffectsEnabled=ui.AdvancedEffectsEnabled,phases=Phases,materials=Materials,checks=Checks},new JsonSerializerOptions{WriteIndented=true}));
+                File.WriteAllText(output+".json",JsonSerializer.Serialize(new{label=Environment.GetEnvironmentVariable("OMNI_MOTION_LABEL"),constructorMs=_constructMs,firstLoadedClock=_firstLoadedClock,splashRemoved=typeof(MainWindow).GetProperty("SplashRemoved",Instance)?.GetValue(_window),startupPlayCount=typeof(MainWindow).GetProperty("StartupPlayCount",Instance)?.GetValue(_window),startupAnimationStartedClock=typeof(MainWindow).GetProperty("StartupAnimationStartedClock",Instance)?.GetValue(_window),animationsEnabled=ui.AnimationsEnabled,advancedEffectsEnabled=ui.AdvancedEffectsEnabled,phases=Phases,materials=Materials,checks=Checks},new JsonSerializerOptions{WriteIndented=true}));
                 File.WriteAllText(output+"-capture-stop","done");_underlay?.Close();_window.Vm.PrepareShutdown();await Task.Delay(200);Environment.Exit(0);
             }
             catch(Exception error){File.WriteAllText(output+".json",JsonSerializer.Serialize(new{error=error.ToString(),phases=Phases,materials=Materials,checks=Checks}));File.WriteAllText(output+"-capture-stop","error");Environment.Exit(1);}
@@ -106,7 +107,7 @@ internal static class BackdropProbe
         foreach(var key in new[]{"NavigationViewContentBackground","NavigationViewExpandedPaneBackground","NavigationViewContentGridBorderBrush"})
             if(nav.Resources.TryGetValue(key,out var brush)&&brush is SolidColorBrush color)navColors[key]=ColorText(color.Color);
         var configuration=_window.SystemBackdrop?.GetType().BaseType?.GetField("_configuration",Instance)?.GetValue(_window.SystemBackdrop) as Microsoft.UI.Composition.SystemBackdrops.SystemBackdropConfiguration;
-        return new{style,theme,foreground=GetForegroundWindow()==WinRT.Interop.WindowNative.GetWindowHandle(_window),inputActive=configuration?.IsInputActive,connected=(_window.SystemBackdrop as SafeSystemBackdropBase)?.IsConnected,controllerType=controller?.GetType().FullName,controllerProperties=properties,backdropType=_window.SystemBackdrop?.GetType().Name,cardSurface=ColorText(((SolidColorBrush)dict["OmniCardSurfaceBrush"]).Color),cardBorder=ColorText(((SolidColorBrush)dict["OmniCardBorderBrush"]).Color),rootColor=(_window.Content as Grid)?.Background is SolidColorBrush bg?ColorText(bg.Color):null,popupSurface=dict.TryGetValue("MenuFlyoutPresenterBackground",out var popup)?popup is SolidColorBrush popupColor?ColorText(popupColor.Color):popup.GetType().Name:null,navColors};
+        return new{style,theme,foreground=GetForegroundWindow()==WinRT.Interop.WindowNative.GetWindowHandle(_window),inputActive=configuration?.IsInputActive,connected=_window.SystemBackdrop is TransparentGlassBackdrop glass?glass.IsConnected:(_window.SystemBackdrop as SafeSystemBackdropBase)?.IsConnected,controllerType=controller?.GetType().FullName,controllerProperties=properties,backdropType=_window.SystemBackdrop?.GetType().Name,cardSurface=ColorText(((SolidColorBrush)dict["OmniCardSurfaceBrush"]).Color),cardBorder=ColorText(((SolidColorBrush)dict["OmniCardBorderBrush"]).Color),rootColor=(_window.Content as Grid)?.Background is SolidColorBrush bg?ColorText(bg.Color):null,popupSurface=dict.TryGetValue("MenuFlyoutPresenterBackground",out var popup)?popup is SolidColorBrush popupColor?ColorText(popupColor.Color):popup.GetType().Name:null,navColors};
     }
 
     private static IEnumerable<TextBlock> Texts(DependencyObject parent)
@@ -120,12 +121,45 @@ internal static class BackdropProbe
     {
         var root=(FrameworkElement)_window.Content;
         var texts=Texts(root).Where(t=>t.ActualWidth>1&&t.ActualHeight>1&&!string.IsNullOrWhiteSpace(t.Text)&&t.Foreground is SolidColorBrush).ToArray();
-        var regions=texts.Select(t=>{var p=t.TransformToVisual(root).TransformPoint(new Windows.Foundation.Point());return new{text=t.Text,x=p.X,y=p.Y,width=t.ActualWidth,height=t.ActualHeight,fontSize=t.FontSize,enabled=IsEnabled(t),sourceColor=ColorText(((SolidColorBrush)t.Foreground).Color),color=ColorText((t.TextHighlighters.LastOrDefault()?.Foreground as SolidColorBrush??(SolidColorBrush)t.Foreground).Color)};}).ToArray();
+        var regions=texts.Select(t=>{var p=t.TransformToVisual(root).TransformPoint(new Windows.Foundation.Point());return new{text=t.Text,x=p.X,y=p.Y,width=t.ActualWidth,height=t.ActualHeight,fontSize=t.FontSize,inkState=GlassReadability.DiagnosticInk(t),enabled=IsEnabled(t),sourceColor=ColorText(((SolidColorBrush)t.Foreground).Color),color=ColorText((t.TextHighlighters.LastOrDefault()?.Foreground as SolidColorBrush??(SolidColorBrush)t.Foreground).Color)};}).ToArray();
         Materials.Add(new{contrastCase=name,scale=root.XamlRoot.RasterizationScale,regions});
-        var opacity=texts.Select(t=>t.Opacity).ToArray();
-        try{foreach(var text in texts)text.Opacity=0;await Task.Delay(60);await Screenshot(name+"-background");}
-        finally{for(var i=0;i<texts.Length;i++)texts[i].Opacity=opacity[i];}
+        var hidden = HideGlyphs(texts);
+        try{await Task.Delay(60);await Screenshot(name+"-background");}
+        finally{RestoreGlyphs(hidden);}
+
         await Task.Delay(60);
+    }
+
+    private sealed record HiddenGlyph(TextBlock Text, double Opacity, List<(Microsoft.UI.Xaml.Documents.TextHighlighter Range, Brush? Foreground)> Ranges);
+    private static List<HiddenGlyph> HideGlyphs(IEnumerable<TextBlock> texts)
+    {
+        var result = new List<HiddenGlyph>();
+        foreach (var text in texts)
+        {
+            var ranges = text.TextHighlighters.Select(r => (r, (Brush?)r.Foreground)).ToList();
+            result.Add(new(text, text.Opacity, ranges));
+            if (ranges.Count == 0) text.Opacity = 0;
+            else foreach (var (range, _) in ranges)
+            {
+                text.TextHighlighters.Remove(range);
+                range.Foreground = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
+                text.TextHighlighters.Add(range);
+            }
+        }
+        return result;
+    }
+    private static void RestoreGlyphs(IEnumerable<HiddenGlyph> texts)
+    {
+        foreach (var item in texts)
+        {
+            item.Text.Opacity = item.Opacity;
+            foreach (var (range, foreground) in item.Ranges)
+            {
+                item.Text.TextHighlighters.Remove(range);
+                range.Foreground = foreground;
+                item.Text.TextHighlighters.Add(range);
+            }
+        }
     }
 
     private static bool IsEnabled(DependencyObject element)
@@ -179,7 +213,7 @@ internal static class BackdropProbe
                 _window.Vm.TasksVm.UpdateFromTasks(tasks);_window.Vm.HomeVm.UpdateRecentTasks(tasks);await Task.Delay(80);
                 Materials.Add(Snapshot(style,theme));await Screenshot(theme+"-"+style);await ContrastSnapshot(theme+"-"+style);
                 Checks["actualForeground/"+theme+"/"+style]=GetForegroundWindow()==WinRT.Interop.WindowNative.GetWindowHandle(_window);
-                if(style!="solid")Checks["actualActive/"+theme+"/"+style]=GetController()?.GetType().GetProperty("State")?.GetValue(GetController())?.ToString()=="Active";
+                if(style!="solid")Checks["actualActive/"+theme+"/"+style]=_window.SystemBackdrop is TransparentGlassBackdrop { IsTransparent:true } || GetController()?.GetType().GetProperty("State")?.GetValue(GetController())?.ToString()=="Active";
                 var scroll=Find<ScrollViewer>(Control<Frame>("ContentFrame"))!;
                 scroll.ChangeView(null,Math.Min(1000,scroll.ScrollableHeight),null,true);await Task.Delay(250);
                 await Screenshot(theme+"-"+style+"-recycled");await ContrastSnapshot(theme+"-"+style+"-recycled");
@@ -198,7 +232,9 @@ internal static class BackdropProbe
                 }
                 foreach(var page in new[]{"home","batch","rules","settings"})
                 {
-                    _window.Vm.NavigateTo(page);await Task.Delay(350);await Screenshot(theme+"-"+style+"-"+page);
+                    // Allow Frame's native outgoing/entrance visuals to finish;
+                    // metadata already points to the new page during handover.
+                    _window.Vm.NavigateTo(page);await Task.Delay(700);await Screenshot(theme+"-"+style+"-"+page);
                     await ContrastSnapshot(theme+"-"+style+"-"+page);
                 }
                 if(Environment.GetEnvironmentVariable("OMNI_GLASS_EXTREMES")=="1"&&style is "acrylic" or "aero")
@@ -238,7 +274,7 @@ internal static class BackdropProbe
             Materials.Add(new{nativeDropdown=style,material=Snapshot(style,"dark")});
             Checks["nativeDropdownLatest/"+style]=_window.Vm.SettingsVm.SelectedBackdropStyle==style;
             Checks["nativeDropdownActive/"+style]=GetForegroundWindow()==WinRT.Interop.WindowNative.GetWindowHandle(_window)
-                &&(style=="solid"||GetController()?.GetType().GetProperty("State")?.GetValue(GetController())?.ToString()=="Active");
+                &&(style=="solid"||_window.SystemBackdrop is TransparentGlassBackdrop { IsTransparent:true } || GetController()?.GetType().GetProperty("State")?.GetValue(GetController())?.ToString()=="Active");
         }
         await Phase("visual-final-idle",1,()=>Task.Delay(2000),false);
     }
@@ -270,7 +306,7 @@ internal static class BackdropProbe
         var filename=Path.GetFileName(_output)+"-"+name+".png";var path=Path.Combine(Path.GetDirectoryName(_output)!,filename);
         if(File.Exists(path))File.Delete(path);
         File.WriteAllText(_output+"-capture-snapshot-request.txt",filename);
-        for(var i=0;!File.Exists(path);i++){if(i>100)throw new TimeoutException("Snapshot "+name);await Task.Delay(20);}await Task.Delay(40);
+        for(var i=0;!File.Exists(path);i++){if(i>750)throw new TimeoutException("Snapshot "+name+" (owned scene must remain unobscured)");await Task.Delay(20);}await Task.Delay(40);
     }
 
     private static async Task CheckElevatedSurfaces(string style,string theme)
@@ -291,6 +327,18 @@ internal static class BackdropProbe
     }
 
     private static void Select(string style) => _window.Vm.SettingsVm.SelectedBackdropStyle=style;
+    private static async Task WaitForBackdropAsync(string name)
+    {
+        var started=Stopwatch.GetTimestamp();
+        var layers=NativeShellHelper.ActiveBackdropTransitionCount;var colors=Motion.ActiveColorAnimationCount;
+        var before=(_window.Content as Grid)?.Background is SolidColorBrush brush?ColorText(brush.Color):null;
+        while(NativeShellHelper.ActiveBackdropTransitionCount!=0||Motion.ActiveColorAnimationCount!=0)
+        {
+            if(Stopwatch.GetElapsedTime(started).TotalMilliseconds>2000)throw new TimeoutException("Backdrop completion: "+name);
+            await Task.Delay(10);
+        }
+        Materials.Add(new { settleCase=name,waitMs=Stopwatch.GetElapsedTime(started).TotalMilliseconds,layersBefore=layers,colorsBefore=colors,rootBefore=before,rootAfter=(_window.Content as Grid)?.Background is SolidColorBrush after?ColorText(after.Color):null });
+    }
     private static async Task RunAsync()
     {
         PatternUnderlay();var tasks=Enumerable.Range(0,300).Select(i=>Item(i)).ToArray();_window.Vm.TasksVm.UpdateFromTasks(tasks);_window.Vm.HomeVm.UpdateRecentTasks(tasks);
@@ -324,12 +372,14 @@ internal static class BackdropProbe
         }
         await Phase("rapid-switch",1,async()=>{for(var i=0;i<32;i++){Select(new[]{"solid","auto","acrylic","aero"}[i%4]);await Task.Delay(30);}await Task.Delay(400);});
         Checks["latestSelectionWins"]=_window.Vm.SettingsVm.SelectedBackdropStyle=="aero";
+        await WaitForBackdropAsync("rapid-switch");
         var active=typeof(NativeShellHelper).GetProperty("ActiveBackdropTransitionCount",BindingFlags.NonPublic|BindingFlags.Static);
         if(active is not null)
         {
             Checks["temporaryLayersReleased"]=(int)active.GetValue(null)! ==0;
             Select("acrylic");await Task.Delay(380);var acrylic=_window.SystemBackdrop;Select("aero");await Task.Delay(380);
-            Checks["customControllerReused"]=ReferenceEquals(acrylic,_window.SystemBackdrop);
+            Checks["aeroUsesTransparentComposition"]=_window.SystemBackdrop is TransparentGlassBackdrop { IsTransparent:true };
+            var clear=_window.SystemBackdrop;_window.Vm.SettingsVm.SelectedTheme="light";await Task.Delay(80);Checks["aeroInstanceReusedAcrossThemes"]=ReferenceEquals(clear,_window.SystemBackdrop);_window.Vm.SettingsVm.SelectedTheme="dark";
             var motion=typeof(Motion);var preference=motion.GetMethod("SetDiagnosticPreference",BindingFlags.NonPublic|BindingFlags.Static)!;
             Select("solid");await Task.Delay(25);Select("acrylic");preference.Invoke(null,new object?[]{false});
             Checks["reducedMotionAppliesLatestImmediately"]=(int)active.GetValue(null)! ==0&&_window.SystemBackdrop is not null;
@@ -341,6 +391,7 @@ internal static class BackdropProbe
         foreach(var style in new[]{"solid","auto","acrylic","aero"})
         {
             AppServices.Current.LocalState.Current.UsePureBlackDarkMode=true;Select(style);_window.Vm.RaiseThemeChanged();await Task.Delay(380);
+            await WaitForBackdropAsync("pure-black/"+style);
             Checks["pureBlack/"+style]=_window.SystemBackdrop is null&&((Grid)_window.Content).Background is SolidColorBrush bg&&bg.Color==Microsoft.UI.Colors.Black;
         }
         AppServices.Current.LocalState.Current.UsePureBlackDarkMode=false;_window.Vm.RaiseThemeChanged();await Task.Delay(380);

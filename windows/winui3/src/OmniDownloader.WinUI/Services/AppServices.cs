@@ -15,6 +15,56 @@ public sealed class AppServices : IDisposable
     private readonly object _windowsLock = new();
     private readonly List<Window> _secondaryWindows = new();
     private volatile bool _isShuttingDown;
+    private MainWindow? _mainWindow;
+    private MiniWindow? _miniWindow;
+    private readonly Dictionary<Window, bool> _visibleWindows = new();
+    internal MiniWindow? MiniWindow => _miniWindow;
+
+    internal void AttachMainWindow(MainWindow window, bool visible)
+    {
+        _mainWindow = window;
+        SetWindowVisibility(window, visible);
+    }
+
+    internal void SetWindowVisibility(Window window, bool visible)
+    {
+        if (_isShuttingDown) return;
+        _visibleWindows[window] = visible;
+        if (ReferenceEquals(window, _mainWindow)) MainVm.SetMainWindowVisible(visible);
+        MainVm.SetWindowActiveOrVisible(_visibleWindows.Values.Any(v => v));
+    }
+
+    internal void ShowMiniWindow()
+    {
+        if (_isShuttingDown) return;
+        if (_miniWindow is null)
+        {
+            _miniWindow = new MiniWindow();
+            RegisterSecondaryWindow(_miniWindow);
+            _miniWindow.Closed += MiniWindowClosed;
+        }
+        LocalState.Current.IsMiniMode = true; LocalState.SaveDeferred();
+        _miniWindow.RestoreOrActivate();
+    }
+
+    private void MiniWindowClosed(object sender, WindowEventArgs args)
+    {
+        var window = (Window)sender;
+        window.Closed -= MiniWindowClosed;
+        _visibleWindows.Remove(window);
+        if (ReferenceEquals(_miniWindow, window)) _miniWindow = null;
+        if (!_isShuttingDown)
+        {
+            LocalState.Current.IsMiniMode = false; LocalState.SaveDeferred();
+            MainVm.SetWindowActiveOrVisible(_visibleWindows.Values.Any(v => v));
+        }
+    }
+
+    internal void ShowMainTasks()
+    {
+        _mainWindow?.RestoreFromTrayOrActivate();
+        MainVm.NavigateTo("tasks");
+    }
 
     public LocalStateService LocalState { get; }
     public OmniApiClient ApiClient { get; }
@@ -51,8 +101,16 @@ public sealed class AppServices : IDisposable
             {
                 _secondaryWindows.Add(window);
             }
+            else return;
         }
-        window.Closed += (_, _) => UnregisterSecondaryWindow(window);
+        window.Closed += SecondaryWindowClosed;
+    }
+
+    private void SecondaryWindowClosed(object sender, WindowEventArgs args)
+    {
+        var window = (Window)sender;
+        window.Closed -= SecondaryWindowClosed;
+        UnregisterSecondaryWindow(window);
     }
 
     public void UnregisterSecondaryWindow(Window window)
