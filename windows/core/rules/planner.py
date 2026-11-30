@@ -20,29 +20,29 @@ from core.rules.store import compute_dedup_key
 from engine.quality import dimension as format_dimension, score as format_score
 
 
-def resolve_quality_for_formats(
-    rule: DownloadRule,
+def select_quality_from_formats(
+    selection: QualitySelection,
     formats: List[FormatOption],
+    *,
+    fallback_strategy: str = "best_available",
+    has_target_resolution: bool = False,
 ) -> Tuple[QualitySelection, Optional[FormatOption], str, List[str]]:
     """
-    根据规则的质量策略，在可用视频流上执行严格评估或按回退策略降级选择，
-    同时返回可追溯的回退告警提示。
+    通用质量选择核心（供规则引擎与小窗自定义参数直下共用）：
+    在可用视频流上按画质上限、编码、帧率与 HDR/SDR 执行严格匹配或按回退策略降级。
     """
-    q = rule.quality
     warnings: List[str] = []
-
-    selection = QualitySelection(
-        mode="TARGET_TIER" if (q.strategy == "target_resolution" and q.resolution > 0) else "BEST_AVAILABLE",
-        maxHeight=q.resolution if (q.strategy == "target_resolution" and q.resolution > 0) else 0,
-        targetFps=q.min_fps,
-        codecPreference=q.codec,
-        container=q.container,
-        allowLowerQuality=(q.fallback != RuleFallbackStrategy.EXACT_OR_FAIL),
-        dynamicRangePreference=q.dynamic_range if q.dynamic_range in ("HDR", "SDR") else "auto",
-    )
+    target_height = int(selection.max_height or 0) if has_target_resolution else 0
+    codec = selection.codec_preference or "auto"
+    min_fps = int(selection.target_fps or 0)
+    dynamic_range = selection.dynamic_range_preference or "auto"
+    try:
+        fallback_enum = RuleFallbackStrategy(fallback_strategy)
+    except ValueError:
+        fallback_enum = RuleFallbackStrategy.BEST_AVAILABLE if selection.allow_lower_quality else RuleFallbackStrategy.EXACT_OR_FAIL
 
     if not formats:
-        return selection, None, q.fallback.value, warnings
+        return selection, None, fallback_enum.value, warnings
 
     raw_candidates: List[Dict[str, Any]] = []
     format_map: Dict[str, FormatOption] = {}
@@ -74,14 +74,14 @@ def resolve_quality_for_formats(
         strict_exact_res: bool,
     ) -> List[Dict[str, Any]]:
         out = list(cands)
-        if use_dr and q.dynamic_range in ("HDR", "SDR"):
+        if use_dr and dynamic_range in ("HDR", "SDR"):
             has_dr_meta = any(bool(str(c.get("dynamic_range") or "").strip()) for c in out)
             if has_dr_meta:
-                if q.dynamic_range == "SDR":
+                if dynamic_range == "SDR":
                     out = [c for c in out if str(c.get("dynamic_range") or "").upper() in ("", "SDR")]
                 else:
                     out = [c for c in out if str(c.get("dynamic_range") or "").upper() not in ("", "SDR")]
-        if use_codec and q.codec != "auto":
+        if use_codec and codec != "auto":
             has_codec_meta = any(bool(str(c.get("vcodec") or "").strip()) for c in out)
             if has_codec_meta:
                 aliases = {
@@ -89,35 +89,35 @@ def resolve_quality_for_formats(
                     "hev1": ("hev1", "hvc1", "hevc", "h265"),
                     "av01": ("av01", "av1"),
                     "vp9": ("vp9", "vp09"),
-                }.get(q.codec, (q.codec,))
+                }.get(codec, (codec,))
                 out = [
                     c for c in out
                     if any(str(c.get("vcodec") or "").lower().startswith(a) for a in aliases)
                 ]
-        if use_fps and q.min_fps > 0:
+        if use_fps and min_fps > 0:
             has_fps_meta = any((c.get("fps") or 0) > 0 for c in out)
             if has_fps_meta:
-                out = [c for c in out if (c.get("fps") or 0) >= q.min_fps]
-        if use_res and q.strategy == "target_resolution" and q.resolution > 0:
+                out = [c for c in out if (c.get("fps") or 0) >= min_fps]
+        if use_res and has_target_resolution and target_height > 0:
             sized = [c for c in out if format_dimension(c) > 0]
             if sized:
                 if strict_exact_res:
-                    out = [c for c in sized if format_dimension(c) == q.resolution]
+                    out = [c for c in sized if format_dimension(c) == target_height]
                 else:
-                    lower_or_eq = [c for c in sized if format_dimension(c) <= q.resolution]
+                    lower_or_eq = [c for c in sized if format_dimension(c) <= target_height]
                     out = lower_or_eq if lower_or_eq else []
         return out
 
     # 检测缺失元数据提示（即使后续命中也提前告知）
-    if q.min_fps > 0 and not any((f.fps or 0) > 0 for f in formats):
+    if min_fps > 0 and not any((f.fps or 0) > 0 for f in formats):
         warnings.append("目标平台未提供帧率元数据，已跳过最低帧率约束")
-    if q.codec != "auto" and not any(bool((f.vcodec or "").strip()) for f in formats):
+    if codec != "auto" and not any(bool((f.vcodec or "").strip()) for f in formats):
         warnings.append("目标平台未提供编码信息，已忽略编码偏好")
-    if q.dynamic_range in ("HDR", "SDR") and not any(bool((f.dynamic_range or "").strip()) for f in formats):
+    if dynamic_range in ("HDR", "SDR") and not any(bool((f.dynamic_range or "").strip()) for f in formats):
         warnings.append("目标平台未标注 HDR/SDR 动态范围，已忽略动态范围偏好")
 
     # 1. 严格匹配尝试
-    strict_res = (q.fallback == RuleFallbackStrategy.EXACT_OR_FAIL)
+    strict_res = (fallback_enum == RuleFallbackStrategy.EXACT_OR_FAIL)
     picked = _filter_step(
         raw_candidates,
         use_res=True,
@@ -127,35 +127,33 @@ def resolve_quality_for_formats(
         strict_exact_res=strict_res,
     )
     if picked:
-        # 若 target_resolution 且允许回退，优先尽量接近目标高度而不是直接全无
         best = max(picked, key=format_score)
         best_fmt = format_map[best["format_id"]]
-        if q.strategy == "target_resolution" and q.resolution > 0:
+        if has_target_resolution and target_height > 0:
             actual_h = format_dimension(best)
-            if actual_h and actual_h != q.resolution:
-                warnings.append(f"目标分辨率 {q.resolution}p 不可用，已自动选定最近清晰度 {best_fmt.resolution_label}")
+            if actual_h and actual_h != target_height:
+                warnings.append(f"目标分辨率 {target_height}p 不可用，已自动选定最近清晰度 {best_fmt.resolution_label}")
         return selection, best_fmt, "matched", warnings
 
-    if q.fallback == RuleFallbackStrategy.EXACT_OR_FAIL:
+    if fallback_enum == RuleFallbackStrategy.EXACT_OR_FAIL:
         raise ValueError("[QUALITY_UNAVAILABLE] 当前媒体未提供满足规则精确质量/编码/帧率要求的流")
 
     # 2. 按回退策略逐级优雅降级并明确提示
     steps = [
         ("fps", dict(use_res=True, use_codec=True, use_fps=False, use_dr=True, strict_exact_res=False), "未命中帧率要求，已放宽帧率限制"),
         ("dynamic_range", dict(use_res=True, use_codec=True, use_fps=False, use_dr=False, strict_exact_res=False), "未命中 HDR/SDR 要求，已放宽动态范围限制"),
-        ("codec", dict(use_res=True, use_codec=False, use_fps=False, use_dr=False, strict_exact_res=False), f"未命中首选编码 {q.codec}，已回退到通用编码"),
+        ("codec", dict(use_res=True, use_codec=False, use_fps=False, use_dr=False, strict_exact_res=False), f"未命中首选编码 {codec}，已回退到通用编码"),
         ("resolution", dict(use_res=False, use_codec=False, use_fps=False, use_dr=False, strict_exact_res=False), "未命中目标分辨率上限，已按回退策略自动适配可用画质"),
     ]
 
     for field_name, kwargs, note in steps:
         cand = _filter_step(raw_candidates, **kwargs)
         if cand:
-            if field_name == "resolution" and q.fallback == RuleFallbackStrategy.CLOSEST_LOWER and q.resolution > 0:
-                below = [c for c in cand if 0 < format_dimension(c) <= q.resolution]
+            if field_name == "resolution" and fallback_enum == RuleFallbackStrategy.CLOSEST_LOWER and target_height > 0:
+                below = [c for c in cand if 0 < format_dimension(c) <= target_height]
                 if below:
                     cand = below
                 else:
-                    # 无更低分辨率时取最低可访问分辨率，避免失控下载超高规格
                     sized = [c for c in cand if format_dimension(c) > 0]
                     if sized:
                         best = min(sized, key=format_score)
@@ -195,6 +193,33 @@ def resolve_quality_for_formats(
         }
     )
     return selection, best_fmt, "fallback", warnings
+
+
+def resolve_quality_for_formats(
+    rule: DownloadRule,
+    formats: List[FormatOption],
+) -> Tuple[QualitySelection, Optional[FormatOption], str, List[str]]:
+    """
+    根据规则的质量策略，在可用视频流上执行严格评估或按回退策略降级选择，
+    同时返回可追溯的回退告警提示。
+    """
+    q = rule.quality
+    has_target = q.strategy == "target_resolution" and q.resolution > 0
+    selection = QualitySelection(
+        mode="TARGET_TIER" if has_target else "BEST_AVAILABLE",
+        maxHeight=q.resolution if has_target else 0,
+        targetFps=q.min_fps,
+        codecPreference=q.codec,
+        container=q.container,
+        allowLowerQuality=(q.fallback != RuleFallbackStrategy.EXACT_OR_FAIL),
+        dynamicRangePreference=q.dynamic_range if q.dynamic_range in ("HDR", "SDR") else "auto",
+    )
+    return select_quality_from_formats(
+        selection,
+        formats,
+        fallback_strategy=q.fallback.value,
+        has_target_resolution=has_target,
+    )
 
 
 def render_template_string(template: str, variables: Dict[str, str], *, is_filename: bool = False) -> str:

@@ -98,7 +98,7 @@ public sealed partial class HomeViewModel : ObservableObject
     private readonly AppServices _services;
     private readonly MainViewModel _main;
     private CancellationTokenSource? _analyzeCts;
-    private List<DownloadTask> _recentSourceTasks = new();
+    private readonly RecentTaskIndex _recentSourceTasks = new();
 
     private string _inputUrl = string.Empty;
     private bool _isAnalyzing;
@@ -196,34 +196,13 @@ public sealed partial class HomeViewModel : ObservableObject
 
     public void UpdateRecentTasks(IReadOnlyList<DownloadTask> allTasks)
     {
-        _recentSourceTasks = allTasks.ToList();
+        _recentSourceTasks.Reset(allTasks);
         SyncRecentTasksCore();
     }
 
     public void ApplySingleRecentTaskUpdate(DownloadTask task)
     {
-        var idx = _recentSourceTasks.FindIndex(t => string.Equals(t.Id, task.Id, StringComparison.Ordinal));
-        if (idx >= 0)
-        {
-            var prev = _recentSourceTasks[idx];
-            _recentSourceTasks[idx] = task;
-            if (string.Equals(prev.Status, task.Status, StringComparison.Ordinal) &&
-                task.Status is "DOWNLOADING" or "PROCESSING")
-            {
-                foreach (var item in RecentTasks)
-                {
-                    if (string.Equals(item.Task.Id, task.Id, StringComparison.Ordinal))
-                    {
-                        item.UpdateFrom(task);
-                        return;
-                    }
-                }
-            }
-        }
-        else
-        {
-            _recentSourceTasks.Insert(0, task);
-        }
+        _recentSourceTasks.Update(task);
         SyncRecentTasksCore();
     }
 
@@ -231,14 +210,13 @@ public sealed partial class HomeViewModel : ObservableObject
 
     private void SyncRecentTasksCore()
     {
-        var active = _recentSourceTasks.Where(t => t.Status is "DOWNLOADING" or "PROCESSING" or "PENDING").Take(2).ToList();
-        var shown = active.Count > 0 ? active : _recentSourceTasks.Take(2).ToList();
+        var shown = _recentSourceTasks.Recent();
 
-        var sameOrder = RecentTasks.Count == shown.Count &&
-                        Enumerable.Range(0, shown.Count).All(i => string.Equals(RecentTasks[i].Task.Id, shown[i].Id, StringComparison.Ordinal));
+        var sameOrder = RecentTasks.Count == shown.Length &&
+                        Enumerable.Range(0, shown.Length).All(i => string.Equals(RecentTasks[i].Task.Id, shown[i].Id, StringComparison.Ordinal));
         if (sameOrder)
         {
-            for (var i = 0; i < shown.Count; i++)
+            for (var i = 0; i < shown.Length; i++)
             {
                 RecentTasks[i].UpdateFrom(shown[i]);
             }

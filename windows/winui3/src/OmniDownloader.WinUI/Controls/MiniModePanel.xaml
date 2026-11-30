@@ -1,0 +1,250 @@
+<UserControl
+    x:Class="OmniDownloader.WinUI.Controls.MiniModePanel"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:locui="using:OmniDownloader.WinUI.Helpers"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    HorizontalContentAlignment="Stretch"
+    VerticalContentAlignment="Stretch">
+
+    <!-- 小窗模式紧凑布局：输入框 -> 右侧下载键 -> 自定义下载参数主卡 -> 精简状态栏 -->
+    <Grid Padding="14,6,14,14" RowSpacing="10">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+
+        <!-- 1. 顶部输入框 -->
+        <Grid Grid.Row="0">
+            <TextBox
+                x:Name="MiniUrlInputBox"
+                Text="{x:Bind Vm.InputUrl, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                locui:Localized.PlaceholderText="粘贴视频、图文链接或分享文本..."
+                TextWrapping="Wrap"
+                AcceptsReturn="False"
+                MinHeight="64"
+                MaxHeight="88"
+                Padding="12,9,44,9"
+                ScrollViewer.VerticalScrollBarVisibility="Auto"
+                KeyDown="MiniUrlInputBox_KeyDown" />
+
+            <Button
+                Width="32"
+                Height="32"
+                Padding="0"
+                Margin="0,6,6,0"
+                HorizontalAlignment="Right"
+                VerticalAlignment="Top"
+                ToolTipService.ToolTip="{x:Bind Vm.InlineActionToolTip, Mode=OneWay}"
+                Command="{x:Bind Vm.InlinePasteOrClearCommand}">
+                <FontIcon Glyph="{x:Bind Vm.InlineActionGlyph, Mode=OneWay}" FontSize="13" />
+            </Button>
+        </Grid>
+
+        <!-- 2. 紧随输入框下方的下载键行（右对齐突出操作） -->
+        <Grid Grid.Row="1" ColumnSpacing="10">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+
+            <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                <ProgressRing
+                    Width="16"
+                    Height="16"
+                    IsActive="{x:Bind Vm.IsSubmitting, Mode=OneWay}"
+                    Visibility="{x:Bind Vm.IsSubmitting, Mode=OneWay, Converter={StaticResource BoolToVis}}" />
+                <TextBlock
+                    locui:Localized.Text="自定义参数直下"
+                    Style="{StaticResource CaptionTextBlockStyle}"
+                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                    VerticalAlignment="Center"
+                    TextTrimming="CharacterEllipsis" />
+            </StackPanel>
+
+            <Button
+                Grid.Column="1"
+                MinWidth="112"
+                Style="{StaticResource AccentButtonStyle}"
+                IsEnabled="{x:Bind Vm.CanSubmit, Mode=OneWay}"
+                Command="{x:Bind Vm.SubmitQuickDownloadCommand}">
+                <StackPanel Orientation="Horizontal" Spacing="6">
+                    <FontIcon Glyph="&#xE896;" FontSize="14" />
+                    <TextBlock Text="{x:Bind Vm.DownloadButtonText, Mode=OneWay}" />
+                </StackPanel>
+            </Button>
+        </Grid>
+
+        <!-- 3. 自定义下载参数主区 -->
+        <Border Grid.Row="2" Style="{StaticResource OmniCardBorderStyle}" Padding="14,12">
+            <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="0,0,4,0">
+                <StackPanel Spacing="10">
+                    <Grid>
+                        <TextBlock
+                            locui:Localized.Text="自定义下载参数"
+                            Style="{StaticResource BodyStrongTextBlockStyle}"
+                            VerticalAlignment="Center" />
+                        <HyperlinkButton
+                            HorizontalAlignment="Right"
+                            Padding="6,2"
+                            Command="{x:Bind Vm.ResetDefaultPreferencesCommand}">
+                            <TextBlock locui:Localized.Text="恢复默认" Style="{StaticResource CaptionTextBlockStyle}" />
+                        </HyperlinkButton>
+                    </Grid>
+
+                    <!-- 下载类型 -->
+                    <ComboBox
+                        x:Name="MiniDownloadTypeCombo"
+                        HorizontalAlignment="Stretch"
+                        locui:Localized.Header="下载类型"
+                        SelectionChanged="MiniDownloadTypeCombo_SelectionChanged">
+                        <ComboBoxItem locui:Localized.Content="音视频合并 (默认)" Tag="VIDEO_WITH_AUDIO" />
+                        <ComboBoxItem locui:Localized.Content="仅纯画面视频" Tag="VIDEO_ONLY" />
+                        <ComboBoxItem locui:Localized.Content="提取纯音频" Tag="AUDIO_ONLY" />
+                        <ComboBoxItem locui:Localized.Content="高清原图" Tag="IMAGE" />
+                        <ComboBoxItem locui:Localized.Content="图文打包 (ZIP)" Tag="IMAGE_ZIP" />
+                        <ComboBoxItem locui:Localized.Content="动图 (GIF)" Tag="GIF" />
+                        <ComboBoxItem locui:Localized.Content="保存高清封面" Tag="COVER" />
+                    </ComboBox>
+
+                    <!-- 视频分辨率、编码、容器与策略参数 -->
+                    <StackPanel Spacing="10" Visibility="{x:Bind Vm.ShowVideoQualityOptions, Mode=OneWay}">
+                        <ComboBox
+                            x:Name="MiniResolutionCombo"
+                            HorizontalAlignment="Stretch"
+                            locui:Localized.Header="画质上限"
+                            SelectionChanged="MiniResolutionCombo_SelectionChanged">
+                            <ComboBoxItem locui:Localized.Content="最高可用画质" Tag="0" />
+                            <ComboBoxItem locui:Localized.Content="4K 超清 (2160p)" Tag="2160" />
+                            <ComboBoxItem locui:Localized.Content="2K 超清 (1440p)" Tag="1440" />
+                            <ComboBoxItem locui:Localized.Content="1080p 全高清" Tag="1080" />
+                            <ComboBoxItem locui:Localized.Content="720p 高清" Tag="720" />
+                            <ComboBoxItem locui:Localized.Content="480p 标清" Tag="480" />
+                        </ComboBox>
+
+                        <Grid ColumnSpacing="8">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+
+                            <ComboBox
+                                x:Name="MiniCodecCombo"
+                                Grid.Column="0"
+                                HorizontalAlignment="Stretch"
+                                locui:Localized.Header="视频编码"
+                                SelectionChanged="MiniCodecCombo_SelectionChanged">
+                                <ComboBoxItem locui:Localized.Content="自动最佳" Tag="auto" />
+                                <ComboBoxItem Content="H.264 (AVC)" Tag="avc1" />
+                                <ComboBoxItem Content="H.265 (HEVC)" Tag="hev1" />
+                                <ComboBoxItem Content="AV1" Tag="av01" />
+                                <ComboBoxItem Content="VP9" Tag="vp9" />
+                            </ComboBox>
+
+                            <ComboBox
+                                x:Name="MiniContainerCombo"
+                                Grid.Column="1"
+                                HorizontalAlignment="Stretch"
+                                locui:Localized.Header="输出容器"
+                                SelectionChanged="MiniContainerCombo_SelectionChanged">
+                                <ComboBoxItem Content="MP4" Tag="mp4" />
+                                <ComboBoxItem Content="MKV" Tag="mkv" />
+                                <ComboBoxItem Content="WebM" Tag="webm" />
+                                <ComboBoxItem Content="MOV" Tag="mov" />
+                            </ComboBox>
+                        </Grid>
+
+                        <Grid ColumnSpacing="8">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+
+                            <ComboBox
+                                x:Name="MiniDynamicRangeCombo"
+                                Grid.Column="0"
+                                HorizontalAlignment="Stretch"
+                                locui:Localized.Header="动态范围"
+                                SelectionChanged="MiniDynamicRangeCombo_SelectionChanged">
+                                <ComboBoxItem locui:Localized.Content="自动" Tag="auto" />
+                                <ComboBoxItem locui:Localized.Content="HDR 优先" Tag="HDR" />
+                                <ComboBoxItem locui:Localized.Content="SDR 兼容" Tag="SDR" />
+                            </ComboBox>
+
+                            <ComboBox
+                                x:Name="MiniFallbackCombo"
+                                Grid.Column="1"
+                                HorizontalAlignment="Stretch"
+                                locui:Localized.Header="回退策略"
+                                SelectionChanged="MiniFallbackCombo_SelectionChanged">
+                                <ComboBoxItem locui:Localized.Content="向下兼容" Tag="lower" />
+                                <ComboBoxItem locui:Localized.Content="严格匹配" Tag="exact" />
+                            </ComboBox>
+                        </Grid>
+                    </StackPanel>
+
+                    <!-- 纯音频输出格式 -->
+                    <ComboBox
+                        x:Name="MiniAudioFormatCombo"
+                        HorizontalAlignment="Stretch"
+                        locui:Localized.Header="音频格式"
+                        Visibility="{x:Bind Vm.ShowAudioFormatOptions, Mode=OneWay}"
+                        SelectionChanged="MiniAudioFormatCombo_SelectionChanged">
+                        <ComboBoxItem Content="MP3" Tag="mp3" />
+                        <ComboBoxItem Content="M4A" Tag="m4a" />
+                        <ComboBoxItem locui:Localized.Content="FLAC (无损)" Tag="flac" />
+                        <ComboBoxItem Content="OPUS" Tag="opus" />
+                    </ComboBox>
+
+                    <!-- 下载规则协同开关 -->
+                    <ToggleSwitch
+                        locui:Localized.Header="优先匹配下载规则"
+                        locui:Localized.OffContent="直接按上方自定义参数下载"
+                        locui:Localized.OnContent="命中已启用规则时优先按规则"
+                        IsOn="{x:Bind Vm.UseRulesIfMatched, Mode=TwoWay}" />
+                </StackPanel>
+            </ScrollViewer>
+        </Border>
+
+        <!-- 4. 精简状态反馈与快捷跳转底部栏 -->
+        <StackPanel Grid.Row="3" Spacing="6">
+            <ProgressBar
+                Maximum="100"
+                Value="{x:Bind Vm.TrackedTaskProgress, Mode=OneWay}"
+                Visibility="{x:Bind Vm.IsTrackedTaskActive, Mode=OneWay, Converter={StaticResource BoolToVis}}" />
+
+            <Grid ColumnSpacing="8">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+
+                <TextBlock
+                    x:Name="MiniStatusText"
+                    Grid.Column="0"
+                    Text="{x:Bind Vm.StatusMessage, Mode=OneWay}"
+                    Style="{StaticResource CaptionTextBlockStyle}"
+                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                    VerticalAlignment="Center"
+                    TextTrimming="CharacterEllipsis" />
+
+                <Button
+                    Grid.Column="1"
+                    Padding="8,4"
+                    locui:Localized.ToolTip="打开保存目录"
+                    Command="{x:Bind Vm.OpenDownloadFolderCommand}">
+                    <FontIcon Glyph="&#xE8B7;" FontSize="13" />
+                </Button>
+
+                <Button
+                    Grid.Column="2"
+                    Padding="10,4"
+                    Command="{x:Bind Vm.ExpandToTasksCommand}">
+                    <TextBlock locui:Localized.Text="查看任务" Style="{StaticResource CaptionTextBlockStyle}" />
+                </Button>
+            </Grid>
+        </StackPanel>
+    </Grid>
+</UserControl>

@@ -69,12 +69,10 @@
                         Description="{x:Bind Vm.BackdropStyleDescription, Mode=OneWay}"
                         Glyph="&#xE7F4;">
                         <ComboBox x:Name="BackdropStyleCombo" MinWidth="188" SelectionChanged="BackdropStyleCombo_SelectionChanged">
-                            <ComboBoxItem locui:Localized.Content="原生默认 (经典外观)" Tag="auto" />
-                            <ComboBoxItem locui:Localized.Content="云母材质 (Mica)" Tag="mica" />
-                            <ComboBoxItem locui:Localized.Content="云母叠加 (Mica Alt)" Tag="mica_alt" />
-                            <ComboBoxItem locui:Localized.Content="亚克力毛玻璃 (Acrylic)" Tag="acrylic" />
-                            <ComboBoxItem locui:Localized.Content="Aero 玻璃 (Aero)" Tag="aero" />
-                            <ComboBoxItem locui:Localized.Content="纯色无透明 (Solid)" Tag="solid" />
+                            <ComboBoxItem locui:Localized.Content="纯色 (Solid)" Tag="solid" />
+                            <ComboBoxItem locui:Localized.Content="原生默认 (Default)" Tag="auto" />
+                            <ComboBoxItem locui:Localized.Content="磨砂玻璃 (Acrylic)" Tag="acrylic" />
+                            <ComboBoxItem locui:Localized.Content="通透玻璃 (Aero)" Tag="aero" />
                         </ComboBox>
                     </controls:OmniSettingsCard>
 
@@ -153,7 +151,7 @@
 
                                 <Button locui:Localized.Content="自定义取色" VerticalAlignment="Center">
                                     <Button.Flyout>
-                                        <Flyout x:Name="AccentPickerFlyout" Opening="AccentPickerFlyout_Opening">
+                                        <Flyout x:Name="AccentPickerFlyout" locui:NativeShellHelper.FollowBackdrop="True" Opening="AccentPickerFlyout_Opening">
                                             <StackPanel Spacing="12">
                                                 <ColorPicker
                                                     x:Name="CustomAccentColorPicker"
@@ -457,17 +455,6 @@
 
                 <!-- 4. 二级：账号与 Cookie -->
                 <StackPanel x:Name="PanelAccounts" Spacing="12" Visibility="Collapsed">
-                    <InfoBar
-                        IsOpen="{x:Bind Vm.ShowOutdatedBackendWarning, Mode=OneWay}"
-                        IsClosable="False"
-                        Severity="Warning"
-                        locui:Localized.Title="检测到旧版后台服务"
-                        Message="{x:Bind Vm.OutdatedBackendWarningText, Mode=OneWay}">
-                        <InfoBar.ActionButton>
-                            <Button locui:Localized.Content="重连最新版核心" Command="{x:Bind Vm.ReconnectForLoginCommand}" />
-                        </InfoBar.ActionButton>
-                    </InfoBar>
-
                     <Border Style="{StaticResource OmniCardBorderStyle}">
                         <StackPanel Spacing="12">
                             <controls:WrapPanel HorizontalSpacing="8" VerticalSpacing="6">
@@ -629,17 +616,8 @@
                     </Border>
 
                     <controls:OmniSettingsCard
-                        locui:Localized.Title="开启网页服务"
-                        locui:Localized.Description="开启后可从系统托盘拉起网页版并共享后台任务；关闭后退出应用将直接结束全部关联进程与组件。"
-                        Glyph="&#xE774;">
-                        <ToggleSwitch
-                            locui:Localized.OffContent="关闭"
-                            locui:Localized.OnContent="开启"
-                            IsOn="{x:Bind Vm.EnableWebService, Mode=TwoWay}" />
-                    </controls:OmniSettingsCard>
-                    <controls:OmniSettingsCard
-                        locui:Localized.Title="网页服务随 Windows 启动"
-                        locui:Localized.Description="后台运行共享下载服务，开机不自动打开网页或客户端"
+                        locui:Localized.Title="随 Windows 开机自动启动"
+                        locui:Localized.Description="登录后静默启动桌面客户端并驻留系统托盘，随需呼出标准窗口或小窗模式"
                         Glyph="&#xE7E8;">
                         <ToggleSwitch
                             x:Name="AutoStartToggle"
@@ -647,13 +625,6 @@
                             locui:Localized.OnContent="开启"
                             IsOn="{x:Bind Vm.AutoStartWithWindows, Mode=OneWay}"
                             Toggled="AutoStartToggle_Toggled" />
-                    </controls:OmniSettingsCard>
-                    <controls:OmniSettingsCard
-                        locui:Localized.Title="精简网页版"
-                        locui:Localized.Description="下载、批量下载和任务进度与客户端共用同一服务。关闭客户端后网页下载继续运行。"
-                        Glyph="&#xE774;"
-                        Visibility="{x:Bind Vm.EnableWebService, Mode=OneWay, Converter={StaticResource BoolToVis}}">
-                        <Button locui:Localized.Content="打开网页版" Command="{x:Bind Vm.OpenWebCompanionCommand}" />
                     </controls:OmniSettingsCard>
                     <controls:OmniSettingsCard
                         locui:Localized.Title="核心下载引擎运行状态"
@@ -665,27 +636,8 @@
                     </controls:OmniSettingsCard>
 
                     <Border Style="{StaticResource OmniCardBorderStyle}">
-                        <StackPanel Spacing="10">
-                            <TextBlock locui:Localized.Text="本地引擎连接配置" Style="{StaticResource BodyStrongTextBlockStyle}" />
-                            <TextBox
-                                locui:Localized.Header="引擎服务地址"
-                                Text="{x:Bind Vm.ServiceBaseUrl, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
-                                PlaceholderText="http://127.0.0.1:58000" />
-                            <ToggleSwitch
-                                locui:Localized.Header="未检测到本地服务时自动伴随启动核心引擎"
-                                locui:Localized.OffContent="仅连接已有服务"
-                                locui:Localized.OnContent="自动伴随启动"
-                                IsOn="{x:Bind Vm.AutoStartBackend, Mode=TwoWay}" />
-                            <controls:WrapPanel HorizontalSpacing="8" VerticalSpacing="8">
-                                <Button locui:Localized.Content="保存连接设置并重连" Style="{StaticResource AccentButtonStyle}" Command="{x:Bind Vm.SaveBackendConnectionCommand}" />
-                                <Button locui:Localized.Content="探测引擎组件状态" Command="{x:Bind Vm.CheckEngineDiagnosticsCommand}" />
-                            </controls:WrapPanel>
-                        </StackPanel>
-                    </Border>
-
-                    <Border Style="{StaticResource OmniCardBorderStyle}">
                         <StackPanel Spacing="8">
-                            <TextBlock locui:Localized.Text="应用与引擎更新检查" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                            <TextBlock locui:Localized.Text="核心引擎维护与版本更新" Style="{StaticResource BodyStrongTextBlockStyle}" />
                             <TextBlock
                                 Text="{x:Bind Vm.UpdateStatusText, Mode=OneWay}"
                                 Visibility="{x:Bind Vm.UpdateStatusText, Mode=OneWay, Converter={StaticResource StrToVis}}"
@@ -693,6 +645,8 @@
                                 Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                                 TextWrapping="WrapWholeWords" />
                             <controls:WrapPanel HorizontalSpacing="8" VerticalSpacing="8">
+                                <Button locui:Localized.Content="重新启动核心引擎" Style="{StaticResource AccentButtonStyle}" Command="{x:Bind Vm.ReconnectCoreEngineCommand}" />
+                                <Button locui:Localized.Content="探测引擎组件状态" Command="{x:Bind Vm.CheckEngineDiagnosticsCommand}" />
                                 <Button locui:Localized.Content="检查应用更新" Command="{x:Bind Vm.CheckUpdateCommand}" />
                                 <Button
                                     locui:Localized.Content="下载更新包"
@@ -736,7 +690,7 @@
 
                     <controls:OmniSettingsCard
                         locui:Localized.Title="首次使用引导"
-                        locui:Localized.Description="重新打开引导面板配置主题色、保存目录与网页服务模式"
+                        locui:Localized.Description="重新打开引导面板配置主题色、外观与保存目录"
                         Glyph="&#xE9D5;">
                         <Button locui:Localized.Content="重新打开引导" Command="{x:Bind Vm.OpenOnboardingCommand}" />
                     </controls:OmniSettingsCard>

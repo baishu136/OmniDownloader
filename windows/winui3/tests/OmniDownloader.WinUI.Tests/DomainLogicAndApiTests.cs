@@ -131,13 +131,23 @@ public sealed class DomainLogicAndApiTests
         try
         {
             var svc = new LocalStateService(tempDir);
-            svc.Current.ServiceBaseUrl = "http://127.0.0.1:59001";
+            svc.Current.IsAlwaysOnTop = true;
+            svc.Current.IsMiniMode = true;
+            svc.Current.MiniWindowWidth = 440;
+            svc.Current.MiniWindowHeight = 580;
+            svc.Current.MiniPreferences.MaxHeight = 2160;
+            svc.Current.MiniPreferences.CodecPreference = "hev1";
             svc.Current.Language = "en";
             svc.Current.BatchDraftLinks = new List<string> { "https://example.com/1", "BV1xx411c7mD" };
             svc.Save();
 
             var reloaded = new LocalStateService(tempDir);
-            Assert.Equal("http://127.0.0.1:59001", reloaded.Current.ServiceBaseUrl);
+            Assert.True(reloaded.Current.IsAlwaysOnTop);
+            Assert.True(reloaded.Current.IsMiniMode);
+            Assert.Equal(440, reloaded.Current.MiniWindowWidth);
+            Assert.Equal(580, reloaded.Current.MiniWindowHeight);
+            Assert.Equal(2160, reloaded.Current.MiniPreferences.MaxHeight);
+            Assert.Equal("hev1", reloaded.Current.MiniPreferences.CodecPreference);
             Assert.Equal("en", reloaded.Current.Language);
             Assert.Equal(2, reloaded.Current.BatchDraftLinks.Count);
         }
@@ -502,12 +512,10 @@ public sealed class DomainLogicAndApiTests
             using (var svc = new LocalStateService(tempDir))
             {
                 Assert.True(svc.Current.ShowRecentTasksOnHome);
-                Assert.True(svc.Current.EnableWebService);
                 Assert.False(svc.Current.HasCompletedOnboarding);
                 Assert.True(svc.Current.FollowDefaultDownloadDir);
 
                 svc.Current.ShowRecentTasksOnHome = false;
-                svc.Current.EnableWebService = false;
                 svc.Current.HasCompletedOnboarding = true;
                 svc.Current.FollowDefaultDownloadDir = false;
                 svc.Current.VideoDownloadDir = @"C:\Media\Videos";
@@ -520,7 +528,6 @@ public sealed class DomainLogicAndApiTests
 
             using var reloaded = new LocalStateService(tempDir);
             Assert.False(reloaded.Current.ShowRecentTasksOnHome);
-            Assert.False(reloaded.Current.EnableWebService);
             Assert.True(reloaded.Current.HasCompletedOnboarding);
             Assert.False(reloaded.Current.FollowDefaultDownloadDir);
             Assert.Equal(@"C:\Media\Videos", reloaded.Current.VideoDownloadDir);
@@ -536,34 +543,38 @@ public sealed class DomainLogicAndApiTests
     }
 
     [Theory]
-    [InlineData("zh-CN", true, "显示窗口", "拉起网页版", "退出程序")]
-    [InlineData("en", true, "Show window", "Launch web companion", "Exit")]
-    [InlineData("en", false, "Show window", null, "Exit")]
-    [InlineData("ja", false, "ウィンドウを表示", null, "終了")]
-    public void TrayMenuCatalog_HidesLaunchWebWhenWebServiceDisabled(
+    [InlineData("zh-CN", false, "显示窗口", "切换小窗模式", "退出程序")]
+    [InlineData("zh-CN", true, "显示窗口", "切换标准窗口", "退出程序")]
+    [InlineData("en", false, "Show window", "Switch to Mini Mode", "Exit")]
+    [InlineData("ja", false, "ウィンドウを表示", "ミニウィンドウに切替", "終了")]
+    public void TrayMenuCatalog_ExcludesWebLaunchAndTogglesMiniMode(
         string language,
-        bool enableWebService,
+        bool isMiniMode,
         string expectedShow,
-        string? expectedWeb,
+        string expectedMiniLabel,
         string expectedExit)
     {
         var loc = new LocalizationService();
         loc.SetLanguage(language);
-        var items = TrayMenuCatalog.BuildMenuItems(enableWebService, key => loc.T(key));
+        var items = TrayMenuCatalog.BuildMenuItems(key => loc.T(key), isMiniMode: isMiniMode);
 
         Assert.Equal(expectedShow, items.First(i => i.Action == TrayMenuAction.ShowWindow).Label);
+        Assert.Equal(expectedMiniLabel, items.First(i => i.Action == TrayMenuAction.ToggleMiniMode).Label);
         Assert.Equal(expectedExit, items.First(i => i.Action == TrayMenuAction.ExitApp).Label);
+        Assert.DoesNotContain(items, i => i.Label.Contains("网页", StringComparison.OrdinalIgnoreCase) || i.Label.Contains("web", StringComparison.OrdinalIgnoreCase));
+    }
 
-        var webItem = items.FirstOrDefault(i => i.Action == TrayMenuAction.LaunchWeb);
-        if (enableWebService)
-        {
-            Assert.NotNull(webItem);
-            Assert.Equal(expectedWeb, webItem!.Label);
-        }
-        else
-        {
-            Assert.Null(webItem);
-        }
+    [Fact]
+    public void SingleInstanceNaming_IsDeterministicAndIsolatedPerStateDir()
+    {
+        var a1 = SingleInstanceNaming.BuildLockKeys(@"C:\Temp\OmniA", @"C:\Apps\Omni\OmniDownloader_WinUI.exe");
+        var a2 = SingleInstanceNaming.BuildLockKeys(@"c:\temp\omnia\", @"c:\apps\omni\omnidownloader_winui.exe");
+        var b = SingleInstanceNaming.BuildLockKeys(@"C:\Temp\OmniB", @"C:\Apps\Omni\OmniDownloader_WinUI.exe");
+
+        Assert.Equal(a1.MutexName, a2.MutexName);
+        Assert.Equal(a1.WakeEventName, a2.WakeEventName);
+        Assert.NotEqual(a1.MutexName, b.MutexName);
+        Assert.NotEqual(a1.WakeEventName, b.WakeEventName);
     }
 
     [Fact]
@@ -657,14 +668,14 @@ public sealed class DomainLogicAndApiTests
     [Fact]
     public void BackdropStyleLogic_NormalizesAndResolvesOsFallbacksCleanly()
     {
-        Assert.Equal(BackdropStyleLogic.MicaAltKey, BackdropStyleLogic.NormalizeStyle("MicaAlt"));
+        Assert.Equal(BackdropStyleLogic.AutoKey, BackdropStyleLogic.NormalizeStyle("MicaAlt"));
         Assert.Equal(BackdropStyleLogic.AeroKey, BackdropStyleLogic.NormalizeStyle("glass"));
         Assert.Equal(BackdropStyleLogic.SolidKey, BackdropStyleLogic.NormalizeStyle("NONE"));
         Assert.Equal(BackdropStyleLogic.AutoKey, BackdropStyleLogic.NormalizeStyle("unknown"));
 
-        Assert.Equal(EffectiveBackdropKind.MicaAlt, BackdropStyleLogic.ResolveEffectiveKind("mica_alt", isDark: true, pureBlackDark: false, micaSupported: true, acrylicSupported: true));
-        Assert.Equal(EffectiveBackdropKind.WallpaperMicaAlt, BackdropStyleLogic.ResolveEffectiveKind("mica_alt", isDark: true, pureBlackDark: false, micaSupported: false, acrylicSupported: true));
-        Assert.Equal(EffectiveBackdropKind.WallpaperMica, BackdropStyleLogic.ResolveEffectiveKind("mica", isDark: false, pureBlackDark: false, micaSupported: false, acrylicSupported: true));
+        Assert.Equal(EffectiveBackdropKind.NativeOriginal, BackdropStyleLogic.ResolveEffectiveKind("mica_alt", isDark: true, pureBlackDark: false, micaSupported: true, acrylicSupported: true));
+        Assert.Equal(EffectiveBackdropKind.NativeOriginal, BackdropStyleLogic.ResolveEffectiveKind("mica_alt", isDark: true, pureBlackDark: false, micaSupported: false, acrylicSupported: true));
+        Assert.Equal(EffectiveBackdropKind.NativeOriginal, BackdropStyleLogic.ResolveEffectiveKind("mica", isDark: false, pureBlackDark: false, micaSupported: false, acrylicSupported: true));
         Assert.Equal(EffectiveBackdropKind.Aero, BackdropStyleLogic.ResolveEffectiveKind("aero", isDark: true, pureBlackDark: false, micaSupported: false, acrylicSupported: true));
         Assert.Equal(EffectiveBackdropKind.Solid, BackdropStyleLogic.ResolveEffectiveKind("acrylic", isDark: true, pureBlackDark: true, micaSupported: true, acrylicSupported: true));
         Assert.Equal(EffectiveBackdropKind.Solid, BackdropStyleLogic.ResolveEffectiveKind("solid", isDark: false, pureBlackDark: false, micaSupported: true, acrylicSupported: true));

@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Net.Sockets;
+using System.Runtime.InteropServices;
 using System.Text.RegularExpressions;
 
 namespace OmniDownloader.WinUI.Core.Services;
@@ -12,18 +13,75 @@ public enum BackendConnectionMode
 }
 
 /// <summary>
-/// 本地 Python 核心下载引擎探测与伴随生命周期管理器：
-/// 优先无冲突复用版本兼容的 OmniDownloader 服务（例如 58000 端口），
-/// 若未运行或既有的外部服务版本过低（缺少浏览器登录等 1.7.63+ 接口）且本地存在新版引擎时，
-/// 自动拉起仓库 omni_server.py（并强制统一 OMNI_STATE_DIR 共享配置与凭据）并在退出时安全清理子进程。
+/// 本地无头核心下载引擎探测与生命周期管理器：
+/// 在本地环回空闲端口静默拉起专属无头核心服务（OmniDownloader_Core.exe 或 omni_server.py --headless），
+/// 并通过 Win32 Job Object（KILL_ON_JOB_CLOSE）与父进程监听双重绑定子进程树，确保退出或异常崩溃后绝不遗留残余进程。
 /// </summary>
 public sealed class BackendProcessManager : IDisposable
 {
     public static readonly Version MinimumRequiredBackendVersion = new(1, 7, 63);
 
     private Process? _managedProcess;
-    private bool _sharedWebService;
+    private IntPtr _jobHandle;
     private readonly object _lock = new();
+
+    private const int JobObjectExtendedLimitInformation = 9;
+    private const uint JobObjectLimitKillOnJobClose = 0x00002000;
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct IoCounters
+    {
+        public ulong ReadOperationCount;
+        public ulong WriteOperationCount;
+        public ulong OtherOperationCount;
+        public ulong ReadTransferCount;
+        public ulong WriteTransferCount;
+        public ulong OtherTransferCount;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct JobObjectBasicLimitInformation
+    {
+        public long PerProcessUserTimeLimit;
+        public long PerJobUserTimeLimit;
+        public uint LimitFlags;
+        public UIntPtr MinimumWorkingSetSize;
+        public UIntPtr MaximumWorkingSetSize;
+        public uint ActiveProcessLimit;
+        public UIntPtr Affinity;
+        public uint PriorityClass;
+        public uint SchedulingClass;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct JobObjectExtendedLimitInfo
+    {
+        public JobObjectBasicLimitInformation BasicLimitInformation;
+        public IoCounters IoInfo;
+        public UIntPtr ProcessMemoryLimit;
+        public UIntPtr JobMemoryLimit;
+        public UIntPtr PeakProcessMemoryUsed;
+        public UIntPtr PeakJobMemoryUsed;
+    }
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern IntPtr CreateJobObjectW(IntPtr lpJobAttributes, string? lpName);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool SetInformationJobObject(
+        IntPtr hJob,
+        int jobObjectInfoClass,
+        ref JobObjectExtendedLimitInfo lpJobObjectInfo,
+        uint cbJobObjectInfoLength);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool AssignProcessToJobObject(IntPtr hJob, IntPtr hProcess);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool CloseHandle(IntPtr hObject);
 
     private string _statusNoteKey = string.Empty;
     private object[] _statusNoteArgs = Array.Empty<object>();
@@ -62,11 +120,37 @@ public sealed class BackendProcessManager : IDisposable
         OmniApiClient apiClient,
         string configuredBaseUrl,
         bool autoStartIfOffline,
-        CancellationToken ct = default)
+        CancellationToken ct = default,
+        bool preferDedicatedManagedEngine = false)
     {
         var targetUrl = string.IsNullOrWhiteSpace(configuredBaseUrl)
-            ? "http://127.0.0.1:58000"
+            ? "http://127.0.0.1:58100"
             : configuredBaseUrl.Trim().TrimEnd('/');
+
+        if (preferDedicatedManagedEngine && autoStartIfOffline && IsLocalLoopbackUrl(targetUrl))
+        {
+            if (HasRunningManagedProcess())
+            {
+                apiClient.UpdateBaseUrl(ActiveBaseUrl);
+                var runningProbe = await TryProbeBackendAsync(apiClient, 1000, ct).ConfigureAwait(false);
+                if (runningProbe.Reachable)
+                {
+                    Mode = BackendConnectionMode.ManagedBundledProcess;
+                    ConnectedVersion = runningProbe.Version;
+                    IsOutdatedBackend = !IsVersionAtLeast(runningProbe.Version, MinimumRequiredBackendVersion);
+                    SetStatusNote("已连接本地核心引擎");
+                    return true;
+                }
+            }
+
+            var corePort = FindAvailablePort(TryExtractPort(targetUrl, 58100));
+            var bundledCorePre = LocateSiblingCoreExe();
+            if (bundledCorePre is not null)
+                return await StartBundledCoreServerAsync(apiClient, bundledCorePre, corePort, ct).ConfigureAwait(false);
+            var devLayout = LocateServerAndPython();
+            if (devLayout is not null)
+                return await StartManagedServerAsync(apiClient, devLayout.Value, corePort, ct).ConfigureAwait(false);
+        }
 
         apiClient.UpdateBaseUrl(targetUrl);
         ActiveBaseUrl = apiClient.BaseUrl;
@@ -88,43 +172,42 @@ public sealed class BackendProcessManager : IDisposable
                 if (compatible)
                 {
                     SetStatusNote(
-                        isManaged ? "已启动本地伴随引擎 (%s)" : "已连接本机运行服务 (%s)",
+                        isManaged ? "已启动本地核心引擎" : "已连接本地运行引擎 (%s)",
                         ActiveBaseUrl);
                 }
                 else
                 {
                     SetStatusNote(
-                        "已连接旧版服务 v%s (缺少 1.7.63+ 普通浏览器登录修复)",
+                        "已连接旧版引擎 v%s (建议更新或重连本地核心)",
                         string.IsNullOrWhiteSpace(probe.Version) ? null! : probe.Version);
                 }
                 return true;
             }
 
-            // A second core would compete for the same task/configuration files.
             Mode = BackendConnectionMode.ExternalService;
             IsOutdatedBackend = true;
-            SetStatusNote("旧版共享服务 v%s 正在运行，请从托盘正常退出后重连新版", probe.Version);
+            SetStatusNote("检测到旧版引擎 v%s 正在占用端口", probe.Version);
             return true;
         }
 
         if (!autoStartIfOffline || !IsLocalLoopbackUrl(ActiveBaseUrl))
         {
             Mode = BackendConnectionMode.Disconnected;
-            SetStatusNote("未检测到运行中的本地服务");
+            SetStatusNote("未检测到运行中的本地引擎");
             return false;
         }
 
-        // 2. 自动搜寻本地 windows/omni_server.py + Python，或同级 OmniDownloader_Web.exe 并伴随启动
-        var port = FindAvailablePort(TryExtractPort(ActiveBaseUrl, 58000));
-        var bundledWeb = LocateSiblingWebExe();
-        if (bundledWeb is not null)
-            return await StartBundledWebServerAsync(apiClient, bundledWeb, port, ct).ConfigureAwait(false);
+        // 2. 启动内置独立无头核心引擎 OmniDownloader_Core.exe 或仓库 omni_server.py --headless
+        var port = FindAvailablePort(TryExtractPort(ActiveBaseUrl, 58100));
+        var bundledCore = LocateSiblingCoreExe();
+        if (bundledCore is not null)
+            return await StartBundledCoreServerAsync(apiClient, bundledCore, port, ct).ConfigureAwait(false);
         var layout = LocateServerAndPython();
         if (layout is not null)
             return await StartManagedServerAsync(apiClient, layout.Value, port, ct).ConfigureAwait(false);
 
         Mode = BackendConnectionMode.Disconnected;
-        SetStatusNote("未在本机找到 omni_server.py 或配套服务程序");
+        SetStatusNote("未在本机找到核心引擎程序或 omni_server.py");
         return false;
     }
 
@@ -163,6 +246,32 @@ public sealed class BackendProcessManager : IDisposable
         }
     }
 
+    private void BindProcessToKillOnCloseJob(Process? proc)
+    {
+        if (proc is null || !OperatingSystem.IsWindows()) return;
+        try
+        {
+            var job = CreateJobObjectW(IntPtr.Zero, null);
+            if (job == IntPtr.Zero) return;
+
+            var info = new JobObjectExtendedLimitInfo();
+            info.BasicLimitInformation.LimitFlags = JobObjectLimitKillOnJobClose;
+            var size = (uint)Marshal.SizeOf<JobObjectExtendedLimitInfo>();
+            if (SetInformationJobObject(job, JobObjectExtendedLimitInformation, ref info, size) &&
+                AssignProcessToJobObject(job, proc.Handle))
+            {
+                _jobHandle = job;
+            }
+            else
+            {
+                CloseHandle(job);
+            }
+        }
+        catch
+        {
+        }
+    }
+
     private async Task<bool> StartManagedServerAsync(
         OmniApiClient apiClient,
         (string PythonExe, string ServerScript, string WindowsDir) layout,
@@ -178,7 +287,7 @@ public sealed class BackendProcessManager : IDisposable
                 var psi = new ProcessStartInfo
                 {
                     FileName = layout.PythonExe,
-                    Arguments = $"\"{layout.ServerScript}\" --host 127.0.0.1 --port {port}",
+                    Arguments = $"\"{layout.ServerScript}\" --headless --host 127.0.0.1 --port {port} --parent-pid {Environment.ProcessId}",
                     WorkingDirectory = layout.WindowsDir,
                     CreateNoWindow = true,
                     UseShellExecute = false,
@@ -186,30 +295,31 @@ public sealed class BackendProcessManager : IDisposable
                 psi.Environment["PYTHONUTF8"] = "1";
                 psi.Environment["PYTHONIOENCODING"] = "utf-8";
                 psi.Environment["OMNI_STATE_DIR"] = stateDir;
-                _sharedWebService = false;
+                psi.Environment["OMNI_HEADLESS"] = "1";
                 _managedProcess = Process.Start(psi);
+                BindProcessToKillOnCloseJob(_managedProcess);
             }
         }
         catch (Exception ex)
         {
             Mode = BackendConnectionMode.Disconnected;
-            SetStatusNote("启动伴随 Python 服务失败 (%s)", ex.Message);
+            SetStatusNote("启动本地核心引擎失败 (%s)", ex.Message);
             return false;
         }
 
         if (!HasRunningManagedProcess() && !TryGetManagedExitCode(out _))
         {
             Mode = BackendConnectionMode.Disconnected;
-            SetStatusNote("未能拉起伴随 Python 服务进程");
+            SetStatusNote("未能拉起本地核心引擎进程");
             return false;
         }
 
         return await WaitForManagedReadyAsync(apiClient, port, ct).ConfigureAwait(false);
     }
 
-    private async Task<bool> StartBundledWebServerAsync(
+    private async Task<bool> StartBundledCoreServerAsync(
         OmniApiClient apiClient,
-        string webExePath,
+        string coreExePath,
         int port,
         CancellationToken ct)
     {
@@ -221,22 +331,23 @@ public sealed class BackendProcessManager : IDisposable
                 StopManagedProcessInternal();
                 var psi = new ProcessStartInfo
                 {
-                    FileName = webExePath,
-                    Arguments = "--silent --no-tray",
-                    WorkingDirectory = Path.GetDirectoryName(webExePath) ?? AppContext.BaseDirectory,
+                    FileName = coreExePath,
+                    Arguments = $"--host 127.0.0.1 --port {port} --parent-pid {Environment.ProcessId}",
+                    WorkingDirectory = Path.GetDirectoryName(coreExePath) ?? AppContext.BaseDirectory,
                     CreateNoWindow = true,
                     UseShellExecute = false,
                 };
                 psi.Environment["OMNI_PORT"] = port.ToString();
                 psi.Environment["OMNI_STATE_DIR"] = stateDir;
-                _sharedWebService = true;
+                psi.Environment["OMNI_HEADLESS"] = "1";
                 _managedProcess = Process.Start(psi);
+                BindProcessToKillOnCloseJob(_managedProcess);
             }
         }
         catch (Exception ex)
         {
             Mode = BackendConnectionMode.Disconnected;
-            SetStatusNote("启动内置服务程序失败 (%s)", ex.Message);
+            SetStatusNote("启动内置核心引擎失败 (%s)", ex.Message);
             return false;
         }
 
@@ -421,15 +532,15 @@ public sealed class BackendProcessManager : IDisposable
         return null;
     }
 
-    private static string? LocateSiblingWebExe()
+    private static string? LocateSiblingCoreExe()
     {
         var baseDir = new DirectoryInfo(AppContext.BaseDirectory);
         for (var depth = 0; depth < 4 && baseDir is not null; depth++, baseDir = baseDir.Parent)
         {
-            var direct = Path.Combine(baseDir.FullName, "OmniDownloader_Web.exe");
+            var direct = Path.Combine(baseDir.FullName, "OmniDownloader_Core.exe");
             if (File.Exists(direct)) return direct;
 
-            var sibling = Path.Combine(baseDir.FullName, "OmniDownloader_Web", "OmniDownloader_Web.exe");
+            var sibling = Path.Combine(baseDir.FullName, "OmniDownloader_Core", "OmniDownloader_Core.exe");
             if (File.Exists(sibling)) return sibling;
         }
         return null;
@@ -467,52 +578,74 @@ public sealed class BackendProcessManager : IDisposable
     }
 
     /// <summary>
-    /// 在桌面端关闭时按网页服务开关决定是否彻底结束关联的后台服务与全部子组件进程
+    /// 在桌面端关闭时彻底结束关联的核心引擎与全部子进程树（包含未结束的 FFmpeg 与登录浏览器实例）
     /// </summary>
-    public async Task ShutdownAllAssociatedAsync(OmniApiClient? apiClient, bool stopAssociatedBackend)
+    public async Task ShutdownAllAssociatedAsync(OmniApiClient? apiClient, bool stopAssociatedBackend = true)
     {
         if (stopAssociatedBackend && apiClient is not null)
         {
             try
             {
-                using var cts = new CancellationTokenSource(TimeSpan.FromMilliseconds(1200));
+                using var cts = new CancellationTokenSource(TimeSpan.FromMilliseconds(900));
                 await apiClient.ShutdownBackendAsync(cts.Token).ConfigureAwait(false);
             }
             catch
             {
-                // 本地服务可能尚未监听或已退出
+                // 本地引擎可能尚未监听或已退出
+            }
+
+            Process? procSnapshot;
+            lock (_lock)
+            {
+                procSnapshot = _managedProcess;
+            }
+            if (procSnapshot is not null)
+            {
+                try
+                {
+                    if (!procSnapshot.HasExited)
+                    {
+                        await Task.Run(() => procSnapshot.WaitForExit(500)).ConfigureAwait(false);
+                    }
+                }
+                catch
+                {
+                }
             }
         }
 
         lock (_lock)
         {
-            StopManagedProcessInternal(forceKillShared: stopAssociatedBackend);
-            if (stopAssociatedBackend)
-            {
-                Mode = BackendConnectionMode.Disconnected;
-            }
+            StopManagedProcessInternal();
+            Mode = BackendConnectionMode.Disconnected;
         }
     }
 
-    private void StopManagedProcessInternal(bool forceKillShared = false)
+    private void StopManagedProcessInternal()
     {
-        if (_managedProcess is null) return;
-        try
+        if (_managedProcess is not null)
         {
-            if ((forceKillShared || !_sharedWebService) && !_managedProcess.HasExited)
+            try
             {
-                _managedProcess.Kill(entireProcessTree: true);
+                if (!_managedProcess.HasExited)
+                {
+                    _managedProcess.Kill(entireProcessTree: true);
+                }
+            }
+            catch
+            {
+            }
+            finally
+            {
+                try { _managedProcess.Dispose(); } catch { }
+                _managedProcess = null;
             }
         }
-        catch
+
+        if (_jobHandle != IntPtr.Zero)
         {
-            // 进程已退出时忽略
-        }
-        finally
-        {
-            _managedProcess.Dispose();
-            _managedProcess = null;
-            _sharedWebService = false;
+            try { CloseHandle(_jobHandle); } catch { }
+            _jobHandle = IntPtr.Zero;
         }
     }
 

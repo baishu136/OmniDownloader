@@ -57,8 +57,9 @@ public sealed class BorderlessWindowChromeHelper
         BottomRight
     }
 
-    private const int MinWindowDipWidth = 600;
-    private const int MinWindowDipHeight = 480;
+    private int _minWindowDipWidth = 600;
+    private int _minWindowDipHeight = 480;
+    private bool _allowMaximize = true;
     private const uint MonitorDefaultToNearest = 0x00000002;
     private const int DwmwaNcRenderingPolicy = 2;
     private const int DwmncrpEnabled = 2;
@@ -418,8 +419,8 @@ public sealed class BorderlessWindowChromeHelper
     private void ApplyResizeDelta(int dx, int dy)
     {
         var dpiScale = _hwnd != IntPtr.Zero ? GetDpiForWindow(_hwnd) / 96.0 : 1.0;
-        var minW = (int)Math.Round(MinWindowDipWidth * Math.Max(1.0, dpiScale));
-        var minH = (int)Math.Round(MinWindowDipHeight * Math.Max(1.0, dpiScale));
+        var minW = (int)Math.Round(_minWindowDipWidth * Math.Max(1.0, dpiScale));
+        var minH = (int)Math.Round(_minWindowDipHeight * Math.Max(1.0, dpiScale));
 
         var left = _resizeStartBounds.X;
         var top = _resizeStartBounds.Y;
@@ -454,8 +455,24 @@ public sealed class BorderlessWindowChromeHelper
         }
     }
 
+    public void ConfigureBoundsLimits(int minDipWidth, int minDipHeight, bool allowMaximize)
+    {
+        _minWindowDipWidth = Math.Max(280, minDipWidth);
+        _minWindowDipHeight = Math.Max(280, minDipHeight);
+        _allowMaximize = allowMaximize;
+        if (!allowMaximize && _isCustomMaximized)
+        {
+            SetMaximizedVisualState(false);
+        }
+        if (_appWindow.Presenter is OverlappedPresenter presenter)
+        {
+            presenter.IsMaximizable = allowMaximize;
+        }
+    }
+
     public void ToggleMaximizeRestore()
     {
+        if (!_allowMaximize && !_isCustomMaximized) return;
         if (_isCustomMaximized)
         {
             var bounds = _restoredBounds;

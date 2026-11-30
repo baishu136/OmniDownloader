@@ -339,6 +339,9 @@ public sealed class OmniApiClient : IDisposable
     public Task<RuleExecuteResponse> ExecuteRulesAsync(string text, string trigger = "manual", string ruleMode = "auto", string ruleId = "", string clientSource = "winui", CancellationToken ct = default) =>
         SendJsonAsync<RuleExecuteResponse>(HttpMethod.Post, "/api/rules/execute", new { text, trigger, ruleMode, ruleId, clientSource }, ct);
 
+    public Task<QuickDownloadResponse> QuickDownloadAsync(QuickDownloadRequest req, CancellationToken ct = default) =>
+        SendJsonAsync<QuickDownloadResponse>(HttpMethod.Post, "/api/quick-download", req, ct);
+
     public Task<JsonElement> ApprovePendingRuleAsync(string confirmId, CancellationToken ct = default) =>
         SendJsonAsync<JsonElement>(HttpMethod.Post, $"/api/rules/pending/{Uri.EscapeDataString(confirmId)}/approve", null, ct);
 

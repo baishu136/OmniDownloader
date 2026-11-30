@@ -53,7 +53,7 @@ async def lifespan(application):
         pass
     try: yield
     finally:
-        await task_manager.shutdown()
+        await drain_persistence()
         from core.browser_login import browser_login
         await asyncio.to_thread(browser_login.shutdown)
 
@@ -110,6 +110,24 @@ class CreateTaskItem(BaseModel):
 
 class BatchCreateTaskRequest(BaseModel):
     tasks: List[CreateTaskItem]
+
+
+class QuickDownloadRequest(BaseModel):
+    """小窗模式一键自定义下载请求"""
+    url: str
+    download_type: DownloadType = Field(DownloadType.VIDEO_WITH_AUDIO, alias="downloadType")
+    max_height: int = Field(0, ge=0, le=8640, alias="maxHeight")
+    target_fps: int = Field(0, ge=0, le=240, alias="targetFps")
+    codec_preference: str = Field("auto", alias="codecPreference")
+    container: str = "mp4"
+    dynamic_range_preference: str = Field("auto", alias="dynamicRangePreference")
+    allow_lower_quality: bool = Field(True, alias="allowLowerQuality")
+    audio_format: AudioFormat = Field(AudioFormat.MP3, alias="audioFormat")
+    use_rules_if_matched: bool = Field(False, alias="useRulesIfMatched")
+    client_source: str = Field("winui_mini", alias="clientSource")
+
+    class Config:
+        populate_by_name = True
 
 
 class UpdateSettingsRequest(BaseModel):
@@ -604,6 +622,172 @@ async def analyze_media(req: AnalyzeRequest):
         except Exception as error:
             if index or site not in image_sites or code(getattr(error, 'detail', str(error))) not in ('NO_MEDIA', 'MEDIA_UNCONFIRMED', 'EXTRACTOR_CHANGED'):
                 raise
+
+
+@app.post("/api/quick-download")
+async def quick_download(req: QuickDownloadRequest, request: Request):
+    """小窗模式一键自定义下载：按给定参数直接解析并智能选流入队（可选优先应用下载规则）。"""
+    require_local_session_action(request)
+    from core.rules import RuleTrigger, rule_engine, rule_store
+    from core.rules.planner import select_quality_from_formats
+
+    raw_url = (req.url or "").strip()
+    if not raw_url:
+        raise HTTPException(status_code=400, detail="请输入视频链接或分享文本")
+
+    single = UrlSniffer.extract_url(raw_url)
+    target_url = single or (raw_url if re.fullmatch(r"(?i)BV[a-z0-9]{10}", raw_url) else raw_url)
+
+    warnings: List[str] = []
+    if req.use_rules_if_matched and rule_store.get_settings().rules_system_enabled:
+        active_ids = {
+            tid for tid, t in task_manager.tasks.items()
+            if t.status in (TaskStatus.PENDING, TaskStatus.DOWNLOADING, TaskStatus.PROCESSING)
+        }
+        plan = await rule_engine.evaluate_url(
+            target_url,
+            trigger=RuleTrigger.MANUAL,
+            analyze_media_fn=lambda u: analyze_media(AnalyzeRequest(url=u)),
+            rule_mode="auto",
+            active_task_ids=active_ids,
+            dry_run=False,
+            record_audit=True,
+            fallback_options={"clientSource": req.client_source or "winui_mini"},
+        )
+        if plan.get("matched"):
+            if plan.get("error"):
+                raise HTTPException(status_code=400, detail=plan["error"])
+            matched_rule = plan.get("matchedRule") or {}
+            r_id = str(matched_rule.get("id") or "")
+            r_name = str(matched_rule.get("name") or "")
+            action = str(plan.get("action") or "")
+            if action == "ignore":
+                return {"status": "ignored", "count": 0, "tasks": [], "ruleName": r_name, "warnings": [f"命中规则「{r_name}」且策略为忽略"]}
+            if action == "confirm" and (plan.get("plannedTasks") or []):
+                ctx = plan.get("context") or {}
+                planned = plan.get("plannedTasks") or []
+                pending = rule_store.add_pending_confirmation({
+                    "trigger": "manual",
+                    "url": target_url,
+                    "platform": str(ctx.get("platform") or ""),
+                    "title": str(ctx.get("title") or ""),
+                    "ruleId": r_id,
+                    "ruleName": r_name,
+                    "qualitySummary": plan.get("qualitySummary", ""),
+                    "warnings": plan.get("warnings") or [],
+                    "plannedTasks": planned,
+                    "skippedItems": plan.get("skippedItems") or [],
+                    "dedupSkipped": plan.get("dedupSkipped") or [],
+                })
+                await task_manager.broadcast_event({
+                    "type": "rule_confirm_required",
+                    "confirmation": {k: v for k, v in pending.items() if k != "plannedTasks"} | {"plannedCount": len(planned)},
+                })
+                return {"status": "confirm_required", "count": 0, "tasks": [], "ruleName": r_name, "warnings": plan.get("warnings") or []}
+            if plan.get("plannedTasks"):
+                created_ids = await _commit_rule_plan_tasks(plan, trigger="manual", url=target_url, rule_id=r_id, rule_name=r_name)
+                created_objs = [task_manager.get_task(tid).model_dump(by_alias=True) for tid in created_ids if task_manager.get_task(tid)]
+                return {"status": "queued", "count": len(created_objs), "tasks": created_objs, "ruleName": r_name, "warnings": plan.get("warnings") or []}
+            if plan.get("status") in ("dedup_skipped", "skipped"):
+                return {"status": str(plan.get("status")), "count": 0, "tasks": [], "ruleName": r_name, "warnings": ["命中规则去重策略，已跳过重复任务"]}
+
+    parsed = await analyze_media(AnalyzeRequest(url=target_url))
+    kind = parsed.get("kind", "video")
+    data = parsed.get("data")
+    task_items: List[CreateTaskItem] = []
+
+    if kind == "images" and isinstance(data, dict):
+        resources = data.get("resources") or []
+        ids = [str(r.get("id")) for r in resources if r.get("id") is not None]
+        if not ids:
+            raise HTTPException(status_code=400, detail="未从目标图文页解析出可用图片资源")
+        as_zip = req.download_type == DownloadType.IMAGE_ZIP
+        dtype = DownloadType.IMAGE_ZIP if as_zip else DownloadType.IMAGE
+        thumb = resources[0].get("url", "") if resources else ""
+        if as_zip:
+            task_items.append(CreateTaskItem(
+                url=data.get("url") or target_url,
+                title=data.get("title") or "图文打包",
+                downloadType=dtype,
+                imagePlatform=data.get("platform") or "",
+                selectedImageIds=ids,
+                thumbnailUrl=thumb,
+                author=data.get("author") or "",
+                clientSource=req.client_source or "winui_mini",
+            ))
+        else:
+            col_id = f"mini-img-{int(__import__('time').time() * 1000)}" if len(ids) > 1 else None
+            for idx, img_id in enumerate(ids, start=1):
+                task_items.append(CreateTaskItem(
+                    url=data.get("url") or target_url,
+                    title=data.get("title") or "图文",
+                    downloadType=dtype,
+                    imagePlatform=data.get("platform") or "",
+                    selectedImageIds=[img_id],
+                    thumbnailUrl=thumb,
+                    author=data.get("author") or "",
+                    collectionId=col_id,
+                    collectionTitle=data.get("title") if len(ids) > 1 else None,
+                    episodeIndex=idx if len(ids) > 1 else 0,
+                    episodeTotal=len(ids) if len(ids) > 1 else 0,
+                    clientSource=req.client_source or "winui_mini",
+                ))
+    else:
+        meta: VideoMetadata = data
+        target_media = meta.multi_media_list[0] if (not getattr(meta, "available_video_formats", None) and getattr(meta, "multi_media_list", None)) else meta
+        dtype = req.download_type
+        if dtype in (DownloadType.IMAGE, DownloadType.IMAGE_ZIP):
+            dtype = DownloadType.VIDEO_WITH_AUDIO
+            warnings.append("当前链接为视频内容，已自动切换为音视频下载")
+
+        has_target = req.max_height > 0
+        raw_sel = QualitySelection(
+            mode="TARGET_TIER" if has_target else "BEST_AVAILABLE",
+            maxHeight=req.max_height if has_target else 0,
+            targetFps=req.target_fps,
+            codecPreference=(req.codec_preference or "auto").strip().lower(),
+            container=(req.container or "mp4").strip().lower(),
+            allowLowerQuality=req.allow_lower_quality,
+            dynamicRangePreference=(req.dynamic_range_preference or "auto").strip(),
+        )
+        formats = list(getattr(target_media, "available_video_formats", None) or getattr(meta, "available_video_formats", None) or [])
+        picked_fmt = None
+        final_sel = raw_sel
+        if dtype in (DownloadType.VIDEO_WITH_AUDIO, DownloadType.VIDEO_ONLY) and formats:
+            try:
+                final_sel, picked_fmt, _, q_warns = select_quality_from_formats(
+                    raw_sel,
+                    formats,
+                    fallback_strategy="closest_lower" if req.allow_lower_quality else "exact_or_fail",
+                    has_target_resolution=has_target,
+                )
+                warnings.extend(q_warns)
+            except ValueError as exc:
+                raise HTTPException(status_code=400, detail=str(exc)) from None
+
+        res_label = picked_fmt.resolution_label if picked_fmt else (f"{req.max_height}p" if req.max_height > 0 else "best")
+        task_items.append(CreateTaskItem(
+            url=target_media.url or meta.url,
+            title=target_media.title or meta.title,
+            downloadType=dtype,
+            selectedResolution=picked_fmt.format_id if picked_fmt else res_label,
+            selectedVideoFormatId=picked_fmt.format_id if picked_fmt else "",
+            qualitySelection=final_sel,
+            mediaId=target_media.media_id or meta.media_id,
+            audioFormat=req.audio_format,
+            thumbnailUrl=target_media.thumbnail_url or meta.thumbnail_url,
+            author=target_media.author or meta.author,
+            clientSource=req.client_source or "winui_mini",
+        ))
+
+    created = await create_download_tasks(BatchCreateTaskRequest(tasks=task_items))
+    return {
+        "status": "queued",
+        "count": created["count"],
+        "tasks": created["tasks"],
+        "ruleName": "",
+        "warnings": warnings,
+    }
 
 
 async def _commit_rule_plan_tasks(
@@ -1208,17 +1392,27 @@ def get_web_dir() -> Path:
             return p3
     return CURRENT_DIR / "web"
 
-web_dir = get_web_dir()
-web_dir.mkdir(parents=True, exist_ok=True)
-static_dir = web_dir / "static"
-static_dir.mkdir(parents=True, exist_ok=True)
+def _is_headless_mode() -> bool:
+    return os.environ.get("OMNI_HEADLESS") == "1"
 
-from fastapi.staticfiles import StaticFiles
-app.mount("/static", StaticFiles(directory=str(static_dir)), name="static")
+
+if not _is_headless_mode():
+    web_dir = get_web_dir()
+    web_dir.mkdir(parents=True, exist_ok=True)
+    static_dir = web_dir / "static"
+    static_dir.mkdir(parents=True, exist_ok=True)
+
+    from fastapi.staticfiles import StaticFiles
+    app.mount("/static", StaticFiles(directory=str(static_dir)), name="static")
+else:
+    web_dir = CURRENT_DIR / "web"
+    static_dir = web_dir / "static"
 
 
 @app.get("/favicon.ico", include_in_schema=False)
 async def get_favicon():
+    if _is_headless_mode():
+        return Response(status_code=404)
     fav = static_dir / "favicon.ico"
     if not fav.exists():
         fav = web_dir / "favicon.ico"
@@ -1229,6 +1423,8 @@ async def get_favicon():
 
 @app.get("/", response_class=HTMLResponse)
 async def serve_index():
+    if _is_headless_mode():
+        return HTMLResponse("OmniDownloader Core Engine API", status_code=404)
     if not getattr(config, "enable_web_service", True):
         return HTMLResponse(
             "<h2>OmniDownloader Web Service is disabled.</h2><p>Enable Web Service in the OmniDownloader desktop Settings to access the web companion.</p>",
@@ -1247,6 +1443,40 @@ def set_shutdown_handler(handler):
     """由宿主托盘或独立运行入口注入进程退出回调，确保 /api/system/shutdown 可安全完整退出所有组件"""
     global _shutdown_handler
     _shutdown_handler = handler
+
+
+def start_parent_watchdog(parent_pid: int, on_parent_exit):
+    """零轮询监控父进程句柄：父进程退出或异常终止后立即回收浏览器与子进程并退出"""
+    if parent_pid <= 0:
+        return
+    import threading
+
+    def _watch():
+        if os.name == "nt":
+            try:
+                import ctypes
+                k32 = ctypes.windll.kernel32
+                handle = k32.OpenProcess(0x00100000, False, int(parent_pid))
+                if handle:
+                    try:
+                        k32.WaitForSingleObject(handle, 0xFFFFFFFF)
+                    finally:
+                        k32.CloseHandle(handle)
+                    on_parent_exit()
+                    return
+            except Exception:
+                pass
+        import time
+        while True:
+            try:
+                os.kill(int(parent_pid), 0)
+            except OSError:
+                on_parent_exit()
+                return
+            time.sleep(1.0)
+
+    t = threading.Thread(target=_watch, name="omni-parent-watchdog", daemon=True)
+    t.start()
 
 
 def start_server(host: str = "127.0.0.1", port: int = 58000):
@@ -1835,16 +2065,22 @@ async def assist_images(request: Request):
     except Exception as exc: raise HTTPException(400, sanitize(exc))
 
 
+async def drain_persistence():
+    """Stop producers before draining their serialized persistence writers."""
+    from core.rules.store import rule_store
+    await batch_manager.shutdown()
+    await task_manager.shutdown()
+    await rule_store.flush()
+
+
 @app.post("/api/system/shutdown")
 async def shutdown_system(request: Request):
     """仅限本机客户端调用：关闭浏览器会话、终止活动任务并优雅退出后台服务进程"""
     require_local_session_action(request)
     from core.browser_login import browser_login
-    try:
-        for tid in list(task_manager.cancel_events.keys()):
-            await task_manager.cancel_task(tid)
-    except Exception:
-        pass
+    for tid in list(task_manager.cancel_events.keys()):
+        await task_manager.cancel_task(tid)
+    await drain_persistence()
     try:
         await asyncio.to_thread(browser_login.shutdown)
     except Exception:
@@ -1870,7 +2106,11 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="OmniDownloader Windows 服务端")
     parser.add_argument("--host", type=str, default="127.0.0.1", help="监听地址 (0.0.0.0 支持局域网)")
     parser.add_argument("--port", type=int, default=58000, help="服务端口")
+    parser.add_argument("--headless", action="store_true", help="纯无头核心模式（不启用网页界面）")
+    parser.add_argument("--parent-pid", type=int, default=0, help="父客户端进程 PID，父进程退出时自动结束引擎")
     args = parser.parse_args()
+    if args.headless:
+        os.environ["OMNI_HEADLESS"] = "1"
 
     def _standalone_shutdown():
         from core.browser_login import browser_login
@@ -1881,6 +2121,8 @@ if __name__ == "__main__":
         os._exit(0)
 
     set_shutdown_handler(_standalone_shutdown)
+    if args.parent_pid > 0:
+        start_parent_watchdog(args.parent_pid, _standalone_shutdown)
 
     print(f"=====================================================")
     print(f"🚀 OmniDownloader Windows 服务已启动!")

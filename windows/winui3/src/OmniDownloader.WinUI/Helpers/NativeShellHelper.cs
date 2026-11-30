@@ -28,7 +28,7 @@ namespace OmniDownloader.WinUI.Helpers;
 /// <summary>
 /// Windows 原生壳层能力封装：Mica/Acrylic 背景降级、标题栏配色适配、剪贴板、文件/文件夹选择器与带 LRU 缓存的图片安全加载
 /// </summary>
-public static class NativeShellHelper
+public static partial class NativeShellHelper
 {
     private delegate IntPtr SubclassProcDelegate(IntPtr hWnd, uint uMsg, IntPtr wParam, IntPtr lParam, UIntPtr uIdSubclass, UIntPtr dwRefData);
 
@@ -141,7 +141,12 @@ public static class NativeShellHelper
     /// <summary>
     /// 窗口最小化或隐藏至托盘期间开启，跳过非必要 UI 过渡动画以将 GPU/CPU 降至最低。
     /// </summary>
-    public static volatile bool SuppressNonEssentialAnimations;
+    private static bool _suppressNonEssentialAnimations;
+    public static bool SuppressNonEssentialAnimations
+    {
+        get => _suppressNonEssentialAnimations;
+        set { _suppressNonEssentialAnimations=value; Motion.Suppress(value); }
+    }
 
     private static readonly HttpClient ImageHttp = CreateImageHttpClient();
     private static readonly object CacheLock = new();
@@ -149,138 +154,15 @@ public static class NativeShellHelper
     private static readonly LinkedList<(string Url, byte[] Bytes)> ImageLruList = new();
     private static long _cachedBytesTotal;
     private static readonly ConcurrentDictionary<string, DateTimeOffset> FailedImageUrls = new(StringComparer.Ordinal);
-    private static readonly ConcurrentDictionary<string, Task<byte[]?>> InflightImageDownloads = new(StringComparer.Ordinal);
+    private static readonly SharedImageRequests InflightImageDownloads = new();
     private static readonly ConditionalWeakTable<Microsoft.UI.Xaml.Controls.Image, string> BoundImageUrls = new();
     private static readonly ConditionalWeakTable<Microsoft.UI.Xaml.Controls.Image, CancellationTokenSource> BoundImageCts = new();
-    private static readonly ConditionalWeakTable<UIElement, Microsoft.UI.Composition.CompositionScopedBatch> ActiveFadeBatches = new();
+    /// <summary>Shared compositor entry point; replacement preserves current presentation.</summary>
+    public static void PlayFadeIn(UIElement? element, int durationMs = MotionProfile.Page, double fromOffsetY = 0, double fromOffsetX = 0)
+        => Motion.Arrive(element,durationMs,(float)fromOffsetY,(float)fromOffsetX);
 
-    /// <summary>
-    /// 使用 Windows Composition Visual API 在 DWM GPU 合成线程运行高刷（60/120/144/165/240Hz）淡入与微位移过渡，
-    /// 零 UI 线程逐帧回调与布局重算开销；窗口最小化/隐藏时自动静默直显。
-    /// </summary>
-    public static void PlayFadeIn(UIElement? element, int durationMs = 150, double fromOffsetY = 0, double fromOffsetX = 0)
-    {
-        if (element is null || element.Visibility != Visibility.Visible) return;
-        try
-        {
-            Microsoft.UI.Xaml.Hosting.ElementCompositionPreview.SetIsTranslationEnabled(element, true);
-            var visual = Microsoft.UI.Xaml.Hosting.ElementCompositionPreview.GetElementVisual(element);
-            if (ActiveFadeBatches.TryGetValue(element, out var prevBatch))
-            {
-                ActiveFadeBatches.Remove(element);
-                try { prevBatch.Dispose(); } catch { }
-            }
-
-            if (SuppressNonEssentialAnimations)
-            {
-                visual.StopAnimation("Opacity");
-                visual.StopAnimation("Translation");
-                visual.Opacity = 1f;
-                visual.Properties.InsertVector3("Translation", System.Numerics.Vector3.Zero);
-                element.Opacity = 1.0;
-                return;
-            }
-
-            var compositor = visual.Compositor;
-            var duration = TimeSpan.FromMilliseconds(Math.Max(60, durationMs));
-            var easing = compositor.CreateCubicBezierEasingFunction(
-                new System.Numerics.Vector2(0.1f, 0.9f),
-                new System.Numerics.Vector2(0.2f, 1.0f));
-
-            element.Opacity = 1.0;
-            visual.Opacity = 0f;
-            var fadeAnim = compositor.CreateScalarKeyFrameAnimation();
-            fadeAnim.InsertKeyFrame(0f, 0f);
-            fadeAnim.InsertKeyFrame(1f, 1f, easing);
-            fadeAnim.Duration = duration;
-            visual.StartAnimation("Opacity", fadeAnim);
-
-            if (Math.Abs(fromOffsetX) > 0.1 || Math.Abs(fromOffsetY) > 0.1)
-            {
-                var startOffset = new System.Numerics.Vector3((float)fromOffsetX, (float)fromOffsetY, 0f);
-                visual.Properties.InsertVector3("Translation", startOffset);
-                var slideAnim = compositor.CreateVector3KeyFrameAnimation();
-                slideAnim.InsertKeyFrame(0f, startOffset);
-                slideAnim.InsertKeyFrame(1f, System.Numerics.Vector3.Zero, easing);
-                slideAnim.Duration = duration;
-                visual.StartAnimation("Translation", slideAnim);
-            }
-            else
-            {
-                visual.StopAnimation("Translation");
-                visual.Properties.InsertVector3("Translation", System.Numerics.Vector3.Zero);
-            }
-        }
-        catch
-        {
-            element.Opacity = 1.0;
-        }
-    }
-
-    /// <summary>
-    /// 使用 GPU 合成视觉透明度执行浮层显隐过渡（隐藏完成自动复位 Collapsed）。
-    /// </summary>
-    public static void FadeSetVisibility(UIElement? element, bool visible, int durationMs = 140, double slideY = 0)
-    {
-        if (element is null) return;
-        try
-        {
-            var visual = Microsoft.UI.Xaml.Hosting.ElementCompositionPreview.GetElementVisual(element);
-            if (ActiveFadeBatches.TryGetValue(element, out var prevBatch))
-            {
-                ActiveFadeBatches.Remove(element);
-                try { prevBatch.Dispose(); } catch { }
-            }
-
-            if (visible)
-            {
-                var wasCollapsed = element.Visibility != Visibility.Visible;
-                element.Visibility = Visibility.Visible;
-                if (!wasCollapsed && visual.Opacity >= 0.99f && element.Opacity >= 0.99) return;
-                PlayFadeIn(element, durationMs, fromOffsetY: slideY);
-                return;
-            }
-
-            if (element.Visibility != Visibility.Visible) return;
-            if (SuppressNonEssentialAnimations)
-            {
-                visual.StopAnimation("Opacity");
-                visual.Opacity = 1f;
-                element.Visibility = Visibility.Collapsed;
-                element.Opacity = 1.0;
-                return;
-            }
-
-            var compositor = visual.Compositor;
-            var easing = compositor.CreateCubicBezierEasingFunction(
-                new System.Numerics.Vector2(0.4f, 0.0f),
-                new System.Numerics.Vector2(1.0f, 1.0f));
-            var fadeOut = compositor.CreateScalarKeyFrameAnimation();
-            fadeOut.InsertKeyFrame(1f, 0f, easing);
-            fadeOut.Duration = TimeSpan.FromMilliseconds(Math.Max(60, durationMs));
-
-            var batch = compositor.CreateScopedBatch(Microsoft.UI.Composition.CompositionBatchTypes.Animation);
-            ActiveFadeBatches.AddOrUpdate(element, batch);
-            batch.Completed += (_, _) =>
-            {
-                if (ActiveFadeBatches.TryGetValue(element, out var cur) && ReferenceEquals(cur, batch))
-                {
-                    ActiveFadeBatches.Remove(element);
-                    element.Visibility = Visibility.Collapsed;
-                    visual.Opacity = 1f;
-                    element.Opacity = 1.0;
-                }
-                try { batch.Dispose(); } catch { }
-            };
-            visual.StartAnimation("Opacity", fadeOut);
-            batch.End();
-        }
-        catch
-        {
-            element.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
-            element.Opacity = 1.0;
-        }
-    }
+    public static void FadeSetVisibility(UIElement? element, bool visible, int durationMs = MotionProfile.Transient, double slideY = 0)
+        => Motion.SetVisible(element,visible,durationMs,(float)slideY);
 
     public static readonly DependencyProperty BoundThumbnailUrlProperty =
         DependencyProperty.RegisterAttached(
@@ -407,8 +289,9 @@ public static class NativeShellHelper
     private static SolidColorBrush? _darkBgBrush;
     private static SolidColorBrush? _lightBgBrush;
     private static SolidColorBrush? _transparentBrush;
+    private static SolidColorBrush? _aeroDarkBgBrush;
+    private static SolidColorBrush? _aeroLightBgBrush;
     private static SolidColorBrush? _wallpaperMicaBrush;
-    private static SolidColorBrush? _transitionHoldBrush;
     private static long _backdropEpoch;
     private static readonly ConditionalWeakTable<Window, BoxedBackdropState> AppliedWindowBackdrops = new();
 
@@ -582,9 +465,9 @@ public static class NativeShellHelper
                 case EffectiveBackdropKind.Aero:
                 {
                     var (tint, tintOp, lumOp, fallback) = ResolveAcrylicParams(kind, styleKey, isDark);
-                    if (window.SystemBackdrop is ConfigurableAcrylicBackdrop aero && aero.MatchesConfiguration(DesktopAcrylicKind.Thin, isNativeDefault: false))
+                    if (window.SystemBackdrop is ConfigurableAcrylicBackdrop aero && aero.TryUpdateCustomConfiguration(DesktopAcrylicKind.Thin, tint, tintOp, lumOp, fallback))
                     {
-                        aero.UpdateParameters(tint, tintOp, lumOp, fallback);
+                        // Existing custom controller updated in place.
                     }
                     else
                     {
@@ -597,14 +480,14 @@ public static class NativeShellHelper
                 case EffectiveBackdropKind.Acrylic:
                 {
                     var (tint, tintOp, lumOp, fallback) = ResolveAcrylicParams(kind, styleKey, isDark);
-                    if (window.SystemBackdrop is ConfigurableAcrylicBackdrop acr && acr.MatchesConfiguration(DesktopAcrylicKind.Default, isNativeDefault: false))
+                    if (window.SystemBackdrop is ConfigurableAcrylicBackdrop acr && acr.TryUpdateCustomConfiguration(DesktopAcrylicKind.Base, tint, tintOp, lumOp, fallback))
                     {
-                        acr.UpdateParameters(tint, tintOp, lumOp, fallback);
+                        // Existing custom controller updated in place.
                     }
                     else
                     {
                         replacedInstance = true;
-                        window.SystemBackdrop = new ConfigurableAcrylicBackdrop(DesktopAcrylicKind.Default, tint, tintOp, lumOp, fallback);
+                        window.SystemBackdrop = new ConfigurableAcrylicBackdrop(DesktopAcrylicKind.Base, tint, tintOp, lumOp, fallback);
                     }
                     break;
                 }
@@ -653,14 +536,14 @@ public static class NativeShellHelper
         if (kind == EffectiveBackdropKind.Aero)
         {
             return isDark
-                ? (Color.FromArgb(255, 18, 22, 30), 0.08f, 0.14f, Color.FromArgb(255, 22, 25, 32))
-                : (Color.FromArgb(255, 236, 244, 255), 0.10f, 0.18f, Color.FromArgb(255, 240, 244, 250));
+                ? (Color.FromArgb(255, 16, 23, 34), 0.035f, 0.08f, Color.FromArgb(255, 22, 25, 32))
+                : (Color.FromArgb(255, 238, 246, 255), 0.045f, 0.10f, Color.FromArgb(255, 240, 244, 250));
         }
 
-        // Ghost-Downloader-3 标准磨砂参数："00000030" / "FFFFFF30"（高透低浑浊）
+        // Base Acrylic uses a much denser neutral tint/luminosity than Thin Aero. No software blur.
         return isDark
-            ? (Color.FromArgb(255, 18, 20, 26), 0.19f, 0.36f, Color.FromArgb(255, 28, 30, 38))
-            : (Color.FromArgb(255, 250, 252, 255), 0.22f, 0.42f, Color.FromArgb(255, 244, 246, 250));
+            ? (Color.FromArgb(255, 25, 28, 35), 0.62f, 0.82f, Color.FromArgb(255, 28, 30, 38))
+            : (Color.FromArgb(255, 247, 249, 252), 0.68f, 0.86f, Color.FromArgb(255, 244, 246, 250));
     }
 
     private static Color ResolveSurfaceColor(EffectiveBackdropKind kind, bool isDark, bool pureBlackDark)
@@ -1010,14 +893,15 @@ public static class NativeShellHelper
         return changed;
     }
 
-    public static void ApplyThemeAndTitleBarColors(
+    private static void ApplyThemeAndTitleBarColorsCore(
         Window window,
         string themePreference,
         bool pureBlackDark,
         string? accentColorHex = null,
         string? backdropStyle = null,
         bool enableBackdrop = false,
-        Microsoft.UI.Xaml.Controls.NavigationView? navView = null)
+        Microsoft.UI.Xaml.Controls.NavigationView? navView = null,
+        bool animateSurfaces = false)
     {
         if (window.Content is not FrameworkElement root) return;
 
@@ -1044,33 +928,6 @@ public static class NativeShellHelper
         var surfaceBase = ResolveSurfaceColor(EffectiveBackdropKind.Solid, isDark, pureBlackDark);
         var backdropInstanceReplaced = false;
 
-        // 预判是否即将更换 SystemBackdrop 实例；先用同色调保护画刷垫住底层防止 DWM 断开/重建瞬间的闪黑或闪白
-        if (shouldManageBackdrop && root is Microsoft.UI.Xaml.Controls.Panel prePanel)
-        {
-            var effectiveBackdrop = backdropStyle ?? AppServices.Current.LocalState.Current.BackdropStyle;
-            var targetKind = BackdropStyleLogic.ResolveEffectiveKind(
-                effectiveBackdrop,
-                isDark,
-                pureBlackDark,
-                IsMicaSupportedSafe(),
-                IsAcrylicSupportedSafe());
-            var targetSurface = ResolveSurfaceColor(targetKind, isDark, pureBlackDark);
-            if (AppliedWindowBackdrops.TryGetValue(window, out var prevState) &&
-                (prevState.Kind != targetKind || prevState.IsDark != isDark))
-            {
-                _transitionHoldBrush ??= new SolidColorBrush(targetSurface);
-                _transitionHoldBrush.Color = targetSurface;
-                prePanel.Background = _transitionHoldBrush;
-            }
-
-            // 在挂载新 Backdrop 之前先更新内容区与卡片画刷及主题，彻底消除资源与主题先后变更导致的闪烁
-            ApplyBackdropCardResources(targetKind, isDark, pureBlackDark);
-            if (navView is not null)
-            {
-                ApplyNavigationBackdropColors(navView, targetKind, BackdropStyleLogic.NormalizeStyle(effectiveBackdrop), targetSurface, isDark, pureBlackDark);
-            }
-        }
-
         if (root.RequestedTheme != desiredTheme)
         {
             IsApplyingThemeRefresh = true;
@@ -1088,7 +945,7 @@ public static class NativeShellHelper
         {
             var effectiveBackdrop = backdropStyle ?? AppServices.Current.LocalState.Current.BackdropStyle;
             (appliedKind, appliedStyleKey, surfaceBase, backdropInstanceReplaced) = ApplyWindowBackdrop(window, effectiveBackdrop, isDark, pureBlackDark);
-            ApplyBackdropCardResources(appliedKind, isDark, pureBlackDark);
+            ApplyBackdropCardResources(appliedKind, isDark, pureBlackDark, animateSurfaces);
         }
 
         try
@@ -1150,7 +1007,7 @@ public static class NativeShellHelper
                 if (appliedKind is EffectiveBackdropKind.WallpaperMica or EffectiveBackdropKind.WallpaperMicaAlt)
                 {
                     _wallpaperMicaBrush ??= new SolidColorBrush(surfaceBase);
-                    _wallpaperMicaBrush.Color = surfaceBase;
+                    Motion.AnimateColor(_wallpaperMicaBrush, surfaceBase, root.IsLoaded);
                     targetBrush = _wallpaperMicaBrush;
                 }
                 else
@@ -1162,32 +1019,21 @@ public static class NativeShellHelper
             }
             else
             {
-                targetBrush = _transparentBrush ??= new SolidColorBrush(Colors.Transparent);
+                // Thin glass retains scene color. Theme-specific veils bound text
+                // contrast even over a white desktop in dark mode or black in light.
+                targetBrush = appliedKind == EffectiveBackdropKind.Aero
+                    ? isDark
+                        ? (_aeroDarkBgBrush ??= new SolidColorBrush(Color.FromArgb(160, 12, 18, 28)))
+                        : (_aeroLightBgBrush ??= new SolidColorBrush(Color.FromArgb(128, 250, 252, 255)))
+                    : (_transparentBrush ??= new SolidColorBrush(Colors.Transparent));
             }
 
-            // 当更换了新的 SystemBackdrop 实例且目标透明时，在保护垫层上延迟一帧待新 DWM 合成提交后再显露，杜绝黑/白闪帧
-            if (backdropInstanceReplaced && ReferenceEquals(targetBrush, _transparentBrush) && window.DispatcherQueue is not null)
-            {
-                var capturedEpoch = AppliedWindowBackdrops.TryGetValue(window, out var st) ? st.Epoch : 0;
-                window.DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
-                {
-                    if (window.SystemBackdrop is not null &&
-                        AppliedWindowBackdrops.TryGetValue(window, out var latest) &&
-                        latest.Epoch == capturedEpoch)
-                    {
-                        rootPanel.Background = _transparentBrush;
-                    }
-                });
-            }
-            else if (!ReferenceEquals(rootPanel.Background, targetBrush))
-            {
-                rootPanel.Background = targetBrush;
-            }
+            if (!ReferenceEquals(rootPanel.Background, targetBrush)) rootPanel.Background = targetBrush;
         }
 
         if (navView is not null)
         {
-            ApplyNavigationBackdropColors(navView, appliedKind, appliedStyleKey, surfaceBase, isDark, pureBlackDark);
+            ApplyNavigationBackdropColors(navView, appliedKind, appliedStyleKey, surfaceBase, isDark, pureBlackDark, animateSurfaces);
         }
 
         if (AppWindowTitleBar.IsCustomizationSupported() && window.ExtendsContentIntoTitleBar)
@@ -1214,7 +1060,7 @@ public static class NativeShellHelper
         try { return DesktopAcrylicController.IsSupported(); } catch { return false; }
     }
 
-    private static void ApplyBackdropCardResources(EffectiveBackdropKind kind, bool isDark, bool pureBlackDark)
+    private static void ApplyBackdropCardResources(EffectiveBackdropKind kind, bool isDark, bool pureBlackDark, bool animate = false)
     {
         Color lightSurface, darkSurface, lightBorder, darkBorder;
         if (pureBlackDark)
@@ -1230,17 +1076,17 @@ public static class NativeShellHelper
             {
                 case EffectiveBackdropKind.Aero:
                     // Ghost Aero 经典清透玻璃卡片：适度透光但保有清晰明度差与高光琉璃描边
-                    lightSurface = Color.FromArgb(196, 255, 255, 255);
+                    lightSurface = Color.FromArgb(186, 250, 253, 255);
                     lightBorder = Color.FromArgb(62, 255, 255, 255);
-                    darkSurface = Color.FromArgb(164, 30, 34, 44);
+                    darkSurface = Color.FromArgb(168, 24, 31, 43);
                     darkBorder = Color.FromArgb(64, 255, 255, 255);
                     break;
 
                 case EffectiveBackdropKind.Acrylic:
-                    // Ghost Acrylic 磨砂：内容底板大面积高透，卡片具备醒目的高对比度半透明磨砂承载质感
-                    lightSurface = Color.FromArgb(212, 255, 255, 255);
+                    // Dense frosted cards keep text readable over the opaque Base Acrylic treatment.
+                    lightSurface = Color.FromArgb(238, 255, 255, 255);
                     lightBorder = Color.FromArgb(34, 0, 0, 0);
-                    darkSurface = Color.FromArgb(184, 34, 36, 44);
+                    darkSurface = Color.FromArgb(228, 34, 36, 44);
                     darkBorder = Color.FromArgb(40, 255, 255, 255);
                     break;
 
@@ -1279,13 +1125,14 @@ public static class NativeShellHelper
 
         var appResources = Application.Current?.Resources;
         if (appResources is null) return;
-        UpdateThemeDictBrush(appResources, "Light", "OmniCardSurfaceBrush", lightSurface);
-        UpdateThemeDictBrush(appResources, "Light", "OmniCardBorderBrush", lightBorder);
-        UpdateThemeDictBrush(appResources, "Default", "OmniCardSurfaceBrush", darkSurface);
-        UpdateThemeDictBrush(appResources, "Default", "OmniCardBorderBrush", darkBorder);
+        ApplyTransientSurfaceResources(appResources, kind, isDark, animate);
+        UpdateThemeDictBrush(appResources, "Light", "OmniCardSurfaceBrush", lightSurface, animate);
+        UpdateThemeDictBrush(appResources, "Light", "OmniCardBorderBrush", lightBorder, animate);
+        UpdateThemeDictBrush(appResources, "Default", "OmniCardSurfaceBrush", darkSurface, animate);
+        UpdateThemeDictBrush(appResources, "Default", "OmniCardBorderBrush", darkBorder, animate);
     }
 
-    private static void UpdateThemeDictBrush(ResourceDictionary rootDict, string themeKey, string brushKey, Color color)
+    private static void UpdateThemeDictBrush(ResourceDictionary rootDict, string themeKey, string brushKey, Color color, bool animate = false)
     {
         try
         {
@@ -1293,7 +1140,7 @@ public static class NativeShellHelper
             {
                 if (dict.TryGetValue(brushKey, out var val) && val is SolidColorBrush b)
                 {
-                    if (b.Color != color) b.Color = color;
+                    Motion.AnimateColor(b, color, animate, 160);
                 }
                 else
                 {
@@ -1312,7 +1159,8 @@ public static class NativeShellHelper
         string styleKey,
         Color surfaceBase,
         bool isDark,
-        bool pureBlackDark)
+        bool pureBlackDark,
+        bool animate = false)
     {
         Color contentBg;
         Color paneBg;
@@ -1337,14 +1185,14 @@ public static class NativeShellHelper
 
                 case EffectiveBackdropKind.Aero:
                     // Ghost Aero：极低画布遮罩（~14%），凸显大比例通透玻璃底层，靠高亮分割线划分区域
-                    contentBg = isDark ? Color.FromArgb(28, 18, 24, 34) : Color.FromArgb(44, 244, 248, 255);
+                    contentBg = isDark ? Color.FromArgb(20, 16, 24, 36) : Color.FromArgb(30, 240, 247, 255);
                     paneBg = Colors.Transparent;
                     contentBorder = isDark ? Color.FromArgb(56, 255, 255, 255) : Color.FromArgb(48, 0, 0, 0);
                     break;
 
                 case EffectiveBackdropKind.Acrylic:
-                    // Ghost Acrylic：对标 Ghost 内容区轻透分层（~20-26%），让磨砂质感完整覆盖窗口主体而非仅靠侧边栏
-                    contentBg = isDark ? Color.FromArgb(48, 20, 22, 28) : Color.FromArgb(68, 255, 255, 255);
+                    // Frosted content veil reinforces obscuration independently of the native blur radius.
+                    contentBg = isDark ? Color.FromArgb(144, 27, 30, 37) : Color.FromArgb(188, 250, 251, 253);
                     paneBg = Colors.Transparent;
                     contentBorder = isDark ? Color.FromArgb(38, 255, 255, 255) : Color.FromArgb(28, 0, 0, 0);
                     break;
@@ -1381,18 +1229,18 @@ public static class NativeShellHelper
             }
         }
 
-        UpdateNavResourceBrush(navView.Resources, "NavigationViewContentBackground", contentBg);
-        UpdateNavResourceBrush(navView.Resources, "NavigationViewExpandedPaneBackground", paneBg);
-        UpdateNavResourceBrush(navView.Resources, "NavigationViewTopPaneBackground", paneBg);
-        UpdateNavResourceBrush(navView.Resources, "NavigationViewDefaultPaneBackground", paneBg);
-        UpdateNavResourceBrush(navView.Resources, "NavigationViewContentGridBorderBrush", contentBorder);
+        UpdateNavResourceBrush(navView.Resources, "NavigationViewContentBackground", contentBg, animate);
+        UpdateNavResourceBrush(navView.Resources, "NavigationViewExpandedPaneBackground", paneBg, animate);
+        UpdateNavResourceBrush(navView.Resources, "NavigationViewTopPaneBackground", paneBg, animate);
+        UpdateNavResourceBrush(navView.Resources, "NavigationViewDefaultPaneBackground", paneBg, animate);
+        UpdateNavResourceBrush(navView.Resources, "NavigationViewContentGridBorderBrush", contentBorder, animate);
     }
 
-    private static void UpdateNavResourceBrush(ResourceDictionary resources, string key, Color color)
+    private static void UpdateNavResourceBrush(ResourceDictionary resources, string key, Color color, bool animate = false)
     {
         if (resources.TryGetValue(key, out var val) && val is SolidColorBrush rootBrush)
         {
-            rootBrush.Color = color;
+            Motion.AnimateColor(rootBrush, color, animate, 160);
         }
         foreach (var dictKey in new[] { "Light", "Default" })
         {
@@ -1401,7 +1249,7 @@ public static class NativeShellHelper
                 dict.TryGetValue(key, out var tVal) &&
                 tVal is SolidColorBrush themeBrush)
             {
-                themeBrush.Color = color;
+                Motion.AnimateColor(themeBrush, color, animate, 160);
             }
         }
     }
@@ -1645,39 +1493,27 @@ public static class NativeShellHelper
             return null;
         }
 
-        var downloadTask = InflightImageDownloads.GetOrAdd(cacheKey, _ => FetchCoverBytesWithFallbackAsync(url, taskId));
-        try
-        {
-            var data = await downloadTask.WaitAsync(ct);
-            if (data is { Length: > 0 })
+        return await InflightImageDownloads.GetAsync(cacheKey,
+            () => FetchCoverBytesWithFallbackAsync(url, taskId),
+            data =>
             {
-                PutCachedImageBytes(cacheKey, data);
-                FailedImageUrls.TryRemove(cacheKey, out _);
-            }
-            else if (!ct.IsCancellationRequested)
-            {
-                var now = DateTimeOffset.UtcNow;
-                if (FailedImageUrls.Count >= MaxFailedImageUrls)
+                if (data is { Length: > 0 })
                 {
-                    foreach (var kv in FailedImageUrls)
-                    {
-                        if (now - kv.Value > TimeSpan.FromSeconds(30) || FailedImageUrls.Count >= MaxFailedImageUrls)
-                        {
-                            FailedImageUrls.TryRemove(kv.Key, out _);
-                        }
-                    }
+                    PutCachedImageBytes(cacheKey, data);
+                    FailedImageUrls.TryRemove(cacheKey, out _);
                 }
-                FailedImageUrls[cacheKey] = now;
-            }
-            return data;
-        }
-        finally
-        {
-            if (downloadTask.IsCompleted)
-            {
-                InflightImageDownloads.TryRemove(new KeyValuePair<string, Task<byte[]?>>(cacheKey, downloadTask));
-            }
-        }
+                else
+                {
+                    var now = DateTimeOffset.UtcNow;
+                    if (FailedImageUrls.Count >= MaxFailedImageUrls)
+                    {
+                        foreach (var kv in FailedImageUrls)
+                            if (now - kv.Value > TimeSpan.FromSeconds(30) || FailedImageUrls.Count >= MaxFailedImageUrls)
+                                FailedImageUrls.TryRemove(kv.Key, out _);
+                    }
+                    FailedImageUrls[cacheKey] = now;
+                }
+            }, ct);
     }
 
     private static async Task<byte[]?> FetchCoverBytesWithFallbackAsync(string url, string taskId)
@@ -1861,6 +1697,169 @@ public static class NativeShellHelper
         catch
         {
             return null;
+        }
+    }
+
+    private const string AutostartRunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
+    private const string DesktopAutostartValueName = "OmniDownloader";
+    private static readonly IntPtr HwndTopMost = new(-1);
+    private static readonly IntPtr HwndNoTopMost = new(-2);
+    private const uint SwpNoSizePos = 0x0001;
+    private const uint SwpNoMovePos = 0x0002;
+    private const uint SwpNoActivatePos = 0x0010;
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter, int X, int Y, int cx, int cy, uint uFlags);
+
+    /// <summary>
+    /// 设置或取消窗口置顶，同时兼容 Win11 OverlappedPresenter 与 Win10 无边框模式
+    /// </summary>
+    public static void SetAlwaysOnTop(Window? window, bool alwaysOnTop)
+    {
+        if (window is null) return;
+        try
+        {
+            if (window.AppWindow?.Presenter is OverlappedPresenter op)
+            {
+                op.IsAlwaysOnTop = alwaysOnTop;
+            }
+        }
+        catch
+        {
+        }
+
+        try
+        {
+            var hwnd = WindowNative.GetWindowHandle(window);
+            if (hwnd != IntPtr.Zero)
+            {
+                _ = SetWindowPos(
+                    hwnd,
+                    alwaysOnTop ? HwndTopMost : HwndNoTopMost,
+                    0, 0, 0, 0,
+                    SwpNoMovePos | SwpNoSizePos | SwpNoActivatePos);
+            }
+        }
+        catch
+        {
+        }
+    }
+
+    /// <summary>
+    /// 在 Win11 / Win10 上平滑切换标准模式与小窗模式的窗体宽高（按显示器 DPI 缩放，居中锚点防跳出屏幕工作区）
+    /// </summary>
+    public static void ResizeWindowInDips(Window? window, int dipWidth, int dipHeight)
+    {
+        if (window?.AppWindow is null) return;
+        try
+        {
+            var hwnd = WindowNative.GetWindowHandle(window);
+            var dpi = hwnd != IntPtr.Zero ? GetDpiForWindow(hwnd) : 96u;
+            var scale = dpi > 0 ? dpi / 96.0 : 1.0;
+            var targetW = (int)Math.Round(dipWidth * scale);
+            var targetH = (int)Math.Round(dipHeight * scale);
+
+            var display = DisplayArea.GetFromWindowId(window.AppWindow.Id, DisplayAreaFallback.Primary);
+            var work = display.WorkArea;
+            targetW = Math.Clamp(targetW, (int)Math.Round(340 * scale), Math.Max(420, work.Width - 32));
+            targetH = Math.Clamp(targetH, (int)Math.Round(420 * scale), Math.Max(420, work.Height - 32));
+
+            var curPos = window.AppWindow.Position;
+            var newX = Math.Clamp(curPos.X, work.X + 8, Math.Max(work.X + 8, work.X + work.Width - targetW - 8));
+            var newY = Math.Clamp(curPos.Y, work.Y + 8, Math.Max(work.Y + 8, work.Y + work.Height - targetH - 8));
+            window.AppWindow.MoveAndResize(new RectInt32(newX, newY, targetW, targetH));
+        }
+        catch
+        {
+        }
+    }
+
+    /// <summary>
+    /// 清理历史遗留的网页版自启动注册表项与开始菜单启动快捷方式，避免升级后后台继续自动拉起网页版
+    /// </summary>
+    public static void CleanupLegacyWebAutostartEntries()
+    {
+        try
+        {
+            using var key = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(AutostartRunKey, writable: true);
+            if (key is not null)
+            {
+                foreach (var oldName in new[] { "OmniDownloader_Web", "OmniDownloaderWeb" })
+                {
+                    try { key.DeleteValue(oldName, throwOnMissingValue: false); } catch { }
+                }
+            }
+        }
+        catch
+        {
+        }
+
+        try
+        {
+            var startup = Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.Startup));
+            if (Directory.Exists(startup))
+            {
+                foreach (var oldLink in new[] { "OmniDownloader 网页版.lnk", "OmniDownloaderWeb.lnk" })
+                {
+                    var p = Path.Combine(startup, oldLink);
+                    if (File.Exists(p))
+                    {
+                        try { File.Delete(p); } catch { }
+                    }
+                }
+            }
+        }
+        catch
+        {
+        }
+    }
+
+    public static bool IsDesktopAutostartEnabled()
+    {
+        try
+        {
+            using var key = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(AutostartRunKey, writable: false);
+            var val = key?.GetValue(DesktopAutostartValueName) as string;
+            return !string.IsNullOrWhiteSpace(val);
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    public static void SetDesktopAutostart(bool enable)
+    {
+        CleanupLegacyWebAutostartEntries();
+        if (!enable)
+        {
+            try
+            {
+                using var key = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(AutostartRunKey, writable: true);
+                key?.DeleteValue(DesktopAutostartValueName, throwOnMissingValue: false);
+            }
+            catch
+            {
+            }
+            return;
+        }
+
+        var exePath = Environment.ProcessPath;
+        if (string.IsNullOrWhiteSpace(exePath) || !File.Exists(exePath))
+        {
+            throw new InvalidOperationException("未找到当前客户端可执行文件路径，无法设置开机自启动");
+        }
+
+        using (var key = Microsoft.Win32.Registry.CurrentUser.CreateSubKey(AutostartRunKey, writable: true))
+        {
+            key.SetValue(DesktopAutostartValueName, $"\"{exePath}\" --autostart", Microsoft.Win32.RegistryValueKind.String);
+        }
+
+        if (!IsDesktopAutostartEnabled())
+        {
+            throw new InvalidOperationException("无法写入 Windows 开机自启动注册表项，请检查系统权限");
         }
     }
 }

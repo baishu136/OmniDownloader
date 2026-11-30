@@ -19,6 +19,13 @@ public sealed partial class TaskGroupViewModel : ObservableObject
     private bool _showMultiSelectCheck;
     private bool _isSelectedForCopy;
     private TaskGroupEntry _entry;
+    private PresentationState[]? _presented;
+    private readonly record struct PresentationState(string Id, string Title, string Status, string DownloadType,
+        double Progress, string Speed, string Eta, string Size, string Error, string Thumbnail, string Path, int Episode)
+    {
+        public static PresentationState Of(DownloadTask task) => new(task.Id, task.Title, task.Status, task.DownloadType,
+            task.Progress, task.SpeedText, task.EtaText, task.FileSizeText, task.ErrorMessage, task.ThumbnailUrl, task.LocalFilePath, task.EpisodeIndex);
+    }
 
     private bool _isCollection;
     private bool _isSingle;
@@ -127,6 +134,7 @@ public sealed partial class TaskGroupViewModel : ObservableObject
     /// </summary>
     public void ApplyActiveTaskProgress(DownloadTask task)
     {
+        _presented = null; // A later authoritative snapshot may roll progress back.
         if (IsSingle)
         {
             _entry = new TaskGroupEntry
@@ -202,8 +210,22 @@ public sealed partial class TaskGroupViewModel : ObservableObject
         CollectionProgressSummary = AppServices.Current.Loc.T("总进度：已完成 %d/%d 集 (%d%%)", completed, updatedItems.Count, (int)Math.Round(overall));
     }
 
-    public void UpdateFrom(TaskGroupEntry entry, bool expanded)
+    public void UpdateFrom(TaskGroupEntry entry, bool expanded, bool forceRefresh = false)
     {
+        // Compare copied presentation values, so even callers mutating a task object
+        // in place cannot bypass refresh. New task objects still become command data.
+        var unchanged = !forceRefresh && _presented is not null && _presented.Length == entry.Items.Count
+            && _entry.IsCollection == entry.IsCollection && _entry.Title == entry.Title && _entry.CollectionId == entry.CollectionId;
+        if (unchanged)
+            for (var i = 0; i < entry.Items.Count; i++)
+                if (_presented![i] != PresentationState.Of(entry.Items[i])) { unchanged = false; break; }
+        if (unchanged)
+        {
+            _entry = entry; IsExpanded = expanded; Primary = entry.PrimaryItem;
+            for (var i = 0; i < entry.Items.Count; i++) Episodes[i].AdoptTask(entry.Items[i]);
+            return;
+        }
+        _presented = entry.Items.Select(PresentationState.Of).ToArray();
         _entry = entry;
         IsExpanded = expanded;
         IsCollection = entry.IsCollection;
@@ -305,6 +327,8 @@ public sealed partial class TaskEpisodeViewModel : ObservableObject
         UpdateFrom(task, index);
     }
 
+    public void AdoptTask(DownloadTask task) => Task = task;
+
     public void UpdateFrom(DownloadTask task, int index)
     {
         Task = task;
@@ -337,6 +361,14 @@ public sealed partial class TasksViewModel : ObservableObject
     private readonly HashSet<string> _expandedCollections = new(StringComparer.Ordinal);
     private readonly HashSet<string> _selectedGroupKeys = new(StringComparer.Ordinal);
     private List<DownloadTask> _rawTasks = new();
+    private readonly Dictionary<string, int> _taskPositions = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, TaskGroupViewModel> _cardsByKey = new(StringComparer.Ordinal);
+
+    private void IndexTasks()
+    {
+        _taskPositions.Clear();
+        for (var i = 0; i < _rawTasks.Count; i++) _taskPositions[_rawTasks[i].Id] = i;
+    }
 
     private string _filterMode = "all";
     private int _allCount;
@@ -416,19 +448,29 @@ public sealed partial class TasksViewModel : ObservableObject
             OnPropertyChanged(nameof(ActiveSubtitle));
             OnPropertyChanged(nameof(EmptyTitle));
             OnPropertyChanged(nameof(SelectedCountText));
-            RebuildVisible();
+            RebuildVisible(forceRefresh: true);
         };
     }
 
     public void UpdateFromTasks(IReadOnlyList<DownloadTask> tasks)
     {
         _rawTasks = tasks.ToList();
+        IndexTasks();
         SyncCountsAndRebuild();
     }
 
-    public void ApplySingleTaskUpdate(DownloadTask task)
+    public void ApplySingleTaskUpdate(DownloadTask task) => ApplyTaskUpdates(new[] { task });
+
+    public void ApplyTaskUpdates(IReadOnlyList<DownloadTask> tasks)
     {
-        var idx = _rawTasks.FindIndex(t => string.Equals(t.Id, task.Id, StringComparison.Ordinal));
+        var rebuild = false;
+        foreach (var task in tasks) rebuild |= ApplyTaskUpdateCore(task);
+        if (rebuild) SyncCountsAndRebuild();
+    }
+
+    private bool ApplyTaskUpdateCore(DownloadTask task)
+    {
+        var idx = _taskPositions.TryGetValue(task.Id, out var position) ? position : -1;
         if (idx >= 0)
         {
             var prev = _rawTasks[idx];
@@ -441,22 +483,17 @@ public sealed partial class TasksViewModel : ObservableObject
             if (sameActiveState)
             {
                 var targetKey = string.IsNullOrWhiteSpace(task.CollectionId) ? $"single:{task.Id}" : $"col:{task.CollectionId}";
-                foreach (var card in VisibleEntries)
-                {
-                    if (string.Equals(card.Entry.Key, targetKey, StringComparison.Ordinal))
-                    {
-                        card.ApplyActiveTaskProgress(task);
-                        break;
-                    }
-                }
-                return;
+                if (_cardsByKey.TryGetValue(targetKey, out var card) ||
+                    _cardsByKey.TryGetValue($"single:{task.Id}", out card)) card.ApplyActiveTaskProgress(task);
+                return false;
             }
         }
         else
         {
             _rawTasks.Insert(0, task);
+            IndexTasks();
         }
-        SyncCountsAndRebuild();
+        return true;
     }
 
     public void RefreshAfterWindowRestore() => SyncCountsAndRebuild();
@@ -481,7 +518,7 @@ public sealed partial class TasksViewModel : ObservableObject
         RebuildVisible();
     }
 
-    private void RebuildVisible()
+    private void RebuildVisible(bool forceRefresh = false)
     {
         var grouped = OmniDomainLogic.FilterAndGroupTasks(_rawTasks, FilterMode);
         var existingByKey = VisibleEntries.ToDictionary(v => v.Entry.Key, StringComparer.Ordinal);
@@ -503,10 +540,11 @@ public sealed partial class TasksViewModel : ObservableObject
             var expanded = entry.IsCollection && _expandedCollections.Contains(entry.CollectionId);
             if (existingByKey.TryGetValue(entry.Key, out var vm))
             {
-                vm.UpdateFrom(entry, expanded);
+                vm.UpdateFrom(entry, expanded, forceRefresh);
                 vm.ShowMultiSelectCheck = IsMultiSelectMode;
                 vm.IsSelectedForCopy = IsMultiSelectMode && vm.CanCopyOrDrag && _selectedGroupKeys.Contains(entry.Key);
-                var currentIdx = VisibleEntries.IndexOf(vm);
+                var currentIdx = i < VisibleEntries.Count && ReferenceEquals(VisibleEntries[i], vm)
+                    ? i : VisibleEntries.IndexOf(vm);
                 if (currentIdx != i && currentIdx >= 0)
                 {
                     VisibleEntries.Move(currentIdx, i);
@@ -524,6 +562,8 @@ public sealed partial class TasksViewModel : ObservableObject
             }
         }
 
+        _cardsByKey.Clear();
+        foreach (var card in VisibleEntries) _cardsByKey[card.Entry.Key] = card;
         OnPropertyChanged(nameof(IsEmpty));
         OnPropertyChanged(nameof(EmptyTitle));
         if (IsMultiSelectMode || _selectedGroupKeys.Count > 0)

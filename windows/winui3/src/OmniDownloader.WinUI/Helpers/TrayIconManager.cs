@@ -161,10 +161,10 @@ public sealed class TrayIconManager : IDisposable
     [DllImport("user32.dll")]
     private static extern bool IsIconic(IntPtr hWnd);
 
-    private readonly Func<bool> _isWebServiceEnabled;
     private readonly Action _onShowWindow;
-    private readonly Action _onLaunchWeb;
+    private readonly Action? _onToggleMiniMode;
     private readonly Action _onExitApp;
+    private readonly Func<bool>? _getIsMiniMode;
     private readonly Func<(bool Enabled, bool Paused)>? _getClipboardState;
     private readonly Action? _onToggleClipboardPause;
     private readonly WndProcDelegate _wndProcDelegate;
@@ -179,17 +179,17 @@ public sealed class TrayIconManager : IDisposable
     private bool _menuOpen;
 
     public TrayIconManager(
-        Func<bool> isWebServiceEnabled,
         Action onShowWindow,
-        Action onLaunchWeb,
         Action onExitApp,
+        Func<bool>? getIsMiniMode = null,
+        Action? onToggleMiniMode = null,
         Func<(bool Enabled, bool Paused)>? getClipboardState = null,
         Action? onToggleClipboardPause = null)
     {
-        _isWebServiceEnabled = isWebServiceEnabled;
         _onShowWindow = onShowWindow;
-        _onLaunchWeb = onLaunchWeb;
         _onExitApp = onExitApp;
+        _getIsMiniMode = getIsMiniMode;
+        _onToggleMiniMode = onToggleMiniMode;
         _getClipboardState = getClipboardState;
         _onToggleClipboardPause = onToggleClipboardPause;
         _wndProcDelegate = WndProc;
@@ -336,11 +336,12 @@ public sealed class TrayIconManager : IDisposable
             if (hMenu == IntPtr.Zero) return;
 
             var clip = _getClipboardState?.Invoke() ?? (Enabled: false, Paused: false);
+            var isMini = _getIsMiniMode?.Invoke() ?? false;
             var items = TrayMenuCatalog.BuildMenuItems(
-                _isWebServiceEnabled(),
                 key => LocalizationService.Instance.T(key),
                 clipboardWatchActive: clip.Enabled,
-                clipboardWatchPaused: clip.Paused);
+                clipboardWatchPaused: clip.Paused,
+                isMiniMode: isMini);
 
             foreach (var entry in items)
             {
@@ -364,8 +365,8 @@ public sealed class TrayIconManager : IDisposable
                 case TrayMenuAction.ShowWindow:
                     _onShowWindow();
                     break;
-                case TrayMenuAction.LaunchWeb:
-                    _onLaunchWeb();
+                case TrayMenuAction.ToggleMiniMode:
+                    _onToggleMiniMode?.Invoke();
                     break;
                 case TrayMenuAction.ToggleClipboardWatch:
                     _onToggleClipboardPause?.Invoke();

@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 import core.config as core_config
+from core.deferred_writer import DeferredSnapshotWriter
 from core.rules.schema import (
     DownloadRule,
     RuleSettingsState,
@@ -60,6 +61,7 @@ class RuleStore:
     def __init__(self) -> None:
         self._lock = threading.RLock()
         self._loaded_dir: Optional[Path] = None
+        self._dedup_writers = {}
         self._settings = RuleSettingsState()
         self._rules: List[DownloadRule] = []
         self._dedup_index: Dict[str, Dict[str, Any]] = {}
@@ -71,6 +73,12 @@ class RuleStore:
         with self._lock:
             if self._loaded_dir == cur_dir:
                 return
+            # Profile/test directory switches are rare and synchronous. Drain
+            # the old destination before a later switch can reload stale data.
+            if self._loaded_dir is not None:
+                previous = self._dedup_writers.get(self._loaded_dir / "rule_dedup_index.json")
+                if previous is not None:
+                    previous.flush_sync()
             self._loaded_dir = cur_dir
             self._settings = RuleSettingsState()
             self._rules = []
@@ -136,7 +144,22 @@ class RuleStore:
 
     def _save_dedup_unlocked(self) -> None:
         cur_dir = _state_dir()
-        self._atomic_write_json(cur_dir / "rule_dedup_index.json", self._dedup_index)
+        path = cur_dir / "rule_dedup_index.json"
+        writer = self._dedup_writers.get(path)
+        if writer is None:
+            writer = self._dedup_writers[path] = DeferredSnapshotWriter(
+                lambda payload, path=path: self._atomic_write_json(path, payload))
+        # Records are replaced, never mutated after publication. Capture this
+        # index object so switching test/profile directories cannot redirect it.
+        index = self._dedup_index
+        def snapshot():
+            with self._lock:
+                return dict(index)
+        writer.request(snapshot)
+
+    async def flush(self) -> None:
+        for writer in list(self._dedup_writers.values()):
+            await writer.flush()
 
     def _save_audit_unlocked(self) -> None:
         cur_dir = _state_dir()
@@ -347,11 +370,10 @@ class RuleStore:
         with self._lock:
             changed = False
             now = int(time.time() * 1000)
-            for rec in self._dedup_index.values():
+            for key, rec in self._dedup_index.items():
                 if rec.get("taskId") == task_id:
-                    rec["status"] = "COMPLETED"
-                    rec["localFilePath"] = local_file_path
-                    rec["updatedAt"] = now
+                    self._dedup_index[key] = {
+                        **rec, "status": "COMPLETED", "localFilePath": local_file_path, "updatedAt": now}
                     changed = True
             if changed:
                 self._save_dedup_unlocked()

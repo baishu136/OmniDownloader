@@ -4,6 +4,7 @@ using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Media;
 using OmniDownloader.WinUI.Core.Models;
+using OmniDownloader.WinUI.Core.Services;
 using OmniDownloader.WinUI.Helpers;
 using OmniDownloader.WinUI.Services;
 
@@ -287,7 +288,7 @@ public sealed partial class FormatSelectorPanel : UserControl
                 ThumbImage.Source = bmp;
             if (bmp is not null)
             {
-                NativeShellHelper.PlayFadeIn(ThumbImage, durationMs: 140);
+                NativeShellHelper.PlayFadeIn(ThumbImage, durationMs: MotionProfile.Transient);
             }
             }
         }
@@ -555,7 +556,7 @@ public sealed partial class FormatSelectorPanel : UserControl
         AudioOptionsPanel.Visibility = _downloadType == "AUDIO_ONLY" ? Visibility.Visible : Visibility.Collapsed;
         GifHintBar.Visibility = _downloadType == "GIF" ? Visibility.Visible : Visibility.Collapsed;
         var activePanel = showVideo ? (UIElement)VideoOptionsPanel : (_downloadType == "AUDIO_ONLY" ? AudioOptionsPanel : GifHintBar);
-        NativeShellHelper.PlayFadeIn(activePanel, durationMs: 140, fromOffsetY: 5);
+        NativeShellHelper.PlayFadeIn(activePanel, durationMs: MotionProfile.Panel, fromOffsetY: MotionProfile.EntryDistance);
 
         ResolutionHintText.Text = _services.Loc.T(_downloadType == "VIDEO_ONLY"
             ? "纯画面模式：自动去除音轨导出静音视频"

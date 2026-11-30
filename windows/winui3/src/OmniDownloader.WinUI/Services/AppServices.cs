@@ -30,7 +30,8 @@ public sealed class AppServices : IDisposable
         LocalState = new LocalStateService();
         Loc.SetLanguage(LocalState.Current.Language);
 
-        ApiClient = new OmniApiClient(LocalState.Current.ServiceBaseUrl);
+        var envBaseUrl = Environment.GetEnvironmentVariable("OMNI_API_BASE_URL");
+        ApiClient = new OmniApiClient(string.IsNullOrWhiteSpace(envBaseUrl) ? "http://127.0.0.1:58100" : envBaseUrl);
         BackendManager = new BackendProcessManager();
         Dialogs = new DialogService();
         MainVm = new MainViewModel(this);

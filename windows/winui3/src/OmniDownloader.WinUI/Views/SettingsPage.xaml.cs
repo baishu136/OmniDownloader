@@ -2,6 +2,7 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using OmniDownloader.WinUI.Controls;
 using OmniDownloader.WinUI.Core.Models;
+using OmniDownloader.WinUI.Core.Services;
 using OmniDownloader.WinUI.Helpers;
 using OmniDownloader.WinUI.Services;
 using OmniDownloader.WinUI.ViewModels;
@@ -54,7 +55,7 @@ public sealed partial class SettingsPage : Page
         {
             _appliedLanguage = lang;
             Localized.RefreshTree(this);
-            SyncCombosFromVm();
+            SyncCombosFromVm(refreshLocalizedSelection: true);
             UpdateBreadcrumb();
             try { Bindings.Update(); } catch { }
         }
@@ -100,7 +101,7 @@ public sealed partial class SettingsPage : Page
     {
         _appliedLanguage = AppServices.Current.Loc.CurrentLanguage;
         Localized.RefreshTree(this);
-        SyncCombosFromVm();
+        SyncCombosFromVm(refreshLocalizedSelection: true);
         UpdateBreadcrumb();
         try { Bindings.Update(); } catch { }
     }
@@ -144,7 +145,7 @@ public sealed partial class SettingsPage : Page
         }
     }
 
-    private void SyncCombosFromVm()
+    private void SyncCombosFromVm(bool refreshLocalizedSelection = false)
     {
         _syncingControls = true;
         try
@@ -155,12 +156,17 @@ public sealed partial class SettingsPage : Page
             SelectComboByTag(CloseBehaviorCombo, Vm.CloseBehaviorMode);
             SelectComboByTag(GpuVendorCombo, Vm.GpuPreferredVendor);
             SelectSessionPlatform(Vm.SelectedSessionPlatform);
-            Localized.RefreshComboSelection(LanguageCombo);
-            Localized.RefreshComboSelection(ThemeCombo);
-            Localized.RefreshComboSelection(BackdropStyleCombo);
-            Localized.RefreshComboSelection(CloseBehaviorCombo);
-            Localized.RefreshComboSelection(GpuVendorCombo);
-            Localized.RefreshComboSelection(SessionPlatformCombo);
+            // The selection reset is required after translating ComboBoxItem text.
+            // Repeating it on every cached-page load rebuilds six native presenters.
+            if (refreshLocalizedSelection)
+            {
+                Localized.RefreshComboSelection(LanguageCombo);
+                Localized.RefreshComboSelection(ThemeCombo);
+                Localized.RefreshComboSelection(BackdropStyleCombo);
+                Localized.RefreshComboSelection(CloseBehaviorCombo);
+                Localized.RefreshComboSelection(GpuVendorCombo);
+                Localized.RefreshComboSelection(SessionPlatformCombo);
+            }
             ConcurrentNumberBox.Value = Vm.MaxConcurrentTasks;
             AutoStartToggle.IsOn = Vm.AutoStartWithWindows;
             SessionDisableCookieToggle.IsOn = Vm.IsSelectedPlatformCookieDisabled;
@@ -216,7 +222,7 @@ public sealed partial class SettingsPage : Page
                     {
                         if (child is UIElement el && el.Visibility == Visibility.Visible)
                         {
-                            NativeShellHelper.PlayFadeIn(el, durationMs: 155, fromOffsetX: -10);
+                            NativeShellHelper.PlayFadeIn(el, durationMs: MotionProfile.Page, fromOffsetX: -MotionProfile.EntryDistance);
                             break;
                         }
                     }
@@ -237,7 +243,7 @@ public sealed partial class SettingsPage : Page
                 if (target is not null)
                 {
                     Localized.RefreshTree(target);
-                    NativeShellHelper.PlayFadeIn(target, durationMs: 165, fromOffsetX: 10);
+                    NativeShellHelper.PlayFadeIn(target, durationMs: MotionProfile.Page, fromOffsetX: MotionProfile.EntryDistance);
                 }
             }
             _lastCategory = cat;

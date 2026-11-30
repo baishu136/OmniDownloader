@@ -137,7 +137,10 @@ def test_task_manager_bounded_sse_and_async_save(tmp_path, monkeypatch):
             assert q.maxsize == 256
             for i in range(300):
                 await tm.broadcast_event({"type": "ping", "seq": i})
-            assert q.qsize() == 256
+            assert 0 < q.qsize() <= 256
+            queued = [q.get_nowait() for _ in range(q.qsize())]
+            assert any(event["type"] == "tasks_cleared" for event in queued)
+            assert queued[-1]["seq"] == 299
             tm.unregister_listener(q)
 
         asyncio.run(_check_sse())

@@ -38,12 +38,13 @@
                     <ControlTemplate TargetType="Button">
                         <Border
                             x:Name="TileSurface"
+                            locui:Motion.Feedback="True"
                             Background="{TemplateBinding Background}"
                             BorderBrush="{TemplateBinding BorderBrush}"
                             BorderThickness="{TemplateBinding BorderThickness}"
                             CornerRadius="{TemplateBinding CornerRadius}">
                             <Border.BackgroundTransition>
-                                <BrushTransition Duration="0:0:0.14" />
+                                <BrushTransition Duration="0:0:0.12" />
                             </Border.BackgroundTransition>
                             <VisualStateManager.VisualStateGroups>
                                 <VisualStateGroup x:Name="CommonStates">

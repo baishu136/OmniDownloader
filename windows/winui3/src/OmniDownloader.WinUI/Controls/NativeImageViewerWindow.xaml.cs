@@ -2,6 +2,7 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
 using OmniDownloader.WinUI.Core.Models;
+using OmniDownloader.WinUI.Core.Services;
 using OmniDownloader.WinUI.Helpers;
 using OmniDownloader.WinUI.Services;
 using Windows.System;
@@ -162,7 +163,7 @@ public sealed partial class NativeImageViewerWindow : Window
             }
 
             PreviewImage.Source = bmp;
-            NativeShellHelper.PlayFadeIn(PreviewImage, durationMs: 130);
+            NativeShellHelper.PlayFadeIn(PreviewImage, durationMs: MotionProfile.Transient);
     
             UpdateMetaText(item);
             ApplyFitZoom();

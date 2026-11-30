@@ -181,7 +181,7 @@ public sealed class SafeMicaBackdrop : SafeSystemBackdropBase
 /// </summary>
 public sealed class ConfigurableAcrylicBackdrop : SafeSystemBackdropBase
 {
-    private readonly DesktopAcrylicKind _kind;
+    private DesktopAcrylicKind _kind;
     private readonly bool _isNativeDefault;
     private Color _tintColor;
     private Color _fallbackColor;
@@ -221,6 +221,19 @@ public sealed class ConfigurableAcrylicBackdrop : SafeSystemBackdropBase
 
     public bool MatchesConfiguration(DesktopAcrylicKind kind, bool isNativeDefault) =>
         _kind == kind && _isNativeDefault == isNativeDefault;
+
+    public bool TryUpdateCustomConfiguration(DesktopAcrylicKind kind, Color tintColor, float tintOpacity, float luminosityOpacity, Color fallbackColor)
+    {
+        if (_isNativeDefault) return false; // Native defaults must never receive custom tint values.
+        try
+        {
+            if (ActiveController is DesktopAcrylicController controller && _kind != kind) controller.Kind = kind;
+            _kind = kind;
+            UpdateParameters(tintColor, tintOpacity, luminosityOpacity, fallbackColor);
+            return true;
+        }
+        catch { return false; }
+    }
 
     public void UpdateParameters(
         Color tintColor,
@@ -274,6 +287,8 @@ public static class DesktopWallpaperTintHelper
     private static readonly object CacheLock = new();
     private static string _cachedKey = string.Empty;
     private static Color? _cachedDominant;
+    private static Task _refreshTask = Task.CompletedTask;
+    public static event EventHandler? TintChanged;
 
     [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
@@ -303,72 +318,51 @@ public static class DesktopWallpaperTintHelper
 
     private static Color? TryGetCachedWallpaperTint()
     {
+        _ = PrefetchAsync();
+        lock (CacheLock) return _cachedDominant;
+    }
+
+    // Path discovery, metadata access and WIC decoding all stay off the UI thread.
+    // At most one refresh is outstanding. No timer or resident wallpaper image.
+    public static Task PrefetchAsync()
+    {
+        lock (CacheLock)
+        {
+            if (!_refreshTask.IsCompleted) return _refreshTask;
+            return _refreshTask = Task.Run(ReadWallpaperAsync);
+        }
+    }
+
+    private static async Task ReadWallpaperAsync()
+    {
         try
         {
             var sb = new StringBuilder(512);
-            if (!SystemParametersInfo(SpiGetDesktopWallpaper, (uint)sb.Capacity, sb, 0))
-            {
-                return null;
-            }
-            var path = sb.ToString().Trim();
-            if (string.IsNullOrWhiteSpace(path) || !File.Exists(path))
-            {
-                return null;
-            }
-
-            var stamp = File.GetLastWriteTimeUtc(path).Ticks;
-            var cacheKey = $"{path}|{stamp}";
-            lock (CacheLock)
-            {
-                if (string.Equals(_cachedKey, cacheKey, StringComparison.Ordinal))
-                {
-                    return _cachedDominant;
-                }
-            }
-
-            var sampled = Task.Run(async () =>
-            {
-                using var stream = File.OpenRead(path);
-                using var ras = stream.AsRandomAccessStream();
-                var decoder = await BitmapDecoder.CreateAsync(ras);
-                var transform = new BitmapTransform
-                {
-                    ScaledWidth = 16,
-                    ScaledHeight = 16,
-                    InterpolationMode = BitmapInterpolationMode.Linear
-                };
-                var pixelProvider = await decoder.GetPixelDataAsync(
-                    BitmapPixelFormat.Bgra8,
-                    BitmapAlphaMode.Ignore,
-                    transform,
-                    ExifOrientationMode.IgnoreExifOrientation,
-                    ColorManagementMode.DoNotColorManage);
-                var bytes = pixelProvider.DetachPixelData();
-                if (bytes.Length < 4) return (Color?)null;
-
-                long sumR = 0, sumG = 0, sumB = 0;
-                var count = bytes.Length / 4;
-                for (var i = 0; i <= bytes.Length - 4; i += 4)
-                {
-                    sumB += bytes[i];
-                    sumG += bytes[i + 1];
-                    sumR += bytes[i + 2];
-                }
-                if (count <= 0) return null;
-                return Color.FromArgb(255, (byte)(sumR / count), (byte)(sumG / count), (byte)(sumB / count));
-            }).GetAwaiter().GetResult();
-
-            lock (CacheLock)
-            {
-                _cachedKey = cacheKey;
-                _cachedDominant = sampled;
-            }
-            return sampled;
+            var path = SystemParametersInfo(SpiGetDesktopWallpaper, (uint)sb.Capacity, sb, 0) ? sb.ToString().Trim() : string.Empty;
+            if (string.IsNullOrWhiteSpace(path) || !File.Exists(path)) { Publish(string.Empty, null); return; }
+            var cacheKey = $"{path}|{File.GetLastWriteTimeUtc(path).Ticks}";
+            lock (CacheLock) { if (_cachedKey == cacheKey) return; }
+            using var stream = File.OpenRead(path);
+            using var ras = stream.AsRandomAccessStream();
+            var decoder = await BitmapDecoder.CreateAsync(ras);
+            var transform = new BitmapTransform { ScaledWidth = 16, ScaledHeight = 16, InterpolationMode = BitmapInterpolationMode.Linear };
+            var provider = await decoder.GetPixelDataAsync(BitmapPixelFormat.Bgra8, BitmapAlphaMode.Ignore, transform,
+                ExifOrientationMode.IgnoreExifOrientation, ColorManagementMode.DoNotColorManage);
+            var bytes = provider.DetachPixelData();
+            if (bytes.Length < 4) return;
+            long sumR = 0, sumG = 0, sumB = 0;
+            var count = bytes.Length / 4;
+            for (var i = 0; i <= bytes.Length - 4; i += 4) { sumB += bytes[i]; sumG += bytes[i + 1]; sumR += bytes[i + 2]; }
+            Publish(cacheKey, Color.FromArgb(255, (byte)(sumR / count), (byte)(sumG / count), (byte)(sumB / count)));
         }
-        catch
-        {
-            return null;
-        }
+        catch { /* Keep the last successful sample or the existing neutral fallback. */ }
+    }
+
+    private static void Publish(string key, Color? color)
+    {
+        bool changed;
+        lock (CacheLock) { changed = _cachedDominant != color; _cachedKey = key; _cachedDominant = color; }
+        if (changed) TintChanged?.Invoke(null, EventArgs.Empty);
     }
 
     private static Color Blend(Color a, Color b, double weight)

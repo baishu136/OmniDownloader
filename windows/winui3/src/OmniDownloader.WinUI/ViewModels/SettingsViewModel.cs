@@ -75,15 +75,12 @@ public sealed partial class SettingsViewModel : ObservableObject
     private string _selectedBackdropStyle;
     private string _selectedAccentColor;
     private bool _usePureBlackDark;
-    private string _serviceBaseUrl;
-    private bool _autoStartBackend;
     private string _downloadDir = string.Empty;
     private bool _followDefaultDownloadDir = true;
     private string _videoDownloadDir = string.Empty;
     private string _imageDownloadDir = string.Empty;
     private string _audioDownloadDir = string.Empty;
     private bool _showRecentTasksOnHome = true;
-    private bool _enableWebService = true;
     private int _maxConcurrentTasks = 3;
     private bool _autoStartWithWindows;
     private string _proxyUrl = string.Empty;
@@ -177,7 +174,7 @@ public sealed partial class SettingsViewModel : ObservableObject
             if (SetProperty(ref _selectedBackdropStyle, norm))
             {
                 _services.LocalState.Current.BackdropStyle = norm;
-                _services.LocalState.Save();
+                _services.LocalState.SaveDeferred();
                 OnPropertyChanged(nameof(BackdropStyleDescription));
                 _main.RaiseThemeChanged();
             }
@@ -188,11 +185,7 @@ public sealed partial class SettingsViewModel : ObservableObject
     {
         get
         {
-            var micaSupported = false;
-            try { micaSupported = Microsoft.UI.Composition.SystemBackdrops.MicaController.IsSupported(); } catch { }
-            return micaSupported
-                ? _services.Loc.T("默认保留原版经典原生质感，并可选 Ghost 风格的 Mica、Mica Alt、Acrylic 磨砂、Aero 玻璃与纯色模式")
-                : _services.Loc.T("默认保留原版经典亚克力参数，并可选壁纸染色云母、Ghost Acrylic 磨砂、Aero 玻璃与纯色模式");
+            return _services.Loc.T("按预期性能开销排列：纯色、原生默认、磨砂玻璃、通透玻璃；实际开销取决于系统和显卡");
         }
     }
 
@@ -312,8 +305,6 @@ public sealed partial class SettingsViewModel : ObservableObject
         }
     }
 
-    public string ServiceBaseUrl { get => _serviceBaseUrl; set => SetProperty(ref _serviceBaseUrl, value); }
-    public bool AutoStartBackend { get => _autoStartBackend; set => SetProperty(ref _autoStartBackend, value); }
     public string DownloadDir { get => _downloadDir; set => SetProperty(ref _downloadDir, value); }
     public bool FollowDefaultDownloadDir
     {
@@ -350,24 +341,6 @@ public sealed partial class SettingsViewModel : ObservableObject
                 if (!_suppressThemeSync && _main.IsBackendConnected)
                 {
                     _ = _services.ApiClient.UpdateSettingsAsync(new UpdateSettingsRequest { ShowRecentTasksOnHome = value });
-                }
-            }
-        }
-    }
-
-    public bool EnableWebService
-    {
-        get => _enableWebService;
-        set
-        {
-            if (SetProperty(ref _enableWebService, value))
-            {
-                _services.LocalState.Current.EnableWebService = value;
-                _services.LocalState.Save();
-                _main.NotifyWebServiceModeChanged();
-                if (!_suppressThemeSync && _main.IsBackendConnected)
-                {
-                    _ = _services.ApiClient.UpdateSettingsAsync(new UpdateSettingsRequest { EnableWebService = value });
                 }
             }
         }
@@ -423,12 +396,6 @@ public sealed partial class SettingsViewModel : ObservableObject
     public string SessionPolicySummary { get => _sessionPolicySummary; set => SetProperty(ref _sessionPolicySummary, value); }
     public string BrowserLoginStatusText { get => _browserLoginStatusText; set => SetProperty(ref _browserLoginStatusText, value); }
     public bool IsBrowserLoginBusy { get => _isBrowserLoginBusy; set => SetProperty(ref _isBrowserLoginBusy, value); }
-    public bool ShowOutdatedBackendWarning => _main.IsBackendConnected && _services.BackendManager.IsOutdatedBackend;
-    public string OutdatedBackendWarningText => _services.BackendManager.IsOutdatedBackend
-        ? _services.Loc.T(
-            "当前连接的后端服务版本 (v%s) 低于 1.7.63，尚未包含普通浏览器登录修复。请退出旧版 Web 托盘服务，并点击下方按钮重连最新版核心引擎。",
-            string.IsNullOrWhiteSpace(_services.BackendManager.ConnectedVersion) ? _services.Loc.T("未知") : _services.BackendManager.ConnectedVersion)
-        : string.Empty;
     public string BilibiliCookieInput { get => _bilibiliCookieInput; set => SetProperty(ref _bilibiliCookieInput, value); }
     public bool HasBilibiliSession { get => _hasBilibiliSession; set => SetProperty(ref _hasBilibiliSession, value); }
 
@@ -518,15 +485,13 @@ public sealed partial class SettingsViewModel : ObservableObject
         _selectedAccentColor = ThemeAccentHelper.NormalizeSetting(services.LocalState.Current.AccentColor);
         _usePureBlackDark = services.LocalState.Current.UsePureBlackDarkMode;
         _showRecentTasksOnHome = services.LocalState.Current.ShowRecentTasksOnHome;
-        _enableWebService = services.LocalState.Current.EnableWebService;
         _followDefaultDownloadDir = services.LocalState.Current.FollowDefaultDownloadDir;
         _videoDownloadDir = services.LocalState.Current.VideoDownloadDir;
         _imageDownloadDir = services.LocalState.Current.ImageDownloadDir;
         _audioDownloadDir = services.LocalState.Current.AudioDownloadDir;
         _gpuAccelerationEnabled = services.LocalState.Current.GpuAccelerationEnabled;
         _gpuPreferredVendor = string.IsNullOrWhiteSpace(services.LocalState.Current.GpuPreferredVendor) ? "auto" : services.LocalState.Current.GpuPreferredVendor;
-        _serviceBaseUrl = services.LocalState.Current.ServiceBaseUrl;
-        _autoStartBackend = services.LocalState.Current.AutoStartBackend;
+        _autoStartWithWindows = NativeShellHelper.IsDesktopAutostartEnabled();
         _sessionStatusBadge = _services.Loc.T("未导入");
         _browserLoginStatusText = _services.Loc.T("使用独立 Edge 窗口登录。Google 登录后请返回目标平台，再点击「保存会话并关闭」；已保存不等于账号已验证。");
         _engineStatusSummary = _services.Loc.T("点击下方按钮探测运行环境");
@@ -539,7 +504,6 @@ public sealed partial class SettingsViewModel : ObservableObject
         _services.Loc.LanguageChanged += (_, _) =>
         {
             OnPropertyChanged(nameof(RelaySectionTitle));
-            OnPropertyChanged(nameof(OutdatedBackendWarningText));
             OnPropertyChanged(nameof(BackdropStyleDescription));
             RebuildSessionPlatformOptions();
             RefreshAccentProperties(forceRebuildPresets: true);
@@ -700,7 +664,6 @@ public sealed partial class SettingsViewModel : ObservableObject
                         // 已完成引导后以客户端显式偏好同步后端，保证配置一致
                         if (customDefaultPending ||
                             s.ShowRecentTasksOnHome != local.ShowRecentTasksOnHome ||
-                            s.EnableWebService != local.EnableWebService ||
                             s.FollowDefaultDir != local.FollowDefaultDownloadDir ||
                             !string.Equals(s.VideoDownloadDir, local.VideoDownloadDir, StringComparison.OrdinalIgnoreCase) ||
                             !string.Equals(s.ImageDownloadDir, local.ImageDownloadDir, StringComparison.OrdinalIgnoreCase) ||
@@ -710,7 +673,7 @@ public sealed partial class SettingsViewModel : ObservableObject
                         }
                     }
                     MaxConcurrentTasks = Math.Clamp(s.MaxConcurrentTasks, 1, 10);
-                    AutoStartWithWindows = s.AutoStart;
+                    AutoStartWithWindows = NativeShellHelper.IsDesktopAutostartEnabled();
                     ProxyUrl = s.ProxyUrl;
                     HasBilibiliSession = s.HasBilibiliSession;
                     if (!local.HasCompletedOnboarding)
@@ -772,11 +735,8 @@ public sealed partial class SettingsViewModel : ObservableObject
     }
 
     [RelayCommand]
-    private async Task SaveBackendConnectionAsync()
+    private async Task ReconnectCoreEngineAsync()
     {
-        _services.LocalState.Current.ServiceBaseUrl = ServiceBaseUrl.Trim();
-        _services.LocalState.Current.AutoStartBackend = AutoStartBackend;
-        _services.LocalState.Save();
         RebuildManagedComponents();
         await _main.ReconnectBackendAsync();
     }
@@ -861,8 +821,7 @@ public sealed partial class SettingsViewModel : ObservableObject
             VideoDownloadDir = _services.LocalState.Current.VideoDownloadDir.Trim(),
             ImageDownloadDir = _services.LocalState.Current.ImageDownloadDir.Trim(),
             AudioDownloadDir = _services.LocalState.Current.AudioDownloadDir.Trim(),
-            ShowRecentTasksOnHome = _services.LocalState.Current.ShowRecentTasksOnHome,
-            EnableWebService = _services.LocalState.Current.EnableWebService
+            ShowRecentTasksOnHome = _services.LocalState.Current.ShowRecentTasksOnHome
         });
 
     [RelayCommand]
@@ -878,11 +837,11 @@ public sealed partial class SettingsViewModel : ObservableObject
             SelectedAccentColor = _services.LocalState.Current.AccentColor;
             UsePureBlackDark = _services.LocalState.Current.UsePureBlackDarkMode;
             ShowRecentTasksOnHome = _services.LocalState.Current.ShowRecentTasksOnHome;
-            EnableWebService = _services.LocalState.Current.EnableWebService;
             FollowDefaultDownloadDir = _services.LocalState.Current.FollowDefaultDownloadDir;
             VideoDownloadDir = _services.LocalState.Current.VideoDownloadDir;
             ImageDownloadDir = _services.LocalState.Current.ImageDownloadDir;
             AudioDownloadDir = _services.LocalState.Current.AudioDownloadDir;
+            AutoStartWithWindows = NativeShellHelper.IsDesktopAutostartEnabled();
             GpuAccelerationEnabled = _services.LocalState.Current.GpuAccelerationEnabled;
             GpuPreferredVendor = string.IsNullOrWhiteSpace(_services.LocalState.Current.GpuPreferredVendor) ? "auto" : _services.LocalState.Current.GpuPreferredVendor;
             ApplyGpuStatusTexts(_lastGpuStatus);
@@ -920,29 +879,24 @@ public sealed partial class SettingsViewModel : ObservableObject
         }
     }
 
-    public async Task SaveAutoStartAsync(bool enabled)
+    public Task SaveAutoStartAsync(bool enabled)
     {
         try
         {
-            await _services.ApiClient.UpdateSettingsAsync(new UpdateSettingsRequest { AutoStart = enabled });
-            var actual = await _services.ApiClient.GetSettingsAsync();
-            AutoStartWithWindows = actual.AutoStart;
-            if (actual.AutoStart != enabled) throw new InvalidOperationException("网页服务开机启动状态未能保存，请检查权限后重试。");
-            _main.Notify(enabled ? "已开启网页服务开机启动" : "已关闭网页服务开机启动", InfoBarSeverity.Informational);
+            NativeShellHelper.SetDesktopAutostart(enabled);
+            AutoStartWithWindows = NativeShellHelper.IsDesktopAutostartEnabled();
+            if (AutoStartWithWindows != enabled)
+            {
+                throw new InvalidOperationException("开机自启动状态未能保存，请检查权限后重试。");
+            }
+            _main.Notify(enabled ? "已开启开机自动启动" : "已关闭开机自动启动", InfoBarSeverity.Informational);
         }
         catch (Exception ex)
         {
             AutoStartWithWindows = !enabled;
             _main.Notify(ex.Message, InfoBarSeverity.Error);
         }
-    }
-
-    [RelayCommand]
-    private void OpenWebCompanion()
-    {
-        var url = _services.ApiClient.BaseUrl;
-        if (Uri.TryCreate(url, UriKind.Absolute, out var uri) && uri.Scheme is "http" or "https")
-            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(uri.AbsoluteUri) { UseShellExecute = true });
+        return Task.CompletedTask;
     }
 
     [RelayCommand]
@@ -1003,15 +957,6 @@ public sealed partial class SettingsViewModel : ObservableObject
     // === 会话与凭证 ===
 
     [RelayCommand]
-    private async Task ReconnectForLoginAsync()
-    {
-        await _main.ReconnectBackendAsync();
-        OnPropertyChanged(nameof(ShowOutdatedBackendWarning));
-        OnPropertyChanged(nameof(OutdatedBackendWarningText));
-        await LoadSelectedSessionPolicyAsync();
-    }
-
-    [RelayCommand]
     private async Task OpenBrowserLoginAsync()
     {
         if (string.IsNullOrWhiteSpace(SelectedSessionPlatform)) return;
@@ -1038,10 +983,8 @@ public sealed partial class SettingsViewModel : ObservableObject
         }
         catch (OmniApiException ex) when (ex.StatusCode == 404)
         {
-            var hint = _services.Loc.T("当前连接的本地后台服务未提供浏览器登录接口（可能仍在运行旧版 1.7.51 服务）。请退出旧版托盘服务或升级后点击顶部刷新重连。");
+            var hint = _services.Loc.T("当前连接的本地核心引擎版本异常，请前往「组件管理」点击重新启动核心引擎后重试。");
             BrowserLoginStatusText = hint;
-            OnPropertyChanged(nameof(ShowOutdatedBackendWarning));
-            OnPropertyChanged(nameof(OutdatedBackendWarningText));
             _main.Notify(hint, InfoBarSeverity.Error);
         }
         catch (Exception ex)
@@ -1165,8 +1108,6 @@ public sealed partial class SettingsViewModel : ObservableObject
     public async Task LoadSelectedSessionPolicyAsync()
     {
         if (!_main.IsBackendConnected) return;
-        OnPropertyChanged(nameof(ShowOutdatedBackendWarning));
-        OnPropertyChanged(nameof(OutdatedBackendWarningText));
         try
         {
             var all = await _services.ApiClient.GetSessionsAsync();
@@ -1315,7 +1256,7 @@ public sealed partial class SettingsViewModel : ObservableObject
             _services.LocalState.Current,
             _lastDiagnostics,
             _main.IsBackendConnected,
-            ServiceBaseUrl,
+            string.Empty,
             key => _services.Loc.T(key),
             (key, args) => _services.Loc.T(key, args));
 

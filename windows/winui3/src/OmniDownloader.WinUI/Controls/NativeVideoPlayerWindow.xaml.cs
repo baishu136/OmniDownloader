@@ -2,6 +2,7 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
 using OmniDownloader.WinUI.Core.Models;
+using OmniDownloader.WinUI.Core.Services;
 using OmniDownloader.WinUI.Helpers;
 using OmniDownloader.WinUI.Services;
 using Windows.Media.Core;
@@ -204,7 +205,7 @@ public sealed partial class NativeVideoPlayerWindow : Window
         AudioCoverPanel.Visibility = isAudio ? Visibility.Visible : Visibility.Collapsed;
         if (isAudio)
         {
-            NativeShellHelper.PlayFadeIn(AudioCoverPanel, durationMs: 180, fromOffsetY: 6);
+            NativeShellHelper.PlayFadeIn(AudioCoverPanel, durationMs: MotionProfile.Panel, fromOffsetY: MotionProfile.EntryDistance);
         }
         if (isAudio)
         {
@@ -291,7 +292,7 @@ public sealed partial class NativeVideoPlayerWindow : Window
         if (!_isClosed && gen == _loadGeneration && bmp is not null)
         {
             AudioCoverImage.Source = bmp;
-            NativeShellHelper.PlayFadeIn(AudioCoverImage, durationMs: 160);
+            NativeShellHelper.PlayFadeIn(AudioCoverImage, durationMs: MotionProfile.Transient);
         }
     }
 
@@ -452,7 +453,7 @@ public sealed partial class NativeVideoPlayerWindow : Window
         if (_isClosed) return;
         PlaybackHudIcon.Glyph = glyph;
         PlaybackHudText.Text = message;
-        NativeShellHelper.FadeSetVisibility(PlaybackHudBorder, true, durationMs: 130);
+        NativeShellHelper.FadeSetVisibility(PlaybackHudBorder, true, durationMs: MotionProfile.Transient);
 
         _hudCts?.Cancel();
         _hudCts?.Dispose();
@@ -468,7 +469,7 @@ public sealed partial class NativeVideoPlayerWindow : Window
             await Task.Delay(1100, ct);
             if (!_isClosed && !ct.IsCancellationRequested)
             {
-                NativeShellHelper.FadeSetVisibility(PlaybackHudBorder, false, durationMs: 160);
+                NativeShellHelper.FadeSetVisibility(PlaybackHudBorder, false, durationMs: MotionProfile.Transient);
             }
         }
         catch (TaskCanceledException)

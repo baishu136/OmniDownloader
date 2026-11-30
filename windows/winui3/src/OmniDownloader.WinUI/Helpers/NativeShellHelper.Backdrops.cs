@@ -1,0 +1,269 @@
+using System.Runtime.CompilerServices;
+using Microsoft.UI.Composition;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Hosting;
+using OmniDownloader.WinUI.Core.Models;
+using OmniDownloader.WinUI.Core.Services;
+using Windows.Foundation;
+using Windows.UI;
+
+namespace OmniDownloader.WinUI.Helpers;
+
+public static partial class NativeShellHelper
+{
+    private static readonly ConditionalWeakTable<Window, BackdropTransition> BackdropTransitions = new();
+    private static readonly List<WeakReference<BackdropTransition>> BackdropTransitionStates = new();
+    private static readonly object BackdropTransitionGate = new();
+    private static readonly Dictionary<(ResourceDictionary Dictionary, string Key), (bool Existed, object? Value)> OriginalTransientResources = new();
+    private static readonly ConditionalWeakTable<Microsoft.UI.Xaml.Controls.Primitives.FlyoutBase, FlyoutMaterialBinding> FlyoutBindings = new();
+    private static readonly List<WeakReference<FlyoutMaterialBinding>> TrackedFlyouts = new();
+    private static EffectiveBackdropKind _transientKind;
+    private static bool _transientDark;
+
+    public static void ConfigureFlyout(Microsoft.UI.Xaml.Controls.Primitives.FlyoutBase flyout)
+        => FlyoutBindings.GetValue(flyout, value => new FlyoutMaterialBinding(value)).Refresh(false);
+
+    public static readonly DependencyProperty FollowBackdropProperty = DependencyProperty.RegisterAttached(
+        "FollowBackdrop", typeof(bool), typeof(NativeShellHelper), new PropertyMetadata(false, (target, args) =>
+        { if ((bool)args.NewValue && target is Microsoft.UI.Xaml.Controls.Primitives.FlyoutBase flyout) ConfigureFlyout(flyout); }));
+    public static bool GetFollowBackdrop(DependencyObject target) => (bool)target.GetValue(FollowBackdropProperty);
+    public static void SetFollowBackdrop(DependencyObject target, bool value) => target.SetValue(FollowBackdropProperty, value);
+
+    private sealed class FlyoutMaterialBinding
+    {
+        private readonly Microsoft.UI.Xaml.Controls.Primitives.FlyoutBase _flyout;
+        private readonly Style? _original;
+        private Style? _style;
+        private Microsoft.UI.Xaml.Media.SolidColorBrush? _brush;
+        public FlyoutMaterialBinding(Microsoft.UI.Xaml.Controls.Primitives.FlyoutBase flyout)
+        {
+            _flyout = flyout;
+            _original = flyout is MenuFlyout menu ? menu.MenuFlyoutPresenterStyle : (flyout as Flyout)?.FlyoutPresenterStyle;
+            flyout.Opening += (_, _) => Refresh(false);
+            TrackedFlyouts.Add(new(this));
+        }
+        public void Refresh(bool animate)
+        {
+            var custom = _transientKind is EffectiveBackdropKind.Solid or EffectiveBackdropKind.Acrylic or EffectiveBackdropKind.Aero;
+            if (custom && _style is null)
+            {
+                _brush = new Microsoft.UI.Xaml.Media.SolidColorBrush();
+                _style = new Style { TargetType = _flyout is MenuFlyout ? typeof(MenuFlyoutPresenter) : typeof(FlyoutPresenter), BasedOn = _original };
+                _style.Setters.Add(new Setter(Control.BackgroundProperty, _brush));
+                if (_flyout is MenuFlyout) _style.Setters.Add(new Setter { Property = MenuFlyoutPresenter.SystemBackdropProperty, Value = null });
+            }
+            if (custom)
+            {
+                var color = _transientDark ? Color.FromArgb(255, 40, 43, 51) : Color.FromArgb(255, 249, 250, 252);
+                if (_transientKind == EffectiveBackdropKind.Aero) color = _transientDark ? Color.FromArgb(255, 28, 36, 50) : Color.FromArgb(255, 242, 247, 254);
+                Motion.AnimateColor(_brush!, color, animate, 160);
+            }
+            if (_flyout is MenuFlyout menu) menu.MenuFlyoutPresenterStyle = custom ? _style : _original;
+            else if (_flyout is Flyout flyout) flyout.FlyoutPresenterStyle = custom ? _style : _original;
+        }
+    }
+
+    private static void ApplyTransientSurfaceResources(ResourceDictionary resources, EffectiveBackdropKind kind, bool isDark, bool animate)
+    {
+        _transientKind = kind; _transientDark = isDark;
+        TrackedFlyouts.RemoveAll(weak => !weak.TryGetTarget(out _));
+        foreach (var weak in TrackedFlyouts) if (weak.TryGetTarget(out var binding)) binding.Refresh(animate);
+        // Elevated surfaces stay opaque and legible. Solid therefore adds no popup
+        // acrylic, while Default restores the exact original native resources.
+        foreach (var theme in new[] { "Light", "Default" })
+        {
+            if (!resources.ThemeDictionaries.TryGetValue(theme, out var value) || value is not ResourceDictionary dict) continue;
+            var dark = theme == "Default";
+            var color = kind switch
+            {
+                EffectiveBackdropKind.Aero => dark ? Color.FromArgb(255, 28, 36, 50) : Color.FromArgb(255, 242, 247, 254),
+                EffectiveBackdropKind.Acrylic => dark ? Color.FromArgb(255, 40, 43, 51) : Color.FromArgb(255, 249, 250, 252),
+                _ => dark ? Color.FromArgb(255, 42, 44, 52) : Color.FromArgb(255, 255, 255, 255)
+            };
+            foreach (var key in new[] { "FlyoutPresenterBackground", "MenuFlyoutPresenterBackground", "CommandBarFlyoutBackground", "ContentDialogBackground", "ComboBoxDropDownBackground", "AutoSuggestBoxSuggestionsListBackground" })
+            {
+                var slot = (dict, key);
+                if (kind is not (EffectiveBackdropKind.Solid or EffectiveBackdropKind.Acrylic or EffectiveBackdropKind.Aero))
+                {
+                    if (OriginalTransientResources.Remove(slot, out var old))
+                    {
+                        if (old.Existed) dict[key] = old.Value!;
+                        else dict.Remove(key);
+                    }
+                    continue;
+                }
+                if (!OriginalTransientResources.ContainsKey(slot))
+                {
+                    var exists = dict.TryGetValue(key, out var original);
+                    OriginalTransientResources[slot] = (exists, original);
+                    dict[key] = new Microsoft.UI.Xaml.Media.SolidColorBrush(color);
+                }
+                else if (dict[key] is Microsoft.UI.Xaml.Media.SolidColorBrush brush) Motion.AnimateColor(brush, color, animate, 160);
+            }
+        }
+    }
+
+    static NativeShellHelper()
+    {
+        Motion.PreferencesChanged += () => VisitBackdropStates(state => { if (!Motion.Enabled) state.CompleteImmediately(); });
+        DesktopWallpaperTintHelper.TintChanged += (_, _) => VisitBackdropStates(state => state.RefreshWallpaper());
+    }
+
+    private static void VisitBackdropStates(Action<BackdropTransition> action)
+    {
+        BackdropTransition[] states;
+        lock (BackdropTransitionGate)
+        {
+            BackdropTransitionStates.RemoveAll(w => !w.TryGetTarget(out _));
+            states = BackdropTransitionStates.Select(w => w.TryGetTarget(out var state) ? state : null).OfType<BackdropTransition>().ToArray();
+        }
+        foreach (var state in states)
+            if (state.Window.DispatcherQueue.HasThreadAccess) action(state);
+            else state.Window.DispatcherQueue.TryEnqueue(() => action(state));
+    }
+
+    public static void ApplyThemeAndTitleBarColors(Window window, string themePreference, bool pureBlackDark,
+        string? accentColorHex = null, string? backdropStyle = null, bool enableBackdrop = false, NavigationView? navView = null)
+    {
+        if (window.Content is not FrameworkElement root) return;
+        var state = BackdropTransitions.GetValue(window, w =>
+        {
+            var value = new BackdropTransition(w);
+            lock (BackdropTransitionGate) BackdropTransitionStates.Add(new(value));
+            return value;
+        });
+        var style = BackdropStyleLogic.NormalizeStyle(backdropStyle ?? Services.AppServices.Current.LocalState.Current.BackdropStyle);
+        var dark = ThemeAppearanceLogic.ResolveEffectiveDark(themePreference, IsOsDarkTheme(),
+            root.IsLoaded && root.RequestedTheme == ElementTheme.Default, root.ActualTheme == ElementTheme.Dark);
+        var kind = BackdropStyleLogic.ResolveEffectiveKind(style, dark, pureBlackDark, IsMicaSupportedSafe(), IsAcrylicSupportedSafe());
+        var key = $"{style}|{dark}|{pureBlackDark}|{enableBackdrop}";
+        state.RefreshAction = () => ApplyThemeAndTitleBarColors(window, themePreference, pureBlackDark, accentColorHex, style, enableBackdrop, navView);
+        state.Request(key, ResolveSurfaceColor(kind, dark, pureBlackDark), dark, animate =>
+            ApplyThemeAndTitleBarColorsCore(window, themePreference, pureBlackDark, accentColorHex, style, enableBackdrop, navView, animate));
+    }
+
+#if PERFORMANCE_PROBE
+    internal static int ActiveBackdropTransitionCount { get { lock (BackdropTransitionGate) return BackdropTransitionStates.Count(w => w.TryGetTarget(out var s) && s.IsActive); } }
+#endif
+
+    // One temporary background-only layer per switching window. No screenshot, timer or render loop.
+    private sealed class BackdropTransition
+    {
+        public Window Window { get; }
+        public Action? RefreshAction { get; set; }
+        public bool IsActive => _mask is not null;
+        private Grid? _root;
+        private Border? _mask;
+        private Visual? _visual;
+        private CompositionScopedBatch? _batch;
+        private TypedEventHandler<object, CompositionBatchCompletedEventArgs>? _completion;
+        private Action<bool>? _pending;
+        private string? _appliedKey;
+        private string? _requestedKey;
+        private bool? _appliedDark;
+        private bool _requestedDark;
+        private int _version;
+        private bool _closed;
+
+        public BackdropTransition(Window window)
+        {
+            Window = window;
+            window.Closed += (_, _) => { _closed = true; _pending = null; _version++; ReleaseMask(); RefreshAction = null; };
+        }
+
+        public void RefreshWallpaper()
+        {
+            if (!_closed && AppliedWindowBackdrops.TryGetValue(Window, out var state)
+                && state.Kind is EffectiveBackdropKind.WallpaperMica or EffectiveBackdropKind.WallpaperMicaAlt)
+                RefreshAction?.Invoke();
+        }
+
+        public void Request(string key, Color surface, bool dark, Action<bool> apply)
+        {
+            if (_closed) return;
+            _requestedDark = dark;
+            // Native theme changes atomically update foreground and background.
+            // Keep that behavior instead of fading old foreground over a new theme.
+            if (!Motion.Enabled || Window.Content is not Grid { IsLoaded: true } root || _appliedKey is null || (_appliedDark is { } oldDark && oldDark != dark) || (_mask is null && _appliedKey == key))
+            {
+                _pending = null; _version++; ReleaseMask();
+                apply(false); _requestedKey = _appliedKey = key; _appliedDark = dark;
+                return;
+            }
+            if (_mask is not null && _requestedKey == key)
+            {
+                if (_pending is not null) _pending = apply;
+                else apply(true);
+                return;
+            }
+            _version++; _requestedKey = key; _pending = apply;
+            if (_mask is null)
+            {
+                _root = root;
+                _mask = new Border { Background = new Microsoft.UI.Xaml.Media.SolidColorBrush(surface), IsHitTestVisible = false };
+                Grid.SetRowSpan(_mask, Math.Max(1, root.RowDefinitions.Count));
+                Grid.SetColumnSpan(_mask, Math.Max(1, root.ColumnDefinitions.Count));
+                root.Children.Insert(0, _mask);
+                _visual = ElementCompositionPreview.GetElementVisual(_mask); _visual.Opacity = 0;
+            }
+            else if (_mask.Background is Microsoft.UI.Xaml.Media.SolidColorBrush brush) Motion.AnimateColor(brush, surface, true, 80);
+            Animate(1, 80, () => _ = ApplyCoveredAsync(_version));
+        }
+
+        private async Task ApplyCoveredAsync(int version)
+        {
+            try
+            {
+                if (_closed || version != _version || _visual is null) return;
+                var apply = _pending; _pending = null;
+                apply?.Invoke(true); _appliedKey = _requestedKey; _appliedDark = _requestedDark;
+                // Await a compositor commit without blocking input or guessing a display frame duration.
+                await _visual.Compositor.RequestCommitAsync();
+                if (_closed || version != _version || _visual is null) return;
+                Animate(0, MotionProfile.Backdrop - 80, ReleaseMask);
+            }
+            catch (Exception error)
+            {
+                if (!_closed) Services.AppServices.WriteCrashLog("BackdropTransition", error);
+                if (version == _version) CompleteImmediately();
+            }
+        }
+
+        private void CancelBatch()
+        {
+            var batch = _batch; var completion = _completion; _batch = null; _completion = null;
+            if (batch is null) return;
+            try { if (completion is not null) batch.Completed -= completion; batch.Dispose(); } catch { }
+        }
+
+        private void Animate(float opacity, int duration, Action complete)
+        {
+            CancelBatch();
+            if (_visual is null) { complete(); return; }
+            var batch = _visual.Compositor.CreateScopedBatch(CompositionBatchTypes.Animation);
+            _batch = batch;
+            _completion = (_, _) => { if (ReferenceEquals(_batch, batch)) { CancelBatch(); complete(); } };
+            batch.Completed += _completion;
+            using var animation = Motion.ScalarTransition(_visual, opacity, duration);
+            _visual.StartAnimation("Opacity", animation); batch.End();
+        }
+
+        public void CompleteImmediately()
+        {
+            if (_closed) return;
+            _version++;
+            var pending = _pending; _pending = null;
+            try { pending?.Invoke(false); if (pending is not null) { _appliedKey = _requestedKey; _appliedDark = _requestedDark; } }
+            finally { ReleaseMask(); }
+        }
+
+        private void ReleaseMask()
+        {
+            CancelBatch();
+            try { _visual?.StopAnimation("Opacity"); if (_mask is not null) { _root?.Children.Remove(_mask); _mask.Background = null; } }
+            catch { /* Window teardown may already have released its visuals. */ }
+            _mask = null; _root = null; _visual = null;
+        }
+    }
+}

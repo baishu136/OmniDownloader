@@ -10,6 +10,10 @@ namespace OmniDownloader.WinUI;
 public partial class App : Application
 {
     private MainWindow? _mainWindow;
+    private SingleInstanceGuard? _singleInstanceGuard;
+
+    private static bool IsAutostartLaunch() =>
+        Environment.GetCommandLineArgs().Any(a => string.Equals(a, "--autostart", StringComparison.OrdinalIgnoreCase));
 
     public App()
     {
@@ -57,6 +61,46 @@ public partial class App : Application
 
     protected override void OnLaunched(LaunchActivatedEventArgs args)
     {
+        Motion.Initialize();
+#if PERFORMANCE_PROBE
+        var backdropOutput = Environment.GetEnvironmentVariable("OMNI_BACKDROP_OUTPUT");
+        if (!string.IsNullOrWhiteSpace(backdropOutput))
+        {
+            Diagnostics.BackdropProbe.Start(backdropOutput);
+            return;
+        }
+        var motionOutput = Environment.GetEnvironmentVariable("OMNI_MOTION_OUTPUT");
+        if (!string.IsNullOrWhiteSpace(motionOutput))
+        {
+            Diagnostics.MotionProbe.Start(motionOutput);
+            return;
+        }
+        var probeOutput = Environment.GetEnvironmentVariable("OMNI_PERFORMANCE_OUTPUT");
+        if (!string.IsNullOrWhiteSpace(probeOutput))
+        {
+            Diagnostics.PerformanceProbe.Start(probeOutput);
+            return;
+        }
+#endif
+
+        if (_mainWindow is not null)
+        {
+            _mainWindow.RestoreFromTrayOrActivate();
+            return;
+        }
+
+        _singleInstanceGuard ??= new SingleInstanceGuard();
+        if (!_singleInstanceGuard.TryAcquirePrimary())
+        {
+            _singleInstanceGuard.SignalPrimaryInstance();
+            _singleInstanceGuard.Dispose();
+            _singleInstanceGuard = null;
+            Environment.Exit(0);
+            return;
+        }
+
+        _ = Task.Run(NativeShellHelper.CleanupLegacyWebAutostartEntries);
+
         try
         {
             // 在创建任何窗口与 XAML 控件前预置可原地更新的 Light / Default 强调色画刷字典
@@ -67,12 +111,26 @@ public partial class App : Application
             AppServices.WriteCrashLog("OnLaunched.InitializeThemeResources", ex);
         }
 
-        _mainWindow = new MainWindow();
+        var startInTray = IsAutostartLaunch();
+        _mainWindow = new MainWindow(startInTray);
+        _singleInstanceGuard.StartListening(() =>
+        {
+            var win = _mainWindow;
+            win?.DispatcherQueue.TryEnqueue(() => win.RestoreFromTrayOrActivate());
+        });
+
         _mainWindow.Closed += (_, _) =>
         {
             _mainWindow = null;
             AppServices.Current.Dispose();
+            _singleInstanceGuard?.Dispose();
+            _singleInstanceGuard = null;
+            Environment.Exit(0);
         };
-        _mainWindow.Activate();
+
+        if (!startInTray)
+        {
+            _mainWindow.Activate();
+        }
     }
 }

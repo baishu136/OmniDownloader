@@ -23,7 +23,10 @@ public sealed partial class MainViewModel : ObservableObject
     private CancellationTokenSource? _toastTimerCts;
     private CancellationTokenSource? _tasksDebounceCts;
     private volatile bool _isShuttingDown;
-    private long _lastSingleTaskUiTickMs;
+    private readonly TaskUpdateBuffer _taskUpdates = new();
+    private readonly CancellationTokenSource _visualFlushCts = new();
+    private bool _visualFlushScheduled;
+    private (IReadOnlyList<DownloadTask> Tasks, (long Epoch, long Version) Cursor)? _deferredTaskSnapshot;
     private long _lastBatchRefreshMs;
     private volatile bool _isWindowActiveOrVisible = true;
     private volatile bool _pendingRestoreSync;
@@ -38,12 +41,8 @@ public sealed partial class MainViewModel : ObservableObject
         if (visible && _pendingRestoreSync)
         {
             _pendingRestoreSync = false;
-            RunOnUi(() =>
-            {
-                TasksVm.RefreshAfterWindowRestore();
-                HomeVm.RefreshAfterWindowRestore();
-                ActiveTasksCount = TasksVm.ActiveCount;
-            });
+            ScheduleVisualFlush(immediate: true);
+            _ = RefreshTasksAsync();
             _ = BatchVm.RefreshBatchesIfVisibleAsync();
         }
     }
@@ -75,6 +74,7 @@ public sealed partial class MainViewModel : ObservableObject
     public InfoBarSeverity NoticeSeverity { get => _noticeSeverity; set => SetProperty(ref _noticeSeverity, value); }
 
     public HomeViewModel HomeVm { get; }
+    public MiniModeViewModel MiniVm { get; }
     public BatchViewModel BatchVm { get; }
     public TasksViewModel TasksVm { get; }
     public RulesViewModel RulesVm { get; }
@@ -88,12 +88,17 @@ public sealed partial class MainViewModel : ObservableObject
     public event EventHandler<(string PageKey, string? SettingsCategory)>? NavigationRequested;
     public event EventHandler<(string Theme, bool PureBlack)>? ThemeAppearanceChanged;
     public event EventHandler? OnboardingRequested;
-    public event EventHandler? WebServiceModeChanged;
     public event EventHandler<(string Title, string Message, bool IsWarning)>? TrayBalloonRequested;
+    public event EventHandler? ExpandMainTasksRequested;
 
     public void RequestOnboarding() => OnboardingRequested?.Invoke(this, EventArgs.Empty);
 
-    public void NotifyWebServiceModeChanged() => WebServiceModeChanged?.Invoke(this, EventArgs.Empty);
+    public void RequestExpandMainTasks() => ExpandMainTasksRequested?.Invoke(this, EventArgs.Empty);
+
+    public void ToggleLightDarkTheme(bool currentEffectiveDark)
+    {
+        SettingsVm.SelectedTheme = currentEffectiveDark ? "light" : "dark";
+    }
 
     public void RaiseTrayBalloon(string title, string message, bool isWarning = false) =>
         TrayBalloonRequested?.Invoke(this, (title, message, isWarning));
@@ -102,6 +107,7 @@ public sealed partial class MainViewModel : ObservableObject
     {
         _services = services;
         HomeVm = new HomeViewModel(services, this);
+        MiniVm = new MiniModeViewModel(services, this);
         BatchVm = new BatchViewModel(services, this);
         TasksVm = new TasksViewModel(services, this);
         RulesVm = new RulesViewModel(services, this);
@@ -124,6 +130,9 @@ public sealed partial class MainViewModel : ObservableObject
     public void PrepareShutdown()
     {
         _isShuttingDown = true;
+        Helpers.Motion.Shutdown();
+        _visualFlushCts.Cancel();
+        _taskUpdates.Invalidate();
         StopSseListener();
         SettingsVm.Shutdown();
         try
@@ -229,14 +238,16 @@ public sealed partial class MainViewModel : ObservableObject
     public async Task InitializeAsync()
     {
         if (_isShuttingDown) return;
-        var baseUrl = _services.LocalState.Current.ServiceBaseUrl;
-        var autoStart = _services.LocalState.Current.AutoStartBackend;
+        var envUrl = Environment.GetEnvironmentVariable("OMNI_API_BASE_URL");
+        var baseUrl = string.IsNullOrWhiteSpace(envUrl) ? "http://127.0.0.1:58100" : envUrl;
+        var preferDedicated = string.IsNullOrWhiteSpace(envUrl);
 
-        // 后台线程完成进程探测或冷启动等待，绝不阻塞 UI 消息泵
+        // 后台线程完成无头核心引擎启动与就绪探测，绝不阻塞 UI 消息泵
         var ok = await Task.Run(() => _services.BackendManager.EnsureConnectedAsync(
             _services.ApiClient,
             baseUrl,
-            autoStart)).ConfigureAwait(false);
+            autoStartIfOffline: true,
+            preferDedicatedManagedEngine: preferDedicated)).ConfigureAwait(false);
 
         if (_isShuttingDown) return;
 
@@ -248,16 +259,8 @@ public sealed partial class MainViewModel : ObservableObject
 
         if (!ok)
         {
-            Notify("无法读取设置，本地服务可能未启动", InfoBarSeverity.Warning);
+            Notify("无法读取设置，本地核心引擎可能未就绪", InfoBarSeverity.Warning);
             return;
-        }
-
-        if (_services.BackendManager.IsOutdatedBackend)
-        {
-            Notify(
-                "当前连接的服务版本 (v%s) 过低，缺少浏览器登录等 1.7.59+ 接口。请退出旧版服务或开启自动伴随启动。",
-                InfoBarSeverity.Warning,
-                _services.BackendManager.ConnectedVersion);
         }
 
         await RefreshAllFromBackendAsync().ConfigureAwait(false);
@@ -306,8 +309,9 @@ public sealed partial class MainViewModel : ObservableObject
         try
         {
             if (_isShuttingDown) return false;
+            var cursor = _taskUpdates.Cursor;
             var list = await _services.ApiClient.GetTasksAsync().ConfigureAwait(false);
-            ApplyTaskSnapshot(list);
+            ApplyTaskSnapshot(list, cursor);
             return true;
         }
         catch
@@ -320,14 +324,68 @@ public sealed partial class MainViewModel : ObservableObject
         }
     }
 
-    private void ApplyTaskSnapshot(IReadOnlyList<DownloadTask> tasks)
+    private void ApplyTaskSnapshot(IReadOnlyList<DownloadTask> tasks, (long Epoch, long Version) cursor)
     {
         RunOnUi(() =>
         {
-            ActiveTasksCount = tasks.Count(t => t.IsActive);
-            TasksVm.UpdateFromTasks(tasks);
-            HomeVm.UpdateRecentTasks(tasks);
+            var applied = _taskUpdates.TryApply(cursor.Epoch, () =>
+            {
+                var merged = _taskUpdates.MergeSnapshot(tasks, cursor)!;
+                if (!_isWindowActiveOrVisible)
+                {
+                    _deferredTaskSnapshot = (merged, _taskUpdates.Cursor);
+                    _pendingRestoreSync = true;
+                    return;
+                }
+                _deferredTaskSnapshot = null;
+                ActiveTasksCount = merged.Count(t => t.IsActive);
+                TasksVm.UpdateFromTasks(merged);
+                HomeVm.UpdateRecentTasks(merged);
+                MiniVm.UpdateTaskSnapshot(merged);
+            });
+            if (!applied) ScheduleTasksRefresh();
         });
+    }
+
+    private void ScheduleVisualFlush(bool immediate = false)
+    {
+        lock (_sseLock)
+        {
+            if (_isShuttingDown || _visualFlushScheduled || !_isWindowActiveOrVisible) return;
+            _visualFlushScheduled = true;
+        }
+        _ = FlushTaskUpdatesAsync(immediate);
+    }
+
+    private async Task FlushTaskUpdatesAsync(bool immediate)
+    {
+        try
+        {
+            if (!immediate) await Task.Delay(120, _visualFlushCts.Token).ConfigureAwait(false);
+            RunOnUi(() =>
+            {
+                lock (_sseLock) _visualFlushScheduled = false;
+                if (!_isWindowActiveOrVisible) { _pendingRestoreSync = true; return; }
+                if (_deferredTaskSnapshot is { } deferred)
+                {
+                    _deferredTaskSnapshot = null;
+                    ApplyTaskSnapshot(deferred.Tasks, deferred.Cursor);
+                }
+                var batch = _taskUpdates.Drain();
+                _taskUpdates.TryApply(batch.Epoch, () =>
+                {
+                    TasksVm.ApplyTaskUpdates(batch.Tasks);
+                    foreach (var task in batch.Tasks)
+                    {
+                        HomeVm.ApplySingleRecentTaskUpdate(task);
+                        MiniVm.ApplySingleTaskUpdate(task);
+                    }
+                    ActiveTasksCount = TasksVm.ActiveCount;
+                });
+                if (_taskUpdates.Count > 0) ScheduleVisualFlush();
+            });
+        }
+        catch (OperationCanceledException) { }
     }
 
     private void ScheduleTasksRefresh(int delayMs = 220)
@@ -437,6 +495,7 @@ public sealed partial class MainViewModel : ObservableObject
 
     private void HandleSsePayload(JsonDocument doc)
     {
+        if (_isShuttingDown) return;
         try
         {
             var root = doc.RootElement;
@@ -449,22 +508,9 @@ public sealed partial class MainViewModel : ObservableObject
                 if (task is null) return;
                 var nowMs = Environment.TickCount64;
                 var isActiveTick = task.IsActive;
-                var throttleMs = _isWindowActiveOrVisible ? 120 : 2000;
-                if (!_isWindowActiveOrVisible && isActiveTick)
-                {
-                    _pendingRestoreSync = true;
-                }
-                // 前台 120ms 节流增量刷新；最小化或隐藏托盘期间大幅降低 UI 刷频并在恢复时一次性同步
-                if (!isActiveTick || nowMs - Interlocked.Read(ref _lastSingleTaskUiTickMs) >= throttleMs)
-                {
-                    Interlocked.Exchange(ref _lastSingleTaskUiTickMs, nowMs);
-                    RunOnUi(() =>
-                    {
-                        TasksVm.ApplySingleTaskUpdate(task);
-                        HomeVm.ApplySingleRecentTaskUpdate(task);
-                        ActiveTasksCount = TasksVm.ActiveCount;
-                    });
-                }
+                _taskUpdates.Put(task);
+                if (!_isWindowActiveOrVisible) _pendingRestoreSync = true;
+                ScheduleVisualFlush();
                 if (_isWindowActiveOrVisible && (!isActiveTick || nowMs - Interlocked.Read(ref _lastBatchRefreshMs) >= 1200))
                 {
                     Interlocked.Exchange(ref _lastBatchRefreshMs, nowMs);
@@ -501,6 +547,11 @@ public sealed partial class MainViewModel : ObservableObject
 
             if (eventType is "tasks_updated" or "task_update" or "progress" or "task_deleted" or "tasks_cleared")
             {
+                if (eventType is "task_deleted" or "tasks_cleared" or "tasks_updated")
+                {
+                    _taskUpdates.Invalidate();
+                    if (!_isWindowActiveOrVisible) _pendingRestoreSync = true;
+                }
                 ScheduleTasksRefresh(eventType == "progress" ? 280 : 120);
                 _ = BatchVm.RefreshBatchesIfVisibleAsync();
             }

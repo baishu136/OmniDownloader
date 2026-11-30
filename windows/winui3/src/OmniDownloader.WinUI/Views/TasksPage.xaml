@@ -358,7 +358,8 @@
 
                                         <!-- 展开的子集明细行 -->
                                         <Border
-                                            Visibility="{x:Bind IsExpanded, Mode=OneWay, Converter={StaticResource BoolToVis}}"
+                                            Visibility="Collapsed"
+                                            locui:Motion.Expanded="{x:Bind IsExpanded, Mode=OneWay}"
                                             BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
                                             BorderThickness="1"
                                             CornerRadius="6"

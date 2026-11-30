@@ -6,6 +6,7 @@ using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Shapes;
 using OmniDownloader.WinUI.Controls;
 using OmniDownloader.WinUI.Core.Models;
+using OmniDownloader.WinUI.Core.Services;
 using OmniDownloader.WinUI.Helpers;
 using OmniDownloader.WinUI.Services;
 using OmniDownloader.WinUI.ViewModels;
@@ -168,7 +169,7 @@ public sealed partial class HomePage : Page
         var panel = new FormatSelectorPanel(AppServices.Current, metadata);
         panel.SubmitRequested += SubmitVideoTasks;
         FormatOptionsHost.Content = panel;
-        NativeShellHelper.PlayFadeIn(FormatOptionsHost, durationMs: 170, fromOffsetY: 8);
+        NativeShellHelper.PlayFadeIn(FormatOptionsHost, durationMs: MotionProfile.Panel, fromOffsetY: MotionProfile.EntryDistance);
     }
 
     private async void SubmitVideoTasks(FormatSelectorPanel panel, IReadOnlyList<CreateTaskItem> tasks)

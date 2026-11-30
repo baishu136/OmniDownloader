@@ -13,11 +13,19 @@ VERSION = '1.7.65'
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument('--mode', choices=['desktop', 'web', 'all'], default='all')
+    parser.add_argument('--mode', choices=['desktop', 'web', 'core', 'all'], default='all')
     mode = parser.parse_args().mode
     prepare()
-    for kind, name, entry in [('desktop', 'OmniDownloader_Desktop', 'omni_app.py'), ('web', 'OmniDownloader_Web', 'omni_tray.py')]:
-        if mode not in ('all', kind): continue
+    targets = [
+        ('desktop', 'OmniDownloader_Desktop', 'omni_app.py'),
+        ('web', 'OmniDownloader_Web', 'omni_tray.py'),
+        ('core', 'OmniDownloader_Core', 'omni_core.py'),
+    ]
+    for kind, name, entry in targets:
+        if mode == 'all' and kind not in ('desktop', 'web'):
+            continue
+        if mode != 'all' and mode != kind:
+            continue
         work = BASE / 'build' / VERSION / kind
         icon_stamp = work / 'icon.sha256'
         icon_hash = hashlib.sha256((BASE / 'app.ico').read_bytes()).hexdigest()
@@ -28,10 +36,14 @@ def main():
         command = [sys.executable, '-m', 'PyInstaller', '--noconfirm', '--windowed', '--name', name,
                    '--distpath', str(BASE / 'dist' / VERSION), '--workpath', str(BASE / 'build' / VERSION / kind),
                    '--specpath', str(BASE / 'build' / VERSION / kind), '--paths', str(BASE),
-                   '--add-data', f'{BASE / "web"};web', '--add-data', f'{BASE / "bin"};bin',
+                   '--add-data', f'{BASE / "bin"};bin',
                    '--collect-all', 'yt_dlp_ejs', '--collect-all', 'yt_dlp', '--collect-all', 'websockets', '--copy-metadata', 'yt-dlp', '--copy-metadata', 'yt-dlp-ejs',
                    '--hidden-import', 'yt_dlp', '--hidden-import', 'core.rules', '--hidden-import', 'uvicorn.logging', '--hidden-import', 'uvicorn.loops.auto',
                    '--hidden-import', 'uvicorn.protocols.http.auto', '--hidden-import', 'uvicorn.protocols.websockets.auto']
+        if kind != 'core':
+            command += ['--add-data', f'{BASE / "web"};web']
+        else:
+            command += ['--exclude-module', 'pystray', '--exclude-module', 'webview', '--exclude-module', 'tkinter']
         if (BASE / 'app.ico').is_file(): command += ['--icon', str(BASE / 'app.ico'), '--add-data', f'{BASE / "app.ico"};.']
         command += [str(BASE / entry)]
         subprocess.run(command, cwd=BASE, check=True)

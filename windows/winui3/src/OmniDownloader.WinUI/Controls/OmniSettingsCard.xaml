@@ -1,6 +1,7 @@
 <UserControl
     x:Class="OmniDownloader.WinUI.Controls.OmniSettingsCard"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:locui="using:OmniDownloader.WinUI.Helpers"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
 
     <UserControl.Resources>
@@ -20,12 +21,13 @@
                     <ControlTemplate TargetType="Button">
                         <Border
                             x:Name="CardSurface"
+                            locui:Motion.Feedback="True"
                             Background="{TemplateBinding Background}"
                             BorderBrush="{TemplateBinding BorderBrush}"
                             BorderThickness="{TemplateBinding BorderThickness}"
                             CornerRadius="{TemplateBinding CornerRadius}">
                             <Border.BackgroundTransition>
-                                <BrushTransition Duration="0:0:0.14" />
+                                <BrushTransition Duration="0:0:0.12" />
                             </Border.BackgroundTransition>
                             <VisualStateManager.VisualStateGroups>
                                 <VisualStateGroup x:Name="CommonStates">

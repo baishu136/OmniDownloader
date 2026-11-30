@@ -2,6 +2,7 @@
     x:Class="OmniDownloader.WinUI.MainWindow"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:locui="using:OmniDownloader.WinUI.Helpers"
+    xmlns:controls="using:OmniDownloader.WinUI.Controls"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     Title="OmniDownloader">
 
@@ -11,11 +12,10 @@
             <RowDefinition Height="*" />
         </Grid.RowDefinitions>
 
-        <!-- 自定义扩展标题栏：Win11 保留原生右留白，Win10 自动启用内置 Fluent 控制按钮消除顶边细线 -->
+        <!-- 自定义扩展标题栏：左侧品牌标识，右侧集成主题切换/窗口置顶/小窗模式快捷控制 -->
         <Grid x:Name="AppTitleBar" Grid.Row="0" Padding="14,0,148,0" Background="Transparent">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="*" />
-                <ColumnDefinition Width="Auto" />
                 <ColumnDefinition Width="Auto" />
                 <ColumnDefinition Width="Auto" />
             </Grid.ColumnDefinitions>
@@ -25,50 +25,72 @@
                     <ColumnDefinition Width="Auto" />
                     <ColumnDefinition Width="*" />
                     <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
                 <Image x:Name="TitleAppIcon" Grid.Column="0" Width="20" Height="20" VerticalAlignment="Center" Margin="0,0,8,0" />
                 <TextBlock x:Name="TitleAppNameText" Grid.Column="1" Text="OmniDownloader" Style="{StaticResource CaptionTextBlockStyle}" FontWeight="SemiBold" TextWrapping="NoWrap" MaxLines="1" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
                 <Border Grid.Column="2" x:Name="TitleBadge" Style="{StaticResource OmniTagBorderStyle}" VerticalAlignment="Center" Margin="8,0,0,0">
                     <TextBlock Text="WinUI 3" Style="{StaticResource CaptionTextBlockStyle}" />
                 </Border>
+                <Border Grid.Column="3" x:Name="TitleMiniBadge" Style="{StaticResource OmniTagBorderStyle}" Visibility="Collapsed" VerticalAlignment="Center" Margin="8,0,0,0">
+                    <TextBlock locui:Localized.Text="小窗" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" />
+                </Border>
             </Grid>
 
-            <TextBlock
-                x:Name="TitleStatusText"
+            <!-- 标题栏右侧快捷控制：深浅色切换 + 窗口置顶 + 小窗模式 -->
+            <StackPanel
+                x:Name="TitleQuickActionsPanel"
                 Grid.Column="1"
-                Text="{x:Bind Vm.BackendStatusText, Mode=OneWay}"
-                Style="{StaticResource CaptionTextBlockStyle}"
-                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                HorizontalAlignment="Right"
+                Orientation="Horizontal"
+                Spacing="4"
                 VerticalAlignment="Center"
-                Margin="0,0,8,0"
-                MaxWidth="360"
-                TextTrimming="CharacterEllipsis" />
-
-            <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center" Margin="0,0,4,0">
-                <Ellipse
-                    x:Name="TitleStatusDot"
-                    Width="8"
-                    Height="8"
-                    Visibility="Collapsed"
-                    Fill="{ThemeResource AccentTextFillColorPrimaryBrush}"
-                    ToolTipService.ToolTip="{x:Bind Vm.BackendStatusText, Mode=OneWay}" />
+                Margin="0,0,6,0">
                 <Button
-                    Padding="7,3"
-                    locui:Localized.ToolTip="重新连接本地核心引擎"
-                    Click="ReconnectBtn_Click">
-                    <FontIcon Glyph="&#xE72C;" FontSize="12" />
+                    x:Name="TitleThemeToggleBtn"
+                    Width="32"
+                    Height="28"
+                    Padding="0"
+                    CornerRadius="6"
+                    BorderThickness="0"
+                    Background="Transparent"
+                    locui:Localized.ToolTip="切换浅色/深色主题"
+                    Click="TitleThemeToggleBtn_Click">
+                    <FontIcon x:Name="TitleThemeIcon" Glyph="&#xE708;" FontSize="13" />
+                </Button>
+                <Button
+                    x:Name="TitlePinBtn"
+                    Width="32"
+                    Height="28"
+                    Padding="0"
+                    CornerRadius="6"
+                    BorderThickness="0"
+                    Background="Transparent"
+                    locui:Localized.ToolTip="窗口置顶"
+                    Click="TitlePinBtn_Click">
+                    <FontIcon x:Name="TitlePinIcon" Glyph="&#xE718;" FontSize="13" />
+                </Button>
+                <Button
+                    x:Name="TitleMiniModeBtn"
+                    Width="32"
+                    Height="28"
+                    Padding="0"
+                    CornerRadius="6"
+                    BorderThickness="0"
+                    Background="Transparent"
+                    locui:Localized.ToolTip="切换小窗模式"
+                    Click="TitleMiniModeBtn_Click">
+                    <FontIcon x:Name="TitleMiniModeIcon" Glyph="&#xE8A7;" FontSize="13" />
                 </Button>
             </StackPanel>
 
             <!-- Windows 10 无边框模式专用标题栏控制按钮组（仅在 Win10 下显示） -->
             <StackPanel
                 x:Name="Win10CaptionButtonsPanel"
-                Grid.Column="3"
+                Grid.Column="2"
                 Orientation="Horizontal"
                 Visibility="Collapsed"
                 VerticalAlignment="Stretch"
-                Margin="6,0,0,0">
+                Margin="2,0,0,0">
                 <StackPanel.Resources>
                     <Style x:Key="Win10CaptionBtnStyle" TargetType="Button">
                         <Setter Property="Width" Value="46" />
@@ -108,7 +130,7 @@
         </Grid>
 
         <!-- Windows 11 原生侧边导航架构 + 统一平滑选中指示滑块（覆盖 FooterMenuItems 与 MenuItems） -->
-        <Grid Grid.Row="1">
+        <Grid x:Name="MainNavigationHost" Grid.Row="1">
             <NavigationView
                 x:Name="MainNavView"
                 Background="Transparent"
@@ -199,11 +221,14 @@
 
                     <!-- 底部自适应全局 InfoBar 通知 -->
                     <InfoBar
+                        x:Name="GlobalNotice"
                         HorizontalAlignment="Stretch"
                         VerticalAlignment="Bottom"
                         Margin="16,0,16,16"
                         MaxWidth="540"
-                        IsOpen="{x:Bind Vm.IsNoticeOpen, Mode=TwoWay}"
+                        IsOpen="False"
+                        Visibility="Collapsed"
+                        Closing="GlobalNotice_Closing"
                         Severity="{x:Bind Vm.NoticeSeverity, Mode=OneWay}"
                         Message="{x:Bind Vm.NoticeMessage, Mode=OneWay}" />
                 </Grid>
@@ -228,6 +253,9 @@
                 </Border>
             </Canvas>
         </Grid>
+
+        <!-- 小窗模式主机视图（在标准与小窗形态间无缝切换，共享单实例与置顶状态） -->
+        <controls:MiniModePanel x:Name="MiniModeHost" Grid.Row="1" Visibility="Collapsed" />
 
         <!-- Windows 10 无边框模式八方向透明尺寸拖拽手柄 -->
         <Grid x:Name="Win10ResizeLayer" Grid.RowSpan="2" Visibility="Collapsed" />

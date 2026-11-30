@@ -4,19 +4,31 @@ using OmniDownloader.WinUI.Core.Models;
 namespace OmniDownloader.WinUI.Core.Services;
 
 /// <summary>
-/// WinUI 3 客户端本地轻量状态存储（服务端地址、语言、纯黑模式、自定义主题色、组件配置与批量草稿），存储于 %LOCALAPPDATA%\OmniDownloader\winui_state.json
+/// 小窗模式自定义下载默认参数持久化对象
+/// </summary>
+public sealed class MiniDownloadPreferences
+{
+    public string DownloadType { get; set; } = "VIDEO_WITH_AUDIO"; // VIDEO_WITH_AUDIO | VIDEO_ONLY | AUDIO_ONLY | IMAGE | IMAGE_ZIP | GIF | COVER
+    public int MaxHeight { get; set; } = 0; // 0=最高可用, 2160, 1440, 1080, 720, 480
+    public string CodecPreference { get; set; } = "auto"; // auto | avc1 | hev1 | av01 | vp9
+    public string Container { get; set; } = "mp4"; // mp4 | mkv | webm | mov
+    public string DynamicRangePreference { get; set; } = "auto"; // auto | HDR | SDR
+    public string AudioFormat { get; set; } = "mp3"; // mp3 | m4a | flac | opus
+    public bool AllowLowerQuality { get; set; } = true;
+    public bool UseRulesIfMatched { get; set; } = false;
+}
+
+/// <summary>
+/// WinUI 3 客户端本地轻量状态存储（语言、纯黑模式、自定义主题色、窗口模式、组件配置与批量草稿），存储于 %LOCALAPPDATA%\OmniDownloader\winui_state.json
 /// </summary>
 public sealed class LocalClientState
 {
-    public string ServiceBaseUrl { get; set; } = "http://127.0.0.1:58000";
-    public bool AutoStartBackend { get; set; } = true;
     public string Language { get; set; } = "zh-CN";
     public string Theme { get; set; } = "auto"; // auto | light | dark
-    public string BackdropStyle { get; set; } = "auto"; // auto | mica | mica_alt | acrylic | solid
+    public string BackdropStyle { get; set; } = "auto"; // solid | auto | acrylic | aero
     public string AccentColor { get; set; } = "system"; // system | #RRGGBB
     public bool UsePureBlackDarkMode { get; set; } = false;
     public bool ShowRecentTasksOnHome { get; set; } = true;
-    public bool EnableWebService { get; set; } = true;
     public bool HasCompletedOnboarding { get; set; } = false;
     public bool FollowDefaultDownloadDir { get; set; } = true;
     public string VideoDownloadDir { get; set; } = string.Empty;
@@ -24,6 +36,11 @@ public sealed class LocalClientState
     public string AudioDownloadDir { get; set; } = string.Empty;
     public bool AlwaysRememberCloseBehavior { get; set; } = false;
     public string SavedCloseBehavior { get; set; } = string.Empty; // "" | "exit" | "tray"
+    public bool IsAlwaysOnTop { get; set; } = false;
+    public bool IsMiniMode { get; set; } = false;
+    public int MiniWindowWidth { get; set; } = 420;
+    public int MiniWindowHeight { get; set; } = 560;
+    public MiniDownloadPreferences MiniPreferences { get; set; } = new();
     public bool GpuAccelerationEnabled { get; set; } = true;
     public string GpuPreferredVendor { get; set; } = "auto"; // auto | nvidia | intel | amd | software
     public List<string> DisabledOptionalComponentIds { get; set; } = new();
@@ -52,6 +69,12 @@ public sealed class LocalStateService : IDisposable
                 "OmniDownloader");
         _stateFilePath = Path.Combine(baseDir, "winui_state.json");
         Current = LoadInternal();
+        var normalizedBackdrop = BackdropStyleLogic.NormalizeStyle(Current.BackdropStyle);
+        if (!string.Equals(Current.BackdropStyle, normalizedBackdrop, StringComparison.Ordinal))
+        {
+            Current.BackdropStyle = normalizedBackdrop;
+            SaveDeferred();
+        }
     }
 
     private LocalClientState LoadInternal()

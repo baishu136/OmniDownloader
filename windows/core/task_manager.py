@@ -19,6 +19,7 @@ from collections import OrderedDict
 from core.models import DownloadTask, TaskStatus, DownloadType, AudioFormat
 from core.config import config
 from core.session_store import protect
+from core.deferred_writer import DeferredSnapshotWriter
 from engine.url_sniffer import UrlSniffer
 from engine.bilibili_extractor import BilibiliDirectExtractor
 from engine.domestic_extractor import DomesticDirectExtractor
@@ -41,6 +42,8 @@ class TaskManager:
     def _init(self):
         self.tasks: OrderedDict[str, DownloadTask] = OrderedDict()
         self.cancel_events: Dict[str, asyncio.Event] = {}
+        self.running_tasks = {}
+        self._download_workers = set()
         self.listeners: Set[asyncio.Queue] = set()
         self.semaphore = asyncio.Semaphore(config.max_concurrent_tasks)
         self._load_persisted_tasks()
@@ -70,65 +73,24 @@ class TaskManager:
         """防抖调度任务历史加密落盘（有事件循环时卸载至工作线程合并高频写入，无事件循环时直接同步落盘）。"""
         self.schedule_save(immediate=False)
 
+    def _persistence_writer(self):
+        if not hasattr(self, "_history_writer"):
+            self._history_writer = DeferredSnapshotWriter(self._write_persisted_snapshot, delay=0.55)
+        return self._history_writer
+
+    def _history_snapshot(self):
+        return [t.model_dump(by_alias=True) for t in list(self.tasks.values())[-100:]]
+
     def flush_persisted_tasks_sync(self) -> None:
-        """同步立即加密写入最近 100 条任务记录（用于退出刷新与无事件循环调用）。"""
-        timer = getattr(self, "_save_timer", None)
-        if timer is not None:
-            try:
-                timer.cancel()
-            except Exception:
-                pass
-            self._save_timer = None
-        try:
-            recent = list(self.tasks.values())[-100:]
-            data = [t.model_dump(by_alias=True) for t in recent]
-            encrypted = b"OMNI3:" + protect(json.dumps(data, ensure_ascii=False).encode("utf-8"))
-            TASKS_STORAGE_FILE.parent.mkdir(parents=True, exist_ok=True)
-            temporary = TASKS_STORAGE_FILE.with_suffix(".tmp")
-            temporary.write_bytes(encrypted)
-            temporary.replace(TASKS_STORAGE_FILE)
-        except Exception as e:
-            print(f"[TaskManager] 保存任务记录失败: {e}")
+        writer = self._persistence_writer()
+        writer.request(self._history_snapshot)
+        writer.flush_sync()
 
     def schedule_save(self, immediate: bool = False) -> None:
-        """合并连续状态更新，避免每次任务切换在事件循环线程同步执行 DPAPI 加密与磁盘替换。"""
-        self._save_dirty = True
-        try:
-            loop = asyncio.get_running_loop()
-        except RuntimeError:
-            self.flush_persisted_tasks_sync()
-            return
-
-        if getattr(self, "_save_timer", None) is not None:
-            try:
-                self._save_timer.cancel()
-            except Exception:
-                pass
-            self._save_timer = None
-
-        delay = 0.05 if immediate else 0.55
-
-        def _kick():
-            self._save_timer = None
-            if getattr(self, "_save_dirty", False):
-                asyncio.create_task(self._flush_persisted_tasks_async())
-
-        self._save_timer = loop.call_later(delay, _kick)
+        self._persistence_writer().request(self._history_snapshot, immediate=immediate)
 
     async def _flush_persisted_tasks_async(self) -> None:
-        if getattr(self, "_save_inflight", False):
-            return
-        self._save_inflight = True
-        try:
-            while getattr(self, "_save_dirty", False):
-                self._save_dirty = False
-                recent = list(self.tasks.values())[-100:]
-                data = [t.model_dump(by_alias=True) for t in recent]
-                await asyncio.to_thread(self._write_persisted_snapshot, data)
-        except Exception as e:
-            print(f"[TaskManager] 异步保存任务记录失败: {e}")
-        finally:
-            self._save_inflight = False
+        await self._persistence_writer().flush()
 
     @staticmethod
     def _write_persisted_snapshot(data: list) -> None:
@@ -145,13 +107,14 @@ class TaskManager:
                 ev.set()
             except Exception:
                 pass
-        for t in list(getattr(self, "running_tasks", {}).values()):
-            if not t.done():
-                t.cancel()
-        running = [t for t in getattr(self, "running_tasks", {}).values() if not t.done()]
+        workers = set(getattr(self, "running_tasks", {}).values()) | getattr(self, "_download_workers", set())
+        running = [worker for worker in workers if not worker.done()]
+        for worker in running:
+            worker.cancel()
         if running:
             await asyncio.gather(*running, return_exceptions=True)
-        await asyncio.to_thread(self.flush_persisted_tasks_sync)
+        self.schedule_save(immediate=True)
+        await self._flush_persisted_tasks_async()
 
     async def register_listener(self) -> asyncio.Queue:
         """注册 SSE 推流监听器（有界队列防止慢消费端导致内存无限堆积）"""
@@ -165,37 +128,37 @@ class TaskManager:
 
     async def broadcast_task_update(self, task: DownloadTask):
         """广播任务状态变更通知"""
-        if not self.listeners:
+        if not self.listeners or self.tasks.get(task.id) is not task:
             return
         payload = {
             "type": "task_update",
             "task": task.model_dump(by_alias=True)
         }
+        self._broadcast(payload)
+
+    def _broadcast(self, payload: dict):
+        """Bounded slow listeners converge by requesting an authoritative fetch.
+
+        Clearing the backlog removes obsolete progress and preserves a resync
+        marker even when a terminal event was among the discarded entries.
+        tasks_cleared already means re-fetch in both native and web clients.
+        """
         for q in list(self.listeners):
             try:
                 if q.full():
-                    try:
+                    while not q.empty():
                         q.get_nowait()
-                    except asyncio.QueueEmpty:
-                        pass
-                q.put_nowait(payload)
+                    q.put_nowait({"type": "tasks_cleared"})
+                # Production queues have room for marker + newest event. For
+                # a custom size-one queue the resync alone is sufficient.
+                if not q.full():
+                    q.put_nowait(payload)
             except Exception:
                 self.listeners.discard(q)
 
     async def broadcast_event(self, payload: dict):
-        """广播任意系统级自定义事件（如页面聚焦 focus_page 指令）"""
-        if not self.listeners:
-            return
-        for q in list(self.listeners):
-            try:
-                if q.full():
-                    try:
-                        q.get_nowait()
-                    except asyncio.QueueEmpty:
-                        pass
-                q.put_nowait(payload)
-            except Exception:
-                self.listeners.discard(q)
+        """Broadcast without allowing one stalled subscriber to block actions."""
+        self._broadcast(payload)
 
     def get_active_client_count(self) -> int:
         """获取当前正在监听 SSE 推流的活跃网页客户端数量"""
@@ -265,8 +228,20 @@ class TaskManager:
         await self.broadcast_task_update(task)
 
         # 启动异步下载后台协程
-        asyncio.create_task(self._process_task(task_id))
+        self._start_download(task_id)
         return task
+
+    def _start_download(self, task_id):
+        worker = asyncio.create_task(self._process_task(task_id))
+        self.running_tasks[task_id] = worker
+        if not hasattr(self, "_download_workers"):
+            self._download_workers = set()
+        self._download_workers.add(worker)
+        def finished(completed):
+            self._download_workers.discard(completed)
+            if self.running_tasks.get(task_id) is completed:
+                self.running_tasks.pop(task_id, None)
+        worker.add_done_callback(finished)
 
     def _register_task_in_dedup_index(self, task: DownloadTask, status: str, local_file_path: str = "") -> None:
         """登记任务到独立跨入口去重索引（包含手动、合集、批量与剪贴板），互不重复触发。"""
@@ -322,7 +297,7 @@ class TaskManager:
         self.cancel_events[task_id] = asyncio.Event()
         self._save_persisted_tasks()
         await self.broadcast_task_update(task)
-        asyncio.create_task(self._process_task(task_id))
+        self._start_download(task_id)
         return True
 
     async def cancel_task(self, task_id: str):
@@ -365,11 +340,7 @@ class TaskManager:
 
         self._save_persisted_tasks()
         payload = {"type": "task_deleted", "taskId": task_id}
-        for q in list(self.listeners):
-            try:
-                await q.put(payload)
-            except Exception:
-                self.listeners.discard(q)
+        self._broadcast(payload)
 
     async def clear_all_tasks(self, clear_only_finished: bool = True):
         """一键清空下载记录"""
@@ -387,11 +358,7 @@ class TaskManager:
 
         self._save_persisted_tasks()
         payload = {"type": "tasks_cleared"}
-        for q in list(self.listeners):
-            try:
-                await q.put(payload)
-            except Exception:
-                self.listeners.discard(q)
+        self._broadcast(payload)
 
     def open_file_in_explorer(self, task_id: str) -> bool:
         """在 Windows 资源管理器中高亮定位文件"""

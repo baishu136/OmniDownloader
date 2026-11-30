@@ -728,9 +728,6 @@ public sealed class AppSettings
     [JsonPropertyName("showRecentTasksOnHome")]
     public bool ShowRecentTasksOnHome { get; set; } = true;
 
-    [JsonPropertyName("enableWebService")]
-    public bool EnableWebService { get; set; } = true;
-
     [JsonPropertyName("proxyUrl")]
     public string ProxyUrl { get; set; } = string.Empty;
 
@@ -796,10 +793,6 @@ public sealed class UpdateSettingsRequest
     [JsonPropertyName("showRecentTasksOnHome")]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public bool? ShowRecentTasksOnHome { get; set; }
-
-    [JsonPropertyName("enableWebService")]
-    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-    public bool? EnableWebService { get; set; }
 
     [JsonPropertyName("proxyUrl")]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
@@ -1372,4 +1365,58 @@ public static class OmniDomainLogic
         var raw = (availableWidth - spacing * (columns - 1)) / columns;
         return (columns, Math.Max(140, Math.Floor(raw)));
     }
+}
+
+public sealed class QuickDownloadRequest
+{
+    [JsonPropertyName("url")]
+    public string Url { get; set; } = string.Empty;
+
+    [JsonPropertyName("downloadType")]
+    public string DownloadType { get; set; } = "VIDEO_WITH_AUDIO";
+
+    [JsonPropertyName("maxHeight")]
+    public int MaxHeight { get; set; }
+
+    [JsonPropertyName("targetFps")]
+    public int TargetFps { get; set; }
+
+    [JsonPropertyName("codecPreference")]
+    public string CodecPreference { get; set; } = "auto";
+
+    [JsonPropertyName("container")]
+    public string Container { get; set; } = "mp4";
+
+    [JsonPropertyName("dynamicRangePreference")]
+    public string DynamicRangePreference { get; set; } = "auto";
+
+    [JsonPropertyName("allowLowerQuality")]
+    public bool AllowLowerQuality { get; set; } = true;
+
+    [JsonPropertyName("audioFormat")]
+    public string AudioFormat { get; set; } = "mp3";
+
+    [JsonPropertyName("useRulesIfMatched")]
+    public bool UseRulesIfMatched { get; set; }
+
+    [JsonPropertyName("clientSource")]
+    public string ClientSource { get; set; } = "winui_mini";
+}
+
+public sealed class QuickDownloadResponse
+{
+    [JsonPropertyName("status")]
+    public string Status { get; set; } = string.Empty;
+
+    [JsonPropertyName("count")]
+    public int Count { get; set; }
+
+    [JsonPropertyName("tasks")]
+    public List<DownloadTask> Tasks { get; set; } = new();
+
+    [JsonPropertyName("ruleName")]
+    public string RuleName { get; set; } = string.Empty;
+
+    [JsonPropertyName("warnings")]
+    public List<string> Warnings { get; set; } = new();
 }

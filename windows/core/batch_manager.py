@@ -1,11 +1,13 @@
 """Persist link preparation while using the existing download queue."""
 import asyncio
+import copy
 import json
 import re
 import uuid
 from pathlib import Path
 from core.config import CONFIG_FILE
 from core.session_store import protect
+from core.deferred_writer import DeferredSnapshotWriter
 
 
 def links(text):
@@ -23,6 +25,8 @@ class BatchManager:
         self.path = CONFIG_FILE.parent / 'batches.bin'
         self.jobs = {}
         self.workers = {}
+        self._retiring_workers = set()
+        self._writer = DeferredSnapshotWriter(self._write_snapshot)
         if self.path.exists():
             self.jobs = json.loads(protect(self.path.read_bytes(), decrypt=True))
             for job in self.jobs.values():
@@ -31,9 +35,23 @@ class BatchManager:
                         row.update(status='CANCELLED', note='服务重启，请重试未提交的链接')
 
     def save(self):
+        self._writer.request(lambda: copy.deepcopy(self.jobs))
+
+    async def flush(self):
+        await self._writer.flush()
+
+    async def shutdown(self):
+        workers = set(self.workers.values()) | self._retiring_workers
+        for identifier in list(self.workers):
+            self.cancel(identifier)
+        if workers:
+            await asyncio.gather(*workers, return_exceptions=True)
+        await self.flush()
+
+    def _write_snapshot(self, snapshot):
         self.path.parent.mkdir(parents=True, exist_ok=True)
         temporary = self.path.with_suffix('.tmp')
-        temporary.write_bytes(protect(json.dumps(self.jobs, ensure_ascii=False).encode()))
+        temporary.write_bytes(protect(json.dumps(snapshot, ensure_ascii=False).encode()))
         temporary.replace(self.path)
 
     def create(self, text, options, enqueue):
@@ -88,8 +106,11 @@ class BatchManager:
                     finally:
                         self.save()
             finally:
-                self.workers.pop(identifier, None)
                 self.save()
+                try:
+                    await self.flush()
+                finally:
+                    self.workers.pop(identifier, None)
 
         self.workers[identifier] = asyncio.create_task(work())
 
@@ -108,6 +129,8 @@ class BatchManager:
             for identifier in list(self.workers.keys()):
                 worker = self.workers.pop(identifier, None)
                 if worker:
+                    self._retiring_workers.add(worker)
+                    worker.add_done_callback(self._retiring_workers.discard)
                     worker.cancel()
             cleared = len(self.jobs)
             self.jobs.clear()

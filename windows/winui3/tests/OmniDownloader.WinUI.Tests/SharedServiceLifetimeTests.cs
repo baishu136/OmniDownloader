@@ -7,10 +7,8 @@ namespace OmniDownloader.WinUI.Tests;
 
 public sealed class SharedServiceLifetimeTests
 {
-    [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public void ClosingClientLeavesSharedServiceRunningButStopsDevelopmentChild(bool shared)
+    [Fact]
+    public void ClosingClientStopsManagedCoreProcessAndTreeWithoutOrphans()
     {
         if (!OperatingSystem.IsWindows()) return;
         using var fixture = Process.Start(new ProcessStartInfo("cmd.exe", "/c ping -n 30 127.0.0.1 >nul")
@@ -20,20 +18,12 @@ public sealed class SharedServiceLifetimeTests
             var manager = new BackendProcessManager();
             const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
             typeof(BackendProcessManager).GetField("_managedProcess", flags)!.SetValue(manager, Process.GetProcessById(fixture.Id));
-            typeof(BackendProcessManager).GetField("_sharedWebService", flags)!.SetValue(manager, shared);
             manager.Dispose();
-            if (shared)
-            {
-                Assert.False(fixture.HasExited);
-            }
-            else
-            {
-                Assert.True(fixture.WaitForExit(5000));
-            }
+            Assert.True(fixture.WaitForExit(5000));
         }
         finally
         {
-            if (!fixture.HasExited) { fixture.Kill(entireProcessTree:true); fixture.WaitForExit(5000); }
+            if (!fixture.HasExited) { fixture.Kill(entireProcessTree: true); fixture.WaitForExit(5000); }
         }
     }
 }

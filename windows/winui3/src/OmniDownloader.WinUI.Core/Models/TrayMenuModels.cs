@@ -7,7 +7,7 @@ public enum TrayMenuAction
 {
     Separator = 0,
     ShowWindow = 1001,
-    LaunchWeb = 1002,
+    ToggleMiniMode = 1002,
     ExitApp = 1003,
     ToggleClipboardWatch = 1004
 }
@@ -21,26 +21,22 @@ public sealed record TrayMenuItemSpec(TrayMenuAction Action, string Label)
 }
 
 /// <summary>
-/// 托盘右键菜单构建器：根据「是否开启网页服务」及剪贴板监听状态构建原生菜单项
+/// 托盘右键菜单构建器：根据窗口模式及剪贴板自动监听状态构建原生桌面端托盘菜单
 /// </summary>
 public static class TrayMenuCatalog
 {
     public static IReadOnlyList<TrayMenuItemSpec> BuildMenuItems(
-        bool enableWebService,
         Func<string, string>? translate = null,
         bool clipboardWatchActive = false,
-        bool clipboardWatchPaused = false)
+        bool clipboardWatchPaused = false,
+        bool isMiniMode = false)
     {
         var t = translate ?? (s => s);
         var items = new List<TrayMenuItemSpec>
         {
-            new(TrayMenuAction.ShowWindow, t("显示窗口"))
+            new(TrayMenuAction.ShowWindow, t("显示窗口")),
+            new(TrayMenuAction.ToggleMiniMode, isMiniMode ? t("切换标准窗口") : t("切换小窗模式"))
         };
-
-        if (enableWebService)
-        {
-            items.Add(new TrayMenuItemSpec(TrayMenuAction.LaunchWeb, t("拉起网页版")));
-        }
 
         if (clipboardWatchActive)
         {

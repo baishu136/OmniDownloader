@@ -19,9 +19,9 @@ public sealed class BackdropAndRulesTests
             BackdropStyleLogic.ResolveEffectiveKind("original", isDark: false, pureBlackDark: false, micaSupported: false, acrylicSupported: true));
 
         // 不同背景材质互不冲突（各自独立枚举）
-        Assert.Equal(EffectiveBackdropKind.MicaBase,
+        Assert.Equal(EffectiveBackdropKind.NativeOriginal,
             BackdropStyleLogic.ResolveEffectiveKind("mica", isDark: true, pureBlackDark: false, micaSupported: true, acrylicSupported: true));
-        Assert.Equal(EffectiveBackdropKind.MicaAlt,
+        Assert.Equal(EffectiveBackdropKind.NativeOriginal,
             BackdropStyleLogic.ResolveEffectiveKind("mica_alt", isDark: true, pureBlackDark: false, micaSupported: true, acrylicSupported: true));
         Assert.Equal(EffectiveBackdropKind.Acrylic,
             BackdropStyleLogic.ResolveEffectiveKind("acrylic", isDark: true, pureBlackDark: false, micaSupported: true, acrylicSupported: true));
@@ -29,6 +29,43 @@ public sealed class BackdropAndRulesTests
             BackdropStyleLogic.ResolveEffectiveKind("aero", isDark: true, pureBlackDark: false, micaSupported: true, acrylicSupported: true));
         Assert.Equal(EffectiveBackdropKind.Solid,
             BackdropStyleLogic.ResolveEffectiveKind("solid", isDark: true, pureBlackDark: false, micaSupported: true, acrylicSupported: true));
+    }
+
+    [Theory]
+    [InlineData("mica")]
+    [InlineData("mica_alt")]
+    [InlineData("MICA-ALT")]
+    public void LegacyBackdropPreferences_MigrateAndPersistWithoutChangingOtherState(string legacy)
+    {
+        var directory = Path.Combine(Path.GetTempPath(), "omni-backdrop-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+        try
+        {
+            var file = Path.Combine(directory, "winui_state.json");
+            File.WriteAllText(file, JsonSerializer.Serialize(new LocalClientState { BackdropStyle = legacy, Theme = "dark", Language = "en" }));
+            using (var state = new LocalStateService(directory))
+            {
+                Assert.Equal("auto", state.Current.BackdropStyle);
+                Assert.Equal("dark", state.Current.Theme);
+                Assert.Equal("en", state.Current.Language);
+                state.Flush();
+            }
+            Assert.Equal("auto", JsonSerializer.Deserialize<LocalClientState>(File.ReadAllText(file))!.BackdropStyle);
+        }
+        finally { Assert.StartsWith(Path.GetFullPath(Path.GetTempPath()), Path.GetFullPath(directory)); Directory.Delete(directory, recursive: true); }
+    }
+
+    [Theory]
+    [InlineData(false, false, EffectiveBackdropKind.WallpaperMica)]
+    [InlineData(false, true, EffectiveBackdropKind.NativeOriginal)]
+    [InlineData(true, false, EffectiveBackdropKind.NativeOriginal)]
+    [InlineData(true, true, EffectiveBackdropKind.NativeOriginal)]
+    public void DefaultCapabilityFallbackIsPreserved(bool mica, bool acrylic, EffectiveBackdropKind expected)
+    {
+        Assert.Equal(expected, BackdropStyleLogic.ResolveEffectiveKind("auto", false, false, mica, acrylic));
+        Assert.Equal(expected, BackdropStyleLogic.ResolveEffectiveKind("mica_alt", false, false, mica, acrylic));
+        Assert.Equal(EffectiveBackdropKind.Solid, BackdropStyleLogic.ResolveEffectiveKind("aero", true, true, mica, acrylic));
+        Assert.Equal(acrylic ? EffectiveBackdropKind.Acrylic : EffectiveBackdropKind.Solid, BackdropStyleLogic.ResolveEffectiveKind("acrylic", false, false, mica, acrylic));
     }
 
     [Fact]
@@ -48,13 +85,13 @@ public sealed class BackdropAndRulesTests
     [Fact]
     public void TrayMenuCatalog_IncludesClipboardToggleOnlyWhenActive()
     {
-        var offMenu = TrayMenuCatalog.BuildMenuItems(enableWebService: true);
+        var offMenu = TrayMenuCatalog.BuildMenuItems();
         Assert.DoesNotContain(offMenu, x => x.Action == TrayMenuAction.ToggleClipboardWatch);
 
-        var activeMenu = TrayMenuCatalog.BuildMenuItems(enableWebService: false, clipboardWatchActive: true, clipboardWatchPaused: false);
+        var activeMenu = TrayMenuCatalog.BuildMenuItems(clipboardWatchActive: true, clipboardWatchPaused: false);
         Assert.Contains(activeMenu, x => x.Action == TrayMenuAction.ToggleClipboardWatch && x.Label.Contains("暂停"));
 
-        var pausedMenu = TrayMenuCatalog.BuildMenuItems(enableWebService: false, clipboardWatchActive: true, clipboardWatchPaused: true);
+        var pausedMenu = TrayMenuCatalog.BuildMenuItems(clipboardWatchActive: true, clipboardWatchPaused: true);
         Assert.Contains(pausedMenu, x => x.Action == TrayMenuAction.ToggleClipboardWatch && x.Label.Contains("恢复"));
     }
 

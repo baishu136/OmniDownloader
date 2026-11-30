@@ -120,8 +120,22 @@ public static class Localized
 
     private static void RegisterRootFor(DependencyObject dep)
     {
+#if PERFORMANCE_PROBE
+        var motionStart=System.Diagnostics.Stopwatch.GetTimestamp();
         try
         {
+#endif
+
+        try
+        {
+            // Loaded controls already expose their window root. Avoid walking the
+            // same cached page ancestry for every label on each navigation.
+            // Refresh() also applies every registered target, including popups.
+            if (dep is FrameworkElement element && element.XamlRoot?.Content is DependencyObject windowRoot)
+            {
+                RegisterRoot(windowRoot);
+                return;
+            }
             DependencyObject current = dep;
             DependencyObject? bestRoot = null;
             for (var depth = 0; depth < 64; depth++)
@@ -146,6 +160,11 @@ public static class Localized
         catch
         {
         }
+
+#if PERFORMANCE_PROBE
+        }
+        finally { Diagnostics.MotionProbe.LocalizationRootTicks += System.Diagnostics.Stopwatch.GetTimestamp()-motionStart; }
+#endif
     }
 
     /// <summary>
@@ -417,6 +436,12 @@ public static class Localized
 
     private static void ApplyTarget(DependencyObject target)
     {
+#if PERFORMANCE_PROBE
+        var motionStart=System.Diagnostics.Stopwatch.GetTimestamp();
+        try
+        {
+#endif
+
         KeyValuePair<DependencyProperty, string>[] pairs;
         lock (SyncLock)
         {
@@ -427,6 +452,11 @@ public static class Localized
         {
             ApplySingleProperty(target, property, source);
         }
+
+#if PERFORMANCE_PROBE
+        }
+        finally { Diagnostics.MotionProbe.LocalizationApplyTicks += System.Diagnostics.Stopwatch.GetTimestamp()-motionStart; }
+#endif
     }
 
     private static void ScheduleRefresh()

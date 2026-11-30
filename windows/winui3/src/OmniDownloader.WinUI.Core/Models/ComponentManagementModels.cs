@@ -162,8 +162,7 @@ public static class BackdropStyleLogic
     public static string NormalizeStyle(string? style) =>
         (style ?? string.Empty).Trim().ToLowerInvariant() switch
         {
-            MicaKey => MicaKey,
-            MicaAltKey or "micaalt" or "mica-alt" => MicaAltKey,
+            MicaKey or MicaAltKey or "micaalt" or "mica-alt" => AutoKey,
             AcrylicKey => AcrylicKey,
             AeroKey or "glass" or "blur" => AeroKey,
             SolidKey or "none" or "pure" => SolidKey,
@@ -189,12 +188,6 @@ public static class BackdropStyleLogic
             SolidKey => EffectiveBackdropKind.Solid,
             AeroKey => acrylicSupported ? EffectiveBackdropKind.Aero : EffectiveBackdropKind.Solid,
             AcrylicKey => acrylicSupported ? EffectiveBackdropKind.Acrylic : EffectiveBackdropKind.Solid,
-            MicaAltKey => micaSupported
-                ? EffectiveBackdropKind.MicaAlt
-                : EffectiveBackdropKind.WallpaperMicaAlt,
-            MicaKey => micaSupported
-                ? EffectiveBackdropKind.MicaBase
-                : EffectiveBackdropKind.WallpaperMica,
             // 默认材质（auto）：完整回归添加 Ghost 背景前的原版原生参数（Win11 原生 Mica Base / Win10 原生 DesktopAcrylic）
             _ => (micaSupported || acrylicSupported)
                 ? EffectiveBackdropKind.NativeOriginal
@@ -265,8 +258,6 @@ public static class ComponentCatalog
         Func<string, object[], string>? translateFormat = null)
     {
         var disabledSet = new HashSet<string>(state.DisabledOptionalComponentIds ?? new List<string>(), StringComparer.OrdinalIgnoreCase);
-        string Format(string key, params object[] args) =>
-            translateFormat is not null ? translateFormat(key, args) : translate(key);
 
         var items = new List<ManagedComponentItem>
         {
@@ -274,7 +265,7 @@ public static class ComponentCatalog
             {
                 Id = "core-engine",
                 DisplayName = translate("OmniDownloader 核心引擎"),
-                DisplayDescription = Format("必要核心调度服务，负责任务队列、文件落盘与媒体流解析（%s）", serviceBaseUrl),
+                DisplayDescription = translate("必要核心调度服务，负责任务队列、文件落盘与媒体流解析"),
                 Category = "core",
                 StatusBadge = translate(isBackendConnected ? "运行中" : "待连接"),
                 IsRequired = true,
@@ -339,8 +330,8 @@ public static class ComponentCatalog
             new()
             {
                 Id = "webview2-bridge",
-                DisplayName = translate("WebView2 登录与网页组件"),
-                DisplayDescription = translate("可选内置网页认证与独立浏览器会话捕获扩展，用于账号免填 Cookie 登录"),
+                DisplayName = translate("WebView2 内置浏览器引擎"),
+                DisplayDescription = translate("可选内置 Edge WebView2 沙箱组件，用于平台账号扫码登录与动态媒体捕获"),
                 Category = "optional",
                 StatusBadge = translate("可选"),
                 IsRequired = false,
