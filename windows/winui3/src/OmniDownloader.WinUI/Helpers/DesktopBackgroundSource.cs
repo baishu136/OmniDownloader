@@ -1,0 +1,355 @@
+using System.Diagnostics;
+using System.Runtime.InteropServices;
+using Microsoft.Graphics.Canvas;
+using Microsoft.Graphics.Canvas.Effects;
+using Microsoft.UI.Dispatching;
+using Windows.Graphics.Capture;
+using WinRT;
+
+namespace OmniDownloader.WinUI.Helpers;
+
+// All Win2D interop is submitted on its owning dispatcher. The capture callback
+// only drains frames/coalesces notifications; GPU queries never block the UI.
+// One stream/cache per monitor is shared by every visible halftone window.
+internal sealed class DesktopBackgroundSource : IDisposable
+{
+    [StructLayout(LayoutKind.Sequential)] internal struct Rect { internal int Left,Top,Right,Bottom; }
+    [StructLayout(LayoutKind.Sequential)] private struct MonitorInfo { internal int Size;internal Rect Monitor,Work;internal uint Flags; }
+    [StructLayout(LayoutKind.Sequential)] private struct Point { internal int X,Y; }
+    [DllImport("user32.dll")] private static extern IntPtr MonitorFromWindow(IntPtr window,uint flags);
+    [DllImport("user32.dll",CharSet=CharSet.Unicode)] private static extern bool GetMonitorInfo(IntPtr monitor,ref MonitorInfo info);
+    [DllImport("user32.dll")] private static extern bool ClientToScreen(IntPtr window,ref Point point);
+    [DllImport("user32.dll")] private static extern bool GetClientRect(IntPtr window,out Rect rect);
+    [DllImport("user32.dll")] private static extern bool IsWindowVisible(IntPtr window);
+    [DllImport("user32.dll")] private static extern bool IsIconic(IntPtr window);
+    [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr window,out uint process);
+    [DllImport("user32.dll")] private static extern bool EnumWindows(EnumWindow callback,IntPtr parameter);
+    [DllImport("user32.dll")] private static extern bool EnumDisplayMonitors(IntPtr dc,IntPtr clip,MonitorCallback callback,IntPtr parameter);
+    private delegate bool MonitorCallback(IntPtr monitor,IntPtr dc,ref Rect bounds,IntPtr parameter);
+    private delegate bool EnumWindow(IntPtr window,IntPtr parameter);
+    [DllImport("user32.dll",SetLastError=true)] private static extern bool SetWindowDisplayAffinity(IntPtr window,uint affinity);
+    [DllImport("user32.dll")] private static extern bool GetWindowDisplayAffinity(IntPtr window,out uint affinity);
+    [DllImport("combase.dll",CharSet=CharSet.Unicode)] private static extern int WindowsCreateString(string value,int length,out IntPtr text);
+    [DllImport("combase.dll")] private static extern int WindowsDeleteString(IntPtr text);
+    [DllImport("combase.dll")] private static extern int RoGetActivationFactory(IntPtr text,ref Guid iid,out IntPtr factory);
+    [UnmanagedFunctionPointer(CallingConvention.StdCall)] private delegate int CreateMonitor(IntPtr factory,IntPtr monitor,ref Guid iid,out IntPtr item);
+    private static readonly Dictionary<IntPtr,DesktopBackgroundSource> Sources=new();
+    private static readonly Dictionary<IntPtr,uint> Excluded=new();
+    private static long _exclusionsChanged;
+    // Created/accessed only on the app dispatcher, never from FrameArrived.
+    internal static CanvasDevice Device => _device??=new CanvasDevice();
+    private static CanvasDevice? _device;
+    private readonly DispatcherQueue _dispatcher;
+    private readonly IntPtr _monitor;
+    private readonly Dictionary<IntPtr,Action> _listeners=new();
+    private Direct3D11CaptureFramePool? _pool;
+    private Windows.Foundation.TypedEventHandler<Direct3D11CaptureFramePool,object>? _frameHandler;
+    private readonly object _frameGate=new();
+    private Direct3D11CaptureFrame? _pendingFrame;
+    private int _captureVersion;
+    private GraphicsCaptureSession? _session;
+    private GraphicsCaptureItem? _item;
+    private CanvasRenderTarget? _current,_previous,_filtered;
+    private GpuBackgroundDifference? _difference;
+    private GaussianBlurEffect? _blur;
+    private int _queued;
+    private volatile bool _disposed,_stopped;
+    private bool _processing;
+    private bool _ready;
+    private long _lastFrame;
+    private double _interval=1000d/30;
+    private int _width,_height;
+    private int _imageWidth,_imageHeight,_preferredWidth=1024,_pressureFrames,_spareFrames;
+    private bool _needsInitialFrame=true;
+    internal Rect Bounds {get;private set;}
+    internal bool IsCurrentDisplay
+    {
+        get
+        {
+            if(_disposed)return false;
+            var info=new MonitorInfo{Size=Marshal.SizeOf<MonitorInfo>()};
+            return GetMonitorInfo(_monitor,ref info)&&info.Monitor.Equals(Bounds);
+        }
+    }
+    internal ICanvasImage? Image=>_ready?_filtered:null;
+    internal float ScaleX=>_imageWidth/(float)(Bounds.Right-Bounds.Left);
+    internal float ScaleY=>_imageHeight/(float)(Bounds.Bottom-Bounds.Top);
+    internal long Generation {get;private set;}
+    internal string? FailureReason {get;private set;}
+    internal static string? Failure=>Sources.Values.Select(source=>source.FailureReason).FirstOrDefault(reason=>reason is not null);
+    internal static event Action? StatusChanged;
+    internal static int ActiveStreams=>Sources.Values.Count(source=>source._session is not null);
+    internal static long ProcessedFrames {get;private set;}
+    internal static long ChangedFrames {get;private set;}
+    internal static long UnchangedFrames {get;private set;}
+    internal static long InitialUnchangedFramesPresented {get;private set;}
+#if PERFORMANCE_PROBE
+    private string? _diagnosticFailure;
+    internal static object DiagnosticState()=>new{active=ActiveStreams,processed=ProcessedFrames,changed=ChangedFrames,unchanged=UnchangedFrames,sources=Sources.Values.Select(source=>new{source._queued,source._processing,source._stopped,source._ready,source.FailureReason,source._diagnosticFailure,width=source._width,interval=source._interval,lastProcessedMs=Stopwatch.GetElapsedTime(source._lastFrame).TotalMilliseconds,deviceReason=_device?.GetDeviceLostReason()}).ToArray()};
+    // Freeze only after stopping every capture session. Display affinity is
+    // restored by StopCapture, so the actual last rendered client can be
+    // photographed without ever sampling an unexcluded app into its source.
+    internal static void FreezeForVisualValidation()
+    {
+        foreach(var source in Sources.Values.ToArray())source.StopCapture();
+    }
+#endif
+    internal static Rect ClientBounds(IntPtr window)
+    {
+        GetClientRect(window,out var rect);var origin=new Point();ClientToScreen(window,ref origin);
+        return new Rect{Left=origin.X,Top=origin.Y,Right=origin.X+rect.Right,Bottom=origin.Y+rect.Bottom};
+    }
+    internal static DesktopBackgroundSource Subscribe(IntPtr window,IntPtr monitor,DispatcherQueue dispatcher,Action changed)
+    {
+        if(!Sources.TryGetValue(monitor,out var source))
+        {
+            source=new(monitor,dispatcher);Sources.Add(monitor,source);
+        }
+        source._listeners[window]=changed;
+        return source;
+    }
+    internal static IntPtr MonitorFor(IntPtr window)=>MonitorFromWindow(window,2);
+    internal static IReadOnlyList<IntPtr> MonitorsFor(IntPtr window)
+    {
+        var client=ClientBounds(window);var result=new List<IntPtr>();
+        EnumDisplayMonitors(IntPtr.Zero,IntPtr.Zero,(IntPtr monitor,IntPtr dc,ref Rect bounds,IntPtr parameter)=>
+        {if(client.Left<bounds.Right&&client.Right>bounds.Left&&client.Top<bounds.Bottom&&client.Bottom>bounds.Top)result.Add(monitor);return true;},IntPtr.Zero);
+        return result;
+    }
+    private DesktopBackgroundSource(IntPtr monitor,DispatcherQueue dispatcher)
+    {
+        _monitor=monitor;_dispatcher=dispatcher;
+        var info=new MonitorInfo{Size=Marshal.SizeOf<MonitorInfo>()};
+        if(!GetMonitorInfo(monitor,ref info))throw new InvalidOperationException("Monitor unavailable");
+        Bounds=info.Monitor;
+        // AppWindow.Changed can run inside another process's synchronous
+        // ShowWindow message. WinRT capture calls cannot leave that input
+        // callback (RPC_E_CANTCALLOUT_ININPUTSYNCCALL). Start after it returns;
+        // this also lets Subscribe register the source before initialization.
+        _dispatcher.TryEnqueue(DispatcherQueuePriority.Low,()=>{if(!_disposed)_=StartAsync();});
+    }
+    private static GraphicsCaptureItem MonitorItem(IntPtr monitor)
+    {
+        const string name="Windows.Graphics.Capture.GraphicsCaptureItem";
+        Marshal.ThrowExceptionForHR(WindowsCreateString(name,name.Length,out var text));
+        IntPtr factory=IntPtr.Zero,item=IntPtr.Zero;
+        try
+        {
+            var iid=new Guid("3628E81B-3CAC-4C60-B7F4-23CE0E0C3356");Marshal.ThrowExceptionForHR(RoGetActivationFactory(text,ref iid,out factory));
+            var create=Marshal.GetDelegateForFunctionPointer<CreateMonitor>(Marshal.ReadIntPtr(Marshal.ReadIntPtr(factory),4*IntPtr.Size));
+            iid=new Guid("79C3F95B-31F7-4EC2-A464-632EF5D30760");Marshal.ThrowExceptionForHR(create(factory,monitor,ref iid,out item));
+            return MarshalInspectable<GraphicsCaptureItem>.FromAbi(item);
+        }
+        finally{if(item!=IntPtr.Zero)Marshal.Release(item);if(factory!=IntPtr.Zero)Marshal.Release(factory);WindowsDeleteString(text);}
+    }
+    private static bool ExcludeOwnWindows()
+    {
+        var success=true;
+        foreach(var window in Excluded.Keys.ToArray())
+        {GetWindowThreadProcessId(window,out var owner);if(owner!=(uint)Environment.ProcessId)Excluded.Remove(window);}
+        EnumWindows((window,_)=>
+        {
+            GetWindowThreadProcessId(window,out var process);
+            if(process!=(uint)Environment.ProcessId||!IsWindowVisible(window))return true;
+            if(Excluded.ContainsKey(window)&&GetWindowDisplayAffinity(window,out var current)&&current==0x11)return true;
+            if(!GetWindowDisplayAffinity(window,out var original)){success=false;return true;}
+            if(SetWindowDisplayAffinity(window,0x11)){Excluded[window]=original;_exclusionsChanged=Stopwatch.GetTimestamp();}
+            else success=false;
+            return true;
+        },IntPtr.Zero);
+        return success;
+    }
+    private async Task StartAsync()
+    {
+        try
+        {
+            if(!Services.AppServices.Current.LocalState.Current.HalftoneCaptureAuthorized)
+                throw new NotSupportedException("capture_not_authorized");
+            if(!OperatingSystem.IsWindowsVersionAtLeast(10,0,19041)||!GraphicsCaptureSession.IsSupported())
+                throw new NotSupportedException("capture_not_supported");
+            if(!ExcludeOwnWindows())throw new NotSupportedException("capture_exclusion_failed");
+            // Let DWM commit exclusions before receiving any source frame.
+            // This overlaps normal UI operation and never delays showing it.
+            await Task.Delay(300);
+            if(_disposed)return;
+            if(!ExcludeOwnWindows())throw new NotSupportedException("capture_exclusion_failed");
+            var item=MonitorItem(_monitor);
+            _item=item;_item.Closed+=CaptureClosed;
+            _stopped=false;
+            _pool=Direct3D11CaptureFramePool.CreateFreeThreaded(Device.As<Windows.Graphics.DirectX.Direct3D11.IDirect3DDevice>(),Windows.Graphics.DirectX.DirectXPixelFormat.B8G8R8A8UIntNormalized,2,item.Size);
+            var captureVersion=++_captureVersion;
+            _frameHandler=(sender,args)=>FrameArrived(sender,args,captureVersion);
+            _pool.FrameArrived+=_frameHandler;
+            _session=_pool.CreateCaptureSession(item);
+            _session.IsCursorCaptureEnabled=false;
+            // Keep the OS capture border/permission policy. Never request borderless.
+            _session.StartCapture();FailureReason=null;StatusChanged?.Invoke();
+        }
+        catch(Exception error){Fail(error);}
+    }
+    private void FrameArrived(Direct3D11CaptureFramePool sender,object args,int version)
+    {
+        Direct3D11CaptureFrame? frame;
+        try{frame=sender.TryGetNextFrame();}
+        catch(Exception error)
+        {
+            if(!_disposed&&!_stopped&&version==Volatile.Read(ref _captureVersion))_dispatcher.TryEnqueue(()=>{if(!_disposed&&!_stopped)Fail(error);});
+            return;
+        }
+        if(frame is null)return;
+        var accepted=false;
+        lock(_frameGate)
+        {
+            if(!_disposed&&!_stopped&&version==_captureVersion&&_queued==0&&Stopwatch.GetElapsedTime(Interlocked.Read(ref _lastFrame)).TotalMilliseconds>=_interval)
+            {_queued=1;_pendingFrame=frame;accepted=true;}
+        }
+        if(!accepted){frame.Dispose();return;}
+        // Acquire inside FrameArrived, then transfer exactly one owned frame.
+        // A native popup must not let the UI race a background queue drainer.
+        if(!_dispatcher.TryEnqueue(DispatcherQueuePriority.Low,()=>
+        {
+            Direct3D11CaptureFrame? pending;
+            lock(_frameGate){if(version!=_captureVersion)return;pending=_pendingFrame;_pendingFrame=null;}
+            if(pending is not null)ProcessFrame(pending,version);
+        }))DiscardPending(version);
+    }
+    private void DiscardPending(int version)
+    {
+        Direct3D11CaptureFrame? frame;
+        lock(_frameGate){if(version!=_captureVersion)return;frame=_pendingFrame;_pendingFrame=null;_queued=0;}
+        frame?.Dispose();
+    }
+    private async void ProcessFrame(Direct3D11CaptureFrame frame,int version)
+    {
+        if(_disposed||_stopped||version!=_captureVersion){frame.Dispose();DiscardPending(version);return;}
+        _processing=true;var started=Stopwatch.GetTimestamp();
+        try
+        {
+            using(frame)
+            {
+                if(!ExcludeOwnWindows())throw new NotSupportedException("capture_exclusion_failed");
+                if(Stopwatch.GetElapsedTime(_exclusionsChanged).TotalMilliseconds<300)return;
+                if(frame.ContentSize.Width!=Bounds.Right-Bounds.Left||frame.ContentSize.Height!=Bounds.Bottom-Bounds.Top)
+                    throw new NotSupportedException("capture_display_changed");
+                if(_current is null||_width!=Math.Min(_preferredWidth,frame.ContentSize.Width))
+                {
+                    _difference?.Dispose();_blur?.Dispose();_current?.Dispose();_previous?.Dispose();
+                    _width=Math.Min(_preferredWidth,frame.ContentSize.Width);_height=Math.Max(1,(int)Math.Round(_width*frame.ContentSize.Height/(double)frame.ContentSize.Width));
+                    _current=new(Device,_width,_height,96);_previous=new(Device,_width,_height,96);
+                    _needsInitialFrame=true;
+                    using(var initial=_previous.CreateDrawingSession())initial.Clear(Microsoft.UI.Colors.Transparent);
+                    _difference=new(Device,_current,_previous);
+                    _blur=new GaussianBlurEffect{Source=_previous,BlurAmount=1.25f,BorderMode=EffectBorderMode.Hard,Optimization=EffectOptimization.Speed,CacheOutput=false};
+                }
+                using var bitmap=CanvasBitmap.CreateFromDirect3D11Surface(Device,frame.Surface);
+                using(var draw=_current.CreateDrawingSession())
+                {
+                    draw.Clear(Microsoft.UI.Colors.Transparent);
+                    draw.DrawImage(bitmap,new Windows.Foundation.Rect(0,0,_width,_height),new Windows.Foundation.Rect(0,0,frame.ContentSize.Width,frame.ContentSize.Height));
+                }
+            } // Return the capture buffer before asynchronously polling a fence.
+            var regions=new List<uint>();
+            var sampleScaleX=_width/(float)(Bounds.Right-Bounds.Left);var sampleScaleY=_height/(float)(Bounds.Bottom-Bounds.Top);
+            foreach(var window in _listeners.Keys.Take(8))
+            {
+                if(!IsWindowVisible(window)||IsIconic(window))continue;
+                var bounds=ClientBounds(window);
+                regions.Add((uint)Math.Clamp((int)((bounds.Left-Bounds.Left)*sampleScaleX),0,_width));
+                regions.Add((uint)Math.Clamp((int)((bounds.Top-Bounds.Top)*sampleScaleY),0,_height));
+                regions.Add((uint)Math.Clamp((int)Math.Ceiling((bounds.Right-Bounds.Left)*sampleScaleX),0,_width));
+                regions.Add((uint)Math.Clamp((int)Math.Ceiling((bounds.Bottom-Bounds.Top)*sampleScaleY),0,_height));
+            }
+            if(regions.Count==0)return;
+            _difference!.Begin(regions.ToArray());
+            var changed=false;
+            for(var poll=0;!_difference.TryComplete(out changed);poll++)
+            {
+                if(_disposed||_stopped||version!=_captureVersion)return;
+                if(poll>=80)throw new TimeoutException("capture_gpu_busy");
+                await Task.Delay(1);
+            }
+            ProcessedFrames++;
+            if(_needsInitialFrame&&!changed)InitialUnchangedFramesPresented++;
+            changed|=_needsInitialFrame;
+            if(_disposed||_stopped||!changed){UnchangedFrames++;return;}
+            using(var copy=_previous!.CreateDrawingSession()){copy.Clear(Microsoft.UI.Colors.Transparent);copy.DrawImage(_current);}
+            // A cached effect does not observe writes into a mutable input
+            // bitmap. Materialize the blur once per changed source frame;
+            // all windows then sample this shared GPU target directly.
+            // Keep the preceding filtered texture available while a precision
+            // change is pending, then replace it atomically after drawing.
+            var output=_filtered is not null&&_imageWidth==_width&&_imageHeight==_height?_filtered:new CanvasRenderTarget(Device,_width,_height,96);
+            using(var smooth=output.CreateDrawingSession()){smooth.Clear(Microsoft.UI.Colors.Transparent);smooth.DrawImage(_blur);}
+            var previousOutput=_filtered;_filtered=output;_imageWidth=_width;_imageHeight=_height;
+            if(!ReferenceEquals(previousOutput,output))previousOutput?.Dispose();
+            _ready=true;
+            _needsInitialFrame=false;
+            Generation++;
+            ChangedFrames++;
+            foreach(var action in _listeners.Values.ToArray())action();
+        }
+        catch(Exception error){if(!_disposed)Fail(error);}
+        finally
+        {
+            var cost=Stopwatch.GetElapsedTime(started).TotalMilliseconds;
+            // Adapt the background source only. Composition/UI refresh is untouched.
+            _interval=cost>18?1000d/15:cost>10?1000d/24:1000d/30;
+            _pressureFrames=cost>20?_pressureFrames+1:0;_spareFrames=cost<6?_spareFrames+1:0;
+            if(_pressureFrames>=8){_preferredWidth=Math.Max(512,_preferredWidth*3/4);_pressureFrames=0;_spareFrames=0;}
+            else if(_spareFrames>=90){_preferredWidth=Math.Min(1024,_preferredWidth*4/3);_spareFrames=0;}
+            Interlocked.Exchange(ref _lastFrame,Stopwatch.GetTimestamp());
+            _processing=false;
+            lock(_frameGate){if(version==_captureVersion)_queued=0;}
+            if(_disposed)ReleaseGraphics();
+        }
+    }
+    private void Fail(Exception error)
+    {
+        if(error is not NotSupportedException || error.Message is not ("capture_not_authorized" or "capture_not_supported"))
+            Services.AppServices.WriteCrashLog("DesktopBackground",error);
+#if PERFORMANCE_PROBE
+        _diagnosticFailure=$"{error.GetType().Name}:0x{error.HResult:X8}";
+#endif
+        FailureReason=error is NotSupportedException?error.Message:"capture_unavailable";
+        _ready=false;
+        _blur?.Dispose();_blur=null;
+        StopCapture();StatusChanged?.Invoke();
+        foreach(var action in _listeners.Values.ToArray())action();
+    }
+    private void CaptureClosed(GraphicsCaptureItem sender,object args)
+        =>_dispatcher.TryEnqueue(()=>{if(!_disposed)Fail(new NotSupportedException("capture_display_closed"));});
+    private void StopCapture()
+    {
+        Direct3D11CaptureFrame? pending;
+        lock(_frameGate){_stopped=true;++_captureVersion;pending=_pendingFrame;_pendingFrame=null;_queued=0;}
+        pending?.Dispose();
+        if(_item is not null)_item.Closed-=CaptureClosed;
+        _item=null;
+        if(_pool is not null&&_frameHandler is not null)_pool.FrameArrived-=_frameHandler;
+        _frameHandler=null;
+        _session?.Dispose();_session=null;
+        _pool?.Dispose();_pool=null;
+        if(Sources.Values.All(source=>source._session is null))
+        {
+            foreach(var pair in Excluded)SetWindowDisplayAffinity(pair.Key,pair.Value);
+            Excluded.Clear();
+        }
+    }
+    internal void Unsubscribe(IntPtr window)
+    {
+        _listeners.Remove(window);
+        if(_listeners.Count==0)Dispose();
+    }
+    private void ReleaseGraphics()
+    {
+        _difference?.Dispose();_difference=null;_blur?.Dispose();_blur=null;
+        _current?.Dispose();_current=null;_previous?.Dispose();_previous=null;
+        _filtered?.Dispose();_filtered=null;_ready=false;
+        if(Sources.Count==0)_device?.Trim();
+    }
+    public void Dispose()
+    {
+        if(_disposed)return;_disposed=true;StopCapture();Sources.Remove(_monitor);
+        if(!_processing)ReleaseGraphics();
+    }
+}

@@ -5,7 +5,7 @@
     xmlns:locui="using:OmniDownloader.WinUI.Helpers" Title="OmniDownloader">
     <Grid x:Name="RootGrid">
         <Grid.RowDefinitions><RowDefinition Height="42" /><RowDefinition Height="*" /></Grid.RowDefinitions>
-        <Grid x:Name="TitleBar" Padding="12,0,148,0">
+        <Grid x:Name="TitleBar" Background="Transparent" Padding="12,0,148,0">
             <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
             <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
                 <Image x:Name="AppIcon" Width="18" Height="18" Stretch="Uniform" />
@@ -20,7 +20,7 @@
                 <Button Width="32" Padding="0" Background="Transparent" BorderThickness="0" Click="Close_Click" locui:Localized.ToolTip="关闭"><FontIcon Glyph="&#xE8BB;" FontSize="10" /></Button>
             </StackPanel>
         </Grid>
-        <ScrollViewer Grid.Row="1" HorizontalScrollBarVisibility="Disabled" HorizontalScrollMode="Disabled" VerticalScrollBarVisibility="Auto">
+        <ScrollViewer x:Name="ContentScroller" Grid.Row="1" HorizontalScrollBarVisibility="Disabled" HorizontalScrollMode="Disabled" VerticalScrollBarVisibility="Auto" VerticalContentAlignment="Top">
             <controls:MiniModePanel x:Name="Panel" />
         </ScrollViewer>
         <Grid x:Name="ResizeLayer" Grid.RowSpan="2" Visibility="Collapsed" />

@@ -1,0 +1,21 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net8.0-windows10.0.19041.0</TargetFramework>
+    <TargetPlatformMinVersion>10.0.17763.0</TargetPlatformMinVersion>
+    <UseWinUI>true</UseWinUI><EnableMsixTooling>true</EnableMsixTooling><WindowsPackageType>None</WindowsPackageType>
+    <WindowsAppSDKSelfContained>true</WindowsAppSDKSelfContained>
+    <Platforms>x64</Platforms><PlatformTarget>x64</PlatformTarget><RuntimeIdentifiers>win-x64</RuntimeIdentifiers>
+    <Nullable>enable</Nullable><ImplicitUsings>enable</ImplicitUsings>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.WindowsAppSDK" Version="1.6.250108002" />
+    <PackageReference Include="Microsoft.Windows.SDK.BuildTools" Version="10.0.26100.4654" />
+    <PackageReference Include="Microsoft.Graphics.Win2D" Version="1.2.0" />
+    <Content Include="..\..\..\windows\winui3\src\OmniDownloader.WinUI\Assets\Shaders\RealtimeHalftone.bin" Link="Assets\Shaders\RealtimeHalftone.bin" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="..\..\..\windows\winui3\src\OmniDownloader.WinUI\Assets\Shaders\BackgroundDifference.bin" Link="Assets\Shaders\BackgroundDifference.bin" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="..\..\..\windows\build\prototype-native\OmniGraphics.dll" Link="OmniGraphics.dll" CopyToOutputDirectory="PreserveNewest" />
+    <Compile Include="..\..\..\windows\winui3\src\OmniDownloader.WinUI\Helpers\GpuBackgroundDifference.cs" Link="GpuBackgroundDifference.cs" />
+  </ItemGroup>
+</Project>

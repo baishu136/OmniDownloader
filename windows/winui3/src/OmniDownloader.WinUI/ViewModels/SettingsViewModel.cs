@@ -185,9 +185,34 @@ public sealed partial class SettingsViewModel : ObservableObject
     {
         get
         {
-            if (SelectedBackdropStyle == "aero" && Helpers.GlassEnvironment.FallbackReason is not null)
+            if (SelectedBackdropStyle is "aero" or "acrylic" or "halftone" or "halftone_color" && Helpers.GlassEnvironment.FallbackReason is not null)
                 return _services.Loc.T("透明玻璃不可用，当前已回退为纯色背景");
-            return _services.Loc.T("按预期性能开销排列：纯色、原生默认、磨砂玻璃、通透玻璃；实际开销取决于系统和显卡");
+            if (SelectedBackdropStyle is "halftone" or "halftone_color" && Helpers.GlassScene.FailureReason is not null)
+                return _services.Loc.T("透明玻璃不可用，当前已回退为纯色背景");
+            if (SelectedBackdropStyle is "halftone" or "halftone_color")
+            {
+                if(Helpers.GlassScene.SourceStatus=="partial")return _services.Loc.T("部分显示器使用实时半调，其余区域使用壁纸回退");
+                return Helpers.GlassScene.SourceStatus == "live"
+                    ? _services.Loc.T("实时桌面半调；仅本地 GPU 处理，保留系统采集提示")
+                    : _services.Loc.T("壁纸半调回退（非实时桌面）；无壁纸时使用应用背景");
+            }
+            if (SelectedBackdropStyle == "aero")
+                return _services.Loc.T("纯透明背景与轻量玻璃边缘；系统不支持可调轻模糊时保持透明，不采集桌面");
+            return _services.Loc.T("原生默认、纯色、磨砂玻璃、液态玻璃、黑白半调、彩色半调；实际开销取决于系统和显卡");
+        }
+    }
+
+    public bool HalftoneCaptureAuthorized
+    {
+        get => _services.LocalState.Current.HalftoneCaptureAuthorized;
+        set
+        {
+            if (value == HalftoneCaptureAuthorized) return;
+            _services.LocalState.Current.HalftoneCaptureAuthorized = value;
+            _services.LocalState.Save();
+            OnPropertyChanged();
+            Helpers.GlassScene.RefreshCapturePermission();
+            OnPropertyChanged(nameof(BackdropStyleDescription));
         }
     }
 
@@ -481,6 +506,7 @@ public sealed partial class SettingsViewModel : ObservableObject
     {
         _services = services;
         Helpers.GlassEnvironment.Changed += () => OnPropertyChanged(nameof(BackdropStyleDescription));
+        Helpers.GlassScene.SupportChanged += () => OnPropertyChanged(nameof(BackdropStyleDescription));
         _main = main;
         _selectedLanguage = services.LocalState.Current.Language;
         _selectedTheme = services.LocalState.Current.Theme;

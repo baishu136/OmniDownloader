@@ -44,6 +44,8 @@ public sealed partial class MainWindow : Window
     private bool _startupPlayed;
     private bool _miniLaunchRestored;
     private SplashTransition? _splash;
+    private InitialWindowSurface? _initialSurface;
+    private InitialBackdropCover? _initialBackdrop;
 #if PERFORMANCE_PROBE
     internal int StartupPlayCount { get; private set; }
     internal long StartupAnimationStartedClock { get; private set; }
@@ -55,6 +57,9 @@ public sealed partial class MainWindow : Window
     {
         _startupPlayed = startInTray;
         InitializeComponent();
+#if PERFORMANCE_PROBE
+        Diagnostics.StartupTrace.Write(this, "initialized", _splash is not null, _startupPlayed);
+#endif
 
         AppServices.Current.AttachUiDispatcher(DispatcherQueue);
         AppServices.Current.Dialogs.Attach(this);
@@ -154,6 +159,7 @@ public sealed partial class MainWindow : Window
             GlassReadability.Refresh(RootGrid);
             UpdateTitleBarControlVisuals();
             PlayInitialEntrance();
+            if (_splash is null) _ = ReleaseInitialSurfaceAsync();
             if (!_miniLaunchRestored)
             {
                 _miniLaunchRestored = true;
@@ -181,8 +187,17 @@ public sealed partial class MainWindow : Window
         else
         {
             StartupIcon.Source = TitleAppIcon.Source;
-            if (Motion.Enabled) _splash = new SplashTransition(RootGrid, ShellContent, StartupSplash, StartupIcon);
+            try { _initialBackdrop = new InitialBackdropCover(this, NativeShellHelper.StartupSurface(RootGrid), Motion.Enabled); }
+            catch (System.Runtime.InteropServices.COMException) { _initialBackdrop = null; }
+            try { _initialSurface = new InitialWindowSurface(this, NativeShellHelper.StartupSurface(RootGrid), Motion.Enabled); }
+            catch (System.ComponentModel.Win32Exception) { _initialSurface = null; }
+            if (Motion.Enabled) _splash = new SplashTransition(RootGrid, ShellContent, StartupSplash, StartupIcon,
+                () => _initialSurface?.FirstPaintClock, ReleaseInitialSurface);
         }
+#if PERFORMANCE_PROBE
+        Diagnostics.StartupTrace.Write(this, "constructor-ready", _splash is not null, _startupPlayed);
+#endif
+
 
         // 先让首帧窗口完成绘制，再立即异步连接本地无头核心引擎
         DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Normal, () =>
@@ -204,13 +219,28 @@ public sealed partial class MainWindow : Window
         AppServices.Current.SetWindowVisibility(this, true);
     }
 
+    private void ReleaseInitialSurface()
+    {
+        _initialBackdrop?.Dispose(); _initialBackdrop = null;
+        _initialSurface?.Dispose(); _initialSurface = null;
+    }
+    private async Task ReleaseInitialSurfaceAsync()
+    {
+        try { await Microsoft.UI.Xaml.Hosting.ElementCompositionPreview.GetElementVisual(RootGrid).Compositor.RequestCommitAsync(); }
+        finally { ReleaseInitialSurface(); }
+    }
+
     private void PlayInitialEntrance()
     {
-        if (_startupPlayed || _isClosed || !AppWindow.IsVisible || !RootGrid.IsLoaded) return;
+#if PERFORMANCE_PROBE
+        Diagnostics.StartupTrace.Write(this, "play-attempt", _splash is not null, _startupPlayed);
+#endif
+        if (_startupPlayed || _isClosed || _splash is null || !AppWindow.IsVisible || !RootGrid.IsLoaded) return;
         _startupPlayed = true;
         _splash?.Start(() =>
         {
 #if PERFORMANCE_PROBE
+            Diagnostics.StartupTrace.Write(this, "splash-exit", true, _startupPlayed);
             StartupPlayCount++;
             StartupAnimationStartedClock = (long)(System.Diagnostics.Stopwatch.GetTimestamp() * (10000000d / System.Diagnostics.Stopwatch.Frequency));
 #endif

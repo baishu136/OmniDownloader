@@ -34,7 +34,7 @@ internal static class GlassReadability
     private static readonly ConditionalWeakTable<HyperlinkButton, LinkInk> Links = new();
     private static readonly List<WeakReference<LinkInk>> TrackedLinks = new();
     private static bool _enabled;
-    private sealed class Mode { public bool Custom, Aero, Attached = true; }
+    private sealed class Mode { public bool Custom, Aero, Suspended, Attached = true; }
     private static readonly ConditionalWeakTable<FrameworkElement, Mode> Modes = new();
     private static readonly List<WeakReference<Mode>> LiveModes = new();
     private static readonly Mode NativeMode = new();
@@ -95,8 +95,11 @@ internal static class GlassReadability
     {
         var mode = Modes.GetValue(root, _ => { var value = new Mode(); LiveModes.Add(new(value)); return value; });
         var enteringAero = !mode.Aero && kind == EffectiveBackdropKind.Aero;
-        mode.Custom = kind is EffectiveBackdropKind.Acrylic or EffectiveBackdropKind.Aero;
-        mode.Aero = kind == EffectiveBackdropKind.Aero;
+        // Keep this infrastructure for native small-label correction and future
+        // accessibility work. Custom glass deliberately has no contrast plates.
+        mode.Suspended = BackdropStyleLogic.IsCustom(kind);
+        mode.Custom = false;
+        mode.Aero = false;
         UpdateSharedInk(animate);
         TrackedTags.RemoveAll(w => !w.TryGetTarget(out _));
         foreach (var weak in TrackedTags) if (weak.TryGetTarget(out var tag)) tag.Refresh(animate);
@@ -146,6 +149,7 @@ internal static class GlassReadability
     private static void Scan(DependencyObject root, bool animate, bool labelContext = false, Mode? context = null, bool protectedContext = false)
     {
         context ??= GetMode(root);
+        if (context.Suspended) return;
         // Native hover/selection templates can replace a control's own brush.
         // Keep text protection local even inside these templates.
         // ComboBox/ToggleSwitch headers sit outside their control backplate.
@@ -263,6 +267,7 @@ internal static class GlassReadability
         {
             if (!_button.IsLoaded) return;
             if (_applied) { _button.ClearValue(Control.ForegroundProperty); _applied = false; }
+            if (GetMode(_button).Suspended) return;
             if (_button.ActualTheme != ElementTheme.Light || !_button.IsEnabled || _button.Foreground is not SolidColorBrush original) return;
             var color = original.Color;
             if (color.A < 240 || color.R * .2126 + color.G * .7152 + color.B * .0722 < 135) return;
@@ -298,6 +303,7 @@ internal static class GlassReadability
         }
         public void Refresh()
         {
+            if (Owner.Suspended) { _hasInput = false; _text.TextHighlighters.Remove(_range); return; }
 #if PERFORMANCE_PROBE
             DiagnosticInkRefreshes++;
 #endif

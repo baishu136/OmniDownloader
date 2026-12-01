@@ -43,7 +43,7 @@ public sealed class EdgeResizeGrip : Grid
 /// 通过 OverlappedPresenter.SetBorderAndTitleBar(false, false) 彻底剥离会绘制顶部 1px 亮线的 Win10 DWM 非客户区标题边线，
 /// 同时完整提供标题栏拖动、双击最大化/还原、工作区对齐最大化以及八方向窗口缩放体验。
 /// </summary>
-public sealed class BorderlessWindowChromeHelper
+public sealed class BorderlessWindowChromeHelper : IDisposable
 {
     public enum ResizeDirection
     {
@@ -103,6 +103,12 @@ public sealed class BorderlessWindowChromeHelper
         public int Bottom;
     }
 
+    [StructLayout(LayoutKind.Sequential)]
+    private struct MinMaxInfo
+    {
+        public Win32Point Reserved, MaxSize, MaxPosition, MinTrackSize, MaxTrackSize;
+    }
+
     [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Auto)]
     private struct MonitorInfo
     {
@@ -125,6 +131,7 @@ public sealed class BorderlessWindowChromeHelper
 
     [DllImport("user32.dll")]
     private static extern uint GetDpiForWindow(IntPtr hwnd);
+
 
     [DllImport("dwmapi.dll")]
     private static extern int DwmSetWindowAttribute(IntPtr hwnd, int dwAttribute, ref int pvAttribute, int cbAttribute);
@@ -158,6 +165,10 @@ public sealed class BorderlessWindowChromeHelper
     private readonly AppWindow _appWindow;
     private readonly IntPtr _hwnd;
     private readonly Action<bool>? _onMaximizedChanged;
+    private readonly FrameworkElement _dragRegion;
+    private RectInt32 _nativeTitle;
+    private readonly List<RectInt32> _nativeControls = new();
+    private InputNonClientPointerSource? _nonClientInput;
     private Grid? _resizeLayer;
     private SubclassProcDelegate? _subclassProc;
 
@@ -174,6 +185,24 @@ public sealed class BorderlessWindowChromeHelper
     private RectInt32 _resizeStartBounds;
 
     public bool IsMaximized => _isCustomMaximized;
+    private bool _useNativeMove;
+    public bool UseNativeMove
+    {
+        get => _useNativeMove;
+        set
+        {
+            _useNativeMove = value;
+            if (value)
+            {
+                // SC_SIZE requires WS_THICKFRAME even though WM_NCCALCSIZE
+                // keeps its client surface borderless. Only the mini opts in.
+                var style = GetWindowLongPtr(_hwnd, GwlStyle).ToInt64();
+                SetWindowLongPtr(_hwnd, GwlStyle, new IntPtr(style | 0x00040000L));
+                SetWindowPos(_hwnd, IntPtr.Zero, 0, 0, 0, 0, SwpNoMove | SwpNoSize | SwpNoZOrder | SwpNoActivate | SwpFrameChanged);
+            }
+            if (_resizeLayer is not null) BuildResizeGrips(_resizeLayer);
+        }
+    }
 
     public BorderlessWindowChromeHelper(
         Window window,
@@ -186,6 +215,10 @@ public sealed class BorderlessWindowChromeHelper
         _hwnd = WindowNative.GetWindowHandle(window);
         _resizeLayer = resizeLayer;
         _onMaximizedChanged = onMaximizedChanged;
+        _dragRegion = dragRegion;
+        dragRegion.SizeChanged += DragRegionSizeChanged;
+        dragRegion.Loaded += DragRegionLoaded;
+        window.Closed += WindowClosed;
 
         ConfigureBorderlessPresenter();
         AttachDragEvents(dragRegion);
@@ -243,6 +276,20 @@ public sealed class BorderlessWindowChromeHelper
 
     private IntPtr BorderlessWindowProc(IntPtr hWnd, uint uMsg, IntPtr wParam, IntPtr lParam, UIntPtr uId, UIntPtr dwRefData)
     {
+#if PERFORMANCE_PROBE
+        if (UseNativeMove && uMsg is 0x00A1 or 0x0231 or 0x0232)
+            Diagnostics.StartupTrace.Write(_window, $"native-chrome/{uMsg:X}/{wParam}", false, false);
+#endif
+        if (UseNativeMove && uMsg == 0x02e0) _window.DispatcherQueue.TryEnqueue(UpdateNativeHitRegions);
+        if (UseNativeMove && uMsg == 0x0024)
+        {
+            var info = Marshal.PtrToStructure<MinMaxInfo>(lParam);
+            var scale = Math.Max(1, GetDpiForWindow(hWnd) / 96d);
+            info.MinTrackSize.X = (int)Math.Ceiling(_minWindowDipWidth * scale);
+            info.MinTrackSize.Y = (int)Math.Ceiling(_minWindowDipHeight * scale);
+            Marshal.StructureToPtr(info, lParam, false);
+            return IntPtr.Zero;
+        }
         if (uMsg == WmNcCalcSize && wParam != IntPtr.Zero)
         {
             if (IsZoomed(hWnd))
@@ -264,14 +311,68 @@ public sealed class BorderlessWindowChromeHelper
         return DefSubclassProc(hWnd, uMsg, wParam, lParam);
     }
 
+    private void UpdateNativeHitRegions()
+    {
+        if (!UseNativeMove || !_dragRegion.IsLoaded) return;
+        var root = (FrameworkElement)_window.Content;
+        var scale = GetDpiForWindow(_hwnd) / 96d;
+        RectInt32 Bounds(FrameworkElement element)
+        {
+            var p = element.TransformToVisual(root).TransformPoint(new Windows.Foundation.Point());
+            return new((int)Math.Floor(p.X * scale), (int)Math.Floor(p.Y * scale), (int)Math.Ceiling(element.ActualWidth * scale), (int)Math.Ceiling(element.ActualHeight * scale));
+        }
+        _nativeTitle = Bounds(_dragRegion); _nativeControls.Clear();
+        void Visit(DependencyObject parent)
+        {
+            for (var i = 0; i < VisualTreeHelper.GetChildrenCount(parent); i++)
+            {
+                var child = VisualTreeHelper.GetChild(parent, i);
+                if (child is FrameworkElement { Visibility: Visibility.Visible } element && child is ButtonBase or TextBox or ComboBox or Slider)
+                    _nativeControls.Add(Bounds(element));
+                else Visit(child);
+            }
+        }
+        Visit(_dragRegion);
+        _nonClientInput ??= InputNonClientPointerSource.GetForWindowId(_appWindow.Id);
+        _nonClientInput.SetRegionRects(NonClientRegionKind.Caption, new[] { _nativeTitle });
+        _nonClientInput.SetRegionRects(NonClientRegionKind.Passthrough, _nativeControls.ToArray());
+        var edge = Math.Max(4, (int)Math.Ceiling(4 * scale));
+        var width = _appWindow.Size.Width; var height = _appWindow.Size.Height;
+        _nonClientInput.SetRegionRects(NonClientRegionKind.LeftBorder, new[] { new RectInt32(0, 0, edge, height) });
+        _nonClientInput.SetRegionRects(NonClientRegionKind.RightBorder, new[] { new RectInt32(width - edge, 0, edge, height) });
+        _nonClientInput.SetRegionRects(NonClientRegionKind.TopBorder, new[] { new RectInt32(0, 0, width, edge) });
+        _nonClientInput.SetRegionRects(NonClientRegionKind.BottomBorder, new[] { new RectInt32(0, height - edge, width, edge) });
+    }
+
+    private void DragRegionSizeChanged(object sender, SizeChangedEventArgs args) => UpdateNativeHitRegions();
+    private void DragRegionLoaded(object sender, RoutedEventArgs args) => UpdateNativeHitRegions();
+    private void WindowClosed(object sender, WindowEventArgs args) => Dispose();
+    public void Dispose()
+    {
+        _window.Closed -= WindowClosed;
+        _dragRegion.SizeChanged -= DragRegionSizeChanged;
+        _dragRegion.Loaded -= DragRegionLoaded;
+        try { _nonClientInput?.ClearAllRegionRects(); } catch (COMException) { }
+        _nonClientInput = null;
+        _nativeControls.Clear();
+        if (_subclassProc is { } callback)
+        {
+            RemoveWindowSubclass(_hwnd, callback, BorderlessSubclassId);
+            _subclassProc = null;
+        }
+        _resizeLayer?.Children.Clear(); _resizeLayer = null;
+    }
+
     private void AttachDragEvents(FrameworkElement dragRegion)
     {
         dragRegion.PointerPressed += (_, e) =>
         {
+            if (UseNativeMove) return;
             var pt = e.GetCurrentPoint(dragRegion);
             if (!pt.Properties.IsLeftButtonPressed) return;
             if (IsInteractiveAncestor(e.OriginalSource as DependencyObject, dragRegion)) return;
             if (!GetCursorPos(out var cur)) return;
+
 
             _isDraggingTitle = true;
             _dragStartCursor = cur;
@@ -327,7 +428,7 @@ public sealed class BorderlessWindowChromeHelper
         var cur = leaf;
         while (cur is not null && !ReferenceEquals(cur, stopAt))
         {
-            if (cur is ButtonBase) return true;
+            if (cur is ButtonBase or TextBox or PasswordBox or ComboBox or Slider or MenuFlyoutPresenter) return true;
             cur = VisualTreeHelper.GetParent(cur);
         }
         return false;
@@ -347,6 +448,7 @@ public sealed class BorderlessWindowChromeHelper
     private void BuildResizeGrips(Grid layer)
     {
         layer.Children.Clear();
+        if (UseNativeMove) { layer.Visibility = Visibility.Collapsed; UpdateNativeHitRegions(); return; }
 
         void AddGrip(ResizeDirection dir, InputSystemCursorShape shape, HorizontalAlignment hAlign, VerticalAlignment vAlign, double width, double height, Thickness margin = default)
         {

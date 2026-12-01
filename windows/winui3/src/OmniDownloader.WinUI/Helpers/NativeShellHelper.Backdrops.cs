@@ -30,6 +30,22 @@ public static partial class NativeShellHelper
     public static bool GetFollowBackdrop(DependencyObject target) => (bool)target.GetValue(FollowBackdropProperty);
     public static void SetFollowBackdrop(DependencyObject target, bool value) => target.SetValue(FollowBackdropProperty, value);
 
+    internal static void ConfigureDialogSurface(ContentDialog dialog, Window? owner)
+    {
+        if (GlassEnvironment.HighContrast || owner is null ||
+            !AppliedWindowBackdrops.TryGetValue(owner, out var state) || !BackdropStyleLogic.IsCustom(state.Kind)) return;
+        var dark = owner.Content is FrameworkElement { ActualTheme: ElementTheme.Dark };
+        var color = state.Kind == EffectiveBackdropKind.Aero
+            ? (dark ? Color.FromArgb(20, 28, 36, 50) : Color.FromArgb(20, 242, 247, 254))
+            : (dark ? Color.FromArgb(20, 40, 43, 51) : Color.FromArgb(20, 249, 250, 252));
+        if (state.Kind == EffectiveBackdropKind.Acrylic) color.A = 38;
+        // A dialog may have resolved its framework theme brush before the app's
+        // dynamic dictionary update. Apply the owning window's material locally.
+        var brush = new Microsoft.UI.Xaml.Media.SolidColorBrush(color);
+        dialog.Resources["ContentDialogBackground"] = brush;
+        dialog.Background = brush;
+    }
+
     private sealed class FlyoutMaterialBinding
     {
         private readonly Microsoft.UI.Xaml.Controls.Primitives.FlyoutBase _flyout;
@@ -45,7 +61,7 @@ public static partial class NativeShellHelper
         }
         public void Refresh(bool animate)
         {
-            var custom = _transientKind is EffectiveBackdropKind.Solid or EffectiveBackdropKind.Acrylic or EffectiveBackdropKind.Aero;
+            var custom = _transientKind == EffectiveBackdropKind.Solid || BackdropStyleLogic.IsCustom(_transientKind);
             if (custom && _style is null)
             {
                 _brush = new Microsoft.UI.Xaml.Media.SolidColorBrush();
@@ -57,6 +73,7 @@ public static partial class NativeShellHelper
             {
                 var color = _transientDark ? Color.FromArgb(255, 40, 43, 51) : Color.FromArgb(255, 249, 250, 252);
                 if (_transientKind == EffectiveBackdropKind.Aero) color = _transientDark ? Color.FromArgb(255, 28, 36, 50) : Color.FromArgb(255, 242, 247, 254);
+                if (BackdropStyleLogic.IsCustom(_transientKind)) color.A = _transientKind == EffectiveBackdropKind.Acrylic ? (byte)38 : (byte)20;
                 Motion.AnimateColor(_brush!, color, animate, 160);
             }
             if (_flyout is MenuFlyout menu) menu.MenuFlyoutPresenterStyle = custom ? _style : _original;
@@ -72,8 +89,8 @@ public static partial class NativeShellHelper
         _transientKind = kind; _transientDark = isDark;
         TrackedFlyouts.RemoveAll(weak => !weak.TryGetTarget(out _));
         foreach (var weak in TrackedFlyouts) if (weak.TryGetTarget(out var binding)) binding.Refresh(animate);
-        // Elevated surfaces stay opaque and legible. Solid therefore adds no popup
-        // acrylic, while Default restores the exact original native resources.
+        // Solid stays opaque; custom glass stays light. Default and accessibility
+        // modes restore the original native resources.
         foreach (var theme in new[] { "Light", "Default" })
         {
             if (!resources.ThemeDictionaries.TryGetValue(theme, out var value) || value is not ResourceDictionary dict) continue;
@@ -84,10 +101,11 @@ public static partial class NativeShellHelper
                 EffectiveBackdropKind.Acrylic => dark ? Color.FromArgb(255, 40, 43, 51) : Color.FromArgb(255, 249, 250, 252),
                 _ => dark ? Color.FromArgb(255, 42, 44, 52) : Color.FromArgb(255, 255, 255, 255)
             };
+            if (BackdropStyleLogic.IsCustom(kind)) color.A = kind == EffectiveBackdropKind.Acrylic ? (byte)38 : (byte)20;
             foreach (var key in new[] { "FlyoutPresenterBackground", "MenuFlyoutPresenterBackground", "CommandBarFlyoutBackground", "ContentDialogBackground", "ComboBoxDropDownBackground", "AutoSuggestBoxSuggestionsListBackground" })
             {
                 var slot = (dict, key);
-                if (kind is not (EffectiveBackdropKind.Solid or EffectiveBackdropKind.Acrylic or EffectiveBackdropKind.Aero))
+                if (kind != EffectiveBackdropKind.Solid && !BackdropStyleLogic.IsCustom(kind))
                 {
                     if (OriginalTransientResources.Remove(slot, out var old))
                     {

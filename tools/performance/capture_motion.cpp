@@ -24,6 +24,8 @@
 #include <wincodec.h>
 #include <tlhelp32.h>
 #include <atomic>
+#include <mfplay.h>
+#pragma comment(lib,"mfplay.lib")
 
 using namespace winrt;
 using namespace winrt::Windows::Graphics::Capture;
@@ -61,11 +63,48 @@ static void SaveJpeg(std::wstring const& path, BYTE* pixels, UINT width, UINT he
 // Read the displayed client rectangle only when BOTH foreground and covering
 // underlay HWNDs belong to the test PID. Never enabled for performance runs.
 struct ScenePixels { std::vector<BYTE> data; UINT width=0,height=0,stride=0; };
+struct OwnedFixture {
+    HWND window=nullptr;
+    ~OwnedFixture(){if(window)DestroyWindow(window);}
+};
+static LRESULT CALLBACK FixtureProc(HWND window,UINT message,WPARAM w,LPARAM l) {
+    if(message==WM_MOUSEACTIVATE)return MA_NOACTIVATE;
+    if(message==WM_TIMER){InvalidateRect(window,nullptr,FALSE);return 0;}
+    if(message==WM_PAINT){
+        if(auto video=(IMFPMediaPlayer*)GetPropW(window,L"OmniFixtureVideo")){PAINTSTRUCT paint{};BeginPaint(window,&paint);EndPaint(window,&paint);video->UpdateVideo();return 0;}
+        PAINTSTRUCT paint{};auto dc=BeginPaint(window,&paint);RECT bounds{};GetClientRect(window,&bounds);
+        COLORREF colors[]={RGB(38,89,142),RGB(168,103,72),RGB(64,128,104),RGB(171,157,112)};
+        int shift=GetPropW(window,L"OmniFixtureDynamic")?(int)((GetTickCount64()/15)%240):0;
+        bool black=GetPropW(window,L"OmniFixtureBlack")!=nullptr;
+        for(int i=0;i<4;i++){RECT area{bounds.right*i/4,0,bounds.right*(i+1)/4,bounds.bottom};auto base=black?RGB(0,0,0):GetPropW(window,L"OmniFixtureBW")?RGB(i*85,i*85,i*85):colors[i];if(shift)base=RGB((GetRValue(base)+shift)%256,(GetGValue(base)+shift/2)%256,(GetBValue(base)+shift/3)%256);SetDCBrushColor(dc,base);FillRect(dc,&area,(HBRUSH)GetStockObject(DC_BRUSH));}
+        auto pen=CreatePen(PS_SOLID,2,RGB(205,212,204));auto previous=SelectObject(dc,pen);
+        if(!black)for(int x=shift%64;x<bounds.right;x+=64){MoveToEx(dc,x,0,nullptr);LineTo(dc,x,bounds.bottom);}
+        SelectObject(dc,previous);DeleteObject(pen);EndPaint(window,&paint);return 0;
+    }
+    return DefWindowProcW(window,message,w,l);
+}
+static HWND CreateOwnedFixture(HWND target) {
+    WNDCLASSW type{};type.lpfnWndProc=FixtureProc;type.hInstance=GetModuleHandleW(nullptr);type.lpszClassName=L"OmniCaptureOwnedFixture";RegisterClassW(&type);
+    MONITORINFO monitor{sizeof(monitor)};if(!GetMonitorInfoW(MonitorFromWindow(target,MONITOR_DEFAULTTONEAREST),&monitor))throw std::runtime_error("No fixture monitor");
+    // Ordinary windows can cascade under the taskbar after repeated launches.
+    // Fix only this isolated QA target's position, never relax foreign-window
+    // exclusion or delay the application's Activate/initialization sequence.
+    RECT targetRect{};GetWindowRect(target,&targetRect);auto work=monitor.rcWork;
+    SetWindowPos(target,nullptr,work.left+std::min(64,std::max(0,(int)(work.right-work.left-targetRect.right+targetRect.left))),work.top+std::min(64,std::max(0,(int)(work.bottom-work.top-targetRect.bottom+targetRect.top))),0,0,SWP_NOSIZE|SWP_NOZORDER|SWP_NOACTIVATE);
+    auto r=monitor.rcMonitor;
+    auto window=CreateWindowExW(WS_EX_NOACTIVATE|WS_EX_TOOLWINDOW,type.lpszClassName,L"Omni capture fixture",WS_POPUP,r.left,r.top,r.right-r.left,r.bottom-r.top,nullptr,nullptr,type.hInstance,nullptr);
+    if(!window)throw std::runtime_error("Own fixture creation failed");
+    SetPropW(window,L"OmniCaptureOwnedFixture",(HANDLE)(uintptr_t)GetCurrentProcessId());
+    SetWindowPos(window,target,r.left,r.top,r.right-r.left,r.bottom-r.top,SWP_NOACTIVATE|SWP_SHOWWINDOW);UpdateWindow(window);return window;
+}
 static ScenePixels ReadOwnedScene(HWND target, HWND underlay, DWORD pid) {
     SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     DWORD owner=0;GetWindowThreadProcessId(underlay,&owner);
     DWORD foregroundOwner=0;GetWindowThreadProcessId(GetForegroundWindow(),&foregroundOwner);
-    if(owner!=pid || foregroundOwner!=pid || GetForegroundWindow()==underlay) return {};
+    bool ownedFixture=owner==GetCurrentProcessId()&&GetPropW(underlay,L"OmniCaptureOwnedFixture")==(HANDLE)(uintptr_t)GetCurrentProcessId();
+    static bool loggedFixture=false;
+    if(ownedFixture&&!loggedFixture){loggedFixture=true;RECT r{},s{};GetWindowRect(target,&r);GetWindowRect(underlay,&s);std::cerr<<"fixture target "<<r.left<<','<<r.top<<','<<r.right<<','<<r.bottom<<" scene "<<s.left<<','<<s.top<<','<<s.right<<','<<s.bottom<<" foregroundPid "<<foregroundOwner<<" targetPid "<<pid<<'\n';}
+    if((owner!=pid&&!ownedFixture) || foregroundOwner!=pid || GetForegroundWindow()==underlay) return {};
     RECT client{},scene{};GetClientRect(target,&client);GetWindowRect(underlay,&scene);
     POINT origin{};ClientToScreen(target,&origin);
     if(origin.x<scene.left||origin.y<scene.top||origin.x+client.right>scene.right||origin.y+client.bottom>scene.bottom) return {};
@@ -75,7 +114,7 @@ static ScenePixels ReadOwnedScene(HWND target, HWND underlay, DWORD pid) {
         DWORD windowOwner=0;GetWindowThreadProcessId(window,&windowOwner);
         if(windowOwner==pid||!IsWindowVisible(window))continue;
         DWORD cloaked=0;if(SUCCEEDED(DwmGetWindowAttribute(window,DWMWA_CLOAKED,&cloaked,sizeof(cloaked)))&&cloaked)continue;
-        RECT rect{},overlap{};if(GetWindowRect(window,&rect)&&IntersectRect(&overlap,&rect,&captured))return {};
+        RECT rect{},overlap{};if(GetWindowRect(window,&rect)&&IntersectRect(&overlap,&rect,&captured)){static bool loggedForeign=false;if(ownedFixture&&!loggedForeign){loggedForeign=true;std::cerr<<"overlapping foreign window PID "<<windowOwner<<'\n';}return {};}
     }
     ScenePixels result;result.width=client.right;result.height=client.bottom;result.stride=result.width*4;
     auto screen=GetDC(nullptr);auto dc=CreateCompatibleDC(screen);BITMAPINFO info{};
@@ -128,13 +167,80 @@ int wmain(int argc, wchar_t** argv) {
         auto dxgi=nativeDevice.as<IDXGIDevice>(); com_ptr<::IInspectable> inspectable;
         check_hresult(CreateDirect3D11DeviceFromDXGIDevice(dxgi.get(),inspectable.put()));
         auto device=inspectable.as<IDirect3DDevice>();
-        wchar_t sceneValue[64]{};HWND scene=nullptr;
+        wchar_t sceneValue[64]{};HWND scene=nullptr;OwnedFixture fixture;
         if(GetEnvironmentVariableW(L"OMNI_CAPTURE_SCENE_HWND",sceneValue,64)) {
             scene=(HWND)_wcstoui64(sceneValue,nullptr,10);DWORD sceneOwner=0;GetWindowThreadProcessId(scene,&sceneOwner);
             if(sceneOwner!=pid)throw std::runtime_error("Scene underlay is not owned by test PID");
         }
+        if(GetEnvironmentVariableW(L"OMNI_CAPTURE_CREATE_SCENE",sceneValue,64)&&std::wstring(sceneValue)==L"1"){
+            if(scene)throw std::runtime_error("Choose one owned scene source");
+            fixture.window=scene=CreateOwnedFixture(hwnd);
+        }
         {std::ofstream armed(prefix.wstring()+L"-armed.json");armed<<"{\"armed\":true}";}
         for(int i=0;!IsWindowVisible(hwnd);i++){if(i>150000||WaitForSingleObject(process,0)==WAIT_OBJECT_0)throw std::runtime_error("Target window was not shown");Sleep(2);}
+        if(fixture.window){SetWindowPos(fixture.window,hwnd,0,0,0,0,SWP_NOMOVE|SWP_NOSIZE|SWP_NOACTIVATE);SetForegroundWindow(hwnd);}
+        // Screenshot/recording QA reads only the displayed client rectangle
+        // over our verified fixture. It never records a monitor source frame.
+        wchar_t sceneOnlyValue[8]{};
+        if(GetEnvironmentVariableW(L"OMNI_CAPTURE_SCENE_ONLY",sceneOnlyValue,8)&&std::wstring(sceneOnlyValue)==L"1") {
+            if(!scene)throw std::runtime_error("Displayed-client QA requires an owned fixture");
+            wchar_t directoryValue[32768]{};std::filesystem::path directory;
+            if(GetEnvironmentVariableW(L"OMNI_CAPTURE_VIDEO_DIR",directoryValue,32768)){directory=directoryValue;std::filesystem::create_directories(directory);}
+            std::vector<std::pair<long long,std::string>> recorded;unsigned long long lastHash=0;
+            com_ptr<IMFPMediaPlayer> video;
+            HWND videoWindow=nullptr;
+            wchar_t fixtureOnlyValue[8]{};bool fixtureOnly=GetEnvironmentVariableW(L"OMNI_CAPTURE_FIXTURE_ONLY",fixtureOnlyValue,8)&&std::wstring(fixtureOnlyValue)==L"1";
+            while(!std::filesystem::exists(stop)&&WaitForSingleObject(process,0)!=WAIT_OBJECT_0) {
+                MSG message{};while(PeekMessageW(&message,nullptr,0,0,PM_REMOVE)){TranslateMessage(&message);DispatchMessageW(&message);}
+                auto command=std::filesystem::path(prefix.wstring()+L"-fixture-command.txt");
+                if(fixture.window&&std::filesystem::exists(command)) {
+                    std::ifstream input(command);std::string mode;std::getline(input,mode);input.close();std::filesystem::remove(command);
+                    if(mode=="black")SetPropW(fixture.window,L"OmniFixtureBlack",(HANDLE)1);else RemovePropW(fixture.window,L"OmniFixtureBlack");
+                    if(mode!="video"&&video){RemovePropW(videoWindow,L"OmniFixtureVideo");video->Shutdown();video=nullptr;DestroyWindow(videoWindow);videoWindow=nullptr;}
+                    if(mode=="focus") {
+                        SetWindowPos(hwnd,HWND_TOP,0,0,0,0,SWP_NOMOVE|SWP_NOSIZE|SWP_SHOWWINDOW);
+                        SetWindowPos(fixture.window,hwnd,0,0,0,0,SWP_NOMOVE|SWP_NOSIZE|SWP_NOACTIVATE);
+                        POINT click{400,15};ClientToScreen(hwnd,&click);
+                        DWORD clickedOwner=0;GetWindowThreadProcessId(WindowFromPoint(click),&clickedOwner);
+                        if(clickedOwner==pid) {
+                            POINT previous{};GetCursorPos(&previous);SetCursorPos(click.x,click.y);
+                            INPUT input[2]{};input[0].type=input[1].type=INPUT_MOUSE;input[0].mi.dwFlags=MOUSEEVENTF_LEFTDOWN;input[1].mi.dwFlags=MOUSEEVENTF_LEFTUP;SendInput(2,input,sizeof(INPUT));SetCursorPos(previous.x,previous.y);
+                        }
+                    }
+                    else if(mode=="video") {
+                        wchar_t media[32768]{};if(!GetEnvironmentVariableW(L"OMNI_CAPTURE_FIXTURE_VIDEO",media,32768)||!std::filesystem::is_regular_file(media))throw std::runtime_error("Owned local video fixture missing");
+                        KillTimer(fixture.window,1);RemovePropW(fixture.window,L"OmniFixtureDynamic");
+                        RECT client{};GetClientRect(fixture.window,&client);
+                        videoWindow=CreateWindowExW(0,L"OmniCaptureOwnedFixture",L"Owned video surface",WS_CHILD|WS_VISIBLE,0,0,client.right,client.bottom,fixture.window,nullptr,GetModuleHandleW(nullptr),nullptr);
+                        if(!videoWindow)throw std::runtime_error("Owned video surface creation failed");
+                        check_hresult(MFPCreateMediaPlayer(media,TRUE,0,nullptr,videoWindow,video.put()));video->SetVolume(0);SetPropW(videoWindow,L"OmniFixtureVideo",video.get());
+                        std::ofstream ready(prefix.wstring()+L"-video-ready.json");ready<<"{\"mediaFoundationPlayer\":true}";
+                    }
+                    else if(mode=="dynamic"){RemovePropW(fixture.window,L"OmniFixtureBW");SetPropW(fixture.window,L"OmniFixtureDynamic",(HANDLE)1);SetTimer(fixture.window,1,16,nullptr);}
+                    else {KillTimer(fixture.window,1);RemovePropW(fixture.window,L"OmniFixtureDynamic");if(mode=="bw")SetPropW(fixture.window,L"OmniFixtureBW",(HANDLE)1);else RemovePropW(fixture.window,L"OmniFixtureBW");}
+                    InvalidateRect(fixture.window,nullptr,FALSE);
+                }
+                if(fixtureOnly){Sleep(8);continue;}
+                auto shot=ReadOwnedScene(hwnd,scene,pid);
+                auto request=std::filesystem::path(prefix.wstring()+L"-snapshot-request.txt");
+                if(!shot.data.empty()) {
+                    auto ready=std::filesystem::path(prefix.wstring()+L"-ready.json");if(!std::filesystem::exists(ready)){std::ofstream output(ready);output<<"{\"ready\":true,\"source\":\"owned displayed client only\"}";}
+                    if(std::filesystem::exists(request)) {
+                        std::wifstream input(request);std::wstring name;std::getline(input,name);input.close();std::filesystem::remove(request);
+                        if(!name.empty()&&std::filesystem::path(name).filename()==std::filesystem::path(name))SavePng((prefix.parent_path()/name).wstring(),shot.data.data(),shot.width,shot.height,shot.stride);
+                    }
+                    if(!directory.empty()) {
+                        unsigned long long hash=1469598103934665603ull;
+                        for(UINT y=0;y<shot.height;y+=8)for(UINT x=0;x<shot.width;x+=8)hash=(hash^*(unsigned int*)(shot.data.data()+y*shot.stride+x*4))*1099511628211ull;
+                        if(recorded.empty()||hash!=lastHash){auto file=std::to_string(recorded.size())+".jpg";auto time=Now();SaveJpeg((directory/file).wstring(),shot.data.data(),shot.width,shot.height,shot.stride);recorded.push_back({time,file});lastHash=hash;}
+                    }
+                }
+                Sleep(8);
+            }
+            if(!directory.empty()){std::ofstream output(directory/L"frames.csv");output<<"qpc100ns,file\n";for(auto const& frame:recorded)output<<frame.first<<','<<frame.second<<'\n';output<<Now()<<",\n";}
+            if(video){RemovePropW(videoWindow,L"OmniFixtureVideo");video->Shutdown();video=nullptr;DestroyWindow(videoWindow);}
+            CloseHandle(process);return 0;
+        }
         GraphicsCaptureItem item{nullptr};
         auto interop=get_activation_factory<GraphicsCaptureItem,IGraphicsCaptureItemInterop>();
         check_hresult(interop->CreateForWindow(hwnd,guid_of<GraphicsCaptureItem>(),put_abi(item)));
@@ -205,6 +311,7 @@ int wmain(int argc, wchar_t** argv) {
         std::wstring dwmMarker=L"pid_"+std::to_wstring(dwmPid)+L"_";
         sceneLoopRunning=true;long long lastScene=0,lastResources=0;
         while(!std::filesystem::exists(stop) && WaitForSingleObject(process,0)!=WAIT_OBJECT_0) {
+            MSG message{};while(PeekMessageW(&message,nullptr,0,0,PM_REMOVE)){TranslateMessage(&message);DispatchMessageW(&message);}
             auto request=std::filesystem::path(prefix.wstring()+L"-snapshot-request.txt");
             if(std::filesystem::exists(request)){
                 std::wifstream input(request);std::wstring requested;std::getline(input,requested);input.close();std::filesystem::remove(request);

@@ -31,6 +31,10 @@
 
 ## 构建与启动 EXE 程序
 
+构建需要 .NET 8、Windows SDK（含 `fxc.exe`）及 Visual Studio 2022 C++ x64 工具。`OmniGraphics.dll` 负责一次性 GPU 开屏图标及 GPU 背景变化标记的原生互操作，使用静态 CRT；材质管线使用 Microsoft.Graphics.Win2D 1.2.0。MSBuild 会按输入时间戳编译原生桥接和 HLSL，发布时一并复制 DLL、着色器和许可证。普通发布不要设置 `PerformanceProbe=true`。
+
+若 XAML 编译器在含中文的完整工程路径下失败，使用 ASCII 路径的完整工作副本构建；不得仅复制项目文件而漏掉根目录 `tools` 下的构建脚本。
+
 在 PowerShell 中执行以下命令（将运行全部单元测试，并将自包含、可直接双击运行的 `OmniDownloader_WinUI.exe` 及其全部依赖发布到 [windows/dist/OmniDownloader_WinUI/](../dist/OmniDownloader_WinUI/) 目录，**不会修改或替换**本机正在运行的 Web 版）：
 
 ```powershell
@@ -42,3 +46,6 @@ powershell -ExecutionPolicy Bypass -File "windows\winui3\build_winui.ps1"
 ```powershell
 powershell -ExecutionPolicy Bypass -File "windows\winui3\build_winui.ps1" -RunApp
 ```
+
+
+实时半调默认不采集桌面，需在设置中授权；保留系统采集提示，离开材质或隐藏全部相关窗口即停止。受限环境显示明确的壁纸回退。液态玻璃不使用采集。实现与验收边界见 [技术验证](../../plans/007-live-background-research.md)。

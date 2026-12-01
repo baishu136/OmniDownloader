@@ -16,6 +16,7 @@ public sealed partial class MiniWindow : Window
     private int _resizeVersion;
     private bool _applyingTheme;
     private readonly BorderlessWindowChromeHelper? _chrome;
+    private readonly WindowMoveSession _moveSession;
     private AppServices Services => AppServices.Current;
 
     public MiniWindow()
@@ -23,6 +24,8 @@ public sealed partial class MiniWindow : Window
         InitializeComponent();
         _chrome = NativeShellHelper.ConfigureWindowChrome(this, TitleBar, 420, 310, ResizeLayer);
         _chrome?.ConfigureBoundsLimits(340, 250, allowMaximize: false);
+        if (_chrome is not null) _chrome.UseNativeMove = true;
+        _moveSession = new WindowMoveSession(this, SaveBounds);
         if (_chrome is not null) { CaptionButtons.Visibility = Visibility.Visible; TitleBar.Padding = new Thickness(12, 0, 0, 0); }
         if (AppWindow.Presenter is OverlappedPresenter presenter) presenter.IsMaximizable = false;
         var logo = Path.Combine(AppContext.BaseDirectory, "Assets", "logo.png");
@@ -33,8 +36,7 @@ public sealed partial class MiniWindow : Window
         Services.MainVm.ThemeAppearanceChanged += ThemeChanged;
         Services.Loc.LanguageChanged += LanguageChanged;
         RootGrid.ActualThemeChanged += (_, _) => { if (_ready) ApplyTheme(); };
-        RootGrid.Loaded += (_, _) => { Localized.RefreshTree(RootGrid); GlassReadability.Refresh(RootGrid); };
-        RootGrid.SizeChanged += (_, _) => Panel.Height = Math.Max(240, RootGrid.ActualHeight - 42);
+        RootGrid.Loaded += (_, _) => { Localized.RefreshTree(RootGrid); GlassReadability.Refresh(RootGrid); ResizeForParameters(false); };
         Panel.ParametersExpansionChanged += (_, _) => ResizeForParameters(true);
         AppWindow.Changed += WindowChanged;
         Closed += WindowClosed;
@@ -72,7 +74,8 @@ public sealed partial class MiniWindow : Window
         _resize?.Cancel(); _resize?.Dispose();
         var cancel = _resize = new CancellationTokenSource(); var version = ++_resizeVersion;
         var state = Services.LocalState.Current;
-        var target = (int)(Math.Clamp(state.MiniParametersExpanded ? state.MiniExpandedHeight : state.MiniCollapsedHeight, 280, 1080) * Scale);
+        var contentHeight = Panel.ContentHeight(AppWindow.Size.Width / Scale) + 42;
+        var target = (int)Math.Ceiling(Math.Max(250, contentHeight) * Scale);
         var area = WorkArea; target = Math.Min(target, area.Height);
         _resizing = true;
         if (AppWindow.Position.Y + target > area.Y + area.Height) AppWindow.Move(new PointInt32(AppWindow.Position.X, area.Y + area.Height - target));
@@ -95,7 +98,7 @@ public sealed partial class MiniWindow : Window
     private void WindowChanged(AppWindow sender, AppWindowChangedEventArgs args)
     {
         if (!_ready || _closed) return;
-        if (args.DidPositionChange || args.DidSizeChange) { if (!_resizing) SaveBounds(); }
+        if (args.DidPositionChange || args.DidSizeChange) { if (!_resizing && !_moveSession.Active) SaveBounds(); }
         if (args.DidVisibilityChange || args.DidPresenterChange)
         {
             var visible = sender.IsVisible && (sender.Presenter is not OverlappedPresenter p || p.State != OverlappedPresenterState.Minimized);
@@ -139,6 +142,7 @@ public sealed partial class MiniWindow : Window
     private void WindowClosed(object sender, WindowEventArgs args)
     {
         Closed -= WindowClosed;
+        _moveSession.Dispose();
         _closed = true; _resize?.Cancel(); _resize?.Dispose();
         Panel.Detach();
         AppWindow.Changed -= WindowChanged;

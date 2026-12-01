@@ -22,9 +22,10 @@ internal static class AeroEdges
     internal static void Apply(Window window, EffectiveBackdropKind kind, bool dark, bool animate, NavigationView? nav)
     {
         if (window.Content is not Grid root) return;
-        var enabled = kind == EffectiveBackdropKind.Aero;
+        var enabled = kind == EffectiveBackdropKind.Aero || BackdropStyleLogic.IsHalftone(kind);
         if (!enabled && !Windows.TryGetValue(root, out _)) return;
         Windows.GetValue(root, _ => new Edges(window, root, nav)).Set(enabled, dark, kind, animate);
+        if (enabled) GlassScene.VisitSurfaces(root, Track);
     }
 
     internal static void Track(Border border)

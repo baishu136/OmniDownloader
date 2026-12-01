@@ -8,6 +8,9 @@ def main():
     parser.add_argument('--python',type=pathlib.Path)
     parser.add_argument('--metadata',type=pathlib.Path)
     parser.add_argument('--client',type=pathlib.Path,help='Optional published native client; defaults to the earlier performance release')
+    parser.add_argument('--theme', choices=['auto','light','dark'], default='auto')
+    parser.add_argument('--style', default='auto')
+    parser.add_argument('--authorize-capture', action='store_true', help='Use the desktop-capture permission explicitly granted for material QA')
     args=parser.parse_args();root=args.root.resolve()
     executable=(args.client or root/'windows/build/perf-release/OmniDownloader_WinUI.exe').resolve()
     assert executable.is_file(),f'Publish normal Release first: {executable}'
@@ -15,9 +18,9 @@ def main():
     assert python.is_file(),python
     state=root/'.local/performance'/('live-'+uuid.uuid4().hex);state.mkdir(parents=True)
     downloads=state/'downloads';downloads.mkdir()
-    (state/'config.json').write_text(json.dumps({'download_dir':str(downloads),'follow_default_dir':True,'enable_web_service':False}),encoding='utf-8')
+    (state/'config.json').write_text(json.dumps({'download_dir':str(downloads),'follow_default_dir':True,'enable_web_service':False,'theme':args.theme}),encoding='utf-8')
     (state/'rules.json').write_text(json.dumps({'settings':{'rulesSystemEnabled':False,'clipboardWatchEnabled':False},'rules':[]}),encoding='utf-8')
-    (state/'winui_state.json').write_text(json.dumps({'HasCompletedOnboarding':True,'SavedCloseBehavior':'exit','AlwaysRememberCloseBehavior':True,'ShowRecentTasksOnHome':True,'Language':'zh-CN'}),encoding='utf-8')
+    (state/'winui_state.json').write_text(json.dumps({'HasCompletedOnboarding':True,'SavedCloseBehavior':'exit','AlwaysRememberCloseBehavior':True,'ShowRecentTasksOnHome':True,'Language':'zh-CN','Theme':args.theme,'BackdropStyle':args.style,'HalftoneCaptureAuthorized':args.authorize_capture}),encoding='utf-8')
     while True:
         with socket.socket() as reserve:reserve.bind(('127.0.0.1',0));port=reserve.getsockname()[1]
         if port <= 65000:break  # Same valid range as BackendProcessManager.
@@ -44,10 +47,10 @@ def main():
             except Exception:time.sleep(.1)
         if not ready:raise RuntimeError(f'Own source core failed to become ready; {state / "core.log"}')
         client=subprocess.Popen([str(executable)],cwd=executable.parent,env=env)
-        time.sleep(3)
-        if client.poll() is not None:raise RuntimeError(f'Client exited {client.returncode}; isolated state={state}')
         result={'root':str(root),'clientPid':client.pid,'corePid':core.pid,'launcherPid':os.getpid(),'executable':str(executable),'state':str(state),'url':url,'python':str(python)}
         metadata=args.metadata or root/'.local/performance/live.json';metadata.parent.mkdir(parents=True,exist_ok=True);metadata.write_text(json.dumps(result,indent=2),encoding='utf-8')
+        time.sleep(3)
+        if client.poll() is not None:raise RuntimeError(f'Client exited {client.returncode}; isolated state={state}')
         print(json.dumps(result,indent=2),flush=True)
         # Keep a parent watchdog and clean up the owned core even if the client crashes.
         return client.wait()

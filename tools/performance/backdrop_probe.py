@@ -1,8 +1,8 @@
 """Measure native backdrop materials, transitions and fresh-process startup."""
 import argparse, csv, ctypes, functools, hashlib, http.server, json, os, pathlib, shutil, socket, subprocess, sys, threading, time, urllib.request, uuid
 
-p=argparse.ArgumentParser();p.add_argument('--root',type=pathlib.Path,required=True);p.add_argument('--label',required=True);p.add_argument('--output',type=pathlib.Path,required=True);p.add_argument('--build',action='store_true');p.add_argument('--prepare-baseline',action='store_true');p.add_argument('--startup-only',action='store_true');p.add_argument('--screenshots',action='store_true');p.add_argument('--style',default='auto');p.add_argument('--theme',default='light');p.add_argument('--build-only',action='store_true');p.add_argument('--start-in-tray',action='store_true');p.add_argument('--qa-only',action='store_true');p.add_argument('--visual',action='store_true');p.add_argument('--record',action='store_true');p.add_argument('--visual-case',default='');p.add_argument('--video-only',action='store_true');p.add_argument('--interactive',action='store_true');p.add_argument('--extremes',action='store_true');p.add_argument('--windows',action='store_true');a=p.parse_args()
-if a.windows:a.visual=True
+p=argparse.ArgumentParser();p.add_argument('--root',type=pathlib.Path,required=True);p.add_argument('--label',required=True);p.add_argument('--output',type=pathlib.Path,required=True);p.add_argument('--build',action='store_true');p.add_argument('--prepare-baseline',action='store_true');p.add_argument('--startup-only',action='store_true');p.add_argument('--screenshots',action='store_true');p.add_argument('--style',default='auto');p.add_argument('--theme',default='light');p.add_argument('--build-only',action='store_true');p.add_argument('--start-in-tray',action='store_true');p.add_argument('--qa-only',action='store_true');p.add_argument('--visual',action='store_true');p.add_argument('--record',action='store_true');p.add_argument('--visual-case',default='');p.add_argument('--video-only',action='store_true');p.add_argument('--interactive',action='store_true');p.add_argument('--extremes',action='store_true');p.add_argument('--windows',action='store_true');p.add_argument('--live-materials',action='store_true');a=p.parse_args()
+if a.windows or a.live_materials:a.visual=True
 root=a.root.resolve();source=pathlib.Path(__file__).resolve().parents[2];out=a.output.resolve();out.parent.mkdir(parents=True,exist_ok=True)
 app=root/'windows/winui3/src/OmniDownloader.WinUI'
 if a.prepare_baseline:
@@ -31,6 +31,12 @@ while True:
     with socket.socket() as reserve:reserve.bind(('127.0.0.1',0));port=reserve.getsockname()[1]
     if port <= 65000:break
 url=f'http://127.0.0.1:{port}';env=os.environ.copy();env.update(OMNI_STATE_DIR=str(state),OMNI_API_BASE_URL=url,OMNI_HEADLESS='1',OMNI_AUTOMATIC_BROWSER='off',OMNI_BACKDROP_OUTPUT=str(out),OMNI_MOTION_LABEL=a.label,OMNI_BACKDROP_STARTUP_ONLY='1' if a.startup_only else '0',OMNI_BACKDROP_TRAY='1' if a.start_in_tray else '0',OMNI_BACKDROP_QA_ONLY='1' if a.qa_only else '0',OMNI_BACKDROP_SCREENSHOTS='1' if a.screenshots or (a.visual and not a.video_only) else '0',OMNI_GLASS_VISUAL='1' if a.visual else '0',OMNI_GLASS_CASE=a.visual_case,OMNI_GLASS_VIDEO_ONLY='1' if a.video_only else '0',OMNI_GLASS_INTERACTIVE='1' if a.interactive else '0',OMNI_GLASS_EXTREMES='1' if a.extremes else '0',OMNI_WINDOW_QA='1' if a.windows else '0',PYTHONUTF8='1')
+if a.live_materials:
+    env['OMNI_LIVE_MATERIAL_QA']='1'
+    env['OMNI_HALFTONE_OUTPUT_FRAMES']=str(out)+'-processed'
+    if a.visual_case=='video':env['OMNI_LIVE_VIDEO_QA']='1'
+    if a.visual_case=='lifecycle':env['OMNI_LIVE_LIFECYCLE_ONLY']='1'
+    if a.visual_case=='soak':env.update(OMNI_LIVE_LIFECYCLE_ONLY='1',OMNI_LIVE_VISIBILITY_DELAY_MS='30000')
 env['OMNI_WINDOW_CONTRAST']='0' if a.record else '1'
 fixture_server=None;fixture_media=None
 if a.windows:
@@ -71,6 +77,11 @@ try:
     launch_to_window_ms=(time.perf_counter()-launch_started)*1000
     data=json.loads(window.read_text())
     observer_env=os.environ.copy()
+    if a.live_materials:observer_env.update(OMNI_CAPTURE_CREATE_SCENE='1',OMNI_CAPTURE_SCENE_ONLY='1')
+    if a.live_materials and a.visual_case=='video':
+        video_fixture=state/'background-video.mp4'
+        subprocess.run([str(source/'windows/bin/ffmpeg.exe'),'-hide_banner','-loglevel','error','-f','lavfi','-i','testsrc2=s=1280x800:r=30:d=8','-c:v','libx264','-threads','4','-preset','fast','-pix_fmt','yuv420p','-y',str(video_fixture)],check=True,creationflags=subprocess.CREATE_NO_WINDOW)
+        observer_env['OMNI_CAPTURE_FIXTURE_VIDEO']=str(video_fixture)
     if a.visual and data.get("sceneHwnd"):observer_env["OMNI_CAPTURE_SCENE_HWND"]=str(data["sceneHwnd"])
     else:observer_env.pop("OMNI_CAPTURE_SCENE_HWND",None)
     if a.record:
@@ -91,6 +102,7 @@ try:
             time.sleep(.02)
         subprocess.run(['powershell.exe','-NoProfile','-Command',f'Add-Type -AssemblyName Microsoft.VisualBasic; [Microsoft.VisualBasic.Interaction]::AppActivate({int(data["pid"])})'],check=True,creationflags=subprocess.CREATE_NO_WINDOW)
     code=client.wait(timeout=600 if a.interactive else 300);stdout,stderr=observer.communicate(timeout=15)
+    pathlib.Path(str(out)+'-observer.log').write_bytes(stdout+b'\n'+stderr)
     if observer.returncode:raise RuntimeError(stderr.decode(errors='replace'))
     if not pathlib.Path(str(out)+'.json').exists():raise RuntimeError(f'Client exited {code} without results; state={state}')
     result=json.loads(pathlib.Path(str(out)+'.json').read_text())
@@ -117,6 +129,11 @@ try:
         result['recording']=dict(file=str(out)+'.mp4',source='displayed client rectangle with foreground and covering underlay HWNDs verified as owned by test PID; timestamped frames encoded offline' if a.visual and data.get('sceneHwnd') else 'owned HWND via Windows Graphics Capture; timestamped frames encoded offline',capturedFrames=len(rows)-1)
     if a.visual and not a.startup_only:
         assert result['checks'] and all(result['checks'].values()),result['checks']
+        if a.live_materials and a.visual_case=='video':
+            rendered=list(pathlib.Path(str(out)+'-processed').glob('*.png'))
+            distinct=len({hashlib.sha256(path.read_bytes()).digest() for path in rendered})
+            assert len(rendered)>60 and distinct>max(40,int(len(rendered)*.6)), 'Sample changed but the actual GPU material output remained stale'
+            result['processedOutputValidation']=dict(frames=len(rendered),distinctFrames=distinct,source='final GPU halftone output over controlled fixture, never the input desktop texture',exportOverheadExcludedFromPerformance=True)
         crash_log=state/'winui_crash.log'
         assert not crash_log.exists() or not crash_log.stat().st_size,f'UI exception log: {crash_log}'
     if a.label=='optimized' and a.startup_only:assert result['startupPlayCount']==(0 if a.start_in_tray or not result['animationsEnabled'] else 1),result

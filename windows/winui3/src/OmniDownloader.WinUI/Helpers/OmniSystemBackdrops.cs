@@ -20,8 +20,36 @@ public abstract class SafeSystemBackdropBase : SystemBackdrop
     private SystemBackdropConfiguration? _configuration;
     private ICompositionSupportsSystemBackdrop? _connectedTarget;
     private bool _isDisposing;
+    private bool _targetSuspended;
+    private XamlRoot? _connectedRoot;
+    private bool _targetAttached;
+    internal ICompositionSupportsSystemBackdrop? ConnectedTarget => _connectedTarget;
 
-    public bool IsConnected => _controller is not null && _connectedTarget is not null && !_isDisposing;
+    internal void SuspendTarget()
+    {
+        if (_targetSuspended) return;
+        _targetSuspended = true;
+        if (_controller is not null && _connectedTarget is not null)
+            _targetAttached = !_controller.RemoveSystemBackdropTarget(_connectedTarget);
+    }
+
+    internal void ResumeTarget()
+    {
+        if (!_targetSuspended) return;
+        _targetSuspended = false;
+        if (!_isDisposing && _controller is not null && _connectedTarget is not null)
+        {
+            _configuration = ResolveSafeConfiguration(_connectedTarget, _connectedRoot, _configuration);
+            _controller.SetSystemBackdropConfiguration(_configuration);
+            _targetAttached = _controller.AddSystemBackdropTarget(_connectedTarget);
+#if PERFORMANCE_PROBE
+            var path = Environment.GetEnvironmentVariable("OMNI_STARTUP_TRACE");
+            if (!string.IsNullOrWhiteSpace(path)) File.AppendAllText(path, System.Text.Json.JsonSerializer.Serialize(new { stage="backdrop-resumed", theme=_configuration.Theme.ToString(), inputActive=_configuration.IsInputActive, attached=_targetAttached, targetType=_connectedTarget.GetType().FullName, targetBrush=_connectedTarget.SystemBackdrop?.GetType().FullName })+Environment.NewLine);
+#endif
+        }
+    }
+
+    public bool IsConnected => _controller is not null && _connectedTarget is not null && _targetAttached && !_isDisposing;
 
     protected abstract ISystemBackdropControllerWithTargets CreateController();
 
@@ -36,6 +64,7 @@ public abstract class SafeSystemBackdropBase : SystemBackdrop
         base.OnTargetConnected(connectedTarget, xamlRoot);
         _isDisposing = false;
         _connectedTarget = connectedTarget;
+        _connectedRoot = xamlRoot;
 
         DetachCurrentController(connectedTarget);
 
@@ -46,7 +75,7 @@ public abstract class SafeSystemBackdropBase : SystemBackdrop
         try
         {
             controller.SetSystemBackdropConfiguration(_configuration);
-            controller.AddSystemBackdropTarget(connectedTarget);
+            if (!_targetSuspended) _targetAttached = controller.AddSystemBackdropTarget(connectedTarget);
         }
         catch
         {
@@ -58,6 +87,7 @@ public abstract class SafeSystemBackdropBase : SystemBackdrop
     {
         _isDisposing = true;
         _connectedTarget = null;
+        _connectedRoot = null;
         DetachCurrentController(disconnectedTarget);
         _configuration = null;
         try
@@ -127,9 +157,10 @@ public abstract class SafeSystemBackdropBase : SystemBackdrop
         {
             cfg = existing ?? new SystemBackdropConfiguration { IsInputActive = true };
         }
-        if (xamlRoot?.Content is FrameworkElement fe && fe.ActualTheme != ElementTheme.Default)
+        if (xamlRoot?.Content is FrameworkElement fe)
         {
-            var expected = ResolveBackdropTheme(fe.ActualTheme);
+            var theme = fe.RequestedTheme != ElementTheme.Default ? fe.RequestedTheme : fe.ActualTheme;
+            var expected = ResolveBackdropTheme(theme);
             if (cfg.Theme != expected)
             {
                 cfg.Theme = expected;
@@ -149,6 +180,7 @@ public abstract class SafeSystemBackdropBase : SystemBackdrop
     {
         var controller = _controller;
         _controller = null;
+        _targetAttached = false;
         if (controller is null) return;
         if (target is not null)
         {

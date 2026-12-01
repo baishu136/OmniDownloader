@@ -29,6 +29,7 @@
 
             <!-- Fluent 卡片容器样式：随当前窗口背景材质动态协调透明度与玻璃边框对比度 -->
             <Style x:Key="OmniCardBorderStyle" TargetType="Border">
+                <Setter Property="helpers:GlassScene.Surface" Value="True" />
                 <Setter Property="Background" Value="{ThemeResource OmniCardSurfaceBrush}" />
                 <Setter Property="BorderBrush" Value="{ThemeResource OmniCardBorderBrush}" />
                 <Setter Property="BorderThickness" Value="1" />

@@ -12,6 +12,19 @@ public sealed class TransparentGlassBackdrop : SystemBackdrop
     private ICompositionSupportsSystemBackdrop? _target;
     private Windows.UI.Composition.CompositionColorBrush? _brush;
     private Windows.UI.Composition.Compositor? _compositor;
+    private bool _targetSuspended;
+    internal ICompositionSupportsSystemBackdrop? ConnectedTarget => _target;
+    internal void SuspendTarget()
+    {
+        _targetSuspended = true;
+        if (_target is not null) _target.SystemBackdrop = null;
+    }
+    internal void ResumeTarget()
+    {
+        _targetSuspended = false;
+        if (_target is not null && _brush is not null)
+            _target.SystemBackdrop = _brush;
+    }
     private IntPtr _hwnd;
     private static IntPtr _ownedQueueController;
     [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
@@ -26,6 +39,7 @@ public sealed class TransparentGlassBackdrop : SystemBackdrop
     }
     public bool IsConnected => _target is not null && _brush is not null;
     public bool IsTransparent => IsConnected && _brush!.Color.A == 0;
+    public bool HasSystemSampledEdges => false;
 
     protected override void OnTargetConnected(ICompositionSupportsSystemBackdrop target, XamlRoot root)
     {
@@ -36,7 +50,12 @@ public sealed class TransparentGlassBackdrop : SystemBackdrop
             EnsureDispatcher();
             _compositor = new Windows.UI.Composition.Compositor();
             _brush = _compositor.CreateColorBrush(Microsoft.UI.Colors.Transparent);
-            target.SystemBackdrop = _brush;
+            // HostBackdrop already contains a fixed system blur (even when an
+            // added Gaussian has radius zero). Local Backdrop does not expose
+            // the external desktop. Neither provides adjustable 1–4 DIP blur.
+            // Retain native alpha plus the separate static optical edge layer;
+            // no tint, software blur, capture, or window-wide opacity change.
+            if (!_targetSuspended) target.SystemBackdrop = _brush;
             _hwnd = Microsoft.UI.Win32Interop.GetWindowFromWindowId(root.ContentIslandEnvironment.AppWindowId);
             NativeShellHelper.SetTransparentComposition(_hwnd, true);
         }

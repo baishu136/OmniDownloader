@@ -28,7 +28,7 @@ def android_tables():
     return result
 
 
-def owned_ui_keys():
+def owned_ui_keys(include_native=True):
     keys = set()
 
     class WebCopy(HTMLParser):
@@ -53,12 +53,12 @@ def owned_ui_keys():
         for quote, raw_val in re.findall(r"(?:^|[^\w.$])(?:t|toast)\(\s*(['\"])((?:\\.|(?!\1)[^\\\n])+)\1", text):
             value = _unescape(raw_val)
             if HAN.search(value): keys.add(value)
-    for path in (ROOT / 'windows/winui3/src/OmniDownloader.WinUI').rglob('*.xaml'):
+    for path in ((ROOT / 'windows/winui3/src/OmniDownloader.WinUI').rglob('*.xaml') if include_native else []):
         if not path.is_file() or {'bin', 'obj'} & set(path.parts): continue
         for element in ET.parse(path).iter():
             for attribute, value in element.attrib.items():
                 if 'Localized.' in attribute and HAN.search(value): keys.add(value)
-    for path in (ROOT / 'windows/winui3/src').rglob('*.cs'):
+    for path in ((ROOT / 'windows/winui3/src').rglob('*.cs') if include_native else []):
         if not path.is_file() or {'bin', 'obj'} & set(path.parts): continue
         text = path.read_text('utf-8')
         for raw_val in re.findall(r'(?:\bLoc\.T|\.T|\bT|\.Format|Notify)\(\s*"((?:\\.|[^"\\\n])+)"', text):
@@ -99,12 +99,16 @@ def audit():
     static_keys = owned_ui_keys()
     progress_keys = owned_progress_keys()
     keys = static_keys | progress_keys
+    shared_keys = owned_ui_keys(include_native=False) | progress_keys
     counts = {}
     for relative in CATALOGS:
         catalog = json.loads((ROOT / relative).read_text('utf-8'))
         counts[relative] = len(catalog['zh-CN'])
         for language in LANGUAGES:
-            missing = keys - set(catalog[language])
+            # Native-only features need translations in their own shipped
+            # catalog, not unrelated iOS/Web source changes.
+            required = keys if '/winui3/' in relative else shared_keys
+            missing = required - set(catalog[language])
             errors.extend(f'{relative} [{language}] missing: {key}' for key in sorted(missing))
             for source, translated in catalog[language].items():
                 if not translated: errors.append(f'{relative} [{language}] empty: {source}')

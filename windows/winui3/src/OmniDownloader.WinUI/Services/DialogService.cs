@@ -42,6 +42,7 @@ public sealed class DialogService : IDisposable
         {
             dialog.RequestedTheme = root.ActualTheme;
         }
+        NativeShellHelper.ConfigureDialogSurface(dialog, owner);
     }
 
     private async Task<ContentDialogResult> ShowSerialOnUiAsync(Func<ContentDialog> factory)

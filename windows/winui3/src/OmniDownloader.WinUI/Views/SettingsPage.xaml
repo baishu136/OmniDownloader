@@ -69,14 +69,23 @@
                         Description="{x:Bind Vm.BackdropStyleDescription, Mode=OneWay}"
                         Glyph="&#xE7F4;">
                         <ComboBox x:Name="BackdropStyleCombo" MinWidth="188" SelectionChanged="BackdropStyleCombo_SelectionChanged">
-                            <ComboBoxItem locui:Localized.Content="纯色 (Solid)" Tag="solid" />
                             <ComboBoxItem locui:Localized.Content="原生默认 (Default)" Tag="auto" />
-                            <ComboBoxItem locui:Localized.Content="磨砂玻璃 (Acrylic)" Tag="acrylic" />
-                            <ComboBoxItem locui:Localized.Content="通透玻璃 (Aero)" Tag="aero" />
+                            <ComboBoxItem locui:Localized.Content="纯色 (Solid)" Tag="solid" />
+                            <ComboBoxItem locui:Localized.Content="磨砂玻璃 (Frosted Glass)" Tag="acrylic" />
+                            <ComboBoxItem locui:Localized.Content="液态玻璃 (Liquid Glass)" Tag="aero" />
+                            <ComboBoxItem locui:Localized.Content="黑白半调 (Monochrome Halftone)" Tag="halftone" />
+                            <ComboBoxItem locui:Localized.Content="彩色半调 (Color Halftone)" Tag="halftone_color" />
                         </ComboBox>
                     </controls:OmniSettingsCard>
 
                     <!-- 自定义主题强调色卡片 -->
+                    <controls:OmniSettingsCard
+                        locui:Localized.Title="允许半调采集桌面背景"
+                        locui:Localized.Description="仅本地 GPU 处理，不保存或上传；保留系统提示。离开半调即停止，采集期间本应用不出现在其他录屏中。"
+                        Glyph="&#xE7F4;">
+                        <ToggleSwitch IsOn="{x:Bind Vm.HalftoneCaptureAuthorized, Mode=TwoWay}"
+                            locui:Localized.OffContent="关闭" locui:Localized.OnContent="开启" />
+                    </controls:OmniSettingsCard>
                     <Border Style="{StaticResource OmniCardBorderStyle}">
                         <StackPanel Spacing="12">
                             <Grid ColumnSpacing="14">

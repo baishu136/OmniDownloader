@@ -7,6 +7,78 @@ namespace OmniDownloader.WinUI.Tests;
 
 public sealed class BackdropAndRulesTests
 {
+    [Theory]
+    [InlineData("halftone", EffectiveBackdropKind.MonochromeHalftone)]
+    [InlineData("halftone_color", EffectiveBackdropKind.ColorHalftone)]
+    [InlineData("monochrome_halftone", EffectiveBackdropKind.MonochromeHalftone)]
+    [InlineData("color_halftone", EffectiveBackdropKind.ColorHalftone)]
+    public void HalftoneMaterialsDoNotRequireDesktopAcrylicAndRespectPureBlack(string style, EffectiveBackdropKind expected)
+    {
+        Assert.Equal(expected, BackdropStyleLogic.ResolveEffectiveKind(style, false, false, false, false, false));
+        Assert.Equal(EffectiveBackdropKind.Solid, BackdropStyleLogic.ResolveEffectiveKind(style, true, true, true, true, true));
+        Assert.True(BackdropStyleLogic.IsCustom(expected));
+        Assert.True(BackdropStyleLogic.IsHalftone(expected));
+    }
+
+    [Theory]
+    [InlineData("aero")]
+    [InlineData("halftone")]
+    [InlineData("halftone_color")]
+    public void ExistingMaterialSelectionDoesNotGrantDesktopCapturePermission(string style)
+    {
+        var directory=Path.Combine(Path.GetTempPath(),"omni-capture-consent-"+Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+        try
+        {
+            File.WriteAllText(Path.Combine(directory,"winui_state.json"),JsonSerializer.Serialize(new{BackdropStyle=style,Theme="light"}));
+            using(var state=new LocalStateService(directory))
+            {
+                Assert.False(state.Current.HalftoneCaptureAuthorized);
+                state.Current.HalftoneCaptureAuthorized=true;state.Save();state.Flush();
+            }
+            using(var state=new LocalStateService(directory))
+            {
+                Assert.True(state.Current.HalftoneCaptureAuthorized);
+                Assert.Equal(style,state.Current.BackdropStyle);
+                state.Current.HalftoneCaptureAuthorized=false;state.Save();state.Flush();
+            }
+            using var revoked=new LocalStateService(directory);
+            Assert.False(revoked.Current.HalftoneCaptureAuthorized);
+        }
+        finally{Directory.Delete(directory,true);}
+    }
+
+    [Theory]
+    [InlineData("auto")]
+    [InlineData("solid")]
+    [InlineData("acrylic")]
+    [InlineData("aero")]
+    [InlineData("halftone")]
+    [InlineData("halftone_color")]
+    public void SixMaterialPreferencesRoundTripWithoutChangingMiniOrDownloadPreferences(string style)
+    {
+        var directory = Path.Combine(Path.GetTempPath(), "omni-six-materials-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+        try
+        {
+            using (var state = new LocalStateService(directory))
+            {
+                state.Current.BackdropStyle = style;
+                state.Current.MiniWindowX = -1500;
+                state.Current.MiniWindowWidth = 420;
+                state.Current.MiniParametersExpanded = true;
+                state.Save();
+                state.Flush();
+            }
+            using var restored = new LocalStateService(directory);
+            Assert.Equal(style, restored.Current.BackdropStyle);
+            Assert.Equal(-1500, restored.Current.MiniWindowX);
+            Assert.Equal(420, restored.Current.MiniWindowWidth);
+            Assert.True(restored.Current.MiniParametersExpanded);
+        }
+        finally { Directory.Delete(directory, recursive: true); }
+    }
+
     [Fact]
     public void BackdropStyleLogic_PreservesNativeOriginalDefaultAndDistinctStyles()
     {

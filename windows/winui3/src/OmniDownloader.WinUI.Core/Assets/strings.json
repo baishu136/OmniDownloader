@@ -1965,7 +1965,19 @@
     "通透玻璃 (Aero)": "通透玻璃 (Aero)",
     "按预期性能开销排列：纯色、原生默认、磨砂玻璃、通透玻璃；实际开销取决于系统和显卡": "按预期性能开销排列：纯色、原生默认、磨砂玻璃、通透玻璃；实际开销取决于系统和显卡",
     "透明玻璃不可用，当前已回退为纯色背景": "透明玻璃不可用，当前已回退为纯色背景",
-    "最小化": "最小化"
+    "最小化": "最小化",
+    "磨砂玻璃 (Frosted Glass)": "磨砂玻璃 (Frosted Glass)",
+    "液态玻璃 (Liquid Glass)": "液态玻璃 (Liquid Glass)",
+    "黑白半调 (Monochrome Halftone)": "黑白半调 (Monochrome Halftone)",
+    "彩色半调 (Color Halftone)": "彩色半调 (Color Halftone)",
+    "桌面保持原生透明；系统未开放桌面非线性折射时使用轻量边缘近似，不采集桌面": "桌面保持原生透明；系统未开放桌面非线性折射时使用轻量边缘近似，不采集桌面",
+    "原生默认、纯色、磨砂玻璃、液态玻璃、黑白半调、彩色半调；实际开销取决于系统和显卡": "原生默认、纯色、磨砂玻璃、液态玻璃、黑白半调、彩色半调；实际开销取决于系统和显卡",
+    "实时桌面半调；仅本地 GPU 处理，保留系统采集提示": "实时桌面半调；仅本地 GPU 处理，保留系统采集提示",
+    "壁纸半调回退（非实时桌面）；无壁纸时使用应用背景": "壁纸半调回退（非实时桌面）；无壁纸时使用应用背景",
+    "纯透明背景与轻量玻璃边缘；系统不支持可调轻模糊时保持透明，不采集桌面": "纯透明背景与轻量玻璃边缘；系统不支持可调轻模糊时保持透明，不采集桌面",
+    "允许半调采集桌面背景": "允许半调采集桌面背景",
+    "仅本地 GPU 处理，不保存或上传；保留系统提示。离开半调即停止，采集期间本应用不出现在其他录屏中。": "仅本地 GPU 处理，不保存或上传；保留系统提示。离开半调即停止，采集期间本应用不出现在其他录屏中。",
+    "部分显示器使用实时半调，其余区域使用壁纸回退": "部分显示器使用实时半调，其余区域使用壁纸回退"
   },
   "zh-TW": {
     "外观与语言": "外觀與語言",
@@ -3933,7 +3945,19 @@
     "通透玻璃 (Aero)": "通透玻璃 (Aero)",
     "按预期性能开销排列：纯色、原生默认、磨砂玻璃、通透玻璃；实际开销取决于系统和显卡": "按預期效能開銷排列：純色、原生預設、磨砂玻璃、通透玻璃；實際開銷取決於系統與顯示卡",
     "透明玻璃不可用，当前已回退为纯色背景": "透明玻璃無法使用，目前已退回純色背景",
-    "最小化": "最小化"
+    "最小化": "最小化",
+    "磨砂玻璃 (Frosted Glass)": "磨砂玻璃 (Frosted Glass)",
+    "液态玻璃 (Liquid Glass)": "液態玻璃 (Liquid Glass)",
+    "黑白半调 (Monochrome Halftone)": "黑白半調 (Monochrome Halftone)",
+    "彩色半调 (Color Halftone)": "彩色半調 (Color Halftone)",
+    "桌面保持原生透明；系统未开放桌面非线性折射时使用轻量边缘近似，不采集桌面": "桌面維持原生透明；系統未開放桌面非線性折射時使用輕量邊緣近似，不擷取桌面",
+    "原生默认、纯色、磨砂玻璃、液态玻璃、黑白半调、彩色半调；实际开销取决于系统和显卡": "原生預設、純色、磨砂玻璃、液態玻璃、黑白半調、彩色半調；實際開銷取決於系統及顯示卡",
+    "实时桌面半调；仅本地 GPU 处理，保留系统采集提示": "即時桌面半調；僅本機 GPU 處理，保留系統擷取提示",
+    "壁纸半调回退（非实时桌面）；无壁纸时使用应用背景": "桌布半調備援（非即時桌面）；無桌布時使用應用程式背景",
+    "纯透明背景与轻量玻璃边缘；系统不支持可调轻模糊时保持透明，不采集桌面": "全透明背景與輕量玻璃邊緣；系統不支援可調輕模糊時保持透明，不擷取桌面",
+    "允许半调采集桌面背景": "允許半調擷取桌面背景",
+    "仅本地 GPU 处理，不保存或上传；保留系统提示。离开半调即停止，采集期间本应用不出现在其他录屏中。": "僅本機 GPU 處理，不儲存或上傳；保留系統提示。離開半調即停止，擷取期間本應用程式不會出現在其他錄影中。",
+    "部分显示器使用实时半调，其余区域使用壁纸回退": "部分顯示器使用即時半調，其餘區域使用桌布備援"
   },
   "en": {
     "外观与语言": "Appearance & language",
@@ -5901,7 +5925,19 @@
     "通透玻璃 (Aero)": "Clear glass (Aero)",
     "按预期性能开销排列：纯色、原生默认、磨砂玻璃、通透玻璃；实际开销取决于系统和显卡": "Expected cost order: Solid, Default, Acrylic, Aero. Actual cost depends on Windows and your GPU.",
     "透明玻璃不可用，当前已回退为纯色背景": "Transparent glass is unavailable; using a solid background.",
-    "最小化": "Minimize"
+    "最小化": "Minimize",
+    "磨砂玻璃 (Frosted Glass)": "Frosted Glass",
+    "液态玻璃 (Liquid Glass)": "Liquid Glass",
+    "黑白半调 (Monochrome Halftone)": "Monochrome Halftone",
+    "彩色半调 (Color Halftone)": "Color Halftone",
+    "桌面保持原生透明；系统未开放桌面非线性折射时使用轻量边缘近似，不采集桌面": "Native desktop transparency with a lightweight edge approximation when nonlinear desktop refraction is unavailable. No desktop capture.",
+    "原生默认、纯色、磨砂玻璃、液态玻璃、黑白半调、彩色半调；实际开销取决于系统和显卡": "Default, Solid, Frosted Glass, Liquid Glass, Monochrome Halftone, Color Halftone. Cost depends on the system and GPU.",
+    "实时桌面半调；仅本地 GPU 处理，保留系统采集提示": "Live desktop halftone; processed locally on the GPU with the system capture indicator",
+    "壁纸半调回退（非实时桌面）；无壁纸时使用应用背景": "Wallpaper halftone fallback (not live desktop); uses the app background if no wallpaper is available",
+    "纯透明背景与轻量玻璃边缘；系统不支持可调轻模糊时保持透明，不采集桌面": "Clear background with subtle glass edges; stays transparent where adjustable light blur is unavailable. No desktop capture.",
+    "允许半调采集桌面背景": "Allow desktop capture for halftone",
+    "仅本地 GPU 处理，不保存或上传；保留系统提示。离开半调即停止，采集期间本应用不出现在其他录屏中。": "Processed locally on the GPU; never saved or uploaded. Keeps the system indicator and stops when leaving halftone. This app is excluded from other recordings while capture is active.",
+    "部分显示器使用实时半调，其余区域使用壁纸回退": "Live halftone on supported displays; wallpaper fallback elsewhere"
   },
   "ja": {
     "外观与语言": "外観と言語",
@@ -7869,6 +7905,18 @@
     "通透玻璃 (Aero)": "透明ガラス (Aero)",
     "按预期性能开销排列：纯色、原生默认、磨砂玻璃、通透玻璃；实际开销取决于系统和显卡": "負荷の目安順：単色、標準、Acrylic、Aero。実際の負荷は OS と GPU により異なります。",
     "透明玻璃不可用，当前已回退为纯色背景": "透明ガラスを使用できないため、単色の背景を使用しています。",
-    "最小化": "最小化"
+    "最小化": "最小化",
+    "磨砂玻璃 (Frosted Glass)": "すりガラス (Frosted Glass)",
+    "液态玻璃 (Liquid Glass)": "リキッドガラス (Liquid Glass)",
+    "黑白半调 (Monochrome Halftone)": "モノクロハーフトーン",
+    "彩色半调 (Color Halftone)": "カラーハーフトーン",
+    "桌面保持原生透明；系统未开放桌面非线性折射时使用轻量边缘近似，不采集桌面": "デスクトップはネイティブ透過。非線形屈折が利用できない場合は軽量なエッジ近似を使用し、画面の取得は行いません。",
+    "原生默认、纯色、磨砂玻璃、液态玻璃、黑白半调、彩色半调；实际开销取决于系统和显卡": "既定、単色、すりガラス、リキッドガラス、モノクロ・カラーハーフトーン。負荷はシステムとGPUに依存します。",
+    "实时桌面半调；仅本地 GPU 处理，保留系统采集提示": "リアルタイムのデスクトップ網点。本機の GPU のみで処理し、システムのキャプチャ表示を保持します",
+    "壁纸半调回退（非实时桌面）；无壁纸时使用应用背景": "壁紙の網点にフォールバック（デスクトップのリアルタイム表示ではありません）。壁紙がない場合はアプリ背景を使用します",
+    "纯透明背景与轻量玻璃边缘；系统不支持可调轻模糊时保持透明，不采集桌面": "透明な背景と控えめなガラスの縁。軽いぼかしを調整できない環境では透明を維持し、デスクトップをキャプチャしません",
+    "允许半调采集桌面背景": "網点のためのデスクトップキャプチャを許可",
+    "仅本地 GPU 处理，不保存或上传；保留系统提示。离开半调即停止，采集期间本应用不出现在其他录屏中。": "本機の GPU のみで処理し、保存やアップロードはしません。システム表示を保持し、網点を終了すると停止します。キャプチャ中は他の画面録画に本アプリが映りません。",
+    "部分显示器使用实时半调，其余区域使用壁纸回退": "対応するディスプレイではリアルタイム網点、その他の領域では壁紙を使用します"
   }
 }

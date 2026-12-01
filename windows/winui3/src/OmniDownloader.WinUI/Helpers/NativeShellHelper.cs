@@ -408,7 +408,8 @@ public static partial class NativeShellHelper
             micaSupported,
             acrylicSupported,
             transparentSupported: styleKey == BackdropStyleLogic.AeroKey ? GlassEnvironment.FallbackReason is null : null);
-        if (GlassEnvironment.HighContrast || kind == EffectiveBackdropKind.Aero && GlassEnvironment.FallbackReason is not null) kind = EffectiveBackdropKind.Solid;
+        if (GlassEnvironment.HighContrast || BackdropStyleLogic.IsCustom(kind) && GlassEnvironment.FallbackReason is not null) kind = EffectiveBackdropKind.Solid;
+        if (BackdropStyleLogic.IsHalftone(kind) && GlassScene.FailureReason is not null) kind = EffectiveBackdropKind.Solid;
 
         var surfaceBase = ResolveSurfaceColor(kind, isDark, pureBlackDark);
 
@@ -467,6 +468,8 @@ public static partial class NativeShellHelper
                     break;
 
                 case EffectiveBackdropKind.Aero:
+                case EffectiveBackdropKind.MonochromeHalftone:
+                case EffectiveBackdropKind.ColorHalftone:
                     if (window.SystemBackdrop is not TransparentGlassBackdrop)
                     {
                         replacedInstance = true;
@@ -533,8 +536,8 @@ public static partial class NativeShellHelper
         if (kind == EffectiveBackdropKind.Acrylic)
         {
             return isDark
-                ? (Color.FromArgb(255, 16, 23, 34), 0.035f, 0.65f, Color.FromArgb(255, 22, 25, 32))
-                : (Color.FromArgb(255, 238, 246, 255), 0.045f, 0.60f, Color.FromArgb(255, 240, 244, 250));
+                ? (Color.FromArgb(255, 16, 23, 34), 0.025f, 0.28f, Color.FromArgb(255, 22, 25, 32))
+                : (Color.FromArgb(255, 238, 246, 255), 0.035f, 0.25f, Color.FromArgb(255, 240, 244, 250));
         }
 
         // Base keeps the soft native frosting, but lets the environment color through.
@@ -601,6 +604,7 @@ public static partial class NativeShellHelper
                     return new IntPtr(1);
                 }
                 if (uMsg == 0x001A || uMsg == 0x031A) GlassEnvironment.NotifySystemChanged();
+                if (uMsg == 0x001A && wParam == new IntPtr(0x14)) GlassScene.NotifyWallpaperChanged();
                 if (uMsg == 0x031E && TransparentWindows.Contains(hWnd)) SetTransparentComposition(hWnd, true);
 
                 if ((uMsg == WmNcPaint || uMsg == WmNcActivate) &&
@@ -955,8 +959,7 @@ public static partial class NativeShellHelper
         }
 
         var requestedStyle = BackdropStyleLogic.NormalizeStyle(backdropStyle ?? AppServices.Current.LocalState.Current.BackdropStyle);
-        ApplyAccentResources(accentColorHex ?? ThemeAccentHelper.SystemKey,
-            glassText: !(isDark && pureBlackDark) && requestedStyle is "acrylic" or "aero", dark: isDark);
+        ApplyAccentResources(accentColorHex ?? ThemeAccentHelper.SystemKey, glassText: false, dark: isDark);
 
         var hasExtendedChrome = AppWindowTitleBar.IsCustomizationSupported() && window.ExtendsContentIntoTitleBar;
         var shouldManageBackdrop = enableBackdrop || hasExtendedChrome;
@@ -1062,7 +1065,7 @@ public static partial class NativeShellHelper
             {
                 // The glass itself supplies the scene. Readability belongs to
                 // local surfaces rather than an opaque veil over the whole window.
-                targetBrush = appliedKind == EffectiveBackdropKind.Aero
+                targetBrush = appliedKind == EffectiveBackdropKind.Aero || BackdropStyleLogic.IsHalftone(appliedKind)
                     ? isDark
                         ? (_aeroDarkBgBrush ??= new SolidColorBrush(Colors.Transparent))
                         : (_aeroLightBgBrush ??= new SolidColorBrush(Colors.Transparent))
@@ -1091,6 +1094,7 @@ public static partial class NativeShellHelper
         if (shouldManageBackdrop)
         {
             AeroEdges.Apply(window, appliedKind, isDark, animateSurfaces && GlassEnvironment.FallbackReason is null, navView);
+            GlassScene.Apply(window, appliedKind, isDark, animateSurfaces);
             GlassReadability.Apply(root, appliedKind, animateSurfaces);
         }
 
@@ -1101,11 +1105,6 @@ public static partial class NativeShellHelper
             tb.InactiveBackgroundColor = Colors.Transparent;
             tb.ButtonBackgroundColor = Colors.Transparent;
             tb.ButtonInactiveBackgroundColor = Colors.Transparent;
-            if (appliedKind == EffectiveBackdropKind.Aero)
-            {
-                tb.ButtonBackgroundColor = isDark ? Color.FromArgb(220, 12, 17, 25) : Color.FromArgb(238, 252, 253, 255);
-                tb.ButtonInactiveBackgroundColor = tb.ButtonBackgroundColor;
-            }
             tb.ButtonForegroundColor = isDark ? Color.FromArgb(255, 240, 242, 248) : Color.FromArgb(255, 24, 28, 36);
             tb.ButtonInactiveForegroundColor = isDark ? Color.FromArgb(255, 140, 148, 165) : Color.FromArgb(255, 110, 118, 130);
             if (GlassEnvironment.HighContrast) tb.ButtonForegroundColor = tb.ButtonInactiveForegroundColor = GlassEnvironment.Foreground;
@@ -1143,10 +1142,16 @@ public static partial class NativeShellHelper
         {
             switch (kind)
             {
+                case EffectiveBackdropKind.MonochromeHalftone:
+                case EffectiveBackdropKind.ColorHalftone:
+                    lightSurface = darkSurface = Colors.Transparent;
+                    lightBorder = Color.FromArgb(70, 255, 255, 255);
+                    darkBorder = Color.FromArgb(48, 255, 255, 255);
+                    break;
                 case EffectiveBackdropKind.Aero:
-                    lightSurface = Color.FromArgb(20, 250, 253, 255);
+                    lightSurface = Colors.Transparent;
                     lightBorder = Color.FromArgb(105, 255, 255, 255);
-                    darkSurface = Color.FromArgb(20, 24, 31, 43);
+                    darkSurface = Colors.Transparent;
                     darkBorder = Color.FromArgb(64, 255, 255, 255);
                     break;
 
@@ -1257,6 +1262,8 @@ public static partial class NativeShellHelper
                     break;
 
                 case EffectiveBackdropKind.Aero:
+                case EffectiveBackdropKind.MonochromeHalftone:
+                case EffectiveBackdropKind.ColorHalftone:
                     contentBg = Colors.Transparent;
                     paneBg = Colors.Transparent;
                     contentBorder = isDark ? Color.FromArgb(56, 255, 255, 255) : Color.FromArgb(48, 0, 0, 0);

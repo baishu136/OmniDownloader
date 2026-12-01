@@ -75,7 +75,7 @@ internal static partial class BackdropProbe
         foreach(var theme in new[]{"dark","light"})
         {
             vm.SettingsVm.SelectedTheme=theme;
-            foreach(var style in new[]{"solid","auto","acrylic","aero"})
+            foreach(var style in new[]{"auto","solid","acrylic","aero","halftone","halftone_color"})
             {
                 Select(style); await Task.Delay(430);
                 Checks["windowTheme/"+theme+"/"+style]=((FrameworkElement)mini.Content).ActualTheme==((FrameworkElement)_window.Content).ActualTheme;
@@ -103,8 +103,16 @@ internal static partial class BackdropProbe
         });
         Checks["miniPreferencesPersist"]=miniVm.IsParametersExpanded&&Toggle(mini).IsChecked==true&&Pinned(mini)&&miniVm.MaxHeight==720;
         // Diagnostic-only reachability check. Product code never forces GC.
-        GC.Collect();GC.WaitForPendingFinalizers();GC.Collect();await Task.Delay(100);
-        var retained=closedWindows.Count(w=>w.TryGetTarget(out _));
+        // RenderTargetBitmap/WGC can still own the most recent XAML commits.
+        // Drain commits/finalizers before measuring persistent reachability.
+        var retained=closedWindows.Count;
+        for(var settle=0;settle<4&&retained>1;settle++)
+        {
+            await Microsoft.UI.Xaml.Hosting.ElementCompositionPreview.GetElementVisual((UIElement)mini.Content).Compositor.RequestCommitAsync();
+            await Task.Delay(250);
+            GC.Collect();GC.WaitForPendingFinalizers();GC.Collect();await Task.Delay(100);
+            retained=closedWindows.Count(w=>w.TryGetTarget(out _));
+        }
         Materials.Add(new {closedMiniWindows=closedWindows.Count,retainedAfterDiagnosticGc=retained});
         Checks["closedMiniWindowsReleased"]=retained<=1;
         Checks["noDuplicateSse"]=ReferenceEquals(sse,typeof(ViewModels.MainViewModel).GetField("_sseCts",Instance)!.GetValue(vm));

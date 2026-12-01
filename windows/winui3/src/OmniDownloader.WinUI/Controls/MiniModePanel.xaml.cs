@@ -68,14 +68,25 @@ public sealed partial class MiniModePanel : UserControl
     {
         var expanded = Vm.IsParametersExpanded;
         ParametersChevron.Glyph = expanded ? "\uE70E" : "\uE70D";
-        if (expanded) ParametersRow.Height = new GridLength(1, GridUnitType.Star);
+        ParametersRow.Height = GridLength.Auto;
         if (animate) Motion.SetVisible(ParametersContent, expanded, 240, 4);
         else
         {
             ParametersContent.Visibility = expanded ? Visibility.Visible : Visibility.Collapsed;
-            ParametersRow.Height = expanded ? new GridLength(1, GridUnitType.Star) : GridLength.Auto;
+            ParametersRow.Height = GridLength.Auto;
         }
         if (expanded) GlassReadability.ContentShown(ParametersContent);
+    }
+
+    internal double ContentHeight(double width)
+    {
+        Measure(new Windows.Foundation.Size(width, double.PositiveInfinity));
+        var height = DesiredSize.Height;
+        // During reverse fade the outgoing panel still occupies layout space.
+        // Measure the final target once, not on each animation frame.
+        if (!Vm.IsParametersExpanded && ParametersContent.Visibility == Visibility.Visible)
+            height -= ParametersContent.DesiredSize.Height;
+        return height;
     }
 
     private void OnLanguageChanged(object? sender, string e)

@@ -35,13 +35,14 @@ internal static partial class BackdropProbe
     public static void Start(string output)
     {
         _output=output;
+        if (Environment.GetEnvironmentVariable("OMNI_BACKDROP_TRAY")!="1" && Motion.Enabled) InitialBackdropCover.PrepareDevice();
         NativeShellHelper.InitializeThemeResources(AppServices.Current.LocalState.Current.AccentColor);
         var started=Stopwatch.GetTimestamp();_window=new MainWindow(Environment.GetEnvironmentVariable("OMNI_BACKDROP_TRAY")=="1");_constructMs=Stopwatch.GetElapsedTime(started).TotalMilliseconds;
         if(Environment.GetEnvironmentVariable("OMNI_GLASS_VISUAL")=="1")_window.AppWindow.Move(new Windows.Graphics.PointInt32(150,100));
         ((FrameworkElement)_window.Content).LayoutUpdated+=(_,_)=>_layouts++;
         ((FrameworkElement)_window.Content).Loaded+=(_,_)=>{if(_firstLoadedClock==0)_firstLoadedClock=Clock();};
         var hwnd=WinRT.Interop.WindowNative.GetWindowHandle(_window);
-        if(Environment.GetEnvironmentVariable("OMNI_GLASS_VISUAL")=="1")PatternUnderlay(false);
+        if(Environment.GetEnvironmentVariable("OMNI_GLASS_VISUAL")=="1"&&Environment.GetEnvironmentVariable("OMNI_LIVE_MATERIAL_QA")!="1")PatternUnderlay(false);
         File.WriteAllText(output+"-window.json",JsonSerializer.Serialize(new{hwnd=hwnd.ToInt64(),sceneHwnd=_underlay is null?0:WinRT.Interop.WindowNative.GetWindowHandle(_underlay).ToInt64(),pid=Environment.ProcessId,constructorMs=_constructMs,metadataClock=Clock(),x=_window.AppWindow.Position.X,y=_window.AppWindow.Position.Y,width=_window.AppWindow.Size.Width,height=_window.AppWindow.Size.Height}));
         _window.DispatcherQueue.TryEnqueue(async()=>
         {
@@ -50,10 +51,12 @@ internal static partial class BackdropProbe
                 for(var i=0;!File.Exists(output+"-capture-armed.json");i++){if(i>250)throw new TimeoutException("Capture setup");await Task.Delay(20);}
                 if(Environment.GetEnvironmentVariable("OMNI_GLASS_VISUAL")=="1"&&_underlay is not null)
                     for(var i=0;GetForegroundWindow()!=WinRT.Interop.WindowNative.GetWindowHandle(_underlay);i++){if(i>3000)throw new TimeoutException("Owned pattern window needs foreground input before visual/startup capture");await Task.Delay(50);}
+                if(Environment.GetEnvironmentVariable("OMNI_LIVE_MATERIAL_QA")=="1")File.WriteAllText(output+"-capture-fixture-command.txt","focus");
                 await Phase("startup",1,async()=>{if(Environment.GetEnvironmentVariable("OMNI_BACKDROP_TRAY")=="1")_window.RestoreFromTrayOrActivate();else _window.Activate();for(var i=0;!File.Exists(output+"-capture-ready.json");i++){if(i>200)throw new TimeoutException("Visible capture setup");await Task.Delay(5);}await Task.Delay(450);if(typeof(MainWindow).GetProperty("SplashCompletion",Instance)?.GetValue(_window) is Task splash)await splash.WaitAsync(TimeSpan.FromSeconds(3));},false);
                 if(Environment.GetEnvironmentVariable("OMNI_GLASS_VISUAL")=="1"&&Environment.GetEnvironmentVariable("OMNI_BACKDROP_STARTUP_ONLY")!="1")
                 {
-                    if(Environment.GetEnvironmentVariable("OMNI_WINDOW_QA")=="1")await RunWindowsAsync();
+                    if(Environment.GetEnvironmentVariable("OMNI_LIVE_MATERIAL_QA")=="1")await RunLiveMaterialsAsync();
+                    else if(Environment.GetEnvironmentVariable("OMNI_WINDOW_QA")=="1")await RunWindowsAsync();
                     else if(Environment.GetEnvironmentVariable("OMNI_GLASS_VIDEO_ONLY")=="1")await RunVideoAsync();
                     else await RunVisualAsync();
                 }
@@ -107,7 +110,7 @@ internal static partial class BackdropProbe
         foreach(var key in new[]{"NavigationViewContentBackground","NavigationViewExpandedPaneBackground","NavigationViewContentGridBorderBrush"})
             if(nav.Resources.TryGetValue(key,out var brush)&&brush is SolidColorBrush color)navColors[key]=ColorText(color.Color);
         var configuration=_window.SystemBackdrop?.GetType().BaseType?.GetField("_configuration",Instance)?.GetValue(_window.SystemBackdrop) as Microsoft.UI.Composition.SystemBackdrops.SystemBackdropConfiguration;
-        return new{style,theme,foreground=GetForegroundWindow()==WinRT.Interop.WindowNative.GetWindowHandle(_window),inputActive=configuration?.IsInputActive,connected=_window.SystemBackdrop is TransparentGlassBackdrop glass?glass.IsConnected:(_window.SystemBackdrop as SafeSystemBackdropBase)?.IsConnected,controllerType=controller?.GetType().FullName,controllerProperties=properties,backdropType=_window.SystemBackdrop?.GetType().Name,cardSurface=ColorText(((SolidColorBrush)dict["OmniCardSurfaceBrush"]).Color),cardBorder=ColorText(((SolidColorBrush)dict["OmniCardBorderBrush"]).Color),rootColor=(_window.Content as Grid)?.Background is SolidColorBrush bg?ColorText(bg.Color):null,popupSurface=dict.TryGetValue("MenuFlyoutPresenterBackground",out var popup)?popup is SolidColorBrush popupColor?ColorText(popupColor.Color):popup.GetType().Name:null,navColors};
+        return new{style,theme,foreground=GetForegroundWindow()==WinRT.Interop.WindowNative.GetWindowHandle(_window),inputActive=configuration?.IsInputActive,connected=_window.SystemBackdrop is TransparentGlassBackdrop glass?glass.IsConnected:(_window.SystemBackdrop as SafeSystemBackdropBase)?.IsConnected,controllerType=controller?.GetType().FullName,controllerProperties=properties,backdropType=_window.SystemBackdrop?.GetType().Name,systemSampledEdges=(_window.SystemBackdrop as TransparentGlassBackdrop)?.HasSystemSampledEdges,cardSurface=ColorText(((SolidColorBrush)dict["OmniCardSurfaceBrush"]).Color),cardBorder=ColorText(((SolidColorBrush)dict["OmniCardBorderBrush"]).Color),rootColor=(_window.Content as Grid)?.Background is SolidColorBrush bg?ColorText(bg.Color):null,popupSurface=dict.TryGetValue("MenuFlyoutPresenterBackground",out var popup)?popup is SolidColorBrush popupColor?ColorText(popupColor.Color):popup.GetType().Name:null,navColors};
     }
 
     private static IEnumerable<TextBlock> Texts(DependencyObject parent)
@@ -193,7 +196,7 @@ internal static partial class BackdropProbe
             foreach(var style in new[]{"solid","auto","acrylic","aero","acrylic","aero","auto","solid"})
                 await Phase("record/"+theme+"/"+style,1,async()=>{Select(style);await Task.Delay(900);});
         }
-        await Phase("record/rapid",1,async()=>{for(var i=0;i<16;i++){Select(new[]{"solid","auto","acrylic","aero"}[i%4]);await Task.Delay(70);}await Task.Delay(700);});
+        await Phase("record/rapid",1,async()=>{for(var i=0;i<16;i++){Select(new[]{"auto","solid","acrylic","aero","halftone","halftone_color"}[i%6]);await Task.Delay(70);}await Task.Delay(700);});
         Checks["cleanRecordingCompleted"]=true;
     }
 
@@ -206,7 +209,7 @@ internal static partial class BackdropProbe
             var singleCase=Environment.GetEnvironmentVariable("OMNI_GLASS_CASE");
             if(!string.IsNullOrEmpty(singleCase)&&!singleCase.StartsWith(theme+"/"))continue;
             _window.Vm.SettingsVm.SelectedTheme=theme;
-            foreach(var style in new[]{"solid","auto","acrylic","aero"})
+            foreach(var style in new[]{"auto","solid","acrylic","aero","halftone","halftone_color"})
             {
                 if(!string.IsNullOrEmpty(singleCase)&&singleCase!=theme+"/"+style)continue;
                 Select(style);_window.Vm.NavigateTo("tasks");_window.Activate();await Task.Delay(650);
@@ -259,18 +262,18 @@ internal static partial class BackdropProbe
             Select("auto");_window.Vm.NavigateTo("tasks");await Task.Delay(500);
             Materials.Add(Snapshot("auto",theme));await Screenshot(theme+"-auto-return");await ContrastSnapshot(theme+"-auto-return");
         }
-        await Phase("visual-rapid-switch",1,async()=>{for(var i=0;i<32;i++){Select(new[]{"solid","auto","acrylic","aero"}[i%4]);await Task.Delay(30);}await Task.Delay(700);});
+        await Phase("visual-rapid-switch",1,async()=>{for(var i=0;i<32;i++){Select(new[]{"auto","solid","acrylic","aero","halftone","halftone_color"}[i%6]);await Task.Delay(30);}await Task.Delay(700);});
         Materials.Add(Snapshot("aero","dark"));
         _underlay!.Activate();await Task.Delay(200);Materials.Add(Snapshot("aero","dark-inactive"));
         _window.Activate();await Task.Delay(200);Materials.Add(Snapshot("aero","dark-reactivated"));
         _window.Vm.NavigateTo("settings");await Task.Delay(350);
         var settings=Control<Frame>("ContentFrame").Content;
         var combo=(ComboBox)settings.GetType().GetField("BackdropStyleCombo",Instance)!.GetValue(settings)!;
-        foreach(var index in new[]{0,1,2,3})
+        foreach(var index in new[]{0,1,2,3,4,5})
         {
             _window.Activate();combo.IsDropDownOpen=true;await Task.Delay(180);
             combo.SelectedIndex=index;combo.IsDropDownOpen=false;await Task.Delay(500);
-            var style=new[]{"solid","auto","acrylic","aero"}[index];
+            var style=new[]{"auto","solid","acrylic","aero","halftone","halftone_color"}[index];
             Materials.Add(new{nativeDropdown=style,material=Snapshot(style,"dark")});
             Checks["nativeDropdownLatest/"+style]=_window.Vm.SettingsVm.SelectedBackdropStyle==style;
             Checks["nativeDropdownActive/"+style]=GetForegroundWindow()==WinRT.Interop.WindowNative.GetWindowHandle(_window)
@@ -315,14 +318,17 @@ internal static partial class BackdropProbe
         var button=Find<Button>(Control<Frame>("ContentFrame"))!;
         var flyout=new MenuFlyout();typeof(NativeShellHelper).GetMethod("ConfigureFlyout")?.Invoke(null,new object[]{flyout});flyout.Items.Add(new MenuFlyoutItem{Text="Material menu fixture"});flyout.ShowAt(button);await Task.Delay(150);
         var presenter=VisualTreeHelper.GetOpenPopupsForXamlRoot(((FrameworkElement)_window.Content).XamlRoot).Select(p=>p.Child).Where(p=>p is not null).Select(p=>Find<MenuFlyoutPresenter>(p!)).FirstOrDefault(p=>p is not null);
-        Materials.Add(new{menuCase=theme+"/"+style,menuBackground=presenter?.Background?.GetType().Name,menuBackdrop=presenter?.SystemBackdrop?.GetType().Name,menuStyleSetters=presenter?.Style?.Setters.Count});
+        Materials.Add(new{menuCase=theme+"/"+style,menuBackground=presenter?.Background?.GetType().Name,menuAlpha=(presenter?.Background as SolidColorBrush)?.Color.A,menuBackdrop=presenter?.SystemBackdrop?.GetType().Name,menuStyleSetters=presenter?.Style?.Setters.Count});
         if(optimized)Checks["menuTheme/"+theme+"/"+style]=presenter is not null&&presenter.ActualTheme==((FrameworkElement)_window.Content).ActualTheme;
-        if(optimized&&style!="auto")Checks["opaqueMenu/"+theme+"/"+style]=presenter?.Background is SolidColorBrush background&&background.Color.A==255;
+        var alpha=style=="solid"?255:style=="acrylic"?38:20;
+        if(optimized&&style!="auto")Checks["menuMaterial/"+theme+"/"+style]=presenter?.Background is SolidColorBrush background&&background.Color.A==alpha;
+        await Screenshot(theme+"-"+style+"-menu");
         flyout.Hide();await Task.Delay(80);
         var dialog=new ContentDialog{Title="Material dialog fixture",Content="Native elevated surface",CloseButtonText="Close"};
         var showing=AppServices.Current.Dialogs.ShowCustomDialogAsync(dialog);await Task.Delay(170);
         if(optimized)Checks["dialogTheme/"+theme+"/"+style]=dialog.ActualTheme==((FrameworkElement)_window.Content).ActualTheme;
-        if(optimized&&style!="auto")Checks["opaqueDialog/"+theme+"/"+style]=dialog.Background is SolidColorBrush surface&&surface.Color.A==255;
+        if(optimized&&style!="auto")Checks["dialogMaterial/"+theme+"/"+style]=dialog.Background is SolidColorBrush surface&&surface.Color.A==alpha;
+        await Screenshot(theme+"-"+style+"-dialog");
         dialog.Hide();await showing;await Task.Delay(80);
     }
 
@@ -346,7 +352,7 @@ internal static partial class BackdropProbe
         foreach(var theme in new[]{"light","dark"})
         {
             _window.Vm.SettingsVm.SelectedTheme=theme;
-            foreach(var style in new[]{"solid","auto","acrylic","aero"})
+            foreach(var style in new[]{"auto","solid","acrylic","aero","halftone","halftone_color"})
             {
                 Select(style);_window.Vm.NavigateTo("tasks");await Task.Delay(450);EnsureActiveMaterial();await Task.Delay(80);Materials.Add(Snapshot(style,theme));await Screenshot(theme+"-"+style);
                 _window.Vm.TasksVm.UpdateFromTasks(tasks);_window.Vm.HomeVm.UpdateRecentTasks(tasks);await Task.Delay(100);
@@ -365,13 +371,13 @@ internal static partial class BackdropProbe
                 }
             }
         }
-        foreach(var from in new[]{"solid","auto","acrylic","aero"})foreach(var to in new[]{"solid","auto","acrylic","aero"})
+        foreach(var from in new[]{"auto","solid","acrylic","aero","halftone","halftone_color"})foreach(var to in new[]{"auto","solid","acrylic","aero","halftone","halftone_color"})
         {
             if(from==to)continue;Select(from);await Task.Delay(360);
             await Phase("switch/"+from+"/"+to,1,async()=>{Select(to);await Task.Delay(360);});
         }
-        await Phase("rapid-switch",1,async()=>{for(var i=0;i<32;i++){Select(new[]{"solid","auto","acrylic","aero"}[i%4]);await Task.Delay(30);}await Task.Delay(400);});
-        Checks["latestSelectionWins"]=_window.Vm.SettingsVm.SelectedBackdropStyle=="aero";
+        await Phase("rapid-switch",1,async()=>{for(var i=0;i<32;i++){Select(new[]{"auto","solid","acrylic","aero","halftone","halftone_color"}[i%6]);await Task.Delay(30);}await Task.Delay(400);});
+        Checks["latestSelectionWins"]=_window.Vm.SettingsVm.SelectedBackdropStyle=="solid";
         await WaitForBackdropAsync("rapid-switch");
         var active=typeof(NativeShellHelper).GetProperty("ActiveBackdropTransitionCount",BindingFlags.NonPublic|BindingFlags.Static);
         if(active is not null)
@@ -386,9 +392,9 @@ internal static partial class BackdropProbe
             preference.Invoke(null,new object?[]{null});
             _window.Vm.NavigateTo("settings");await Task.Delay(350);var settings=Control<Frame>("ContentFrame").Content;
             var combo=(ComboBox)settings.GetType().GetField("BackdropStyleCombo",Instance)!.GetValue(settings)!;
-            Checks["fourOrderedChoices"]=string.Join(",",combo.Items.Cast<ComboBoxItem>().Select(x=>x.Tag))=="solid,auto,acrylic,aero";
+            Checks["sixOrderedChoices"]=string.Join(",",combo.Items.Cast<ComboBoxItem>().Select(x=>x.Tag))=="auto,solid,acrylic,aero,halftone,halftone_color";
         }
-        foreach(var style in new[]{"solid","auto","acrylic","aero"})
+        foreach(var style in new[]{"auto","solid","acrylic","aero","halftone","halftone_color"})
         {
             AppServices.Current.LocalState.Current.UsePureBlackDarkMode=true;Select(style);_window.Vm.RaiseThemeChanged();await Task.Delay(380);
             await WaitForBackdropAsync("pure-black/"+style);

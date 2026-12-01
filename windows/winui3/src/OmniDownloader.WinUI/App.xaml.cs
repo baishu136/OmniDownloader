@@ -100,6 +100,8 @@ public partial class App : Application
         }
 
         _ = Task.Run(NativeShellHelper.CleanupLegacyWebAutostartEntries);
+        var startInTray = IsAutostartLaunch();
+        if (!startInTray && Motion.Enabled) InitialBackdropCover.PrepareDevice();
 
         try
         {
@@ -111,7 +113,6 @@ public partial class App : Application
             AppServices.WriteCrashLog("OnLaunched.InitializeThemeResources", ex);
         }
 
-        var startInTray = IsAutostartLaunch();
         _mainWindow = new MainWindow(startInTray);
         _singleInstanceGuard.StartListening(() =>
         {

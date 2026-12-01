@@ -25,7 +25,8 @@
                 AcceptsReturn="False"
                 MinHeight="64"
                 MaxHeight="88"
-                Padding="12,9,44,9"
+                Padding="12,18,44,18"
+                VerticalContentAlignment="Center"
                 ScrollViewer.VerticalScrollBarVisibility="Auto"
                 KeyDown="MiniUrlInputBox_KeyDown" />
 
@@ -33,9 +34,9 @@
                 Width="32"
                 Height="32"
                 Padding="0"
-                Margin="0,6,6,0"
+                Margin="0,0,6,0"
                 HorizontalAlignment="Right"
-                VerticalAlignment="Top"
+                VerticalAlignment="Center"
                 ToolTipService.ToolTip="{x:Bind Vm.InlineActionToolTip, Mode=OneWay}"
                 Command="{x:Bind Vm.InlinePasteOrClearCommand}">
                 <FontIcon Glyph="{x:Bind Vm.InlineActionGlyph, Mode=OneWay}" FontSize="13" />
@@ -97,7 +98,7 @@
                         <FontIcon x:Name="ParametersChevron" Grid.Column="1" Glyph="&#xE70D;" FontSize="12" VerticalAlignment="Center" />
                     </Grid>
                 </ToggleButton>
-            <ScrollViewer x:Name="ParametersContent" Grid.Row="1" Visibility="Collapsed" VerticalScrollBarVisibility="Auto" Padding="0,10,4,0">
+            <Grid x:Name="ParametersContent" Grid.Row="1" Visibility="Collapsed" Padding="0,10,0,0">
                 <StackPanel Spacing="10">
                     <Grid>
                         <HyperlinkButton
@@ -219,7 +220,7 @@
                         locui:Localized.OnContent="命中已启用规则时优先按规则"
                         IsOn="{x:Bind Vm.UseRulesIfMatched, Mode=TwoWay}" />
                 </StackPanel>
-            </ScrollViewer>
+            </Grid>
             </Grid>
         </Border>
 
