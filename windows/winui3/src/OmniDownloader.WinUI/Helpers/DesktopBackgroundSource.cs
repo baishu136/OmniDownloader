@@ -161,17 +161,20 @@ internal sealed class DesktopBackgroundSource : IDisposable
     }
     private async Task StartAsync()
     {
+        if(_disposed||_stopped)return;
         try
         {
             if(!Services.AppServices.Current.LocalState.Current.HalftoneCaptureAuthorized)
                 throw new NotSupportedException("capture_not_authorized");
+            if(GlassEnvironment.FallbackReason is not null)
+                throw new NotSupportedException("capture_environment_restricted");
             if(!OperatingSystem.IsWindowsVersionAtLeast(10,0,19041)||!GraphicsCaptureSession.IsSupported())
                 throw new NotSupportedException("capture_not_supported");
             if(!ExcludeOwnWindows())throw new NotSupportedException("capture_exclusion_failed");
             // Let DWM commit exclusions before receiving any source frame.
             // This overlaps normal UI operation and never delays showing it.
             await Task.Delay(300);
-            if(_disposed)return;
+            if(_disposed||_stopped)return;
             if(!ExcludeOwnWindows())throw new NotSupportedException("capture_exclusion_failed");
             var item=MonitorItem(_monitor);
             _item=item;_item.Closed+=CaptureClosed;
@@ -305,7 +308,7 @@ internal sealed class DesktopBackgroundSource : IDisposable
     }
     private void Fail(Exception error)
     {
-        if(error is not NotSupportedException || error.Message is not ("capture_not_authorized" or "capture_not_supported"))
+        if(error is not NotSupportedException || error.Message is not ("capture_not_authorized" or "capture_not_supported" or "capture_environment_restricted"))
             Services.AppServices.WriteCrashLog("DesktopBackground",error);
 #if PERFORMANCE_PROBE
         _diagnosticFailure=$"{error.GetType().Name}:0x{error.HResult:X8}";

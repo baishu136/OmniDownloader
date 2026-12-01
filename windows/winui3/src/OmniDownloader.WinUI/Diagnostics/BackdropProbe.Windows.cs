@@ -75,7 +75,7 @@ internal static partial class BackdropProbe
         foreach(var theme in new[]{"dark","light"})
         {
             vm.SettingsVm.SelectedTheme=theme;
-            foreach(var style in new[]{"auto","solid","acrylic","aero","halftone","halftone_color"})
+            foreach(var style in new[]{"auto","solid","acrylic","aero","halftone"})
             {
                 Select(style); await Task.Delay(430);
                 Checks["windowTheme/"+theme+"/"+style]=((FrameworkElement)mini.Content).ActualTheme==((FrameworkElement)_window.Content).ActualTheme;

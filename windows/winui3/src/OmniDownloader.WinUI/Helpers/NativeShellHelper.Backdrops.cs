@@ -1,4 +1,5 @@
 using System.Runtime.CompilerServices;
+using Microsoft.UI;
 using Microsoft.UI.Composition;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
@@ -39,6 +40,7 @@ public static partial class NativeShellHelper
             ? (dark ? Color.FromArgb(20, 28, 36, 50) : Color.FromArgb(20, 242, 247, 254))
             : (dark ? Color.FromArgb(20, 40, 43, 51) : Color.FromArgb(20, 249, 250, 252));
         if (state.Kind == EffectiveBackdropKind.Acrylic) color.A = 38;
+        if (BackdropStyleLogic.IsHalftone(state.Kind)) color = dark ? Color.FromArgb(255, 36, 36, 36) : Colors.White;
         // A dialog may have resolved its framework theme brush before the app's
         // dynamic dictionary update. Apply the owning window's material locally.
         var brush = new Microsoft.UI.Xaml.Media.SolidColorBrush(color);
@@ -74,6 +76,7 @@ public static partial class NativeShellHelper
                 var color = _transientDark ? Color.FromArgb(255, 40, 43, 51) : Color.FromArgb(255, 249, 250, 252);
                 if (_transientKind == EffectiveBackdropKind.Aero) color = _transientDark ? Color.FromArgb(255, 28, 36, 50) : Color.FromArgb(255, 242, 247, 254);
                 if (BackdropStyleLogic.IsCustom(_transientKind)) color.A = _transientKind == EffectiveBackdropKind.Acrylic ? (byte)38 : (byte)20;
+                if (BackdropStyleLogic.IsHalftone(_transientKind)) color = _transientDark ? Color.FromArgb(255, 36, 36, 36) : Colors.White;
                 Motion.AnimateColor(_brush!, color, animate, 160);
             }
             if (_flyout is MenuFlyout menu) menu.MenuFlyoutPresenterStyle = custom ? _style : _original;
@@ -102,6 +105,7 @@ public static partial class NativeShellHelper
                 _ => dark ? Color.FromArgb(255, 42, 44, 52) : Color.FromArgb(255, 255, 255, 255)
             };
             if (BackdropStyleLogic.IsCustom(kind)) color.A = kind == EffectiveBackdropKind.Acrylic ? (byte)38 : (byte)20;
+            if (BackdropStyleLogic.IsHalftone(kind)) color = dark ? Color.FromArgb(255, 36, 36, 36) : Colors.White;
             foreach (var key in new[] { "FlyoutPresenterBackground", "MenuFlyoutPresenterBackground", "CommandBarFlyoutBackground", "ContentDialogBackground", "ComboBoxDropDownBackground", "AutoSuggestBoxSuggestionsListBackground" })
             {
                 var slot = (dict, key);

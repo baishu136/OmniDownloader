@@ -48,4 +48,4 @@ powershell -ExecutionPolicy Bypass -File "windows\winui3\build_winui.ps1" -RunAp
 ```
 
 
-实时半调默认不采集桌面，需在设置中授权；保留系统采集提示，离开材质或隐藏全部相关窗口即停止。受限环境显示明确的壁纸回退。液态玻璃不使用采集。实现与验收边界见 [技术验证](../../plans/007-live-background-research.md)。
+当前仅保留 Default / Solid / Frosted Glass / Liquid Glass / Monochrome Halftone 五种材质；旧彩色半调配置自动迁移为黑白半调。黑白半调输出为不透明纸面，18 DIP 处理环带与三倍大网点复用同一 GPU 采样源。实时半调默认不采集桌面，需在设置中授权；保留系统采集提示，离开材质或隐藏全部相关窗口即停止。受限环境显示明确的壁纸回退。液态玻璃不使用采集。实现与验收边界见 [技术验证](../../plans/007-live-background-research.md)及[纸面半调改造](../../plans/009-paper-halftone.md)。

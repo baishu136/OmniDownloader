@@ -1,4 +1,4 @@
-using System.Collections.Concurrent;
+﻿using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.IO.Compression;
 using System.Net;
@@ -408,8 +408,7 @@ public static partial class NativeShellHelper
             micaSupported,
             acrylicSupported,
             transparentSupported: styleKey == BackdropStyleLogic.AeroKey ? GlassEnvironment.FallbackReason is null : null);
-        if (GlassEnvironment.HighContrast || BackdropStyleLogic.IsCustom(kind) && GlassEnvironment.FallbackReason is not null) kind = EffectiveBackdropKind.Solid;
-        if (BackdropStyleLogic.IsHalftone(kind) && GlassScene.FailureReason is not null) kind = EffectiveBackdropKind.Solid;
+        if (GlassEnvironment.HighContrast || BackdropStyleLogic.IsCustom(kind) && !BackdropStyleLogic.IsHalftone(kind) && GlassEnvironment.FallbackReason is not null) kind = EffectiveBackdropKind.Solid;
 
         var surfaceBase = ResolveSurfaceColor(kind, isDark, pureBlackDark);
 
@@ -468,13 +467,18 @@ public static partial class NativeShellHelper
                     break;
 
                 case EffectiveBackdropKind.Aero:
-                case EffectiveBackdropKind.MonochromeHalftone:
-                case EffectiveBackdropKind.ColorHalftone:
                     if (window.SystemBackdrop is not TransparentGlassBackdrop)
                     {
                         replacedInstance = true;
                         window.SystemBackdrop = new TransparentGlassBackdrop();
                     }
+                    break;
+
+                case EffectiveBackdropKind.MonochromeHalftone:
+                    // Paper is a fully opaque XAML/Composition output, not a
+                    // transparent glass controller. Sampling is a separate input.
+                    replacedInstance = window.SystemBackdrop is not null;
+                    window.SystemBackdrop = null;
                     break;
 
                 case EffectiveBackdropKind.Acrylic:
@@ -605,7 +609,7 @@ public static partial class NativeShellHelper
                 }
                 if (uMsg == 0x001A || uMsg == 0x031A) GlassEnvironment.NotifySystemChanged();
                 if (uMsg == 0x001A && wParam == new IntPtr(0x14)) GlassScene.NotifyWallpaperChanged();
-                if (uMsg == 0x031E && TransparentWindows.Contains(hWnd)) SetTransparentComposition(hWnd, true);
+                if (uMsg == 0x031E && TransparentWindows.Contains(hWnd)) RefreshTransparentComposition(hWnd);
 
                 if ((uMsg == WmNcPaint || uMsg == WmNcActivate) &&
                     !OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22000))
@@ -627,6 +631,7 @@ public static partial class NativeShellHelper
                         }
                         TopEdgeColorRefs.Remove(hWnd);
                         TransparentWindows.Remove(hWnd);
+                        GhostAeroWindows.Remove(hWnd);
                         ExtendedTitleWindows.Remove(hWnd);
                     }
                     if (removed is not null)
@@ -691,6 +696,13 @@ public static partial class NativeShellHelper
     public static bool IsApplyingThemeRefresh { get; private set; }
 
     private static Color ToUiColor(RgbColor c) => Color.FromArgb(255, c.R, c.G, c.B);
+
+    internal static bool PreferredThemeDark() => AppServices.Current.LocalState.Current.Theme switch
+    {
+        "dark" => true,
+        "light" => false,
+        _ => IsOsDarkTheme()
+    };
 
     private static bool IsOsDarkTheme()
     {
@@ -959,6 +971,14 @@ public static partial class NativeShellHelper
         }
 
         var requestedStyle = BackdropStyleLogic.NormalizeStyle(backdropStyle ?? AppServices.Current.LocalState.Current.BackdropStyle);
+        // Paper uses the existing static light control palette in either app
+        // theme. Keep the user's saved theme, pure-black and accessibility
+        // overrides; there is no per-text or background-dependent ink scheme.
+        if (requestedStyle == BackdropStyleLogic.MonochromeHalftoneKey && !GlassEnvironment.HighContrast && !(isDark && pureBlackDark))
+        {
+            desiredTheme = ElementTheme.Light;
+            isDark = false;
+        }
         ApplyAccentResources(accentColorHex ?? ThemeAccentHelper.SystemKey, glassText: false, dark: isDark);
 
         var hasExtendedChrome = AppWindowTitleBar.IsCustomizationSupported() && window.ExtendsContentIntoTitleBar;
@@ -1002,7 +1022,7 @@ public static partial class NativeShellHelper
 
                 // 顶部边框色彩 (BGR COLORREF = 0x00BBGGRR) 仅供保留原生框线的副窗口回退使用
                 var isSolidBackdrop = window.SystemBackdrop is null;
-                uint topColorRef = (isDark && pureBlackDark)
+                uint topColorRef = BackdropStyleLogic.IsHalftone(appliedKind) ? 0x00FFFFFFu : (isDark && pureBlackDark)
                     ? 0x00000000u
                     : isDark
                         ? (isSolidBackdrop ? 0x00221D1Cu : 0x002C2C2Cu)
@@ -1014,16 +1034,17 @@ public static partial class NativeShellHelper
 
                 if (OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22000))
                 {
-                    uint borderColorRef = isDark
+                    uint borderColorRef = appliedKind == EffectiveBackdropKind.Aero ? 0xFFFFFFFFu : isDark
                         ? (pureBlackDark ? 0x00181818u : appliedKind == EffectiveBackdropKind.Aero ? 0x00323232u : 0x0032343Cu)
                         : 0xFFFFFFFFu;
                     _ = DwmSetWindowAttribute(hwnd, DwmwaBorderColor, ref borderColorRef, sizeof(uint));
+                    if (appliedKind == EffectiveBackdropKind.Aero) UpdateGhostAeroBorder(hwnd);
                 }
                 else if (enableBackdrop)
                 {
                     // Win10 主窗口采用 SetBorderAndTitleBar(false, false) 无框线方案：
                     // Acrylic/Aero 使用全窗 -1 透明合成，PureSolid/WallpaperMica 保留 Bottom=1 消除顶部亮线
-                    var margins = window.SystemBackdrop is TransparentGlassBackdrop ? new DwmMargins() : window.SystemBackdrop is not null
+                    var margins = window.SystemBackdrop is not null
                         ? new DwmMargins { Left = -1, Right = -1, Top = -1, Bottom = -1 }
                         : new DwmMargins { Left = 0, Right = 0, Top = 0, Bottom = 1 };
                     _ = DwmExtendFrameIntoClientArea(hwnd, ref margins);
@@ -1048,6 +1069,10 @@ public static partial class NativeShellHelper
             {
                 targetBrush = _pureBlackBrush ??= new SolidColorBrush(Color.FromArgb(255, 0, 0, 0));
             }
+            else if (BackdropStyleLogic.IsHalftone(appliedKind))
+            {
+                targetBrush = new SolidColorBrush(Colors.White);
+            }
             else if (window.SystemBackdrop is null)
             {
                 if (appliedKind is EffectiveBackdropKind.WallpaperMica or EffectiveBackdropKind.WallpaperMicaAlt)
@@ -1067,7 +1092,7 @@ public static partial class NativeShellHelper
             {
                 // The glass itself supplies the scene. Readability belongs to
                 // local surfaces rather than an opaque veil over the whole window.
-                targetBrush = appliedKind == EffectiveBackdropKind.Aero || BackdropStyleLogic.IsHalftone(appliedKind)
+                targetBrush = appliedKind == EffectiveBackdropKind.Aero
                     ? isDark
                         ? (_aeroDarkBgBrush ??= new SolidColorBrush(Colors.Transparent))
                         : (_aeroLightBgBrush ??= new SolidColorBrush(Colors.Transparent))
@@ -1084,7 +1109,7 @@ public static partial class NativeShellHelper
             else
             {
                 var rootBrush = RootSurfaceBrushes.GetValue(rootPanel, _ => new SolidColorBrush(targetBrush.Color));
-                Motion.AnimateColor(rootBrush, targetBrush.Color, animateSurfaces, MotionProfile.Backdrop - 80);
+                Motion.AnimateColor(rootBrush, targetBrush.Color, animateSurfaces && !BackdropStyleLogic.IsHalftone(appliedKind), MotionProfile.Backdrop - 80);
                 if (!ReferenceEquals(rootPanel.Background, rootBrush)) rootPanel.Background = rootBrush;
             }
         }
@@ -1145,16 +1170,15 @@ public static partial class NativeShellHelper
             switch (kind)
             {
                 case EffectiveBackdropKind.MonochromeHalftone:
-                case EffectiveBackdropKind.ColorHalftone:
                     lightSurface = darkSurface = Colors.Transparent;
                     lightBorder = Color.FromArgb(70, 255, 255, 255);
                     darkBorder = Color.FromArgb(48, 255, 255, 255);
                     break;
                 case EffectiveBackdropKind.Aero:
                     lightSurface = Colors.Transparent;
-                    lightBorder = Color.FromArgb(105, 255, 255, 255);
+                    lightBorder = Color.FromArgb(17, 0, 0, 0);
                     darkSurface = Colors.Transparent;
-                    darkBorder = Color.FromArgb(64, 255, 255, 255);
+                    darkBorder = Color.FromArgb(46, 0, 0, 0);
                     break;
 
                 case EffectiveBackdropKind.Acrylic:
@@ -1264,8 +1288,13 @@ public static partial class NativeShellHelper
                     break;
 
                 case EffectiveBackdropKind.Aero:
+                    // Ghost Fluent StackedWidget: white at 3.14% dark / 50% light.
+                    contentBg = Color.FromArgb(isDark ? (byte)8 : (byte)128, 255, 255, 255);
+                    paneBg = Colors.Transparent;
+                    contentBorder = Color.FromArgb(isDark ? (byte)46 : (byte)17, 0, 0, 0);
+                    break;
+
                 case EffectiveBackdropKind.MonochromeHalftone:
-                case EffectiveBackdropKind.ColorHalftone:
                     contentBg = Colors.Transparent;
                     paneBg = Colors.Transparent;
                     contentBorder = isDark ? Color.FromArgb(56, 255, 255, 255) : Color.FromArgb(48, 0, 0, 0);

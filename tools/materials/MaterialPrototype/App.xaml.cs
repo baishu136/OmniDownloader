@@ -142,7 +142,9 @@ public partial class App : Application
                         if(_stopping||_latest is null||_output is null)return;
                         var origin=new Point();ClientToScreen(WinRT.Interop.WindowNative.GetWindowHandle(window),ref origin);
                         _halftone.Source1=_latest;_halftone.Properties["SampleMap"]=new Vector4(origin.X-bounds.Monitor.Left,origin.Y-bounds.Monitor.Top,1000f/frameWidth,660f/frameHeight);
-                        _halftone.Properties["Tuning"]=new Vector4(1,9.625f,0,1);
+                        var outputScale=(float)(root.XamlRoot?.RasterizationScale??1);
+                    _halftone.Properties["Tuning"]=new Vector4(outputScale,16.5f*outputScale,18*outputScale,8*outputScale);
+                    _halftone.Properties["WindowSize"]=new Vector2(client.Right,client.Bottom);
                         Checkpoint("ui-before-lock");{Checkpoint("ui-before-draw");using var draw=CanvasComposition.CreateDrawingSession(_output);draw.DrawImage(_halftone,new Windows.Foundation.Rect(0,0,client.Right,client.Bottom),new Windows.Foundation.Rect(0,0,client.Right,client.Bottom));}Checkpoint("ui-drawn");
                         _rendered++;
                     });

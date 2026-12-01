@@ -1,18 +1,19 @@
-using Microsoft.UI.Composition;
+﻿using Microsoft.UI.Composition;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Media;
 using Windows.UI;
 
 namespace OmniDownloader.WinUI.Helpers;
 
-// A transparent compositor brush, not an Acrylic controller or a window-wide
-// opacity change. The DWM composes the unblurred desktop behind the XAML island.
+// Transparent WinUI target plus the same native ACCENT_ENABLE_BLURBEHIND
+// policy used by Ghost Downloader. No additional shader blur or opacity mix.
 public sealed class TransparentGlassBackdrop : SystemBackdrop
 {
     private ICompositionSupportsSystemBackdrop? _target;
-    private Windows.UI.Composition.CompositionColorBrush? _brush;
+    private Windows.UI.Composition.CompositionBrush? _brush;
     private Windows.UI.Composition.Compositor? _compositor;
     private bool _targetSuspended;
+    private bool _nativeBlur;
     internal ICompositionSupportsSystemBackdrop? ConnectedTarget => _target;
     internal void SuspendTarget()
     {
@@ -23,7 +24,14 @@ public sealed class TransparentGlassBackdrop : SystemBackdrop
     {
         _targetSuspended = false;
         if (_target is not null && _brush is not null)
+        {
             _target.SystemBackdrop = _brush;
+            if (_nativeBlur && GlassEnvironment.FallbackReason is null)
+            {
+                try { NativeShellHelper.SetGhostAero(_hwnd, true); }
+                catch (Exception error) { GlassEnvironment.Failed(error); }
+            }
+        }
     }
     private IntPtr _hwnd;
     private static IntPtr _ownedQueueController;
@@ -38,7 +46,8 @@ public sealed class TransparentGlassBackdrop : SystemBackdrop
         System.Runtime.InteropServices.Marshal.ThrowExceptionForHR(CreateDispatcherQueueController(options, out _ownedQueueController));
     }
     public bool IsConnected => _target is not null && _brush is not null;
-    public bool IsTransparent => IsConnected && _brush!.Color.A == 0;
+    public bool IsTransparent => IsConnected;
+    public bool UsesNativeBlur => IsConnected && _nativeBlur;
     public bool HasSystemSampledEdges => false;
 
     protected override void OnTargetConnected(ICompositionSupportsSystemBackdrop target, XamlRoot root)
@@ -50,24 +59,21 @@ public sealed class TransparentGlassBackdrop : SystemBackdrop
             EnsureDispatcher();
             _compositor = new Windows.UI.Composition.Compositor();
             _brush = _compositor.CreateColorBrush(Microsoft.UI.Colors.Transparent);
-            // HostBackdrop already contains a fixed system blur (even when an
-            // added Gaussian has radius zero). Local Backdrop does not expose
-            // the external desktop. Neither provides adjustable 1–4 DIP blur.
-            // DwmEnableBlurBehindWindow no longer blurs on Windows 8+, and
-            // DirectComposition's HWND surface wraps one layered window, not
-            // the desktop behind this HWND. Acrylic exposes tint/luminosity,
-            // not a weak blur radius. Keep this explicit no-capture fallback.
-            // Retain native alpha plus the separate static optical edge layer;
-            // no tint, software blur, capture, or window-wide opacity change.
             if (!_targetSuspended) target.SystemBackdrop = _brush;
             _hwnd = Microsoft.UI.Win32Interop.GetWindowFromWindowId(root.ContentIslandEnvironment.AppWindowId);
             NativeShellHelper.SetTransparentComposition(_hwnd, true);
+            NativeShellHelper.SetGhostAero(_hwnd, true);
+            _nativeBlur = true;
         }
         catch (Exception error)
         {
+            try { NativeShellHelper.SetGhostAero(_hwnd, false); } catch { }
+            try { NativeShellHelper.SetTransparentComposition(_hwnd, false); } catch { }
+            _nativeBlur = false;
             GlassEnvironment.Failed(error);
             try { target.SystemBackdrop = null; } catch { }
-            _target = null; _brush?.Dispose(); _brush = null; _compositor?.Dispose(); _compositor = null;
+            _target = null; _brush?.Dispose(); _brush = null;
+            _compositor?.Dispose(); _compositor = null;
             throw;
         }
     }
@@ -75,6 +81,8 @@ public sealed class TransparentGlassBackdrop : SystemBackdrop
     protected override void OnTargetDisconnected(ICompositionSupportsSystemBackdrop target)
     {
         try { target.SystemBackdrop = null; } catch { }
+        try { NativeShellHelper.SetGhostAero(_hwnd, false); } catch { }
+        _nativeBlur = false;
         NativeShellHelper.SetTransparentComposition(_hwnd, false);
         _target = null; _brush?.Dispose(); _brush = null;
         _compositor?.Dispose(); _compositor = null;
@@ -83,10 +91,15 @@ public sealed class TransparentGlassBackdrop : SystemBackdrop
 
     protected override void OnDefaultSystemBackdropConfigurationChanged(ICompositionSupportsSystemBackdrop target, XamlRoot root)
     {
-        // This brush has no input/theme-dependent controller configuration.
-        // Keep WinUI's notification safe when it supplies an expired target.
+        // Refresh the native HWND policy after activation/theme updates while
+        // retaining the existing safe handling of expired WinUI targets.
         if (_target is null || target is null) return;
-        try { base.OnDefaultSystemBackdropConfigurationChanged(target, root); }
+        try
+        {
+            base.OnDefaultSystemBackdropConfigurationChanged(target, root);
+            if (_nativeBlur && GlassEnvironment.FallbackReason is null) NativeShellHelper.SetGhostAero(_hwnd, true);
+        }
         catch (ArgumentException) { }
+        catch (Exception error) { GlassEnvironment.Failed(error); }
     }
 }

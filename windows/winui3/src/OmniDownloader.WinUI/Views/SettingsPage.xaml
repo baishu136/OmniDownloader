@@ -74,14 +74,13 @@
                             <ComboBoxItem locui:Localized.Content="磨砂玻璃 (Frosted Glass)" Tag="acrylic" />
                             <ComboBoxItem locui:Localized.Content="液态玻璃 (Liquid Glass)" Tag="aero" />
                             <ComboBoxItem locui:Localized.Content="黑白半调 (Monochrome Halftone)" Tag="halftone" />
-                            <ComboBoxItem locui:Localized.Content="彩色半调 (Color Halftone)" Tag="halftone_color" />
                         </ComboBox>
                     </controls:OmniSettingsCard>
 
                     <!-- 自定义主题强调色卡片 -->
                     <controls:OmniSettingsCard
-                        locui:Localized.Title="允许半调采集桌面背景"
-                        locui:Localized.Description="仅本地 GPU 处理，不保存或上传；保留系统提示。离开半调即停止，采集期间本应用不出现在其他录屏中。"
+                        locui:Localized.Title="允许实时黑白半调采样"
+                        locui:Localized.Description="用于将窗口背后的内容实时转换为黑白半调，不直接显示原始背景，仅本地 GPU 处理，不保存或上传。保留系统提示，离开半调或隐藏全部窗口时停止；采集期间本应用不出现在其他录屏中。"
                         Glyph="&#xE7F4;">
                         <ToggleSwitch IsOn="{x:Bind Vm.HalftoneCaptureAuthorized, Mode=TwoWay}"
                             locui:Localized.OffContent="关闭" locui:Localized.OnContent="开启" />

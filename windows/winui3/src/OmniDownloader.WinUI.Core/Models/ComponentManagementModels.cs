@@ -145,8 +145,7 @@ public enum EffectiveBackdropKind
     WallpaperMicaAlt,
     Acrylic,
     Aero,
-    MonochromeHalftone,
-    ColorHalftone
+    MonochromeHalftone
 }
 
 /// <summary>
@@ -161,9 +160,8 @@ public static class BackdropStyleLogic
     public const string AeroKey = "aero";
     public const string SolidKey = "solid";
     public const string MonochromeHalftoneKey = "halftone";
-    public const string ColorHalftoneKey = "halftone_color";
-    public static bool IsHalftone(EffectiveBackdropKind kind) => kind is EffectiveBackdropKind.MonochromeHalftone or EffectiveBackdropKind.ColorHalftone;
-    public static bool IsCustom(EffectiveBackdropKind kind) => kind is EffectiveBackdropKind.Acrylic or EffectiveBackdropKind.Aero or EffectiveBackdropKind.MonochromeHalftone or EffectiveBackdropKind.ColorHalftone;
+    public static bool IsHalftone(EffectiveBackdropKind kind) => kind == EffectiveBackdropKind.MonochromeHalftone;
+    public static bool IsCustom(EffectiveBackdropKind kind) => kind is EffectiveBackdropKind.Acrylic or EffectiveBackdropKind.Aero or EffectiveBackdropKind.MonochromeHalftone;
 
     public static string NormalizeStyle(string? style) =>
         (style ?? string.Empty).Trim().ToLowerInvariant() switch
@@ -173,7 +171,7 @@ public static class BackdropStyleLogic
             AeroKey or "glass" or "blur" => AeroKey,
             SolidKey or "none" or "pure" => SolidKey,
             MonochromeHalftoneKey or "monochrome_halftone" => MonochromeHalftoneKey,
-            ColorHalftoneKey or "color_halftone" => ColorHalftoneKey,
+            "halftone_color" or "color_halftone" => MonochromeHalftoneKey, // Legacy preferences only.
             "original" or "native" or "default" => AutoKey,
             _ => AutoKey
         };
@@ -196,7 +194,6 @@ public static class BackdropStyleLogic
         {
             SolidKey => EffectiveBackdropKind.Solid,
             MonochromeHalftoneKey => EffectiveBackdropKind.MonochromeHalftone,
-            ColorHalftoneKey => EffectiveBackdropKind.ColorHalftone,
             AeroKey => (transparentSupported ?? acrylicSupported) ? EffectiveBackdropKind.Aero : EffectiveBackdropKind.Solid,
             AcrylicKey => acrylicSupported ? EffectiveBackdropKind.Acrylic : EffectiveBackdropKind.Solid,
             // 默认材质（auto）：完整回归添加 Ghost 背景前的原版原生参数（Win11 原生 Mica Base / Win10 原生 DesktopAcrylic）

@@ -57,7 +57,7 @@ if a.windows:
 # download. It is still one isolated backend with exactly one UI SSE consumer.
 backend_root=source if a.windows else root
 corelog=(state/'core.log').open('w',encoding='utf-8');core=subprocess.Popen([sys.executable,str(backend_root/'windows/omni_core.py'),'--port',str(port),'--parent-pid',str(os.getpid())],env=env,stdout=corelog,stderr=subprocess.STDOUT,creationflags=subprocess.CREATE_NO_WINDOW)
-client=None;observer=None
+client=None;observer=None;opaque_stop=threading.Event();opaque_thread=None;opaque_errors=[]
 try:
     for i in range(200):
         try:
@@ -92,6 +92,34 @@ try:
         observer_env['OMNI_CAPTURE_VIDEO_DIR']=str(video_dir)
     else:observer_env.pop('OMNI_CAPTURE_VIDEO_DIR',None)
     observer=subprocess.Popen([str(capture),str(data['hwnd']),str(data['pid']),str(out)+'-capture',str(out)+'-capture-stop'],stdout=subprocess.PIPE,stderr=subprocess.PIPE,env=observer_env)
+    def opaque_window_photos():
+        # Opaque paper needs no desktop material in its photograph. When other
+        # apps obscure a restored client, use WGC for this verified HWND only;
+        # never weaken the scene observer's foreign-window rejection rules.
+        request=pathlib.Path(str(out)+'-opaque-snapshot-request.txt');number=0
+        while not opaque_stop.wait(.02):
+            if not request.exists():continue
+            child=None;number+=1;prefix=pathlib.Path(str(out)+f'-opaque-{number}');stop=pathlib.Path(str(prefix)+'-stop')
+            try:
+                name=request.read_text(encoding='utf-8');request.unlink()
+                if pathlib.Path(name).name!=name or not name.endswith('-paper-cached-restore.png'):raise ValueError('Unexpected opaque snapshot target')
+                env_window=os.environ.copy()
+                for key in ['OMNI_CAPTURE_CREATE_SCENE','OMNI_CAPTURE_SCENE_ONLY','OMNI_CAPTURE_FIXTURE_ONLY','OMNI_CAPTURE_SCENE_HWND','OMNI_CAPTURE_VIDEO_DIR']:
+                    env_window.pop(key,None)
+                child=subprocess.Popen([str(capture),str(data['hwnd']),str(data['pid']),str(prefix),str(stop)],env=env_window,stdout=subprocess.PIPE,stderr=subprocess.PIPE,creationflags=subprocess.CREATE_NO_WINDOW)
+                pathlib.Path(str(prefix)+'-snapshot-request.txt').write_text(name,encoding='utf-8')
+                deadline=time.monotonic()+10
+                while not (out.parent/name).exists():
+                    if child.poll()is not None or time.monotonic()>deadline:raise TimeoutError('Owned opaque HWND capture')
+                    time.sleep(.02)
+            except Exception as error:opaque_errors.append(str(error))
+            finally:
+                stop.write_text('done')
+                if child:
+                    stdout,stderr=child.communicate(timeout=12)
+                    pathlib.Path(str(prefix)+'-observer.log').write_bytes(stdout+b'\n'+stderr)
+    if a.live_materials:
+        opaque_thread=threading.Thread(target=opaque_window_photos,daemon=True);opaque_thread.start()
     if a.live_materials:
         # The strict observer will not photograph a client obscured by another
         # foreground process. Focus only our verified HWND over its owned
@@ -116,6 +144,7 @@ try:
     if observer.returncode:raise RuntimeError(stderr.decode(errors='replace'))
     if not pathlib.Path(str(out)+'.json').exists():raise RuntimeError(f'Client exited {code} without results; state={state}')
     result=json.loads(pathlib.Path(str(out)+'.json').read_text())
+    if opaque_errors:raise RuntimeError(dict(opaqueWindowCaptureErrors=opaque_errors))
     if code or 'error' in result:
         raise RuntimeError(dict(error=result.get('error'),failedChecks=[key for key,value in result.get('checks',{}).items() if not value],state=str(state)))
     if a.windows:
@@ -159,6 +188,8 @@ try:
     pathlib.Path(str(out)+'.json').write_text(json.dumps(result,indent=2),encoding='utf-8')
     print(json.dumps({'label':a.label,'phases':len(result['phases']),'raw':str(out)+'.json','capture':json.loads(pathlib.Path(str(out)+'-capture-ready.json').read_text())}))
 finally:
+    opaque_stop.set()
+    if opaque_thread:opaque_thread.join(timeout=15)
     pathlib.Path(str(out)+'-capture-stop').write_text('done')
     if client and client.poll() is None:client.terminate();client.wait(timeout=10)
     if observer and observer.poll() is None:observer.terminate();observer.wait(timeout=10)

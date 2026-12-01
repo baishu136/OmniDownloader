@@ -19,12 +19,12 @@ $combo=ById $main 'BackdropStyleCombo'
 if(!$combo){throw 'Owned material selector unavailable'}
 New-Item -ItemType Directory -Path $OutputDirectory -Force | Out-Null
 $results=@()
-$styles=@('auto','solid','acrylic','aero','halftone','halftone_color')
+$styles=@('auto','solid','acrylic','aero','halftone')
 for($index=0;$index -lt $styles.Count;$index++) {
  $expand=$combo.GetCurrentPattern([System.Windows.Automation.ExpandCollapsePattern]::Pattern)
  $expand.Expand();Start-Sleep -Milliseconds 100
  $items=$combo.FindAll([System.Windows.Automation.TreeScope]::Descendants,[System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::ControlTypeProperty,[System.Windows.Automation.ControlType]::ListItem))
- if($items.Count -ne 6){throw "Expected six owned material options, got $($items.Count)"}
+ if($items.Count -ne 5){throw "Expected five owned material options, got $($items.Count)"}
  $items[$index].GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern).Select()
  $expand.Collapse();Start-Sleep -Milliseconds 450
  foreach($area in $Areas) {

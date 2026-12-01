@@ -1,4 +1,4 @@
-{
+﻿{
   "zh-CN": {
     "外观与语言": "外观与语言",
     "主题模式、界面语言": "主题模式、界面语言",
@@ -1969,15 +1969,16 @@
     "磨砂玻璃 (Frosted Glass)": "磨砂玻璃 (Frosted Glass)",
     "液态玻璃 (Liquid Glass)": "液态玻璃 (Liquid Glass)",
     "黑白半调 (Monochrome Halftone)": "黑白半调 (Monochrome Halftone)",
-    "彩色半调 (Color Halftone)": "彩色半调 (Color Halftone)",
     "桌面保持原生透明；系统未开放桌面非线性折射时使用轻量边缘近似，不采集桌面": "桌面保持原生透明；系统未开放桌面非线性折射时使用轻量边缘近似，不采集桌面",
-    "原生默认、纯色、磨砂玻璃、液态玻璃、黑白半调、彩色半调；实际开销取决于系统和显卡": "原生默认、纯色、磨砂玻璃、液态玻璃、黑白半调、彩色半调；实际开销取决于系统和显卡",
-    "实时桌面半调；仅本地 GPU 处理，保留系统采集提示": "实时桌面半调；仅本地 GPU 处理，保留系统采集提示",
-    "壁纸半调回退（非实时桌面）；无壁纸时使用应用背景": "壁纸半调回退（非实时桌面）；无壁纸时使用应用背景",
-    "纯透明背景与轻量玻璃边缘；系统不支持可调轻模糊时保持透明，不采集桌面": "纯透明背景与轻量玻璃边缘；系统不支持可调轻模糊时保持透明，不采集桌面",
-    "允许半调采集桌面背景": "允许半调采集桌面背景",
-    "仅本地 GPU 处理，不保存或上传；保留系统提示。离开半调即停止，采集期间本应用不出现在其他录屏中。": "仅本地 GPU 处理，不保存或上传；保留系统提示。离开半调即停止，采集期间本应用不出现在其他录屏中。",
-    "部分显示器使用实时半调，其余区域使用壁纸回退": "部分显示器使用实时半调，其余区域使用壁纸回退"
+    "Ghost Aero 原生模糊：系统 BlurBehind、透明根背景与原版深浅色内容底板；模糊强度由系统决定，不采集桌面": "Ghost Aero 原生模糊：系统 BlurBehind、透明根背景与原版深浅色内容底板；模糊强度由系统决定，不采集桌面",
+    "允许实时黑白半调采样": "允许实时黑白半调采样",
+    "用于将窗口背后的内容实时转换为黑白半调，不直接显示原始背景，仅本地 GPU 处理，不保存或上传。保留系统提示，离开半调或隐藏全部窗口时停止；采集期间本应用不出现在其他录屏中。": "用于将窗口背后的内容实时转换为黑白半调，不直接显示原始背景，仅本地 GPU 处理，不保存或上传。保留系统提示，离开半调或隐藏全部窗口时停止；采集期间本应用不出现在其他录屏中。",
+    "实时黑白半调：不透明白纸与黑色网点；采样仅用于分析，保留系统提示": "实时黑白半调：不透明白纸与黑色网点；采样仅用于分析，保留系统提示",
+    "壁纸黑白半调回退（非实时桌面）；无壁纸时使用不透明白纸": "壁纸黑白半调回退（非实时桌面）；无壁纸时使用不透明白纸",
+    "部分显示器使用实时黑白半调，其余区域使用壁纸黑白半调回退": "部分显示器使用实时黑白半调，其余区域使用壁纸黑白半调回退",
+    "半调渲染不可用，已使用不透明白纸背景": "半调渲染不可用，已使用不透明白纸背景",
+    "原生默认、纯色、磨砂玻璃、液态玻璃、黑白半调；实际开销取决于系统和显卡": "原生默认、纯色、磨砂玻璃、液态玻璃、黑白半调；实际开销取决于系统和显卡",
+    "系统高对比度或纯黑模式已覆盖半调背景": "系统高对比度或纯黑模式已覆盖半调背景"
   },
   "zh-TW": {
     "外观与语言": "外觀與語言",
@@ -3949,15 +3950,16 @@
     "磨砂玻璃 (Frosted Glass)": "磨砂玻璃 (Frosted Glass)",
     "液态玻璃 (Liquid Glass)": "液態玻璃 (Liquid Glass)",
     "黑白半调 (Monochrome Halftone)": "黑白半調 (Monochrome Halftone)",
-    "彩色半调 (Color Halftone)": "彩色半調 (Color Halftone)",
     "桌面保持原生透明；系统未开放桌面非线性折射时使用轻量边缘近似，不采集桌面": "桌面維持原生透明；系統未開放桌面非線性折射時使用輕量邊緣近似，不擷取桌面",
-    "原生默认、纯色、磨砂玻璃、液态玻璃、黑白半调、彩色半调；实际开销取决于系统和显卡": "原生預設、純色、磨砂玻璃、液態玻璃、黑白半調、彩色半調；實際開銷取決於系統及顯示卡",
-    "实时桌面半调；仅本地 GPU 处理，保留系统采集提示": "即時桌面半調；僅本機 GPU 處理，保留系統擷取提示",
-    "壁纸半调回退（非实时桌面）；无壁纸时使用应用背景": "桌布半調備援（非即時桌面）；無桌布時使用應用程式背景",
-    "纯透明背景与轻量玻璃边缘；系统不支持可调轻模糊时保持透明，不采集桌面": "全透明背景與輕量玻璃邊緣；系統不支援可調輕模糊時保持透明，不擷取桌面",
-    "允许半调采集桌面背景": "允許半調擷取桌面背景",
-    "仅本地 GPU 处理，不保存或上传；保留系统提示。离开半调即停止，采集期间本应用不出现在其他录屏中。": "僅本機 GPU 處理，不儲存或上傳；保留系統提示。離開半調即停止，擷取期間本應用程式不會出現在其他錄影中。",
-    "部分显示器使用实时半调，其余区域使用壁纸回退": "部分顯示器使用即時半調，其餘區域使用桌布備援"
+    "Ghost Aero 原生模糊：系统 BlurBehind、透明根背景与原版深浅色内容底板；模糊强度由系统决定，不采集桌面": "Ghost Aero 原生模糊：系統 BlurBehind、透明根背景與原版深淺色內容底板；模糊強度由系統決定，不擷取桌面",
+    "允许实时黑白半调采样": "允許即時黑白半調取樣",
+    "用于将窗口背后的内容实时转换为黑白半调，不直接显示原始背景，仅本地 GPU 处理，不保存或上传。保留系统提示，离开半调或隐藏全部窗口时停止；采集期间本应用不出现在其他录屏中。": "用於將視窗背後的內容即時轉換為黑白半調，不直接顯示原始背景，僅在本機 GPU 處理，不儲存或上傳。保留系統提示，離開半調或隱藏所有視窗時停止；擷取期間本應用程式不會出現在其他錄影中。",
+    "实时黑白半调：不透明白纸与黑色网点；采样仅用于分析，保留系统提示": "即時黑白半調：不透明白紙與黑色網點；取樣僅用於分析，保留系統提示",
+    "壁纸黑白半调回退（非实时桌面）；无壁纸时使用不透明白纸": "桌布黑白半調備援（非即時桌面）；無桌布時使用不透明白紙",
+    "部分显示器使用实时黑白半调，其余区域使用壁纸黑白半调回退": "部分顯示器使用即時黑白半調，其餘區域使用桌布黑白半調備援",
+    "半调渲染不可用，已使用不透明白纸背景": "半調算繪無法使用，已改用不透明白紙背景",
+    "原生默认、纯色、磨砂玻璃、液态玻璃、黑白半调；实际开销取决于系统和显卡": "原生預設、純色、磨砂玻璃、液態玻璃、黑白半調；實際負載取決於系統和顯示卡",
+    "系统高对比度或纯黑模式已覆盖半调背景": "系統高對比或純黑模式已覆寫半調背景"
   },
   "en": {
     "外观与语言": "Appearance & language",
@@ -5929,15 +5931,16 @@
     "磨砂玻璃 (Frosted Glass)": "Frosted Glass",
     "液态玻璃 (Liquid Glass)": "Liquid Glass",
     "黑白半调 (Monochrome Halftone)": "Monochrome Halftone",
-    "彩色半调 (Color Halftone)": "Color Halftone",
     "桌面保持原生透明；系统未开放桌面非线性折射时使用轻量边缘近似，不采集桌面": "Native desktop transparency with a lightweight edge approximation when nonlinear desktop refraction is unavailable. No desktop capture.",
-    "原生默认、纯色、磨砂玻璃、液态玻璃、黑白半调、彩色半调；实际开销取决于系统和显卡": "Default, Solid, Frosted Glass, Liquid Glass, Monochrome Halftone, Color Halftone. Cost depends on the system and GPU.",
-    "实时桌面半调；仅本地 GPU 处理，保留系统采集提示": "Live desktop halftone; processed locally on the GPU with the system capture indicator",
-    "壁纸半调回退（非实时桌面）；无壁纸时使用应用背景": "Wallpaper halftone fallback (not live desktop); uses the app background if no wallpaper is available",
-    "纯透明背景与轻量玻璃边缘；系统不支持可调轻模糊时保持透明，不采集桌面": "Clear background with subtle glass edges; stays transparent where adjustable light blur is unavailable. No desktop capture.",
-    "允许半调采集桌面背景": "Allow desktop capture for halftone",
-    "仅本地 GPU 处理，不保存或上传；保留系统提示。离开半调即停止，采集期间本应用不出现在其他录屏中。": "Processed locally on the GPU; never saved or uploaded. Keeps the system indicator and stops when leaving halftone. This app is excluded from other recordings while capture is active.",
-    "部分显示器使用实时半调，其余区域使用壁纸回退": "Live halftone on supported displays; wallpaper fallback elsewhere"
+    "Ghost Aero 原生模糊：系统 BlurBehind、透明根背景与原版深浅色内容底板；模糊强度由系统决定，不采集桌面": "Ghost Aero native BlurBehind, transparent root and original light/dark content surfaces. Blur strength is controlled by Windows. No desktop capture.",
+    "允许实时黑白半调采样": "Allow live monochrome halftone sampling",
+    "用于将窗口背后的内容实时转换为黑白半调，不直接显示原始背景，仅本地 GPU 处理，不保存或上传。保留系统提示，离开半调或隐藏全部窗口时停止；采集期间本应用不出现在其他录屏中。": "Converts content behind the window into live monochrome halftone without showing the original background. GPU processing stays local; nothing is saved or uploaded. System capture indicators remain enabled. Stops outside halftone or when all windows are hidden; this app is excluded from other recordings while capturing.",
+    "实时黑白半调：不透明白纸与黑色网点；采样仅用于分析，保留系统提示": "Live monochrome halftone: opaque white paper and black dots; sampling is analysis only, with system indicators preserved",
+    "壁纸黑白半调回退（非实时桌面）；无壁纸时使用不透明白纸": "Wallpaper monochrome fallback (not live desktop); opaque white paper when no wallpaper is available",
+    "部分显示器使用实时黑白半调，其余区域使用壁纸黑白半调回退": "Live monochrome halftone on available monitors; wallpaper monochrome fallback elsewhere",
+    "半调渲染不可用，已使用不透明白纸背景": "Halftone rendering unavailable; using opaque white paper",
+    "原生默认、纯色、磨砂玻璃、液态玻璃、黑白半调；实际开销取决于系统和显卡": "Default, Solid, Frosted Glass, Liquid Glass and Monochrome Halftone; actual cost depends on the system and GPU",
+    "系统高对比度或纯黑模式已覆盖半调背景": "System high contrast or pure-black mode overrides the halftone background"
   },
   "ja": {
     "外观与语言": "外観と言語",
@@ -7909,14 +7912,15 @@
     "磨砂玻璃 (Frosted Glass)": "すりガラス (Frosted Glass)",
     "液态玻璃 (Liquid Glass)": "リキッドガラス (Liquid Glass)",
     "黑白半调 (Monochrome Halftone)": "モノクロハーフトーン",
-    "彩色半调 (Color Halftone)": "カラーハーフトーン",
     "桌面保持原生透明；系统未开放桌面非线性折射时使用轻量边缘近似，不采集桌面": "デスクトップはネイティブ透過。非線形屈折が利用できない場合は軽量なエッジ近似を使用し、画面の取得は行いません。",
-    "原生默认、纯色、磨砂玻璃、液态玻璃、黑白半调、彩色半调；实际开销取决于系统和显卡": "既定、単色、すりガラス、リキッドガラス、モノクロ・カラーハーフトーン。負荷はシステムとGPUに依存します。",
-    "实时桌面半调；仅本地 GPU 处理，保留系统采集提示": "リアルタイムのデスクトップ網点。本機の GPU のみで処理し、システムのキャプチャ表示を保持します",
-    "壁纸半调回退（非实时桌面）；无壁纸时使用应用背景": "壁紙の網点にフォールバック（デスクトップのリアルタイム表示ではありません）。壁紙がない場合はアプリ背景を使用します",
-    "纯透明背景与轻量玻璃边缘；系统不支持可调轻模糊时保持透明，不采集桌面": "透明な背景と控えめなガラスの縁。軽いぼかしを調整できない環境では透明を維持し、デスクトップをキャプチャしません",
-    "允许半调采集桌面背景": "網点のためのデスクトップキャプチャを許可",
-    "仅本地 GPU 处理，不保存或上传；保留系统提示。离开半调即停止，采集期间本应用不出现在其他录屏中。": "本機の GPU のみで処理し、保存やアップロードはしません。システム表示を保持し、網点を終了すると停止します。キャプチャ中は他の画面録画に本アプリが映りません。",
-    "部分显示器使用实时半调，其余区域使用壁纸回退": "対応するディスプレイではリアルタイム網点、その他の領域では壁紙を使用します"
+    "Ghost Aero 原生模糊：系统 BlurBehind、透明根背景与原版深浅色内容底板；模糊强度由系统决定，不采集桌面": "Ghost Aero のネイティブ BlurBehind、透明なルートと元の明暗コンテンツ背景。ぼかし強度は Windows が制御し、デスクトップはキャプチャしません",
+    "允许实时黑白半调采样": "リアルタイム白黒網点のサンプリングを許可",
+    "用于将窗口背后的内容实时转换为黑白半调，不直接显示原始背景，仅本地 GPU 处理，不保存或上传。保留系统提示，离开半调或隐藏全部窗口时停止；采集期间本应用不出现在其他录屏中。": "ウィンドウ背後の内容を白黒の網点にリアルタイム変換し、元の背景は直接表示しません。GPU 処理はローカルのみで、保存やアップロードは行いません。システムのキャプチャ表示を維持し、網点を終了するか全ウィンドウを隠すと停止します。キャプチャ中は他の画面録画に本アプリが映りません。",
+    "实时黑白半调：不透明白纸与黑色网点；采样仅用于分析，保留系统提示": "リアルタイム白黒網点：不透明な白い紙と黒い点。サンプルは解析専用で、システム表示を維持します",
+    "壁纸黑白半调回退（非实时桌面）；无壁纸时使用不透明白纸": "壁紙の白黒網点にフォールバック（デスクトップのリアルタイム表示ではありません）。壁紙がない場合は不透明な白い紙を使用します",
+    "部分显示器使用实时黑白半调，其余区域使用壁纸黑白半调回退": "対応するモニターはリアルタイム白黒網点、それ以外は壁紙の白黒網点にフォールバックします",
+    "半调渲染不可用，已使用不透明白纸背景": "網点の描画が利用できないため、不透明な白い紙を使用します",
+    "原生默认、纯色、磨砂玻璃、液态玻璃、黑白半调；实际开销取决于系统和显卡": "標準、単色、すりガラス、リキッドガラス、白黒網点。実際の負荷はシステムと GPU によります",
+    "系统高对比度或纯黑模式已覆盖半调背景": "システムのハイコントラストまたは純黒モードが網点背景を上書きしています"
   }
 }

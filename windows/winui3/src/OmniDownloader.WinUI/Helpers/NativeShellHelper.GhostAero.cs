@@ -1,0 +1,83 @@
+using System.Runtime.InteropServices;
+
+namespace OmniDownloader.WinUI.Helpers;
+
+public static partial class NativeShellHelper
+{
+    private static readonly HashSet<IntPtr> GhostAeroWindows = new();
+    [StructLayout(LayoutKind.Sequential)]
+    private struct GhostAccentPolicy
+    {
+        public int State;
+        public uint Flags, GradientColor, AnimationId;
+    }
+    [StructLayout(LayoutKind.Sequential)]
+    private struct GhostCompositionAttribute
+    {
+        public int Attribute;
+        public IntPtr Data;
+        public nuint Size;
+    }
+    [DllImport("user32.dll", EntryPoint = "SetWindowCompositionAttribute", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool SetGhostCompositionAttribute(IntPtr hwnd, ref GhostCompositionAttribute attribute);
+    [DllImport("user32.dll", EntryPoint = "GetForegroundWindow")]
+    private static extern IntPtr GhostForegroundWindow();
+
+    // Ghost's fresh Aero policy: ACCENT_ENABLE_BLURBEHIND=3, all other
+    // fields zero. Never inherit Acrylic's tint/flags from an earlier mode.
+    internal static void SetGhostAero(IntPtr hwnd, bool enabled)
+    {
+        if (hwnd == IntPtr.Zero) return;
+        lock (SubclassLock) if (!enabled && !GhostAeroWindows.Contains(hwnd)) return;
+        var policy = new GhostAccentPolicy { State = enabled ? 3 : 0 };
+        var buffer = Marshal.AllocHGlobal(Marshal.SizeOf<GhostAccentPolicy>());
+        try
+        {
+            Marshal.StructureToPtr(policy, buffer, false);
+            var attribute = new GhostCompositionAttribute
+            {
+                Attribute = 19, Data = buffer, Size = (nuint)Marshal.SizeOf<GhostAccentPolicy>()
+            };
+            if (!SetGhostCompositionAttribute(hwnd, ref attribute))
+                throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error());
+            lock (SubclassLock)
+            {
+                if (enabled) GhostAeroWindows.Add(hwnd);
+                else GhostAeroWindows.Remove(hwnd);
+            }
+        }
+        finally { Marshal.FreeHGlobal(buffer); }
+    }
+
+    internal static void RefreshTransparentComposition(IntPtr hwnd)
+    {
+        try
+        {
+            SetTransparentComposition(hwnd, true);
+            bool aero;
+            lock (SubclassLock) aero = GhostAeroWindows.Contains(hwnd);
+            if (aero) SetGhostAero(hwnd, true);
+        }
+        catch (Exception error) { GlassEnvironment.Failed(error); }
+    }
+
+    // Mirror the reference's system border behavior: Windows default, with
+    // the user's system accent only when title-bar/border accents are enabled.
+    internal static void UpdateGhostAeroBorder(IntPtr hwnd, bool? active = null)
+    {
+        if (!OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22000)) return;
+        uint color = 0xFFFFFFFF;
+        try
+        {
+            if ((active ?? GhostForegroundWindow() == hwnd) &&
+                Microsoft.Win32.Registry.GetValue(@"HKEY_CURRENT_USER\Software\Microsoft\Windows\DWM", "ColorPrevalence", 0) is int value && value != 0)
+            {
+                var accent = new Windows.UI.ViewManagement.UISettings().GetColorValue(Windows.UI.ViewManagement.UIColorType.Accent);
+                color = (uint)(accent.R | (accent.G << 8) | (accent.B << 16));
+            }
+        }
+        catch { }
+        _ = DwmSetWindowAttribute(hwnd, DwmwaBorderColor, ref color, sizeof(uint));
+    }
+}

@@ -3,8 +3,9 @@
 #define D2D_REQUIRES_SCENE_POSITION
 #include <d2d1effecthelpers.hlsli>
 float4 SampleMap; // window origin relative to monitor in physical px; sample scale
-float4 Tuning; // output scale, physical desktop dot pitch, reserved, color
+float4 Tuning; // output scale, physical desktop dot pitch, process-band width, corner radius
 float2 DesktopOrigin; // physical client origin in the shared virtual desktop
+float2 WindowSize; // physical output size, shared by the paper and process ring
 float3 background(float2 desktopPoint){return D2DSampleInputAtPosition(0,(desktopPoint-DesktopOrigin+SampleMap.xy)*SampleMap.zw).rgb;}
 D2D_PS_ENTRY(main)
 {
@@ -20,11 +21,24 @@ D2D_PS_ENTRY(main)
     // the final pinholes only near black, without changing the fixed lattice.
     float darkness=saturate(1-brightness);
     float root=sqrt(darkness);
-    float aa=.7;
+    float aa=.8;
     float radius=pitch*.70710678*root*sqrt(root)+aa*smoothstep(.8,1,darkness);
     float distance=length(desktop-cell);
     float dots=(1-smoothstep(radius-aa,radius+aa,distance))*saturate(radius/aa);
-    float3 paper=float3(1,1,1);
-    float3 ink=lerp(float3(0,0,0),color,Tuning.w);
-    return float4(lerp(paper,ink,dots),1);
+    float value=1-dots;
+    // One opaque pass. Only the narrow ring takes a second sample, from the
+    // same shared filtered texture. Its outer stage is already grayscale;
+    // original RGB and the external desktop never pass through the output.
+    float2 edge=min(pixel,WindowSize-pixel)-2*Tuning.x;
+    float2 corner=max(Tuning.w-edge,0);
+    float inset=(corner.x>0&&corner.y>0)?Tuning.w-length(corner):min(edge.x,edge.y);
+    if(inset<Tuning.z)
+    {
+        float phase=saturate(inset/max(Tuning.z,1));
+        float gray=dot(background(desktop),float3(.2126,.7152,.0722));
+        float analysis=lerp(gray,brightness,smoothstep(.18,.55,phase));
+        value=lerp(analysis,value,smoothstep(.52,.96,phase));
+        value=lerp(1,value,smoothstep(-aa,aa,inset));
+    }
+    return float4(value,value,value,1);
 }

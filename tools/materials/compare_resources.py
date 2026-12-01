@@ -32,10 +32,10 @@ for label,client in [('baseline',a.baseline),('optimized',a.optimized)]:
   m=json.loads(metadata.read_text());time.sleep(1.5)
   env=os.environ.copy();env.update(OMNI_CAPTURE_CREATE_SCENE='1',OMNI_CAPTURE_SCENE_ONLY='1',OMNI_CAPTURE_FIXTURE_ONLY='1')
   observer=subprocess.Popen([str(root/'.local/motion/capture_motion.exe'),str(window(m['clientPid'])),str(m['clientPid']),str(prefix),str(stop)],env=env,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,creationflags=subprocess.CREATE_NO_WINDOW)
-  for style in ['auto','solid','acrylic','aero','halftone','halftone_color']:
+  for style in ['auto','solid','acrylic','aero','halftone']:
    subprocess.run([str(pwsh),'-NoProfile','-File',str(root/'tools/materials/select_material.ps1'),'-ClientPid',str(m['clientPid']),'-Style',style],check=True,stdout=subprocess.DEVNULL,creationflags=subprocess.CREATE_NO_WINDOW)
    pathlib.Path(str(prefix)+'-fixture-command.txt').write_text('focus');time.sleep(1)
-   for mode in (['static','dynamic']if style in ['halftone','halftone_color']else ['static']):
+   for mode in (['static','dynamic']if style in ['halftone']else ['static']):
     pathlib.Path(str(prefix)+'-fixture-command.txt').write_text(mode);time.sleep(.7)
     output=out/f'{label}-{style}-{mode}.json'
     print('MEASURING',label,style,mode,flush=True)

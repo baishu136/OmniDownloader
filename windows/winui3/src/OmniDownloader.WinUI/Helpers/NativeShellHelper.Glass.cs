@@ -1,4 +1,4 @@
-using System.Runtime.InteropServices;
+﻿using System.Runtime.InteropServices;
 
 namespace OmniDownloader.WinUI.Helpers;
 
@@ -26,7 +26,9 @@ public static partial class NativeShellHelper
             if (enabled) Marshal.ThrowExceptionForHR(result);
             if (enabled)
             {
-                var margins = new DwmMargins();
+                // Extend alpha composition across the non-client frame as well.
+                // Zero margins leave a bright DWM frame on Windows 10.
+                var margins = new DwmMargins { Left = -1, Right = -1, Top = -1, Bottom = -1 };
                 Marshal.ThrowExceptionForHR(DwmExtendFrameIntoClientArea(hwnd, ref margins));
                 var dc = GetDC(hwnd);
                 try { ClearTransparentClient(hwnd, dc); }

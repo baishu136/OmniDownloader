@@ -14,18 +14,36 @@ def mean(image, box):
     return ImageStat.Stat(image.crop(box).convert('L')).mean[0] / 255
 
 
+def dot_geometry(image):
+    import statistics
+    gray=image.convert('L');pixels=gray.load();width,height=gray.size
+    lo=round(64+.45*(width-128));hi=round(64+.65*(width-128))
+    row=max(range(80,min(280,height-60)),key=lambda y:sum(pixels[x,y]<128 for x in range(lo,hi)))
+    runs=[];start=None
+    for x in range(lo,hi+1):
+        ink=x<hi and pixels[x,row]<128
+        if ink and start is None:start=x
+        if not ink and start is not None:
+            if start>lo:runs.append((start,x))
+            start=None
+    centers=[(a+b-1)/2 for a,b in runs]
+    near=[b-a for a,b in runs if abs(((a+b-1)/2-64)/(width-128)-.5)<.035]
+    return dict(diameterPixels=statistics.median(near),pitchPixels=statistics.median(b-a for a,b in zip(centers,centers[1:])),row=row)
+
+
 def inspect(prefix):
     data = json.loads(prefix.with_suffix('.json').read_text(encoding='utf-8-sig'))
     frames = sorted(pathlib.Path(str(prefix) + '-processed').glob('*.png'))
     records, images = {}, {}
     for case in data['materials']:
-        if 'pattern' not in case:
+        if 'pattern' not in case or case['style'] != 'halftone':
             continue
         candidates = [f for f in frames if case['startTicks'] <= int(f.stem) <= case['endTicks']]
         if not candidates:
             raise AssertionError(f'No real processed frame for {case}')
         path = candidates[-1]
-        image = Image.open(path).convert('RGB')
+        rgba = Image.open(path).convert('RGBA')
+        image = rgba.convert('RGB')
         width, height = image.size
         # The external fixture supplies 64-pixel pure endpoint plateaus.
         # Its upper quarter is grayscale in both color and monochrome tests.
@@ -37,18 +55,20 @@ def inspect(prefix):
         for luminance in [.1, .25, .5, .75, .9]:
             center = round(64 + luminance * (width - 128))
             output = mean(image, (center - 30, top, center + 30, bottom))
-            # Same white paper: monochrome ink is 0, color ink is the source
-            # gray. Correct for that ink contrast to estimate dot coverage.
-            coverage = (1 - output) / (1 - luminance if case['style'] == 'halftone_color' else 1)
+            # The measured material is white paper with black ink only.
+            coverage = 1 - output
             tones.append(dict(sourceLuma=luminance, outputLuma=output, coverage=coverage))
         key = '/'.join(case[k] for k in ['pattern', 'theme', 'style'])
+        red, green, blue = image.split()
         records[key] = dict(frame=str(path), samples=tones,
+            maxChannelSpread=max(ImageChops.difference(red,green).getextrema()[1],ImageChops.difference(red,blue).getextrema()[1]),
+            minimumAlpha=rgba.getchannel('A').getextrema()[0], dotGeometry=dot_geometry(image),
             blackOutput=mean(image, (12, top, 36, bottom)),
             whiteOutput=mean(image, (width - 36, top, width - 12, bottom)))
         images[key] = image
     equivalence = {}
     for pattern in ['bw', 'color']:
-        for style in ['halftone', 'halftone_color']:
+        for style in ['halftone']:
             a = images[f'{pattern}/light/{style}']
             b = images[f'{pattern}/dark/{style}']
             diff = ImageChops.difference(a, b)
@@ -82,6 +102,13 @@ def main():
         checks['decreasingDotCoverage/' + key] = all(a > b + .015 for a, b in zip(values, values[1:]))
         checks['blackWithoutPinholes/' + key] = case['blackOutput'] < .002
         checks['whiteWithoutDots/' + key] = case['whiteOutput'] > .998
+        checks['monochromeOutput/'+key]=case['maxChannelSpread']==0
+        checks['opaqueOutput/'+key]=case['minimumAlpha']==255
+        before=baseline['cases'][key]['dotGeometry'];after=case['dotGeometry']
+        diameter=after['diameterPixels']/before['diameterPixels'];pitch=after['pitchPixels']/before['pitchPixels']
+        case['diameterRatio']=diameter;case['pitchRatio']=pitch
+        checks['threeTimesDotDiameter/'+key]=2.6<diameter<3.4
+        checks['threeTimesPitch/'+key]=2.9<pitch<3.1
     for key, difference in optimized['themeEquivalence'].items():
         checks['samePatternAcrossThemes/' + key] = difference['meanChannelDifference'] < .1
     for theme, edges in optimized['edges'].items():

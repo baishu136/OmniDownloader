@@ -10,6 +10,7 @@ using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Hosting;
+using Microsoft.UI.Xaml.Media;
 using OmniDownloader.WinUI.Core.Models;
 using OmniDownloader.WinUI.Core.Services;
 using Windows.Foundation;
@@ -17,8 +18,8 @@ using Microsoft.Graphics.DirectX;
 
 namespace OmniDownloader.WinUI.Helpers;
 
-// Desktop texture and dot shader are shared by both halftone variants. There is
-// no procedural scene, decorative palette, per-card capture, or rendering timer.
+// The opaque paper and grayscale process ring share one surface, shader and
+// background source. There is no per-border capture or idle rendering timer.
 public static class GlassScene
 {
     private static readonly ConditionalWeakTable<Grid,Scene> Scenes=new();
@@ -26,6 +27,7 @@ public static class GlassScene
     private static readonly List<WeakReference<Border>> Surfaces=new();
     private static readonly List<WeakReference<Scene>> ActiveScenes=new();
     private static long _wallpaperNotice;
+    private static string? _captureEnvironment;
     private static readonly Lazy<byte[]> Code=new(()=>File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory,"Assets/Shaders/RealtimeHalftone.bin")));
     internal static string? FailureReason {get;private set;}
     internal static event Action? SupportChanged;
@@ -36,7 +38,20 @@ public static class GlassScene
         foreach(var weak in ActiveScenes)if(weak.TryGetTarget(out var scene))scene.Queue();
     }
 #endif
-    static GlassScene(){DesktopBackgroundSource.StatusChanged+=()=>SupportChanged?.Invoke();}
+    static GlassScene()
+    {
+        DesktopBackgroundSource.StatusChanged+=()=>SupportChanged?.Invoke();
+        _captureEnvironment=GlassEnvironment.FallbackReason;
+        GlassEnvironment.Changed+=()=>
+        {
+            var current=GlassEnvironment.FallbackReason;
+            if(_captureEnvironment==current)return;
+            _captureEnvironment=current;
+            // Detach every listener before recreating shared monitor sources;
+            // a second visible window must not keep the old policy alive.
+            RefreshCapturePermission();
+        };
+    }
     internal static void NotifyWallpaperChanged()
     {
         if(System.Diagnostics.Stopwatch.GetElapsedTime(_wallpaperNotice).TotalMilliseconds<100)return;
@@ -78,9 +93,9 @@ public static class GlassScene
     internal static void Apply(Window window, EffectiveBackdropKind kind, bool dark, bool animate)
     {
         if (window.Content is not Grid root) return;
-        var enabled = kind is EffectiveBackdropKind.MonochromeHalftone or EffectiveBackdropKind.ColorHalftone;
+        var enabled = kind == EffectiveBackdropKind.MonochromeHalftone && FailureReason is null;
         if (!enabled && !Scenes.TryGetValue(root, out _)) return;
-        Scenes.GetValue(root, _ => new Scene(window, root)).Set(enabled, kind == EffectiveBackdropKind.ColorHalftone, dark, animate);
+        Scenes.GetValue(root, _ => new Scene(window, root)).Set(enabled, animate);
     }
 
     private sealed class Scene : IDisposable
@@ -88,7 +103,7 @@ public static class GlassScene
         private readonly Window _window;
         private readonly Grid _root;
         private readonly IntPtr _handle;
-        private readonly Grid _host=new(){IsHitTestVisible=false};
+        private readonly Grid _host=new(){IsHitTestVisible=false,Background=new SolidColorBrush(Microsoft.UI.Colors.White)};
         private readonly Dictionary<IntPtr,DesktopBackgroundSource> _sources=new();
         private CompositionGraphicsDevice? _graphics;
         private CompositionDrawingSurface? _output;
@@ -96,10 +111,9 @@ public static class GlassScene
         private SpriteVisual? _sprite;
         private PixelShaderEffect? _shader;
         private CanvasRenderTarget? _wallpaper;
-        private bool _enabled,_dark,_color,_queued,_closed,_loadingWallpaper,_wallpaperAttempted;
+        private bool _enabled,_queued,_closed,_loadingWallpaper,_wallpaperAttempted;
+        private string? _environment;
         private int _version,_pixelWidth,_pixelHeight;
-        private int _modeVersion;
-        private float _colorValue;
         private bool _hasRenderedFrame,_animateReveal;
 #if PERFORMANCE_PROBE
         private long _lastExport;
@@ -115,7 +129,7 @@ public static class GlassScene
                 if(_validationOutput is null||_validationOutput.Size.Width!=_pixelWidth||_validationOutput.Size.Height!=_pixelHeight)
                 {_validationOutput?.Dispose();_validationOutput=new(DesktopBackgroundSource.Device,_pixelWidth,_pixelHeight,96);}
                 using(var draw=_validationOutput.CreateDrawingSession())
-                {draw.Clear(_dark?Microsoft.UI.Colors.Black:Microsoft.UI.Colors.White);draw.DrawImage(_shader,region,region);}
+                {draw.Clear(Microsoft.UI.Colors.White);draw.DrawImage(_shader,region,region);}
                 Directory.CreateDirectory(directory);
                 // Only the final halftone output is exported in this isolated
                 // visual QA build. No raw source texture is read or serialized.
@@ -135,15 +149,13 @@ public static class GlassScene
             root.SizeChanged+=SizeChanged;root.Loaded+=RootLoaded;window.AppWindow.Changed+=WindowChanged;window.Closed+=Closed;
             DesktopWallpaperTintHelper.TintChanged+=WallpaperChanged;
         }
-        internal void Set(bool enabled,bool color,bool dark,bool animate)
+        internal void Set(bool enabled,bool animate)
         {
             var wasEnabled=_enabled;
-            var changed=_enabled!=enabled||_color!=color||_dark!=dark;
-            var modeChanged=_color!=color;
-            _enabled=enabled;_color=color;_dark=dark;
+            var changed=_enabled!=enabled;
+            _enabled=enabled;
             if(!enabled)
             {
-                ++_modeVersion;
                 DetachSources();
                 if(!changed)return;
                 var version=++_version;
@@ -151,28 +163,11 @@ public static class GlassScene
                 _=ReleaseAfterFade(version,animate&&Motion.Enabled);
                 return;
             }
-            ++_version;
+            if(!wasEnabled)++_version;
             _animateReveal=animate;
-            if(!wasEnabled||!animate||!Motion.Enabled)
-            {++_modeVersion;_colorValue=color?1:0;}
-            else if(modeChanged)_=TransitionMode(++_modeVersion,_colorValue,color?1:0);
             if(!_root.Children.Contains(_host)){_host.Visibility=Visibility.Collapsed;_root.Children.Insert(0,_host);}
             if(_hasRenderedFrame){Motion.SetVisible(_host,true,MotionProfile.Backdrop,0);if(!animate)Motion.Settle(_host);}
             SynchronizeSources();Queue();
-        }
-        private async Task TransitionMode(int version,float fromColor,float toColor)
-        {
-            var started=System.Diagnostics.Stopwatch.GetTimestamp();
-            while(version==_modeVersion&&_enabled&&!_closed)
-            {
-                var progress=Motion.Enabled?Math.Min(1,System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds/MotionProfile.Backdrop):1;
-                var eased=(float)(1-Math.Pow(1-progress,3));
-                _colorValue=fromColor+(toColor-fromColor)*eased;
-                Queue();if(progress>=1)return;
-                // A bounded material-parameter transition only; no layout,
-                // capture restart, idle ticker, or UI frame-rate restriction.
-                await Task.Delay(16);
-            }
         }
         private async Task ReleaseAfterFade(int version,bool animate)
         {
@@ -183,6 +178,8 @@ public static class GlassScene
         internal void SynchronizeSources()
         {
             if(_closed||!_enabled||!Visible){DetachSources();return;}
+            var environment=GlassEnvironment.FallbackReason;
+            if(_environment!=environment){DetachSources();_environment=environment;}
             var monitors=DesktopBackgroundSource.MonitorsFor(_handle);
             foreach(var old in _sources.Keys.Where(monitor=>!monitors.Contains(monitor)||!_sources[monitor].IsCurrentDisplay).ToArray()){_sources[old].Unsubscribe(_handle);_sources.Remove(old);}
             foreach(var monitor in monitors)
@@ -192,7 +189,6 @@ public static class GlassScene
         private void WindowChanged(AppWindow window,AppWindowChangedEventArgs args)
         {
             if(!_enabled)return;
-            if(!Visible){++_modeVersion;_colorValue=_color?1:0;}
             SynchronizeSources();
             if(Visible)Queue();
         }
@@ -246,16 +242,18 @@ public static class GlassScene
                 using(var draw=_wallpaper.CreateDrawingSession())draw.DrawImage(image,new Rect(0,0,width,height),new Rect(0,0,image.Size.Width,image.Size.Height));
             }
             catch{ /* Native application background is the explicitly labelled last fallback. */ }
-            finally{_loadingWallpaper=false;if(!_closed&&_enabled){Queue();SupportChanged?.Invoke();}}
+            finally{_loadingWallpaper=false;if(version!=_version)_wallpaperAttempted=false;if(!_closed&&_enabled){Queue();SupportChanged?.Invoke();}}
         }
         private void Draw()
         {
             var width=_root.ActualWidth;var height=_root.ActualHeight;var scale=_root.XamlRoot?.RasterizationScale??1;
             if(width<2||height<2)return;
+            if(_hasRenderedFrame&&!_sources.Values.Any(source=>source.Image is not null)&&_sources.Values.Any(source=>source.FailureReason is null))return;
             if(!_sources.Values.Any(source=>source.Image is not null)&&_wallpaper is null)
             {
                 if(_sources.Values.Any(source=>source.FailureReason is not null)&&!_loadingWallpaper&&!_wallpaperAttempted)_=LoadWallpaper();
-                if(!_wallpaperAttempted||_loadingWallpaper)return;
+                if(_sources.Count==0&&!_loadingWallpaper&&!_wallpaperAttempted)_=LoadWallpaper();
+                if(_hasRenderedFrame&&_loadingWallpaper)return;
             }
             var pixelWidth=(int)Math.Ceiling(width*scale);var pixelHeight=(int)Math.Ceiling(height*scale);
             var compositor=ElementCompositionPreview.GetElementVisual(_root).Compositor;
@@ -276,9 +274,10 @@ public static class GlassScene
             var rendered=false;
             using(var drawing=CanvasComposition.CreateDrawingSession(_output))
             {
-            // Pending capture is transparent. Never cover the window with a
-            // black/white placeholder while exclusions and the first frame commit.
-            drawing.Clear(Microsoft.UI.Colors.Transparent);
+            // A source that is initializing, denied, offscreen or missing must
+            // never expose the original scene. The root and every output pixel
+            // stay opaque paper, including during the reveal transition.
+            drawing.Clear(Microsoft.UI.Colors.White);
             foreach(var source in _sources.Values)
             {
                 var bounds=source.Bounds;
@@ -294,7 +293,7 @@ public static class GlassScene
                     if(_wallpaper is null)
                     {
                         if(!_loadingWallpaper&&!_wallpaperAttempted)_=LoadWallpaper();
-                        if(_wallpaperAttempted&&!_loadingWallpaper){drawing.FillRectangle(region,NativeShellHelper.StartupSurface(_root));rendered=true;}
+                        if(_wallpaperAttempted&&!_loadingWallpaper)rendered=true;
                         continue;
                     }
                     image=_wallpaper;
@@ -303,7 +302,8 @@ public static class GlassScene
                 _shader!.Source1=image;
                 _shader.Properties["SampleMap"]=new Vector4(client.Left-bounds.Left,client.Top-bounds.Top,sx,sy);
                 _shader.Properties["DesktopOrigin"]=new Vector2(client.Left,client.Top);
-                _shader.Properties["Tuning"]=new Vector4(1,5.5f*(float)scale,0,_colorValue);
+                _shader.Properties["Tuning"]=new Vector4((float)scale,16.5f*(float)scale,18*(float)scale,8*(float)scale);
+                _shader.Properties["WindowSize"]=new Vector2(pixelWidth,pixelHeight);
                 drawing.DrawImage(_shader,region,region);
                 rendered=true;
 #if PERFORMANCE_PROBE
@@ -330,7 +330,7 @@ public static class GlassScene
         }
         public void Dispose()
         {
-            if(_closed)return;_closed=true;++_version;++_modeVersion;
+            if(_closed)return;_closed=true;++_version;
             DetachSources();_window.Closed-=Closed;_window.AppWindow.Changed-=WindowChanged;_root.SizeChanged-=SizeChanged;_root.Loaded-=RootLoaded;
             DesktopWallpaperTintHelper.TintChanged-=WallpaperChanged;
             _root.Children.Remove(_host);ReleaseGraphics();Scenes.Remove(_root);

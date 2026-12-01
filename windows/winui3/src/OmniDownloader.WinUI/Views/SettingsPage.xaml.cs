@@ -157,7 +157,7 @@ public sealed partial class SettingsPage : Page
             SelectComboByTag(GpuVendorCombo, Vm.GpuPreferredVendor);
             SelectSessionPlatform(Vm.SelectedSessionPlatform);
             // The selection reset is required after translating ComboBoxItem text.
-            // Repeating it on every cached-page load rebuilds six native presenters.
+            // Repeating it on every cached-page load rebuilds the native presenters.
             if (refreshLocalizedSelection)
             {
                 Localized.RefreshComboSelection(LanguageCombo);

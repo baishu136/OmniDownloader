@@ -1,4 +1,4 @@
-param([Parameter(Mandatory=$true)][int]$ClientPid,[ValidateSet('auto','solid','acrylic','aero','halftone','halftone_color')][string]$Style='auto')
+param([Parameter(Mandatory=$true)][int]$ClientPid,[ValidateSet('auto','solid','acrylic','aero','halftone')][string]$Style='auto')
 $ErrorActionPreference='Stop'
 Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes
 $condition=[System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::ProcessIdProperty,$ClientPid)
@@ -15,8 +15,8 @@ Start-Sleep -Milliseconds 250
 $combo=ById $main 'BackdropStyleCombo';$expand=$combo.GetCurrentPattern([System.Windows.Automation.ExpandCollapsePattern]::Pattern)
 $expand.Expand();Start-Sleep -Milliseconds 100
 $items=$combo.FindAll([System.Windows.Automation.TreeScope]::Descendants,[System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::ControlTypeProperty,[System.Windows.Automation.ControlType]::ListItem))
-if($items.Count -ne 6){throw 'Expected six material options'}
-$styles=@('auto','solid','acrylic','aero','halftone','halftone_color')
+if($items.Count -notin @(5,6)){throw 'Expected five current or six baseline material options'}
+$styles=@('auto','solid','acrylic','aero','halftone')
 $items[[array]::IndexOf($styles,$Style)].GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern).Select()
 $expand.Collapse()
 Start-Sleep -Milliseconds 400

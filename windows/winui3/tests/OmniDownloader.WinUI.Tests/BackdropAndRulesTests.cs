@@ -9,9 +9,9 @@ public sealed class BackdropAndRulesTests
 {
     [Theory]
     [InlineData("halftone", EffectiveBackdropKind.MonochromeHalftone)]
-    [InlineData("halftone_color", EffectiveBackdropKind.ColorHalftone)]
+    [InlineData("halftone_color", EffectiveBackdropKind.MonochromeHalftone)]
     [InlineData("monochrome_halftone", EffectiveBackdropKind.MonochromeHalftone)]
-    [InlineData("color_halftone", EffectiveBackdropKind.ColorHalftone)]
+    [InlineData("color_halftone", EffectiveBackdropKind.MonochromeHalftone)]
     public void HalftoneMaterialsDoNotRequireDesktopAcrylicAndRespectPureBlack(string style, EffectiveBackdropKind expected)
     {
         Assert.Equal(expected, BackdropStyleLogic.ResolveEffectiveKind(style, false, false, false, false, false));
@@ -39,7 +39,7 @@ public sealed class BackdropAndRulesTests
             using(var state=new LocalStateService(directory))
             {
                 Assert.True(state.Current.HalftoneCaptureAuthorized);
-                Assert.Equal(style,state.Current.BackdropStyle);
+                Assert.Equal(BackdropStyleLogic.NormalizeStyle(style),state.Current.BackdropStyle);
                 state.Current.HalftoneCaptureAuthorized=false;state.Save();state.Flush();
             }
             using var revoked=new LocalStateService(directory);
@@ -54,10 +54,9 @@ public sealed class BackdropAndRulesTests
     [InlineData("acrylic")]
     [InlineData("aero")]
     [InlineData("halftone")]
-    [InlineData("halftone_color")]
-    public void SixMaterialPreferencesRoundTripWithoutChangingMiniOrDownloadPreferences(string style)
+    public void FiveMaterialPreferencesRoundTripWithoutChangingMiniOrDownloadPreferences(string style)
     {
-        var directory = Path.Combine(Path.GetTempPath(), "omni-six-materials-" + Guid.NewGuid().ToString("N"));
+        var directory = Path.Combine(Path.GetTempPath(), "omni-five-materials-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(directory);
         try
         {
@@ -77,6 +76,33 @@ public sealed class BackdropAndRulesTests
             Assert.True(restored.Current.MiniParametersExpanded);
         }
         finally { Directory.Delete(directory, recursive: true); }
+    }
+
+    [Theory]
+    [InlineData("halftone_color")]
+    [InlineData("color_halftone")]
+    [InlineData(" HALFTONE_COLOR ")]
+    public void LegacyColorPreferenceMigratesToMonochromeWithoutGrantingCapture(string legacy)
+    {
+        var directory=Path.Combine(Path.GetTempPath(),"omni-paper-migration-"+Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+        try
+        {
+            File.WriteAllText(Path.Combine(directory,"winui_state.json"),JsonSerializer.Serialize(new {BackdropStyle=legacy,Theme="dark",MiniWindowX=-1200,MiniWindowAlwaysOnTop=true}));
+            using(var state=new LocalStateService(directory))
+            {
+                Assert.Equal("halftone",state.Current.BackdropStyle);
+                Assert.False(state.Current.HalftoneCaptureAuthorized);
+                Assert.Equal("dark",state.Current.Theme);
+                Assert.Equal(-1200,state.Current.MiniWindowX);
+                Assert.True(state.Current.MiniWindowAlwaysOnTop);
+                state.Flush();
+            }
+            using var restored=new LocalStateService(directory);
+            Assert.Equal("halftone",restored.Current.BackdropStyle);
+            Assert.DoesNotContain("halftone_color",File.ReadAllText(Path.Combine(directory,"winui_state.json")));
+        }
+        finally{Directory.Delete(directory,true);}
     }
 
     [Fact]
