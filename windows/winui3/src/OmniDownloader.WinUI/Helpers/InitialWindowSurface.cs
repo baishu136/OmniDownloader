@@ -6,7 +6,7 @@ using Windows.UI;
 namespace OmniDownloader.WinUI.Helpers;
 
 // WinUI exposes its HWND before drawing its first XAML frame. Paint the same
-// static splash into the existing HWND during this gap. No extra window is
+// static theme surface into the existing HWND during this gap. No extra window is
 // created. Its bitmap is generated
 // once at cold launch, never animated; all transitions remain in Composition.
 // It is released as soon as XAML presents, including its temporary GDI objects.
@@ -52,7 +52,7 @@ internal sealed class InitialWindowSurface : IDisposable
     private static readonly UIntPtr Id = new(0x4f4d4953);
     internal long? FirstPaintClock { get; private set; }
 
-    internal InitialWindowSurface(Window window, Color color, bool icon)
+    internal InitialWindowSurface(Window window, Color color, bool icon, bool suppressSystemTransition = false)
     {
         _window = window; _procedure = Process;
         _hwnd = WinRT.Interop.WindowNative.GetWindowHandle(window);
@@ -60,7 +60,7 @@ internal sealed class InitialWindowSurface : IDisposable
         if (_width < 1 || _height < 1) return;
         try
         {
-            if (icon)
+            if (icon || suppressSystemTransition)
             {
                 var disable = 1;
                 _restoreTransitions = DwmSetWindowAttribute(_hwnd, 3, ref disable, sizeof(int)) == 0;

@@ -199,10 +199,6 @@ public static class Motion
         if (Enabled) Get(element).Prepare(opacity, new Vector3(x, y, 0));
     }
 
-    // x(t)=t and y(t)=3t²−2t³: exactly the Android Smoothstep scale curve.
-    internal static CompositionEasingFunction Smoothstep(Compositor compositor) =>
-        compositor.CreateCubicBezierEasingFunction(new(1f / 3, 0), new(2f / 3, 1));
-
     internal static CompositionEasingFunction Ease(Compositor compositor) =>
         compositor.CreateCubicBezierEasingFunction(new(.16f, 1f), new(.30f, 1f));
 

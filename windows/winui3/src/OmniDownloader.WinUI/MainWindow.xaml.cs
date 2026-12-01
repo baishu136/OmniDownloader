@@ -187,12 +187,12 @@ public sealed partial class MainWindow : Window
         else
         {
             StartupIcon.Source = TitleAppIcon.Source;
-            try { _initialBackdrop = new InitialBackdropCover(this, NativeShellHelper.StartupSurface(RootGrid), Motion.Enabled); }
+            try { _initialBackdrop = new InitialBackdropCover(this, NativeShellHelper.StartupSurface(RootGrid), icon: false); }
             catch (System.Runtime.InteropServices.COMException) { _initialBackdrop = null; }
-            try { _initialSurface = new InitialWindowSurface(this, NativeShellHelper.StartupSurface(RootGrid), Motion.Enabled); }
+            try { _initialSurface = new InitialWindowSurface(this, NativeShellHelper.StartupSurface(RootGrid), icon: false, suppressSystemTransition: Motion.Enabled); }
             catch (System.ComponentModel.Win32Exception) { _initialSurface = null; }
-            if (Motion.Enabled) _splash = new SplashTransition(RootGrid, ShellContent, StartupSplash, StartupIcon,
-                () => _initialSurface?.FirstPaintClock, ReleaseInitialSurface);
+            if (Motion.Enabled) _splash = new SplashTransition(this, RootGrid, ShellContent, StartupSplash, StartupIcon,
+                TitleAppIcon, AppTitleBar, MainNavigationHost, ContentFrame, ReleaseInitialSurface);
         }
 #if PERFORMANCE_PROBE
         Diagnostics.StartupTrace.Write(this, "constructor-ready", _splash is not null, _startupPlayed);

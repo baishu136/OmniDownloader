@@ -78,11 +78,19 @@ finally:
         pathlib.Path(str(prefix)+'-observer.log').write_bytes(stdout+b'\n'+stderr)
         if observer.returncode: raise RuntimeError(stderr.decode(errors='replace'))
     if first:
-        shell = shutil.which('pwsh.exe') or shutil.which('powershell.exe')
-        with pathlib.Path(str(prefix)+'-exit.log').open('wb') as exit_log:
-            subprocess.run([shell, '-NoProfile', '-File', str(root/'tools/performance/native_client_exit.ps1'),
-                '-ClientPid', str(first['pid'])], stdout=exit_log, stderr=subprocess.STDOUT,
-                check=True, creationflags=subprocess.CREATE_NO_WINDOW)
+        # The launcher creates an empty profile with an explicit exit-on-close
+        # preference. Close that owned HWND directly; tray popup clicks depend
+        # on foreground/cursor timing and are unnecessary for this fixture.
+        data = json.loads(metadata.read_text())
+        preferences = json.loads((pathlib.Path(data['state'])/'winui_state.json').read_text(encoding='utf-8-sig'))
+        assert preferences.get('AlwaysRememberCloseBehavior') and preferences.get('SavedCloseBehavior') == 'exit'
+        user32 = ctypes.WinDLL('user32', use_last_error=True)
+        user32.GetWindowThreadProcessId.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_ulong)]
+        user32.PostMessageW.argtypes = [ctypes.c_void_p, ctypes.c_uint, ctypes.c_void_p, ctypes.c_void_p]
+        owner = ctypes.c_ulong(); user32.GetWindowThreadProcessId(first['hwnd'], ctypes.byref(owner))
+        if owner.value == first['pid']:
+            user32.PostMessageW(first['hwnd'], 0x001f, None, None)
+            user32.PostMessageW(first['hwnd'], 0x0010, None, None)
     launcher.wait(timeout=20); log.close()
 
 rows = list(csv.DictReader((frames/'frames.csv').open()))

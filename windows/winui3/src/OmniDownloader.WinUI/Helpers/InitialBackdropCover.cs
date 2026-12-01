@@ -44,6 +44,7 @@ internal sealed class InitialBackdropCover : IDisposable
     internal InitialBackdropCover(Window window, Color color, bool icon)
     {
         _window = window;
+        if (!icon) Interlocked.Exchange(ref _preparedDevice, null);
         _owner = window.SystemBackdrop;
         // WinUI may connect the material to a ContentExternalBackdropLink rather
         // than Window's legacy backdrop target. Cover and restore that same link.

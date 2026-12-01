@@ -10,7 +10,8 @@ public static class MotionProfile
     public const int Page = 220;
     public const int Layout = 260;
     public const int Backdrop = 320;
-    public const int SplashHold = 250;
+    public const int SplashEntry = 160;
+    public const int SplashTravel = 300;
     public const int Startup = 240;
     public const float EntryDistance = 6;
     public static int Bounded(int milliseconds) => Math.Clamp(milliseconds, 80, 420);

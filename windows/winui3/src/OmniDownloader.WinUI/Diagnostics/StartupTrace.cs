@@ -20,6 +20,24 @@ internal static class StartupTrace
             visible = root.XamlRoot?.IsHostVisible
         }) + Environment.NewLine);
     }
+    internal static void Backdrop(Window window)
+    {
+        var path = Environment.GetEnvironmentVariable("OMNI_STARTUP_TRACE");
+        if (string.IsNullOrWhiteSpace(path)) return;
+        var system = window.SystemBackdrop as Helpers.SafeSystemBackdropBase;
+        var glass = window.SystemBackdrop as Helpers.TransparentGlassBackdrop;
+        var target = system?.ConnectedTarget ?? glass?.ConnectedTarget;
+        File.AppendAllText(path, JsonSerializer.Serialize(new { stage = "startup-backdrop", qpc = Stopwatch.GetTimestamp(), frequency = Stopwatch.Frequency,
+            pid = Environment.ProcessId, type = window.SystemBackdrop?.GetType().Name, targetBrush = target?.SystemBackdrop?.GetType().Name,
+            connected = system?.IsConnected ?? glass?.IsConnected, rootAlpha = (window.Content as Microsoft.UI.Xaml.Controls.Panel)?.Background is Microsoft.UI.Xaml.Media.SolidColorBrush brush ? (int?)brush.Color.A : null }) + Environment.NewLine);
+    }
+    internal static void SharedElement(FrameworkElement root, System.Numerics.Vector3? translation, float? scale)
+    {
+        var path = Environment.GetEnvironmentVariable("OMNI_STARTUP_TRACE");
+        if (string.IsNullOrWhiteSpace(path)) return;
+        File.AppendAllText(path, JsonSerializer.Serialize(new { stage = "splash-shared-element", qpc = Stopwatch.GetTimestamp(), frequency = Stopwatch.Frequency,
+            pid = Environment.ProcessId, x = translation?.X, y = translation?.Y, scale, rasterScale = root.XamlRoot.RasterizationScale }) + Environment.NewLine);
+    }
     internal static void Write(Window window, string stage, bool splashPrepared, bool played)
     {
         var path = Environment.GetEnvironmentVariable("OMNI_STARTUP_TRACE");

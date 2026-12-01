@@ -9,7 +9,7 @@ Baseline: local main and origin/main both `13c85802a8e1b9c4fdccc54b89e986e6fd208
 - [x] Stabilize window-local backdrop lifecycle and pass the original reproduction.
 - [x] Identify and fix abnormal white frames, including half-tone edge-band removal.
 - [x] Improve Aero readability and theme-aware low-contrast halftone.
-- [ ] Refine interruptible material transition and shared-element splash.
+- [x] Refine interruptible material transition and shared-element splash.
 - [ ] Run real UI/functional regression, visual evidence and comparable resource workloads.
 - [ ] Publish a normal Release, verify shader/dependencies/probe exclusion, back up and replace local installation.
 - [ ] Review source/security scope, commit logical units and push safely to the current development branch.
@@ -49,3 +49,17 @@ Card/control/menu palette dictionaries are now owned by each window. Lookups can
 Half-tone geometry is centralized in `HalftoneRenderProfile`: pitch 16.5 DIP, maximum diameter 11.5 DIP (69.7% of pitch), minimum zero, source-luma darkness exponent .75, AA .8 physical pixel inside the radius. Light paper/dots: F5 / B8..E5 with 15% white mixing; dark: 20 / 29..50 with 25% dark-paper mixing. Content/cards use 85% theme plates. Output is always equal-channel RGB with alpha 1; pending/fault/permission-denied cases keep the opaque theme root. No forced-light theme or color-size inversion remains.
 
 Actual GPU grayscale/color-gradient acceptance passed 38 checks. At 175% DPI the measured maximum dot width was 20 px, pitch 29 px and minimum gap 9 px; light/dark binary geometry mismatch was below 0.1%. Pure white retired dots; black retained gaps instead of full coverage. Measured final paper levels were 246 (light, after GPU mask rounding) and 32 (dark). Both real full-window images show distinct themes, subtle separated dots and no conversion band. Both Aero cases had zero desktop capture streams. The 78 unit tests pass. After the visual integration, the 110-switch/160-request dual-window workload and the seven original recovery/cleanup assertions pass again.
+
+## Startup and transition lifecycle
+
+The existing interruptible 320 ms backdrop bridge is retained, including current-presentation animation replacement, version-guarded callbacks and compositor-commit handover. No native blur-radius interpolation or additional capture is introduced.
+
+Startup now uses the same HWND with background-only native first-frame covers, a 160 ms .8-to-1 icon entry and a 300 ms shared-element flight to the actual 20-DIP title icon. The optional hold is skipped because layout is ready beneath the cover. Background/content reveal takes 240 ms, shell scale .97-to-1, navigation offset 6 DIP and body offset 12 DIP with 25 ms region staggering. Only major regions are animated, using the existing fast-to-slow Motion easing. The prior smoothstep exit helper/250 ms hold is no longer used.
+
+Actual ordinary `App.OnLaunched` activation was recorded, without the benchmark's activation delay, for all five materials in both themes. These are trace-enabled Release recordings, not yet the final probe-free artifact. All ten initial-theme, one-entry, real-title-target, target-ready and no-crash checks pass. Observed icon-entry-to-finish time is 518–540 ms, including compositor completion scheduling; this is animation elapsed time, not application startup latency or render FPS. Frame timestamps and recording encoding FPS are never treated as real UI frame rate.
+
+An initial recording exposed a parent-scale coordinate error; target calculation now resolves the title icon relative to the shell and translates from its invariant center. The last pre-handoff and post-handoff photographed icon boxes differ by about 1–2 physical pixels, including the remaining natural motion. No second logo or native logo-to-entry jump remains.
+
+Real HWND move, resize, minimize/restore and close interruptions pass with no new crash log and no replay on restore. A real temporary Windows client-area-animation disable was tested; no splash starts, and the exact previous setting was restored and read back. The test uses the documented [SystemParametersInfo API](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-systemparametersinfoa), without persisting the temporary setting. Resize/DPI changes, hiding, close and motion preference changes cancel the temporary visuals and subscriptions.
+
+The 78 unit tests pass after the animation changes. A tray-menu click missed during one recording teardown; the client remained responsive and closed normally after cancelling the native menu. The isolated recording fixture now uses its explicit exit-on-close preference and owned HWND close message, rather than a foreground-sensitive tray click. No client deadlock was inferred from that test-tool failure. Full ordinary-build regression and resource comparisons remain below.
