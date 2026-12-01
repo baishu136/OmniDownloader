@@ -49,6 +49,17 @@ public static partial class NativeShellHelper
         Marshal.ThrowExceptionForHR(DwmExtendFrameIntoClientArea(hwnd, ref margins));
     }
 
+    // A Win10 NC activation/paint can leave an opaque GDI resize frame even
+    // with a full-client NCCALCSIZE and a transparent Composition target. Clear
+    // only that legacy backing surface after default NC handling; XAML, native
+    // blur and the DWM shadow remain owned by their existing compositors.
+    private static void RestoreTransparentClientAlpha(IntPtr hwnd)
+    {
+        var dc = GetDC(hwnd);
+        try { ClearTransparentClient(hwnd, dc); }
+        finally { if (dc != IntPtr.Zero) ReleaseDC(hwnd, dc); }
+    }
+
     private static void ClearTransparentClient(IntPtr hwnd, IntPtr dc)
     {
         if (dc != IntPtr.Zero && GetClientRect(hwnd, out var rect)) FillRect(dc, ref rect, GetStockObject(4));

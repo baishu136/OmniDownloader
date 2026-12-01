@@ -92,7 +92,6 @@ public static class GlassScene
     {
         var border = (Border)sender;
         if (border.XamlRoot?.Content is Grid root && Scenes.TryGetValue(root, out var scene)) scene.Queue();
-        AeroEdges.Track(border);
     }
 
     internal static void Apply(Window window, EffectiveBackdropKind kind, bool dark, bool animate)
@@ -312,8 +311,7 @@ public static class GlassScene
                 _shader!.Source1=image;
                 _shader.Properties["SampleMap"]=new Vector4(client.Left-bounds.Left,client.Top-bounds.Top,sx,sy);
                 _shader.Properties["DesktopOrigin"]=new Vector2(client.Left,client.Top);
-                _shader.Properties["Tuning"]=new Vector4((float)scale,16.5f*(float)scale,18*(float)scale,8*(float)scale);
-                _shader.Properties["WindowSize"]=new Vector2(pixelWidth,pixelHeight);
+                _shader.Properties["DotPitch"]=16.5f*(float)scale;
                 drawing.DrawImage(_shader,region,region);
                 rendered=true;
 #if PERFORMANCE_PROBE

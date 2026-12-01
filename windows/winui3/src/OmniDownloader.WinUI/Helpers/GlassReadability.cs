@@ -190,7 +190,6 @@ internal static class GlassReadability
                     expander.RegisterPropertyChangedCallback(Expander.IsExpandedProperty, (_, _) => ContentShown(expander));
             }
         }
-        if (root is Border card) AeroEdges.Track(card);
         if (root is Border border && ReferenceEquals(border.Style, Application.Current.Resources["OmniTagBorderStyle"])
             && (Tags.TryGetValue(border, out _) || border.ReadLocalValue(Border.BackgroundProperty) == DependencyProperty.UnsetValue))
         {

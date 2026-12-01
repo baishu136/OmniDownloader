@@ -642,7 +642,8 @@ public static partial class NativeShellHelper
                     !OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22000))
                 {
                     var res = DefSubclassProc(hWnd, uMsg, wParam, lParam);
-                    PaintWindows10TopBorder(hWnd);
+                    if (TransparentWindows.Contains(hWnd)) RestoreTransparentClientAlpha(hWnd);
+                    else PaintWindows10TopBorder(hWnd);
                     return res;
                 }
 
