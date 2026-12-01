@@ -61,8 +61,10 @@ internal static class AeroEdges
         private readonly NavigationView? _nav;
         private Grid? _frame;
         private Border? _divider;
+        private Border? _outer;
         private EdgeBrush? _brush;
         private bool _dark;
+        private EffectiveBackdropKind _kind;
         private int _version;
         internal bool Enabled { get; private set; }
         internal Brush? Brush => _brush;
@@ -89,8 +91,8 @@ internal static class AeroEdges
 
         internal void Set(bool enabled, bool dark, EffectiveBackdropKind kind, bool animate)
         {
-            if (enabled && Enabled && _dark == dark) return;
-            var version = ++_version; Enabled = enabled; _dark = dark;
+            if (enabled && Enabled && _dark == dark && _kind == kind) return;
+            var version = ++_version; Enabled = enabled; _dark = dark; _kind = kind;
             if (enabled)
             {
                 _brush ??= new EdgeBrush(ElementCompositionPreview.GetElementVisual(_root).Compositor);
@@ -98,7 +100,8 @@ internal static class AeroEdges
                 {
                     _frame = new Grid { IsHitTestVisible = false };
                     Grid.SetRowSpan(_frame, Math.Max(1, _root.RowDefinitions.Count));
-                    _frame.Children.Add(new Border { BorderThickness = new Thickness(3), BorderBrush = new SolidColorBrush(Color.FromArgb(12, 210, 228, 255)), CornerRadius = new CornerRadius(9) });
+                    _outer = new Border { BorderThickness = new Thickness(3), CornerRadius = new CornerRadius(9) };
+                    _frame.Children.Add(_outer);
                     _frame.Children.Add(new Border { BorderThickness = new Thickness(1), BorderBrush = _brush, CornerRadius = new CornerRadius(8) });
                     _frame.Children.Add(new Border { Margin = new Thickness(2), BorderThickness = new Thickness(.5), BorderBrush = new SolidColorBrush(Color.FromArgb(26, 255, 255, 255)), CornerRadius = new CornerRadius(6) });
                     if (_nav is not null)
@@ -111,7 +114,8 @@ internal static class AeroEdges
                     if (animate) Motion.Arrive(_frame, 240, 0);
                 }
                 else Motion.SetVisible(_frame, true, 240, 0);
-                _brush.Set(dark, null, animate, null);
+                _outer!.BorderBrush = new SolidColorBrush(kind == EffectiveBackdropKind.Aero ? Color.FromArgb(12, 255, 255, 255) : Color.FromArgb(12, 210, 228, 255));
+                _brush.Set(dark, kind == EffectiveBackdropKind.Aero, null, animate, null);
                 Cards.RemoveAll(w => !w.TryGetTarget(out _));
                 foreach (var weak in Cards) if (weak.TryGetTarget(out var card)) card.Refresh();
                 return;
@@ -121,7 +125,7 @@ internal static class AeroEdges
             var flat = dark ? Color.FromArgb(kind == EffectiveBackdropKind.NativeOriginal ? (byte)30 : (byte)34, 255, 255, 255)
                 : Color.FromArgb(kind == EffectiveBackdropKind.NativeOriginal ? (byte)22 : (byte)26, 0, 0, 0);
             if (kind == EffectiveBackdropKind.Acrylic) flat = dark ? Color.FromArgb(64, 255, 255, 255) : Color.FromArgb(105, 255, 255, 255);
-            _brush.Set(dark, flat, animate, () => { if (version == _version && !Enabled) Restore(); });
+            _brush.Set(dark, false, flat, animate, () => { if (version == _version && !Enabled) Restore(); });
         }
 
         private void Restore(bool closing = false)
@@ -129,7 +133,7 @@ internal static class AeroEdges
             foreach (var weak in Cards) if (weak.TryGetTarget(out var card)) card.Restore();
             if (closing) Cards.Clear();
             if (_frame is not null) _root.Children.Remove(_frame);
-            _frame = null; _divider = null; _brush?.Dispose(); _brush = null;
+            _frame = null; _divider = null; _outer = null; _brush?.Dispose(); _brush = null;
         }
         private void PreferencesChanged() { if (!Motion.Enabled) Settle(); }
         private void WindowChanged(Microsoft.UI.Windowing.AppWindow sender, Microsoft.UI.Windowing.AppWindowChangedEventArgs args)
@@ -140,7 +144,7 @@ internal static class AeroEdges
         {
             _version++;
             if (_frame is not null) Motion.Settle(_frame);
-            if (Enabled) _brush?.Set(_dark, null, false, null);
+            if (Enabled) _brush?.Set(_dark, _kind == EffectiveBackdropKind.Aero, null, false, null);
             else Restore();
         }
         private void NavSize(object sender, SizeChangedEventArgs args) => UpdateDivider();
@@ -174,10 +178,11 @@ internal static class AeroEdges
             if (_complete is not null) batch.Completed -= _complete;
             batch.Dispose(); _batch = null; _complete = null;
         }
-        internal void Set(bool dark, Color? flat, bool animate, Action? finished)
+        internal void Set(bool dark, bool neutral, Color? flat, bool animate, Action? finished)
         {
             Cancel();
             var colors = new[] { Color.FromArgb(dark ? (byte)148 : (byte)174, 255, 255, 255), Color.FromArgb(78, 172, 217, 255), Color.FromArgb(18, 255, 255, 255), Color.FromArgb(64, 255, 208, 177), Color.FromArgb(112, 204, 226, 255) };
+            if (neutral) for (var i = 0; i < colors.Length; i++) colors[i] = Color.FromArgb(colors[i].A, 255, 255, 255);
             if (!animate || !Motion.Enabled)
             {
                 for (var i = 0; i < colors.Length; i++) { _native.ColorStops[i].StopAnimation("Color"); _native.ColorStops[i].Color = flat ?? colors[i]; }

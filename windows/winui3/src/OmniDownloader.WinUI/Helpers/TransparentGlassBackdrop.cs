@@ -53,6 +53,10 @@ public sealed class TransparentGlassBackdrop : SystemBackdrop
             // HostBackdrop already contains a fixed system blur (even when an
             // added Gaussian has radius zero). Local Backdrop does not expose
             // the external desktop. Neither provides adjustable 1–4 DIP blur.
+            // DwmEnableBlurBehindWindow no longer blurs on Windows 8+, and
+            // DirectComposition's HWND surface wraps one layered window, not
+            // the desktop behind this HWND. Acrylic exposes tint/luminosity,
+            // not a weak blur radius. Keep this explicit no-capture fallback.
             // Retain native alpha plus the separate static optical edge layer;
             // no tint, software blur, capture, or window-wide opacity change.
             if (!_targetSuspended) target.SystemBackdrop = _brush;

@@ -30,6 +30,12 @@ public static class GlassScene
     internal static string? FailureReason {get;private set;}
     internal static event Action? SupportChanged;
     internal static string SourceStatus=>DesktopBackgroundSource.ActiveStreams>0?(DesktopBackgroundSource.Failure is null?"live":"partial"):DesktopBackgroundSource.Failure??"wallpaper";
+#if PERFORMANCE_PROBE
+    internal static void RequestValidationFrame()
+    {
+        foreach(var weak in ActiveScenes)if(weak.TryGetTarget(out var scene))scene.Queue();
+    }
+#endif
     static GlassScene(){DesktopBackgroundSource.StatusChanged+=()=>SupportChanged?.Invoke();}
     internal static void NotifyWallpaperChanged()
     {
@@ -93,7 +99,7 @@ public static class GlassScene
         private bool _enabled,_dark,_color,_queued,_closed,_loadingWallpaper,_wallpaperAttempted;
         private int _version,_pixelWidth,_pixelHeight;
         private int _modeVersion;
-        private float _colorValue,_darkValue;
+        private float _colorValue;
         private bool _hasRenderedFrame,_animateReveal;
 #if PERFORMANCE_PROBE
         private long _lastExport;
@@ -133,7 +139,7 @@ public static class GlassScene
         {
             var wasEnabled=_enabled;
             var changed=_enabled!=enabled||_color!=color||_dark!=dark;
-            var modeChanged=_color!=color||_dark!=dark;
+            var modeChanged=_color!=color;
             _enabled=enabled;_color=color;_dark=dark;
             if(!enabled)
             {
@@ -148,20 +154,20 @@ public static class GlassScene
             ++_version;
             _animateReveal=animate;
             if(!wasEnabled||!animate||!Motion.Enabled)
-            {++_modeVersion;_colorValue=color?1:0;_darkValue=dark?1:0;}
-            else if(modeChanged)_=TransitionMode(++_modeVersion,_colorValue,_darkValue,color?1:0,dark?1:0);
+            {++_modeVersion;_colorValue=color?1:0;}
+            else if(modeChanged)_=TransitionMode(++_modeVersion,_colorValue,color?1:0);
             if(!_root.Children.Contains(_host)){_host.Visibility=Visibility.Collapsed;_root.Children.Insert(0,_host);}
             if(_hasRenderedFrame){Motion.SetVisible(_host,true,MotionProfile.Backdrop,0);if(!animate)Motion.Settle(_host);}
             SynchronizeSources();Queue();
         }
-        private async Task TransitionMode(int version,float fromColor,float fromDark,float toColor,float toDark)
+        private async Task TransitionMode(int version,float fromColor,float toColor)
         {
             var started=System.Diagnostics.Stopwatch.GetTimestamp();
             while(version==_modeVersion&&_enabled&&!_closed)
             {
                 var progress=Motion.Enabled?Math.Min(1,System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds/MotionProfile.Backdrop):1;
                 var eased=(float)(1-Math.Pow(1-progress,3));
-                _colorValue=fromColor+(toColor-fromColor)*eased;_darkValue=fromDark+(toDark-fromDark)*eased;
+                _colorValue=fromColor+(toColor-fromColor)*eased;
                 Queue();if(progress>=1)return;
                 // A bounded material-parameter transition only; no layout,
                 // capture restart, idle ticker, or UI frame-rate restriction.
@@ -186,7 +192,7 @@ public static class GlassScene
         private void WindowChanged(AppWindow window,AppWindowChangedEventArgs args)
         {
             if(!_enabled)return;
-            if(!Visible){++_modeVersion;_colorValue=_color?1:0;_darkValue=_dark?1:0;}
+            if(!Visible){++_modeVersion;_colorValue=_color?1:0;}
             SynchronizeSources();
             if(Visible)Queue();
         }
@@ -297,7 +303,7 @@ public static class GlassScene
                 _shader!.Source1=image;
                 _shader.Properties["SampleMap"]=new Vector4(client.Left-bounds.Left,client.Top-bounds.Top,sx,sy);
                 _shader.Properties["DesktopOrigin"]=new Vector2(client.Left,client.Top);
-                _shader.Properties["Tuning"]=new Vector4(1,5.5f*(float)scale,_darkValue,_colorValue);
+                _shader.Properties["Tuning"]=new Vector4(1,5.5f*(float)scale,0,_colorValue);
                 drawing.DrawImage(_shader,region,region);
                 rendered=true;
 #if PERFORMANCE_PROBE

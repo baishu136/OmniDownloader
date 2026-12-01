@@ -35,6 +35,7 @@ if a.live_materials:
     env['OMNI_LIVE_MATERIAL_QA']='1'
     env['OMNI_HALFTONE_OUTPUT_FRAMES']=str(out)+'-processed'
     if a.visual_case=='video':env['OMNI_LIVE_VIDEO_QA']='1'
+    if a.visual_case=='gradients':env.update(OMNI_LIVE_GRADIENT_QA='1',OMNI_LIVE_GRADIENT_ONLY='1')
     if a.visual_case=='lifecycle':env['OMNI_LIVE_LIFECYCLE_ONLY']='1'
     if a.visual_case=='soak':env.update(OMNI_LIVE_LIFECYCLE_ONLY='1',OMNI_LIVE_VISIBILITY_DELAY_MS='30000')
 env['OMNI_WINDOW_CONTRAST']='0' if a.record else '1'
@@ -91,6 +92,15 @@ try:
         observer_env['OMNI_CAPTURE_VIDEO_DIR']=str(video_dir)
     else:observer_env.pop('OMNI_CAPTURE_VIDEO_DIR',None)
     observer=subprocess.Popen([str(capture),str(data['hwnd']),str(data['pid']),str(out)+'-capture',str(out)+'-capture-stop'],stdout=subprocess.PIPE,stderr=subprocess.PIPE,env=observer_env)
+    if a.live_materials:
+        # The strict observer will not photograph a client obscured by another
+        # foreground process. Focus only our verified HWND over its owned
+        # fixture; keep all ownership/overlap checks in the observer intact.
+        for _ in range(100):
+            if pathlib.Path(str(out)+'-capture-armed.json').exists():break
+            if observer.poll() is not None:break
+            time.sleep(.02)
+        pathlib.Path(str(out)+'-capture-fixture-command.txt').write_text('focus')
     if a.visual and data.get('sceneHwnd'):
         # Activate only this test's same-PID pattern window so the in-app probe
         # can start. Never send input or capture an unrelated foreground app.

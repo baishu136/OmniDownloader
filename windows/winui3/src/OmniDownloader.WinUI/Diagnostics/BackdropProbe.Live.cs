@@ -16,6 +16,34 @@ internal static partial class BackdropProbe
         var vm=_window.Vm;var services=AppServices.Current;
         vm.SettingsVm.HalftoneCaptureAuthorized=true;
         vm.NavigateTo("home");await Task.Delay(350);
+        if(Environment.GetEnvironmentVariable("OMNI_LIVE_GRADIENT_QA")=="1")
+        {
+            foreach(var pattern in new[]{"bw","color"})foreach(var theme in new[]{"light","dark"})foreach(var style in new[]{"halftone","halftone_color"})
+            {
+                vm.SettingsVm.SelectedTheme=theme;Select(style);GlassScene.RefreshCapturePermission();_window.Activate();
+                var start=DateTime.UtcNow.Ticks;
+                File.WriteAllText(_output+"-capture-fixture-command.txt","gradient-"+pattern);
+                await Task.Delay(1000);
+                // Observe the fully settled material, rather than the first
+                // source frame arriving near the end of a mode transition.
+                GlassScene.RequestValidationFrame();await Task.Delay(200);
+                Checks["gradientLive/"+pattern+"/"+theme+"/"+style]=DesktopBackgroundSource.ActiveStreams==1;
+                var end=DateTime.UtcNow.Ticks;
+                DesktopBackgroundSource.FreezeForVisualValidation();await Task.Delay(100);
+                await Screenshot("gradient-"+pattern+"-"+theme+"-"+style);
+                var bounds=DesktopBackgroundSource.ClientBounds(WinRT.Interop.WindowNative.GetWindowHandle(_window));
+                Materials.Add(new{pattern,theme,style,startTicks=start,endTicks=end,client=new{left=bounds.Left,top=bounds.Top,right=bounds.Right,bottom=bounds.Bottom},capture=DesktopBackgroundSource.DiagnosticState()});
+            }
+            foreach(var theme in new[]{"light","dark"})
+            {
+                vm.SettingsVm.SelectedTheme=theme;Select("aero");
+                File.WriteAllText(_output+"-capture-fixture-command.txt","gradient-bw");await Task.Delay(700);
+                Checks["liquidNoCapture/"+theme]=DesktopBackgroundSource.ActiveStreams==0;
+                await Screenshot("glass-neutral-"+theme);
+            }
+            File.WriteAllText(_output+"-capture-fixture-command.txt","static");await Task.Delay(400);
+            if(Environment.GetEnvironmentVariable("OMNI_LIVE_GRADIENT_ONLY")=="1")return;
+        }
         if(Environment.GetEnvironmentVariable("OMNI_LIVE_LIFECYCLE_ONLY")!="1")foreach(var theme in new[]{"light","dark"})
         {
             vm.SettingsVm.SelectedTheme=theme;

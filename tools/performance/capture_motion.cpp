@@ -73,6 +73,20 @@ static LRESULT CALLBACK FixtureProc(HWND window,UINT message,WPARAM w,LPARAM l) 
     if(message==WM_PAINT){
         if(auto video=(IMFPMediaPlayer*)GetPropW(window,L"OmniFixtureVideo")){PAINTSTRUCT paint{};BeginPaint(window,&paint);EndPaint(window,&paint);video->UpdateVideo();return 0;}
         PAINTSTRUCT paint{};auto dc=BeginPaint(window,&paint);RECT bounds{};GetClientRect(window,&bounds);
+        if(auto gradient=(INT_PTR)GetPropW(window,L"OmniFixtureGradient")) {
+            auto target=(HWND)GetPropW(window,L"OmniFixtureTarget");RECT client{};GetClientRect(target,&client);
+            POINT origin{};ClientToScreen(target,&origin);ScreenToClient(window,&origin);
+            auto first=origin.x+64;auto span=std::max(1L,client.right-128);
+            for(int x=0;x<bounds.right;x++) {
+                auto v=std::clamp(MulDiv(x-first,255,span),0,255);
+                for(int band=0;band<4;band++) {
+                    auto color=gradient==1||band==0?RGB(v,v,v):band==1?RGB(v,v*v/255,v/5):band==2?RGB(v*15/100,v,v*65/100):RGB(v*35/100,v/4,v);
+                    RECT strip{x,bounds.bottom*band/4,x+1,bounds.bottom*(band+1)/4};
+                    SetDCBrushColor(dc,color);FillRect(dc,&strip,(HBRUSH)GetStockObject(DC_BRUSH));
+                }
+            }
+            EndPaint(window,&paint);return 0;
+        }
         COLORREF colors[]={RGB(38,89,142),RGB(168,103,72),RGB(64,128,104),RGB(171,157,112)};
         int shift=GetPropW(window,L"OmniFixtureDynamic")?(int)((GetTickCount64()/15)%240):0;
         bool black=GetPropW(window,L"OmniFixtureBlack")!=nullptr;
@@ -95,6 +109,7 @@ static HWND CreateOwnedFixture(HWND target) {
     auto window=CreateWindowExW(WS_EX_NOACTIVATE|WS_EX_TOOLWINDOW,type.lpszClassName,L"Omni capture fixture",WS_POPUP,r.left,r.top,r.right-r.left,r.bottom-r.top,nullptr,nullptr,type.hInstance,nullptr);
     if(!window)throw std::runtime_error("Own fixture creation failed");
     SetPropW(window,L"OmniCaptureOwnedFixture",(HANDLE)(uintptr_t)GetCurrentProcessId());
+    SetPropW(window,L"OmniFixtureTarget",target);
     SetWindowPos(window,target,r.left,r.top,r.right-r.left,r.bottom-r.top,SWP_NOACTIVATE|SWP_SHOWWINDOW);UpdateWindow(window);return window;
 }
 static ScenePixels ReadOwnedScene(HWND target, HWND underlay, DWORD pid) {
@@ -196,6 +211,8 @@ int wmain(int argc, wchar_t** argv) {
                 if(fixture.window&&std::filesystem::exists(command)) {
                     std::ifstream input(command);std::string mode;std::getline(input,mode);input.close();std::filesystem::remove(command);
                     if(mode=="black")SetPropW(fixture.window,L"OmniFixtureBlack",(HANDLE)1);else RemovePropW(fixture.window,L"OmniFixtureBlack");
+                    if(mode=="gradient-bw"||mode=="gradient-color")SetPropW(fixture.window,L"OmniFixtureGradient",(HANDLE)(INT_PTR)(mode=="gradient-bw"?1:2));
+                    else if(mode!="focus")RemovePropW(fixture.window,L"OmniFixtureGradient");
                     if(mode!="video"&&video){RemovePropW(videoWindow,L"OmniFixtureVideo");video->Shutdown();video=nullptr;DestroyWindow(videoWindow);videoWindow=nullptr;}
                     if(mode=="focus") {
                         SetWindowPos(hwnd,HWND_TOP,0,0,0,0,SWP_NOMOVE|SWP_NOSIZE|SWP_SHOWWINDOW);

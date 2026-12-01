@@ -1014,7 +1014,9 @@ public static partial class NativeShellHelper
 
                 if (OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22000))
                 {
-                    uint borderColorRef = isDark ? (pureBlackDark ? 0x00181818u : 0x0032343Cu) : 0xFFFFFFFFu;
+                    uint borderColorRef = isDark
+                        ? (pureBlackDark ? 0x00181818u : appliedKind == EffectiveBackdropKind.Aero ? 0x00323232u : 0x0032343Cu)
+                        : 0xFFFFFFFFu;
                     _ = DwmSetWindowAttribute(hwnd, DwmwaBorderColor, ref borderColorRef, sizeof(uint));
                 }
                 else if (enableBackdrop)
