@@ -19,6 +19,7 @@ internal sealed class InitialBackdropCover : IDisposable
     [DllImport("OmniGraphics.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
     private static extern int OmniCreateCompositionImage(IntPtr compositor, IntPtr canvasDevice, string path, int size, out IntPtr surface, out IntPtr graphics);
     private readonly Window _window;
+    private readonly Microsoft.UI.Xaml.Media.SystemBackdrop? _owner;
     private readonly ICompositionSupportsSystemBackdrop _target;
     private Wuc.Compositor? _compositor;
     private Wuc.CompositionBrush? _original, _cover;
@@ -43,6 +44,7 @@ internal sealed class InitialBackdropCover : IDisposable
     internal InitialBackdropCover(Window window, Color color, bool icon)
     {
         _window = window;
+        _owner = window.SystemBackdrop;
         // WinUI may connect the material to a ContentExternalBackdropLink rather
         // than Window's legacy backdrop target. Cover and restore that same link.
         _target = (window.SystemBackdrop as SafeSystemBackdropBase)?.ConnectedTarget
@@ -95,9 +97,10 @@ internal sealed class InitialBackdropCover : IDisposable
     private void KeepCover()
     {
         if (_disposed || _cover is null) return;
+        if (!ReferenceEquals(_window.SystemBackdrop, _owner)) { Dispose(); return; }
         var current = _target.SystemBackdrop;
         if (current is not null && !SameObject(current, _cover)) _original = current;
-        _target.SystemBackdrop = _cover;
+        if (current is null || !SameObject(current, _cover)) _target.SystemBackdrop = _cover;
     }
     private static bool SameObject(Wuc.CompositionBrush left, Wuc.CompositionBrush right)
     {
@@ -120,8 +123,12 @@ internal sealed class InitialBackdropCover : IDisposable
         Microsoft.UI.Xaml.Media.CompositionTarget.Rendering -= Rendering;
         try
         {
-            if (_cover is not null) _target.SystemBackdrop = _resume is null ? _original : null;
-            _resume?.Invoke();
+            if (ReferenceEquals(_window.SystemBackdrop, _owner))
+            {
+                if (_cover is not null && _target.SystemBackdrop is { } current && SameObject(current, _cover))
+                    _target.SystemBackdrop = _resume is null ? _original : null;
+                _resume?.Invoke();
+            }
         }
         catch (COMException) { }
         _resume = null;

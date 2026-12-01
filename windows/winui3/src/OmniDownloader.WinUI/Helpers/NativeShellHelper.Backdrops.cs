@@ -239,7 +239,7 @@ public static partial class NativeShellHelper
                 else apply(true);
                 return;
             }
-            _version++; _requestedKey = key; _pending = apply;
+            var version = ++_version; _requestedKey = key; _pending = apply;
             if (_mask is null)
             {
                 _root = root;
@@ -252,7 +252,7 @@ public static partial class NativeShellHelper
             else if (_mask.Background is Microsoft.UI.Xaml.Media.SolidColorBrush brush) Motion.AnimateColor(brush, surface, true, 80);
             // A thin neutral bridge hides controller handover without filling the
             // window with a flat color. The actual glass remains visible throughout.
-            Animate(.24f, 80, () => _ = ApplyCoveredAsync(_version));
+            Animate(.24f, 80, () => _ = ApplyCoveredAsync(version));
         }
 
         private async Task ApplyCoveredAsync(int version)
@@ -285,9 +285,10 @@ public static partial class NativeShellHelper
         {
             CancelBatch();
             if (_visual is null) { complete(); return; }
+            var version = _version;
             var batch = _visual.Compositor.CreateScopedBatch(CompositionBatchTypes.Animation);
             _batch = batch;
-            _completion = (_, _) => { if (ReferenceEquals(_batch, batch)) { CancelBatch(); complete(); } };
+            _completion = (_, _) => { if (version == _version && !_closed && ReferenceEquals(_batch, batch)) { CancelBatch(); complete(); } };
             batch.Completed += _completion;
             using var animation = Motion.ScalarTransition(_visual, opacity, duration);
             _visual.StartAnimation("Opacity", animation); batch.End();

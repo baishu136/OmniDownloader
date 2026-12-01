@@ -9,7 +9,8 @@ namespace OmniDownloader.WinUI.Helpers;
 // readback, serialization or image encoding in the live material path.
 internal sealed class GpuBackgroundDifference : SafeHandleZeroOrMinusOneIsInvalid
 {
-    private static readonly Lazy<byte[]> Code=new(()=>File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory,"Assets/Shaders/BackgroundDifference.bin")));
+    private static byte[]? _code;
+    private static byte[] Code => _code ??= File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory,"Assets/Shaders/BackgroundDifference.bin"));
     [DllImport("OmniGraphics.dll",ExactSpelling=true)]private static extern int OmniCreateDifference(IntPtr device,IntPtr current,IntPtr previous,byte[] code,int size,out IntPtr result);
     [DllImport("OmniGraphics.dll",ExactSpelling=true)]private static extern int OmniBeginDifference(GpuBackgroundDifference value,uint[]? regions,int count);
     [DllImport("OmniGraphics.dll",ExactSpelling=true)]private static extern int OmniPollDifference(GpuBackgroundDifference value,out uint changed);
@@ -17,7 +18,7 @@ internal sealed class GpuBackgroundDifference : SafeHandleZeroOrMinusOneIsInvali
     private static IntPtr Pointer(object value)=>((IWinRTObject)value).NativeObject.ThisPtr;
     internal GpuBackgroundDifference(CanvasDevice device,CanvasRenderTarget current,CanvasRenderTarget previous):base(true)
     {
-        var code=Code.Value;
+        var code=Code;
         Marshal.ThrowExceptionForHR(OmniCreateDifference(Pointer(device),Pointer(current),Pointer(previous),code,code.Length,out var value));SetHandle(value);
         GC.KeepAlive(current);GC.KeepAlive(previous);GC.KeepAlive(device);
     }

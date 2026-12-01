@@ -37,8 +37,40 @@ internal sealed class DesktopBackgroundSource : IDisposable
     private static readonly Dictionary<IntPtr,uint> Excluded=new();
     private static long _exclusionsChanged;
     // Created/accessed only on the app dispatcher, never from FrameArrived.
-    internal static CanvasDevice Device => _device??=new CanvasDevice();
+    internal static CanvasDevice Device => _device ??= CreateDevice();
     private static CanvasDevice? _device;
+    private static DispatcherQueue? _deviceDispatcher;
+    internal static event Action? DeviceReset;
+    private static CanvasDevice CreateDevice()
+    {
+        _deviceDispatcher = DispatcherQueue.GetForCurrentThread();
+        var device = new CanvasDevice();
+        device.DeviceLost += DeviceLost;
+        return device;
+    }
+    private static void DeviceLost(CanvasDevice sender, object args)
+    {
+        _deviceDispatcher?.TryEnqueue(() =>
+        {
+            if (!ReferenceEquals(_device, sender)) return;
+            _device = null;
+            sender.DeviceLost -= DeviceLost;
+            foreach (var source in Sources.Values.ToArray()) source.Dispose();
+            // Recreate resources once for this actual device notification, not
+            // with a timer/retry loop. Every window drops its old-device views.
+            DeviceReset?.Invoke();
+            sender.Dispose();
+        });
+    }
+    internal static bool ReportDeviceLost(Exception error)
+    {
+        try
+        {
+            if (_device?.IsDeviceLost(error.HResult) == true) { _device.RaiseDeviceLost(); return true; }
+        }
+        catch { }
+        return false;
+    }
     private readonly DispatcherQueue _dispatcher;
     private readonly IntPtr _monitor;
     private readonly Dictionary<IntPtr,Action> _listeners=new();
@@ -84,6 +116,12 @@ internal sealed class DesktopBackgroundSource : IDisposable
     internal static long UnchangedFrames {get;private set;}
     internal static long InitialUnchangedFramesPresented {get;private set;}
 #if PERFORMANCE_PROBE
+    internal static void SimulateDeviceNotification()
+    {
+        // Exercise the normal resource-owner teardown notification without
+        // claiming a hardware reset or calling RaiseDeviceLost on a healthy GPU.
+        if (_device is { } device) DeviceLost(device, new object());
+    }
     private string? _diagnosticFailure;
     internal static object DiagnosticState()=>new{active=ActiveStreams,processed=ProcessedFrames,changed=ChangedFrames,unchanged=UnchangedFrames,sources=Sources.Values.Select(source=>new{source._queued,source._processing,source._stopped,source._ready,source.FailureReason,source._diagnosticFailure,width=source._width,interval=source._interval,lastProcessedMs=Stopwatch.GetElapsedTime(source._lastFrame).TotalMilliseconds,deviceReason=_device?.GetDeviceLostReason()}).ToArray()};
     // Freeze only after stopping every capture session. Display affinity is
@@ -308,6 +346,7 @@ internal sealed class DesktopBackgroundSource : IDisposable
     }
     private void Fail(Exception error)
     {
+        ReportDeviceLost(error);
         if(error is not NotSupportedException || error.Message is not ("capture_not_authorized" or "capture_not_supported" or "capture_environment_restricted"))
             Services.AppServices.WriteCrashLog("DesktopBackground",error);
 #if PERFORMANCE_PROBE

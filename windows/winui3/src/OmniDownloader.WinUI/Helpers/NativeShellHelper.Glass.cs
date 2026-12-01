@@ -38,6 +38,17 @@ public static partial class NativeShellHelper
         finally { if (region != IntPtr.Zero) DeleteObject(region); }
     }
 
+    internal static void ResetNativeBackdropState(IntPtr hwnd)
+    {
+        bool transparent;
+        lock (SubclassLock) transparent = TransparentWindows.Contains(hwnd);
+        if (HasGhostAero(hwnd)) SetGhostAero(hwnd, false);
+        if (!transparent) return;
+        SetTransparentComposition(hwnd, false);
+        var margins = new DwmMargins();
+        Marshal.ThrowExceptionForHR(DwmExtendFrameIntoClientArea(hwnd, ref margins));
+    }
+
     private static void ClearTransparentClient(IntPtr hwnd, IntPtr dc)
     {
         if (dc != IntPtr.Zero && GetClientRect(hwnd, out var rect)) FillRect(dc, ref rect, GetStockObject(4));

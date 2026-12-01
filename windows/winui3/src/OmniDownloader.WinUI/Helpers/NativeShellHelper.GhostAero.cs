@@ -5,6 +5,10 @@ namespace OmniDownloader.WinUI.Helpers;
 public static partial class NativeShellHelper
 {
     private static readonly HashSet<IntPtr> GhostAeroWindows = new();
+    internal static bool HasGhostAero(IntPtr hwnd)
+    {
+        lock (SubclassLock) return GhostAeroWindows.Contains(hwnd);
+    }
     [StructLayout(LayoutKind.Sequential)]
     private struct GhostAccentPolicy
     {

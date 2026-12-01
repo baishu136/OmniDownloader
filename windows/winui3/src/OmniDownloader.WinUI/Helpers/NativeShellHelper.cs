@@ -303,6 +303,29 @@ public static partial class NativeShellHelper
         public string StyleKey { get; set; } = string.Empty;
         public bool IsDark { get; set; }
         public long Epoch { get; set; }
+        public string? FailureReason { get; set; }
+    }
+
+    private static bool BackdropBindingValid(Window window, EffectiveBackdropKind kind)
+    {
+        if (kind is EffectiveBackdropKind.Solid or EffectiveBackdropKind.MonochromeHalftone)
+            return window.SystemBackdrop is null;
+        return window.SystemBackdrop switch
+        {
+            SafeSystemBackdropBase system => system.EnsureCurrentBinding(),
+            TransparentGlassBackdrop glass => glass.EnsureCurrentBinding(),
+            _ => kind == EffectiveBackdropKind.NativeOriginal && !IsMicaSupportedSafe() && !IsAcrylicSupportedSafe()
+        };
+    }
+
+    private static void ReplaceWindowBackdrop(Window window, SystemBackdrop? next)
+    {
+        if (ReferenceEquals(window.SystemBackdrop, next)) return;
+        // Disconnect the previous target/controller before connecting another
+        // owner to the same WinUI backdrop link or changing the HWND policy.
+        if (window.SystemBackdrop is not null) window.SystemBackdrop = null;
+        ResetNativeBackdropState(WindowNative.GetWindowHandle(window));
+        if (next is not null) window.SystemBackdrop = next;
     }
 
     private static HttpClient CreateImageHttpClient()
@@ -415,7 +438,7 @@ public static partial class NativeShellHelper
         if (AppliedWindowBackdrops.TryGetValue(window, out var current)
             && current.Kind == kind
             && string.Equals(current.StyleKey, styleKey, StringComparison.Ordinal)
-            && current.IsDark == isDark)
+            && current.IsDark == isDark && BackdropBindingValid(window, kind))
         {
             return (kind, styleKey, surfaceBase, false);
         }
@@ -429,48 +452,48 @@ public static partial class NativeShellHelper
                     // 完整还原加入 Ghost 背景之前的系统原生参数（Win11 原生 Mica Base / Win10 原生 DesktopAcrylic），并经安全包装层兜底主题切换异常
                     if (micaSupported)
                     {
-                        if (window.SystemBackdrop is not SafeMicaBackdrop origMica || !origMica.MatchesKind(MicaKind.Base))
+                        if (window.SystemBackdrop is not SafeMicaBackdrop origMica || (!origMica.MatchesKind(MicaKind.Base) || !origMica.EnsureCurrentBinding()))
                         {
                             replacedInstance = true;
-                            window.SystemBackdrop = new SafeMicaBackdrop(MicaKind.Base);
+                            ReplaceWindowBackdrop(window, new SafeMicaBackdrop(MicaKind.Base));
                         }
                     }
                     else if (acrylicSupported)
                     {
-                        if (window.SystemBackdrop is not ConfigurableAcrylicBackdrop origAcrylic || !origAcrylic.MatchesConfiguration(DesktopAcrylicKind.Default, isNativeDefault: true))
+                        if (window.SystemBackdrop is not ConfigurableAcrylicBackdrop origAcrylic || (!origAcrylic.MatchesConfiguration(DesktopAcrylicKind.Default, isNativeDefault: true) || !origAcrylic.EnsureCurrentBinding()))
                         {
                             replacedInstance = true;
-                            window.SystemBackdrop = ConfigurableAcrylicBackdrop.CreateNativeDefault();
+                            ReplaceWindowBackdrop(window, ConfigurableAcrylicBackdrop.CreateNativeDefault());
                         }
                     }
                     else
                     {
                         replacedInstance = window.SystemBackdrop is not null;
-                        window.SystemBackdrop = null;
+                        ReplaceWindowBackdrop(window, null);
                     }
                     break;
 
                 case EffectiveBackdropKind.MicaBase:
-                    if (window.SystemBackdrop is not SafeMicaBackdrop mb || !mb.MatchesKind(MicaKind.Base))
+                    if (window.SystemBackdrop is not SafeMicaBackdrop mb || (!mb.MatchesKind(MicaKind.Base) || !mb.EnsureCurrentBinding()))
                     {
                         replacedInstance = true;
-                        window.SystemBackdrop = new SafeMicaBackdrop(MicaKind.Base);
+                        ReplaceWindowBackdrop(window, new SafeMicaBackdrop(MicaKind.Base));
                     }
                     break;
 
                 case EffectiveBackdropKind.MicaAlt:
-                    if (window.SystemBackdrop is not SafeMicaBackdrop mba || !mba.MatchesKind(MicaKind.BaseAlt))
+                    if (window.SystemBackdrop is not SafeMicaBackdrop mba || (!mba.MatchesKind(MicaKind.BaseAlt) || !mba.EnsureCurrentBinding()))
                     {
                         replacedInstance = true;
-                        window.SystemBackdrop = new SafeMicaBackdrop(MicaKind.BaseAlt);
+                        ReplaceWindowBackdrop(window, new SafeMicaBackdrop(MicaKind.BaseAlt));
                     }
                     break;
 
                 case EffectiveBackdropKind.Aero:
-                    if (window.SystemBackdrop is not TransparentGlassBackdrop)
+                    if (window.SystemBackdrop is not TransparentGlassBackdrop glass || !glass.EnsureCurrentBinding())
                     {
                         replacedInstance = true;
-                        window.SystemBackdrop = new TransparentGlassBackdrop();
+                        ReplaceWindowBackdrop(window, new TransparentGlassBackdrop());
                     }
                     break;
 
@@ -478,30 +501,32 @@ public static partial class NativeShellHelper
                     // Paper is a fully opaque XAML/Composition output, not a
                     // transparent glass controller. Sampling is a separate input.
                     replacedInstance = window.SystemBackdrop is not null;
-                    window.SystemBackdrop = null;
+                    ReplaceWindowBackdrop(window, null);
                     break;
 
                 case EffectiveBackdropKind.Acrylic:
                 {
                     var (tint, tintOp, lumOp, fallback) = ResolveAcrylicParams(kind, styleKey, isDark);
-                    if (window.SystemBackdrop is ConfigurableAcrylicBackdrop acr && acr.TryUpdateCustomConfiguration(DesktopAcrylicKind.Thin, tint, tintOp, lumOp, fallback))
+                    if (window.SystemBackdrop is ConfigurableAcrylicBackdrop acr && acr.EnsureCurrentBinding() && acr.TryUpdateCustomConfiguration(DesktopAcrylicKind.Thin, tint, tintOp, lumOp, fallback))
                     {
                         // Existing custom controller updated in place.
                     }
                     else
                     {
                         replacedInstance = true;
-                        window.SystemBackdrop = new ConfigurableAcrylicBackdrop(DesktopAcrylicKind.Thin, tint, tintOp, lumOp, fallback);
+                        ReplaceWindowBackdrop(window, new ConfigurableAcrylicBackdrop(DesktopAcrylicKind.Thin, tint, tintOp, lumOp, fallback));
                     }
                     break;
                 }
 
                 default:
                     replacedInstance = window.SystemBackdrop is not null;
-                    window.SystemBackdrop = null;
+                    ReplaceWindowBackdrop(window, null);
                     break;
             }
 
+            if (window.SystemBackdrop is SafeSystemBackdropBase { ConnectionFailure: { } failure })
+                throw new InvalidOperationException("Backdrop controller initialization failed", failure);
             AppliedWindowBackdrops.AddOrUpdate(window, new BoxedBackdropState
             {
                 Kind = kind,
@@ -510,15 +535,17 @@ public static partial class NativeShellHelper
                 Epoch = Interlocked.Increment(ref _backdropEpoch)
             });
         }
-        catch
+        catch (Exception error)
         {
+            AppServices.WriteCrashLog("Backdrop.Apply", error);
             try
             {
-                window.SystemBackdrop = null;
+                ReplaceWindowBackdrop(window, null);
                 AppliedWindowBackdrops.AddOrUpdate(window, new BoxedBackdropState
                 {
                     Kind = EffectiveBackdropKind.Solid,
-                    StyleKey = BackdropStyleLogic.SolidKey,
+                    StyleKey = styleKey,
+                    FailureReason = error.GetType().Name,
                     IsDark = isDark,
                     Epoch = Interlocked.Increment(ref _backdropEpoch)
                 });

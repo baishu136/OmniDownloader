@@ -163,11 +163,11 @@ public static class Motion
         catch { if (Targets.TryGetValue(element, out var target)) target.Settle(); element.Opacity = 1; }
     }
 
-    public static void SetVisible(UIElement? element, bool visible, int duration = MotionProfile.Transient, float y = 0)
+    public static void SetVisible(UIElement? element, bool visible, int duration = MotionProfile.Transient, float y = 0, Action? completed = null)
     {
         if (element is null) return;
-        try { Get(element).Fade(visible, duration, new Vector3(0, y, 0), arrival: false); }
-        catch { if (Targets.TryGetValue(element, out var target)) target.Settle(); element.Visibility = visible ? Visibility.Visible : Visibility.Collapsed; element.Opacity = 1; }
+        try { Get(element).Fade(visible, duration, new Vector3(0, y, 0), arrival: false, completed: completed); }
+        catch { if (Targets.TryGetValue(element, out var target)) target.Settle(); element.Visibility = visible ? Visibility.Visible : Visibility.Collapsed; element.Opacity = 1; completed?.Invoke(); }
     }
 
     public static void Move(UIElement element, Vector3 target, bool animate)
@@ -281,6 +281,7 @@ public static class Motion
         private bool _hitTest;
         private Vector3 _destination;
         private bool _prepared;
+        private Action? _settled;
         public bool IsAnimating => _batch is not null || _prepared;
 
         public Target(UIElement element)
@@ -293,6 +294,7 @@ public static class Motion
 
         private void CancelCompletion()
         {
+            _settled = null;
             if (_batch is null) return;
             var batch = _batch; var completion = _completion; _batch = null; _completion = null;
             try { if (completion is not null) batch.Completed -= completion; batch.Dispose(); }
@@ -327,13 +329,13 @@ public static class Motion
             start(); batch.End();
         }
 
-        public void Fade(bool visible, int duration, Vector3 offset, bool arrival, float initialOpacity = 0, int delay = 0)
+        public void Fade(bool visible, int duration, Vector3 offset, bool arrival, float initialOpacity = 0, int delay = 0, Action? completed = null)
         {
-            if (_batch is not null && !_position && _visible == visible) return;
+            if (_batch is not null && !_position && _visible == visible) { _settled = completed; return; }
             var running = _batch is not null;
             _prepared = false;
-            if (!running && !arrival && _visible == visible && (Element.Visibility == Visibility.Visible) == visible && (!visible || _visual.Opacity >= .99f)) return;
-            CancelCompletion(); _position = false; _visible = visible; _destination = Vector3.Zero;
+            if (!running && !arrival && _visible == visible && (Element.Visibility == Visibility.Visible) == visible && (!visible || _visual.Opacity >= .99f)) { completed?.Invoke(); return; }
+            CancelCompletion(); _settled = completed; _position = false; _visible = visible; _destination = Vector3.Zero;
             if (!running) _hitTest = Element.IsHitTestVisible;
             Element.IsHitTestVisible = visible && _hitTest;
             if (!Enabled) { Settle(); return; }
@@ -367,6 +369,7 @@ public static class Motion
 
         public void Settle()
         {
+            var settled = _settled; _settled = null;
             _prepared = false;
             try
             {
@@ -377,6 +380,7 @@ public static class Motion
             }
             catch { /* The compositor can already be closed during window teardown. */ }
             if (!_position) { Element.Visibility = _visible ? Visibility.Visible : Visibility.Collapsed; Element.IsHitTestVisible = _hitTest; }
+            settled?.Invoke();
         }
 
         public void Prepare(float opacity, Vector3 offset)

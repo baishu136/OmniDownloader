@@ -9,7 +9,6 @@ internal static class GlassEnvironment
     private static UISettings? _ui;
     private static AccessibilitySettings? _accessibility;
     private static DispatcherQueue? _dispatcher;
-    private static string? _failure;
     internal static event Action? Changed;
     private static bool _initialized;
     private static bool _highContrast;
@@ -28,7 +27,7 @@ internal static class GlassEnvironment
         _ui = new UISettings(); _accessibility = new AccessibilitySettings();
         _highContrast = _accessibility.HighContrast;
         try { TransparentGlassBackdrop.EnsureDispatcher(); }
-        catch { _failure = "composition_unavailable"; }
+        catch (Exception error) { Failed(error); }
         // WM_SETTINGCHANGE on the existing HWND subclass is the fallback for
         // systems which cannot subscribe to a WinRT preference notification.
         try { _ui.AdvancedEffectsEnabledChanged += (_, _) => Notify(); } catch (COMException) { }
@@ -48,7 +47,6 @@ internal static class GlassEnvironment
 #endif
             if (_highContrast) return "high_contrast";
             if (!_ui!.AdvancedEffectsEnabled) return "transparency_disabled";
-            if (_failure is not null) return _failure;
             if (!OperatingSystem.IsWindowsVersionAtLeast(10, 0, 19041)) return "system_unsupported";
             if (GetSystemMetrics(0x1000) != 0) return "remote_session";
             return DwmIsCompositionEnabled(out var enabled) == 0 && enabled ? null : "composition_unavailable";
@@ -56,9 +54,10 @@ internal static class GlassEnvironment
     }
     internal static void Failed(Exception error)
     {
-        _failure = "composition_unavailable";
+        // Resource/initialization failures belong to the requesting window.
+        // They are not permanent system capability or transparency policies.
+        // A later explicit selection must be allowed to create fresh resources.
         Services.AppServices.WriteCrashLog("TransparentGlass.Attach", error);
-        Notify();
     }
     private static void Notify() => _dispatcher?.TryEnqueue(() => { _highContrast = _accessibility!.HighContrast; Changed?.Invoke(); });
     internal static void NotifySystemChanged() => Notify();

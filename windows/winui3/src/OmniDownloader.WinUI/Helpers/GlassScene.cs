@@ -28,8 +28,9 @@ public static class GlassScene
     private static readonly List<WeakReference<Scene>> ActiveScenes=new();
     private static long _wallpaperNotice;
     private static string? _captureEnvironment;
-    private static readonly Lazy<byte[]> Code=new(()=>File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory,"Assets/Shaders/RealtimeHalftone.bin")));
-    internal static string? FailureReason {get;private set;}
+    private static byte[]? _code;
+    private static byte[] ShaderCode => _code ??= File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory,"Assets/Shaders/RealtimeHalftone.bin"));
+    internal static string? FailureReason => ActiveScenes.Select(weak => weak.TryGetTarget(out var scene) ? scene.Failure : null).FirstOrDefault(value => value is not null);
     internal static event Action? SupportChanged;
     internal static string SourceStatus=>DesktopBackgroundSource.ActiveStreams>0?(DesktopBackgroundSource.Failure is null?"live":"partial"):DesktopBackgroundSource.Failure??"wallpaper";
 #if PERFORMANCE_PROBE
@@ -41,6 +42,10 @@ public static class GlassScene
     static GlassScene()
     {
         DesktopBackgroundSource.StatusChanged+=()=>SupportChanged?.Invoke();
+        DesktopBackgroundSource.DeviceReset += () =>
+        {
+            foreach (var weak in ActiveScenes.ToArray()) if (weak.TryGetTarget(out var scene)) scene.ResetDevice();
+        };
         _captureEnvironment=GlassEnvironment.FallbackReason;
         GlassEnvironment.Changed+=()=>
         {
@@ -93,7 +98,7 @@ public static class GlassScene
     internal static void Apply(Window window, EffectiveBackdropKind kind, bool dark, bool animate)
     {
         if (window.Content is not Grid root) return;
-        var enabled = kind == EffectiveBackdropKind.MonochromeHalftone && FailureReason is null;
+        var enabled = kind == EffectiveBackdropKind.MonochromeHalftone;
         if (!enabled && !Scenes.TryGetValue(root, out _)) return;
         Scenes.GetValue(root, _ => new Scene(window, root)).Set(enabled, animate);
     }
@@ -115,6 +120,7 @@ public static class GlassScene
         private string? _environment;
         private int _version,_pixelWidth,_pixelHeight;
         private bool _hasRenderedFrame,_animateReveal;
+        internal string? Failure { get; private set; }
 #if PERFORMANCE_PROBE
         private long _lastExport;
         private bool _exporting;
@@ -157,21 +163,20 @@ public static class GlassScene
             if(!enabled)
             {
                 DetachSources();
-                if(!changed)return;
+                if(!changed && !_root.Children.Contains(_host))return;
                 var version=++_version;
-                Motion.SetVisible(_host,false,320,0);
-                _=ReleaseAfterFade(version,animate&&Motion.Enabled);
+                Motion.SetVisible(_host,false,MotionProfile.Backdrop,0, () => ReleaseAfterFade(version));
+                if (!animate || !Motion.Enabled) Motion.Settle(_host);
                 return;
             }
-            if(!wasEnabled)++_version;
+            if(!wasEnabled) { ++_version; Failure = null; SupportChanged?.Invoke(); }
             _animateReveal=animate;
             if(!_root.Children.Contains(_host)){_host.Visibility=Visibility.Collapsed;_root.Children.Insert(0,_host);}
             if(_hasRenderedFrame){Motion.SetVisible(_host,true,MotionProfile.Backdrop,0);if(!animate)Motion.Settle(_host);}
             SynchronizeSources();Queue();
         }
-        private async Task ReleaseAfterFade(int version,bool animate)
+        private void ReleaseAfterFade(int version)
         {
-            if(animate)await Task.Delay(330);
             if(_closed||version!=_version||_enabled)return;
             _root.Children.Remove(_host);ReleaseGraphics();
         }
@@ -214,10 +219,15 @@ public static class GlassScene
                 try{Draw();}
                 catch(Exception error)
                 {
-                    FailureReason="shader_unavailable";SupportChanged?.Invoke();
+                    var lost = DesktopBackgroundSource.ReportDeviceLost(error);
+                    Failure = lost ? "device_lost" : "shader_unavailable";
+                    SupportChanged?.Invoke();
                     Services.AppServices.WriteCrashLog("LiveHalftone",error);
-                    DetachSources();_enabled=false;_root.Children.Remove(_host);ReleaseGraphics();
-                    Services.AppServices.Current.MainVm.RaiseThemeChanged();
+                    DetachSources();
+                    // Keep the opaque host/root. A local failure must not expose
+                    // the input or permanently disable another window's scene.
+                    _enabled = lost;
+                    ReleaseGraphics();
                 }
             });
         }
@@ -260,7 +270,7 @@ public static class GlassScene
             if(_graphics is null)
             {
                 _graphics=CanvasComposition.CreateCompositionGraphicsDevice(compositor,DesktopBackgroundSource.Device);
-                _shader=new PixelShaderEffect(Code.Value){Source1Mapping=SamplerCoordinateMapping.Unknown};
+                _shader=new PixelShaderEffect(ShaderCode){Source1Mapping=SamplerCoordinateMapping.Unknown};
                 _sprite=compositor.CreateSpriteVisual();_brush=compositor.CreateSurfaceBrush();_brush.Stretch=CompositionStretch.Fill;_sprite.Brush=_brush;
                 ElementCompositionPreview.SetElementChildVisual(_host,_sprite);
             }
@@ -316,6 +326,13 @@ public static class GlassScene
                 _hasRenderedFrame=true;Motion.SetVisible(_host,true,MotionProfile.Backdrop,0);
                 if(!_animateReveal)Motion.Settle(_host);
             }
+        }
+        internal void ResetDevice()
+        {
+            if (_closed) return;
+            ++_version; DetachSources(); ReleaseGraphics();
+            Failure = null; SupportChanged?.Invoke();
+            if (_enabled) { SynchronizeSources(); Queue(); }
         }
         private void Closed(object sender,WindowEventArgs args)=>Dispose();
         private void ReleaseGraphics()

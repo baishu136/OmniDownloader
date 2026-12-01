@@ -50,6 +50,24 @@ public sealed class TransparentGlassBackdrop : SystemBackdrop
     public bool UsesNativeBlur => IsConnected && _nativeBlur;
     public bool HasSystemSampledEdges => false;
 
+    internal bool EnsureCurrentBinding()
+    {
+        if (_target is null || _brush is null) return false;
+        if (_targetSuspended) return true;
+        try
+        {
+            if (_target.SystemBackdrop is null) _target.SystemBackdrop = _brush;
+            if (!NativeShellHelper.HasGhostAero(_hwnd))
+            {
+                NativeShellHelper.SetTransparentComposition(_hwnd, true);
+                NativeShellHelper.SetGhostAero(_hwnd, true);
+            }
+            _nativeBlur = true;
+            return true;
+        }
+        catch (Exception error) { GlassEnvironment.Failed(error); return false; }
+    }
+
     protected override void OnTargetConnected(ICompositionSupportsSystemBackdrop target, XamlRoot root)
     {
         try

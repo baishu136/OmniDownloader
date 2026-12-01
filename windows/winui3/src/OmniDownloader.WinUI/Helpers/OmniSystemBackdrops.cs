@@ -23,6 +23,8 @@ public abstract class SafeSystemBackdropBase : SystemBackdrop
     private bool _targetSuspended;
     private XamlRoot? _connectedRoot;
     private bool _targetAttached;
+    private bool _hasConnected;
+    internal Exception? ConnectionFailure { get; private set; }
     internal ICompositionSupportsSystemBackdrop? ConnectedTarget => _connectedTarget;
 
     internal void SuspendTarget()
@@ -51,6 +53,29 @@ public abstract class SafeSystemBackdropBase : SystemBackdrop
 
     public bool IsConnected => _controller is not null && _connectedTarget is not null && _targetAttached && !_isDisposing;
 
+    internal bool EnsureCurrentBinding()
+    {
+        if (!_hasConnected) return ConnectionFailure is null; // WinUI connection may still be pending.
+        if (_isDisposing || _controller is null || _connectedTarget is null) return false;
+        if (_targetSuspended) return true; // An owned first-frame cover holds the target.
+        try
+        {
+            if (_targetAttached && _connectedTarget.SystemBackdrop is not null) return true;
+            _controller.RemoveSystemBackdropTarget(_connectedTarget);
+            _targetAttached = false;
+            _configuration = ResolveSafeConfiguration(_connectedTarget, _connectedRoot, _configuration);
+            _controller.SetSystemBackdropConfiguration(_configuration);
+            _targetAttached = _controller.AddSystemBackdropTarget(_connectedTarget);
+            return _targetAttached && _connectedTarget.SystemBackdrop is not null;
+        }
+        catch (Exception error)
+        {
+            ConnectionFailure = error;
+            DetachCurrentController(_connectedTarget);
+            return false;
+        }
+    }
+
     protected abstract ISystemBackdropControllerWithTargets CreateController();
 
     protected virtual void OnControllerAttached(ISystemBackdropControllerWithTargets controller)
@@ -62,23 +87,25 @@ public abstract class SafeSystemBackdropBase : SystemBackdrop
     protected override void OnTargetConnected(ICompositionSupportsSystemBackdrop connectedTarget, XamlRoot xamlRoot)
     {
         base.OnTargetConnected(connectedTarget, xamlRoot);
+        DetachCurrentController(_connectedTarget);
         _isDisposing = false;
+        _hasConnected = true;
+        ConnectionFailure = null;
         _connectedTarget = connectedTarget;
         _connectedRoot = xamlRoot;
 
-        DetachCurrentController(connectedTarget);
-
-        _configuration = ResolveSafeConfiguration(connectedTarget, xamlRoot, existing: null);
-        var controller = CreateController();
-        _controller = controller;
-        OnControllerAttached(controller);
         try
         {
+            _configuration = ResolveSafeConfiguration(connectedTarget, xamlRoot, existing: null);
+            var controller = CreateController();
+            _controller = controller;
+            OnControllerAttached(controller);
             controller.SetSystemBackdropConfiguration(_configuration);
             if (!_targetSuspended) _targetAttached = controller.AddSystemBackdropTarget(connectedTarget);
         }
-        catch
+        catch (Exception error)
         {
+            ConnectionFailure = error;
             DetachCurrentController(connectedTarget);
         }
     }
