@@ -727,8 +727,6 @@ public sealed partial class MainWindow : Window
                 RootGrid.IsLoaded,
                 RootGrid.ActualTheme == ElementTheme.Dark);
 
-        if (BackdropStyleLogic.NormalizeStyle(AppServices.Current.LocalState.Current.BackdropStyle) == BackdropStyleLogic.MonochromeHalftoneKey)
-            effectiveDark = NativeShellHelper.PreferredThemeDark();
         if (TitleThemeIcon is not null)
         {
             TitleThemeIcon.Glyph = effectiveDark ? "\uE706" : "\uE708";

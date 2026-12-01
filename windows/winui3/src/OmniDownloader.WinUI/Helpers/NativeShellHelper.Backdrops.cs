@@ -16,11 +16,9 @@ public static partial class NativeShellHelper
     private static readonly ConditionalWeakTable<Window, BackdropTransition> BackdropTransitions = new();
     private static readonly List<WeakReference<BackdropTransition>> BackdropTransitionStates = new();
     private static readonly object BackdropTransitionGate = new();
-    private static readonly Dictionary<(ResourceDictionary Dictionary, string Key), (bool Existed, object? Value)> OriginalTransientResources = new();
+    private static readonly ConditionalWeakTable<ResourceDictionary, Dictionary<string, (bool Existed, object? Value)>> OriginalTransientResources = new();
     private static readonly ConditionalWeakTable<Microsoft.UI.Xaml.Controls.Primitives.FlyoutBase, FlyoutMaterialBinding> FlyoutBindings = new();
     private static readonly List<WeakReference<FlyoutMaterialBinding>> TrackedFlyouts = new();
-    private static EffectiveBackdropKind _transientKind;
-    private static bool _transientDark;
 
     public static void ConfigureFlyout(Microsoft.UI.Xaml.Controls.Primitives.FlyoutBase flyout)
         => FlyoutBindings.GetValue(flyout, value => new FlyoutMaterialBinding(value)).Refresh(false);
@@ -37,10 +35,10 @@ public static partial class NativeShellHelper
             !AppliedWindowBackdrops.TryGetValue(owner, out var state) || !BackdropStyleLogic.IsCustom(state.Kind)) return;
         var dark = owner.Content is FrameworkElement { ActualTheme: ElementTheme.Dark };
         var color = state.Kind == EffectiveBackdropKind.Aero
-            ? (dark ? Color.FromArgb(20, 28, 36, 50) : Color.FromArgb(20, 242, 247, 254))
+            ? (dark ? Color.FromArgb(250, 28, 28, 28) : Color.FromArgb(250, 250, 250, 250))
             : (dark ? Color.FromArgb(20, 40, 43, 51) : Color.FromArgb(20, 249, 250, 252));
         if (state.Kind == EffectiveBackdropKind.Acrylic) color.A = 38;
-        if (BackdropStyleLogic.IsHalftone(state.Kind)) color = dark ? Color.FromArgb(255, 36, 36, 36) : Colors.White;
+        if (BackdropStyleLogic.IsHalftone(state.Kind)) color = dark ? Color.FromArgb(255, 32, 32, 32) : Color.FromArgb(255, 245, 245, 245);
         // A dialog may have resolved its framework theme brush before the app's
         // dynamic dictionary update. Apply the owning window's material locally.
         var brush = new Microsoft.UI.Xaml.Media.SolidColorBrush(color);
@@ -63,7 +61,10 @@ public static partial class NativeShellHelper
         }
         public void Refresh(bool animate)
         {
-            var custom = _transientKind == EffectiveBackdropKind.Solid || BackdropStyleLogic.IsCustom(_transientKind);
+            var owner = WindowMaterialPalette.Get(_flyout.Target?.XamlRoot?.Content as FrameworkElement);
+            var kind = owner?.Kind ?? EffectiveBackdropKind.NativeOriginal;
+            var dark = owner?.Dark ?? false;
+            var custom = kind == EffectiveBackdropKind.Solid || BackdropStyleLogic.IsCustom(kind);
             if (custom && _style is null)
             {
                 _brush = new Microsoft.UI.Xaml.Media.SolidColorBrush();
@@ -73,10 +74,10 @@ public static partial class NativeShellHelper
             }
             if (custom)
             {
-                var color = _transientDark ? Color.FromArgb(255, 40, 43, 51) : Color.FromArgb(255, 249, 250, 252);
-                if (_transientKind == EffectiveBackdropKind.Aero) color = _transientDark ? Color.FromArgb(255, 28, 36, 50) : Color.FromArgb(255, 242, 247, 254);
-                if (BackdropStyleLogic.IsCustom(_transientKind)) color.A = _transientKind == EffectiveBackdropKind.Acrylic ? (byte)38 : (byte)20;
-                if (BackdropStyleLogic.IsHalftone(_transientKind)) color = _transientDark ? Color.FromArgb(255, 36, 36, 36) : Colors.White;
+                var color = dark ? Color.FromArgb(255, 40, 43, 51) : Color.FromArgb(255, 249, 250, 252);
+                if (kind == EffectiveBackdropKind.Aero) color = dark ? Color.FromArgb(250, 28, 28, 28) : Color.FromArgb(250, 250, 250, 250);
+                if (kind == EffectiveBackdropKind.Acrylic) color.A = 38;
+                if (BackdropStyleLogic.IsHalftone(kind)) color = dark ? Color.FromArgb(255, 32, 32, 32) : Color.FromArgb(255, 245, 245, 245);
                 Motion.AnimateColor(_brush!, color, animate, 160);
             }
             if (_flyout is MenuFlyout menu) menu.MenuFlyoutPresenterStyle = custom ? _style : _original;
@@ -89,7 +90,6 @@ public static partial class NativeShellHelper
         // Let WinUI's HighContrast theme supply native system menu/dialog ink
         // and surfaces instead of imposing our normal custom solid palette.
         if (GlassEnvironment.HighContrast) kind = EffectiveBackdropKind.NativeOriginal;
-        _transientKind = kind; _transientDark = isDark;
         TrackedFlyouts.RemoveAll(weak => !weak.TryGetTarget(out _));
         foreach (var weak in TrackedFlyouts) if (weak.TryGetTarget(out var binding)) binding.Refresh(animate);
         // Solid stays opaque; custom glass stays light. Default and accessibility
@@ -100,28 +100,28 @@ public static partial class NativeShellHelper
             var dark = theme == "Default";
             var color = kind switch
             {
-                EffectiveBackdropKind.Aero => dark ? Color.FromArgb(255, 28, 36, 50) : Color.FromArgb(255, 242, 247, 254),
+                EffectiveBackdropKind.Aero => dark ? Color.FromArgb(250, 28, 28, 28) : Color.FromArgb(250, 250, 250, 250),
                 EffectiveBackdropKind.Acrylic => dark ? Color.FromArgb(255, 40, 43, 51) : Color.FromArgb(255, 249, 250, 252),
                 _ => dark ? Color.FromArgb(255, 42, 44, 52) : Color.FromArgb(255, 255, 255, 255)
             };
-            if (BackdropStyleLogic.IsCustom(kind)) color.A = kind == EffectiveBackdropKind.Acrylic ? (byte)38 : (byte)20;
-            if (BackdropStyleLogic.IsHalftone(kind)) color = dark ? Color.FromArgb(255, 36, 36, 36) : Colors.White;
+            if (kind == EffectiveBackdropKind.Acrylic) color.A = 38;
+            if (BackdropStyleLogic.IsHalftone(kind)) color = dark ? Color.FromArgb(255, 32, 32, 32) : Color.FromArgb(255, 245, 245, 245);
+            var originals = OriginalTransientResources.GetValue(dict, _ => new());
             foreach (var key in new[] { "FlyoutPresenterBackground", "MenuFlyoutPresenterBackground", "CommandBarFlyoutBackground", "ContentDialogBackground", "ComboBoxDropDownBackground", "AutoSuggestBoxSuggestionsListBackground" })
             {
-                var slot = (dict, key);
                 if (kind != EffectiveBackdropKind.Solid && !BackdropStyleLogic.IsCustom(kind))
                 {
-                    if (OriginalTransientResources.Remove(slot, out var old))
+                    if (originals.Remove(key, out var old))
                     {
                         if (old.Existed) dict[key] = old.Value!;
                         else dict.Remove(key);
                     }
                     continue;
                 }
-                if (!OriginalTransientResources.ContainsKey(slot))
+                if (!originals.ContainsKey(key))
                 {
-                    var exists = dict.TryGetValue(key, out var original);
-                    OriginalTransientResources[slot] = (exists, original);
+                    var exists = dict.Keys.Contains(key); var original = exists ? dict[key] : null;
+                    originals[key] = (exists, original);
                     dict[key] = new Microsoft.UI.Xaml.Media.SolidColorBrush(color);
                 }
                 else if (dict[key] is Microsoft.UI.Xaml.Media.SolidColorBrush brush) Motion.AnimateColor(brush, color, animate, 160);

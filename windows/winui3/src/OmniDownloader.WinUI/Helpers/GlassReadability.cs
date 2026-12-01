@@ -129,6 +129,7 @@ internal static class GlassReadability
     public static void Refresh(DependencyObject root, bool animate = false)
     {
         var mode = GetMode(root);
+        if (mode.Suspended) return; // Do not cache a scan that never ran.
         if (root is FrameworkElement { IsLoaded: true } element && !Scanned.GetValue(element, _ => new()).Add((element.ActualTheme, mode.Custom, mode.Aero))) return;
         Scan(root, animate, context: mode);
     }

@@ -294,7 +294,6 @@ public static partial class NativeShellHelper
     private static SolidColorBrush? _wallpaperMicaBrush;
     private static readonly ConditionalWeakTable<Microsoft.UI.Xaml.Controls.Panel, SolidColorBrush> RootSurfaceBrushes = new();
     private static long _backdropEpoch;
-    private static bool _surfacesInitialized;
     private static readonly ConditionalWeakTable<Window, BoxedBackdropState> AppliedWindowBackdrops = new();
 
     private sealed class BoxedBackdropState
@@ -999,14 +998,6 @@ public static partial class NativeShellHelper
         }
 
         var requestedStyle = BackdropStyleLogic.NormalizeStyle(backdropStyle ?? AppServices.Current.LocalState.Current.BackdropStyle);
-        // Paper uses the existing static light control palette in either app
-        // theme. Keep the user's saved theme, pure-black and accessibility
-        // overrides; there is no per-text or background-dependent ink scheme.
-        if (requestedStyle == BackdropStyleLogic.MonochromeHalftoneKey && !GlassEnvironment.HighContrast && !(isDark && pureBlackDark))
-        {
-            desiredTheme = ElementTheme.Light;
-            isDark = false;
-        }
         ApplyAccentResources(accentColorHex ?? ThemeAccentHelper.SystemKey, glassText: false, dark: isDark);
 
         var hasExtendedChrome = AppWindowTitleBar.IsCustomizationSupported() && window.ExtendsContentIntoTitleBar;
@@ -1033,11 +1024,8 @@ public static partial class NativeShellHelper
         {
             var effectiveBackdrop = backdropStyle ?? AppServices.Current.LocalState.Current.BackdropStyle;
             (appliedKind, appliedStyleKey, surfaceBase, backdropInstanceReplaced) = ApplyWindowBackdrop(window, effectiveBackdrop, isDark, pureBlackDark);
-            if (!_surfacesInitialized || window.AppWindow.IsVisible || !AppServices.Current.MainVm.IsWindowActiveOrVisible)
-            {
-                ApplyBackdropCardResources(appliedKind, isDark, pureBlackDark, animateSurfaces);
-                _surfacesInitialized = true;
-            }
+            WindowMaterialPalette.Apply(root, appliedKind, isDark, animateSurfaces);
+            ApplyBackdropCardResources(root, appliedKind, isDark, pureBlackDark, animateSurfaces);
         }
 
         try
@@ -1050,7 +1038,7 @@ public static partial class NativeShellHelper
 
                 // 顶部边框色彩 (BGR COLORREF = 0x00BBGGRR) 仅供保留原生框线的副窗口回退使用
                 var isSolidBackdrop = window.SystemBackdrop is null;
-                uint topColorRef = BackdropStyleLogic.IsHalftone(appliedKind) ? 0x00FFFFFFu : (isDark && pureBlackDark)
+                uint topColorRef = (isDark && pureBlackDark)
                     ? 0x00000000u
                     : isDark
                         ? (isSolidBackdrop ? 0x00221D1Cu : 0x002C2C2Cu)
@@ -1099,7 +1087,8 @@ public static partial class NativeShellHelper
             }
             else if (BackdropStyleLogic.IsHalftone(appliedKind))
             {
-                targetBrush = new SolidColorBrush(Colors.White);
+                var gray = HalftoneRenderProfile.ForTheme(isDark).Background;
+                targetBrush = new SolidColorBrush(Color.FromArgb(255, gray, gray, gray));
             }
             else if (window.SystemBackdrop is null)
             {
@@ -1178,7 +1167,7 @@ public static partial class NativeShellHelper
         try { return DesktopAcrylicController.IsSupported(); } catch { return false; }
     }
 
-    private static void ApplyBackdropCardResources(EffectiveBackdropKind kind, bool isDark, bool pureBlackDark, bool animate = false)
+    private static void ApplyBackdropCardResources(FrameworkElement root, EffectiveBackdropKind kind, bool isDark, bool pureBlackDark, bool animate = false)
     {
         Color lightSurface, darkSurface, lightBorder, darkBorder;
         if (GlassEnvironment.HighContrast)
@@ -1198,15 +1187,16 @@ public static partial class NativeShellHelper
             switch (kind)
             {
                 case EffectiveBackdropKind.MonochromeHalftone:
-                    lightSurface = darkSurface = Colors.Transparent;
-                    lightBorder = Color.FromArgb(70, 255, 255, 255);
-                    darkBorder = Color.FromArgb(48, 255, 255, 255);
+                    lightSurface = Color.FromArgb(217, 245, 245, 245);
+                    darkSurface = Color.FromArgb(217, 32, 32, 32);
+                    lightBorder = Color.FromArgb(24, 0, 0, 0);
+                    darkBorder = Color.FromArgb(32, 255, 255, 255);
                     break;
                 case EffectiveBackdropKind.Aero:
-                    lightSurface = Colors.Transparent;
-                    lightBorder = Color.FromArgb(17, 0, 0, 0);
-                    darkSurface = Colors.Transparent;
-                    darkBorder = Color.FromArgb(46, 0, 0, 0);
+                    lightSurface = Color.FromArgb(122, 250, 250, 250);
+                    lightBorder = Color.FromArgb(24, 0, 0, 0);
+                    darkSurface = Color.FromArgb(122, 28, 28, 28);
+                    darkBorder = Color.FromArgb(32, 255, 255, 255);
                     break;
 
                 case EffectiveBackdropKind.Acrylic:
@@ -1250,8 +1240,8 @@ public static partial class NativeShellHelper
             }
         }
 
-        var appResources = Application.Current?.Resources;
-        if (appResources is null) return;
+        var appResources = root.Resources;
+        WindowMaterialPalette.Theme(appResources, "Light"); WindowMaterialPalette.Theme(appResources, "Default");
         ApplyTransientSurfaceResources(appResources, kind, isDark, animate);
         UpdateThemeDictBrush(appResources, "Light", "OmniCardSurfaceBrush", lightSurface, animate);
         UpdateThemeDictBrush(appResources, "Light", "OmniCardBorderBrush", lightBorder, animate);
@@ -1265,7 +1255,7 @@ public static partial class NativeShellHelper
         {
             if (rootDict.ThemeDictionaries.TryGetValue(themeKey, out var obj) && obj is ResourceDictionary dict)
             {
-                if (dict.TryGetValue(brushKey, out var val) && val is SolidColorBrush b)
+                if (dict.Keys.Contains(brushKey) && dict.TryGetValue(brushKey, out var val) && val is SolidColorBrush b)
                 {
                     Motion.AnimateColor(b, color, animate, MotionProfile.Backdrop - 80);
                 }
@@ -1316,16 +1306,16 @@ public static partial class NativeShellHelper
                     break;
 
                 case EffectiveBackdropKind.Aero:
-                    // Ghost Fluent StackedWidget: white at 3.14% dark / 50% light.
-                    contentBg = Color.FromArgb(isDark ? (byte)8 : (byte)128, 255, 255, 255);
-                    paneBg = Colors.Transparent;
+                    // Local readability plates: preserve a fully transparent root.
+                    contentBg = isDark ? Color.FromArgb(179, 28, 28, 28) : Color.FromArgb(166, 250, 250, 250);
+                    paneBg = contentBg;
                     contentBorder = Color.FromArgb(isDark ? (byte)46 : (byte)17, 0, 0, 0);
                     break;
 
                 case EffectiveBackdropKind.MonochromeHalftone:
-                    contentBg = Colors.Transparent;
-                    paneBg = Colors.Transparent;
-                    contentBorder = isDark ? Color.FromArgb(56, 255, 255, 255) : Color.FromArgb(48, 0, 0, 0);
+                    contentBg = isDark ? Color.FromArgb(217, 32, 32, 32) : Color.FromArgb(217, 245, 245, 245);
+                    paneBg = contentBg;
+                    contentBorder = isDark ? Color.FromArgb(32, 255, 255, 255) : Color.FromArgb(24, 0, 0, 0);
                     break;
 
                 case EffectiveBackdropKind.Acrylic:
@@ -1375,7 +1365,7 @@ public static partial class NativeShellHelper
 
     private static void UpdateNavResourceBrush(ResourceDictionary resources, string key, Color color, bool animate = false)
     {
-        if (resources.TryGetValue(key, out var val) && val is SolidColorBrush rootBrush)
+        if (resources.Keys.Contains(key) && resources.TryGetValue(key, out var val) && val is SolidColorBrush rootBrush)
         {
             Motion.AnimateColor(rootBrush, color, animate, MotionProfile.Backdrop - 80);
         }
@@ -1383,7 +1373,7 @@ public static partial class NativeShellHelper
         {
             if (resources.ThemeDictionaries.TryGetValue(dictKey, out var obj) &&
                 obj is ResourceDictionary dict &&
-                dict.TryGetValue(key, out var tVal) &&
+                dict.Keys.Contains(key) && dict.TryGetValue(key, out var tVal) &&
                 tVal is SolidColorBrush themeBrush)
             {
                 Motion.AnimateColor(themeBrush, color, animate, MotionProfile.Backdrop - 80);

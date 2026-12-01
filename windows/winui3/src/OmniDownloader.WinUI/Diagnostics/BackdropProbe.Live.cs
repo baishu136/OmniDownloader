@@ -11,7 +11,7 @@ internal static partial class BackdropProbe
 {
     [DllImport("user32.dll",EntryPoint="GetWindowDisplayAffinity")]private static extern bool ReadCaptureAffinity(IntPtr window,out uint value);
     [DllImport("user32.dll",EntryPoint="ShowWindow")]private static extern bool NativeCaptureShow(IntPtr window,int command);
-    private static bool OpaquePaper(Window window) => window.SystemBackdrop is null && window.Content is Microsoft.UI.Xaml.Controls.Grid { Background: Microsoft.UI.Xaml.Media.SolidColorBrush { Color.A:255, Color.R:255, Color.G:255, Color.B:255 } };
+    private static bool OpaqueHalftone(Window window) => window.SystemBackdrop is null && window.Content is Microsoft.UI.Xaml.Controls.Grid { Background: Microsoft.UI.Xaml.Media.SolidColorBrush { Color.A:255 } };
     private static async Task RunLiveMaterialsAsync()
     {
         var vm=_window.Vm;var services=AppServices.Current;
@@ -25,8 +25,8 @@ internal static partial class BackdropProbe
                 // The existing switch bridge hands over the old controller at
                 // its covered compositor commit. Observe that actual handover,
                 // before capture's separate 300 ms exclusion guard can finish.
-                for(var pending=0;pending<40&&!OpaquePaper(_window);pending++)await Task.Delay(10);
-                Checks["paperBeforeCaptureReady/"+pattern+"/"+theme]=OpaquePaper(_window)&&DesktopBackgroundSource.ActiveStreams==0;
+                for(var pending=0;pending<40&&!OpaqueHalftone(_window);pending++)await Task.Delay(10);
+                Checks["paperBeforeCaptureReady/"+pattern+"/"+theme]=OpaqueHalftone(_window)&&DesktopBackgroundSource.ActiveStreams==0;
                 var start=DateTime.UtcNow.Ticks;
                 File.WriteAllText(_output+"-capture-fixture-command.txt","gradient-"+pattern);
                 await Task.Delay(1000);
@@ -38,7 +38,7 @@ internal static partial class BackdropProbe
                 DesktopBackgroundSource.FreezeForVisualValidation();await Task.Delay(100);
                 await Screenshot("gradient-"+pattern+"-"+theme+"-"+style);
                 var bounds=DesktopBackgroundSource.ClientBounds(WinRT.Interop.WindowNative.GetWindowHandle(_window));
-                Materials.Add(new{pattern,theme,style,startTicks=start,endTicks=end,client=new{left=bounds.Left,top=bounds.Top,right=bounds.Right,bottom=bounds.Bottom},capture=DesktopBackgroundSource.DiagnosticState()});
+                Materials.Add(new{pattern,theme,style,startTicks=start,endTicks=end,scale=NativeShellHelper.WindowScale(_window),client=new{left=bounds.Left,top=bounds.Top,right=bounds.Right,bottom=bounds.Bottom},capture=DesktopBackgroundSource.DiagnosticState()});
             }
             foreach(var theme in new[]{"light","dark"})
             {
@@ -104,9 +104,9 @@ internal static partial class BackdropProbe
         Checks["oneSharedStream"]=DesktopBackgroundSource.ActiveStreams==1;
         ReadCaptureAffinity(WinRT.Interop.WindowNative.GetWindowHandle(mini),out var miniAffinity);
         Checks["miniExcluded"]=miniAffinity==0x11;
-        Checks["mainAndMiniOpaquePaper"]=OpaquePaper(_window)&&OpaquePaper(mini);
+        Checks["mainAndMiniOpaquePaper"]=OpaqueHalftone(_window)&&OpaqueHalftone(mini);
         GlassEnvironment.SetDiagnosticFallback("transparency_disabled");await Task.Delay(650);
-        Checks["sharedPolicyStopsBothWindows"]=DesktopBackgroundSource.ActiveStreams==0&&OpaquePaper(_window)&&OpaquePaper(mini);
+        Checks["sharedPolicyStopsBothWindows"]=DesktopBackgroundSource.ActiveStreams==0&&OpaqueHalftone(_window)&&OpaqueHalftone(mini);
         GlassEnvironment.SetDiagnosticFallback(null);await Task.Delay(650);
         Checks["sharedPolicyRestoresOneStream"]=DesktopBackgroundSource.ActiveStreams==1;
         mini.AppWindow.Move(new(_window.AppWindow.Position.X+500,_window.AppWindow.Position.Y+300));
@@ -127,13 +127,13 @@ internal static partial class BackdropProbe
         _window.RestoreFromTrayOrActivate();await Task.Delay(600);
         vm.SettingsVm.HalftoneCaptureAuthorized=false;await Task.Delay(250);
         Checks["permissionOffStops"]=DesktopBackgroundSource.ActiveStreams==0;
-        Checks["permissionOffKeepsPaper"]=OpaquePaper(_window);
+        Checks["permissionOffKeepsPaper"]=OpaqueHalftone(_window);
         File.WriteAllText(_output+"-capture-fixture-command.txt","focus");await Task.Delay(200);
         await Screenshot("live-wallpaper-fallback");
         vm.SettingsVm.HalftoneCaptureAuthorized=true;await Task.Delay(650);
         Checks["permissionOnRestarts"]=DesktopBackgroundSource.ActiveStreams==1;
         GlassEnvironment.SetDiagnosticFallback("transparency_disabled");await Task.Delay(700);
-        Checks["restrictedEnvironmentKeepsPaperWithoutCapture"]=OpaquePaper(_window)&&DesktopBackgroundSource.ActiveStreams==0;
+        Checks["restrictedEnvironmentKeepsPaperWithoutCapture"]=OpaqueHalftone(_window)&&DesktopBackgroundSource.ActiveStreams==0;
         await Screenshot("paper-restricted-fallback");
         GlassEnvironment.SetDiagnosticFallback(null);await Task.Delay(650);
         Checks["environmentRestoreResumesCapture"]=DesktopBackgroundSource.ActiveStreams==1;
@@ -176,7 +176,7 @@ internal static partial class BackdropProbe
                 await Task.Delay(80);DesktopBackgroundSource.FreezeForVisualValidation();await Task.Delay(400);
                 ReadCaptureAffinity(WinRT.Interop.WindowNative.GetWindowHandle(_window),out var pausedAffinity);
                 Checks["pendingStopPreventsDelayedRestart"]=DesktopBackgroundSource.ActiveStreams==0&&pausedAffinity==0;
-                Checks["restorePendingKeepsOpaquePaper"]=OpaquePaper(_window)&&OpaquePaper(mini);
+                Checks["restorePendingKeepsOpaquePaper"]=OpaqueHalftone(_window)&&OpaqueHalftone(mini);
                 await Screenshot("paper-cached-restore");GlassScene.RefreshCapturePermission();
             }
             var visibilityDelay=Environment.GetEnvironmentVariable("OMNI_LIVE_VISIBILITY_DELAY_MS");

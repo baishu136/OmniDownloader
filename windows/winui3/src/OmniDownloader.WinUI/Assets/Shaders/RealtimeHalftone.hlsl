@@ -2,29 +2,24 @@
 #define D2D_INPUT0_COMPLEX
 #define D2D_REQUIRES_SCENE_POSITION
 #include <d2d1effecthelpers.hlsli>
-float4 SampleMap; // window origin relative to monitor in physical px; sample scale
-float DotPitch; // physical desktop dot pitch
-float2 DesktopOrigin; // physical client origin in the shared virtual desktop
-float3 background(float2 desktopPoint){return D2DSampleInputAtPosition(0,(desktopPoint-DesktopOrigin+SampleMap.xy)*SampleMap.zw).rgb;}
+float4 SampleMap; // client origin relative to monitor, source scale
+float4 DotGeometry; // physical pitch, maximum radius, luma exponent, physical AA
+float4 GrayPalette; // paper, shadow dot, highlight dot, global mask opacity
+float MaskGray;
+float2 DesktopOrigin;
 D2D_PS_ENTRY(main)
 {
-    float2 pixel=D2DGetScenePosition().xy;
-    float2 desktop=DesktopOrigin+pixel;
-    float pitch=DotPitch;
-    float2 cell=(floor(desktop/pitch)+.5)*pitch;
-    float3 color=background(cell);
-    float brightness=dot(color,float3(.2126,.7152,.0722));
-    // Source-space Rec.709 luma, independent of the application's theme.
-    // The 3/4 power separates highlights while letting shadows join. A circle
-    // reaches the square cell corners at pitch/sqrt(2); the AA guard removes
-    // the final pinholes only near black, without changing the fixed lattice.
-    float darkness=saturate(1-brightness);
-    float root=sqrt(darkness);
-    float aa=.8;
-    float radius=pitch*.70710678*root*sqrt(root)+aa*smoothstep(.8,1,darkness);
-    float distance=length(desktop-cell);
-    float dots=(1-smoothstep(radius-aa,radius+aa,distance))*saturate(radius/aa);
-    float value=1-dots;
-    // One opaque, uniform pass. No edge conversion band or second sample.
-    return float4(value,value,value,1);
+    float2 desktop=DesktopOrigin+D2DGetScenePosition().xy;
+    float2 cell=(floor(desktop/DotGeometry.x)+.5)*DotGeometry.x;
+    float3 source=D2DSampleInputAtPosition(0,(cell-DesktopOrigin+SampleMap.xy)*SampleMap.zw).rgb;
+    float brightness=saturate(dot(source,float3(.2126,.7152,.0722)));
+    float radius=DotGeometry.y*pow(saturate(1-brightness),DotGeometry.z);
+    float aa=DotGeometry.w;
+    // AA is entirely inside the maximum radius. Adjacent dots never connect,
+    // including black input, fractional DPI and subpixel window movement.
+    float coverage=(1-smoothstep(max(0,radius-aa),max(radius,.0001),length(desktop-cell)))*saturate(radius/aa);
+    float ink=lerp(GrayPalette.y,GrayPalette.z,brightness);
+    float gray=lerp(GrayPalette.x,ink,coverage);
+    gray=lerp(gray,MaskGray,GrayPalette.w);
+    return float4(gray,gray,gray,1);
 }

@@ -60,7 +60,8 @@ internal static class AeroEdges
             var position = _window.AppWindow.Position; var size = _window.AppWindow.Size;
             var maximized = _window.AppWindow.Presenter is OverlappedPresenter { State: OverlappedPresenterState.Maximized } ||
                 position.X == area.X && position.Y == area.Y && size.Width >= area.Width && size.Height >= area.Height;
-            _border.BorderThickness = new Thickness(maximized ? 0 : 1 / Math.Max(1, _root.XamlRoot?.RasterizationScale ?? NativeShellHelper.WindowScale(_window)));
+            var thickness = new Thickness(maximized ? 0 : 1 / Math.Max(1, _root.XamlRoot?.RasterizationScale ?? NativeShellHelper.WindowScale(_window)));
+            if (!_border.BorderThickness.Equals(thickness)) _border.BorderThickness = thickness;
             var channel = _dark ? (byte)82 : (byte)160;
             Motion.AnimateColor(_brush, Color.FromArgb(_active ? (byte)160 : (byte)80, channel, channel, channel), animate);
         }

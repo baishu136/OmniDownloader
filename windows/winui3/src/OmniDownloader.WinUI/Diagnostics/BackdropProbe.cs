@@ -107,7 +107,7 @@ internal static partial class BackdropProbe
             var value=controller.GetType().GetProperty(name)?.GetValue(controller);
             properties[name]=value is Color color?ColorText(color):value?.ToString();
         }
-        var app=Application.Current.Resources;var dict=(ResourceDictionary)app.ThemeDictionaries[theme.StartsWith("dark")?"Default":"Light"];
+        var app=((FrameworkElement)_window.Content).Resources;var dict=(ResourceDictionary)app.ThemeDictionaries[theme.StartsWith("dark")?"Default":"Light"];
         var nav=Control<NavigationView>("MainNavView");var navColors=new Dictionary<string,string>();
         foreach(var key in new[]{"NavigationViewContentBackground","NavigationViewExpandedPaneBackground","NavigationViewContentGridBorderBrush"})
             if(nav.Resources.TryGetValue(key,out var brush)&&brush is SolidColorBrush color)navColors[key]=ColorText(color.Color);
@@ -218,7 +218,7 @@ internal static partial class BackdropProbe
                 _window.Vm.TasksVm.UpdateFromTasks(tasks);_window.Vm.HomeVm.UpdateRecentTasks(tasks);await Task.Delay(80);
                 Materials.Add(Snapshot(style,theme));await Screenshot(theme+"-"+style);await ContrastSnapshot(theme+"-"+style);
                 Checks["actualForeground/"+theme+"/"+style]=GetForegroundWindow()==WinRT.Interop.WindowNative.GetWindowHandle(_window);
-                if(style!="solid")Checks["actualActive/"+theme+"/"+style]=_window.SystemBackdrop is TransparentGlassBackdrop { IsTransparent:true } || GetController()?.GetType().GetProperty("State")?.GetValue(GetController())?.ToString()=="Active";
+                if(style is not ("solid" or "halftone"))Checks["actualActive/"+theme+"/"+style]=_window.SystemBackdrop is TransparentGlassBackdrop { IsTransparent:true } || GetController()?.GetType().GetProperty("State")?.GetValue(GetController())?.ToString()=="Active";
                 var scroll=Find<ScrollViewer>(Control<Frame>("ContentFrame"))!;
                 scroll.ChangeView(null,Math.Min(1000,scroll.ScrollableHeight),null,true);await Task.Delay(250);
                 await Screenshot(theme+"-"+style+"-recycled");await ContrastSnapshot(theme+"-"+style+"-recycled");
@@ -311,7 +311,7 @@ internal static partial class BackdropProbe
         var filename=Path.GetFileName(_output)+"-"+name+".png";var path=Path.Combine(Path.GetDirectoryName(_output)!,filename);
         if(File.Exists(path))File.Delete(path);
         var opaque=name=="paper-cached-restore";
-        if(opaque&&!OpaquePaper(_window))throw new InvalidOperationException("Window capture requires opaque paper");
+        if(opaque&&!OpaqueHalftone(_window))throw new InvalidOperationException("Window capture requires opaque paper");
         File.WriteAllText(_output+(opaque?"-opaque-snapshot-request.txt":"-capture-snapshot-request.txt"),filename);
         for(var i=0;!File.Exists(path);i++){if(i>750)throw new TimeoutException("Snapshot "+name+" (owned scene must remain unobscured)");await Task.Delay(20);}await Task.Delay(40);
     }
@@ -324,7 +324,7 @@ internal static partial class BackdropProbe
         var presenter=VisualTreeHelper.GetOpenPopupsForXamlRoot(((FrameworkElement)_window.Content).XamlRoot).Select(p=>p.Child).Where(p=>p is not null).Select(p=>Find<MenuFlyoutPresenter>(p!)).FirstOrDefault(p=>p is not null);
         Materials.Add(new{menuCase=theme+"/"+style,menuBackground=presenter?.Background?.GetType().Name,menuAlpha=(presenter?.Background as SolidColorBrush)?.Color.A,menuBackdrop=presenter?.SystemBackdrop?.GetType().Name,menuStyleSetters=presenter?.Style?.Setters.Count});
         if(optimized)Checks["menuTheme/"+theme+"/"+style]=presenter is not null&&presenter.ActualTheme==((FrameworkElement)_window.Content).ActualTheme;
-        var alpha=style is "solid" or "halftone"?255:style=="acrylic"?38:20;
+        var alpha=style is "solid" or "halftone"?255:style=="acrylic"?38:250;
         if(optimized&&style!="auto")Checks["menuMaterial/"+theme+"/"+style]=presenter?.Background is SolidColorBrush background&&background.Color.A==alpha;
         await Screenshot(theme+"-"+style+"-menu");
         flyout.Hide();await Task.Delay(80);

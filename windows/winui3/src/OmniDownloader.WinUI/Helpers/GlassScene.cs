@@ -14,12 +14,13 @@ using Microsoft.UI.Xaml.Media;
 using OmniDownloader.WinUI.Core.Models;
 using OmniDownloader.WinUI.Core.Services;
 using Windows.Foundation;
+using Windows.UI;
 using Microsoft.Graphics.DirectX;
 
 namespace OmniDownloader.WinUI.Helpers;
 
-// The opaque paper and grayscale process ring share one surface, shader and
-// background source. There is no per-border capture or idle rendering timer.
+// Opaque, themed grayscale output shares one shader and source per monitor.
+// No raw source pixels pass through and there is no idle rendering timer.
 public static class GlassScene
 {
     private static readonly ConditionalWeakTable<Grid,Scene> Scenes=new();
@@ -99,7 +100,7 @@ public static class GlassScene
         if (window.Content is not Grid root) return;
         var enabled = kind == EffectiveBackdropKind.MonochromeHalftone;
         if (!enabled && !Scenes.TryGetValue(root, out _)) return;
-        Scenes.GetValue(root, _ => new Scene(window, root)).Set(enabled, animate);
+        Scenes.GetValue(root, _ => new Scene(window, root)).Set(enabled, dark, animate);
     }
 
     private sealed class Scene : IDisposable
@@ -107,7 +108,7 @@ public static class GlassScene
         private readonly Window _window;
         private readonly Grid _root;
         private readonly IntPtr _handle;
-        private readonly Grid _host=new(){IsHitTestVisible=false,Background=new SolidColorBrush(Microsoft.UI.Colors.White)};
+        private readonly Grid _host=new(){IsHitTestVisible=false,Background=new SolidColorBrush(Color.FromArgb(255,245,245,245))};
         private readonly Dictionary<IntPtr,DesktopBackgroundSource> _sources=new();
         private CompositionGraphicsDevice? _graphics;
         private CompositionDrawingSurface? _output;
@@ -118,7 +119,9 @@ public static class GlassScene
         private bool _enabled,_queued,_closed,_loadingWallpaper,_wallpaperAttempted;
         private string? _environment;
         private int _version,_pixelWidth,_pixelHeight;
-        private bool _hasRenderedFrame,_animateReveal;
+        private bool _hasRenderedFrame,_animateReveal,_dark;
+        private HalftoneRenderProfile Profile => HalftoneRenderProfile.ForTheme(_dark);
+        private Color Paper => Color.FromArgb(255, Profile.Background, Profile.Background, Profile.Background);
         internal string? Failure { get; private set; }
 #if PERFORMANCE_PROBE
         private long _lastExport;
@@ -134,7 +137,7 @@ public static class GlassScene
                 if(_validationOutput is null||_validationOutput.Size.Width!=_pixelWidth||_validationOutput.Size.Height!=_pixelHeight)
                 {_validationOutput?.Dispose();_validationOutput=new(DesktopBackgroundSource.Device,_pixelWidth,_pixelHeight,96);}
                 using(var draw=_validationOutput.CreateDrawingSession())
-                {draw.Clear(Microsoft.UI.Colors.White);draw.DrawImage(_shader,region,region);}
+                {draw.Clear(Paper);draw.DrawImage(_shader,region,region);}
                 Directory.CreateDirectory(directory);
                 // Only the final halftone output is exported in this isolated
                 // visual QA build. No raw source texture is read or serialized.
@@ -154,8 +157,10 @@ public static class GlassScene
             root.SizeChanged+=SizeChanged;root.Loaded+=RootLoaded;window.AppWindow.Changed+=WindowChanged;window.Closed+=Closed;
             DesktopWallpaperTintHelper.TintChanged+=WallpaperChanged;
         }
-        internal void Set(bool enabled,bool animate)
+        internal void Set(bool enabled,bool dark,bool animate)
         {
+            _dark=dark;
+            ((SolidColorBrush)_host.Background).Color=Paper;
             var wasEnabled=_enabled;
             var changed=_enabled!=enabled;
             _enabled=enabled;
@@ -285,8 +290,8 @@ public static class GlassScene
             {
             // A source that is initializing, denied, offscreen or missing must
             // never expose the original scene. The root and every output pixel
-            // stay opaque paper, including during the reveal transition.
-            drawing.Clear(Microsoft.UI.Colors.White);
+            // stay opaque themed gray, including during the reveal transition.
+            drawing.Clear(Paper);
             foreach(var source in _sources.Values)
             {
                 var bounds=source.Bounds;
@@ -311,7 +316,10 @@ public static class GlassScene
                 _shader!.Source1=image;
                 _shader.Properties["SampleMap"]=new Vector4(client.Left-bounds.Left,client.Top-bounds.Top,sx,sy);
                 _shader.Properties["DesktopOrigin"]=new Vector2(client.Left,client.Top);
-                _shader.Properties["DotPitch"]=16.5f*(float)scale;
+                _shader.Properties["DotGeometry"]=new Vector4(HalftoneRenderProfile.PitchDip*(float)scale,HalftoneRenderProfile.MaximumDiameterDip*(float)scale/2,HalftoneRenderProfile.LuminanceExponent,HalftoneRenderProfile.AntialiasPixels);
+                var profile=Profile;
+                _shader.Properties["GrayPalette"]=new Vector4(profile.Background/255f,profile.ShadowDot/255f,profile.HighlightDot/255f,profile.MaskOpacity);
+                _shader.Properties["MaskGray"]=profile.MaskGray;
                 drawing.DrawImage(_shader,region,region);
                 rendered=true;
 #if PERFORMANCE_PROBE

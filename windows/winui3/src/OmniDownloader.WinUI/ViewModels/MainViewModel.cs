@@ -102,8 +102,6 @@ public sealed partial class MainViewModel : ObservableObject
 
     public void ToggleLightDarkTheme(bool currentEffectiveDark)
     {
-        if (BackdropStyleLogic.NormalizeStyle(_services.LocalState.Current.BackdropStyle) == BackdropStyleLogic.MonochromeHalftoneKey)
-            currentEffectiveDark = Helpers.NativeShellHelper.PreferredThemeDark();
         SettingsVm.SelectedTheme = currentEffectiveDark ? "light" : "dark";
     }
 

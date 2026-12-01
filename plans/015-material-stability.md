@@ -8,7 +8,7 @@ Baseline: local main and origin/main both `13c85802a8e1b9c4fdccc54b89e986e6fd208
 - [x] Reproduce failure paths in the actual isolated WinUI client before fixes.
 - [x] Stabilize window-local backdrop lifecycle and pass the original reproduction.
 - [x] Identify and fix abnormal white frames, including half-tone edge-band removal.
-- [ ] Improve Aero readability and theme-aware low-contrast halftone.
+- [x] Improve Aero readability and theme-aware low-contrast halftone.
 - [ ] Refine interruptible material transition and shared-element splash.
 - [ ] Run real UI/functional regression, visual evidence and comparable resource workloads.
 - [ ] Publish a normal Release, verify shader/dependencies/probe exclusion, back up and replace local installation.
@@ -39,3 +39,13 @@ On the real Windows 10 client, half-tone/light to Aero/dark followed by opening 
 The production anti-flicker guard now restores that legacy client backing alpha after default Win10 NC paint/activation handling, only for HWNDs already using transparent composition. This repairs the opaque native backing rather than covering or clipping the window. The Aero policy remains state 3, flags/tint/animation 0; shadow and original native blur remain visible. Normal material rendering is unchanged. The real active/inactive, dual-window, maximized/restored matrix completed for Aero/half-tone in both themes (20 controlled-scene photographs). Aero photographs show no wide white outline.
 
 Removed the half-tone process ring, its second input sample, corner/edge-distance and stage mixing parameters. Window decoration is a neutral single physical pixel on Win10, removed when maximized and reduced when inactive; Win11 retains its native border. Optical card/divider outlines and their composition gradient resources were removed. Full theme-aware half-tone visual acceptance follows in the next phase.
+
+## Material visuals and window-local resources
+
+Aero retains the zero-tint native Ghost policy and a zero-alpha root, with neutral local surfaces: navigation/main/title 70% dark or 65% light, cards 48%, inputs approximately 82%, elevated menus/dialogs 98%. The navigation/main masks exceed the proposed starting range because the actual white/black-background text checks require stronger local protection. Real paired glyph/background photographs measured a normal-text minimum of 5.4:1 in dark mode and 5.1:1 in light mode across tasks, recycled rows, home, batch, rules, settings and black/white backgrounds. Disabled native ink is separately excluded by the existing measurement method; these figures are not a blanket claim covering every state and popup.
+
+Card/control/menu palette dictionaries are now owned by each window. Lookups can return inherited native resources: only keys actually owned by the dictionary may be mutated. Restoring borrowed resources caused a real WinUI exception during development and was corrected before acceptance. Custom palette fallback slots both describe the owning window's current theme, preventing native template fallback from taking dark controls on a light window. Default, Solid and Frosted retain their prior surface/controller parameters. Full cross-material/default equivalence and popup regression remain part of final acceptance.
+
+Half-tone geometry is centralized in `HalftoneRenderProfile`: pitch 16.5 DIP, maximum diameter 11.5 DIP (69.7% of pitch), minimum zero, source-luma darkness exponent .75, AA .8 physical pixel inside the radius. Light paper/dots: F5 / B8..E5 with 15% white mixing; dark: 20 / 29..50 with 25% dark-paper mixing. Content/cards use 85% theme plates. Output is always equal-channel RGB with alpha 1; pending/fault/permission-denied cases keep the opaque theme root. No forced-light theme or color-size inversion remains.
+
+Actual GPU grayscale/color-gradient acceptance passed 38 checks. At 175% DPI the measured maximum dot width was 20 px, pitch 29 px and minimum gap 9 px; light/dark binary geometry mismatch was below 0.1%. Pure white retired dots; black retained gaps instead of full coverage. Measured final paper levels were 246 (light, after GPU mask rounding) and 32 (dark). Both real full-window images show distinct themes, subtle separated dots and no conversion band. Both Aero cases had zero desktop capture streams. The 78 unit tests pass. After the visual integration, the 110-switch/160-request dual-window workload and the seven original recovery/cleanup assertions pass again.

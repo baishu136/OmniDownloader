@@ -191,16 +191,16 @@ public sealed partial class SettingsViewModel : ObservableObject
             {
                 if(Helpers.GlassEnvironment.HighContrast || UsePureBlackDark && Helpers.NativeShellHelper.PreferredThemeDark())
                     return _services.Loc.T("系统高对比度或纯黑模式已覆盖半调背景");
-                if(Helpers.GlassScene.FailureReason is not null)return _services.Loc.T("半调渲染不可用，已使用不透明白纸背景");
+                if(Helpers.GlassScene.FailureReason is not null)return _services.Loc.T("半调渲染不可用，已使用不透明主题背景");
                 if(Helpers.GlassScene.SourceStatus=="partial")return _services.Loc.T("部分显示器使用实时黑白半调，其余区域使用壁纸黑白半调回退");
                 return Helpers.GlassScene.SourceStatus == "live"
-                    ? _services.Loc.T("实时黑白半调：不透明白纸与黑色网点；采样仅用于分析，保留系统提示")
-                    : _services.Loc.T("壁纸黑白半调回退（非实时桌面）；无壁纸时使用不透明白纸");
+                    ? _services.Loc.T("实时黑白半调：跟随主题的低反差灰阶网点；采样仅用于分析，保留系统提示")
+                    : _services.Loc.T("壁纸黑白半调回退（非实时桌面）；无壁纸时使用不透明主题底色");
             }
             if (SelectedBackdropStyle is "aero" or "acrylic" && Helpers.GlassEnvironment.FallbackReason is not null)
                 return _services.Loc.T("透明玻璃不可用，当前已回退为纯色背景");
             if (SelectedBackdropStyle == "aero")
-                return _services.Loc.T("Ghost Aero 原生模糊：系统 BlurBehind、透明根背景与原版深浅色内容底板；模糊强度由系统决定，不采集桌面");
+                return _services.Loc.T("Ghost Aero 原生模糊：透明根背景与分层中性内容底板；模糊强度由系统决定，不采集桌面");
             return _services.Loc.T("原生默认、纯色、磨砂玻璃、液态玻璃、黑白半调；实际开销取决于系统和显卡");
         }
     }

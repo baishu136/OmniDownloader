@@ -35,7 +35,7 @@ public sealed partial class MiniWindow : Window
         ApplyTopmost();
         Services.MainVm.ThemeAppearanceChanged += ThemeChanged;
         Services.Loc.LanguageChanged += LanguageChanged;
-        RootGrid.ActualThemeChanged += (_, _) => { if (_ready) ApplyTheme(); };
+        RootGrid.ActualThemeChanged += (_, _) => { if (_ready && !NativeShellHelper.IsApplyingThemeRefresh) ApplyTheme(); };
         RootGrid.Loaded += (_, _) => { Localized.RefreshTree(RootGrid); GlassReadability.Refresh(RootGrid); ResizeForParameters(false); };
         Panel.ParametersExpansionChanged += (_, _) => ResizeForParameters(true);
         AppWindow.Changed += WindowChanged;
