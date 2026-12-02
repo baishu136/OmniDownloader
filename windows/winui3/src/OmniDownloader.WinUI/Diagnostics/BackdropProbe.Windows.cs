@@ -123,10 +123,14 @@ internal static partial class BackdropProbe
         Checks["mainBoundsUnchangedAfterAllMiniOperations"]=BoundsKey(_window)==mainBounds;
         Checks["splashNotReplayed"]=_window.StartupPlayCount==1&&_window.SplashRemoved;
 
-        GlassEnvironment.SetDiagnosticFallback("transparency_disabled");await Task.Delay(400);
+        // This matrix now ends in halftone. Explicitly request Aero before
+        // testing transparent-controller fallback and recovery.
+        Select("aero"); await WaitForBackdropAsync("windows-policy-aero");
+        Checks["compatibilityRequestedAero"]=vm.SettingsVm.SelectedBackdropStyle=="aero";
+        GlassEnvironment.SetDiagnosticFallback("transparency_disabled");await WaitForBackdropAsync("windows-policy-disabled");
         Checks["transparentFallbackBothWindows"]=_window.SystemBackdrop is null&&mini.SystemBackdrop is null;
         await Screenshot("windows-compatibility-fallback");
-        GlassEnvironment.SetDiagnosticFallback(null);await Task.Delay(400);
+        GlassEnvironment.SetDiagnosticFallback(null);await WaitForBackdropAsync("windows-policy-restored");
         Checks["transparentRestoredBothWindows"]=_window.SystemBackdrop is TransparentGlassBackdrop { IsTransparent:true }&&mini.SystemBackdrop is TransparentGlassBackdrop { IsTransparent:true };
         Motion.SetDiagnosticPreference(false);Toggle(mini).IsChecked=false;await Task.Delay(80);
         Checks["reducedMotionMiniSettles"]=!miniVm.IsParametersExpanded&&Motion.ActiveAnimationCount==0;

@@ -11,6 +11,7 @@ def main():
     parser.add_argument('--theme', choices=['auto','light','dark'], default='auto')
     parser.add_argument('--style', default='auto')
     parser.add_argument('--authorize-capture', action='store_true', help='Use the desktop-capture permission explicitly granted for material QA')
+    parser.add_argument('--measure-startup',action='store_true',help='Externally time the first owned visible, uncloaked HWND; does not delay client activation')
     args=parser.parse_args();root=args.root.resolve()
     executable=(args.client or root/'windows/build/perf-release/OmniDownloader_WinUI.exe').resolve()
     assert executable.is_file(),f'Publish normal Release first: {executable}'
@@ -46,8 +47,32 @@ def main():
                 if ready:break
             except Exception:time.sleep(.1)
         if not ready:raise RuntimeError(f'Own source core failed to become ready; {state / "core.log"}')
+        launch_clock=time.perf_counter()
         client=subprocess.Popen([str(executable)],cwd=executable.parent,env=env)
         result={'root':str(root),'clientPid':client.pid,'corePid':core.pid,'launcherPid':os.getpid(),'executable':str(executable),'state':str(state),'url':url,'python':str(python)}
+        if args.measure_startup:
+            import ctypes
+            from ctypes import wintypes as w
+            user=ctypes.WinDLL('user32');dwm=ctypes.WinDLL('dwmapi');callback=ctypes.WINFUNCTYPE(w.BOOL,w.HWND,w.LPARAM)
+            user.GetWindowThreadProcessId.argtypes=[w.HWND,ctypes.POINTER(w.DWORD)];user.GetClassNameW.argtypes=[w.HWND,w.LPWSTR,ctypes.c_int];user.IsWindowVisible.argtypes=[w.HWND]
+            dwm.DwmGetWindowAttribute.argtypes=[w.HWND,w.DWORD,ctypes.c_void_p,w.DWORD]
+            found=[]
+            @callback
+            def visible(hwnd,_):
+                owner=w.DWORD();user.GetWindowThreadProcessId(hwnd,ctypes.byref(owner))
+                if owner.value!=client.pid:return True
+                name=ctypes.create_unicode_buffer(256);user.GetClassNameW(hwnd,name,256);cloaked=w.DWORD()
+                if name.value=='WinUIDesktopWin32WindowClass' and user.IsWindowVisible(hwnd) and dwm.DwmGetWindowAttribute(hwnd,14,ctypes.byref(cloaked),4)==0 and not cloaked.value:
+                    found.append(hwnd);return False
+                return True
+            deadline=time.monotonic()+15
+            while not found:
+                user.EnumWindows(visible,0)
+                if client.poll() is not None:raise RuntimeError('Client exited before a visible HWND')
+                if time.monotonic()>deadline:raise TimeoutError('No visible, uncloaked owned client window')
+                if not found:time.sleep(.005)
+            result.update(processToVisibleWindowMs=(time.perf_counter()-launch_clock)*1000,hwnd=found[0],startupPollingMs=5,
+                startupMethod='fresh native process to first visible, uncloaked HWND; isolated backend already ready; not first-present or animation-finish time')
         metadata=args.metadata or root/'.local/performance/live.json';metadata.parent.mkdir(parents=True,exist_ok=True);metadata.write_text(json.dumps(result,indent=2),encoding='utf-8')
         time.sleep(3)
         if client.poll() is not None:raise RuntimeError(f'Client exited {client.returncode}; isolated state={state}')

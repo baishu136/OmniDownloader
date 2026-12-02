@@ -22,9 +22,8 @@ internal static partial class BackdropProbe
             foreach(var pattern in new[]{"bw","color"})foreach(var theme in new[]{"light","dark"})foreach(var style in new[]{"halftone"})
             {
                 vm.SettingsVm.SelectedTheme=theme;Select(style);GlassScene.RefreshCapturePermission();_window.Activate();
-                // The existing switch bridge hands over the old controller at
-                // its covered compositor commit. Observe that actual handover,
-                // before capture's separate 300 ms exclusion guard can finish.
+                // Half-tone must commit its opaque root on request, before
+                // capture's separate 300 ms exclusion guard can finish.
                 for(var pending=0;pending<40&&!OpaqueHalftone(_window);pending++)await Task.Delay(10);
                 Checks["paperBeforeCaptureReady/"+pattern+"/"+theme]=OpaqueHalftone(_window)&&DesktopBackgroundSource.ActiveStreams==0;
                 var start=DateTime.UtcNow.Ticks;
@@ -38,7 +37,8 @@ internal static partial class BackdropProbe
                 DesktopBackgroundSource.FreezeForVisualValidation();await Task.Delay(100);
                 await Screenshot("gradient-"+pattern+"-"+theme+"-"+style);
                 var bounds=DesktopBackgroundSource.ClientBounds(WinRT.Interop.WindowNative.GetWindowHandle(_window));
-                Materials.Add(new{pattern,theme,style,startTicks=start,endTicks=end,scale=NativeShellHelper.WindowScale(_window),client=new{left=bounds.Left,top=bounds.Top,right=bounds.Right,bottom=bounds.Bottom},capture=DesktopBackgroundSource.DiagnosticState()});
+                var display=DisplayArea.GetFromWindowId(_window.AppWindow.Id,DisplayAreaFallback.Nearest).OuterBounds;
+                Materials.Add(new{pattern,theme,style,startTicks=start,endTicks=end,scale=NativeShellHelper.WindowScale(_window),monitorTop=display.Y,monitorHeight=display.Height,client=new{left=bounds.Left,top=bounds.Top,right=bounds.Right,bottom=bounds.Bottom},capture=DesktopBackgroundSource.DiagnosticState()});
             }
             foreach(var theme in new[]{"light","dark"})
             {

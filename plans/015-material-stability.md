@@ -10,9 +10,9 @@ Baseline: local main and origin/main both `13c85802a8e1b9c4fdccc54b89e986e6fd208
 - [x] Identify and fix abnormal white frames, including half-tone edge-band removal.
 - [x] Improve Aero readability and theme-aware low-contrast halftone.
 - [x] Refine interruptible material transition and shared-element splash.
-- [ ] Run real UI/functional regression, visual evidence and comparable resource workloads.
-- [ ] Publish a normal Release, verify shader/dependencies/probe exclusion, back up and replace local installation.
-- [ ] Review source/security scope, commit logical units and push safely to the current development branch.
+- [x] Run real UI/functional regression, visual evidence and comparable resource workloads.
+- [x] Publish a normal Release, verify shader/dependencies/probe exclusion, back up and replace local installation.
+- [x] Review source/security scope and commit logical units; final remote synchronization result is recorded in the delivery reply.
 
 ## Reproduction before fixes
 
@@ -70,4 +70,4 @@ A further real missing-shader fixture kept the main half-tone effect healthy whi
 
 ## Immediate opaque half-tone handover
 
-The real switch trace exposed an 80 ms legacy native-bridge interval after a half-tone request while the prior Aero root was still transparent. Half-tone requests now cancel the superseded bridge and synchronously apply the final opaque theme root; only processed dots reveal over that safe root. Other material transitions retain the interruptible bridge. The real 110-cycle / 160 dual-request suite passes eight checks, including immediate opacity, target/native recovery and temporary-layer release. The corrected two-window functional suite passes 47 checks. GPU grayscale and genuinely colored-gradient analysis passes 46 checks: all exported processed pixels are gray and opaque, maximum scanline diameter 20 physical pixels versus 29 px pitch, minimum gap 9 px at 175% DPI.
+The real switch trace exposed an 80 ms legacy native-bridge interval after a half-tone request while the prior Aero root was still transparent. Half-tone requests now cancel the superseded bridge and synchronously apply the final opaque theme root; only processed dots reveal over that safe root. Other material transitions retain the interruptible bridge. The real 110-cycle / 160 dual-request suite passes eight checks, including immediate opacity, target/native recovery and temporary-layer release. The corrected two-window functional suite passes 49 checks. GPU grayscale and genuinely colored-gradient analysis passes 46 checks: all exported processed pixels are gray and opaque, maximum scanline diameter 20 physical pixels versus 29 px pitch, minimum gap 9 px at 175% DPI.

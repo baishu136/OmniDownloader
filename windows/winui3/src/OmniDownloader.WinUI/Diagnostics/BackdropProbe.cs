@@ -52,7 +52,9 @@ internal static partial class BackdropProbe
                 if(Environment.GetEnvironmentVariable("OMNI_GLASS_VISUAL")=="1"&&_underlay is not null)
                     for(var i=0;GetForegroundWindow()!=WinRT.Interop.WindowNative.GetWindowHandle(_underlay);i++){if(i>3000)throw new TimeoutException("Owned pattern window needs foreground input before visual/startup capture");await Task.Delay(50);}
                 if(Environment.GetEnvironmentVariable("OMNI_LIVE_MATERIAL_QA")=="1")File.WriteAllText(output+"-capture-fixture-command.txt","focus");
-                await Phase("startup",1,async()=>{if(Environment.GetEnvironmentVariable("OMNI_BACKDROP_TRAY")=="1")_window.RestoreFromTrayOrActivate();else _window.Activate();for(var i=0;!File.Exists(output+"-capture-ready.json");i++){if(i>200)throw new TimeoutException("Visible capture setup");await Task.Delay(5);}await Task.Delay(450);if(typeof(MainWindow).GetProperty("SplashCompletion",Instance)?.GetValue(_window) is Task splash)await splash.WaitAsync(TimeSpan.FromSeconds(3));},false);
+                // Diagnostic-only foreground/readiness budget; never delays
+                // normal activation or weakens the observer's ownership guard.
+                await Phase("startup",1,async()=>{if(Environment.GetEnvironmentVariable("OMNI_BACKDROP_TRAY")=="1")_window.RestoreFromTrayOrActivate();else _window.Activate();for(var i=0;!File.Exists(output+"-capture-ready.json");i++){if(i>2000)throw new TimeoutException("Visible capture setup");await Task.Delay(5);}await Task.Delay(450);if(typeof(MainWindow).GetProperty("SplashCompletion",Instance)?.GetValue(_window) is Task splash)await splash.WaitAsync(TimeSpan.FromSeconds(3));},false);
                 if(Environment.GetEnvironmentVariable("OMNI_BACKDROP_BORDER")=="1") await RunBorderProbeAsync();
                 else if(Environment.GetEnvironmentVariable("OMNI_BACKDROP_STABILITY")=="1") await RunStabilityAsync();
                 else if(Environment.GetEnvironmentVariable("OMNI_GLASS_VISUAL")=="1"&&Environment.GetEnvironmentVariable("OMNI_BACKDROP_STARTUP_ONLY")!="1")

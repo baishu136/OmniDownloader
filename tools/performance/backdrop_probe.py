@@ -128,7 +128,11 @@ try:
             if pathlib.Path(str(out)+'-capture-armed.json').exists():break
             if observer.poll() is not None:break
             time.sleep(.02)
-        pathlib.Path(str(out)+'-capture-fixture-command.txt').write_text('focus')
+        # The client owns this command mailbox; do not race its focus write.
+        # A display-mode change can leave the desktop's previous foreground
+        # process active. Activate only the HWND owner established above;
+        # the observer still rejects every foreign/occluded photograph.
+        subprocess.run(['powershell.exe','-NoProfile','-Command',f'Add-Type -AssemblyName Microsoft.VisualBasic; [Microsoft.VisualBasic.Interaction]::AppActivate({int(data["pid"])})'],check=True,creationflags=subprocess.CREATE_NO_WINDOW)
     if a.visual and data.get('sceneHwnd'):
         # Activate only this test's same-PID pattern window so the in-app probe
         # can start. Never send input or capture an unrelated foreground app.

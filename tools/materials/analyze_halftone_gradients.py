@@ -30,8 +30,8 @@ def inspect(prefix):
         paper = round(ImageStat.Stat(gray.crop((width-36, top, width-12, bottom))).mean[0])
         mask = gray.point(lambda value: 255 if abs(value-paper)>2 else 0)
         ink = mask.load()
-        def coverage(left, right):
-            return ImageStat.Stat(mask.crop((left, top, right, bottom))).mean[0]/255
+        def coverage(left, right, y0=top, y1=bottom):
+            return ImageStat.Stat(mask.crop((left, y0, right, y1))).mean[0]/255
         tones = []
         for value in [.1, .25, .5, .75, .9]:
             center = round(64 + value*(width-128))
@@ -54,6 +54,17 @@ def inspect(prefix):
             blackCoverage=coverage(12,60),whiteCoverage=coverage(width-60,width-12),
             minimumAlpha=rgba.getchannel('A').getextrema()[0],
             maxChannelSpread=max(ImageChops.difference(red,green).getextrema()[1],ImageChops.difference(red,blue).getextrema()[1]))
+        if case['pattern']=='color':
+            colored={}
+            for band in [1,2,3]:
+                y0=max(8,round(case['monitorTop']+case['monitorHeight']*band/4-case['client']['top']+32))
+                y1=min(height-8,round(case['monitorTop']+case['monitorHeight']*(band+1)/4-case['client']['top']-32))
+                if y1-y0<60:raise AssertionError('Colored gradient band is outside the owned client')
+                samples=[]
+                for value in [.1,.25,.5,.75,.9]:
+                    center=round(64+value*(width-128));samples.append(coverage(center-30,center+30,y0,y1))
+                colored[str(band)]=samples
+            records[key]['coloredBandCoverages']=colored
         masks[key]=mask.crop((12,top,width-12,bottom))
     theme_difference={}
     for pattern in ['bw','color']:
@@ -77,6 +88,12 @@ def main():
         checks['grayOnly/'+key]=case['maxChannelSpread']==0
         checks['opaque/'+key]=case['minimumAlpha']==255
         checks['themedPaper/'+key]=case['paperGray']>235 if '/light/' in key else case['paperGray']<40
+        if 'coloredBandCoverages' in case:
+            bands=case['coloredBandCoverages']
+            for band,values in bands.items():checks['coloredLumaDirection/'+key+'/'+band]=all(a>b+.002 for a,b in zip(values,values[1:]))
+            # At source channel value .5, the fixture's Rec.709 luma ordering is
+            # gray > green > red > blue; dot coverage must follow its reverse.
+            checks['coloredLumaOrdering/'+key]=coverage[2]<bands['2'][2]<bands['1'][2]<bands['3'][2]
     for pattern,difference in measured['themeGeometryMismatch'].items():checks['sameSizeDirectionAcrossThemes/'+pattern]=difference<.03
     result=dict(measured=measured,checks=checks,source='processed GPU output over an owned external fixture; no raw desktop input is exported')
     args.output.write_text(json.dumps(result,indent=2),encoding='utf-8')

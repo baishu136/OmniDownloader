@@ -2,10 +2,10 @@
 import argparse,ctypes,json,os,pathlib,subprocess,sys,time
 from ctypes import wintypes as w
 
-p=argparse.ArgumentParser();p.add_argument('--baseline',type=pathlib.Path,required=True);p.add_argument('--optimized',type=pathlib.Path,required=True);p.add_argument('--output',type=pathlib.Path,required=True);p.add_argument('--label',choices=['both','baseline','optimized'],default='both');a=p.parse_args()
+p=argparse.ArgumentParser();p.add_argument('--baseline',type=pathlib.Path,required=True);p.add_argument('--optimized',type=pathlib.Path,required=True);p.add_argument('--output',type=pathlib.Path,required=True);p.add_argument('--label',choices=['both','baseline','optimized'],default='both');p.add_argument('--theme',choices=['light','dark'],default='light');a=p.parse_args()
 root=pathlib.Path(__file__).resolve().parents[2];out=a.output.resolve();out.mkdir(parents=True,exist_ok=True)
 pwsh=pathlib.Path.home()/'.cache/codex-runtimes/codex-primary-runtime/dependencies/native/powershell/pwsh.exe'
-u=ctypes.WinDLL('user32');cb=ctypes.WINFUNCTYPE(w.BOOL,w.HWND,w.LPARAM);u.GetWindowThreadProcessId.argtypes=[w.HWND,ctypes.POINTER(w.DWORD)];u.GetClassNameW.argtypes=[w.HWND,w.LPWSTR,ctypes.c_int]
+u=ctypes.WinDLL('user32');cb=ctypes.WINFUNCTYPE(w.BOOL,w.HWND,w.LPARAM);u.GetWindowThreadProcessId.argtypes=[w.HWND,ctypes.POINTER(w.DWORD)];u.GetClassNameW.argtypes=[w.HWND,w.LPWSTR,ctypes.c_int];u.PostMessageW.argtypes=[w.HWND,w.UINT,w.WPARAM,w.LPARAM]
 def window(pid):
  found=[]
  def visit(h,_):
@@ -22,7 +22,7 @@ for label,client in [('baseline',a.baseline),('optimized',a.optimized)]:
  if a.label not in ('both',label):continue
  metadata=out/(label+'-live.json');log=(out/(label+'-launcher.log')).open('w')
  assert not metadata.exists(),'Use a fresh output directory'
- launcher=subprocess.Popen([sys.executable,str(root/'tools/performance/launch_isolated.py'),'--client',str(client.resolve()),'--metadata',str(metadata),'--theme','light','--authorize-capture'],stdout=log,stderr=subprocess.STDOUT,creationflags=subprocess.CREATE_NO_WINDOW)
+ launcher=subprocess.Popen([sys.executable,str(root/'tools/performance/launch_isolated.py'),'--client',str(client.resolve()),'--metadata',str(metadata),'--theme',a.theme,'--authorize-capture'],stdout=log,stderr=subprocess.STDOUT,creationflags=subprocess.CREATE_NO_WINDOW)
  observer=None;m=None;stop=out/(label+'-stop');prefix=out/(label+'-fixture')
  try:
   for i in range(300):
@@ -40,10 +40,13 @@ for label,client in [('baseline',a.baseline),('optimized',a.optimized)]:
     output=out/f'{label}-{style}-{mode}.json'
     print('MEASURING',label,style,mode,flush=True)
     subprocess.run([sys.executable,str(root/'tools/materials/resources.py'),'--pid',str(m['clientPid']),'--seconds','8','--output',str(output)],check=True,stdout=subprocess.DEVNULL,creationflags=subprocess.CREATE_NO_WINDOW)
-    result=json.loads(output.read_text());results.append(dict(label=label,style=style,background=mode,**{k:v for k,v in result.items()if k!='samples'}))
+    result=json.loads(output.read_text());results.append(dict(label=label,theme=a.theme,style=style,background=mode,**{k:v for k,v in result.items()if k!='samples'}))
  finally:
   stop.write_text('done')
   if observer:observer.wait(timeout=10)
-  if m:subprocess.run([str(pwsh),'-NoProfile','-File',str(root/'tools/performance/native_client_exit.ps1'),'-ClientPid',str(m['clientPid'])],check=True,stdout=subprocess.DEVNULL,creationflags=subprocess.CREATE_NO_WINDOW)
+  if m:
+   hwnd=window(m['clientPid']);owner=w.DWORD();u.GetWindowThreadProcessId(hwnd,ctypes.byref(owner));assert owner.value==m['clientPid']
+   # Every fixture uses a fresh, empty exit-on-close profile.
+   u.PostMessageW(hwnd,0x1f,0,0);u.PostMessageW(hwnd,0x10,0,0)
   launcher.wait(timeout=20);log.close()
 (out/'comparison.json').write_text(json.dumps(results,indent=2));print('RESOURCE_COMPARISON_COMPLETE',flush=True)
