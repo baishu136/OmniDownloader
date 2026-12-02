@@ -155,10 +155,11 @@ public abstract class SafeSystemBackdropBase : SystemBackdrop
         {
             _configurationQueued=false;
             if(_isDisposing||_controller is null||_connectedTarget is null)return;
-            _configuration=ResolveSafeConfiguration(_connectedTarget,_connectedRoot,_configuration);
             try
             {
+                _configuration=ResolveSafeConfiguration(_connectedTarget,_connectedRoot,_configuration);
                 _controller.SetSystemBackdropConfiguration(_configuration);
+                ConnectionFailure=null;
             }
             catch(Exception error)
             {
@@ -172,22 +173,31 @@ public abstract class SafeSystemBackdropBase : SystemBackdrop
         XamlRoot? xamlRoot,
         SystemBackdropConfiguration? existing)
     {
-        SystemBackdropConfiguration? cfg = null;
+        SystemBackdropConfiguration? defaults = null;
         if (target is not null && xamlRoot is not null)
         {
             try
             {
-                cfg = GetDefaultSystemBackdropConfiguration(target, xamlRoot);
+                defaults = GetDefaultSystemBackdropConfiguration(target, xamlRoot);
             }
             catch
             {
-                cfg = null;
+                defaults = null;
             }
         }
 
-        if (cfg is null)
+        // WinUI owns and mutates the default configuration on deactivation.
+        // Passing that object to the controller immediately turns Acrylic/Mica
+        // into their inactive fallback, even though the window remains visible.
+        // Own one configuration per connected target instead. This controls only
+        // the backdrop's presentation policy; HWND focus and input stay untouched.
+        var cfg = existing ?? new SystemBackdropConfiguration();
+        cfg.IsInputActive = true;
+        if (defaults is not null)
         {
-            cfg = existing ?? new SystemBackdropConfiguration { IsInputActive = true };
+            cfg.IsHighContrast = defaults.IsHighContrast;
+            cfg.HighContrastBackgroundColor = defaults.HighContrastBackgroundColor;
+            cfg.Theme = defaults.Theme;
         }
         if (xamlRoot?.Content is FrameworkElement fe)
         {
@@ -198,6 +208,9 @@ public abstract class SafeSystemBackdropBase : SystemBackdrop
                 cfg.Theme = expected;
             }
         }
+        if (WindowMaterialTrace.Log.IsEnabled() && xamlRoot is not null)
+            WindowMaterialTrace.Mark(Microsoft.UI.Win32Interop.GetWindowFromWindowId(xamlRoot.ContentIslandEnvironment.AppWindowId),
+                "system-configuration", $"{GetType().Name}:input={cfg.IsInputActive}:defaultInput={defaults?.IsInputActive}:owned={!ReferenceEquals(cfg, defaults)}:highContrast={cfg.IsHighContrast}:attached={_targetAttached}:brush={target?.SystemBackdrop is not null}");
         return cfg;
     }
 

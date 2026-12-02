@@ -34,6 +34,11 @@ public static class GlassScene
     internal static string? FailureReason => ActiveScenes.Select(weak => weak.TryGetTarget(out var scene) ? scene.Failure : null).FirstOrDefault(value => value is not null);
     internal static event Action? SupportChanged;
     internal static string SourceStatus=>DesktopBackgroundSource.ActiveStreams>0?(DesktopBackgroundSource.Failure is null?"live":"partial"):DesktopBackgroundSource.Failure??"wallpaper";
+    internal static void TraceWindowState(Window window)
+    {
+        if (!WindowMaterialTrace.Log.IsEnabled() || window.Content is not Grid root || !Scenes.TryGetValue(root, out var scene)) return;
+        scene.TraceState();
+    }
 #if PERFORMANCE_PROBE
     internal static void RequestValidationFrame()
     {
@@ -132,6 +137,9 @@ public static class GlassScene
         private int _version,_pixelWidth,_pixelHeight;
         private bool _hasRenderedFrame,_animateReveal,_dark;
         private long _presentedSource;
+        private long _tracedFrames;
+        internal void TraceState() => WindowMaterialTrace.Mark(_handle,"scene-focus-state",
+            $"enabled={_enabled}:visible={Visible}:frame={_hasRenderedFrame}:host={_root.Children.Contains(_host)}:{_host.Visibility}:surface={_brush?.Surface is not null}:visual={ElementCompositionPreview.GetElementChildVisual(_host) is not null}:sources={_sources.Count}:frames={_tracedFrames}");
         private HalftoneRenderProfile Profile => HalftoneRenderProfile.ForTheme(_dark);
         private Color Paper => Color.FromArgb(255, Profile.Background, Profile.Background, Profile.Background);
         internal string? Failure { get; private set; }
@@ -323,6 +331,11 @@ public static class GlassScene
         {
             var width=_root.ActualWidth;var height=_root.ActualHeight;var scale=_root.XamlRoot?.RasterizationScale??1;
             if(width<2||height<2)return;
+            if(_hasRenderedFrame&&_cacheKey==_expectedCacheKey&&_sources.Values.Any(source=>source.FailureReason is "capture_exclusion_failed" or "capture_gpu_busy"))
+            {
+                WindowMaterialTrace.Mark(_handle,"scene-cache-preserved",_sources.Values.First(source=>source.FailureReason is "capture_exclusion_failed" or "capture_gpu_busy").FailureReason!);
+                return;
+            }
             if(_hasRenderedFrame&&!_sources.Values.Any(source=>source.Image is not null)&&_sources.Values.Any(source=>source.FailureReason is null))return;
             if(!_sources.Values.Any(source=>source.Image is not null)&&_wallpaper is null)
             {
@@ -399,7 +412,11 @@ public static class GlassScene
                 WindowMaterialTrace.Mark(_handle,"scene-frame-ready",_dark?"dark":"light");
                 if(!_animateReveal)Motion.Settle(_host);
             }
-            if(rendered)_cacheKey=_expectedCacheKey;
+            if(rendered)
+            {
+                _cacheKey=_expectedCacheKey;
+                if(WindowMaterialTrace.Log.IsEnabled())++_tracedFrames;
+            }
         }
         internal void ResetDevice()
         {

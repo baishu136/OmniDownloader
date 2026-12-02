@@ -28,7 +28,8 @@ internal sealed class DesktopBackgroundSource : IDisposable
     private delegate bool MonitorCallback(IntPtr monitor,IntPtr dc,ref Rect bounds,IntPtr parameter);
     private delegate bool EnumWindow(IntPtr window,IntPtr parameter);
     [DllImport("user32.dll",SetLastError=true)] private static extern bool SetWindowDisplayAffinity(IntPtr window,uint affinity);
-    [DllImport("user32.dll")] private static extern bool GetWindowDisplayAffinity(IntPtr window,out uint affinity);
+    [DllImport("user32.dll",SetLastError=true)] private static extern bool GetWindowDisplayAffinity(IntPtr window,out uint affinity);
+    [DllImport("user32.dll",CharSet=CharSet.Unicode)] private static extern int GetClassName(IntPtr window,System.Text.StringBuilder name,int count);
     [DllImport("combase.dll",CharSet=CharSet.Unicode)] private static extern int WindowsCreateString(string value,int length,out IntPtr text);
     [DllImport("combase.dll")] private static extern int WindowsDeleteString(IntPtr text);
     [DllImport("combase.dll")] private static extern int RoGetActivationFactory(IntPtr text,ref Guid iid,out IntPtr factory);
@@ -96,6 +97,7 @@ internal sealed class DesktopBackgroundSource : IDisposable
     private volatile bool _disposed,_stopped;
     private bool _processing;
     private bool _ready;
+    private int _comparisonTimeouts;
     private long _lastFrame;
     private double _interval=1000d/30;
     private int _width,_height;
@@ -116,7 +118,7 @@ internal sealed class DesktopBackgroundSource : IDisposable
     internal float ScaleY=>_imageHeight/(float)(Bounds.Bottom-Bounds.Top);
     internal long Generation {get;private set;}
     internal string? FailureReason {get;private set;}
-    internal bool NeedsEventRecovery => FailureReason is "capture_unavailable" or "capture_display_closed" or "capture_display_changed" or "capture_exclusion_failed";
+    internal bool NeedsEventRecovery => FailureReason is "capture_unavailable" or "capture_display_closed" or "capture_display_changed" or "capture_exclusion_failed" or "capture_gpu_busy";
     internal static string? Failure=>Sources.Values.Select(source=>source.FailureReason).FirstOrDefault(reason=>reason is not null);
     internal static event Action? StatusChanged;
     internal static int ActiveStreams=>Sources.Values.Count(source=>source._session is not null);
@@ -205,12 +207,18 @@ internal sealed class DesktopBackgroundSource : IDisposable
             GetWindowThreadProcessId(window,out var process);
             if(process!=(uint)Environment.ProcessId||!IsWindowVisible(window))return true;
             if(Excluded.ContainsKey(window)&&GetWindowDisplayAffinity(window,out var current)&&current==0x11)return true;
-            if(!GetWindowDisplayAffinity(window,out var original)){success=false;return true;}
+            if(!GetWindowDisplayAffinity(window,out var original)){TraceExclusionFailure(window,"read",Marshal.GetLastWin32Error());success=false;return true;}
             if(SetWindowDisplayAffinity(window,0x11)){Excluded[window]=original;_exclusionsChanged=Stopwatch.GetTimestamp();}
-            else success=false;
+            else {TraceExclusionFailure(window,"set",Marshal.GetLastWin32Error());success=false;}
             return true;
         },IntPtr.Zero);
         return success;
+    }
+    private static void TraceExclusionFailure(IntPtr window,string operation,int error)
+    {
+        if(!WindowMaterialTrace.Log.IsEnabled())return;
+        var name=new System.Text.StringBuilder(256);GetClassName(window,name,name.Capacity);
+        WindowMaterialTrace.Mark(window,"capture-exclusion-denied",$"{operation}:{error}:{name}:visible={IsWindowVisible(window)}");
     }
     private async Task StartAsync()
     {
@@ -354,9 +362,25 @@ internal sealed class DesktopBackgroundSource : IDisposable
             for(var poll=0;!_difference.TryComplete(out changed);poll++)
             {
                 if(_disposed||_stopped||version!=_captureVersion)return;
-                if(poll>=80)throw new TimeoutException("capture_gpu_busy");
+                if(poll>=80)
+                {
+                    // The query can temporarily stall without the capture
+                    // session or device being lost. Recreate only this small
+                    // comparison pair once, retaining the last valid output.
+                    // A second consecutive stall stops capture normally and
+                    // waits for an explicit lifecycle recovery event.
+                    if(++_comparisonTimeouts>1)throw new TimeoutException("capture_gpu_busy");
+                    WindowMaterialTrace.Mark(_monitor,"capture-comparison-reset",$"timeout:elapsedMs={Stopwatch.GetElapsedTime(started).TotalMilliseconds:F1}");
+                    _difference.Dispose();_difference=null;
+                    _blur?.Dispose();_blur=null;
+                    _current?.Dispose();_current=null;
+                    _previous?.Dispose();_previous=null;
+                    _needsInitialFrame=true;
+                    return;
+                }
                 await Task.Delay(1);
             }
+            _comparisonTimeouts=0;
             ProcessedFrames++;
             if(_needsInitialFrame&&!changed)InitialUnchangedFramesPresented++;
             changed|=_needsInitialFrame;
@@ -396,12 +420,17 @@ internal sealed class DesktopBackgroundSource : IDisposable
     private void Fail(Exception error)
     {
         ReportDeviceLost(error);
-        if(error is not NotSupportedException || error.Message is not ("capture_not_authorized" or "capture_not_supported" or "capture_environment_restricted"))
+        // A non-excludable native popup is a temporary privacy restriction,
+        // not a crash or permanent lack of capture support. Keep failing closed
+        // and expose its reason; the menu-close event can recover the source.
+        if(error is not NotSupportedException || error.Message is not ("capture_not_authorized" or "capture_not_supported" or "capture_environment_restricted" or "capture_exclusion_failed"))
             Services.AppServices.WriteCrashLog("DesktopBackground",error);
+        WindowMaterialTrace.Mark(_monitor,"capture-restricted",error.Message);
 #if PERFORMANCE_PROBE
         _diagnosticFailure=$"{error.GetType().Name}:0x{error.HResult:X8}";
 #endif
-        FailureReason=error is NotSupportedException?error.Message:"capture_unavailable";
+        FailureReason=error is TimeoutException { Message: "capture_gpu_busy" }
+            ? "capture_gpu_busy" : error is NotSupportedException ? error.Message : "capture_unavailable";
         _ready=false;
         _blur?.Dispose();_blur=null;
         StopCapture();StatusChanged?.Invoke();

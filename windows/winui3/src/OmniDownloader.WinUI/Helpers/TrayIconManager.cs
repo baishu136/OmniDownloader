@@ -330,6 +330,7 @@ public sealed class TrayIconManager : IDisposable
         if (_disposed || _hwnd == IntPtr.Zero || _menuOpen) return;
         _menuOpen = true;
         var hMenu = IntPtr.Zero;
+        var resumeCapture = true;
         try
         {
             hMenu = CreatePopupMenu();
@@ -358,6 +359,7 @@ public sealed class TrayIconManager : IDisposable
             if (!GetCursorPos(out var pt)) return;
             SetForegroundWindow(_hwnd);
             var cmd = TrackPopupMenuEx(hMenu, TpmReturnCmd | TpmRightButton | TpmBottomAlign, pt.X, pt.Y, _hwnd, IntPtr.Zero);
+            resumeCapture = (TrayMenuAction)cmd != TrayMenuAction.ExitApp;
             PostMessageW(_hwnd, WmNull, IntPtr.Zero, IntPtr.Zero);
 
             switch ((TrayMenuAction)cmd)
@@ -380,6 +382,15 @@ public sealed class TrayIconManager : IDisposable
         {
             if (hMenu != IntPtr.Zero) DestroyMenu(hMenu);
             _menuOpen = false;
+            // Win32 popup menus may reject capture self-exclusion. Capture
+            // fails closed while they are visible; closing the menu is the
+            // event that allows only those failed monitor sources to recover.
+            // Never destroy/rebind a healthy material or recover in this native
+            // message callback (TrackPopupMenu runs a nested message loop).
+            if (!_disposed && resumeCapture) Microsoft.UI.Dispatching.DispatcherQueue.GetForCurrentThread()?.TryEnqueue(() =>
+            {
+                if (!_disposed) GlassScene.RefreshDisplayLayout(onlyRecoverFailures: true);
+            });
         }
     }
 

@@ -113,7 +113,7 @@ public sealed class TransparentGlassBackdrop : SystemBackdrop
         // Refresh the native HWND policy after activation/theme updates while
         // retaining the existing safe handling of expired WinUI targets.
         if (_target is null || target is null) return;
-        WindowMaterialTrace.Mark(_hwnd,"aero-configuration-begin");
+        WindowMaterialTrace.Mark(_hwnd,"aero-configuration-begin",$"brush={_target.SystemBackdrop is not null}:suspended={_targetSuspended}:native={NativeShellHelper.HasGhostAero(_hwnd)}");
         try
         {
             base.OnDefaultSystemBackdropConfigurationChanged(target, root);
@@ -127,6 +127,6 @@ public sealed class TransparentGlassBackdrop : SystemBackdrop
         }
         catch (ArgumentException) { }
         catch (Exception error) { GlassEnvironment.Failed(error); }
-        finally { WindowMaterialTrace.Mark(_hwnd,"aero-configuration-end"); }
+        finally { WindowMaterialTrace.Mark(_hwnd,"aero-configuration-end",$"brush={_target?.SystemBackdrop is not null}:suspended={_targetSuspended}:native={NativeShellHelper.HasGhostAero(_hwnd)}"); }
     }
 }

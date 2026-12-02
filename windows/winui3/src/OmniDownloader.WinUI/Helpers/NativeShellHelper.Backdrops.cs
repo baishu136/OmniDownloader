@@ -237,6 +237,14 @@ public static partial class NativeShellHelper
         {
             _active=args.WindowActivationState!=WindowActivationState.Deactivated;
             UpdateActivity();
+            if(_active||WindowMaterialTrace.Log.IsEnabled())Window.DispatcherQueue.TryEnqueue(()=>
+            {
+                if(_closed)return;
+                // Input activation is not a material switch. A confirmed failed
+                // capture may recover locally; healthy bindings stay untouched.
+                if(_active)GlassScene.RefreshDisplayLayout(onlyRecoverFailures:true);
+                GlassScene.TraceWindowState(Window);
+            });
         }
         private void UpdateActivity()
         {
