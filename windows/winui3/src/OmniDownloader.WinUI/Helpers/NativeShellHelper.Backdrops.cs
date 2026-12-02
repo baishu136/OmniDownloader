@@ -167,7 +167,7 @@ public static partial class NativeShellHelper
             transparentSupported: style == BackdropStyleLogic.AeroKey ? GlassEnvironment.FallbackReason is null : null);
         var key = $"{style}|{dark}|{pureBlackDark}|{enableBackdrop}";
         state.RefreshAction = () => ApplyThemeAndTitleBarColors(window, themePreference, pureBlackDark, accentColorHex, style, enableBackdrop, navView);
-        state.Request(key, ResolveSurfaceColor(kind, dark, pureBlackDark), dark, animate =>
+        state.Request(key, ResolveSurfaceColor(kind, dark, pureBlackDark), dark, style == BackdropStyleLogic.MonochromeHalftoneKey, animate =>
             ApplyThemeAndTitleBarColorsCore(window, themePreference, pureBlackDark, accentColorHex, style, enableBackdrop, navView, animate));
     }
 
@@ -221,7 +221,7 @@ public static partial class NativeShellHelper
                 RefreshAction?.Invoke();
         }
 
-        public void Request(string key, Color surface, bool dark, Action<bool> apply)
+        public void Request(string key, Color surface, bool dark, bool opaqueIncoming, Action<bool> apply)
         {
             if (_closed) return;
             _requestedDark = dark;
@@ -231,6 +231,16 @@ public static partial class NativeShellHelper
             {
                 _pending = null; _version++; ReleaseMask();
                 apply(false); _requestedKey = _appliedKey = key; _appliedDark = dark;
+                return;
+            }
+            if (opaqueIncoming)
+            {
+                // A half-tone request must stop exposing the old glass at once.
+                // Commit its final opaque theme root now; the scene then reveals
+                // processed dots over that root. No opaque transition mask or
+                // old-desktop image is retained during the native handover.
+                _pending = null; _version++; ReleaseMask();
+                apply(true); _requestedKey = _appliedKey = key; _appliedDark = dark;
                 return;
             }
             if (_mask is not null && _requestedKey == key)

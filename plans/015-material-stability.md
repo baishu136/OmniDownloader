@@ -1,4 +1,4 @@
-# Windows material stability and visual refinement
+﻿# Windows material stability and visual refinement
 
 Baseline: local main and origin/main both `13c85802a8e1b9c4fdccc54b89e986e6fd208500`; worktree was clean before diagnostic instrumentation. Do not revert historical valid work. Scope: Windows client, its tests/tools and this report. No version bump, tag or Release. Final tested ordinary Release must replace the actual local client after a safe backup.
 
@@ -67,3 +67,7 @@ The 78 unit tests pass after the animation changes. A tray-menu click missed dur
 ## Acceptance follow-up: closed-scene fault status
 
 A further real missing-shader fixture kept the main half-tone effect healthy while only the newly opened mini failed. The healthy main retained its frame, but the closed mini's failure remained in the aggregate settings description until GC. The same stale status survived leaving a failed scene for Solid. Both assertions failed before the follow-up fix. Scene disable/close now clears its own failure before detaching and notifies the existing status event; no retry, controller recreation or render loop was added. All eight recovery checks now pass, including the healthy main surviving the mini fault. This was a stale fault-status bug, not a newly reproduced loss of the healthy main material.
+
+## Immediate opaque half-tone handover
+
+The real switch trace exposed an 80 ms legacy native-bridge interval after a half-tone request while the prior Aero root was still transparent. Half-tone requests now cancel the superseded bridge and synchronously apply the final opaque theme root; only processed dots reveal over that safe root. Other material transitions retain the interruptible bridge. The real 110-cycle / 160 dual-request suite passes eight checks, including immediate opacity, target/native recovery and temporary-layer release. The corrected two-window functional suite passes 47 checks. GPU grayscale and genuinely colored-gradient analysis passes 46 checks: all exported processed pixels are gray and opaque, maximum scanline diameter 20 physical pixels versus 29 px pitch, minimum gap 9 px at 175% DPI.

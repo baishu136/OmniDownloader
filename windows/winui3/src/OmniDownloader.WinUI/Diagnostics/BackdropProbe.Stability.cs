@@ -1,4 +1,4 @@
-﻿#if PERFORMANCE_PROBE
+#if PERFORMANCE_PROBE
 using System.Diagnostics;
 using System.Reflection;
 using Microsoft.UI.Xaml;
@@ -101,17 +101,22 @@ internal static partial class BackdropProbe
         PatternUnderlay();
         _window.Vm.SettingsVm.SelectedTheme = "dark";
         var failures = new List<string>();
+        var opaqueAtHalfRequest = true;
         await Phase("stability/110-settled-switches", 1, async () =>
         {
             for (var i = 0; i < 110; i++)
             {
                 var style = StabilityStyles[i % StabilityStyles.Length];
-                Select(style); await WaitForBackdropAsync("cycle/" + i); await Task.Delay(20);
+                Select(style);
+                if (style == "halftone") opaqueAtHalfRequest &= _window.SystemBackdrop is null &&
+                    ((Grid)_window.Content).Background is SolidColorBrush { Color.A: 255 };
+                await WaitForBackdropAsync("cycle/" + i); await Task.Delay(20);
                 if (!BindingHealthy(_window, style)) failures.Add(i + ":" + style);
                 if (i % 10 == 0) Materials.Add(StabilityState("cycle/" + i, style));
             }
         });
         Checks["110SettledBindings"] = failures.Count == 0;
+        Checks["halfOpaqueImmediatelyOnRequest"] = opaqueAtHalfRequest;
         Materials.Add(new { failedSettledBindings = failures });
 
         AppServices.Current.ShowMiniWindow();
