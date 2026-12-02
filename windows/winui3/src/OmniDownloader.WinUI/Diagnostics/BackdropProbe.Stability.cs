@@ -61,6 +61,7 @@ internal static partial class BackdropProbe
         Select("solid"); await WaitForBackdropAsync("shader-reset");
         Checks["faultedHalfHostRemovedOnExit"] = !((Grid)_window.Content).Children.OfType<Grid>().Any(grid =>
             grid != Control<Grid>("ShellContent") && grid.Background is SolidColorBrush { Color.A: 255 } && grid.IsHitTestVisible == false);
+        Checks["failedSceneStatusClearedOnExit"] = GlassScene.FailureReason is null;
         Select("halftone"); await WaitForBackdropAsync("shader-reselect");
         for (var i = 0; i < 200 && !HalfHasFrame(); i++) await Task.Delay(10);
         Checks["shaderRecoveredAfterExplicitSelection"] = HalfHasFrame() && GlassScene.FailureReason is null;
@@ -72,6 +73,25 @@ internal static partial class BackdropProbe
             for (var i = 0; i < 200 && (ReferenceEquals(previousDevice, DesktopBackgroundSource.Device) || !HalfHasFrame()); i++) await Task.Delay(10);
             Checks["simulatedDeviceNotificationRecreatesSharedResources"] = !ReferenceEquals(previousDevice, DesktopBackgroundSource.Device) && HalfHasFrame();
         }
+        // Fault only a newly opened mini scene while the main effect remains
+        // valid. Closing the failed window must clear its global status without
+        // relying on GC or disrupting the healthy main surface.
+        var bytecode = Path.Combine(AppContext.BaseDirectory, "Assets/Shaders/RealtimeHalftone.bin");
+        var hiddenCode = bytecode + ".mini-fixture";
+        MiniWindow? failedMini = null;
+        try
+        {
+            typeof(GlassScene).GetField("_code", BindingFlags.Static | BindingFlags.NonPublic)!.SetValue(null, null);
+            File.Move(bytecode, hiddenCode);
+            AppServices.Current.ShowMiniWindow(); failedMini = AppServices.Current.MiniWindow;
+            for (var i = 0; i < 150 && GlassScene.FailureReason is null; i++) await Task.Delay(10);
+            Checks["miniShaderFaultActuallyObserved"] = GlassScene.FailureReason is not null;
+        }
+        finally { if (File.Exists(hiddenCode)) File.Move(hiddenCode, bytecode); }
+        failedMini?.Close(); await Task.Delay(50);
+        Checks["closedMiniFailureStatusReleased"] = GlassScene.FailureReason is null;
+        Checks["healthyMainSurvivesMiniFailure"] = HalfHasFrame();
+        GC.KeepAlive(failedMini);
         if (Checks.Values.Any(value => !value)) throw new InvalidOperationException("Half recovery checks: " + System.Text.Json.JsonSerializer.Serialize(Checks));
     }
 

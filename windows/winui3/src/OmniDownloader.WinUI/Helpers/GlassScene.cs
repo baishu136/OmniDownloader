@@ -166,7 +166,9 @@ public static class GlassScene
             _enabled=enabled;
             if(!enabled)
             {
+                var hadFailure=Failure is not null; Failure=null;
                 DetachSources();
+                if(hadFailure)SupportChanged?.Invoke();
                 if(!changed && !_root.Children.Contains(_host))return;
                 var version=++_version;
                 Motion.SetVisible(_host,false,MotionProfile.Backdrop,0, () => ReleaseAfterFade(version));
@@ -354,9 +356,11 @@ public static class GlassScene
         public void Dispose()
         {
             if(_closed)return;_closed=true;++_version;
+            var hadFailure=Failure is not null; Failure=null;
             DetachSources();_window.Closed-=Closed;_window.AppWindow.Changed-=WindowChanged;_root.SizeChanged-=SizeChanged;_root.Loaded-=RootLoaded;
             DesktopWallpaperTintHelper.TintChanged-=WallpaperChanged;
             _root.Children.Remove(_host);ReleaseGraphics();Scenes.Remove(_root);
+            if(hadFailure)SupportChanged?.Invoke();
         }
     }
 }
