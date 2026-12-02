@@ -11,6 +11,7 @@ def main():
     parser.add_argument('--theme', choices=['auto','light','dark'], default='auto')
     parser.add_argument('--style', default='auto')
     parser.add_argument('--authorize-capture', action='store_true', help='Use the desktop-capture permission explicitly granted for material QA')
+    parser.add_argument('--close-behavior', choices=['exit','tray'], default='exit', help='Close policy for this isolated profile only')
     parser.add_argument('--measure-startup',action='store_true',help='Externally time the first owned visible, uncloaked HWND; does not delay client activation')
     args=parser.parse_args();root=args.root.resolve()
     executable=(args.client or root/'windows/build/perf-release/OmniDownloader_WinUI.exe').resolve()
@@ -21,7 +22,7 @@ def main():
     downloads=state/'downloads';downloads.mkdir()
     (state/'config.json').write_text(json.dumps({'download_dir':str(downloads),'follow_default_dir':True,'enable_web_service':False,'theme':args.theme}),encoding='utf-8')
     (state/'rules.json').write_text(json.dumps({'settings':{'rulesSystemEnabled':False,'clipboardWatchEnabled':False},'rules':[]}),encoding='utf-8')
-    (state/'winui_state.json').write_text(json.dumps({'HasCompletedOnboarding':True,'SavedCloseBehavior':'exit','AlwaysRememberCloseBehavior':True,'ShowRecentTasksOnHome':True,'Language':'zh-CN','Theme':args.theme,'BackdropStyle':args.style,'HalftoneCaptureAuthorized':args.authorize_capture}),encoding='utf-8')
+    (state/'winui_state.json').write_text(json.dumps({'HasCompletedOnboarding':True,'SavedCloseBehavior':args.close_behavior,'AlwaysRememberCloseBehavior':True,'ShowRecentTasksOnHome':True,'Language':'zh-CN','Theme':args.theme,'BackdropStyle':args.style,'HalftoneCaptureAuthorized':args.authorize_capture}),encoding='utf-8')
     while True:
         with socket.socket() as reserve:reserve.bind(('127.0.0.1',0));port=reserve.getsockname()[1]
         if port <= 65000:break  # Same valid range as BackendProcessManager.

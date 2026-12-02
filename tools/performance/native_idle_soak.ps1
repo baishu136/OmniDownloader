@@ -1,4 +1,4 @@
-param([Parameter(Mandatory=$true)][int]$ClientPid,[Parameter(Mandatory=$true)][string]$Output,[int]$StageSeconds=30)
+param([Parameter(Mandatory=$true)][int]$ClientPid,[Parameter(Mandatory=$true)][string]$Output,[int]$StageSeconds=30,[int]$HiddenSeconds=0)
 $ErrorActionPreference='Stop'
 Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes
 Add-Type @'
@@ -20,7 +20,7 @@ try {
   foreach($handle in $handles){[NativeIdleWindows]::ShowWindow($handle,$command)|Out-Null}
   Start-Sleep -Seconds 1
   $process=Get-Process -Id $ClientPid;$startCpu=$process.TotalProcessorTime.TotalMilliseconds;$clock=[Diagnostics.Stopwatch]::StartNew()
-  for($second=0;$second -lt $StageSeconds;$second++) {
+  for($second=0;$second -lt $(if($stage -eq 'hidden' -and $HiddenSeconds -gt 0){$HiddenSeconds}else{$StageSeconds});$second++) {
    $process.Refresh();$samples+=@{stage=$stage;elapsedMs=$clock.Elapsed.TotalMilliseconds;cpuMs=$process.TotalProcessorTime.TotalMilliseconds;privateMiB=$process.PrivateMemorySize64/1MB;workingMiB=$process.WorkingSet64/1MB}
    Start-Sleep -Seconds 1
   }

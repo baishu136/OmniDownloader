@@ -5,6 +5,20 @@ namespace OmniDownloader.WinUI.Helpers;
 public static partial class NativeShellHelper
 {
     private static readonly HashSet<IntPtr> GhostAeroWindows = new();
+    private static readonly HashSet<IntPtr> PendingNativeRecoveries = new();
+    private static void QueueTransparentCompositionRecovery(IntPtr hwnd)
+    {
+        lock(SubclassLock)if(!PendingNativeRecoveries.Add(hwnd))return;
+        var dispatcher=Microsoft.UI.Dispatching.DispatcherQueue.GetForCurrentThread();
+        if(dispatcher is null||!dispatcher.TryEnqueue(()=>
+        {
+            bool transparent;
+            lock(SubclassLock){PendingNativeRecoveries.Remove(hwnd);transparent=TransparentWindows.Contains(hwnd);}
+            if(transparent)RefreshTransparentComposition(hwnd);
+            GlassScene.RefreshDisplayLayout();
+            GlassEnvironment.NotifySystemChanged();
+        }))lock(SubclassLock)PendingNativeRecoveries.Remove(hwnd);
+    }
     internal static bool HasGhostAero(IntPtr hwnd)
     {
         lock (SubclassLock) return GhostAeroWindows.Contains(hwnd);

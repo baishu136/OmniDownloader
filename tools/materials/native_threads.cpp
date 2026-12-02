@@ -1,4 +1,4 @@
-// Owned prototype stacks only. No dump, image or background pixel is written.
+// Owned prototype/client stacks only. No dump, image or background pixel is written.
 #define NOMINMAX
 #include <windows.h>
 #include <tlhelp32.h>
@@ -8,10 +8,12 @@
 #include <vector>
 #include <string>
 int wmain(int argc,wchar_t** argv){
- if(argc!=2)return 2;DWORD pid=wcstoul(argv[1],nullptr,10);
+ if(argc!=2&&argc!=3)return 2;DWORD pid=wcstoul(argv[1],nullptr,10);
  auto process=OpenProcess(PROCESS_QUERY_INFORMATION|PROCESS_VM_READ,FALSE,pid);if(!process)return 3;
  wchar_t filename[32768]{};GetModuleFileNameExW(process,nullptr,filename,32768);
- auto name=std::wstring(filename);if(name.size()<21||name.substr(name.find_last_of(L"\\")+1)!=L"MaterialPrototype.exe")return 4;
+ auto name=std::wstring(filename);
+ if(argc==3){auto expected=std::wstring(argv[2]);for(auto& c:expected)if(c==L'/')c=L'\\';if(_wcsicmp(filename,expected.c_str())!=0||name.substr(name.find_last_of(L"\\")+1)!=L"OmniDownloader_WinUI.exe")return 4;}
+ else if(name.size()<21||name.substr(name.find_last_of(L"\\")+1)!=L"MaterialPrototype.exe")return 4;
  SymSetOptions(SYMOPT_DEFERRED_LOADS|SYMOPT_UNDNAME|SYMOPT_NO_PROMPTS);SymInitialize(process,nullptr,TRUE);
  auto snapshot=CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD,0);THREADENTRY32 entry{sizeof(entry)};
  if(Thread32First(snapshot,&entry))do{if(entry.th32OwnerProcessID!=pid)continue;

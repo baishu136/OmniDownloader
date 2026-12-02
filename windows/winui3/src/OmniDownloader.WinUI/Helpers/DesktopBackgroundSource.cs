@@ -34,6 +34,11 @@ internal sealed class DesktopBackgroundSource : IDisposable
     [DllImport("combase.dll")] private static extern int RoGetActivationFactory(IntPtr text,ref Guid iid,out IntPtr factory);
     [UnmanagedFunctionPointer(CallingConvention.StdCall)] private delegate int CreateMonitor(IntPtr factory,IntPtr monitor,ref Guid iid,out IntPtr item);
     private static readonly Dictionary<IntPtr,DesktopBackgroundSource> Sources=new();
+    // UI-owned retirement fences: a replacement on the same monitor cannot
+    // start while an old capture is still closing on the MTA thread pool.
+    private static readonly Dictionary<IntPtr,Task> Retirements=new();
+    private static long _nextInstance;
+    internal long InstanceId {get;}=++_nextInstance;
     private static readonly Dictionary<IntPtr,uint> Excluded=new();
     private static long _exclusionsChanged;
     // Created/accessed only on the app dispatcher, never from FrameArrived.
@@ -81,6 +86,9 @@ internal sealed class DesktopBackgroundSource : IDisposable
     private int _captureVersion;
     private GraphicsCaptureSession? _session;
     private GraphicsCaptureItem? _item;
+    private Task<CaptureResources>? _starting;
+    private sealed record CaptureResources(GraphicsCaptureItem Item,Direct3D11CaptureFramePool Pool,
+        GraphicsCaptureSession Session,Windows.Foundation.TypedEventHandler<Direct3D11CaptureFramePool,object> Handler);
     private CanvasRenderTarget? _current,_previous,_filtered;
     private GpuBackgroundDifference? _difference;
     private GaussianBlurEffect? _blur;
@@ -108,6 +116,7 @@ internal sealed class DesktopBackgroundSource : IDisposable
     internal float ScaleY=>_imageHeight/(float)(Bounds.Bottom-Bounds.Top);
     internal long Generation {get;private set;}
     internal string? FailureReason {get;private set;}
+    internal bool NeedsEventRecovery => FailureReason is "capture_unavailable" or "capture_display_closed" or "capture_display_changed" or "capture_exclusion_failed";
     internal static string? Failure=>Sources.Values.Select(source=>source.FailureReason).FirstOrDefault(reason=>reason is not null);
     internal static event Action? StatusChanged;
     internal static int ActiveStreams=>Sources.Values.Count(source=>source._session is not null);
@@ -147,6 +156,12 @@ internal sealed class DesktopBackgroundSource : IDisposable
         return source;
     }
     internal static IntPtr MonitorFor(IntPtr window)=>MonitorFromWindow(window,2);
+    internal static string DisplayLayoutKey(IReadOnlyList<IntPtr> monitors)
+        =>string.Join(";",monitors.Select(monitor=>
+        {
+            var info=new MonitorInfo{Size=Marshal.SizeOf<MonitorInfo>()};
+            return GetMonitorInfo(monitor,ref info)?$"{monitor}:{info.Monitor.Left},{info.Monitor.Top},{info.Monitor.Right},{info.Monitor.Bottom}":$"{monitor}:missing";
+        }));
     internal static IReadOnlyList<IntPtr> MonitorsFor(IntPtr window)
     {
         var client=ClientBounds(window);var result=new List<IntPtr>();
@@ -202,6 +217,8 @@ internal sealed class DesktopBackgroundSource : IDisposable
         if(_disposed||_stopped)return;
         try
         {
+            if(Retirements.TryGetValue(_monitor,out var retiring))await retiring;
+            if(_disposed||_stopped)return;
             if(!Services.AppServices.Current.LocalState.Current.HalftoneCaptureAuthorized)
                 throw new NotSupportedException("capture_not_authorized");
             if(GlassEnvironment.FallbackReason is not null)
@@ -214,22 +231,53 @@ internal sealed class DesktopBackgroundSource : IDisposable
             await Task.Delay(300);
             if(_disposed||_stopped)return;
             if(!ExcludeOwnWindows())throw new NotSupportedException("capture_exclusion_failed");
-            var item=MonitorItem(_monitor);
-            _item=item;_item.Closed+=CaptureClosed;
-            _stopped=false;
-            _pool=Direct3D11CaptureFramePool.CreateFreeThreaded(Device.As<Windows.Graphics.DirectX.Direct3D11.IDirect3DDevice>(),Windows.Graphics.DirectX.DirectXPixelFormat.B8G8R8A8UIntNormalized,2,item.Size);
             var captureVersion=++_captureVersion;
-            _frameHandler=(sender,args)=>FrameArrived(sender,args,captureVersion);
-            _pool.FrameArrived+=_frameHandler;
-            _session=_pool.CreateCaptureSession(item);
-            _session.IsCursorCaptureEnabled=false;
-            // Keep the OS capture border/permission policy. Never request borderless.
-            _session.StartCapture();FailureReason=null;StatusChanged?.Invoke();
+            var captureDevice=Device.As<Windows.Graphics.DirectX.Direct3D11.IDirect3DDevice>().AsAgile();
+            var starting=Task.Run(()=>
+            {
+                if(!OperatingSystem.IsWindowsVersionAtLeast(10,0,19041))throw new NotSupportedException("capture_not_supported");
+                return CreateCapture(captureDevice.Get(),captureVersion);
+            });
+            _starting=starting;
+            var created=await starting;
+            if(_disposed||_stopped||captureVersion!=_captureVersion)return; // retirement owns the late result
+            _starting=null;
+            _item=created.Item;_pool=created.Pool;_session=created.Session;_frameHandler=created.Handler;
+            FailureReason=null;StatusChanged?.Invoke();
         }
-        catch(Exception error){Fail(error);}
+        catch(Exception error){if(!_disposed&&!_stopped)Fail(error);}
+    }
+    [System.Runtime.Versioning.SupportedOSPlatform("windows10.0.19041")]
+    private CaptureResources CreateCapture(Windows.Graphics.DirectX.Direct3D11.IDirect3DDevice device,int version)
+    {
+        // Create and close the capture-service interfaces in the MTA. Merely
+        // moving an STA-created session's Close to a worker is not sufficient
+        // on Windows 10 (RPC_E_WRONG_THREAD despite the public agile metadata).
+        var item=MonitorItem(_monitor);
+        Direct3D11CaptureFramePool? pool=null;GraphicsCaptureSession? session=null;
+        Windows.Foundation.TypedEventHandler<Direct3D11CaptureFramePool,object> handler=(sender,args)=>FrameArrived(sender,args,version);
+        try
+        {
+            item.Closed+=CaptureClosed;
+            pool=Direct3D11CaptureFramePool.CreateFreeThreaded(device,Windows.Graphics.DirectX.DirectXPixelFormat.B8G8R8A8UIntNormalized,2,item.Size);
+            pool.FrameArrived+=handler;session=pool.CreateCaptureSession(item);
+            session.IsCursorCaptureEnabled=false;
+            // Keep the OS capture border/permission policy. Never request borderless.
+            if(_disposed||_stopped||version!=Volatile.Read(ref _captureVersion))throw new OperationCanceledException();
+            session.StartCapture();WindowMaterialTrace.Mark(_monitor,"capture-started");
+            return new(item,pool,session,handler);
+        }
+        catch
+        {
+            item.Closed-=CaptureClosed;
+            if(pool is not null)pool.FrameArrived-=handler;
+            try{session?.Dispose();}finally{pool?.Dispose();}
+            throw;
+        }
     }
     private void FrameArrived(Direct3D11CaptureFramePool sender,object args,int version)
     {
+        if(_disposed||_stopped||version!=Volatile.Read(ref _captureVersion))return;
         Direct3D11CaptureFrame? frame;
         try{frame=sender.TryGetNextFrame();}
         catch(Exception error)
@@ -324,6 +372,7 @@ internal sealed class DesktopBackgroundSource : IDisposable
             var previousOutput=_filtered;_filtered=output;_imageWidth=_width;_imageHeight=_height;
             if(!ReferenceEquals(previousOutput,output))previousOutput?.Dispose();
             _ready=true;
+            if(_needsInitialFrame)WindowMaterialTrace.Mark(_monitor,"capture-first-frame");
             _needsInitialFrame=false;
             Generation++;
             ChangedFrames++;
@@ -359,23 +408,71 @@ internal sealed class DesktopBackgroundSource : IDisposable
         foreach(var action in _listeners.Values.ToArray())action();
     }
     private void CaptureClosed(GraphicsCaptureItem sender,object args)
-        =>_dispatcher.TryEnqueue(()=>{if(!_disposed)Fail(new NotSupportedException("capture_display_closed"));});
+        =>_dispatcher.TryEnqueue(()=>{if(!_disposed&&!_stopped)Fail(new NotSupportedException("capture_display_closed"));});
     private void StopCapture()
     {
         Direct3D11CaptureFrame? pending;
         lock(_frameGate){_stopped=true;++_captureVersion;pending=_pendingFrame;_pendingFrame=null;_queued=0;}
-        pending?.Dispose();
-        if(_item is not null)_item.Closed-=CaptureClosed;
-        _item=null;
-        if(_pool is not null&&_frameHandler is not null)_pool.FrameArrived-=_frameHandler;
-        _frameHandler=null;
-        _session?.Dispose();_session=null;
-        _pool?.Dispose();_pool=null;
-        if(Sources.Values.All(source=>source._session is null))
+        var session=_session;var pool=_pool;var item=_item;var handler=_frameHandler;var starting=_starting;
+        _session=null;_pool=null;_item=null;_frameHandler=null;_starting=null;
+        if(session is null&&pool is null&&pending is null&&starting is null){RestoreExclusionsIfIdle();return;}
+        var completion=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        Retirements.TryGetValue(_monitor,out var previous);
+        Retirements[_monitor]=completion.Task;
+        _=RetireCaptureAsync(session,pool,item,handler,pending,starting,previous,completion);
+    }
+    private async Task RetireCaptureAsync(GraphicsCaptureSession? session,Direct3D11CaptureFramePool? pool,
+        GraphicsCaptureItem? item,Windows.Foundation.TypedEventHandler<Direct3D11CaptureFramePool,object>? handler,
+        Direct3D11CaptureFrame? pending,Task<CaptureResources>? starting,Task? previous,TaskCompletionSource completion)
+    {
+        Exception? failure=null;
+        try
         {
-            foreach(var pair in Excluded)SetWindowDisplayAffinity(pair.Key,pair.Value);
-            Excluded.Clear();
+            if(previous is not null)
+                try{await previous;}catch(Exception error){failure=error;}
+            if(starting is not null)
+            {
+                var created=await starting;
+                session=created.Session;pool=created.Pool;item=created.Item;handler=created.Handler;
+            }
+            // Close in the same MTA apartment used for creation. Never close
+            // the capture service on a UI/input-message stack.
+            await Task.Run(()=>
+            {
+                WindowMaterialTrace.Mark(_monitor,"capture-close-begin");
+                try
+                {
+                    try
+                    {
+                        if(item is not null)item.Closed-=CaptureClosed;
+                        if(pool is not null&&handler is not null)pool.FrameArrived-=handler;
+                        pending?.Dispose();
+                    }
+                    finally{try{session?.Dispose();}finally{pool?.Dispose();}}
+                }
+                finally{WindowMaterialTrace.Mark(_monitor,"capture-close-end");}
+            });
         }
+        catch(OperationCanceledException) when(_disposed||_stopped) { }
+        catch(Exception error)
+        {
+            failure=error;
+            Services.AppServices.WriteCrashLog("DesktopBackground.Retire",error);
+            WindowMaterialTrace.Mark(_monitor,"capture-close-error",error.GetType().Name);
+        }
+        finally
+        {
+            if(Retirements.TryGetValue(_monitor,out var current)&&ReferenceEquals(current,completion.Task))Retirements.Remove(_monitor);
+            RestoreExclusionsIfIdle();
+            if(failure is null)completion.TrySetResult();
+            else{completion.TrySetException(failure);_=completion.Task.Exception;}
+        }
+    }
+    private static void RestoreExclusionsIfIdle()
+    {
+        if(Retirements.Count!=0||Sources.Values.Any(source=>source._session is not null))return;
+        foreach(var pair in Excluded)SetWindowDisplayAffinity(pair.Key,pair.Value);
+        Excluded.Clear();
     }
     internal void Unsubscribe(IntPtr window)
     {
@@ -384,6 +481,11 @@ internal sealed class DesktopBackgroundSource : IDisposable
     }
     private void ReleaseGraphics()
     {
+        if(WindowMaterialTrace.InSynchronousMessage){_dispatcher.TryEnqueue(ReleaseGraphicsCore);return;}
+        ReleaseGraphicsCore();
+    }
+    private void ReleaseGraphicsCore()
+    {
         _difference?.Dispose();_difference=null;_blur?.Dispose();_blur=null;
         _current?.Dispose();_current=null;_previous?.Dispose();_previous=null;
         _filtered?.Dispose();_filtered=null;_ready=false;
@@ -391,7 +493,11 @@ internal sealed class DesktopBackgroundSource : IDisposable
     }
     public void Dispose()
     {
-        if(_disposed)return;_disposed=true;StopCapture();Sources.Remove(_monitor);
+        if(_disposed)return;_disposed=true;
+        // Unregister before any native teardown. A failed Close must never
+        // leave a disposed object available to the next visible consumer.
+        if(Sources.TryGetValue(_monitor,out var current)&&ReferenceEquals(current,this))Sources.Remove(_monitor);
+        StopCapture();
         if(!_processing)ReleaseGraphics();
     }
 }

@@ -320,6 +320,7 @@ public static partial class NativeShellHelper
     private static void ReplaceWindowBackdrop(Window window, SystemBackdrop? next)
     {
         if (ReferenceEquals(window.SystemBackdrop, next)) return;
+        if(WindowMaterialTrace.Log.IsEnabled())WindowMaterialTrace.Mark(WindowNative.GetWindowHandle(window),"controller-replaced",$"{(window.SystemBackdrop is {} old?System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(old):0)}:{(next is not null?System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(next):0)}");
         // Disconnect the previous target/controller before connecting another
         // owner to the same WinUI backdrop link or changing the HWND policy.
         if (window.SystemBackdrop is not null) window.SystemBackdrop = null;
@@ -624,6 +625,7 @@ public static partial class NativeShellHelper
                 ExtendedTitleWindows[hwnd] = true;
             }
             if (SubclassProcs.ContainsKey(hwnd)) return;
+        }
 
             SubclassProcDelegate? proc = null;
             proc = (hWnd, uMsg, wParam, lParam, uId, _) =>
@@ -635,7 +637,8 @@ public static partial class NativeShellHelper
                 }
                 if (uMsg == 0x001A || uMsg == 0x031A) GlassEnvironment.NotifySystemChanged();
                 if (uMsg == 0x001A && wParam == new IntPtr(0x14)) GlassScene.NotifyWallpaperChanged();
-                if (uMsg == 0x031E && TransparentWindows.Contains(hWnd)) RefreshTransparentComposition(hWnd);
+                if (uMsg is 0x031E or 0x007E) QueueTransparentCompositionRecovery(hWnd);
+                if (uMsg == 0x0218 && wParam.ToInt64() is 6 or 7 or 18) QueueTransparentCompositionRecovery(hWnd);
 
                 if ((uMsg == WmNcPaint || uMsg == WmNcActivate) &&
                     !OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22000))
@@ -659,6 +662,7 @@ public static partial class NativeShellHelper
                         TopEdgeColorRefs.Remove(hWnd);
                         TransparentWindows.Remove(hWnd);
                         GhostAeroWindows.Remove(hWnd);
+                        PendingNativeRecoveries.Remove(hWnd);
                         ExtendedTitleWindows.Remove(hWnd);
                     }
                     if (removed is not null)
@@ -671,9 +675,8 @@ public static partial class NativeShellHelper
 
             if (SetWindowSubclass(hwnd, proc, AntiFlickerSubclassId, UIntPtr.Zero))
             {
-                SubclassProcs[hwnd] = proc;
+                lock(SubclassLock)SubclassProcs[hwnd] = proc;
             }
-        }
     }
 
     private static void PaintWindows10TopBorder(IntPtr hWnd)

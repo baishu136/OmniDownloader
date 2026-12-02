@@ -24,6 +24,7 @@ public abstract class SafeSystemBackdropBase : SystemBackdrop
     private XamlRoot? _connectedRoot;
     private bool _targetAttached;
     private bool _hasConnected;
+    private bool _configurationQueued;
     internal Exception? ConnectionFailure { get; private set; }
     internal ICompositionSupportsSystemBackdrop? ConnectedTarget => _connectedTarget;
 
@@ -134,7 +135,6 @@ public abstract class SafeSystemBackdropBase : SystemBackdrop
         }
 
         // WinUI 3 在经历 GC 或前序自定义背景销毁后，可能以 null target 触发主题回调；回退至已连接的受管目标确保配置仍能正确切换
-        var effectiveTarget = target ?? _connectedTarget;
         if (target is not null)
         {
             try
@@ -149,17 +149,22 @@ public abstract class SafeSystemBackdropBase : SystemBackdrop
             }
         }
 
-        _configuration = ResolveSafeConfiguration(effectiveTarget, xamlRoot, _configuration);
-        if (_configuration is not null)
+        if(_configurationQueued)return;
+        _configurationQueued=true;
+        if(_connectedRoot?.Content?.DispatcherQueue is not {} dispatcher||!dispatcher.TryEnqueue(()=>
         {
+            _configurationQueued=false;
+            if(_isDisposing||_controller is null||_connectedTarget is null)return;
+            _configuration=ResolveSafeConfiguration(_connectedTarget,_connectedRoot,_configuration);
             try
             {
-                _controller?.SetSystemBackdropConfiguration(_configuration);
+                _controller.SetSystemBackdropConfiguration(_configuration);
             }
-            catch
+            catch(Exception error)
             {
+                ConnectionFailure=error;
             }
-        }
+        }))_configurationQueued=false;
     }
 
     private SystemBackdropConfiguration ResolveSafeConfiguration(

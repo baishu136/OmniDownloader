@@ -165,9 +165,13 @@ public static partial class NativeShellHelper
             root.IsLoaded && root.RequestedTheme == ElementTheme.Default, root.ActualTheme == ElementTheme.Dark);
         var kind = BackdropStyleLogic.ResolveEffectiveKind(style, dark, pureBlackDark, IsMicaSupportedSafe(), IsAcrylicSupportedSafe(),
             transparentSupported: style == BackdropStyleLogic.AeroKey ? GlassEnvironment.FallbackReason is null : null);
-        var key = $"{style}|{dark}|{pureBlackDark}|{enableBackdrop}";
-        state.RefreshAction = () => ApplyThemeAndTitleBarColors(window, themePreference, pureBlackDark, accentColorHex, style, enableBackdrop, navView);
-        state.Request(key, ResolveSurfaceColor(kind, dark, pureBlackDark), dark, style == BackdropStyleLogic.MonochromeHalftoneKey, animate =>
+        var key = $"{style}|{dark}|{pureBlackDark}|{enableBackdrop}|{accentColorHex}";
+        state.RefreshAction = () =>
+        {
+            var latest=Services.AppServices.Current.LocalState.Current;
+            ApplyThemeAndTitleBarColors(window,latest.Theme,latest.UsePureBlackDarkMode,latest.AccentColor,latest.BackdropStyle,enableBackdrop,navView);
+        };
+        state.Request(style, key, ResolveSurfaceColor(kind, dark, pureBlackDark), dark, style == BackdropStyleLogic.MonochromeHalftoneKey, animate =>
             ApplyThemeAndTitleBarColorsCore(window, themePreference, pureBlackDark, accentColorHex, style, enableBackdrop, navView, animate));
     }
 
@@ -193,25 +197,52 @@ public static partial class NativeShellHelper
         private bool _requestedDark;
         private int _version;
         private bool _closed;
+        private readonly WindowMaterialState _runtime = new();
+        private bool _requestQueued,_visibilityQueued,_completeQueued;
+        private Action? _latestRequest;
+        private bool _active;
 
         public BackdropTransition(Window window)
         {
             Window = window;
             window.AppWindow.Changed += OnWindowChanged;
             window.Closed += OnClosed;
+            window.Activated += OnActivated;
         }
 
         private void OnClosed(object sender, WindowEventArgs args)
         {
             Window.Closed -= OnClosed;
             Window.AppWindow.Changed -= OnWindowChanged;
+            Window.Activated -= OnActivated;
             if (Window.Content is FrameworkElement root) GlassReadability.Detach(root);
-            _closed = true; _pending = null; _version++; ReleaseMask(); RefreshAction = null;
+            _closed = true; _runtime.SetActivity(WindowMaterialState.WindowActivity.Closed);
+            _pending = null; _latestRequest=null; _version++; ReleaseMask(); RefreshAction = null;
         }
 
         private void OnWindowChanged(Microsoft.UI.Windowing.AppWindow sender, Microsoft.UI.Windowing.AppWindowChangedEventArgs args)
         {
-            if (!sender.IsVisible || sender.Presenter is Microsoft.UI.Windowing.OverlappedPresenter { State: Microsoft.UI.Windowing.OverlappedPresenterState.Minimized }) CompleteImmediately();
+            if(!args.DidVisibilityChange&&!args.DidPresenterChange)return;
+            UpdateActivity();
+            if(_visibilityQueued)return;
+            _visibilityQueued=true;
+            Window.DispatcherQueue.TryEnqueue(()=>
+            {
+                _visibilityQueued=false;if(_closed)return;
+                if(_runtime.Activity==WindowMaterialState.WindowActivity.Suspended)CompleteImmediately();
+                else RefreshAction?.Invoke();
+            });
+        }
+        private void OnActivated(object sender,WindowActivatedEventArgs args)
+        {
+            _active=args.WindowActivationState!=WindowActivationState.Deactivated;
+            UpdateActivity();
+        }
+        private void UpdateActivity()
+        {
+            var visible=Window.AppWindow.IsVisible&&Window.AppWindow.Presenter is not Microsoft.UI.Windowing.OverlappedPresenter { State: Microsoft.UI.Windowing.OverlappedPresenterState.Minimized };
+            _runtime.SetActivity(!visible?WindowMaterialState.WindowActivity.Suspended:_active?WindowMaterialState.WindowActivity.Visible:WindowMaterialState.WindowActivity.Background);
+            if(WindowMaterialTrace.Log.IsEnabled())WindowMaterialTrace.Mark(WinRT.Interop.WindowNative.GetWindowHandle(Window),"window-activity",$"{_runtime.Version}:{_runtime.DesiredStyle}:{_runtime.ActualKind}:{_runtime.Activity}");
         }
 
         public void RefreshWallpaper()
@@ -221,7 +252,42 @@ public static partial class NativeShellHelper
                 RefreshAction?.Invoke();
         }
 
-        public void Request(string key, Color surface, bool dark, bool opaqueIncoming, Action<bool> apply)
+        public void Request(string style,string key, Color surface, bool dark, bool opaqueIncoming, Action<bool> apply)
+        {
+            if(_closed)return;
+            var version=_runtime.Request(style);
+            if(WindowMaterialTrace.Log.IsEnabled())WindowMaterialTrace.Mark(WinRT.Interop.WindowNative.GetWindowHandle(Window),"material-requested",$"{version}:{style}:{_runtime.Activity}");
+            if(opaqueIncoming&&Window.Content is Panel panel)
+            {
+                var rootBrush=RootSurfaceBrushes.GetValue(panel,_=>new Microsoft.UI.Xaml.Media.SolidColorBrush(surface));
+                Motion.AnimateColor(rootBrush,surface,false);panel.Background=rootBrush;
+            }
+            // Request versions always advance; an equivalent target can keep
+            // its current animation completion. Invalidating that completion
+            // without rearming it would strand a bridge after a duplicate.
+            if(_requestedKey!=key){++_version;_pending=null;}
+            _latestRequest=()=>RequestCore(key,surface,dark,opaqueIncoming,animate=>
+            {
+                WindowMaterialTrace.Mark(WinRT.Interop.WindowNative.GetWindowHandle(Window),"material-apply-begin",$"{version}:{style}");
+                apply(animate);
+                if(AppliedWindowBackdrops.TryGetValue(Window,out var actual)&&_runtime.Commit(version,actual.Kind,actual.FailureReason))
+                    WindowMaterialTrace.Mark(WinRT.Interop.WindowNative.GetWindowHandle(Window),"material-committed",$"{version}:{style}:{actual.Kind}:{actual.FailureReason}:{_runtime.Activity}");
+            });
+            // Preserve pre-show theme/backdrop initialization. This constructor
+            // path is safe only outside a synchronous native input callback.
+            if(_runtime.ActualKind is null&&!Window.AppWindow.IsVisible&&Window.Content is FrameworkElement {IsLoaded:false}&&!WindowMaterialTrace.InSynchronousMessage)
+            {
+                var initial=_latestRequest;_latestRequest=null;initial();return;
+            }
+            if(_requestQueued)return;
+            _requestQueued=true;
+            if(!Window.DispatcherQueue.TryEnqueue(()=>
+            {
+                _requestQueued=false;var latest=_latestRequest;_latestRequest=null;
+                if(!_closed)latest?.Invoke();
+            }))_requestQueued=false;
+        }
+        private void RequestCore(string key, Color surface, bool dark, bool opaqueIncoming, Action<bool> apply)
         {
             if (_closed) return;
             _requestedDark = dark;
@@ -246,7 +312,13 @@ public static partial class NativeShellHelper
             if (_mask is not null && _requestedKey == key)
             {
                 if (_pending is not null) _pending = apply;
-                else apply(true);
+                else
+                {
+                    apply(true);
+                    // Also covers A -> queued B -> A: B invalidated the old
+                    // completion, even though the last target is A again.
+                    Animate(0,MotionProfile.Backdrop-80,ReleaseMask);
+                }
                 return;
             }
             var version = ++_version; _requestedKey = key; _pending = apply;
@@ -258,6 +330,7 @@ public static partial class NativeShellHelper
                 Grid.SetColumnSpan(_mask, Math.Max(1, root.ColumnDefinitions.Count));
                 root.Children.Insert(0, _mask);
                 _visual = ElementCompositionPreview.GetElementVisual(_mask); _visual.Opacity = 0;
+                WindowMaterialTrace.Mark(WinRT.Interop.WindowNative.GetWindowHandle(Window),"bridge-created");
             }
             else if (_mask.Background is Microsoft.UI.Xaml.Media.SolidColorBrush brush) Motion.AnimateColor(brush, surface, true, 80);
             // A thin neutral bridge hides controller handover without filling the
@@ -306,6 +379,18 @@ public static partial class NativeShellHelper
 
         public void CompleteImmediately()
         {
+            if(_closed)return;
+            if(WindowMaterialTrace.InSynchronousMessage)
+            {
+                if(_completeQueued)return;
+                _completeQueued=true;
+                if(!Window.DispatcherQueue.TryEnqueue(()=>{_completeQueued=false;CompleteCore();}))_completeQueued=false;
+                return;
+            }
+            CompleteCore();
+        }
+        private void CompleteCore()
+        {
             if (_closed) return;
             _version++;
             var pending = _pending; _pending = null;
@@ -315,6 +400,7 @@ public static partial class NativeShellHelper
 
         private void ReleaseMask()
         {
+            if(_mask is not null)WindowMaterialTrace.Mark(WinRT.Interop.WindowNative.GetWindowHandle(Window),"bridge-released");
             CancelBatch();
             try { _visual?.StopAnimation("Opacity"); if (_mask is not null) { _root?.Children.Remove(_mask); _mask.Background = null; } }
             catch { /* Window teardown may already have released its visuals. */ }

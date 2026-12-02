@@ -70,7 +70,16 @@ public static class GlassScene
         ActiveScenes.RemoveAll(weak=>!weak.TryGetTarget(out _));
         var scenes=ActiveScenes.Select(weak=>weak.TryGetTarget(out var scene)?scene:null).OfType<Scene>().ToArray();
         foreach(var scene in scenes)scene.DetachSources();
-        foreach(var scene in scenes){scene.SynchronizeSources();scene.Queue();}
+        foreach(var scene in scenes)scene.QueueSynchronization();
+    }
+    internal static void RefreshDisplayLayout(bool onlyRecoverFailures=false)
+    {
+        var scenes=ActiveScenes.Select(weak=>weak.TryGetTarget(out var scene)?scene:null).OfType<Scene>().ToArray();
+        var recovered=false;
+        // All consumers detach a failed shared source before any replacement
+        // subscribes. A second window must not keep handing it back to the first.
+        foreach(var scene in scenes)recovered|=scene.DetachTransientSources();
+        if(!onlyRecoverFailures||recovered)foreach(var scene in scenes)scene.QueueSynchronization();
     }
     public static readonly DependencyProperty SurfaceProperty = DependencyProperty.RegisterAttached(
         "Surface", typeof(bool), typeof(GlassScene), new PropertyMetadata(false, (element, args) =>
@@ -99,6 +108,7 @@ public static class GlassScene
     {
         if (window.Content is not Grid root) return;
         var enabled = kind == EffectiveBackdropKind.MonochromeHalftone;
+        if(enabled)RefreshDisplayLayout(onlyRecoverFailures:true);
         if (!enabled && !Scenes.TryGetValue(root, out _)) return;
         Scenes.GetValue(root, _ => new Scene(window, root)).Set(enabled, dark, animate);
     }
@@ -116,10 +126,12 @@ public static class GlassScene
         private SpriteVisual? _sprite;
         private PixelShaderEffect? _shader;
         private CanvasRenderTarget? _wallpaper;
-        private bool _enabled,_queued,_closed,_loadingWallpaper,_wallpaperAttempted;
+        private bool _enabled,_queued,_closed,_loadingWallpaper,_wallpaperAttempted,_syncQueued;
+        private (bool Dark,bool Authorized,int Width,int Height,double Scale,int X,int Y,string Monitors)? _cacheKey,_expectedCacheKey;
         private string? _environment;
         private int _version,_pixelWidth,_pixelHeight;
         private bool _hasRenderedFrame,_animateReveal,_dark;
+        private long _presentedSource;
         private HalftoneRenderProfile Profile => HalftoneRenderProfile.ForTheme(_dark);
         private Color Paper => Color.FromArgb(255, Profile.Background, Profile.Background, Profile.Background);
         internal string? Failure { get; private set; }
@@ -183,8 +195,11 @@ public static class GlassScene
         }
         private void ReleaseAfterFade(int version)
         {
-            if(_closed||version!=_version||_enabled)return;
-            _root.Children.Remove(_host);ReleaseGraphics();
+            _root.DispatcherQueue.TryEnqueue(()=>
+            {
+                if(_closed||version!=_version||_enabled)return;
+                _root.Children.Remove(_host);ReleaseGraphics();
+            });
         }
         internal void SynchronizeSources()
         {
@@ -192,19 +207,63 @@ public static class GlassScene
             var environment=GlassEnvironment.FallbackReason;
             if(_environment!=environment){DetachSources();_environment=environment;}
             var monitors=DesktopBackgroundSource.MonitorsFor(_handle);
+            _expectedCacheKey=CacheKey(monitors);
+            ValidateCache();
             foreach(var old in _sources.Keys.Where(monitor=>!monitors.Contains(monitor)||!_sources[monitor].IsCurrentDisplay).ToArray()){_sources[old].Unsubscribe(_handle);_sources.Remove(old);}
             foreach(var monitor in monitors)
                 if(!_sources.ContainsKey(monitor))_sources[monitor]=DesktopBackgroundSource.Subscribe(_handle,monitor,_root.DispatcherQueue,Queue);
         }
-        internal void DetachSources(){foreach(var source in _sources.Values)source.Unsubscribe(_handle);_sources.Clear();}
+        internal void DetachSources()
+        {
+            foreach(var source in _sources.Values)source.Unsubscribe(_handle);
+            _sources.Clear();
+            // Retain only the flattened, safe grayscale output for resume.
+            // The effect must not keep an otherwise retired input bitmap alive.
+            if(_shader is not null)_shader.Source1=null;
+        }
+        internal bool DetachTransientSources()
+        {
+            var failed=_sources.Where(pair=>pair.Value.NeedsEventRecovery).Select(pair=>pair.Key).ToArray();
+            foreach(var monitor in failed){_sources[monitor].Unsubscribe(_handle);_sources.Remove(monitor);}
+            return failed.Length!=0;
+        }
         private void WindowChanged(AppWindow window,AppWindowChangedEventArgs args)
         {
             if(!_enabled)return;
-            SynchronizeSources();
-            if(Visible)Queue();
+            WindowMaterialTrace.Mark(_handle,"scene-window-change",Visible?"visible":"suspended");
+            QueueSynchronization();
         }
-        private void RootLoaded(object sender,RoutedEventArgs args){if(_enabled){SynchronizeSources();Queue();}}
-        private void SizeChanged(object sender,SizeChangedEventArgs args){if(_enabled){SynchronizeSources();Queue();}}
+        internal void QueueSynchronization()
+        {
+            if(_closed||_syncQueued)return;
+            _syncQueued=true;
+            if(!_root.DispatcherQueue.TryEnqueue(()=>
+            {
+                _syncQueued=false;if(_closed||!_enabled)return;
+                SynchronizeSources();if(Visible)Queue();
+            }))_syncQueued=false;
+        }
+        private void RootLoaded(object sender,RoutedEventArgs args){if(_enabled)QueueSynchronization();}
+        private void SizeChanged(object sender,SizeChangedEventArgs args){if(_enabled)QueueSynchronization();}
+        private (bool Dark,bool Authorized,int Width,int Height,double Scale,int X,int Y,string Monitors) CacheKey(IReadOnlyList<IntPtr> monitors)
+        {
+            var scale=_root.XamlRoot?.RasterizationScale??1;
+            var client=DesktopBackgroundSource.ClientBounds(_handle);
+            return(_dark,Services.AppServices.Current.LocalState.Current.HalftoneCaptureAuthorized,
+                (int)Math.Ceiling(_root.ActualWidth*scale),(int)Math.Ceiling(_root.ActualHeight*scale),scale,client.Left,client.Top,DesktopBackgroundSource.DisplayLayoutKey(monitors));
+        }
+        private void ValidateCache()
+        {
+            if(!_hasRenderedFrame)return;
+            if(_cacheKey==_expectedCacheKey){WindowMaterialTrace.Mark(_handle,"scene-cache-reused");return;}
+            if(_cacheKey is {} old&&_expectedCacheKey is {} current&&old.Dark==current.Dark&&old.Authorized==current.Authorized&&old.Monitors==current.Monitors&&_sources.Values.Any(source=>source.Image is not null))return;
+            // Theme/size/DPI/display/permission changes invalidate processed
+            // pixels. Keep the opaque theme root, never an old unauthorized view.
+            _hasRenderedFrame=false;_cacheKey=null;
+            WindowMaterialTrace.Mark(_handle,"scene-cache-invalidated");
+            Motion.SetVisible(_host,false,0);Motion.Settle(_host);
+            if(_output is not null){using var drawing=CanvasComposition.CreateDrawingSession(_output);drawing.Clear(Paper);}
+        }
         internal void WallpaperChanged(object? sender,EventArgs args)
         {
             if(_closed)return;
@@ -324,6 +383,11 @@ public static class GlassScene
                 _shader.Properties["MaskGray"]=profile.MaskGray;
                 drawing.DrawImage(_shader,region,region);
                 rendered=true;
+                if(_presentedSource!=source.InstanceId)
+                {
+                    _presentedSource=source.InstanceId;
+                    if(WindowMaterialTrace.Log.IsEnabled())WindowMaterialTrace.Mark(_handle,"scene-source-presented",$"{source.InstanceId}:{source.Generation}");
+                }
 #if PERFORMANCE_PROBE
                 ExportProcessedFrame(source,region);
 #endif
@@ -332,8 +396,10 @@ public static class GlassScene
             if(rendered&&!_hasRenderedFrame)
             {
                 _hasRenderedFrame=true;Motion.SetVisible(_host,true,MotionProfile.Backdrop,0);
+                WindowMaterialTrace.Mark(_handle,"scene-frame-ready",_dark?"dark":"light");
                 if(!_animateReveal)Motion.Settle(_host);
             }
+            if(rendered)_cacheKey=_expectedCacheKey;
         }
         internal void ResetDevice()
         {
@@ -350,7 +416,7 @@ public static class GlassScene
 #endif
             ElementCompositionPreview.SetElementChildVisual(_host,null);
             _shader?.Dispose();_shader=null;_wallpaper?.Dispose();_wallpaper=null;_wallpaperAttempted=false;
-            _hasRenderedFrame=false;
+            _hasRenderedFrame=false;_cacheKey=null;
             _brush?.Dispose();_brush=null;_sprite?.Dispose();_sprite=null;_output?.Dispose();_output=null;_graphics?.Dispose();_graphics=null;
         }
         public void Dispose()

@@ -14,6 +14,7 @@ public sealed class TransparentGlassBackdrop : SystemBackdrop
     private Windows.UI.Composition.Compositor? _compositor;
     private bool _targetSuspended;
     private bool _nativeBlur;
+    private bool _configurationQueued;
     internal ICompositionSupportsSystemBackdrop? ConnectedTarget => _target;
     internal void SuspendTarget()
     {
@@ -112,12 +113,20 @@ public sealed class TransparentGlassBackdrop : SystemBackdrop
         // Refresh the native HWND policy after activation/theme updates while
         // retaining the existing safe handling of expired WinUI targets.
         if (_target is null || target is null) return;
+        WindowMaterialTrace.Mark(_hwnd,"aero-configuration-begin");
         try
         {
             base.OnDefaultSystemBackdropConfigurationChanged(target, root);
-            if (_nativeBlur && GlassEnvironment.FallbackReason is null) NativeShellHelper.SetGhostAero(_hwnd, true);
+            if(_configurationQueued)return;
+            _configurationQueued=true;
+            root.Content?.DispatcherQueue.TryEnqueue(()=>
+            {
+                _configurationQueued=false;
+                if(_target is not null&&_nativeBlur&&GlassEnvironment.FallbackReason is null)EnsureCurrentBinding();
+            });
         }
         catch (ArgumentException) { }
         catch (Exception error) { GlassEnvironment.Failed(error); }
+        finally { WindowMaterialTrace.Mark(_hwnd,"aero-configuration-end"); }
     }
 }
