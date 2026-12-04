@@ -584,10 +584,27 @@ async def create_download_tasks(req: BatchCreateTaskRequest):
 @app.post('/api/media/analyze')
 async def analyze_media(req: AnalyzeRequest):
     from engine.platforms import platform
-    from engine.media_errors import code
+    from engine.media_errors import code, sanitize
     from urllib.parse import urlsplit
     raw = UrlSniffer.extract_url(req.url) or req.url
     site = platform(raw)
+    bilibili_kind = None
+    if site == '哔哩哔哩':
+        # b23 links can identify either a video or a dynamic. Resolve once
+        # before choosing a parser, including region/language-prefixed paths.
+        try:
+            raw = await UrlSniffer.sanitize_and_resolve_url(raw, config.proxy_url)
+        except Exception as error:
+            raise HTTPException(400, sanitize(error)) from error
+        req = req.model_copy(update={'url': raw})
+        site = platform(raw)
+        if site == '哔哩哔哩':
+            from engine.media_resolver import content_id
+            path = urlsplit(raw).path.lower()
+            if re.search(r'/(?:video/(?:bv[a-z0-9]{10}|av\d+)|bangumi/play/(?:ep|ss)\d+)(?:/|$)', path):
+                bilibili_kind = 'video'
+            elif content_id(raw, site):
+                bilibili_kind = 'images'
     image_sites = {'抖音', '快手', '小红书', 'Pixiv', '哔哩哔哩', 'X (Twitter)', 'Pinterest', 'Instagram', 'Facebook'}
     path_lower = urlsplit(raw).path.lower()
     image_first = (
@@ -598,13 +615,21 @@ async def analyze_media(req: AnalyzeRequest):
         or (site == 'Facebook' and any(seg in path_lower for seg in ('/share/p/', '/posts/', '/photo', '/permalink', '/media/set')))
     )
     parsers = [('images', analyze_image_post), ('video', analyze_url)] if image_first else [('video', analyze_url), ('images', analyze_image_post)]
+    if bilibili_kind:
+        parsers = [(bilibili_kind, analyze_url if bilibili_kind == 'video' else analyze_image_post)]
+    first_error = None
     for index, (kind, parser) in enumerate(parsers):
         try:
             data = await parser(req)
             return {'kind': kind, 'data': data}
         except Exception as error:
-            if index or site not in image_sites or code(getattr(error, 'detail', str(error))) not in ('NO_MEDIA', 'MEDIA_UNCONFIRMED', 'EXTRACTOR_CHANGED'):
+            if index and site == '哔哩哔哩' and first_error is not None:
+                # An unknown Bilibili URL may need both parsers, but the image
+                # parser's "needs dynamic/opus" must not erase the real failure.
+                raise first_error
+            if index or len(parsers) == 1 or site not in image_sites or code(getattr(error, 'detail', str(error))) not in ('NO_MEDIA', 'MEDIA_UNCONFIRMED', 'EXTRACTOR_CHANGED'):
                 raise
+            first_error = error
 
 
 @app.post("/api/quick-download")

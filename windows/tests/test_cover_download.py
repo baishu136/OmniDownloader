@@ -171,3 +171,64 @@ def test_cover_video_metadata_fallback_also_validates_image(cover_server, tmp_pa
         assert not (YtDlpEngine.workspace(task) / 'ready.json').exists()
         assert not list((tmp_path / 'exports').rglob('*'))
     assert '/unused-video.mp4' not in requests
+
+
+@pytest.mark.parametrize('page_url', [
+    'https://www.bilibili.com/video/BV1o7k1z2EZf/',
+    'https://www.douyin.com/video/1234567890',
+    'https://www.tiktok.com/@fixture/video/1234567890',
+    'https://www.youtube.com/watch?v=cover-fixture',
+    'https://example.test/video-page',
+])
+def test_selected_cover_dispatch_does_not_require_video_access(cover_server, tmp_path, monkeypatch, page_url):
+    from collections import OrderedDict
+    from core.models import TaskStatus
+    from core.task_manager import TaskManager
+    from engine.bilibili_extractor import BilibiliDirectExtractor
+    from engine.domestic_extractor import DomesticDirectExtractor
+    from engine.platforms import PlatformEngine
+    from engine.tiktok_extractor import TikTokDirectExtractor
+
+    base, payload, requests = cover_server
+    monkeypatch.setattr(config, 'download_dir', str(tmp_path / 'exports'))
+    video_attempts = []
+
+    async def must_not_download_video(*args, **kwargs):
+        video_attempts.append(True)
+        raise RuntimeError('A selected cover must not require video parsing or playback access')
+
+    for engine in (BilibiliDirectExtractor, DomesticDirectExtractor, PlatformEngine, TikTokDirectExtractor):
+        monkeypatch.setattr(engine, 'download', must_not_download_video)
+
+    task = cover_task(base + '/cover.png')
+    task.url = page_url
+
+    async def scenario():
+        # Exercise the real dispatcher without mutating the singleton's queue,
+        # persistence writer or dedup index used by other application tests.
+        manager = object.__new__(TaskManager)
+        manager.tasks = OrderedDict([(task.id, task)])
+        manager.cancel_events = {task.id: asyncio.Event()}
+        manager.listeners = set()
+        manager.semaphore = asyncio.Semaphore(1)
+        manager._save_persisted_tasks = lambda: None
+        manager._register_task_in_dedup_index = lambda *args, **kwargs: None
+        await manager._process_task(task.id)
+
+    asyncio.run(scenario())
+    assert task.status == TaskStatus.COMPLETED, task.error_message
+    assert video_attempts == []
+    assert Path(task.local_file_path).read_bytes() == payload
+    assert requests == ['/cover.png']
+
+
+def test_bilibili_parts_keep_the_official_cover_instead_of_preview_frames():
+    from engine.bilibili_extractor import collection_items
+    pages = [{'page': number, 'cid': number, 'part': f'part {number}', 'duration': 1,
+              'first_frame': f'https://i0.hdslb.com/bfs/storyff/preview-{number}.jpg'}
+             for number in (1, 2)]
+    children = collection_items({'pages': pages}, 'BV1o7k1z2EZf', 'fixture',
+                                '//i0.hdslb.com/bfs/archive/official.jpg', [],
+                                {'id': '', 'name': '', 'checkedAt': 0})
+    assert len(children) == 2
+    assert all(child.thumbnail_url == 'https://i0.hdslb.com/bfs/archive/official.jpg' for child in children)

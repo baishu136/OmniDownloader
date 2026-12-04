@@ -161,8 +161,7 @@ class BilibiliDirectExtractor:
         resp = cls.session.get(view_api, headers=headers, timeout=12)
         resp_json = resp.json()
 
-        if resp_json.get("code") != 0:
-            raise RuntimeError(f"B站接口反馈: {resp_json.get('message', '未知错误')}")
+        _validate_api_response(resp_json, '信息')
 
         data = resp_json["data"]
         account = cls._verify_account(headers)
@@ -298,10 +297,16 @@ class BilibiliDirectExtractor:
         return await YtDlpEngine.download(task, on_progress, cancel_event)
 
 
-def validate_playback(response):
+def _validate_api_response(response, context):
     if response.get('code', 0) != 0:
         reason = {-101: 'AUTH_REQUIRED', -352: 'CHALLENGE_REQUIRED', -412: 'CHALLENGE_REQUIRED', -403: 'ACCESS_DENIED', -10403: 'ACCESS_DENIED', -404: 'CONTENT_UNAVAILABLE'}.get(response.get('code'), 'EXTRACTOR_CHANGED')
-        raise RuntimeError(f'[{reason}] B站播放接口拒绝访问，请检查目标账号、权益和接口状态')
+        from engine.media_errors import sanitize
+        detail = sanitize(response.get('message') or '未知错误')
+        raise RuntimeError(f'[{reason}] B站{context}接口拒绝访问（code={response.get("code")}，{detail}），请检查目标账号、权益和接口状态')
+
+
+def validate_playback(response):
+    _validate_api_response(response, '播放')
     data = response.get('data') or {}
     if data.get('is_preview') or any('试看' in str(x) for x in data.get('accept_description', [])):
         raise RuntimeError('[PREVIEW_ONLY] 当前仅取得试看，请确认目标视频的充电权益')

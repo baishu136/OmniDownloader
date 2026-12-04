@@ -429,7 +429,11 @@ class TaskManager:
             try:
                 site = UrlSniffer.identify_site(task.url)
 
-                if task.download_type in (DownloadType.IMAGE, DownloadType.IMAGE_ZIP):
+                if task.download_type == DownloadType.COVER and task.thumbnail_url:
+                    # The selected image is sufficient; unavailable video streams
+                    # must not prevent saving an already resolved cover.
+                    final_path = await YtDlpEngine.download(task, on_progress, cancel_ev)
+                elif task.download_type in (DownloadType.IMAGE, DownloadType.IMAGE_ZIP):
                     from engine.images import ImageEngine
                     final_path = await ImageEngine.download(task, on_progress, cancel_ev)
                 elif site in ("抖音", "小红书", "快手", "小黑盒", "Pixiv"):
