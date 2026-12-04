@@ -46,6 +46,16 @@ for label,client in [('baseline',a.baseline),('optimized',a.optimized)]:
     if mode in ['minimized','hidden','restored']:u.ShowWindow(window(m['clientPid']),{'minimized':6,'hidden':0,'restored':9}[mode])
     time.sleep(1)
     expected_foreground=None
+    if mode in ['static','dynamic','restored']:
+     # ShowWindow(SW_RESTORE) does not guarantee foreground activation. Keep
+     # visible A/B stages comparable instead of measuring one build behind
+     # another app and the other build in the foreground.
+     pathlib.Path(str(prefix)+'-fixture-command.txt').write_text('focus')
+     expected_foreground=window(m['clientPid'])
+     deadline=time.monotonic()+5
+     while u.GetForegroundWindow()!=expected_foreground:
+      if time.monotonic()>deadline:raise AssertionError('Visible measurement did not regain the actual owned foreground')
+      time.sleep(.02)
     if a.deactivation and mode in ['inactive','inactive-dynamic']:
      focus=json.loads(pathlib.Path(str(prefix)+'-focus-state.json').read_text())
      expected_foreground=focus['fixture']

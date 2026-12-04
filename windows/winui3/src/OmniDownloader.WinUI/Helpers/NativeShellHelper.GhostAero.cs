@@ -5,6 +5,7 @@ namespace OmniDownloader.WinUI.Helpers;
 public static partial class NativeShellHelper
 {
     private static readonly HashSet<IntPtr> GhostAeroWindows = new();
+    private static readonly HashSet<IntPtr> PendingGhostAeroCleanups = new();
     private static readonly HashSet<IntPtr> PendingNativeRecoveries = new();
     private static void QueueTransparentCompositionRecovery(IntPtr hwnd)
     {
@@ -15,6 +16,11 @@ public static partial class NativeShellHelper
             bool transparent;
             lock(SubclassLock){PendingNativeRecoveries.Remove(hwnd);transparent=TransparentWindows.Contains(hwnd);}
             if(transparent)RefreshTransparentComposition(hwnd);
+            else if(HasPendingNativeBackdropCleanup(hwnd))
+            {
+                try { ResetNativeBackdropState(hwnd); }
+                catch(Exception error) { Services.AppServices.WriteCrashLog("TransparentGlass.NativeCleanup",error); }
+            }
             GlassScene.RefreshDisplayLayout();
             GlassEnvironment.NotifySystemChanged();
         }))lock(SubclassLock)PendingNativeRecoveries.Remove(hwnd);
@@ -47,7 +53,25 @@ public static partial class NativeShellHelper
     internal static void SetGhostAero(IntPtr hwnd, bool enabled)
     {
         if (hwnd == IntPtr.Zero) return;
-        lock (SubclassLock) if (!enabled && !GhostAeroWindows.Contains(hwnd)) return;
+        if (!enabled && !IsBackdropWindowAlive(hwnd))
+        {
+            lock (SubclassLock) { GhostAeroWindows.Remove(hwnd); PendingGhostAeroCleanups.Remove(hwnd); }
+            return;
+        }
+        lock (SubclassLock)
+        {
+            if (enabled)
+            {
+                // A failed first native apply can still require undo. Until
+                // it succeeds, do not publish it as an active Aero owner.
+                if (!GhostAeroWindows.Contains(hwnd)) PendingGhostAeroCleanups.Add(hwnd);
+            }
+            else
+            {
+                if (!GhostAeroWindows.Remove(hwnd) && !PendingGhostAeroCleanups.Contains(hwnd)) return;
+                PendingGhostAeroCleanups.Add(hwnd);
+            }
+        }
         var policy = new GhostAccentPolicy { State = enabled ? 3 : 0 };
         var buffer = Marshal.AllocHGlobal(Marshal.SizeOf<GhostAccentPolicy>());
         try
@@ -58,12 +82,17 @@ public static partial class NativeShellHelper
                 Attribute = 19, Data = buffer, Size = (nuint)Marshal.SizeOf<GhostAccentPolicy>()
             };
             if (!SetGhostCompositionAttribute(hwnd, ref attribute))
-                throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error());
+            {
+                var error = Marshal.GetLastWin32Error();
+                WindowMaterialTrace.Mark(hwnd,"native-accent",$"enabled={enabled}:success=False:error={error}");
+                throw new System.ComponentModel.Win32Exception(error, $"SetWindowCompositionAttribute(enabled={enabled}) returned false (Win32={error})");
+            }
             lock (SubclassLock)
             {
                 if (enabled) GhostAeroWindows.Add(hwnd);
-                else GhostAeroWindows.Remove(hwnd);
+                PendingGhostAeroCleanups.Remove(hwnd);
             }
+            WindowMaterialTrace.Mark(hwnd,"native-accent",$"enabled={enabled}:success=True:error=0");
         }
         finally { Marshal.FreeHGlobal(buffer); }
     }

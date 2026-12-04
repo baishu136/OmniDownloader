@@ -143,7 +143,7 @@ internal static class GlassReadability
     private static void Paint(SolidColorBrush brush, Original original, Color color, bool animate)
     {
         if (!original.Writable) return;
-        try { Motion.AnimateColor(brush, color, animate, MotionProfile.Backdrop - 80); }
+        try { Motion.AnimateColor(brush, color, animate, MotionProfile.BackdropSurface); }
         catch { original.Writable = false; } // A sealed native brush must keep its existing rendering.
     }
 
@@ -416,7 +416,7 @@ internal static class GlassReadability
             var background = _mode.Aero ? dark ? DarkInkSurface : LightInkSurface : dark ? DarkTag : LightTag;
             var color = _mode.Aero ? dark ? Color.FromArgb(220, 12, 17, 25) : Color.FromArgb(238, 252, 253, 255)
                 : dark ? Color.FromArgb(112, 8, 12, 20) : Color.FromArgb(120, 255, 255, 255);
-            Motion.AnimateColor(background, color, animate, MotionProfile.Backdrop - 80);
+            Motion.AnimateColor(background, color, animate, MotionProfile.BackdropSurface);
             if (!ReferenceEquals(_border.Background, background)) _border.Background = background;
         }
     }

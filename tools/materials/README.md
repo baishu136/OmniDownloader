@@ -55,3 +55,10 @@ UIA Invoke 可能激活按钮所在窗口，结果记录实际前台，不能据
 `visible_background_soak.py --metadata <隔离资料> --output <新私有目录> --seconds 300`
 只生成受控动态背景并读取性能计数，不导出桌面图像；在重新激活前核验采集仍保持自排除。
 `compare_resources.py --deactivation` 为激活/非激活分段，`--styles halftone` 可用于有依据的局部复测。
+可见的静态、动态及恢复分段会确认测试窗口实际取得并保持前台，避免把后台旧包与前台新包混为同一场景。
+
+`liquid_restore_regression.py --metadata <隔离资料> --output <新私有 JSONL> --iterations 3`
+覆盖 Aero → 其余材质 → Aero 的往返及系统命令、最小化后托盘、隐藏后托盘三条恢复路径，
+检查外观偏好未被临时状态覆盖、窗口线程仍响应。`--check-client-geometry` 另检查正常窗口
+`WM_NCCALCSIZE(FALSE)` 的物理 RECT，避免 DPI 虚拟化掩盖非客户区内缩。此驱动不读取画面，
+应另配受控背景观察器；`SC_RESTORE` 不代表已执行物理任务栏点击，消息延迟也不是 FPS。

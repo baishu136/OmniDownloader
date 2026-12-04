@@ -199,8 +199,9 @@ public static class Motion
         if (Enabled) Get(element).Prepare(opacity, new Vector3(x, y, 0));
     }
 
+    private const float EaseOutX1 = .16f, EaseOutX2 = .30f;
     internal static CompositionEasingFunction Ease(Compositor compositor) =>
-        compositor.CreateCubicBezierEasingFunction(new(.16f, 1f), new(.30f, 1f));
+        compositor.CreateCubicBezierEasingFunction(new(EaseOutX1, 1f), new(EaseOutX2, 1f));
 
     internal static ScalarKeyFrameAnimation ScalarTransition(Visual visual, float to, int duration)
     {
@@ -212,7 +213,7 @@ public static class Motion
         return animation;
     }
 
-    public static void AnimateColor(SolidColorBrush brush, Color color, bool animate = true, int duration = MotionProfile.Backdrop)
+    public static void AnimateColor(SolidColorBrush brush, Color color, bool animate = true, int duration = MotionProfile.BackdropSurface)
         => ColorTargets.GetValue(brush, b => new ColorTarget(b)).Set(color, animate, duration);
 
     private sealed class ColorTarget(SolidColorBrush brush)
@@ -227,20 +228,29 @@ public static class Motion
 
         public void Set(Color color, bool animate, int duration)
         {
-            if (_storyboard is not null && _destination == color) return;
+            if (_storyboard is not null && _destination == color && animate && Enabled)
+            {
+                // Preserve progress only while animation is still permitted.
+                return;
+            }
             var current = Brush.Color;
             Stop();
             _destination = color;
             if (!animate || !Enabled || current == color) { Brush.Color = color; return; }
             Brush.Color = current;
-            var animation = new ColorAnimation
+            var animation = new ColorAnimationUsingKeyFrames
             {
-                From = current,
-                To = color,
                 Duration = new Duration(TimeSpan.FromMilliseconds(MotionProfile.Bounded(duration))),
-                EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut },
                 EnableDependentAnimation = false
             };
+            // Match the Composition bridge's progress, not only its duration.
+            // A spline key frame remains an independent XAML color animation.
+            animation.KeyFrames.Add(new DiscreteColorKeyFrame { KeyTime = KeyTime.FromTimeSpan(TimeSpan.Zero), Value = current });
+            animation.KeyFrames.Add(new SplineColorKeyFrame
+            {
+                KeyTime = KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(MotionProfile.Bounded(duration))), Value = color,
+                KeySpline = new KeySpline { ControlPoint1 = new(EaseOutX1, 1), ControlPoint2 = new(EaseOutX2, 1) }
+            });
             Storyboard.SetTarget(animation, Brush); Storyboard.SetTargetProperty(animation, "Color");
             var storyboard = new Storyboard(); storyboard.Children.Add(animation);
             _completion = (_, _) => { if (ReferenceEquals(_storyboard, storyboard)) Settle(); };

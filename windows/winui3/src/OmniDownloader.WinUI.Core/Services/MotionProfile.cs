@@ -10,6 +10,10 @@ public static class MotionProfile
     public const int Page = 220;
     public const int Layout = 260;
     public const int Backdrop = 320;
+    // Native handover is covered first. Every material-dependent surface then
+    // shares the same reveal budget rather than extending past that handover.
+    public const int BackdropCover = 80;
+    public const int BackdropSurface = Backdrop - BackdropCover;
     public const int SplashEntry = 160;
     public const int SplashTravel = 300;
     public const int Startup = 240;

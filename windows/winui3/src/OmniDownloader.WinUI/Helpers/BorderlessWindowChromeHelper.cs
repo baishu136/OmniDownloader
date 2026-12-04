@@ -290,14 +290,21 @@ public sealed class BorderlessWindowChromeHelper : IDisposable
             Marshal.StructureToPtr(info, lParam, false);
             return IntPtr.Zero;
         }
-        if (uMsg == WmNcCalcSize && wParam != IntPtr.Zero)
+        if (uMsg == WmNcCalcSize)
         {
             if (IsZoomed(hWnd))
             {
-                var info = Marshal.PtrToStructure<NcCalcSizeParams>(lParam);
-                info.Rgrc0 = GetCurrentWorkArea();
-                Marshal.StructureToPtr(info, lParam, false);
+                if (wParam != IntPtr.Zero)
+                {
+                    var info = Marshal.PtrToStructure<NcCalcSizeParams>(lParam);
+                    info.Rgrc0 = GetCurrentWorkArea();
+                    Marshal.StructureToPtr(info, lParam, false);
+                }
+                else Marshal.StructureToPtr(GetCurrentWorkArea(), lParam, false);
             }
+            // FALSE carries a RECT, TRUE an NCCALCSIZE_PARAMS. Both must use
+            // the same full-window client geometry. DefSubclassProc for FALSE
+            // otherwise reapplies WS_THICKFRAME's DPI-scaled resize borders.
             return IntPtr.Zero;
         }
 

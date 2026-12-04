@@ -78,7 +78,7 @@ public static partial class NativeShellHelper
                 if (kind == EffectiveBackdropKind.Aero) color = dark ? Color.FromArgb(250, 28, 28, 28) : Color.FromArgb(250, 250, 250, 250);
                 if (kind == EffectiveBackdropKind.Acrylic) color.A = 38;
                 if (BackdropStyleLogic.IsHalftone(kind)) color = dark ? Color.FromArgb(255, 32, 32, 32) : Color.FromArgb(255, 245, 245, 245);
-                Motion.AnimateColor(_brush!, color, animate, 160);
+                Motion.AnimateColor(_brush!, color, animate, MotionProfile.BackdropSurface);
             }
             if (_flyout is MenuFlyout menu) menu.MenuFlyoutPresenterStyle = custom ? _style : _original;
             else if (_flyout is Flyout flyout) flyout.FlyoutPresenterStyle = custom ? _style : _original;
@@ -124,7 +124,7 @@ public static partial class NativeShellHelper
                     originals[key] = (exists, original);
                     dict[key] = new Microsoft.UI.Xaml.Media.SolidColorBrush(color);
                 }
-                else if (dict[key] is Microsoft.UI.Xaml.Media.SolidColorBrush brush) Motion.AnimateColor(brush, color, animate, 160);
+                else if (dict[key] is Microsoft.UI.Xaml.Media.SolidColorBrush brush) Motion.AnimateColor(brush, color, animate, MotionProfile.BackdropSurface);
             }
         }
     }
@@ -325,7 +325,7 @@ public static partial class NativeShellHelper
                     apply(true);
                     // Also covers A -> queued B -> A: B invalidated the old
                     // completion, even though the last target is A again.
-                    Animate(0,MotionProfile.Backdrop-80,ReleaseMask);
+                    Animate(0,MotionProfile.BackdropSurface,ReleaseMask);
                 }
                 return;
             }
@@ -340,10 +340,10 @@ public static partial class NativeShellHelper
                 _visual = ElementCompositionPreview.GetElementVisual(_mask); _visual.Opacity = 0;
                 WindowMaterialTrace.Mark(WinRT.Interop.WindowNative.GetWindowHandle(Window),"bridge-created");
             }
-            else if (_mask.Background is Microsoft.UI.Xaml.Media.SolidColorBrush brush) Motion.AnimateColor(brush, surface, true, 80);
+            else if (_mask.Background is Microsoft.UI.Xaml.Media.SolidColorBrush brush) Motion.AnimateColor(brush, surface, true, MotionProfile.BackdropCover);
             // A thin neutral bridge hides controller handover without filling the
             // window with a flat color. The actual glass remains visible throughout.
-            Animate(.24f, 80, () => _ = ApplyCoveredAsync(version));
+            Animate(.24f, MotionProfile.BackdropCover, () => _ = ApplyCoveredAsync(version));
         }
 
         private async Task ApplyCoveredAsync(int version)
@@ -356,7 +356,7 @@ public static partial class NativeShellHelper
                 // Await a compositor commit without blocking input or guessing a display frame duration.
                 await _visual.Compositor.RequestCommitAsync();
                 if (_closed || version != _version || _visual is null) return;
-                Animate(0, MotionProfile.Backdrop - 80, ReleaseMask);
+                Animate(0, MotionProfile.BackdropSurface, ReleaseMask);
             }
             catch (Exception error)
             {

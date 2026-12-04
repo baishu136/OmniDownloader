@@ -124,6 +124,12 @@ static ScenePixels ReadOwnedScene(HWND target, HWND underlay, DWORD pid) {
     bool ownedFocus=ownedFixture&&foregroundOwner==GetCurrentProcessId()&&
         GetPropW(foreground,L"OmniCaptureFocusFixture")== (HANDLE)(uintptr_t)GetCurrentProcessId();
     if((owner!=pid&&!ownedFixture) || (foregroundOwner!=pid&&!ownedFocus) || foreground==underlay) return {};
+    // Restoring the client changes its z-order but does not move our underlay.
+    // Keep the synthetic scene directly behind the foreground owned window;
+    // otherwise a foreign app can remain between them and every restore frame
+    // is correctly rejected below. Never reorder while a foreign app is active.
+    if(ownedFixture&&foregroundOwner==pid&&IsWindowVisible(target)&&!IsIconic(target)&&GetWindow(target,GW_HWNDNEXT)!=underlay)
+        SetWindowPos(underlay,target,0,0,0,0,SWP_NOMOVE|SWP_NOSIZE|SWP_NOACTIVATE);
     RECT client{},scene{};GetClientRect(target,&client);GetWindowRect(underlay,&scene);
     POINT origin{};ClientToScreen(target,&origin);
     if(origin.x<scene.left||origin.y<scene.top||origin.x+client.right>scene.right||origin.y+client.bottom>scene.bottom) return {};
@@ -140,6 +146,9 @@ static ScenePixels ReadOwnedScene(HWND target, HWND underlay, DWORD pid) {
     info.bmiHeader.biSize=sizeof(BITMAPINFOHEADER);info.bmiHeader.biWidth=result.width;info.bmiHeader.biHeight=-(LONG)result.height;info.bmiHeader.biPlanes=1;info.bmiHeader.biBitCount=32;info.bmiHeader.biCompression=BI_RGB;
     void* pixels=nullptr;auto bitmap=CreateDIBSection(screen,&info,DIB_RGB_COLORS,&pixels,nullptr,0);auto old=SelectObject(dc,bitmap);
     if(pixels&&BitBlt(dc,0,0,result.width,result.height,screen,origin.x,origin.y,SRCCOPY|CAPTUREBLT)) {
+        // DIB-section memory is CPU-readable only after the observer's GDI
+        // drawing batch completes. This never waits on the application's UI.
+        GdiFlush();
         result.data.assign((BYTE*)pixels,(BYTE*)pixels+result.stride*result.height);
         for(size_t i=3;i<result.data.size();i+=4)result.data[i]=255;
     }
@@ -206,6 +215,8 @@ int wmain(int argc, wchar_t** argv) {
             wchar_t directoryValue[32768]{};std::filesystem::path directory;
             if(GetEnvironmentVariableW(L"OMNI_CAPTURE_VIDEO_DIR",directoryValue,32768)){directory=directoryValue;std::filesystem::create_directories(directory);}
             std::vector<std::pair<long long,std::string>> recorded;unsigned long long lastHash=0;
+            std::ofstream samples;
+            if(!directory.empty()){samples.open(directory/L"samples.csv");samples<<"qpc100ns,valid,width,height,hash,minChannel,maxChannel\n";}
             com_ptr<IMFPMediaPlayer> video;
             HWND videoWindow=nullptr;
             wchar_t fixtureOnlyValue[8]{};bool fixtureOnly=GetEnvironmentVariableW(L"OMNI_CAPTURE_FIXTURE_ONLY",fixtureOnlyValue,8)&&std::wstring(fixtureOnlyValue)==L"1";
@@ -274,10 +285,13 @@ int wmain(int argc, wchar_t** argv) {
                     }
                     if(!directory.empty()) {
                         unsigned long long hash=1469598103934665603ull;
-                        for(UINT y=0;y<shot.height;y+=8)for(UINT x=0;x<shot.width;x+=8)hash=(hash^*(unsigned int*)(shot.data.data()+y*shot.stride+x*4))*1099511628211ull;
+                        BYTE minimum=255,maximum=0;
+                        for(UINT y=0;y<shot.height;y+=8)for(UINT x=0;x<shot.width;x+=8){auto pixel=shot.data.data()+y*shot.stride+x*4;hash=(hash^*(unsigned int*)pixel)*1099511628211ull;for(int channel=0;channel<3;channel++){minimum=std::min(minimum,pixel[channel]);maximum=std::max(maximum,pixel[channel]);}}
+                        samples<<Now()<<",1,"<<shot.width<<','<<shot.height<<','<<hash<<','<<(int)minimum<<','<<(int)maximum<<'\n';
                         if(recorded.empty()||hash!=lastHash){auto file=std::to_string(recorded.size())+".jpg";auto time=Now();SaveJpeg((directory/file).wstring(),shot.data.data(),shot.width,shot.height,shot.stride);recorded.push_back({time,file});lastHash=hash;}
                     }
                 }
+                else if(samples.is_open())samples<<Now()<<",0,0,0,0,0,0\n";
                 Sleep(8);
             }
             if(!directory.empty()){std::ofstream output(directory/L"frames.csv");output<<"qpc100ns,file\n";for(auto const& frame:recorded)output<<frame.first<<','<<frame.second<<'\n';output<<Now()<<",\n";}

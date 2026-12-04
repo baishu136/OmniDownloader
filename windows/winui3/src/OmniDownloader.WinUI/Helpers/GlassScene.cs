@@ -191,14 +191,14 @@ public static class GlassScene
                 if(hadFailure)SupportChanged?.Invoke();
                 if(!changed && !_root.Children.Contains(_host))return;
                 var version=++_version;
-                Motion.SetVisible(_host,false,MotionProfile.Backdrop,0, () => ReleaseAfterFade(version));
+                Motion.SetVisible(_host,false,MotionProfile.BackdropSurface,0, () => ReleaseAfterFade(version));
                 if (!animate || !Motion.Enabled) Motion.Settle(_host);
                 return;
             }
             if(!wasEnabled) { ++_version; Failure = null; SupportChanged?.Invoke(); }
             _animateReveal=animate;
             if(!_root.Children.Contains(_host)){_host.Visibility=Visibility.Collapsed;_root.Children.Insert(0,_host);}
-            if(_hasRenderedFrame){Motion.SetVisible(_host,true,MotionProfile.Backdrop,0);if(!animate)Motion.Settle(_host);}
+            if(_hasRenderedFrame){Motion.SetVisible(_host,true,MotionProfile.BackdropSurface,0);if(!animate)Motion.Settle(_host);}
             SynchronizeSources();Queue();
         }
         private void ReleaseAfterFade(int version)
@@ -408,7 +408,7 @@ public static class GlassScene
             }
             if(rendered&&!_hasRenderedFrame)
             {
-                _hasRenderedFrame=true;Motion.SetVisible(_host,true,MotionProfile.Backdrop,0);
+                _hasRenderedFrame=true;Motion.SetVisible(_host,true,MotionProfile.BackdropSurface,0);
                 WindowMaterialTrace.Mark(_handle,"scene-frame-ready",_dark?"dark":"light");
                 if(!_animateReveal)Motion.Settle(_host);
             }

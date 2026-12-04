@@ -57,8 +57,12 @@ public sealed class TransparentGlassBackdrop : SystemBackdrop
         if (_targetSuspended) return true;
         try
         {
-            if (_target.SystemBackdrop is null) _target.SystemBackdrop = _brush;
-            if (!NativeShellHelper.HasGhostAero(_hwnd))
+            var rebound = _target.SystemBackdrop is null;
+            if (rebound) _target.SystemBackdrop = _brush;
+            // The target setter can enable WinUI's HostBackdrop policy again.
+            // A repaired link must restore Aero even when our ownership marker
+            // was retained while the OS target lost its brush.
+            if (rebound || !NativeShellHelper.HasGhostAero(_hwnd))
             {
                 NativeShellHelper.SetTransparentComposition(_hwnd, true);
                 NativeShellHelper.SetGhostAero(_hwnd, true);
@@ -71,6 +75,7 @@ public sealed class TransparentGlassBackdrop : SystemBackdrop
 
     protected override void OnTargetConnected(ICompositionSupportsSystemBackdrop target, XamlRoot root)
     {
+        WindowMaterialTrace.Mark(Microsoft.UI.Win32Interop.GetWindowFromWindowId(root.ContentIslandEnvironment.AppWindowId),"glass-connected",System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(this).ToString());
         try
         {
             base.OnTargetConnected(target, root);
@@ -86,26 +91,44 @@ public sealed class TransparentGlassBackdrop : SystemBackdrop
         }
         catch (Exception error)
         {
-            try { NativeShellHelper.SetGhostAero(_hwnd, false); } catch { }
-            try { NativeShellHelper.SetTransparentComposition(_hwnd, false); } catch { }
+            try { NativeShellHelper.SetGhostAero(_hwnd, false); }
+            catch (Exception cleanupError) { Services.AppServices.WriteCrashLog("TransparentGlass.NativeCleanup", cleanupError); }
+            try { NativeShellHelper.SetTransparentComposition(_hwnd, false); }
+            catch (Exception cleanupError) { Services.AppServices.WriteCrashLog("TransparentGlass.NativeCleanup", cleanupError); }
             _nativeBlur = false;
             GlassEnvironment.Failed(error);
             try { target.SystemBackdrop = null; } catch { }
-            _target = null; _brush?.Dispose(); _brush = null;
-            _compositor?.Dispose(); _compositor = null;
+            ReleaseCompositionResources();
             throw;
         }
     }
 
     protected override void OnTargetDisconnected(ICompositionSupportsSystemBackdrop target)
     {
-        try { target.SystemBackdrop = null; } catch { }
-        try { NativeShellHelper.SetGhostAero(_hwnd, false); } catch { }
-        _nativeBlur = false;
-        NativeShellHelper.SetTransparentComposition(_hwnd, false);
-        _target = null; _brush?.Dispose(); _brush = null;
-        _compositor?.Dispose(); _compositor = null;
-        try { base.OnTargetDisconnected(target); } catch { }
+        WindowMaterialTrace.Mark(_hwnd,"glass-disconnected",System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(this).ToString());
+        try
+        {
+            try { target.SystemBackdrop = null; } catch { }
+            try { NativeShellHelper.SetGhostAero(_hwnd, false); }
+            catch (Exception error) { Services.AppServices.WriteCrashLog("TransparentGlass.NativeCleanup", error); }
+            try { NativeShellHelper.SetTransparentComposition(_hwnd, false); }
+            catch (Exception error) { Services.AppServices.WriteCrashLog("TransparentGlass.NativeCleanup", error); }
+        }
+        finally
+        {
+            _nativeBlur = false;
+            try { ReleaseCompositionResources(); }
+            finally { try { base.OnTargetDisconnected(target); } catch { } }
+        }
+    }
+
+    private void ReleaseCompositionResources()
+    {
+        _target = null; _hwnd = IntPtr.Zero;
+        var brush = _brush; _brush = null;
+        var compositor = _compositor; _compositor = null;
+        try { brush?.Dispose(); }
+        finally { compositor?.Dispose(); }
     }
 
     protected override void OnDefaultSystemBackdropConfigurationChanged(ICompositionSupportsSystemBackdrop target, XamlRoot root)

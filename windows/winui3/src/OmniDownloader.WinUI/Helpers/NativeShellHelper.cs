@@ -308,7 +308,7 @@ public static partial class NativeShellHelper
     private static bool BackdropBindingValid(Window window, EffectiveBackdropKind kind)
     {
         if (kind is EffectiveBackdropKind.Solid or EffectiveBackdropKind.MonochromeHalftone)
-            return window.SystemBackdrop is null;
+            return window.SystemBackdrop is null && !HasPendingNativeBackdropCleanup(WindowNative.GetWindowHandle(window));
         return window.SystemBackdrop switch
         {
             SafeSystemBackdropBase system => system.EnsureCurrentBinding(),
@@ -319,7 +319,12 @@ public static partial class NativeShellHelper
 
     private static void ReplaceWindowBackdrop(Window window, SystemBackdrop? next)
     {
-        if (ReferenceEquals(window.SystemBackdrop, next)) return;
+        if (ReferenceEquals(window.SystemBackdrop, next))
+        {
+            if (next is null && HasPendingNativeBackdropCleanup(WindowNative.GetWindowHandle(window)))
+                ResetNativeBackdropState(WindowNative.GetWindowHandle(window));
+            return;
+        }
         if(WindowMaterialTrace.Log.IsEnabled())WindowMaterialTrace.Mark(WindowNative.GetWindowHandle(window),"controller-replaced",$"{(window.SystemBackdrop is {} old?System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(old):0)}:{(next is not null?System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(next):0)}");
         // Disconnect the previous target/controller before connecting another
         // owner to the same WinUI backdrop link or changing the HWND policy.
@@ -494,6 +499,10 @@ public static partial class NativeShellHelper
                     {
                         replacedInstance = true;
                         ReplaceWindowBackdrop(window, new TransparentGlassBackdrop());
+                        // WinUI enables HostBackdrop after OnTargetConnected.
+                        // Apply Aero after that setter, inside the same guarded
+                        // handover so a native failure commits the safe fallback.
+                        SetGhostAero(WindowNative.GetWindowHandle(window), true);
                     }
                     break;
 
@@ -541,19 +550,22 @@ public static partial class NativeShellHelper
             try
             {
                 ReplaceWindowBackdrop(window, null);
-                AppliedWindowBackdrops.AddOrUpdate(window, new BoxedBackdropState
-                {
-                    Kind = EffectiveBackdropKind.Solid,
-                    StyleKey = styleKey,
-                    FailureReason = error.GetType().Name,
-                    IsDark = isDark,
-                    Epoch = Interlocked.Increment(ref _backdropEpoch)
-                });
-                return (EffectiveBackdropKind.Solid, BackdropStyleLogic.SolidKey, ResolveSurfaceColor(EffectiveBackdropKind.Solid, isDark, pureBlackDark), true);
             }
-            catch
+            catch (Exception cleanupError)
             {
+                AppServices.WriteCrashLog("Backdrop.NativeCleanup", cleanupError);
             }
+            // Native undo can itself remain pending. Do not report an unbound
+            // target as successful; the opaque fallback is local runtime state.
+            AppliedWindowBackdrops.AddOrUpdate(window, new BoxedBackdropState
+            {
+                Kind = EffectiveBackdropKind.Solid,
+                StyleKey = styleKey,
+                FailureReason = error.GetType().Name,
+                IsDark = isDark,
+                Epoch = Interlocked.Increment(ref _backdropEpoch)
+            });
+            return (EffectiveBackdropKind.Solid, BackdropStyleLogic.SolidKey, ResolveSurfaceColor(EffectiveBackdropKind.Solid, isDark, pureBlackDark), true);
         }
 
         return (kind, styleKey, surfaceBase, replacedInstance);
@@ -661,7 +673,9 @@ public static partial class NativeShellHelper
                         }
                         TopEdgeColorRefs.Remove(hWnd);
                         TransparentWindows.Remove(hWnd);
+                        PendingTransparentCleanups.Remove(hWnd);
                         GhostAeroWindows.Remove(hWnd);
+                        PendingGhostAeroCleanups.Remove(hWnd);
                         PendingNativeRecoveries.Remove(hWnd);
                         ExtendedTitleWindows.Remove(hWnd);
                     }
@@ -1061,9 +1075,11 @@ public static partial class NativeShellHelper
                 }
                 else if (enableBackdrop)
                 {
-                    // Win10 主窗口采用 SetBorderAndTitleBar(false, false) 无框线方案：
-                    // Acrylic/Aero 使用全窗 -1 透明合成，PureSolid/WallpaperMica 保留 Bottom=1 消除顶部亮线
-                    var margins = window.SystemBackdrop is not null
+                    // Native Aero must not extend the NC theme plane over its
+                    // transparent client. Other backdrop paths keep their frame.
+                    var margins = appliedKind == EffectiveBackdropKind.Aero
+                        ? TransparentFrameMargins()
+                        : window.SystemBackdrop is not null
                         ? new DwmMargins { Left = -1, Right = -1, Top = -1, Bottom = -1 }
                         : new DwmMargins { Left = 0, Right = 0, Top = 0, Bottom = 1 };
                     _ = DwmExtendFrameIntoClientArea(hwnd, ref margins);
@@ -1129,7 +1145,7 @@ public static partial class NativeShellHelper
             else
             {
                 var rootBrush = RootSurfaceBrushes.GetValue(rootPanel, _ => new SolidColorBrush(targetBrush.Color));
-                Motion.AnimateColor(rootBrush, targetBrush.Color, animateSurfaces && !BackdropStyleLogic.IsHalftone(appliedKind), MotionProfile.Backdrop - 80);
+                Motion.AnimateColor(rootBrush, targetBrush.Color, animateSurfaces && !BackdropStyleLogic.IsHalftone(appliedKind), MotionProfile.BackdropSurface);
                 if (!ReferenceEquals(rootPanel.Background, rootBrush)) rootPanel.Background = rootBrush;
             }
         }
@@ -1158,6 +1174,7 @@ public static partial class NativeShellHelper
             tb.ButtonHoverBackgroundColor = isDark ? Color.FromArgb(30, 255, 255, 255) : Color.FromArgb(20, 0, 0, 0);
             tb.ButtonHoverForegroundColor = tb.ButtonForegroundColor;
         }
+
     }
 
     private static bool IsMicaSupportedSafe()
@@ -1243,6 +1260,8 @@ public static partial class NativeShellHelper
             }
         }
 
+        if(!GlassEnvironment.HighContrast&&!pureBlackDark)
+            (lightSurface, lightBorder) = WindowMaterialPalette.LightCardColors(kind);
         var appResources = root.Resources;
         WindowMaterialPalette.Theme(appResources, "Light"); WindowMaterialPalette.Theme(appResources, "Default");
         ApplyTransientSurfaceResources(appResources, kind, isDark, animate);
@@ -1260,7 +1279,7 @@ public static partial class NativeShellHelper
             {
                 if (dict.Keys.Contains(brushKey) && dict.TryGetValue(brushKey, out var val) && val is SolidColorBrush b)
                 {
-                    Motion.AnimateColor(b, color, animate, MotionProfile.Backdrop - 80);
+                    Motion.AnimateColor(b, color, animate, MotionProfile.BackdropSurface);
                 }
                 else
                 {
@@ -1370,7 +1389,7 @@ public static partial class NativeShellHelper
     {
         if (resources.Keys.Contains(key) && resources.TryGetValue(key, out var val) && val is SolidColorBrush rootBrush)
         {
-            Motion.AnimateColor(rootBrush, color, animate, MotionProfile.Backdrop - 80);
+            Motion.AnimateColor(rootBrush, color, animate, MotionProfile.BackdropSurface);
         }
         foreach (var dictKey in new[] { "Light", "Default" })
         {
@@ -1379,7 +1398,7 @@ public static partial class NativeShellHelper
                 dict.Keys.Contains(key) && dict.TryGetValue(key, out var tVal) &&
                 tVal is SolidColorBrush themeBrush)
             {
-                Motion.AnimateColor(themeBrush, color, animate, MotionProfile.Backdrop - 80);
+                Motion.AnimateColor(themeBrush, color, animate, MotionProfile.BackdropSurface);
             }
         }
     }
