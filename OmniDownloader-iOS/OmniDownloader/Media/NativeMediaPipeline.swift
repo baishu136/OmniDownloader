@@ -10,11 +10,20 @@ enum NativeMediaPipeline {
     static var workRoot:URL{
         FileManager.default.urls(for:.applicationSupportDirectory,in:.userDomainMask)[0].appendingPathComponent("media_tasks",isDirectory:true)
     }
+    static func cacheSignature(_ task:DownloadTask)->String{
+        let cover=task.downloadType == .cover ? "|"+task.thumbnailUrl:""
+        return SHA256.hash(data:Data("\(task.url)|\(task.mediaId ?? "")|\(task.selectedVideoFormatId ?? "")|\(task.downloadType.rawValue)|\(task.audioFormat.rawValue)|\(task.selectedImageIds ?? [])\(cover)".utf8)).map{String(format:"%02x",$0)}.joined()
+    }
+    static func coverSource(_ task:DownloadTask,metadata:()async throws->VideoMetadata)async throws->String{
+        try Task.checkCancellation()
+        if !task.thumbnailUrl.isEmpty{return task.thumbnailUrl}
+        return try await metadata().thumbnailUrl
+    }
     static func execute(_ task:DownloadTask,progress:@escaping(Float,String)->Void)async throws->URL{
         guard task.id.range(of:#"^[a-zA-Z0-9_-]{1,64}$"#,options:.regularExpression) != nil else{throw OmniPlatform.error("POSTPROCESS_FAILED","任务 ID 不合法")}
         let work=workRoot.appendingPathComponent(task.id,isDirectory:true),ready=work.appendingPathComponent("ready.json")
         try FileManager.default.createDirectory(at:work,withIntermediateDirectories:true,attributes:[.protectionKey:FileProtectionType.completeUntilFirstUserAuthentication])
-        let signature=SHA256.hash(data:Data("\(task.url)|\(task.mediaId ?? "")|\(task.selectedVideoFormatId ?? "")|\(task.downloadType.rawValue)|\(task.audioFormat.rawValue)|\(task.selectedImageIds ?? [])".utf8)).map{String(format:"%02x",$0)}.joined()
+        let signature=cacheSignature(task)
         var staged:URL?
         if let data=try? Data(contentsOf:ready),let record=try? JSONDecoder().decode(Ready.self,from:data),record.signature==signature,!record.name.contains("/"),!record.name.contains(".."){
             let file=work.appendingPathComponent(record.name)
@@ -84,13 +93,14 @@ enum NativeMediaPipeline {
         let site=OmniPlatform.detect(task.url)
         var input:URL,audio:URL?,hls=false
         if task.downloadType == .cover{
-            let meta:VideoMetadata
-            do{meta=try MediaSources.shared.video(task)}catch{
-                let refreshed=try await MediaResolver.analyze(task.url)
-                let rows=refreshed.multiMediaList.isEmpty ? [refreshed]:refreshed.multiMediaList
-                guard let target=rows.first(where:{task.mediaId==nil || $0.mediaId==task.mediaId}) else{throw OmniPlatform.error("MEDIA_ID_MISMATCH","原封面已不可定位")};meta=target
-            }
-            let image=try await fetch(task.thumbnailUrl.isEmpty ? meta.thumbnailUrl:task.thumbnailUrl,site:site,task:task,work:work,name:"cover.source",progress:{progress($0*90,"正在下载封面…")})
+            let source=try await coverSource(task,metadata:{
+                do{return try MediaSources.shared.video(task)}catch{
+                    let refreshed=try await MediaResolver.analyze(task.url)
+                    let rows=refreshed.multiMediaList.isEmpty ? [refreshed]:refreshed.multiMediaList
+                    guard let target=rows.first(where:{task.mediaId==nil || $0.mediaId==task.mediaId}) else{throw OmniPlatform.error("MEDIA_ID_MISMATCH","原封面已不可定位")};return target
+                }
+            })
+            let image=try await fetch(source,site:site,task:task,work:work,name:"cover.source",progress:{progress($0*90,"正在下载封面…")})
             return try imageFile(image,work:work,name:"output")
         }
         let preparedURL=work.appendingPathComponent("prepared.json")

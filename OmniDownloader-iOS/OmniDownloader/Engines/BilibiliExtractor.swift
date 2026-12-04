@@ -15,6 +15,11 @@ public final class BilibiliExtractor{
     public func extractBvid(from url:String)->String?{
         guard let regex=try? NSRegularExpression(pattern:#"(BV[a-zA-Z0-9]{10}|av\d+)"#,options:.caseInsensitive),let match=regex.firstMatch(in:url,range:NSRange(url.startIndex...,in:url)) else{return nil};return (url as NSString).substring(with:match.range(at:1))
     }
+    static func coverURL(archive:String,firstFrame:String="")->String{
+        // first_frame previews a part; pic is the uploader's official cover.
+        let source=archive.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty ? firstFrame:archive
+        return source.hasPrefix("//") ? "https:"+source:source
+    }
     private func item(_ raw:String,media:String?=nil)async throws->(Item,[Item]){
         let url=await UrlSniffer.resolveRedirects(for:raw)
         if let regex=try? NSRegularExpression(pattern:#"/bangumi/play/(ep|ss)(\d+)"#),let match=regex.firstMatch(in:url,range:NSRange(url.startIndex...,in:url)){
@@ -36,7 +41,7 @@ public final class BilibiliExtractor{
         let exclusive=(data["is_upower_exclusive"] as? Bool)==true || (data["is_upower_play"] as? Bool)==true
         var rows=pages.enumerated().compactMap{index,page->Item? in
             let cid=(page["cid"] as? NSNumber)?.int64Value ?? 0;guard cid>0 else{return nil}
-            return Item(url:"https://www.bilibili.com/video/\(bvid)?p=\(index+1)",bvid:bvid,cid:cid,episode:nil,title:pages.count>1 ? title+" · P\(index+1) "+(page["part"] as? String ?? ""):title,author:author,thumbnail:page["first_frame"] as? String ?? thumbnail,duration:Int64(NativeMediaParser.number(page["duration"]))*1000,exclusive:exclusive)
+            return Item(url:"https://www.bilibili.com/video/\(bvid)?p=\(index+1)",bvid:bvid,cid:cid,episode:nil,title:pages.count>1 ? title+" · P\(index+1) "+(page["part"] as? String ?? ""):title,author:author,thumbnail:Self.coverURL(archive:thumbnail,firstFrame:page["first_frame"] as? String ?? ""),duration:Int64(NativeMediaParser.number(page["duration"]))*1000,exclusive:exclusive)
         }
         if rows.isEmpty,let cid=(data["cid"] as? NSNumber)?.int64Value,cid>0{rows=[Item(url:"https://www.bilibili.com/video/"+bvid,bvid:bvid,cid:cid,episode:nil,title:title,author:author,thumbnail:thumbnail,duration:Int64(NativeMediaParser.number(data["duration"]))*1000,exclusive:exclusive)]}
         let selected=rows.first(where:{$0.mediaId==media}) ?? (rows.indices.contains(requested-1) ? rows[requested-1]:rows.first)

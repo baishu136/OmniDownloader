@@ -3,6 +3,48 @@ import ImageIO
 @testable import OmniDownloader
 
 final class NativeMediaTests:XCTestCase {
+    func testBilibiliPartsPreferTheOfficialArchiveCover(){
+        let official="https://i2.hdslb.com/bfs/archive/cover.jpg"
+        for part in ["part1","part2"]{
+            XCTAssertEqual(BilibiliExtractor.coverURL(archive:official,firstFrame:"https://i2.hdslb.com/bfs/storyff/\(part).jpg"),official)
+        }
+        XCTAssertEqual(BilibiliExtractor.coverURL(archive:"//i2.hdslb.com/bfs/archive/cover.jpg"),official)
+        XCTAssertEqual(BilibiliExtractor.coverURL(archive:"",firstFrame:"//i2.hdslb.com/bfs/storyff/frame.jpg"),"https://i2.hdslb.com/bfs/storyff/frame.jpg")
+        XCTAssertEqual(BilibiliExtractor.coverURL(archive:"   ",firstFrame:official),official)
+    }
+    func testExplicitCoverDoesNotRequireVideoMetadata()async throws{
+        let source="https://example.com/cover.png"
+        let task=DownloadTask(url:"https://example.invalid/watch",title:"cover",thumbnailUrl:source,downloadType:.cover)
+        var calls=0
+        let selected=try await NativeMediaPipeline.coverSource(task,metadata:{calls+=1;throw URLError(.unsupportedURL)})
+        XCTAssertEqual(selected,source);XCTAssertEqual(calls,0)
+    }
+    func testMissingCoverCanResolveVideoMetadata()async throws{
+        let source="https://example.com/cover.png"
+        let task=DownloadTask(url:"https://example.com/watch",title:"cover",downloadType:.cover)
+        var calls=0
+        let selected=try await NativeMediaPipeline.coverSource(task,metadata:{calls+=1;return VideoMetadata(url:task.url,title:task.title,thumbnailUrl:source)})
+        XCTAssertEqual(selected,source);XCTAssertEqual(calls,1)
+    }
+    func testCoverCacheChangesWithTheSelectedImageOnlyForCoverTasks(){
+        var first=DownloadTask(url:"https://example.com/watch",title:"cover",thumbnailUrl:"https://example.com/first.png",downloadType:.cover)
+        var second=first;second.thumbnailUrl="https://example.com/second.png"
+        XCTAssertNotEqual(NativeMediaPipeline.cacheSignature(first),NativeMediaPipeline.cacheSignature(second))
+        first.downloadType = .videoWithAudio;second.downloadType = .videoWithAudio
+        XCTAssertEqual(NativeMediaPipeline.cacheSignature(first),NativeMediaPipeline.cacheSignature(second))
+    }
+    @MainActor func testStandaloneCoverTransfersTheSelectedImageWithoutParsingVideo()async throws{
+        let bytes=try XCTUnwrap(Data(base64Encoded:"iVBORw0KGgoAAAANSUhEUgAAAAMAAAACCAIAAAASFvFNAAAAFElEQVR4nGOUKLjAAAZMEIqBgQEAF7QBXEkkNT8AAAAASUVORK5CYII="))
+        let server=try LocalMediaServer(bytes);try await server.start();defer{server.stop()}
+        let task=DownloadTask(url:"https://example.invalid/watch/cover",title:"Standalone cover fixture",thumbnailUrl:server.url,downloadType:.cover)
+        let work=NativeMediaPipeline.workRoot.appendingPathComponent(task.id,isDirectory:true)
+        defer{try? FileManager.default.removeItem(at:work)}
+        let output=try await NativeMediaPipeline.execute(task,progress:{_,_ in})
+        defer{try? FileManager.default.removeItem(at:output)}
+        XCTAssertEqual(output.pathExtension,"png");XCTAssertEqual(try Data(contentsOf:output),bytes)
+        let image=try XCTUnwrap(CGImageSourceCreateWithURL(output as CFURL,nil))
+        XCTAssertEqual(CGImageSourceGetCount(image),1)
+    }
     func testSharedLinkKeepsPortExtensionAndSignedQuery(){
         let link="http://127.0.0.1:12345/fixture.mp4?token=a.b%2Fc&part=1"
         XCTAssertEqual(UrlSniffer.extractFirstUrl(from:"分享视频 "+link+" 复制后打开"),link)
