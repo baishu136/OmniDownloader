@@ -326,7 +326,7 @@ internal static partial class BackdropProbe
         var presenter=VisualTreeHelper.GetOpenPopupsForXamlRoot(((FrameworkElement)_window.Content).XamlRoot).Select(p=>p.Child).Where(p=>p is not null).Select(p=>Find<MenuFlyoutPresenter>(p!)).FirstOrDefault(p=>p is not null);
         Materials.Add(new{menuCase=theme+"/"+style,menuBackground=presenter?.Background?.GetType().Name,menuAlpha=(presenter?.Background as SolidColorBrush)?.Color.A,menuBackdrop=presenter?.SystemBackdrop?.GetType().Name,menuStyleSetters=presenter?.Style?.Setters.Count});
         if(optimized)Checks["menuTheme/"+theme+"/"+style]=presenter is not null&&presenter.ActualTheme==((FrameworkElement)_window.Content).ActualTheme;
-        var alpha=style is "solid" or "halftone"?255:style=="acrylic"?38:250;
+        var alpha=style is "solid" or "halftone"?255:style=="acrylic"?(theme=="dark"?240:242):244;
         if(optimized&&style!="auto")Checks["menuMaterial/"+theme+"/"+style]=presenter?.Background is SolidColorBrush background&&background.Color.A==alpha;
         await Screenshot(theme+"-"+style+"-menu");
         flyout.Hide();await Task.Delay(80);

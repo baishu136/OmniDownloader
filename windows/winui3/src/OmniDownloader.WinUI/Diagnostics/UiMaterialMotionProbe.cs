@@ -1,0 +1,449 @@
+#if PERFORMANCE_PROBE
+using System.Collections.Concurrent;
+using System.Diagnostics;
+using System.Reflection;
+using System.Runtime.InteropServices.WindowsRuntime;
+using System.Text.Json;
+using Microsoft.UI;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Media;
+using Microsoft.UI.Xaml.Media.Imaging;
+using OmniDownloader.WinUI.Controls;
+using OmniDownloader.WinUI.Core.Models;
+using OmniDownloader.WinUI.Core.Services;
+using OmniDownloader.WinUI.Helpers;
+using OmniDownloader.WinUI.Services;
+using Windows.Graphics.Imaging;
+using Windows.Storage.Streams;
+using Windows.UI;
+using Windows.UI.ViewManagement;
+
+namespace OmniDownloader.WinUI.Diagnostics;
+
+/// <summary>
+/// 隔离渲染与动画压力探针（仅在 PERFORMANCE_PROBE 构建下编译）：
+/// 覆盖 200 次顺序切换、100 次快速主题+材质交叉切换、多窗口托盘/最小化恢复、缓存页重入动效验证、
+/// 300 项列表高速滚动与 SSE 增量更新，并导出真实 XAML Visual Tree PNG 截图用于离线审阅。
+/// </summary>
+internal static class UiMaterialMotionProbe
+{
+    private static MainWindow _window = null!;
+    private static readonly BindingFlags Flags = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
+    private static readonly Dictionary<string, bool> Checks = new();
+    private static readonly List<object> Phases = new();
+    private static readonly List<object> PaletteSnapshots = new();
+
+    private static DownloadTask Item(int i, double progress = 1) => new()
+    {
+        Id = $"qa-{i}",
+        Title = $"高刷视觉与动效测试样本 #{i}",
+        Status = i < 20 ? "DOWNLOADING" : "COMPLETED",
+        Progress = progress,
+        CreatedAt = 2000000000 - i
+    };
+
+    private static string ColorText(Color c) => $"#{c.A:X2}{c.R:X2}{c.G:X2}{c.B:X2}";
+
+    public static void Start(string outputPrefix)
+    {
+        AppServices.Current.LocalState.Current.HasCompletedOnboarding = true;
+        NativeShellHelper.InitializeThemeResources(AppServices.Current.LocalState.Current.AccentColor);
+        _window = new MainWindow();
+        _window.Activate();
+        var screenshotDir = Path.GetDirectoryName(outputPrefix)!;
+        Directory.CreateDirectory(screenshotDir);
+
+        _window.DispatcherQueue.TryEnqueue(async () =>
+        {
+            try
+            {
+                await Task.Delay(500);
+                await RunFullMatrixAsync(outputPrefix);
+                var ui = new UISettings();
+                File.WriteAllText(outputPrefix + ".json", JsonSerializer.Serialize(new
+                {
+                    osAnimationsEnabled = ui.AnimationsEnabled,
+                    motionEnabled = Motion.Enabled,
+                    checks = Checks,
+                    phases = Phases,
+                    paletteSnapshots = PaletteSnapshots,
+                    recentTrace = WindowMaterialTrace.SnapshotRecentEntries()
+                }, new JsonSerializerOptions { WriteIndented = true }));
+                _window.Vm.PrepareShutdown();
+                await Task.Delay(150);
+                Environment.Exit(Checks.Values.All(v => v) ? 0 : 2);
+            }
+            catch (Exception ex)
+            {
+                File.WriteAllText(outputPrefix + ".json", JsonSerializer.Serialize(new
+                {
+                    error = ex.ToString(),
+                    checks = Checks,
+                    phases = Phases,
+                    recentTrace = WindowMaterialTrace.SnapshotRecentEntries()
+                }, new JsonSerializerOptions { WriteIndented = true }));
+                Environment.Exit(1);
+            }
+        });
+    }
+
+    private static async Task Phase(string name, Func<Task> action, bool observeQueue = true)
+    {
+        var delays = new ConcurrentQueue<double>();
+        using var stop = new CancellationTokenSource();
+        var monitor = observeQueue ? Task.Run(async () =>
+        {
+            try
+            {
+                while (!stop.IsCancellationRequested)
+                {
+                    var sent = Stopwatch.GetTimestamp();
+                    _window.DispatcherQueue.TryEnqueue(() => delays.Enqueue(Stopwatch.GetElapsedTime(sent).TotalMilliseconds));
+                    await Task.Delay(15, stop.Token).ConfigureAwait(false);
+                }
+            }
+            catch (OperationCanceledException) { }
+        }) : Task.CompletedTask;
+
+        var proc = Process.GetCurrentProcess();
+        var cpuBefore = proc.TotalProcessorTime.TotalMilliseconds;
+        var started = Stopwatch.GetTimestamp();
+        await action();
+        var elapsedMs = Stopwatch.GetElapsedTime(started).TotalMilliseconds;
+        stop.Cancel();
+        await monitor;
+        proc.Refresh();
+        var sorted = delays.OrderBy(v => v).ToArray();
+        var p95 = sorted.Length > 0 ? sorted[(int)((sorted.Length - 1) * 0.95)] : 0;
+        var max = sorted.Length > 0 ? sorted[^1] : 0;
+        Phases.Add(new
+        {
+            name,
+            elapsedMs,
+            cpuMs = proc.TotalProcessorTime.TotalMilliseconds - cpuBefore,
+            cpuUtilApproxPercent = elapsedMs > 0 ? (proc.TotalProcessorTime.TotalMilliseconds - cpuBefore) / (elapsedMs * Environment.ProcessorCount) * 100.0 : 0.0,
+            privateMiB = proc.PrivateMemorySize64 / 1048576.0,
+            workingSetMiB = proc.WorkingSet64 / 1048576.0,
+            queueP95Ms = p95,
+            queueMaxMs = max,
+            samples = sorted.Length
+        });
+    }
+
+    private static async Task CaptureXamlPngAsync(FrameworkElement root, string path)
+    {
+        try
+        {
+            if (root.ActualWidth < 1 || root.ActualHeight < 1) return;
+            var rtb = new RenderTargetBitmap();
+            await rtb.RenderAsync(root);
+            var pixels = await rtb.GetPixelsAsync();
+            var bytes = pixels.ToArray();
+            using var stream = new InMemoryRandomAccessStream();
+            var encoder = await BitmapEncoder.CreateAsync(BitmapEncoder.PngEncoderId, stream);
+            encoder.SetPixelData(
+                BitmapPixelFormat.Bgra8,
+                BitmapAlphaMode.Premultiplied,
+                (uint)rtb.PixelWidth,
+                (uint)rtb.PixelHeight,
+                96,
+                96,
+                bytes);
+            await encoder.FlushAsync();
+            stream.Seek(0);
+            using var reader = new DataReader(stream);
+            var png = new byte[stream.Size];
+            await reader.LoadAsync((uint)png.Length);
+            reader.ReadBytes(png);
+            await File.WriteAllBytesAsync(path, png);
+        }
+        catch (Exception ex)
+        {
+            WindowMaterialTrace.MarkMotion("rtb-error", true, false, true, ex.Message);
+        }
+    }
+
+    private static T? FindDescendant<T>(DependencyObject root, Func<T, bool>? predicate = null) where T : DependencyObject
+    {
+        if (root is T match && (predicate is null || predicate(match))) return match;
+        for (var i = 0; i < VisualTreeHelper.GetChildrenCount(root); i++)
+        {
+            if (FindDescendant<T>(VisualTreeHelper.GetChild(root, i), predicate) is { } found) return found;
+        }
+        return null;
+    }
+
+    private static IEnumerable<T> FindAll<T>(DependencyObject root) where T : DependencyObject
+    {
+        if (root is T match) yield return match;
+        for (var i = 0; i < VisualTreeHelper.GetChildrenCount(root); i++)
+        {
+            foreach (var child in FindAll<T>(VisualTreeHelper.GetChild(root, i))) yield return child;
+        }
+    }
+
+    private static async Task WaitTransitionsSettledAsync(string tag)
+    {
+        var started = Stopwatch.GetTimestamp();
+        while (NativeShellHelper.ActiveBackdropTransitionCount != 0 ||
+               Motion.ActiveAnimationCount != 0 ||
+               Motion.ActiveColorAnimationCount != 0)
+        {
+            if (Stopwatch.GetElapsedTime(started).TotalMilliseconds > 2500)
+            {
+                throw new TimeoutException($"Animations failed to settle at {tag}: backdrop={NativeShellHelper.ActiveBackdropTransitionCount}, motion={Motion.ActiveAnimationCount}, color={Motion.ActiveColorAnimationCount}");
+            }
+            await Task.Delay(10);
+        }
+    }
+
+    private static async Task RunFullMatrixAsync(string outputPrefix)
+    {
+        var root = (Grid)_window.Content;
+        var frame = (Frame)typeof(MainWindow).GetField("ContentFrame", Flags)!.GetValue(_window)!;
+        var nav = (NavigationView)typeof(MainWindow).GetField("MainNavView", Flags)!.GetValue(_window)!;
+        var tasks = Enumerable.Range(0, 300).Select(i => Item(i)).ToArray();
+        _window.Vm.TasksVm.UpdateFromTasks(tasks);
+        _window.Vm.HomeVm.UpdateRecentTasks(tasks);
+
+        // 1. 预热所有页面并验证五材质 × 深浅色画刷、弹窗与 XAML 截图
+        var styles = new[] { "auto", "solid", "acrylic", "aero", "halftone" };
+        var captureSnapshots = Environment.GetEnvironmentVariable("OMNI_UI_QA_SCREENSHOTS") == "1";
+
+        foreach (var theme in new[] { "light", "dark" })
+        {
+            _window.Vm.SettingsVm.SelectedTheme = theme;
+            foreach (var style in styles)
+            {
+                _window.Vm.SettingsVm.SelectedBackdropStyle = style;
+                await Task.Delay(420);
+                await WaitTransitionsSettledAsync($"{theme}/{style}");
+
+                var state = WindowMaterialPalette.Get(root);
+                var tdKey = theme == "dark" ? "Default" : "Light";
+                var dict = (ResourceDictionary)root.Resources.ThemeDictionaries[tdKey];
+                var btnBg = ((SolidColorBrush)dict["ButtonBackground"]).Color;
+                var btnFg = ((SolidColorBrush)dict["ButtonForeground"]).Color;
+                var btnDisBg = ((SolidColorBrush)dict["ButtonBackgroundDisabled"]).Color;
+                var btnDisFg = ((SolidColorBrush)dict["ButtonForegroundDisabled"]).Color;
+                var cardBg = ((SolidColorBrush)dict["OmniCardSurfaceBrush"]).Color;
+                var innerBg = ((SolidColorBrush)dict["OmniCardInnerSurfaceBrush"]).Color;
+                var navBorder = ((SolidColorBrush)nav.Resources["NavigationViewContentGridBorderBrush"]).Color;
+                var popupBg = ((SolidColorBrush)dict["MenuFlyoutPresenterBackground"]).Color;
+                var appTd = (ResourceDictionary)Application.Current.Resources.ThemeDictionaries[tdKey];
+                var accentTxt = appTd.TryGetValue("AccentTextFillColorPrimaryBrush", out var accTxtObj) && accTxtObj is SolidColorBrush accTxtBrush
+                    ? accTxtBrush.Color
+                    : Colors.Transparent;
+                var accDisBg = appTd.TryGetValue("AccentButtonBackgroundDisabled", out var accBgObj) && accBgObj is SolidColorBrush accBgBrush
+                    ? accBgBrush.Color
+                    : Colors.Transparent;
+                var accDisFg = appTd.TryGetValue("AccentButtonForegroundDisabled", out var accFgObj) && accFgObj is SolidColorBrush accFgBrush
+                    ? accFgBrush.Color
+                    : Colors.Transparent;
+
+                _window.Vm.NavigateTo("home");
+                await Task.Delay(120);
+                var homeTagFg = frame.Content is DependencyObject homeDep &&
+                    FindAll<TextBlock>(homeDep).FirstOrDefault(tb => tb.Text == "v1.7.65")?.Foreground is SolidColorBrush tagBrush
+                    ? tagBrush.Color
+                    : Microsoft.UI.Colors.Transparent;
+                var analyzeBtn = frame.Content is DependencyObject homeDepBtn
+                    ? FindAll<Button>(homeDepBtn).FirstOrDefault(b => b.Name == "AnalyzeActionBtn")
+                    : null;
+                var analyzeRoot = analyzeBtn is not null ? FindDescendant<Border>(analyzeBtn, b => b.Name == "RootBorder") : null;
+                var analyzeCp = analyzeBtn is not null ? FindDescendant<ContentPresenter>(analyzeBtn, c => c.Name == "ContentPresenter") : null;
+                var analyzeDisBg = analyzeRoot?.Background is SolidColorBrush arb ? arb.Color : Microsoft.UI.Colors.Transparent;
+                var analyzeDisFg = analyzeCp?.Foreground is SolidColorBrush acb ? acb.Color : Microsoft.UI.Colors.Transparent;
+
+                PaletteSnapshots.Add(new
+                {
+                    theme,
+                    style,
+                    actualTheme = root.ActualTheme.ToString(),
+                    resolvedKind = state?.Kind.ToString(),
+                    cardBg = ColorText(cardBg),
+                    innerBg = ColorText(innerBg),
+                    btnBg = ColorText(btnBg),
+                    btnFg = ColorText(btnFg),
+                    btnDisBg = ColorText(btnDisBg),
+                    btnDisFg = ColorText(btnDisFg),
+                    navBorder = ColorText(navBorder),
+                    popupBg = ColorText(popupBg),
+                    accentTxt = ColorText(accentTxt),
+                    homeTagFg = ColorText(homeTagFg),
+                    accDisBg = ColorText(accDisBg),
+                    accDisFg = ColorText(accDisFg),
+                    analyzeDisBg = ColorText(analyzeDisBg),
+                    analyzeDisFg = ColorText(analyzeDisFg)
+                });
+
+                // 核验：深浅色匹配正确、磨砂弹出层不再近全透明、液态玻璃无粗黑框线、强调色文本与禁用主按钮对比度 >= 4.5
+                Checks[$"themeMatch/{theme}/{style}"] = root.ActualTheme == (theme == "dark" ? ElementTheme.Dark : ElementTheme.Light);
+                Checks[$"popupReadable/{theme}/{style}"] = popupBg.A >= 235;
+                var tagSurfaceRef = theme == "dark" ? new ArgbColor(255, 34, 38, 48) : new ArgbColor(255, 238, 242, 248);
+                var badgeRatio = MaterialPaletteSpec.ContrastRatio(new ArgbColor(homeTagFg.A, homeTagFg.R, homeTagFg.G, homeTagFg.B), tagSurfaceRef);
+                Checks[$"accentTagContrast/{theme}/{style}"] = badgeRatio >= 4.5;
+                var compAccDisBg = MaterialPaletteSpec.CompositeOver(new ArgbColor(accDisBg.A, accDisBg.R, accDisBg.G, accDisBg.B), tagSurfaceRef);
+                var accDisRatio = MaterialPaletteSpec.ContrastRatio(new ArgbColor(accDisFg.A, accDisFg.R, accDisFg.G, accDisFg.B), compAccDisBg);
+                Checks[$"accentDisabledContrast/{theme}/{style}"] = accDisRatio >= 4.5;
+                var compLiveDisBg = MaterialPaletteSpec.CompositeOver(new ArgbColor(analyzeDisBg.A, analyzeDisBg.R, analyzeDisBg.G, analyzeDisBg.B), tagSurfaceRef);
+                Checks[$"liveAnalyzeBtnDisabledContrast/{theme}/{style}"] =
+                    analyzeRoot is not null && analyzeDisFg.A > 0 &&
+                    MaterialPaletteSpec.ContrastRatio(new ArgbColor(analyzeDisFg.A, analyzeDisFg.R, analyzeDisFg.G, analyzeDisFg.B), compLiveDisBg) >= 4.5;
+                if (style == "aero")
+                {
+                    Checks[$"aeroNoBlackBorder/{theme}"] = !(navBorder.R == 0 && navBorder.G == 0 && navBorder.B == 0 && navBorder.A > 20);
+                }
+
+                if (captureSnapshots)
+                {
+                    foreach (var pageKey in new[] { "home", "tasks", "rules", "settings" })
+                    {
+                        _window.Vm.NavigateTo(pageKey);
+                        var targetPageName = pageKey switch
+                        {
+                            "tasks" => "TasksPage",
+                            "rules" => "RulesPage",
+                            "settings" => "SettingsPage",
+                            _ => "HomePage"
+                        };
+                        for (var w = 0; w < 25; w++)
+                        {
+                            if (frame.Content?.GetType().Name == targetPageName) break;
+                            await Task.Delay(30);
+                        }
+                        await Task.Delay(400);
+                        await Microsoft.UI.Xaml.Hosting.ElementCompositionPreview.GetElementVisual(root).Compositor.RequestCommitAsync();
+                        await CaptureXamlPngAsync(root, $"{outputPrefix}-{theme}-{style}-{pageKey}.png");
+                    }
+                }
+            }
+        }
+
+        // 2. 验证 200 次连续材质切换（每次间隔 25ms -> 快速压力与最终收敛）
+        await Phase("200-sequential-switches", async () =>
+        {
+            for (var i = 0; i < 200; i++)
+            {
+                _window.Vm.SettingsVm.SelectedBackdropStyle = styles[i % styles.Length];
+                await Task.Delay(20);
+            }
+            await WaitTransitionsSettledAsync("200-sequential-end");
+        });
+        Checks["200SequentialLatestWins"] = _window.Vm.SettingsVm.SelectedBackdropStyle == styles[199 % styles.Length];
+        Checks["200SequentialMotionAlive"] = Motion.Enabled == new UISettings().AnimationsEnabled;
+
+        // 3. 验证 100 次随机主题与材质高强度交叉切换（同时核验无动画丢失、无状态错位）
+        var rng = new Random(20261204);
+        await Phase("100-random-theme-material-cross", async () =>
+        {
+            for (var i = 0; i < 100; i++)
+            {
+                _window.Vm.SettingsVm.SelectedTheme = rng.Next(2) == 0 ? "light" : "dark";
+                _window.Vm.SettingsVm.SelectedBackdropStyle = styles[rng.Next(styles.Length)];
+                if (i % 5 == 0) _window.Vm.NavigateTo(styles[i % styles.Length] == "solid" ? "home" : (i % 2 == 0 ? "tasks" : "settings"));
+                await Task.Delay(18);
+            }
+            _window.Vm.SettingsVm.SelectedTheme = "dark";
+            _window.Vm.SettingsVm.SelectedBackdropStyle = "aero";
+            await WaitTransitionsSettledAsync("100-random-end");
+        });
+        Checks["100RandomActualThemeRecovered"] = root.ActualTheme == ElementTheme.Dark;
+        Checks["100RandomLatestBackdrop"] = _window.Vm.SettingsVm.SelectedBackdropStyle == "aero";
+        Checks["100RandomMotionAlive"] = Motion.Enabled == new UISettings().AnimationsEnabled;
+
+        // 4. 缓存页 + 减少动态效果开关往返验证：关闭系统动效 -> 切页 -> 恢复动效 -> 回到缓存页，验证 BackgroundTransition & VisualState 全部恢复！
+        _window.Vm.NavigateTo("settings");
+        await Task.Delay(250);
+        var cardInSettings = frame.Content is DependencyObject settingsDep
+            ? FindAll<OmniSettingsCard>(settingsDep).FirstOrDefault(c => c.IsClickEnabled)
+            : null;
+        var cardBorder = cardInSettings is not null ? FindDescendant<Border>(cardInSettings, b => b.Name == "CardSurface") : null;
+        Checks["settingsCardInitialDuration"] = cardBorder?.BackgroundTransition?.Duration == TimeSpan.FromMilliseconds(MotionProfile.State);
+
+        Motion.SetDiagnosticPreference(false);
+        _window.Vm.NavigateTo("home");
+        await Task.Delay(120);
+        _window.Vm.RulesVm.RebuildQuickChoices();
+        await Task.Delay(60);
+        var homeCombo = frame.Content is DependencyObject homeDep2
+            ? FindAll<ComboBox>(homeDep2).FirstOrDefault(c => c.Name == "HomeRuleSelectorCombo")
+            : null;
+        Checks["homeRuleComboSelectedAfterRebuild"] = homeCombo is not null && homeCombo.SelectedIndex >= 0 && homeCombo.SelectedItem is not null;
+
+        _window.Vm.NavigateTo("rules");
+        await Task.Delay(120);
+        var rulesNumberBox = frame.Content is DependencyObject rulesDep
+            ? FindAll<NumberBox>(rulesDep).FirstOrDefault()
+            : null;
+        Checks["rulesNumberBoxHeaderPresent"] = rulesNumberBox?.Header is string headerStr && !string.IsNullOrWhiteSpace(headerStr);
+        Checks["reducedMotionZeroDuration"] = cardBorder?.BackgroundTransition?.Duration == TimeSpan.Zero;
+
+        Motion.SetDiagnosticPreference(null);
+        _window.Vm.NavigateTo("settings");
+        await Task.Delay(250);
+        Checks["restoredMotionCardDuration"] = cardBorder?.BackgroundTransition?.Duration == TimeSpan.FromMilliseconds(MotionProfile.State);
+        Checks["restoredMotionGlobalEnabled"] = Motion.Enabled == new UISettings().AnimationsEnabled;
+
+        // 5. 多窗口、最小化、托盘隐藏与恢复动画存活验证（使用真实 Hide / Restore 路径）
+        _window.AppWindow.Hide();
+        AppServices.Current.SetWindowVisibility(_window, false);
+        await Task.Delay(80);
+        Checks["hiddenMainSuppressesMotion"] = !Motion.Enabled;
+        AppServices.Current.ShowMiniWindow();
+        var mini = AppServices.Current.MiniWindow!;
+        await Task.Delay(200);
+        Checks["miniOpenRestoresMotionEvenMainHidden"] = Motion.Enabled == new UISettings().AnimationsEnabled;
+        if (captureSnapshots)
+        {
+            await CaptureXamlPngAsync((FrameworkElement)mini.Content, $"{outputPrefix}-dark-aero-mini.png");
+        }
+        mini.Close();
+        await Task.Delay(180);
+        Checks["miniCloseResuppressesWhenMainHidden"] = !Motion.Enabled;
+        _window.RestoreFromTrayOrActivate();
+        await Task.Delay(150);
+        Checks["mainRestoreImmediatelyRestoresMotion"] = Motion.Enabled == new UISettings().AnimationsEnabled;
+        Checks["mainRestoreCardDurationActive"] = cardBorder?.BackgroundTransition?.Duration == TimeSpan.FromMilliseconds(MotionProfile.State);
+
+        // 6. 任务列表高速滚动 + 增量更新不丢动效与不重刷整个列表
+        _window.Vm.NavigateTo("tasks");
+        await Task.Delay(250);
+        var scroller = FindDescendant<ScrollViewer>(frame);
+        var handle = typeof(ViewModels.MainViewModel).GetMethod("HandleSsePayload", Flags)!;
+        await Phase("300-tasks-scroll-plus-sse", async () =>
+        {
+            for (var step = 0; step < 16; step++)
+            {
+                for (var i = 0; i < 15; i++)
+                {
+                    using var doc = JsonSerializer.SerializeToDocument(new { type = "task_update", task = Item(i, (step * 6 + i) % 100) });
+                    handle.Invoke(_window.Vm, new object[] { doc });
+                }
+                scroller?.ChangeView(null, (step % 2 == 0) ? Math.Min(1600, scroller.ScrollableHeight) : 0, null, false);
+                await Task.Delay(45);
+            }
+        });
+
+        // 7. 弹出菜单与对话框在 Aero / Acrylic 下主题与可读性检查
+        _window.Vm.SettingsVm.SelectedBackdropStyle = "acrylic";
+        await Task.Delay(300);
+        var dialog = new ContentDialog { Title = "材质诊断弹窗", Content = "验证磨砂玻璃下弹窗与按钮清晰可读", CloseButtonText = "关闭" };
+        var showTask = AppServices.Current.Dialogs.ShowCustomDialogAsync(dialog);
+        await Task.Delay(180);
+        Checks["acrylicDialogReadableAlpha"] = dialog.Background is SolidColorBrush dlgBg && dlgBg.Color.A >= 235;
+        if (captureSnapshots)
+        {
+            await CaptureXamlPngAsync(root, $"{outputPrefix}-dark-acrylic-dialog.png");
+        }
+        dialog.Hide();
+        await showTask;
+
+        // 8. 静置 1.5s 空闲状态占用检查（无动画、无过渡、低 CPU）
+        await WaitTransitionsSettledAsync("before-idle");
+        await Phase("idle-1500ms", () => Task.Delay(1500), observeQueue: false);
+        Checks["finalNoStuckAnimations"] = Motion.ActiveAnimationCount == 0 && Motion.ActiveColorAnimationCount == 0 && NativeShellHelper.ActiveBackdropTransitionCount == 0;
+    }
+}
+#endif
