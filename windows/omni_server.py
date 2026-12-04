@@ -43,6 +43,7 @@ from engine.bilibili_extractor import BilibiliDirectExtractor
 from engine.domestic_extractor import DomesticDirectExtractor
 from engine.tiktok_extractor import TikTokDirectExtractor
 from engine.ytdlp_engine import YtDlpEngine
+from engine.thumbnail import resolve_thumb_platform_and_headers as _resolve_thumb_platform_and_headers
 
 @asynccontextmanager
 async def lifespan(application):
@@ -313,33 +314,6 @@ def _is_safe_public_thumb_url(target_url: str) -> bool:
     except ValueError:
         pass
     return True
-
-
-def _resolve_thumb_platform_and_headers(target_url: str, platform_hint: str = '') -> tuple[str, dict[str, str]]:
-    """根据封面域名推断平台标识与防盗链请求头（Referer/Accept）。"""
-    host = (urllib.parse.urlparse(target_url).hostname or '').lower()
-    headers = {
-        'Accept': 'image/jpeg,image/png,image/gif,image/webp,*/*;q=0.8',
-    }
-    if any(k in host for k in ('hdslb.com', 'bilibili.com')):
-        return (platform_hint or '哔哩哔哩'), {**headers, 'Referer': 'https://www.bilibili.com/'}
-    if any(k in host for k in ('pximg.net', 'pixiv.net')):
-        return (platform_hint or 'Pixiv'), {**headers, 'Referer': 'https://www.pixiv.net/'}
-    if any(k in host for k in ('sinaimg.cn', 'weibo.com', 'weibo.cn')):
-        return (platform_hint or '微博'), {**headers, 'Referer': 'https://weibo.com/'}
-    if any(k in host for k in ('xhscdn.com', 'xiaohongshu.com')):
-        return (platform_hint or '小红书'), {**headers, 'Referer': 'https://www.xiaohongshu.com/'}
-    if any(k in host for k in ('douyinpic.com', 'byteimg.com', 'douyincdn.com', 'douyin.com', 'iesdouyin.com')):
-        return (platform_hint or '抖音'), {**headers, 'Referer': 'https://www.douyin.com/'}
-    if any(k in host for k in ('yximgs.com', 'kuaishou.com', 'kwimgs.com')):
-        return (platform_hint or '快手'), {**headers, 'Referer': 'https://www.kuaishou.com/'}
-    if any(k in host for k in ('cdninstagram.com', 'instagram.com')):
-        return (platform_hint or 'Instagram'), {**headers, 'Referer': 'https://www.instagram.com/'}
-    if any(k in host for k in ('fbcdn.net', 'facebook.com')):
-        return (platform_hint or 'Facebook'), {**headers, 'Referer': 'https://www.facebook.com/'}
-    if any(k in host for k in ('twimg.com', 'x.com', 'twitter.com')):
-        return (platform_hint or 'X (Twitter)'), {**headers, 'Referer': 'https://x.com/'}
-    return (platform_hint or ''), headers
 
 
 def _normalize_thumb_bytes_for_winui(raw_bytes: bytes) -> tuple[bytes, str] | None:

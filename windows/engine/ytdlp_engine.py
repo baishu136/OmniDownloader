@@ -209,7 +209,8 @@ class YtDlpEngine:
     @staticmethod
     def signature(task):
         intent = task.quality_selection.model_dump(by_alias=True) if task.quality_selection else {}
-        return hashlib.sha256(f'{task.url}|{task.selected_resolution}|{task.selected_video_format_id}|{task.download_type}|{intent}'.encode()).hexdigest()
+        cover = f'|{task.thumbnail_url}' if task.download_type == DownloadType.COVER else ''
+        return hashlib.sha256(f'{task.url}|{task.selected_resolution}|{task.selected_video_format_id}|{task.download_type}|{intent}{cover}'.encode()).hexdigest()
 
     @classmethod
     def has_ready(cls, task):
@@ -248,6 +249,30 @@ class YtDlpEngine:
             data = json.loads(ready.read_text(encoding='utf-8'))
             candidate_path = staging / Path(data['file']).name
             if data['signature'] == signature and candidate_path.is_file(): source = candidate_path
+        if source is None and task.download_type == DownloadType.COVER:
+            from engine.thumbnail import download_cover_image
+            if cancel_event.is_set():
+                raise RuntimeError('[CANCELLED] 用户取消')
+            # Native UI/rule cover jobs already carry a selected image URL. A
+            # generic video extractor plus skip_download would skip that image
+            # and never produce a thumbnail or completed media file.
+            cover_url = task.thumbnail_url
+            if not cover_url:
+                opts = cls._build_ydl_opts(config.proxy_url)
+                with sessions.cookie_file(site) as cookie:
+                    if cookie: opts['cookiefile'] = cookie
+                    with yt_dlp.YoutubeDL(opts) as ydl:
+                        info = cls._resolve(task.url, site, ydl)
+                if info.get('entries'):
+                    raise RuntimeError('[MEDIA_ID_MISMATCH] 请先选择具体子媒体')
+                cover_url = info.get('thumbnail') or next((t['url'] for t in reversed(info.get('thumbnails') or []) if t.get('url')), '')
+                if not cover_url and info.get('ext') in ('jpg', 'jpeg', 'png', 'gif', 'webp', 'avif', 'bmp'):
+                    cover_url = info.get('url') or ''
+            if not cover_url:
+                raise RuntimeError('[CONTENT_UNAVAILABLE] 未获取到可用封面图片')
+            source = download_cover_image(cover_url, staging, site if site in DOMAINS else '',
+                                          on_progress, cancel_event)
+            ready.write_text(json.dumps({'signature': signature, 'file': source.name}), encoding='utf-8')
         if source is None:
             opts = cls._build_ydl_opts(config.proxy_url)
             opts.update(outtmpl=str(staging / 'media.%(ext)s'), windowsfilenames=True)
@@ -273,9 +298,7 @@ class YtDlpEngine:
                         intent = {'mode': 'MAX_HEIGHT' if limit else 'BEST_AVAILABLE', 'maxHeight': limit}
                     exact = task.selected_video_format_id or task.selected_resolution
                     if exact in ('', 'best', 'direct', '默认画质') or height_from_legacy(exact) or exact == info.get('_omni_native_source_id'): exact = ''
-                    if task.download_type == DownloadType.COVER:
-                        opts.update(writethumbnail=True, skip_download=True)
-                    elif task.download_type == DownloadType.AUDIO_ONLY:
+                    if task.download_type == DownloadType.AUDIO_ONLY:
                         opts.update(format='bestaudio/best', postprocessors=[{'key': 'FFmpegExtractAudio', 'preferredcodec': task.audio_format.value}])
                     else:
                         selected = choose(formats, intent, exact)
@@ -298,8 +321,6 @@ class YtDlpEngine:
                     output = result.get('filepath') or result.get('_filename')
                     paths = final_paths + ([Path(output)] if output else [])
                     paths += [Path(f['filepath']) for f in result.get('requested_downloads', []) if f.get('filepath')]
-                    if task.download_type == DownloadType.COVER:
-                        paths += [Path(t['filepath']) for t in result.get('thumbnails', []) if t.get('filepath')]
                     source = next((p for p in reversed(paths) if p.is_file() and p.parent.resolve() == staging.resolve()), None)
                     if not source: raise RuntimeError('[POSTPROCESS_FAILED] 引擎未返回已完成媒体文件')
             if task.download_type == DownloadType.VIDEO_ONLY:
@@ -311,7 +332,7 @@ class YtDlpEngine:
                 target = staging / 'result.gif'
                 if not asyncio.run(FFmpegHelper.convert_to_gif(str(source), str(target))): raise RuntimeError('[POSTPROCESS_FAILED] GIF转换失败')
                 source = target
-            elif task.download_type != DownloadType.COVER:
+            else:
                 verify(source, selected, expected_duration, require_audio and task.download_type == DownloadType.VIDEO_WITH_AUDIO)
             ready.write_text(json.dumps({'signature': signature, 'file': source.name}), encoding='utf-8')
         if task.download_type in (DownloadType.VIDEO_WITH_AUDIO, DownloadType.VIDEO_ONLY):
