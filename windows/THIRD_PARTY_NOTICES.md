@@ -9,3 +9,4 @@ OmniDownloader application and build source accompany this release. Native libra
 
 - Brand cloud artwork: Google Material Icons Outlined, Apache-2.0; source SVG, hashes and license in `shared/icons/material` in the corresponding source package.
 - Windows native graphics: Microsoft.Graphics.Win2D 1.2.0, Microsoft Corporation. Upstream source is MIT-licensed; its notice is included in the WinUI client's `Assets/Licenses/Win2D-MIT.txt`. Source: https://github.com/microsoft/Win2D/tree/winappsdk/main . The NuGet package records internal revision `13ef75efabdb97ab9dc7f09565ae15d7d4bd2701`, which could not be resolved publicly. Its legacy license URL currently redirects to general Windows documentation; the bundled upstream notice does not replace the NuGet package's license terms.
+- QR code rendering (WinUI 3 client): QRCoder 1.8.0, MIT License. Source: https://github.com/codebude/QRCoder .

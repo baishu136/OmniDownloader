@@ -268,6 +268,18 @@ public sealed class OmniApiClient : IDisposable
     public Task<SessionStatus> SetSessionEnabledAsync(string platform, bool enabled, CancellationToken ct = default) =>
         SendJsonAsync<SessionStatus>(new HttpMethod("PATCH"), $"/api/sessions/{Uri.EscapeDataString(platform)}", new { enabled }, ct);
 
+    public Task<BilibiliAccountInfo> GetBilibiliAccountAsync(bool verify = true, CancellationToken ct = default) =>
+        GetJsonAsync<BilibiliAccountInfo>($"/api/bilibili/account?verify={(verify ? "true" : "false")}", ct);
+
+    public Task<BilibiliQrGenerateResult> GenerateBilibiliQrCodeAsync(CancellationToken ct = default) =>
+        SendJsonAsync<BilibiliQrGenerateResult>(HttpMethod.Post, "/api/bilibili/login/qrcode", null, ct);
+
+    public Task<BilibiliQrPollResult> PollBilibiliQrCodeAsync(string qrcodeKey, CancellationToken ct = default) =>
+        GetJsonAsync<BilibiliQrPollResult>($"/api/bilibili/login/qrcode/poll?qrcodeKey={Uri.EscapeDataString(qrcodeKey)}", ct);
+
+    public Task<BilibiliAccountInfo> LogoutBilibiliAsync(CancellationToken ct = default) =>
+        SendJsonAsync<BilibiliAccountInfo>(HttpMethod.Post, "/api/bilibili/logout", null, ct);
+
     // === 引擎诊断、平台与更新 ===
 
     public Task<EngineDiagnostics> GetDiagnosticsAsync(CancellationToken ct = default) =>

@@ -132,7 +132,12 @@ public sealed partial class MiniWindow : Window
     {
         if (_closed || _applyingTheme) return;
         _applyingTheme = true;
-        try { NativeShellHelper.ApplyThemeAndTitleBarColors(this, Services.LocalState.Current.Theme, Services.LocalState.Current.UsePureBlackDarkMode, Services.LocalState.Current.AccentColor, Services.LocalState.Current.BackdropStyle, enableBackdrop: true); }
+#if PERFORMANCE_PROBE
+        var backdropStyle = Services.LocalState.Current.BackdropStyle;
+#else
+        var backdropStyle = Core.Models.BackdropStyleLogic.NormalizeVisibleStyle(Services.LocalState.Current.BackdropStyle);
+#endif
+        try { NativeShellHelper.ApplyThemeAndTitleBarColors(this, Services.LocalState.Current.Theme, Services.LocalState.Current.UsePureBlackDarkMode, Services.LocalState.Current.AccentColor, backdropStyle, enableBackdrop: true); }
         finally { _applyingTheme = false; }
     }
     private void ThemeChanged(object? sender, (string Theme, bool PureBlackDarkMode) args) { if (!_closed) ApplyTheme(); }

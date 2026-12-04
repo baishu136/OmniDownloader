@@ -93,6 +93,10 @@ public sealed partial class SettingsViewModel : ObservableObject
     private CancellationTokenSource? _loginPollCts;
     private string _bilibiliCookieInput = string.Empty;
     private bool _hasBilibiliSession;
+    private bool _isBilibiliLoggedIn;
+    private string _bilibiliAccountBadge = string.Empty;
+    private string _bilibiliAccountSummary = string.Empty;
+    private BilibiliAccountInfo? _lastBilibiliAccount;
     private string _engineStatusSummary = "点击下方按钮探测运行环境";
     private string _engineReadyBadge = "未探测";
     private bool _isEngineReady;
@@ -113,7 +117,11 @@ public sealed partial class SettingsViewModel : ObservableObject
             {
                 OnPropertyChanged(nameof(IsRootPage));
                 if (value == "engine") _ = CheckEngineDiagnosticsAsync();
-                if (value == "accounts") _ = LoadSelectedSessionPolicyAsync();
+                if (value == "accounts")
+                {
+                    _ = LoadSelectedSessionPolicyAsync();
+                    _ = LoadBilibiliAccountAsync();
+                }
             }
         }
     }
@@ -172,7 +180,11 @@ public sealed partial class SettingsViewModel : ObservableObject
         get => _selectedBackdropStyle;
         set
         {
+#if PERFORMANCE_PROBE
             var norm = BackdropStyleLogic.NormalizeStyle(value);
+#else
+            var norm = BackdropStyleLogic.NormalizeVisibleStyle(value);
+#endif
             if (SetProperty(ref _selectedBackdropStyle, norm))
             {
                 _services.LocalState.Current.BackdropStyle = norm;
@@ -187,6 +199,7 @@ public sealed partial class SettingsViewModel : ObservableObject
     {
         get
         {
+#if PERFORMANCE_PROBE
             if (SelectedBackdropStyle == "halftone")
             {
                 if(Helpers.GlassEnvironment.HighContrast || UsePureBlackDark && Helpers.NativeShellHelper.PreferredThemeDark())
@@ -202,6 +215,11 @@ public sealed partial class SettingsViewModel : ObservableObject
             if (SelectedBackdropStyle == "aero")
                 return _services.Loc.T("Ghost Aero 原生模糊：透明根背景与分层中性内容底板；模糊强度由系统决定，不采集桌面");
             return _services.Loc.T("原生默认、纯色、磨砂玻璃、液态玻璃、黑白半调；实际开销取决于系统和显卡");
+#else
+            if (SelectedBackdropStyle == "acrylic" && Helpers.GlassEnvironment.FallbackReason is not null)
+                return _services.Loc.T("透明玻璃不可用，当前已回退为纯色背景");
+            return _services.Loc.T("原生默认、纯色、磨砂玻璃；实际开销取决于系统和显卡");
+#endif
         }
     }
 
@@ -428,6 +446,9 @@ public sealed partial class SettingsViewModel : ObservableObject
     public bool IsBrowserLoginBusy { get => _isBrowserLoginBusy; set => SetProperty(ref _isBrowserLoginBusy, value); }
     public string BilibiliCookieInput { get => _bilibiliCookieInput; set => SetProperty(ref _bilibiliCookieInput, value); }
     public bool HasBilibiliSession { get => _hasBilibiliSession; set => SetProperty(ref _hasBilibiliSession, value); }
+    public bool IsBilibiliLoggedIn { get => _isBilibiliLoggedIn; set => SetProperty(ref _isBilibiliLoggedIn, value); }
+    public string BilibiliAccountBadge { get => _bilibiliAccountBadge; set => SetProperty(ref _bilibiliAccountBadge, value); }
+    public string BilibiliAccountSummary { get => _bilibiliAccountSummary; set => SetProperty(ref _bilibiliAccountSummary, value); }
 
     // 中转站
     public ObservableCollection<RelaySite> RelaySites { get; } = new();
@@ -501,6 +522,7 @@ public sealed partial class SettingsViewModel : ObservableObject
 
     public event EventHandler? AddRelaySiteDialogRequested;
     public event EventHandler? BilibiliGuideDialogRequested;
+    public event EventHandler? BilibiliQrLoginRequested;
     public event EventHandler? BilibiliLoginWindowRequested;
     public event EventHandler? PlatformCatalogDialogRequested;
     public event EventHandler? AddCustomComponentDialogRequested;
@@ -513,7 +535,11 @@ public sealed partial class SettingsViewModel : ObservableObject
         _main = main;
         _selectedLanguage = services.LocalState.Current.Language;
         _selectedTheme = services.LocalState.Current.Theme;
+#if PERFORMANCE_PROBE
         _selectedBackdropStyle = BackdropStyleLogic.NormalizeStyle(services.LocalState.Current.BackdropStyle);
+#else
+        _selectedBackdropStyle = BackdropStyleLogic.NormalizeVisibleStyle(services.LocalState.Current.BackdropStyle);
+#endif
         _selectedAccentColor = ThemeAccentHelper.NormalizeSetting(services.LocalState.Current.AccentColor);
         _usePureBlackDark = services.LocalState.Current.UsePureBlackDarkMode;
         _showRecentTasksOnHome = services.LocalState.Current.ShowRecentTasksOnHome;
@@ -528,6 +554,7 @@ public sealed partial class SettingsViewModel : ObservableObject
         _browserLoginStatusText = _services.Loc.T("使用独立 Edge 窗口登录。Google 登录后请返回目标平台，再点击「保存会话并关闭」；已保存不等于账号已验证。");
         _engineStatusSummary = _services.Loc.T("点击下方按钮探测运行环境");
         _engineReadyBadge = _services.Loc.T("未探测");
+        ApplyBilibiliAccount(null);
         ApplyGpuStatusTexts(null);
         RebuildAccentPresets();
         RebuildSessionPlatformOptions();
@@ -544,6 +571,7 @@ public sealed partial class SettingsViewModel : ObservableObject
             {
                 BrowserLoginStatusText = _services.Loc.T("使用独立 Edge 窗口登录。Google 登录后请返回目标平台，再点击「保存会话并关闭」；已保存不等于账号已验证。");
             }
+            ApplyBilibiliAccount(_lastBilibiliAccount);
             _ = LoadSelectedSessionPolicyAsync();
             if (_lastDiagnostics is not null)
             {
@@ -744,6 +772,7 @@ public sealed partial class SettingsViewModel : ObservableObject
     {
         await LoadInitialAsync().ConfigureAwait(false);
         await LoadSelectedSessionPolicyAsync().ConfigureAwait(false);
+        await LoadBilibiliAccountAsync().ConfigureAwait(false);
         await CheckEngineDiagnosticsAsync().ConfigureAwait(false);
     }
 
@@ -1046,6 +1075,7 @@ public sealed partial class SettingsViewModel : ObservableObject
             if (SelectedSessionPlatform == "哔哩哔哩")
             {
                 await LoadInitialAsync();
+                await LoadBilibiliAccountAsync();
             }
         }
         catch (OmniApiException ex) when (ex.StatusCode == 404)
@@ -1180,6 +1210,10 @@ public sealed partial class SettingsViewModel : ObservableObject
             await _services.ApiClient.SetSessionEnabledAsync(SelectedSessionPlatform, enabled);
             _main.Notify(enabled ? "Cookie 已启用，请重新解析" : "Cookie 已停用，会话保留", InfoBarSeverity.Informational);
             await LoadSelectedSessionPolicyAsync();
+            if (SelectedSessionPlatform == "哔哩哔哩")
+            {
+                await LoadBilibiliAccountAsync(verify: enabled);
+            }
         }
         catch (Exception ex)
         {
@@ -1230,12 +1264,96 @@ public sealed partial class SettingsViewModel : ObservableObject
             await LoadSelectedSessionPolicyAsync();
             if (SelectedSessionPlatform == "哔哩哔哩")
             {
-                HasBilibiliSession = false;
+                ApplyBilibiliAccount(null);
             }
         }
         catch (Exception ex)
         {
             _main.Notify(ex.Message, InfoBarSeverity.Error);
+        }
+    }
+
+    public void ApplyBilibiliAccount(BilibiliAccountInfo? info)
+    {
+        _lastBilibiliAccount = info;
+        var hasSession = info?.HasSession ?? false;
+        var loggedIn = info?.IsLoggedIn ?? false;
+
+        string badge;
+        string summary;
+        if (info is null || !hasSession)
+        {
+            badge = _services.Loc.T("未登录");
+            summary = _services.Loc.T("解锁 1080P60 / 4K 超清画质与大会员片源");
+        }
+        else if (loggedIn)
+        {
+            var vipText = string.IsNullOrWhiteSpace(info.VipText) ? _services.Loc.T("未开通") : _services.Loc.T(info.VipText);
+            badge = _services.Loc.T("已登录 · %s", vipText);
+            summary = _services.Loc.T("用户名：%s · UID：%s · 会员状态：%s", info.Uname, info.Uid, vipText);
+        }
+        else if (!info.CookieEnabled)
+        {
+            badge = _services.Loc.T("Cookie 已停用");
+            summary = _services.Loc.T("已停用哔哩哔哩 Cookie（请在上方会话管理恢复启用）");
+        }
+        else if (info.Verified)
+        {
+            badge = _services.Loc.T("凭据已失效");
+            summary = _services.Loc.T("哔哩哔哩登录凭据已过期或失效，请重新扫码登录");
+        }
+        else
+        {
+            badge = _services.Loc.T("凭据已保存");
+            summary = _services.Loc.T("凭据已保存，可点击「刷新状态」校验用户名与大会员权益");
+        }
+
+        void Commit()
+        {
+            HasBilibiliSession = hasSession;
+            IsBilibiliLoggedIn = loggedIn;
+            BilibiliAccountBadge = badge;
+            BilibiliAccountSummary = summary;
+        }
+
+        if (Application.Current is null) Commit();
+        else _main.RunOnUi(Commit);
+    }
+
+    public async Task LoadBilibiliAccountAsync(bool verify = true)
+    {
+        if (!_main.IsBackendConnected) return;
+        try
+        {
+            var info = await _services.ApiClient.GetBilibiliAccountAsync(verify).ConfigureAwait(false);
+            ApplyBilibiliAccount(info);
+        }
+        catch
+        {
+            if (HasBilibiliSession && _lastBilibiliAccount is null)
+            {
+                ApplyBilibiliAccount(new BilibiliAccountInfo
+                {
+                    HasSession = true,
+                    CookieEnabled = true,
+                    IsLoggedIn = false,
+                    Verified = false
+                });
+            }
+        }
+    }
+
+    [RelayCommand]
+    private async Task RefreshBilibiliAccountAsync()
+    {
+        await LoadBilibiliAccountAsync(verify: true);
+        if (_lastBilibiliAccount is { IsLoggedIn: true } acc)
+        {
+            _main.Notify("哔哩哔哩账号已验证：%s", InfoBarSeverity.Success, acc.Uname);
+        }
+        else if (_lastBilibiliAccount is { HasSession: true, Verified: true })
+        {
+            _main.Notify("哔哩哔哩登录凭据已失效，请重新扫码登录", InfoBarSeverity.Warning);
         }
     }
 
@@ -1246,9 +1364,24 @@ public sealed partial class SettingsViewModel : ObservableObject
         try
         {
             await _services.ApiClient.UpdateSettingsAsync(new UpdateSettingsRequest { BilibiliCookie = cookie });
-            HasBilibiliSession = !string.IsNullOrEmpty(cookie);
             BilibiliCookieInput = string.Empty;
-            _main.Notify(HasBilibiliSession ? "B站凭据已保存，请重新解析验证账号" : "B站凭证已清空", InfoBarSeverity.Success);
+            if (string.IsNullOrEmpty(cookie))
+            {
+                ApplyBilibiliAccount(null);
+                _main.Notify("B站凭证已清空", InfoBarSeverity.Informational);
+            }
+            else
+            {
+                await LoadBilibiliAccountAsync(verify: true);
+                if (_lastBilibiliAccount is { IsLoggedIn: true } acc)
+                {
+                    _main.Notify("哔哩哔哩账号已登录：%s", InfoBarSeverity.Success, acc.Uname);
+                }
+                else
+                {
+                    _main.Notify("B站凭据已保存，但尚未通过在线登录校验", InfoBarSeverity.Warning);
+                }
+            }
             await LoadSelectedSessionPolicyAsync();
         }
         catch (Exception ex)
@@ -1263,9 +1396,9 @@ public sealed partial class SettingsViewModel : ObservableObject
         BilibiliCookieInput = string.Empty;
         try
         {
-            await _services.ApiClient.ClearSessionAsync("哔哩哔哩");
-            HasBilibiliSession = false;
-            _main.Notify("B站凭证已清空", InfoBarSeverity.Informational);
+            var info = await _services.ApiClient.LogoutBilibiliAsync();
+            ApplyBilibiliAccount(info);
+            _main.Notify("已退出哔哩哔哩登录并清空本地凭据", InfoBarSeverity.Informational);
             await LoadSelectedSessionPolicyAsync();
         }
         catch (Exception ex)
@@ -1276,6 +1409,9 @@ public sealed partial class SettingsViewModel : ObservableObject
 
     [RelayCommand]
     private void ShowBilibiliGuide() => BilibiliGuideDialogRequested?.Invoke(this, EventArgs.Empty);
+
+    [RelayCommand]
+    private void OpenBilibiliQrLogin() => BilibiliQrLoginRequested?.Invoke(this, EventArgs.Empty);
 
     [RelayCommand]
     private void OpenBilibiliLoginWindow() => BilibiliLoginWindowRequested?.Invoke(this, EventArgs.Empty);

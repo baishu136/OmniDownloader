@@ -333,8 +333,10 @@ def _resolve_thumb_platform_and_headers(target_url: str, platform_hint: str = ''
         return (platform_hint or '抖音'), {**headers, 'Referer': 'https://www.douyin.com/'}
     if any(k in host for k in ('yximgs.com', 'kuaishou.com', 'kwimgs.com')):
         return (platform_hint or '快手'), {**headers, 'Referer': 'https://www.kuaishou.com/'}
-    if any(k in host for k in ('cdninstagram.com', 'fbcdn.net', 'instagram.com')):
+    if any(k in host for k in ('cdninstagram.com', 'instagram.com')):
         return (platform_hint or 'Instagram'), {**headers, 'Referer': 'https://www.instagram.com/'}
+    if any(k in host for k in ('fbcdn.net', 'facebook.com')):
+        return (platform_hint or 'Facebook'), {**headers, 'Referer': 'https://www.facebook.com/'}
     if any(k in host for k in ('twimg.com', 'x.com', 'twitter.com')):
         return (platform_hint or 'X (Twitter)'), {**headers, 'Referer': 'https://x.com/'}
     return (platform_hint or ''), headers
@@ -612,8 +614,15 @@ async def analyze_media(req: AnalyzeRequest):
     from urllib.parse import urlsplit
     raw = UrlSniffer.extract_url(req.url) or req.url
     site = platform(raw)
-    image_sites = {'抖音', '快手', '小红书', 'Pixiv', '哔哩哔哩', 'X (Twitter)', 'Pinterest'}
-    image_first = site == 'Pixiv' or '/note/' in urlsplit(raw).path or '/opus/' in urlsplit(raw).path
+    image_sites = {'抖音', '快手', '小红书', 'Pixiv', '哔哩哔哩', 'X (Twitter)', 'Pinterest', 'Instagram', 'Facebook'}
+    path_lower = urlsplit(raw).path.lower()
+    image_first = (
+        site == 'Pixiv'
+        or '/note/' in path_lower
+        or '/opus/' in path_lower
+        or (site == 'Instagram' and '/p/' in path_lower)
+        or (site == 'Facebook' and any(seg in path_lower for seg in ('/share/p/', '/posts/', '/photo', '/permalink', '/media/set')))
+    )
     parsers = [('images', analyze_image_post), ('video', analyze_url)] if image_first else [('video', analyze_url), ('images', analyze_image_post)]
     for index, (kind, parser) in enumerate(parsers):
         try:
@@ -1563,6 +1572,52 @@ async def toggle_session_cookie(platform: str, req: SessionCookiePolicyRequest, 
     for key, (_, post) in list(_image_previews.items()):
         if post.get('platform') == platform: _image_previews.pop(key, None)
     return result
+
+
+@app.get("/api/bilibili/account")
+async def get_bilibili_account(request: Request, verify: bool = True):
+    """查询并验证当前保存的哔哩哔哩账号信息（用户名、UID、大会员等级）。"""
+    require_local_session_action(request)
+    from core.bilibili_account import fetch_account_info
+    try:
+        return await asyncio.to_thread(fetch_account_info, config.proxy_url, verify)
+    except Exception as exc:
+        raise HTTPException(502, f"查询哔哩哔哩账号状态失败: {exc}") from None
+
+
+@app.post("/api/bilibili/login/qrcode")
+async def create_bilibili_qrcode(request: Request):
+    """申请哔哩哔哩原生扫码登录二维码与轮询密钥。"""
+    require_local_session_action(request)
+    from core.bilibili_account import generate_qrcode
+    try:
+        return await asyncio.to_thread(generate_qrcode, config.proxy_url)
+    except Exception as exc:
+        raise HTTPException(502, f"获取哔哩哔哩二维码失败: {exc}") from None
+
+
+@app.get("/api/bilibili/login/qrcode/poll")
+async def poll_bilibili_qrcode(qrcodeKey: str, request: Request):
+    """轮询哔哩哔哩扫码确认状态，登录成功后自动提取凭据并加密保存。"""
+    require_local_session_action(request)
+    from core.bilibili_account import poll_qrcode
+    try:
+        return await asyncio.to_thread(poll_qrcode, qrcodeKey, config.proxy_url)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from None
+    except Exception as exc:
+        raise HTTPException(502, f"轮询哔哩哔哩扫码状态失败: {exc}") from None
+
+
+@app.post("/api/bilibili/logout")
+async def logout_bilibili(request: Request):
+    """注销哔哩哔哩官网会话并清除本地加密 Cookie 与登录态。"""
+    require_local_session_action(request)
+    from core.bilibili_account import logout
+    try:
+        return await asyncio.to_thread(logout, config.proxy_url)
+    except Exception as exc:
+        raise HTTPException(500, f"退出哔哩哔哩登录失败: {exc}") from None
 
 
 @app.get("/api/platforms")

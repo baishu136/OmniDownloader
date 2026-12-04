@@ -493,12 +493,17 @@ public sealed partial class MainWindow : Window
     {
         if (_isClosed || NativeShellHelper.IsApplyingThemeRefresh) return;
         var state = AppServices.Current.LocalState.Current;
+#if PERFORMANCE_PROBE
+        var backdropStyle = state.BackdropStyle;
+#else
+        var backdropStyle = Core.Models.BackdropStyleLogic.NormalizeVisibleStyle(state.BackdropStyle);
+#endif
         NativeShellHelper.ApplyThemeAndTitleBarColors(
             this,
             state.Theme,
             state.UsePureBlackDarkMode,
             state.AccentColor,
-            state.BackdropStyle,
+            backdropStyle,
             enableBackdrop: true,
             navView: MainNavView);
         UpdateTitleBarControlVisuals();

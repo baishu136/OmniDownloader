@@ -65,7 +65,11 @@ public sealed partial class SettingsPage : Page
         }
         UpdateSubpageVisibility();
 
-        if (Vm.CurrentCategory == "accounts") _ = Vm.LoadSelectedSessionPolicyAsync();
+        if (Vm.CurrentCategory == "accounts")
+        {
+            _ = Vm.LoadSelectedSessionPolicyAsync();
+            _ = Vm.LoadBilibiliAccountAsync();
+        }
         else if (Vm.CurrentCategory == "engine") _ = Vm.CheckEngineDiagnosticsAsync();
     }
 
@@ -78,6 +82,7 @@ public sealed partial class SettingsPage : Page
         Vm.PropertyChanged += Vm_PropertyChanged;
         Vm.AddRelaySiteDialogRequested += Vm_AddRelaySiteDialogRequested;
         Vm.BilibiliGuideDialogRequested += Vm_BilibiliGuideDialogRequested;
+        Vm.BilibiliQrLoginRequested += Vm_BilibiliQrLoginRequested;
         Vm.BilibiliLoginWindowRequested += Vm_BilibiliLoginWindowRequested;
         Vm.PlatformCatalogDialogRequested += Vm_PlatformCatalogDialogRequested;
         Vm.AddCustomComponentDialogRequested += Vm_AddCustomComponentDialogRequested;
@@ -91,6 +96,7 @@ public sealed partial class SettingsPage : Page
         Vm.PropertyChanged -= Vm_PropertyChanged;
         Vm.AddRelaySiteDialogRequested -= Vm_AddRelaySiteDialogRequested;
         Vm.BilibiliGuideDialogRequested -= Vm_BilibiliGuideDialogRequested;
+        Vm.BilibiliQrLoginRequested -= Vm_BilibiliQrLoginRequested;
         Vm.BilibiliLoginWindowRequested -= Vm_BilibiliLoginWindowRequested;
         Vm.PlatformCatalogDialogRequested -= Vm_PlatformCatalogDialogRequested;
         Vm.AddCustomComponentDialogRequested -= Vm_AddCustomComponentDialogRequested;
@@ -199,6 +205,10 @@ public sealed partial class SettingsPage : Page
                 box.SelectedIndex = i;
                 return;
             }
+        }
+        if (box.Items.Count > 0 && box.SelectedIndex < 0)
+        {
+            box.SelectedIndex = 0;
         }
     }
 
@@ -394,13 +404,37 @@ public sealed partial class SettingsPage : Page
         {
             var loc = AppServices.Current.Loc;
             await AppServices.Current.Dialogs.ShowMessageAsync(
-                loc.T("如何获取哔哩哔哩 SESSDATA"),
-                loc.T("1. 点击“内置网页一键登录”可直接在应用内扫码/短信登录哔哩哔哩并自动提取保存；\n2. 如需手动获取，请在电脑浏览器中登录 bilibili.com 后按 F12，在 Application -> Cookies -> https://www.bilibili.com 中复制 SESSDATA 的 Value 粘贴保存。\n\n可用画质取决于账号权益、内容和平台接口。"),
+                loc.T("如何获取哔哩哔哩登录凭据"),
+                loc.T("1. 推荐点击“扫码登录”，使用哔哩哔哩手机客户端扫一扫即可完成官方 Passport 认证；\n2. 也可点击“网页登录”在内置网页中通过短信/密码完成登录；\n3. 如需手动获取 Cookie，请在浏览器中登录 bilibili.com 后按 F12，在 Application -> Cookies -> https://www.bilibili.com 中复制 SESSDATA 的 Value 或完整 Cookie 字符串粘贴保存。\n\n可用画质取决于账号权益、内容和平台接口。"),
                 loc.T("我知道了"));
         }
         catch (Exception ex)
         {
             AppServices.WriteCrashLog("SettingsPage.BilibiliGuide", ex);
+        }
+    }
+
+    private async void Vm_BilibiliQrLoginRequested(object? sender, EventArgs e)
+    {
+        try
+        {
+            var dialog = new BilibiliQrLoginDialog(AppServices.Current);
+            await AppServices.Current.Dialogs.ShowCustomDialogAsync(dialog);
+            if (dialog.OpenWebViewFallback)
+            {
+                Vm_BilibiliLoginWindowRequested(sender, e);
+                return;
+            }
+            if (dialog.LoggedInAccount is { IsLoggedIn: true } acc)
+            {
+                Vm.ApplyBilibiliAccount(acc);
+                AppServices.Current.MainVm.Notify("哔哩哔哩扫码登录成功：%s", InfoBarSeverity.Success, acc.Uname);
+                await Vm.LoadSelectedSessionPolicyAsync();
+            }
+        }
+        catch (Exception ex)
+        {
+            AppServices.WriteCrashLog("SettingsPage.BilibiliQrLogin", ex);
         }
     }
 

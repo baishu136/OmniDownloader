@@ -1044,6 +1044,72 @@ public sealed class BrowserAssistCandidate
 }
 
 /// <summary>
+/// 哔哩哔哩账号登录态与大会员权益摘要（对应 /api/bilibili/account）
+/// </summary>
+public sealed class BilibiliAccountInfo
+{
+    [JsonPropertyName("hasSession")]
+    public bool HasSession { get; set; }
+
+    [JsonPropertyName("cookieEnabled")]
+    public bool CookieEnabled { get; set; } = true;
+
+    [JsonPropertyName("isLoggedIn")]
+    public bool IsLoggedIn { get; set; }
+
+    [JsonPropertyName("verified")]
+    public bool Verified { get; set; }
+
+    [JsonPropertyName("uid")]
+    public string Uid { get; set; } = string.Empty;
+
+    [JsonPropertyName("uname")]
+    public string Uname { get; set; } = string.Empty;
+
+    [JsonPropertyName("vipStatus")]
+    public int VipStatus { get; set; }
+
+    [JsonPropertyName("vipType")]
+    public int VipType { get; set; }
+
+    [JsonPropertyName("vipText")]
+    public string VipText { get; set; } = string.Empty;
+
+    [JsonPropertyName("statusText")]
+    public string StatusText { get; set; } = string.Empty;
+}
+
+/// <summary>
+/// 哔哩哔哩 Passport 二维码申请结果
+/// </summary>
+public sealed class BilibiliQrGenerateResult
+{
+    [JsonPropertyName("url")]
+    public string Url { get; set; } = string.Empty;
+
+    [JsonPropertyName("qrcodeKey")]
+    public string QrcodeKey { get; set; } = string.Empty;
+}
+
+/// <summary>
+/// 哔哩哔哩 Passport 扫码轮询结果
+/// </summary>
+public sealed class BilibiliQrPollResult
+{
+    [JsonPropertyName("status")]
+    public string Status { get; set; } = string.Empty; // waiting | scanned | expired | confirmed | error
+
+    [JsonPropertyName("code")]
+    public int Code { get; set; }
+
+    [JsonPropertyName("message")]
+    public string Message { get; set; } = string.Empty;
+
+    [JsonPropertyName("account")]
+    public BilibiliAccountInfo? Account { get; set; }
+}
+
+/// <summary>
 /// 任务分组显示条目：支持单独任务或合集聚合折叠卡
 /// </summary>
 public sealed class TaskGroupEntry
@@ -1076,7 +1142,7 @@ public sealed class TaskGroupEntry
 public static class OmniDomainLogic
 {
     private static readonly Regex ShareLinkRegex = new(
-        @"https?://[^\s""'<>]+|\bBV[0-9A-Za-z]{10}\b",
+        @"https?://(?:(?!https?://)[^\s""'<>])+|\bBV[0-9A-Za-z]{10}\b",
         RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
     /// <summary>

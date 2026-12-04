@@ -22,7 +22,7 @@ HOSTS = {'微博': ('weibo.com', 'weibo.cn'), '哔哩哔哩': ('bilibili.com', '
          '小红书': ('xiaohongshu.com', 'xhslink.com', 'xhslink.cn', 'rednote.com'),
          '小黑盒': ('xiaoheihe.cn', 'heybox.cn'), 'Pixiv': ('pixiv.net',),
          'TikTok': ('tiktok.com',), '快手': ('kuaishou.com', 'kwai.com', 'gifshow.com', 'chenzhongtech.com'),
-         'Instagram': ('instagram.com',), 'Facebook': ('facebook.com', 'fb.watch', 'fb.me'),
+         'Instagram': ('instagram.com', 'instagr.am'), 'Facebook': ('facebook.com', 'fb.watch', 'fb.me'),
          'Pinterest': ('pinterest.com', 'pin.it')}
 
 

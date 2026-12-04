@@ -243,4 +243,25 @@ public sealed class BackdropAndRulesTests
         loc.SetLanguage("zh-CN");
         Assert.Equal("下载规则", loc.NavRules);
     }
+
+    [Fact]
+    public void VisibleBackdropModes_HideLiquidGlassAndHalftoneWhileKeepingCoreCompatibility()
+    {
+        Assert.Equal(BackdropStyleLogic.AutoKey, BackdropStyleLogic.NormalizeVisibleStyle("auto"));
+        Assert.Equal(BackdropStyleLogic.SolidKey, BackdropStyleLogic.NormalizeVisibleStyle("solid"));
+        Assert.Equal(BackdropStyleLogic.AcrylicKey, BackdropStyleLogic.NormalizeVisibleStyle("acrylic"));
+        Assert.Equal(BackdropStyleLogic.AutoKey, BackdropStyleLogic.NormalizeVisibleStyle("aero"));
+        Assert.Equal(BackdropStyleLogic.AutoKey, BackdropStyleLogic.NormalizeVisibleStyle("halftone"));
+        Assert.Equal(BackdropStyleLogic.AutoKey, BackdropStyleLogic.NormalizeVisibleStyle("halftone_color"));
+
+        // 设置页 XAML 中已隐藏液态玻璃、黑白半调及半调采样权限入口
+        var xamlPath = Path.GetFullPath(Path.Combine(
+            AppContext.BaseDirectory,
+            "..", "..", "..", "..", "..",
+            "src", "OmniDownloader.WinUI", "Views", "SettingsPage.xaml"));
+        var xaml = File.ReadAllText(xamlPath);
+        Assert.DoesNotContain("Tag=\"aero\"", xaml);
+        Assert.DoesNotContain("Tag=\"halftone\"", xaml);
+        Assert.DoesNotContain("HalftoneCaptureAuthorized", xaml);
+    }
 }

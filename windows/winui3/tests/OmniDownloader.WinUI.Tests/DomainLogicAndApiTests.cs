@@ -753,6 +753,79 @@ public sealed class DomainLogicAndApiTests
         Assert.Equal("/api/batches/clear?clearAll=true", capturedPath);
     }
 
+    [Fact]
+    public void ExtractLinks_ConcatenatedUrlsWithoutSpaces_SplitCleanly()
+    {
+        const string joined =
+            "https://www.instagram.com/p/DgaizplNtVA/?hvrq=OTFpNG90c2tjam5o" +
+            "https://www.instagram.com/p/DgOTNc9zuhx/?evlk=aXh5MW04em04dTF5" +
+            "https://www.facebook.com/share/p/1CYuJL7Nkh/" +
+            "https://www.facebook.com/share/p/1CptM9jqrA/";
+
+        var extracted = OmniDomainLogic.ExtractLinks(joined, manualLineMode: false);
+
+        Assert.Equal(4, extracted.Count);
+        Assert.Equal("https://www.instagram.com/p/DgaizplNtVA/?hvrq=OTFpNG90c2tjam5o", extracted[0]);
+        Assert.Equal("https://www.instagram.com/p/DgOTNc9zuhx/?evlk=aXh5MW04em04dTF5", extracted[1]);
+        Assert.Equal("https://www.facebook.com/share/p/1CYuJL7Nkh/", extracted[2]);
+        Assert.Equal("https://www.facebook.com/share/p/1CptM9jqrA/", extracted[3]);
+    }
+
+    [Fact]
+    public async Task OmniApiClient_BilibiliAccountAndQrEndpointsDeserializeCleanly()
+    {
+        var handler = new StubHttpMessageHandler(req =>
+        {
+            var path = req.RequestUri?.PathAndQuery ?? string.Empty;
+            if (path.StartsWith("/api/bilibili/login/qrcode/poll", StringComparison.Ordinal))
+            {
+                return StubHttpMessageHandler.Json(HttpStatusCode.OK, """
+                    {
+                      "status": "confirmed",
+                      "code": 0,
+                      "message": "登录成功",
+                      "account": {
+                        "hasSession": true,
+                        "cookieEnabled": true,
+                        "isLoggedIn": true,
+                        "verified": true,
+                        "uid": "10086",
+                        "uname": "BiliUser",
+                        "vipStatus": 1,
+                        "vipType": 2,
+                        "vipText": "年度大会员"
+                      }
+                    }
+                    """);
+            }
+            if (path == "/api/bilibili/login/qrcode")
+            {
+                return StubHttpMessageHandler.Json(HttpStatusCode.OK, """{"url":"https://passport.bilibili.com/scan?k=1","qrcodeKey":"k1"}""");
+            }
+            if (path.StartsWith("/api/bilibili/account", StringComparison.Ordinal))
+            {
+                return StubHttpMessageHandler.Json(HttpStatusCode.OK, """{"hasSession":true,"isLoggedIn":true,"uid":"10086","uname":"BiliUser","vipText":"年度大会员"}""");
+            }
+            return StubHttpMessageHandler.Json(HttpStatusCode.OK, """{"hasSession":false,"isLoggedIn":false,"vipText":"未登录"}""");
+        });
+
+        using var client = new OmniApiClient("http://127.0.0.1:58000", handler);
+        var qr = await client.GenerateBilibiliQrCodeAsync();
+        Assert.Equal("k1", qr.QrcodeKey);
+
+        var poll = await client.PollBilibiliQrCodeAsync("k1");
+        Assert.Equal("confirmed", poll.Status);
+        Assert.NotNull(poll.Account);
+        Assert.Equal("BiliUser", poll.Account!.Uname);
+        Assert.Equal("年度大会员", poll.Account.VipText);
+
+        var acc = await client.GetBilibiliAccountAsync();
+        Assert.True(acc.IsLoggedIn);
+
+        var outAcc = await client.LogoutBilibiliAsync();
+        Assert.False(outAcc.HasSession);
+    }
+
     private sealed class StubHttpMessageHandler(Func<HttpRequestMessage, HttpResponseMessage> responder) : HttpMessageHandler
     {
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>

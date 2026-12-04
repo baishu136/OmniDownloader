@@ -16,7 +16,7 @@ def code(text):
     if any(v in lower for v in ("isn't available to everyone", "can't be seen by certain audiences", 'not available to everyone')): return 'ACCESS_DENIED'
     if any(value in lower for value in ('tunnel connection failed', 'unable to connect to proxy', 'proxyerror', 'https proxy')): return 'PROXY_ERROR'
     for needles, value in [
-        (('no video could be found',), 'MEDIA_UNCONFIRMED'),
+        (('no video could be found', 'there is no video in this post'), 'MEDIA_UNCONFIRMED'),
         (('not a bot', 'captcha', 'challenge'), 'CHALLENGE_REQUIRED'),
         (('login', 'log in', 'sign in', 'authentication'), 'AUTH_REQUIRED'),
         (('429', 'rate limit'), 'RATE_LIMITED'),

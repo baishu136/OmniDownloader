@@ -22,7 +22,8 @@ from urllib3.exceptions import HTTPError as Urllib3HttpError
 UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/132.0.0.0 Safari/537.36'
 DOMAINS = {'抖音': ('douyin.com', 'iesdouyin.com'), '小红书': ('xiaohongshu.com', 'xhslink.cn', 'xhslink.com'),
            'Pixiv': ('pixiv.net',), 'X (Twitter)': ('x.com', 'twitter.com'), 'Pinterest': ('pinterest.com', 'pin.it'),
-           '快手': ('kuaishou.com', 'chenzhongtech.com'), '哔哩哔哩': ('bilibili.com', 'b23.tv')}
+           '快手': ('kuaishou.com', 'chenzhongtech.com'), '哔哩哔哩': ('bilibili.com', 'b23.tv'),
+           'Instagram': ('instagram.com', 'instagr.am'), 'Facebook': ('facebook.com', 'fb.watch', 'fb.me')}
 MAX_IMAGES = 200
 
 
@@ -118,14 +119,30 @@ def find_object(value, identifier, keys):
 
 
 def content_id(url, platform):
-    path = urlsplit(url).path
+    parsed = urlsplit(url)
+    path = parsed.path
+    if platform == 'Facebook':
+        query = parse_qs(parsed.query)
+        for key in ('fbid', 'story_fbid', 'set'):
+            val = (query.get(key) or [''])[0].strip()
+            if val:
+                cleaned = re.sub(r'[^A-Za-z0-9_.-]+', '_', val).strip('_')
+                if cleaned:
+                    return cleaned
+        for pat in (r'/permalink/(\d+)', r'/posts/(pfbid[A-Za-z0-9]+|\d+)', r'/photos/[^/]+/(\d+)',
+                    r'/share/p/([A-Za-z0-9_-]+)', r'/share/([A-Za-z0-9_-]+)', r'/(\d{8,})/?$'):
+            match = re.search(pat, path)
+            if match:
+                return match[1]
+        return ''
     pattern = {'抖音': r'/(?:video|note)/(\d+)', 'Pixiv': r'/artworks/(\d+)',
                '小红书': r'/(?:explore|discovery/item|item)/([a-zA-Z0-9]+)',
                'X (Twitter)': r'/status/(\d+)', 'Pinterest': r'/pin/(?:[^/]*--)?(\d+)',
-               '快手': r'/(?:short-video|photo)/([a-zA-Z0-9]+)', '哔哩哔哩': r'/(?:opus/)?(\d+)'}[platform]
+               '快手': r'/(?:short-video|photo)/([a-zA-Z0-9]+)', '哔哩哔哩': r'/(?:opus/)?(\d+)',
+               'Instagram': r'/(?:p|reel|tv)/([A-Za-z0-9_-]+)'}[platform]
     match = re.search(pattern, path)
     if match: return match[1]
-    if platform == '抖音': return (parse_qs(urlsplit(url).query).get('modal_id') or [''])[0]
+    if platform == '抖音': return (parse_qs(parsed.query).get('modal_id') or [''])[0]
     return ''
 
 
@@ -136,7 +153,8 @@ def resource(url, post_id, platform, width=0, height=0, original=False, identifi
     identity = identifier or hashlib.sha256(suffix.encode()).hexdigest()[:20]
     referer = {'Pixiv': 'https://www.pixiv.net/', '小红书': 'https://www.xiaohongshu.com/',
                '抖音': 'https://www.douyin.com/', 'X (Twitter)': 'https://x.com/', 'Pinterest': 'https://www.pinterest.com/',
-               '快手': 'https://www.kuaishou.com/', '哔哩哔哩': 'https://www.bilibili.com/'}[platform]
+               '快手': 'https://www.kuaishou.com/', '哔哩哔哩': 'https://www.bilibili.com/',
+               'Instagram': 'https://www.instagram.com/', 'Facebook': 'https://www.facebook.com/'}[platform]
     return {'id': f'{post_id}:{identity}', 'url': url, 'width': int(width or 0), 'height': int(height or 0),
             'original': bool(original), 'watermark': 'SERVER_ORIGINAL' if original else 'UNCONFIRMED', 'headers': {'Referer': referer}}
 
@@ -723,8 +741,482 @@ def resolve_pinterest(url, cookie_file, proxy):
     return response.url, identifier, data.get('title') or data.get('grid_title') or identifier, (data.get('closeup_attribution') or {}).get('full_name') or '', resources
 
 
+_META_DOC_HEADERS = {
+    'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8',
+    'Accept-Language': 'en-US,en;q=0.9',
+    'Sec-Fetch-Dest': 'document',
+    'Sec-Fetch-Mode': 'navigate',
+    'Sec-Fetch-Site': 'none',
+    'Upgrade-Insecure-Requests': '1',
+}
+
+
+def _meta_html_page(client, url, site_label):
+    """请求 Instagram/Facebook 页面 HTML，保留体积上限、防登录墙与验证检测。"""
+    response = client.get(url, headers=_META_DOC_HEADERS, timeout=(12, 25), stream=True, allow_redirects=True)
+    check_response(response)
+    data = bytearray()
+    for chunk in response.iter_content(65536):
+        data.extend(chunk)
+        if len(data) > 16 * 1024 * 1024:
+            response.close()
+            raise MediaError('EXTRACTOR_CHANGED', f'{site_label} 页面超过单作品解析上限')
+    response._content = bytes(data)
+    parts = urlsplit(response.url)
+    path = parts.path.lower()
+    if any(word in path for word in ('/captcha', '/challenge', '/verify')):
+        raise MediaError('CHALLENGE_REQUIRED', f'{site_label} 触发安全验证，请在浏览器完成验证后导出会话重试')
+    if path.startswith('/login') or path.startswith('/accounts/login'):
+        raise MediaError('AUTH_REQUIRED', f'{site_label} 需要登录后查看该内容，请在「设置 → 账号」登录或导入 Cookie')
+    return response
+
+
+def _extract_json_scripts(html_text):
+    """提取页面内嵌的 application/json 数据块。"""
+    blocks = []
+    for match in re.finditer(r'<script[^>]*type=["\']application/json["\'][^>]*>(.*?)</script>', html_text, re.S | re.I):
+        raw = match.group(1).strip()
+        if not raw:
+            continue
+        try:
+            blocks.append(json.loads(raw))
+        except ValueError:
+            continue
+    return blocks
+
+
+def _extract_meta_tags(html_text):
+    """提取 HTML OpenGraph / Twitter meta 字段。"""
+    metas = {}
+    for match in re.finditer(r'<meta[^>]+(?:property|name)=["\']([^"\']+)["\'][^>]+content=["\']([^"\']*)["\']', html_text, re.I):
+        metas.setdefault(match.group(1).lower(), []).append(html.unescape(match.group(2)))
+    for match in re.finditer(r'<meta[^>]+content=["\']([^"\']*)["\'][^>]+(?:property|name)=["\']([^"\']+)["\']', html_text, re.I):
+        metas.setdefault(match.group(2).lower(), []).append(html.unescape(match.group(1)))
+    return metas
+
+
+def _ig_pick_image(node):
+    """从 Instagram 单个媒体节点选取未裁切的最高清图片 URL 与原始宽高。"""
+    default_w = int(node.get('original_width') or (node.get('dimensions') or {}).get('width') or 0)
+    default_h = int(node.get('original_height') or (node.get('dimensions') or {}).get('height') or 0)
+    candidates = ((node.get('image_versions2') or {}).get('candidates') or [])
+    valid = []
+    for index, cand in enumerate(candidates):
+        if not isinstance(cand, dict):
+            continue
+        src = html.unescape(str(cand.get('url') or '').strip())
+        if urlsplit(src).scheme not in ('http', 'https'):
+            continue
+        cw = int(cand.get('width') or 0)
+        ch = int(cand.get('height') or 0)
+        stp = (parse_qs(urlsplit(src).query).get('stp') or [''])[0]
+        # Instagram 未登录 SSR 会将原尺寸图放在最前并省略 candidate 宽高，降采样副本则带有 s1080x1080/p1080x1080/c... 标记
+        is_downscaled = bool(re.search(r'(?:^|_)[sp]\d+x\d+|^c\d+\.\d+', stp))
+        valid.append((cw * ch, 0 if is_downscaled else 1, -index, src, cw or default_w, ch or default_h))
+    if valid:
+        valid.sort(reverse=True)
+        _, _, _, best_url, bw, bh = valid[0]
+        return best_url, bw, bh
+
+    resources = node.get('display_resources') or []
+    best_res = None
+    best_area = -1
+    for item in resources:
+        if not isinstance(item, dict):
+            continue
+        src = html.unescape(str(item.get('src') or '').strip())
+        if urlsplit(src).scheme not in ('http', 'https'):
+            continue
+        rw = int(item.get('config_width') or 0)
+        rh = int(item.get('config_height') or 0)
+        if rw * rh > best_area:
+            best_area = rw * rh
+            best_res = (src, rw, rh)
+    if best_res:
+        return best_res
+
+    display_url = html.unescape(str(node.get('display_url') or '').strip())
+    if urlsplit(display_url).scheme in ('http', 'https'):
+        return display_url, default_w, default_h
+    return '', 0, 0
+
+
+def _find_ig_media_node(scripts, shortcode):
+    """在 Instagram 页面 JSON 载荷中精确匹配目标帖子对象，避免误抓作者主页时间线其它作品。"""
+    skip_keys = {'polaris_ordered_timeline_connection', 'related_topic_pills', 'edge_web_feed_timeline', 'clips_user'}
+    gated = False
+
+    def search(obj):
+        nonlocal gated
+        if isinstance(obj, dict):
+            if 'xig_polaris_media' in obj:
+                container = obj.get('xig_polaris_media')
+                if isinstance(container, dict):
+                    if 'if_not_gated_logged_out' in container:
+                        inner = container.get('if_not_gated_logged_out')
+                        if inner is None:
+                            gated = True
+                        elif isinstance(inner, dict) and (not shortcode or inner.get('code') == shortcode):
+                            return inner
+                    elif not shortcode or container.get('code') == shortcode:
+                        return container
+            if 'xdt_api__v1__media__shortcode__web_info' in obj:
+                web_info = obj.get('xdt_api__v1__media__shortcode__web_info')
+                if isinstance(web_info, dict):
+                    for item in web_info.get('items') or []:
+                        if isinstance(item, dict) and (not shortcode or item.get('code') == shortcode):
+                            return item
+            for key in ('xdt_shortcode_media', 'shortcode_media'):
+                node = obj.get(key)
+                if isinstance(node, dict) and (not shortcode or node.get('shortcode') == shortcode or node.get('code') == shortcode):
+                    return node
+            for k, v in obj.items():
+                if k in skip_keys:
+                    continue
+                found = search(v)
+                if found is not None:
+                    return found
+        elif isinstance(obj, list):
+            for child in obj:
+                found = search(child)
+                if found is not None:
+                    return found
+        return None
+
+    for script in scripts:
+        matched = search(script)
+        if matched is not None:
+            return matched, gated
+    return None, gated
+
+
+def resolve_instagram_images(client, url):
+    """解析 Instagram 单图与多图轮播（Carousel）图文帖子。"""
+    if urlsplit(url).hostname and urlsplit(url).hostname.lower().endswith('instagr.am'):
+        response = _meta_html_page(client, url, 'Instagram')
+        shortcode = content_id(response.url, 'Instagram')
+    else:
+        shortcode = content_id(url, 'Instagram')
+        if not shortcode:
+            raise MediaError('NO_MEDIA', '未能识别有效的 Instagram 帖子编号')
+        path_lower = urlsplit(url).path.lower()
+        target_url = f'https://www.instagram.com/p/{shortcode}/' if '/p/' in path_lower or ('/reel/' not in path_lower and '/tv/' not in path_lower) else url
+        response = _meta_html_page(client, target_url, 'Instagram')
+        shortcode = content_id(response.url, 'Instagram') or shortcode
+
+    if not shortcode:
+        raise MediaError('NO_MEDIA', '未能识别有效的 Instagram 帖子编号')
+
+    scripts = _extract_json_scripts(response.text)
+    metas = _extract_meta_tags(response.text)
+    node, is_gated = _find_ig_media_node(scripts, shortcode)
+    if node is None:
+        if is_gated or 'login' in response.text[:4000].lower():
+            raise MediaError('AUTH_REQUIRED', 'Instagram 该内容需要登录后查看，请在「设置 → 账号」登录 Instagram 或导入 Cookie')
+        raise MediaError('EXTRACTOR_CHANGED', '未从 Instagram 页面解析出帖子媒体结构，请稍后重试或导入账号 Cookie')
+
+    canonical = f'https://www.instagram.com/p/{shortcode}/'
+    user_obj = node.get('user') or node.get('owner') or {}
+    author = str(user_obj.get('username') or user_obj.get('full_name') or '').strip()
+    caption_obj = node.get('caption')
+    caption_text = caption_obj.get('text', '') if isinstance(caption_obj, dict) else ''
+    if not caption_text:
+        edges = ((node.get('edge_media_to_caption') or {}).get('edges') or [])
+        if edges and isinstance(edges[0], dict):
+            caption_text = ((edges[0].get('node') or {}).get('text') or '')
+    title = (caption_text or node.get('accessibility_caption') or (metas.get('og:title') or [''])[0] or shortcode).strip().splitlines()[0]
+
+    carousel = node.get('carousel_media')
+    if not carousel and isinstance(node.get('edge_sidecar_to_children'), dict):
+        carousel = [edge.get('node') for edge in (node['edge_sidecar_to_children'].get('edges') or []) if isinstance(edge, dict) and edge.get('node')]
+
+    resources = []
+    if isinstance(carousel, list) and carousel:
+        video_count = 0
+        for idx, slide in enumerate(carousel):
+            if not isinstance(slide, dict):
+                continue
+            if slide.get('media_type') == 2 or slide.get('is_video') is True or slide.get('__typename') in ('XIGPolarisVideoMedia', 'GraphVideo'):
+                video_count += 1
+                continue
+            img_url, width, height = _ig_pick_image(slide)
+            if img_url:
+                slide_id = str(slide.get('pk') or slide.get('id') or f'{shortcode}_{idx + 1}')
+                item = resource(img_url, shortcode, 'Instagram', width, height, True, identifier=slide_id)
+                if item:
+                    resources.append(item)
+        if not resources and video_count:
+            raise MediaError('NO_MEDIA', '该 Instagram 帖子仅包含视频，请使用视频解析下载')
+    else:
+        if node.get('media_type') == 2 or node.get('is_video') is True or node.get('__typename') in ('XIGPolarisVideoMedia', 'GraphVideo'):
+            raise MediaError('NO_MEDIA', '该 Instagram 帖子是视频内容，请使用视频解析下载')
+        img_url, width, height = _ig_pick_image(node)
+        if img_url:
+            item = resource(img_url, shortcode, 'Instagram', width, height, True, identifier=str(node.get('pk') or shortcode))
+            if item:
+                resources.append(item)
+
+    if not resources:
+        raise MediaError('NO_MEDIA', '目标 Instagram 帖子没有可下载的图片资源')
+    return canonical, shortcode, title, author, resources
+
+
+def _fb_best_media_image(media_dict):
+    """从 Facebook Photo 媒体对象中提取最高分辨率的图片直链与宽高。"""
+    if not isinstance(media_dict, dict):
+        return '', 0, 0
+    best = ('', 0, 0)
+    best_area = -1
+    for key in ('viewer_image', 'photo_image', 'image'):
+        cand = media_dict.get(key)
+        if not isinstance(cand, dict):
+            continue
+        uri = html.unescape(str(cand.get('uri') or cand.get('url') or '').strip())
+        if urlsplit(uri).scheme not in ('http', 'https'):
+            continue
+        w = int(cand.get('width') or 0)
+        h = int(cand.get('height') or 0)
+        area = w * h
+        if area > best_area or (area == best_area and not best[0]):
+            best_area = area
+            best = (uri, w, h)
+    return best
+
+
+def _extract_fb_album_edges(scripts):
+    """从 Facebook /media/set/ 页面提取按相册顺序排列的全部 Photo 节点。"""
+    ordered = []
+
+    def walk(obj):
+        if isinstance(obj, dict):
+            for key in ('album', 'mediaset'):
+                container = obj.get(key)
+                if isinstance(container, dict) and isinstance(container.get('media'), dict):
+                    edges = container['media'].get('edges') or []
+                    if edges:
+                        ordered.append(edges)
+            for k, v in obj.items():
+                if k in ('creation_story', 'actors', 'owner'):
+                    continue
+                walk(v)
+        elif isinstance(obj, list):
+            for item in obj:
+                walk(item)
+
+    for script in scripts:
+        walk(script)
+    photos = []
+    seen = set()
+    for edges in ordered:
+        for edge in edges:
+            node = edge.get('node') if isinstance(edge, dict) else None
+            if not isinstance(node, dict):
+                continue
+            if node.get('__typename') not in (None, 'Photo') or node.get('is_playable'):
+                continue
+            pid = str(node.get('id') or '').strip()
+            uri, w, h = _fb_best_media_image(node)
+            if not uri:
+                continue
+            key = pid or uri
+            if key not in seen:
+                seen.add(key)
+                photos.append((key, uri, w, h))
+    return photos
+
+
+def _find_fb_story_candidates(scripts, target_fbid=''):
+    """提取 Facebook 目标贴文对象及附加图片（单图 / 多图相册 / 独立 photo 页）。"""
+    stories = []
+    photo_fallback = []
+
+    def walk(obj):
+        if isinstance(obj, dict):
+            result_data = (obj.get('result') or {}).get('data') if isinstance(obj.get('result'), dict) else None
+            if isinstance(result_data, dict):
+                for key in ('node_v2', 'node'):
+                    node = result_data.get(key)
+                    if isinstance(node, dict) and ('attachments' in node or 'comet_sections' in node):
+                        stories.append(node)
+                curr = result_data.get('currMedia')
+                if isinstance(curr, dict):
+                    uri, w, h = _fb_best_media_image(curr)
+                    if uri:
+                        pid = str(curr.get('id') or target_fbid or hashlib.sha256(uri.encode()).hexdigest()[:16])
+                        photo_fallback.append((pid, uri, w, h))
+            if target_fbid and str(obj.get('id') or '') == target_fbid and obj.get('__typename') == 'Photo':
+                uri, w, h = _fb_best_media_image(obj)
+                if uri:
+                    photo_fallback.append((target_fbid, uri, w, h))
+            for v in obj.values():
+                walk(v)
+        elif isinstance(obj, list):
+            for child in obj:
+                walk(child)
+
+    for script in scripts:
+        walk(script)
+    return stories, photo_fallback
+
+
+def resolve_facebook_images(client, url):
+    """解析 Facebook 图文帖子与多图相册（自动补全 5 张以上的完整相册图片）。"""
+    response = _meta_html_page(client, url, 'Facebook')
+    scripts = _extract_json_scripts(response.text)
+    metas = _extract_meta_tags(response.text)
+
+    og_url = (metas.get('og:url') or [''])[0].strip()
+    canonical = og_url if urlsplit(og_url).scheme in ('http', 'https') and 'facebook.com' in (urlsplit(og_url).hostname or '').lower() else response.url
+    target_fbid = (parse_qs(urlsplit(response.url).query).get('fbid') or parse_qs(urlsplit(url).query).get('fbid') or [''])[0].strip()
+    post_id = content_id(canonical, 'Facebook') or content_id(response.url, 'Facebook') or content_id(url, 'Facebook') or hashlib.sha256(canonical.encode()).hexdigest()[:16]
+
+    stories, photo_fallback = _find_fb_story_candidates(scripts, target_fbid=target_fbid)
+
+    author = ''
+    title = ''
+    photos_by_id = {}
+    ordered_ids = []
+    expected_count = 0
+    set_urls = []
+    has_video_only = False
+
+    def register_photo(pid, uri, w, h):
+        if not uri:
+            return
+        key = str(pid or hashlib.sha256(uri.encode()).hexdigest()[:16])
+        area = int(w or 0) * int(h or 0)
+        prev = photos_by_id.get(key)
+        if prev is None:
+            photos_by_id[key] = (uri, int(w or 0), int(h or 0))
+            ordered_ids.append(key)
+        elif area > prev[1] * prev[2]:
+            photos_by_id[key] = (uri, int(w or 0), int(h or 0))
+
+    def collect_attachments(att_list):
+        nonlocal expected_count, has_video_only
+        for att_wrap in att_list or []:
+            if not isinstance(att_wrap, dict):
+                continue
+            styles = att_wrap.get('styles') or {}
+            att = styles.get('attachment') if isinstance(styles, dict) else att_wrap
+            if not isinstance(att, dict):
+                att = att_wrap
+            sub = att.get('all_subattachments')
+            if isinstance(sub, dict):
+                expected_count = max(expected_count, int(sub.get('count') or 0))
+                cand_set_url = att.get('url') or ''
+                token = str(att.get('mediaset_token') or '').strip()
+                if not cand_set_url and token and token.startswith(('pcb.', 'pb.', 'a.')):
+                    cand_set_url = f'https://www.facebook.com/media/set/?set={token}&type=1'
+                if cand_set_url and cand_set_url not in set_urls and '/media/set/' in cand_set_url:
+                    set_urls.append(html.unescape(cand_set_url))
+                for node_wrap in sub.get('nodes') or []:
+                    media = node_wrap.get('media') if isinstance(node_wrap, dict) else None
+                    if not isinstance(media, dict):
+                        continue
+                    if media.get('is_playable') or media.get('__typename') == 'Video':
+                        has_video_only = True
+                        continue
+                    if media.get('__typename') not in (None, 'Photo'):
+                        continue
+                    uri, w, h = _fb_best_media_image(media)
+                    if uri:
+                        register_photo(media.get('id'), uri, w, h)
+            else:
+                media = att.get('media')
+                if isinstance(media, dict):
+                    if media.get('is_playable') or media.get('__typename') == 'Video':
+                        has_video_only = True
+                    elif media.get('__typename') in (None, 'Photo'):
+                        uri, w, h = _fb_best_media_image(media)
+                        if uri:
+                            register_photo(media.get('id'), uri, w, h)
+
+    def extract_text_and_actor(story_obj):
+        nonlocal author, title
+        if not isinstance(story_obj, dict):
+            return
+        if not author:
+            for actor in story_obj.get('actors') or []:
+                if isinstance(actor, dict) and actor.get('name'):
+                    author = str(actor['name']).strip()
+                    break
+        if not title:
+            msg = story_obj.get('message')
+            if isinstance(msg, dict) and msg.get('text'):
+                title = str(msg['text']).strip()
+
+    for story in stories:
+        extract_text_and_actor(story)
+        collect_attachments(story.get('attachments'))
+        comet = (story.get('comet_sections') or {}).get('content') or {}
+        inner_story = comet.get('story') if isinstance(comet, dict) else None
+        if isinstance(inner_story, dict):
+            extract_text_and_actor(inner_story)
+            collect_attachments(inner_story.get('attachments'))
+            msg_sec = ((inner_story.get('comet_sections') or {}).get('message') or {}).get('story')
+            extract_text_and_actor(msg_sec)
+
+    # 若帖子超过 5 张图片，SSR 首屏仅返回前 5 张，需请求相册集页面 /media/set/?set=pcb.... 补全全部高清图片
+    if set_urls and (not ordered_ids or (expected_count and len(ordered_ids) < expected_count)):
+        try:
+            set_resp = _meta_html_page(client, set_urls[0], 'Facebook')
+            album_photos = _extract_fb_album_edges(_extract_json_scripts(set_resp.text))
+            if album_photos:
+                for pid, uri, w, h in album_photos:
+                    register_photo(pid, uri, w, h)
+                # 以完整相册顺序重排并保留每张图片的最高分辨率地址
+                album_ids = [pid for pid, _, _, _ in album_photos if pid in photos_by_id]
+                rest_ids = [pid for pid in ordered_ids if pid not in set(album_ids)]
+                ordered_ids = album_ids + rest_ids
+        except MediaError:
+            if not ordered_ids:
+                raise
+        except Exception:
+            pass
+
+    if not ordered_ids and photo_fallback:
+        for pid, uri, w, h in photo_fallback:
+            register_photo(pid, uri, w, h)
+
+    # 若页面未返回 /media/set/，但本身是一个 /media/set/?set=... 链接
+    if not ordered_ids and '/media/set/' in urlsplit(response.url).path.lower():
+        for pid, uri, w, h in _extract_fb_album_edges(scripts):
+            register_photo(pid, uri, w, h)
+
+    if not ordered_ids:
+        if has_video_only:
+            raise MediaError('NO_MEDIA', '该 Facebook 帖子为视频内容，请使用视频解析下载')
+        if not stories and not photo_fallback:
+            lower_html = response.text[:12000].lower()
+            if 'login_form' in lower_html or 'checkpoint' in lower_html or "isn't available right now" in response.text.lower():
+                raise MediaError('AUTH_REQUIRED', '无法读取该 Facebook 帖子，可能需要登录账号或在「设置 → 账号」导入 Facebook Cookie')
+        raise MediaError('NO_MEDIA', '目标 Facebook 帖子没有可下载的图片资源')
+
+    if not author:
+        og_title = (metas.get('og:title') or [''])[0].strip()
+        if '|' in og_title:
+            author = og_title.split('|', 1)[0].strip()
+    if not title:
+        raw_desc = (metas.get('og:description') or metas.get('description') or [''])[0].strip()
+        og_title = (metas.get('og:title') or [''])[0].strip()
+        title = raw_desc or (og_title.split('|', 1)[-1].strip() if '|' in og_title else og_title) or post_id
+    title = title.strip().splitlines()[0]
+
+    resources = []
+    for pid in ordered_ids:
+        uri, w, h = photos_by_id[pid]
+        item = resource(uri, post_id, 'Facebook', w, h, True, identifier=pid)
+        if item:
+            resources.append(item)
+
+    if not resources:
+        raise MediaError('NO_MEDIA', '目标 Facebook 帖子没有可确认的图片资源')
+    return canonical, post_id, title, author, resources
+
+
 def resolve_images(url, platform, cookie_file=None, proxy=''):
-    if platform not in DOMAINS: raise MediaError('NO_MEDIA', '图文页支持抖音、快手、B站动态、Pixiv、小红书、X、Pinterest')
+    if platform not in DOMAINS: raise MediaError('NO_MEDIA', '图文页支持抖音、快手、B站动态、Pixiv、小红书、X、Pinterest、Instagram、Facebook')
     client = session(cookie_file, proxy)
     route = 'native'
     if platform == 'Pixiv': values = resolve_pixiv(client, url)
@@ -733,6 +1225,8 @@ def resolve_images(url, platform, cookie_file=None, proxy=''):
     elif platform == 'Pinterest': values = resolve_pinterest(url, cookie_file, proxy)
     elif platform == '快手': values = resolve_kuaishou_images(client, url)
     elif platform == '哔哩哔哩': values = resolve_bilibili_images(client, url)
+    elif platform == 'Instagram': values = resolve_instagram_images(client, url)
+    elif platform == 'Facebook': values = resolve_facebook_images(client, url)
     else:
         values = resolve_twitter_images(url, cookie_file, proxy)
         route = values[-1]; values = values[:-1]

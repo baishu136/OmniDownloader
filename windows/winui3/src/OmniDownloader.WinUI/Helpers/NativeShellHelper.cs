@@ -1658,8 +1658,10 @@ public static partial class NativeShellHelper
             req.Headers.Referrer = new Uri("https://www.douyin.com/");
         else if (lower.Contains("yximgs.com") || lower.Contains("kuaishou.com") || lower.Contains("kwimgs.com"))
             req.Headers.Referrer = new Uri("https://www.kuaishou.com/");
-        else if (lower.Contains("cdninstagram.com") || lower.Contains("fbcdn.net"))
+        else if (lower.Contains("cdninstagram.com") || lower.Contains("instagram.com"))
             req.Headers.Referrer = new Uri("https://www.instagram.com/");
+        else if (lower.Contains("fbcdn.net") || lower.Contains("facebook.com"))
+            req.Headers.Referrer = new Uri("https://www.facebook.com/");
     }
 
     private static async Task<byte[]?> FetchBytesFromUrlCoreAsync(string url, bool applyPlatformReferer, CancellationToken ct)

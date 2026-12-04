@@ -72,19 +72,10 @@
                             <ComboBoxItem locui:Localized.Content="原生默认 (Default)" Tag="auto" />
                             <ComboBoxItem locui:Localized.Content="纯色 (Solid)" Tag="solid" />
                             <ComboBoxItem locui:Localized.Content="磨砂玻璃 (Frosted Glass)" Tag="acrylic" />
-                            <ComboBoxItem locui:Localized.Content="液态玻璃 (Liquid Glass)" Tag="aero" />
-                            <ComboBoxItem locui:Localized.Content="黑白半调 (Monochrome Halftone)" Tag="halftone" />
                         </ComboBox>
                     </controls:OmniSettingsCard>
 
                     <!-- 自定义主题强调色卡片 -->
-                    <controls:OmniSettingsCard
-                        locui:Localized.Title="允许实时黑白半调采样"
-                        locui:Localized.Description="用于将窗口背后的内容实时转换为黑白半调，不直接显示原始背景，仅本地 GPU 处理，不保存或上传。保留系统提示，离开半调或隐藏全部窗口时停止；采集期间本应用不出现在其他录屏中。"
-                        Glyph="&#xE7F4;">
-                        <ToggleSwitch IsOn="{x:Bind Vm.HalftoneCaptureAuthorized, Mode=TwoWay}"
-                            locui:Localized.OffContent="关闭" locui:Localized.OnContent="开启" />
-                    </controls:OmniSettingsCard>
                     <Border Style="{StaticResource OmniCardBorderStyle}">
                         <StackPanel Spacing="12">
                             <Grid ColumnSpacing="14">
@@ -506,17 +497,28 @@
                         </StackPanel>
                     </Border>
 
-                    <!-- 哔哩哔哩快速凭证区 -->
+                    <!-- 哔哩哔哩账号登录与快速凭证区 -->
                     <Border Style="{StaticResource OmniCardBorderStyle}">
                         <StackPanel Spacing="10">
                             <StackPanel Spacing="4">
                                 <controls:WrapPanel HorizontalSpacing="8" VerticalSpacing="4">
-                                    <TextBlock locui:Localized.Text="登录哔哩哔哩 (Cookie / SESSDATA)" Style="{StaticResource BodyStrongTextBlockStyle}" TextWrapping="WrapWholeWords" />
-                                    <Border Style="{StaticResource OmniTagBorderStyle}" Visibility="{x:Bind Vm.HasBilibiliSession, Mode=OneWay, Converter={StaticResource BoolToVis}}">
-                                        <TextBlock locui:Localized.Text="凭据已保存，实际画质取决于账号权益与内容" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource SystemFillColorSuccessBrush}" />
+                                    <TextBlock locui:Localized.Text="登录哔哩哔哩 (扫码 / 网页 / Cookie)" Style="{StaticResource BodyStrongTextBlockStyle}" TextWrapping="WrapWholeWords" />
+                                    <Border Style="{StaticResource OmniTagBorderStyle}">
+                                        <Grid>
+                                            <TextBlock
+                                                Text="{x:Bind Vm.BilibiliAccountBadge, Mode=OneWay}"
+                                                Style="{StaticResource CaptionTextBlockStyle}"
+                                                Foreground="{ThemeResource SystemFillColorSuccessBrush}"
+                                                Visibility="{x:Bind Vm.IsBilibiliLoggedIn, Mode=OneWay, Converter={StaticResource BoolToVis}}" />
+                                            <TextBlock
+                                                Text="{x:Bind Vm.BilibiliAccountBadge, Mode=OneWay}"
+                                                Style="{StaticResource CaptionTextBlockStyle}"
+                                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                Visibility="{x:Bind Vm.IsBilibiliLoggedIn, Mode=OneWay, Converter={StaticResource BoolToVis}, ConverterParameter=Invert}" />
+                                        </Grid>
                                     </Border>
                                 </controls:WrapPanel>
-                                <TextBlock locui:Localized.Text="解锁 1080P60 / 4K 超清画质与大会员片源" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="WrapWholeWords" />
+                                <TextBlock Text="{x:Bind Vm.BilibiliAccountSummary, Mode=OneWay}" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="WrapWholeWords" />
                             </StackPanel>
 
                             <TextBox
@@ -524,10 +526,15 @@
                                 locui:Localized.PlaceholderText="粘贴 SESSDATA=xxx 或完整 Cookie 字符串" />
 
                             <controls:WrapPanel HorizontalSpacing="8" VerticalSpacing="8">
-                                <Button locui:Localized.Content="内置网页一键登录" Style="{StaticResource AccentButtonStyle}" locui:Motion.PressFeedback="True" Command="{x:Bind Vm.OpenBilibiliLoginWindowCommand}" />
-                                <Button locui:Localized.Content="保存B站凭证" Command="{x:Bind Vm.SaveBilibiliCookieCommand}" />
+                                <Button locui:Localized.Content="扫码登录" Style="{StaticResource AccentButtonStyle}" locui:Motion.PressFeedback="True" Command="{x:Bind Vm.OpenBilibiliQrLoginCommand}" />
+                                <Button locui:Localized.Content="网页登录" Command="{x:Bind Vm.OpenBilibiliLoginWindowCommand}" />
+                                <Button locui:Localized.Content="保存 Cookie" Command="{x:Bind Vm.SaveBilibiliCookieCommand}" />
                                 <Button
-                                    locui:Localized.Content="清空凭证"
+                                    locui:Localized.Content="刷新状态"
+                                    Visibility="{x:Bind Vm.HasBilibiliSession, Mode=OneWay, Converter={StaticResource BoolToVis}}"
+                                    Command="{x:Bind Vm.RefreshBilibiliAccountCommand}" />
+                                <Button
+                                    locui:Localized.Content="退出登录"
                                     Visibility="{x:Bind Vm.HasBilibiliSession, Mode=OneWay, Converter={StaticResource BoolToVis}}"
                                     Command="{x:Bind Vm.ClearBilibiliCookieCommand}" />
                                 <HyperlinkButton locui:Localized.Content="如何获取 SESSDATA？" Command="{x:Bind Vm.ShowBilibiliGuideCommand}" />
