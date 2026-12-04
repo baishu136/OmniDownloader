@@ -272,8 +272,7 @@ object BilibiliDirectExtractor {
                     val pNum = pageObj.optInt("page", i + 1)
                     val partTitle = pageObj.optString("part", "第${pNum}P")
                     val pageDuration = pageObj.optInt("duration", 0)
-                    val pagePic = pageObj.optString("first_frame", "").ifEmpty { pic }
-                    val finalPic = if (pagePic.startsWith("//")) "https:$pagePic" else pagePic
+                    val finalPic = BiliCoverPolicy.thumbnail(pic, pageObj.optString("first_frame", ""))
 
                     multiMediaList.add(
                         VideoMetadata(
