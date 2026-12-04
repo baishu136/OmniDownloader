@@ -61,8 +61,14 @@ public partial class App : Application
 
     protected override void OnLaunched(LaunchActivatedEventArgs args)
     {
-        Motion.Initialize();
+        Motion.Initialize(Microsoft.UI.Dispatching.DispatcherQueue.GetForCurrentThread());
 #if PERFORMANCE_PROBE
+        var uiQaOutput = Environment.GetEnvironmentVariable("OMNI_UI_QA_OUTPUT");
+        if (!string.IsNullOrWhiteSpace(uiQaOutput))
+        {
+            Diagnostics.UiMaterialMotionProbe.Start(uiQaOutput);
+            return;
+        }
         var backdropOutput = Environment.GetEnvironmentVariable("OMNI_BACKDROP_OUTPUT");
         if (!string.IsNullOrWhiteSpace(backdropOutput))
         {

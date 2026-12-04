@@ -87,7 +87,9 @@ public sealed partial class MainWindow : Window
         }
 
         var localState = AppServices.Current.LocalState.Current;
+        Motion.Initialize(DispatcherQueue);
         AppServices.Current.AttachMainWindow(this, !startInTray);
+        Activated += MainWindow_Activated;
         ApplyCurrentTheme();
         SetAlwaysOnTop(localState.IsAlwaysOnTop, save: false);
 
@@ -145,6 +147,7 @@ public sealed partial class MainWindow : Window
 
         ContentFrame.Navigated += (_, args) =>
         {
+            Motion.RefreshSystemPreference("page-navigated");
             if (args.Content is FrameworkElement page)
             {
                 page.Loaded -= GlassReadability.PageLoaded;
@@ -350,7 +353,19 @@ public sealed partial class MainWindow : Window
     }
 
     private volatile bool _hiddenToTray;
-    private static Microsoft.UI.Xaml.Media.SolidColorBrush? _titleBtnTransparentBrush;
+
+    private void MainWindow_Activated(object sender, WindowActivatedEventArgs args)
+    {
+        if (_isClosed || args.WindowActivationState == WindowActivationState.Deactivated) return;
+        var isMinimized = AppWindow.Presenter is Microsoft.UI.Windowing.OverlappedPresenter op
+            && op.State == Microsoft.UI.Windowing.OverlappedPresenterState.Minimized;
+        if (AppWindow.IsVisible && !isMinimized)
+        {
+            _hiddenToTray = false;
+            AppServices.Current.SetWindowVisibility(this, true);
+        }
+        Motion.RefreshSystemPreference("main-activated");
+    }
 
     private void AppWindow_Changed(Microsoft.UI.Windowing.AppWindow sender, Microsoft.UI.Windowing.AppWindowChangedEventArgs args)
     {
@@ -362,6 +377,7 @@ public sealed partial class MainWindow : Window
             if (sender.IsVisible && !isMinimized)
             {
                 _hiddenToTray = false;
+                Motion.RefreshSystemPreference("main-visible");
                 PlayInitialEntrance();
             }
             var visible = sender.IsVisible && !isMinimized && !_hiddenToTray;
@@ -373,7 +389,9 @@ public sealed partial class MainWindow : Window
     private void MainWindow_Closed(object sender, WindowEventArgs args)
     {
         _isClosed = true;
+        Activated -= MainWindow_Activated;
         _splash?.Dispose();
+        AppServices.Current.RemoveWindowVisibility(this);
         Vm.PropertyChanged -= NoticeStateChanged;
         GlobalNotice.UnregisterPropertyChangedCallback(UIElement.VisibilityProperty, _noticeVisibilityToken);
         AppWindow.Changed -= AppWindow_Changed;
@@ -743,8 +761,10 @@ public sealed partial class MainWindow : Window
             TitlePinIcon.Glyph = "\uE718";
             if (_isAlwaysOnTop)
             {
-                if (Application.Current?.Resources is not null &&
-                    Application.Current.Resources.TryGetValue("SubtleFillColorSecondaryBrush", out var bg) &&
+                if (RootGrid.Resources.ThemeDictionaries.TryGetValue(
+                        RootGrid.ActualTheme == ElementTheme.Dark ? "Default" : "Light", out var td) &&
+                    td is ResourceDictionary dict &&
+                    dict.TryGetValue("OmniTagSurfaceBrush", out var bg) &&
                     bg is Microsoft.UI.Xaml.Media.Brush bgBrush)
                 {
                     TitlePinBtn.Background = bgBrush;
@@ -758,8 +778,7 @@ public sealed partial class MainWindow : Window
             }
             else
             {
-                _titleBtnTransparentBrush ??= new Microsoft.UI.Xaml.Media.SolidColorBrush(Microsoft.UI.Colors.Transparent);
-                TitlePinBtn.Background = _titleBtnTransparentBrush;
+                TitlePinBtn.ClearValue(Button.BackgroundProperty);
                 TitlePinIcon.ClearValue(FontIcon.ForegroundProperty);
             }
             ToolTipService.SetToolTip(TitlePinBtn, loc.T(_isAlwaysOnTop ? "取消窗口置顶" : "窗口置顶"));

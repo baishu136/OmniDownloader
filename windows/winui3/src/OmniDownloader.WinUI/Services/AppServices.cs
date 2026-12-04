@@ -31,7 +31,18 @@ public sealed class AppServices : IDisposable
         if (_isShuttingDown) return;
         _visibleWindows[window] = visible;
         if (ReferenceEquals(window, _mainWindow)) MainVm.SetMainWindowVisible(visible);
+        Helpers.Motion.SetWindowVisibility(window, visible);
         MainVm.SetWindowActiveOrVisible(_visibleWindows.Values.Any(v => v));
+    }
+
+    internal void RemoveWindowVisibility(Window window)
+    {
+        _visibleWindows.Remove(window);
+        Helpers.Motion.RemoveWindow(window);
+        if (!_isShuttingDown)
+        {
+            MainVm.SetWindowActiveOrVisible(_visibleWindows.Values.Any(v => v));
+        }
     }
 
     internal void ShowMiniWindow()
@@ -51,13 +62,12 @@ public sealed class AppServices : IDisposable
     {
         var window = (Window)sender;
         window.Closed -= MiniWindowClosed;
-        _visibleWindows.Remove(window);
         if (ReferenceEquals(_miniWindow, window)) _miniWindow = null;
         if (!_isShuttingDown)
         {
             LocalState.Current.IsMiniMode = false; LocalState.SaveDeferred();
-            MainVm.SetWindowActiveOrVisible(_visibleWindows.Values.Any(v => v));
         }
+        RemoveWindowVisibility(window);
     }
 
     internal void ShowMainTasks()

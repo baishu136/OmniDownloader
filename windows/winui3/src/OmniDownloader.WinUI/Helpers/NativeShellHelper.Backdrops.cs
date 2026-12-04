@@ -32,18 +32,19 @@ public static partial class NativeShellHelper
     internal static void ConfigureDialogSurface(ContentDialog dialog, Window? owner)
     {
         if (GlassEnvironment.HighContrast || owner is null ||
-            !AppliedWindowBackdrops.TryGetValue(owner, out var state) || !BackdropStyleLogic.IsCustom(state.Kind)) return;
+            !AppliedWindowBackdrops.TryGetValue(owner, out var state)) return;
+        if (state.Kind != EffectiveBackdropKind.Solid && !BackdropStyleLogic.IsCustom(state.Kind)) return;
         var dark = owner.Content is FrameworkElement { ActualTheme: ElementTheme.Dark };
-        var color = state.Kind == EffectiveBackdropKind.Aero
-            ? (dark ? Color.FromArgb(250, 28, 28, 28) : Color.FromArgb(250, 250, 250, 250))
-            : (dark ? Color.FromArgb(20, 40, 43, 51) : Color.FromArgb(20, 249, 250, 252));
-        if (state.Kind == EffectiveBackdropKind.Acrylic) color.A = 38;
-        if (BackdropStyleLogic.IsHalftone(state.Kind)) color = dark ? Color.FromArgb(255, 32, 32, 32) : Color.FromArgb(255, 245, 245, 245);
-        // A dialog may have resolved its framework theme brush before the app's
-        // dynamic dictionary update. Apply the owning window's material locally.
+        var spec = MaterialPaletteSpec.Resolve(state.Kind, dark);
+        var color = WindowMaterialPalette.ToUiColor(spec.PopupSurface);
+        var borderColor = WindowMaterialPalette.ToUiColor(spec.PopupBorder);
+        // 弹窗可能在应用级动态字典更新前就已解析模板画刷，局部写入所属窗口的升阶弹出层色板以保持高可读性与材质协调
         var brush = new Microsoft.UI.Xaml.Media.SolidColorBrush(color);
+        var borderBrush = new Microsoft.UI.Xaml.Media.SolidColorBrush(borderColor);
         dialog.Resources["ContentDialogBackground"] = brush;
+        dialog.Resources["ContentDialogBorderBrush"] = borderBrush;
         dialog.Background = brush;
+        dialog.BorderBrush = borderBrush;
     }
 
     private sealed class FlyoutMaterialBinding
@@ -74,10 +75,8 @@ public static partial class NativeShellHelper
             }
             if (custom)
             {
-                var color = dark ? Color.FromArgb(255, 40, 43, 51) : Color.FromArgb(255, 249, 250, 252);
-                if (kind == EffectiveBackdropKind.Aero) color = dark ? Color.FromArgb(250, 28, 28, 28) : Color.FromArgb(250, 250, 250, 250);
-                if (kind == EffectiveBackdropKind.Acrylic) color.A = 38;
-                if (BackdropStyleLogic.IsHalftone(kind)) color = dark ? Color.FromArgb(255, 32, 32, 32) : Color.FromArgb(255, 245, 245, 245);
+                var spec = MaterialPaletteSpec.Resolve(kind, dark);
+                var color = WindowMaterialPalette.ToUiColor(spec.PopupSurface);
                 Motion.AnimateColor(_brush!, color, animate, MotionProfile.BackdropSurface);
             }
             if (_flyout is MenuFlyout menu) menu.MenuFlyoutPresenterStyle = custom ? _style : _original;
@@ -98,34 +97,42 @@ public static partial class NativeShellHelper
         {
             if (!resources.ThemeDictionaries.TryGetValue(theme, out var value) || value is not ResourceDictionary dict) continue;
             var dark = theme == "Default";
-            var color = kind switch
-            {
-                EffectiveBackdropKind.Aero => dark ? Color.FromArgb(250, 28, 28, 28) : Color.FromArgb(250, 250, 250, 250),
-                EffectiveBackdropKind.Acrylic => dark ? Color.FromArgb(255, 40, 43, 51) : Color.FromArgb(255, 249, 250, 252),
-                _ => dark ? Color.FromArgb(255, 42, 44, 52) : Color.FromArgb(255, 255, 255, 255)
-            };
-            if (kind == EffectiveBackdropKind.Acrylic) color.A = 38;
-            if (BackdropStyleLogic.IsHalftone(kind)) color = dark ? Color.FromArgb(255, 32, 32, 32) : Color.FromArgb(255, 245, 245, 245);
+            var spec = MaterialPaletteSpec.Resolve(kind, dark);
+            var color = WindowMaterialPalette.ToUiColor(spec.PopupSurface);
+            var borderColor = WindowMaterialPalette.ToUiColor(spec.PopupBorder);
             var originals = OriginalTransientResources.GetValue(dict, _ => new());
-            foreach (var key in new[] { "FlyoutPresenterBackground", "MenuFlyoutPresenterBackground", "CommandBarFlyoutBackground", "ContentDialogBackground", "ComboBoxDropDownBackground", "AutoSuggestBoxSuggestionsListBackground" })
+            var popupBgKeys = new[] { "FlyoutPresenterBackground", "MenuFlyoutPresenterBackground", "CommandBarFlyoutBackground", "ContentDialogBackground", "ComboBoxDropDownBackground", "AutoSuggestBoxSuggestionsListBackground" };
+            var popupBorderKeys = new[] { "MenuFlyoutPresenterBorderBrush", "FlyoutBorderThemeBrush", "ComboBoxDropDownBorderBrush", "ContentDialogBorderBrush" };
+
+            void ApplyOrRestoreKeys(string[] keys, Color targetColor)
             {
-                if (kind != EffectiveBackdropKind.Solid && !BackdropStyleLogic.IsCustom(kind))
+                foreach (var key in keys)
                 {
-                    if (originals.Remove(key, out var old))
+                    if (GlassEnvironment.HighContrast)
                     {
-                        if (old.Existed) dict[key] = old.Value!;
-                        else dict.Remove(key);
+                        if (originals.Remove(key, out var old))
+                        {
+                            if (old.Existed) dict[key] = old.Value!;
+                            else dict.Remove(key);
+                        }
+                        continue;
                     }
-                    continue;
+                    if (!originals.ContainsKey(key))
+                    {
+                        var exists = dict.Keys.Contains(key);
+                        var original = exists ? dict[key] : null;
+                        originals[key] = (exists, original);
+                        dict[key] = new Microsoft.UI.Xaml.Media.SolidColorBrush(targetColor);
+                    }
+                    else if (dict[key] is Microsoft.UI.Xaml.Media.SolidColorBrush brush)
+                    {
+                        Motion.AnimateColor(brush, targetColor, animate, MotionProfile.BackdropSurface);
+                    }
                 }
-                if (!originals.ContainsKey(key))
-                {
-                    var exists = dict.Keys.Contains(key); var original = exists ? dict[key] : null;
-                    originals[key] = (exists, original);
-                    dict[key] = new Microsoft.UI.Xaml.Media.SolidColorBrush(color);
-                }
-                else if (dict[key] is Microsoft.UI.Xaml.Media.SolidColorBrush brush) Motion.AnimateColor(brush, color, animate, MotionProfile.BackdropSurface);
             }
+
+            ApplyOrRestoreKeys(popupBgKeys, color);
+            ApplyOrRestoreKeys(popupBorderKeys, borderColor);
         }
     }
 
@@ -381,8 +388,18 @@ public static partial class NativeShellHelper
             _batch = batch;
             _completion = (_, _) => { if (version == _version && !_closed && ReferenceEquals(_batch, batch)) { CancelBatch(); complete(); } };
             batch.Completed += _completion;
-            using var animation = Motion.ScalarTransition(_visual, opacity, duration);
-            _visual.StartAnimation("Opacity", animation); batch.End();
+            try
+            {
+                using var animation = Motion.ScalarTransition(_visual, opacity, duration);
+                _visual.StartAnimation("Opacity", animation);
+                batch.End();
+            }
+            catch (Exception ex)
+            {
+                WindowMaterialTrace.MarkMotion("backdrop-anim-error", Motion.IsSystemAnimationsEnabled, false, Motion.IsSystemAnimationsEnabled, ex.Message);
+                CancelBatch();
+                complete();
+            }
         }
 
         public void CompleteImmediately()

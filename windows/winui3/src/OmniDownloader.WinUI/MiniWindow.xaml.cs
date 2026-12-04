@@ -35,6 +35,8 @@ public sealed partial class MiniWindow : Window
         ApplyTopmost();
         Services.MainVm.ThemeAppearanceChanged += ThemeChanged;
         Services.Loc.LanguageChanged += LanguageChanged;
+        Motion.Initialize(DispatcherQueue);
+        Activated += Window_Activated;
         RootGrid.ActualThemeChanged += (_, _) => { if (_ready && !NativeShellHelper.IsApplyingThemeRefresh) ApplyTheme(); };
         RootGrid.Loaded += (_, _) => { Localized.RefreshTree(RootGrid); GlassReadability.Refresh(RootGrid); ResizeForParameters(false); };
         Panel.ParametersExpansionChanged += (_, _) => ResizeForParameters(true);
@@ -139,14 +141,23 @@ public sealed partial class MiniWindow : Window
     private void Tasks_Click(object sender, RoutedEventArgs args) => Services.ShowMainTasks();
     private void Minimize_Click(object sender, RoutedEventArgs args) { if (_chrome is not null) _chrome.Minimize(); else (AppWindow.Presenter as OverlappedPresenter)?.Minimize(); }
     private void Close_Click(object sender, RoutedEventArgs args) => Close();
+    private void Window_Activated(object sender, WindowActivatedEventArgs args)
+    {
+        if (_closed || args.WindowActivationState == WindowActivationState.Deactivated) return;
+        var visible = AppWindow.IsVisible && (AppWindow.Presenter is not OverlappedPresenter p || p.State != OverlappedPresenterState.Minimized);
+        if (visible) Services.SetWindowVisibility(this, true);
+        Motion.RefreshSystemPreference("mini-activated");
+    }
+
     private void WindowClosed(object sender, WindowEventArgs args)
     {
         Closed -= WindowClosed;
+        Activated -= Window_Activated;
         _moveSession.Dispose();
         _closed = true; _resize?.Cancel(); _resize?.Dispose();
         Panel.Detach();
         AppWindow.Changed -= WindowChanged;
         Services.MainVm.ThemeAppearanceChanged -= ThemeChanged; Services.Loc.LanguageChanged -= LanguageChanged;
-        Services.SetWindowVisibility(this, false);
+        Services.RemoveWindowVisibility(this);
     }
 }
