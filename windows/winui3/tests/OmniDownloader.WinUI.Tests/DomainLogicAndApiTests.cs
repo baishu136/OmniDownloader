@@ -590,6 +590,28 @@ public sealed class DomainLogicAndApiTests
     }
 
     [Fact]
+    public void SingleInstanceNaming_IsolatesNonDefaultDesktopsWhileKeepingDefaultStable()
+    {
+        var defUpper = SingleInstanceNaming.BuildLockKeys(@"C:\Temp\OmniA", @"C:\Apps\Omni\OmniDownloader_WinUI.exe", "Default");
+        var defLower = SingleInstanceNaming.BuildLockKeys(@"C:\Temp\OmniA", @"C:\Apps\Omni\OmniDownloader_WinUI.exe", "default");
+        var sandboxA = SingleInstanceNaming.BuildLockKeys(@"C:\Temp\OmniA", @"C:\Apps\Omni\OmniDownloader_WinUI.exe", "exebox-test-a");
+        var sandboxB = SingleInstanceNaming.BuildLockKeys(@"C:\Temp\OmniA", @"C:\Apps\Omni\OmniDownloader_WinUI.exe", "exebox-test-b");
+
+        Assert.Equal(defUpper.MutexName, defLower.MutexName);
+        Assert.Equal(defUpper.WakeEventName, defLower.WakeEventName);
+        Assert.NotEqual(defUpper.MutexName, sandboxA.MutexName);
+        Assert.NotEqual(defUpper.WakeEventName, sandboxA.WakeEventName);
+        Assert.NotEqual(sandboxA.MutexName, sandboxB.MutexName);
+        Assert.NotEqual(sandboxA.WakeEventName, sandboxB.WakeEventName);
+
+        if (OperatingSystem.IsWindows())
+        {
+            var currentDesktop = SingleInstanceNaming.GetCurrentThreadDesktopName();
+            Assert.False(string.IsNullOrWhiteSpace(currentDesktop));
+        }
+    }
+
+    [Fact]
     public void LocalizationService_TranslatesAllWinUiLabelsAndPlatformsCleanlyInEnglish()
     {
         var loc = new LocalizationService();
