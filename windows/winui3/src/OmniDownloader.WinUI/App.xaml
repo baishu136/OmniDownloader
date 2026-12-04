@@ -10,15 +10,97 @@
                 <XamlControlsResources xmlns="using:Microsoft.UI.Xaml.Controls" />
             </ResourceDictionary.MergedDictionaries>
 
-            <!-- 预置 Light / Default(Dark) 主题强调色与可原地调色背景卡片画刷，切换背景材质或主题时就地更新 Color 彻底消除闪烁 -->
+            <!-- 预置 Light / Default(Dark) 主题可原地调色四层视觉层级画刷，切换材质或主题时就地更新 Color 彻底消除闪烁与控件断档 -->
             <ResourceDictionary.ThemeDictionaries>
                 <ResourceDictionary x:Key="Light">
-                    <SolidColorBrush x:Key="OmniCardSurfaceBrush" Color="#EBFFFFFF" />
-                    <SolidColorBrush x:Key="OmniCardBorderBrush" Color="#18000000" />
+                    <SolidColorBrush x:Key="OmniCardSurfaceBrush" Color="#E6FFFFFF" />
+                    <SolidColorBrush x:Key="OmniCardHoverBrush" Color="#F6FCFDFE" />
+                    <SolidColorBrush x:Key="OmniCardPressedBrush" Color="#FCF2F5FA" />
+                    <SolidColorBrush x:Key="OmniCardBorderBrush" Color="#140F172A" />
+                    <SolidColorBrush x:Key="OmniCardHoverBorderBrush" Color="#220F172A" />
+                    <SolidColorBrush x:Key="OmniCardInnerSurfaceBrush" Color="#C2F3F6FB" />
+                    <SolidColorBrush x:Key="OmniCardInnerBorderBrush" Color="#100F172A" />
+                    <SolidColorBrush x:Key="OmniTagSurfaceBrush" Color="#CEEEF2F8" />
+                    <SolidColorBrush x:Key="OmniTagBorderBrush" Color="#120F172A" />
+                    <SolidColorBrush x:Key="OmniSubtleButtonHoverBrush" Color="#0F0F172A" />
+                    <SolidColorBrush x:Key="OmniSubtleButtonPressedBrush" Color="#180F172A" />
+                    <SolidColorBrush x:Key="AccentFillColorDefaultBrush" Color="#005FB8" />
+                    <SolidColorBrush x:Key="AccentFillColorSecondaryBrush" Color="#E6005FB8" />
+                    <SolidColorBrush x:Key="AccentFillColorTertiaryBrush" Color="#CC005FB8" />
+                    <SolidColorBrush x:Key="AccentFillColorDisabledBrush" Color="#DEC8D6E6" />
+                    <SolidColorBrush x:Key="AccentTextFillColorPrimaryBrush" Color="#004C94" />
+                    <SolidColorBrush x:Key="AccentTextFillColorSecondaryBrush" Color="#003E78" />
+                    <SolidColorBrush x:Key="AccentTextFillColorTertiaryBrush" Color="#005FB8" />
+                    <SolidColorBrush x:Key="TextOnAccentFillColorPrimaryBrush" Color="#FFFFFF" />
+                    <SolidColorBrush x:Key="TextOnAccentFillColorSecondaryBrush" Color="#B4FFFFFF" />
+                    <SolidColorBrush x:Key="TextOnAccentFillColorDisabledBrush" Color="#3E4858" />
+                    <SolidColorBrush x:Key="AccentButtonBackground" Color="#005FB8" />
+                    <SolidColorBrush x:Key="AccentButtonBackgroundPointerOver" Color="#004C94" />
+                    <SolidColorBrush x:Key="AccentButtonBackgroundPressed" Color="#003E78" />
+                    <SolidColorBrush x:Key="AccentButtonBackgroundDisabled" Color="#DEC8D6E6" />
+                    <SolidColorBrush x:Key="AccentButtonBorderBrush" Color="#1A000000" />
+                    <SolidColorBrush x:Key="AccentButtonBorderBrushPointerOver" Color="#1A000000" />
+                    <SolidColorBrush x:Key="AccentButtonBorderBrushPressed" Color="#1A000000" />
+                    <SolidColorBrush x:Key="AccentButtonBorderBrushDisabled" Color="#180F172A" />
+                    <SolidColorBrush x:Key="AccentButtonForeground" Color="#FFFFFF" />
+                    <SolidColorBrush x:Key="AccentButtonForegroundPointerOver" Color="#FFFFFF" />
+                    <SolidColorBrush x:Key="AccentButtonForegroundPressed" Color="#FFFFFF" />
+                    <SolidColorBrush x:Key="AccentButtonForegroundDisabled" Color="#3E4858" />
+                    <SolidColorBrush x:Key="OmniAccentBtnBg" Color="#005FB8" />
+                    <SolidColorBrush x:Key="OmniAccentBtnBgHover" Color="#004C94" />
+                    <SolidColorBrush x:Key="OmniAccentBtnBgPressed" Color="#003E78" />
+                    <SolidColorBrush x:Key="OmniAccentBtnBgDisabled" Color="#DEC8D6E6" />
+                    <SolidColorBrush x:Key="OmniAccentBtnBorder" Color="#1A000000" />
+                    <SolidColorBrush x:Key="OmniAccentBtnBorderDisabled" Color="#180F172A" />
+                    <SolidColorBrush x:Key="OmniAccentBtnFg" Color="#FFFFFF" />
+                    <SolidColorBrush x:Key="OmniAccentBtnFgDisabled" Color="#3E4858" />
+                    <SolidColorBrush x:Key="HyperlinkButtonForeground" Color="#004C94" />
+                    <SolidColorBrush x:Key="HyperlinkButtonForegroundPointerOver" Color="#003E78" />
                 </ResourceDictionary>
                 <ResourceDictionary x:Key="Default">
-                    <SolidColorBrush x:Key="OmniCardSurfaceBrush" Color="#D82A2C34" />
-                    <SolidColorBrush x:Key="OmniCardBorderBrush" Color="#22FFFFFF" />
+                    <SolidColorBrush x:Key="OmniCardSurfaceBrush" Color="#DE2A2C34" />
+                    <SolidColorBrush x:Key="OmniCardHoverBrush" Color="#EA32353F" />
+                    <SolidColorBrush x:Key="OmniCardPressedBrush" Color="#F025272F" />
+                    <SolidColorBrush x:Key="OmniCardBorderBrush" Color="#1CFFFFFF" />
+                    <SolidColorBrush x:Key="OmniCardHoverBorderBrush" Color="#2CFFFFFF" />
+                    <SolidColorBrush x:Key="OmniCardInnerSurfaceBrush" Color="#BC202229" />
+                    <SolidColorBrush x:Key="OmniCardInnerBorderBrush" Color="#14FFFFFF" />
+                    <SolidColorBrush x:Key="OmniTagSurfaceBrush" Color="#C430343E" />
+                    <SolidColorBrush x:Key="OmniTagBorderBrush" Color="#18FFFFFF" />
+                    <SolidColorBrush x:Key="OmniSubtleButtonHoverBrush" Color="#14FFFFFF" />
+                    <SolidColorBrush x:Key="OmniSubtleButtonPressedBrush" Color="#0CFFFFFF" />
+                    <SolidColorBrush x:Key="AccentFillColorDefaultBrush" Color="#60CDFF" />
+                    <SolidColorBrush x:Key="AccentFillColorSecondaryBrush" Color="#E660CDFF" />
+                    <SolidColorBrush x:Key="AccentFillColorTertiaryBrush" Color="#CC60CDFF" />
+                    <SolidColorBrush x:Key="AccentFillColorDisabledBrush" Color="#D62E4352" />
+                    <SolidColorBrush x:Key="AccentTextFillColorPrimaryBrush" Color="#99EBFF" />
+                    <SolidColorBrush x:Key="AccentTextFillColorSecondaryBrush" Color="#99EBFF" />
+                    <SolidColorBrush x:Key="AccentTextFillColorTertiaryBrush" Color="#60CDFF" />
+                    <SolidColorBrush x:Key="TextOnAccentFillColorPrimaryBrush" Color="#0F172A" />
+                    <SolidColorBrush x:Key="TextOnAccentFillColorSecondaryBrush" Color="#B40F172A" />
+                    <SolidColorBrush x:Key="TextOnAccentFillColorDisabledBrush" Color="#B8C2D2" />
+                    <SolidColorBrush x:Key="AccentButtonBackground" Color="#60CDFF" />
+                    <SolidColorBrush x:Key="AccentButtonBackgroundPointerOver" Color="#8BE0FF" />
+                    <SolidColorBrush x:Key="AccentButtonBackgroundPressed" Color="#38B6F0" />
+                    <SolidColorBrush x:Key="AccentButtonBackgroundDisabled" Color="#D62E4352" />
+                    <SolidColorBrush x:Key="AccentButtonBorderBrush" Color="#2AFFFFFF" />
+                    <SolidColorBrush x:Key="AccentButtonBorderBrushPointerOver" Color="#2AFFFFFF" />
+                    <SolidColorBrush x:Key="AccentButtonBorderBrushPressed" Color="#2AFFFFFF" />
+                    <SolidColorBrush x:Key="AccentButtonBorderBrushDisabled" Color="#18FFFFFF" />
+                    <SolidColorBrush x:Key="AccentButtonForeground" Color="#0F172A" />
+                    <SolidColorBrush x:Key="AccentButtonForegroundPointerOver" Color="#0F172A" />
+                    <SolidColorBrush x:Key="AccentButtonForegroundPressed" Color="#0F172A" />
+                    <SolidColorBrush x:Key="AccentButtonForegroundDisabled" Color="#B8C2D2" />
+                    <SolidColorBrush x:Key="OmniAccentBtnBg" Color="#60CDFF" />
+                    <SolidColorBrush x:Key="OmniAccentBtnBgHover" Color="#8BE0FF" />
+                    <SolidColorBrush x:Key="OmniAccentBtnBgPressed" Color="#38B6F0" />
+                    <SolidColorBrush x:Key="OmniAccentBtnBgDisabled" Color="#D62E4352" />
+                    <SolidColorBrush x:Key="OmniAccentBtnBorder" Color="#2AFFFFFF" />
+                    <SolidColorBrush x:Key="OmniAccentBtnBorderDisabled" Color="#18FFFFFF" />
+                    <SolidColorBrush x:Key="OmniAccentBtnFg" Color="#0F172A" />
+                    <SolidColorBrush x:Key="OmniAccentBtnFgDisabled" Color="#B8C2D2" />
+                    <SolidColorBrush x:Key="HyperlinkButtonForeground" Color="#99EBFF" />
+                    <SolidColorBrush x:Key="HyperlinkButtonForegroundPointerOver" Color="#99EBFF" />
                 </ResourceDictionary>
             </ResourceDictionary.ThemeDictionaries>
 
@@ -27,7 +109,7 @@
             <helpers:StringToVisibilityConverter x:Key="StrToVis" />
             <helpers:IntToVisibilityConverter x:Key="IntToVis" />
 
-            <!-- Fluent 卡片容器样式：随当前窗口背景材质动态协调透明度与玻璃边框对比度 -->
+            <!-- Fluent 卡片容器样式：第三视觉层级（主卡片）随窗口材质动态协调透明度与柔细玻璃描边 -->
             <Style x:Key="OmniCardBorderStyle" TargetType="Border">
                 <Setter Property="helpers:GlassScene.Surface" Value="True" />
                 <Setter Property="Background" Value="{ThemeResource OmniCardSurfaceBrush}" />
@@ -37,11 +119,169 @@
                 <Setter Property="Padding" Value="16" />
             </Style>
 
+            <!-- 内嵌次级容器样式：用于任务预览框、合集子列表及说明区块，避免深浅色下直接堆叠强灰蒙层 -->
+            <Style x:Key="OmniCardInnerBorderStyle" TargetType="Border">
+                <Setter Property="Background" Value="{ThemeResource OmniCardInnerSurfaceBrush}" />
+                <Setter Property="BorderBrush" Value="{ThemeResource OmniCardInnerBorderBrush}" />
+                <Setter Property="BorderThickness" Value="1" />
+                <Setter Property="CornerRadius" Value="8" />
+                <Setter Property="Padding" Value="12,10" />
+            </Style>
+
             <!-- 小标签胶囊样式 -->
             <Style x:Key="OmniTagBorderStyle" TargetType="Border">
-                <Setter Property="Background" Value="{ThemeResource SubtleFillColorSecondaryBrush}" />
+                <Setter Property="Background" Value="{ThemeResource OmniTagSurfaceBrush}" />
+                <Setter Property="BorderBrush" Value="{ThemeResource OmniTagBorderBrush}" />
+                <Setter Property="BorderThickness" Value="1" />
                 <Setter Property="CornerRadius" Value="4" />
                 <Setter Property="Padding" Value="8,3" />
+            </Style>
+
+            <!-- 柔和图标/文本按钮样式：平时透明融入所属容器，悬停/按下呈现温和反馈与微缩放 -->
+            <Style x:Key="OmniSubtleIconButtonStyle" TargetType="Button">
+                <Setter Property="Background" Value="Transparent" />
+                <Setter Property="Foreground" Value="{ThemeResource TextFillColorPrimaryBrush}" />
+                <Setter Property="BorderBrush" Value="Transparent" />
+                <Setter Property="BorderThickness" Value="0" />
+                <Setter Property="CornerRadius" Value="6" />
+                <Setter Property="VerticalAlignment" Value="Center" />
+                <Setter Property="HorizontalContentAlignment" Value="Center" />
+                <Setter Property="VerticalContentAlignment" Value="Center" />
+                <Setter Property="helpers:Motion.PressFeedback" Value="True" />
+                <Setter Property="Template">
+                    <Setter.Value>
+                        <ControlTemplate TargetType="Button">
+                            <Border
+                                x:Name="RootBorder"
+                                helpers:Motion.Feedback="True"
+                                Background="{TemplateBinding Background}"
+                                BorderBrush="{TemplateBinding BorderBrush}"
+                                BorderThickness="{TemplateBinding BorderThickness}"
+                                CornerRadius="{TemplateBinding CornerRadius}"
+                                Padding="{TemplateBinding Padding}">
+                                <Border.BackgroundTransition>
+                                    <BrushTransition Duration="0:0:0.12" />
+                                </Border.BackgroundTransition>
+                                <VisualStateManager.VisualStateGroups>
+                                    <VisualStateGroup x:Name="CommonStates">
+                                        <VisualState x:Name="Normal" />
+                                        <VisualState x:Name="PointerOver">
+                                            <Storyboard>
+                                                <ObjectAnimationUsingKeyFrames Storyboard.TargetName="RootBorder" Storyboard.TargetProperty="Background">
+                                                    <DiscreteObjectKeyFrame KeyTime="0" Value="{ThemeResource OmniSubtleButtonHoverBrush}" />
+                                                </ObjectAnimationUsingKeyFrames>
+                                                <ObjectAnimationUsingKeyFrames Storyboard.TargetName="RootBorder" Storyboard.TargetProperty="BorderBrush">
+                                                    <DiscreteObjectKeyFrame KeyTime="0" Value="{ThemeResource OmniCardInnerBorderBrush}" />
+                                                </ObjectAnimationUsingKeyFrames>
+                                            </Storyboard>
+                                        </VisualState>
+                                        <VisualState x:Name="Pressed">
+                                            <Storyboard>
+                                                <ObjectAnimationUsingKeyFrames Storyboard.TargetName="RootBorder" Storyboard.TargetProperty="Background">
+                                                    <DiscreteObjectKeyFrame KeyTime="0" Value="{ThemeResource OmniSubtleButtonPressedBrush}" />
+                                                </ObjectAnimationUsingKeyFrames>
+                                            </Storyboard>
+                                        </VisualState>
+                                        <VisualState x:Name="Disabled">
+                                            <Storyboard>
+                                                <ObjectAnimationUsingKeyFrames Storyboard.TargetName="ContentPresenter" Storyboard.TargetProperty="Foreground">
+                                                    <DiscreteObjectKeyFrame KeyTime="0" Value="{ThemeResource TextFillColorDisabledBrush}" />
+                                                </ObjectAnimationUsingKeyFrames>
+                                            </Storyboard>
+                                        </VisualState>
+                                    </VisualStateGroup>
+                                </VisualStateManager.VisualStateGroups>
+                                <ContentPresenter
+                                    x:Name="ContentPresenter"
+                                    Content="{TemplateBinding Content}"
+                                    ContentTemplate="{TemplateBinding ContentTemplate}"
+                                    Foreground="{TemplateBinding Foreground}"
+                                    HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                    VerticalAlignment="{TemplateBinding VerticalContentAlignment}" />
+                            </Border>
+                        </ControlTemplate>
+                    </Setter.Value>
+                </Setter>
+            </Style>
+
+            <!-- 全局统一次级按钮、开关按钮与输入控件规范：一致圆角、柔细描边、高对比文字与按压微反馈 -->
+            <Style TargetType="Button" BasedOn="{StaticResource DefaultButtonStyle}">
+                <Setter Property="CornerRadius" Value="6" />
+                <Setter Property="BorderThickness" Value="1" />
+                <Setter Property="helpers:Motion.PressFeedback" Value="True" />
+            </Style>
+            <Style x:Key="AccentButtonStyle" TargetType="Button" BasedOn="{StaticResource DefaultButtonStyle}">
+                <Setter Property="Background" Value="{ThemeResource OmniAccentBtnBg}" />
+                <Setter Property="Foreground" Value="{ThemeResource OmniAccentBtnFg}" />
+                <Setter Property="BorderBrush" Value="{ThemeResource OmniAccentBtnBorder}" />
+                <Setter Property="CornerRadius" Value="6" />
+                <Setter Property="BorderThickness" Value="1" />
+                <Setter Property="helpers:Motion.PressFeedback" Value="True" />
+                <Setter Property="Template">
+                    <Setter.Value>
+                        <ControlTemplate TargetType="Button">
+                            <Border
+                                x:Name="RootBorder"
+                                helpers:Motion.Feedback="True"
+                                Background="{TemplateBinding Background}"
+                                BorderBrush="{TemplateBinding BorderBrush}"
+                                BorderThickness="{TemplateBinding BorderThickness}"
+                                CornerRadius="{TemplateBinding CornerRadius}"
+                                Padding="{TemplateBinding Padding}">
+                                <Border.BackgroundTransition>
+                                    <BrushTransition Duration="0:0:0.12" />
+                                </Border.BackgroundTransition>
+                                <VisualStateManager.VisualStateGroups>
+                                    <VisualStateGroup x:Name="CommonStates">
+                                        <VisualState x:Name="Normal" />
+                                        <VisualState x:Name="PointerOver">
+                                            <VisualState.Setters>
+                                                <Setter Target="RootBorder.Background" Value="{ThemeResource OmniAccentBtnBgHover}" />
+                                                <Setter Target="RootBorder.BorderBrush" Value="{ThemeResource OmniAccentBtnBorder}" />
+                                                <Setter Target="ContentPresenter.Foreground" Value="{ThemeResource OmniAccentBtnFg}" />
+                                            </VisualState.Setters>
+                                        </VisualState>
+                                        <VisualState x:Name="Pressed">
+                                            <VisualState.Setters>
+                                                <Setter Target="RootBorder.Background" Value="{ThemeResource OmniAccentBtnBgPressed}" />
+                                                <Setter Target="RootBorder.BorderBrush" Value="{ThemeResource OmniAccentBtnBorder}" />
+                                                <Setter Target="ContentPresenter.Foreground" Value="{ThemeResource OmniAccentBtnFg}" />
+                                            </VisualState.Setters>
+                                        </VisualState>
+                                        <VisualState x:Name="Disabled">
+                                            <VisualState.Setters>
+                                                <Setter Target="RootBorder.Background" Value="{ThemeResource OmniAccentBtnBgDisabled}" />
+                                                <Setter Target="RootBorder.BorderBrush" Value="{ThemeResource OmniAccentBtnBorderDisabled}" />
+                                                <Setter Target="ContentPresenter.Foreground" Value="{ThemeResource OmniAccentBtnFgDisabled}" />
+                                            </VisualState.Setters>
+                                        </VisualState>
+                                    </VisualStateGroup>
+                                </VisualStateManager.VisualStateGroups>
+                                <ContentPresenter
+                                    x:Name="ContentPresenter"
+                                    Content="{TemplateBinding Content}"
+                                    ContentTemplate="{TemplateBinding ContentTemplate}"
+                                    Foreground="{TemplateBinding Foreground}"
+                                    HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                    VerticalAlignment="{TemplateBinding VerticalContentAlignment}"
+                                    AutomationProperties.AccessibilityView="Raw" />
+                            </Border>
+                        </ControlTemplate>
+                    </Setter.Value>
+                </Setter>
+            </Style>
+            <Style TargetType="ToggleButton" BasedOn="{StaticResource DefaultToggleButtonStyle}">
+                <Setter Property="CornerRadius" Value="6" />
+                <Setter Property="BorderThickness" Value="1" />
+                <Setter Property="helpers:Motion.PressFeedback" Value="True" />
+            </Style>
+            <Style TargetType="TextBox" BasedOn="{StaticResource DefaultTextBoxStyle}">
+                <Setter Property="CornerRadius" Value="6" />
+                <Setter Property="BorderThickness" Value="1" />
+            </Style>
+            <Style TargetType="ComboBox" BasedOn="{StaticResource DefaultComboBoxStyle}">
+                <Setter Property="CornerRadius" Value="6" />
+                <Setter Property="BorderThickness" Value="1" />
             </Style>
 
             <!-- 页面区域主标题样式 -->

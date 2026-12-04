@@ -49,6 +49,7 @@ public sealed partial class HomePage : Page
             try { Bindings.Update(); } catch { }
         }
 
+        SyncRuleSelectorSelection();
         if (Vm.CurrentVideoMetadata is not null) ShowVideoOptions(Vm.CurrentVideoMetadata);
     }
 
@@ -63,6 +64,7 @@ public sealed partial class HomePage : Page
         Vm.BuiltInBrowserAssistRequested += Vm_BuiltInBrowserAssistRequested;
         Vm.ImageViewerRequested += Vm_ImageViewerRequested;
         AppServices.Current.Loc.LanguageChanged += Loc_LanguageChanged;
+        AppServices.Current.MainVm.RulesVm.RulesCatalogUpdated += RulesVm_RulesCatalogUpdated;
     }
 
     private void DetachVmEvents()
@@ -74,6 +76,32 @@ public sealed partial class HomePage : Page
         Vm.BuiltInBrowserAssistRequested -= Vm_BuiltInBrowserAssistRequested;
         Vm.ImageViewerRequested -= Vm_ImageViewerRequested;
         AppServices.Current.Loc.LanguageChanged -= Loc_LanguageChanged;
+        AppServices.Current.MainVm.RulesVm.RulesCatalogUpdated -= RulesVm_RulesCatalogUpdated;
+    }
+
+    private void RulesVm_RulesCatalogUpdated(object? sender, EventArgs e) => SyncRuleSelectorSelection();
+
+    private void SyncRuleSelectorSelection()
+    {
+        if (HomeRuleSelectorCombo is null || Vm is null) return;
+        var choices = Vm.QuickRuleChoices;
+        if (choices.Count == 0) return;
+
+        var idx = -1;
+        for (var i = 0; i < choices.Count; i++)
+        {
+            if (string.Equals(choices[i].Mode, Vm.SelectedRuleMode, StringComparison.Ordinal) &&
+                string.Equals(choices[i].RuleId, Vm.SelectedRuleId, StringComparison.Ordinal))
+            {
+                idx = i;
+                break;
+            }
+        }
+        if (idx < 0) idx = 0;
+        if (HomeRuleSelectorCombo.SelectedIndex != idx)
+        {
+            HomeRuleSelectorCombo.SelectedIndex = idx;
+        }
     }
 
     private void Loc_LanguageChanged(object? sender, string e)
@@ -81,6 +109,7 @@ public sealed partial class HomePage : Page
         _appliedLanguage = AppServices.Current.Loc.CurrentLanguage;
         Localized.RefreshTree(this);
         try { Bindings.Update(); } catch { }
+        SyncRuleSelectorSelection();
     }
 
     private void Page_SizeChanged(object sender, SizeChangedEventArgs e)

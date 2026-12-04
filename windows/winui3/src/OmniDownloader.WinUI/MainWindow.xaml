@@ -52,36 +52,30 @@
                 Margin="0,0,6,0">
                 <Button
                     x:Name="TitleThemeToggleBtn"
+                    Style="{StaticResource OmniSubtleIconButtonStyle}"
                     Width="32"
                     Height="28"
                     Padding="0"
-                    CornerRadius="6"
-                    BorderThickness="0"
-                    Background="Transparent"
                     locui:Localized.ToolTip="切换浅色/深色主题"
                     Click="TitleThemeToggleBtn_Click">
                     <FontIcon x:Name="TitleThemeIcon" Glyph="&#xE708;" FontSize="13" />
                 </Button>
                 <Button
                     x:Name="TitlePinBtn"
+                    Style="{StaticResource OmniSubtleIconButtonStyle}"
                     Width="32"
                     Height="28"
                     Padding="0"
-                    CornerRadius="6"
-                    BorderThickness="0"
-                    Background="Transparent"
                     locui:Localized.ToolTip="窗口置顶"
                     Click="TitlePinBtn_Click">
                     <FontIcon x:Name="TitlePinIcon" Glyph="&#xE718;" FontSize="13" />
                 </Button>
                 <Button
                     x:Name="TitleMiniModeBtn"
+                    Style="{StaticResource OmniSubtleIconButtonStyle}"
                     Width="32"
                     Height="28"
                     Padding="0"
-                    CornerRadius="6"
-                    BorderThickness="0"
-                    Background="Transparent"
                     locui:Localized.ToolTip="切换小窗模式"
                     Click="TitleMiniModeBtn_Click">
                     <FontIcon x:Name="TitleMiniModeIcon" Glyph="&#xE8A7;" FontSize="13" />

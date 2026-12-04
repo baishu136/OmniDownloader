@@ -42,8 +42,8 @@
                                 CornerRadius="12"
                                 Padding="10,4"
                                 BorderThickness="1"
-                                BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
-                                Background="{ThemeResource CardBackgroundFillColorSecondaryBrush}">
+                                BorderBrush="{ThemeResource OmniTagBorderBrush}"
+                                Background="{ThemeResource OmniTagSurfaceBrush}">
                                 <StackPanel Orientation="Horizontal" Spacing="6">
                                     <Ellipse Width="7" Height="7" Fill="{x:Bind DotBrush}" VerticalAlignment="Center" />
                                     <TextBlock Text="{x:Bind DisplayName}" Style="{StaticResource CaptionTextBlockStyle}" />

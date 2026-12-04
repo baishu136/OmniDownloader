@@ -53,6 +53,7 @@
                             <Button locui:Localized.Content="导入 TXT" Command="{x:Bind Vm.ImportTxtFileCommand}" />
                             <Button
                                 Style="{StaticResource AccentButtonStyle}"
+                                locui:Motion.PressFeedback="True"
                                 Content="{x:Bind AddButtonLabel(Vm.IsManualMode), Mode=OneWay}"
                                 Command="{x:Bind Vm.AddFromInputCommand}" />
                         </controls:WrapPanel>
@@ -73,7 +74,7 @@
                             <Button Grid.Column="1" locui:Localized.Content="清空输入" HorizontalAlignment="Right" Command="{x:Bind Vm.ClearDraftCommand}" />
                         </Grid>
 
-                        <Border BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1" CornerRadius="6" Padding="8">
+                        <Border Background="{ThemeResource OmniCardInnerSurfaceBrush}" BorderBrush="{ThemeResource OmniCardInnerBorderBrush}" BorderThickness="1" CornerRadius="6" Padding="8">
                             <ScrollViewer MaxHeight="220">
                                 <ItemsRepeater ItemsSource="{x:Bind Vm.DraftLinks, Mode=OneWay}">
                                     <ItemsRepeater.Layout>
@@ -144,6 +145,7 @@
                             HorizontalAlignment="Stretch"
                             Padding="14,10"
                             Style="{StaticResource AccentButtonStyle}"
+                            locui:Motion.PressFeedback="True"
                             IsEnabled="{x:Bind NotSubmitting(Vm.IsSubmitting), Mode=OneWay}"
                             Command="{x:Bind Vm.StartBatchCommand}">
                             <StackPanel Orientation="Horizontal" Spacing="8">

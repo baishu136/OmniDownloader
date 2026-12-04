@@ -88,6 +88,7 @@ public static class Localized
     private static DependencyProperty ResolveHeaderProperty(DependencyObject target) => target switch
     {
         TextBox => TextBox.HeaderProperty,
+        NumberBox => NumberBox.HeaderProperty,
         ComboBox => ComboBox.HeaderProperty,
         ToggleSwitch => ToggleSwitch.HeaderProperty,
         _ => Expander.HeaderProperty
@@ -359,6 +360,11 @@ public static class Localized
             if (target is ComboBox cbox && Equals(property, ComboBox.HeaderProperty))
             {
                 cbox.Header = translated;
+                return;
+            }
+            if (target is NumberBox nbox && Equals(property, NumberBox.HeaderProperty))
+            {
+                nbox.Header = translated;
                 return;
             }
             if (target is ToggleSwitch tsw)

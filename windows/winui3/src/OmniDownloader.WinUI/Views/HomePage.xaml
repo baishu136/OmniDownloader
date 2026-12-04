@@ -74,15 +74,13 @@
 
                             <Button
                                 x:Name="InlinePasteClearBtn"
+                                Style="{StaticResource OmniSubtleIconButtonStyle}"
                                 Width="34"
                                 Height="34"
                                 Padding="0"
                                 Margin="0,0,8,0"
                                 HorizontalAlignment="Right"
                                 VerticalAlignment="Center"
-                                CornerRadius="6"
-                                Background="Transparent"
-                                BorderThickness="0"
                                 locui:Localized.ToolTip="粘贴或清除"
                                 Command="{x:Bind Vm.InlinePasteOrClearCommand}">
                                 <FontIcon Glyph="{x:Bind InlineIconGlyph(Vm.HasInput), Mode=OneWay}" FontSize="15" />
@@ -128,6 +126,7 @@
                                 HorizontalAlignment="Right"
                                 Padding="14,9"
                                 Style="{StaticResource AccentButtonStyle}"
+                                locui:Motion.PressFeedback="True"
                                 IsEnabled="{x:Bind CanClickAnalyze(Vm.HasInput, Vm.IsAnalyzing), Mode=OneWay}"
                                 Command="{x:Bind Vm.AnalyzeOrCancelCommand}">
                                 <StackPanel Orientation="Horizontal" Spacing="8">
@@ -226,6 +225,7 @@
                             <Button
                                 locui:Localized.Content="保存选中原图"
                                 Style="{StaticResource AccentButtonStyle}"
+                                locui:Motion.PressFeedback="True"
                                 IsEnabled="{x:Bind HasSelectedImages(Vm.SelectedImagesCount), Mode=OneWay}"
                                 Click="SaveSelectedImages_Click" />
                         </controls:WrapPanel>
@@ -237,8 +237,8 @@
                             <ItemsRepeater.ItemTemplate>
                                 <DataTemplate x:DataType="vm:SelectableImageItem">
                                     <Border
-                                        Background="{ThemeResource SubtleFillColorSecondaryBrush}"
-                                        BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                                        Background="{ThemeResource OmniCardInnerSurfaceBrush}"
+                                        BorderBrush="{ThemeResource OmniCardInnerBorderBrush}"
                                         BorderThickness="1"
                                         CornerRadius="6"
                                         Padding="6">
@@ -321,7 +321,7 @@
                                                     <ColumnDefinition Width="*" />
                                                 </Grid.ColumnDefinitions>
 
-                                                <Border Grid.Column="0" Width="72" Height="46" CornerRadius="4" Background="{ThemeResource SubtleFillColorSecondaryBrush}">
+                                                <Border Grid.Column="0" Width="72" Height="46" CornerRadius="4" Background="{ThemeResource OmniCardInnerSurfaceBrush}" BorderBrush="{ThemeResource OmniCardInnerBorderBrush}" BorderThickness="1">
                                                     <Grid>
                                                         <FontIcon Glyph="&#xE8B2;" FontSize="18" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                                                         <Image locui:NativeShellHelper.BoundThumbnailUrl="{x:Bind ThumbnailUrl, Mode=OneWay}" locui:NativeShellHelper.BoundTaskId="{x:Bind Task.Id, Mode=OneWay}" locui:NativeShellHelper.ThumbnailDecodeWidth="240" Stretch="UniformToFill" />

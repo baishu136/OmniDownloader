@@ -107,8 +107,8 @@
                                     CornerRadius="999"
                                     Padding="10,4"
                                     VerticalAlignment="Center"
-                                    Background="{ThemeResource SubtleFillColorSecondaryBrush}"
-                                    BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                                    Background="{ThemeResource OmniTagSurfaceBrush}"
+                                    BorderBrush="{ThemeResource OmniTagBorderBrush}"
                                     BorderThickness="1">
                                     <StackPanel Orientation="Horizontal" Spacing="6">
                                         <Border
@@ -315,7 +315,7 @@
                                 locui:Localized.PlaceholderText="输入保存路径..." />
                             <controls:WrapPanel HorizontalSpacing="8" VerticalSpacing="8">
                                 <Button locui:Localized.Content="浏览文件夹..." Command="{x:Bind Vm.BrowseDownloadDirCommand}" />
-                                <Button locui:Localized.Content="保存路径" Style="{StaticResource AccentButtonStyle}" Command="{x:Bind Vm.SaveDownloadDirCommand}" />
+                                <Button locui:Localized.Content="保存路径" Style="{StaticResource AccentButtonStyle}" locui:Motion.PressFeedback="True" Command="{x:Bind Vm.SaveDownloadDirCommand}" />
                             </controls:WrapPanel>
                         </StackPanel>
                     </Border>
@@ -370,7 +370,7 @@
                                     <Button Grid.Column="1" locui:Localized.Content="浏览" VerticalAlignment="Bottom" Command="{x:Bind Vm.BrowseAudioDirCommand}" />
                                 </Grid>
 
-                                <Button locui:Localized.Content="保存分类目录" Style="{StaticResource AccentButtonStyle}" Command="{x:Bind Vm.SaveCategoryDirsCommand}" />
+                                <Button locui:Localized.Content="保存分类目录" Style="{StaticResource AccentButtonStyle}" locui:Motion.PressFeedback="True" Command="{x:Bind Vm.SaveCategoryDirsCommand}" />
                             </StackPanel>
                         </StackPanel>
                     </Border>
@@ -408,7 +408,7 @@
                                 locui:Localized.PlaceholderText="例如: http://127.0.0.1:7890" />
 
                             <controls:WrapPanel HorizontalSpacing="8" VerticalSpacing="8">
-                                <Button locui:Localized.Content="保存并应用" Style="{StaticResource AccentButtonStyle}" Command="{x:Bind Vm.SaveProxyCommand}" />
+                                <Button locui:Localized.Content="保存并应用" Style="{StaticResource AccentButtonStyle}" locui:Motion.PressFeedback="True" Command="{x:Bind Vm.SaveProxyCommand}" />
                                 <Button
                                     locui:Localized.Content="清空代理"
                                     Visibility="{x:Bind Vm.HasProxy, Mode=OneWay, Converter={StaticResource BoolToVis}}"
@@ -425,6 +425,7 @@
                         <Button
                             locui:Localized.Content="添加中转网站"
                             Style="{StaticResource AccentButtonStyle}"
+                            locui:Motion.PressFeedback="True"
                             Command="{x:Bind Vm.RequestAddRelaySiteCommand}" />
                     </controls:WrapPanel>
 
@@ -491,7 +492,7 @@
                             <TextBlock Text="{x:Bind Vm.SessionPolicySummary, Mode=OneWay}" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="WrapWholeWords" />
 
                             <controls:WrapPanel HorizontalSpacing="8" VerticalSpacing="8">
-                                <Button locui:Localized.Content="浏览器登录" Style="{StaticResource AccentButtonStyle}" Command="{x:Bind Vm.OpenBrowserLoginCommand}" />
+                                <Button locui:Localized.Content="浏览器登录" Style="{StaticResource AccentButtonStyle}" locui:Motion.PressFeedback="True" Command="{x:Bind Vm.OpenBrowserLoginCommand}" />
                                 <Button locui:Localized.Content="保存会话并关闭" Command="{x:Bind Vm.SaveBrowserLoginCommand}" />
                                 <Button locui:Localized.Content="导入 Netscape cookies.txt" Command="{x:Bind Vm.ImportSessionCookiesFileCommand}" />
                                 <Button locui:Localized.Content="清除此平台会话" Command="{x:Bind Vm.ClearSelectedSessionCommand}" />
@@ -523,7 +524,7 @@
                                 locui:Localized.PlaceholderText="粘贴 SESSDATA=xxx 或完整 Cookie 字符串" />
 
                             <controls:WrapPanel HorizontalSpacing="8" VerticalSpacing="8">
-                                <Button locui:Localized.Content="内置网页一键登录" Style="{StaticResource AccentButtonStyle}" Command="{x:Bind Vm.OpenBilibiliLoginWindowCommand}" />
+                                <Button locui:Localized.Content="内置网页一键登录" Style="{StaticResource AccentButtonStyle}" locui:Motion.PressFeedback="True" Command="{x:Bind Vm.OpenBilibiliLoginWindowCommand}" />
                                 <Button locui:Localized.Content="保存B站凭证" Command="{x:Bind Vm.SaveBilibiliCookieCommand}" />
                                 <Button
                                     locui:Localized.Content="清空凭证"
@@ -567,8 +568,8 @@
                                         <Border
                                             Padding="14,11"
                                             CornerRadius="6"
-                                            Background="{ThemeResource SubtleFillColorSecondaryBrush}"
-                                            BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                                            Background="{ThemeResource OmniCardInnerSurfaceBrush}"
+                                            BorderBrush="{ThemeResource OmniCardInnerBorderBrush}"
                                             BorderThickness="1">
                                             <Grid ColumnSpacing="12">
                                                 <Grid.ColumnDefinitions>
@@ -653,7 +654,7 @@
                                 Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                                 TextWrapping="WrapWholeWords" />
                             <controls:WrapPanel HorizontalSpacing="8" VerticalSpacing="8">
-                                <Button locui:Localized.Content="重新启动核心引擎" Style="{StaticResource AccentButtonStyle}" Command="{x:Bind Vm.ReconnectCoreEngineCommand}" />
+                                <Button locui:Localized.Content="重新启动核心引擎" Style="{StaticResource AccentButtonStyle}" locui:Motion.PressFeedback="True" Command="{x:Bind Vm.ReconnectCoreEngineCommand}" />
                                 <Button locui:Localized.Content="探测引擎组件状态" Command="{x:Bind Vm.CheckEngineDiagnosticsCommand}" />
                                 <Button locui:Localized.Content="检查应用更新" Command="{x:Bind Vm.CheckUpdateCommand}" />
                                 <Button

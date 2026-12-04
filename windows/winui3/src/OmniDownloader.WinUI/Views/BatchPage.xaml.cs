@@ -31,6 +31,7 @@ public sealed partial class BatchPage : Page
         {
             _langHooked = true;
             AppServices.Current.Loc.LanguageChanged += Loc_LanguageChanged;
+            AppServices.Current.MainVm.RulesVm.RulesCatalogUpdated += RulesVm_RulesCatalogUpdated;
         }
         var lang = AppServices.Current.Loc.CurrentLanguage;
         if (!string.Equals(_appliedLanguage, lang, StringComparison.Ordinal))
@@ -40,6 +41,7 @@ public sealed partial class BatchPage : Page
             RefreshLocalizedTexts();
             try { Bindings.Update(); } catch { }
         }
+        SyncRuleSelectorSelection();
         _ = Vm.RefreshBatchesIfVisibleAsync();
     }
 
@@ -49,6 +51,32 @@ public sealed partial class BatchPage : Page
         {
             _langHooked = false;
             AppServices.Current.Loc.LanguageChanged -= Loc_LanguageChanged;
+            AppServices.Current.MainVm.RulesVm.RulesCatalogUpdated -= RulesVm_RulesCatalogUpdated;
+        }
+    }
+
+    private void RulesVm_RulesCatalogUpdated(object? sender, EventArgs e) => SyncRuleSelectorSelection();
+
+    private void SyncRuleSelectorSelection()
+    {
+        if (BatchRuleCombo is null || Vm is null) return;
+        var choices = Vm.QuickRuleChoices;
+        if (choices.Count == 0) return;
+
+        var idx = -1;
+        for (var i = 0; i < choices.Count; i++)
+        {
+            if (string.Equals(choices[i].Mode, Vm.SelectedRuleMode, StringComparison.Ordinal) &&
+                string.Equals(choices[i].RuleId, Vm.SelectedRuleId, StringComparison.Ordinal))
+            {
+                idx = i;
+                break;
+            }
+        }
+        if (idx < 0) idx = 0;
+        if (BatchRuleCombo.SelectedIndex != idx)
+        {
+            BatchRuleCombo.SelectedIndex = idx;
         }
     }
 
@@ -58,6 +86,7 @@ public sealed partial class BatchPage : Page
         Localized.RefreshTree(this);
         RefreshLocalizedTexts();
         try { Bindings.Update(); } catch { }
+        SyncRuleSelectorSelection();
     }
 
     private void RefreshLocalizedTexts()

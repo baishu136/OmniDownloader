@@ -39,7 +39,7 @@
                             locui:Localized.OnContent="规则系统已启用"
                             IsOn="{x:Bind Vm.RulesSystemEnabled, Mode=TwoWay}"
                             MinWidth="0" />
-                        <Button Style="{StaticResource AccentButtonStyle}" Command="{x:Bind Vm.ResetEditorToNewRuleCommand}" Click="NewRuleScroll_Click">
+                        <Button Style="{StaticResource AccentButtonStyle}" locui:Motion.PressFeedback="True" Command="{x:Bind Vm.ResetEditorToNewRuleCommand}" Click="NewRuleScroll_Click">
                             <StackPanel Orientation="Horizontal" Spacing="6">
                                 <FontIcon Glyph="&#xE710;" FontSize="13" />
                                 <TextBlock locui:Localized.Text="新建规则" />
@@ -108,7 +108,7 @@
                             </ItemsRepeater.Layout>
                             <ItemsRepeater.ItemTemplate>
                                 <DataTemplate x:DataType="models:PendingConfirmationDto">
-                                    <Border Background="{ThemeResource SubtleFillColorSecondaryBrush}" CornerRadius="6" Padding="10,8">
+                                    <Border Background="{ThemeResource OmniCardInnerSurfaceBrush}" BorderBrush="{ThemeResource OmniCardInnerBorderBrush}" BorderThickness="1" CornerRadius="6" Padding="10,8">
                                         <Grid ColumnSpacing="10">
                                             <Grid.ColumnDefinitions>
                                                 <ColumnDefinition Width="*" />
@@ -127,7 +127,7 @@
                                                 </controls:WrapPanel>
                                             </StackPanel>
                                             <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
-                                                <Button locui:Localized.Content="确认下载" Style="{StaticResource AccentButtonStyle}" Tag="{x:Bind ConfirmId}" Click="ApproveConfirmBtn_Click" />
+                                                <Button locui:Localized.Content="确认下载" Style="{StaticResource AccentButtonStyle}" locui:Motion.PressFeedback="True" Tag="{x:Bind ConfirmId}" Click="ApproveConfirmBtn_Click" />
                                                 <Button locui:Localized.Content="忽略" Tag="{x:Bind ConfirmId}" Click="DismissConfirmBtn_Click" />
                                             </StackPanel>
                                         </Grid>
@@ -167,7 +167,7 @@
                                 </ItemsRepeater.Layout>
                                 <ItemsRepeater.ItemTemplate>
                                     <DataTemplate x:DataType="vm:RuleListItemVm">
-                                        <Border Background="{ThemeResource SubtleFillColorSecondaryBrush}" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1" CornerRadius="8" Padding="12,9">
+                                        <Border Background="{ThemeResource OmniCardInnerSurfaceBrush}" BorderBrush="{ThemeResource OmniCardInnerBorderBrush}" BorderThickness="1" CornerRadius="8" Padding="12,9">
                                             <Grid ColumnSpacing="10" RowSpacing="6">
                                                 <Grid.ColumnDefinitions>
                                                     <ColumnDefinition Width="Auto" />
@@ -231,9 +231,9 @@
                                         <ColumnDefinition Width="*" />
                                         <ColumnDefinition Width="Auto" />
                                     </Grid.ColumnDefinitions>
-                                    <TextBox Grid.Column="0" locui:Localized.Header="规则名称 *" Text="{x:Bind Vm.EditName, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
-                                    <NumberBox Grid.Column="1" locui:Localized.Header="优先级（越小越优先）" Minimum="0" Maximum="99999" SpinButtonPlacementMode="Inline" Value="{x:Bind Vm.EditPriority, Mode=TwoWay}" />
-                                    <ToggleSwitch Grid.Column="2" locui:Localized.Header="启用规则" locui:Localized.OnContent="启用" locui:Localized.OffContent="禁用" IsOn="{x:Bind Vm.EditEnabled, Mode=TwoWay}" />
+                                    <TextBox Grid.Column="0" VerticalAlignment="Top" locui:Localized.Header="规则名称 *" Text="{x:Bind Vm.EditName, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
+                                    <NumberBox Grid.Column="1" VerticalAlignment="Top" locui:Localized.Header="优先级（越小越优先）" Minimum="0" Maximum="99999" SpinButtonPlacementMode="Inline" Value="{x:Bind Vm.EditPriority, Mode=TwoWay}" />
+                                    <ToggleSwitch Grid.Column="2" VerticalAlignment="Top" locui:Localized.Header="启用规则" locui:Localized.OnContent="启用" locui:Localized.OffContent="禁用" IsOn="{x:Bind Vm.EditEnabled, Mode=TwoWay}" />
                                 </Grid>
 
                                 <TextBox locui:Localized.Header="规则说明" Text="{x:Bind Vm.EditDescription, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
@@ -431,7 +431,9 @@
                                     ScrollViewer.HorizontalScrollBarVisibility="Auto" />
 
                                 <Border
-                                    Background="{ThemeResource SubtleFillColorSecondaryBrush}"
+                                    Background="{ThemeResource OmniCardInnerSurfaceBrush}"
+                                    BorderBrush="{ThemeResource OmniCardInnerBorderBrush}"
+                                    BorderThickness="1"
                                     CornerRadius="6"
                                     Padding="12"
                                     Visibility="{x:Bind Vm.IsSchemaDocsOpen, Mode=OneWay, Converter={StaticResource BoolToVis}}">
@@ -461,7 +463,7 @@
                             </StackPanel>
 
                             <controls:WrapPanel HorizontalSpacing="10" VerticalSpacing="8">
-                                <Button Style="{StaticResource AccentButtonStyle}" IsEnabled="{x:Bind NotBusy(Vm.IsBusy), Mode=OneWay}" Command="{x:Bind Vm.SaveRuleCommand}">
+                                <Button Style="{StaticResource AccentButtonStyle}" locui:Motion.PressFeedback="True" IsEnabled="{x:Bind NotBusy(Vm.IsBusy), Mode=OneWay}" Command="{x:Bind Vm.SaveRuleCommand}">
                                     <StackPanel Orientation="Horizontal" Spacing="6">
                                         <FontIcon Glyph="&#xE74E;" FontSize="14" />
                                         <TextBlock locui:Localized.Text="保存规则" />
@@ -486,7 +488,7 @@
                                     <ComboBoxItem locui:Localized.Content="批量下载" Tag="batch" />
                                     <ComboBoxItem locui:Localized.Content="剪贴板触发" Tag="clipboard" />
                                 </ComboBox>
-                                <Button Style="{StaticResource AccentButtonStyle}" VerticalAlignment="Bottom" IsEnabled="{x:Bind NotBusy(Vm.IsTesting), Mode=OneWay}" Command="{x:Bind Vm.RunTestPreviewCommand}">
+                                <Button Style="{StaticResource AccentButtonStyle}" locui:Motion.PressFeedback="True" VerticalAlignment="Bottom" IsEnabled="{x:Bind NotBusy(Vm.IsTesting), Mode=OneWay}" Command="{x:Bind Vm.RunTestPreviewCommand}">
                                     <StackPanel Orientation="Horizontal" Spacing="6">
                                         <FontIcon Glyph="&#xE768;" FontSize="13" />
                                         <TextBlock locui:Localized.Text="测试匹配并预览计划" />
@@ -495,7 +497,9 @@
                             </controls:WrapPanel>
 
                             <Border
-                                Background="{ThemeResource SubtleFillColorSecondaryBrush}"
+                                Background="{ThemeResource OmniCardInnerSurfaceBrush}"
+                                BorderBrush="{ThemeResource OmniCardInnerBorderBrush}"
+                                BorderThickness="1"
                                 CornerRadius="8"
                                 Padding="12"
                                 Visibility="{x:Bind Vm.HasTestResult, Mode=OneWay, Converter={StaticResource BoolToVis}}">
@@ -539,7 +543,7 @@
                                 </ItemsRepeater.Layout>
                                 <ItemsRepeater.ItemTemplate>
                                     <DataTemplate x:DataType="models:RuleAuditItemDto">
-                                        <Border Background="{ThemeResource SubtleFillColorSecondaryBrush}" CornerRadius="6" Padding="10,8">
+                                        <Border Background="{ThemeResource OmniCardInnerSurfaceBrush}" BorderBrush="{ThemeResource OmniCardInnerBorderBrush}" BorderThickness="1" CornerRadius="6" Padding="10,8">
                                             <StackPanel Spacing="4">
                                                 <Grid ColumnSpacing="8">
                                                     <Grid.ColumnDefinitions>

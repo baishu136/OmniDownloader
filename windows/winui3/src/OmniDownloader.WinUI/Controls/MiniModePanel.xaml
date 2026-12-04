@@ -31,6 +31,7 @@
                 KeyDown="MiniUrlInputBox_KeyDown" />
 
             <Button
+                Style="{StaticResource OmniSubtleIconButtonStyle}"
                 Width="32"
                 Height="32"
                 Padding="0"
@@ -68,6 +69,7 @@
                 Grid.Column="1"
                 MinWidth="112"
                 Style="{StaticResource AccentButtonStyle}"
+                locui:Motion.PressFeedback="True"
                 IsEnabled="{x:Bind Vm.CanSubmit, Mode=OneWay}"
                 Command="{x:Bind Vm.SubmitQuickDownloadCommand}">
                 <StackPanel Orientation="Horizontal" Spacing="6">

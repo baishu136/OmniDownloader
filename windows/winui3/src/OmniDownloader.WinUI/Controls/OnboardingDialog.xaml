@@ -73,8 +73,8 @@
                                     Grid.Column="1"
                                     CornerRadius="999"
                                     Padding="10,4"
-                                    Background="{ThemeResource SubtleFillColorSecondaryBrush}"
-                                    BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                                    Background="{ThemeResource OmniTagSurfaceBrush}"
+                                    BorderBrush="{ThemeResource OmniTagBorderBrush}"
                                     BorderThickness="1">
                                     <StackPanel Orientation="Horizontal" Spacing="6">
                                         <Border
@@ -130,7 +130,7 @@
                                                     IsColorChannelTextInputVisible="True"
                                                     IsHexInputVisible="True"
                                                     IsAlphaEnabled="False" />
-                                                <Button locui:Localized.Content="应用颜色" Style="{StaticResource AccentButtonStyle}" HorizontalAlignment="Right" Click="ApplyPickerColorBtn_Click" />
+                                                <Button locui:Localized.Content="应用颜色" Style="{StaticResource AccentButtonStyle}" locui:Motion.PressFeedback="True" HorizontalAlignment="Right" Click="ApplyPickerColorBtn_Click" />
                                             </StackPanel>
                                         </Flyout>
                                     </Button.Flyout>

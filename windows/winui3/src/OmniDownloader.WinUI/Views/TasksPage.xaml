@@ -87,6 +87,7 @@
                         <controls:WrapPanel Grid.Column="1" HorizontalSpacing="8" VerticalSpacing="6" VerticalAlignment="Center">
                             <Button
                                 Style="{StaticResource AccentButtonStyle}"
+                                locui:Motion.PressFeedback="True"
                                 IsEnabled="{x:Bind Vm.HasSelectedFiles, Mode=OneWay}"
                                 Command="{x:Bind Vm.CopySelectedFilesCommand}">
                                 <StackPanel Orientation="Horizontal" Spacing="6">
@@ -152,7 +153,7 @@
                                                 Tag="{x:Bind}"
                                                 Click="GroupSelectCheck_Click" />
 
-                                            <Border Grid.Column="1" Width="80" Height="52" CornerRadius="6" Background="{ThemeResource SubtleFillColorSecondaryBrush}">
+                                            <Border Grid.Column="1" Width="80" Height="52" CornerRadius="6" Background="{ThemeResource OmniCardInnerSurfaceBrush}" BorderBrush="{ThemeResource OmniCardInnerBorderBrush}" BorderThickness="1">
                                                 <Grid>
                                                     <FontIcon Glyph="&#xE8B2;" FontSize="20" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                                                     <Image locui:NativeShellHelper.BoundThumbnailUrl="{x:Bind ThumbnailUrl, Mode=OneWay}" locui:NativeShellHelper.BoundTaskId="{x:Bind Primary.Id, Mode=OneWay}" locui:NativeShellHelper.ThumbnailDecodeWidth="200" Stretch="UniformToFill" />
@@ -225,6 +226,7 @@
                                         <controls:WrapPanel HorizontalSpacing="8" VerticalSpacing="8">
                                             <Button
                                                 Style="{StaticResource AccentButtonStyle}"
+                                                locui:Motion.PressFeedback="True"
                                                 AutomationProperties.Name="{x:Bind PrimaryActionText, Mode=OneWay}"
                                                 Visibility="{x:Bind IsCompleted, Mode=OneWay, Converter={StaticResource BoolToVis}}"
                                                 Tag="{x:Bind Primary, Mode=OneWay}"
@@ -246,6 +248,7 @@
                                                 Click="CancelTaskBtn_Click" />
                                             <Button
                                                 Style="{StaticResource AccentButtonStyle}"
+                                                locui:Motion.PressFeedback="True"
                                                 locui:Localized.Content="重试"
                                                 Visibility="{x:Bind IsFailedOrCancelled, Mode=OneWay, Converter={StaticResource BoolToVis}}"
                                                 Tag="{x:Bind Primary, Mode=OneWay}"
@@ -279,7 +282,7 @@
                                                 Tag="{x:Bind}"
                                                 Click="GroupSelectCheck_Click" />
 
-                                            <Border Grid.Column="1" Width="80" Height="52" CornerRadius="6" Background="{ThemeResource SubtleFillColorSecondaryBrush}">
+                                            <Border Grid.Column="1" Width="80" Height="52" CornerRadius="6" Background="{ThemeResource OmniCardInnerSurfaceBrush}" BorderBrush="{ThemeResource OmniCardInnerBorderBrush}" BorderThickness="1">
                                                 <Grid>
                                                     <FontIcon Glyph="&#xE8FD;" FontSize="20" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                                                     <Image locui:NativeShellHelper.BoundThumbnailUrl="{x:Bind ThumbnailUrl, Mode=OneWay}" locui:NativeShellHelper.BoundTaskId="{x:Bind Primary.Id, Mode=OneWay}" locui:NativeShellHelper.ThumbnailDecodeWidth="200" Stretch="UniformToFill" />
@@ -360,7 +363,8 @@
                                         <Border
                                             Visibility="Collapsed"
                                             locui:Motion.Expanded="{x:Bind IsExpanded, Mode=OneWay}"
-                                            BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                                            Background="{ThemeResource OmniCardInnerSurfaceBrush}"
+                                            BorderBrush="{ThemeResource OmniCardInnerBorderBrush}"
                                             BorderThickness="1"
                                             CornerRadius="6"
                                             Padding="10">

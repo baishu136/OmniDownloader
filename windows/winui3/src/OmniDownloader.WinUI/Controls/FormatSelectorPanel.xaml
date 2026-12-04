@@ -24,15 +24,16 @@
             </LinearGradientBrush>
             <SolidColorBrush x:Key="MetallicGoldTextBrush" Color="#FF261700" />
 
-        <!-- 未选中规格方格样式：纯 ThemeResource 状态切换，杜绝深浅色切换后悬停残留高亮 -->
+        <!-- 未选中规格方格样式：统一四层交互态色板与轻触按压微反馈，禁止使用整卡 Opacity -->
         <Style x:Key="FormatTileNormalStyle" TargetType="Button">
-            <Setter Property="Background" Value="{ThemeResource CardBackgroundFillColorSecondaryBrush}" />
-            <Setter Property="BorderBrush" Value="{ThemeResource CardStrokeColorDefaultBrush}" />
+            <Setter Property="Background" Value="{ThemeResource OmniCardInnerSurfaceBrush}" />
+            <Setter Property="BorderBrush" Value="{ThemeResource OmniCardInnerBorderBrush}" />
             <Setter Property="BorderThickness" Value="1" />
             <Setter Property="CornerRadius" Value="8" />
             <Setter Property="Padding" Value="11,9" />
             <Setter Property="HorizontalContentAlignment" Value="Stretch" />
             <Setter Property="VerticalContentAlignment" Value="Stretch" />
+            <Setter Property="locui:Motion.PressFeedback" Value="True" />
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="Button">
@@ -52,23 +53,25 @@
                                     <VisualState x:Name="PointerOver">
                                         <Storyboard>
                                             <ObjectAnimationUsingKeyFrames Storyboard.TargetName="TileSurface" Storyboard.TargetProperty="Background">
-                                                <DiscreteObjectKeyFrame KeyTime="0" Value="{ThemeResource ControlFillColorSecondaryBrush}" />
+                                                <DiscreteObjectKeyFrame KeyTime="0" Value="{ThemeResource OmniCardHoverBrush}" />
                                             </ObjectAnimationUsingKeyFrames>
                                             <ObjectAnimationUsingKeyFrames Storyboard.TargetName="TileSurface" Storyboard.TargetProperty="BorderBrush">
-                                                <DiscreteObjectKeyFrame KeyTime="0" Value="{ThemeResource ControlStrokeColorSecondaryBrush}" />
+                                                <DiscreteObjectKeyFrame KeyTime="0" Value="{ThemeResource OmniCardHoverBorderBrush}" />
                                             </ObjectAnimationUsingKeyFrames>
                                         </Storyboard>
                                     </VisualState>
                                     <VisualState x:Name="Pressed">
                                         <Storyboard>
                                             <ObjectAnimationUsingKeyFrames Storyboard.TargetName="TileSurface" Storyboard.TargetProperty="Background">
-                                                <DiscreteObjectKeyFrame KeyTime="0" Value="{ThemeResource ControlFillColorTertiaryBrush}" />
+                                                <DiscreteObjectKeyFrame KeyTime="0" Value="{ThemeResource OmniCardPressedBrush}" />
                                             </ObjectAnimationUsingKeyFrames>
                                         </Storyboard>
                                     </VisualState>
                                     <VisualState x:Name="Disabled">
                                         <Storyboard>
-                                            <DoubleAnimation Storyboard.TargetName="TileSurface" Storyboard.TargetProperty="Opacity" To="0.55" Duration="0:0:0.12" />
+                                            <ObjectAnimationUsingKeyFrames Storyboard.TargetName="TileSurface" Storyboard.TargetProperty="Background">
+                                                <DiscreteObjectKeyFrame KeyTime="0" Value="{ThemeResource ControlFillColorDisabledBrush}" />
+                                            </ObjectAnimationUsingKeyFrames>
                                         </Storyboard>
                                     </VisualState>
                                 </VisualStateGroup>
@@ -83,9 +86,9 @@
             </Setter>
         </Style>
 
-        <!-- 已选中规格方格样式：2px 强调色描边与柔和表面，内圈 Padding 抵消 1px 差值保证无抖动 -->
+        <!-- 已选中规格方格样式：2px 强调色描边与柔和提亮卡片表面，内圈 Padding 抵消 1px 差值保证无抖动 -->
         <Style x:Key="FormatTileSelectedStyle" TargetType="Button" BasedOn="{StaticResource FormatTileNormalStyle}">
-            <Setter Property="Background" Value="{ThemeResource SubtleFillColorSecondaryBrush}" />
+            <Setter Property="Background" Value="{ThemeResource OmniCardSurfaceBrush}" />
             <Setter Property="BorderBrush" Value="{ThemeResource AccentFillColorDefaultBrush}" />
             <Setter Property="BorderThickness" Value="2" />
             <Setter Property="Padding" Value="10,8" />
@@ -155,7 +158,9 @@
                 Height="66"
                 CornerRadius="6"
                 VerticalAlignment="Top"
-                Background="{ThemeResource SubtleFillColorSecondaryBrush}">
+                Background="{ThemeResource OmniCardInnerSurfaceBrush}"
+                BorderBrush="{ThemeResource OmniCardInnerBorderBrush}"
+                BorderThickness="1">
                 <Grid>
                     <FontIcon Glyph="&#xE8B2;" FontSize="22" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                     <Image x:Name="ThumbImage" Stretch="UniformToFill" />
@@ -257,7 +262,7 @@
                     </controls:WrapPanel>
                     <TextBlock x:Name="EpisodesCountText" Grid.Column="1" VerticalAlignment="Center" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" />
                 </Grid>
-                <Border BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1" CornerRadius="6" Padding="8">
+                <Border Background="{ThemeResource OmniCardInnerSurfaceBrush}" BorderBrush="{ThemeResource OmniCardInnerBorderBrush}" BorderThickness="1" CornerRadius="6" Padding="8">
                     <ScrollViewer MaxHeight="168">
                         <StackPanel x:Name="EpisodesCheckListPanel" Spacing="4" />
                     </ScrollViewer>
@@ -339,7 +344,7 @@
 
         <!-- 7. 提交动作区 -->
         <controls:WrapPanel HorizontalSpacing="10" VerticalSpacing="8">
-            <Button x:Name="PrimaryAction" Style="{StaticResource AccentButtonStyle}" Click="PrimaryAction_Click" />
+            <Button x:Name="PrimaryAction" Style="{StaticResource AccentButtonStyle}" locui:Motion.PressFeedback="True" Click="PrimaryAction_Click" />
             <Button x:Name="SecondaryAction" Visibility="Collapsed" Click="SecondaryAction_Click" />
         </controls:WrapPanel>
     </StackPanel>

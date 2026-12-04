@@ -578,9 +578,10 @@ public static partial class NativeShellHelper
     {
         if (kind == EffectiveBackdropKind.Acrylic)
         {
+            // 磨砂玻璃（Frosted）：保留柔和桌面色彩漫射，以均衡光度提升浅色通透感与深色沉稳度
             return isDark
-                ? (Color.FromArgb(255, 16, 23, 34), 0.025f, 0.28f, Color.FromArgb(255, 22, 25, 32))
-                : (Color.FromArgb(255, 238, 246, 255), 0.035f, 0.25f, Color.FromArgb(255, 240, 244, 250));
+                ? (Color.FromArgb(255, 18, 23, 33), 0.28f, 0.72f, Color.FromArgb(255, 22, 26, 35))
+                : (Color.FromArgb(255, 247, 249, 253), 0.14f, 0.68f, Color.FromArgb(255, 243, 246, 251));
         }
 
         // Base keeps the soft native frosting, but lets the environment color through.
@@ -647,10 +648,18 @@ public static partial class NativeShellHelper
                     if (TransparentWindows.Contains(hWnd)) ClearTransparentClient(hWnd, wParam);
                     return new IntPtr(1);
                 }
-                if (uMsg == 0x001A || uMsg == 0x031A) GlassEnvironment.NotifySystemChanged();
+                if (uMsg == 0x001A || uMsg == 0x031A)
+                {
+                    GlassEnvironment.NotifySystemChanged();
+                    Motion.RequestSystemPreferenceRefresh("wm_settingchange");
+                }
                 if (uMsg == 0x001A && wParam == new IntPtr(0x14)) GlassScene.NotifyWallpaperChanged();
                 if (uMsg is 0x031E or 0x007E) QueueTransparentCompositionRecovery(hWnd);
-                if (uMsg == 0x0218 && wParam.ToInt64() is 6 or 7 or 18) QueueTransparentCompositionRecovery(hWnd);
+                if (uMsg == 0x0218 && wParam.ToInt64() is 6 or 7 or 18)
+                {
+                    QueueTransparentCompositionRecovery(hWnd);
+                    Motion.RequestSystemPreferenceRefresh("wm_powerbroadcast");
+                }
 
                 if ((uMsg == WmNcPaint || uMsg == WmNcActivate) &&
                     !OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22000))
@@ -837,36 +846,72 @@ public static partial class NativeShellHelper
             darkTextDark = palette.DarkTextOnDarkFill;
         }
 
+        static ArgbColor ToArgb(Color c) => new(c.A, c.R, c.G, c.B);
+        static Color FromArgb(ArgbColor c) => Color.FromArgb(c.A, c.R, c.G, c.B);
+
         static Dictionary<string, Color> BuildBrushMap(
             bool darkMode,
             Color baseCol, Color light1, Color light2, Color light3,
             Color dark1, Color dark2, Color dark3,
             bool useDarkFgLight, bool useDarkFgDark)
         {
-            var fill = darkMode ? light2 : dark1;
-            var fillHover = darkMode ? light1 : dark2;
+            // 深色模式主按钮适度柔化高刺眼度色块，同时对强调文字与禁用态强制校验 WCAG 对比度，避免粉白模糊或浅色刺眼
+            var fill = darkMode ? light1 : dark1;
+            var fillHover = darkMode ? light2 : dark2;
             var fillPressed = darkMode ? baseCol : dark3;
-            var txtPrimary = darkMode ? light3 : dark2;
-            var txtSecondary = darkMode ? light3 : dark3;
-            var txtTertiary = darkMode ? light2 : dark1;
-            var fg = (darkMode ? useDarkFgDark : useDarkFgLight) ? Colors.Black : Colors.White;
+            var surfaceRef = darkMode ? new ArgbColor(255, 34, 38, 48) : new ArgbColor(255, 238, 242, 248);
+            var disabledBase = darkMode ? new ArgbColor(255, 42, 46, 56) : new ArgbColor(255, 236, 240, 246);
+            var fillArgb = ToArgb(fill);
+            var mutedDisabled = MaterialPaletteSpec.Blend(disabledBase, fillArgb, darkMode ? 0.24 : 0.20);
+            var fillDisabled = Color.FromArgb(darkMode ? (byte)214 : (byte)222, mutedDisabled.R, mutedDisabled.G, mutedDisabled.B);
+            var compDisabled = MaterialPaletteSpec.CompositeOver(ToArgb(fillDisabled), surfaceRef);
+
+            var txtPrimary = FromArgb(MaterialPaletteSpec.EnsureContrastInk(ToArgb(darkMode ? light3 : dark2), surfaceRef, 4.7));
+            var txtSecondary = FromArgb(MaterialPaletteSpec.EnsureContrastInk(ToArgb(darkMode ? light3 : dark3), surfaceRef, 4.7));
+            var txtTertiary = FromArgb(MaterialPaletteSpec.EnsureContrastInk(ToArgb(darkMode ? light2 : dark1), surfaceRef, 4.7));
+
+            var whiteInk = new ArgbColor(255, 255, 255, 255);
+            var darkInk = new ArgbColor(255, 15, 23, 42);
+            var preferDarkFg = MaterialPaletteSpec.ContrastRatio(darkInk, fillArgb) > MaterialPaletteSpec.ContrastRatio(whiteInk, fillArgb);
+            var fg = preferDarkFg ? Color.FromArgb(255, 15, 23, 42) : Colors.White;
+
+            var fgDisabledSeed = darkMode ? new ArgbColor(255, 184, 194, 210) : new ArgbColor(255, 62, 72, 88);
+            var fgDisabled = FromArgb(MaterialPaletteSpec.EnsureContrastInk(fgDisabledSeed, compDisabled, 4.6));
+            var border = darkMode ? Color.FromArgb(42, 255, 255, 255) : Color.FromArgb(26, 0, 0, 0);
+            var borderDisabled = darkMode ? Color.FromArgb(24, 255, 255, 255) : Color.FromArgb(24, 15, 23, 42);
 
             return new Dictionary<string, Color>(StringComparer.Ordinal)
             {
                 ["AccentFillColorDefaultBrush"] = fill,
                 ["AccentFillColorSecondaryBrush"] = Color.FromArgb(230, fill.R, fill.G, fill.B),
                 ["AccentFillColorTertiaryBrush"] = Color.FromArgb(204, fill.R, fill.G, fill.B),
+                ["AccentFillColorDisabledBrush"] = fillDisabled,
                 ["AccentTextFillColorPrimaryBrush"] = txtPrimary,
                 ["AccentTextFillColorSecondaryBrush"] = txtSecondary,
                 ["AccentTextFillColorTertiaryBrush"] = txtTertiary,
                 ["TextOnAccentFillColorPrimaryBrush"] = fg,
                 ["TextOnAccentFillColorSecondaryBrush"] = Color.FromArgb(180, fg.R, fg.G, fg.B),
+                ["TextOnAccentFillColorDisabledBrush"] = fgDisabled,
                 ["AccentButtonBackground"] = fill,
                 ["AccentButtonBackgroundPointerOver"] = fillHover,
                 ["AccentButtonBackgroundPressed"] = fillPressed,
+                ["AccentButtonBackgroundDisabled"] = fillDisabled,
+                ["AccentButtonBorderBrush"] = border,
+                ["AccentButtonBorderBrushPointerOver"] = border,
+                ["AccentButtonBorderBrushPressed"] = border,
+                ["AccentButtonBorderBrushDisabled"] = borderDisabled,
                 ["AccentButtonForeground"] = fg,
                 ["AccentButtonForegroundPointerOver"] = fg,
                 ["AccentButtonForegroundPressed"] = fg,
+                ["AccentButtonForegroundDisabled"] = fgDisabled,
+                ["OmniAccentBtnBg"] = fill,
+                ["OmniAccentBtnBgHover"] = fillHover,
+                ["OmniAccentBtnBgPressed"] = fillPressed,
+                ["OmniAccentBtnBgDisabled"] = fillDisabled,
+                ["OmniAccentBtnBorder"] = border,
+                ["OmniAccentBtnBorderDisabled"] = borderDisabled,
+                ["OmniAccentBtnFg"] = fg,
+                ["OmniAccentBtnFgDisabled"] = fgDisabled,
                 ["ToggleSwitchFillOn"] = fill,
                 ["ToggleSwitchFillOnPointerOver"] = fillHover,
                 ["ToggleSwitchFillOnPressed"] = fillPressed,
@@ -915,7 +960,7 @@ public static partial class NativeShellHelper
             {
                 try
                 {
-                    if (dict.TryGetValue(key, out var existing) && existing is SolidColorBrush brush)
+                    if (dict.Keys.Contains(key) && dict.TryGetValue(key, out var existing) && existing is SolidColorBrush brush)
                     {
                         try
                         {
@@ -964,13 +1009,14 @@ public static partial class NativeShellHelper
                 // Bright system accents can otherwise remain nearly white on light
                 // glass. Keep the user's hue, using its dark shade for small text.
                 // Default still executes the exact native palette path above.
+                var readableGlassAccent = FromArgb(MaterialPaletteSpec.EnsureContrastInk(ToArgb(d3), new ArgbColor(255, 238, 242, 248), 4.7));
                 ApplyBrushMap(lightDict, new Dictionary<string, Color>
                 {
-                    ["AccentTextFillColorPrimaryBrush"] = d3,
-                    ["AccentTextFillColorSecondaryBrush"] = d3,
-                    ["AccentTextFillColorTertiaryBrush"] = d3,
-                    ["HyperlinkButtonForeground"] = d3,
-                    ["HyperlinkButtonForegroundPointerOver"] = d3
+                    ["AccentTextFillColorPrimaryBrush"] = readableGlassAccent,
+                    ["AccentTextFillColorSecondaryBrush"] = readableGlassAccent,
+                    ["AccentTextFillColorTertiaryBrush"] = readableGlassAccent,
+                    ["HyperlinkButtonForeground"] = readableGlassAccent,
+                    ["HyperlinkButtonForegroundPointerOver"] = readableGlassAccent
                 });
             }
         }
@@ -1041,7 +1087,7 @@ public static partial class NativeShellHelper
         {
             var effectiveBackdrop = backdropStyle ?? AppServices.Current.LocalState.Current.BackdropStyle;
             (appliedKind, appliedStyleKey, surfaceBase, backdropInstanceReplaced) = ApplyWindowBackdrop(window, effectiveBackdrop, isDark, pureBlackDark);
-            WindowMaterialPalette.Apply(root, appliedKind, isDark, animateSurfaces);
+            WindowMaterialPalette.Apply(root, appliedKind, isDark, animateSurfaces, pureBlackDark);
             ApplyBackdropCardResources(root, appliedKind, isDark, pureBlackDark, animateSurfaces);
         }
 
@@ -1168,11 +1214,13 @@ public static partial class NativeShellHelper
             tb.InactiveBackgroundColor = Colors.Transparent;
             tb.ButtonBackgroundColor = Colors.Transparent;
             tb.ButtonInactiveBackgroundColor = Colors.Transparent;
-            tb.ButtonForegroundColor = isDark ? Color.FromArgb(255, 240, 242, 248) : Color.FromArgb(255, 24, 28, 36);
-            tb.ButtonInactiveForegroundColor = isDark ? Color.FromArgb(255, 140, 148, 165) : Color.FromArgb(255, 110, 118, 130);
+            tb.ButtonForegroundColor = isDark ? Color.FromArgb(255, 244, 246, 250) : Color.FromArgb(255, 17, 24, 39);
+            tb.ButtonInactiveForegroundColor = isDark ? Color.FromArgb(255, 148, 158, 174) : Color.FromArgb(255, 100, 110, 125);
             if (GlassEnvironment.HighContrast) tb.ButtonForegroundColor = tb.ButtonInactiveForegroundColor = GlassEnvironment.Foreground;
-            tb.ButtonHoverBackgroundColor = isDark ? Color.FromArgb(30, 255, 255, 255) : Color.FromArgb(20, 0, 0, 0);
+            tb.ButtonHoverBackgroundColor = isDark ? Color.FromArgb(24, 255, 255, 255) : Color.FromArgb(16, 15, 23, 42);
+            tb.ButtonPressedBackgroundColor = isDark ? Color.FromArgb(16, 255, 255, 255) : Color.FromArgb(26, 15, 23, 42);
             tb.ButtonHoverForegroundColor = tb.ButtonForegroundColor;
+            tb.ButtonPressedForegroundColor = tb.ButtonForegroundColor;
         }
 
     }
@@ -1195,73 +1243,25 @@ public static partial class NativeShellHelper
             lightSurface = darkSurface = GlassEnvironment.Background;
             lightBorder = darkBorder = GlassEnvironment.Foreground;
         }
-        else if (pureBlackDark)
+        else if (isDark && pureBlackDark)
         {
-            lightSurface = Color.FromArgb(245, 255, 255, 255);
-            lightBorder = Color.FromArgb(24, 0, 0, 0);
-            darkSurface = Color.FromArgb(255, 16, 17, 21);
-            darkBorder = Color.FromArgb(34, 255, 255, 255);
+            var lightSpec = MaterialPaletteSpec.Resolve(kind, isDark: false);
+            var pbSpec = MaterialPaletteSpec.Resolve(kind, isDark: true, pureBlackDark: true);
+            lightSurface = WindowMaterialPalette.ToUiColor(lightSpec.CardSurface);
+            lightBorder = WindowMaterialPalette.ToUiColor(lightSpec.CardBorder);
+            darkSurface = WindowMaterialPalette.ToUiColor(pbSpec.CardSurface);
+            darkBorder = WindowMaterialPalette.ToUiColor(pbSpec.CardBorder);
         }
         else
         {
-            switch (kind)
-            {
-                case EffectiveBackdropKind.MonochromeHalftone:
-                    lightSurface = Color.FromArgb(217, 245, 245, 245);
-                    darkSurface = Color.FromArgb(217, 32, 32, 32);
-                    lightBorder = Color.FromArgb(24, 0, 0, 0);
-                    darkBorder = Color.FromArgb(32, 255, 255, 255);
-                    break;
-                case EffectiveBackdropKind.Aero:
-                    lightSurface = Color.FromArgb(122, 250, 250, 250);
-                    lightBorder = Color.FromArgb(24, 0, 0, 0);
-                    darkSurface = Color.FromArgb(122, 28, 28, 28);
-                    darkBorder = Color.FromArgb(32, 255, 255, 255);
-                    break;
-
-                case EffectiveBackdropKind.Acrylic:
-                    // Previous Thin Aero appearance, including its local surfaces.
-                    lightSurface = Color.FromArgb(46, 250, 253, 255);
-                    lightBorder = Color.FromArgb(105, 255, 255, 255);
-                    darkSurface = Color.FromArgb(46, 24, 31, 43);
-                    darkBorder = Color.FromArgb(64, 255, 255, 255);
-                    break;
-
-                case EffectiveBackdropKind.MicaBase:
-                case EffectiveBackdropKind.WallpaperMica:
-                    lightSurface = Color.FromArgb(224, 255, 255, 255);
-                    lightBorder = Color.FromArgb(24, 0, 0, 0);
-                    darkSurface = Color.FromArgb(202, 40, 42, 50);
-                    darkBorder = Color.FromArgb(32, 255, 255, 255);
-                    break;
-
-                case EffectiveBackdropKind.MicaAlt:
-                case EffectiveBackdropKind.WallpaperMicaAlt:
-                    lightSurface = Color.FromArgb(236, 255, 255, 255);
-                    lightBorder = Color.FromArgb(28, 0, 0, 0);
-                    darkSurface = Color.FromArgb(218, 42, 45, 54);
-                    darkBorder = Color.FromArgb(36, 255, 255, 255);
-                    break;
-
-                case EffectiveBackdropKind.NativeOriginal:
-                    // 原版经典参数：细腻均衡的卡片层次
-                    lightSurface = Color.FromArgb(235, 255, 255, 255);
-                    lightBorder = Color.FromArgb(22, 0, 0, 0);
-                    darkSurface = Color.FromArgb(222, 42, 44, 52);
-                    darkBorder = Color.FromArgb(30, 255, 255, 255);
-                    break;
-
-                default: // Solid
-                    lightSurface = Color.FromArgb(255, 255, 255, 255);
-                    lightBorder = Color.FromArgb(26, 0, 0, 0);
-                    darkSurface = Color.FromArgb(255, 42, 44, 52);
-                    darkBorder = Color.FromArgb(34, 255, 255, 255);
-                    break;
-            }
+            var lightSpec = MaterialPaletteSpec.Resolve(kind, isDark: false);
+            var darkSpec = MaterialPaletteSpec.Resolve(kind, isDark: true);
+            lightSurface = WindowMaterialPalette.ToUiColor(lightSpec.CardSurface);
+            lightBorder = WindowMaterialPalette.ToUiColor(lightSpec.CardBorder);
+            darkSurface = WindowMaterialPalette.ToUiColor(darkSpec.CardSurface);
+            darkBorder = WindowMaterialPalette.ToUiColor(darkSpec.CardBorder);
         }
 
-        if(!GlassEnvironment.HighContrast&&!pureBlackDark)
-            (lightSurface, lightBorder) = WindowMaterialPalette.LightCardColors(kind);
         var appResources = root.Resources;
         WindowMaterialPalette.Theme(appResources, "Light"); WindowMaterialPalette.Theme(appResources, "Default");
         ApplyTransientSurfaceResources(appResources, kind, isDark, animate);
@@ -1318,64 +1318,15 @@ public static partial class NativeShellHelper
         }
         else
         {
-            switch (kind)
+            var spec = MaterialPaletteSpec.Resolve(kind, isDark, pureBlackDark);
+            contentBg = kind switch
             {
-                case EffectiveBackdropKind.NativeOriginal:
-                    // 原版原生平衡遮罩：既清晰凸显前景面板又柔和融出系统底层 Mica/Acrylic 光晕
-                    contentBg = isDark ? Color.FromArgb(136, 30, 32, 38) : Color.FromArgb(182, 250, 251, 253);
-                    paneBg = Colors.Transparent;
-                    contentBorder = isDark ? Color.FromArgb(28, 255, 255, 255) : Color.FromArgb(20, 0, 0, 0);
-                    break;
-
-                case EffectiveBackdropKind.Aero:
-                    // Local readability plates: preserve a fully transparent root.
-                    contentBg = isDark ? Color.FromArgb(179, 28, 28, 28) : Color.FromArgb(166, 250, 250, 250);
-                    paneBg = contentBg;
-                    contentBorder = Color.FromArgb(isDark ? (byte)46 : (byte)17, 0, 0, 0);
-                    break;
-
-                case EffectiveBackdropKind.MonochromeHalftone:
-                    contentBg = isDark ? Color.FromArgb(217, 32, 32, 32) : Color.FromArgb(217, 245, 245, 245);
-                    paneBg = contentBg;
-                    contentBorder = isDark ? Color.FromArgb(32, 255, 255, 255) : Color.FromArgb(24, 0, 0, 0);
-                    break;
-
-                case EffectiveBackdropKind.Acrylic:
-                    contentBg = isDark ? Color.FromArgb(6, 16, 24, 36) : Color.FromArgb(5, 240, 247, 255);
-                    paneBg = Colors.Transparent;
-                    contentBorder = isDark ? Color.FromArgb(56, 255, 255, 255) : Color.FromArgb(48, 0, 0, 0);
-                    break;
-
-                case EffectiveBackdropKind.MicaBase:
-                    contentBg = isDark ? Color.FromArgb(92, 28, 30, 38) : Color.FromArgb(134, 248, 250, 255);
-                    paneBg = Colors.Transparent;
-                    contentBorder = isDark ? Color.FromArgb(28, 255, 255, 255) : Color.FromArgb(20, 0, 0, 0);
-                    break;
-
-                case EffectiveBackdropKind.MicaAlt:
-                    contentBg = isDark ? Color.FromArgb(128, 22, 24, 32) : Color.FromArgb(164, 240, 244, 250);
-                    paneBg = Colors.Transparent;
-                    contentBorder = isDark ? Color.FromArgb(34, 255, 255, 255) : Color.FromArgb(26, 0, 0, 0);
-                    break;
-
-                case EffectiveBackdropKind.WallpaperMica:
-                    contentBg = BlendOpaqueColor(surfaceBase, isDark ? Color.FromArgb(255, 44, 47, 57) : Color.FromArgb(255, 255, 255, 255), isDark ? 0.36 : 0.50);
-                    paneBg = Colors.Transparent;
-                    contentBorder = isDark ? Color.FromArgb(32, 255, 255, 255) : Color.FromArgb(24, 0, 0, 0);
-                    break;
-
-                case EffectiveBackdropKind.WallpaperMicaAlt:
-                    contentBg = BlendOpaqueColor(surfaceBase, isDark ? Color.FromArgb(255, 34, 37, 46) : Color.FromArgb(255, 245, 248, 254), isDark ? 0.56 : 0.68);
-                    paneBg = Colors.Transparent;
-                    contentBorder = isDark ? Color.FromArgb(38, 255, 255, 255) : Color.FromArgb(28, 0, 0, 0);
-                    break;
-
-                default:
-                    contentBg = isDark ? Color.FromArgb(255, 34, 36, 43) : Color.FromArgb(255, 250, 251, 254);
-                    paneBg = isDark ? Color.FromArgb(255, 24, 25, 30) : Color.FromArgb(255, 238, 241, 247);
-                    contentBorder = isDark ? Color.FromArgb(32, 255, 255, 255) : Color.FromArgb(24, 0, 0, 0);
-                    break;
-            }
+                EffectiveBackdropKind.WallpaperMica => BlendOpaqueColor(surfaceBase, isDark ? Color.FromArgb(255, 44, 47, 57) : Color.FromArgb(255, 255, 255, 255), isDark ? 0.36 : 0.50),
+                EffectiveBackdropKind.WallpaperMicaAlt => BlendOpaqueColor(surfaceBase, isDark ? Color.FromArgb(255, 34, 37, 46) : Color.FromArgb(255, 245, 248, 254), isDark ? 0.56 : 0.68),
+                _ => WindowMaterialPalette.ToUiColor(spec.ContentBackground)
+            };
+            paneBg = WindowMaterialPalette.ToUiColor(spec.PaneBackground);
+            contentBorder = WindowMaterialPalette.ToUiColor(spec.ContentBorder);
         }
 
         UpdateNavResourceBrush(navView.Resources, "NavigationViewContentBackground", contentBg, animate);

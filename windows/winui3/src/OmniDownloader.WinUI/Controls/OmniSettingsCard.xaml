@@ -5,7 +5,7 @@
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
 
     <UserControl.Resources>
-        <!-- 纯 ThemeResource ControlTemplate：完整跟随父级 RequestedTheme / ActualTheme，避免 C# 取错全局画刷或离开后卡住高亮 -->
+        <!-- 纯 ThemeResource ControlTemplate：完整跟随四层卡片层级与交互态色板，禁止通过整卡 Opacity 导致文字图标发虚 -->
         <Style x:Key="OmniClickCardButtonStyle" TargetType="Button">
             <Setter Property="Background" Value="{ThemeResource OmniCardSurfaceBrush}" />
             <Setter Property="BorderBrush" Value="{ThemeResource OmniCardBorderBrush}" />
@@ -16,6 +16,7 @@
             <Setter Property="VerticalAlignment" Value="Stretch" />
             <Setter Property="HorizontalContentAlignment" Value="Stretch" />
             <Setter Property="VerticalContentAlignment" Value="Stretch" />
+            <Setter Property="locui:Motion.PressFeedback" Value="True" />
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="Button">
@@ -35,23 +36,31 @@
                                     <VisualState x:Name="PointerOver">
                                         <Storyboard>
                                             <ObjectAnimationUsingKeyFrames Storyboard.TargetName="CardSurface" Storyboard.TargetProperty="Background">
-                                                <DiscreteObjectKeyFrame KeyTime="0" Value="{ThemeResource ControlFillColorSecondaryBrush}" />
+                                                <DiscreteObjectKeyFrame KeyTime="0" Value="{ThemeResource OmniCardHoverBrush}" />
                                             </ObjectAnimationUsingKeyFrames>
                                             <ObjectAnimationUsingKeyFrames Storyboard.TargetName="CardSurface" Storyboard.TargetProperty="BorderBrush">
-                                                <DiscreteObjectKeyFrame KeyTime="0" Value="{ThemeResource ControlStrokeColorSecondaryBrush}" />
+                                                <DiscreteObjectKeyFrame KeyTime="0" Value="{ThemeResource OmniCardHoverBorderBrush}" />
                                             </ObjectAnimationUsingKeyFrames>
                                         </Storyboard>
                                     </VisualState>
                                     <VisualState x:Name="Pressed">
                                         <Storyboard>
                                             <ObjectAnimationUsingKeyFrames Storyboard.TargetName="CardSurface" Storyboard.TargetProperty="Background">
-                                                <DiscreteObjectKeyFrame KeyTime="0" Value="{ThemeResource ControlFillColorTertiaryBrush}" />
+                                                <DiscreteObjectKeyFrame KeyTime="0" Value="{ThemeResource OmniCardPressedBrush}" />
+                                            </ObjectAnimationUsingKeyFrames>
+                                            <ObjectAnimationUsingKeyFrames Storyboard.TargetName="CardSurface" Storyboard.TargetProperty="BorderBrush">
+                                                <DiscreteObjectKeyFrame KeyTime="0" Value="{ThemeResource OmniCardHoverBorderBrush}" />
                                             </ObjectAnimationUsingKeyFrames>
                                         </Storyboard>
                                     </VisualState>
                                     <VisualState x:Name="Disabled">
                                         <Storyboard>
-                                            <DoubleAnimation Storyboard.TargetName="CardSurface" Storyboard.TargetProperty="Opacity" To="0.5" Duration="0:0:0.12" />
+                                            <ObjectAnimationUsingKeyFrames Storyboard.TargetName="CardSurface" Storyboard.TargetProperty="Background">
+                                                <DiscreteObjectKeyFrame KeyTime="0" Value="{ThemeResource OmniCardInnerSurfaceBrush}" />
+                                            </ObjectAnimationUsingKeyFrames>
+                                            <ObjectAnimationUsingKeyFrames Storyboard.TargetName="CardSurface" Storyboard.TargetProperty="BorderBrush">
+                                                <DiscreteObjectKeyFrame KeyTime="0" Value="{ThemeResource OmniCardInnerBorderBrush}" />
+                                            </ObjectAnimationUsingKeyFrames>
                                         </Storyboard>
                                     </VisualState>
                                 </VisualStateGroup>

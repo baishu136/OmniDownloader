@@ -133,6 +133,8 @@ public sealed partial class RulesPage : Page
 
     public string FormatDedupSummary(int count) => AppServices.Current.Loc.T("跨入口去重索引中当前记录共 %d 条（自动屏蔽重复触发）", count);
 
+    private string _lastSectionTag = "rules";
+
     private void RulesSectionBar_SelectionChanged(SelectorBar sender, SelectorBarSelectionChangedEventArgs args)
     {
         var tag = (sender.SelectedItem as SelectorBarItem)?.Tag as string ?? "rules";
@@ -140,6 +142,17 @@ public sealed partial class RulesPage : Page
         PanelTest.Visibility = tag == "test" ? Visibility.Visible : Visibility.Collapsed;
         PanelLogs.Visibility = tag == "logs" ? Visibility.Visible : Visibility.Collapsed;
         if (tag == "logs") _ = Vm.LoadOverviewAsync();
+        if (!string.Equals(_lastSectionTag, tag, StringComparison.Ordinal))
+        {
+            _lastSectionTag = tag;
+            UIElement target = tag switch
+            {
+                "test" => PanelTest,
+                "logs" => PanelLogs,
+                _ => PanelRules
+            };
+            NativeShellHelper.PlayFadeIn(target, durationMs: Core.Services.MotionProfile.Panel, fromOffsetX: Core.Services.MotionProfile.EntryDistance);
+        }
     }
 
     private void NewRuleScroll_Click(object sender, RoutedEventArgs e)

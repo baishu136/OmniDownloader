@@ -100,7 +100,10 @@ public sealed partial class FormatSelectorPanel : UserControl
             _isClosed = false;
             _services.Loc.LanguageChanged -= OnLanguageChanged;
             _services.Loc.LanguageChanged += OnLanguageChanged;
+            _services.MainVm.RulesVm.RulesCatalogUpdated -= OnRulesCatalogUpdated;
+            _services.MainVm.RulesVm.RulesCatalogUpdated += OnRulesCatalogUpdated;
             Localized.RefreshTree(this);
+            SyncCollectionRuleSelection();
             ApplyResponsiveLayout(ActualWidth);
             if (needsRenderOnLoad)
             {
@@ -111,6 +114,7 @@ public sealed partial class FormatSelectorPanel : UserControl
         Unloaded += (_, _) =>
         {
             _services.Loc.LanguageChanged -= OnLanguageChanged;
+            _services.MainVm.RulesVm.RulesCatalogUpdated -= OnRulesCatalogUpdated;
             _isClosed = true;
             needsRenderOnLoad = true;
             _thumbCts?.Cancel();
@@ -120,6 +124,34 @@ public sealed partial class FormatSelectorPanel : UserControl
         };
 
         RenderMetadata();
+    }
+
+    private void OnRulesCatalogUpdated(object? sender, EventArgs e) => SyncCollectionRuleSelection();
+
+    private void SyncCollectionRuleSelection()
+    {
+        if (CollectionRuleCombo is null) return;
+        var choices = _services.MainVm.RulesVm.QuickRuleChoices;
+        if (choices.Count == 0) return;
+        var current = CollectionRuleCombo.SelectedItem as RuleSelectorChoice;
+        var idx = -1;
+        if (current is not null)
+        {
+            for (var i = 0; i < choices.Count; i++)
+            {
+                if (string.Equals(choices[i].Mode, current.Mode, StringComparison.Ordinal) &&
+                    string.Equals(choices[i].RuleId, current.RuleId, StringComparison.Ordinal))
+                {
+                    idx = i;
+                    break;
+                }
+            }
+        }
+        if (idx < 0) idx = 0;
+        if (CollectionRuleCombo.SelectedIndex != idx)
+        {
+            CollectionRuleCombo.SelectedIndex = idx;
+        }
     }
 
     private static void SelectComboByTag(ComboBox combo, string tag, int fallbackIndex = 0)
