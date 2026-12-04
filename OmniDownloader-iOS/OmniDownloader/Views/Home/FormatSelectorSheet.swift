@@ -42,7 +42,7 @@ import SwiftUI
                         VStack(alignment:.leading,spacing:10){Text(L("视频画质")).font(.headline)
                             Button{selectedFormat=""}label:{qualityRow(L("自适应最高画质 (推荐)"),detail:"",selected:selectedFormat.isEmpty)}.buttonStyle(OmniPressStyle())
                             ForEach(metadata.availableVideoFormats){format in
-                                let isHdr=!(format.dynamicRange ?? "").isEmpty && format.dynamicRange?.uppercased() != "SDR"
+                                let isHdr = !(format.dynamicRange ?? "").isEmpty && format.dynamicRange?.uppercased() != "SDR"
                                 Button{selectedFormat=format.formatId}label:{qualityRow(format.resolutionLabel,detail:[format.fps>0 ? "\(format.fps)fps":"",format.vcodec ?? "",format.dynamicRange ?? "",format.approximateSize].filter{!$0.isEmpty}.joined(separator:" · "),selected:selectedFormat==format.formatId,isHdr:isHdr)}.buttonStyle(OmniPressStyle())
                             }
                         }
