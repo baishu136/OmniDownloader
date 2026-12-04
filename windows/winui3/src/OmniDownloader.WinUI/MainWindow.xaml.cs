@@ -39,6 +39,7 @@ public sealed partial class MainWindow : Window
     private TrayIconManager? _trayIcon;
     private ClipboardWatcherService? _clipboardWatcher;
     private BorderlessWindowChromeHelper? _win10ChromeHelper;
+    private WindowMoveSession? _moveSession;
     private bool _allowNoticeClose;
     private long _noticeVisibilityToken;
     private bool _startupPlayed;
@@ -80,6 +81,7 @@ public sealed partial class MainWindow : Window
             Win10CaptionButtonsPanel.Visibility = Visibility.Visible;
             AppTitleBar.Padding = new Thickness(14, 0, 0, 0);
         }
+        try { _moveSession = new WindowMoveSession(this); } catch { }
         var titleLogo = Path.Combine(AppContext.BaseDirectory, "Assets", "logo.png");
         if (File.Exists(titleLogo))
         {
@@ -404,6 +406,10 @@ public sealed partial class MainWindow : Window
         _clipboardWatcher = null;
         _trayIcon?.Dispose();
         _trayIcon = null;
+        _moveSession?.Dispose();
+        _moveSession = null;
+        _win10ChromeHelper?.Dispose();
+        _win10ChromeHelper = null;
         Vm.PrepareShutdown();
     }
 
@@ -508,6 +514,7 @@ public sealed partial class MainWindow : Window
         if (_win10ChromeHelper is not null)
         {
             AppTitleBar.Padding = compact ? new Thickness(12, 0, 0, 0) : new Thickness(14, 0, 0, 0);
+            _win10ChromeHelper.RefreshHitRegions();
             ScheduleNavPillUpdate(animate: false);
             return;
         }
@@ -790,6 +797,7 @@ public sealed partial class MainWindow : Window
             TitleMiniBadge.Visibility = Visibility.Collapsed;
             TitleBadge.Visibility = (RootGrid.ActualWidth < 580) ? Visibility.Collapsed : Visibility.Visible;
             ToolTipService.SetToolTip(TitleMiniModeBtn, loc.T("进入小窗模式"));
+            _win10ChromeHelper?.RefreshHitRegions();
         }
     }
 

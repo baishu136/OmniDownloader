@@ -63,6 +63,12 @@ public partial class App : Application
     {
         Motion.Initialize(Microsoft.UI.Dispatching.DispatcherQueue.GetForCurrentThread());
 #if PERFORMANCE_PROBE
+        var dragProbeOutput = Environment.GetEnvironmentVariable("OMNI_DRAG_PROBE_OUTPUT");
+        if (!string.IsNullOrWhiteSpace(dragProbeOutput))
+        {
+            Diagnostics.DragStabilityProbe.Start(dragProbeOutput);
+            return;
+        }
         var uiQaOutput = Environment.GetEnvironmentVariable("OMNI_UI_QA_OUTPUT");
         if (!string.IsNullOrWhiteSpace(uiQaOutput))
         {

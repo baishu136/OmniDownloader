@@ -452,6 +452,17 @@ public static class Motion
         }
     }
 
+    internal static void SetWindowDragging(object window, bool dragging)
+    {
+        if (window is null) return;
+        Coordinator.SetWindowDragging(window, dragging);
+    }
+
+    internal static bool IsWindowDragging(object window) =>
+        window is not null && Coordinator.IsWindowDragging(window);
+
+    internal static bool IsAnyWindowDragging => Coordinator.IsAnyWindowDragging;
+
     private static void SettleActive()
     {
         Target[] targets;

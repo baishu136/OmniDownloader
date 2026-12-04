@@ -63,6 +63,17 @@ public static class GlassScene
             RefreshCapturePermission();
         };
     }
+    internal static void SetWindowDragging(IntPtr handle, bool dragging)
+    {
+        if (handle == IntPtr.Zero) return;
+        foreach (var weak in ActiveScenes)
+        {
+            if (weak.TryGetTarget(out var scene) && scene.Handle == handle)
+            {
+                scene.SetDragging(dragging);
+            }
+        }
+    }
     internal static void NotifyWallpaperChanged()
     {
         if(System.Diagnostics.Stopwatch.GetElapsedTime(_wallpaperNotice).TotalMilliseconds<100)return;
@@ -131,13 +142,19 @@ public static class GlassScene
         private SpriteVisual? _sprite;
         private PixelShaderEffect? _shader;
         private CanvasRenderTarget? _wallpaper;
-        private bool _enabled,_queued,_closed,_loadingWallpaper,_wallpaperAttempted,_syncQueued;
-        private (bool Dark,bool Authorized,int Width,int Height,double Scale,int X,int Y,string Monitors)? _cacheKey,_expectedCacheKey;
+        private Microsoft.UI.Dispatching.DispatcherQueueTimer? _movePaceTimer;
+        private bool _enabled,_queued,_closed,_loadingWallpaper,_wallpaperAttempted,_syncQueued,_dragging,_deferredMoveDrawPending;
+        private (bool Dark,bool Authorized,int Width,int Height,double Scale,string Monitors)? _cacheKey,_expectedCacheKey;
         private string? _environment;
         private int _version,_pixelWidth,_pixelHeight;
         private bool _hasRenderedFrame,_animateReveal,_dark;
+        private double _lastShaderScale;
+        private bool? _lastShaderDark;
+        private long _lastDrawTicks;
+        private double _lastDrawCostMs;
         private long _presentedSource;
         private long _tracedFrames;
+        internal IntPtr Handle => _handle;
         internal void TraceState() => WindowMaterialTrace.Mark(_handle,"scene-focus-state",
             $"enabled={_enabled}:visible={Visible}:frame={_hasRenderedFrame}:host={_root.Children.Contains(_host)}:{_host.Visibility}:surface={_brush?.Surface is not null}:visual={ElementCompositionPreview.GetElementChildVisual(_host) is not null}:sources={_sources.Count}:frames={_tracedFrames}");
         private HalftoneRenderProfile Profile => HalftoneRenderProfile.ForTheme(_dark);
@@ -209,9 +226,24 @@ public static class GlassScene
                 _root.Children.Remove(_host);ReleaseGraphics();
             });
         }
+        internal void SetDragging(bool dragging)
+        {
+            if (_dragging == dragging) return;
+            _dragging = dragging;
+            if (!dragging)
+            {
+                _movePaceTimer?.Stop();
+                if (_deferredMoveDrawPending && _enabled && !_closed && Visible)
+                {
+                    _deferredMoveDrawPending = false;
+                    Queue(fromMove: false, forceImmediate: true);
+                }
+            }
+        }
         internal void SynchronizeSources()
         {
             if(_closed||!_enabled||!Visible){DetachSources();return;}
+            DesktopBackgroundSource.InvalidateExclusionCache();
             var environment=GlassEnvironment.FallbackReason;
             if(_environment!=environment){DetachSources();_environment=environment;}
             var monitors=DesktopBackgroundSource.MonitorsFor(_handle);
@@ -219,8 +251,9 @@ public static class GlassScene
             ValidateCache();
             foreach(var old in _sources.Keys.Where(monitor=>!monitors.Contains(monitor)||!_sources[monitor].IsCurrentDisplay).ToArray()){_sources[old].Unsubscribe(_handle);_sources.Remove(old);}
             foreach(var monitor in monitors)
-                if(!_sources.ContainsKey(monitor))_sources[monitor]=DesktopBackgroundSource.Subscribe(_handle,monitor,_root.DispatcherQueue,Queue);
+                if(!_sources.ContainsKey(monitor))_sources[monitor]=DesktopBackgroundSource.Subscribe(_handle,monitor,_root.DispatcherQueue,OnSourceFrameReady);
         }
+        private void OnSourceFrameReady() => Queue(fromMove: false, forceImmediate: false);
         internal void DetachSources()
         {
             foreach(var source in _sources.Values)source.Unsubscribe(_handle);
@@ -235,9 +268,29 @@ public static class GlassScene
             foreach(var monitor in failed){_sources[monitor].Unsubscribe(_handle);_sources.Remove(monitor);}
             return failed.Length!=0;
         }
+        private bool TryHandlePureMoveFastPath()
+        {
+            if (!string.Equals(_environment, GlassEnvironment.FallbackReason, StringComparison.Ordinal)) return false;
+            if (_sources.Count != 1) return false;
+            DesktopBackgroundSource? single = null;
+            foreach (var src in _sources.Values) { single = src; break; }
+            if (single is null || !single.IsCurrentDisplay) return false;
+
+            var client = DesktopBackgroundSource.ClientBounds(_handle);
+            var clientPx = new PixelRect(client.Left, client.Top, client.Right, client.Bottom);
+            var monitorPx = new PixelRect(single.Bounds.Left, single.Bounds.Top, single.Bounds.Right, single.Bounds.Bottom);
+            return WindowDragGeometry.IsContainedWithinRect(clientPx, monitorPx);
+        }
         private void WindowChanged(AppWindow window,AppWindowChangedEventArgs args)
         {
             if(!_enabled)return;
+            if(!args.DidPositionChange && !args.DidSizeChange && !args.DidVisibilityChange && !args.DidPresenterChange)return;
+            if(args.DidPositionChange && !args.DidSizeChange && !args.DidVisibilityChange && !args.DidPresenterChange && Visible && TryHandlePureMoveFastPath())
+            {
+                // 纯位置移动且完全处于已缓存单显示器边界内：跳过全屏显示器枚举，直接合并刷新着色器视口原点
+                Queue(fromMove: true);
+                return;
+            }
             WindowMaterialTrace.Mark(_handle,"scene-window-change",Visible?"visible":"suspended");
             QueueSynchronization();
         }
@@ -253,20 +306,32 @@ public static class GlassScene
         }
         private void RootLoaded(object sender,RoutedEventArgs args){if(_enabled)QueueSynchronization();}
         private void SizeChanged(object sender,SizeChangedEventArgs args){if(_enabled)QueueSynchronization();}
-        private (bool Dark,bool Authorized,int Width,int Height,double Scale,int X,int Y,string Monitors) CacheKey(IReadOnlyList<IntPtr> monitors)
+        private (bool Dark,bool Authorized,int Width,int Height,double Scale,string Monitors) CacheKey(IReadOnlyList<IntPtr> monitors)
         {
             var scale=_root.XamlRoot?.RasterizationScale??1;
-            var client=DesktopBackgroundSource.ClientBounds(_handle);
             return(_dark,Services.AppServices.Current.LocalState.Current.HalftoneCaptureAuthorized,
-                (int)Math.Ceiling(_root.ActualWidth*scale),(int)Math.Ceiling(_root.ActualHeight*scale),scale,client.Left,client.Top,DesktopBackgroundSource.DisplayLayoutKey(monitors));
+                (int)Math.Ceiling(_root.ActualWidth*scale),(int)Math.Ceiling(_root.ActualHeight*scale),scale,DesktopBackgroundSource.DisplayLayoutKey(monitors));
         }
         private void ValidateCache()
         {
             if(!_hasRenderedFrame)return;
-            if(_cacheKey==_expectedCacheKey){WindowMaterialTrace.Mark(_handle,"scene-cache-reused");return;}
-            if(_cacheKey is {} old&&_expectedCacheKey is {} current&&old.Dark==current.Dark&&old.Authorized==current.Authorized&&old.Monitors==current.Monitors&&_sources.Values.Any(source=>source.Image is not null))return;
-            // Theme/size/DPI/display/permission changes invalidate processed
-            // pixels. Keep the opaque theme root, never an old unauthorized view.
+            if(_expectedCacheKey is not {} current)return;
+            if(!current.Authorized && _cacheKey is { Authorized: true })
+            {
+                // 权限从授权撤回为未授权时必须立即清理已渲染捕获内容并退回纯色基底，绝不滞留未授权画面
+                _hasRenderedFrame=false;_cacheKey=null;
+                WindowMaterialTrace.Mark(_handle,"scene-cache-invalidated","unauthorized");
+                Motion.SetVisible(_host,false,0);Motion.Settle(_host);
+                if(_output is not null){using var drawing=CanvasComposition.CreateDrawingSession(_output);drawing.Clear(Paper);}
+                return;
+            }
+            if(_cacheKey==current){WindowMaterialTrace.Mark(_handle,"scene-cache-reused");return;}
+            var hasPixelSource=_sources.Values.Any(source=>source.Image is not null)||_wallpaper is not null;
+            if(_cacheKey is {} old&&old.Dark==current.Dark&&old.Authorized==current.Authorized&&hasPixelSource)
+            {
+                // 跨显示器边缘、纯位移或分辨率渐变期间只要仍有有效像素或壁纸回退，绝不先清屏闪烁
+                return;
+            }
             _hasRenderedFrame=false;_cacheKey=null;
             WindowMaterialTrace.Mark(_handle,"scene-cache-invalidated");
             Motion.SetVisible(_host,false,0);Motion.Settle(_host);
@@ -282,9 +347,42 @@ public static class GlassScene
                 if(_enabled&&_sources.Values.Any(source=>source.Image is null))Queue();
             });
         }
-        internal void Queue()
+        internal void Queue() => Queue(fromMove: false, forceImmediate: false);
+        internal void Queue(bool fromMove, bool forceImmediate = false)
         {
-            if(!_enabled||_closed||_queued||!_root.IsLoaded||!Visible)return;
+            if(!_enabled||_closed||!_root.IsLoaded||!Visible)return;
+            if(fromMove && !forceImmediate && _lastDrawTicks != 0)
+            {
+                // 根据上次着色器实际耗时自适应拖拽重绘间隔，合并高频中间位置且优先响应最新位置
+                var minIntervalMs = _lastDrawCostMs > 16 ? 33.0 : _lastDrawCostMs > 8 ? 22.0 : 16.0;
+                var elapsedMs = System.Diagnostics.Stopwatch.GetElapsedTime(_lastDrawTicks).TotalMilliseconds;
+                if(elapsedMs < minIntervalMs)
+                {
+                    _deferredMoveDrawPending = true;
+                    var timer = _movePaceTimer;
+                    if(timer is null)
+                    {
+                        timer = _root.DispatcherQueue.CreateTimer();
+                        timer.IsRepeating = false;
+                        timer.Tick += (_, _) =>
+                        {
+                            if(_closed||!_enabled||!Visible||!_deferredMoveDrawPending)return;
+                            _deferredMoveDrawPending = false;
+                            Queue(fromMove: false, forceImmediate: true);
+                        };
+                        _movePaceTimer = timer;
+                    }
+                    var waitMs = Math.Clamp((int)Math.Ceiling(minIntervalMs - elapsedMs), 4, 35);
+                    if(!timer.IsRunning)
+                    {
+                        timer.Interval = TimeSpan.FromMilliseconds(waitMs);
+                        timer.Start();
+                    }
+                    return;
+                }
+            }
+            if(_queued)return;
+            _deferredMoveDrawPending = false;
             _queued=true;
             _root.DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low,()=>
             {
@@ -329,6 +427,7 @@ public static class GlassScene
         }
         private void Draw()
         {
+            var drawStarted = System.Diagnostics.Stopwatch.GetTimestamp();
             var width=_root.ActualWidth;var height=_root.ActualHeight;var scale=_root.XamlRoot?.RasterizationScale??1;
             if(width<2||height<2)return;
             if(_hasRenderedFrame&&_cacheKey==_expectedCacheKey&&_sources.Values.Any(source=>source.FailureReason is "capture_exclusion_failed" or "capture_gpu_busy"))
@@ -390,10 +489,15 @@ public static class GlassScene
                 _shader!.Source1=image;
                 _shader.Properties["SampleMap"]=new Vector4(client.Left-bounds.Left,client.Top-bounds.Top,sx,sy);
                 _shader.Properties["DesktopOrigin"]=new Vector2(client.Left,client.Top);
-                _shader.Properties["DotGeometry"]=new Vector4(HalftoneRenderProfile.PitchDip*(float)scale,HalftoneRenderProfile.MaximumDiameterDip*(float)scale/2,HalftoneRenderProfile.LuminanceExponent,HalftoneRenderProfile.AntialiasPixels);
-                var profile=Profile;
-                _shader.Properties["GrayPalette"]=new Vector4(profile.Background/255f,profile.ShadowDot/255f,profile.HighlightDot/255f,profile.MaskOpacity);
-                _shader.Properties["MaskGray"]=profile.MaskGray;
+                if (Math.Abs(_lastShaderScale - scale) > 0.001 || _lastShaderDark != _dark)
+                {
+                    _lastShaderScale = scale;
+                    _lastShaderDark = _dark;
+                    _shader.Properties["DotGeometry"]=new Vector4(HalftoneRenderProfile.PitchDip*(float)scale,HalftoneRenderProfile.MaximumDiameterDip*(float)scale/2,HalftoneRenderProfile.LuminanceExponent,HalftoneRenderProfile.AntialiasPixels);
+                    var profile=Profile;
+                    _shader.Properties["GrayPalette"]=new Vector4(profile.Background/255f,profile.ShadowDot/255f,profile.HighlightDot/255f,profile.MaskOpacity);
+                    _shader.Properties["MaskGray"]=profile.MaskGray;
+                }
                 drawing.DrawImage(_shader,region,region);
                 rendered=true;
                 if(_presentedSource!=source.InstanceId)
@@ -415,6 +519,8 @@ public static class GlassScene
             if(rendered)
             {
                 _cacheKey=_expectedCacheKey;
+                _lastDrawTicks = System.Diagnostics.Stopwatch.GetTimestamp();
+                _lastDrawCostMs = System.Diagnostics.Stopwatch.GetElapsedTime(drawStarted, _lastDrawTicks).TotalMilliseconds;
                 if(WindowMaterialTrace.Log.IsEnabled())++_tracedFrames;
             }
         }
@@ -432,8 +538,9 @@ public static class GlassScene
             _validationOutput?.Dispose();_validationOutput=null;
 #endif
             ElementCompositionPreview.SetElementChildVisual(_host,null);
+            _movePaceTimer?.Stop(); _movePaceTimer=null; _deferredMoveDrawPending=false;
             _shader?.Dispose();_shader=null;_wallpaper?.Dispose();_wallpaper=null;_wallpaperAttempted=false;
-            _hasRenderedFrame=false;_cacheKey=null;
+            _hasRenderedFrame=false;_cacheKey=null;_lastShaderScale=0;_lastShaderDark=null;
             _brush?.Dispose();_brush=null;_sprite?.Dispose();_sprite=null;_output?.Dispose();_output=null;_graphics?.Dispose();_graphics=null;
         }
         public void Dispose()

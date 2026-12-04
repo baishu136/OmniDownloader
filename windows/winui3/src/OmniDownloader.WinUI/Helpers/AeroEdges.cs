@@ -29,6 +29,9 @@ internal static class AeroEdges
         private readonly SolidColorBrush _brush = new();
         private Border? _border;
         private bool _enabled, _dark, _active = true;
+        private bool? _lastMaximized;
+        private double _lastScale;
+        private Color? _lastColor;
         internal WindowOutline(Window window, Grid root)
         {
             _window = window; _root = root;
@@ -41,7 +44,11 @@ internal static class AeroEdges
             if (!enabled)
             {
                 if (_border is not null) _root.Children.Remove(_border);
-                _border = null; return;
+                _border = null;
+                _lastMaximized = null;
+                _lastScale = 0;
+                _lastColor = null;
+                return;
             }
             if (_border is null)
             {
@@ -56,14 +63,25 @@ internal static class AeroEdges
         private void Update(bool animate)
         {
             if (_border is null) return;
+            var scale = Math.Max(1.0, _root.XamlRoot?.RasterizationScale ?? NativeShellHelper.WindowScale(_window));
             var area = DisplayArea.GetFromWindowId(_window.AppWindow.Id, DisplayAreaFallback.Nearest).WorkArea;
             var position = _window.AppWindow.Position; var size = _window.AppWindow.Size;
             var maximized = _window.AppWindow.Presenter is OverlappedPresenter { State: OverlappedPresenterState.Maximized } ||
                 position.X == area.X && position.Y == area.Y && size.Width >= area.Width && size.Height >= area.Height;
-            var thickness = new Thickness(maximized ? 0 : 1 / Math.Max(1, _root.XamlRoot?.RasterizationScale ?? NativeShellHelper.WindowScale(_window)));
-            if (!_border.BorderThickness.Equals(thickness)) _border.BorderThickness = thickness;
+            if (_lastMaximized != maximized || Math.Abs(_lastScale - scale) > 0.01)
+            {
+                _lastMaximized = maximized;
+                _lastScale = scale;
+                var thickness = new Thickness(maximized ? 0 : 1 / scale);
+                if (!_border.BorderThickness.Equals(thickness)) _border.BorderThickness = thickness;
+            }
             var channel = _dark ? (byte)82 : (byte)160;
-            Motion.AnimateColor(_brush, Color.FromArgb(_active ? (byte)160 : (byte)80, channel, channel, channel), animate);
+            var targetColor = Color.FromArgb(_active ? (byte)160 : (byte)80, channel, channel, channel);
+            if (_lastColor != targetColor)
+            {
+                _lastColor = targetColor;
+                Motion.AnimateColor(_brush, targetColor, animate);
+            }
         }
         private void Activated(object sender, WindowActivatedEventArgs args)
         {
@@ -71,7 +89,22 @@ internal static class AeroEdges
             if (_enabled) Update(false);
         }
         private void Changed(AppWindow sender, AppWindowChangedEventArgs args)
-        { if (_enabled && (args.DidSizeChange || args.DidPositionChange || args.DidPresenterChange)) Update(false); }
+        {
+            if (!_enabled) return;
+            if (args.DidSizeChange || args.DidPresenterChange)
+            {
+                Update(false);
+                return;
+            }
+            if (args.DidPositionChange)
+            {
+                var scale = Math.Max(1.0, _root.XamlRoot?.RasterizationScale ?? NativeShellHelper.WindowScale(_window));
+                if (_lastMaximized == true || Math.Abs(scale - _lastScale) > 0.01)
+                {
+                    Update(false);
+                }
+            }
+        }
         private void SizeChanged(object sender, SizeChangedEventArgs args) { if (_enabled) Update(false); }
         private void Closed(object sender, WindowEventArgs args)
         {

@@ -401,7 +401,9 @@ public static partial class NativeShellHelper
 
         if (useWin10Borderless)
         {
-            return new BorderlessWindowChromeHelper(window, titleBarDragRegion, win10ResizeLayer!, onMaximizedChanged);
+            var chrome = new BorderlessWindowChromeHelper(window, titleBarDragRegion, win10ResizeLayer!, onMaximizedChanged);
+            chrome.UseNativeMove = true;
+            return chrome;
         }
 
         if (AppWindowTitleBar.IsCustomizationSupported())
@@ -1860,7 +1862,7 @@ public static partial class NativeShellHelper
             var targetW = (int)Math.Round(dipWidth * scale);
             var targetH = (int)Math.Round(dipHeight * scale);
 
-            var display = DisplayArea.GetFromWindowId(window.AppWindow.Id, DisplayAreaFallback.Primary);
+            var display = DisplayArea.GetFromWindowId(window.AppWindow.Id, DisplayAreaFallback.Nearest);
             var work = display.WorkArea;
             targetW = Math.Clamp(targetW, (int)Math.Round(340 * scale), Math.Max(420, work.Width - 32));
             targetH = Math.Clamp(targetH, (int)Math.Round(420 * scale), Math.Max(420, work.Height - 32));

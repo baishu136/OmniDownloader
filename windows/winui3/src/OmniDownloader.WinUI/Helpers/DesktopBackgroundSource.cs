@@ -41,7 +41,9 @@ internal sealed class DesktopBackgroundSource : IDisposable
     private static long _nextInstance;
     internal long InstanceId {get;}=++_nextInstance;
     private static readonly Dictionary<IntPtr,uint> Excluded=new();
+    private static readonly List<IntPtr> StaleExcludedBuffer=new(8);
     private static long _exclusionsChanged;
+    private static long _lastFullExclusionScan;
     // Created/accessed only on the app dispatcher, never from FrameArrived.
     internal static CanvasDevice Device => _device ??= CreateDevice();
     private static CanvasDevice? _device;
@@ -103,6 +105,8 @@ internal sealed class DesktopBackgroundSource : IDisposable
     private int _width,_height;
     private int _imageWidth,_imageHeight,_preferredWidth=1024,_pressureFrames,_spareFrames;
     private bool _needsInitialFrame=true;
+    private readonly List<uint> _regionsBuffer=new(32);
+    private uint[] _regionsArray=Array.Empty<uint>();
     internal Rect Bounds {get;private set;}
     internal bool IsCurrentDisplay
     {
@@ -197,21 +201,69 @@ internal sealed class DesktopBackgroundSource : IDisposable
         }
         finally{if(item!=IntPtr.Zero)Marshal.Release(item);if(factory!=IntPtr.Zero)Marshal.Release(factory);WindowsDeleteString(text);}
     }
-    private static bool ExcludeOwnWindows()
+    internal static void InvalidateExclusionCache() => Interlocked.Exchange(ref _lastFullExclusionScan, 0);
+
+    private static bool ExcludeOwnWindows(bool forceFullScan = false)
     {
-        var success=true;
-        foreach(var window in Excluded.Keys.ToArray())
-        {GetWindowThreadProcessId(window,out var owner);if(owner!=(uint)Environment.ProcessId)Excluded.Remove(window);}
-        EnumWindows((window,_)=>
+        var success = true;
+        StaleExcludedBuffer.Clear();
+        foreach (var window in Excluded.Keys)
         {
-            GetWindowThreadProcessId(window,out var process);
-            if(process!=(uint)Environment.ProcessId||!IsWindowVisible(window))return true;
-            if(Excluded.ContainsKey(window)&&GetWindowDisplayAffinity(window,out var current)&&current==0x11)return true;
-            if(!GetWindowDisplayAffinity(window,out var original)){TraceExclusionFailure(window,"read",Marshal.GetLastWin32Error());success=false;return true;}
-            if(SetWindowDisplayAffinity(window,0x11)){Excluded[window]=original;_exclusionsChanged=Stopwatch.GetTimestamp();}
-            else {TraceExclusionFailure(window,"set",Marshal.GetLastWin32Error());success=false;}
+            GetWindowThreadProcessId(window, out var owner);
+            if (owner != (uint)Environment.ProcessId || !IsWindowVisible(window))
+            {
+                StaleExcludedBuffer.Add(window);
+            }
+            else if (!GetWindowDisplayAffinity(window, out var current))
+            {
+                TraceExclusionFailure(window, "read", Marshal.GetLastWin32Error());
+                success = false;
+            }
+            else if (current != 0x11)
+            {
+                if (SetWindowDisplayAffinity(window, 0x11))
+                {
+                    _exclusionsChanged = Stopwatch.GetTimestamp();
+                }
+                else
+                {
+                    TraceExclusionFailure(window, "set", Marshal.GetLastWin32Error());
+                    success = false;
+                }
+            }
+        }
+        foreach (var stale in StaleExcludedBuffer) Excluded.Remove(stale);
+
+        var lastScan = Interlocked.Read(ref _lastFullExclusionScan);
+        if (!forceFullScan && Excluded.Count > 0 && lastScan != 0 && Stopwatch.GetElapsedTime(lastScan).TotalMilliseconds < 1500)
+        {
+            return success;
+        }
+
+        EnumWindows((window, _) =>
+        {
+            GetWindowThreadProcessId(window, out var process);
+            if (process != (uint)Environment.ProcessId || !IsWindowVisible(window)) return true;
+            if (Excluded.ContainsKey(window) && GetWindowDisplayAffinity(window, out var current) && current == 0x11) return true;
+            if (!GetWindowDisplayAffinity(window, out var original))
+            {
+                TraceExclusionFailure(window, "read", Marshal.GetLastWin32Error());
+                success = false;
+                return true;
+            }
+            if (SetWindowDisplayAffinity(window, 0x11))
+            {
+                Excluded[window] = original;
+                _exclusionsChanged = Stopwatch.GetTimestamp();
+            }
+            else
+            {
+                TraceExclusionFailure(window, "set", Marshal.GetLastWin32Error());
+                success = false;
+            }
             return true;
-        },IntPtr.Zero);
+        }, IntPtr.Zero);
+        Interlocked.Exchange(ref _lastFullExclusionScan, Stopwatch.GetTimestamp());
         return success;
     }
     private static void TraceExclusionFailure(IntPtr window,string operation,int error)
@@ -233,12 +285,12 @@ internal sealed class DesktopBackgroundSource : IDisposable
                 throw new NotSupportedException("capture_environment_restricted");
             if(!OperatingSystem.IsWindowsVersionAtLeast(10,0,19041)||!GraphicsCaptureSession.IsSupported())
                 throw new NotSupportedException("capture_not_supported");
-            if(!ExcludeOwnWindows())throw new NotSupportedException("capture_exclusion_failed");
+            if(!ExcludeOwnWindows(forceFullScan: true))throw new NotSupportedException("capture_exclusion_failed");
             // Let DWM commit exclusions before receiving any source frame.
             // This overlaps normal UI operation and never delays showing it.
             await Task.Delay(300);
             if(_disposed||_stopped)return;
-            if(!ExcludeOwnWindows())throw new NotSupportedException("capture_exclusion_failed");
+            if(!ExcludeOwnWindows(forceFullScan: true))throw new NotSupportedException("capture_exclusion_failed");
             var captureVersion=++_captureVersion;
             var captureDevice=Device.As<Windows.Graphics.DirectX.Direct3D11.IDirect3DDevice>().AsAgile();
             var starting=Task.Run(()=>
@@ -294,13 +346,27 @@ internal sealed class DesktopBackgroundSource : IDisposable
             return;
         }
         if(frame is null)return;
-        var accepted=false;
+        var enqueueNew=false;
+        Direct3D11CaptureFrame? superseded=null;
         lock(_frameGate)
         {
-            if(!_disposed&&!_stopped&&version==_captureVersion&&_queued==0&&Stopwatch.GetElapsedTime(Interlocked.Read(ref _lastFrame)).TotalMilliseconds>=_interval)
-            {_queued=1;_pendingFrame=frame;accepted=true;}
+            if(!_disposed&&!_stopped&&version==_captureVersion)
+            {
+                if(_queued==0&&Stopwatch.GetElapsedTime(Interlocked.Read(ref _lastFrame)).TotalMilliseconds>=_interval)
+                {
+                    _queued=1;_pendingFrame=frame;enqueueNew=true;
+                }
+                else if(_queued==1&&!_processing&&_pendingFrame is not null)
+                {
+                    // 调度队列尚待消费时采用“最新帧覆盖旧待处理帧”策略，杜绝拖拽期间处理过期旧帧
+                    superseded=_pendingFrame;
+                    _pendingFrame=frame;
+                    superseded.Dispose();
+                    return;
+                }
+            }
         }
-        if(!accepted){frame.Dispose();return;}
+        if(!enqueueNew){frame.Dispose();return;}
         // Acquire inside FrameArrived, then transfer exactly one owned frame.
         // A native popup must not let the UI race a background queue drainer.
         if(!_dispatcher.TryEnqueue(DispatcherQueuePriority.Low,()=>
@@ -324,7 +390,7 @@ internal sealed class DesktopBackgroundSource : IDisposable
         {
             using(frame)
             {
-                if(!ExcludeOwnWindows())throw new NotSupportedException("capture_exclusion_failed");
+                if(!ExcludeOwnWindows(forceFullScan: false))throw new NotSupportedException("capture_exclusion_failed");
                 if(Stopwatch.GetElapsedTime(_exclusionsChanged).TotalMilliseconds<300)return;
                 if(frame.ContentSize.Width!=Bounds.Right-Bounds.Left||frame.ContentSize.Height!=Bounds.Bottom-Bounds.Top)
                     throw new NotSupportedException("capture_display_changed");
@@ -345,24 +411,26 @@ internal sealed class DesktopBackgroundSource : IDisposable
                     draw.DrawImage(bitmap,new Windows.Foundation.Rect(0,0,_width,_height),new Windows.Foundation.Rect(0,0,frame.ContentSize.Width,frame.ContentSize.Height));
                 }
             } // Return the capture buffer before asynchronously polling a fence.
-            var regions=new List<uint>();
+            _regionsBuffer.Clear();
             var sampleScaleX=_width/(float)(Bounds.Right-Bounds.Left);var sampleScaleY=_height/(float)(Bounds.Bottom-Bounds.Top);
             foreach(var window in _listeners.Keys.Take(8))
             {
                 if(!IsWindowVisible(window)||IsIconic(window))continue;
                 var bounds=ClientBounds(window);
-                regions.Add((uint)Math.Clamp((int)((bounds.Left-Bounds.Left)*sampleScaleX),0,_width));
-                regions.Add((uint)Math.Clamp((int)((bounds.Top-Bounds.Top)*sampleScaleY),0,_height));
-                regions.Add((uint)Math.Clamp((int)Math.Ceiling((bounds.Right-Bounds.Left)*sampleScaleX),0,_width));
-                regions.Add((uint)Math.Clamp((int)Math.Ceiling((bounds.Bottom-Bounds.Top)*sampleScaleY),0,_height));
+                _regionsBuffer.Add((uint)Math.Clamp((int)((bounds.Left-Bounds.Left)*sampleScaleX),0,_width));
+                _regionsBuffer.Add((uint)Math.Clamp((int)((bounds.Top-Bounds.Top)*sampleScaleY),0,_height));
+                _regionsBuffer.Add((uint)Math.Clamp((int)Math.Ceiling((bounds.Right-Bounds.Left)*sampleScaleX),0,_width));
+                _regionsBuffer.Add((uint)Math.Clamp((int)Math.Ceiling((bounds.Bottom-Bounds.Top)*sampleScaleY),0,_height));
             }
-            if(regions.Count==0)return;
-            _difference!.Begin(regions.ToArray());
+            if(_regionsBuffer.Count==0)return;
+            if(_regionsArray.Length!=_regionsBuffer.Count) _regionsArray=new uint[_regionsBuffer.Count];
+            _regionsBuffer.CopyTo(_regionsArray);
+            _difference!.Begin(_regionsArray);
             var changed=false;
             for(var poll=0;!_difference.TryComplete(out changed);poll++)
             {
                 if(_disposed||_stopped||version!=_captureVersion)return;
-                if(poll>=80)
+                if(poll>=50)
                 {
                     // The query can temporarily stall without the capture
                     // session or device being lost. Recreate only this small
@@ -378,7 +446,7 @@ internal sealed class DesktopBackgroundSource : IDisposable
                     _needsInitialFrame=true;
                     return;
                 }
-                await Task.Delay(1);
+                await Task.Delay(poll < 3 ? 1 : 2);
             }
             _comparisonTimeouts=0;
             ProcessedFrames++;

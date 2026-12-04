@@ -67,8 +67,20 @@ public sealed class BorderlessWindowChromeHelper : IDisposable
     private const int GwlExStyle = -20;
     private const uint WsCaptionAndThickFrame = 0x00C40000;
     private const uint WsExWindowEdge = 0x00000100;
+    private const long WsMaximizeBox = 0x00010000L;
+    private const long WsMinimizeBox = 0x00020000L;
+    private const long WsThickFrame = 0x00040000L;
+    private const long WsSysMenu = 0x00080000L;
+    private const long WsCaption = 0x00C00000L;
+    private const uint WmActivate = 0x0006;
+    private const uint WmCancelMode = 0x001F;
+    private const uint WmGetMinMaxInfo = 0x0024;
     private const uint WmNcCalcSize = 0x0083;
     private const uint WmNcDestroy = 0x0082;
+    private const uint WmNcLButtonDblClk = 0x00A3;
+    private const uint WmCaptureChanged = 0x0215;
+    private const uint WmDpiChanged = 0x02E0;
+    private const int HtCaption = 2;
     private const uint SwpNoSize = 0x0001;
     private const uint SwpNoMove = 0x0002;
     private const uint SwpNoZOrder = 0x0004;
@@ -171,6 +183,10 @@ public sealed class BorderlessWindowChromeHelper : IDisposable
     private InputNonClientPointerSource? _nonClientInput;
     private Grid? _resizeLayer;
     private SubclassProcDelegate? _subclassProc;
+    private bool _disposed;
+    private string? _lastHitRegionSignature;
+    private bool _hitRegionRefreshQueued;
+    private double _restoredDpiScale = 1.0;
 
     private bool _isCustomMaximized;
     private RectInt32 _restoredBounds;
@@ -194,13 +210,30 @@ public sealed class BorderlessWindowChromeHelper : IDisposable
             _useNativeMove = value;
             if (value)
             {
-                // SC_SIZE requires WS_THICKFRAME even though WM_NCCALCSIZE
-                // keeps its client surface borderless. Only the mini opts in.
-                var style = GetWindowLongPtr(_hwnd, GwlStyle).ToInt64();
-                SetWindowLongPtr(_hwnd, GwlStyle, new IntPtr(style | 0x00040000L));
-                SetWindowPos(_hwnd, IntPtr.Zero, 0, 0, 0, 0, SwpNoMove | SwpNoSize | SwpNoZOrder | SwpNoActivate | SwpFrameChanged);
+                ApplyNativeMoveWindowStyle();
             }
             if (_resizeLayer is not null) BuildResizeGrips(_resizeLayer);
+        }
+    }
+
+    private void ApplyNativeMoveWindowStyle()
+    {
+        if (_hwnd == IntPtr.Zero || _disposed) return;
+        try
+        {
+            // 原生 SC_MOVE / SC_SIZE / Aero Snap 需要 WS_THICKFRAME、WS_SYSMENU 与可选 WS_MAXIMIZEBOX，
+            // 同时保持无 WS_CAPTION 并由 WM_NCCALCSIZE 保持 0px 无边框外观。
+            var style = GetWindowLongPtr(_hwnd, GwlStyle).ToInt64();
+            var next = (style & ~WsCaption) | WsThickFrame | WsMinimizeBox | WsSysMenu;
+            next = _allowMaximize ? (next | WsMaximizeBox) : (next & ~WsMaximizeBox);
+            if (next != style)
+            {
+                SetWindowLongPtr(_hwnd, GwlStyle, new IntPtr(next));
+                SetWindowPos(_hwnd, IntPtr.Zero, 0, 0, 0, 0, SwpNoMove | SwpNoSize | SwpNoZOrder | SwpNoActivate | SwpFrameChanged);
+            }
+        }
+        catch
+        {
         }
     }
 
@@ -218,12 +251,14 @@ public sealed class BorderlessWindowChromeHelper : IDisposable
         _dragRegion = dragRegion;
         dragRegion.SizeChanged += DragRegionSizeChanged;
         dragRegion.Loaded += DragRegionLoaded;
+        _appWindow.Changed += AppWindowChanged;
         window.Closed += WindowClosed;
 
         ConfigureBorderlessPresenter();
         AttachDragEvents(dragRegion);
         BuildResizeGrips(resizeLayer);
 
+        _restoredDpiScale = _hwnd != IntPtr.Zero ? Math.Max(1.0, GetDpiForWindow(_hwnd) / 96.0) : 1.0;
         _restoredBounds = new RectInt32(
             _appWindow.Position.X,
             _appWindow.Position.Y,
@@ -274,19 +309,90 @@ public sealed class BorderlessWindowChromeHelper : IDisposable
         }
     }
 
+    private bool IsNativeMaximizedNow() =>
+        (_hwnd != IntPtr.Zero && IsZoomed(_hwnd)) ||
+        _appWindow.Presenter is OverlappedPresenter { State: OverlappedPresenterState.Maximized };
+
+    private void AppWindowChanged(AppWindow sender, AppWindowChangedEventArgs args)
+    {
+        if (_disposed) return;
+        // 纯位置移动（DidPositionChange）且未发生尺寸/最大化状态变更时直接跳过，避免热区重建开销
+        if (!args.DidPresenterChange && !args.DidSizeChange) return;
+
+        var maxNow = UseNativeMove && _allowMaximize ? IsNativeMaximizedNow() : _isCustomMaximized;
+        if (maxNow != _isCustomMaximized)
+        {
+            SetMaximizedVisualState(maxNow);
+        }
+        else if (UseNativeMove)
+        {
+            QueueNativeHitRegionsRefresh();
+        }
+    }
+
+    public void RefreshHitRegions()
+    {
+        if (UseNativeMove) QueueNativeHitRegionsRefresh(force: true);
+    }
+
+    private void QueueNativeHitRegionsRefresh(bool force = false)
+    {
+        if (_disposed || !UseNativeMove) return;
+        if (force) _lastHitRegionSignature = null;
+        if (_hitRegionRefreshQueued) return;
+        _hitRegionRefreshQueued = true;
+        if (!_window.DispatcherQueue.TryEnqueue(() =>
+        {
+            _hitRegionRefreshQueued = false;
+            UpdateNativeHitRegions();
+        }))
+        {
+            _hitRegionRefreshQueued = false;
+        }
+    }
+
     private IntPtr BorderlessWindowProc(IntPtr hWnd, uint uMsg, IntPtr wParam, IntPtr lParam, UIntPtr uId, UIntPtr dwRefData)
     {
 #if PERFORMANCE_PROBE
         if (UseNativeMove && uMsg is 0x00A1 or 0x0231 or 0x0232)
             Diagnostics.StartupTrace.Write(_window, $"native-chrome/{uMsg:X}/{wParam}", false, false);
 #endif
-        if (UseNativeMove && uMsg == 0x02e0) _window.DispatcherQueue.TryEnqueue(UpdateNativeHitRegions);
-        if (UseNativeMove && uMsg == 0x0024)
+        if (uMsg is WmCaptureChanged or WmCancelMode || (uMsg == WmActivate && (wParam.ToInt64() & 0xFFFF) == 0))
+        {
+            // 若曾进入指针捕获路径，任何捕获丢失、取消或失焦均安全复位状态
+            EndTitleDrag(_dragRegion);
+            _isResizing = false;
+        }
+        if (UseNativeMove && uMsg == WmDpiChanged)
+        {
+            QueueNativeHitRegionsRefresh(force: true);
+        }
+        if (UseNativeMove && uMsg == WmNcLButtonDblClk && wParam.ToInt64() == HtCaption)
+        {
+            if (_allowMaximize)
+            {
+                _window.DispatcherQueue.TryEnqueue(ToggleMaximizeRestore);
+            }
+            return IntPtr.Zero;
+        }
+        if (UseNativeMove && uMsg == WmGetMinMaxInfo)
         {
             var info = Marshal.PtrToStructure<MinMaxInfo>(lParam);
-            var scale = Math.Max(1, GetDpiForWindow(hWnd) / 96d);
+            var scale = Math.Max(1.0, GetDpiForWindow(hWnd) / 96d);
             info.MinTrackSize.X = (int)Math.Ceiling(_minWindowDipWidth * scale);
             info.MinTrackSize.Y = (int)Math.Ceiling(_minWindowDipHeight * scale);
+            var monitor = MonitorFromWindow(hWnd, MonitorDefaultToNearest);
+            var mi = new MonitorInfo { CbSize = Marshal.SizeOf<MonitorInfo>() };
+            if (monitor != IntPtr.Zero && GetMonitorInfo(monitor, ref mi))
+            {
+                var bounds = OmniDownloader.WinUI.Core.Services.WindowDragGeometry.ComputeMonitorMaxBounds(
+                    new OmniDownloader.WinUI.Core.Services.PixelRect(mi.RcMonitor.Left, mi.RcMonitor.Top, mi.RcMonitor.Right, mi.RcMonitor.Bottom),
+                    new OmniDownloader.WinUI.Core.Services.PixelRect(mi.RcWork.Left, mi.RcWork.Top, mi.RcWork.Right, mi.RcWork.Bottom));
+                info.MaxPosition.X = bounds.MaxPosX;
+                info.MaxPosition.Y = bounds.MaxPosY;
+                info.MaxSize.X = bounds.MaxWidth;
+                info.MaxSize.Y = bounds.MaxHeight;
+            }
             Marshal.StructureToPtr(info, lParam, false);
             return IntPtr.Zero;
         }
@@ -318,45 +424,107 @@ public sealed class BorderlessWindowChromeHelper : IDisposable
         return DefSubclassProc(hWnd, uMsg, wParam, lParam);
     }
 
+    private static bool IsInteractiveControl(DependencyObject element) =>
+        element is ButtonBase
+            or TextBox
+            or PasswordBox
+            or ComboBox
+            or Slider
+            or ToggleSwitch
+            or SelectorBar
+            or AutoSuggestBox
+            or NumberBox
+            or NavigationViewItemBase;
+
     private void UpdateNativeHitRegions()
     {
-        if (!UseNativeMove || !_dragRegion.IsLoaded) return;
-        var root = (FrameworkElement)_window.Content;
-        var scale = GetDpiForWindow(_hwnd) / 96d;
+        if (_disposed || !UseNativeMove || !_dragRegion.IsLoaded || _window.Content is not FrameworkElement root) return;
+        var scale = Math.Max(1.0, GetDpiForWindow(_hwnd) / 96d);
+        var width = _appWindow.Size.Width;
+        var height = _appWindow.Size.Height;
+        if (width <= 0 || height <= 0) return;
+
         RectInt32 Bounds(FrameworkElement element)
         {
             var p = element.TransformToVisual(root).TransformPoint(new Windows.Foundation.Point());
             return new((int)Math.Floor(p.X * scale), (int)Math.Floor(p.Y * scale), (int)Math.Ceiling(element.ActualWidth * scale), (int)Math.Ceiling(element.ActualHeight * scale));
         }
-        _nativeTitle = Bounds(_dragRegion); _nativeControls.Clear();
+
+        _nativeTitle = Bounds(_dragRegion);
+        _nativeControls.Clear();
         void Visit(DependencyObject parent)
         {
-            for (var i = 0; i < VisualTreeHelper.GetChildrenCount(parent); i++)
+            var count = VisualTreeHelper.GetChildrenCount(parent);
+            for (var i = 0; i < count; i++)
             {
                 var child = VisualTreeHelper.GetChild(parent, i);
-                if (child is FrameworkElement { Visibility: Visibility.Visible } element && child is ButtonBase or TextBox or ComboBox or Slider)
-                    _nativeControls.Add(Bounds(element));
-                else Visit(child);
+                if (child is FrameworkElement { Visibility: Visibility.Visible } element)
+                {
+                    if (element.IsHitTestVisible && element.ActualWidth > 0 && element.ActualHeight > 0 && IsInteractiveControl(element))
+                    {
+                        _nativeControls.Add(Bounds(element));
+                        continue;
+                    }
+                    Visit(child);
+                }
             }
         }
         Visit(_dragRegion);
+
+        var maximized = _allowMaximize && IsNativeMaximizedNow();
+        var hash = new HashCode();
+        hash.Add(scale);
+        hash.Add(width);
+        hash.Add(height);
+        hash.Add(maximized);
+        hash.Add(_nativeTitle.X);
+        hash.Add(_nativeTitle.Y);
+        hash.Add(_nativeTitle.Width);
+        hash.Add(_nativeTitle.Height);
+        hash.Add(_nativeControls.Count);
+        foreach (var r in _nativeControls)
+        {
+            hash.Add(r.X);
+            hash.Add(r.Y);
+            hash.Add(r.Width);
+            hash.Add(r.Height);
+        }
+        var sig = hash.ToHashCode().ToString();
+        if (sig == _lastHitRegionSignature) return;
+        _lastHitRegionSignature = sig;
+
         _nonClientInput ??= InputNonClientPointerSource.GetForWindowId(_appWindow.Id);
         _nonClientInput.SetRegionRects(NonClientRegionKind.Caption, new[] { _nativeTitle });
-        _nonClientInput.SetRegionRects(NonClientRegionKind.Passthrough, _nativeControls.ToArray());
-        var edge = Math.Max(4, (int)Math.Ceiling(4 * scale));
-        var width = _appWindow.Size.Width; var height = _appWindow.Size.Height;
-        _nonClientInput.SetRegionRects(NonClientRegionKind.LeftBorder, new[] { new RectInt32(0, 0, edge, height) });
-        _nonClientInput.SetRegionRects(NonClientRegionKind.RightBorder, new[] { new RectInt32(width - edge, 0, edge, height) });
-        _nonClientInput.SetRegionRects(NonClientRegionKind.TopBorder, new[] { new RectInt32(0, 0, width, edge) });
-        _nonClientInput.SetRegionRects(NonClientRegionKind.BottomBorder, new[] { new RectInt32(0, height - edge, width, edge) });
+        _nonClientInput.SetRegionRects(NonClientRegionKind.Passthrough, _nativeControls.Count > 0 ? _nativeControls.ToArray() : Array.Empty<RectInt32>());
+        if (maximized)
+        {
+            // 最大化后移除四周可调整边框，确保右上角关闭按钮完全贴边命中（Fitts 定律）
+            _nonClientInput.SetRegionRects(NonClientRegionKind.LeftBorder, Array.Empty<RectInt32>());
+            _nonClientInput.SetRegionRects(NonClientRegionKind.RightBorder, Array.Empty<RectInt32>());
+            _nonClientInput.SetRegionRects(NonClientRegionKind.TopBorder, Array.Empty<RectInt32>());
+            _nonClientInput.SetRegionRects(NonClientRegionKind.BottomBorder, Array.Empty<RectInt32>());
+        }
+        else
+        {
+            var edge = Math.Max(4, (int)Math.Ceiling(4 * scale));
+            _nonClientInput.SetRegionRects(NonClientRegionKind.LeftBorder, new[] { new RectInt32(0, 0, edge, height) });
+            _nonClientInput.SetRegionRects(NonClientRegionKind.RightBorder, new[] { new RectInt32(width - edge, 0, edge, height) });
+            _nonClientInput.SetRegionRects(NonClientRegionKind.TopBorder, new[] { new RectInt32(0, 0, width, edge) });
+            _nonClientInput.SetRegionRects(NonClientRegionKind.BottomBorder, new[] { new RectInt32(0, height - edge, width, edge) });
+        }
     }
 
-    private void DragRegionSizeChanged(object sender, SizeChangedEventArgs args) => UpdateNativeHitRegions();
-    private void DragRegionLoaded(object sender, RoutedEventArgs args) => UpdateNativeHitRegions();
+    private void DragRegionSizeChanged(object sender, SizeChangedEventArgs args) => QueueNativeHitRegionsRefresh();
+    private void DragRegionLoaded(object sender, RoutedEventArgs args) => QueueNativeHitRegionsRefresh(force: true);
     private void WindowClosed(object sender, WindowEventArgs args) => Dispose();
     public void Dispose()
     {
+        if (_disposed) return;
+        _disposed = true;
+        _isDraggingTitle = false;
+        _isResizing = false;
         _window.Closed -= WindowClosed;
+        _appWindow.Changed -= AppWindowChanged;
         _dragRegion.SizeChanged -= DragRegionSizeChanged;
         _dragRegion.Loaded -= DragRegionLoaded;
         try { _nonClientInput?.ClearAllRegionRects(); } catch (COMException) { }
@@ -364,7 +532,7 @@ public sealed class BorderlessWindowChromeHelper : IDisposable
         _nativeControls.Clear();
         if (_subclassProc is { } callback)
         {
-            RemoveWindowSubclass(_hwnd, callback, BorderlessSubclassId);
+            try { RemoveWindowSubclass(_hwnd, callback, BorderlessSubclassId); } catch { }
             _subclassProc = null;
         }
         _resizeLayer?.Children.Clear(); _resizeLayer = null;
@@ -404,17 +572,23 @@ public sealed class BorderlessWindowChromeHelper : IDisposable
             if (_isCustomMaximized)
             {
                 if (Math.Abs(dx) < 6 && Math.Abs(dy) < 6) return;
-                // 最大化状态下拖拽标题栏，平滑还原并居中跟随鼠标
-                var targetW = _restoredBounds.Width > 200 ? _restoredBounds.Width : 1100;
-                var targetH = _restoredBounds.Height > 200 ? _restoredBounds.Height : 760;
+                // 最大化状态下拖拽标题栏，支持跨显示器负坐标与 DPI 比例还原
                 var work = GetCurrentWorkArea();
-                var ratio = Math.Clamp((cur.X - work.Left) / (double)Math.Max(1, work.Right - work.Left), 0.15, 0.85);
-                var newX = cur.X - (int)(targetW * ratio);
-                var newY = cur.Y - 18;
+                var curScale = _hwnd != IntPtr.Zero ? Math.Max(1.0, GetDpiForWindow(_hwnd) / 96.0) : 1.0;
+                var restored = OmniDownloader.WinUI.Core.Services.WindowDragGeometry.ComputeMaximizeDragRestoreBounds(
+                    cur.X,
+                    cur.Y,
+                    new OmniDownloader.WinUI.Core.Services.PixelRect(work.Left, work.Top, work.Right, work.Bottom),
+                    _restoredBounds.Width > 200 ? _restoredBounds.Width : 1100,
+                    _restoredBounds.Height > 200 ? _restoredBounds.Height : 760,
+                    minWidth: _minWindowDipWidth,
+                    minHeight: _minWindowDipHeight,
+                    restoredDpiScale: _restoredDpiScale,
+                    targetDpiScale: curScale);
                 SetMaximizedVisualState(false);
-                _appWindow.MoveAndResize(new RectInt32(newX, newY, targetW, targetH));
+                _appWindow.MoveAndResize(new RectInt32(restored.X, restored.Y, restored.Width, restored.Height));
                 _dragStartCursor = cur;
-                _dragStartWindowPos = new PointInt32(newX, newY);
+                _dragStartWindowPos = new PointInt32(restored.X, restored.Y);
                 return;
             }
 
@@ -425,6 +599,7 @@ public sealed class BorderlessWindowChromeHelper : IDisposable
         dragRegion.PointerCaptureLost += (_, _) => EndTitleDrag(dragRegion);
         dragRegion.DoubleTapped += (_, e) =>
         {
+            if (UseNativeMove) return;
             if (IsInteractiveAncestor(e.OriginalSource as DependencyObject, dragRegion)) return;
             ToggleMaximizeRestore();
         };
@@ -435,7 +610,7 @@ public sealed class BorderlessWindowChromeHelper : IDisposable
         var cur = leaf;
         while (cur is not null && !ReferenceEquals(cur, stopAt))
         {
-            if (cur is ButtonBase or TextBox or PasswordBox or ComboBox or Slider or MenuFlyoutPresenter) return true;
+            if (IsInteractiveControl(cur) || cur is MenuFlyoutPresenter) return true;
             cur = VisualTreeHelper.GetParent(cur);
         }
         return false;
@@ -577,11 +752,33 @@ public sealed class BorderlessWindowChromeHelper : IDisposable
         {
             presenter.IsMaximizable = allowMaximize;
         }
+        if (UseNativeMove)
+        {
+            ApplyNativeMoveWindowStyle();
+            QueueNativeHitRegionsRefresh(force: true);
+        }
     }
 
     public void ToggleMaximizeRestore()
     {
         if (!_allowMaximize && !_isCustomMaximized) return;
+
+        if (UseNativeMove && _appWindow.Presenter is OverlappedPresenter presenter)
+        {
+            if (IsNativeMaximizedNow())
+            {
+                SetMaximizedVisualState(false);
+                presenter.Restore();
+            }
+            else
+            {
+                CaptureCurrentRestoredBounds();
+                SetMaximizedVisualState(true);
+                presenter.Maximize();
+            }
+            return;
+        }
+
         if (_isCustomMaximized)
         {
             var bounds = _restoredBounds;
@@ -603,6 +800,7 @@ public sealed class BorderlessWindowChromeHelper : IDisposable
 
     private void CaptureCurrentRestoredBounds()
     {
+        _restoredDpiScale = _hwnd != IntPtr.Zero ? Math.Max(1.0, GetDpiForWindow(_hwnd) / 96.0) : 1.0;
         _restoredBounds = new RectInt32(
             _appWindow.Position.X,
             _appWindow.Position.Y,
@@ -615,7 +813,11 @@ public sealed class BorderlessWindowChromeHelper : IDisposable
         _isCustomMaximized = maximized;
         if (_resizeLayer is not null)
         {
-            _resizeLayer.Visibility = maximized ? Visibility.Collapsed : Visibility.Visible;
+            _resizeLayer.Visibility = (UseNativeMove || maximized) ? Visibility.Collapsed : Visibility.Visible;
+        }
+        if (UseNativeMove)
+        {
+            QueueNativeHitRegionsRefresh(force: true);
         }
         _onMaximizedChanged?.Invoke(maximized);
     }

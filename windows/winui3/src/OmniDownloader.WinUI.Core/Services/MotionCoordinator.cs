@@ -10,6 +10,7 @@ public sealed class MotionCoordinator
 {
     private readonly object _lock = new();
     private readonly Dictionary<object, bool> _windowVisibility = new(ReferenceEqualityComparer.Instance);
+    private readonly HashSet<object> _draggingWindows = new(ReferenceEqualityComparer.Instance);
     private bool _osEnabled = true;
     private bool? _overrideSuppressed;
     private bool? _diagnosticPreference;
@@ -127,6 +128,32 @@ public sealed class MotionCoordinator
         }
     }
 
+    /// <summary>记录指定窗口是否处于拖拽或尺寸调整会话中（绝不借此全局禁用动效）</summary>
+    public bool SetWindowDragging(object window, bool dragging)
+    {
+        ArgumentNullException.ThrowIfNull(window);
+        lock (_lock)
+        {
+            return dragging ? _draggingWindows.Add(window) : _draggingWindows.Remove(window);
+        }
+    }
+
+    /// <summary>查询指定窗口当前是否处于拖拽/缩放会话</summary>
+    public bool IsWindowDragging(object window)
+    {
+        ArgumentNullException.ThrowIfNull(window);
+        lock (_lock)
+        {
+            return _draggingWindows.Contains(window);
+        }
+    }
+
+    /// <summary>查询是否存在任意窗口正在被拖拽或调整尺寸</summary>
+    public bool IsAnyWindowDragging
+    {
+        get { lock (_lock) return _draggingWindows.Count > 0; }
+    }
+
     /// <summary>窗口关闭或销毁后移除其可见性记录</summary>
     public (bool SuppressedChanged, bool EffectiveChanged, bool EffectiveEnabled) RemoveWindow(object window)
     {
@@ -136,6 +163,7 @@ public sealed class MotionCoordinator
             var prevSuppressed = ComputeSuppressedLocked();
             var prevEffective = ComputeEffectiveLocked();
             _windowVisibility.Remove(window);
+            _draggingWindows.Remove(window);
             var nextSuppressed = ComputeSuppressedLocked();
             var nextEffective = ComputeEffectiveLocked();
             return (prevSuppressed != nextSuppressed, prevEffective != nextEffective, nextEffective);
@@ -160,6 +188,7 @@ public sealed class MotionCoordinator
         lock (_lock)
         {
             _windowVisibility.Clear();
+            _draggingWindows.Clear();
             _overrideSuppressed = suppressed;
             _diagnosticPreference = null;
         }
