@@ -104,9 +104,20 @@ public sealed partial class OnboardingDialog : ContentDialog
 
     private void SetStep(int index)
     {
-        _stepIndex = Math.Clamp(index, 0, 1);
+        var clamped = Math.Clamp(index, 0, 1);
+        var changed = _initialized && IsLoaded && _stepIndex != clamped;
+        var forward = clamped > _stepIndex;
+        _stepIndex = clamped;
         StepAppearancePanel.Visibility = _stepIndex == 0 ? Visibility.Visible : Visibility.Collapsed;
         StepDirsPanel.Visibility = _stepIndex == 1 ? Visibility.Visible : Visibility.Collapsed;
+        if (changed)
+        {
+            var target = _stepIndex == 0 ? (UIElement)StepAppearancePanel : StepDirsPanel;
+            NativeShellHelper.PlayFadeIn(
+                target,
+                durationMs: MotionProfile.Transient,
+                fromOffsetX: forward ? MotionProfile.EntryDistance : -MotionProfile.EntryDistance);
+        }
 
         _syncing = true;
         try
@@ -240,7 +251,9 @@ public sealed partial class OnboardingDialog : ContentDialog
     private void FollowDefaultToggle_Toggled(object sender, RoutedEventArgs e)
     {
         if (!_initialized || _syncing || CategoryDirsPanel is null) return;
-        CategoryDirsPanel.Visibility = FollowDefaultToggle.IsOn ? Visibility.Collapsed : Visibility.Visible;
+        var showCustom = !FollowDefaultToggle.IsOn;
+        if (IsLoaded && Motion.Enabled) Motion.SetVisible(CategoryDirsPanel, showCustom, MotionProfile.Panel, 4);
+        else CategoryDirsPanel.Visibility = showCustom ? Visibility.Visible : Visibility.Collapsed;
     }
 
     private async void BrowseDefaultDir_Click(object sender, RoutedEventArgs e)

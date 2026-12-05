@@ -94,10 +94,10 @@
                 <!-- 3. 待用户确认入队提示列表（当规则动作设为 confirm 时出现） -->
                 <Border
                     Style="{StaticResource OmniCardBorderStyle}"
-                    Visibility="{x:Bind Vm.HasPendingConfirmations, Mode=OneWay, Converter={StaticResource BoolToVis}}">
+                    locui:Motion.Reveal="{x:Bind Vm.HasPendingConfirmations, Mode=OneWay}">
                     <StackPanel Spacing="10">
                         <TextBlock locui:Localized.Text="待确认下载任务" Style="{StaticResource GroupHeaderTextStyle}" />
-                        <ItemsRepeater ItemsSource="{x:Bind Vm.PendingConfirmations, Mode=OneWay}">
+                        <ItemsRepeater ItemsSource="{x:Bind Vm.PendingConfirmations, Mode=OneWay}" locui:Motion.ItemsMotion="True">
                             <ItemsRepeater.Layout>
                                 <StackLayout Spacing="8" />
                             </ItemsRepeater.Layout>
@@ -156,7 +156,7 @@
                                 TextWrapping="WrapWholeWords"
                                 Visibility="{x:Bind Vm.HasRules, Mode=OneWay, Converter={StaticResource BoolToVis}, ConverterParameter=Invert}" />
 
-                            <ItemsRepeater ItemsSource="{x:Bind Vm.Rules, Mode=OneWay}">
+                            <ItemsRepeater ItemsSource="{x:Bind Vm.Rules, Mode=OneWay}" locui:Motion.ItemsMotion="True">
                                 <ItemsRepeater.Layout>
                                     <StackLayout Spacing="8" />
                                 </ItemsRepeater.Layout>
@@ -219,7 +219,7 @@
                             </Grid>
 
                             <!-- 可视化规则编辑器 -->
-                            <StackPanel Spacing="12" Visibility="{x:Bind Vm.IsJsonMode, Mode=OneWay, Converter={StaticResource BoolToVis}, ConverterParameter=Invert}">
+                            <StackPanel Spacing="12" locui:Motion.HideWhen="{x:Bind Vm.IsJsonMode, Mode=OneWay}">
                                 <Grid ColumnSpacing="10" RowSpacing="10">
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="2*" />
@@ -416,7 +416,7 @@
                             </StackPanel>
 
                             <!-- 高级 JSON 编辑器 + Schema 字段说明 -->
-                            <StackPanel Spacing="10" Visibility="{x:Bind Vm.IsJsonMode, Mode=OneWay, Converter={StaticResource BoolToVis}}">
+                            <StackPanel Spacing="10" locui:Motion.Reveal="{x:Bind Vm.IsJsonMode, Mode=OneWay}">
                                 <controls:WrapPanel HorizontalSpacing="8" VerticalSpacing="8">
                                     <Button locui:Localized.Content="从表单重新生成 JSON" Click="SyncFormToJsonBtn_Click" />
                                     <Button locui:Localized.Content="校验 JSON 与安全性" Command="{x:Bind Vm.ValidateEditorJsonCommand}" />
@@ -446,7 +446,7 @@
                                     BorderThickness="1"
                                     CornerRadius="6"
                                     Padding="12"
-                                    Visibility="{x:Bind Vm.IsSchemaDocsOpen, Mode=OneWay, Converter={StaticResource BoolToVis}}">
+                                    locui:Motion.Reveal="{x:Bind Vm.IsSchemaDocsOpen, Mode=OneWay}">
                                     <StackPanel Spacing="6">
                                         <TextBlock locui:Localized.Text="Omni Download Rules JSON 字段协议参考" Style="{StaticResource BodyStrongTextBlockStyle}" />
                                         <ItemsRepeater ItemsSource="{x:Bind Vm.SchemaDocs, Mode=OneWay}">
@@ -512,7 +512,7 @@
                                 BorderThickness="1"
                                 CornerRadius="8"
                                 Padding="12"
-                                Visibility="{x:Bind Vm.HasTestResult, Mode=OneWay, Converter={StaticResource BoolToVis}}">
+                                locui:Motion.Reveal="{x:Bind Vm.HasTestResult, Mode=OneWay}">
                                 <StackPanel Spacing="8">
                                     <TextBlock Text="{x:Bind Vm.TestHeadline, Mode=OneWay}" Style="{StaticResource BodyStrongTextBlockStyle}" TextWrapping="WrapWholeWords" />
                                     <TextBlock Text="{x:Bind Vm.TestDetailsText, Mode=OneWay}" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" IsTextSelectionEnabled="True" TextWrapping="WrapWholeWords" />
@@ -547,7 +547,7 @@
                                 Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                                 Visibility="{x:Bind Vm.HasAuditLogs, Mode=OneWay, Converter={StaticResource BoolToVis}, ConverterParameter=Invert}" />
 
-                            <ItemsRepeater ItemsSource="{x:Bind Vm.AuditLogs, Mode=OneWay}">
+                            <ItemsRepeater ItemsSource="{x:Bind Vm.AuditLogs, Mode=OneWay}" locui:Motion.ItemsMotion="True">
                                 <ItemsRepeater.Layout>
                                     <StackLayout Spacing="8" />
                                 </ItemsRepeater.Layout>

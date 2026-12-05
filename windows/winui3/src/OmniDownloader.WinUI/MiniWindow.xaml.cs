@@ -74,6 +74,7 @@ public sealed partial class MiniWindow : Window
 
     private async void ResizeForParameters(bool animate)
     {
+        if (_closed) return;
         _resize?.Cancel(); _resize?.Dispose();
         var cancel = _resize = new CancellationTokenSource(); var version = ++_resizeVersion;
         var state = Services.LocalState.Current;
@@ -126,6 +127,7 @@ public sealed partial class MiniWindow : Window
         var pinned = Services.LocalState.Current.MiniWindowAlwaysOnTop;
         NativeShellHelper.SetAlwaysOnTop(this, pinned);
         PinIcon.Glyph = pinned ? "\uE77A" : "\uE718";
+        Motion.SetIconState(PinIcon, pinned ? "pinned" : "unpinned");
         if (pinned)
         {
             if (RootGrid.Resources.ThemeDictionaries.TryGetValue(

@@ -112,4 +112,36 @@ public sealed class MotionCoordinatorTests
         coordinator.RemoveWindow(viewer);
         Assert.False(coordinator.EffectiveEnabled);
     }
+
+    [Fact]
+    public void DraggingAndRapidVisibilityToggling_AlwaysConvergeToTrueVisibilityState()
+    {
+        var coordinator = new MotionCoordinator();
+        var main = new object();
+        var mini = new object();
+
+        coordinator.UpdateOsPreference(true);
+        coordinator.SetWindowVisibility(main, true);
+        coordinator.SetWindowDragging(main, true);
+        Assert.True(coordinator.IsWindowDragging(main));
+        Assert.True(coordinator.IsAnyWindowDragging);
+        Assert.True(coordinator.EffectiveEnabled);
+
+        for (var i = 0; i < 60; i++)
+        {
+            coordinator.SetWindowVisibility(main, (i & 1) == 0);
+            coordinator.SetWindowVisibility(mini, (i & 2) == 0);
+            if (i % 5 == 0) coordinator.SetExplicitSuppress((i & 4) == 0);
+        }
+
+        coordinator.SetExplicitSuppress(false);
+        coordinator.SetWindowDragging(main, false);
+        coordinator.SetWindowVisibility(main, true);
+        coordinator.RemoveWindow(mini);
+
+        Assert.False(coordinator.IsAnyWindowDragging);
+        Assert.False(coordinator.IsSuppressed);
+        Assert.True(coordinator.EffectiveEnabled);
+        Assert.Equal(1, coordinator.VisibleWindowCount);
+    }
 }

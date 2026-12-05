@@ -69,6 +69,16 @@ public sealed partial class OmniSettingsCard : UserControl
         IsEnabledChanged += (_, _) => UpdateDisabledVisualState();
         ActualThemeChanged += (_, _) => UpdateDisabledVisualState();
         Loaded += (_, _) => UpdateDisabledVisualState();
+        InteractiveCardButton.PointerEntered += (_, _) =>
+        {
+            if (IsClickEnabled && IsEnabled && ChevronIcon.Visibility == Visibility.Visible)
+                Motion.Move(ChevronIcon, new System.Numerics.Vector3(2.5f, 0f, 0f), true);
+        };
+        InteractiveCardButton.PointerExited += (_, _) =>
+        {
+            Motion.Move(ChevronIcon, System.Numerics.Vector3.Zero, IsLoaded && IsEnabled);
+        };
+        Unloaded += (_, _) => Motion.Move(ChevronIcon, System.Numerics.Vector3.Zero, false);
     }
 
     private void UpdateDisabledVisualState()

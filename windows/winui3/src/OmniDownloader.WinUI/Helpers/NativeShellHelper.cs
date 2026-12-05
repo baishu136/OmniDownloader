@@ -213,6 +213,7 @@ public static partial class NativeShellHelper
         img.Loaded += (_, _) => _ = ReloadBoundImageAsync(img);
         img.Unloaded += (_, _) =>
         {
+            Motion.Settle(img);
             if (BoundImageCts.TryGetValue(img, out var cts))
             {
                 try { cts.Cancel(); cts.Dispose(); } catch { }
@@ -236,6 +237,7 @@ public static partial class NativeShellHelper
 
         if (string.IsNullOrWhiteSpace(url) && string.IsNullOrWhiteSpace(taskId))
         {
+            Motion.Settle(img);
             if (BoundImageCts.TryGetValue(img, out var oldCts))
             {
                 try { oldCts.Cancel(); oldCts.Dispose(); } catch { }
@@ -255,6 +257,7 @@ public static partial class NativeShellHelper
         {
             try { prevCts.Cancel(); prevCts.Dispose(); } catch { }
         }
+        Motion.Settle(img);
         var cts = new CancellationTokenSource();
         BoundImageCts.AddOrUpdate(img, cts);
         BoundImageUrls.Remove(img);
@@ -271,6 +274,10 @@ public static partial class NativeShellHelper
         {
             BoundImageUrls.AddOrUpdate(img, cacheKey);
             img.Source = bmp;
+            if (Motion.Enabled && img.XamlRoot is not null)
+            {
+                Motion.Arrive(img, MotionProfile.Transient, y: 0, initialOpacity: 0f);
+            }
         }
     }
 

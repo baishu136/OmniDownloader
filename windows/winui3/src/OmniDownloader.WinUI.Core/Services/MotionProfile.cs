@@ -5,6 +5,11 @@ public static class MotionProfile
 {
     public const int Feedback = 100;
     public const int State = 120;
+    public const int Micro = 140;
+    public const int DropdownClose = 120;
+    public const int DropdownOpen = 180;
+    public const int TooltipIn = 120;
+    public const int TooltipOut = 100;
     public const int Transient = 160;
     public const int Panel = 210;
     public const int Page = 220;

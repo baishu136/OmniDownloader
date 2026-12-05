@@ -178,7 +178,8 @@ public static class Localized
 
         var visited = new HashSet<DependencyObject>();
         var queue = new Queue<DependencyObject>();
-        var combos = new List<ComboBox>();
+        var dirtyCombos = new HashSet<ComboBox>();
+        var comboAncestors = new Dictionary<DependencyObject, ComboBox>();
         queue.Enqueue(root);
 
         while (queue.Count > 0 && visited.Count < 4096)
@@ -188,14 +189,18 @@ public static class Localized
 
             try
             {
-                if (node is ComboBox cb) combos.Add(cb);
+                comboAncestors.TryGetValue(node, out var ownerCombo);
+                if (node is ComboBox cb) ownerCombo = cb;
 
                 foreach (var spec in Specs)
                 {
                     if (node.GetValue(spec.AttachedProperty) is string src && !string.IsNullOrEmpty(src))
                     {
                         var targetProp = spec.TargetResolver?.Invoke(node) ?? spec.DefaultTargetProperty;
-                        ApplySingleProperty(node, targetProp, src);
+                        if (ApplySingleProperty(node, targetProp, src) && ownerCombo is not null)
+                        {
+                            dirtyCombos.Add(ownerCombo);
+                        }
                     }
                 }
 
@@ -203,14 +208,22 @@ public static class Localized
                 for (var i = 0; i < childCount; i++)
                 {
                     var child = VisualTreeHelper.GetChild(node, i);
-                    if (child is not null) queue.Enqueue(child);
+                    if (child is not null)
+                    {
+                        if (ownerCombo is not null) comboAncestors[child] = ownerCombo;
+                        queue.Enqueue(child);
+                    }
                 }
 
                 if (node is ItemsControl itemsCtrl)
                 {
                     foreach (var item in itemsCtrl.Items)
                     {
-                        if (item is DependencyObject itemDep) queue.Enqueue(itemDep);
+                        if (item is DependencyObject itemDep)
+                        {
+                            if (ownerCombo is not null) comboAncestors[itemDep] = ownerCombo;
+                            queue.Enqueue(itemDep);
+                        }
                     }
                 }
 
@@ -236,6 +249,7 @@ public static class Localized
 
                 if (node is ContentControl contentCtrl && contentCtrl.Content is DependencyObject contentDep)
                 {
+                    if (ownerCombo is not null) comboAncestors[contentDep] = ownerCombo;
                     queue.Enqueue(contentDep);
                 }
 
@@ -254,7 +268,7 @@ public static class Localized
             }
         }
 
-        foreach (var cb in combos)
+        foreach (var cb in dirtyCombos)
         {
             RefreshComboSelection(cb);
         }
@@ -277,7 +291,7 @@ public static class Localized
     }
 
     /// <summary>
-    /// 强制刷新 ComboBox 折叠态选中文本展示（解决 ComboBoxItem.Content 切换语言后收起框仍显示旧语言的问题）
+    /// 平滑刷新 ComboBox 折叠态选中文本展示（直接同步呈现器，避免置空闪烁与无谓索引重设）
     /// </summary>
     public static void RefreshComboSelection(ComboBox? box)
     {
@@ -285,19 +299,15 @@ public static class Localized
         try
         {
             var idx = box.SelectedIndex;
-            if (idx < 0) return;
-
-            if (box.SelectedItem is ComboBoxItem cbi && cbi.Content is string text)
-            {
-                cbi.Content = string.Empty;
-                cbi.Content = text;
-            }
+            if (idx < 0 || box.IsDropDownOpen) return;
 
             IsRefreshingSelection = true;
             try
             {
+                var current = box.SelectedItem;
                 box.SelectedIndex = -1;
-                box.SelectedIndex = idx;
+                if (current is not null && box.Items.Contains(current)) box.SelectedItem = current;
+                else box.SelectedIndex = idx;
             }
             finally
             {
@@ -310,7 +320,7 @@ public static class Localized
         }
     }
 
-    private static void ApplySingleProperty(DependencyObject target, DependencyProperty property, string source)
+    private static bool ApplySingleProperty(DependencyObject target, DependencyProperty property, string source)
     {
         try
         {
@@ -318,125 +328,148 @@ public static class Localized
 
             if (target is TextBlock tb && Equals(property, TextBlock.TextProperty))
             {
+                if (string.Equals(tb.Text, translated, StringComparison.Ordinal)) return false;
                 tb.Text = translated;
-                return;
+                return true;
             }
             if (target is SelectorBarItem sbi && Equals(property, SelectorBarItem.TextProperty))
             {
+                if (string.Equals(sbi.Text, translated, StringComparison.Ordinal)) return false;
                 sbi.Text = translated;
-                return;
+                return true;
             }
             if (target is OmniSettingsCard osc)
             {
                 if (Equals(property, OmniSettingsCard.TitleProperty))
                 {
+                    if (string.Equals(osc.Title, translated, StringComparison.Ordinal)) return false;
                     osc.Title = translated;
-                    return;
+                    return true;
                 }
                 if (Equals(property, OmniSettingsCard.DescriptionProperty))
                 {
+                    if (string.Equals(osc.Description, translated, StringComparison.Ordinal)) return false;
                     osc.Description = translated;
-                    return;
+                    return true;
                 }
             }
             if (target is ContentControl cc && Equals(property, ContentControl.ContentProperty))
             {
+                if (string.Equals(cc.Content as string, translated, StringComparison.Ordinal)) return false;
                 cc.Content = translated;
-                return;
+                return true;
             }
             if (target is TextBox tbox)
             {
                 if (Equals(property, TextBox.HeaderProperty))
                 {
+                    if (string.Equals(tbox.Header as string, translated, StringComparison.Ordinal)) return false;
                     tbox.Header = translated;
-                    return;
+                    return true;
                 }
                 if (Equals(property, TextBox.PlaceholderTextProperty))
                 {
+                    if (string.Equals(tbox.PlaceholderText, translated, StringComparison.Ordinal)) return false;
                     tbox.PlaceholderText = translated;
-                    return;
+                    return true;
                 }
             }
             if (target is ComboBox cbox && Equals(property, ComboBox.HeaderProperty))
             {
+                if (string.Equals(cbox.Header as string, translated, StringComparison.Ordinal)) return false;
                 cbox.Header = translated;
-                return;
+                return true;
             }
             if (target is NumberBox nbox && Equals(property, NumberBox.HeaderProperty))
             {
+                if (string.Equals(nbox.Header as string, translated, StringComparison.Ordinal)) return false;
                 nbox.Header = translated;
-                return;
+                return true;
             }
             if (target is ToggleSwitch tsw)
             {
                 if (Equals(property, ToggleSwitch.HeaderProperty))
                 {
+                    if (string.Equals(tsw.Header as string, translated, StringComparison.Ordinal)) return false;
                     tsw.Header = translated;
-                    return;
+                    return true;
                 }
                 if (Equals(property, ToggleSwitch.OnContentProperty))
                 {
+                    if (string.Equals(tsw.OnContent as string, translated, StringComparison.Ordinal)) return false;
                     tsw.OnContent = translated;
-                    return;
+                    return true;
                 }
                 if (Equals(property, ToggleSwitch.OffContentProperty))
                 {
+                    if (string.Equals(tsw.OffContent as string, translated, StringComparison.Ordinal)) return false;
                     tsw.OffContent = translated;
-                    return;
+                    return true;
                 }
             }
             if (target is InfoBar ibar)
             {
                 if (Equals(property, InfoBar.TitleProperty))
                 {
+                    if (string.Equals(ibar.Title, translated, StringComparison.Ordinal)) return false;
                     ibar.Title = translated;
-                    return;
+                    return true;
                 }
                 if (Equals(property, InfoBar.MessageProperty))
                 {
+                    if (string.Equals(ibar.Message, translated, StringComparison.Ordinal)) return false;
                     ibar.Message = translated;
-                    return;
+                    return true;
                 }
             }
             if (target is ContentDialog cdlg)
             {
                 if (Equals(property, ContentDialog.TitleProperty))
                 {
+                    if (string.Equals(cdlg.Title as string, translated, StringComparison.Ordinal)) return false;
                     cdlg.Title = translated;
-                    return;
+                    return true;
                 }
                 if (Equals(property, ContentDialog.CloseButtonTextProperty))
                 {
+                    if (string.Equals(cdlg.CloseButtonText, translated, StringComparison.Ordinal)) return false;
                     cdlg.CloseButtonText = translated;
-                    return;
+                    return true;
                 }
                 if (Equals(property, ContentDialog.PrimaryButtonTextProperty))
                 {
+                    if (string.Equals(cdlg.PrimaryButtonText, translated, StringComparison.Ordinal)) return false;
                     cdlg.PrimaryButtonText = translated;
-                    return;
+                    return true;
                 }
                 if (Equals(property, ContentDialog.SecondaryButtonTextProperty))
                 {
+                    if (string.Equals(cdlg.SecondaryButtonText, translated, StringComparison.Ordinal)) return false;
                     cdlg.SecondaryButtonText = translated;
-                    return;
+                    return true;
                 }
             }
             if (Equals(property, ToolTipService.ToolTipProperty))
             {
+                if (string.Equals(ToolTipService.GetToolTip(target) as string, translated, StringComparison.Ordinal)) return false;
                 ToolTipService.SetToolTip(target, translated);
-                return;
+                return true;
             }
             if (Equals(property, AutomationProperties.NameProperty))
             {
+                if (string.Equals(AutomationProperties.GetName(target), translated, StringComparison.Ordinal)) return false;
                 AutomationProperties.SetName(target, translated);
-                return;
+                return true;
             }
 
+            if (Equals(target.GetValue(property) as string, translated)) return false;
             target.SetValue(property, translated);
+            return true;
         }
         catch
         {
             // 忽略已卸载、关闭或跨窗口释放的控件，避免阻断后续其他控件的多语言刷新
+            return false;
         }
     }
 

@@ -29,4 +29,22 @@ public sealed class MotionProfileTests
         Assert.InRange(MotionProfile.BackdropSurface, 180, 280);
         Assert.True(MotionProfile.State < MotionProfile.BackdropSurface);
     }
+
+    [Fact]
+    public void InteractionAndDropdownTokensStayWithinFluentBudgets()
+    {
+        Assert.InRange(MotionProfile.Feedback, 80, 110);
+        Assert.InRange(MotionProfile.State, 100, 130);
+        Assert.InRange(MotionProfile.Micro, 120, 160);
+        Assert.InRange(MotionProfile.DropdownOpen, 160, 200);
+        Assert.InRange(MotionProfile.DropdownClose, 100, 140);
+        Assert.InRange(MotionProfile.TooltipIn, 100, 150);
+        Assert.InRange(MotionProfile.TooltipOut, 80, 120);
+        Assert.InRange(MotionProfile.Panel, 180, 240);
+        Assert.InRange(MotionProfile.Page, 180, 260);
+        Assert.InRange(MotionProfile.Layout, 180, 260);
+        Assert.Equal(MotionProfile.DropdownOpen, MotionProfile.Bounded(MotionProfile.DropdownOpen));
+        Assert.Equal(MotionProfile.DropdownClose, MotionProfile.Bounded(MotionProfile.DropdownClose));
+        Assert.Equal(MotionProfile.Micro, MotionProfile.Bounded(MotionProfile.Micro));
+    }
 }

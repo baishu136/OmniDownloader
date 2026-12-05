@@ -215,6 +215,7 @@
                     <!-- 底部自适应全局 InfoBar 通知 -->
                     <InfoBar
                         x:Name="GlobalNotice"
+                        locui:Motion.SuppressAutoMotion="True"
                         HorizontalAlignment="Stretch"
                         VerticalAlignment="Bottom"
                         Margin="16,0,16,16"

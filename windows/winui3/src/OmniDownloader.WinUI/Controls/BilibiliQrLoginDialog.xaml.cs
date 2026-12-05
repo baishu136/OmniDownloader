@@ -82,7 +82,8 @@ public sealed partial class BilibiliQrLoginDialog : ContentDialog
     private void SetOverlay(bool visible, string title = "", bool showProgress = false, bool showRefresh = false)
     {
         if (_closed) return;
-        StateOverlay.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
+        if (IsLoaded && Motion.Enabled) Motion.SetVisible(StateOverlay, visible, Core.Services.MotionProfile.Transient);
+        else StateOverlay.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
         OverlayTitleText.Text = title;
         OverlayRing.IsActive = visible && showProgress;
         OverlayRing.Visibility = visible && showProgress ? Visibility.Visible : Visibility.Collapsed;

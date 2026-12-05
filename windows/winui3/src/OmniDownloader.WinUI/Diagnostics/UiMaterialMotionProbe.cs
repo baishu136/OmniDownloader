@@ -440,6 +440,60 @@ internal static class UiMaterialMotionProbe
         dialog.Hide();
         await showTask;
 
+        // 7.5 100 次 ComboBox / MenuFlyout 高频切换（含开启状态跨主题材质切换与立即收起）+ ProgressBar / MiniChevron 微交互验证
+        _window.Vm.NavigateTo("settings");
+        await Task.Delay(200);
+        await Phase("100-dropdown-and-flyout-cycles", async () =>
+        {
+            var settingsObj = frame.Content!;
+            var settingsThemeCombo = (ComboBox)settingsObj.GetType().GetField("ThemeCombo", Flags)!.GetValue(settingsObj)!;
+            var flyoutMenu = new MenuFlyout();
+            NativeShellHelper.ConfigureFlyout(flyoutMenu);
+            for (var itemIdx = 0; itemIdx < 8; itemIdx++) flyoutMenu.Items.Add(new MenuFlyoutItem { Text = $"操作项 #{itemIdx}" });
+            for (var cycle = 0; cycle < 50; cycle++)
+            {
+                settingsThemeCombo.IsDropDownOpen = true;
+                if (cycle % 10 == 0) _window.Vm.SettingsVm.SelectedBackdropStyle = styles[cycle % styles.Length];
+                await Task.Delay(8);
+                settingsThemeCombo.IsDropDownOpen = false;
+
+                flyoutMenu.ShowAt(settingsThemeCombo);
+                if (cycle % 15 == 0) _window.Vm.SettingsVm.SelectedTheme = cycle % 30 == 0 ? "light" : "dark";
+                await Task.Delay(8);
+                flyoutMenu.Hide();
+            }
+            _window.Vm.SettingsVm.SelectedTheme = "dark";
+            _window.Vm.SettingsVm.SelectedBackdropStyle = "aero";
+            await WaitTransitionsSettledAsync("dropdown-flyout-100-end");
+        });
+        Checks["dropdownFlyout100CyclesSettled"] = Motion.ActiveAnimationCount == 0 && Motion.ActiveColorAnimationCount == 0 && NativeShellHelper.ActiveBackdropTransitionCount == 0;
+
+        await Phase("progress-and-chevron-micro-states", async () =>
+        {
+            AppServices.Current.ShowMiniWindow();
+            var miniWin = AppServices.Current.MiniWindow!;
+            await Task.Delay(150);
+            var panel = FindDescendant<MiniModePanel>((DependencyObject)miniWin.Content)!;
+            var paramsChevron = FindDescendant<FontIcon>(panel, f => f.Name == "ParametersChevron")!;
+            panel.Vm.IsParametersExpanded = true;
+            await Task.Delay(120);
+            panel.Vm.IsParametersExpanded = false;
+            await Task.Delay(120);
+            var bar = new ProgressBar { Maximum = 100, Value = 10, Width = 180 };
+            root.Children.Add(bar);
+            await Task.Delay(20);
+            bar.Value = 45;
+            await Task.Delay(25);
+            bar.Value = 80;
+            await Task.Delay(25);
+            bar.Value = 0;   // 重置清零应立即到位不拖尾
+            bar.Value = 100; // 完成态应立即到位不拖尾
+            root.Children.Remove(bar);
+            miniWin.Close();
+            await WaitTransitionsSettledAsync("micro-states-end");
+            Checks["miniChevronStillIntact"] = paramsChevron is not null;
+        });
+
         // 8. 静置 1.5s 空闲状态占用检查（无动画、无过渡、低 CPU）
         await WaitTransitionsSettledAsync("before-idle");
         await Phase("idle-1500ms", () => Task.Delay(1500), observeQueue: false);

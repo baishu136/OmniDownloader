@@ -216,9 +216,47 @@ internal static class MotionProbe
             Checks["nativeFeedbackRestoresMotion"]=nativeFeedback?.BackgroundTransition?.Duration==TimeSpan.FromMilliseconds(Core.Services.MotionProfile.State);
             Checks["localizationPreservesTaskContent"]=group.Title=="Motion series";
             NativeShellHelper.FadeSetVisibility(element,false,210);await Task.Delay(240);
-            _window.Vm.SetWindowActiveOrVisible(false);NativeShellHelper.FadeSetVisibility(element,true,210);
+            AppServices.Current.SetWindowVisibility(_window,false);NativeShellHelper.FadeSetVisibility(element,true,210);
             Checks["hiddenWindowSkipsCustomMotion"]=element.Visibility==Visibility.Visible&&(int)motionType.GetProperty("ActiveAnimationCount",BindingFlags.Static|BindingFlags.NonPublic)!.GetValue(null)! == 0;
-            _window.Vm.SetWindowActiveOrVisible(true);
+            AppServices.Current.SetWindowVisibility(_window,true);
+
+            // 验证 Fade 与 Move 独立通道互不覆盖，且连续 100 次 ComboBox 开关后零残留动画
+            Motion.Move(element, new Vector3(12f, 0f, 0f), true);
+            NativeShellHelper.FadeSetVisibility(element, false, 160, 4);
+            await Task.Delay(20);
+            NativeShellHelper.FadeSetVisibility(element, true, 160, 4);
+            await Task.Delay(260);
+            Checks["fadeAndMoveChannelsIndependent"] = element.Visibility == Visibility.Visible && element.IsHitTestVisible && element.Opacity >= 0.99f;
+
+            _window.Vm.NavigateTo("settings");
+            await Task.Delay(120);
+            for (var i = 0; i < 100; i++)
+            {
+                themeCombo.IsDropDownOpen = (i & 1) == 0;
+                if (i % 10 == 0) await Task.Delay(8);
+            }
+            themeCombo.IsDropDownOpen = false;
+            var settleStart = Stopwatch.GetTimestamp();
+            while ((int)motionType.GetProperty("ActiveAnimationCount", BindingFlags.Static | BindingFlags.NonPublic)!.GetValue(null)! != 0
+                   && Stopwatch.GetElapsedTime(settleStart).TotalMilliseconds < 1000)
+            {
+                await Task.Delay(20);
+            }
+            Checks["combo100CyclesSettled"] = !themeCombo.IsDropDownOpen && themeCombo.SelectedIndex >= 0
+                && (int)motionType.GetProperty("ActiveAnimationCount", BindingFlags.Static | BindingFlags.NonPublic)!.GetValue(null)! == 0;
+
+            // 模拟拖拽/最小化/恢复后动画仍可用且无泄漏
+            Motion.SetWindowDragging(_window, true);
+            Motion.SetWindowDragging(_window, false);
+            if (_window.AppWindow.Presenter is Microsoft.UI.Windowing.OverlappedPresenter op)
+            {
+                op.Minimize();
+                await Task.Delay(80);
+                op.Restore();
+                await Task.Delay(120);
+            }
+            Checks["dragAndMinimizeRestoreKeepsMotion"] = Motion.Enabled == new Windows.UI.ViewManagement.UISettings().AnimationsEnabled
+                && (int)motionType.GetProperty("ActiveAnimationCount", BindingFlags.Static | BindingFlags.NonPublic)!.GetValue(null)! == 0;
             if(Checks.Values.Any(v=>!v))throw new Exception("Motion regression: "+JsonSerializer.Serialize(Checks));
         }
     }

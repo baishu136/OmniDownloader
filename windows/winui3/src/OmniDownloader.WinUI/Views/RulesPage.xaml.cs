@@ -179,7 +179,8 @@ public sealed partial class RulesPage : Page
         var open = AdvancedRuleFieldsToggle.IsChecked == true;
         if (AdvancedRuleFieldsPanel is not null)
         {
-            AdvancedRuleFieldsPanel.Visibility = open ? Visibility.Visible : Visibility.Collapsed;
+            if (IsLoaded && Motion.Enabled) Motion.SetVisible(AdvancedRuleFieldsPanel, open, Core.Services.MotionProfile.Panel, 4);
+            else AdvancedRuleFieldsPanel.Visibility = open ? Visibility.Visible : Visibility.Collapsed;
         }
         if (AdvancedRuleFieldsToggleText is not null)
         {

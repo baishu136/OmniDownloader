@@ -63,7 +63,7 @@
                 <!-- 待下载草稿清单与参数提交卡片 -->
                 <Border
                     Style="{StaticResource OmniCardBorderStyle}"
-                    Visibility="{x:Bind Vm.HasDraftLinks, Mode=OneWay, Converter={StaticResource BoolToVis}}">
+                    locui:Motion.Reveal="{x:Bind Vm.HasDraftLinks, Mode=OneWay}">
                     <StackPanel Spacing="12">
                         <Grid ColumnSpacing="8">
                             <Grid.ColumnDefinitions>
@@ -76,7 +76,7 @@
 
                         <Border Style="{StaticResource OmniCardInnerBorderStyle}" Padding="8">
                             <ScrollViewer MaxHeight="220">
-                                <ItemsRepeater ItemsSource="{x:Bind Vm.DraftLinks, Mode=OneWay}">
+                                <ItemsRepeater ItemsSource="{x:Bind Vm.DraftLinks, Mode=OneWay}" locui:Motion.ItemsMotion="True">
                                     <ItemsRepeater.Layout>
                                         <StackLayout Spacing="4" />
                                     </ItemsRepeater.Layout>
@@ -117,7 +117,7 @@
                                 MinWidth="112"
                                 locui:Localized.Header="音频格式"
                                 SelectedIndex="0"
-                                Visibility="{x:Bind Vm.IsAudioFormatVisible, Mode=OneWay, Converter={StaticResource BoolToVis}}"
+                                locui:Motion.Reveal="{x:Bind Vm.IsAudioFormatVisible, Mode=OneWay}"
                                 SelectionChanged="BatchAudioCombo_SelectionChanged">
                                 <ComboBoxItem Content="MP3" Tag="mp3" />
                                 <ComboBoxItem Content="M4A" Tag="m4a" />
@@ -162,7 +162,7 @@
                 <!-- 批次处理历史与单条状态追踪 -->
                 <StackPanel
                     Spacing="10"
-                    Visibility="{x:Bind Vm.HasJobs, Mode=OneWay, Converter={StaticResource BoolToVis}}">
+                    locui:Motion.Reveal="{x:Bind Vm.HasJobs, Mode=OneWay}">
                     <Grid ColumnSpacing="8">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="*" />
@@ -189,7 +189,7 @@
                         </Button>
                     </Grid>
 
-                    <ItemsRepeater ItemsSource="{x:Bind Vm.Jobs, Mode=OneWay}">
+                    <ItemsRepeater ItemsSource="{x:Bind Vm.Jobs, Mode=OneWay}" locui:Motion.ItemsMotion="True">
                         <ItemsRepeater.Layout>
                             <StackLayout Spacing="8" />
                         </ItemsRepeater.Layout>
@@ -238,7 +238,8 @@
                                         <Border
                                             Style="{StaticResource OmniCardInnerBorderStyle}"
                                             Padding="10,6"
-                                            Visibility="{x:Bind IsExpanded, Mode=OneWay, Converter={StaticResource BoolToVis}}">
+                                            Visibility="Collapsed"
+                                            locui:Motion.Expanded="{x:Bind IsExpanded, Mode=OneWay}">
                                             <ItemsRepeater ItemsSource="{x:Bind Rows}">
                                                 <ItemsRepeater.Layout>
                                                     <StackLayout Spacing="4" />

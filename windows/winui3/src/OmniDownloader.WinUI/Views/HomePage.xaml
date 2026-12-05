@@ -124,18 +124,18 @@
                                         Width="16"
                                         Height="16"
                                         IsActive="{x:Bind Vm.IsAnalyzing, Mode=OneWay}"
-                                        Visibility="{x:Bind Vm.IsAnalyzing, Mode=OneWay, Converter={StaticResource BoolToVis}}" />
+                                        locui:Motion.Reveal="{x:Bind Vm.IsAnalyzing, Mode=OneWay}" />
                                     <FontIcon
                                         Glyph="&#xE945;"
                                         FontSize="15"
-                                        Visibility="{x:Bind Vm.IsAnalyzing, Mode=OneWay, Converter={StaticResource BoolToVis}, ConverterParameter=Invert}" />
+                                        locui:Motion.HideWhen="{x:Bind Vm.IsAnalyzing, Mode=OneWay}" />
                                     <TextBlock Text="{x:Bind AnalyzeButtonText(Vm.IsAnalyzing), Mode=OneWay}" />
                                 </StackPanel>
                             </Button>
                         </Grid>
 
                         <!-- 中转站快捷行 -->
-                        <StackPanel Visibility="{x:Bind Vm.HasRelaySites, Mode=OneWay, Converter={StaticResource BoolToVis}}" Spacing="6">
+                        <StackPanel locui:Motion.Reveal="{x:Bind Vm.HasRelaySites, Mode=OneWay}" Spacing="6">
                             <Grid ColumnSpacing="8">
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="*" />
@@ -166,7 +166,7 @@
                 </Border>
 
                 <!-- 页内下载选项，与链接输入区保持同一滚动页面 -->
-                <Border Style="{StaticResource OmniCardBorderStyle}" Visibility="{x:Bind Vm.HasVideoMetadata, Mode=OneWay, Converter={StaticResource BoolToVis}}">
+                <Border Style="{StaticResource OmniCardBorderStyle}" locui:Motion.Reveal="{x:Bind Vm.HasVideoMetadata, Mode=OneWay}">
                     <ContentControl x:Name="FormatOptionsHost" HorizontalContentAlignment="Stretch" />
                 </Border>
 
@@ -191,7 +191,7 @@
                 <!-- 5. 图文解析结果多选网格 -->
                 <Border
                     Style="{StaticResource OmniCardBorderStyle}"
-                    Visibility="{x:Bind Vm.HasImagePost, Mode=OneWay, Converter={StaticResource BoolToVis}}">
+                    locui:Motion.Reveal="{x:Bind Vm.HasImagePost, Mode=OneWay}">
                     <StackPanel Spacing="12">
                         <StackPanel Spacing="2">
                             <TextBlock Text="{x:Bind Vm.CurrentImagePost.Title, Mode=OneWay}" Style="{StaticResource BodyStrongTextBlockStyle}" TextWrapping="WrapWholeWords" />
@@ -219,7 +219,7 @@
                                 Click="SaveSelectedImages_Click" />
                         </controls:WrapPanel>
 
-                        <ItemsRepeater ItemsSource="{x:Bind Vm.ImageItems, Mode=OneWay}">
+                        <ItemsRepeater ItemsSource="{x:Bind Vm.ImageItems, Mode=OneWay}" locui:Motion.ItemsMotion="True">
                             <ItemsRepeater.Layout>
                                 <UniformGridLayout MinItemWidth="136" MinItemHeight="196" MinColumnSpacing="10" MinRowSpacing="10" ItemsStretch="Fill" />
                             </ItemsRepeater.Layout>
@@ -268,7 +268,7 @@
                 <!-- 6. 最近 / 正在下载任务区块 -->
                 <StackPanel
                     Spacing="10"
-                    Visibility="{x:Bind Vm.ShowRecentTasksSection, Mode=OneWay, Converter={StaticResource BoolToVis}}">
+                    locui:Motion.Reveal="{x:Bind Vm.ShowRecentTasksSection, Mode=OneWay}">
                     <Grid ColumnSpacing="8">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="*" />
@@ -278,7 +278,7 @@
                         <HyperlinkButton Grid.Column="1" Content="{x:Bind Vm.Loc.ViewAllLabel, Mode=OneWay}" HorizontalAlignment="Right" Padding="4,0" Click="GoAllTasks_Click" />
                     </Grid>
 
-                    <ItemsRepeater ItemsSource="{x:Bind Vm.RecentTasks, Mode=OneWay}">
+                    <ItemsRepeater ItemsSource="{x:Bind Vm.RecentTasks, Mode=OneWay}" locui:Motion.ItemsMotion="True">
                         <ItemsRepeater.Layout>
                             <StackLayout Spacing="8" />
                         </ItemsRepeater.Layout>

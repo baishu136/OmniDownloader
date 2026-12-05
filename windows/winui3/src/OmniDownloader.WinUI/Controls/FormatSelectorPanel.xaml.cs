@@ -574,7 +574,8 @@ public sealed partial class FormatSelectorPanel : UserControl
                 var check = bottomRow.Children.OfType<FontIcon>().FirstOrDefault();
                 if (check is not null)
                 {
-                    check.Visibility = selected ? Visibility.Visible : Visibility.Collapsed;
+                    if (IsLoaded && Motion.Enabled) Motion.SetVisible(check, selected, MotionProfile.Micro);
+                    else check.Visibility = selected ? Visibility.Visible : Visibility.Collapsed;
                 }
             }
         }
@@ -660,7 +661,7 @@ public sealed partial class FormatSelectorPanel : UserControl
                 var ep = multi[index];
                 tasks.Add(new CreateTaskItem
                 {
-                    Url = ep.Url,
+                    Url = string.IsNullOrWhiteSpace(ep.Url) ? _metadata.Url : ep.Url,
                     Title = $"{_metadata.Title} - {ep.Title}",
                     DownloadType = _downloadType,
                     SelectedResolution = "best",
@@ -697,11 +698,12 @@ public sealed partial class FormatSelectorPanel : UserControl
         if (SaveCoverCheck.IsChecked == true)
         {
             var coverUrl = string.IsNullOrWhiteSpace(media.ThumbnailUrl) ? _metadata.ThumbnailUrl : media.ThumbnailUrl;
+            var sourceUrl = string.IsNullOrWhiteSpace(media.Url) ? _metadata.Url : media.Url;
             if (!string.IsNullOrWhiteSpace(coverUrl))
             {
                 tasks.Add(new CreateTaskItem
                 {
-                    Url = coverUrl,
+                    Url = sourceUrl,
                     Title = _services.Loc.T("%s - 封面", string.IsNullOrWhiteSpace(media.Title) ? _metadata.Title : media.Title),
                     DownloadType = "COVER",
                     ThumbnailUrl = coverUrl,
@@ -739,8 +741,16 @@ public sealed partial class FormatSelectorPanel : UserControl
 
     private void UpdateCollectionPanels()
     {
-        SinglePartsPanel.Visibility = _isCollectionMode ? Visibility.Collapsed : Visibility.Visible;
-        CollectionChecklistPanel.Visibility = _isCollectionMode ? Visibility.Visible : Visibility.Collapsed;
+        if (IsLoaded && Motion.Enabled)
+        {
+            Motion.SetVisible(SinglePartsPanel, !_isCollectionMode, MotionProfile.Panel, 4);
+            Motion.SetVisible(CollectionChecklistPanel, _isCollectionMode, MotionProfile.Panel, 4);
+        }
+        else
+        {
+            SinglePartsPanel.Visibility = _isCollectionMode ? Visibility.Collapsed : Visibility.Visible;
+            CollectionChecklistPanel.Visibility = _isCollectionMode ? Visibility.Visible : Visibility.Collapsed;
+        }
     }
 
     private void SelectAllEpisodes_Click(object sender, RoutedEventArgs e)
@@ -825,12 +835,13 @@ public sealed partial class FormatSelectorPanel : UserControl
         var media = CurrentMedia();
         var coverUrl = string.IsNullOrWhiteSpace(media.ThumbnailUrl) ? _metadata.ThumbnailUrl : media.ThumbnailUrl;
         if (string.IsNullOrWhiteSpace(coverUrl)) return;
+        var sourceUrl = string.IsNullOrWhiteSpace(media.Url) ? _metadata.Url : media.Url;
 
         RequestSubmit(new[]
         {
             new CreateTaskItem
             {
-                Url = coverUrl,
+                Url = sourceUrl,
                 Title = _services.Loc.T("%s - 封面", string.IsNullOrWhiteSpace(media.Title) ? _metadata.Title : media.Title),
                 DownloadType = "COVER",
                 ThumbnailUrl = coverUrl,

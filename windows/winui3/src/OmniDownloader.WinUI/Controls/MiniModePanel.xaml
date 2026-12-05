@@ -127,7 +127,7 @@
                     </ComboBox>
 
                     <!-- 视频分辨率、编码、容器与策略参数 -->
-                    <StackPanel Spacing="10" Visibility="{x:Bind Vm.ShowVideoQualityOptions, Mode=OneWay}">
+                    <StackPanel x:Name="MiniVideoOptionsPanel" Spacing="10" Visibility="{x:Bind Vm.ShowVideoQualityOptions, Mode=OneWay}">
                         <ComboBox
                             x:Name="MiniResolutionCombo"
                             HorizontalAlignment="Stretch"

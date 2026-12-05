@@ -21,7 +21,7 @@
                                 Width="32"
                                 Height="30"
                                 Padding="0"
-                                Visibility="{x:Bind Vm.IsRootPage, Mode=OneWay, Converter={StaticResource BoolToVis}, ConverterParameter=Invert}"
+                                locui:Motion.HideWhen="{x:Bind Vm.IsRootPage, Mode=OneWay}"
                                 locui:Localized.ToolTip="返回偏好设置"
                                 Click="BackToRoot_Click">
                                 <FontIcon Glyph="&#xE72B;" FontSize="14" />
@@ -280,7 +280,7 @@
                                 Margin="32,0,0,0"
                                 HorizontalSpacing="8"
                                 VerticalSpacing="6"
-                                Visibility="{x:Bind Vm.GpuAccelerationEnabled, Mode=OneWay, Converter={StaticResource BoolToVis}}">
+                                locui:Motion.Reveal="{x:Bind Vm.GpuAccelerationEnabled, Mode=OneWay}">
                                 <ComboBox x:Name="GpuVendorCombo" MinWidth="168" SelectionChanged="GpuVendorCombo_SelectionChanged">
                                     <ComboBoxItem locui:Localized.Content="自动选择 (推荐)" Tag="auto" />
                                     <ComboBoxItem Content="NVIDIA NVENC" Tag="nvidia" />
@@ -375,7 +375,7 @@
 
                             <StackPanel
                                 Spacing="10"
-                                Visibility="{x:Bind Vm.UseCustomMediaDirs, Mode=OneWay, Converter={StaticResource BoolToVis}}">
+                                locui:Motion.Reveal="{x:Bind Vm.UseCustomMediaDirs, Mode=OneWay}">
                                 <Grid ColumnSpacing="8">
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="*" />
@@ -457,7 +457,7 @@
                                 <Button
                                     Style="{StaticResource OmniDangerSubtleButtonStyle}"
                                     locui:Localized.Content="清空代理"
-                                    Visibility="{x:Bind Vm.HasProxy, Mode=OneWay, Converter={StaticResource BoolToVis}}"
+                                    locui:Motion.Reveal="{x:Bind Vm.HasProxy, Mode=OneWay}"
                                     Command="{x:Bind Vm.ClearProxyCommand}" />
                             </controls:WrapPanel>
                         </StackPanel>
@@ -477,7 +477,7 @@
 
                     <Border
                         Style="{StaticResource OmniCardBorderStyle}"
-                        Visibility="{x:Bind Vm.HasRelaySites, Mode=OneWay, Converter={StaticResource BoolToVis}, ConverterParameter=Invert}">
+                        locui:Motion.HideWhen="{x:Bind Vm.HasRelaySites, Mode=OneWay}">
                         <TextBlock
                             locui:Localized.Text="暂未添加任何第三方解析中转站点，点击上方按钮即可添加常用站点（可自动读取网页标题）。"
                             Style="{StaticResource CaptionTextBlockStyle}"
@@ -485,7 +485,7 @@
                             TextWrapping="WrapWholeWords" />
                     </Border>
 
-                    <ItemsRepeater ItemsSource="{x:Bind Vm.RelaySites, Mode=OneWay}">
+                    <ItemsRepeater ItemsSource="{x:Bind Vm.RelaySites, Mode=OneWay}" locui:Motion.ItemsMotion="True">
                         <ItemsRepeater.Layout>
                             <StackLayout Spacing="8" />
                         </ItemsRepeater.Layout>
@@ -622,7 +622,7 @@
                                 </controls:WrapPanel>
                             </Grid>
 
-                            <ItemsRepeater ItemsSource="{x:Bind Vm.ManagedComponents, Mode=OneWay}">
+                            <ItemsRepeater ItemsSource="{x:Bind Vm.ManagedComponents, Mode=OneWay}" locui:Motion.ItemsMotion="True">
                                 <ItemsRepeater.Layout>
                                     <StackLayout Spacing="8" />
                                 </ItemsRepeater.Layout>
@@ -726,7 +726,7 @@
                                 <Button
                                     locui:Localized.Content="下载更新包"
                                     Style="{StaticResource AccentButtonStyle}"
-                                    Visibility="{x:Bind Vm.HasUpdateUrl, Mode=OneWay, Converter={StaticResource BoolToVis}}"
+                                    locui:Motion.Reveal="{x:Bind Vm.HasUpdateUrl, Mode=OneWay}"
                                     Command="{x:Bind Vm.OpenUpdateDownloadUrlCommand}" />
                             </controls:WrapPanel>
                         </StackPanel>

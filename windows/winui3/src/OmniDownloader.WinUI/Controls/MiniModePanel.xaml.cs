@@ -68,9 +68,10 @@ public sealed partial class MiniModePanel : UserControl
     private void ApplyParameters(bool animate)
     {
         var expanded = Vm.IsParametersExpanded;
-        ParametersChevron.Glyph = expanded ? "\uE70E" : "\uE70D";
+        ParametersChevron.Glyph = "\uE70D";
+        Motion.SetChevronExpanded(ParametersChevron, expanded);
         ParametersRow.Height = GridLength.Auto;
-        if (animate) Motion.SetVisible(ParametersContent, expanded, 240, 4);
+        if (animate) Motion.SetVisible(ParametersContent, expanded, Core.Services.MotionProfile.Panel, 4);
         else
         {
             ParametersContent.Visibility = expanded ? Visibility.Visible : Visibility.Collapsed;
@@ -111,6 +112,13 @@ public sealed partial class MiniModePanel : UserControl
         else if (e.PropertyName == nameof(MiniModeViewModel.HasStatusError))
         {
             UpdateStatusForeground();
+        }
+        if (e.PropertyName == nameof(MiniModeViewModel.DownloadType) && Vm.IsParametersExpanded && IsLoaded)
+        {
+            if (Vm.ShowVideoQualityOptions == Visibility.Visible && MiniVideoOptionsPanel is not null)
+                Motion.Arrive(MiniVideoOptionsPanel, Core.Services.MotionProfile.Transient, y: 4, initialOpacity: 0.2f);
+            else if (Vm.ShowAudioFormatOptions == Visibility.Visible && MiniAudioFormatCombo is not null)
+                Motion.Arrive(MiniAudioFormatCombo, Core.Services.MotionProfile.Transient, y: 4, initialOpacity: 0.2f);
         }
     }
 

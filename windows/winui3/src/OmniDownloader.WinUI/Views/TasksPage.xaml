@@ -71,7 +71,7 @@
                 <Border
                     Style="{StaticResource OmniCardBorderStyle}"
                     Padding="12,8"
-                    Visibility="{x:Bind Vm.IsMultiSelectMode, Mode=OneWay, Converter={StaticResource BoolToVis}}">
+                    locui:Motion.Reveal="{x:Bind Vm.IsMultiSelectMode, Mode=OneWay}">
                     <Grid ColumnSpacing="10">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="*" />
@@ -112,7 +112,7 @@
                 <Border
                     Style="{StaticResource OmniCardBorderStyle}"
                     Padding="28"
-                    Visibility="{x:Bind Vm.IsEmpty, Mode=OneWay, Converter={StaticResource BoolToVis}}">
+                    locui:Motion.Reveal="{x:Bind Vm.IsEmpty, Mode=OneWay}">
                     <StackPanel HorizontalAlignment="Center" Spacing="8">
                         <FontIcon Glyph="&#xE896;" FontSize="34" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                         <TextBlock Text="{x:Bind Vm.EmptyTitle, Mode=OneWay}" Style="{StaticResource BodyStrongTextBlockStyle}" HorizontalAlignment="Center" TextWrapping="WrapWholeWords" />
@@ -120,7 +120,7 @@
                 </Border>
 
                 <!-- 任务与合集分组列表 -->
-                <ItemsRepeater ItemsSource="{x:Bind Vm.VisibleEntries, Mode=OneWay}">
+                <ItemsRepeater ItemsSource="{x:Bind Vm.VisibleEntries, Mode=OneWay}" locui:Motion.ItemsMotion="True">
                     <ItemsRepeater.Layout>
                         <StackLayout Spacing="8" />
                     </ItemsRepeater.Layout>

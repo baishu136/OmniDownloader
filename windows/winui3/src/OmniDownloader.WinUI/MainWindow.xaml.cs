@@ -758,6 +758,7 @@ public sealed partial class MainWindow : Window
         if (TitleThemeIcon is not null)
         {
             TitleThemeIcon.Glyph = effectiveDark ? "\uE706" : "\uE708";
+            Motion.SetIconState(TitleThemeIcon, effectiveDark ? "dark" : "light");
         }
         if (TitleThemeToggleBtn is not null)
         {
@@ -769,6 +770,7 @@ public sealed partial class MainWindow : Window
         if (TitlePinBtn is not null && TitlePinIcon is not null)
         {
             TitlePinIcon.Glyph = "\uE718";
+            Motion.SetIconState(TitlePinIcon, _isAlwaysOnTop ? "pinned" : "unpinned");
             if (_isAlwaysOnTop)
             {
                 if (RootGrid.Resources.ThemeDictionaries.TryGetValue(

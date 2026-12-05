@@ -69,8 +69,10 @@ public static partial class NativeShellHelper
             var custom = kind == EffectiveBackdropKind.Solid || BackdropStyleLogic.IsCustom(kind);
             if (custom && _style is null)
             {
+                var targetType = _flyout is MenuFlyout ? typeof(MenuFlyoutPresenter) : typeof(FlyoutPresenter);
+                var baseStyle = _original ?? (Application.Current?.Resources.TryGetValue(targetType, out var implicitObj) == true ? implicitObj as Style : null);
                 _brush = new Microsoft.UI.Xaml.Media.SolidColorBrush();
-                _style = new Style { TargetType = _flyout is MenuFlyout ? typeof(MenuFlyoutPresenter) : typeof(FlyoutPresenter), BasedOn = _original };
+                _style = new Style { TargetType = targetType, BasedOn = baseStyle };
                 _style.Setters.Add(new Setter(Control.BackgroundProperty, _brush));
                 if (_flyout is MenuFlyout) _style.Setters.Add(new Setter { Property = MenuFlyoutPresenter.SystemBackdropProperty, Value = null });
             }
