@@ -76,6 +76,12 @@ public sealed partial class MainWindow : Window
                 {
                     Win10MaxGlyph.Glyph = isMax ? "\uE923" : "\uE922";
                 }
+                if (Win10MaxBtn is not null)
+                {
+                    var maxLabel = AppServices.Current.Loc.T(isMax ? "向下还原" : "最大化");
+                    ToolTipService.SetToolTip(Win10MaxBtn, maxLabel);
+                    Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(Win10MaxBtn, maxLabel);
+                }
             });
         if (_win10ChromeHelper is not null)
         {
@@ -100,6 +106,7 @@ public sealed partial class MainWindow : Window
         var localState = AppServices.Current.LocalState.Current;
         Motion.Initialize(DispatcherQueue);
         AppServices.Current.AttachMainWindow(this, !startInTray);
+        AppServices.Current.MiniModeStateChanged += OnMiniModeStateChanged;
         Activated += MainWindow_Activated;
         ApplyCurrentTheme();
         SetAlwaysOnTop(localState.IsAlwaysOnTop, save: false);
@@ -369,7 +376,12 @@ public sealed partial class MainWindow : Window
 
     private void MainWindow_Activated(object sender, WindowActivatedEventArgs args)
     {
-        if (_isClosed || args.WindowActivationState == WindowActivationState.Deactivated) return;
+        if (_isClosed) return;
+        if (args.WindowActivationState == WindowActivationState.Deactivated)
+        {
+            TitleBarInteraction.ResetControls(TitleThemeToggleBtn, TitlePinBtn, TitleMiniModeBtn);
+            return;
+        }
         var isMinimized = AppWindow.Presenter is Microsoft.UI.Windowing.OverlappedPresenter op
             && op.State == Microsoft.UI.Windowing.OverlappedPresenterState.Minimized;
         if (AppWindow.IsVisible && !isMinimized)
@@ -407,6 +419,7 @@ public sealed partial class MainWindow : Window
         _titleBarNativeRegions?.Dispose();
         _titleBarNativeRegions = null;
         Activated -= MainWindow_Activated;
+        AppServices.Current.MiniModeStateChanged -= OnMiniModeStateChanged;
         _splash?.Dispose();
         AppServices.Current.RemoveWindowVisibility(this);
         Vm.PropertyChanged -= NoticeStateChanged;
@@ -540,18 +553,69 @@ public sealed partial class MainWindow : Window
         var compact = RootGrid.ActualWidth < 580;
         TitleAppNameText.Visibility = RootGrid.ActualWidth < 330 ? Visibility.Collapsed : Visibility.Visible;
         var leftInset = TitleBarMetric(compact ? "OmniTitleBarCompactInset" : "OmniTitleBarBrandInset");
+        var defaultBtnWidth = TitleBarMetric("OmniTitleBarButtonSize");
+        var defaultBtnHeight = TitleBarMetric("OmniTitleBarHeight");
+        var btnWidth = defaultBtnWidth;
+        var btnHeight = defaultBtnHeight;
         double rightInset = 0;
+
         if (_win10ChromeHelper is null && AppWindowTitleBar.IsCustomizationSupported())
         {
             var scale = RootGrid.XamlRoot?.RasterizationScale ?? 1.0;
-            // System metrics are physical pixels; the separator owns the group gap.
+            // 按实际系统标题栏度量与 DPI 动态对齐应用功能键尺寸与高度，避免错位或强改系统按钮
             rightInset = AppWindow.TitleBar.RightInset > 0 && scale > 0
                 ? Math.Ceiling(AppWindow.TitleBar.RightInset / scale)
                 : TitleBarMetric("OmniTitleBarNativeFallbackInset");
+            if (AppWindow.TitleBar.RightInset > 0 && scale > 0)
+            {
+                btnWidth = Math.Clamp(Math.Round((AppWindow.TitleBar.RightInset / scale) / 3.0, 2), 36, 56);
+            }
+            if (AppWindow.TitleBar.Height > 0 && scale > 0)
+            {
+                btnHeight = Math.Clamp(Math.Round(AppWindow.TitleBar.Height / scale, 2), 30, 56);
+            }
             leftInset += scale > 0 ? Math.Ceiling(AppWindow.TitleBar.LeftInset / scale) : 0;
         }
+        else if (_win10ChromeHelper is not null)
+        {
+            btnWidth = TitleBarMetric("OmniTitleBarNativeButtonWidth");
+            btnHeight = TitleBarMetric("OmniTitleBarNativeButtonHeight");
+            foreach (var sysBtn in new FrameworkElement?[] { Win10MinBtn, Win10MaxBtn, Win10CloseBtn })
+            {
+                if (sysBtn is null) continue;
+                if (Math.Abs(sysBtn.Width - btnWidth) > 0.1) sysBtn.Width = btnWidth;
+                if (Math.Abs(sysBtn.Height - btnHeight) > 0.1) sysBtn.Height = btnHeight;
+            }
+        }
+
+        var metricsChanged = false;
+        foreach (var appBtn in new FrameworkElement?[] { TitleThemeToggleBtn, TitlePinBtn, TitleMiniModeBtn })
+        {
+            if (appBtn is null) continue;
+            if (Math.Abs(appBtn.Width - btnWidth) > 0.1)
+            {
+                appBtn.Width = btnWidth;
+                metricsChanged = true;
+            }
+            if (Math.Abs(appBtn.Height - btnHeight) > 0.1)
+            {
+                appBtn.Height = btnHeight;
+                metricsChanged = true;
+            }
+        }
+        if (TitleActionsDivider is not null)
+        {
+            var targetDivH = Math.Min(TitleBarMetric("OmniTitleBarDividerHeight"), Math.Max(12, Math.Round(btnHeight * 0.34)));
+            if (Math.Abs(TitleActionsDivider.Height - targetDivH) > 0.1) TitleActionsDivider.Height = targetDivH;
+        }
+
         var padding = new Thickness(leftInset, 0, rightInset, 0);
-        if (AppTitleBar.Padding != padding) AppTitleBar.Padding = padding;
+        if (AppTitleBar.Padding != padding)
+        {
+            AppTitleBar.Padding = padding;
+            metricsChanged = true;
+        }
+        if (metricsChanged) AppTitleBar.UpdateLayout();
         _win10ChromeHelper?.RefreshHitRegions();
         _titleBarNativeRegions?.Refresh();
     }
@@ -766,6 +830,27 @@ public sealed partial class MainWindow : Window
                 RootGrid.IsLoaded,
                 RootGrid.ActualTheme == ElementTheme.Dark);
 
+        if (Win10MinBtn is not null)
+        {
+            var minLabel = loc.T("最小化");
+            ToolTipService.SetToolTip(Win10MinBtn, minLabel);
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(Win10MinBtn, minLabel);
+        }
+        if (Win10MaxBtn is not null)
+        {
+            var isMax = AppWindow.Presenter is Microsoft.UI.Windowing.OverlappedPresenter { State: Microsoft.UI.Windowing.OverlappedPresenterState.Maximized };
+            if (Win10MaxGlyph is not null) Win10MaxGlyph.Glyph = isMax ? "\uE923" : "\uE922";
+            var maxLabel = loc.T(isMax ? "向下还原" : "最大化");
+            ToolTipService.SetToolTip(Win10MaxBtn, maxLabel);
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(Win10MaxBtn, maxLabel);
+        }
+        if (Win10CloseBtn is not null)
+        {
+            var closeLabel = loc.T("关闭");
+            ToolTipService.SetToolTip(Win10CloseBtn, closeLabel);
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(Win10CloseBtn, closeLabel);
+        }
+
         if (TitleThemeIcon is not null)
         {
             TitleBarInteraction.SetThemeGlyph(TitleThemeIcon, effectiveDark ? "\uE706" : "\uE708");
@@ -779,7 +864,7 @@ public sealed partial class MainWindow : Window
 
         if (TitlePinBtn is not null && TitlePinIcon is not null)
         {
-            TitlePinIcon.Glyph = "\uE718";
+            TitleBarInteraction.SetThemeGlyph(TitlePinIcon, _isAlwaysOnTop ? "\uE77A" : "\uE718");
             TitlePinBtn.IsChecked = _isAlwaysOnTop;
             var name = loc.T(_isAlwaysOnTop ? "取消窗口置顶" : "窗口置顶");
             ToolTipService.SetToolTip(TitlePinBtn, name);
@@ -788,12 +873,20 @@ public sealed partial class MainWindow : Window
 
         if (TitleMiniModeBtn is not null && TitleMiniModeIcon is not null)
         {
-            TitleMiniModeIcon.Glyph = "\uE8A7";
-            var name = loc.T("进入小窗模式");
+            var miniActive = AppServices.Current.IsMiniModeActive;
+            TitleBarInteraction.SetThemeGlyph(TitleMiniModeIcon, miniActive ? "\uE944" : "\uE8A7");
+            TitleMiniModeBtn.IsChecked = miniActive;
+            var name = loc.T(miniActive ? "退出小窗模式" : "进入小窗模式");
             ToolTipService.SetToolTip(TitleMiniModeBtn, name);
             Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(TitleMiniModeBtn, name);
             _win10ChromeHelper?.RefreshHitRegions();
         }
+    }
+
+    private void OnMiniModeStateChanged(bool _)
+    {
+        if (_isClosed) return;
+        DispatcherQueue.TryEnqueue(UpdateTitleBarControlVisuals);
     }
 
     private void TitleThemeToggleBtn_Click(object sender, RoutedEventArgs e)
@@ -809,7 +902,9 @@ public sealed partial class MainWindow : Window
 
     private void TitleMiniModeBtn_Click(object sender, RoutedEventArgs e)
     {
-        AppServices.Current.ShowMiniWindow();
+        if (AppServices.Current.IsMiniModeActive) AppServices.Current.CloseMiniWindow();
+        else AppServices.Current.ShowMiniWindow();
+        UpdateTitleBarControlVisuals();
     }
 
     private void Win10MinBtn_Click(object sender, RoutedEventArgs e) => _win10ChromeHelper?.Minimize();

@@ -10,6 +10,7 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation.Peers;
 using Microsoft.UI.Xaml.Automation.Provider;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Media;
 using OmniDownloader.WinUI.Helpers;
 using OmniDownloader.WinUI.Services;
@@ -362,7 +363,7 @@ internal static class DragStabilityProbe
             var scale = Math.Max(1.0, GetDpiForWindow(mainHwnd) / 96.0);
             var blankPtX = (int)(_main.AppWindow.Size.Width * 0.42);
             var blankPtY = (int)(20 * scale);
-            var pinBtn = (Button)typeof(MainWindow).GetField("TitlePinBtn", AnyInstance)!.GetValue(_main)!;
+            var pinBtn = (ButtonBase)typeof(MainWindow).GetField("TitlePinBtn", AnyInstance)!.GetValue(_main)!;
             var rootEl = (FrameworkElement)_main.Content;
             var pinLocal = pinBtn.TransformToVisual(rootEl).TransformPoint(new Windows.Foundation.Point(pinBtn.ActualWidth / 2, pinBtn.ActualHeight / 2));
             var pinX = (int)(pinLocal.X * scale);
@@ -428,12 +429,17 @@ internal static class DragStabilityProbe
         // 2. 验证标题栏置顶按钮触发不位移窗口
         ForceBounds(_main, 80, 60, 1020, 680);
         await ApplyStyleAndThemeAsync("acrylic", "dark");
-        var pinButton = (Button)typeof(MainWindow).GetField("TitlePinBtn", AnyInstance)!.GetValue(_main)!;
+        var pinButton = (ButtonBase)typeof(MainWindow).GetField("TitlePinBtn", AnyInstance)!.GetValue(_main)!;
         var beforePinPos = _main.AppWindow.Position;
         var beforeTopMost = (GetWindowLongPtr(mainHwnd, -20).ToInt64() & 8) != 0;
-        if (FrameworkElementAutomationPeer.CreatePeerForElement(pinButton).GetPattern(PatternInterface.Invoke) is IInvokeProvider invoke)
+        var pinPeer = FrameworkElementAutomationPeer.CreatePeerForElement(pinButton);
+        if (pinPeer.GetPattern(PatternInterface.Invoke) is IInvokeProvider invoke)
         {
             invoke.Invoke();
+        }
+        else if (pinPeer.GetPattern(PatternInterface.Toggle) is IToggleProvider toggle)
+        {
+            toggle.Toggle();
         }
         await Task.Delay(80);
         var afterTopMost = (GetWindowLongPtr(mainHwnd, -20).ToInt64() & 8) != 0;

@@ -55,15 +55,31 @@ internal static class TitleBarInteraction
 
     private static bool CompositionUnavailable(Exception error) => error is COMException or InvalidOperationException;
 
+    internal static void ResetControls(params ButtonBase?[] controls)
+    {
+        foreach (var control in controls)
+        {
+            if (control is not null && PressStates.TryGetValue(control, out var state))
+            {
+                state.Reset();
+            }
+        }
+    }
+
     private sealed class PressState : IDisposable
     {
         private readonly ButtonBase _button;
         internal UIElement Icon { get; }
         private Visual? _visual;
+        private Visual? _hoverVisual;
+        private Visual? _pressedVisual;
+        private Border? _hoverSurface;
+        private Border? _pressedSurface;
         private bool _subscribed;
         private bool _pointerDown;
         private bool _pointerInside;
         private bool _keyDown;
+        private bool _hovered;
         private bool _pressed;
 
         internal PressState(ButtonBase button, UIElement icon)
@@ -76,13 +92,63 @@ internal static class TitleBarInteraction
             button.LostFocus += LostFocus;
             button.AddHandler(UIElement.PointerPressedEvent, new PointerEventHandler(PointerPressed), true);
             button.AddHandler(UIElement.PointerReleasedEvent, new PointerEventHandler(PointerReleased), true);
-            button.AddHandler(UIElement.PointerCanceledEvent, new PointerEventHandler(PointerReleased), true);
-            button.AddHandler(UIElement.PointerCaptureLostEvent, new PointerEventHandler(PointerReleased), true);
+            button.AddHandler(UIElement.PointerCanceledEvent, new PointerEventHandler(PointerLost), true);
+            button.AddHandler(UIElement.PointerCaptureLostEvent, new PointerEventHandler(PointerLost), true);
             button.AddHandler(UIElement.PointerEnteredEvent, new PointerEventHandler(PointerEntered), true);
             button.AddHandler(UIElement.PointerExitedEvent, new PointerEventHandler(PointerExited), true);
             button.AddHandler(UIElement.KeyDownEvent, new KeyEventHandler(KeyDown), true);
             button.AddHandler(UIElement.KeyUpEvent, new KeyEventHandler(KeyUp), true);
             if (button.IsLoaded) Loaded(button, new RoutedEventArgs());
+        }
+
+        internal static CompositionEasingFunction CreateTitleBarEase(Compositor compositor) =>
+            compositor.CreateCubicBezierEasingFunction(new Vector2(0.2f, 0.0f), new Vector2(0.0f, 1.0f));
+
+        private void EnsureSurfaceVisuals()
+        {
+            _button.ApplyTemplate();
+            if (_hoverSurface is null)
+            {
+                _hoverSurface = FindDescendantBorder(_button, "HoverSurface");
+                if (_hoverSurface is not null)
+                {
+                    try
+                    {
+                        _hoverVisual = ElementCompositionPreview.GetElementVisual(_hoverSurface);
+                        _hoverVisual.Opacity = _hovered ? 1f : 0f;
+                    }
+                    catch (Exception error) when (CompositionUnavailable(error)) { _hoverVisual = null; }
+                }
+            }
+            if (_pressedSurface is null)
+            {
+                _pressedSurface = FindDescendantBorder(_button, "PressedSurface");
+                if (_pressedSurface is not null)
+                {
+                    try
+                    {
+                        _pressedVisual = ElementCompositionPreview.GetElementVisual(_pressedSurface);
+                        _pressedVisual.Opacity = _pressed ? 1f : 0f;
+                    }
+                    catch (Exception error) when (CompositionUnavailable(error)) { _pressedVisual = null; }
+                }
+            }
+        }
+
+        private static Border? FindDescendantBorder(DependencyObject root, string name)
+        {
+            var count = VisualTreeHelper.GetChildrenCount(root);
+            for (var i = 0; i < count; i++)
+            {
+                var child = VisualTreeHelper.GetChild(root, i);
+                if (child is Border border && string.Equals(border.Name, name, StringComparison.Ordinal))
+                {
+                    return border;
+                }
+                var nested = FindDescendantBorder(child, name);
+                if (nested is not null) return nested;
+            }
+            return null;
         }
 
         private void Loaded(object sender, RoutedEventArgs args)
@@ -93,6 +159,7 @@ internal static class TitleBarInteraction
                 Motion.PreferencesChanged += PreferencesChanged;
                 _subscribed = true;
             }
+            EnsureSurfaceVisuals();
             UpdateTransitions();
         }
 
@@ -102,6 +169,10 @@ internal static class TitleBarInteraction
             _subscribed = false;
             Reset();
             _visual = null;
+            _hoverVisual = null;
+            _pressedVisual = null;
+            _hoverSurface = null;
+            _pressedSurface = null;
         }
 
         private void PreferencesChanged()
@@ -148,6 +219,7 @@ internal static class TitleBarInteraction
         }
 
         private void PointerReleased(object sender, PointerRoutedEventArgs args) { _pointerDown = false; UpdatePress(); }
+        private void PointerLost(object sender, PointerRoutedEventArgs args) { _pointerDown = false; _pointerInside = false; UpdatePress(); }
         private void PointerEntered(object sender, PointerRoutedEventArgs args) { _pointerInside = true; UpdatePress(); }
         private void PointerExited(object sender, PointerRoutedEventArgs args) { _pointerInside = false; UpdatePress(); }
 
@@ -170,16 +242,30 @@ internal static class TitleBarInteraction
 
         private void UpdatePress()
         {
-            var pressed = _button.IsEnabled && (_keyDown || (_pointerDown && _pointerInside));
+            EnsureSurfaceVisuals();
+            var enabled = _button.IsEnabled;
+            var hovered = enabled && _pointerInside;
+            var pressed = enabled && (_keyDown || (_pointerDown && _pointerInside));
+            if (_hovered != hovered)
+            {
+                _hovered = hovered;
+                AnimateSurfaceOpacity(ref _hoverVisual, hovered ? 1f : 0f, hovered ? "OmniTitleBarHoverEnterDuration" : "OmniTitleBarHoverExitDuration");
+            }
             if (_pressed == pressed) return;
             _pressed = pressed;
+            AnimateSurfaceOpacity(ref _pressedVisual, pressed ? 1f : 0f, pressed ? "OmniTitleBarPressDuration" : "OmniTitleBarPressExitDuration");
+
             try
             {
                 _visual ??= ElementCompositionPreview.GetElementVisual(Icon);
                 if (Icon is FrameworkElement element)
-                    _visual.CenterPoint = new Vector3((float)element.ActualWidth / 2, (float)element.ActualHeight / 2, 0);
+                {
+                    var w = element.ActualWidth > 0 ? (float)element.ActualWidth : 16f;
+                    var h = element.ActualHeight > 0 ? (float)element.ActualHeight : 16f;
+                    _visual.CenterPoint = new Vector3(w * 0.5f, h * 0.5f, 0f);
+                }
                 var scale = pressed && Resource(_button, "OmniTitleBarPressedScale") is double configured ? (float)configured : 1f;
-                var duration = Duration(_button, "OmniTitleBarPressDuration");
+                var duration = Duration(_button, pressed ? "OmniTitleBarPressDuration" : "OmniTitleBarPressExitDuration");
                 if (!_button.IsLoaded || !Motion.Enabled || duration <= TimeSpan.Zero)
                 {
                     _visual.StopAnimation("Scale");
@@ -188,8 +274,8 @@ internal static class TitleBarInteraction
                 }
                 using var animation = _visual.Compositor.CreateVector3KeyFrameAnimation();
                 animation.InsertExpressionKeyFrame(0, "this.StartingValue");
-                using var ease = Motion.Ease(_visual.Compositor);
-                animation.InsertKeyFrame(1, new Vector3(scale), ease);
+                using var ease = CreateTitleBarEase(_visual.Compositor);
+                animation.InsertKeyFrame(1, new Vector3(scale, scale, 1f), ease);
                 animation.Duration = duration;
                 animation.StopBehavior = AnimationStopBehavior.SetToFinalValue;
                 _visual.StartAnimation("Scale", animation);
@@ -197,9 +283,50 @@ internal static class TitleBarInteraction
             catch (Exception error) when (CompositionUnavailable(error)) { _visual = null; }
         }
 
-        private void Reset()
+        private void AnimateSurfaceOpacity(ref Visual? visual, float targetOpacity, string durationKey)
         {
-            _pointerDown = _pointerInside = _keyDown = _pressed = false;
+            if (visual is null) return;
+            try
+            {
+                var duration = Duration(_button, durationKey);
+                if (!_button.IsLoaded || !Motion.Enabled || duration <= TimeSpan.Zero)
+                {
+                    visual.StopAnimation("Opacity");
+                    visual.Opacity = targetOpacity;
+                    return;
+                }
+                using var animation = visual.Compositor.CreateScalarKeyFrameAnimation();
+                animation.InsertExpressionKeyFrame(0, "this.StartingValue");
+                using var ease = CreateTitleBarEase(visual.Compositor);
+                animation.InsertKeyFrame(1, targetOpacity, ease);
+                animation.Duration = duration;
+                animation.StopBehavior = AnimationStopBehavior.SetToFinalValue;
+                visual.StartAnimation("Opacity", animation);
+            }
+            catch (Exception error) when (CompositionUnavailable(error)) { visual = null; }
+        }
+
+        internal void Reset()
+        {
+            _pointerDown = _pointerInside = _keyDown = _hovered = _pressed = false;
+            try
+            {
+                if (_hoverVisual is not null)
+                {
+                    _hoverVisual.StopAnimation("Opacity");
+                    _hoverVisual.Opacity = 0f;
+                }
+                if (_pressedVisual is not null)
+                {
+                    _pressedVisual.StopAnimation("Opacity");
+                    _pressedVisual.Opacity = 0f;
+                }
+            }
+            catch (Exception error) when (CompositionUnavailable(error))
+            {
+                _hoverVisual = null;
+                _pressedVisual = null;
+            }
             if (_visual is null) return;
             try { _visual.StopAnimation("Scale"); _visual.Scale = Vector3.One; }
             catch (Exception error) when (CompositionUnavailable(error)) { _visual = null; }
@@ -214,8 +341,8 @@ internal static class TitleBarInteraction
             _button.LostFocus -= LostFocus;
             _button.RemoveHandler(UIElement.PointerPressedEvent, new PointerEventHandler(PointerPressed));
             _button.RemoveHandler(UIElement.PointerReleasedEvent, new PointerEventHandler(PointerReleased));
-            _button.RemoveHandler(UIElement.PointerCanceledEvent, new PointerEventHandler(PointerReleased));
-            _button.RemoveHandler(UIElement.PointerCaptureLostEvent, new PointerEventHandler(PointerReleased));
+            _button.RemoveHandler(UIElement.PointerCanceledEvent, new PointerEventHandler(PointerLost));
+            _button.RemoveHandler(UIElement.PointerCaptureLostEvent, new PointerEventHandler(PointerLost));
             _button.RemoveHandler(UIElement.PointerEnteredEvent, new PointerEventHandler(PointerEntered));
             _button.RemoveHandler(UIElement.PointerExitedEvent, new PointerEventHandler(PointerExited));
             _button.RemoveHandler(UIElement.KeyDownEvent, new KeyEventHandler(KeyDown));
@@ -272,7 +399,7 @@ internal static class TitleBarInteraction
             if (_target == glyph) return;
             _target = glyph;
             CancelBatch();
-            var duration = Duration(_icon, "OmniTitleBarHoverDuration");
+            var duration = Duration(_icon, "OmniTitleBarGlyphSwitchDuration");
             if (!_icon.IsLoaded || !Motion.Enabled || duration <= TimeSpan.Zero) { Settle(); return; }
             try
             {
@@ -314,7 +441,7 @@ internal static class TitleBarInteraction
             batch.Completed += _completed;
             using var animation = visual.Compositor.CreateScalarKeyFrameAnimation();
             animation.InsertExpressionKeyFrame(0, "this.StartingValue");
-            using var ease = Motion.Ease(visual.Compositor);
+            using var ease = PressState.CreateTitleBarEase(visual.Compositor);
             animation.InsertKeyFrame(1, opacity, ease);
             animation.Duration = duration;
             animation.StopBehavior = AnimationStopBehavior.LeaveCurrentValue;

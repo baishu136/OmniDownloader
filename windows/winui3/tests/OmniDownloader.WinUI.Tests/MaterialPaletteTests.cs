@@ -62,15 +62,16 @@ public sealed class MaterialPaletteTests
 
                 foreach (var desk in backdrops)
                 {
-                    // Tier 2：内容面板底板上的主要/次要文字 >= 4.5:1
-                    var contentBg = MaterialPaletteSpec.CompositeOver(p.ContentBackground, desk);
+                    // Tier 2：整窗连续底板（RootVeil -> ContentBackground）上的主要/次要文字 >= 4.5:1
+                    var windowBase = MaterialPaletteSpec.CompositeOver(p.RootVeil, desk);
+                    var contentBg = MaterialPaletteSpec.CompositeOver(p.ContentBackground, windowBase);
                     Assert.True(MaterialPaletteSpec.ContrastRatio(p.TextPrimary, contentBg) >= 4.5,
                         $"{kind} dark={dark} desk={desk}: Content PrimaryText contrast too low");
                     Assert.True(MaterialPaletteSpec.ContrastRatio(p.TextSecondary, contentBg) >= 4.5,
                         $"{kind} dark={dark} desk={desk}: Content SecondaryText contrast too low");
 
-                    // Tier 2b：导航面板上的文字（若 Pane 为透明则落在桌面/内容层底色）
-                    var paneBase = p.PaneBackground.A > 0 ? MaterialPaletteSpec.CompositeOver(p.PaneBackground, desk) : contentBg;
+                    // Tier 2b：导航面板上的文字（若 Pane 为透明则直接继承连续底板）
+                    var paneBase = p.PaneBackground.A > 0 ? MaterialPaletteSpec.CompositeOver(p.PaneBackground, windowBase) : contentBg;
                     Assert.True(MaterialPaletteSpec.ContrastRatio(p.TextPrimary, paneBase) >= 4.5,
                         $"{kind} dark={dark} desk={desk}: Pane PrimaryText contrast too low");
 
@@ -206,12 +207,50 @@ public sealed class MaterialPaletteTests
             {
                 var p = MaterialPaletteSpec.Resolve(kind, dark);
                 var desk = dark ? new ArgbColor(255, 24, 25, 27) : new ArgbColor(255, 245, 246, 248);
-                var contentBg = MaterialPaletteSpec.CompositeOver(p.ContentBackground, desk);
+                var windowBase = MaterialPaletteSpec.CompositeOver(p.RootVeil, desk);
+                var contentBg = MaterialPaletteSpec.CompositeOver(p.ContentBackground, windowBase);
                 var cardBg = MaterialPaletteSpec.CompositeOver(p.CardSurface, contentBg);
                 var dangerFgOverCard = MaterialPaletteSpec.CompositeOver(p.DangerBg, cardBg);
                 var ratio = MaterialPaletteSpec.ContrastRatio(p.DangerFg, dangerFgOverCard);
                 Assert.True(ratio >= 4.5, $"{kind} dark={dark} danger text contrast too low ({ratio:F2})");
             }
+        }
+    }
+
+    [Fact]
+    public void SeamlessWindowFusionAndTranslucentCards_HoldAcrossAllBackdrops()
+    {
+        foreach (var dark in new[] { false, true })
+        {
+            foreach (var kind in new[]
+            {
+                EffectiveBackdropKind.MicaBase,
+                EffectiveBackdropKind.MicaAlt,
+                EffectiveBackdropKind.WallpaperMica,
+                EffectiveBackdropKind.WallpaperMicaAlt,
+                EffectiveBackdropKind.Acrylic,
+                EffectiveBackdropKind.Aero
+            })
+            {
+                var p = MaterialPaletteSpec.Resolve(kind, dark);
+                Assert.Equal(0, p.TitleBarSurface.A);
+                Assert.Equal(0, p.PaneBackground.A);
+                Assert.Equal(0, p.ContentBackground.A);
+                Assert.Equal(0, p.ContentBorder.A);
+                Assert.True(p.CardSurface.A <= 156, $"{kind} dark={dark} card surface should stay translucent ({p.CardSurface.A})");
+                Assert.True(p.InnerCardSurface.A < p.CardSurface.A, $"{kind} dark={dark} inner card should be lighter/more translucent than outer card");
+            }
+
+            // 半调网点在网点层上方使用完全等值覆盖，保证标题栏/导航栏/内容区零接缝，同时卡片保持通透
+            var halftone = MaterialPaletteSpec.Resolve(EffectiveBackdropKind.MonochromeHalftone, dark);
+            Assert.Equal(halftone.TitleBarSurface, halftone.PaneBackground);
+            Assert.Equal(halftone.TitleBarSurface, halftone.ContentBackground);
+            Assert.Equal(0, halftone.ContentBorder.A);
+            Assert.True(halftone.CardSurface.A <= 150);
+
+            var solid = MaterialPaletteSpec.Resolve(EffectiveBackdropKind.Solid, dark);
+            Assert.Equal(0, solid.TitleBarSurface.A);
+            Assert.Equal(0, solid.ContentBorder.A);
         }
     }
 }

@@ -1182,8 +1182,12 @@ public static partial class NativeShellHelper
             {
                 if (appliedKind is EffectiveBackdropKind.WallpaperMica or EffectiveBackdropKind.WallpaperMicaAlt)
                 {
-                    _wallpaperMicaBrush ??= new SolidColorBrush(surfaceBase);
-                    Motion.AnimateColor(_wallpaperMicaBrush, surfaceBase, root.IsLoaded);
+                    var unifiedBase = BlendOpaqueColor(
+                        surfaceBase,
+                        isDark ? Color.FromArgb(255, 29, 30, 33) : Color.FromArgb(255, 249, 250, 252),
+                        appliedKind == EffectiveBackdropKind.WallpaperMicaAlt ? (isDark ? 0.42 : 0.56) : (isDark ? 0.24 : 0.34));
+                    _wallpaperMicaBrush ??= new SolidColorBrush(unifiedBase);
+                    Motion.AnimateColor(_wallpaperMicaBrush, unifiedBase, root.IsLoaded);
                     targetBrush = _wallpaperMicaBrush;
                 }
                 else
@@ -1227,6 +1231,7 @@ public static partial class NativeShellHelper
         {
             ApplyNavigationBackdropColors(navView, appliedKind, appliedStyleKey, surfaceBase, isDark, pureBlackDark, animateSurfaces);
         }
+        UpdateTitleBarAccentBrushes(root, appliedKind, isDark, pureBlackDark);
         if (shouldManageBackdrop)
         {
             AeroEdges.Apply(window, appliedKind, isDark, animateSurfaces && GlassEnvironment.FallbackReason is null, navView);
@@ -1289,12 +1294,7 @@ public static partial class NativeShellHelper
         else
         {
             var spec = MaterialPaletteSpec.Resolve(kind, isDark, pureBlackDark);
-            contentBg = kind switch
-            {
-                EffectiveBackdropKind.WallpaperMica => BlendOpaqueColor(surfaceBase, isDark ? Color.FromArgb(255, 36, 37, 40) : Color.FromArgb(255, 255, 255, 255), isDark ? 0.36 : 0.50),
-                EffectiveBackdropKind.WallpaperMicaAlt => BlendOpaqueColor(surfaceBase, isDark ? Color.FromArgb(255, 29, 30, 33) : Color.FromArgb(255, 246, 247, 248), isDark ? 0.56 : 0.68),
-                _ => WindowMaterialPalette.ToUiColor(spec.ContentBackground)
-            };
+            contentBg = WindowMaterialPalette.ToUiColor(spec.ContentBackground);
             paneBg = WindowMaterialPalette.ToUiColor(spec.PaneBackground);
             contentBorder = WindowMaterialPalette.ToUiColor(spec.ContentBorder);
         }
@@ -1304,6 +1304,61 @@ public static partial class NativeShellHelper
         UpdateNavResourceBrush(navView.Resources, "NavigationViewTopPaneBackground", paneBg, isDark, animate);
         UpdateNavResourceBrush(navView.Resources, "NavigationViewDefaultPaneBackground", paneBg, isDark, animate);
         UpdateNavResourceBrush(navView.Resources, "NavigationViewContentGridBorderBrush", contentBorder, isDark, animate);
+    }
+
+    private static void UpdateTitleBarAccentBrushes(
+        FrameworkElement root,
+        EffectiveBackdropKind appliedKind,
+        bool isDark,
+        bool pureBlackDark)
+    {
+        if (GlassEnvironment.HighContrast || Application.Current?.Resources is not { } appResources) return;
+        var accent = appResources.TryGetValue("SystemAccentColor", out var accObj) && accObj is Color accColor
+            ? accColor
+            : Color.FromArgb(255, 0, 120, 212);
+        var spec = MaterialPaletteSpec.Resolve(appliedKind, isDark, pureBlackDark);
+        var titleSample = spec.RootVeil.A > 0 ? spec.RootVeil : (spec.TitleBarSurface.A > 0 ? spec.TitleBarSurface : (isDark ? new ArgbColor(255, 29, 30, 33) : new ArgbColor(255, 249, 250, 252)));
+        var opaqueBase = MaterialPaletteSpec.CompositeOver(
+            titleSample,
+            isDark ? new ArgbColor(255, 24, 25, 27) : new ArgbColor(255, 245, 246, 248));
+
+        static void ApplyDict(ResourceDictionary dict, bool darkDict, Color accentBase, ArgbColor baseSample)
+        {
+            var bgAlpha = darkDict ? (byte)31 : (byte)26; // Dark 12% / Light 10%
+            var bgColor = Color.FromArgb(bgAlpha, accentBase.R, accentBase.G, accentBase.B);
+            if (dict.TryGetValue("OmniTitleBarSelectedBrush", out var sbObj) && sbObj is SolidColorBrush sb)
+            {
+                sb.Color = bgColor;
+            }
+            var rawAccent = new ArgbColor(255, accentBase.R, accentBase.G, accentBase.B);
+            var contrasted = MaterialPaletteSpec.EnsureContrastInk(rawAccent, MaterialPaletteSpec.CompositeOver(new ArgbColor(bgAlpha, accentBase.R, accentBase.G, accentBase.B), baseSample), 4.5);
+            if (dict.TryGetValue("OmniTitleBarIconSelectedBrush", out var ibObj) && ibObj is SolidColorBrush ib)
+            {
+                ib.Color = Color.FromArgb(contrasted.A, contrasted.R, contrasted.G, contrasted.B);
+            }
+        }
+
+        void Walk(ResourceDictionary? resources)
+        {
+            if (resources is null) return;
+            foreach (var dictKey in new[] { "Light", "Default" })
+            {
+                if (resources.ThemeDictionaries.TryGetValue(dictKey, out var obj) && obj is ResourceDictionary rd)
+                {
+                    var darkTheme = dictKey == "Default";
+                    var sample = darkTheme == isDark
+                        ? opaqueBase
+                        : (darkTheme ? new ArgbColor(255, 28, 29, 32) : new ArgbColor(255, 246, 247, 249));
+                    ApplyDict(rd, darkTheme, accent, sample);
+                }
+            }
+            foreach (var merged in resources.MergedDictionaries)
+            {
+                Walk(merged);
+            }
+        }
+
+        Walk(root.Resources);
     }
 
     private static void UpdateNavResourceBrush(ResourceDictionary resources, string key, Color color, bool isDark, bool animate = false)

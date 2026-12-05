@@ -37,86 +37,85 @@
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="Auto" />
                     <ColumnDefinition Width="*" />
-                    <ColumnDefinition Width="Auto" />
-                    <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
                 <Image x:Name="TitleAppIcon" Grid.Column="0" Width="{StaticResource OmniTitleBarBrandIconSize}" Height="{StaticResource OmniTitleBarBrandIconSize}" VerticalAlignment="Center" Margin="{StaticResource OmniTitleBarBrandIconMargin}" />
-                <TextBlock x:Name="TitleAppNameText" Grid.Column="1" Text="OmniDownloader" Style="{StaticResource CaptionTextBlockStyle}" FontWeight="SemiBold" TextWrapping="NoWrap" MaxLines="1" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                <TextBlock x:Name="TitleAppNameText" Grid.Column="1" Text="OmniDownloader" FontSize="12" FontWeight="Medium" TextWrapping="NoWrap" MaxLines="1" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
             </Grid>
 
-            <!-- 标题栏右侧快捷控制：深浅色切换 + 窗口置顶 + 小窗模式 -->
-            <Border Grid.Column="1" Background="{ThemeResource OmniTitleBarGroupBrush}" CornerRadius="{StaticResource OmniTitleBarButtonCornerRadius}" VerticalAlignment="Center">
-            <StackPanel
-                x:Name="TitleQuickActionsPanel"
-                Orientation="Horizontal"
-                Spacing="{StaticResource OmniTitleBarButtonSpacing}"
-                VerticalAlignment="Center">
-                <Button
-                    x:Name="TitleThemeToggleBtn"
-                    Style="{StaticResource OmniTitleBarActionButtonStyle}"
-                    locui:Localized.ToolTip="切换浅色/深色主题"
-                    Click="TitleThemeToggleBtn_Click">
-                    <FontIcon x:Name="TitleThemeIcon" Glyph="&#xE708;" FontFamily="{ThemeResource SymbolThemeFontFamily}" FontSize="{StaticResource OmniTitleBarIconSize}" />
-                </Button>
-                <ToggleButton
-                    x:Name="TitlePinBtn"
-                    Style="{StaticResource OmniTitleBarPinButtonStyle}"
-                    locui:Localized.ToolTip="窗口置顶"
-                    Click="TitlePinBtn_Click">
-                    <FontIcon x:Name="TitlePinIcon" Glyph="&#xE718;" FontFamily="{ThemeResource SymbolThemeFontFamily}" FontSize="{StaticResource OmniTitleBarIconSize}" />
-                </ToggleButton>
-                <Button
-                    x:Name="TitleMiniModeBtn"
-                    Style="{StaticResource OmniTitleBarActionButtonStyle}"
-                    locui:Localized.ToolTip="切换小窗模式"
-                    Click="TitleMiniModeBtn_Click">
-                    <FontIcon x:Name="TitleMiniModeIcon" Glyph="&#xE8A7;" FontFamily="{ThemeResource SymbolThemeFontFamily}" FontSize="{StaticResource OmniTitleBarIconSize}" />
-                </Button>
-            </StackPanel>
-            </Border>
-            <Border Grid.Column="2" Width="{StaticResource OmniTitleBarDividerWidth}" Height="{StaticResource OmniTitleBarDividerHeight}" Margin="{StaticResource OmniTitleBarDividerMargin}" Background="{ThemeResource OmniTitleBarDividerBrush}" VerticalAlignment="Center" IsHitTestVisible="False" />
+            <!-- 标题栏右侧快捷控制（主题切换 → 窗口置顶 → 小窗模式）：无分组背景，零外部间距，分隔线零布局宽度 -->
+            <Grid Grid.Column="1" VerticalAlignment="Top">
+                <StackPanel
+                    x:Name="TitleQuickActionsPanel"
+                    Orientation="Horizontal"
+                    Spacing="{StaticResource OmniTitleBarButtonSpacing}"
+                    Padding="0"
+                    Margin="0"
+                    VerticalAlignment="Top">
+                    <Button
+                        x:Name="TitleThemeToggleBtn"
+                        Style="{StaticResource OmniTitleBarActionButtonStyle}"
+                        locui:Localized.ToolTip="切换浅色/深色主题"
+                        Click="TitleThemeToggleBtn_Click">
+                        <FontIcon x:Name="TitleThemeIcon" Glyph="&#xE708;" FontFamily="{ThemeResource SymbolThemeFontFamily}" FontSize="{StaticResource OmniTitleBarIconSize}" />
+                    </Button>
+                    <ToggleButton
+                        x:Name="TitlePinBtn"
+                        Style="{StaticResource OmniTitleBarPinButtonStyle}"
+                        locui:Localized.ToolTip="窗口置顶"
+                        Click="TitlePinBtn_Click">
+                        <FontIcon x:Name="TitlePinIcon" Glyph="&#xE718;" FontFamily="{ThemeResource SymbolThemeFontFamily}" FontSize="{StaticResource OmniTitleBarIconSize}" />
+                    </ToggleButton>
+                    <ToggleButton
+                        x:Name="TitleMiniModeBtn"
+                        Style="{StaticResource OmniTitleBarPinButtonStyle}"
+                        locui:Localized.ToolTip="进入小窗模式"
+                        Click="TitleMiniModeBtn_Click">
+                        <FontIcon x:Name="TitleMiniModeIcon" Glyph="&#xE8A7;" FontFamily="{ThemeResource SymbolThemeFontFamily}" FontSize="{StaticResource OmniTitleBarIconSize}" />
+                    </ToggleButton>
+                </StackPanel>
+                <Border
+                    x:Name="TitleActionsDivider"
+                    HorizontalAlignment="Right"
+                    VerticalAlignment="Center"
+                    Width="{StaticResource OmniTitleBarDividerWidth}"
+                    Height="{StaticResource OmniTitleBarDividerHeight}"
+                    Margin="{StaticResource OmniTitleBarDividerMargin}"
+                    Background="{ThemeResource OmniTitleBarDividerBrush}"
+                    IsHitTestVisible="False">
+                    <Border.RenderTransform>
+                        <TranslateTransform X="0.5" />
+                    </Border.RenderTransform>
+                </Border>
+            </Grid>
 
-            <!-- Windows 10 无边框模式专用标题栏控制按钮组（仅在 Win10 下显示） -->
+            <!-- Windows 10 无边框模式专用标题栏控制按钮组（保持系统级方形无缩放交互与零间距对齐） -->
             <StackPanel
                 x:Name="Win10CaptionButtonsPanel"
-                Grid.Column="3"
+                Grid.Column="2"
                 Orientation="Horizontal"
+                Spacing="0"
                 Visibility="Collapsed"
-                VerticalAlignment="Center">
-                <StackPanel.Resources>
-                    <Style x:Key="Win10CaptionBtnStyle" TargetType="Button">
-                        <Setter Property="Width" Value="{StaticResource OmniTitleBarNativeButtonWidth}" />
-                        <Setter Property="Height" Value="{StaticResource OmniTitleBarNativeButtonHeight}" />
-                        <Setter Property="Padding" Value="0" />
-                        <Setter Property="CornerRadius" Value="0" />
-                        <Setter Property="BorderThickness" Value="0" />
-                        <Setter Property="Background" Value="Transparent" />
-                        <Setter Property="VerticalAlignment" Value="Center" />
-                    </Style>
-                </StackPanel.Resources>
+                VerticalAlignment="Top">
                 <Button
                     x:Name="Win10MinBtn"
-                    Style="{StaticResource Win10CaptionBtnStyle}"
+                    Style="{StaticResource OmniTitleBarWin10CaptionButtonStyle}"
+                    locui:Localized.ToolTip="最小化"
                     Click="Win10MinBtn_Click">
-                    <FontIcon Glyph="&#xE921;" FontSize="{StaticResource OmniTitleBarNativeIconSize}" />
+                    <FontIcon Glyph="&#xE921;" FontFamily="{ThemeResource SymbolThemeFontFamily}" FontSize="{StaticResource OmniTitleBarNativeIconSize}" />
                 </Button>
                 <Button
                     x:Name="Win10MaxBtn"
-                    Style="{StaticResource Win10CaptionBtnStyle}"
+                    Style="{StaticResource OmniTitleBarWin10CaptionButtonStyle}"
+                    locui:Localized.ToolTip="最大化"
                     Click="Win10MaxBtn_Click">
-                    <FontIcon x:Name="Win10MaxGlyph" Glyph="&#xE922;" FontSize="{StaticResource OmniTitleBarNativeIconSize}" />
+                    <FontIcon x:Name="Win10MaxGlyph" Glyph="&#xE922;" FontFamily="{ThemeResource SymbolThemeFontFamily}" FontSize="{StaticResource OmniTitleBarNativeIconSize}" />
                 </Button>
                 <Button
                     x:Name="Win10CloseBtn"
-                    Style="{StaticResource Win10CaptionBtnStyle}"
+                    Style="{StaticResource OmniTitleBarWin10CloseButtonStyle}"
+                    locui:Localized.ToolTip="关闭"
                     Click="Win10CloseBtn_Click">
-                    <Button.Resources>
-                        <SolidColorBrush x:Key="ButtonBackgroundPointerOver" Color="#C42B1C" />
-                        <SolidColorBrush x:Key="ButtonForegroundPointerOver" Color="#FFFFFF" />
-                        <SolidColorBrush x:Key="ButtonBackgroundPressed" Color="#B22417" />
-                        <SolidColorBrush x:Key="ButtonForegroundPressed" Color="#FFFFFF" />
-                    </Button.Resources>
-                    <FontIcon Glyph="&#xE8BB;" FontSize="{StaticResource OmniTitleBarNativeIconSize}" />
+                    <FontIcon Glyph="&#xE8BB;" FontFamily="{ThemeResource SymbolThemeFontFamily}" FontSize="{StaticResource OmniTitleBarNativeIconSize}" />
                 </Button>
             </StackPanel>
         </Grid>
@@ -138,22 +137,33 @@
                 PaneClosed="MainNavView_PaneStateChanged">
                 <NavigationView.Resources>
                     <ResourceDictionary>
+                        <!-- 消除 NavigationView 默认分界线、1px 透明带与左上角圆角缺口，确保标题栏/导航栏/内容区连续融为一体 -->
+                        <Thickness x:Key="NavigationViewBorderThickness">0</Thickness>
+                        <Thickness x:Key="NavigationViewContentGridBorderThickness">0</Thickness>
+                        <Thickness x:Key="NavigationViewMinimalContentGridBorderThickness">0</Thickness>
+                        <Thickness x:Key="TopNavigationViewContentGridBorderThickness">0</Thickness>
+                        <CornerRadius x:Key="NavigationViewContentGridCornerRadius">0</CornerRadius>
+                        <Thickness x:Key="NavigationViewContentMargin">0</Thickness>
+                        <Thickness x:Key="NavigationViewMinimalContentMargin">0</Thickness>
+                        <Thickness x:Key="NavigationViewPaneContentGridMargin">0</Thickness>
                         <ResourceDictionary.ThemeDictionaries>
                             <ResourceDictionary x:Key="Light">
                                 <SolidColorBrush x:Key="NavigationViewSelectionIndicatorForeground" Color="Transparent" />
-                                <SolidColorBrush x:Key="NavigationViewContentBackground" Color="#FFFAFBFD" />
+                                <SolidColorBrush x:Key="NavigationViewItemSeparatorForeground" Color="Transparent" />
+                                <SolidColorBrush x:Key="NavigationViewContentBackground" Color="Transparent" />
                                 <SolidColorBrush x:Key="NavigationViewExpandedPaneBackground" Color="Transparent" />
                                 <SolidColorBrush x:Key="NavigationViewTopPaneBackground" Color="Transparent" />
                                 <SolidColorBrush x:Key="NavigationViewDefaultPaneBackground" Color="Transparent" />
-                                <SolidColorBrush x:Key="NavigationViewContentGridBorderBrush" Color="#0E121417" />
+                                <SolidColorBrush x:Key="NavigationViewContentGridBorderBrush" Color="Transparent" />
                             </ResourceDictionary>
                             <ResourceDictionary x:Key="Default">
                                 <SolidColorBrush x:Key="NavigationViewSelectionIndicatorForeground" Color="Transparent" />
-                                <SolidColorBrush x:Key="NavigationViewContentBackground" Color="#FF1D1E21" />
+                                <SolidColorBrush x:Key="NavigationViewItemSeparatorForeground" Color="Transparent" />
+                                <SolidColorBrush x:Key="NavigationViewContentBackground" Color="Transparent" />
                                 <SolidColorBrush x:Key="NavigationViewExpandedPaneBackground" Color="Transparent" />
                                 <SolidColorBrush x:Key="NavigationViewTopPaneBackground" Color="Transparent" />
                                 <SolidColorBrush x:Key="NavigationViewDefaultPaneBackground" Color="Transparent" />
-                                <SolidColorBrush x:Key="NavigationViewContentGridBorderBrush" Color="#12FFFFFF" />
+                                <SolidColorBrush x:Key="NavigationViewContentGridBorderBrush" Color="Transparent" />
                             </ResourceDictionary>
                             <ResourceDictionary x:Key="HighContrast">
                                 <SolidColorBrush x:Key="NavigationViewSelectionIndicatorForeground" Color="Transparent" />
