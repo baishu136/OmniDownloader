@@ -1,0 +1,180 @@
+<ResourceDictionary
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:primitives="using:Microsoft.UI.Xaml.Controls.Primitives"
+    xmlns:helpers="using:OmniDownloader.WinUI.Helpers">
+
+    <!-- These resources apply only to the application actions, never the HWND caption buttons. -->
+    <ResourceDictionary.ThemeDictionaries>
+        <ResourceDictionary x:Key="Light">
+            <SolidColorBrush x:Key="OmniTitleBarGroupBrush" Color="#05000000" />
+            <SolidColorBrush x:Key="OmniTitleBarHoverBrush" Color="#0F000000" />
+            <SolidColorBrush x:Key="OmniTitleBarPressedBrush" Color="#18000000" />
+            <SolidColorBrush x:Key="OmniTitleBarDividerBrush" Color="#20000000" />
+            <SolidColorBrush x:Key="OmniTitleBarSelectedBrush" Color="{ThemeResource SystemAccentColor}" Opacity="0.12" />
+        </ResourceDictionary>
+        <ResourceDictionary x:Key="Default">
+            <SolidColorBrush x:Key="OmniTitleBarGroupBrush" Color="#06FFFFFF" />
+            <SolidColorBrush x:Key="OmniTitleBarHoverBrush" Color="#14FFFFFF" />
+            <SolidColorBrush x:Key="OmniTitleBarPressedBrush" Color="#20FFFFFF" />
+            <SolidColorBrush x:Key="OmniTitleBarDividerBrush" Color="#26FFFFFF" />
+            <SolidColorBrush x:Key="OmniTitleBarSelectedBrush" Color="{ThemeResource SystemAccentColor}" Opacity="0.16" />
+        </ResourceDictionary>
+        <ResourceDictionary x:Key="HighContrast">
+            <SolidColorBrush x:Key="OmniTitleBarGroupBrush" Color="{ThemeResource SystemColorWindowColor}" />
+            <SolidColorBrush x:Key="OmniTitleBarHoverBrush" Color="{ThemeResource SystemColorHighlightColor}" Opacity="0.2" />
+            <SolidColorBrush x:Key="OmniTitleBarPressedBrush" Color="{ThemeResource SystemColorHighlightColor}" Opacity="0.35" />
+            <SolidColorBrush x:Key="OmniTitleBarDividerBrush" Color="{ThemeResource SystemColorWindowTextColor}" />
+            <SolidColorBrush x:Key="OmniTitleBarSelectedBrush" Color="{ThemeResource SystemColorHighlightColor}" Opacity="0.25" />
+        </ResourceDictionary>
+    </ResourceDictionary.ThemeDictionaries>
+
+    <x:Double x:Key="OmniTitleBarHeight">40</x:Double>
+    <x:Double x:Key="OmniTitleBarButtonSize">32</x:Double>
+    <x:Double x:Key="OmniTitleBarIconSize">16</x:Double>
+    <x:Double x:Key="OmniTitleBarButtonSpacing">3</x:Double>
+    <x:Double x:Key="OmniTitleBarDividerWidth">1</x:Double>
+    <x:Double x:Key="OmniTitleBarDividerHeight">16</x:Double>
+    <x:Double x:Key="OmniTitleBarSelectionDotSize">3</x:Double>
+    <x:Double x:Key="OmniTitleBarPressedScale">0.95</x:Double>
+    <x:Double x:Key="OmniTitleBarBrandInset">14</x:Double>
+    <x:Double x:Key="OmniTitleBarCompactInset">12</x:Double>
+    <x:Double x:Key="OmniTitleBarBrandIconSize">20</x:Double>
+    <x:Double x:Key="OmniTitleBarNativeFallbackInset">138</x:Double>
+    <x:Double x:Key="OmniTitleBarNativeButtonWidth">46</x:Double>
+    <x:Double x:Key="OmniTitleBarNativeButtonHeight">38</x:Double>
+    <x:Double x:Key="OmniTitleBarNativeIconSize">10</x:Double>
+    <CornerRadius x:Key="OmniTitleBarButtonCornerRadius">6</CornerRadius>
+    <Thickness x:Key="OmniTitleBarBrandIconMargin">0,0,8,0</Thickness>
+    <Thickness x:Key="OmniTitleBarDividerMargin">5,0,5,0</Thickness>
+    <Thickness x:Key="OmniTitleBarSelectionDotMargin">0,0,0,2</Thickness>
+    <Thickness x:Key="OmniTitleBarFocusVisualMargin">1</Thickness>
+    <Duration x:Key="OmniTitleBarHoverDuration">0:0:0.12</Duration>
+    <Duration x:Key="OmniTitleBarPressDuration">0:0:0.09</Duration>
+
+    <Style x:Key="OmniTitleBarButtonBaseStyle" TargetType="primitives:ButtonBase">
+        <Setter Property="helpers:Motion.PressFeedback" Value="False" />
+        <Setter Property="Width" Value="{StaticResource OmniTitleBarButtonSize}" />
+        <Setter Property="Height" Value="{StaticResource OmniTitleBarButtonSize}" />
+        <Setter Property="MinWidth" Value="{StaticResource OmniTitleBarButtonSize}" />
+        <Setter Property="MinHeight" Value="{StaticResource OmniTitleBarButtonSize}" />
+        <Setter Property="Padding" Value="0" />
+        <Setter Property="BorderThickness" Value="0" />
+        <Setter Property="Background" Value="Transparent" />
+        <Setter Property="Foreground" Value="{ThemeResource TextFillColorPrimaryBrush}" />
+        <Setter Property="CornerRadius" Value="{StaticResource OmniTitleBarButtonCornerRadius}" />
+        <Setter Property="FontSize" Value="{StaticResource OmniTitleBarIconSize}" />
+        <Setter Property="HorizontalContentAlignment" Value="Center" />
+        <Setter Property="VerticalContentAlignment" Value="Center" />
+        <Setter Property="VerticalAlignment" Value="Center" />
+        <Setter Property="UseSystemFocusVisuals" Value="True" />
+        <Setter Property="FocusVisualMargin" Value="{StaticResource OmniTitleBarFocusVisualMargin}" />
+    </Style>
+
+    <Style x:Key="OmniTitleBarActionButtonStyle" TargetType="Button" BasedOn="{StaticResource OmniTitleBarButtonBaseStyle}">
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="Button">
+                    <Grid x:Name="TitleBarButtonRoot" Background="{TemplateBinding Background}">
+                        <VisualStateManager.VisualStateGroups>
+                            <VisualStateGroup x:Name="CommonStates">
+                                <VisualStateGroup.Transitions>
+                                    <VisualTransition GeneratedDuration="{StaticResource OmniTitleBarHoverDuration}">
+                                        <VisualTransition.GeneratedEasingFunction><CubicEase EasingMode="EaseOut" /></VisualTransition.GeneratedEasingFunction>
+                                    </VisualTransition>
+                                    <VisualTransition To="Pressed" GeneratedDuration="{StaticResource OmniTitleBarPressDuration}">
+                                        <VisualTransition.GeneratedEasingFunction><CubicEase EasingMode="EaseOut" /></VisualTransition.GeneratedEasingFunction>
+                                    </VisualTransition>
+                                </VisualStateGroup.Transitions>
+                                <VisualState x:Name="Normal" />
+                                <VisualState x:Name="PointerOver">
+                                    <VisualState.Setters><Setter Target="HoverSurface.Opacity" Value="1" /></VisualState.Setters>
+                                </VisualState>
+                                <VisualState x:Name="Pressed">
+                                    <VisualState.Setters><Setter Target="PressedSurface.Opacity" Value="1" /></VisualState.Setters>
+                                </VisualState>
+                                <VisualState x:Name="Disabled">
+                                    <VisualState.Setters><Setter Target="TitleBarButtonContent.Foreground" Value="{ThemeResource TextFillColorDisabledBrush}" /></VisualState.Setters>
+                                </VisualState>
+                            </VisualStateGroup>
+                        </VisualStateManager.VisualStateGroups>
+                        <Border x:Name="HoverSurface" Background="{ThemeResource OmniTitleBarHoverBrush}" CornerRadius="{TemplateBinding CornerRadius}" Opacity="0" IsHitTestVisible="False" />
+                        <Border x:Name="PressedSurface" Background="{ThemeResource OmniTitleBarPressedBrush}" CornerRadius="{TemplateBinding CornerRadius}" Opacity="0" IsHitTestVisible="False" />
+                        <ContentPresenter x:Name="TitleBarButtonContent" Content="{TemplateBinding Content}" ContentTemplate="{TemplateBinding ContentTemplate}" Foreground="{TemplateBinding Foreground}" HorizontalContentAlignment="{TemplateBinding HorizontalContentAlignment}" VerticalContentAlignment="{TemplateBinding VerticalContentAlignment}" AutomationProperties.AccessibilityView="Raw" />
+                    </Grid>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <Style x:Key="OmniTitleBarPinButtonStyle" TargetType="ToggleButton" BasedOn="{StaticResource OmniTitleBarButtonBaseStyle}">
+        <Setter Property="IsThreeState" Value="False" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="ToggleButton">
+                    <Grid x:Name="TitleBarButtonRoot" Background="{TemplateBinding Background}">
+                        <VisualStateManager.VisualStateGroups>
+                            <VisualStateGroup x:Name="CommonStates">
+                                <VisualStateGroup.Transitions>
+                                    <VisualTransition GeneratedDuration="{StaticResource OmniTitleBarHoverDuration}">
+                                        <VisualTransition.GeneratedEasingFunction><CubicEase EasingMode="EaseOut" /></VisualTransition.GeneratedEasingFunction>
+                                    </VisualTransition>
+                                    <VisualTransition To="Pressed" GeneratedDuration="{StaticResource OmniTitleBarPressDuration}">
+                                        <VisualTransition.GeneratedEasingFunction><CubicEase EasingMode="EaseOut" /></VisualTransition.GeneratedEasingFunction>
+                                    </VisualTransition>
+                                    <VisualTransition To="CheckedPressed" GeneratedDuration="{StaticResource OmniTitleBarPressDuration}">
+                                        <VisualTransition.GeneratedEasingFunction><CubicEase EasingMode="EaseOut" /></VisualTransition.GeneratedEasingFunction>
+                                    </VisualTransition>
+                                </VisualStateGroup.Transitions>
+                                <VisualState x:Name="Normal" />
+                                <VisualState x:Name="PointerOver">
+                                    <VisualState.Setters><Setter Target="HoverSurface.Opacity" Value="1" /></VisualState.Setters>
+                                </VisualState>
+                                <VisualState x:Name="Pressed">
+                                    <VisualState.Setters><Setter Target="PressedSurface.Opacity" Value="1" /></VisualState.Setters>
+                                </VisualState>
+                                <VisualState x:Name="Disabled">
+                                    <VisualState.Setters><Setter Target="TitleBarButtonContent.Foreground" Value="{ThemeResource TextFillColorDisabledBrush}" /></VisualState.Setters>
+                                </VisualState>
+                                <VisualState x:Name="Checked">
+                                    <VisualState.Setters>
+                                        <Setter Target="SelectedSurface.Opacity" Value="1" />
+                                        <Setter Target="SelectionDot.Opacity" Value="1" />
+                                        <Setter Target="TitleBarButtonContent.Foreground" Value="{ThemeResource AccentTextFillColorPrimaryBrush}" />
+                                    </VisualState.Setters>
+                                </VisualState>
+                                <VisualState x:Name="CheckedPointerOver">
+                                    <VisualState.Setters>
+                                        <Setter Target="SelectedSurface.Opacity" Value="1" />
+                                        <Setter Target="SelectionDot.Opacity" Value="1" />
+                                        <Setter Target="HoverSurface.Opacity" Value="1" />
+                                        <Setter Target="TitleBarButtonContent.Foreground" Value="{ThemeResource AccentTextFillColorPrimaryBrush}" />
+                                    </VisualState.Setters>
+                                </VisualState>
+                                <VisualState x:Name="CheckedPressed">
+                                    <VisualState.Setters>
+                                        <Setter Target="SelectedSurface.Opacity" Value="1" />
+                                        <Setter Target="SelectionDot.Opacity" Value="1" />
+                                        <Setter Target="PressedSurface.Opacity" Value="1" />
+                                        <Setter Target="TitleBarButtonContent.Foreground" Value="{ThemeResource AccentTextFillColorPrimaryBrush}" />
+                                    </VisualState.Setters>
+                                </VisualState>
+                                <VisualState x:Name="CheckedDisabled">
+                                    <VisualState.Setters>
+                                        <Setter Target="SelectionDot.Opacity" Value="0.4" />
+                                        <Setter Target="TitleBarButtonContent.Foreground" Value="{ThemeResource TextFillColorDisabledBrush}" />
+                                    </VisualState.Setters>
+                                </VisualState>
+                            </VisualStateGroup>
+                        </VisualStateManager.VisualStateGroups>
+                        <Border x:Name="SelectedSurface" Background="{ThemeResource OmniTitleBarSelectedBrush}" CornerRadius="{TemplateBinding CornerRadius}" Opacity="0" IsHitTestVisible="False" />
+                        <Border x:Name="HoverSurface" Background="{ThemeResource OmniTitleBarHoverBrush}" CornerRadius="{TemplateBinding CornerRadius}" Opacity="0" IsHitTestVisible="False" />
+                        <Border x:Name="PressedSurface" Background="{ThemeResource OmniTitleBarPressedBrush}" CornerRadius="{TemplateBinding CornerRadius}" Opacity="0" IsHitTestVisible="False" />
+                        <ContentPresenter x:Name="TitleBarButtonContent" Content="{TemplateBinding Content}" ContentTemplate="{TemplateBinding ContentTemplate}" Foreground="{TemplateBinding Foreground}" HorizontalContentAlignment="{TemplateBinding HorizontalContentAlignment}" VerticalContentAlignment="{TemplateBinding VerticalContentAlignment}" AutomationProperties.AccessibilityView="Raw" />
+                        <Ellipse x:Name="SelectionDot" Width="{StaticResource OmniTitleBarSelectionDotSize}" Height="{StaticResource OmniTitleBarSelectionDotSize}" Fill="{ThemeResource AccentTextFillColorPrimaryBrush}" HorizontalAlignment="Center" VerticalAlignment="Bottom" Margin="{StaticResource OmniTitleBarSelectionDotMargin}" Opacity="0" IsHitTestVisible="False" />
+                    </Grid>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+</ResourceDictionary>

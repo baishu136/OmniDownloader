@@ -39,6 +39,7 @@ public sealed partial class MainWindow : Window
     private TrayIconManager? _trayIcon;
     private ClipboardWatcherService? _clipboardWatcher;
     private BorderlessWindowChromeHelper? _win10ChromeHelper;
+    private TitleBarNativeRegions? _titleBarNativeRegions;
     private WindowMoveSession? _moveSession;
     private bool _allowNoticeClose;
     private long _noticeVisibilityToken;
@@ -79,8 +80,16 @@ public sealed partial class MainWindow : Window
         if (_win10ChromeHelper is not null)
         {
             Win10CaptionButtonsPanel.Visibility = Visibility.Visible;
-            AppTitleBar.Padding = new Thickness(14, 0, 0, 0);
         }
+        else if (OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22000))
+        {
+            _titleBarNativeRegions = new TitleBarNativeRegions(this, AppTitleBar,
+                new FrameworkElement[] { TitleThemeToggleBtn, TitlePinBtn, TitleMiniModeBtn });
+        }
+        UpdateTitleBarLayout();
+        TitleBarInteraction.SetPressTarget(TitleThemeToggleBtn, TitleThemeIcon);
+        TitleBarInteraction.SetPressTarget(TitlePinBtn, TitlePinIcon);
+        TitleBarInteraction.SetPressTarget(TitleMiniModeBtn, TitleMiniModeIcon);
         try { _moveSession = new WindowMoveSession(this); } catch { }
         var titleLogo = Path.Combine(AppContext.BaseDirectory, "Assets", "logo.png");
         if (File.Exists(titleLogo))
@@ -160,6 +169,8 @@ public sealed partial class MainWindow : Window
         ContentFrame.Navigate(typeof(HomePage), null, new SuppressNavigationTransitionInfo());
         RootGrid.Loaded += (_, _) =>
         {
+            RootGrid.XamlRoot.Changed += TitleBarXamlRootChanged;
+            UpdateTitleBarLayout();
             Localized.RefreshTree(RootGrid);
             GlassReadability.Refresh(RootGrid);
             UpdateTitleBarControlVisuals();
@@ -372,6 +383,7 @@ public sealed partial class MainWindow : Window
     private void AppWindow_Changed(Microsoft.UI.Windowing.AppWindow sender, Microsoft.UI.Windowing.AppWindowChangedEventArgs args)
     {
         if (_isClosed) return;
+        if (args.DidPresenterChange || args.DidSizeChange) UpdateTitleBarLayout();
         if (args.DidPresenterChange || args.DidVisibilityChange)
         {
             var isMinimized = sender.Presenter is Microsoft.UI.Windowing.OverlappedPresenter op
@@ -391,6 +403,9 @@ public sealed partial class MainWindow : Window
     private void MainWindow_Closed(object sender, WindowEventArgs args)
     {
         _isClosed = true;
+        if (RootGrid.XamlRoot is { } xamlRoot) xamlRoot.Changed -= TitleBarXamlRootChanged;
+        _titleBarNativeRegions?.Dispose();
+        _titleBarNativeRegions = null;
         Activated -= MainWindow_Activated;
         _splash?.Dispose();
         AppServices.Current.RemoveWindowVisibility(this);
@@ -511,38 +526,34 @@ public sealed partial class MainWindow : Window
 
     private void RootGrid_SizeChanged(object sender, SizeChangedEventArgs e)
     {
-        var compact = e.NewSize.Width < 580;
-        TitleAppNameText.Visibility = e.NewSize.Width < 330 ? Visibility.Collapsed : Visibility.Visible;
-
-        if (_win10ChromeHelper is not null)
-        {
-            AppTitleBar.Padding = compact ? new Thickness(12, 0, 0, 0) : new Thickness(14, 0, 0, 0);
-            _win10ChromeHelper.RefreshHitRegions();
-            ScheduleNavPillUpdate(animate: false);
-            return;
-        }
-
-        // 动态按真实标题栏系统按钮右留白计算内边距，避免高 DPI 窄窗口溢出到关闭/最大化按钮下方
-        double rightInset = 148;
-        try
-        {
-            if (Microsoft.UI.Windowing.AppWindowTitleBar.IsCustomizationSupported())
-            {
-                var scale = RootGrid.XamlRoot?.RasterizationScale ?? 1.0;
-                if (scale > 0 && AppWindow.TitleBar.RightInset > 0)
-                {
-                    rightInset = Math.Max(142, Math.Ceiling(AppWindow.TitleBar.RightInset / scale) + 6);
-                }
-            }
-        }
-        catch
-        {
-        }
-
-        AppTitleBar.Padding = compact
-            ? new Thickness(12, 0, rightInset, 0)
-            : new Thickness(14, 0, Math.Max(148, rightInset), 0);
+        UpdateTitleBarLayout();
         ScheduleNavPillUpdate(animate: false);
+    }
+
+    private void TitleBarXamlRootChanged(XamlRoot sender, XamlRootChangedEventArgs args) => UpdateTitleBarLayout();
+
+    private double TitleBarMetric(string key) => (double)RootGrid.Resources[key];
+
+    private void UpdateTitleBarLayout()
+    {
+        if (_isClosed || AppTitleBar is null) return;
+        var compact = RootGrid.ActualWidth < 580;
+        TitleAppNameText.Visibility = RootGrid.ActualWidth < 330 ? Visibility.Collapsed : Visibility.Visible;
+        var leftInset = TitleBarMetric(compact ? "OmniTitleBarCompactInset" : "OmniTitleBarBrandInset");
+        double rightInset = 0;
+        if (_win10ChromeHelper is null && AppWindowTitleBar.IsCustomizationSupported())
+        {
+            var scale = RootGrid.XamlRoot?.RasterizationScale ?? 1.0;
+            // System metrics are physical pixels; the separator owns the group gap.
+            rightInset = AppWindow.TitleBar.RightInset > 0 && scale > 0
+                ? Math.Ceiling(AppWindow.TitleBar.RightInset / scale)
+                : TitleBarMetric("OmniTitleBarNativeFallbackInset");
+            leftInset += scale > 0 ? Math.Ceiling(AppWindow.TitleBar.LeftInset / scale) : 0;
+        }
+        var padding = new Thickness(leftInset, 0, rightInset, 0);
+        if (AppTitleBar.Padding != padding) AppTitleBar.Padding = padding;
+        _win10ChromeHelper?.RefreshHitRegions();
+        _titleBarNativeRegions?.Refresh();
     }
 
     private void MainNavView_DisplayModeChanged(NavigationView sender, NavigationViewDisplayModeChangedEventArgs args)
@@ -757,49 +768,30 @@ public sealed partial class MainWindow : Window
 
         if (TitleThemeIcon is not null)
         {
-            TitleThemeIcon.Glyph = effectiveDark ? "\uE706" : "\uE708";
-            Motion.SetIconState(TitleThemeIcon, effectiveDark ? "dark" : "light");
+            TitleBarInteraction.SetThemeGlyph(TitleThemeIcon, effectiveDark ? "\uE706" : "\uE708");
         }
         if (TitleThemeToggleBtn is not null)
         {
-            ToolTipService.SetToolTip(
-                TitleThemeToggleBtn,
-                loc.T(effectiveDark ? "切换到浅色主题" : "切换到深色主题"));
+            var name = loc.T(effectiveDark ? "切换到浅色主题" : "切换到深色主题");
+            ToolTipService.SetToolTip(TitleThemeToggleBtn, name);
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(TitleThemeToggleBtn, name);
         }
 
         if (TitlePinBtn is not null && TitlePinIcon is not null)
         {
             TitlePinIcon.Glyph = "\uE718";
-            Motion.SetIconState(TitlePinIcon, _isAlwaysOnTop ? "pinned" : "unpinned");
-            if (_isAlwaysOnTop)
-            {
-                if (RootGrid.Resources.ThemeDictionaries.TryGetValue(
-                        RootGrid.ActualTheme == ElementTheme.Dark ? "Default" : "Light", out var td) &&
-                    td is ResourceDictionary dict &&
-                    dict.TryGetValue("OmniTagSurfaceBrush", out var bg) &&
-                    bg is Microsoft.UI.Xaml.Media.Brush bgBrush)
-                {
-                    TitlePinBtn.Background = bgBrush;
-                }
-                if (Application.Current?.Resources is not null &&
-                    Application.Current.Resources.TryGetValue("AccentTextFillColorPrimaryBrush", out var fg) &&
-                    fg is Microsoft.UI.Xaml.Media.Brush fgBrush)
-                {
-                    TitlePinIcon.Foreground = fgBrush;
-                }
-            }
-            else
-            {
-                TitlePinBtn.ClearValue(Button.BackgroundProperty);
-                TitlePinIcon.ClearValue(FontIcon.ForegroundProperty);
-            }
-            ToolTipService.SetToolTip(TitlePinBtn, loc.T(_isAlwaysOnTop ? "取消窗口置顶" : "窗口置顶"));
+            TitlePinBtn.IsChecked = _isAlwaysOnTop;
+            var name = loc.T(_isAlwaysOnTop ? "取消窗口置顶" : "窗口置顶");
+            ToolTipService.SetToolTip(TitlePinBtn, name);
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(TitlePinBtn, name);
         }
 
         if (TitleMiniModeBtn is not null && TitleMiniModeIcon is not null)
         {
             TitleMiniModeIcon.Glyph = "\uE8A7";
-            ToolTipService.SetToolTip(TitleMiniModeBtn, loc.T("进入小窗模式"));
+            var name = loc.T("进入小窗模式");
+            ToolTipService.SetToolTip(TitleMiniModeBtn, name);
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(TitleMiniModeBtn, name);
             _win10ChromeHelper?.RefreshHitRegions();
         }
     }

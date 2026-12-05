@@ -7,20 +7,28 @@
     Title="OmniDownloader">
 
     <Grid x:Name="RootGrid" SizeChanged="RootGrid_SizeChanged">
+        <Grid.Resources>
+            <ResourceDictionary>
+                <ResourceDictionary.MergedDictionaries>
+                    <ResourceDictionary Source="Resources/TitleBarResources.xaml" />
+                </ResourceDictionary.MergedDictionaries>
+            </ResourceDictionary>
+        </Grid.Resources>
         <Grid.RowDefinitions>
-            <RowDefinition Height="42" />
+            <RowDefinition Height="Auto" />
             <RowDefinition Height="*" />
         </Grid.RowDefinitions>
 
         <Grid x:Name="ShellContent" Grid.RowSpan="2">
             <Grid.RowDefinitions>
-                <RowDefinition Height="42" />
+                <RowDefinition Height="Auto" />
                 <RowDefinition Height="*" />
             </Grid.RowDefinitions>
         <!-- 自定义扩展标题栏：左侧品牌标识，右侧集成主题切换/窗口置顶/小窗模式快捷控制 -->
-        <Grid x:Name="AppTitleBar" Grid.Row="0" Padding="14,0,148,0" Background="Transparent">
+        <Grid x:Name="AppTitleBar" Grid.Row="0" Height="{StaticResource OmniTitleBarHeight}" Background="Transparent">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
                 <ColumnDefinition Width="Auto" />
                 <ColumnDefinition Width="Auto" />
             </Grid.ColumnDefinitions>
@@ -32,80 +40,71 @@
                     <ColumnDefinition Width="Auto" />
                     <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
-                <Image x:Name="TitleAppIcon" Grid.Column="0" Width="20" Height="20" VerticalAlignment="Center" Margin="0,0,8,0" />
+                <Image x:Name="TitleAppIcon" Grid.Column="0" Width="{StaticResource OmniTitleBarBrandIconSize}" Height="{StaticResource OmniTitleBarBrandIconSize}" VerticalAlignment="Center" Margin="{StaticResource OmniTitleBarBrandIconMargin}" />
                 <TextBlock x:Name="TitleAppNameText" Grid.Column="1" Text="OmniDownloader" Style="{StaticResource CaptionTextBlockStyle}" FontWeight="SemiBold" TextWrapping="NoWrap" MaxLines="1" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
             </Grid>
 
             <!-- 标题栏右侧快捷控制：深浅色切换 + 窗口置顶 + 小窗模式 -->
+            <Border Grid.Column="1" Background="{ThemeResource OmniTitleBarGroupBrush}" CornerRadius="{StaticResource OmniTitleBarButtonCornerRadius}" VerticalAlignment="Center">
             <StackPanel
                 x:Name="TitleQuickActionsPanel"
-                Grid.Column="1"
                 Orientation="Horizontal"
-                Spacing="4"
-                VerticalAlignment="Center"
-                Margin="0,0,6,0">
+                Spacing="{StaticResource OmniTitleBarButtonSpacing}"
+                VerticalAlignment="Center">
                 <Button
                     x:Name="TitleThemeToggleBtn"
-                    Style="{StaticResource OmniSubtleIconButtonStyle}"
-                    Width="32"
-                    Height="28"
-                    Padding="0"
+                    Style="{StaticResource OmniTitleBarActionButtonStyle}"
                     locui:Localized.ToolTip="切换浅色/深色主题"
                     Click="TitleThemeToggleBtn_Click">
-                    <FontIcon x:Name="TitleThemeIcon" Glyph="&#xE708;" FontSize="13" />
+                    <FontIcon x:Name="TitleThemeIcon" Glyph="&#xE708;" FontFamily="{ThemeResource SymbolThemeFontFamily}" FontSize="{StaticResource OmniTitleBarIconSize}" />
                 </Button>
-                <Button
+                <ToggleButton
                     x:Name="TitlePinBtn"
-                    Style="{StaticResource OmniSubtleIconButtonStyle}"
-                    Width="32"
-                    Height="28"
-                    Padding="0"
+                    Style="{StaticResource OmniTitleBarPinButtonStyle}"
                     locui:Localized.ToolTip="窗口置顶"
                     Click="TitlePinBtn_Click">
-                    <FontIcon x:Name="TitlePinIcon" Glyph="&#xE718;" FontSize="13" />
-                </Button>
+                    <FontIcon x:Name="TitlePinIcon" Glyph="&#xE718;" FontFamily="{ThemeResource SymbolThemeFontFamily}" FontSize="{StaticResource OmniTitleBarIconSize}" />
+                </ToggleButton>
                 <Button
                     x:Name="TitleMiniModeBtn"
-                    Style="{StaticResource OmniSubtleIconButtonStyle}"
-                    Width="32"
-                    Height="28"
-                    Padding="0"
+                    Style="{StaticResource OmniTitleBarActionButtonStyle}"
                     locui:Localized.ToolTip="切换小窗模式"
                     Click="TitleMiniModeBtn_Click">
-                    <FontIcon x:Name="TitleMiniModeIcon" Glyph="&#xE8A7;" FontSize="13" />
+                    <FontIcon x:Name="TitleMiniModeIcon" Glyph="&#xE8A7;" FontFamily="{ThemeResource SymbolThemeFontFamily}" FontSize="{StaticResource OmniTitleBarIconSize}" />
                 </Button>
             </StackPanel>
+            </Border>
+            <Border Grid.Column="2" Width="{StaticResource OmniTitleBarDividerWidth}" Height="{StaticResource OmniTitleBarDividerHeight}" Margin="{StaticResource OmniTitleBarDividerMargin}" Background="{ThemeResource OmniTitleBarDividerBrush}" VerticalAlignment="Center" IsHitTestVisible="False" />
 
             <!-- Windows 10 无边框模式专用标题栏控制按钮组（仅在 Win10 下显示） -->
             <StackPanel
                 x:Name="Win10CaptionButtonsPanel"
-                Grid.Column="2"
+                Grid.Column="3"
                 Orientation="Horizontal"
                 Visibility="Collapsed"
-                VerticalAlignment="Stretch"
-                Margin="2,0,0,0">
+                VerticalAlignment="Center">
                 <StackPanel.Resources>
                     <Style x:Key="Win10CaptionBtnStyle" TargetType="Button">
-                        <Setter Property="Width" Value="46" />
-                        <Setter Property="Height" Value="38" />
+                        <Setter Property="Width" Value="{StaticResource OmniTitleBarNativeButtonWidth}" />
+                        <Setter Property="Height" Value="{StaticResource OmniTitleBarNativeButtonHeight}" />
                         <Setter Property="Padding" Value="0" />
                         <Setter Property="CornerRadius" Value="0" />
                         <Setter Property="BorderThickness" Value="0" />
                         <Setter Property="Background" Value="Transparent" />
-                        <Setter Property="VerticalAlignment" Value="Top" />
+                        <Setter Property="VerticalAlignment" Value="Center" />
                     </Style>
                 </StackPanel.Resources>
                 <Button
                     x:Name="Win10MinBtn"
                     Style="{StaticResource Win10CaptionBtnStyle}"
                     Click="Win10MinBtn_Click">
-                    <FontIcon Glyph="&#xE921;" FontSize="10" />
+                    <FontIcon Glyph="&#xE921;" FontSize="{StaticResource OmniTitleBarNativeIconSize}" />
                 </Button>
                 <Button
                     x:Name="Win10MaxBtn"
                     Style="{StaticResource Win10CaptionBtnStyle}"
                     Click="Win10MaxBtn_Click">
-                    <FontIcon x:Name="Win10MaxGlyph" Glyph="&#xE922;" FontSize="10" />
+                    <FontIcon x:Name="Win10MaxGlyph" Glyph="&#xE922;" FontSize="{StaticResource OmniTitleBarNativeIconSize}" />
                 </Button>
                 <Button
                     x:Name="Win10CloseBtn"
@@ -117,7 +116,7 @@
                         <SolidColorBrush x:Key="ButtonBackgroundPressed" Color="#B22417" />
                         <SolidColorBrush x:Key="ButtonForegroundPressed" Color="#FFFFFF" />
                     </Button.Resources>
-                    <FontIcon Glyph="&#xE8BB;" FontSize="10" />
+                    <FontIcon Glyph="&#xE8BB;" FontSize="{StaticResource OmniTitleBarNativeIconSize}" />
                 </Button>
             </StackPanel>
         </Grid>
