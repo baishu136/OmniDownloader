@@ -3,8 +3,8 @@ using OmniDownloader.WinUI.Core.Models;
 namespace OmniDownloader.WinUI.Core.Services;
 
 /// <summary>
-/// Two UI veils over one existing window backdrop. WorkspaceOverlay is an
-/// additional source-over layer, not the desired final opacity of both layers.
+/// Independent workspace fill over the existing window backdrop. ShellVeil is
+/// transparent: the workspace option never retints the shell or native material.
 /// Cards are local control fills, never another backdrop or capture source.
 /// </summary>
 public sealed record WindowSurfaceSet(
@@ -39,46 +39,34 @@ public static class WindowSurfaceSpec
 {
     public const double WorkspaceTopLeftRadiusDip = 8;
     public const double WorkspaceBorderThicknessDip = 1;
+    public const byte WorkspaceFusionAlpha = 5;
+    public const byte WorkspaceBoundaryAlpha = 46;
 
-    /// <summary>返回当前导航栏显示模式对应的工作区左上圆角与边界线宽（Minimal 无常驻左侧栏时不留左边缘切口）。</summary>
+    /// <summary>各导航模式保留工作区左上圆角；Minimal 的窗口外侧不叠加额外左描边。</summary>
     public static (double TopLeftRadius, double LeftBorderThickness, double TopBorderThickness) ResolveWorkspaceGeometry(bool isMinimalMode) =>
-        isMinimalMode ? (0, 0, WorkspaceBorderThicknessDip) : (WorkspaceTopLeftRadiusDip, WorkspaceBorderThicknessDip, WorkspaceBorderThicknessDip);
+        isMinimalMode ? (WorkspaceTopLeftRadiusDip, 0, WorkspaceBorderThicknessDip) : (WorkspaceTopLeftRadiusDip, WorkspaceBorderThicknessDip, WorkspaceBorderThicknessDip);
 
     /// <summary>返回 Compact/Minimal 抽屉展开盖在工作区上方时所需的可读面板底色。</summary>
     public static ArgbColor ResolveOverlayPaneBackground(EffectiveBackdropKind kind, bool dark, bool pureBlackDark = false) =>
         MaterialPaletteSpec.Resolve(kind, dark, pureBlackDark).PopupSurface;
 
-    public static WindowSurfaceSet Resolve(EffectiveBackdropKind kind, bool dark, bool pureBlackDark = false)
+    public static WindowSurfaceSet Resolve(EffectiveBackdropKind kind, bool dark, bool pureBlackDark = false,
+        bool workspaceBackgroundFusionEnabled = false)
     {
-        var shell = dark ? new ArgbColor(0, 20, 20, 20) : new ArgbColor(0, 245, 245, 245);
-        var workspace = dark ? new ArgbColor(0, 30, 30, 30) : new ArgbColor(0, 250, 250, 250);
-
-        if (dark && pureBlackDark)
-        {
-            shell = new(255, 0, 0, 0);
-            workspace = new(255, 10, 11, 13);
-        }
-        else
-        {
-            var (shellAlpha, workspaceAlpha) = kind switch
-            {
-                EffectiveBackdropKind.Acrylic => (26, 89),
-                EffectiveBackdropKind.Aero => (13, 51),
-                EffectiveBackdropKind.MonochromeHalftone => (38, 115),
-                EffectiveBackdropKind.Solid => (255, 255),
-                // Includes the Windows 10 wallpaper/Mica compatibility paths.
-                // Their original base remains below the transparent shell.
-                _ => (0, dark ? 140 : 166)
-            };
-            shell = shell with { A = (byte)shellAlpha };
-            workspace = workspace with { A = (byte)workspaceAlpha };
-        }
+        // Native, solid, wallpaper and processed halftone backgrounds are owned
+        // by their existing pipelines. No material-specific veil is added here.
+        var shell = new ArgbColor(0, 0, 0, 0);
+        var workspace = workspaceBackgroundFusionEnabled
+            ? dark ? new ArgbColor(WorkspaceFusionAlpha, 0, 0, 0) : new ArgbColor(WorkspaceFusionAlpha, 255, 255, 255)
+            : dark
+                ? pureBlackDark ? new ArgbColor(255, 16, 16, 16) : new ArgbColor(255, 32, 32, 32)
+                : new ArgbColor(255, 250, 250, 250);
 
         var ink = dark ? (byte)255 : (byte)0;
         return new WindowSurfaceSet(
             ShellVeil: shell,
             WorkspaceOverlay: workspace,
-            WorkspaceBorder: new(20, ink, ink, ink),
+            WorkspaceBorder: new(WorkspaceBoundaryAlpha, ink, ink, ink),
             CardSurface: new(13, ink, ink, ink),
             CardHover: new(20, ink, ink, ink),
             CardPressed: new(28, ink, ink, ink),
@@ -116,9 +104,10 @@ public static class WindowSurfaceSpec
     /// over the combined outer card background.
     /// </summary>
     public static MaterialPaletteSet AdaptPalette(
-        MaterialPaletteSet spec, EffectiveBackdropKind kind, bool dark, bool pureBlackDark = false)
+        MaterialPaletteSet spec, EffectiveBackdropKind kind, bool dark, bool pureBlackDark = false,
+        bool workspaceBackgroundFusionEnabled = false)
     {
-        var surfaces = Resolve(kind, dark, pureBlackDark);
+        var surfaces = Resolve(kind, dark, pureBlackDark, workspaceBackgroundFusionEnabled);
         var outerVeil = surfaces.OuterCardCombinedVeil;
         var comboAlpha = (byte)Math.Min(255, outerVeil.A + 38);
         var comboHoverAlpha = (byte)Math.Min(255, comboAlpha + 20);

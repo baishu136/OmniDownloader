@@ -219,7 +219,14 @@ public sealed partial class MainWindow : Window
         else
         {
             StartupIcon.Source = TitleAppIcon.Source;
-            try { _initialBackdrop = new InitialBackdropCover(this, NativeShellHelper.StartupSurface(RootGrid), icon: false); }
+            // Halftone already has an opaque XAML/GPU base. A temporary legacy
+            // backdrop compositor here can close WinUI's size-dependent target
+            // when it retires. Keep the existing XAML/GDI splash for this mode.
+            try
+            {
+                if (WindowMaterialPalette.Get(RootGrid)?.Kind != EffectiveBackdropKind.MonochromeHalftone)
+                    _initialBackdrop = new InitialBackdropCover(this, NativeShellHelper.StartupSurface(RootGrid), icon: false);
+            }
             catch (System.Runtime.InteropServices.COMException) { _initialBackdrop = null; }
             try { _initialSurface = new InitialWindowSurface(this, NativeShellHelper.StartupSurface(RootGrid), icon: false, suppressSystemTransition: Motion.Enabled); }
             catch (System.ComponentModel.Win32Exception) { _initialSurface = null; }

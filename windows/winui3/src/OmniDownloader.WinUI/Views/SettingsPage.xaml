@@ -149,6 +149,18 @@
                                     </Border>
                                 </Button>
                             </controls:WrapPanel>
+                            <StackPanel Margin="32,0,0,0" Spacing="4">
+                                <ToggleSwitch
+                                    x:Name="WorkspaceFusionToggle"
+                                    locui:Localized.Header="工作区背景融合"
+                                    locui:Localized.Name="工作区背景融合"
+                                    IsOn="{x:Bind Vm.WorkspaceBackgroundFusionEnabled, Mode=TwoWay}" />
+                                <TextBlock
+                                    locui:Localized.Text="使工作区继承当前窗口背景材质，增强界面的整体通透感。"
+                                    Style="{StaticResource CaptionTextBlockStyle}"
+                                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                    TextWrapping="WrapWholeWords" />
+                            </StackPanel>
                             <StackPanel Margin="32,0,0,0" Spacing="4" Visibility="{x:Bind Vm.HalftoneCaptureVisibility, Mode=OneWay}">
                                 <ToggleSwitch
                                     locui:Localized.Header="允许实时黑白半调采样"

@@ -230,6 +230,19 @@ public sealed partial class SettingsViewModel : ObservableObject
         }
     }
 
+    public bool WorkspaceBackgroundFusionEnabled
+    {
+        get => _services.LocalState.Current.WorkspaceBackgroundFusionEnabled;
+        set
+        {
+            if (value == WorkspaceBackgroundFusionEnabled) return;
+            _services.LocalState.Current.WorkspaceBackgroundFusionEnabled = value;
+            _services.LocalState.SaveDeferred();
+            OnPropertyChanged();
+            _services.ApplyWorkspaceBackgroundFusion(value);
+        }
+    }
+
     public Visibility HalftoneCaptureVisibility => SelectedBackdropStyle == "halftone" ? Visibility.Visible : Visibility.Collapsed;
 
     public bool HalftoneCaptureAuthorized

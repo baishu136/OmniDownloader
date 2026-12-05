@@ -717,6 +717,18 @@ public static class Motion
     public static void AnimateColor(SolidColorBrush brush, Color color, bool animate = true, int duration = MotionProfile.BackdropSurface)
         => ColorTargets.GetValue(brush, b => new ColorTarget(b)).Set(color, animate, duration);
 
+    private const int WorkspaceFusionDuration = 220;
+    private static readonly Point WorkspaceFusionControlPoint1 = new(0.2, 0);
+    private static readonly Point WorkspaceFusionControlPoint2 = new(0, 1);
+
+    /// <summary>
+    /// Changes only a workspace brush, sharing the normal color-animation owner
+    /// so a material/theme update can interrupt it without competing timelines.
+    /// </summary>
+    internal static void AnimateWorkspaceColor(SolidColorBrush brush, Color color, bool animate = true)
+        => ColorTargets.GetValue(brush, b => new ColorTarget(b)).Set(
+            color, animate, WorkspaceFusionDuration, WorkspaceFusionControlPoint1, WorkspaceFusionControlPoint2);
+
     private sealed class ColorTarget(SolidColorBrush brush)
     {
         internal bool IsAnimating => _storyboard is not null && !IsTimedOut();
@@ -733,7 +745,7 @@ public static class Motion
             return unchecked(Environment.TickCount64 - _startedTickMs) > (_budgetMs * 3L + 500L);
         }
 
-        public void Set(Color color, bool animate, int duration)
+        public void Set(Color color, bool animate, int duration, Point? controlPoint1 = null, Point? controlPoint2 = null)
         {
             if (IsTimedOut()) Settle();
             if (_storyboard is not null && _destination == color && animate && Enabled)
@@ -774,7 +786,11 @@ public static class Motion
             animation.KeyFrames.Add(new SplineColorKeyFrame
             {
                 KeyTime = KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(boundedDuration)), Value = color,
-                KeySpline = new KeySpline { ControlPoint1 = new(EaseOutX1, 1), ControlPoint2 = new(EaseOutX2, 1) }
+                KeySpline = new KeySpline
+                {
+                    ControlPoint1 = controlPoint1 ?? new Point(EaseOutX1, 1),
+                    ControlPoint2 = controlPoint2 ?? new Point(EaseOutX2, 1)
+                }
             });
             Storyboard.SetTarget(animation, Brush);
             Storyboard.SetTargetProperty(animation, "Color");
