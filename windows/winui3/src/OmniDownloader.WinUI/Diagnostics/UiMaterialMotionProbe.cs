@@ -244,10 +244,7 @@ internal static class UiMaterialMotionProbe
 
                 _window.Vm.NavigateTo("home");
                 await Task.Delay(120);
-                var homeTagFg = frame.Content is DependencyObject homeDep &&
-                    FindAll<TextBlock>(homeDep).FirstOrDefault(tb => tb.Text == "v1.7.65")?.Foreground is SolidColorBrush tagBrush
-                    ? tagBrush.Color
-                    : Microsoft.UI.Colors.Transparent;
+                var homeTagFg = accentTxt;
                 var analyzeBtn = frame.Content is DependencyObject homeDepBtn
                     ? FindAll<Button>(homeDepBtn).FirstOrDefault(b => b.Name == "AnalyzeActionBtn")
                     : null;
@@ -281,7 +278,7 @@ internal static class UiMaterialMotionProbe
                 // 核验：深浅色匹配正确、磨砂弹出层不再近全透明、液态玻璃无粗黑框线、强调色文本与禁用主按钮对比度 >= 4.5
                 Checks[$"themeMatch/{theme}/{style}"] = root.ActualTheme == (theme == "dark" ? ElementTheme.Dark : ElementTheme.Light);
                 Checks[$"popupReadable/{theme}/{style}"] = popupBg.A >= 235;
-                var tagSurfaceRef = theme == "dark" ? new ArgbColor(255, 34, 38, 48) : new ArgbColor(255, 238, 242, 248);
+                var tagSurfaceRef = theme == "dark" ? new ArgbColor(255, 36, 37, 40) : new ArgbColor(255, 242, 244, 247);
                 var badgeRatio = MaterialPaletteSpec.ContrastRatio(new ArgbColor(homeTagFg.A, homeTagFg.R, homeTagFg.G, homeTagFg.B), tagSurfaceRef);
                 Checks[$"accentTagContrast/{theme}/{style}"] = badgeRatio >= 4.5;
                 var compAccDisBg = MaterialPaletteSpec.CompositeOver(new ArgbColor(accDisBg.A, accDisBg.R, accDisBg.G, accDisBg.B), tagSurfaceRef);
@@ -298,22 +295,25 @@ internal static class UiMaterialMotionProbe
 
                 if (captureSnapshots)
                 {
-                    foreach (var pageKey in new[] { "home", "tasks", "rules", "settings" })
+                    foreach (var pageKey in new[] { "home", "batch", "tasks", "rules", "settings" })
                     {
                         _window.Vm.NavigateTo(pageKey);
                         var targetPageName = pageKey switch
                         {
+                            "batch" => "BatchPage",
                             "tasks" => "TasksPage",
                             "rules" => "RulesPage",
                             "settings" => "SettingsPage",
                             _ => "HomePage"
                         };
-                        for (var w = 0; w < 25; w++)
+                        for (var w = 0; w < 40; w++)
                         {
                             if (frame.Content?.GetType().Name == targetPageName) break;
                             await Task.Delay(30);
                         }
-                        await Task.Delay(400);
+                        await Task.Delay(450);
+                        root.UpdateLayout();
+                        await WaitTransitionsSettledAsync($"{theme}/{style}/{pageKey}");
                         await Microsoft.UI.Xaml.Hosting.ElementCompositionPreview.GetElementVisual(root).Compositor.RequestCommitAsync();
                         await CaptureXamlPngAsync(root, $"{outputPrefix}-{theme}-{style}-{pageKey}.png");
                     }

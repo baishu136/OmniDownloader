@@ -163,4 +163,55 @@ public sealed class MaterialPaletteTests
                 $"Accent {accent} on dark surface contrast too low: {onDark}");
         }
     }
+
+    [Fact]
+    public void DarkMaterials_StayNeutralWithoutBluePurpleCast()
+    {
+        var kinds = new[]
+        {
+            EffectiveBackdropKind.MicaBase,
+            EffectiveBackdropKind.MicaAlt,
+            EffectiveBackdropKind.Solid,
+            EffectiveBackdropKind.Acrylic,
+            EffectiveBackdropKind.Aero,
+            EffectiveBackdropKind.MonochromeHalftone
+        };
+
+        foreach (var kind in kinds)
+        {
+            var p = MaterialPaletteSpec.Resolve(kind, isDark: true);
+            foreach (var col in new[] { p.ContentBackground, p.CoreCardSurface, p.CardSurface, p.CardHover, p.ButtonRest })
+            {
+                var blueExcess = col.B - col.R;
+                Assert.True(blueExcess <= 6, $"{kind} dark surface {col} has blue-purple cast ({blueExcess})");
+            }
+            Assert.True(p.CoreCardSurface.A >= p.CardSurface.A, $"{kind} dark CoreCard alpha should equal or exceed Card alpha");
+        }
+    }
+
+    [Fact]
+    public void FourLayerAndDangerTokens_PreserveContrastAcrossThemes()
+    {
+        var kinds = new[]
+        {
+            EffectiveBackdropKind.NativeOriginal,
+            EffectiveBackdropKind.Solid,
+            EffectiveBackdropKind.Acrylic,
+            EffectiveBackdropKind.Aero
+        };
+
+        foreach (var kind in kinds)
+        {
+            foreach (var dark in new[] { false, true })
+            {
+                var p = MaterialPaletteSpec.Resolve(kind, dark);
+                var desk = dark ? new ArgbColor(255, 24, 25, 27) : new ArgbColor(255, 245, 246, 248);
+                var contentBg = MaterialPaletteSpec.CompositeOver(p.ContentBackground, desk);
+                var cardBg = MaterialPaletteSpec.CompositeOver(p.CardSurface, contentBg);
+                var dangerFgOverCard = MaterialPaletteSpec.CompositeOver(p.DangerBg, cardBg);
+                var ratio = MaterialPaletteSpec.ContrastRatio(p.DangerFg, dangerFgOverCard);
+                Assert.True(ratio >= 4.5, $"{kind} dark={dark} danger text contrast too low ({ratio:F2})");
+            }
+        }
+    }
 }

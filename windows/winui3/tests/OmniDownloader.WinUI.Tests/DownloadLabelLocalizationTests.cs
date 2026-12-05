@@ -20,4 +20,41 @@ public sealed class DownloadLabelLocalizationTests
         Assert.Equal(audio, localization.T(OmniDomainLogic.TypeLabelKey("AUDIO_ONLY")));
         Assert.Equal(gif, localization.T(OmniDomainLogic.TypeLabelKey("GIF")));
     }
+
+    [Theory]
+    [InlineData("zh-CN")]
+    [InlineData("zh-TW")]
+    [InlineData("en")]
+    [InlineData("ja")]
+    public void RefactoredUiLocalizationKeysResolveAcrossAllLanguages(string language)
+    {
+        var localization = new LocalizationService();
+        localization.SetLanguage(language);
+
+        string[] keys =
+        [
+            "原生默认",
+            "纯色极简",
+            "磨砂玻璃",
+            "失败 (%d)",
+            "暂无失败或已取消的任务",
+            "重试失败集",
+            "已重新提交 %d 个失败分集",
+            "总进度：已完成 %d/%d 集 (%d%%) · %d 集异常",
+            "展开明细 (%d)",
+            "收起明细 (%d)",
+            "展开合集与归档高级选项",
+            "收起高级筛选选项"
+        ];
+
+        foreach (var key in keys)
+        {
+            var resolved = localization.T(key);
+            Assert.False(string.IsNullOrWhiteSpace(resolved), $"Key '{key}' resolved empty for '{language}'.");
+            if (language == "en")
+            {
+                Assert.NotEqual(key, resolved);
+            }
+        }
+    }
 }

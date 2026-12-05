@@ -58,6 +58,7 @@ internal static class GlassEnvironment
         // They are not permanent system capability or transparency policies.
         // A later explicit selection must be allowed to create fresh resources.
         Services.AppServices.WriteCrashLog("TransparentGlass.Attach", error);
+        _dispatcher?.TryEnqueue(() => Changed?.Invoke());
     }
     private static void Notify() => _dispatcher?.TryEnqueue(() => { _highContrast = _accessibility!.HighContrast; Changed?.Invoke(); });
     internal static void NotifySystemChanged() => Notify();

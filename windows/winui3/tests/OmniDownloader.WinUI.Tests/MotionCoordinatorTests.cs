@@ -90,4 +90,26 @@ public sealed class MotionCoordinatorTests
         Assert.True(changedRestore);
         Assert.True(effRestore);
     }
+
+    [Fact]
+    public void MultipleSecondaryWindows_KeepAnimationsEnabledUntilLastVisibleWindowCloses()
+    {
+        var coordinator = new MotionCoordinator();
+        var main = new object();
+        var player = new object();
+        var viewer = new object();
+
+        coordinator.UpdateOsPreference(true);
+        coordinator.SetWindowVisibility(main, true);
+        coordinator.SetWindowVisibility(player, true);
+        coordinator.SetWindowVisibility(viewer, true);
+        coordinator.SetWindowVisibility(main, false);
+
+        Assert.True(coordinator.EffectiveEnabled);
+        coordinator.RemoveWindow(player);
+        Assert.True(coordinator.EffectiveEnabled);
+
+        coordinator.RemoveWindow(viewer);
+        Assert.False(coordinator.EffectiveEnabled);
+    }
 }

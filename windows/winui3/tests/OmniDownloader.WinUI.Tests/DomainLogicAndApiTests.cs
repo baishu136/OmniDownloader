@@ -848,6 +848,53 @@ public sealed class DomainLogicAndApiTests
         Assert.False(outAcc.HasSession);
     }
 
+    [Fact]
+    public void FilterAndGroupTasks_FailedFilter_ReturnsOnlyFailedAndCancelledTasks()
+    {
+        var tasks = new[]
+        {
+            new DownloadTask { Id = "t1", Title = "ok", Status = "COMPLETED" },
+            new DownloadTask { Id = "t2", Title = "dl", Status = "DOWNLOADING" },
+            new DownloadTask { Id = "t3", Title = "err", Status = "FAILED" },
+            new DownloadTask { Id = "t4", Title = "stop", Status = "CANCELLED" },
+            new DownloadTask { Id = "t5", Title = "col_ok", Status = "COMPLETED", CollectionId = "c1", EpisodeIndex = 1 },
+            new DownloadTask { Id = "t6", Title = "col_err", Status = "FAILED", CollectionId = "c1", EpisodeIndex = 2 }
+        };
+
+        var failed = OmniDomainLogic.FilterAndGroupTasks(tasks, "failed");
+        Assert.Equal(3, failed.Count);
+        Assert.All(failed, g => Assert.All(g.Items, t => Assert.True(t.Status is "FAILED" or "CANCELLED")));
+    }
+
+    [Fact]
+    public void FormatOption_TileCompactFormatText_DeduplicatesPremiumBadgesAndRetainsMidFps()
+    {
+        var ultra = new FormatOption
+        {
+            FormatId = "127-1",
+            Width = 3840,
+            Height = 2160,
+            Ext = "mp4",
+            VCodec = "hev1.1.6.L150",
+            DynamicRange = "HDR10+",
+            Fps = 120
+        };
+        Assert.DoesNotContain("120fps", ultra.TileCompactFormatText, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("HDR", ultra.TileCompactFormatText, StringComparison.OrdinalIgnoreCase);
+
+        var mid60 = new FormatOption
+        {
+            FormatId = "80-1",
+            Width = 1920,
+            Height = 1080,
+            Ext = "mp4",
+            VCodec = "avc1.64002a",
+            DynamicRange = "SDR",
+            Fps = 60
+        };
+        Assert.Contains("60fps", mid60.TileCompactFormatText, StringComparison.OrdinalIgnoreCase);
+    }
+
     private sealed class StubHttpMessageHandler(Func<HttpRequestMessage, HttpResponseMessage> responder) : HttpMessageHandler
     {
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>

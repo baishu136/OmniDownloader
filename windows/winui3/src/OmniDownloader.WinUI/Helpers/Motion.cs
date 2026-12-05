@@ -779,7 +779,16 @@ public static class Motion
         public void Fade(bool visible, int duration, Vector3 offset, bool arrival, float initialOpacity = 0, int delay = 0, Action? completed = null)
         {
             if (IsBatchTimedOut()) CancelCompletion();
-            if (_batch is not null && !_position && _visible == visible) { _settled = completed; return; }
+            if (_batch is not null && !_position && _visible == visible)
+            {
+                if (completed is not null)
+                {
+                    var previous = _settled;
+                    _settled = previous is null ? completed : () => { previous(); completed(); };
+                }
+                if (!Enabled) Settle();
+                return;
+            }
             var running = _batch is not null;
             _prepared = false;
             if (!running && !arrival && _visible == visible && (Element.Visibility == Visibility.Visible) == visible && (!visible || _visual.Opacity >= .99f)) { completed?.Invoke(); return; }
@@ -810,7 +819,7 @@ public static class Motion
         public void Move(Vector3 destination, bool animate)
         {
             if (IsBatchTimedOut()) CancelCompletion();
-            if (_position && _destination == destination) return;
+            if (_position && _destination == destination && (animate && Enabled || _batch is null)) return;
             CancelCompletion(); _position = true; _visible = true; _destination = destination;
             if (!animate || !Enabled) { Settle(); return; }
             Begin(MotionProfile.Page, () => _visual.StartAnimation("Translation", Vector(destination, MotionProfile.Page)));
