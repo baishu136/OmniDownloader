@@ -69,7 +69,12 @@ public sealed partial class BrowserAssistWindow : Window
     {
         if (_isClosed || NativeShellHelper.IsApplyingThemeRefresh) return;
         var state = _services.LocalState.Current;
-        NativeShellHelper.ApplyThemeAndTitleBarColors(this, state.Theme, state.UsePureBlackDarkMode, state.AccentColor);
+#if PERFORMANCE_PROBE
+        var backdropStyle = state.BackdropStyle;
+#else
+        var backdropStyle = BackdropStyleLogic.NormalizeVisibleStyle(state.BackdropStyle);
+#endif
+        NativeShellHelper.ApplyThemeAndTitleBarColors(this, state.Theme, state.UsePureBlackDarkMode, state.AccentColor, backdropStyle, enableBackdrop: true);
     }
 
     private void RootGrid_SizeChanged(object sender, SizeChangedEventArgs e)

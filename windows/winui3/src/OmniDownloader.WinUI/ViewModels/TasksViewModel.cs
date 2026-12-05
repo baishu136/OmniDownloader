@@ -51,6 +51,7 @@ public sealed partial class TaskGroupViewModel : ObservableObject
     private double _collectionProgressValue;
     private bool _collectionHasCompleted;
     private bool _collectionHasActive;
+    private bool _collectionHasFailed;
     private string _collectionPlayText = string.Empty;
 
     public TaskGroupEntry Entry => _entry;
@@ -119,6 +120,7 @@ public sealed partial class TaskGroupViewModel : ObservableObject
         : AppServices.Current.Loc.T("展开分集明细 (共 %d 集 · 已完成 %d)", Entry.Items.Count, Entry.CompletedCount);
     public bool CollectionHasCompleted { get => _collectionHasCompleted; private set => SetProperty(ref _collectionHasCompleted, value); }
     public bool CollectionHasActive { get => _collectionHasActive; private set => SetProperty(ref _collectionHasActive, value); }
+    public bool CollectionHasFailed { get => _collectionHasFailed; private set => SetProperty(ref _collectionHasFailed, value); }
     public string CollectionPlayText { get => _collectionPlayText; private set => SetProperty(ref _collectionPlayText, value); }
 
     public TaskGroupViewModel(TaskGroupEntry entry, bool expanded)
@@ -181,6 +183,7 @@ public sealed partial class TaskGroupViewModel : ObservableObject
 
         double sum = 0;
         var completed = 0;
+        var failed = 0;
         DownloadTask? activeChild = null;
         foreach (var item in updatedItems)
         {
@@ -188,6 +191,10 @@ public sealed partial class TaskGroupViewModel : ObservableObject
             {
                 completed++;
                 sum += 100;
+            }
+            else if (item.Status is "FAILED" or "CANCELLED")
+            {
+                failed++;
             }
             else if (item.Status is "DOWNLOADING" or "PROCESSING")
             {
@@ -207,7 +214,12 @@ public sealed partial class TaskGroupViewModel : ObservableObject
         };
         Primary = primary;
         CollectionProgressValue = overall;
-        CollectionProgressSummary = AppServices.Current.Loc.T("总进度：已完成 %d/%d 集 (%d%%)", completed, updatedItems.Count, (int)Math.Round(overall));
+        CollectionHasCompleted = completed > 0;
+        CollectionHasActive = updatedItems.Any(t => t.IsActive);
+        CollectionHasFailed = failed > 0;
+        CollectionProgressSummary = failed > 0
+            ? AppServices.Current.Loc.T("总进度：已完成 %d/%d 集 (%d%%) · %d 集异常", completed, updatedItems.Count, (int)Math.Round(overall), failed)
+            : AppServices.Current.Loc.T("总进度：已完成 %d/%d 集 (%d%%)", completed, updatedItems.Count, (int)Math.Round(overall));
     }
 
     public void UpdateFrom(TaskGroupEntry entry, bool expanded, bool forceRefresh = false)
@@ -257,11 +269,15 @@ public sealed partial class TaskGroupViewModel : ObservableObject
         PrimaryActionText = AppServices.Current.Loc.T(OmniDomainLogic.TaskViewActionText(p));
         PrimaryActionGlyph = OmniDomainLogic.TaskViewActionGlyph(p);
 
+        var failedCount = entry.Items.Count(t => t.Status is "FAILED" or "CANCELLED");
         CollectionBadge = AppServices.Current.Loc.T("合集 · %d 集", entry.Items.Count);
-        CollectionProgressSummary = AppServices.Current.Loc.T("总进度：已完成 %d/%d 集 (%d%%)", entry.CompletedCount, entry.Items.Count, (int)Math.Round(entry.OverallProgress));
+        CollectionProgressSummary = failedCount > 0
+            ? AppServices.Current.Loc.T("总进度：已完成 %d/%d 集 (%d%%) · %d 集异常", entry.CompletedCount, entry.Items.Count, (int)Math.Round(entry.OverallProgress), failedCount)
+            : AppServices.Current.Loc.T("总进度：已完成 %d/%d 集 (%d%%)", entry.CompletedCount, entry.Items.Count, (int)Math.Round(entry.OverallProgress));
         CollectionProgressValue = entry.OverallProgress;
         CollectionHasCompleted = entry.Items.Any(t => t.Status == "COMPLETED");
         CollectionHasActive = entry.Items.Any(t => t.IsActive);
+        CollectionHasFailed = failedCount > 0;
         OnPropertyChanged(nameof(CanCopyOrDrag));
         OnPropertyChanged(nameof(IsMultiSelectCheckVisible));
 
@@ -374,6 +390,7 @@ public sealed partial class TasksViewModel : ObservableObject
     private int _allCount;
     private int _activeCount;
     private int _completedCount;
+    private int _failedCount;
     private bool _isMultiSelectMode;
 
     public string FilterMode
@@ -394,6 +411,7 @@ public sealed partial class TasksViewModel : ObservableObject
             }
         }
     }
+    public int FailedCount { get => _failedCount; set => SetProperty(ref _failedCount, value); }
 
     public bool IsMultiSelectMode
     {
@@ -429,12 +447,14 @@ public sealed partial class TasksViewModel : ObservableObject
     {
         "active" => _services.Loc.T("暂无正在进行的下载任务"),
         "completed" => _services.Loc.T("暂无已完成的下载记录"),
+        "failed" => _services.Loc.T("暂无失败或已取消的任务"),
         _ => _services.Loc.T("暂无任何下载任务")
     };
     public string ActiveSubtitle => _services.Loc.T("下载中 %d", ActiveCount);
     public string AllTabText => _services.Loc.T("全部 (%d)", AllCount);
     public string ActiveTabText => _services.Loc.T("下载中 (%d)", ActiveCount);
     public string CompletedTabText => _services.Loc.T("已完成 (%d)", CompletedCount);
+    public string FailedTabText => _services.Loc.T("失败 (%d)", FailedCount);
 
     public TasksViewModel(AppServices services, MainViewModel main)
     {
@@ -445,6 +465,7 @@ public sealed partial class TasksViewModel : ObservableObject
             OnPropertyChanged(nameof(AllTabText));
             OnPropertyChanged(nameof(ActiveTabText));
             OnPropertyChanged(nameof(CompletedTabText));
+            OnPropertyChanged(nameof(FailedTabText));
             OnPropertyChanged(nameof(ActiveSubtitle));
             OnPropertyChanged(nameof(EmptyTitle));
             OnPropertyChanged(nameof(SelectedCountText));
@@ -503,17 +524,20 @@ public sealed partial class TasksViewModel : ObservableObject
         var all = _rawTasks.Count;
         var active = _rawTasks.Count(t => t.IsActive);
         var completed = _rawTasks.Count(t => t.Status == "COMPLETED");
+        var failed = _rawTasks.Count(t => t.Status is "FAILED" or "CANCELLED");
 
-        var countsChanged = all != AllCount || active != ActiveCount || completed != CompletedCount;
+        var countsChanged = all != AllCount || active != ActiveCount || completed != CompletedCount || failed != FailedCount;
         AllCount = all;
         ActiveCount = active;
         CompletedCount = completed;
+        FailedCount = failed;
         if (countsChanged)
         {
             OnPropertyChanged(nameof(ActiveSubtitle));
             OnPropertyChanged(nameof(AllTabText));
             OnPropertyChanged(nameof(ActiveTabText));
             OnPropertyChanged(nameof(CompletedTabText));
+            OnPropertyChanged(nameof(FailedTabText));
         }
         RebuildVisible();
     }
@@ -788,6 +812,28 @@ public sealed partial class TasksViewModel : ObservableObject
             try { await _services.ApiClient.CancelTaskAsync(item.Id); } catch { }
         }
         _main.Notify("已取消合集任务", InfoBarSeverity.Informational);
+        await _main.RefreshTasksAsync();
+    }
+
+    [RelayCommand]
+    private async Task RetryCollectionFailedAsync(TaskGroupViewModel? group)
+    {
+        if (group is null) return;
+        var failed = group.Entry.Items.Where(t => t.Status is "FAILED" or "CANCELLED").ToList();
+        if (failed.Count == 0) return;
+        var okCount = 0;
+        foreach (var item in failed)
+        {
+            try
+            {
+                await _services.ApiClient.RetryTaskAsync(item.Id);
+                okCount++;
+            }
+            catch
+            {
+            }
+        }
+        _main.Notify("已重新提交 %d 个失败分集", okCount > 0 ? InfoBarSeverity.Success : InfoBarSeverity.Warning, okCount);
         await _main.RefreshTasksAsync();
     }
 

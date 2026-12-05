@@ -9,8 +9,9 @@ using OmniDownloader.WinUI.Services;
 
 namespace OmniDownloader.WinUI.ViewModels;
 
-public sealed class BatchJobViewItem
+public sealed partial class BatchJobViewItem : ObservableObject
 {
+    private bool _isExpanded;
     public BatchJob Job { get; }
     public string HeaderText => AppServices.Current.Loc.T("批次 · %d 条链接", Job.Items.Count);
     public bool IsRunning => Job.Items.Any(i => i.Status is "PENDING" or "RESOLVING");
@@ -25,12 +26,27 @@ public sealed class BatchJobViewItem
             return done * 100.0 / Job.Items.Count;
         }
     }
+    public bool IsExpanded
+    {
+        get => _isExpanded;
+        set
+        {
+            if (SetProperty(ref _isExpanded, value))
+            {
+                OnPropertyChanged(nameof(ExpandToggleText));
+            }
+        }
+    }
+    public string ExpandToggleText => IsExpanded
+        ? AppServices.Current.Loc.T("收起明细 (%d)", Job.Items.Count)
+        : AppServices.Current.Loc.T("展开明细 (%d)", Job.Items.Count);
 
     public IReadOnlyList<BatchJobRowViewItem> Rows { get; }
 
-    public BatchJobViewItem(BatchJob job)
+    public BatchJobViewItem(BatchJob job, bool expanded)
     {
         Job = job;
+        _isExpanded = expanded;
         Rows = job.Items.Select(item => new BatchJobRowViewItem(item)).ToList();
     }
 }
@@ -68,6 +84,7 @@ public sealed partial class BatchViewModel : ObservableObject
     private readonly MainViewModel _main;
     private bool _refreshing;
     private string _lastJobsSignature = string.Empty;
+    private readonly Dictionary<string, bool> _expandedBatchStates = new(StringComparer.Ordinal);
 
     private bool _isManualMode;
     private string _rawInputText = string.Empty;
@@ -301,10 +318,23 @@ public sealed partial class BatchViewModel : ObservableObject
                 if (!string.Equals(_lastJobsSignature, signature, StringComparison.Ordinal))
                 {
                     _lastJobsSignature = signature;
-                    Jobs.Clear();
-                    foreach (var j in Enumerable.Reverse(jobs))
+                    var ordered = Enumerable.Reverse(jobs).ToList();
+                    var activeIds = ordered.Select(j => j.Id).ToHashSet(StringComparer.Ordinal);
+                    foreach (var staleId in _expandedBatchStates.Keys.Where(id => !activeIds.Contains(id)).ToList())
                     {
-                        Jobs.Add(new BatchJobViewItem(j));
+                        _expandedBatchStates.Remove(staleId);
+                    }
+
+                    Jobs.Clear();
+                    foreach (var j in ordered)
+                    {
+                        var runningOrRetryable = j.Items.Any(i => i.Status is "PENDING" or "RESOLVING" or "FAILED" or "CANCELLED");
+                        if (!_expandedBatchStates.TryGetValue(j.Id, out var expanded))
+                        {
+                            expanded = runningOrRetryable;
+                            _expandedBatchStates[j.Id] = expanded;
+                        }
+                        Jobs.Add(new BatchJobViewItem(j, expanded));
                     }
                     OnPropertyChanged(nameof(HasJobs));
                 }
@@ -375,6 +405,14 @@ public sealed partial class BatchViewModel : ObservableObject
         {
             _main.HomeVm.FillAndAnalyze(url);
         }
+    }
+
+    [RelayCommand]
+    private void ToggleBatchExpanded(BatchJobViewItem? item)
+    {
+        if (item is null) return;
+        item.IsExpanded = !item.IsExpanded;
+        _expandedBatchStates[item.Job.Id] = item.IsExpanded;
     }
 
     [RelayCommand]

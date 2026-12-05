@@ -124,7 +124,7 @@ public sealed partial class HomePage : Page
         if (_isNarrowLayout == narrow) return;
         _isNarrowLayout = narrow;
 
-        ContentContainer.Margin = narrow ? new Thickness(12, 10, 12, 20) : new Thickness(22, 14, 22, 26);
+        ContentContainer.Margin = narrow ? new Thickness(14, 10, 14, 20) : new Thickness(24, 18, 24, 24);
         HeroTitleText.FontSize = narrow ? 22 : 28;
         Grid.SetColumnSpan(HeroTitlePanel, narrow ? 2 : 1);
 

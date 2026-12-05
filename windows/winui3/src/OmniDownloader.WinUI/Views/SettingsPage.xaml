@@ -10,13 +10,17 @@
     NavigationCacheMode="Required">
 
     <ScrollViewer VerticalScrollBarVisibility="Auto">
-        <Grid x:Name="ContentContainer" MaxWidth="940" Margin="22,14,22,26">
+        <Grid x:Name="ContentContainer" MaxWidth="960" Margin="24,18,24,24">
             <StackPanel Spacing="14">
                 <!-- Windows 11 原生面包屑分层头 -->
                 <StackPanel Spacing="4">
                     <Grid>
                         <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
                             <Button
+                                Style="{StaticResource OmniSubtleIconButtonStyle}"
+                                Width="32"
+                                Height="30"
+                                Padding="0"
                                 Visibility="{x:Bind Vm.IsRootPage, Mode=OneWay, Converter={StaticResource BoolToVis}, ConverterParameter=Invert}"
                                 locui:Localized.ToolTip="返回偏好设置"
                                 Click="BackToRoot_Click">
@@ -64,16 +68,65 @@
                             IsOn="{x:Bind Vm.UsePureBlackDark, Mode=TwoWay}" />
                     </controls:OmniSettingsCard>
 
-                    <controls:OmniSettingsCard
-                        locui:Localized.Title="窗口背景风格"
-                        Description="{x:Bind Vm.BackdropStyleDescription, Mode=OneWay}"
-                        Glyph="&#xE7F4;">
-                        <ComboBox x:Name="BackdropStyleCombo" MinWidth="188" SelectionChanged="BackdropStyleCombo_SelectionChanged">
-                            <ComboBoxItem locui:Localized.Content="原生默认 (Default)" Tag="auto" />
-                            <ComboBoxItem locui:Localized.Content="纯色 (Solid)" Tag="solid" />
-                            <ComboBoxItem locui:Localized.Content="磨砂玻璃 (Frosted Glass)" Tag="acrylic" />
-                        </ComboBox>
-                    </controls:OmniSettingsCard>
+                    <Border Style="{StaticResource OmniCardBorderStyle}">
+                        <StackPanel Spacing="12">
+                            <Grid ColumnSpacing="12">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <FontIcon Grid.Column="0" Glyph="&#xE7F4;" FontSize="20" VerticalAlignment="Center" />
+                                <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center">
+                                    <TextBlock locui:Localized.Text="窗口背景风格" Style="{StaticResource BodyTextBlockStyle}" />
+                                    <TextBlock
+                                        Text="{x:Bind Vm.BackdropStyleDescription, Mode=OneWay}"
+                                        Style="{StaticResource CaptionTextBlockStyle}"
+                                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                        TextWrapping="WrapWholeWords" />
+                                </StackPanel>
+                                <ComboBox Grid.Column="2" x:Name="BackdropStyleCombo" MinWidth="188" SelectionChanged="BackdropStyleCombo_SelectionChanged" VerticalAlignment="Center">
+                                    <ComboBoxItem locui:Localized.Content="原生默认 (Default)" Tag="auto" />
+                                    <ComboBoxItem locui:Localized.Content="纯色 (Solid)" Tag="solid" />
+                                    <ComboBoxItem locui:Localized.Content="磨砂玻璃 (Frosted Glass)" Tag="acrylic" />
+                                </ComboBox>
+                            </Grid>
+
+                            <!-- 静态轻量材质缩略预览卡（零后台采样与额外动画开销） -->
+                            <controls:WrapPanel Margin="32,0,0,0" HorizontalSpacing="10" VerticalSpacing="8">
+                                <Button Padding="0" Background="Transparent" BorderThickness="0" Tag="auto" Click="BackdropPreviewCard_Click">
+                                    <Border x:Name="PreviewTileAuto" Width="132" Style="{StaticResource OmniCardInnerBorderStyle}" Padding="8,7" BorderThickness="1.5">
+                                        <StackPanel Spacing="6">
+                                            <Border Height="32" CornerRadius="4" BorderThickness="1" BorderBrush="{ThemeResource OmniCardBorderBrush}" Background="{ThemeResource OmniCoreCardSurfaceBrush}">
+                                                <Border Margin="5" CornerRadius="3" Background="{ThemeResource OmniCardSurfaceBrush}" />
+                                            </Border>
+                                            <TextBlock locui:Localized.Text="原生默认" Style="{StaticResource CaptionTextBlockStyle}" HorizontalAlignment="Center" />
+                                        </StackPanel>
+                                    </Border>
+                                </Button>
+                                <Button Padding="0" Background="Transparent" BorderThickness="0" Tag="solid" Click="BackdropPreviewCard_Click">
+                                    <Border x:Name="PreviewTileSolid" Width="132" Style="{StaticResource OmniCardInnerBorderStyle}" Padding="8,7" BorderThickness="1.5">
+                                        <StackPanel Spacing="6">
+                                            <Border Height="32" CornerRadius="4" BorderThickness="1" BorderBrush="{ThemeResource OmniCardBorderBrush}" Background="{ThemeResource SolidBackgroundFillColorBaseBrush}">
+                                                <Border Margin="5" CornerRadius="3" Background="{ThemeResource OmniCoreCardSurfaceBrush}" />
+                                            </Border>
+                                            <TextBlock locui:Localized.Text="纯色极简" Style="{StaticResource CaptionTextBlockStyle}" HorizontalAlignment="Center" />
+                                        </StackPanel>
+                                    </Border>
+                                </Button>
+                                <Button Padding="0" Background="Transparent" BorderThickness="0" Tag="acrylic" Click="BackdropPreviewCard_Click">
+                                    <Border x:Name="PreviewTileAcrylic" Width="132" Style="{StaticResource OmniCardInnerBorderStyle}" Padding="8,7" BorderThickness="1.5">
+                                        <StackPanel Spacing="6">
+                                            <Border Height="32" CornerRadius="4" BorderThickness="1" BorderBrush="{ThemeResource OmniCardBorderBrush}" Background="{ThemeResource OmniTagSurfaceBrush}">
+                                                <Border Margin="5" CornerRadius="3" Background="{ThemeResource OmniCardHoverBrush}" />
+                                            </Border>
+                                            <TextBlock locui:Localized.Text="磨砂玻璃" Style="{StaticResource CaptionTextBlockStyle}" HorizontalAlignment="Center" />
+                                        </StackPanel>
+                                    </Border>
+                                </Button>
+                            </controls:WrapPanel>
+                        </StackPanel>
+                    </Border>
 
                     <!-- 自定义主题强调色卡片 -->
                     <Border Style="{StaticResource OmniCardBorderStyle}">
@@ -113,25 +166,26 @@
                                 </Border>
                             </Grid>
 
-                            <controls:WrapPanel Margin="34,0,0,0" HorizontalSpacing="8" VerticalSpacing="8">
+                            <controls:WrapPanel Margin="32,0,0,0" HorizontalSpacing="6" VerticalSpacing="6">
                                 <Button
                                     locui:Localized.Content="跟随系统"
+                                    Padding="10,4"
                                     Command="{x:Bind Vm.ResetAccentColorCommand}"
                                     VerticalAlignment="Center" />
 
                                 <ItemsControl ItemsSource="{x:Bind Vm.AccentPresets, Mode=OneWay}" VerticalAlignment="Center">
                                     <ItemsControl.ItemsPanel>
                                         <ItemsPanelTemplate>
-                                            <controls:WrapPanel HorizontalSpacing="8" VerticalSpacing="8" />
+                                            <controls:WrapPanel HorizontalSpacing="6" VerticalSpacing="6" />
                                         </ItemsPanelTemplate>
                                     </ItemsControl.ItemsPanel>
                                     <ItemsControl.ItemTemplate>
                                         <DataTemplate x:DataType="vm:ThemeColorSwatchItem">
                                             <Button
-                                                Width="28"
-                                                Height="28"
+                                                Width="24"
+                                                Height="24"
                                                 Padding="0"
-                                                CornerRadius="14"
+                                                CornerRadius="12"
                                                 Background="{x:Bind SwatchBrush}"
                                                 BorderBrush="{ThemeResource ControlStrokeColorDefaultBrush}"
                                                 BorderThickness="1"
@@ -401,6 +455,7 @@
                             <controls:WrapPanel HorizontalSpacing="8" VerticalSpacing="8">
                                 <Button locui:Localized.Content="保存并应用" Style="{StaticResource AccentButtonStyle}" locui:Motion.PressFeedback="True" Command="{x:Bind Vm.SaveProxyCommand}" />
                                 <Button
+                                    Style="{StaticResource OmniDangerSubtleButtonStyle}"
                                     locui:Localized.Content="清空代理"
                                     Visibility="{x:Bind Vm.HasProxy, Mode=OneWay, Converter={StaticResource BoolToVis}}"
                                     Command="{x:Bind Vm.ClearProxyCommand}" />
@@ -443,8 +498,8 @@
                                             <TextBlock Text="{x:Bind Url}" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextTrimming="CharacterEllipsis" />
                                         </StackPanel>
                                         <controls:WrapPanel HorizontalSpacing="8" VerticalSpacing="8">
-                                            <Button locui:Localized.Content="访问解析" Tag="{x:Bind}" Click="OpenRelayBtn_Click" />
-                                            <Button locui:Localized.Content="移除" Tag="{x:Bind}" Click="DeleteRelayBtn_Click" />
+                                            <Button Style="{StaticResource OmniSubtleTextButtonStyle}" locui:Localized.Content="访问解析" Tag="{x:Bind}" Click="OpenRelayBtn_Click" />
+                                            <Button Style="{StaticResource OmniDangerSubtleButtonStyle}" locui:Localized.Content="移除" Tag="{x:Bind}" Click="DeleteRelayBtn_Click" />
                                         </controls:WrapPanel>
                                     </StackPanel>
                                 </Border>
@@ -485,8 +540,8 @@
                             <controls:WrapPanel HorizontalSpacing="8" VerticalSpacing="8">
                                 <Button locui:Localized.Content="浏览器登录" Style="{StaticResource AccentButtonStyle}" locui:Motion.PressFeedback="True" Command="{x:Bind Vm.OpenBrowserLoginCommand}" />
                                 <Button locui:Localized.Content="保存会话并关闭" Command="{x:Bind Vm.SaveBrowserLoginCommand}" />
-                                <Button locui:Localized.Content="导入 Netscape cookies.txt" Command="{x:Bind Vm.ImportSessionCookiesFileCommand}" />
-                                <Button locui:Localized.Content="清除此平台会话" Command="{x:Bind Vm.ClearSelectedSessionCommand}" />
+                                <Button Style="{StaticResource OmniSubtleTextButtonStyle}" locui:Localized.Content="导入 Netscape cookies.txt" Command="{x:Bind Vm.ImportSessionCookiesFileCommand}" />
+                                <Button Style="{StaticResource OmniDangerSubtleButtonStyle}" locui:Localized.Content="清除此平台会话" Command="{x:Bind Vm.ClearSelectedSessionCommand}" />
                             </controls:WrapPanel>
 
                             <TextBlock
@@ -534,6 +589,7 @@
                                     Visibility="{x:Bind Vm.HasBilibiliSession, Mode=OneWay, Converter={StaticResource BoolToVis}}"
                                     Command="{x:Bind Vm.RefreshBilibiliAccountCommand}" />
                                 <Button
+                                    Style="{StaticResource OmniDangerSubtleButtonStyle}"
                                     locui:Localized.Content="退出登录"
                                     Visibility="{x:Bind Vm.HasBilibiliSession, Mode=OneWay, Converter={StaticResource BoolToVis}}"
                                     Command="{x:Bind Vm.ClearBilibiliCookieCommand}" />
@@ -606,7 +662,10 @@
 
                                                 <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
                                                     <Button
-                                                        Padding="6,4"
+                                                        Style="{StaticResource OmniDangerSubtleButtonStyle}"
+                                                        Width="28"
+                                                        Height="28"
+                                                        Padding="0"
                                                         locui:Localized.ToolTip="移除自定义组件"
                                                         Visibility="{x:Bind IsCustom, Mode=OneWay, Converter={StaticResource BoolToVis}}"
                                                         Tag="{x:Bind Id, Mode=OneWay}"
@@ -676,10 +735,10 @@
 
                 <!-- 6. 二级：关于 -->
                 <StackPanel x:Name="PanelAbout" Spacing="12" Visibility="Collapsed">
-                    <Border Style="{StaticResource OmniCardBorderStyle}">
+                    <Border Style="{StaticResource OmniCoreCardBorderStyle}">
                         <StackPanel Spacing="10">
                             <StackPanel Orientation="Horizontal" Spacing="10">
-                                <TextBlock Text="OmniDownloader" Style="{StaticResource TitleTextBlockStyle}" />
+                                <TextBlock Text="OmniDownloader" Style="{StaticResource OmniPageTitleStyle}" />
                                 <Border Style="{StaticResource OmniTagBorderStyle}" VerticalAlignment="Center">
                                     <TextBlock Text="v1.7.65 · WinUI 3" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" />
                                 </Border>

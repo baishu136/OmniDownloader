@@ -111,7 +111,7 @@ public sealed partial class BatchPage : Page
         if (_isNarrowLayout == narrow) return;
         _isNarrowLayout = narrow;
 
-        ContentContainer.Margin = narrow ? new Thickness(12, 10, 12, 20) : new Thickness(22, 14, 22, 26);
+        ContentContainer.Margin = narrow ? new Thickness(14, 10, 14, 20) : new Thickness(24, 18, 24, 24);
         PageTitleText.FontSize = narrow ? 22 : 28;
     }
 
@@ -166,6 +166,14 @@ public sealed partial class BatchPage : Page
         if (sender is Button btn && btn.Tag is string url)
         {
             Vm.RemoveDraftLinkCommand.Execute(url);
+        }
+    }
+
+    private void ToggleBatchExpand_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is HyperlinkButton btn && btn.Tag is BatchJobViewItem item)
+        {
+            Vm.ToggleBatchExpandedCommand.Execute(item);
         }
     }
 

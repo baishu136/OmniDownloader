@@ -270,6 +270,9 @@ public sealed class FormatOption
     /// <summary>
     /// 方格卡片格式摘要（容器 + 编码 + 高帧率/HDR 标识）
     /// </summary>
+    /// <summary>
+    /// 方格卡片格式摘要（容器 + 编码 + 高帧率/HDR 标识）
+    /// </summary>
     [JsonIgnore]
     public string TileFormatText
     {
@@ -280,6 +283,32 @@ public sealed class FormatOption
             if (!string.IsNullOrEmpty(codecTag)) parts.Add(codecTag);
             if (Fps >= 50) parts.Add($"{Fps}fps");
             if (!string.IsNullOrWhiteSpace(DynamicRange) && !DynamicRange.Equals("SDR", StringComparison.OrdinalIgnoreCase))
+            {
+                parts.Add(DynamicRange.ToUpperInvariant());
+            }
+            return string.Join(" · ", parts);
+        }
+    }
+
+    /// <summary>
+    /// 去重高光角标的紧凑格式摘要：避免右上角已展示 HDR / >=100FPS 徽章时在正文行重复出现
+    /// </summary>
+    [JsonIgnore]
+    public string TileCompactFormatText
+    {
+        get
+        {
+            var badges = GetPremiumBadges();
+            var hasFpsBadge = badges.Any(b => b.EndsWith("FPS", StringComparison.OrdinalIgnoreCase));
+            var hasHdrBadge = badges.Any(b => b.Contains("HDR", StringComparison.OrdinalIgnoreCase)
+                                           || b.Contains("HLG", StringComparison.OrdinalIgnoreCase)
+                                           || b.Contains("Dolby", StringComparison.OrdinalIgnoreCase));
+
+            var parts = new List<string> { string.IsNullOrWhiteSpace(Ext) ? "MP4" : Ext.ToUpperInvariant() };
+            var codecTag = FormatCodecTag(VCodec);
+            if (!string.IsNullOrEmpty(codecTag)) parts.Add(codecTag);
+            if (Fps >= 50 && !hasFpsBadge) parts.Add($"{Fps}fps");
+            if (!hasHdrBadge && !string.IsNullOrWhiteSpace(DynamicRange) && !DynamicRange.Equals("SDR", StringComparison.OrdinalIgnoreCase))
             {
                 parts.Add(DynamicRange.ToUpperInvariant());
             }
@@ -1234,7 +1263,7 @@ public static class OmniDomainLogic
     }
 
     /// <summary>
-    /// 按筛选Tab（all / active / completed）过滤并将同 CollectionId 多集聚合为合集折叠条目
+    /// 按筛选Tab（all / active / completed / failed）过滤并将同 CollectionId 多集聚合为合集折叠条目
     /// </summary>
     public static IReadOnlyList<TaskGroupEntry> FilterAndGroupTasks(
         IEnumerable<DownloadTask>? allTasks,
@@ -1246,6 +1275,7 @@ public static class OmniDomainLogic
         {
             "active" => tasks.Where(t => t.IsActive),
             "completed" => tasks.Where(t => t.Status == "COMPLETED"),
+            "failed" => tasks.Where(t => t.Status is "FAILED" or "CANCELLED"),
             _ => tasks
         };
 

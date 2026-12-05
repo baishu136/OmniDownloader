@@ -88,21 +88,21 @@
                                 </Border>
                             </Grid>
 
-                            <controls:WrapPanel HorizontalSpacing="8" VerticalSpacing="8">
-                                <Button locui:Localized.Content="跟随系统" Click="SystemAccentBtn_Click" />
+                            <controls:WrapPanel HorizontalSpacing="6" VerticalSpacing="6">
+                                <Button locui:Localized.Content="跟随系统" Padding="10,4" Click="SystemAccentBtn_Click" />
                                 <ItemsControl x:Name="PresetSwatchesControl">
                                     <ItemsControl.ItemsPanel>
                                         <ItemsPanelTemplate>
-                                            <controls:WrapPanel HorizontalSpacing="8" VerticalSpacing="8" />
+                                            <controls:WrapPanel HorizontalSpacing="6" VerticalSpacing="6" />
                                         </ItemsPanelTemplate>
                                     </ItemsControl.ItemsPanel>
                                     <ItemsControl.ItemTemplate>
                                         <DataTemplate x:DataType="vm:ThemeColorSwatchItem">
                                             <Button
-                                                Width="28"
-                                                Height="28"
+                                                Width="24"
+                                                Height="24"
                                                 Padding="0"
-                                                CornerRadius="14"
+                                                CornerRadius="12"
                                                 Background="{x:Bind SwatchBrush}"
                                                 BorderBrush="{ThemeResource ControlStrokeColorDefaultBrush}"
                                                 BorderThickness="1"

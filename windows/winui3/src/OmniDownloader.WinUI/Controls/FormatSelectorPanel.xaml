@@ -9,20 +9,17 @@
 
     <UserControl.Resources>
         <ResourceDictionary>
-            <!-- 高级拉丝金属金质感标签画刷：多段 135° 香槟金高光与斜切金属描边，浅深色背景下均具清晰金属光泽 -->
+            <!-- 高级哑光香槟金规格铭牌画刷：温润克制、深浅主题下皆保持清晰可读对比度 -->
             <LinearGradientBrush x:Key="MetallicGoldBgBrush" StartPoint="0,0" EndPoint="1,1">
-                <GradientStop Color="#FFFFF2B8" Offset="0.00" />
-                <GradientStop Color="#FFF5CE60" Offset="0.26" />
-                <GradientStop Color="#FFDFA020" Offset="0.54" />
-                <GradientStop Color="#FFFAE084" Offset="0.78" />
-                <GradientStop Color="#FFB77D0F" Offset="1.00" />
+                <GradientStop Color="#FFF5DF9E" Offset="0.00" />
+                <GradientStop Color="#FFE8C76E" Offset="0.48" />
+                <GradientStop Color="#FFD4AD48" Offset="1.00" />
             </LinearGradientBrush>
             <LinearGradientBrush x:Key="MetallicGoldBorderBrush" StartPoint="0,0" EndPoint="1,1">
-                <GradientStop Color="#FFFFF9D6" Offset="0.00" />
-                <GradientStop Color="#FFD39B24" Offset="0.52" />
-                <GradientStop Color="#FF8D5E08" Offset="1.00" />
+                <GradientStop Color="#55FFF4D1" Offset="0.00" />
+                <GradientStop Color="#55A88022" Offset="1.00" />
             </LinearGradientBrush>
-            <SolidColorBrush x:Key="MetallicGoldTextBrush" Color="#FF261700" />
+            <SolidColorBrush x:Key="MetallicGoldTextBrush" Color="#FF241800" />
 
         <!-- 未选中规格方格样式：统一四层交互态色板与轻触按压微反馈，禁止使用整卡 Opacity -->
         <Style x:Key="FormatTileNormalStyle" TargetType="Button">
@@ -216,9 +213,10 @@
                     Unchecked="SaveCoverCheck_Changed" />
                 <Button
                     x:Name="SaveCoverDirectBtn"
+                    Style="{StaticResource OmniSubtleTextButtonStyle}"
                     locui:Localized.Content="单独保存封面"
                     HorizontalAlignment="Stretch"
-                    Padding="10,5"
+                    Padding="10,4"
                     Click="SaveCoverDirectBtn_Click" />
             </StackPanel>
         </Grid>
@@ -250,9 +248,9 @@
                         <ColumnDefinition Width="Auto" />
                     </Grid.ColumnDefinitions>
                     <controls:WrapPanel Grid.Column="0" HorizontalSpacing="6" VerticalSpacing="6">
-                        <Button locui:Localized.Content="全选" Click="SelectAllEpisodes_Click" />
-                        <Button locui:Localized.Content="反选" Click="InvertEpisodes_Click" />
-                        <Button locui:Localized.Content="全不选" Click="SelectNoneEpisodes_Click" />
+                        <Button Style="{StaticResource OmniSubtleTextButtonStyle}" Padding="8,4" locui:Localized.Content="全选" Click="SelectAllEpisodes_Click" />
+                        <Button Style="{StaticResource OmniSubtleTextButtonStyle}" Padding="8,4" locui:Localized.Content="反选" Click="InvertEpisodes_Click" />
+                        <Button Style="{StaticResource OmniSubtleTextButtonStyle}" Padding="8,4" locui:Localized.Content="全不选" Click="SelectNoneEpisodes_Click" />
                         <ComboBox
                             x:Name="CollectionRuleCombo"
                             MinWidth="170"
@@ -262,7 +260,7 @@
                     </controls:WrapPanel>
                     <TextBlock x:Name="EpisodesCountText" Grid.Column="1" VerticalAlignment="Center" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" />
                 </Grid>
-                <Border Background="{ThemeResource OmniCardInnerSurfaceBrush}" BorderBrush="{ThemeResource OmniCardInnerBorderBrush}" BorderThickness="1" CornerRadius="6" Padding="8">
+                <Border Style="{StaticResource OmniCardInnerBorderStyle}" Padding="8">
                     <ScrollViewer MaxHeight="168">
                         <StackPanel x:Name="EpisodesCheckListPanel" Spacing="4" />
                     </ScrollViewer>
@@ -344,7 +342,7 @@
 
         <!-- 7. 提交动作区 -->
         <controls:WrapPanel HorizontalSpacing="10" VerticalSpacing="8">
-            <Button x:Name="PrimaryAction" Style="{StaticResource AccentButtonStyle}" locui:Motion.PressFeedback="True" Click="PrimaryAction_Click" />
+            <Button x:Name="PrimaryAction" Style="{StaticResource OmniPrimaryButtonStyle}" Click="PrimaryAction_Click" />
             <Button x:Name="SecondaryAction" Visibility="Collapsed" Click="SecondaryAction_Click" />
         </controls:WrapPanel>
     </StackPanel>

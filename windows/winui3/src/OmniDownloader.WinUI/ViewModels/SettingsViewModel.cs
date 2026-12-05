@@ -214,7 +214,7 @@ public sealed partial class SettingsViewModel : ObservableObject
                 return _services.Loc.T("透明玻璃不可用，当前已回退为纯色背景");
             if (SelectedBackdropStyle == "aero")
                 return _services.Loc.T("Ghost Aero 原生模糊：透明根背景与分层中性内容底板；模糊强度由系统决定，不采集桌面");
-            return _services.Loc.T("原生默认、纯色、磨砂玻璃、液态玻璃、黑白半调；实际开销取决于系统和显卡");
+            return _services.Loc.T("原生默认、纯色、磨砂玻璃；实际开销取决于系统和显卡");
 #else
             if (SelectedBackdropStyle == "acrylic" && Helpers.GlassEnvironment.FallbackReason is not null)
                 return _services.Loc.T("透明玻璃不可用，当前已回退为纯色背景");

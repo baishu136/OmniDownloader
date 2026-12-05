@@ -6,7 +6,7 @@
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     Title="OmniDownloader">
 
-    <Grid x:Name="RootGrid" KeyDown="RootGrid_KeyDown" SizeChanged="RootGrid_SizeChanged" Background="{ThemeResource SolidBackgroundFillColorBaseBrush}">
+    <Grid x:Name="RootGrid" KeyDown="RootGrid_KeyDown" SizeChanged="RootGrid_SizeChanged">
         <Grid.RowDefinitions>
             <RowDefinition Height="44" />
             <RowDefinition Height="Auto" />
@@ -50,8 +50,8 @@
             Padding="16,10"
             ColumnSpacing="12"
             RowSpacing="8"
-            Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
-            BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+            Background="{ThemeResource OmniCardSurfaceBrush}"
+            BorderBrush="{ThemeResource OmniCardBorderBrush}"
             BorderThickness="0,1,0,1">
             <Grid.RowDefinitions>
                 <RowDefinition Height="Auto" />
@@ -294,5 +294,6 @@
                 Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                 VerticalAlignment="Center" />
         </Grid>
+        <Grid x:Name="Win10ResizeLayer" Grid.RowSpan="4" Visibility="Collapsed" />
     </Grid>
 </Window>

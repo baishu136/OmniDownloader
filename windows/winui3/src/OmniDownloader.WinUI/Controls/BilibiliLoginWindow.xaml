@@ -19,8 +19,8 @@
             Padding="12,10"
             ColumnSpacing="8"
             RowSpacing="8"
-            Background="{ThemeResource LayerFillColorDefaultBrush}"
-            BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+            Background="{ThemeResource OmniCardSurfaceBrush}"
+            BorderBrush="{ThemeResource OmniCardBorderBrush}"
             BorderThickness="0,0,0,1">
             <Grid.RowDefinitions>
                 <RowDefinition Height="Auto" />

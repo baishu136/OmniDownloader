@@ -57,16 +57,18 @@ public sealed partial class TasksPage : Page
         if (_isNarrowLayout == narrow) return;
         _isNarrowLayout = narrow;
 
-        ContentContainer.Margin = narrow ? new Thickness(12, 10, 12, 20) : new Thickness(22, 14, 22, 26);
+        ContentContainer.Margin = narrow ? new Thickness(14, 10, 14, 20) : new Thickness(24, 18, 24, 24);
         PageTitleText.FontSize = narrow ? 22 : 28;
         var filterPadding = narrow ? new Thickness(6, 7, 6, 5) : new Thickness(12, 10, 12, 7);
         var filterFontSize = narrow ? 13.0 : 14.0;
         AllFilterItem.Padding = filterPadding;
         ActiveFilterItem.Padding = filterPadding;
         CompletedFilterItem.Padding = filterPadding;
+        FailedFilterItem.Padding = filterPadding;
         AllFilterItem.FontSize = filterFontSize;
         ActiveFilterItem.FontSize = filterFontSize;
         CompletedFilterItem.FontSize = filterFontSize;
+        FailedFilterItem.FontSize = filterFontSize;
         Grid.SetRow(HeaderActionsPanel, narrow ? 1 : 0);
         Grid.SetColumn(HeaderActionsPanel, narrow ? 0 : 1);
     }
@@ -124,6 +126,11 @@ public sealed partial class TasksPage : Page
     private void CancelCollectionBtn_Click(object sender, RoutedEventArgs e)
     {
         if (sender is Button btn && btn.Tag is TaskGroupViewModel g) _ = Vm.CancelCollectionActiveCommand.ExecuteAsync(g);
+    }
+
+    private void RetryCollectionBtn_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is Button btn && btn.Tag is TaskGroupViewModel g) _ = Vm.RetryCollectionFailedCommand.ExecuteAsync(g);
     }
 
     private void DeleteCollectionBtn_Click(object sender, RoutedEventArgs e)

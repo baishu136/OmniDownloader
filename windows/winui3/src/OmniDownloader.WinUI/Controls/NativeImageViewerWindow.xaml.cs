@@ -27,11 +27,36 @@ public sealed partial class NativeImageViewerWindow : Window
     private bool _hideFooterHint;
     private CancellationTokenSource? _loadCts;
 
+    private BorderlessWindowChromeHelper? _chrome;
+
     /// <summary>
     /// 按窗口宽度切换图片工具栏折行状态及底部操作提示可见性，避免窄窗口按钮挤压或重叠。
     /// </summary>
     private void RootGrid_SizeChanged(object sender, SizeChangedEventArgs e)
     {
+        if (_chrome is not null)
+        {
+            TitleBarDragRegion.Padding = new Thickness(14, 0, 0, 0);
+            _chrome.RefreshHitRegions();
+        }
+        else
+        {
+            double rightInset = 148;
+            try
+            {
+                if (Microsoft.UI.Windowing.AppWindowTitleBar.IsCustomizationSupported())
+                {
+                    var scale = RootGrid.XamlRoot?.RasterizationScale ?? NativeShellHelper.WindowScale(this);
+                    if (scale > 0 && AppWindow.TitleBar.RightInset > 0)
+                    {
+                        rightInset = Math.Max(142, Math.Ceiling(AppWindow.TitleBar.RightInset / scale) + 6);
+                    }
+                }
+            }
+            catch { }
+            TitleBarDragRegion.Padding = new Thickness(14, 0, rightInset, 0);
+        }
+
         var narrowToolbar = e.NewSize.Width < 720;
         if (_isNarrowToolbar != narrowToolbar)
         {
@@ -66,7 +91,7 @@ public sealed partial class NativeImageViewerWindow : Window
         Title = $"OmniDownloader · {windowTitle}";
         WindowTitleText.Text = windowTitle;
 
-        NativeShellHelper.ConfigureWindowChrome(this, TitleBarDragRegion, baseWidth: 980, baseHeight: 720);
+        _chrome = NativeShellHelper.ConfigureWindowChrome(this, TitleBarDragRegion, baseWidth: 980, baseHeight: 720, win10ResizeLayer: Win10ResizeLayer);
 
         ApplyTheme();
 
@@ -99,7 +124,12 @@ public sealed partial class NativeImageViewerWindow : Window
     {
         if (_isClosed || NativeShellHelper.IsApplyingThemeRefresh) return;
         var state = _services.LocalState.Current;
-        NativeShellHelper.ApplyThemeAndTitleBarColors(this, state.Theme, state.UsePureBlackDarkMode, state.AccentColor);
+#if PERFORMANCE_PROBE
+        var backdropStyle = state.BackdropStyle;
+#else
+        var backdropStyle = BackdropStyleLogic.NormalizeVisibleStyle(state.BackdropStyle);
+#endif
+        NativeShellHelper.ApplyThemeAndTitleBarColors(this, state.Theme, state.UsePureBlackDarkMode, state.AccentColor, backdropStyle, enableBackdrop: true);
     }
 
     private void NativeImageViewerWindow_Closed(object sender, WindowEventArgs args)

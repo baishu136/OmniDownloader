@@ -9,7 +9,7 @@
     NavigationCacheMode="Required">
 
     <ScrollViewer VerticalScrollBarVisibility="Auto">
-        <Grid x:Name="ContentContainer" MaxWidth="940" Margin="22,14,22,26">
+        <Grid x:Name="ContentContainer" MaxWidth="960" Margin="24,18,24,24">
             <StackPanel Spacing="14">
                 <!-- 顶部标题与批量操作（支持窄窗口自动换行） -->
                 <Grid RowSpacing="10" ColumnSpacing="10">
@@ -23,7 +23,7 @@
                     </Grid.ColumnDefinitions>
 
                     <StackPanel Grid.Row="0" Grid.Column="0" Spacing="2">
-                        <TextBlock x:Name="PageTitleText" Text="{x:Bind Vm.Loc.TasksTitle, Mode=OneWay}" Style="{StaticResource TitleTextBlockStyle}" TextTrimming="CharacterEllipsis" />
+                        <TextBlock x:Name="PageTitleText" Text="{x:Bind Vm.Loc.TasksTitle, Mode=OneWay}" Style="{StaticResource OmniPageTitleStyle}" />
                         <TextBlock Text="{x:Bind Vm.ActiveSubtitle, Mode=OneWay}" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                     </StackPanel>
 
@@ -42,13 +42,13 @@
                                 <TextBlock locui:Localized.Text="多选复制" />
                             </StackPanel>
                         </ToggleButton>
-                        <Button Command="{x:Bind Vm.OpenDownloadFolderCommand}">
+                        <Button Style="{StaticResource OmniSubtleTextButtonStyle}" Command="{x:Bind Vm.OpenDownloadFolderCommand}">
                             <StackPanel Orientation="Horizontal" Spacing="6">
                                 <FontIcon Glyph="&#xE8B7;" FontSize="14" />
                                 <TextBlock locui:Localized.Text="打开文件夹" />
                             </StackPanel>
                         </Button>
-                        <Button Command="{x:Bind Vm.ClearRecordsCommand}">
+                        <Button Style="{StaticResource OmniDangerSubtleButtonStyle}" Command="{x:Bind Vm.ClearRecordsCommand}">
                             <StackPanel Orientation="Horizontal" Spacing="6">
                                 <FontIcon Glyph="&#xE74D;" FontSize="14" />
                                 <TextBlock locui:Localized.Text="清空记录" />
@@ -57,12 +57,13 @@
                     </controls:WrapPanel>
                 </Grid>
 
-                <!-- 3 段原生分段筛选器（窄屏支持压缩内边距与水平安全滚动，避免右侧标签裁切） -->
+                <!-- 4 段原生分段筛选器（全部 / 下载中 / 已完成 / 失败异常；窄屏支持压缩内边距与水平安全滚动） -->
                 <ScrollViewer HorizontalScrollMode="Auto" HorizontalScrollBarVisibility="Auto" VerticalScrollMode="Disabled" VerticalScrollBarVisibility="Disabled">
                     <SelectorBar x:Name="TaskFilterBar" SelectionChanged="TaskFilterBar_SelectionChanged">
                         <SelectorBarItem x:Name="AllFilterItem" Text="{x:Bind Vm.AllTabText, Mode=OneWay}" Tag="all" IsSelected="True" />
                         <SelectorBarItem x:Name="ActiveFilterItem" Text="{x:Bind Vm.ActiveTabText, Mode=OneWay}" Tag="active" />
                         <SelectorBarItem x:Name="CompletedFilterItem" Text="{x:Bind Vm.CompletedTabText, Mode=OneWay}" Tag="completed" />
+                        <SelectorBarItem x:Name="FailedFilterItem" Text="{x:Bind Vm.FailedTabText, Mode=OneWay}" Tag="failed" />
                     </SelectorBar>
                 </ScrollViewer>
 
@@ -121,12 +122,12 @@
                 <!-- 任务与合集分组列表 -->
                 <ItemsRepeater ItemsSource="{x:Bind Vm.VisibleEntries, Mode=OneWay}">
                     <ItemsRepeater.Layout>
-                        <StackLayout Spacing="10" />
+                        <StackLayout Spacing="8" />
                     </ItemsRepeater.Layout>
                     <ItemsRepeater.ItemTemplate>
                         <DataTemplate x:DataType="vm:TaskGroupViewModel">
                             <Border
-                                Style="{StaticResource OmniCardBorderStyle}"
+                                Style="{StaticResource OmniCompactCardBorderStyle}"
                                 Tag="{x:Bind}"
                                 PointerPressed="TaskCard_PointerPressed"
                                 PointerMoved="TaskCard_PointerMoved"
@@ -176,12 +177,13 @@
                                             <StackPanel
                                                 Grid.Column="3"
                                                 Orientation="Horizontal"
-                                                Spacing="6"
+                                                Spacing="4"
                                                 VerticalAlignment="Center"
                                                 HorizontalAlignment="Right"
                                                 Visibility="{x:Bind IsCompleted, Mode=OneWay, Converter={StaticResource BoolToVis}}">
                                                 <Button
-                                                    Padding="10,5"
+                                                    Style="{StaticResource OmniSubtleTextButtonStyle}"
+                                                    Padding="10,4"
                                                     locui:Localized.ToolTip="复制文件到剪贴板（可直接 Ctrl+V 粘贴至微信/QQ/资源管理器等应用）"
                                                     Tag="{x:Bind Primary, Mode=OneWay}"
                                                     Click="CopyTaskFileBtn_Click">
@@ -191,23 +193,27 @@
                                                     </StackPanel>
                                                 </Button>
                                                 <Button
-                                                    Padding="10,5"
+                                                    Style="{StaticResource OmniSubtleIconButtonStyle}"
+                                                    Width="30"
+                                                    Height="28"
+                                                    Padding="0"
                                                     locui:Localized.ToolTip="仅复制本地文件路径文本"
                                                     Tag="{x:Bind Primary, Mode=OneWay}"
                                                     Click="CopyTaskPathBtn_Click">
-                                                    <StackPanel Orientation="Horizontal" Spacing="5">
-                                                        <FontIcon Glyph="&#xE71B;" FontSize="13" />
-                                                        <TextBlock locui:Localized.Text="复制文件路径" />
-                                                    </StackPanel>
+                                                    <FontIcon Glyph="&#xE71B;" FontSize="13" />
                                                 </Button>
                                             </StackPanel>
                                         </Grid>
 
                                         <StackPanel Spacing="4" Visibility="{x:Bind ShowProgressBar, Mode=OneWay, Converter={StaticResource BoolToVis}}">
                                             <ProgressBar Value="{x:Bind ProgressValue, Mode=OneWay}" Maximum="100" />
-                                            <Grid>
-                                                <TextBlock Text="{x:Bind ProgressSummary, Mode=OneWay}" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                                                <TextBlock Text="{x:Bind EtaSummary, Mode=OneWay}" HorizontalAlignment="Right" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                            <Grid ColumnSpacing="8">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="*" />
+                                                    <ColumnDefinition Width="Auto" />
+                                                </Grid.ColumnDefinitions>
+                                                <TextBlock Grid.Column="0" Text="{x:Bind ProgressSummary, Mode=OneWay}" TextTrimming="CharacterEllipsis" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                                <TextBlock Grid.Column="1" Text="{x:Bind EtaSummary, Mode=OneWay}" HorizontalAlignment="Right" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                                             </Grid>
                                         </StackPanel>
 
@@ -254,6 +260,10 @@
                                                 Tag="{x:Bind Primary, Mode=OneWay}"
                                                 Click="RetryTaskBtn_Click" />
                                             <Button
+                                                Style="{StaticResource OmniDangerSubtleButtonStyle}"
+                                                Width="32"
+                                                Height="30"
+                                                Padding="0"
                                                 locui:Localized.ToolTip="删除"
                                                 Tag="{x:Bind Primary, Mode=OneWay}"
                                                 Click="DeleteSingleTaskBtn_Click">
@@ -299,12 +309,13 @@
                                             <StackPanel
                                                 Grid.Column="3"
                                                 Orientation="Horizontal"
-                                                Spacing="6"
+                                                Spacing="4"
                                                 VerticalAlignment="Center"
                                                 HorizontalAlignment="Right"
                                                 Visibility="{x:Bind CollectionHasCompleted, Mode=OneWay, Converter={StaticResource BoolToVis}}">
                                                 <Button
-                                                    Padding="10,5"
+                                                    Style="{StaticResource OmniSubtleTextButtonStyle}"
+                                                    Padding="10,4"
                                                     locui:Localized.ToolTip="批量复制合集内全部已完成文件到剪贴板"
                                                     Tag="{x:Bind}"
                                                     Click="CopyCollectionFilesBtn_Click">
@@ -314,14 +325,14 @@
                                                     </StackPanel>
                                                 </Button>
                                                 <Button
-                                                    Padding="10,5"
+                                                    Style="{StaticResource OmniSubtleIconButtonStyle}"
+                                                    Width="30"
+                                                    Height="28"
+                                                    Padding="0"
                                                     locui:Localized.ToolTip="仅复制合集内全部文件路径文本"
                                                     Tag="{x:Bind}"
                                                     Click="CopyCollectionPathsBtn_Click">
-                                                    <StackPanel Orientation="Horizontal" Spacing="5">
-                                                        <FontIcon Glyph="&#xE71B;" FontSize="13" />
-                                                        <TextBlock locui:Localized.Text="复制文件路径" />
-                                                    </StackPanel>
+                                                    <FontIcon Glyph="&#xE71B;" FontSize="13" />
                                                 </Button>
                                             </StackPanel>
                                         </Grid>
@@ -346,11 +357,20 @@
                                                     Tag="{x:Bind}"
                                                     Click="PlayFirstCollectionBtn_Click" />
                                                 <Button
+                                                    locui:Localized.Content="重试失败集"
+                                                    Visibility="{x:Bind CollectionHasFailed, Mode=OneWay, Converter={StaticResource BoolToVis}}"
+                                                    Tag="{x:Bind}"
+                                                    Click="RetryCollectionBtn_Click" />
+                                                <Button
                                                     locui:Localized.Content="取消未完成集"
                                                     Visibility="{x:Bind CollectionHasActive, Mode=OneWay, Converter={StaticResource BoolToVis}}"
                                                     Tag="{x:Bind}"
                                                     Click="CancelCollectionBtn_Click" />
                                                 <Button
+                                                    Style="{StaticResource OmniDangerSubtleButtonStyle}"
+                                                    Width="32"
+                                                    Height="30"
+                                                    Padding="0"
                                                     locui:Localized.ToolTip="删除合集"
                                                     Tag="{x:Bind}"
                                                     Click="DeleteCollectionBtn_Click">
@@ -402,12 +422,14 @@
                                                                 </StackPanel>
                                                             </Grid>
                                                             <controls:WrapPanel HorizontalSpacing="6" VerticalSpacing="6">
-                                                                <Button Content="{x:Bind ActionText, Mode=OneWay}" Padding="8,3" Visibility="{x:Bind IsCompleted, Mode=OneWay, Converter={StaticResource BoolToVis}}" Tag="{x:Bind Task, Mode=OneWay}" Click="PlayTaskBtn_Click" />
-                                                                <Button locui:Localized.Content="定位" Padding="8,3" Visibility="{x:Bind IsCompleted, Mode=OneWay, Converter={StaticResource BoolToVis}}" Tag="{x:Bind Task, Mode=OneWay}" Click="LocateTaskBtn_Click" />
-                                                                <Button locui:Localized.Content="复制文件" Padding="8,3" Visibility="{x:Bind IsCompleted, Mode=OneWay, Converter={StaticResource BoolToVis}}" Tag="{x:Bind Task, Mode=OneWay}" Click="CopyTaskFileBtn_Click" />
-                                                                <Button locui:Localized.Content="复制文件路径" Padding="8,3" Visibility="{x:Bind IsCompleted, Mode=OneWay, Converter={StaticResource BoolToVis}}" Tag="{x:Bind Task, Mode=OneWay}" Click="CopyTaskPathBtn_Click" />
-                                                                <Button locui:Localized.Content="重试" Padding="8,3" Visibility="{x:Bind IsFailedOrCancelled, Mode=OneWay, Converter={StaticResource BoolToVis}}" Tag="{x:Bind Task, Mode=OneWay}" Click="RetryTaskBtn_Click" />
-                                                                <Button locui:Localized.Content="取消" Padding="8,3" Visibility="{x:Bind IsActive, Mode=OneWay, Converter={StaticResource BoolToVis}}" Tag="{x:Bind Task, Mode=OneWay}" Click="CancelTaskBtn_Click" />
+                                                                <Button Style="{StaticResource OmniSubtleTextButtonStyle}" Content="{x:Bind ActionText, Mode=OneWay}" Padding="8,3" Visibility="{x:Bind IsCompleted, Mode=OneWay, Converter={StaticResource BoolToVis}}" Tag="{x:Bind Task, Mode=OneWay}" Click="PlayTaskBtn_Click" />
+                                                                <Button Style="{StaticResource OmniSubtleTextButtonStyle}" locui:Localized.Content="定位" Padding="8,3" Visibility="{x:Bind IsCompleted, Mode=OneWay, Converter={StaticResource BoolToVis}}" Tag="{x:Bind Task, Mode=OneWay}" Click="LocateTaskBtn_Click" />
+                                                                <Button Style="{StaticResource OmniSubtleTextButtonStyle}" locui:Localized.Content="复制文件" Padding="8,3" Visibility="{x:Bind IsCompleted, Mode=OneWay, Converter={StaticResource BoolToVis}}" Tag="{x:Bind Task, Mode=OneWay}" Click="CopyTaskFileBtn_Click" />
+                                                                <Button Style="{StaticResource OmniSubtleIconButtonStyle}" Width="28" Height="26" Padding="0" locui:Localized.ToolTip="复制文件路径" Visibility="{x:Bind IsCompleted, Mode=OneWay, Converter={StaticResource BoolToVis}}" Tag="{x:Bind Task, Mode=OneWay}" Click="CopyTaskPathBtn_Click">
+                                                                    <FontIcon Glyph="&#xE71B;" FontSize="12" />
+                                                                </Button>
+                                                                <Button Style="{StaticResource OmniSubtleTextButtonStyle}" locui:Localized.Content="重试" Padding="8,3" Visibility="{x:Bind IsFailedOrCancelled, Mode=OneWay, Converter={StaticResource BoolToVis}}" Tag="{x:Bind Task, Mode=OneWay}" Click="RetryTaskBtn_Click" />
+                                                                <Button Style="{StaticResource OmniDangerSubtleButtonStyle}" locui:Localized.Content="取消" Padding="8,3" Visibility="{x:Bind IsActive, Mode=OneWay, Converter={StaticResource BoolToVis}}" Tag="{x:Bind Task, Mode=OneWay}" Click="CancelTaskBtn_Click" />
                                                             </controls:WrapPanel>
                                                         </StackPanel>
                                                     </DataTemplate>

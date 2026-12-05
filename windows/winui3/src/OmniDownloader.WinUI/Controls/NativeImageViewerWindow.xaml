@@ -38,8 +38,8 @@
             Padding="14,8"
             ColumnSpacing="10"
             RowSpacing="8"
-            Background="{ThemeResource LayerFillColorDefaultBrush}"
-            BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+            Background="{ThemeResource OmniCardSurfaceBrush}"
+            BorderBrush="{ThemeResource OmniCardBorderBrush}"
             BorderThickness="0,1,0,1">
             <Grid.RowDefinitions>
                 <RowDefinition Height="Auto" />
@@ -150,8 +150,8 @@
             Grid.Row="3"
             Padding="14,8"
             ColumnSpacing="10"
-            Background="{ThemeResource LayerFillColorDefaultBrush}"
-            BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+            Background="{ThemeResource OmniCardSurfaceBrush}"
+            BorderBrush="{ThemeResource OmniCardBorderBrush}"
             BorderThickness="0,1,0,0">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="Auto" />
@@ -184,5 +184,6 @@
                 </StackPanel>
             </Button>
         </Grid>
+        <Grid x:Name="Win10ResizeLayer" Grid.RowSpan="4" Visibility="Collapsed" />
     </Grid>
 </Window>

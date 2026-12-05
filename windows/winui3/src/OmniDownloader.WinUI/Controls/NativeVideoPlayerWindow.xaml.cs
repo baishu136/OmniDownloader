@@ -34,11 +34,36 @@ public sealed partial class NativeVideoPlayerWindow : Window
     private int _loadGeneration;
     private CancellationTokenSource? _hudCts;
 
+    private BorderlessWindowChromeHelper? _chrome;
+
     /// <summary>
-    /// 按窗口宽度切换播放栏按钮区至第二行并自动换行，防止挤压或裁切标题与控制键。
+    /// 按窗口宽度切换播放栏按钮区至第二行并自动换行，防止挤压或裁切标题与控制键；同步动态标题栏右侧安全留白。
     /// </summary>
     private void RootGrid_SizeChanged(object sender, SizeChangedEventArgs e)
     {
+        if (_chrome is not null)
+        {
+            TitleBarDragRegion.Padding = new Thickness(14, 0, 0, 0);
+            _chrome.RefreshHitRegions();
+        }
+        else
+        {
+            double rightInset = 148;
+            try
+            {
+                if (Microsoft.UI.Windowing.AppWindowTitleBar.IsCustomizationSupported())
+                {
+                    var scale = RootGrid.XamlRoot?.RasterizationScale ?? NativeShellHelper.WindowScale(this);
+                    if (scale > 0 && AppWindow.TitleBar.RightInset > 0)
+                    {
+                        rightInset = Math.Max(142, Math.Ceiling(AppWindow.TitleBar.RightInset / scale) + 6);
+                    }
+                }
+            }
+            catch { }
+            TitleBarDragRegion.Padding = new Thickness(14, 0, rightInset, 0);
+        }
+
         var narrowToolbar = e.NewSize.Width < 760;
         if (_isNarrowToolbar != narrowToolbar)
         {
@@ -59,7 +84,7 @@ public sealed partial class NativeVideoPlayerWindow : Window
         InitializeComponent();
         _dispatcher = DispatcherQueue;
         _services.RegisterSecondaryWindow(this);
-        NativeShellHelper.ConfigureWindowChrome(this, TitleBarDragRegion, baseWidth: 1020, baseHeight: 680);
+        _chrome = NativeShellHelper.ConfigureWindowChrome(this, TitleBarDragRegion, baseWidth: 1020, baseHeight: 680, win10ResizeLayer: Win10ResizeLayer);
         ApplyTheme();
 
         RootGrid.ActualThemeChanged += (_, _) =>
@@ -94,7 +119,12 @@ public sealed partial class NativeVideoPlayerWindow : Window
     {
         if (_isClosed || NativeShellHelper.IsApplyingThemeRefresh) return;
         var state = _services.LocalState.Current;
-        NativeShellHelper.ApplyThemeAndTitleBarColors(this, state.Theme, state.UsePureBlackDarkMode, state.AccentColor);
+#if PERFORMANCE_PROBE
+        var backdropStyle = state.BackdropStyle;
+#else
+        var backdropStyle = BackdropStyleLogic.NormalizeVisibleStyle(state.BackdropStyle);
+#endif
+        NativeShellHelper.ApplyThemeAndTitleBarColors(this, state.Theme, state.UsePureBlackDarkMode, state.AccentColor, backdropStyle, enableBackdrop: true);
     }
 
     /// <summary>

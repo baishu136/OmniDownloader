@@ -501,10 +501,10 @@ public sealed partial class FormatSelectorPanel : UserControl
             }
         }
 
-        // 中行：格式与编码（如 MP4 · H.264 · 60fps）
+        // 中行：格式与编码（右上角已展示 HDR / 超高帧率徽章时自动去重）
         var formatText = new TextBlock
         {
-            Text = _services.Loc.T(fmt.TileFormatText),
+            Text = _services.Loc.T(fmt.TileCompactFormatText),
             Style = secondaryStyle
         };
 

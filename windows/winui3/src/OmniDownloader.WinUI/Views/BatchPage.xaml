@@ -9,7 +9,7 @@
     NavigationCacheMode="Required">
 
     <ScrollViewer VerticalScrollBarVisibility="Auto">
-        <Grid x:Name="ContentContainer" MaxWidth="940" Margin="22,14,22,26">
+        <Grid x:Name="ContentContainer" MaxWidth="960" Margin="24,18,24,24">
             <StackPanel Spacing="14">
                 <!-- 头部 -->
                 <Grid ColumnSpacing="8">
@@ -18,14 +18,14 @@
                         <ColumnDefinition Width="Auto" />
                     </Grid.ColumnDefinitions>
                     <StackPanel Grid.Column="0" Spacing="4">
-                        <TextBlock x:Name="PageTitleText" Text="{x:Bind Vm.Loc.BatchTitle, Mode=OneWay}" Style="{StaticResource TitleTextBlockStyle}" TextTrimming="CharacterEllipsis" />
+                        <TextBlock x:Name="PageTitleText" Text="{x:Bind Vm.Loc.BatchTitle, Mode=OneWay}" Style="{StaticResource OmniPageTitleStyle}" />
                         <TextBlock Text="{x:Bind Vm.Loc.BatchSubtitle, Mode=OneWay}" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="WrapWholeWords" />
                     </StackPanel>
                     <HyperlinkButton Grid.Column="1" locui:Localized.Content="查看任务" HorizontalAlignment="Right" VerticalAlignment="Top" Command="{x:Bind Vm.NavigateToTasksCommand}" />
                 </Grid>
 
                 <!-- 批量文本导入卡片 -->
-                <Border Style="{StaticResource OmniCardBorderStyle}">
+                <Border Style="{StaticResource OmniCoreCardBorderStyle}">
                     <StackPanel Spacing="12">
                         <SelectorBar x:Name="InputModeBar" SelectionChanged="InputModeBar_SelectionChanged">
                             <SelectorBarItem x:Name="SmartModeItem" locui:Localized.Text="智能识别" Tag="smart" IsSelected="True" />
@@ -49,8 +49,8 @@
                             Message="{x:Bind Vm.ValidationError, Mode=OneWay}" />
 
                         <controls:WrapPanel HorizontalSpacing="8" VerticalSpacing="8">
-                            <Button locui:Localized.Content="粘贴剪贴板" Command="{x:Bind Vm.PasteFromClipboardCommand}" />
-                            <Button locui:Localized.Content="导入 TXT" Command="{x:Bind Vm.ImportTxtFileCommand}" />
+                            <Button Style="{StaticResource OmniSubtleTextButtonStyle}" locui:Localized.Content="粘贴剪贴板" Command="{x:Bind Vm.PasteFromClipboardCommand}" />
+                            <Button Style="{StaticResource OmniSubtleTextButtonStyle}" locui:Localized.Content="导入 TXT" Command="{x:Bind Vm.ImportTxtFileCommand}" />
                             <Button
                                 Style="{StaticResource AccentButtonStyle}"
                                 locui:Motion.PressFeedback="True"
@@ -71,10 +71,10 @@
                                 <ColumnDefinition Width="Auto" />
                             </Grid.ColumnDefinitions>
                             <TextBlock Grid.Column="0" Text="{x:Bind Vm.DraftHeader, Mode=OneWay}" Style="{StaticResource GroupHeaderTextStyle}" TextTrimming="CharacterEllipsis" />
-                            <Button Grid.Column="1" locui:Localized.Content="清空输入" HorizontalAlignment="Right" Command="{x:Bind Vm.ClearDraftCommand}" />
+                            <Button Grid.Column="1" Style="{StaticResource OmniDangerSubtleButtonStyle}" locui:Localized.Content="清空输入" HorizontalAlignment="Right" Command="{x:Bind Vm.ClearDraftCommand}" />
                         </Grid>
 
-                        <Border Background="{ThemeResource OmniCardInnerSurfaceBrush}" BorderBrush="{ThemeResource OmniCardInnerBorderBrush}" BorderThickness="1" CornerRadius="6" Padding="8">
+                        <Border Style="{StaticResource OmniCardInnerBorderStyle}" Padding="8">
                             <ScrollViewer MaxHeight="220">
                                 <ItemsRepeater ItemsSource="{x:Bind Vm.DraftLinks, Mode=OneWay}">
                                     <ItemsRepeater.Layout>
@@ -88,7 +88,7 @@
                                                     <ColumnDefinition Width="Auto" />
                                                 </Grid.ColumnDefinitions>
                                                 <TextBlock Grid.Column="0" Text="{x:Bind}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
-                                                <Button Grid.Column="1" locui:Localized.Content="移除" Padding="8,3" Tag="{x:Bind}" Click="RemoveDraftBtn_Click" />
+                                                <Button Grid.Column="1" Style="{StaticResource OmniDangerSubtleButtonStyle}" locui:Localized.Content="移除" Padding="8,2" Tag="{x:Bind}" Click="RemoveDraftBtn_Click" />
                                             </Grid>
                                         </DataTemplate>
                                     </ItemsRepeater.ItemTemplate>
@@ -144,8 +144,7 @@
                         <Button
                             HorizontalAlignment="Stretch"
                             Padding="14,10"
-                            Style="{StaticResource AccentButtonStyle}"
-                            locui:Motion.PressFeedback="True"
+                            Style="{StaticResource OmniPrimaryButtonStyle}"
                             IsEnabled="{x:Bind NotSubmitting(Vm.IsSubmitting), Mode=OneWay}"
                             Command="{x:Bind Vm.StartBatchCommand}">
                             <StackPanel Orientation="Horizontal" Spacing="8">
@@ -179,6 +178,7 @@
                         </controls:WrapPanel>
                         <Button
                             Grid.Column="1"
+                            Style="{StaticResource OmniDangerSubtleButtonStyle}"
                             HorizontalAlignment="Right"
                             VerticalAlignment="Center"
                             Command="{x:Bind Vm.ClearBatchJobsCommand}">
@@ -191,18 +191,18 @@
 
                     <ItemsRepeater ItemsSource="{x:Bind Vm.Jobs, Mode=OneWay}">
                         <ItemsRepeater.Layout>
-                            <StackLayout Spacing="10" />
+                            <StackLayout Spacing="8" />
                         </ItemsRepeater.Layout>
                         <ItemsRepeater.ItemTemplate>
                             <DataTemplate x:DataType="vm:BatchJobViewItem">
-                                <Border Style="{StaticResource OmniCardBorderStyle}">
-                                    <StackPanel Spacing="10">
+                                <Border Style="{StaticResource OmniCompactCardBorderStyle}">
+                                    <StackPanel Spacing="8">
                                         <Grid ColumnSpacing="8">
                                             <Grid.ColumnDefinitions>
                                                 <ColumnDefinition Width="*" />
                                                 <ColumnDefinition Width="Auto" />
                                             </Grid.ColumnDefinitions>
-                                            <TextBlock Grid.Column="0" Text="{x:Bind HeaderText}" Style="{StaticResource BodyStrongTextBlockStyle}" TextTrimming="CharacterEllipsis" />
+                                            <TextBlock Grid.Column="0" Text="{x:Bind HeaderText}" Style="{StaticResource BodyStrongTextBlockStyle}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
                                             <Border Grid.Column="1" Style="{StaticResource OmniTagBorderStyle}">
                                                 <TextBlock Text="{x:Bind StatusBadge}" Style="{StaticResource CaptionTextBlockStyle}" />
                                             </Border>
@@ -213,44 +213,59 @@
                                             Maximum="100"
                                             Visibility="{x:Bind IsRunning, Converter={StaticResource BoolToVis}}" />
 
-                                        <ItemsRepeater ItemsSource="{x:Bind Rows}">
-                                            <ItemsRepeater.Layout>
-                                                <StackLayout Spacing="4" />
-                                            </ItemsRepeater.Layout>
-                                            <ItemsRepeater.ItemTemplate>
-                                                <DataTemplate x:DataType="vm:BatchJobRowViewItem">
-                                                    <Grid ColumnSpacing="8" Padding="0,2">
-                                                        <Grid.ColumnDefinitions>
-                                                            <ColumnDefinition Width="*" />
-                                                            <ColumnDefinition Width="Auto" />
-                                                            <ColumnDefinition Width="Auto" />
-                                                        </Grid.ColumnDefinitions>
-                                                        <TextBlock Grid.Column="0" Text="{x:Bind Url}" TextTrimming="CharacterEllipsis" Style="{StaticResource CaptionTextBlockStyle}" VerticalAlignment="Center" />
-                                                        <TextBlock Grid.Column="1" Text="{x:Bind Note}" MaxWidth="140" TextTrimming="CharacterEllipsis" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" VerticalAlignment="Center" />
-                                                        <Button
-                                                            Grid.Column="2"
-                                                            locui:Localized.Content="单条解析"
-                                                            Padding="8,2"
-                                                            Visibility="{x:Bind CanSendToSingleAnalyze, Converter={StaticResource BoolToVis}}"
-                                                            Tag="{x:Bind Url}"
-                                                            Click="SendSingleAnalyzeBtn_Click" />
-                                                    </Grid>
-                                                </DataTemplate>
-                                            </ItemsRepeater.ItemTemplate>
-                                        </ItemsRepeater>
-
-                                        <controls:WrapPanel HorizontalSpacing="8" VerticalSpacing="8">
+                                        <controls:WrapPanel HorizontalSpacing="10" VerticalSpacing="6" VerticalAlignment="Center">
+                                            <HyperlinkButton
+                                                Content="{x:Bind ExpandToggleText, Mode=OneWay}"
+                                                Padding="0"
+                                                Tag="{x:Bind}"
+                                                Click="ToggleBatchExpand_Click" />
                                             <Button
+                                                Style="{StaticResource OmniSubtleTextButtonStyle}"
+                                                Padding="10,4"
                                                 locui:Localized.Content="停止添加下载"
                                                 Visibility="{x:Bind IsRunning, Converter={StaticResource BoolToVis}}"
                                                 Tag="{x:Bind Job.Id}"
                                                 Click="CancelBatchBtn_Click" />
                                             <Button
+                                                Style="{StaticResource OmniSubtleTextButtonStyle}"
+                                                Padding="10,4"
                                                 locui:Localized.Content="重试失败或停止的链接"
                                                 Visibility="{x:Bind HasRetryable, Converter={StaticResource BoolToVis}}"
                                                 Tag="{x:Bind Job.Id}"
                                                 Click="RetryBatchBtn_Click" />
                                         </controls:WrapPanel>
+
+                                        <Border
+                                            Style="{StaticResource OmniCardInnerBorderStyle}"
+                                            Padding="10,6"
+                                            Visibility="{x:Bind IsExpanded, Mode=OneWay, Converter={StaticResource BoolToVis}}">
+                                            <ItemsRepeater ItemsSource="{x:Bind Rows}">
+                                                <ItemsRepeater.Layout>
+                                                    <StackLayout Spacing="4" />
+                                                </ItemsRepeater.Layout>
+                                                <ItemsRepeater.ItemTemplate>
+                                                    <DataTemplate x:DataType="vm:BatchJobRowViewItem">
+                                                        <Grid ColumnSpacing="8" Padding="0,2">
+                                                            <Grid.ColumnDefinitions>
+                                                                <ColumnDefinition Width="*" />
+                                                                <ColumnDefinition Width="Auto" />
+                                                                <ColumnDefinition Width="Auto" />
+                                                            </Grid.ColumnDefinitions>
+                                                            <TextBlock Grid.Column="0" Text="{x:Bind Url}" TextTrimming="CharacterEllipsis" Style="{StaticResource CaptionTextBlockStyle}" VerticalAlignment="Center" />
+                                                            <TextBlock Grid.Column="1" Text="{x:Bind Note}" MaxWidth="140" TextTrimming="CharacterEllipsis" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" VerticalAlignment="Center" />
+                                                            <Button
+                                                                Grid.Column="2"
+                                                                Style="{StaticResource OmniSubtleTextButtonStyle}"
+                                                                locui:Localized.Content="单条解析"
+                                                                Padding="8,2"
+                                                                Visibility="{x:Bind CanSendToSingleAnalyze, Converter={StaticResource BoolToVis}}"
+                                                                Tag="{x:Bind Url}"
+                                                                Click="SendSingleAnalyzeBtn_Click" />
+                                                        </Grid>
+                                                    </DataTemplate>
+                                                </ItemsRepeater.ItemTemplate>
+                                            </ItemsRepeater>
+                                        </Border>
                                     </StackPanel>
                                 </Border>
                             </DataTemplate>

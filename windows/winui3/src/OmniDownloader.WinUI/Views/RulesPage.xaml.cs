@@ -14,6 +14,7 @@ public sealed partial class RulesPage : Page
     public RulesViewModel Vm => AppServices.Current.MainVm.RulesVm;
 
     private bool _syncingCombos;
+    private bool _suppressRuleToggle;
     private bool? _isNarrowLayout;
     private string? _appliedLanguage;
 
@@ -84,7 +85,7 @@ public sealed partial class RulesPage : Page
         if (_isNarrowLayout == narrow) return;
         _isNarrowLayout = narrow;
 
-        ContentContainer.Margin = narrow ? new Thickness(12, 10, 12, 20) : new Thickness(22, 14, 22, 26);
+        ContentContainer.Margin = narrow ? new Thickness(14, 10, 14, 20) : new Thickness(24, 18, 24, 24);
         PageTitleText.FontSize = narrow ? 22 : 28;
         Grid.SetRow(HeaderActionsPanel, narrow ? 1 : 0);
         Grid.SetColumn(HeaderActionsPanel, narrow ? 0 : 1);
@@ -173,11 +174,27 @@ public sealed partial class RulesPage : Page
         if (sender is Button b && b.Tag is string cid) _ = Vm.DismissConfirmationAsync(cid);
     }
 
+    private void AdvancedRuleFieldsToggle_Changed(object sender, RoutedEventArgs e)
+    {
+        var open = AdvancedRuleFieldsToggle.IsChecked == true;
+        if (AdvancedRuleFieldsPanel is not null)
+        {
+            AdvancedRuleFieldsPanel.Visibility = open ? Visibility.Visible : Visibility.Collapsed;
+        }
+        if (AdvancedRuleFieldsToggleText is not null)
+        {
+            AdvancedRuleFieldsToggleText.Text = AppServices.Current.Loc.T(open ? "收起高级筛选选项" : "展开合集与归档高级选项");
+        }
+    }
+
     private void RuleEnabledSwitch_Toggled(object sender, RoutedEventArgs e)
     {
+        if (_syncingCombos || _suppressRuleToggle) return;
         if (sender is ToggleSwitch ts && ts.Tag is RuleListItemVm item && ts.IsOn != item.IsEnabled)
         {
-            _ = Vm.ToggleRuleEnabledAsync(item, ts.IsOn);
+            _suppressRuleToggle = true;
+            try { _ = Vm.ToggleRuleEnabledAsync(item, ts.IsOn); }
+            finally { _suppressRuleToggle = false; }
         }
     }
 
@@ -197,6 +214,18 @@ public sealed partial class RulesPage : Page
         {
             Vm.LoadRuleIntoEditor(item.Rule);
             SyncCombosFromVm();
+            var hasAdvanced = !string.IsNullOrWhiteSpace(Vm.EditTitleRegex)
+                || Vm.EditMinDurationSec > 0
+                || Vm.EditMaxDurationSec > 0
+                || Vm.EditCollectionMode != "all"
+                || !string.IsNullOrWhiteSpace(Vm.EditCollectionEpisodes)
+                || Vm.EditSkipDownloaded
+                || !string.IsNullOrWhiteSpace(Vm.EditCollectionIncludeKw)
+                || !string.IsNullOrWhiteSpace(Vm.EditCollectionExcludeKw);
+            if (hasAdvanced && AdvancedRuleFieldsToggle is not null)
+            {
+                AdvancedRuleFieldsToggle.IsChecked = true;
+            }
             RuleEditorCard.StartBringIntoView();
         }
     }

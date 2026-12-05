@@ -23,6 +23,9 @@ public sealed partial class OnboardingDialog : ContentDialog
     private string _selectedLanguage;
     private string _selectedTheme;
     private string _selectedAccentColor;
+    private readonly string _initialLanguage;
+    private readonly string _initialTheme;
+    private readonly string _initialAccentColor;
 
     public OnboardingDialog(AppServices services)
     {
@@ -31,9 +34,9 @@ public sealed partial class OnboardingDialog : ContentDialog
         _initialized = true;
 
         var st = _services.LocalState.Current;
-        _selectedLanguage = st.Language;
-        _selectedTheme = st.Theme;
-        _selectedAccentColor = ThemeAccentHelper.NormalizeSetting(st.AccentColor);
+        _initialLanguage = _selectedLanguage = st.Language;
+        _initialTheme = _selectedTheme = st.Theme;
+        _initialAccentColor = _selectedAccentColor = ThemeAccentHelper.NormalizeSetting(st.AccentColor);
 
         Loaded += OnboardingDialog_Loaded;
         Unloaded += (_, _) => _services.Loc.LanguageChanged -= Loc_LanguageChanged;
@@ -309,6 +312,21 @@ public sealed partial class OnboardingDialog : ContentDialog
 
     private void OnboardingDialog_CloseButtonClick(ContentDialog sender, ContentDialogButtonClickEventArgs args)
     {
+        // 若用户在预览阶段切换过语言、主题或强调色但选择跳过，回滚临时预览以免污染现有外观配置
+        var svm = _services.MainVm.SettingsVm;
+        if (!string.Equals(svm.SelectedLanguage, _initialLanguage, StringComparison.Ordinal))
+        {
+            svm.SelectedLanguage = _initialLanguage;
+        }
+        if (!string.Equals(svm.SelectedTheme, _initialTheme, StringComparison.OrdinalIgnoreCase))
+        {
+            svm.SelectedTheme = _initialTheme;
+        }
+        if (!string.Equals(svm.SelectedAccentColor, _initialAccentColor, StringComparison.OrdinalIgnoreCase))
+        {
+            svm.SelectedAccentColor = _initialAccentColor;
+        }
+
         var st = _services.LocalState.Current;
         st.HasCompletedOnboarding = true;
         _services.LocalState.Save();

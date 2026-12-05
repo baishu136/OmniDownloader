@@ -40,6 +40,7 @@ public sealed partial class SettingsPage : Page
 
         Loaded += SettingsPage_Loaded;
         Unloaded += SettingsPage_Unloaded;
+        ActualThemeChanged += (_, _) => UpdateBackdropPreviewTiles();
         AttachEvents();
 
         SyncCombosFromVm();
@@ -125,8 +126,8 @@ public sealed partial class SettingsPage : Page
         _isNarrowLayout = narrow;
 
         ContentContainer.Margin = narrow
-            ? new Thickness(12, 10, 12, 20)
-            : new Thickness(22, 14, 22, 26);
+            ? new Thickness(14, 10, 14, 20)
+            : new Thickness(24, 18, 24, 24);
     }
 
     private void Vm_PropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
@@ -158,7 +159,7 @@ public sealed partial class SettingsPage : Page
         {
             SelectComboByTag(LanguageCombo, Vm.SelectedLanguage);
             SelectComboByTag(ThemeCombo, Vm.SelectedTheme);
-            SelectComboByTag(BackdropStyleCombo, Vm.SelectedBackdropStyle);
+            SelectComboByTag(BackdropStyleCombo, Core.Models.BackdropStyleLogic.NormalizeVisibleStyle(Vm.SelectedBackdropStyle));
             SelectComboByTag(CloseBehaviorCombo, Vm.CloseBehaviorMode);
             SelectComboByTag(GpuVendorCombo, Vm.GpuPreferredVendor);
             SelectSessionPlatform(Vm.SelectedSessionPlatform);
@@ -176,6 +177,7 @@ public sealed partial class SettingsPage : Page
             ConcurrentNumberBox.Value = Vm.MaxConcurrentTasks;
             AutoStartToggle.IsOn = Vm.AutoStartWithWindows;
             SessionDisableCookieToggle.IsOn = Vm.IsSelectedPlatformCookieDisabled;
+            UpdateBackdropPreviewTiles();
         }
         finally
         {
@@ -312,6 +314,53 @@ public sealed partial class SettingsPage : Page
         if (BackdropStyleCombo.SelectedItem is ComboBoxItem item && item.Tag is string style)
         {
             Vm.SelectedBackdropStyle = style;
+            UpdateBackdropPreviewTiles();
+        }
+    }
+
+    private void BackdropPreviewCard_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is Button btn && btn.Tag is string style)
+        {
+            _syncingControls = true;
+            try
+            {
+                SelectComboByTag(BackdropStyleCombo, Core.Models.BackdropStyleLogic.NormalizeVisibleStyle(style));
+            }
+            finally
+            {
+                _syncingControls = false;
+            }
+            Vm.SelectedBackdropStyle = style;
+            UpdateBackdropPreviewTiles();
+        }
+    }
+
+    private void UpdateBackdropPreviewTiles()
+    {
+        if (PreviewTileAuto is null || PreviewTileSolid is null || PreviewTileAcrylic is null) return;
+        var current = Core.Models.BackdropStyleLogic.NormalizeVisibleStyle(Vm.SelectedBackdropStyle);
+        var accentBrush = Helpers.WindowMaterialPalette.ResolveThemeBrush(this, "AccentFillColorDefaultBrush");
+        var normalBrush = Helpers.WindowMaterialPalette.ResolveThemeBrush(this, "OmniCardInnerBorderBrush");
+
+        ApplyTileHighlight(PreviewTileAuto, current == "auto", accentBrush, normalBrush);
+        ApplyTileHighlight(PreviewTileSolid, current == "solid", accentBrush, normalBrush);
+        ApplyTileHighlight(PreviewTileAcrylic, current == "acrylic", accentBrush, normalBrush);
+    }
+
+    private static void ApplyTileHighlight(
+        Border border,
+        bool selected,
+        Microsoft.UI.Xaml.Media.Brush? accentBrush,
+        Microsoft.UI.Xaml.Media.Brush? normalBrush)
+    {
+        if (selected && accentBrush is not null)
+        {
+            border.BorderBrush = accentBrush;
+        }
+        else if (normalBrush is not null)
+        {
+            border.BorderBrush = normalBrush;
         }
     }
 
