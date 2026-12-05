@@ -71,10 +71,14 @@ internal static class WindowMaterialPalette
 
         var spec = MaterialPaletteSpec.Resolve(kind, dark, pureBlackDark);
 
+        var activeThemeKey = dark ? "Default" : "Light";
+
         foreach (var theme in new[] { "Light", "Default" })
         {
-            // Light 与 Default 槽位均同步为当前窗口实际主题配色，确保任意控件内部回退均不会误抓错误主题的浅灰底色
+            // Light 与 Default 槽位均同步为当前窗口实际主题配色，确保任意控件内部回退均不会误抓错误主题的浅灰底色；
+            // 仅对当前活动主题槽位发起颜色过渡动画，避免双倍 Storyboard 开销与未上树画刷超时。
             var dict = Theme(root.Resources, theme);
+            var animateThemeSlot = animate && string.Equals(theme, activeThemeKey, StringComparison.Ordinal);
 
             void Brush(string key, ArgbColor color)
             {
@@ -92,7 +96,7 @@ internal static class WindowMaterialPalette
                     {
                         dict[key] = ownedBrush;
                     }
-                    Motion.AnimateColor(ownedBrush, uiColor, animate, MotionProfile.BackdropSurface);
+                    Motion.AnimateColor(ownedBrush, uiColor, animateThemeSlot, MotionProfile.BackdropSurface);
                 }
                 else
                 {
@@ -102,7 +106,9 @@ internal static class WindowMaterialPalette
                 }
             }
 
-            // Tier 3：卡片与内嵌子卡/标签层
+            // Tier 3：核心功能容器、普通内容卡片、内嵌子卡、平面列表及标签层
+            Brush("OmniCoreCardSurfaceBrush", spec.CoreCardSurface);
+            Brush("OmniCoreCardBorderBrush", spec.CoreCardBorder);
             Brush("OmniCardSurfaceBrush", spec.CardSurface);
             Brush("OmniCardHoverBrush", spec.CardHover);
             Brush("OmniCardPressedBrush", spec.CardPressed);
@@ -110,6 +116,8 @@ internal static class WindowMaterialPalette
             Brush("OmniCardHoverBorderBrush", spec.CardHoverBorder);
             Brush("OmniCardInnerSurfaceBrush", spec.InnerCardSurface);
             Brush("OmniCardInnerBorderBrush", spec.InnerCardBorder);
+            Brush("OmniListRowHoverBrush", spec.ListRowHover);
+            Brush("OmniListRowSelectedBrush", spec.ListRowSelected);
             Brush("OmniTagSurfaceBrush", spec.TagSurface);
             Brush("OmniTagBorderBrush", spec.TagBorder);
 
@@ -118,7 +126,7 @@ internal static class WindowMaterialPalette
             Brush("CardStrokeColorDefaultBrush", spec.CardBorder);
             Brush("DividerStrokeColorDefaultBrush", spec.Divider);
 
-            // Tier 4a：通用按钮 / 开关按钮 / 柔和图标按钮与公共控件态
+            // Tier 4a：通用次级按钮、开关按钮、辅助按钮与四级危险操作色板
             Brush("ButtonBackground", spec.ButtonRest);
             Brush("ButtonBackgroundPointerOver", spec.ButtonHover);
             Brush("ButtonBackgroundPressed", spec.ButtonPressed);
@@ -131,6 +139,15 @@ internal static class WindowMaterialPalette
             Brush("ButtonForegroundPointerOver", spec.ButtonForeground);
             Brush("ButtonForegroundPressed", spec.ButtonForegroundPressed);
             Brush("ButtonForegroundDisabled", spec.ButtonForegroundDisabled);
+
+            Brush("OmniDangerBtnBg", spec.DangerBg);
+            Brush("OmniDangerBtnBgHover", spec.DangerBgHover);
+            Brush("OmniDangerBtnBgPressed", spec.DangerBgPressed);
+            Brush("OmniDangerBtnBgDisabled", spec.DangerBgDisabled);
+            Brush("OmniDangerBtnFg", spec.DangerFg);
+            Brush("OmniDangerBtnFgDisabled", spec.DangerFgDisabled);
+            Brush("OmniDangerBtnBorder", spec.DangerBorder);
+            Brush("OmniDangerBtnBorderDisabled", spec.ButtonBorderDisabled);
 
             Brush("ToggleButtonBackground", spec.ButtonRest);
             Brush("ToggleButtonBackgroundPointerOver", spec.ButtonHover);
@@ -249,5 +266,50 @@ internal static class WindowMaterialPalette
             if (!ReferenceEquals(current, plate.Brush)) assign(plate.Brush);
             Motion.AnimateColor(plate.Brush, color, animate, MotionProfile.BackdropSurface);
         }
+    }
+
+    /// <summary>按当前元素实际主题解析激活画刷，优先命中窗口局部主题字典，避免 ClearValue 销毁 XAML 标记绑定。</summary>
+    internal static Brush? ResolveThemeBrush(FrameworkElement element, string key)
+    {
+        var themeKey = element.ActualTheme == ElementTheme.Dark ? "Default" : "Light";
+        DependencyObject? node = element;
+        while (node is not null)
+        {
+            if (node is FrameworkElement fe &&
+                TryGetBrushFromDictionaryTree(fe.Resources, themeKey, key, out var localBrush))
+            {
+                return localBrush;
+            }
+            node = VisualTreeHelper.GetParent(node);
+        }
+
+        if (Application.Current?.Resources is { } appResources &&
+            TryGetBrushFromDictionaryTree(appResources, themeKey, key, out var appBrush))
+        {
+            return appBrush;
+        }
+        return null;
+    }
+
+    private static bool TryGetBrushFromDictionaryTree(ResourceDictionary? resources, string themeKey, string key, out Brush? brush)
+    {
+        brush = null;
+        if (resources is null) return false;
+        if (resources.ThemeDictionaries.Keys.Contains(themeKey) &&
+            resources.ThemeDictionaries.TryGetValue(themeKey, out var tdObj) &&
+            tdObj is ResourceDictionary td &&
+            td.Keys.Contains(key) &&
+            td.TryGetValue(key, out var val) &&
+            val is Brush themedBrush)
+        {
+            brush = themedBrush;
+            return true;
+        }
+        if (resources.TryGetValue(key, out var directVal) && directVal is Brush directBrush)
+        {
+            brush = directBrush;
+            return true;
+        }
+        return false;
     }
 }

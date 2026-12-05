@@ -35,7 +35,8 @@ public static partial class NativeShellHelper
             !AppliedWindowBackdrops.TryGetValue(owner, out var state)) return;
         if (state.Kind != EffectiveBackdropKind.Solid && !BackdropStyleLogic.IsCustom(state.Kind)) return;
         var dark = owner.Content is FrameworkElement { ActualTheme: ElementTheme.Dark };
-        var spec = MaterialPaletteSpec.Resolve(state.Kind, dark);
+        var pureBlack = Services.AppServices.Current.LocalState.Current.UsePureBlackDarkMode;
+        var spec = MaterialPaletteSpec.Resolve(state.Kind, dark, pureBlack);
         var color = WindowMaterialPalette.ToUiColor(spec.PopupSurface);
         var borderColor = WindowMaterialPalette.ToUiColor(spec.PopupBorder);
         // 弹窗可能在应用级动态字典更新前就已解析模板画刷，局部写入所属窗口的升阶弹出层色板以保持高可读性与材质协调
@@ -75,7 +76,8 @@ public static partial class NativeShellHelper
             }
             if (custom)
             {
-                var spec = MaterialPaletteSpec.Resolve(kind, dark);
+                var pureBlack = Services.AppServices.Current.LocalState.Current.UsePureBlackDarkMode;
+                var spec = MaterialPaletteSpec.Resolve(kind, dark, pureBlack);
                 var color = WindowMaterialPalette.ToUiColor(spec.PopupSurface);
                 Motion.AnimateColor(_brush!, color, animate, MotionProfile.BackdropSurface);
             }
@@ -84,7 +86,7 @@ public static partial class NativeShellHelper
         }
     }
 
-    private static void ApplyTransientSurfaceResources(ResourceDictionary resources, EffectiveBackdropKind kind, bool isDark, bool animate)
+    private static void ApplyTransientSurfaceResources(ResourceDictionary resources, EffectiveBackdropKind kind, bool isDark, bool pureBlackDark, bool animate)
     {
         // Let WinUI's HighContrast theme supply native system menu/dialog ink
         // and surfaces instead of imposing our normal custom solid palette.
@@ -93,11 +95,13 @@ public static partial class NativeShellHelper
         foreach (var weak in TrackedFlyouts) if (weak.TryGetTarget(out var binding)) binding.Refresh(animate);
         // Solid stays opaque; custom glass stays light. Default and accessibility
         // modes restore the original native resources.
+        var activeThemeKey = isDark ? "Default" : "Light";
         foreach (var theme in new[] { "Light", "Default" })
         {
             if (!resources.ThemeDictionaries.TryGetValue(theme, out var value) || value is not ResourceDictionary dict) continue;
             var dark = theme == "Default";
-            var spec = MaterialPaletteSpec.Resolve(kind, dark);
+            var animateSlot = animate && string.Equals(theme, activeThemeKey, StringComparison.Ordinal);
+            var spec = MaterialPaletteSpec.Resolve(kind, dark, dark && pureBlackDark);
             var color = WindowMaterialPalette.ToUiColor(spec.PopupSurface);
             var borderColor = WindowMaterialPalette.ToUiColor(spec.PopupBorder);
             var originals = OriginalTransientResources.GetValue(dict, _ => new());
@@ -126,7 +130,7 @@ public static partial class NativeShellHelper
                     }
                     else if (dict[key] is Microsoft.UI.Xaml.Media.SolidColorBrush brush)
                     {
-                        Motion.AnimateColor(brush, targetColor, animate, MotionProfile.BackdropSurface);
+                        Motion.AnimateColor(brush, targetColor, animateSlot, MotionProfile.BackdropSurface);
                     }
                 }
             }
@@ -250,6 +254,10 @@ public static partial class NativeShellHelper
                 // Input activation is not a material switch. A confirmed failed
                 // capture may recover locally; healthy bindings stay untouched.
                 if(_active)GlassScene.RefreshDisplayLayout(onlyRecoverFailures:true);
+                if (AppliedWindowBackdrops.TryGetValue(Window, out var bState) && bState.Kind == EffectiveBackdropKind.Aero)
+                {
+                    UpdateGhostAeroBorder(WinRT.Interop.WindowNative.GetWindowHandle(Window), _active);
+                }
                 GlassScene.TraceWindowState(Window);
             });
         }

@@ -10,20 +10,37 @@
                 <XamlControlsResources xmlns="using:Microsoft.UI.Xaml.Controls" />
             </ResourceDictionary.MergedDictionaries>
 
-            <!-- 预置 Light / Default(Dark) 主题可原地调色四层视觉层级画刷，切换材质或主题时就地更新 Color 彻底消除闪烁与控件断档 -->
+            <!-- 预置 Light / Default(Dark) 主题可原地调色中性通透四层视觉画刷，切换材质或主题时就地更新 Color 彻底消除闪烁与控件断档 -->
             <ResourceDictionary.ThemeDictionaries>
                 <ResourceDictionary x:Key="Light">
-                    <SolidColorBrush x:Key="OmniCardSurfaceBrush" Color="#E6FFFFFF" />
-                    <SolidColorBrush x:Key="OmniCardHoverBrush" Color="#F6FCFDFE" />
-                    <SolidColorBrush x:Key="OmniCardPressedBrush" Color="#FCF2F5FA" />
-                    <SolidColorBrush x:Key="OmniCardBorderBrush" Color="#140F172A" />
-                    <SolidColorBrush x:Key="OmniCardHoverBorderBrush" Color="#220F172A" />
-                    <SolidColorBrush x:Key="OmniCardInnerSurfaceBrush" Color="#C2F3F6FB" />
-                    <SolidColorBrush x:Key="OmniCardInnerBorderBrush" Color="#100F172A" />
-                    <SolidColorBrush x:Key="OmniTagSurfaceBrush" Color="#CEEEF2F8" />
-                    <SolidColorBrush x:Key="OmniTagBorderBrush" Color="#120F172A" />
-                    <SolidColorBrush x:Key="OmniSubtleButtonHoverBrush" Color="#0F0F172A" />
-                    <SolidColorBrush x:Key="OmniSubtleButtonPressedBrush" Color="#180F172A" />
+                    <SolidColorBrush x:Key="OmniCoreCardSurfaceBrush" Color="#E8FFFFFF" />
+                    <SolidColorBrush x:Key="OmniCoreCardBorderBrush" Color="#12121417" />
+                    <SolidColorBrush x:Key="OmniCardSurfaceBrush" Color="#D8FFFFFF" />
+                    <SolidColorBrush x:Key="OmniCardHoverBrush" Color="#EEFCFDFF" />
+                    <SolidColorBrush x:Key="OmniCardPressedBrush" Color="#F6F3F5F8" />
+                    <SolidColorBrush x:Key="OmniCardBorderBrush" Color="#0E121417" />
+                    <SolidColorBrush x:Key="OmniCardHoverBorderBrush" Color="#1C121417" />
+                    <SolidColorBrush x:Key="OmniCardInnerSurfaceBrush" Color="#A8F4F6F9" />
+                    <SolidColorBrush x:Key="OmniCardInnerBorderBrush" Color="#0C121417" />
+                    <SolidColorBrush x:Key="OmniListRowHoverBrush" Color="#0A121417" />
+                    <SolidColorBrush x:Key="OmniListRowSelectedBrush" Color="#10121417" />
+                    <SolidColorBrush x:Key="OmniTagSurfaceBrush" Color="#B8EFF2F6" />
+                    <SolidColorBrush x:Key="OmniTagBorderBrush" Color="#0E121417" />
+                    <SolidColorBrush x:Key="OmniSubtleButtonHoverBrush" Color="#0D121417" />
+                    <SolidColorBrush x:Key="OmniSubtleButtonPressedBrush" Color="#16121417" />
+                    <SolidColorBrush x:Key="OmniDangerBtnBg" Color="#12C42B1C" />
+                    <SolidColorBrush x:Key="OmniDangerBtnBgHover" Color="#1EC42B1C" />
+                    <SolidColorBrush x:Key="OmniDangerBtnBgPressed" Color="#2AC42B1C" />
+                    <SolidColorBrush x:Key="OmniDangerBtnBgDisabled" Color="#80F2F4F7" />
+                    <SolidColorBrush x:Key="OmniDangerBtnFg" Color="#A81E16" />
+                    <SolidColorBrush x:Key="OmniDangerBtnFgDisabled" Color="#737881" />
+                    <SolidColorBrush x:Key="OmniDangerBtnBorder" Color="#2CC42B1C" />
+                    <SolidColorBrush x:Key="OmniDangerBtnBorderDisabled" Color="#0C121417" />
+                    <SolidColorBrush x:Key="TextFillColorPrimaryBrush" Color="#17191C" />
+                    <SolidColorBrush x:Key="TextFillColorSecondaryBrush" Color="#484D56" />
+                    <SolidColorBrush x:Key="TextFillColorTertiaryBrush" Color="#626872" />
+                    <SolidColorBrush x:Key="TextFillColorDisabledBrush" Color="#5C616A" />
+                    <SolidColorBrush x:Key="DividerStrokeColorDefaultBrush" Color="#0E121417" />
                     <SolidColorBrush x:Key="AccentFillColorDefaultBrush" Color="#005FB8" />
                     <SolidColorBrush x:Key="AccentFillColorSecondaryBrush" Color="#E6005FB8" />
                     <SolidColorBrush x:Key="AccentFillColorTertiaryBrush" Color="#CC005FB8" />
@@ -58,17 +75,34 @@
                     <SolidColorBrush x:Key="HyperlinkButtonForegroundPointerOver" Color="#003E78" />
                 </ResourceDictionary>
                 <ResourceDictionary x:Key="Default">
-                    <SolidColorBrush x:Key="OmniCardSurfaceBrush" Color="#DE2A2C34" />
-                    <SolidColorBrush x:Key="OmniCardHoverBrush" Color="#EA32353F" />
-                    <SolidColorBrush x:Key="OmniCardPressedBrush" Color="#F025272F" />
-                    <SolidColorBrush x:Key="OmniCardBorderBrush" Color="#1CFFFFFF" />
-                    <SolidColorBrush x:Key="OmniCardHoverBorderBrush" Color="#2CFFFFFF" />
-                    <SolidColorBrush x:Key="OmniCardInnerSurfaceBrush" Color="#BC202229" />
-                    <SolidColorBrush x:Key="OmniCardInnerBorderBrush" Color="#14FFFFFF" />
-                    <SolidColorBrush x:Key="OmniTagSurfaceBrush" Color="#C430343E" />
-                    <SolidColorBrush x:Key="OmniTagBorderBrush" Color="#18FFFFFF" />
-                    <SolidColorBrush x:Key="OmniSubtleButtonHoverBrush" Color="#14FFFFFF" />
-                    <SolidColorBrush x:Key="OmniSubtleButtonPressedBrush" Color="#0CFFFFFF" />
+                    <SolidColorBrush x:Key="OmniCoreCardSurfaceBrush" Color="#E026272B" />
+                    <SolidColorBrush x:Key="OmniCoreCardBorderBrush" Color="#16FFFFFF" />
+                    <SolidColorBrush x:Key="OmniCardSurfaceBrush" Color="#CE242528" />
+                    <SolidColorBrush x:Key="OmniCardHoverBrush" Color="#E02C2D31" />
+                    <SolidColorBrush x:Key="OmniCardPressedBrush" Color="#E8212225" />
+                    <SolidColorBrush x:Key="OmniCardBorderBrush" Color="#10FFFFFF" />
+                    <SolidColorBrush x:Key="OmniCardHoverBorderBrush" Color="#1EFFFFFF" />
+                    <SolidColorBrush x:Key="OmniCardInnerSurfaceBrush" Color="#A41E1F23" />
+                    <SolidColorBrush x:Key="OmniCardInnerBorderBrush" Color="#0EFFFFFF" />
+                    <SolidColorBrush x:Key="OmniListRowHoverBrush" Color="#0CFFFFFF" />
+                    <SolidColorBrush x:Key="OmniListRowSelectedBrush" Color="#16FFFFFF" />
+                    <SolidColorBrush x:Key="OmniTagSurfaceBrush" Color="#B82C2D31" />
+                    <SolidColorBrush x:Key="OmniTagBorderBrush" Color="#10FFFFFF" />
+                    <SolidColorBrush x:Key="OmniSubtleButtonHoverBrush" Color="#10FFFFFF" />
+                    <SolidColorBrush x:Key="OmniSubtleButtonPressedBrush" Color="#0AFFFFFF" />
+                    <SolidColorBrush x:Key="OmniDangerBtnBg" Color="#18F87171" />
+                    <SolidColorBrush x:Key="OmniDangerBtnBgHover" Color="#26F87171" />
+                    <SolidColorBrush x:Key="OmniDangerBtnBgPressed" Color="#34F87171" />
+                    <SolidColorBrush x:Key="OmniDangerBtnBgDisabled" Color="#8026272B" />
+                    <SolidColorBrush x:Key="OmniDangerBtnFg" Color="#FCA5A5" />
+                    <SolidColorBrush x:Key="OmniDangerBtnFgDisabled" Color="#8E9096" />
+                    <SolidColorBrush x:Key="OmniDangerBtnBorder" Color="#2CF87171" />
+                    <SolidColorBrush x:Key="OmniDangerBtnBorderDisabled" Color="#0CFFFFFF" />
+                    <SolidColorBrush x:Key="TextFillColorPrimaryBrush" Color="#F2F2F2" />
+                    <SolidColorBrush x:Key="TextFillColorSecondaryBrush" Color="#B7B8BC" />
+                    <SolidColorBrush x:Key="TextFillColorTertiaryBrush" Color="#92949A" />
+                    <SolidColorBrush x:Key="TextFillColorDisabledBrush" Color="#8E9096" />
+                    <SolidColorBrush x:Key="DividerStrokeColorDefaultBrush" Color="#10FFFFFF" />
                     <SolidColorBrush x:Key="AccentFillColorDefaultBrush" Color="#60CDFF" />
                     <SolidColorBrush x:Key="AccentFillColorSecondaryBrush" Color="#E660CDFF" />
                     <SolidColorBrush x:Key="AccentFillColorTertiaryBrush" Color="#CC60CDFF" />
@@ -104,37 +138,73 @@
                 </ResourceDictionary>
             </ResourceDictionary.ThemeDictionaries>
 
+            <!-- 全局 Design Tokens（置于 ThemeDictionaries 之后，符合 WinUI ResourceDictionary XAML 语法） -->
+            <x:Double x:Key="OmniPageMaxWidth">960</x:Double>
+            <Thickness x:Key="OmniPagePaddingWide">24,18,24,24</Thickness>
+            <Thickness x:Key="OmniPagePaddingCompact">14,10,14,20</Thickness>
+            <Thickness x:Key="OmniCoreCardPadding">16,14</Thickness>
+            <Thickness x:Key="OmniCardPadding">14,12</Thickness>
+            <Thickness x:Key="OmniCompactCardPadding">12,10</Thickness>
+            <Thickness x:Key="OmniInnerCardPadding">12,8</Thickness>
+            <Thickness x:Key="OmniTagPadding">7,2</Thickness>
+            <CornerRadius x:Key="OmniCoreCardCornerRadius">10</CornerRadius>
+            <CornerRadius x:Key="OmniCardCornerRadius">8</CornerRadius>
+            <CornerRadius x:Key="OmniInnerCardCornerRadius">6</CornerRadius>
+            <CornerRadius x:Key="OmniControlCornerRadius">6</CornerRadius>
+            <CornerRadius x:Key="OmniOverlayCornerRadius">8</CornerRadius>
+            <CornerRadius x:Key="OmniTagCornerRadius">4</CornerRadius>
+            <x:Double x:Key="OmniControlMinHeight">32</x:Double>
+            <x:Double x:Key="OmniPrimaryButtonMinHeight">36</x:Double>
+            <x:Double x:Key="OmniPageTitleFontSize">28</x:Double>
+            <x:Double x:Key="OmniBodyFontSize">14</x:Double>
+            <x:Double x:Key="OmniCaptionFontSize">12</x:Double>
+
             <!-- 通用值转换器 -->
             <helpers:BoolToVisibilityConverter x:Key="BoolToVis" />
             <helpers:StringToVisibilityConverter x:Key="StrToVis" />
             <helpers:IntToVisibilityConverter x:Key="IntToVis" />
 
-            <!-- Fluent 卡片容器样式：第三视觉层级（主卡片）随窗口材质动态协调透明度与柔细玻璃描边 -->
+            <!-- 一级核心功能卡片（首页解析、批量输入、重要编辑区） -->
+            <Style x:Key="OmniCoreCardBorderStyle" TargetType="Border">
+                <Setter Property="helpers:GlassScene.Surface" Value="True" />
+                <Setter Property="Background" Value="{ThemeResource OmniCoreCardSurfaceBrush}" />
+                <Setter Property="BorderBrush" Value="{ThemeResource OmniCoreCardBorderBrush}" />
+                <Setter Property="BorderThickness" Value="1" />
+                <Setter Property="CornerRadius" Value="{StaticResource OmniCoreCardCornerRadius}" />
+                <Setter Property="Padding" Value="{StaticResource OmniCoreCardPadding}" />
+            </Style>
+
+            <!-- 二级普通内容卡片（信息面板、规则项、设置面板） -->
             <Style x:Key="OmniCardBorderStyle" TargetType="Border">
                 <Setter Property="helpers:GlassScene.Surface" Value="True" />
                 <Setter Property="Background" Value="{ThemeResource OmniCardSurfaceBrush}" />
                 <Setter Property="BorderBrush" Value="{ThemeResource OmniCardBorderBrush}" />
                 <Setter Property="BorderThickness" Value="1" />
-                <Setter Property="CornerRadius" Value="10" />
-                <Setter Property="Padding" Value="16" />
+                <Setter Property="CornerRadius" Value="8" />
+                <Setter Property="Padding" Value="14,12" />
             </Style>
 
-            <!-- 内嵌次级容器样式：用于任务预览框、合集子列表及说明区块，避免深浅色下直接堆叠强灰蒙层 -->
+            <!-- 紧凑型高密度列表/任务卡片（减小纵向留白、保持轻盈视觉边界） -->
+            <Style x:Key="OmniCompactCardBorderStyle" TargetType="Border" BasedOn="{StaticResource OmniCardBorderStyle}">
+                <Setter Property="Padding" Value="{StaticResource OmniCompactCardPadding}" />
+            </Style>
+
+            <!-- 内嵌次级容器样式：极弱分隔避免深浅色堆叠厚重灰块 -->
             <Style x:Key="OmniCardInnerBorderStyle" TargetType="Border">
                 <Setter Property="Background" Value="{ThemeResource OmniCardInnerSurfaceBrush}" />
                 <Setter Property="BorderBrush" Value="{ThemeResource OmniCardInnerBorderBrush}" />
                 <Setter Property="BorderThickness" Value="1" />
-                <Setter Property="CornerRadius" Value="8" />
-                <Setter Property="Padding" Value="12,10" />
+                <Setter Property="CornerRadius" Value="6" />
+                <Setter Property="Padding" Value="12,8" />
             </Style>
 
-            <!-- 小标签胶囊样式 -->
+            <!-- 小标签角标样式 -->
             <Style x:Key="OmniTagBorderStyle" TargetType="Border">
                 <Setter Property="Background" Value="{ThemeResource OmniTagSurfaceBrush}" />
                 <Setter Property="BorderBrush" Value="{ThemeResource OmniTagBorderBrush}" />
                 <Setter Property="BorderThickness" Value="1" />
                 <Setter Property="CornerRadius" Value="4" />
-                <Setter Property="Padding" Value="8,3" />
+                <Setter Property="Padding" Value="7,2" />
             </Style>
 
             <!-- 柔和图标/文本按钮样式：平时透明融入所属容器，悬停/按下呈现温和反馈与微缩放 -->
@@ -204,18 +274,98 @@
                 </Setter>
             </Style>
 
-            <!-- 全局统一次级按钮、开关按钮与输入控件规范：一致圆角、柔细描边、高对比文字与按压微反馈 -->
-            <Style TargetType="Button" BasedOn="{StaticResource DefaultButtonStyle}">
-                <Setter Property="CornerRadius" Value="6" />
+            <Style x:Key="OmniSubtleTextButtonStyle" TargetType="Button" BasedOn="{StaticResource OmniSubtleIconButtonStyle}">
+                <Setter Property="Padding" Value="10,5" />
                 <Setter Property="BorderThickness" Value="1" />
+                <Setter Property="FontSize" Value="13" />
+            </Style>
+
+            <!-- 四级危险操作按钮：语义危险色调 + 克制悬停按压反馈，不滥用品牌强调色 -->
+            <Style x:Key="OmniDangerButtonStyle" TargetType="Button">
+                <Setter Property="Background" Value="{ThemeResource OmniDangerBtnBg}" />
+                <Setter Property="Foreground" Value="{ThemeResource OmniDangerBtnFg}" />
+                <Setter Property="BorderBrush" Value="{ThemeResource OmniDangerBtnBorder}" />
+                <Setter Property="BorderThickness" Value="1" />
+                <Setter Property="CornerRadius" Value="{StaticResource OmniControlCornerRadius}" />
+                <Setter Property="Padding" Value="12,5" />
+                <Setter Property="VerticalAlignment" Value="Center" />
+                <Setter Property="HorizontalContentAlignment" Value="Center" />
+                <Setter Property="VerticalContentAlignment" Value="Center" />
+                <Setter Property="helpers:Motion.PressFeedback" Value="True" />
+                <Setter Property="Template">
+                    <Setter.Value>
+                        <ControlTemplate TargetType="Button">
+                            <Border
+                                x:Name="RootBorder"
+                                helpers:Motion.Feedback="True"
+                                Background="{TemplateBinding Background}"
+                                BorderBrush="{TemplateBinding BorderBrush}"
+                                BorderThickness="{TemplateBinding BorderThickness}"
+                                CornerRadius="{TemplateBinding CornerRadius}"
+                                Padding="{TemplateBinding Padding}">
+                                <Border.BackgroundTransition>
+                                    <BrushTransition Duration="0:0:0.12" />
+                                </Border.BackgroundTransition>
+                                <VisualStateManager.VisualStateGroups>
+                                    <VisualStateGroup x:Name="CommonStates">
+                                        <VisualState x:Name="Normal" />
+                                        <VisualState x:Name="PointerOver">
+                                            <VisualState.Setters>
+                                                <Setter Target="RootBorder.Background" Value="{ThemeResource OmniDangerBtnBgHover}" />
+                                                <Setter Target="RootBorder.BorderBrush" Value="{ThemeResource OmniDangerBtnBorder}" />
+                                                <Setter Target="ContentPresenter.Foreground" Value="{ThemeResource OmniDangerBtnFg}" />
+                                            </VisualState.Setters>
+                                        </VisualState>
+                                        <VisualState x:Name="Pressed">
+                                            <VisualState.Setters>
+                                                <Setter Target="RootBorder.Background" Value="{ThemeResource OmniDangerBtnBgPressed}" />
+                                                <Setter Target="RootBorder.BorderBrush" Value="{ThemeResource OmniDangerBtnBorder}" />
+                                                <Setter Target="ContentPresenter.Foreground" Value="{ThemeResource OmniDangerBtnFg}" />
+                                            </VisualState.Setters>
+                                        </VisualState>
+                                        <VisualState x:Name="Disabled">
+                                            <VisualState.Setters>
+                                                <Setter Target="RootBorder.Background" Value="{ThemeResource OmniDangerBtnBgDisabled}" />
+                                                <Setter Target="RootBorder.BorderBrush" Value="{ThemeResource OmniDangerBtnBorderDisabled}" />
+                                                <Setter Target="ContentPresenter.Foreground" Value="{ThemeResource OmniDangerBtnFgDisabled}" />
+                                            </VisualState.Setters>
+                                        </VisualState>
+                                    </VisualStateGroup>
+                                </VisualStateManager.VisualStateGroups>
+                                <ContentPresenter
+                                    x:Name="ContentPresenter"
+                                    Content="{TemplateBinding Content}"
+                                    ContentTemplate="{TemplateBinding ContentTemplate}"
+                                    Foreground="{TemplateBinding Foreground}"
+                                    HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                    VerticalAlignment="{TemplateBinding VerticalContentAlignment}" />
+                            </Border>
+                        </ControlTemplate>
+                    </Setter.Value>
+                </Setter>
+            </Style>
+
+            <Style x:Key="OmniDangerSubtleButtonStyle" TargetType="Button" BasedOn="{StaticResource OmniDangerButtonStyle}">
+                <Setter Property="Background" Value="Transparent" />
+                <Setter Property="BorderBrush" Value="Transparent" />
+                <Setter Property="Foreground" Value="{ThemeResource TextFillColorSecondaryBrush}" />
+                <Setter Property="Padding" Value="9,5" />
+            </Style>
+
+            <!-- 二级次要操作按钮（默认 Button 全局风格，低存在感自然融入所属卡片） -->
+            <Style TargetType="Button" BasedOn="{StaticResource DefaultButtonStyle}">
+                <Setter Property="CornerRadius" Value="{StaticResource OmniControlCornerRadius}" />
+                <Setter Property="BorderThickness" Value="1" />
+                <Setter Property="Padding" Value="12,5" />
                 <Setter Property="helpers:Motion.PressFeedback" Value="True" />
             </Style>
             <Style x:Key="AccentButtonStyle" TargetType="Button" BasedOn="{StaticResource DefaultButtonStyle}">
                 <Setter Property="Background" Value="{ThemeResource OmniAccentBtnBg}" />
                 <Setter Property="Foreground" Value="{ThemeResource OmniAccentBtnFg}" />
                 <Setter Property="BorderBrush" Value="{ThemeResource OmniAccentBtnBorder}" />
-                <Setter Property="CornerRadius" Value="6" />
+                <Setter Property="CornerRadius" Value="{StaticResource OmniControlCornerRadius}" />
                 <Setter Property="BorderThickness" Value="1" />
+                <Setter Property="Padding" Value="14,6" />
                 <Setter Property="helpers:Motion.PressFeedback" Value="True" />
                 <Setter Property="Template">
                     <Setter.Value>
@@ -270,27 +420,53 @@
                     </Setter.Value>
                 </Setter>
             </Style>
+            <Style x:Key="OmniPrimaryButtonStyle" TargetType="Button" BasedOn="{StaticResource AccentButtonStyle}">
+                <Setter Property="MinHeight" Value="{StaticResource OmniPrimaryButtonMinHeight}" />
+                <Setter Property="Padding" Value="16,7" />
+                <Setter Property="FontWeight" Value="SemiBold" />
+            </Style>
             <Style TargetType="ToggleButton" BasedOn="{StaticResource DefaultToggleButtonStyle}">
-                <Setter Property="CornerRadius" Value="6" />
+                <Setter Property="CornerRadius" Value="{StaticResource OmniControlCornerRadius}" />
                 <Setter Property="BorderThickness" Value="1" />
+                <Setter Property="Padding" Value="12,5" />
                 <Setter Property="helpers:Motion.PressFeedback" Value="True" />
             </Style>
             <Style TargetType="TextBox" BasedOn="{StaticResource DefaultTextBoxStyle}">
-                <Setter Property="CornerRadius" Value="6" />
+                <Setter Property="CornerRadius" Value="{StaticResource OmniControlCornerRadius}" />
                 <Setter Property="BorderThickness" Value="1" />
+                <Setter Property="FontSize" Value="{StaticResource OmniBodyFontSize}" />
             </Style>
             <Style TargetType="ComboBox" BasedOn="{StaticResource DefaultComboBoxStyle}">
-                <Setter Property="CornerRadius" Value="6" />
+                <Setter Property="CornerRadius" Value="{StaticResource OmniControlCornerRadius}" />
                 <Setter Property="BorderThickness" Value="1" />
             </Style>
+            <Style TargetType="CheckBox" BasedOn="{StaticResource DefaultCheckBoxStyle}">
+                <Setter Property="CornerRadius" Value="4" />
+            </Style>
+            <Style TargetType="Slider" BasedOn="{StaticResource DefaultSliderStyle}" />
+            <Style TargetType="ToggleSwitch" BasedOn="{StaticResource DefaultToggleSwitchStyle}" />
+            <Style TargetType="MenuFlyoutPresenter" BasedOn="{StaticResource DefaultMenuFlyoutPresenterStyle}">
+                <Setter Property="CornerRadius" Value="{StaticResource OmniOverlayCornerRadius}" />
+            </Style>
+            <Style TargetType="FlyoutPresenter" BasedOn="{StaticResource DefaultFlyoutPresenterStyle}">
+                <Setter Property="CornerRadius" Value="{StaticResource OmniOverlayCornerRadius}" />
+            </Style>
 
-            <!-- 页面区域主标题样式 -->
+            <!-- 页面主标题 / 分区标题 / 设置分组标题统一样式 -->
+            <Style x:Key="OmniPageTitleStyle" TargetType="TextBlock" BasedOn="{StaticResource TitleTextBlockStyle}">
+                <Setter Property="FontSize" Value="{StaticResource OmniPageTitleFontSize}" />
+                <Setter Property="FontWeight" Value="SemiBold" />
+                <Setter Property="TextTrimming" Value="CharacterEllipsis" />
+            </Style>
+
             <Style x:Key="PageSectionTitleStyle" TargetType="TextBlock" BasedOn="{StaticResource SubtitleTextBlockStyle}">
                 <Setter Property="FontWeight" Value="SemiBold" />
             </Style>
 
             <Style x:Key="GroupHeaderTextStyle" TargetType="TextBlock" BasedOn="{StaticResource BodyStrongTextBlockStyle}">
-                <Setter Property="Margin" Value="2,8,0,2" />
+                <Setter Property="FontSize" Value="13" />
+                <Setter Property="Foreground" Value="{ThemeResource TextFillColorSecondaryBrush}" />
+                <Setter Property="Margin" Value="2,6,0,2" />
             </Style>
 
             <!-- 全局修复 WinUI 3 InfoBar 在深浅色运行时切换时背景与图标画刷停留在旧主题的缺陷：

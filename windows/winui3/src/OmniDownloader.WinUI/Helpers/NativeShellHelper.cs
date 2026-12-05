@@ -580,16 +580,16 @@ public static partial class NativeShellHelper
     {
         if (kind == EffectiveBackdropKind.Acrylic)
         {
-            // 磨砂玻璃（Frosted）：保留柔和桌面色彩漫射，以均衡光度提升浅色通透感与深色沉稳度
+            // 磨砂玻璃（Frosted）：保留柔和桌面漫射与中性灰度基底，减轻浅色发灰与深色偏蓝紫感
             return isDark
-                ? (Color.FromArgb(255, 18, 23, 33), 0.28f, 0.72f, Color.FromArgb(255, 22, 26, 35))
-                : (Color.FromArgb(255, 247, 249, 253), 0.14f, 0.68f, Color.FromArgb(255, 243, 246, 251));
+                ? (Color.FromArgb(255, 24, 25, 27), 0.24f, 0.68f, Color.FromArgb(255, 24, 25, 27))
+                : (Color.FromArgb(255, 248, 249, 251), 0.12f, 0.64f, Color.FromArgb(255, 245, 246, 248));
         }
 
-        // Base keeps the soft native frosting, but lets the environment color through.
+        // 默认材质保持柔和中性透射，仅通过轻量亮度校准稳定前景色对比
         return isDark
-            ? (Color.FromArgb(255, 25, 28, 35), 0.28f, 0.67f, Color.FromArgb(255, 28, 30, 38))
-            : (Color.FromArgb(255, 247, 249, 252), 0.28f, 0.52f, Color.FromArgb(255, 244, 246, 250));
+            ? (Color.FromArgb(255, 26, 27, 30), 0.24f, 0.66f, Color.FromArgb(255, 26, 27, 30))
+            : (Color.FromArgb(255, 248, 249, 251), 0.24f, 0.52f, Color.FromArgb(255, 245, 246, 248));
     }
 
     internal static Color StartupSurface(Microsoft.UI.Xaml.FrameworkElement root)
@@ -610,7 +610,7 @@ public static partial class NativeShellHelper
         {
             EffectiveBackdropKind.WallpaperMica => DesktopWallpaperTintHelper.ResolveMicaSurfaceColor(isDark, isAlt: false),
             EffectiveBackdropKind.WallpaperMicaAlt => DesktopWallpaperTintHelper.ResolveMicaSurfaceColor(isDark, isAlt: true),
-            _ => isDark ? Color.FromArgb(255, 28, 29, 34) : Color.FromArgb(255, 243, 245, 249)
+            _ => isDark ? Color.FromArgb(255, 24, 25, 27) : Color.FromArgb(255, 245, 246, 248)
         };
     }
 
@@ -861,11 +861,11 @@ public static partial class NativeShellHelper
             var fill = darkMode ? light1 : dark1;
             var fillHover = darkMode ? light2 : dark2;
             var fillPressed = darkMode ? baseCol : dark3;
-            var surfaceRef = darkMode ? new ArgbColor(255, 34, 38, 48) : new ArgbColor(255, 238, 242, 248);
-            var disabledBase = darkMode ? new ArgbColor(255, 42, 46, 56) : new ArgbColor(255, 236, 240, 246);
+            var surfaceRef = darkMode ? new ArgbColor(255, 36, 37, 40) : new ArgbColor(255, 244, 245, 248);
+            var disabledBase = darkMode ? new ArgbColor(255, 40, 41, 45) : new ArgbColor(255, 238, 240, 243);
             var fillArgb = ToArgb(fill);
-            var mutedDisabled = MaterialPaletteSpec.Blend(disabledBase, fillArgb, darkMode ? 0.24 : 0.20);
-            var fillDisabled = Color.FromArgb(darkMode ? (byte)214 : (byte)222, mutedDisabled.R, mutedDisabled.G, mutedDisabled.B);
+            var mutedDisabled = MaterialPaletteSpec.Blend(disabledBase, fillArgb, darkMode ? 0.14 : 0.12);
+            var fillDisabled = Color.FromArgb(darkMode ? (byte)204 : (byte)214, mutedDisabled.R, mutedDisabled.G, mutedDisabled.B);
             var compDisabled = MaterialPaletteSpec.CompositeOver(ToArgb(fillDisabled), surfaceRef);
 
             var txtPrimary = FromArgb(MaterialPaletteSpec.EnsureContrastInk(ToArgb(darkMode ? light3 : dark2), surfaceRef, 4.7));
@@ -917,6 +917,18 @@ public static partial class NativeShellHelper
                 ["ToggleSwitchFillOn"] = fill,
                 ["ToggleSwitchFillOnPointerOver"] = fillHover,
                 ["ToggleSwitchFillOnPressed"] = fillPressed,
+                ["ToggleButtonBackgroundChecked"] = fill,
+                ["ToggleButtonBackgroundCheckedPointerOver"] = fillHover,
+                ["ToggleButtonBackgroundCheckedPressed"] = fillPressed,
+                ["ToggleButtonBackgroundCheckedDisabled"] = fillDisabled,
+                ["ToggleButtonBorderBrushChecked"] = border,
+                ["ToggleButtonBorderBrushCheckedPointerOver"] = border,
+                ["ToggleButtonBorderBrushCheckedPressed"] = border,
+                ["ToggleButtonBorderBrushCheckedDisabled"] = borderDisabled,
+                ["ToggleButtonForegroundChecked"] = fg,
+                ["ToggleButtonForegroundCheckedPointerOver"] = fg,
+                ["ToggleButtonForegroundCheckedPressed"] = fg,
+                ["ToggleButtonForegroundCheckedDisabled"] = fgDisabled,
                 ["CheckBoxCheckBackgroundFillChecked"] = fill,
                 ["CheckBoxCheckBackgroundFillCheckedPointerOver"] = fillHover,
                 ["CheckBoxCheckBackgroundFillCheckedPressed"] = fillPressed,
@@ -1090,7 +1102,9 @@ public static partial class NativeShellHelper
             var effectiveBackdrop = backdropStyle ?? AppServices.Current.LocalState.Current.BackdropStyle;
             (appliedKind, appliedStyleKey, surfaceBase, backdropInstanceReplaced) = ApplyWindowBackdrop(window, effectiveBackdrop, isDark, pureBlackDark);
             WindowMaterialPalette.Apply(root, appliedKind, isDark, animateSurfaces, pureBlackDark);
-            ApplyBackdropCardResources(root, appliedKind, isDark, pureBlackDark, animateSurfaces);
+            WindowMaterialPalette.Theme(root.Resources, "Light");
+            WindowMaterialPalette.Theme(root.Resources, "Default");
+            ApplyTransientSurfaceResources(root.Resources, appliedKind, isDark, pureBlackDark, animateSurfaces);
         }
 
         try
@@ -1167,22 +1181,26 @@ public static partial class NativeShellHelper
                 }
                 else
                 {
+                    var solidSpec = MaterialPaletteSpec.Resolve(EffectiveBackdropKind.Solid, isDark, pureBlackDark);
+                    var solidColor = WindowMaterialPalette.ToUiColor(solidSpec.RootVeil);
                     targetBrush = isDark
-                        ? (_darkBgBrush ??= new SolidColorBrush(Color.FromArgb(255, 28, 29, 34)))
-                        : (_lightBgBrush ??= new SolidColorBrush(Color.FromArgb(255, 243, 245, 249)));
+                        ? (_darkBgBrush ??= new SolidColorBrush(solidColor))
+                        : (_lightBgBrush ??= new SolidColorBrush(solidColor));
                 }
             }
             else
             {
                 // The glass itself supplies the scene. Readability belongs to
                 // local surfaces rather than an opaque veil over the whole window.
+                var veilSpec = MaterialPaletteSpec.Resolve(appliedKind, isDark, pureBlackDark);
+                var veilColor = WindowMaterialPalette.ToUiColor(veilSpec.RootVeil);
                 targetBrush = appliedKind == EffectiveBackdropKind.Aero
                     ? isDark
-                        ? (_aeroDarkBgBrush ??= new SolidColorBrush(Colors.Transparent))
-                        : (_aeroLightBgBrush ??= new SolidColorBrush(Colors.Transparent))
+                        ? (_aeroDarkBgBrush ??= new SolidColorBrush(veilColor))
+                        : (_aeroLightBgBrush ??= new SolidColorBrush(veilColor))
                     : appliedKind == EffectiveBackdropKind.Acrylic
-                        ? new SolidColorBrush(isDark ? Color.FromArgb(5, 12, 18, 28) : Color.FromArgb(3, 250, 252, 255))
-                        : (_transparentBrush ??= new SolidColorBrush(Colors.Transparent));
+                        ? new SolidColorBrush(veilColor)
+                        : (_transparentBrush ??= new SolidColorBrush(veilColor));
             }
 
             if (appliedKind is EffectiveBackdropKind.WallpaperMica or EffectiveBackdropKind.WallpaperMicaAlt)
@@ -1216,11 +1234,11 @@ public static partial class NativeShellHelper
             tb.InactiveBackgroundColor = Colors.Transparent;
             tb.ButtonBackgroundColor = Colors.Transparent;
             tb.ButtonInactiveBackgroundColor = Colors.Transparent;
-            tb.ButtonForegroundColor = isDark ? Color.FromArgb(255, 244, 246, 250) : Color.FromArgb(255, 17, 24, 39);
-            tb.ButtonInactiveForegroundColor = isDark ? Color.FromArgb(255, 148, 158, 174) : Color.FromArgb(255, 100, 110, 125);
+            tb.ButtonForegroundColor = isDark ? Color.FromArgb(255, 242, 242, 242) : Color.FromArgb(255, 23, 25, 28);
+            tb.ButtonInactiveForegroundColor = isDark ? Color.FromArgb(255, 146, 148, 154) : Color.FromArgb(255, 98, 104, 114);
             if (GlassEnvironment.HighContrast) tb.ButtonForegroundColor = tb.ButtonInactiveForegroundColor = GlassEnvironment.Foreground;
-            tb.ButtonHoverBackgroundColor = isDark ? Color.FromArgb(24, 255, 255, 255) : Color.FromArgb(16, 15, 23, 42);
-            tb.ButtonPressedBackgroundColor = isDark ? Color.FromArgb(16, 255, 255, 255) : Color.FromArgb(26, 15, 23, 42);
+            tb.ButtonHoverBackgroundColor = isDark ? Color.FromArgb(20, 255, 255, 255) : Color.FromArgb(14, 18, 20, 23);
+            tb.ButtonPressedBackgroundColor = isDark ? Color.FromArgb(14, 255, 255, 255) : Color.FromArgb(24, 18, 20, 23);
             tb.ButtonHoverForegroundColor = tb.ButtonForegroundColor;
             tb.ButtonPressedForegroundColor = tb.ButtonForegroundColor;
         }
@@ -1235,63 +1253,6 @@ public static partial class NativeShellHelper
     private static bool IsAcrylicSupportedSafe()
     {
         try { return DesktopAcrylicController.IsSupported(); } catch { return false; }
-    }
-
-    private static void ApplyBackdropCardResources(FrameworkElement root, EffectiveBackdropKind kind, bool isDark, bool pureBlackDark, bool animate = false)
-    {
-        Color lightSurface, darkSurface, lightBorder, darkBorder;
-        if (GlassEnvironment.HighContrast)
-        {
-            lightSurface = darkSurface = GlassEnvironment.Background;
-            lightBorder = darkBorder = GlassEnvironment.Foreground;
-        }
-        else if (isDark && pureBlackDark)
-        {
-            var lightSpec = MaterialPaletteSpec.Resolve(kind, isDark: false);
-            var pbSpec = MaterialPaletteSpec.Resolve(kind, isDark: true, pureBlackDark: true);
-            lightSurface = WindowMaterialPalette.ToUiColor(lightSpec.CardSurface);
-            lightBorder = WindowMaterialPalette.ToUiColor(lightSpec.CardBorder);
-            darkSurface = WindowMaterialPalette.ToUiColor(pbSpec.CardSurface);
-            darkBorder = WindowMaterialPalette.ToUiColor(pbSpec.CardBorder);
-        }
-        else
-        {
-            var lightSpec = MaterialPaletteSpec.Resolve(kind, isDark: false);
-            var darkSpec = MaterialPaletteSpec.Resolve(kind, isDark: true);
-            lightSurface = WindowMaterialPalette.ToUiColor(lightSpec.CardSurface);
-            lightBorder = WindowMaterialPalette.ToUiColor(lightSpec.CardBorder);
-            darkSurface = WindowMaterialPalette.ToUiColor(darkSpec.CardSurface);
-            darkBorder = WindowMaterialPalette.ToUiColor(darkSpec.CardBorder);
-        }
-
-        var appResources = root.Resources;
-        WindowMaterialPalette.Theme(appResources, "Light"); WindowMaterialPalette.Theme(appResources, "Default");
-        ApplyTransientSurfaceResources(appResources, kind, isDark, animate);
-        UpdateThemeDictBrush(appResources, "Light", "OmniCardSurfaceBrush", lightSurface, animate);
-        UpdateThemeDictBrush(appResources, "Light", "OmniCardBorderBrush", lightBorder, animate);
-        UpdateThemeDictBrush(appResources, "Default", "OmniCardSurfaceBrush", darkSurface, animate);
-        UpdateThemeDictBrush(appResources, "Default", "OmniCardBorderBrush", darkBorder, animate);
-    }
-
-    private static void UpdateThemeDictBrush(ResourceDictionary rootDict, string themeKey, string brushKey, Color color, bool animate = false)
-    {
-        try
-        {
-            if (rootDict.ThemeDictionaries.TryGetValue(themeKey, out var obj) && obj is ResourceDictionary dict)
-            {
-                if (dict.Keys.Contains(brushKey) && dict.TryGetValue(brushKey, out var val) && val is SolidColorBrush b)
-                {
-                    Motion.AnimateColor(b, color, animate, MotionProfile.BackdropSurface);
-                }
-                else
-                {
-                    dict[brushKey] = new SolidColorBrush(color);
-                }
-            }
-        }
-        catch
-        {
-        }
     }
 
     private static void ApplyNavigationBackdropColors(
@@ -1323,27 +1284,28 @@ public static partial class NativeShellHelper
             var spec = MaterialPaletteSpec.Resolve(kind, isDark, pureBlackDark);
             contentBg = kind switch
             {
-                EffectiveBackdropKind.WallpaperMica => BlendOpaqueColor(surfaceBase, isDark ? Color.FromArgb(255, 44, 47, 57) : Color.FromArgb(255, 255, 255, 255), isDark ? 0.36 : 0.50),
-                EffectiveBackdropKind.WallpaperMicaAlt => BlendOpaqueColor(surfaceBase, isDark ? Color.FromArgb(255, 34, 37, 46) : Color.FromArgb(255, 245, 248, 254), isDark ? 0.56 : 0.68),
+                EffectiveBackdropKind.WallpaperMica => BlendOpaqueColor(surfaceBase, isDark ? Color.FromArgb(255, 36, 37, 40) : Color.FromArgb(255, 255, 255, 255), isDark ? 0.36 : 0.50),
+                EffectiveBackdropKind.WallpaperMicaAlt => BlendOpaqueColor(surfaceBase, isDark ? Color.FromArgb(255, 29, 30, 33) : Color.FromArgb(255, 246, 247, 248), isDark ? 0.56 : 0.68),
                 _ => WindowMaterialPalette.ToUiColor(spec.ContentBackground)
             };
             paneBg = WindowMaterialPalette.ToUiColor(spec.PaneBackground);
             contentBorder = WindowMaterialPalette.ToUiColor(spec.ContentBorder);
         }
 
-        UpdateNavResourceBrush(navView.Resources, "NavigationViewContentBackground", contentBg, animate);
-        UpdateNavResourceBrush(navView.Resources, "NavigationViewExpandedPaneBackground", paneBg, animate);
-        UpdateNavResourceBrush(navView.Resources, "NavigationViewTopPaneBackground", paneBg, animate);
-        UpdateNavResourceBrush(navView.Resources, "NavigationViewDefaultPaneBackground", paneBg, animate);
-        UpdateNavResourceBrush(navView.Resources, "NavigationViewContentGridBorderBrush", contentBorder, animate);
+        UpdateNavResourceBrush(navView.Resources, "NavigationViewContentBackground", contentBg, isDark, animate);
+        UpdateNavResourceBrush(navView.Resources, "NavigationViewExpandedPaneBackground", paneBg, isDark, animate);
+        UpdateNavResourceBrush(navView.Resources, "NavigationViewTopPaneBackground", paneBg, isDark, animate);
+        UpdateNavResourceBrush(navView.Resources, "NavigationViewDefaultPaneBackground", paneBg, isDark, animate);
+        UpdateNavResourceBrush(navView.Resources, "NavigationViewContentGridBorderBrush", contentBorder, isDark, animate);
     }
 
-    private static void UpdateNavResourceBrush(ResourceDictionary resources, string key, Color color, bool animate = false)
+    private static void UpdateNavResourceBrush(ResourceDictionary resources, string key, Color color, bool isDark, bool animate = false)
     {
         if (resources.Keys.Contains(key) && resources.TryGetValue(key, out var val) && val is SolidColorBrush rootBrush)
         {
             Motion.AnimateColor(rootBrush, color, animate, MotionProfile.BackdropSurface);
         }
+        var activeKey = isDark ? "Default" : "Light";
         foreach (var dictKey in new[] { "Light", "Default" })
         {
             if (resources.ThemeDictionaries.TryGetValue(dictKey, out var obj) &&
@@ -1351,7 +1313,7 @@ public static partial class NativeShellHelper
                 dict.Keys.Contains(key) && dict.TryGetValue(key, out var tVal) &&
                 tVal is SolidColorBrush themeBrush)
             {
-                Motion.AnimateColor(themeBrush, color, animate, MotionProfile.BackdropSurface);
+                Motion.AnimateColor(themeBrush, color, animate && dictKey == activeKey, MotionProfile.BackdropSurface);
             }
         }
     }
