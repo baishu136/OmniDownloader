@@ -102,6 +102,18 @@ public sealed partial class SettingsViewModel : ObservableObject
     private bool _isEngineReady;
     private string _updateStatusText = string.Empty;
     private string _updateDownloadUrl = string.Empty;
+    private ReleaseUpdateInfo? _pendingReleaseUpdate;
+    private string _stagedAppUpdateDir = string.Empty;
+    private string _stagedAppUpdateVersion = string.Empty;
+    private bool _isDownloadingAppUpdate;
+    private double _appUpdateDownloadProgress;
+    private CancellationTokenSource? _appDownloadCts;
+    private bool _autoCheckAppUpdates = true;
+    private bool _autoUpdateEngine = true;
+    private string _engineUpdateStatusText = string.Empty;
+    private bool _isUpdatingEngine;
+    private bool _pendingEngineRestartWhenIdle;
+    private bool _startupUpdatesExecuted;
     private bool _gpuAccelerationEnabled = true;
     private string _gpuPreferredVendor = "auto";
     private string _gpuStatusSummary = string.Empty;
@@ -190,6 +202,7 @@ public sealed partial class SettingsViewModel : ObservableObject
                 _services.LocalState.Current.BackdropStyle = norm;
                 _services.LocalState.SaveDeferred();
                 OnPropertyChanged(nameof(BackdropStyleDescription));
+                OnPropertyChanged(nameof(HalftoneCaptureVisibility));
                 _main.RaiseThemeChanged();
             }
         }
@@ -199,7 +212,6 @@ public sealed partial class SettingsViewModel : ObservableObject
     {
         get
         {
-#if PERFORMANCE_PROBE
             if (SelectedBackdropStyle == "halftone")
             {
                 if(Helpers.GlassEnvironment.HighContrast || UsePureBlackDark && Helpers.NativeShellHelper.PreferredThemeDark())
@@ -213,15 +225,12 @@ public sealed partial class SettingsViewModel : ObservableObject
             if (SelectedBackdropStyle is "aero" or "acrylic" && Helpers.GlassEnvironment.FallbackReason is not null)
                 return _services.Loc.T("透明玻璃不可用，当前已回退为纯色背景");
             if (SelectedBackdropStyle == "aero")
-                return _services.Loc.T("Ghost Aero 原生模糊：透明根背景与分层中性内容底板；模糊强度由系统决定，不采集桌面");
-            return _services.Loc.T("原生默认、纯色、磨砂玻璃；实际开销取决于系统和显卡");
-#else
-            if (SelectedBackdropStyle == "acrylic" && Helpers.GlassEnvironment.FallbackReason is not null)
-                return _services.Loc.T("透明玻璃不可用，当前已回退为纯色背景");
-            return _services.Loc.T("原生默认、纯色、磨砂玻璃；实际开销取决于系统和显卡");
-#endif
+                return _services.Loc.T("液态玻璃（Aero）：双区域通透层级与原生系统模糊；不主动采集桌面内容");
+            return _services.Loc.T("支持原生默认、纯色、磨砂玻璃、液态玻璃与黑白半调，双区域材质随主题统一联动");
         }
     }
+
+    public Visibility HalftoneCaptureVisibility => SelectedBackdropStyle == "halftone" ? Visibility.Visible : Visibility.Collapsed;
 
     public bool HalftoneCaptureAuthorized
     {
@@ -513,6 +522,50 @@ public sealed partial class SettingsViewModel : ObservableObject
         get => _updateDownloadUrl;
         set { if (SetProperty(ref _updateDownloadUrl, value)) OnPropertyChanged(nameof(HasUpdateUrl)); }
     }
+    public string CurrentAppVersionBadge => $"v{AppUpdatePlanner.GetCurrentAppVersionString()} · WinUI 3";
+    public bool IsDownloadingAppUpdate
+    {
+        get => _isDownloadingAppUpdate;
+        set
+        {
+            if (SetProperty(ref _isDownloadingAppUpdate, value))
+            {
+                OnPropertyChanged(nameof(CanDownloadAppUpdate));
+            }
+        }
+    }
+    public double AppUpdateDownloadProgress { get => _appUpdateDownloadProgress; set => SetProperty(ref _appUpdateDownloadProgress, value); }
+    public bool HasStagedAppUpdate => !string.IsNullOrWhiteSpace(_stagedAppUpdateDir);
+    public bool CanDownloadAppUpdate => !HasStagedAppUpdate && _pendingReleaseUpdate is not null && !IsDownloadingAppUpdate;
+    public string EngineUpdateStatusText { get => _engineUpdateStatusText; set => SetProperty(ref _engineUpdateStatusText, value); }
+    public bool IsUpdatingEngine { get => _isUpdatingEngine; set => SetProperty(ref _isUpdatingEngine, value); }
+    public bool HasEngineOverride => !string.IsNullOrWhiteSpace(_lastDiagnostics?.EngineOverrideVersion);
+
+    public bool AutoCheckAppUpdates
+    {
+        get => _autoCheckAppUpdates;
+        set
+        {
+            if (SetProperty(ref _autoCheckAppUpdates, value))
+            {
+                _services.LocalState.Current.AutoCheckAppUpdates = value;
+                _services.LocalState.Save();
+            }
+        }
+    }
+
+    public bool AutoUpdateEngine
+    {
+        get => _autoUpdateEngine;
+        set
+        {
+            if (SetProperty(ref _autoUpdateEngine, value))
+            {
+                _services.LocalState.Current.AutoUpdateEngine = value;
+                _services.LocalState.Save();
+            }
+        }
+    }
 
     public bool IsRootPage => CurrentCategory == "root";
     public bool HasProxy => !string.IsNullOrWhiteSpace(ProxyUrl);
@@ -550,6 +603,8 @@ public sealed partial class SettingsViewModel : ObservableObject
         _gpuAccelerationEnabled = services.LocalState.Current.GpuAccelerationEnabled;
         _gpuPreferredVendor = string.IsNullOrWhiteSpace(services.LocalState.Current.GpuPreferredVendor) ? "auto" : services.LocalState.Current.GpuPreferredVendor;
         _autoStartWithWindows = NativeShellHelper.IsDesktopAutostartEnabled();
+        _autoCheckAppUpdates = services.LocalState.Current.AutoCheckAppUpdates;
+        _autoUpdateEngine = services.LocalState.Current.AutoUpdateEngine;
         _sessionStatusBadge = _services.Loc.T("未导入");
         _browserLoginStatusText = _services.Loc.T("使用独立 Edge 窗口登录。Google 登录后请返回目标平台，再点击「保存会话并关闭」；已保存不等于账号已验证。");
         _engineStatusSummary = _services.Loc.T("点击下方按钮探测运行环境");
@@ -668,11 +723,28 @@ public sealed partial class SettingsViewModel : ObservableObject
             _services.Loc.T(d.DenoAvailable ? "可用" : "缺失"));
         IsEngineReady = !string.IsNullOrWhiteSpace(d.YtDlp);
         EngineReadyBadge = IsEngineReady ? _services.Loc.T("正常运行") : _services.Loc.T("未就绪");
+        OnPropertyChanged(nameof(HasEngineOverride));
+        if (!string.IsNullOrWhiteSpace(d.EngineOverrideVersion) && string.IsNullOrWhiteSpace(EngineUpdateStatusText))
+        {
+            EngineUpdateStatusText = _services.Loc.T("已加载独立更新引擎：yt-dlp %s", d.EngineOverrideVersion);
+        }
+        else if (!string.IsNullOrWhiteSpace(d.StagedEngineVersion))
+        {
+            _pendingEngineRestartWhenIdle = true;
+            EngineUpdateStatusText = _services.Loc.T("新版引擎 yt-dlp %s 已暂存，任务空闲后自动重启生效", d.StagedEngineVersion);
+        }
     }
 
     public void Shutdown()
     {
         StopLoginStatusPolling();
+        try
+        {
+            _appDownloadCts?.Cancel();
+            _appDownloadCts?.Dispose();
+            _appDownloadCts = null;
+        }
+        catch { }
     }
 
     public void OpenCategory(string category) => CurrentCategory = category;
@@ -903,6 +975,8 @@ public sealed partial class SettingsViewModel : ObservableObject
             ImageDownloadDir = _services.LocalState.Current.ImageDownloadDir;
             AudioDownloadDir = _services.LocalState.Current.AudioDownloadDir;
             AutoStartWithWindows = NativeShellHelper.IsDesktopAutostartEnabled();
+            AutoCheckAppUpdates = _services.LocalState.Current.AutoCheckAppUpdates;
+            AutoUpdateEngine = _services.LocalState.Current.AutoUpdateEngine;
             GpuAccelerationEnabled = _services.LocalState.Current.GpuAccelerationEnabled;
             GpuPreferredVendor = string.IsNullOrWhiteSpace(_services.LocalState.Current.GpuPreferredVendor) ? "auto" : _services.LocalState.Current.GpuPreferredVendor;
             ApplyGpuStatusTexts(_lastGpuStatus);
@@ -1557,22 +1631,287 @@ public sealed partial class SettingsViewModel : ObservableObject
     {
         UpdateStatusText = _services.Loc.T("正在检查更新...");
         UpdateDownloadUrl = string.Empty;
+        _pendingReleaseUpdate = null;
+        OnPropertyChanged(nameof(CanDownloadAppUpdate));
         try
         {
-            var resp = await _services.ApiClient.CheckUpdateAsync();
+            var appVer = AppUpdatePlanner.GetCurrentAppVersionString();
+            var resp = await _services.ApiClient.CheckUpdateAsync("winui", appVer, force: true);
+            _services.LocalState.Current.LastAppUpdateCheckUtc = DateTimeOffset.UtcNow.ToString("O");
+            _services.LocalState.SaveDeferred();
             if (resp.Update is not null && !string.IsNullOrWhiteSpace(resp.Update.Url))
             {
-                UpdateStatusText = _services.Loc.T("发现新版本 v%s（当前 v%s）", resp.Update.Version, resp.CurrentVersion);
+                _pendingReleaseUpdate = resp.Update;
                 UpdateDownloadUrl = resp.Update.Url;
+                if (HasStagedAppUpdate && string.Equals(_stagedAppUpdateVersion, resp.Update.Version, StringComparison.OrdinalIgnoreCase))
+                {
+                    UpdateStatusText = _services.Loc.T("新版本 v%s 已下载校验完毕，点击下方按钮即可安装", resp.Update.Version);
+                }
+                else
+                {
+                    ClearStagedAppUpdate();
+                    UpdateStatusText = _services.Loc.T("发现新版本 v%s（当前 v%s）", resp.Update.Version, resp.CurrentVersion);
+                }
             }
             else
             {
-                UpdateStatusText = _services.Loc.T("当前已是最新引擎版本 (v%s)", resp.CurrentVersion);
+                ClearStagedAppUpdate();
+                UpdateStatusText = _services.Loc.T("当前已是最新客户端版本 (v%s)", resp.CurrentVersion);
             }
+            OnPropertyChanged(nameof(CanDownloadAppUpdate));
         }
         catch
         {
             UpdateStatusText = _services.Loc.T("暂时无法连接 GitHub Releases 检查更新，请检查网络或代理");
+        }
+    }
+
+    private void ClearStagedAppUpdate()
+    {
+        _stagedAppUpdateDir = string.Empty;
+        _stagedAppUpdateVersion = string.Empty;
+        OnPropertyChanged(nameof(HasStagedAppUpdate));
+        OnPropertyChanged(nameof(CanDownloadAppUpdate));
+    }
+
+    [RelayCommand]
+    private async Task DownloadAndStageUpdateAsync()
+    {
+        if (_pendingReleaseUpdate is null) return;
+        await DownloadAndStageUpdateInternalAsync(_pendingReleaseUpdate, isAutomatic: false);
+    }
+
+    private async Task DownloadAndStageUpdateInternalAsync(ReleaseUpdateInfo release, bool isAutomatic)
+    {
+        if (IsDownloadingAppUpdate) return;
+        _appDownloadCts?.Dispose();
+        var cts = new CancellationTokenSource();
+        _appDownloadCts = cts;
+
+        _main.RunOnUi(() =>
+        {
+            IsDownloadingAppUpdate = true;
+            AppUpdateDownloadProgress = 0;
+            UpdateStatusText = _services.Loc.T("正在下载并校验更新包 v%s...", release.Version);
+        });
+
+        try
+        {
+            var svc = new AppUpdateService();
+            var progress = new Progress<double>(pct => _main.RunOnUi(() => AppUpdateDownloadProgress = pct));
+            var (_, stagedDir) = await svc.DownloadVerifyAndStageAsync(release, ProxyUrl, progress, cts.Token);
+            _main.RunOnUi(() =>
+            {
+                _stagedAppUpdateDir = stagedDir;
+                _stagedAppUpdateVersion = release.Version;
+                OnPropertyChanged(nameof(HasStagedAppUpdate));
+                OnPropertyChanged(nameof(CanDownloadAppUpdate));
+                UpdateStatusText = _services.Loc.T("新版本 v%s 已下载校验完毕，点击下方按钮即可安装", release.Version);
+                _main.Notify("新版本 v%s 已就绪，可点击安装重启完成更新", InfoBarSeverity.Success, release.Version);
+            });
+        }
+        catch (OperationCanceledException)
+        {
+            _main.RunOnUi(() =>
+            {
+                if (!isAutomatic)
+                {
+                    UpdateStatusText = _services.Loc.T("已取消下载应用更新包");
+                }
+            });
+        }
+        catch (Exception ex)
+        {
+            _main.RunOnUi(() =>
+            {
+                UpdateStatusText = _services.Loc.T("更新包下载失败：%s", ex.Message);
+                if (!isAutomatic) _main.Notify("更新包下载失败：%s", InfoBarSeverity.Error, ex.Message);
+            });
+        }
+        finally
+        {
+            _main.RunOnUi(() => IsDownloadingAppUpdate = false);
+        }
+    }
+
+    [RelayCommand]
+    private void CancelAppUpdateDownload()
+    {
+        try { _appDownloadCts?.Cancel(); } catch { }
+    }
+
+    [RelayCommand]
+    private async Task ApplyDownloadedAppUpdateAsync()
+    {
+        if (!HasStagedAppUpdate) return;
+        try
+        {
+            var tasks = await _services.ApiClient.GetTasksAsync();
+            if (tasks.Any(t => t.IsActive))
+            {
+                _main.Notify("检测到仍有活动下载任务，请等待完成后再执行重启更新", InfoBarSeverity.Warning);
+                return;
+            }
+        }
+        catch
+        {
+        }
+
+        if (AppUpdateService.TryLaunchInPlaceUpdater(_stagedAppUpdateDir))
+        {
+            UpdateStatusText = _services.Loc.T("正在退出当前客户端并应用更新...");
+            _main.RequestAppRestartForUpdate();
+            return;
+        }
+
+        UpdateStatusText = _services.Loc.T("更新包已下载校验完成，当前目录不支持原位替换，已打开更新文件夹");
+        NativeShellHelper.OpenWithShell(AppUpdateService.GetUpdatesRootDirectory());
+    }
+
+    [RelayCommand]
+    private async Task CheckAndUpdateEngineAsync()
+    {
+        if (IsUpdatingEngine) return;
+        IsUpdatingEngine = true;
+        EngineUpdateStatusText = _services.Loc.T("正在检查下载引擎最新版本...");
+        try
+        {
+            var res = await _services.ApiClient.ApplyEngineUpdateAsync();
+            _services.LocalState.Current.LastEngineUpdateCheckUtc = DateTimeOffset.UtcNow.ToString("O");
+            _services.LocalState.SaveDeferred();
+            await HandleEngineApplyResultAsync(res, notifyUpToDate: true);
+        }
+        catch (Exception ex)
+        {
+            EngineUpdateStatusText = _services.Loc.T("下载引擎更新失败：%s", ex.Message);
+            _main.Notify("下载引擎更新失败：%s", InfoBarSeverity.Error, ex.Message);
+        }
+        finally
+        {
+            IsUpdatingEngine = false;
+        }
+    }
+
+    [RelayCommand]
+    private async Task RollbackEngineUpdateAsync()
+    {
+        if (IsUpdatingEngine) return;
+        IsUpdatingEngine = true;
+        try
+        {
+            var res = await _services.ApiClient.RollbackEngineUpdateAsync();
+            if (res.RestartRequired && _services.BackendManager.Mode == BackendConnectionMode.ManagedBundledProcess)
+            {
+                await _main.RestartManagedEngineAsync();
+            }
+            await CheckEngineDiagnosticsAsync();
+            EngineUpdateStatusText = _services.Loc.T("已恢复程序内置下载引擎版本");
+            _main.Notify("已恢复程序内置下载引擎版本", InfoBarSeverity.Informational);
+        }
+        catch (Exception ex)
+        {
+            _main.Notify("恢复内置引擎失败：%s", InfoBarSeverity.Error, ex.Message);
+        }
+        finally
+        {
+            IsUpdatingEngine = false;
+        }
+    }
+
+    public async Task RunStartupAutoUpdatesAsync()
+    {
+        if (_startupUpdatesExecuted || !_main.IsBackendConnected) return;
+        _startupUpdatesExecuted = true;
+        var now = DateTimeOffset.UtcNow;
+
+        if (AutoUpdateEngine &&
+            AppUpdatePlanner.ShouldRunPeriodicCheck(_services.LocalState.Current.LastEngineUpdateCheckUtc, TimeSpan.FromHours(12), now))
+        {
+            try
+            {
+                var check = await _services.ApiClient.GetEngineUpdatesAsync(force: false);
+                _services.LocalState.Current.LastEngineUpdateCheckUtc = now.ToString("O");
+                _services.LocalState.SaveDeferred();
+                if (check.UpdateAvailable)
+                {
+                    var res = await _services.ApiClient.ApplyEngineUpdateAsync();
+                    await _main.RunOnUiAsync(async () => await HandleEngineApplyResultAsync(res, notifyUpToDate: false));
+                }
+            }
+            catch
+            {
+            }
+        }
+
+        if (AutoCheckAppUpdates &&
+            AppUpdatePlanner.ShouldRunPeriodicCheck(_services.LocalState.Current.LastAppUpdateCheckUtc, TimeSpan.FromHours(12), now))
+        {
+            try
+            {
+                var appVer = AppUpdatePlanner.GetCurrentAppVersionString();
+                var resp = await _services.ApiClient.CheckUpdateAsync("winui", appVer, force: false);
+                _services.LocalState.Current.LastAppUpdateCheckUtc = now.ToString("O");
+                _services.LocalState.SaveDeferred();
+                if (resp.Update is not null && !string.IsNullOrWhiteSpace(resp.Update.Url))
+                {
+                    _main.RunOnUi(() =>
+                    {
+                        _pendingReleaseUpdate = resp.Update;
+                        UpdateDownloadUrl = resp.Update.Url;
+                        OnPropertyChanged(nameof(CanDownloadAppUpdate));
+                    });
+                    await DownloadAndStageUpdateInternalAsync(resp.Update, isAutomatic: true);
+                }
+            }
+            catch
+            {
+            }
+        }
+    }
+
+    public async Task TryFinishDeferredEngineRestartOnIdleAsync()
+    {
+        if (!_pendingEngineRestartWhenIdle || _main.ActiveTasksCount > 0 || !_main.IsBackendConnected) return;
+        if (_services.BackendManager.Mode != BackendConnectionMode.ManagedBundledProcess) return;
+        _pendingEngineRestartWhenIdle = false;
+        try
+        {
+            var res = await _services.ApiClient.ApplyEngineUpdateAsync();
+            await _main.RunOnUiAsync(async () => await HandleEngineApplyResultAsync(res, notifyUpToDate: false));
+        }
+        catch
+        {
+        }
+    }
+
+    private async Task HandleEngineApplyResultAsync(EngineUpdateApplyResponse res, bool notifyUpToDate)
+    {
+        if (string.Equals(res.Status, "up_to_date", StringComparison.OrdinalIgnoreCase))
+        {
+            EngineUpdateStatusText = _services.Loc.T("当前下载引擎已是最新版 (yt-dlp %s)", res.YtDlp);
+            if (notifyUpToDate) _main.Notify("当前下载引擎已是最新版 (yt-dlp %s)", InfoBarSeverity.Informational, res.YtDlp);
+            return;
+        }
+        if (string.Equals(res.Status, "deferred_active_tasks", StringComparison.OrdinalIgnoreCase))
+        {
+            _pendingEngineRestartWhenIdle = true;
+            EngineUpdateStatusText = _services.Loc.T("新版引擎 yt-dlp %s 已暂存，任务空闲后自动重启生效", res.StagedVersion);
+            _main.Notify("新版下载引擎已暂存，当前任务完成后自动应用", InfoBarSeverity.Informational);
+            return;
+        }
+        if (string.Equals(res.Status, "ready_to_restart", StringComparison.OrdinalIgnoreCase))
+        {
+            if (res.RestartRequired && _services.BackendManager.Mode == BackendConnectionMode.ManagedBundledProcess)
+            {
+                await _main.RestartManagedEngineAsync();
+                await CheckEngineDiagnosticsAsync();
+                EngineUpdateStatusText = _services.Loc.T("下载引擎已更新并生效：yt-dlp %s", res.YtDlp);
+                _main.Notify("下载引擎已自动更新至 yt-dlp %s", InfoBarSeverity.Success, res.YtDlp);
+            }
+            else
+            {
+                EngineUpdateStatusText = _services.Loc.T("新版引擎 yt-dlp %s 已就绪，重启核心服务后生效", res.YtDlp);
+            }
         }
     }
 

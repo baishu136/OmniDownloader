@@ -102,7 +102,8 @@ public sealed class MaterialPaletteTests
                     Assert.True(MaterialPaletteSpec.ContrastRatio(p.TextPrimary, popupBg) >= 4.5);
                     Assert.True(p.PopupSurface.A >= 235, $"{kind} dark={dark} PopupSurface alpha={p.PopupSurface.A} too low");
 
-                    // 输入框各状态文字对比度 >= 4.5:1
+                    // 输入框各状态文字对比度 >= 4.5:1（覆盖 Card 与 CoreCard 两种容器场景）
+                    var coreBg = MaterialPaletteSpec.CompositeOver(p.CoreCardSurface, contentBg);
                     foreach (var (inState, inSurface, inFg) in new[]
                     {
                         ("Rest", p.InputRest, p.TextPrimary),
@@ -112,8 +113,25 @@ public sealed class MaterialPaletteTests
                     })
                     {
                         var compIn = MaterialPaletteSpec.CompositeOver(inSurface, cardBg);
-                        var ratio = MaterialPaletteSpec.ContrastRatio(inFg, compIn);
+                        var compInCore = MaterialPaletteSpec.CompositeOver(inSurface, coreBg);
+                        var ratio = Math.Min(
+                            MaterialPaletteSpec.ContrastRatio(inFg, compIn),
+                            MaterialPaletteSpec.ContrastRatio(inFg, compInCore));
                         Assert.True(ratio >= 4.5, $"{kind} dark={dark} desk={desk} Input.{inState} contrast={ratio:F2} < 4.5");
+                    }
+
+                    // 下拉菜单按键各状态文字对比度 >= 4.5:1（在容器外背景基础上抬升 15% 遮罩与不透明度）
+                    foreach (var (cbState, cbSurface, cbFg) in new[]
+                    {
+                        ("Rest", p.ComboBoxRest, p.ButtonForeground),
+                        ("Hover", p.ComboBoxHover, p.ButtonForeground),
+                        ("Pressed", p.ComboBoxPressed, p.ButtonForegroundPressed),
+                        ("Disabled", p.ComboBoxDisabled, p.ButtonForegroundDisabled)
+                    })
+                    {
+                        var compCb = MaterialPaletteSpec.CompositeOver(cbSurface, coreBg);
+                        var ratio = MaterialPaletteSpec.ContrastRatio(cbFg, compCb);
+                        Assert.True(ratio >= 4.5, $"{kind} dark={dark} desk={desk} ComboBox.{cbState} contrast={ratio:F2} < 4.5");
                     }
                 }
             }
@@ -181,7 +199,7 @@ public sealed class MaterialPaletteTests
         foreach (var kind in kinds)
         {
             var p = MaterialPaletteSpec.Resolve(kind, isDark: true);
-            foreach (var col in new[] { p.ContentBackground, p.CoreCardSurface, p.CardSurface, p.CardHover, p.ButtonRest })
+            foreach (var col in new[] { p.ContentBackground, p.CoreCardSurface, p.CardSurface, p.CardHover, p.ButtonRest, p.InputRest, p.ComboBoxRest })
             {
                 var blueExcess = col.B - col.R;
                 Assert.True(blueExcess <= 6, $"{kind} dark surface {col} has blue-purple cast ({blueExcess})");
@@ -252,5 +270,80 @@ public sealed class MaterialPaletteTests
             Assert.Equal(0, solid.TitleBarSurface.A);
             Assert.Equal(0, solid.ContentBorder.A);
         }
+    }
+
+    [Fact]
+    public void InputAndComboBoxElevation_MatchCardAndFifteenPercentLift()
+    {
+        var allKinds = new[]
+        {
+            EffectiveBackdropKind.NativeOriginal,
+            EffectiveBackdropKind.MicaBase,
+            EffectiveBackdropKind.MicaAlt,
+            EffectiveBackdropKind.WallpaperMica,
+            EffectiveBackdropKind.WallpaperMicaAlt,
+            EffectiveBackdropKind.Solid,
+            EffectiveBackdropKind.Acrylic,
+            EffectiveBackdropKind.Aero,
+            EffectiveBackdropKind.MonochromeHalftone
+        };
+
+        foreach (var kind in allKinds)
+        {
+            foreach (var dark in new[] { false, true })
+            {
+                var p = MaterialPaletteSpec.Resolve(kind, dark);
+                Assert.Equal(p.CardSurface, p.InputRest);
+
+                if (kind == EffectiveBackdropKind.Solid)
+                {
+                    Assert.Equal(255, p.ComboBoxRest.A);
+                    Assert.NotEqual(p.CoreCardSurface, p.ComboBoxRest);
+                }
+                else
+                {
+                    Assert.True(
+                        p.ComboBoxRest.A >= Math.Min(255, p.CoreCardSurface.A + 38),
+                        $"{kind} dark={dark}: ComboBoxRest.A ({p.ComboBoxRest.A}) should exceed CoreCardSurface.A ({p.CoreCardSurface.A}) by at least 38 (+15%)");
+                    Assert.True(p.ComboBoxHover.A >= p.ComboBoxRest.A, $"{kind} dark={dark}: ComboBoxHover alpha regressed");
+                    Assert.True(p.ComboBoxPressed.A >= p.ComboBoxRest.A, $"{kind} dark={dark}: ComboBoxPressed alpha regressed");
+                }
+            }
+        }
+    }
+
+    [Fact]
+    public void InputAutoGrowLogic_ComputesAndClampsMultiLineBounds()
+    {
+        Assert.Equal(string.Empty, InputAutoGrowLogic.NormalizeForMeasurement(null));
+        Assert.Equal(string.Empty, InputAutoGrowLogic.NormalizeForMeasurement(string.Empty));
+        Assert.Equal("a\nb\n ", InputAutoGrowLogic.NormalizeForMeasurement("a\r\nb\r\n"));
+
+        // 1 行与 2 行均稳定在 2 行默认高度 (single=20, two=40, chrome=22 => minH=62)
+        var home1 = InputAutoGrowLogic.ComputeHeights(20, 40, 20, 22, minLines: 2, maxLines: 5);
+        Assert.Equal((62.0, 62.0, 122.0, 1), home1);
+
+        var home2 = InputAutoGrowLogic.ComputeHeights(20, 40, 40, 22, minLines: 2, maxLines: 5);
+        Assert.Equal((62.0, 62.0, 122.0, 2), home2);
+
+        // 主页超出 2 行后逐行扩展至最多 5 行 (maxH=122)
+        var home4 = InputAutoGrowLogic.ComputeHeights(20, 40, 80, 22, minLines: 2, maxLines: 5);
+        Assert.Equal((102.0, 62.0, 122.0, 4), home4);
+
+        var home7 = InputAutoGrowLogic.ComputeHeights(20, 40, 140, 22, minLines: 2, maxLines: 5);
+        Assert.Equal((122.0, 62.0, 122.0, 7), home7);
+
+        // 批量页可扩展至最多 10 行 (maxH=222)，超过 10 行保持上限高度交由滚动条承接
+        var batch7 = InputAutoGrowLogic.ComputeHeights(20, 40, 140, 22, minLines: 2, maxLines: 10);
+        Assert.Equal((162.0, 62.0, 222.0, 7), batch7);
+
+        var batch12 = InputAutoGrowLogic.ComputeHeights(20, 40, 240, 22, minLines: 2, maxLines: 10);
+        Assert.Equal((222.0, 62.0, 222.0, 12), batch12);
+
+        // 验证 DirectWrite 高 DPI 下“首行含字形上下界略高、多行均步长略紧凑”时的 10 行封顶无累计溢出
+        var exactTenLineH = 18.857 + 9 * 18.571;
+        var tightAt10 = InputAutoGrowLogic.ComputeHeights(18.857, 18.857 + 18.571, exactTenLineH, 26, minLines: 2, maxLines: 10);
+        var tightAt14 = InputAutoGrowLogic.ComputeHeights(18.857, 18.857 + 18.571, exactTenLineH + 4 * 18.571, 26, minLines: 2, maxLines: 10);
+        Assert.Equal(tightAt10.TargetHeight, tightAt14.TargetHeight);
     }
 }

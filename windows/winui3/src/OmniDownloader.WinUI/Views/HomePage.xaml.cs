@@ -175,11 +175,28 @@ public sealed partial class HomePage : Page
 
     public bool HasSelectedImages(int count) => count > 0;
 
-    private void UrlInputBox_KeyDown(object sender, KeyRoutedEventArgs e)
+    private void UrlInputBox_PreviewKeyDown(object sender, KeyRoutedEventArgs e)
     {
-        if (e.Key == VirtualKey.Enter && !Vm.IsAnalyzing && Vm.HasInput)
+        if (e.Key != VirtualKey.Enter)
         {
-            e.Handled = true;
+            return;
+        }
+
+        // 仅拦截不带修饰键的回车以触发解析；Shift+Enter 保留原生换行输入。
+        var shiftDown = Microsoft.UI.Input.InputKeyboardSource
+            .GetKeyStateForCurrentThread(VirtualKey.Shift)
+            .HasFlag(Windows.UI.Core.CoreVirtualKeyStates.Down);
+        var ctrlDown = Microsoft.UI.Input.InputKeyboardSource
+            .GetKeyStateForCurrentThread(VirtualKey.Control)
+            .HasFlag(Windows.UI.Core.CoreVirtualKeyStates.Down);
+        if (shiftDown || ctrlDown)
+        {
+            return;
+        }
+
+        e.Handled = true;
+        if (!Vm.IsAnalyzing && Vm.HasInput)
+        {
             _ = Vm.AnalyzeOrCancelCommand.ExecuteAsync(null);
         }
     }

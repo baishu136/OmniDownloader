@@ -37,8 +37,9 @@
                             Text="{x:Bind Vm.RawInputText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
                             AcceptsReturn="True"
                             TextWrapping="Wrap"
-                            MinHeight="104"
-                            MaxHeight="220"
+                            Padding="12,10,12,10"
+                            locui:TextBoxAutoGrow.MinLines="2"
+                            locui:TextBoxAutoGrow.MaxLines="10"
                             ScrollViewer.VerticalScrollBarVisibility="Auto"
                             locui:Localized.PlaceholderText="粘贴包含多个视频或图文链接的分享文本（自动提取 http 链接 / BV 号），每批最多 100 条..." />
 

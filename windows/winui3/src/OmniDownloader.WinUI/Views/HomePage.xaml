@@ -56,12 +56,12 @@
                                 Text="{x:Bind Vm.InputUrl, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
                                 PlaceholderText="{x:Bind Vm.Loc.HomePlaceholder, Mode=OneWay}"
                                 TextWrapping="Wrap"
-                                AcceptsReturn="False"
-                                MinHeight="68"
-                                MaxHeight="104"
+                                AcceptsReturn="True"
+                                locui:TextBoxAutoGrow.MinLines="2"
+                                locui:TextBoxAutoGrow.MaxLines="5"
                                 Padding="12,10,48,10"
                                 ScrollViewer.VerticalScrollBarVisibility="Auto"
-                                KeyDown="UrlInputBox_KeyDown" />
+                                PreviewKeyDown="UrlInputBox_PreviewKeyDown" />
 
                             <Button
                                 x:Name="InlinePasteClearBtn"
@@ -69,9 +69,9 @@
                                 Width="34"
                                 Height="34"
                                 Padding="0"
-                                Margin="0,0,8,0"
+                                Margin="0,12,8,0"
                                 HorizontalAlignment="Right"
-                                VerticalAlignment="Center"
+                                VerticalAlignment="Top"
                                 locui:Localized.ToolTip="粘贴或清除"
                                 Command="{x:Bind Vm.InlinePasteOrClearCommand}">
                                 <FontIcon Glyph="{x:Bind InlineIconGlyph(Vm.HasInput), Mode=OneWay}" FontSize="15" />

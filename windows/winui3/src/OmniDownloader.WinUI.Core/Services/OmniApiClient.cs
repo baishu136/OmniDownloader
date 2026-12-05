@@ -292,7 +292,26 @@ public sealed class OmniApiClient : IDisposable
         GetJsonAsync<PlatformCatalogResponse>("/api/platforms", ct);
 
     public Task<UpdateCheckResponse> CheckUpdateAsync(CancellationToken ct = default) =>
-        GetJsonAsync<UpdateCheckResponse>("/api/updates", ct);
+        CheckUpdateAsync("winui", AppUpdatePlanner.GetCurrentAppVersionString(), force: false, ct);
+
+    public Task<UpdateCheckResponse> CheckUpdateAsync(string target, string? currentVersion = null, bool force = false, CancellationToken ct = default)
+    {
+        var qs = $"target={Uri.EscapeDataString(string.IsNullOrWhiteSpace(target) ? "winui" : target)}&force={(force ? "true" : "false")}";
+        if (!string.IsNullOrWhiteSpace(currentVersion))
+        {
+            qs += $"&current_version={Uri.EscapeDataString(currentVersion)}";
+        }
+        return GetJsonAsync<UpdateCheckResponse>($"/api/updates?{qs}", ct);
+    }
+
+    public Task<EngineUpdateCheckResponse> GetEngineUpdatesAsync(bool force = false, CancellationToken ct = default) =>
+        GetJsonAsync<EngineUpdateCheckResponse>($"/api/engine/updates?force={(force ? "true" : "false")}", ct);
+
+    public Task<EngineUpdateApplyResponse> ApplyEngineUpdateAsync(CancellationToken ct = default) =>
+        SendJsonAsync<EngineUpdateApplyResponse>(HttpMethod.Post, "/api/engine/updates/apply", null, ct);
+
+    public Task<EngineUpdateApplyResponse> RollbackEngineUpdateAsync(CancellationToken ct = default) =>
+        SendJsonAsync<EngineUpdateApplyResponse>(HttpMethod.Post, "/api/engine/updates/rollback", null, ct);
 
     public Task<JsonElement> ShutdownBackendAsync(CancellationToken ct = default) =>
         SendJsonAsync<JsonElement>(HttpMethod.Post, "/api/system/shutdown", null, ct);

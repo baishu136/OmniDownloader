@@ -58,7 +58,11 @@ public sealed record MaterialPaletteSet(
     ArgbColor DangerBgDisabled,
     ArgbColor DangerFg,
     ArgbColor DangerFgDisabled,
-    ArgbColor DangerBorder
+    ArgbColor DangerBorder,
+    ArgbColor ComboBoxRest,
+    ArgbColor ComboBoxHover,
+    ArgbColor ComboBoxPressed,
+    ArgbColor ComboBoxDisabled
 );
 
 /// <summary>
@@ -144,10 +148,10 @@ public static class MaterialPaletteSpec
             ButtonForeground: new(255, 20, 22, 25),
             ButtonForegroundPressed: new(255, 16, 18, 21),
             ButtonForegroundDisabled: new(255, 78, 83, 92),
-            InputRest: new(190, 255, 255, 255),
-            InputHover: new(216, 255, 255, 255),
-            InputFocused: new(242, 255, 255, 255),
-            InputDisabled: new(164, 245, 246, 248),
+            InputRest: cardBg,
+            InputHover: new(178, 252, 253, 255),
+            InputFocused: new(208, 255, 255, 255),
+            InputDisabled: new(136, 244, 246, 249),
             InputBorderRest: new(24, 18, 20, 23),
             InputBorderHover: new(44, 18, 20, 23),
             InputBorderDisabled: new(14, 18, 20, 23),
@@ -170,7 +174,11 @@ public static class MaterialPaletteSpec
             DangerBgDisabled: new(128, 242, 244, 247),
             DangerFg: new(255, 168, 30, 22),
             DangerFgDisabled: new(255, 115, 120, 129),
-            DangerBorder: new(44, 196, 43, 28));
+            DangerBorder: new(44, 196, 43, 28),
+            ComboBoxRest: new((byte)Math.Min(255, coreBg.A + 38), 255, 255, 255),
+            ComboBoxHover: new(226, 246, 248, 251),
+            ComboBoxPressed: new(236, 236, 239, 244),
+            ComboBoxDisabled: new(166, 244, 246, 248));
     }
 
     private static MaterialPaletteSet BuildDefaultDark(EffectiveBackdropKind kind)
@@ -228,10 +236,10 @@ public static class MaterialPaletteSpec
             ButtonForeground: new(255, 242, 242, 242),
             ButtonForegroundPressed: new(255, 224, 225, 228),
             ButtonForegroundDisabled: new(255, 168, 170, 176),
-            InputRest: new(184, 30, 31, 35),
-            InputHover: new(208, 37, 38, 43),
-            InputFocused: new(236, 25, 26, 29),
-            InputDisabled: new(126, 28, 29, 32),
+            InputRest: cardBg,
+            InputHover: new(156, 44, 45, 49),
+            InputFocused: new(184, 38, 39, 43),
+            InputDisabled: new(118, 32, 33, 36),
             InputBorderRest: new(24, 255, 255, 255),
             InputBorderHover: new(44, 255, 255, 255),
             InputBorderDisabled: new(12, 255, 255, 255),
@@ -254,7 +262,11 @@ public static class MaterialPaletteSpec
             DangerBgDisabled: new(128, 38, 39, 43),
             DangerFg: new(255, 252, 165, 165),
             DangerFgDisabled: new(255, 142, 144, 150),
-            DangerBorder: new(44, 248, 113, 113));
+            DangerBorder: new(44, 248, 113, 113),
+            ComboBoxRest: new((byte)Math.Min(255, coreBg.A + 38), 48, 49, 54),
+            ComboBoxHover: new(212, 56, 58, 62),
+            ComboBoxPressed: new(224, 40, 41, 45),
+            ComboBoxDisabled: new(144, 35, 36, 40));
     }
 
     private static MaterialPaletteSet BuildSolidLight() => new(
@@ -284,9 +296,9 @@ public static class MaterialPaletteSpec
         ButtonForegroundPressed: new(255, 18, 20, 23),
         ButtonForegroundDisabled: new(255, 92, 97, 106),
         InputRest: new(255, 255, 255, 255),
-        InputHover: new(255, 252, 253, 254),
+        InputHover: new(255, 248, 249, 251),
         InputFocused: new(255, 255, 255, 255),
-        InputDisabled: new(255, 244, 245, 247),
+        InputDisabled: new(255, 244, 245, 248),
         InputBorderRest: new(26, 18, 20, 23),
         InputBorderHover: new(46, 18, 20, 23),
         InputBorderDisabled: new(14, 18, 20, 23),
@@ -309,7 +321,11 @@ public static class MaterialPaletteSpec
         DangerBgDisabled: new(255, 244, 245, 247),
         DangerFg: new(255, 168, 30, 22),
         DangerFgDisabled: new(255, 115, 120, 129),
-        DangerBorder: new(44, 196, 43, 28));
+        DangerBorder: new(44, 196, 43, 28),
+        ComboBoxRest: new(255, 243, 245, 248),
+        ComboBoxHover: new(255, 236, 239, 244),
+        ComboBoxPressed: new(255, 228, 232, 238),
+        ComboBoxDisabled: new(255, 244, 245, 247));
 
     private static MaterialPaletteSet BuildSolidDark() => new(
         RootVeil: new(255, 24, 25, 27),
@@ -337,10 +353,10 @@ public static class MaterialPaletteSpec
         ButtonForeground: new(255, 242, 242, 242),
         ButtonForegroundPressed: new(255, 224, 225, 228),
         ButtonForegroundDisabled: new(255, 142, 144, 150),
-        InputRest: new(255, 30, 31, 35),
-        InputHover: new(255, 37, 38, 43),
-        InputFocused: new(255, 25, 26, 29),
-        InputDisabled: new(255, 29, 30, 33),
+        InputRest: new(255, 36, 37, 40),
+        InputHover: new(255, 44, 45, 49),
+        InputFocused: new(255, 39, 40, 44),
+        InputDisabled: new(255, 31, 32, 36),
         InputBorderRest: new(26, 255, 255, 255),
         InputBorderHover: new(44, 255, 255, 255),
         InputBorderDisabled: new(14, 255, 255, 255),
@@ -363,7 +379,11 @@ public static class MaterialPaletteSpec
         DangerBgDisabled: new(255, 35, 36, 40),
         DangerFg: new(255, 252, 165, 165),
         DangerFgDisabled: new(255, 142, 144, 150),
-        DangerBorder: new(44, 248, 113, 113));
+        DangerBorder: new(44, 248, 113, 113),
+        ComboBoxRest: new(255, 50, 52, 56),
+        ComboBoxHover: new(255, 58, 60, 65),
+        ComboBoxPressed: new(255, 42, 43, 47),
+        ComboBoxDisabled: new(255, 35, 36, 40));
 
     private static MaterialPaletteSet BuildDarkPureBlack() => new(
         RootVeil: new(255, 0, 0, 0),
@@ -391,9 +411,9 @@ public static class MaterialPaletteSpec
         ButtonForeground: new(255, 242, 242, 242),
         ButtonForegroundPressed: new(255, 224, 225, 228),
         ButtonForegroundDisabled: new(255, 140, 144, 152),
-        InputRest: new(255, 16, 17, 20),
-        InputHover: new(255, 24, 25, 29),
-        InputFocused: new(255, 12, 13, 15),
+        InputRest: new(255, 22, 23, 26),
+        InputHover: new(255, 31, 32, 36),
+        InputFocused: new(255, 26, 27, 30),
         InputDisabled: new(255, 18, 19, 22),
         InputBorderRest: new(28, 255, 255, 255),
         InputBorderHover: new(48, 255, 255, 255),
@@ -417,7 +437,11 @@ public static class MaterialPaletteSpec
         DangerBgDisabled: new(255, 22, 23, 26),
         DangerFg: new(255, 252, 165, 165),
         DangerFgDisabled: new(255, 140, 144, 152),
-        DangerBorder: new(46, 248, 113, 113));
+        DangerBorder: new(46, 248, 113, 113),
+        ComboBoxRest: new(255, 38, 39, 43),
+        ComboBoxHover: new(255, 46, 47, 52),
+        ComboBoxPressed: new(255, 30, 31, 35),
+        ComboBoxDisabled: new(255, 24, 25, 28));
 
     // 磨砂玻璃（Acrylic）：整窗连续统一霜化底层，零分区接缝，卡片高度通透并保持文字对比度
     private static MaterialPaletteSet BuildAcrylicLight() => new(
@@ -446,10 +470,10 @@ public static class MaterialPaletteSpec
         ButtonForeground: new(255, 16, 18, 21),
         ButtonForegroundPressed: new(255, 16, 18, 21),
         ButtonForegroundDisabled: new(255, 74, 79, 88),
-        InputRest: new(184, 255, 255, 255),
-        InputHover: new(212, 255, 255, 255),
-        InputFocused: new(240, 255, 255, 255),
-        InputDisabled: new(156, 245, 246, 248),
+        InputRest: new(108, 255, 255, 255),
+        InputHover: new(140, 252, 253, 255),
+        InputFocused: new(172, 255, 255, 255),
+        InputDisabled: new(100, 245, 246, 248),
         InputBorderRest: new(24, 18, 20, 23),
         InputBorderHover: new(44, 18, 20, 23),
         InputBorderDisabled: new(14, 18, 20, 23),
@@ -472,7 +496,11 @@ public static class MaterialPaletteSpec
         DangerBgDisabled: new(148, 245, 246, 248),
         DangerFg: new(255, 156, 26, 18),
         DangerFgDisabled: new(255, 108, 114, 124),
-        DangerBorder: new(42, 196, 43, 28));
+        DangerBorder: new(42, 196, 43, 28),
+        ComboBoxRest: new(166, 255, 255, 255),
+        ComboBoxHover: new(194, 247, 249, 252),
+        ComboBoxPressed: new(210, 236, 239, 244),
+        ComboBoxDisabled: new(138, 245, 246, 248));
 
     private static MaterialPaletteSet BuildAcrylicDark() => new(
         RootVeil: new(116, 24, 25, 27),
@@ -500,10 +528,10 @@ public static class MaterialPaletteSpec
         ButtonForeground: new(255, 244, 244, 246),
         ButtonForegroundPressed: new(255, 224, 225, 228),
         ButtonForegroundDisabled: new(255, 172, 174, 180),
-        InputRest: new(176, 28, 29, 32),
-        InputHover: new(200, 36, 37, 41),
-        InputFocused: new(228, 24, 25, 28),
-        InputDisabled: new(122, 28, 29, 32),
+        InputRest: new(82, 36, 37, 40),
+        InputHover: new(110, 44, 45, 49),
+        InputFocused: new(140, 38, 39, 43),
+        InputDisabled: new(76, 30, 31, 34),
         InputBorderRest: new(24, 255, 255, 255),
         InputBorderHover: new(44, 255, 255, 255),
         InputBorderDisabled: new(14, 255, 255, 255),
@@ -526,7 +554,11 @@ public static class MaterialPaletteSpec
         DangerBgDisabled: new(126, 34, 35, 39),
         DangerFg: new(255, 252, 165, 165),
         DangerFgDisabled: new(255, 148, 150, 156),
-        DangerBorder: new(44, 248, 113, 113));
+        DangerBorder: new(44, 248, 113, 113),
+        ComboBoxRest: new(138, 48, 49, 54),
+        ComboBoxHover: new(164, 56, 58, 62),
+        ComboBoxPressed: new(180, 38, 39, 43),
+        ComboBoxDisabled: new(112, 34, 35, 39));
 
     // 液态玻璃（Aero）：由 RootVeil 统一承载全窗连续保护面纱，零区域接缝与横纹，保留更高卡片通透度
     private static MaterialPaletteSet BuildAeroLight() => new(
@@ -555,10 +587,10 @@ public static class MaterialPaletteSpec
         ButtonForeground: new(255, 14, 16, 19),
         ButtonForegroundPressed: new(255, 14, 16, 19),
         ButtonForegroundDisabled: new(255, 58, 63, 72),
-        InputRest: new(190, 255, 255, 255),
-        InputHover: new(216, 255, 255, 255),
-        InputFocused: new(242, 255, 255, 255),
-        InputDisabled: new(152, 246, 248, 250),
+        InputRest: new(88, 255, 255, 255),
+        InputHover: new(116, 252, 253, 255),
+        InputFocused: new(148, 255, 255, 255),
+        InputDisabled: new(84, 246, 248, 250),
         InputBorderRest: new(22, 18, 20, 23),
         InputBorderHover: new(40, 18, 20, 23),
         InputBorderDisabled: new(12, 18, 20, 23),
@@ -581,7 +613,11 @@ public static class MaterialPaletteSpec
         DangerBgDisabled: new(132, 246, 248, 250),
         DangerFg: new(255, 132, 18, 12),
         DangerFgDisabled: new(255, 80, 86, 96),
-        DangerBorder: new(40, 196, 43, 28));
+        DangerBorder: new(40, 196, 43, 28),
+        ComboBoxRest: new(142, 255, 255, 255),
+        ComboBoxHover: new(172, 247, 249, 252),
+        ComboBoxPressed: new(188, 237, 240, 245),
+        ComboBoxDisabled: new(118, 246, 248, 250));
 
     private static MaterialPaletteSet BuildAeroDark() => new(
         RootVeil: new(176, 20, 21, 24),
@@ -609,10 +645,10 @@ public static class MaterialPaletteSpec
         ButtonForeground: new(255, 248, 248, 250),
         ButtonForegroundPressed: new(255, 228, 229, 232),
         ButtonForegroundDisabled: new(255, 190, 192, 198),
-        InputRest: new(180, 26, 27, 30),
-        InputHover: new(204, 34, 35, 39),
-        InputFocused: new(232, 22, 23, 26),
-        InputDisabled: new(132, 28, 29, 32),
+        InputRest: new(64, 34, 35, 38),
+        InputHover: new(92, 42, 43, 47),
+        InputFocused: new(124, 36, 37, 41),
+        InputDisabled: new(60, 28, 29, 32),
         InputBorderRest: new(24, 255, 255, 255),
         InputBorderHover: new(44, 255, 255, 255),
         InputBorderDisabled: new(14, 255, 255, 255),
@@ -635,7 +671,11 @@ public static class MaterialPaletteSpec
         DangerBgDisabled: new(116, 32, 33, 36),
         DangerFg: new(255, 254, 196, 196),
         DangerFgDisabled: new(255, 176, 178, 184),
-        DangerBorder: new(44, 248, 113, 113));
+        DangerBorder: new(44, 248, 113, 113),
+        ComboBoxRest: new(118, 46, 47, 51),
+        ComboBoxHover: new(146, 54, 55, 60),
+        ComboBoxPressed: new(162, 34, 35, 38),
+        ComboBoxDisabled: new(100, 32, 33, 36));
 
     // 黑白半调（MonochromeHalftone）：标题栏/导航栏/内容区等值覆层无缝贯穿网点背景，卡片通透化保留质感
     private static MaterialPaletteSet BuildHalftoneLight() => new(
@@ -664,10 +704,10 @@ public static class MaterialPaletteSpec
         ButtonForeground: new(255, 20, 22, 25),
         ButtonForegroundPressed: new(255, 16, 18, 21),
         ButtonForegroundDisabled: new(255, 82, 87, 96),
-        InputRest: new(216, 255, 255, 255),
-        InputHover: new(234, 255, 255, 255),
-        InputFocused: new(248, 255, 255, 255),
-        InputDisabled: new(184, 244, 245, 247),
+        InputRest: new(138, 255, 255, 255),
+        InputHover: new(168, 248, 249, 251),
+        InputFocused: new(198, 255, 255, 255),
+        InputDisabled: new(128, 244, 245, 247),
         InputBorderRest: new(26, 18, 20, 23),
         InputBorderHover: new(44, 18, 20, 23),
         InputBorderDisabled: new(14, 18, 20, 23),
@@ -690,7 +730,11 @@ public static class MaterialPaletteSpec
         DangerBgDisabled: new(182, 244, 245, 247),
         DangerFg: new(255, 168, 30, 22),
         DangerFgDisabled: new(255, 112, 117, 126),
-        DangerBorder: new(42, 196, 43, 28));
+        DangerBorder: new(42, 196, 43, 28),
+        ComboBoxRest: new(196, 255, 255, 255),
+        ComboBoxHover: new(216, 245, 246, 249),
+        ComboBoxPressed: new(228, 234, 236, 240),
+        ComboBoxDisabled: new(166, 244, 245, 247));
 
     private static MaterialPaletteSet BuildHalftoneDark() => new(
         RootVeil: new(255, 32, 32, 32),
@@ -718,10 +762,10 @@ public static class MaterialPaletteSpec
         ButtonForeground: new(255, 244, 244, 246),
         ButtonForegroundPressed: new(255, 224, 225, 228),
         ButtonForegroundDisabled: new(255, 168, 170, 176),
-        InputRest: new(192, 30, 31, 34),
-        InputHover: new(212, 37, 38, 42),
-        InputFocused: new(238, 24, 25, 28),
-        InputDisabled: new(160, 30, 31, 34),
+        InputRest: new(116, 38, 39, 43),
+        InputHover: new(142, 47, 48, 53),
+        InputFocused: new(170, 40, 41, 45),
+        InputDisabled: new(106, 33, 34, 38),
         InputBorderRest: new(26, 255, 255, 255),
         InputBorderHover: new(44, 255, 255, 255),
         InputBorderDisabled: new(14, 255, 255, 255),
@@ -744,7 +788,11 @@ public static class MaterialPaletteSpec
         DangerBgDisabled: new(166, 36, 37, 41),
         DangerFg: new(255, 252, 165, 165),
         DangerFgDisabled: new(255, 144, 146, 152),
-        DangerBorder: new(44, 248, 113, 113));
+        DangerBorder: new(44, 248, 113, 113),
+        ComboBoxRest: new(174, 48, 49, 54),
+        ComboBoxHover: new(198, 56, 57, 62),
+        ComboBoxPressed: new(212, 40, 41, 45),
+        ComboBoxDisabled: new(148, 36, 37, 41));
 
     /// <summary>按 Alpha 合成前景色叠于不透明底色上后的实际 sRGB 颜色</summary>
     public static ArgbColor CompositeOver(ArgbColor top, ArgbColor bottomOpaque)

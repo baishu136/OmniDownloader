@@ -587,10 +587,10 @@ public static partial class NativeShellHelper
     {
         if (kind == EffectiveBackdropKind.Acrylic)
         {
-            // 磨砂玻璃（Frosted）：保留柔和桌面漫射与中性灰度基底，减轻浅色发灰与深色偏蓝紫感
+            // 磨砂玻璃（Frosted）：染色及亮度遮蔽降低 30%，保留柔和漫射与中性基底。
             return isDark
-                ? (Color.FromArgb(255, 24, 25, 27), 0.24f, 0.68f, Color.FromArgb(255, 24, 25, 27))
-                : (Color.FromArgb(255, 248, 249, 251), 0.12f, 0.64f, Color.FromArgb(255, 245, 246, 248));
+                ? (Color.FromArgb(255, 24, 25, 27), 0.168f, 0.476f, Color.FromArgb(255, 24, 25, 27))
+                : (Color.FromArgb(255, 248, 249, 251), 0.084f, 0.448f, Color.FromArgb(255, 245, 246, 248));
         }
 
         // 默认材质保持柔和中性透射，仅通过轻量亮度校准稳定前景色对比
@@ -1166,10 +1166,11 @@ public static partial class NativeShellHelper
         {
         }
 
+        var isMainSurfaceHost = IsMainWindowSurfaceHost(root);
         if (root is Microsoft.UI.Xaml.Controls.Panel rootPanel)
         {
-            SolidColorBrush targetBrush;
-            if (isDark && pureBlackDark)
+            SolidColorBrush? targetBrush = null;
+            if (isDark && pureBlackDark && !isMainSurfaceHost)
             {
                 targetBrush = _pureBlackBrush ??= new SolidColorBrush(Color.FromArgb(255, 0, 0, 0));
             }
@@ -1178,7 +1179,7 @@ public static partial class NativeShellHelper
                 var gray = HalftoneRenderProfile.ForTheme(isDark).Background;
                 targetBrush = new SolidColorBrush(Color.FromArgb(255, gray, gray, gray));
             }
-            else if (window.SystemBackdrop is null)
+            else if (window.SystemBackdrop is null && !isMainSurfaceHost)
             {
                 if (appliedKind is EffectiveBackdropKind.WallpaperMica or EffectiveBackdropKind.WallpaperMicaAlt)
                 {
@@ -1199,10 +1200,19 @@ public static partial class NativeShellHelper
                         : (_lightBgBrush ??= new SolidColorBrush(solidColor));
                 }
             }
-            else
+            else if (appliedKind is EffectiveBackdropKind.WallpaperMica or EffectiveBackdropKind.WallpaperMicaAlt)
             {
-                // The glass itself supplies the scene. Readability belongs to
-                // local surfaces rather than an opaque veil over the whole window.
+                var unifiedBase = BlendOpaqueColor(
+                    surfaceBase,
+                    isDark ? Color.FromArgb(255, 29, 30, 33) : Color.FromArgb(255, 249, 250, 252),
+                    appliedKind == EffectiveBackdropKind.WallpaperMicaAlt ? (isDark ? 0.42 : 0.56) : (isDark ? 0.24 : 0.34));
+                _wallpaperMicaBrush ??= new SolidColorBrush(unifiedBase);
+                Motion.AnimateColor(_wallpaperMicaBrush, unifiedBase, root.IsLoaded);
+                targetBrush = _wallpaperMicaBrush;
+            }
+            else if (!isMainSurfaceHost)
+            {
+                // 辅助窗口与弹窗沿用 MaterialPaletteSpec.RootVeil 作为单层玻璃基底
                 var veilSpec = MaterialPaletteSpec.Resolve(appliedKind, isDark, pureBlackDark);
                 var veilColor = WindowMaterialPalette.ToUiColor(veilSpec.RootVeil);
                 targetBrush = appliedKind == EffectiveBackdropKind.Aero
@@ -1214,20 +1224,27 @@ public static partial class NativeShellHelper
                         : (_transparentBrush ??= new SolidColorBrush(veilColor));
             }
 
-            if (appliedKind is EffectiveBackdropKind.WallpaperMica or EffectiveBackdropKind.WallpaperMicaAlt)
+            if (targetBrush is not null)
             {
-                // Preserve the async wallpaper fallback's existing live brush.
-                if (!ReferenceEquals(rootPanel.Background, targetBrush)) rootPanel.Background = targetBrush;
-            }
-            else
-            {
-                var rootBrush = RootSurfaceBrushes.GetValue(rootPanel, _ => new SolidColorBrush(targetBrush.Color));
-                Motion.AnimateColor(rootBrush, targetBrush.Color, animateSurfaces && !BackdropStyleLogic.IsHalftone(appliedKind), MotionProfile.BackdropSurface);
-                if (!ReferenceEquals(rootPanel.Background, rootBrush)) rootPanel.Background = rootBrush;
+                if (appliedKind is EffectiveBackdropKind.WallpaperMica or EffectiveBackdropKind.WallpaperMicaAlt)
+                {
+                    // Preserve the async wallpaper fallback's existing live brush.
+                    if (!ReferenceEquals(rootPanel.Background, targetBrush)) rootPanel.Background = targetBrush;
+                }
+                else
+                {
+                    var rootBrush = RootSurfaceBrushes.GetValue(rootPanel, _ => new SolidColorBrush(targetBrush.Color));
+                    Motion.AnimateColor(rootBrush, targetBrush.Color, animateSurfaces && !BackdropStyleLogic.IsHalftone(appliedKind), MotionProfile.BackdropSurface);
+                    if (!ReferenceEquals(rootPanel.Background, rootBrush)) rootPanel.Background = rootBrush;
+                }
             }
         }
 
-        if (navView is not null)
+        if (isMainSurfaceHost)
+        {
+            ApplyMainWindowSurfaces(root, navView, appliedKind, isDark, pureBlackDark, animateSurfaces);
+        }
+        else if (navView is not null)
         {
             ApplyNavigationBackdropColors(navView, appliedKind, appliedStyleKey, surfaceBase, isDark, pureBlackDark, animateSurfaces);
         }

@@ -346,6 +346,8 @@ public sealed partial class SettingsPage : Page
         ApplyTileHighlight(PreviewTileAuto, current == "auto", accentBrush, normalBrush);
         ApplyTileHighlight(PreviewTileSolid, current == "solid", accentBrush, normalBrush);
         ApplyTileHighlight(PreviewTileAcrylic, current == "acrylic", accentBrush, normalBrush);
+        if (PreviewTileAero is not null) ApplyTileHighlight(PreviewTileAero, current == "aero", accentBrush, normalBrush);
+        if (PreviewTileHalftone is not null) ApplyTileHighlight(PreviewTileHalftone, current == "halftone", accentBrush, normalBrush);
     }
 
     private static void ApplyTileHighlight(

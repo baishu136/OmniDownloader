@@ -73,6 +73,9 @@
                     <SolidColorBrush x:Key="OmniAccentBtnFgDisabled" Color="#3E4858" />
                     <SolidColorBrush x:Key="HyperlinkButtonForeground" Color="#004C94" />
                     <SolidColorBrush x:Key="HyperlinkButtonForegroundPointerOver" Color="#003E78" />
+                    <SolidColorBrush x:Key="OmniShellSurfaceBrush" Color="#00F5F5F5" />
+                    <SolidColorBrush x:Key="OmniWorkspaceSurfaceBrush" Color="#A6FAFAFA" />
+                    <SolidColorBrush x:Key="OmniWorkspaceBorderBrush" Color="#14000000" />
                 </ResourceDictionary>
                 <ResourceDictionary x:Key="Default">
                     <SolidColorBrush x:Key="OmniCoreCardSurfaceBrush" Color="#E026272B" />
@@ -135,10 +138,15 @@
                     <SolidColorBrush x:Key="OmniAccentBtnFgDisabled" Color="#B8C2D2" />
                     <SolidColorBrush x:Key="HyperlinkButtonForeground" Color="#99EBFF" />
                     <SolidColorBrush x:Key="HyperlinkButtonForegroundPointerOver" Color="#99EBFF" />
+                    <SolidColorBrush x:Key="OmniShellSurfaceBrush" Color="#00141414" />
+                    <SolidColorBrush x:Key="OmniWorkspaceSurfaceBrush" Color="#8C1E1E1E" />
+                    <SolidColorBrush x:Key="OmniWorkspaceBorderBrush" Color="#14FFFFFF" />
                 </ResourceDictionary>
             </ResourceDictionary.ThemeDictionaries>
 
             <!-- 全局 Design Tokens（置于 ThemeDictionaries 之后，符合 WinUI ResourceDictionary XAML 语法） -->
+            <CornerRadius x:Key="OmniWorkspaceCornerRadius">8,0,0,0</CornerRadius>
+            <Thickness x:Key="OmniWorkspaceBorderThickness">1,1,0,0</Thickness>
             <x:Double x:Key="OmniPageMaxWidth">960</x:Double>
             <Thickness x:Key="OmniPagePaddingWide">24,18,24,24</Thickness>
             <Thickness x:Key="OmniPagePaddingCompact">14,10,14,20</Thickness>

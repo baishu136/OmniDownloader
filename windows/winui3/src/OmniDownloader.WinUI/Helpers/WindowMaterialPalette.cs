@@ -69,7 +69,8 @@ internal static class WindowMaterialPalette
             return;
         }
 
-        var spec = MaterialPaletteSpec.Resolve(kind, dark, pureBlackDark);
+        var spec = NativeShellHelper.AdaptMainWindowPalette(root,
+            MaterialPaletteSpec.Resolve(kind, dark, pureBlackDark), kind, dark, pureBlackDark);
 
         var activeThemeKey = dark ? "Default" : "Light";
 
@@ -191,11 +192,11 @@ internal static class WindowMaterialPalette
             Brush("TextControlPlaceholderForegroundPointerOver", spec.TextSecondary);
             Brush("TextControlPlaceholderForegroundFocused", spec.TextTertiary);
 
-            Brush("ComboBoxBackground", spec.InputRest);
-            Brush("ComboBoxBackgroundUnfocused", spec.InputRest);
-            Brush("ComboBoxBackgroundPointerOver", spec.InputHover);
-            Brush("ComboBoxBackgroundPressed", spec.ButtonPressed);
-            Brush("ComboBoxBackgroundDisabled", spec.InputDisabled);
+            Brush("ComboBoxBackground", spec.ComboBoxRest);
+            Brush("ComboBoxBackgroundUnfocused", spec.ComboBoxRest);
+            Brush("ComboBoxBackgroundPointerOver", spec.ComboBoxHover);
+            Brush("ComboBoxBackgroundPressed", spec.ComboBoxPressed);
+            Brush("ComboBoxBackgroundDisabled", spec.ComboBoxDisabled);
             Brush("ComboBoxBorderBrush", spec.InputBorderRest);
             Brush("ComboBoxBorderBrushPointerOver", spec.InputBorderHover);
             Brush("ComboBoxBorderBrushPressed", spec.InputBorderHover);

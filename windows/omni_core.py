@@ -21,6 +21,11 @@ BASE_DIR = Path(__file__).resolve().parent
 if str(BASE_DIR) not in sys.path:
     sys.path.insert(0, str(BASE_DIR))
 
+from engine.engine_override import activate_engine_override, verify_override_or_rollback
+
+activate_engine_override()
+verify_override_or_rollback()
+
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="OmniDownloader 无头核心引擎")

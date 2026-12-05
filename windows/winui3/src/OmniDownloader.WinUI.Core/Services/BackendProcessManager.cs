@@ -621,6 +621,26 @@ public sealed class BackendProcessManager : IDisposable
         }
     }
 
+    public async Task<bool> RestartManagedAsync(
+        OmniApiClient apiClient,
+        string configuredBaseUrl,
+        CancellationToken ct = default)
+    {
+        if (Mode != BackendConnectionMode.ManagedBundledProcess && !HasRunningManagedProcess())
+        {
+            return false;
+        }
+
+        await ShutdownAllAssociatedAsync(apiClient, stopAssociatedBackend: true).ConfigureAwait(false);
+        await Task.Delay(250, ct).ConfigureAwait(false);
+        return await EnsureConnectedAsync(
+            apiClient,
+            configuredBaseUrl,
+            autoStartIfOffline: true,
+            ct: ct,
+            preferDedicatedManagedEngine: true).ConfigureAwait(false);
+    }
+
     private void StopManagedProcessInternal()
     {
         if (_managedProcess is not null)

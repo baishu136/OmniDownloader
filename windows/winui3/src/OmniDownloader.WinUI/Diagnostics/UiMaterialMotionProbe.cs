@@ -494,6 +494,258 @@ internal static class UiMaterialMotionProbe
             Checks["miniChevronStillIntact"] = paramsChevron is not null;
         });
 
+        // 7.6 文本框卡片通透背景 + ComboBox +15% 抬升 + 主页(2~5行)/批量页(2~10行)动态增高验证
+        await Phase("input-autogrow-and-elevation-check", async () =>
+        {
+            _window.Vm.SettingsVm.SelectedTheme = "dark";
+            _window.Vm.SettingsVm.SelectedBackdropStyle = "acrylic";
+            await Task.Delay(380);
+            await WaitTransitionsSettledAsync("autogrow-dark-acrylic");
+
+            _window.Vm.NavigateTo("home");
+            for (var w = 0; w < 40; w++)
+            {
+                if (frame.Content?.GetType().Name == "HomePage") break;
+                await Task.Delay(30);
+            }
+            await Task.Delay(300);
+
+            var homeRoot = (DependencyObject)frame.Content!;
+            var urlBox = FindAll<TextBox>(homeRoot).FirstOrDefault(t => t.Name == "UrlInputBox")!;
+            var ruleCombo = FindAll<ComboBox>(homeRoot).FirstOrDefault(c => c.Name == "HomeRuleSelectorCombo")!;
+            var coreCardBorder = ((urlBox.Parent as FrameworkElement)?.Parent as FrameworkElement)?.Parent as Border;
+
+            var dict = (ResourceDictionary)root.Resources.ThemeDictionaries["Default"];
+            var cardBrushColor = ((SolidColorBrush)dict["OmniCardSurfaceBrush"]).Color;
+            var coreCardColor = ((SolidColorBrush)coreCardBorder!.Background).Color;
+            var urlBoxBg = ((SolidColorBrush)urlBox.Background).Color;
+            var ruleComboBg = ((SolidColorBrush)ruleCombo.Background).Color;
+            var expectedSurfaces = WindowSurfaceSpec.Resolve(EffectiveBackdropKind.Acrylic, dark: true);
+            var expectedOuterVeil = expectedSurfaces.OuterCardCombinedVeil;
+
+            Checks["textBoxFollowsCardSurfaceAlpha"] = urlBoxBg.A == cardBrushColor.A && cardBrushColor.A == expectedSurfaces.CardSurface.A;
+            Checks["comboBoxElevatedFifteenPercentOverOuterBackground"] =
+                ruleComboBg.A >= Math.Min(255, expectedOuterVeil.A + 38) &&
+                coreCardColor.A == expectedSurfaces.CoreCardSurface.A;
+
+            root.UpdateLayout();
+            var hEmpty = urlBox.ActualHeight;
+            urlBox.Text = string.Join('\n', Enumerable.Range(1, 4).Select(i => $"https://example.com/v/{i}"));
+            await Task.Delay(120);
+            root.UpdateLayout();
+            var h4 = urlBox.ActualHeight;
+            if (captureSnapshots)
+            {
+                await Microsoft.UI.Xaml.Hosting.ElementCompositionPreview.GetElementVisual(root).Compositor.RequestCommitAsync();
+                await CaptureXamlPngAsync(root, $"{outputPrefix}-dark-acrylic-home-expanded.png");
+            }
+
+            urlBox.Text = string.Join('\n', Enumerable.Range(1, 7).Select(i => $"https://example.com/v/{i}"));
+            await Task.Delay(120);
+            root.UpdateLayout();
+            var h7 = urlBox.ActualHeight;
+
+            urlBox.Text = string.Join('\n', Enumerable.Range(1, 10).Select(i => $"https://example.com/v/{i}"));
+            await Task.Delay(120);
+            root.UpdateLayout();
+            var h10 = urlBox.ActualHeight;
+
+            urlBox.Text = string.Empty;
+            await Task.Delay(120);
+            root.UpdateLayout();
+            var hCleared = urlBox.ActualHeight;
+
+            Checks["homeInputDefaultTwoLines"] = hEmpty is >= 54.0 and <= 82.0;
+            Checks["homeInputGrowsFourLines"] = h4 > hEmpty + 28.0;
+            Checks["homeInputClampsAtFiveLines"] = h7 > h4 + 8.0 && Math.Abs(h10 - h7) <= 1.5;
+            Checks["homeInputShrinksOnClear"] = Math.Abs(hCleared - hEmpty) <= 1.5;
+
+            _window.Vm.NavigateTo("batch");
+            for (var w = 0; w < 40; w++)
+            {
+                if (frame.Content?.GetType().Name == "BatchPage") break;
+                await Task.Delay(30);
+            }
+            await Task.Delay(300);
+
+            var batchRoot = (DependencyObject)frame.Content!;
+            var batchBox = FindAll<TextBox>(batchRoot).FirstOrDefault(t => t.Name == "BatchRawBox")!;
+            root.UpdateLayout();
+            var bEmpty = batchBox.ActualHeight;
+
+            batchBox.Text = string.Join('\n', Enumerable.Range(1, 6).Select(i => $"https://example.com/b/{i}"));
+            await Task.Delay(120);
+            root.UpdateLayout();
+            var b6 = batchBox.ActualHeight;
+
+            batchBox.Text = string.Join('\n', Enumerable.Range(1, 10).Select(i => $"https://example.com/b/{i}"));
+            await Task.Delay(120);
+            root.UpdateLayout();
+            var b10 = batchBox.ActualHeight;
+            if (captureSnapshots)
+            {
+                await Microsoft.UI.Xaml.Hosting.ElementCompositionPreview.GetElementVisual(root).Compositor.RequestCommitAsync();
+                await CaptureXamlPngAsync(root, $"{outputPrefix}-dark-acrylic-batch-expanded.png");
+            }
+
+            batchBox.Text = string.Join('\n', Enumerable.Range(1, 14).Select(i => $"https://example.com/b/{i}"));
+            await Task.Delay(120);
+            root.UpdateLayout();
+            var b14 = batchBox.ActualHeight;
+
+            batchBox.Text = string.Empty;
+            await Task.Delay(120);
+            root.UpdateLayout();
+            var bCleared = batchBox.ActualHeight;
+
+            Checks["batchInputDefaultTwoLines"] = Math.Abs(bEmpty - hEmpty) <= 6.0;
+            Checks["batchInputGrowsUpToTenLines"] = b6 > bEmpty + 50.0 && b10 > b6 + 50.0;
+            Checks["batchInputClampsAtTenLines"] = Math.Abs(b14 - b10) <= 1.5;
+            Checks["batchInputShrinksOnClear"] = Math.Abs(bCleared - bEmpty) <= 1.5;
+
+            PaletteSnapshots.Add(new
+            {
+                theme = "probe-input-autogrow",
+                cardBrushColor = ColorText(cardBrushColor),
+                coreCardColor = ColorText(coreCardColor),
+                urlBoxBg = ColorText(urlBoxBg),
+                ruleComboBg = ColorText(ruleComboBg),
+                hEmpty,
+                h4,
+                h7,
+                h10,
+                hCleared,
+                bEmpty,
+                b6,
+                b10,
+                b14,
+                bCleared
+            });
+        });
+
+        // 7.7 双区域 L 型框架 / Minimal 边界 / 抽屉遮罩 / Settings 5 卡片 / Halftone Resize 稳定性验证
+        await Phase("dual-surface-and-settings-check", async () =>
+        {
+            _window.Vm.SettingsVm.SelectedTheme = "dark";
+            _window.Vm.SettingsVm.SelectedBackdropStyle = "acrylic";
+            await Task.Delay(380);
+            await WaitTransitionsSettledAsync("dual-dark-acrylic");
+
+            var shellGrid = FindDescendant<Grid>(root, g => g.Name == "ShellContent");
+            var shellBrush = shellGrid?.Background as SolidColorBrush;
+            var wsBrush = nav.Resources["NavigationViewContentBackground"] as SolidColorBrush;
+            var wsBorderBrush = nav.Resources["NavigationViewContentGridBorderBrush"] as SolidColorBrush;
+            var expandedPaneBrush = nav.Resources["NavigationViewExpandedPaneBackground"] as SolidColorBrush;
+            var acrylicSpec = WindowSurfaceSpec.Resolve(EffectiveBackdropKind.Acrylic, dark: true);
+
+            Checks["dualSurfaceShellAlphaMatch"] = shellBrush is not null && Math.Abs(shellBrush.Color.A - acrylicSpec.ShellVeil.A) <= 1;
+            Checks["dualSurfaceWorkspaceAlphaMatch"] = wsBrush is not null && Math.Abs(wsBrush.Color.A - acrylicSpec.WorkspaceOverlay.A) <= 1;
+            Checks["dualSurfaceBorderAlphaMatch"] = wsBorderBrush is not null && Math.Abs(wsBorderBrush.Color.A - acrylicSpec.WorkspaceBorder.A) <= 1;
+            Checks["dualSurfaceExpandedPaneTransparent"] = expandedPaneBrush is not null && expandedPaneBrush.Color.A == 0;
+
+            var origSize = _window.AppWindow.Size;
+            _window.AppWindow.Resize(new Windows.Graphics.SizeInt32(600, 820));
+            for (var i = 0; i < 30; i++)
+            {
+                if (nav.DisplayMode == NavigationViewDisplayMode.Minimal) break;
+                await Task.Delay(30);
+            }
+            await Task.Delay(120);
+            var minDisplayMode = nav.DisplayMode.ToString();
+            var isPaneBefore = nav.IsPaneOpen;
+            var minRadius = (CornerRadius)nav.Resources["NavigationViewContentGridCornerRadius"];
+            var minBorder = (Thickness)nav.Resources["NavigationViewContentGridBorderThickness"];
+            if (nav.IsPaneOpen) nav.IsPaneOpen = false;
+            nav.IsPaneOpen = true;
+            await Task.Delay(120);
+            var isPaneAfter = nav.IsPaneOpen;
+            var splitView = FindDescendant<SplitView>(nav);
+            var drawerBrushOpen = nav.Resources["NavigationViewDefaultPaneBackground"] as SolidColorBrush;
+            var splitPaneBgOpen = (splitView?.PaneBackground as SolidColorBrush)?.Color;
+            nav.IsPaneOpen = false;
+            await Task.Delay(80);
+            _window.AppWindow.Resize(origSize);
+            for (var i = 0; i < 30; i++)
+            {
+                if (nav.DisplayMode != NavigationViewDisplayMode.Minimal) break;
+                await Task.Delay(30);
+            }
+            await Task.Delay(120);
+            var expRadius = (CornerRadius)nav.Resources["NavigationViewContentGridCornerRadius"];
+            var drawerBrushClosed = nav.Resources["NavigationViewDefaultPaneBackground"] as SolidColorBrush;
+            var splitPaneBgClosed = (splitView?.PaneBackground as SolidColorBrush)?.Color;
+
+            PaletteSnapshots.Add(new
+            {
+                theme = "probe-dual-surface",
+                shell = shellBrush is not null ? ColorText(shellBrush.Color) : "null",
+                ws = wsBrush is not null ? ColorText(wsBrush.Color) : "null",
+                border = wsBorderBrush is not null ? ColorText(wsBorderBrush.Color) : "null",
+                minDisplayMode,
+                isPaneBefore,
+                isPaneAfter,
+                drawerOpen = drawerBrushOpen is not null ? ColorText(drawerBrushOpen.Color) : "null",
+                splitPaneBgOpen = splitPaneBgOpen.HasValue ? ColorText(splitPaneBgOpen.Value) : "null",
+                splitPaneBgClosed = splitPaneBgClosed.HasValue ? ColorText(splitPaneBgClosed.Value) : "null",
+                drawerClosed = drawerBrushClosed is not null ? ColorText(drawerBrushClosed.Color) : "null"
+            });
+
+            Checks["minimalModeRemovesLeftNotchAndBorder"] = minRadius == new CornerRadius(0) && Math.Abs(minBorder.Left) < 0.1;
+            Checks["minimalOverlayPaneReadable"] = splitPaneBgOpen.HasValue && splitPaneBgOpen.Value.A >= 240;
+            Checks["expandedModeRestoresCornerAndTransparentPane"] = expRadius == new CornerRadius(8, 0, 0, 0) &&
+                drawerBrushClosed is not null && drawerBrushClosed.Color.A == 0 &&
+                (!splitPaneBgClosed.HasValue || splitPaneBgClosed.Value.A == 0);
+
+            _window.Vm.NavigateTo("settings");
+            for (var w = 0; w < 40; w++)
+            {
+                if (frame.Content?.GetType().Name == "SettingsPage") break;
+                await Task.Delay(30);
+            }
+            await Task.Delay(250);
+            var settingsDep2 = (DependencyObject)frame.Content!;
+            var settingsBorders = FindAll<Border>(settingsDep2).ToArray();
+            Checks["settingsFivePreviewTilesPresent"] =
+                settingsBorders.Any(b => b.Name == "PreviewTileAuto") &&
+                settingsBorders.Any(b => b.Name == "PreviewTileSolid") &&
+                settingsBorders.Any(b => b.Name == "PreviewTileAcrylic") &&
+                settingsBorders.Any(b => b.Name == "PreviewTileAero") &&
+                settingsBorders.Any(b => b.Name == "PreviewTileHalftone");
+
+            // Halftone 切换 + 尺寸缩放稳定性回归验证
+            _window.Vm.SettingsVm.SelectedBackdropStyle = "halftone";
+            await Task.Delay(350);
+            _window.AppWindow.Resize(new Windows.Graphics.SizeInt32(900, 700));
+            await Task.Delay(200);
+            _window.AppWindow.Resize(origSize);
+            await Task.Delay(200);
+            _window.Vm.SettingsVm.SelectedBackdropStyle = "acrylic";
+            await Task.Delay(380);
+            await WaitTransitionsSettledAsync("dual-restore-acrylic");
+
+            if (captureSnapshots)
+            {
+                await Microsoft.UI.Xaml.Hosting.ElementCompositionPreview.GetElementVisual(root).Compositor.RequestCommitAsync();
+                await CaptureXamlPngAsync(root, $"{outputPrefix}-dark-acrylic-settings.png");
+            }
+
+            _window.Vm.SettingsVm.OpenCategory("engine");
+            await Task.Delay(220);
+            root.UpdateLayout();
+            var settingsToggles = FindAll<ToggleSwitch>(settingsDep2).ToArray();
+            Checks["settingsAutoUpdateTogglesPresent"] =
+                settingsToggles.Any(t => t.Name == "AutoCheckUpdatesToggle") &&
+                settingsToggles.Any(t => t.Name == "AutoUpdateEngineToggle");
+
+            if (captureSnapshots)
+            {
+                await Microsoft.UI.Xaml.Hosting.ElementCompositionPreview.GetElementVisual(root).Compositor.RequestCommitAsync();
+                await CaptureXamlPngAsync(root, $"{outputPrefix}-dark-acrylic-settings-engine.png");
+            }
+            _window.Vm.SettingsVm.GoBackToRoot();
+            await Task.Delay(120);
+        });
+
         // 8. 静置 1.5s 空闲状态占用检查（无动画、无过渡、低 CPU）
         await WaitTransitionsSettledAsync("before-idle");
         await Phase("idle-1500ms", () => Task.Delay(1500), observeQueue: false);

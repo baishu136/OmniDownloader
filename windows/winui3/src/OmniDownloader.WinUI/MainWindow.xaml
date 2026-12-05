@@ -133,16 +133,13 @@
                 ExpandedModeThresholdWidth="940"
                 DisplayModeChanged="MainNavView_DisplayModeChanged"
                 SelectionChanged="MainNavView_SelectionChanged"
+                PaneOpening="MainNavView_PaneOpening"
                 PaneOpened="MainNavView_PaneStateChanged"
                 PaneClosed="MainNavView_PaneStateChanged">
                 <NavigationView.Resources>
                     <ResourceDictionary>
-                        <!-- 消除 NavigationView 默认分界线、1px 透明带与左上角圆角缺口，确保标题栏/导航栏/内容区连续融为一体 -->
+                        <!-- 框架连续；内容区圆角与内部边界由窗口级双区域色板统一提供。 -->
                         <Thickness x:Key="NavigationViewBorderThickness">0</Thickness>
-                        <Thickness x:Key="NavigationViewContentGridBorderThickness">0</Thickness>
-                        <Thickness x:Key="NavigationViewMinimalContentGridBorderThickness">0</Thickness>
-                        <Thickness x:Key="TopNavigationViewContentGridBorderThickness">0</Thickness>
-                        <CornerRadius x:Key="NavigationViewContentGridCornerRadius">0</CornerRadius>
                         <Thickness x:Key="NavigationViewContentMargin">0</Thickness>
                         <Thickness x:Key="NavigationViewMinimalContentMargin">0</Thickness>
                         <Thickness x:Key="NavigationViewPaneContentGridMargin">0</Thickness>
@@ -167,6 +164,12 @@
                             </ResourceDictionary>
                             <ResourceDictionary x:Key="HighContrast">
                                 <SolidColorBrush x:Key="NavigationViewSelectionIndicatorForeground" Color="Transparent" />
+                                <SolidColorBrush x:Key="NavigationViewItemSeparatorForeground" Color="Transparent" />
+                                <SolidColorBrush x:Key="NavigationViewContentBackground" Color="{ThemeResource SystemColorWindowColor}" />
+                                <SolidColorBrush x:Key="NavigationViewExpandedPaneBackground" Color="{ThemeResource SystemColorWindowColor}" />
+                                <SolidColorBrush x:Key="NavigationViewTopPaneBackground" Color="{ThemeResource SystemColorWindowColor}" />
+                                <SolidColorBrush x:Key="NavigationViewDefaultPaneBackground" Color="{ThemeResource SystemColorWindowColor}" />
+                                <SolidColorBrush x:Key="NavigationViewContentGridBorderBrush" Color="{ThemeResource SystemColorWindowTextColor}" />
                             </ResourceDictionary>
                         </ResourceDictionary.ThemeDictionaries>
                     </ResourceDictionary>

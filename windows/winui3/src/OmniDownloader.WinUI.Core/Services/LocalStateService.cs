@@ -54,6 +54,10 @@ public sealed class LocalClientState
     public List<CustomComponentEntry> CustomComponents { get; set; } = new();
     public string BatchRawInputDraft { get; set; } = string.Empty;
     public List<string> BatchDraftLinks { get; set; } = new();
+    public bool AutoCheckAppUpdates { get; set; } = true;
+    public bool AutoUpdateEngine { get; set; } = true;
+    public string LastAppUpdateCheckUtc { get; set; } = string.Empty;
+    public string LastEngineUpdateCheckUtc { get; set; } = string.Empty;
 }
 
 public sealed class LocalStateService : IDisposable

@@ -100,8 +100,9 @@ class YtDlpEngine:
         if get_ffmpeg_path(): opts['ffmpeg_location'] = get_ffmpeg_path()
         if proxy_url: opts['proxy'] = proxy_url.strip()
         if extra_headers: opts['http_headers'] = extra_headers
-        runtime = Path(__file__).resolve().parents[1] / 'bin' / 'deno.exe'
-        if runtime.is_file(): opts['js_runtimes'] = {'deno': {'path': str(runtime)}}
+        from engine.engine_override import resolve_deno_path
+        runtime = resolve_deno_path(Path(__file__).resolve().parents[1])
+        if runtime is not None: opts['js_runtimes'] = {'deno': {'path': str(runtime)}}
         return opts
 
     @staticmethod

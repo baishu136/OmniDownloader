@@ -442,19 +442,26 @@ public static class GlassScene
                 if(_sources.Count==0&&!_loadingWallpaper&&!_wallpaperAttempted)_=LoadWallpaper();
                 if(_hasRenderedFrame&&_loadingWallpaper)return;
             }
-            var pixelWidth=(int)Math.Ceiling(width*scale);var pixelHeight=(int)Math.Ceiling(height*scale);
-            var compositor=ElementCompositionPreview.GetElementVisual(_root).Compositor;
-            if(_graphics is null)
+            var pixelWidth = Math.Max(1, (int)Math.Ceiling(width * scale));
+            var pixelHeight = Math.Max(1, (int)Math.Ceiling(height * scale));
+            var compositor = ElementCompositionPreview.GetElementVisual(_root).Compositor;
+            if (_graphics is null)
             {
-                _graphics=CanvasComposition.CreateCompositionGraphicsDevice(compositor,DesktopBackgroundSource.Device);
-                _shader=new PixelShaderEffect(ShaderCode){Source1Mapping=SamplerCoordinateMapping.Unknown};
-                _sprite=compositor.CreateSpriteVisual();_brush=compositor.CreateSurfaceBrush();_brush.Stretch=CompositionStretch.Fill;_sprite.Brush=_brush;
-                ElementCompositionPreview.SetElementChildVisual(_host,_sprite);
+                _graphics = CanvasComposition.CreateCompositionGraphicsDevice(compositor, DesktopBackgroundSource.Device);
+                _shader = new PixelShaderEffect(ShaderCode) { Source1Mapping = SamplerCoordinateMapping.Unknown };
+                _sprite = compositor.CreateSpriteVisual(); _brush = compositor.CreateSurfaceBrush(); _brush.Stretch = CompositionStretch.Fill; _sprite.Brush = _brush;
+                ElementCompositionPreview.SetElementChildVisual(_host, _sprite);
             }
-            if(_output is null||_pixelWidth!=pixelWidth||_pixelHeight!=pixelHeight)
+            if (_output is null || _pixelWidth != pixelWidth || _pixelHeight != pixelHeight)
             {
-                _output?.Dispose();_output=_graphics.CreateDrawingSurface(new Size(pixelWidth,pixelHeight),DirectXPixelFormat.B8G8R8A8UIntNormalized,DirectXAlphaMode.Premultiplied);
-                _brush!.Surface=_output;_pixelWidth=pixelWidth;_pixelHeight=pixelHeight;
+                // 先创建并绑定新绘制面再释放旧实例，防止缩放高频重建时 Composition 引用已释放句柄导致 RO_E_CLOSED / 0xC0000409
+                var previousOutput = _output;
+                var nextOutput = _graphics.CreateDrawingSurface(new Size(pixelWidth, pixelHeight), DirectXPixelFormat.B8G8R8A8UIntNormalized, DirectXAlphaMode.Premultiplied);
+                _brush!.Surface = nextOutput;
+                _output = nextOutput;
+                _pixelWidth = pixelWidth;
+                _pixelHeight = pixelHeight;
+                previousOutput?.Dispose();
             }
             _sprite!.Size=new((float)width,(float)height);
             var client=DesktopBackgroundSource.ClientBounds(_handle);

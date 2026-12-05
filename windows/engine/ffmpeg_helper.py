@@ -18,12 +18,19 @@ cancel_context = ContextVar("omni_ffmpeg_cancel", default=None)
 def get_ffmpeg_path() -> Optional[str]:
     """
     智能解析 FFmpeg 二进制路径：
-    1. 优先检查打包运行时目录或应用根目录的 bin/ffmpeg.exe
+    1. 优先检查引擎可写覆盖目录、打包运行时目录或应用根目录的 bin/ffmpeg.exe
     2. 检查 Python imageio_ffmpeg 自带的二进制
     3. 检查系统环境变量 PATH 中的 ffmpeg
     """
     # 兼容 PyInstaller 打包模式
     candidate_dirs = []
+    try:
+        from engine.engine_override import get_override_bin_dir
+        override_ffmpeg = get_override_bin_dir() / "ffmpeg.exe"
+        if override_ffmpeg.exists():
+            return str(override_ffmpeg.resolve())
+    except Exception:
+        pass
     if getattr(sys, 'frozen', False):
         if hasattr(sys, '_MEIPASS'):
             candidate_dirs.append(Path(sys._MEIPASS))

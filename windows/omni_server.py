@@ -35,6 +35,11 @@ CURRENT_DIR = Path(__file__).parent.resolve()
 if str(CURRENT_DIR) not in sys.path:
     sys.path.insert(0, str(CURRENT_DIR))
 
+from engine.engine_override import activate_engine_override, verify_override_or_rollback
+
+activate_engine_override()
+verify_override_or_rollback()
+
 from core.models import VideoMetadata, DownloadTask, DownloadType, AudioFormat, TaskStatus, QualitySelection
 from core.config import config
 from core.task_manager import task_manager
@@ -364,13 +369,12 @@ def _extract_local_task_thumb_bytes(task_id: str) -> tuple[bytes, str] | None:
         except Exception:
             return None
     if suffix in ('.mp4', '.mkv', '.webm', '.mov', '.m4v', '.flv', '.ts'):
-        import shutil, subprocess
-        ffmpeg_bin = CURRENT_DIR / 'bin' / 'ffmpeg.exe'
-        if not ffmpeg_bin.is_file():
-            found = shutil.which('ffmpeg')
-            if not found:
-                return None
-            ffmpeg_bin = Path(found)
+        import subprocess
+        from engine.ffmpeg_helper import get_ffmpeg_path
+        resolved_ffmpeg = get_ffmpeg_path()
+        if not resolved_ffmpeg:
+            return None
+        ffmpeg_bin = Path(resolved_ffmpeg)
         try:
             from engine.gpu_accel import resolve_hwaccel_decode_args
             hw_args = resolve_hwaccel_decode_args(str(ffmpeg_bin))
@@ -1626,24 +1630,78 @@ async def get_platform_catalog():
     return {"version": VERSION, "extractors": await asyncio.to_thread(extractor_catalog)}
 
 
+def _has_active_downloads_or_batches() -> bool:
+    active_statuses = (TaskStatus.PENDING, TaskStatus.DOWNLOADING, TaskStatus.PROCESSING, TaskStatus.WAITING_FOR_AUTH)
+    if any(t.status in active_statuses for t in list(task_manager.tasks.values())):
+        return True
+    return bool(batch_manager.workers)
+
+
 @app.get("/api/updates")
-async def get_application_update():
+async def get_application_update(target: str = "web", current_version: Optional[str] = None, force: bool = False):
     from engine.service_features import check_update
+    clean_target = "winui" if str(target or "").strip().lower() == "winui" else "web"
     try:
-        return await asyncio.to_thread(check_update)
+        return await asyncio.to_thread(
+            check_update,
+            target=clean_target,
+            current_version=current_version,
+            proxy_url=config.proxy_url,
+            force=bool(force),
+        )
     except Exception:
         raise HTTPException(status_code=503, detail="暂时无法检查应用更新")
 
 
 @app.get("/api/engine/diagnostics")
 async def engine_diagnostics():
-    import platform, importlib.metadata
+    import platform
+    from engine.engine_override import get_installed_package_version, get_override_status, resolve_deno_path
     from engine.ffmpeg_helper import get_ffmpeg_path
     from engine.gpu_accel import get_gpu_status
-    return {"python": platform.python_version(), "ytDlp": importlib.metadata.version("yt-dlp"),
-            "ejs": importlib.metadata.version("yt-dlp-ejs"), "ffmpegAvailable": bool(get_ffmpeg_path()),
-            "denoAvailable": (CURRENT_DIR / "bin" / "deno.exe").is_file(),
+    override = get_override_status()
+    return {"python": platform.python_version(), "ytDlp": get_installed_package_version("yt-dlp"),
+            "ejs": get_installed_package_version("yt-dlp-ejs"), "ffmpegAvailable": bool(get_ffmpeg_path()),
+            "denoAvailable": resolve_deno_path(CURRENT_DIR) is not None,
+            "engineOverrideVersion": override["activeVersion"],
+            "engineOverrideStatus": override["activeStatus"],
+            "stagedEngineVersion": override["stagedVersion"],
             "gpu": await asyncio.to_thread(get_gpu_status)}
+
+
+@app.get("/api/engine/updates")
+async def get_engine_updates(force: bool = False):
+    from engine.engine_updater import check_engine_updates
+    try:
+        return await asyncio.to_thread(
+            check_engine_updates,
+            proxy_url=config.proxy_url,
+            force=bool(force),
+            has_active_tasks=_has_active_downloads_or_batches(),
+        )
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail=f"暂时无法检查下载引擎更新: {exc}")
+
+
+@app.post("/api/engine/updates/apply")
+async def apply_engine_updates(request: Request):
+    require_local_session_action(request)
+    from engine.engine_updater import apply_engine_update
+    try:
+        return await asyncio.to_thread(
+            apply_engine_update,
+            proxy_url=config.proxy_url,
+            check_active_fn=_has_active_downloads_or_batches,
+        )
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"下载引擎更新失败: {exc}")
+
+
+@app.post("/api/engine/updates/rollback")
+async def rollback_engine_updates(request: Request):
+    require_local_session_action(request)
+    from engine.engine_updater import rollback_engine_override
+    return await asyncio.to_thread(rollback_engine_override)
 
 
 class BrowserAssistRequest(BaseModel):

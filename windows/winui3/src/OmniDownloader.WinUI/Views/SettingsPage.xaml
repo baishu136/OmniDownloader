@@ -89,6 +89,8 @@
                                     <ComboBoxItem locui:Localized.Content="原生默认 (Default)" Tag="auto" />
                                     <ComboBoxItem locui:Localized.Content="纯色 (Solid)" Tag="solid" />
                                     <ComboBoxItem locui:Localized.Content="磨砂玻璃 (Frosted Glass)" Tag="acrylic" />
+                                    <ComboBoxItem locui:Localized.Content="液态玻璃 (Liquid Glass)" Tag="aero" />
+                                    <ComboBoxItem locui:Localized.Content="黑白半调 (Monochrome Halftone)" Tag="halftone" />
                                 </ComboBox>
                             </Grid>
 
@@ -124,7 +126,39 @@
                                         </StackPanel>
                                     </Border>
                                 </Button>
+                                <Button Padding="0" Background="Transparent" BorderThickness="0" Tag="aero" Click="BackdropPreviewCard_Click">
+                                    <Border x:Name="PreviewTileAero" Width="132" Style="{StaticResource OmniCardInnerBorderStyle}" Padding="8,7" BorderThickness="1.5">
+                                        <StackPanel Spacing="6">
+                                            <Border Height="32" CornerRadius="4" BorderThickness="1" BorderBrush="{ThemeResource OmniCardHoverBorderBrush}" Background="{ThemeResource OmniShellSurfaceBrush}">
+                                                <Border Margin="5" CornerRadius="3" BorderThickness="1,1,0,0" BorderBrush="{ThemeResource OmniWorkspaceBorderBrush}" Background="{ThemeResource OmniWorkspaceSurfaceBrush}" />
+                                            </Border>
+                                            <TextBlock locui:Localized.Text="液态玻璃" Style="{StaticResource CaptionTextBlockStyle}" HorizontalAlignment="Center" />
+                                        </StackPanel>
+                                    </Border>
+                                </Button>
+                                <Button Padding="0" Background="Transparent" BorderThickness="0" Tag="halftone" Click="BackdropPreviewCard_Click">
+                                    <Border x:Name="PreviewTileHalftone" Width="132" Style="{StaticResource OmniCardInnerBorderStyle}" Padding="8,7" BorderThickness="1.5">
+                                        <StackPanel Spacing="6">
+                                            <Border Height="32" CornerRadius="4" BorderThickness="1" BorderBrush="{ThemeResource OmniCardBorderBrush}" Background="{ThemeResource OmniShellSurfaceBrush}">
+                                                <Border Margin="5" CornerRadius="3" Background="{ThemeResource OmniWorkspaceSurfaceBrush}">
+                                                    <FontIcon Glyph="&#xE790;" FontSize="12" HorizontalAlignment="Center" VerticalAlignment="Center" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                                </Border>
+                                            </Border>
+                                            <TextBlock locui:Localized.Text="黑白半调" Style="{StaticResource CaptionTextBlockStyle}" HorizontalAlignment="Center" />
+                                        </StackPanel>
+                                    </Border>
+                                </Button>
                             </controls:WrapPanel>
+                            <StackPanel Margin="32,0,0,0" Spacing="4" Visibility="{x:Bind Vm.HalftoneCaptureVisibility, Mode=OneWay}">
+                                <ToggleSwitch
+                                    locui:Localized.Header="允许实时黑白半调采样"
+                                    IsOn="{x:Bind Vm.HalftoneCaptureAuthorized, Mode=TwoWay}" />
+                                <TextBlock
+                                    locui:Localized.Text="用于将窗口背后的内容实时转换为黑白半调，不直接显示原始背景，仅本地 GPU 处理，不保存或上传。保留系统提示，离开半调或隐藏全部窗口时停止；采集期间本应用不出现在其他录屏中。"
+                                    Style="{StaticResource CaptionTextBlockStyle}"
+                                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                    TextWrapping="WrapWholeWords" />
+                            </StackPanel>
                         </StackPanel>
                     </Border>
 
@@ -702,6 +736,26 @@
                             Toggled="AutoStartToggle_Toggled" />
                     </controls:OmniSettingsCard>
                     <controls:OmniSettingsCard
+                        locui:Localized.Title="启动时自动检测并下载应用更新"
+                        locui:Localized.Description="定期检测 GitHub Releases 新版本并在后台校验下载，确认空闲后重启替换"
+                        Glyph="&#xE896;">
+                        <ToggleSwitch
+                            x:Name="AutoCheckUpdatesToggle"
+                            locui:Localized.OffContent="关闭"
+                            locui:Localized.OnContent="开启"
+                            IsOn="{x:Bind Vm.AutoCheckAppUpdates, Mode=TwoWay}" />
+                    </controls:OmniSettingsCard>
+                    <controls:OmniSettingsCard
+                        locui:Localized.Title="自动更新下载引擎 (yt-dlp)"
+                        locui:Localized.Description="空闲时自动检出新版解析引擎并校验覆盖升级，下载进行中自动延后重启"
+                        Glyph="&#xE777;">
+                        <ToggleSwitch
+                            x:Name="AutoUpdateEngineToggle"
+                            locui:Localized.OffContent="关闭"
+                            locui:Localized.OnContent="开启"
+                            IsOn="{x:Bind Vm.AutoUpdateEngine, Mode=TwoWay}" />
+                    </controls:OmniSettingsCard>
+                    <controls:OmniSettingsCard
                         locui:Localized.Title="核心下载引擎运行状态"
                         Description="{x:Bind Vm.EngineStatusSummary, Mode=OneWay}"
                         Glyph="&#xE950;">
@@ -714,18 +768,47 @@
                         <StackPanel Spacing="8">
                             <TextBlock locui:Localized.Text="核心引擎维护与版本更新" Style="{StaticResource BodyStrongTextBlockStyle}" />
                             <TextBlock
+                                Text="{x:Bind Vm.EngineUpdateStatusText, Mode=OneWay}"
+                                Visibility="{x:Bind Vm.EngineUpdateStatusText, Mode=OneWay, Converter={StaticResource StrToVis}}"
+                                Style="{StaticResource CaptionTextBlockStyle}"
+                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                TextWrapping="WrapWholeWords" />
+                            <TextBlock
                                 Text="{x:Bind Vm.UpdateStatusText, Mode=OneWay}"
                                 Visibility="{x:Bind Vm.UpdateStatusText, Mode=OneWay, Converter={StaticResource StrToVis}}"
                                 Style="{StaticResource CaptionTextBlockStyle}"
                                 Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                                 TextWrapping="WrapWholeWords" />
+                            <ProgressBar
+                                Minimum="0"
+                                Maximum="100"
+                                Value="{x:Bind Vm.AppUpdateDownloadProgress, Mode=OneWay}"
+                                locui:Motion.Reveal="{x:Bind Vm.IsDownloadingAppUpdate, Mode=OneWay}" />
                             <controls:WrapPanel HorizontalSpacing="8" VerticalSpacing="8">
                                 <Button locui:Localized.Content="重新启动核心引擎" Style="{StaticResource AccentButtonStyle}" locui:Motion.PressFeedback="True" Command="{x:Bind Vm.ReconnectCoreEngineCommand}" />
                                 <Button locui:Localized.Content="探测引擎组件状态" Command="{x:Bind Vm.CheckEngineDiagnosticsCommand}" />
+                                <Button locui:Localized.Content="更新下载引擎" Command="{x:Bind Vm.CheckAndUpdateEngineCommand}" />
+                                <Button
+                                    locui:Localized.Content="恢复内置引擎"
+                                    locui:Motion.Reveal="{x:Bind Vm.HasEngineOverride, Mode=OneWay}"
+                                    Command="{x:Bind Vm.RollbackEngineUpdateCommand}" />
                                 <Button locui:Localized.Content="检查应用更新" Command="{x:Bind Vm.CheckUpdateCommand}" />
                                 <Button
                                     locui:Localized.Content="下载更新包"
                                     Style="{StaticResource AccentButtonStyle}"
+                                    locui:Motion.Reveal="{x:Bind Vm.CanDownloadAppUpdate, Mode=OneWay}"
+                                    Command="{x:Bind Vm.DownloadAndStageUpdateCommand}" />
+                                <Button
+                                    locui:Localized.Content="取消下载"
+                                    locui:Motion.Reveal="{x:Bind Vm.IsDownloadingAppUpdate, Mode=OneWay}"
+                                    Command="{x:Bind Vm.CancelAppUpdateDownloadCommand}" />
+                                <Button
+                                    locui:Localized.Content="立即重启安装更新"
+                                    Style="{StaticResource AccentButtonStyle}"
+                                    locui:Motion.Reveal="{x:Bind Vm.HasStagedAppUpdate, Mode=OneWay}"
+                                    Command="{x:Bind Vm.ApplyDownloadedAppUpdateCommand}" />
+                                <Button
+                                    locui:Localized.Content="打开发布页"
                                     locui:Motion.Reveal="{x:Bind Vm.HasUpdateUrl, Mode=OneWay}"
                                     Command="{x:Bind Vm.OpenUpdateDownloadUrlCommand}" />
                             </controls:WrapPanel>
@@ -740,7 +823,7 @@
                             <StackPanel Orientation="Horizontal" Spacing="10">
                                 <TextBlock Text="OmniDownloader" Style="{StaticResource OmniPageTitleStyle}" />
                                 <Border Style="{StaticResource OmniTagBorderStyle}" VerticalAlignment="Center">
-                                    <TextBlock Text="v1.7.65 · WinUI 3" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" />
+                                    <TextBlock Text="{x:Bind Vm.CurrentAppVersionBadge, Mode=OneWay}" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" />
                                 </Border>
                             </StackPanel>
                             <TextBlock

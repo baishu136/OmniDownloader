@@ -25,6 +25,11 @@ CURRENT_DIR = Path(__file__).parent.resolve()
 if str(CURRENT_DIR) not in sys.path:
     sys.path.insert(0, str(CURRENT_DIR))
 
+from engine.engine_override import activate_engine_override, verify_override_or_rollback
+
+activate_engine_override()
+verify_override_or_rollback()
+
 from omni_server import app
 
 

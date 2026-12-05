@@ -177,15 +177,9 @@ public static class BackdropStyleLogic
         };
 
     /// <summary>
-    /// 规范化设置界面当前公开可见的背景风格（隐藏液态玻璃与黑白半调入口时回退到原生默认）
+    /// 规范化已有材质标识，保留液态玻璃、半调及纯色兼容选项。
     /// </summary>
-    public static string NormalizeVisibleStyle(string? style) =>
-        NormalizeStyle(style) switch
-        {
-            SolidKey => SolidKey,
-            AcrylicKey => AcrylicKey,
-            _ => AutoKey
-        };
+    public static string NormalizeVisibleStyle(string? style) => NormalizeStyle(style);
 
     public static EffectiveBackdropKind ResolveEffectiveKind(
         string? requestedStyle,

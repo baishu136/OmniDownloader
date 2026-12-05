@@ -43,6 +43,7 @@ public sealed partial class MainWindow : Window
     private WindowMoveSession? _moveSession;
     private bool _allowNoticeClose;
     private long _noticeVisibilityToken;
+    private long _navPaneOpenToken;
     private bool _startupPlayed;
     private bool _miniLaunchRestored;
     private SplashTransition? _splash;
@@ -151,6 +152,7 @@ public sealed partial class MainWindow : Window
         Vm.NavigationRequested += Vm_NavigationRequested;
         Vm.OnboardingRequested += (_, _) => _ = ShowOnboardingDialogAsync();
         Vm.ExpandMainTasksRequested += (_, _) => ExpandFromMiniModeToTasks();
+        Vm.ApplicationRestartRequested += (_, _) => _ = PerformFullExitAsync();
         Vm.PropertyChanged += NoticeStateChanged;
         _noticeVisibilityToken = GlobalNotice.RegisterPropertyChangedCallback(UIElement.VisibilityProperty, (_, _) =>
         {
@@ -158,6 +160,13 @@ public sealed partial class MainWindow : Window
             _allowNoticeClose = true;
             try { GlobalNotice.IsOpen = false; }
             finally { _allowNoticeClose = false; }
+        });
+        _navPaneOpenToken = MainNavView.RegisterPropertyChangedCallback(NavigationView.IsPaneOpenProperty, (_, _) =>
+        {
+            if (!_isClosed)
+            {
+                NativeShellHelper.RefreshMainWindowNavigationSurfaces(this, MainNavView);
+            }
         });
         AppWindow.Closing += AppWindow_Closing;
         AppWindow.Changed += AppWindow_Changed;
@@ -225,6 +234,9 @@ public sealed partial class MainWindow : Window
         // 先让首帧窗口完成绘制，再立即异步连接本地无头核心引擎
         DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Normal, () =>
         {
+#if PERFORMANCE_PROBE
+            if (!string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("OMNI_UI_QA_OUTPUT"))) return;
+#endif
             if (!_isClosed) _ = Vm.InitializeAsync();
         });
     }
@@ -424,6 +436,7 @@ public sealed partial class MainWindow : Window
         AppServices.Current.RemoveWindowVisibility(this);
         Vm.PropertyChanged -= NoticeStateChanged;
         GlobalNotice.UnregisterPropertyChangedCallback(UIElement.VisibilityProperty, _noticeVisibilityToken);
+        MainNavView.UnregisterPropertyChangedCallback(NavigationView.IsPaneOpenProperty, _navPaneOpenToken);
         AppWindow.Changed -= AppWindow_Changed;
         MainNavView.LayoutUpdated -= MainNavView_InitialLayoutUpdated;
         AppServices.Current.Loc.LanguageChanged -= OnWindowLanguageChanged;
@@ -626,10 +639,21 @@ public sealed partial class MainWindow : Window
         ContentFrame.Padding = args.DisplayMode == NavigationViewDisplayMode.Minimal
             ? new Thickness(0, 42, 0, 0)
             : new Thickness(0);
+        NativeShellHelper.RefreshMainWindowNavigationSurfaces(this, sender);
         ScheduleNavPillUpdate(animate: false);
     }
 
-    private void MainNavView_PaneStateChanged(NavigationView sender, object args) => ScheduleNavPillUpdate(animate: false);
+    private void MainNavView_PaneOpening(NavigationView sender, object args)
+    {
+        // 在抽屉滑出动画开始前立即同步不透明可读底色，避免首帧透明渗透工作区内容
+        NativeShellHelper.RefreshMainWindowNavigationSurfaces(this, sender, overlayOpenOverride: true);
+    }
+
+    private void MainNavView_PaneStateChanged(NavigationView sender, object args)
+    {
+        NativeShellHelper.RefreshMainWindowNavigationSurfaces(this, sender);
+        ScheduleNavPillUpdate(animate: false);
+    }
 
     private void Vm_NavigationRequested(object? sender, (string PageKey, string? SettingsCategory) e)
     {

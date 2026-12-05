@@ -245,23 +245,23 @@ public sealed class BackdropAndRulesTests
     }
 
     [Fact]
-    public void VisibleBackdropModes_HideLiquidGlassAndHalftoneWhileKeepingCoreCompatibility()
+    public void VisibleBackdropModes_PreserveGlassAndHalftoneWithLegacyCompatibility()
     {
         Assert.Equal(BackdropStyleLogic.AutoKey, BackdropStyleLogic.NormalizeVisibleStyle("auto"));
         Assert.Equal(BackdropStyleLogic.SolidKey, BackdropStyleLogic.NormalizeVisibleStyle("solid"));
         Assert.Equal(BackdropStyleLogic.AcrylicKey, BackdropStyleLogic.NormalizeVisibleStyle("acrylic"));
-        Assert.Equal(BackdropStyleLogic.AutoKey, BackdropStyleLogic.NormalizeVisibleStyle("aero"));
-        Assert.Equal(BackdropStyleLogic.AutoKey, BackdropStyleLogic.NormalizeVisibleStyle("halftone"));
-        Assert.Equal(BackdropStyleLogic.AutoKey, BackdropStyleLogic.NormalizeVisibleStyle("halftone_color"));
+        Assert.Equal(BackdropStyleLogic.AeroKey, BackdropStyleLogic.NormalizeVisibleStyle("aero"));
+        Assert.Equal(BackdropStyleLogic.MonochromeHalftoneKey, BackdropStyleLogic.NormalizeVisibleStyle("halftone"));
+        Assert.Equal(BackdropStyleLogic.MonochromeHalftoneKey, BackdropStyleLogic.NormalizeVisibleStyle("halftone_color"));
 
-        // 设置页 XAML 中已隐藏液态玻璃、黑白半调及半调采样权限入口
+        // 普通设置页应保留真实材质选择及已有的采样授权入口。
         var xamlPath = Path.GetFullPath(Path.Combine(
             AppContext.BaseDirectory,
             "..", "..", "..", "..", "..",
             "src", "OmniDownloader.WinUI", "Views", "SettingsPage.xaml"));
         var xaml = File.ReadAllText(xamlPath);
-        Assert.DoesNotContain("Tag=\"aero\"", xaml);
-        Assert.DoesNotContain("Tag=\"halftone\"", xaml);
-        Assert.DoesNotContain("HalftoneCaptureAuthorized", xaml);
+        Assert.Contains("Tag=\"aero\"", xaml);
+        Assert.Contains("Tag=\"halftone\"", xaml);
+        Assert.Contains("HalftoneCaptureAuthorized", xaml);
     }
 }

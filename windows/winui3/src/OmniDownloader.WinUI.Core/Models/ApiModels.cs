@@ -1011,6 +1011,15 @@ public sealed class EngineDiagnostics
     [JsonPropertyName("denoAvailable")]
     public bool DenoAvailable { get; set; }
 
+    [JsonPropertyName("engineOverrideVersion")]
+    public string EngineOverrideVersion { get; set; } = string.Empty;
+
+    [JsonPropertyName("engineOverrideStatus")]
+    public string EngineOverrideStatus { get; set; } = string.Empty;
+
+    [JsonPropertyName("stagedEngineVersion")]
+    public string StagedEngineVersion { get; set; } = string.Empty;
+
     [JsonPropertyName("gpu")]
     public GpuStatusInfo? Gpu { get; set; }
 }
@@ -1037,6 +1046,27 @@ public sealed class ReleaseUpdateInfo
 
     [JsonPropertyName("url")]
     public string Url { get; set; } = string.Empty;
+
+    [JsonPropertyName("assetName")]
+    public string AssetName { get; set; } = string.Empty;
+
+    [JsonPropertyName("size")]
+    public long Size { get; set; }
+
+    [JsonPropertyName("sha256Url")]
+    public string Sha256Url { get; set; } = string.Empty;
+
+    [JsonPropertyName("sha256")]
+    public string Sha256 { get; set; } = string.Empty;
+
+    [JsonPropertyName("releaseNotes")]
+    public string ReleaseNotes { get; set; } = string.Empty;
+
+    [JsonPropertyName("publishedAt")]
+    public string PublishedAt { get; set; } = string.Empty;
+
+    [JsonPropertyName("htmlUrl")]
+    public string HtmlUrl { get; set; } = string.Empty;
 }
 
 public sealed class UpdateCheckResponse
@@ -1046,6 +1076,84 @@ public sealed class UpdateCheckResponse
 
     [JsonPropertyName("update")]
     public ReleaseUpdateInfo? Update { get; set; }
+}
+
+/// <summary>
+/// 下载引擎更新检测响应，对应 /api/engine/updates
+/// </summary>
+public sealed class EngineUpdateCheckResponse
+{
+    [JsonPropertyName("currentYtDlp")]
+    public string CurrentYtDlp { get; set; } = string.Empty;
+
+    [JsonPropertyName("latestYtDlp")]
+    public string LatestYtDlp { get; set; } = string.Empty;
+
+    [JsonPropertyName("currentEjs")]
+    public string CurrentEjs { get; set; } = string.Empty;
+
+    [JsonPropertyName("latestEjs")]
+    public string LatestEjs { get; set; } = string.Empty;
+
+    [JsonPropertyName("ytDlpUpdateAvailable")]
+    public bool YtDlpUpdateAvailable { get; set; }
+
+    [JsonPropertyName("ejsUpdateAvailable")]
+    public bool EjsUpdateAvailable { get; set; }
+
+    [JsonPropertyName("updateAvailable")]
+    public bool UpdateAvailable { get; set; }
+
+    [JsonPropertyName("hasActiveTasks")]
+    public bool HasActiveTasks { get; set; }
+
+    [JsonPropertyName("isUpdating")]
+    public bool IsUpdating { get; set; }
+
+    [JsonPropertyName("activeOverrideVersion")]
+    public string ActiveOverrideVersion { get; set; } = string.Empty;
+
+    [JsonPropertyName("activeOverrideEjsVersion")]
+    public string ActiveOverrideEjsVersion { get; set; } = string.Empty;
+
+    [JsonPropertyName("stagedVersion")]
+    public string StagedVersion { get; set; } = string.Empty;
+
+    [JsonPropertyName("overrideStatus")]
+    public string OverrideStatus { get; set; } = string.Empty;
+
+    [JsonPropertyName("lastCheckedAt")]
+    public string LastCheckedAt { get; set; } = string.Empty;
+
+    [JsonPropertyName("lastError")]
+    public string LastError { get; set; } = string.Empty;
+}
+
+/// <summary>
+/// 下载引擎升级与回滚响应，对应 /api/engine/updates/apply 与 /api/engine/updates/rollback
+/// </summary>
+public sealed class EngineUpdateApplyResponse
+{
+    [JsonPropertyName("status")]
+    public string Status { get; set; } = string.Empty;
+
+    [JsonPropertyName("restartRequired")]
+    public bool RestartRequired { get; set; }
+
+    [JsonPropertyName("hasActiveTasks")]
+    public bool HasActiveTasks { get; set; }
+
+    [JsonPropertyName("ytDlp")]
+    public string YtDlp { get; set; } = string.Empty;
+
+    [JsonPropertyName("ejs")]
+    public string Ejs { get; set; } = string.Empty;
+
+    [JsonPropertyName("stagedVersion")]
+    public string StagedVersion { get; set; } = string.Empty;
+
+    [JsonPropertyName("activeOverrideVersion")]
+    public string ActiveOverrideVersion { get; set; } = string.Empty;
 }
 
 /// <summary>

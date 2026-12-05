@@ -452,8 +452,8 @@ internal sealed class DesktopBackgroundSource : IDisposable
             ProcessedFrames++;
             if(_needsInitialFrame&&!changed)InitialUnchangedFramesPresented++;
             changed|=_needsInitialFrame;
-            if(_disposed||_stopped||!changed){UnchangedFrames++;return;}
-            using(var copy=_previous!.CreateDrawingSession()){copy.Clear(Microsoft.UI.Colors.Transparent);copy.DrawImage(_current);}
+            if(_disposed||_stopped||version!=_captureVersion||!changed||_current is null||_previous is null||_blur is null){UnchangedFrames++;return;}
+            using(var copy=_previous.CreateDrawingSession()){copy.Clear(Microsoft.UI.Colors.Transparent);copy.DrawImage(_current);}
             // A cached effect does not observe writes into a mutable input
             // bitmap. Materialize the blur once per changed source frame;
             // all windows then sample this shared GPU target directly.

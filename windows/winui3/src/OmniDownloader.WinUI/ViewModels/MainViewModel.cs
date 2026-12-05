@@ -71,6 +71,10 @@ public sealed partial class MainViewModel : ObservableObject
             if (SetProperty(ref _activeTasksCount, value))
             {
                 OnPropertyChanged(nameof(ActiveTasksBadgeVisibility));
+                if (value == 0)
+                {
+                    _ = SettingsVm.TryFinishDeferredEngineRestartOnIdleAsync();
+                }
             }
         }
     }
@@ -95,10 +99,13 @@ public sealed partial class MainViewModel : ObservableObject
     public event EventHandler? OnboardingRequested;
     public event EventHandler<(string Title, string Message, bool IsWarning)>? TrayBalloonRequested;
     public event EventHandler? ExpandMainTasksRequested;
+    public event EventHandler? ApplicationRestartRequested;
 
     public void RequestOnboarding() => OnboardingRequested?.Invoke(this, EventArgs.Empty);
 
     public void RequestExpandMainTasks() => ExpandMainTasksRequested?.Invoke(this, EventArgs.Empty);
+
+    public void RequestAppRestartForUpdate() => ApplicationRestartRequested?.Invoke(this, EventArgs.Empty);
 
     public void ToggleLightDarkTheme(bool currentEffectiveDark)
     {
@@ -194,6 +201,37 @@ public sealed partial class MainViewModel : ObservableObject
         });
     }
 
+    public Task RunOnUiAsync(Func<Task> action)
+    {
+        if (_isShuttingDown) return Task.CompletedTask;
+        var dispatcher = _dispatcher;
+        if (dispatcher is null) return Task.CompletedTask;
+
+        var tcs = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        async void Execute()
+        {
+            if (_isShuttingDown)
+            {
+                tcs.TrySetResult();
+                return;
+            }
+            try
+            {
+                await action().ConfigureAwait(false);
+                tcs.TrySetResult();
+            }
+            catch (Exception ex)
+            {
+                AppServices.WriteCrashLog("RunOnUiAsync", ex);
+                tcs.TrySetException(ex);
+            }
+        }
+
+        if (dispatcher.HasThreadAccess) Execute();
+        else if (!dispatcher.TryEnqueue(Execute)) tcs.TrySetResult();
+        return tcs.Task;
+    }
+
     public void Notify(string keyOrMessage, InfoBarSeverity severity = InfoBarSeverity.Success, params object[] args)
     {
         var text = _services.Loc.T(keyOrMessage, args);
@@ -272,6 +310,7 @@ public sealed partial class MainViewModel : ObservableObject
         if (!_isShuttingDown)
         {
             StartSseListener();
+            _ = SettingsVm.RunStartupAutoUpdatesAsync();
         }
     }
 
@@ -284,6 +323,26 @@ public sealed partial class MainViewModel : ObservableObject
         {
             Notify("已连接本地引擎", InfoBarSeverity.Success);
         }
+    }
+
+    public async Task<bool> RestartManagedEngineAsync()
+    {
+        if (_isShuttingDown) return false;
+        RunOnUi(() => BackendStatusText = _services.Loc.T("正在重启核心引擎..."));
+        StopSseListener();
+        var ok = await Task.Run(() => _services.BackendManager.RestartManagedAsync(_services.ApiClient, _services.ApiClient.BaseUrl)).ConfigureAwait(false);
+        RunOnUi(() =>
+        {
+            IsBackendConnected = ok;
+            BackendStatusText = _services.BackendManager.GetLocalizedStatusNote();
+        });
+        if (!ok || _isShuttingDown) return false;
+        await RefreshAllFromBackendAsync().ConfigureAwait(false);
+        if (!_isShuttingDown)
+        {
+            StartSseListener();
+        }
+        return true;
     }
 
     public async Task RefreshAllFromBackendAsync()
