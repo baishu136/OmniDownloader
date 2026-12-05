@@ -30,8 +30,8 @@ class UrlSniffer:
         match = URL_REGEX.search(raw_text)
         if match:
             url = match.group(0).strip()
-            # 清理末尾常见的中英文标点或括号
-            trailing_chars = ")]}。，！；,?>\"'”’）】"
+            # 清理末尾常见的中英文及日文标点或括号
+            trailing_chars = ")]}。，！；,?>\"'”’）】」』、"
             while url and url[-1] in trailing_chars:
                 url = url[:-1]
             return url
@@ -50,12 +50,41 @@ class UrlSniffer:
         """
         from engine.platforms import normalize, http, page, platform
         clean = normalize(raw_url.strip())
-        from urllib.parse import urlsplit
+        from urllib.parse import urljoin, urlsplit
         host = (urlsplit(clean).hostname or '').lower()
         short = host in ('b23.tv', 'v.douyin.com', 'v.kuaishou.com', 'xhslink.com', 'xhslink.cn', 't.co', 'vm.tiktok.com', 'vt.tiktok.com', 'pin.it', 'fb.watch', 'fb.me', 'instagr.am', 't.cn')
         if not short: return clean
         def resolve():
             session = http(platform(clean))
+            if platform(clean) == '哔哩哔哩':
+                from engine.media_resolver import check_response
+                current = clean
+                for _ in range(5):
+                    resp = session.get(current, timeout=15, allow_redirects=False, stream=True)
+                    try:
+                        status = resp.status_code
+                        location = resp.headers.get('Location', '')
+                        if status in (301, 302, 303, 307, 308) and location:
+                            target = urljoin(current, location)
+                            target_path = urlsplit(target).path.lower()
+                            if '/login' in target_path:
+                                raise RuntimeError('[AUTH_REQUIRED] 请验证会话后重新解析原内容页')
+                            if any(x in target_path for x in ('captcha', 'challenge')):
+                                raise RuntimeError('[CHALLENGE_REQUIRED] 请在浏览器完成验证')
+                            current = target
+                            continue
+                        cur_host = (urlsplit(current).hostname or '').lower()
+                        if status >= 400:
+                            # 短链已成功跳离 b23.tv 并落到具体 bilibili.com 作品地址时，目标 HTML 页的 403/412 不应阻断后续 API 解析
+                            if cur_host != host and platform(current) == '哔哩哔哩':
+                                return normalize(current)
+                            if status == 412:
+                                raise RuntimeError('[CHALLENGE_REQUIRED] B站短链解析触发风控校验（HTTP 412），请先扫码登录或稍后重试')
+                            check_response(resp)
+                        return normalize(resp.url or current)
+                    finally:
+                        resp.close()
+                raise RuntimeError('[NETWORK_ERROR] 页面跳转次数过多')
             return normalize(page(session, clean).url)
         return await asyncio.to_thread(resolve)
 

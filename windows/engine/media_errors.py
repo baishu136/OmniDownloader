@@ -17,7 +17,7 @@ def code(text):
     if any(value in lower for value in ('tunnel connection failed', 'unable to connect to proxy', 'proxyerror', 'https proxy')): return 'PROXY_ERROR'
     for needles, value in [
         (('no video could be found', 'there is no video in this post'), 'MEDIA_UNCONFIRMED'),
-        (('not a bot', 'captcha', 'challenge'), 'CHALLENGE_REQUIRED'),
+        (('not a bot', 'captcha', 'challenge', 'precondition failed', '412 client error'), 'CHALLENGE_REQUIRED'),
         (('login', 'log in', 'sign in', 'authentication'), 'AUTH_REQUIRED'),
         (('429', 'rate limit'), 'RATE_LIMITED'),
         (('requested format',), 'QUALITY_UNAVAILABLE'),

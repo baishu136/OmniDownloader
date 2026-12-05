@@ -135,10 +135,19 @@ def content_id(url, platform):
             if match:
                 return match[1]
         return ''
+    if platform == '哔哩哔哩':
+        match = re.search(r'/(?:opus|dynamic)/(\d+)', path)
+        if match:
+            return match[1]
+        if (parsed.hostname or '').lower() == 't.bilibili.com':
+            match = re.search(r'/(\d+)', path)
+            if match:
+                return match[1]
+        return ''
     pattern = {'抖音': r'/(?:video|note)/(\d+)', 'Pixiv': r'/artworks/(\d+)',
                '小红书': r'/(?:explore|discovery/item|item)/([a-zA-Z0-9]+)',
                'X (Twitter)': r'/status/(\d+)', 'Pinterest': r'/pin/(?:[^/]*--)?(\d+)',
-               '快手': r'/(?:short-video|photo)/([a-zA-Z0-9]+)', '哔哩哔哩': r'/(?:opus/)?(\d+)',
+               '快手': r'/(?:short-video|photo)/([a-zA-Z0-9]+)',
                'Instagram': r'/(?:p|reel|tv)/([A-Za-z0-9_-]+)'}[platform]
     match = re.search(pattern, path)
     if match: return match[1]

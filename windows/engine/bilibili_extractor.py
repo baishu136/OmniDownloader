@@ -8,8 +8,10 @@ import re
 import json
 import time
 import asyncio
+import threading
 from pathlib import Path
 from typing import Optional, List, Dict, Any, Callable
+from urllib.parse import parse_qsl, urlsplit, urlunsplit
 import requests
 
 from core.models import VideoMetadata, FormatOption, DownloadTask, DownloadType, TaskStatus
@@ -74,50 +76,103 @@ class BilibiliDirectExtractor:
     session = requests.Session()
     session.headers.update({"User-Agent": PC_UA})
     _cookies_ready = False
+    _cookie_lock = threading.Lock()
+    _guest_cookies: Dict[str, str] = {}
 
     @classmethod
-    def _ensure_cookies(cls):
-        """自动从 B 站官方接口获取合规 buvid3 / buvid4，免去 412 拦截"""
-        if cls._cookies_ready:
-            return
-        try:
-            resp = cls.session.get(
-                "https://api.bilibili.com/x/frontend/finger/spi",
-                headers={"User-Agent": PC_UA, "Referer": "https://www.bilibili.com"},
-                timeout=6
-            )
-            data = resp.json().get("data", {})
-            b3 = data.get("b_3")
-            b4 = data.get("b_4")
-            if b3:
-                cls.session.cookies.set("buvid3", b3, domain=".bilibili.com")
-            if b4:
-                cls.session.cookies.set("buvid4", b4, domain=".bilibili.com")
-            cls._cookies_ready = True
-        except Exception as e:
-            print(f"[BilibiliExtractor] 初始化 buvid3 提示: {e}")
+    def _normalized_proxy(cls) -> str:
+        proxy = (config.proxy_url or "").strip()
+        if not proxy:
+            return ""
+        parts = urlsplit(proxy)
+        if parts.scheme.lower() in ("socks", "socks5"):
+            return urlunsplit(("socks5h", parts.netloc, parts.path, parts.query, parts.fragment))
+        return proxy
+
+    @classmethod
+    def _apply_proxy(cls) -> None:
+        proxy = cls._normalized_proxy()
+        cls.session.proxies = {"http": proxy, "https": proxy} if proxy else {}
+
+    @classmethod
+    def _ensure_cookies(cls, force_refresh: bool = False):
+        """自动从 B 站官方接口获取并缓存合规 buvid3 / buvid4，避免匿名请求触发 412 风控拦截"""
+        with cls._cookie_lock:
+            if not force_refresh and cls._cookies_ready and cls._guest_cookies.get("buvid3"):
+                return
+            cls._apply_proxy()
+            collected: Dict[str, str] = {}
+            try:
+                resp = cls.session.get(
+                    "https://api.bilibili.com/x/frontend/finger/spi",
+                    headers={
+                        "User-Agent": PC_UA,
+                        "Referer": "https://www.bilibili.com/",
+                        "Origin": "https://www.bilibili.com",
+                    },
+                    timeout=6,
+                )
+                payload = resp.json() if getattr(resp, "status_code", 200) < 400 else {}
+                data = payload.get("data") or {}
+                b3 = data.get("b_3")
+                b4 = data.get("b_4")
+                if b3:
+                    collected["buvid3"] = str(b3)
+                if b4:
+                    collected["buvid4"] = str(b4)
+            except Exception as e:
+                print(f"[BilibiliExtractor] 初始化 buvid3 提示: {e}")
+
+            if not collected.get("buvid3"):
+                try:
+                    home = cls.session.get(
+                        "https://www.bilibili.com/",
+                        headers={"User-Agent": PC_UA},
+                        timeout=6,
+                    )
+                    for item in getattr(home, "cookies", ()) or ():
+                        if item.name in ("buvid3", "buvid4", "b_nut") and item.value:
+                            collected[item.name] = str(item.value)
+                except Exception:
+                    pass
+
+            if collected:
+                cls._guest_cookies.update(collected)
+                cls._cookies_ready = True
+
+    @classmethod
+    def _refresh_guest_cookies(cls) -> bool:
+        """命中 412 或风控拒绝时尝试刷新临时设备标识，未取得新值返回 False。"""
+        before = dict(cls._guest_cookies)
+        cls._ensure_cookies(force_refresh=True)
+        return bool(cls._guest_cookies) and cls._guest_cookies != before
 
     @classmethod
     def _get_cookie_header(cls) -> str:
-        """获取并拼接用户自定义凭证"""
-        cls.session.proxies = {'http': config.proxy_url, 'https': config.proxy_url} if config.proxy_url else {}
+        """组合保底设备 Cookie 与用户保存凭据，避免清空 session 导致 buvid3 丢失或同名 Cookie 冲突。"""
+        cls._apply_proxy()
         cls._ensure_cookies()
-        # Remove stale account cookies when the saved session has been cleared/replaced.
-        cls.session.cookies.clear()
+        with cls._cookie_lock:
+            # 清空 session 内可能残存的过期账户 Cookie，避免覆盖已停用/已退出的会话状态
+            cls.session.cookies.clear()
         from core.session_store import sessions
-        cls.session.cookies.update(sessions.jar("哔哩哔哩"))
-        user_cookie = config.bilibili_cookie.strip() if sessions.is_enabled("哔哩哔哩") else ''
-        cookie_parts = []
-        for k, v in cls.session.cookies.items():
-            cookie_parts.append(f"{k}={v}")
+        cookie_map: Dict[str, str] = dict(cls._guest_cookies)
+        for item in sessions.jar("哔哩哔哩"):
+            if item.name and item.value is not None:
+                cookie_map[item.name] = str(item.value)
 
+        user_cookie = config.bilibili_cookie.strip() if sessions.is_enabled("哔哩哔哩") else ""
         if user_cookie:
             if "=" not in user_cookie and ";" not in user_cookie:
-                cookie_parts.append(f"SESSDATA={user_cookie}")
+                cookie_map["SESSDATA"] = user_cookie
             else:
-                cookie_parts.append(user_cookie)
+                for part in user_cookie.split(";"):
+                    if "=" in part:
+                        k, v = part.split("=", 1)
+                        if k.strip():
+                            cookie_map[k.strip()] = v.strip()
 
-        return "; ".join(cookie_parts)
+        return "; ".join(f"{k}={v}" for k, v in cookie_map.items() if k and v)
 
     @classmethod
     def _verify_account(cls, headers):
@@ -152,14 +207,14 @@ class BilibiliDirectExtractor:
 
         headers = {
             "User-Agent": PC_UA,
-            "Referer": "https://www.bilibili.com",
-            "Cookie": cls._get_cookie_header()
+            "Referer": "https://www.bilibili.com/",
+            "Origin": "https://www.bilibili.com",
+            "Accept-Language": "zh-CN,zh;q=0.9,en;q=0.8",
+            "Cookie": cls._get_cookie_header(),
         }
 
-        # 1. 获取视频基本信息
-        view_api = f"https://api.bilibili.com/x/web-interface/view?bvid={bvid}" if bvid.upper().startswith("BV") else f"https://api.bilibili.com/x/web-interface/view?aid={bvid[2:]}"
-        resp = cls.session.get(view_api, headers=headers, timeout=12)
-        resp_json = resp.json()
+        # 1. 获取视频基本信息（遇风控拒绝自动回退 WBI 信息接口）
+        resp_json = cls._view_info(bvid, headers)
 
         _validate_api_response(resp_json, '信息')
 
@@ -227,16 +282,72 @@ class BilibiliDirectExtractor:
         )
 
     @classmethod
+    def _request_json(cls, url: str, headers: Dict[str, str], context: str, allow_412_refresh: bool = True) -> dict:
+        """安全请求 B 站 JSON 接口：识别 404/412/429/401/403 及非 JSON 拦截页，必要时刷新 buvid 后重试一次。"""
+        response = cls.session.get(url, headers=headers, timeout=12)
+        status = getattr(response, "status_code", 200)
+        if status == 404:
+            return {"code": -404, "message": "HTTP 404"}
+        if status == 412:
+            if allow_412_refresh:
+                refreshed = cls._refresh_guest_cookies()
+                new_cookie = cls._get_cookie_header()
+                if refreshed or (new_cookie and new_cookie != headers.get("Cookie")):
+                    headers["Cookie"] = new_cookie
+                    return cls._request_json(url, headers, context, allow_412_refresh=False)
+            raise RuntimeError(f"[CHALLENGE_REQUIRED] B站{context}接口触发风控校验（HTTP 412），请先扫码登录或更换网络后重试")
+        if status == 429:
+            raise RuntimeError(f"[RATE_LIMITED] B站{context}接口请求过于频繁（HTTP 429），请稍后重试")
+        if status == 401:
+            raise RuntimeError(f"[AUTH_REQUIRED] B站{context}接口要求有效登录会话（HTTP 401）")
+        if status == 403:
+            raise RuntimeError(f"[ACCESS_DENIED] B站{context}接口拒绝访问（HTTP 403）")
+        if isinstance(status, int) and status >= 400:
+            raise RuntimeError(f"[EXTRACTOR_CHANGED] B站{context}接口返回 HTTP {status}")
+        try:
+            return response.json()
+        except ValueError as exc:
+            raise RuntimeError(f"[EXTRACTOR_CHANGED] B站{context}接口返回非 JSON 响应（HTTP {status}）") from exc
+
+    @classmethod
+    def _wbi_public_key(cls, headers: Dict[str, str]) -> Optional[str]:
+        from engine.wbi import key
+        try:
+            nav = cls._request_json("https://api.bilibili.com/x/web-interface/nav", headers, "导航", allow_412_refresh=False)
+        except Exception:
+            return None
+        images = (nav.get("data") or {}).get("wbi_img") or {}
+        img_url = images.get("img_url", "")
+        sub_url = images.get("sub_url", "")
+        if not img_url or not sub_url:
+            return None
+        try:
+            return key(img_url, sub_url)
+        except ValueError:
+            return None
+
+    @classmethod
+    def _view_info(cls, bvid: str, headers: Dict[str, str]) -> dict:
+        from engine.wbi import query
+        params = {"bvid": bvid} if bvid.upper().startswith("BV") else {"aid": bvid[2:]}
+        param_str = f"bvid={bvid}" if "bvid" in params else f"aid={params['aid']}"
+        primary = cls._request_json(f"https://api.bilibili.com/x/web-interface/view?{param_str}", headers, "信息")
+        if primary.get("code") in (-352, -412):
+            public = cls._wbi_public_key(headers)
+            if public:
+                signed = "https://api.bilibili.com/x/web-interface/wbi/view?" + query(params, public, round(time.time()))
+                wbi_resp = cls._request_json(signed, headers, "信息", allow_412_refresh=False)
+                if wbi_resp.get("code") == 0 or wbi_resp.get("code") not in (-400, -404):
+                    return wbi_resp
+        return primary
+
+    @classmethod
     def _playinfo(cls, api, headers):
         from engine.wbi import key, query
-        from urllib.parse import parse_qsl, urlsplit
         def get(url):
-            response = cls.session.get(url, headers=headers, timeout=12)
-            if response.status_code == 404: return {'code': -404}
-            response.raise_for_status()
-            return response.json()
+            return cls._request_json(url, headers, "播放")
         primary = get(api)
-        if primary.get('code', 0) not in (-400, -404): return primary
+        if primary.get('code', 0) not in (-400, -404, -352, -412): return primary
         images = (get('https://api.bilibili.com/x/web-interface/nav').get('data') or {}).get('wbi_img') or {}
         if not images: return primary
         public = key(images.get('img_url', ''), images.get('sub_url', ''))
@@ -265,10 +376,15 @@ class BilibiliDirectExtractor:
         if YtDlpEngine.has_ready(task): return await YtDlpEngine.download(task, on_progress, cancel_event)
         bvid = cls.extract_bvid(task.url)
         if not bvid: raise ValueError('无法解析B站视频ID')
-        headers = {'User-Agent': PC_UA, 'Referer': 'https://www.bilibili.com/', 'Cookie': cls._get_cookie_header()}
-        api = f'https://api.bilibili.com/x/web-interface/view?bvid={bvid}' if bvid.upper().startswith('BV') else f'https://api.bilibili.com/x/web-interface/view?aid={bvid[2:]}'
-        view = await asyncio.to_thread(lambda: cls.session.get(api, headers=headers, timeout=12).json())
-        if view.get('code') != 0: raise RuntimeError('[CONTENT_UNAVAILABLE] 获取目标视频信息失败')
+        headers = {
+            'User-Agent': PC_UA,
+            'Referer': 'https://www.bilibili.com/',
+            'Origin': 'https://www.bilibili.com',
+            'Accept-Language': 'zh-CN,zh;q=0.9,en;q=0.8',
+            'Cookie': cls._get_cookie_header(),
+        }
+        view = await asyncio.to_thread(cls._view_info, bvid, headers)
+        _validate_api_response(view, '信息')
         data = view['data']; pages = data.get('pages') or []
         if data.get('is_upower_exclusive', (data.get('rights') or {}).get('is_upower_exclusive')) == 1 and not (await asyncio.to_thread(cls._verify_account, headers))['verified']: raise RuntimeError('[AUTH_REQUIRED] 充电专属需要验证对应权益账号')
         match = re.search(r'[?&]p=(\d+)', task.url); number = int(match[1]) if match else 1
@@ -284,17 +400,41 @@ class BilibiliDirectExtractor:
         for v in dash.get('video', []):
             rate = str(v.get('frame_rate') or '0').split('/')
             fps = float(rate[0]) / float(rate[1]) if len(rate) == 2 and float(rate[1]) else float(rate[0])
-            formats.append(dict(v, format_id=f'{v.get("id")}-{v.get("codecid", 0)}', url=v.get('baseUrl') or v.get('base_url'), ext='mp4',
+            primary_url = v.get('baseUrl') or v.get('base_url') or ''
+            backup_urls = [u for u in (v.get('backupUrl') or v.get('backup_url') or []) if isinstance(u, str) and u.startswith('http') and u != primary_url]
+            formats.append(dict(v, format_id=f'{v.get("id")}-{v.get("codecid", 0)}', url=primary_url, _backup_urls=backup_urls, ext='mp4',
                                 vcodec=v.get('codecs') or 'unknown', acodec='none', fps=fps, tbr=v.get('bandwidth', 0) / 1000))
         for a in dash.get('audio', []):
-            formats.append(dict(format_id=f'audio-{a.get("id")}', url=a.get('baseUrl') or a.get('base_url'), ext='m4a',
+            primary_url = a.get('baseUrl') or a.get('base_url') or ''
+            backup_urls = [u for u in (a.get('backupUrl') or a.get('backup_url') or []) if isinstance(u, str) and u.startswith('http') and u != primary_url]
+            formats.append(dict(format_id=f'audio-{a.get("id")}', url=primary_url, _backup_urls=backup_urls, ext='m4a',
                                 vcodec='none', acodec=a.get('codecs') or 'mp4a.40.2', abr=a.get('bandwidth', 0) / 1000))
         if not formats: raise RuntimeError('[MEDIA_UNCONFIRMED] 未取得目标视频DASH流')
         info = dict(id=actual_id, title=task.title, webpage_url=task.url, extractor='BilibiliNative',
                     duration=part.get('duration') or data.get('duration'), thumbnail=task.thumbnail_url or data.get('pic'), formats=formats,
-                    http_headers={'User-Agent': PC_UA, 'Referer': f'https://www.bilibili.com/video/{bvid}'})
-        with YtDlpEngine._lock: YtDlpEngine._cache[YtDlpEngine._key(task.url, '哔哩哔哩')] = (time.monotonic(), info)
-        return await YtDlpEngine.download(task, on_progress, cancel_event)
+                    http_headers={'User-Agent': PC_UA, 'Referer': f'https://www.bilibili.com/video/{bvid}', 'Origin': 'https://www.bilibili.com'})
+        cache_key = YtDlpEngine._key(task.url, '哔哩哔哩')
+        with YtDlpEngine._lock: YtDlpEngine._cache[cache_key] = (time.monotonic(), info)
+        try:
+            return await YtDlpEngine.download(task, on_progress, cancel_event)
+        except Exception as exc:
+            if cancel_event.is_set():
+                raise
+            from engine.media_errors import code
+            if code(exc) not in ('NETWORK_ERROR', 'ACCESS_DENIED', 'CONTENT_UNAVAILABLE', 'EXTRACTOR_CHANGED'):
+                raise
+            # 海外/跨运营商访问部分 B 站默认 CDN 节点失败时，切换备选 CDN 域名重试一次
+            swapped = False
+            for fmt in info['formats']:
+                backups = fmt.get('_backup_urls') or []
+                if backups:
+                    fmt['url'] = backups.pop(0)
+                    swapped = True
+            if not swapped:
+                raise
+            on_progress(0, '', '切换 B 站备用 CDN 节点重试', TaskStatus.DOWNLOADING)
+            with YtDlpEngine._lock: YtDlpEngine._cache[cache_key] = (time.monotonic(), info)
+            return await YtDlpEngine.download(task, on_progress, cancel_event)
 
 
 def _validate_api_response(response, context):

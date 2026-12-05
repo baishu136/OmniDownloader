@@ -14,7 +14,7 @@ def links(text):
     if len(text) > 100_000:
         raise ValueError('每批链接文本最多 100000 字符')
     found = re.findall(r'https?://(?:(?!https?://)[^\s<>"])+|\bBV[A-Za-z0-9]{10}\b', text, re.I)
-    result = list(dict.fromkeys(value.rstrip("。），！；,;)]}'") for value in found))
+    result = list(dict.fromkeys(value.rstrip("。），！；,;)]}'】”’」』、") for value in found))
     if not result or len(result) > 100:
         raise ValueError('请添加 1 至 100 条链接')
     return result

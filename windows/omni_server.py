@@ -600,11 +600,12 @@ async def analyze_media(req: AnalyzeRequest):
         site = platform(raw)
         if site == '哔哩哔哩':
             from engine.media_resolver import content_id
+            from engine.bilibili_extractor import BilibiliDirectExtractor
             path = urlsplit(raw).path.lower()
-            if re.search(r'/(?:video/(?:bv[a-z0-9]{10}|av\d+)|bangumi/play/(?:ep|ss)\d+)(?:/|$)', path):
-                bilibili_kind = 'video'
-            elif content_id(raw, site):
+            if content_id(raw, site):
                 bilibili_kind = 'images'
+            elif re.search(r'/(?:video/(?:bv[a-z0-9]{10}|av\d+)|bangumi/play/(?:ep|ss)\d+)(?:/|$)', path) or BilibiliDirectExtractor.extract_bvid(raw):
+                bilibili_kind = 'video'
     image_sites = {'抖音', '快手', '小红书', 'Pixiv', '哔哩哔哩', 'X (Twitter)', 'Pinterest', 'Instagram', 'Facebook'}
     path_lower = urlsplit(raw).path.lower()
     image_first = (
