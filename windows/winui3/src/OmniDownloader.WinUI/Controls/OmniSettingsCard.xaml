@@ -10,18 +10,18 @@
             <Setter Property="Background" Value="{ThemeResource OmniCardSurfaceBrush}" />
             <Setter Property="BorderBrush" Value="{ThemeResource OmniCardBorderBrush}" />
             <Setter Property="BorderThickness" Value="1" />
-            <Setter Property="CornerRadius" Value="10" />
+            <Setter Property="CornerRadius" Value="{StaticResource OmniCardCornerRadius}" />
             <Setter Property="Padding" Value="0" />
             <Setter Property="HorizontalAlignment" Value="Stretch" />
             <Setter Property="VerticalAlignment" Value="Stretch" />
             <Setter Property="HorizontalContentAlignment" Value="Stretch" />
             <Setter Property="VerticalContentAlignment" Value="Stretch" />
-            <Setter Property="locui:Motion.PressFeedback" Value="True" />
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="Button">
                         <Border
                             x:Name="CardSurface"
+                            locui:GlassScene.Surface="True"
                             locui:Motion.Feedback="True"
                             Background="{TemplateBinding Background}"
                             BorderBrush="{TemplateBinding BorderBrush}"
@@ -79,7 +79,8 @@
     <Grid SizeChanged="RootBorder_SizeChanged">
         <Border
             x:Name="StaticBgBorder"
-            CornerRadius="10"
+            locui:GlassScene.Surface="True"
+            CornerRadius="{StaticResource OmniCardCornerRadius}"
             Background="{ThemeResource OmniCardSurfaceBrush}"
             BorderBrush="{ThemeResource OmniCardBorderBrush}"
             BorderThickness="1"
@@ -92,7 +93,7 @@
             Visibility="{x:Bind IsClickEnabled, Mode=OneWay, Converter={StaticResource BoolToVis}}"
             Click="InteractiveCardButton_Click" />
 
-        <Grid Padding="16,13" ColumnSpacing="14" RowSpacing="8">
+        <Grid Padding="{StaticResource OmniCardPadding}" ColumnSpacing="14" RowSpacing="8">
             <Grid.RowDefinitions>
                 <RowDefinition Height="Auto" />
                 <RowDefinition Height="Auto" />
@@ -105,6 +106,7 @@
             </Grid.ColumnDefinitions>
 
             <FontIcon
+                x:Name="CardGlyphIcon"
                 Grid.Row="0"
                 Grid.Column="0"
                 Glyph="{x:Bind Glyph, Mode=OneWay}"
@@ -115,10 +117,12 @@
 
             <StackPanel Grid.Row="0" Grid.Column="1" VerticalAlignment="Center" Spacing="2" IsHitTestVisible="False">
                 <TextBlock
+                    x:Name="CardTitleText"
                     Text="{x:Bind Title, Mode=OneWay}"
                     Style="{StaticResource BodyTextBlockStyle}"
                     TextWrapping="WrapWholeWords" />
                 <TextBlock
+                    x:Name="CardDescriptionText"
                     Text="{x:Bind Description, Mode=OneWay}"
                     Visibility="{x:Bind Description, Mode=OneWay, Converter={StaticResource StrToVis}}"
                     Style="{StaticResource CaptionTextBlockStyle}"
@@ -135,6 +139,7 @@
                 HorizontalAlignment="Right" />
 
             <FontIcon
+                x:Name="ChevronIcon"
                 Grid.Row="0"
                 Grid.Column="3"
                 Glyph="&#xE76C;"

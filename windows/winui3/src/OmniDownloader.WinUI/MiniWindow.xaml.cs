@@ -38,7 +38,8 @@ public sealed partial class MiniWindow : Window
         Motion.Initialize(DispatcherQueue);
         Activated += Window_Activated;
         RootGrid.ActualThemeChanged += (_, _) => { if (_ready && !NativeShellHelper.IsApplyingThemeRefresh) ApplyTheme(); };
-        RootGrid.Loaded += (_, _) => { Localized.RefreshTree(RootGrid); GlassReadability.Refresh(RootGrid); ResizeForParameters(false); };
+        RootGrid.SizeChanged += (_, _) => UpdateTitleBarInset();
+        RootGrid.Loaded += (_, _) => { UpdateTitleBarInset(); Localized.RefreshTree(RootGrid); GlassReadability.Refresh(RootGrid); ResizeForParameters(false); };
         Panel.ParametersExpansionChanged += (_, _) => ResizeForParameters(true);
         AppWindow.Changed += WindowChanged;
         Closed += WindowClosed;
@@ -125,7 +126,57 @@ public sealed partial class MiniWindow : Window
         var pinned = Services.LocalState.Current.MiniWindowAlwaysOnTop;
         NativeShellHelper.SetAlwaysOnTop(this, pinned);
         PinIcon.Glyph = pinned ? "\uE77A" : "\uE718";
+        if (pinned)
+        {
+            if (RootGrid.Resources.ThemeDictionaries.TryGetValue(
+                    RootGrid.ActualTheme == ElementTheme.Dark ? "Default" : "Light", out var td) &&
+                td is ResourceDictionary dict &&
+                dict.TryGetValue("OmniTagSurfaceBrush", out var bg) &&
+                bg is Microsoft.UI.Xaml.Media.Brush bgBrush)
+            {
+                PinButton.Background = bgBrush;
+            }
+            if (Application.Current?.Resources is not null &&
+                Application.Current.Resources.TryGetValue("AccentTextFillColorPrimaryBrush", out var fg) &&
+                fg is Microsoft.UI.Xaml.Media.Brush fgBrush)
+            {
+                PinIcon.Foreground = fgBrush;
+            }
+        }
+        else
+        {
+            PinButton.ClearValue(Microsoft.UI.Xaml.Controls.Button.BackgroundProperty);
+            PinIcon.ClearValue(Microsoft.UI.Xaml.Controls.FontIcon.ForegroundProperty);
+        }
         Microsoft.UI.Xaml.Controls.ToolTipService.SetToolTip(PinButton, Services.Loc.T(pinned ? "取消窗口置顶" : "窗口置顶"));
+    }
+
+    private void UpdateTitleBarInset()
+    {
+        if (_closed) return;
+        if (_chrome is not null)
+        {
+            TitleBar.Padding = new Thickness(12, 0, 0, 0);
+            _chrome.RefreshHitRegions();
+            return;
+        }
+
+        double rightInset = 104;
+        try
+        {
+            if (AppWindowTitleBar.IsCustomizationSupported())
+            {
+                var scale = RootGrid.XamlRoot?.RasterizationScale ?? Scale;
+                if (scale > 0 && AppWindow.TitleBar.RightInset > 0)
+                {
+                    rightInset = Math.Max(96, Math.Ceiling(AppWindow.TitleBar.RightInset / scale) + 6);
+                }
+            }
+        }
+        catch
+        {
+        }
+        TitleBar.Padding = new Thickness(12, 0, rightInset, 0);
     }
 
     private void ApplyTheme()
@@ -137,13 +188,16 @@ public sealed partial class MiniWindow : Window
 #else
         var backdropStyle = Core.Models.BackdropStyleLogic.NormalizeVisibleStyle(Services.LocalState.Current.BackdropStyle);
 #endif
-        try { NativeShellHelper.ApplyThemeAndTitleBarColors(this, Services.LocalState.Current.Theme, Services.LocalState.Current.UsePureBlackDarkMode, Services.LocalState.Current.AccentColor, backdropStyle, enableBackdrop: true); }
+        try
+        {
+            NativeShellHelper.ApplyThemeAndTitleBarColors(this, Services.LocalState.Current.Theme, Services.LocalState.Current.UsePureBlackDarkMode, Services.LocalState.Current.AccentColor, backdropStyle, enableBackdrop: true);
+            ApplyTopmost();
+        }
         finally { _applyingTheme = false; }
     }
     private void ThemeChanged(object? sender, (string Theme, bool PureBlackDarkMode) args) { if (!_closed) ApplyTheme(); }
     private void LanguageChanged(object? sender, string language) { if (!_closed) { Localized.RefreshTree(RootGrid); ApplyTopmost(); } }
     private void Pin_Click(object sender, RoutedEventArgs args) { Services.LocalState.Current.MiniWindowAlwaysOnTop = !Services.LocalState.Current.MiniWindowAlwaysOnTop; Services.LocalState.SaveDeferred(); ApplyTopmost(); }
-    private void Tasks_Click(object sender, RoutedEventArgs args) => Services.ShowMainTasks();
     private void Minimize_Click(object sender, RoutedEventArgs args) { if (_chrome is not null) _chrome.Minimize(); else (AppWindow.Presenter as OverlappedPresenter)?.Minimize(); }
     private void Close_Click(object sender, RoutedEventArgs args) => Close();
     private void Window_Activated(object sender, WindowActivatedEventArgs args)

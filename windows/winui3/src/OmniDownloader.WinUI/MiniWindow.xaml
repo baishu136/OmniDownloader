@@ -11,13 +11,12 @@
                 <Image x:Name="AppIcon" Width="18" Height="18" Stretch="Uniform" />
                 <TextBlock Text="OmniDownloader" FontSize="12" VerticalAlignment="Center" />
             </StackPanel>
-            <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="3" VerticalAlignment="Center">
-                <Button Width="30" Height="28" Padding="0" Background="Transparent" BorderThickness="0" Click="Tasks_Click" locui:Localized.ToolTip="查看任务"><FontIcon Glyph="&#xE8A5;" FontSize="12" /></Button>
-                <Button x:Name="PinButton" Width="30" Height="28" Padding="0" Background="Transparent" BorderThickness="0" Click="Pin_Click" locui:Localized.ToolTip="窗口置顶"><FontIcon x:Name="PinIcon" Glyph="&#xE718;" FontSize="12" /></Button>
+            <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                <Button x:Name="PinButton" Style="{StaticResource OmniSubtleIconButtonStyle}" Width="30" Height="28" Padding="0" Click="Pin_Click" locui:Localized.ToolTip="窗口置顶"><FontIcon x:Name="PinIcon" Glyph="&#xE718;" FontSize="12" /></Button>
             </StackPanel>
             <StackPanel x:Name="CaptionButtons" Grid.Column="2" Orientation="Horizontal" Visibility="Collapsed">
-                <Button Width="32" Padding="0" Background="Transparent" BorderThickness="0" Click="Minimize_Click" locui:Localized.ToolTip="最小化"><FontIcon Glyph="&#xE921;" FontSize="10" /></Button>
-                <Button Width="32" Padding="0" Background="Transparent" BorderThickness="0" Click="Close_Click" locui:Localized.ToolTip="关闭"><FontIcon Glyph="&#xE8BB;" FontSize="10" /></Button>
+                <Button Style="{StaticResource OmniSubtleIconButtonStyle}" Width="34" Height="30" Padding="0" CornerRadius="0" Click="Minimize_Click" locui:Localized.ToolTip="最小化"><FontIcon Glyph="&#xE921;" FontSize="10" /></Button>
+                <Button Style="{StaticResource OmniDangerSubtleButtonStyle}" Width="34" Height="30" Padding="0" CornerRadius="0" Click="Close_Click" locui:Localized.ToolTip="关闭"><FontIcon Glyph="&#xE8BB;" FontSize="10" /></Button>
             </StackPanel>
         </Grid>
         <ScrollViewer x:Name="ContentScroller" Grid.Row="1" HorizontalScrollBarVisibility="Disabled" HorizontalScrollMode="Disabled" VerticalScrollBarVisibility="Auto" VerticalContentAlignment="Top">

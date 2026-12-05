@@ -513,8 +513,6 @@ public sealed partial class MainWindow : Window
     {
         var compact = e.NewSize.Width < 580;
         TitleAppNameText.Visibility = e.NewSize.Width < 330 ? Visibility.Collapsed : Visibility.Visible;
-        TitleBadge.Visibility = compact ? Visibility.Collapsed : Visibility.Visible;
-        TitleMiniBadge.Visibility = Visibility.Collapsed;
 
         if (_win10ChromeHelper is not null)
         {
@@ -799,8 +797,6 @@ public sealed partial class MainWindow : Window
         if (TitleMiniModeBtn is not null && TitleMiniModeIcon is not null)
         {
             TitleMiniModeIcon.Glyph = "\uE8A7";
-            TitleMiniBadge.Visibility = Visibility.Collapsed;
-            TitleBadge.Visibility = (RootGrid.ActualWidth < 580) ? Visibility.Collapsed : Visibility.Visible;
             ToolTipService.SetToolTip(TitleMiniModeBtn, loc.T("进入小窗模式"));
             _win10ChromeHelper?.RefreshHitRegions();
         }

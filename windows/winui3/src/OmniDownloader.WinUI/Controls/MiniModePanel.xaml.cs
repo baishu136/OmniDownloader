@@ -30,6 +30,7 @@ public sealed partial class MiniModePanel : UserControl
         {
             Detach();
         };
+        ActualThemeChanged += (_, _) => UpdateStatusForeground();
         ParametersContent.RegisterPropertyChangedCallback(UIElement.VisibilityProperty, (_, _) =>
         {
             if (ParametersContent.Visibility == Visibility.Collapsed) ParametersRow.Height = GridLength.Auto;
@@ -113,15 +114,22 @@ public sealed partial class MiniModePanel : UserControl
         }
     }
 
+    private bool _hasStatusErrorOverride;
+
     private void UpdateStatusForeground()
     {
         if (MiniStatusText is null) return;
-        var key = Vm.HasStatusError ? "SystemFillColorCriticalBrush" : "TextFillColorSecondaryBrush";
-        if (Application.Current?.Resources is not null &&
-            Application.Current.Resources.TryGetValue(key, out var obj) &&
-            obj is Brush b)
+        if (!Vm.HasStatusError)
+        {
+            if (!_hasStatusErrorOverride) return;
+            MiniStatusText.Foreground = WindowMaterialPalette.ResolveThemeBrush(this, "TextFillColorSecondaryBrush") ?? MiniStatusText.Foreground;
+            _hasStatusErrorOverride = false;
+            return;
+        }
+        if (WindowMaterialPalette.ResolveThemeBrush(this, "SystemFillColorCriticalBrush") is { } b)
         {
             MiniStatusText.Foreground = b;
+            _hasStatusErrorOverride = true;
         }
     }
 

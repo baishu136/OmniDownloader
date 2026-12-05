@@ -34,12 +34,6 @@
                 </Grid.ColumnDefinitions>
                 <Image x:Name="TitleAppIcon" Grid.Column="0" Width="20" Height="20" VerticalAlignment="Center" Margin="0,0,8,0" />
                 <TextBlock x:Name="TitleAppNameText" Grid.Column="1" Text="OmniDownloader" Style="{StaticResource CaptionTextBlockStyle}" FontWeight="SemiBold" TextWrapping="NoWrap" MaxLines="1" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
-                <Border Grid.Column="2" x:Name="TitleBadge" Style="{StaticResource OmniTagBorderStyle}" VerticalAlignment="Center" Margin="8,0,0,0">
-                    <TextBlock Text="WinUI 3" Style="{StaticResource CaptionTextBlockStyle}" />
-                </Border>
-                <Border Grid.Column="3" x:Name="TitleMiniBadge" Style="{StaticResource OmniTagBorderStyle}" Visibility="Collapsed" VerticalAlignment="Center" Margin="8,0,0,0">
-                    <TextBlock locui:Localized.Text="小窗" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" />
-                </Border>
             </Grid>
 
             <!-- 标题栏右侧快捷控制：深浅色切换 + 窗口置顶 + 小窗模式 -->
@@ -136,7 +130,7 @@
                 PaneDisplayMode="Auto"
                 IsBackButtonVisible="Collapsed"
                 IsSettingsVisible="False"
-                OpenPaneLength="196"
+                OpenPaneLength="192"
                 CompactModeThresholdWidth="680"
                 ExpandedModeThresholdWidth="940"
                 DisplayModeChanged="MainNavView_DisplayModeChanged"
@@ -148,19 +142,19 @@
                         <ResourceDictionary.ThemeDictionaries>
                             <ResourceDictionary x:Key="Light">
                                 <SolidColorBrush x:Key="NavigationViewSelectionIndicatorForeground" Color="Transparent" />
-                                <SolidColorBrush x:Key="NavigationViewContentBackground" Color="#FFFFFFFF" />
+                                <SolidColorBrush x:Key="NavigationViewContentBackground" Color="#FFFAFBFD" />
                                 <SolidColorBrush x:Key="NavigationViewExpandedPaneBackground" Color="Transparent" />
                                 <SolidColorBrush x:Key="NavigationViewTopPaneBackground" Color="Transparent" />
                                 <SolidColorBrush x:Key="NavigationViewDefaultPaneBackground" Color="Transparent" />
-                                <SolidColorBrush x:Key="NavigationViewContentGridBorderBrush" Color="#16000000" />
+                                <SolidColorBrush x:Key="NavigationViewContentGridBorderBrush" Color="#0E121417" />
                             </ResourceDictionary>
                             <ResourceDictionary x:Key="Default">
                                 <SolidColorBrush x:Key="NavigationViewSelectionIndicatorForeground" Color="Transparent" />
-                                <SolidColorBrush x:Key="NavigationViewContentBackground" Color="#FF24262D" />
+                                <SolidColorBrush x:Key="NavigationViewContentBackground" Color="#FF1D1E21" />
                                 <SolidColorBrush x:Key="NavigationViewExpandedPaneBackground" Color="Transparent" />
                                 <SolidColorBrush x:Key="NavigationViewTopPaneBackground" Color="Transparent" />
                                 <SolidColorBrush x:Key="NavigationViewDefaultPaneBackground" Color="Transparent" />
-                                <SolidColorBrush x:Key="NavigationViewContentGridBorderBrush" Color="#20FFFFFF" />
+                                <SolidColorBrush x:Key="NavigationViewContentGridBorderBrush" Color="#12FFFFFF" />
                             </ResourceDictionary>
                             <ResourceDictionary x:Key="HighContrast">
                                 <SolidColorBrush x:Key="NavigationViewSelectionIndicatorForeground" Color="Transparent" />

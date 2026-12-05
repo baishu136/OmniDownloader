@@ -80,7 +80,7 @@
         </Grid>
 
         <!-- 3. 自定义下载参数主区 -->
-        <Border Grid.Row="2" Style="{StaticResource OmniCardBorderStyle}" Padding="14,12">
+        <Border Grid.Row="2" Style="{StaticResource OmniCardBorderStyle}" Padding="14,10">
             <Grid>
                 <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="*" /></Grid.RowDefinitions>
                 <ToggleButton x:Name="ParametersToggle" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch"
@@ -251,7 +251,10 @@
 
                 <Button
                     Grid.Column="1"
-                    Padding="8,4"
+                    Style="{StaticResource OmniSubtleIconButtonStyle}"
+                    Width="30"
+                    Height="28"
+                    Padding="0"
                     locui:Localized.ToolTip="打开保存目录"
                     Command="{x:Bind Vm.OpenDownloadFolderCommand}">
                     <FontIcon Glyph="&#xE8B7;" FontSize="13" />
@@ -259,6 +262,7 @@
 
                 <Button
                     Grid.Column="2"
+                    Style="{StaticResource OmniSubtleTextButtonStyle}"
                     Padding="10,4"
                     Command="{x:Bind Vm.ExpandToTasksCommand}">
                     <TextBlock locui:Localized.Text="查看任务" Style="{StaticResource CaptionTextBlockStyle}" />

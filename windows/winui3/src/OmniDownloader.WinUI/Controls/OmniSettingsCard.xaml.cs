@@ -61,22 +61,66 @@ public sealed partial class OmniSettingsCard : UserControl
         set => SetValue(IsClickEnabledProperty, value);
     }
 
+    private bool _hasDisabledOverrides;
+
     public OmniSettingsCard()
     {
         InitializeComponent();
-        Loaded += (_, _) =>
-        {
-            if (IsClickEnabled)
-            {
-            }
-        };
+        IsEnabledChanged += (_, _) => UpdateDisabledVisualState();
+        ActualThemeChanged += (_, _) => UpdateDisabledVisualState();
+        Loaded += (_, _) => UpdateDisabledVisualState();
     }
+
+    private void UpdateDisabledVisualState()
+    {
+        if (IsEnabled)
+        {
+            // 未发生禁用态覆写时不触碰局部属性，完整保留 XAML {ThemeResource ...} 实时跟随能力
+            if (!_hasDisabledOverrides) return;
+            CardGlyphIcon.Foreground = WindowMaterialPalette.ResolveThemeBrush(this, "TextFillColorPrimaryBrush") ?? CardGlyphIcon.Foreground;
+            CardTitleText.Foreground = WindowMaterialPalette.ResolveThemeBrush(this, "TextFillColorPrimaryBrush") ?? CardTitleText.Foreground;
+            CardDescriptionText.Foreground = WindowMaterialPalette.ResolveThemeBrush(this, "TextFillColorSecondaryBrush") ?? CardDescriptionText.Foreground;
+            ChevronIcon.Foreground = WindowMaterialPalette.ResolveThemeBrush(this, "TextFillColorSecondaryBrush") ?? ChevronIcon.Foreground;
+            StaticBgBorder.Background = WindowMaterialPalette.ResolveThemeBrush(this, "OmniCardSurfaceBrush") ?? StaticBgBorder.Background;
+            StaticBgBorder.BorderBrush = WindowMaterialPalette.ResolveThemeBrush(this, "OmniCardBorderBrush") ?? StaticBgBorder.BorderBrush;
+            _hasDisabledOverrides = false;
+            return;
+        }
+
+        if (WindowMaterialPalette.ResolveThemeBrush(this, "TextFillColorDisabledBrush") is { } disabledFg)
+        {
+            CardGlyphIcon.Foreground = disabledFg;
+            CardTitleText.Foreground = disabledFg;
+            CardDescriptionText.Foreground = disabledFg;
+            ChevronIcon.Foreground = disabledFg;
+            _hasDisabledOverrides = true;
+        }
+        if (WindowMaterialPalette.ResolveThemeBrush(this, "OmniCardInnerSurfaceBrush") is { } disabledBg)
+        {
+            StaticBgBorder.Background = disabledBg;
+            _hasDisabledOverrides = true;
+        }
+        if (WindowMaterialPalette.ResolveThemeBrush(this, "OmniCardInnerBorderBrush") is { } disabledBorder)
+        {
+            StaticBgBorder.BorderBrush = disabledBorder;
+            _hasDisabledOverrides = true;
+        }
+    }
+
+    private bool? _isStacked;
 
     private void RootBorder_SizeChanged(object sender, SizeChangedEventArgs e)
     {
         if (ActionContent is null) return;
-        // 卡片过窄时将右侧交互控件（如下拉框、开关）移至第二行，防止压扁标题
-        var stacked = e.NewSize.Width < 430;
+        // 增加滞回区间防止宽度临界 430 DIP 附近反复震荡排布
+        var stacked = _isStacked switch
+        {
+            null => e.NewSize.Width < 430,
+            true => e.NewSize.Width <= 446,
+            false => e.NewSize.Width < 414
+        };
+        if (_isStacked == stacked) return;
+        _isStacked = stacked;
         Grid.SetRow(ActionPresenter, stacked ? 1 : 0);
         Grid.SetColumn(ActionPresenter, stacked ? 1 : 2);
         Grid.SetColumnSpan(ActionPresenter, stacked ? 3 : 1);

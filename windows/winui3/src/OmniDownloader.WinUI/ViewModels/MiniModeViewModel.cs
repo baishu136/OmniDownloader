@@ -244,6 +244,7 @@ public sealed partial class MiniModeViewModel : ObservableObject
         {
             _syncingPrefs = false;
         }
+        OnPropertyChanged(nameof(ParametersSummary));
     }
 
     private void SavePreferencesIfReady()

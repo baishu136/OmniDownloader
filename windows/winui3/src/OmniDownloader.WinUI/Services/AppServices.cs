@@ -18,6 +18,7 @@ public sealed class AppServices : IDisposable
     private MainWindow? _mainWindow;
     private MiniWindow? _miniWindow;
     private readonly Dictionary<Window, bool> _visibleWindows = new();
+    private readonly Dictionary<Window, Windows.Foundation.TypedEventHandler<Microsoft.UI.Windowing.AppWindow, Microsoft.UI.Windowing.AppWindowChangedEventArgs>> _secondaryAppWindowHandlers = new();
     internal MiniWindow? MiniWindow => _miniWindow;
 
     internal void AttachMainWindow(MainWindow window, bool visible)
@@ -114,13 +115,40 @@ public sealed class AppServices : IDisposable
             else return;
         }
         window.Closed += SecondaryWindowClosed;
+
+        // 统一追踪辅助窗口的可见与最小化状态，防止主窗口托盘化时误停其他可见窗口动效
+        try
+        {
+            Windows.Foundation.TypedEventHandler<Microsoft.UI.Windowing.AppWindow, Microsoft.UI.Windowing.AppWindowChangedEventArgs> handler = (sender, args) =>
+            {
+                if (_isShuttingDown) return;
+                if (args.DidVisibilityChange || args.DidPresenterChange)
+                {
+                    var visible = sender.IsVisible && (sender.Presenter is not Microsoft.UI.Windowing.OverlappedPresenter p || p.State != Microsoft.UI.Windowing.OverlappedPresenterState.Minimized);
+                    SetWindowVisibility(window, visible);
+                }
+            };
+            _secondaryAppWindowHandlers[window] = handler;
+            window.AppWindow.Changed += handler;
+            var initialVisible = window.AppWindow.IsVisible && (window.AppWindow.Presenter is not Microsoft.UI.Windowing.OverlappedPresenter op || op.State != Microsoft.UI.Windowing.OverlappedPresenterState.Minimized);
+            SetWindowVisibility(window, initialVisible);
+        }
+        catch
+        {
+            SetWindowVisibility(window, true);
+        }
     }
 
     private void SecondaryWindowClosed(object sender, WindowEventArgs args)
     {
         var window = (Window)sender;
         window.Closed -= SecondaryWindowClosed;
+        if (_secondaryAppWindowHandlers.Remove(window, out var handler))
+        {
+            try { window.AppWindow.Changed -= handler; } catch { }
+        }
         UnregisterSecondaryWindow(window);
+        RemoveWindowVisibility(window);
     }
 
     public void UnregisterSecondaryWindow(Window window)
