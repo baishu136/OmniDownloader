@@ -29,6 +29,9 @@ public sealed record WindowSurfaceSet(
     public ArgbColor OuterCardCombinedVeil => WindowSurfaceSpec.CompositeVeils(CoreCardSurface, WorkspaceCombinedVeil);
 }
 
+/// <summary>Content-only edge fade; dimensions and Gaussian standard deviation are in DIP.</summary>
+public sealed record EdgeFadeSpec(bool Enabled, float HeightDip, float MaxSigmaDip);
+
 /// <summary>
 /// Centralized main-window shell/workspace styling. The native backdrop,
 /// wallpaper fallback and opaque processed halftone output remain owned by
@@ -39,16 +42,53 @@ public static class WindowSurfaceSpec
 {
     public const double WorkspaceTopLeftRadiusDip = 8;
     public const double WorkspaceBorderThicknessDip = 1;
+    public const double WorkspaceTopFrostScrollRampDip = 16;
+    public const int EdgeFadeTransitionMs = 180;
+    public const int EdgeFadeSamples = 32;
+    public const float MaxEdgeFadeHeightDip = 48;
+    public const float MaxEdgeFadeSigmaDip = 8;
 
-    /// <summary>返回当前导航栏显示模式对应的工作区左上圆角与边界线宽（Minimal 无常驻左侧栏时不留左边缘切口）。</summary>
-    public static (double TopLeftRadius, double LeftBorderThickness, double TopBorderThickness) ResolveWorkspaceGeometry(bool isMinimalMode) =>
-        isMinimalMode ? (0, 0, WorkspaceBorderThicknessDip) : (WorkspaceTopLeftRadiusDip, WorkspaceBorderThicknessDip, WorkspaceBorderThicknessDip);
+    public static EdgeFadeSpec ResolveEdgeFade(EffectiveBackdropKind kind, bool unifiedSurface,
+        bool highContrast = false, bool pureBlack = false) => !unifiedSurface || highContrast
+        ? new(false, 32, 0)
+        : pureBlack || kind == EffectiveBackdropKind.Solid ? new(true, 32, 0)
+        : kind == EffectiveBackdropKind.Aero ? new(true, MaxEdgeFadeHeightDip, MaxEdgeFadeSigmaDip)
+        : new(true, 40, 6);
+
+    public static float ResolveTopFrostScrollProgress(double offset) =>
+        double.IsNaN(offset) ? 0 : (float)Math.Clamp(offset / WorkspaceTopFrostScrollRampDip, 0, 1);
+
+    public static float EdgeOpacity(double t)
+    {
+        t = double.IsNaN(t) ? 1 : Math.Clamp(t, 0, 1);
+        return (float)(t * t * (3 - 2 * t));
+    }
+
+    public static float EdgeSigma(double t, float maxSigma)
+    {
+        t = double.IsNaN(t) ? 1 : Math.Clamp(t, 0, 1);
+        return (float)(Math.Max(0, maxSigma) * (1 - t) * (1 - t));
+    }
+
+    /// <summary>返回当前导航栏显示模式与背景融合状态对应的工作区左上圆角与边界线宽（融合或 Minimal 无左侧栏时不留分隔边界）。</summary>
+    public static (double TopLeftRadius, double LeftBorderThickness, double TopBorderThickness) ResolveWorkspaceGeometry(
+        bool isMinimalMode,
+        bool unifiedSurface = false) =>
+        unifiedSurface
+            ? (0, 0, 0)
+            : isMinimalMode
+                ? (0, 0, WorkspaceBorderThicknessDip)
+                : (WorkspaceTopLeftRadiusDip, WorkspaceBorderThicknessDip, WorkspaceBorderThicknessDip);
 
     /// <summary>返回 Compact/Minimal 抽屉展开盖在工作区上方时所需的可读面板底色。</summary>
     public static ArgbColor ResolveOverlayPaneBackground(EffectiveBackdropKind kind, bool dark, bool pureBlackDark = false) =>
         MaterialPaletteSpec.Resolve(kind, dark, pureBlackDark).PopupSurface;
 
-    public static WindowSurfaceSet Resolve(EffectiveBackdropKind kind, bool dark, bool pureBlackDark = false)
+    public static WindowSurfaceSet Resolve(
+        EffectiveBackdropKind kind,
+        bool dark,
+        bool pureBlackDark = false,
+        bool unifiedSurface = false)
     {
         var shell = dark ? new ArgbColor(0, 20, 20, 20) : new ArgbColor(0, 245, 245, 245);
         var workspace = dark ? new ArgbColor(0, 30, 30, 30) : new ArgbColor(0, 250, 250, 250);
@@ -74,18 +114,25 @@ public static class WindowSurfaceSpec
             workspace = workspace with { A = (byte)workspaceAlpha };
         }
 
+        // 开启「背景融合」后移除分隔线并清空工作区额外遮罩，使侧边栏/标题栏框架背景无缝同步至整窗
+        if (unifiedSurface)
+        {
+            workspace = workspace with { A = 0 };
+        }
+
         var ink = dark ? (byte)255 : (byte)0;
+        var borderAlpha = unifiedSurface ? (byte)0 : (byte)20;
         return new WindowSurfaceSet(
             ShellVeil: shell,
             WorkspaceOverlay: workspace,
-            WorkspaceBorder: new(20, ink, ink, ink),
+            WorkspaceBorder: new(borderAlpha, ink, ink, ink),
             CardSurface: new(13, ink, ink, ink),
             CardHover: new(20, ink, ink, ink),
             CardPressed: new(28, ink, ink, ink),
             CardBorder: new(20, ink, ink, ink),
             InnerCardSurface: new(8, ink, ink, ink),
-            WorkspaceTopLeftRadius: WorkspaceTopLeftRadiusDip,
-            WorkspaceBorderThickness: WorkspaceBorderThicknessDip);
+            WorkspaceTopLeftRadius: unifiedSurface ? 0 : WorkspaceTopLeftRadiusDip,
+            WorkspaceBorderThickness: unifiedSurface ? 0 : WorkspaceBorderThicknessDip);
     }
 
     /// <summary>
@@ -116,9 +163,9 @@ public static class WindowSurfaceSpec
     /// over the combined outer card background.
     /// </summary>
     public static MaterialPaletteSet AdaptPalette(
-        MaterialPaletteSet spec, EffectiveBackdropKind kind, bool dark, bool pureBlackDark = false)
+        MaterialPaletteSet spec, EffectiveBackdropKind kind, bool dark, bool pureBlackDark = false, bool unifiedSurface = false)
     {
-        var surfaces = Resolve(kind, dark, pureBlackDark);
+        var surfaces = Resolve(kind, dark, pureBlackDark, unifiedSurface);
         var outerVeil = surfaces.OuterCardCombinedVeil;
         var comboAlpha = (byte)Math.Min(255, outerVeil.A + 38);
         var comboHoverAlpha = (byte)Math.Min(255, comboAlpha + 20);

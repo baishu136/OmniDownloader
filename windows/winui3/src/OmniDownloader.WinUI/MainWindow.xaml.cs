@@ -715,6 +715,7 @@ public sealed partial class MainWindow : Window
             ContentFrame.Navigate(pageType, null, Motion.Enabled
                 ? new EntranceNavigationTransitionInfo()
                 : new SuppressNavigationTransitionInfo());
+            NativeShellHelper.SyncWorkspaceTopFrostScrollObserver(this, ContentFrame);
             ScheduleNavPillUpdate(animate: true);
         }
         else

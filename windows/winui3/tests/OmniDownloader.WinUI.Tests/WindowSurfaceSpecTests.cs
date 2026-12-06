@@ -151,4 +151,126 @@ public sealed class WindowSurfaceSpecTests
             }
         }
     }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void UnifiedBackdropSurface_RemovesDividersAndSyncsShellMaterialAcrossWindow(bool isMinimalMode)
+    {
+        var darkDesk = new ArgbColor(255, 38, 44, 54);
+        var lightDesk = new ArgbColor(255, 220, 230, 242);
+
+        Assert.Equal((0.0, 0.0, 0.0), WindowSurfaceSpec.ResolveWorkspaceGeometry(isMinimalMode, unifiedSurface: true));
+
+        foreach (var kind in Enum.GetValues<EffectiveBackdropKind>())
+        {
+            foreach (var dark in new[] { false, true })
+            {
+                var unified = WindowSurfaceSpec.Resolve(kind, dark, unifiedSurface: true);
+                var standard = WindowSurfaceSpec.Resolve(kind, dark, unifiedSurface: false);
+
+                Assert.Equal(standard.ShellVeil, unified.ShellVeil);
+                Assert.Equal((byte)0, unified.WorkspaceOverlay.A);
+                Assert.Equal((byte)0, unified.WorkspaceBorder.A);
+                Assert.Equal(0.0, unified.WorkspaceTopLeftRadius);
+                Assert.Equal(0.0, unified.WorkspaceBorderThickness);
+                Assert.Equal(standard.ShellVeil.A, unified.WorkspaceCombinedVeil.A);
+                if (standard.ShellVeil.A > 0)
+                {
+                    Assert.Equal(standard.ShellVeil, unified.WorkspaceCombinedVeil);
+                }
+
+                var baseSpec = MaterialPaletteSpec.Resolve(kind, dark);
+                var adapted = WindowSurfaceSpec.AdaptPalette(baseSpec, kind, dark, unifiedSurface: true);
+                var desk = dark ? darkDesk : lightDesk;
+                var windowBg = MaterialPaletteSpec.CompositeOver(unified.ShellVeil, desk);
+                var cardBg = MaterialPaletteSpec.CompositeOver(adapted.CoreCardSurface, windowBg);
+                var inputBg = MaterialPaletteSpec.CompositeOver(adapted.InputRest, cardBg);
+                Assert.True(MaterialPaletteSpec.ContrastRatio(adapted.TextPrimary, cardBg) >= 4.5);
+                Assert.True(MaterialPaletteSpec.ContrastRatio(adapted.TextPrimary, inputBg) >= 4.5);
+            }
+        }
+
+        var dir = Path.Combine(Path.GetTempPath(), "omni-fusion-state-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        try
+        {
+            using (var s1 = new LocalStateService(dir))
+            {
+                Assert.False(s1.Current.UnifiedBackdropSurface);
+                s1.Current.UnifiedBackdropSurface = true;
+                s1.Save();
+                s1.Flush();
+            }
+            using var s2 = new LocalStateService(dir);
+            Assert.True(s2.Current.UnifiedBackdropSurface);
+        }
+        finally
+        {
+            Directory.Delete(dir, true);
+        }
+    }
+
+    [Fact]
+    public void EdgeFade_UsesActualMaterialWithoutThemeColorsOrSolidBlur()
+    {
+        foreach (var kind in Enum.GetValues<EffectiveBackdropKind>())
+        {
+            Assert.False(WindowSurfaceSpec.ResolveEdgeFade(kind, false).Enabled);
+            Assert.False(WindowSurfaceSpec.ResolveEdgeFade(kind, true, highContrast: true).Enabled);
+            var spec = WindowSurfaceSpec.ResolveEdgeFade(kind, true);
+            Assert.True(spec.Enabled);
+            Assert.Equal(kind == EffectiveBackdropKind.Solid ? 32 : kind == EffectiveBackdropKind.Aero ? 48 : 40, spec.HeightDip);
+            Assert.Equal(kind == EffectiveBackdropKind.Solid ? 0 : kind == EffectiveBackdropKind.Aero ? 8 : 6, spec.MaxSigmaDip);
+            Assert.Equal(0, WindowSurfaceSpec.ResolveEdgeFade(kind, true, pureBlack: true).MaxSigmaDip);
+        }
+    }
+
+    [Fact]
+    public void EdgeFade_CurvesHaveClearEndpointsAndContinuousNormalizedWeights()
+    {
+        Assert.Equal(0, WindowSurfaceSpec.EdgeOpacity(0));
+        Assert.Equal(1, WindowSurfaceSpec.EdgeOpacity(1));
+        Assert.Equal(0.5f, WindowSurfaceSpec.EdgeOpacity(0.5));
+        Assert.Equal(2, WindowSurfaceSpec.EdgeSigma(0.5, 8));
+        Assert.Equal(0, WindowSurfaceSpec.EdgeSigma(1, 8));
+        Assert.Equal(0, WindowSurfaceSpec.ResolveTopFrostScrollProgress(0));
+        Assert.Equal(0.5f, WindowSurfaceSpec.ResolveTopFrostScrollProgress(8));
+        Assert.Equal(1, WindowSurfaceSpec.ResolveTopFrostScrollProgress(16));
+        Assert.Equal(0, WindowSurfaceSpec.ResolveTopFrostScrollProgress(double.NaN));
+        Assert.Equal(0, WindowSurfaceSpec.EdgeSigma(-1, -5));
+        for (var i = 0; i <= 1000; i++)
+        {
+            var t = i / 1000d;
+            var q = WindowSurfaceSpec.EdgeSigma(t, 3);
+            var sum = Enumerable.Range(0, 4).Sum(k => Math.Max(0, 1 - Math.Abs(q - k)));
+            Assert.InRange(sum, 0.99999f, 1.00001f);
+            Assert.InRange(WindowSurfaceSpec.EdgeOpacity(t), 0, 1);
+        }
+    }
+
+    [Fact]
+    public void EdgeFade_NormalizedSourceOverPreservesCoverageAndColorWeights()
+    {
+        foreach (var progress in new[] { 0d, 0.25, 0.5, 1 })
+        for (var sample = 0; sample <= 100; sample++)
+        {
+            var t = sample / 100d;
+            var coverage = 1 - progress * (1 - WindowSurfaceSpec.EdgeOpacity(t));
+            var sigma = 3 * (1 - t) * (1 - t) * progress;
+            double alpha = 0, color = 0, expectedColor = 0;
+            for (var tier = 0; tier < 4; tier++)
+            {
+                var weight = Math.Max(0, 1 - Math.Abs(sigma - tier));
+                var above = Math.Clamp(sigma - tier, 0, 1);
+                var layerAlpha = coverage * weight / Math.Max(0.00001, 1 - coverage * above);
+                var tierColor = tier / 3d;
+                color = tierColor * layerAlpha + color * (1 - layerAlpha);
+                alpha = layerAlpha + alpha * (1 - layerAlpha);
+                expectedColor += coverage * weight * tierColor;
+            }
+            Assert.InRange(Math.Abs(coverage - alpha), 0, 0.00001);
+            Assert.InRange(Math.Abs(expectedColor - color), 0, 0.00001);
+        }
+    }
 }

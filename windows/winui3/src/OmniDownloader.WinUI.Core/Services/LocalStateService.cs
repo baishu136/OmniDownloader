@@ -29,6 +29,7 @@ public sealed class LocalClientState
     public bool HalftoneCaptureAuthorized { get; set; }
     public string AccentColor { get; set; } = "system"; // system | #RRGGBB
     public bool UsePureBlackDarkMode { get; set; } = false;
+    public bool UnifiedBackdropSurface { get; set; } = false;
     public bool ShowRecentTasksOnHome { get; set; } = true;
     public bool HasCompletedOnboarding { get; set; } = false;
     public bool FollowDefaultDownloadDir { get; set; } = true;

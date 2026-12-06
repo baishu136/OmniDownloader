@@ -59,7 +59,8 @@ internal static class UiMaterialMotionProbe
             try
             {
                 await Task.Delay(500);
-                await RunFullMatrixAsync(outputPrefix);
+                if (Environment.GetEnvironmentVariable("OMNI_EDGE_QA") == "1") await RunEdgeAsync(outputPrefix);
+                else await RunFullMatrixAsync(outputPrefix);
                 var ui = new UISettings();
                 File.WriteAllText(outputPrefix + ".json", JsonSerializer.Serialize(new
                 {
@@ -86,6 +87,87 @@ internal static class UiMaterialMotionProbe
                 Environment.Exit(1);
             }
         });
+    }
+
+    private static async Task RunEdgeAsync(string output)
+    {
+        var root = (FrameworkElement)_window.Content;
+        _window.AppWindow.Resize(new Windows.Graphics.SizeInt32(1100, 800));
+        var hwnd = WinRT.Interop.WindowNative.GetWindowHandle(_window);
+        File.WriteAllText(output + "-window.json", JsonSerializer.Serialize(new { hwnd = hwnd.ToInt64(), pid = Environment.ProcessId }));
+        for (var n = 0; n < 300 && !File.Exists(output + "-capture-ready"); n++) await Task.Delay(50);
+        if (!File.Exists(output + "-capture-ready")) throw new TimeoutException("Owned-window capture was not ready");
+        _window.Vm.TasksVm.UpdateFromTasks(Enumerable.Range(0, 100).Select(i => Item(i, 40)).ToArray());
+        AppServices.Current.LocalState.Current.UnifiedBackdropSurface = true;
+        _window.Vm.NavigateTo("tasks");
+        await Task.Delay(600);
+        var frame = (Frame)root.FindName("ContentFrame");
+        var scroll = FindDescendant<ScrollViewer>((DependencyObject)frame.Content)!;
+        async Task Shot(string name)
+        {
+            await Task.Delay(300);
+            var renderer = JsonSerializer.SerializeToElement(NativeShellHelper.EdgeFadeSnapshot(root));
+            Checks["renderer-" + name] = renderer.GetProperty("LastFailure").ValueKind == JsonValueKind.Null &&
+                renderer.GetProperty("Renderer").GetString() is "content-surface-alpha-mask" or "content-surface-progressive-gaussian";
+            if (name.Contains("solid")) Checks["no-blur-" + name] = renderer.GetProperty("Renderer").GetString() == "content-surface-alpha-mask";
+            if (name.Contains("acrylic") || name.Contains("aero") || name.Contains("halftone"))
+                Checks["progressive-blur-" + name] = renderer.GetProperty("Renderer").GetString() == "content-surface-progressive-gaussian";
+            File.AppendAllText(output + "-edge.jsonl", JsonSerializer.Serialize(new { name, offset = scroll.VerticalOffset, renderer }) + "\n");
+            var filename = Path.GetFileName(output) + "-" + name + ".png";
+            File.WriteAllText(output + "-capture-snapshot-request.txt", filename);
+            for (var n = 0; n < 100 && !File.Exists(Path.Combine(Path.GetDirectoryName(output)!, filename)); n++) await Task.Delay(30);
+            Checks["capture-" + name] = File.Exists(Path.Combine(Path.GetDirectoryName(output)!, filename));
+        }
+        foreach (var theme in new[] { "light", "dark" })
+        foreach (var style in new[] { "solid", "acrylic", "aero", "halftone" })
+        {
+            _window.Vm.SettingsVm.SelectedTheme = theme;
+            _window.Vm.SettingsVm.SelectedBackdropStyle = style;
+            await Task.Delay(500);
+            foreach (var y in new[] { 0d, 8d, 16d, 118d })
+            {
+                scroll.ChangeView(null, y, null, true);
+                await Shot($"{theme}-{style}-{y}");
+            }
+            await Phase($"edge-scroll-{theme}-{style}", async () =>
+            {
+                for (var n = 0; n < 100; n++) { scroll.ChangeView(null, 40 + n * 13 % 500, null, true); await Task.Delay(16); }
+            });
+            await Phase($"edge-idle-{theme}-{style}", () => Task.Delay(1500));
+        }
+        scroll.ChangeView(null, 0, null, true);
+        await Shot("returned-top");
+        _window.AppWindow.Resize(new Windows.Graphics.SizeInt32(520, 760));
+        await Shot("minimal");
+        _window.AppWindow.Resize(new Windows.Graphics.SizeInt32(1100, 800));
+        await Phase("edge-material-switches", async () =>
+        {
+            for (var n = 0; n < 40; n++) { _window.Vm.SettingsVm.SelectedBackdropStyle = n % 2 == 0 ? "solid" : "acrylic"; await Task.Delay(50); }
+        });
+        _window.Vm.NavigateTo("home"); await Task.Delay(200);
+        _window.Vm.NavigateTo("settings"); await Task.Delay(200);
+        _window.Vm.NavigateTo("tasks"); await Shot("page-return");
+        foreach (var style in new[] { "solid", "acrylic", "aero", "halftone" })
+        {
+            _window.AppWindow.Resize(new Windows.Graphics.SizeInt32(2000, 1000));
+            _window.Vm.SettingsVm.SelectedBackdropStyle = style;
+            await Task.Delay(400);
+            foreach (var y in new[] { 0d, 16d, 118d }) { scroll.ChangeView(null, y, null, true); await Shot("expanded-" + style + "-" + y); }
+        }
+        Motion.SetDiagnosticPreference(false);
+        _window.Vm.SettingsVm.SelectedBackdropStyle = "solid";
+        await Shot("reduced-motion-solid");
+        Motion.SetDiagnosticPreference(null);
+        _window.AppWindow.Hide(); await Task.Delay(150); _window.AppWindow.Show(); _window.Activate();
+        await Shot("visibility-restored");
+        var content = scroll.Content;
+        scroll.Content = new TextBlock { Text = "Non-scrolling content" };
+        await Task.Delay(300);
+        Checks["no-scroll-releases-resources"] = JsonSerializer.SerializeToElement(NativeShellHelper.EdgeFadeSnapshot(root)).GetProperty("Renderer").GetString() == "disabled";
+        scroll.Content = content;
+        await Shot("content-restored");
+        Checks["edgeMatrixCompleted"] = true;
+        File.WriteAllText(output + "-capture-stop", "done");
     }
 
     private static async Task Phase(string name, Func<Task> action, bool observeQueue = true)

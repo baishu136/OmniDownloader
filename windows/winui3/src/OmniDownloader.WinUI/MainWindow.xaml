@@ -224,6 +224,15 @@
                 <Grid>
                     <Frame x:Name="ContentFrame" />
 
+                    <!-- Content-only adaptive edge fade; positioned at the active scroll viewport. -->
+                    <Border
+                        x:Name="WorkspaceTopFrostHost"
+                        Height="32"
+                        VerticalAlignment="Top"
+                        HorizontalAlignment="Stretch"
+                        IsHitTestVisible="False"
+                        Visibility="Collapsed" />
+
                     <!-- 底部自适应全局 InfoBar 通知 -->
                     <InfoBar
                         x:Name="GlobalNotice"
