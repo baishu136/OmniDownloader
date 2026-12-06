@@ -6,23 +6,10 @@ namespace OmniDownloader.WinUI.Tests;
 
 public sealed class WindowSurfaceSpecTests
 {
-    public static IEnumerable<object[]> MaterialThemeFusionCases()
+    [Fact]
+    public void TranslucentVeils_KeepBackdropContributionInsteadOfAddingAlpha()
     {
-        foreach (var kind in new[] { EffectiveBackdropKind.NativeOriginal, EffectiveBackdropKind.Acrylic,
-            EffectiveBackdropKind.Aero, EffectiveBackdropKind.MonochromeHalftone })
-            foreach (var dark in new[] { false, true })
-                foreach (var fusion in new[] { false, true })
-                    yield return new object[] { kind, dark, fusion };
-    }
-
-    [Theory]
-    [MemberData(nameof(MaterialThemeFusionCases))]
-    public void WorkspaceOption_LeavesShellUntintedAndChangesOnlyWorkspaceCover(
-        EffectiveBackdropKind kind, bool dark, bool fusion)
-    {
-        var surface = WindowSurfaceSpec.Resolve(kind, dark, workspaceBackgroundFusionEnabled: fusion);
-        Assert.Equal(new ArgbColor(0, 0, 0, 0), surface.ShellVeil);
-        Assert.Equal(fusion ? (byte)5 : (byte)255, surface.WorkspaceOverlay.A);
+        var surface = WindowSurfaceSpec.Resolve(EffectiveBackdropKind.Acrylic, dark: false);
         var blackBackdrop = new ArgbColor(255, 0, 0, 0);
         var whiteBackdrop = new ArgbColor(255, 255, 255, 255);
         ArgbColor WorkspaceOver(ArgbColor backdrop) => MaterialPaletteSpec.CompositeOver(
@@ -30,10 +17,12 @@ public sealed class WindowSurfaceSpecTests
 
         var blackResult = WorkspaceOver(blackBackdrop);
         var whiteResult = WorkspaceOver(whiteBackdrop);
-        // Fusion retains 250/255 of the same backdrop; the independent mode
-        // blocks its color entirely. Neither path adds another shell mask.
-        Assert.Equal(fusion ? 250 : 0, whiteResult.R - blackResult.R);
-        Assert.Equal(surface.WorkspaceOverlay, surface.WorkspaceCombinedVeil);
+        var sourceWeight = (1 - surface.ShellVeil.A / 255.0) * (1 - surface.WorkspaceOverlay.A / 255.0);
+        // The same source must still affect both regions: alpha is source-over,
+        // not the sum of two percentages or an opaque workspace replacement.
+        Assert.InRange(whiteResult.R - blackResult.R, sourceWeight * 255 - 2, sourceWeight * 255 + 2);
+        Assert.InRange(surface.WorkspaceCombinedVeil.A, 105, 107);
+        Assert.True(surface.WorkspaceCombinedVeil.A < surface.ShellVeil.A + surface.WorkspaceOverlay.A);
     }
 
     [Fact]
@@ -54,55 +43,36 @@ public sealed class WindowSurfaceSpecTests
     }
 
     [Fact]
-    public void FusionOption_DoesNotChangeBoundariesCardsOrFallbackPolicy()
+    public void NativeAndWallpaperFallbacks_UseTheSameShellPolicyWithoutReplacingTheirSource()
     {
         foreach (var dark in new[] { false, true })
         {
             var native = WindowSurfaceSpec.Resolve(EffectiveBackdropKind.NativeOriginal, dark);
-            var fusedNative = WindowSurfaceSpec.Resolve(EffectiveBackdropKind.NativeOriginal, dark,
-                workspaceBackgroundFusionEnabled: true);
-            Assert.Equal(native with { WorkspaceOverlay = fusedNative.WorkspaceOverlay }, fusedNative);
-            Assert.Equal((byte)46, native.WorkspaceBorder.A);
-            Assert.Equal(8.0, native.WorkspaceTopLeftRadius);
-            Assert.Equal(1.0, native.WorkspaceBorderThickness);
             foreach (var fallback in new[]
             {
                 EffectiveBackdropKind.MicaBase, EffectiveBackdropKind.MicaAlt,
                 EffectiveBackdropKind.WallpaperMica, EffectiveBackdropKind.WallpaperMicaAlt
             })
-            {
                 Assert.Equal(native, WindowSurfaceSpec.Resolve(fallback, dark));
-                Assert.Equal(fusedNative, WindowSurfaceSpec.Resolve(fallback, dark,
-                    workspaceBackgroundFusionEnabled: true));
-            }
+            Assert.Equal((byte)0, native.ShellVeil.A);
+            Assert.InRange(native.WorkspaceOverlay.A, (byte)1, (byte)254);
         }
     }
 
     [Fact]
-    public void SolidAndPureBlack_PreserveOpaqueBaseWithoutAddingShellCover()
+    public void PureBlackAndSolid_RemainOpaqueAcrossMaterialChoices()
     {
-        var opaqueBlackBase = new ArgbColor(255, 0, 0, 0);
         foreach (var kind in Enum.GetValues<EffectiveBackdropKind>())
         {
-            foreach (var fusion in new[] { false, true })
-            {
-                var surface = WindowSurfaceSpec.Resolve(kind, dark: true, pureBlackDark: true,
-                    workspaceBackgroundFusionEnabled: fusion);
-                Assert.Equal((byte)0, surface.ShellVeil.A);
-                Assert.Equal((byte)255, WindowSurfaceSpec.CompositeVeils(surface.WorkspaceCombinedVeil, opaqueBlackBase).A);
-                Assert.Equal(fusion ? new ArgbColor(5, 0, 0, 0) : new ArgbColor(255, 16, 16, 16), surface.WorkspaceOverlay);
-            }
+            var surface = WindowSurfaceSpec.Resolve(kind, dark: true, pureBlackDark: true);
+            Assert.Equal(new ArgbColor(255, 0, 0, 0), surface.ShellVeil);
+            Assert.Equal((byte)255, surface.WorkspaceCombinedVeil.A);
         }
         foreach (var dark in new[] { false, true })
         {
-            var solidBase = MaterialPaletteSpec.Resolve(EffectiveBackdropKind.Solid, dark).RootVeil;
-            foreach (var fusion in new[] { false, true })
-            {
-                var solid = WindowSurfaceSpec.Resolve(EffectiveBackdropKind.Solid, dark,
-                    workspaceBackgroundFusionEnabled: fusion);
-                Assert.Equal((byte)0, solid.ShellVeil.A);
-                Assert.Equal((byte)255, WindowSurfaceSpec.CompositeVeils(solid.WorkspaceCombinedVeil, solidBase).A);
-            }
+            var solid = WindowSurfaceSpec.Resolve(EffectiveBackdropKind.Solid, dark);
+            Assert.Equal((byte)255, solid.ShellVeil.A);
+            Assert.Equal((byte)255, solid.WorkspaceCombinedVeil.A);
         }
     }
 
@@ -170,7 +140,7 @@ public sealed class WindowSurfaceSpecTests
         Assert.Equal((8.0, 1.0, 1.0), expandedGeom);
 
         var minimalGeom = WindowSurfaceSpec.ResolveWorkspaceGeometry(isMinimalMode: true);
-        Assert.Equal((8.0, 0.0, 1.0), minimalGeom);
+        Assert.Equal((0.0, 0.0, 1.0), minimalGeom);
 
         foreach (var kind in Enum.GetValues<EffectiveBackdropKind>())
         {

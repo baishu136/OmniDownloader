@@ -53,10 +53,9 @@ public static partial class NativeShellHelper
             nav is not null && !ReferenceEquals(nav, ownedNav)) return;
         nav = ownedNav;
 
-        var fusion = Services.AppServices.Current.LocalState.Current.WorkspaceBackgroundFusionEnabled;
-        var surfaces = WindowSurfaceSpec.Resolve(kind, dark, pureBlackDark, fusion);
-        var lightSurfaces = WindowSurfaceSpec.Resolve(kind, dark: false, pureBlackDark: false, fusion);
-        var darkSurfaces = WindowSurfaceSpec.Resolve(kind, dark: true, pureBlackDark, fusion);
+        var surfaces = WindowSurfaceSpec.Resolve(kind, dark, pureBlackDark);
+        var lightSurfaces = WindowSurfaceSpec.Resolve(kind, dark: false, pureBlackDark: false);
+        var darkSurfaces = WindowSurfaceSpec.Resolve(kind, dark: true, pureBlackDark);
         var state = MainSurfaces.GetValue(root, _ => new MainWindowSurfaces());
         var highContrast = GlassEnvironment.HighContrast;
         var shellColor = highContrast ? GlassEnvironment.Background : WindowMaterialPalette.ToUiColor(surfaces.ShellVeil);
@@ -75,12 +74,8 @@ public static partial class NativeShellHelper
             {
                 SetRootColor(highContrast ? GlassEnvironment.Background : Microsoft.UI.Colors.Black);
             }
-            else if (kind == EffectiveBackdropKind.Solid)
-            {
-                SetRootColor(WindowMaterialPalette.ToUiColor(MaterialPaletteSpec.Resolve(kind, dark, pureBlackDark).RootVeil));
-            }
             else if (kind is EffectiveBackdropKind.NativeOriginal or EffectiveBackdropKind.MicaBase or
-                     EffectiveBackdropKind.MicaAlt or EffectiveBackdropKind.Acrylic or EffectiveBackdropKind.Aero)
+                     EffectiveBackdropKind.MicaAlt or EffectiveBackdropKind.Acrylic or EffectiveBackdropKind.Aero or EffectiveBackdropKind.Solid)
             {
                 SetRootColor(Microsoft.UI.Colors.Transparent);
             }
@@ -126,28 +121,6 @@ public static partial class NativeShellHelper
         SetResource(darkDict, "OmniShellSurfaceBrush", state.DarkShell);
         SetResource(darkDict, "OmniWorkspaceSurfaceBrush", state.DarkWorkspace);
         SetResource(darkDict, "OmniWorkspaceBorderBrush", state.DarkBorder);
-    }
-
-    /// <summary>Updates only the workspace; no native backdrop, page or task initialization.</summary>
-    internal static void UpdateMainWindowWorkspaceFusion(Window window, bool enabled, bool animate = true)
-    {
-        if (window.Content is not FrameworkElement root || !TryGetMainSurfaces(root, out _, out var nav) ||
-            !MainSurfaces.TryGetValue(root, out var state) || WindowMaterialPalette.Get(root) is not { } palette) return;
-
-        var pureBlack = Services.AppServices.Current.LocalState.Current.UsePureBlackDarkMode;
-        var highContrast = GlassEnvironment.HighContrast;
-        var transition = animate && root.IsLoaded && !highContrast;
-        foreach (var theme in new[] { "Light", "Default" })
-        {
-            var dark = theme == "Default";
-            var spec = WindowSurfaceSpec.Resolve(palette.Kind, dark, pureBlack, enabled);
-            var color = highContrast ? GlassEnvironment.Background : WindowMaterialPalette.ToUiColor(spec.WorkspaceOverlay);
-            var active = dark == palette.Dark;
-            var dictionary = WindowMaterialPalette.Theme(nav.Resources, theme);
-            if (dictionary.TryGetValue("NavigationViewContentBackground", out var value) && value is SolidColorBrush brush)
-                Motion.AnimateWorkspaceColor(brush, color, transition && active);
-            Motion.AnimateWorkspaceColor(dark ? state.DarkWorkspace : state.LightWorkspace, color, transition && active);
-        }
     }
 
     internal static void RefreshMainWindowNavigationSurfaces(Window window, NavigationView nav, bool? overlayOpenOverride = null)
@@ -198,12 +171,12 @@ public static partial class NativeShellHelper
         var (topLeftRadius, leftBorder, topBorder) = WindowSurfaceSpec.ResolveWorkspaceGeometry(isMinimalMode);
         var activeRadius = new CornerRadius(topLeftRadius, 0, 0, 0);
         var activeBorder = new Thickness(leftBorder, topBorder, 0, 0);
-        var minimalRadius = new CornerRadius(WindowSurfaceSpec.WorkspaceTopLeftRadiusDip, 0, 0, 0);
+        var minimalRadius = new CornerRadius(0);
         var minimalBorder = new Thickness(0, WindowSurfaceSpec.WorkspaceBorderThicknessDip, 0, 0);
 
         SetResource(nav.Resources, "NavigationViewContentGridCornerRadius", activeRadius);
         SetResource(nav.Resources, "NavigationViewMinimalContentGridCornerRadius", minimalRadius);
-        SetResource(nav.Resources, "TopNavigationViewContentGridCornerRadius", minimalRadius);
+        SetResource(nav.Resources, "TopNavigationViewContentGridCornerRadius", new CornerRadius(0));
         SetResource(nav.Resources, "NavigationViewContentGridBorderThickness", activeBorder);
         SetResource(nav.Resources, "NavigationViewMinimalContentGridBorderThickness", minimalBorder);
         SetResource(nav.Resources, "TopNavigationViewContentGridBorderThickness", minimalBorder);

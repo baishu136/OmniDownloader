@@ -26,12 +26,6 @@ public sealed class AppServices : IDisposable
 
     internal bool IsMiniModeActive => _miniWindow is not null;
 
-    internal void ApplyWorkspaceBackgroundFusion(bool enabled)
-    {
-        if (!_isShuttingDown && _mainWindow is { } window)
-            Helpers.NativeShellHelper.UpdateMainWindowWorkspaceFusion(window, enabled);
-    }
-
     internal void AttachMainWindow(MainWindow window, bool visible)
     {
         _mainWindow = window;
