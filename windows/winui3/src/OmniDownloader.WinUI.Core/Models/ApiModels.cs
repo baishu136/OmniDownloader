@@ -1532,6 +1532,16 @@ public static class OmniDomainLogic
     };
 
     /// <summary>
+    /// 返回任务主操作按钮对应的自定义图标资源 URI（按视频/音频/图片类型区分）。
+    /// </summary>
+    public static string TaskViewActionIconAsset(DownloadTask? task) => ResolveMediaViewKind(task) switch
+    {
+        MediaViewKind.Image or MediaViewKind.ImageArchive => "ms-appx:///Assets/Icons/view_image.png",
+        MediaViewKind.Audio => "ms-appx:///Assets/Icons/play_audio.png",
+        _ => "ms-appx:///Assets/Icons/play_video.png"
+    };
+
+    /// <summary>
     /// 安全读取图集 ZIP 中的图片条目清单并按自然数字顺序排列
     /// </summary>
     public static IReadOnlyList<string> ListZipImageEntries(string zipPath)

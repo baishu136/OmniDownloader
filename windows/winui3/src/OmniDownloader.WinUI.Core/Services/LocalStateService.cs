@@ -26,6 +26,7 @@ public sealed class LocalClientState
     public string Language { get; set; } = "zh-CN";
     public string Theme { get; set; } = "auto"; // auto | light | dark
     public string BackdropStyle { get; set; } = "auto"; // auto | solid | acrylic | aero | halftone
+    public string MotionLevel { get; set; } = "full"; // full | light | off
     public bool HalftoneCaptureAuthorized { get; set; }
     public string AccentColor { get; set; } = "system"; // system | #RRGGBB
     public bool UsePureBlackDarkMode { get; set; } = false;

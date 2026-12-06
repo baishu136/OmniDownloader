@@ -5,10 +5,12 @@ namespace OmniDownloader.WinUI.Core.Services;
 /// <summary>Bounded by task IDs; trailing latest values survive visual throttling.</summary>
 public sealed class TaskUpdateBuffer
 {
+    private const int MaxLatestEntries = 1024;
     private readonly object _gate = new();
     private readonly Dictionary<string, DownloadTask> _pending = new(StringComparer.Ordinal);
     private long _epoch;
     private long _version;
+    private long _drainedVersion;
     private readonly Dictionary<string, (long Version, long FirstVersion, DownloadTask Task)> _latest = new(StringComparer.Ordinal);
     public (long Epoch, long Version) Cursor { get { lock (_gate) return (_epoch, _version); } }
     public long Epoch { get { lock (_gate) return _epoch; } }
@@ -47,10 +49,23 @@ public sealed class TaskUpdateBuffer
         {
             var result = (_epoch, _pending.Values.ToArray());
             _pending.Clear();
+            _drainedVersion = _version;
+            if (_latest.Count > MaxLatestEntries)
+            {
+                var overflow = _latest.Count - MaxLatestEntries;
+                var candidates = _latest
+                    .Where(p => p.Value.Version <= _drainedVersion)
+                    .OrderBy(p => p.Value.Version)
+                    .Take(overflow)
+                    .Select(p => p.Key)
+                    .ToArray();
+                foreach (var k in candidates) _latest.Remove(k);
+            }
             return result;
         }
     }
     public void Invalidate() { lock (_gate) { _epoch++; _pending.Clear(); _latest.Clear(); } }
+    public void Clear() => Invalidate();
     public bool IsCurrent(long epoch) { lock (_gate) return epoch == _epoch; }
     public bool TryApply(long epoch, Action apply)
     {

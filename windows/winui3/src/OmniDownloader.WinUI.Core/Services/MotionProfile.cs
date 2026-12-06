@@ -1,27 +1,214 @@
+using System;
+
 namespace OmniDownloader.WinUI.Core.Services;
 
-/// <summary>Semantic motion budgets in milliseconds; independent of display refresh rate.</summary>
+/// <summary>Omni Living Motion 五层视觉运动层级（第 04 节）</summary>
+public enum MotionTier
+{
+    /// <summary>L1 感知反馈（100～200ms）：输入框光晕、局部边框高亮、滑块抓取与轻量鼠标感知</summary>
+    L1Awareness = 1,
+    /// <summary>L2 结构预动作（180～260ms）：垃圾桶开盖、文件夹掀盖、剪贴板结构预备等</summary>
+    L2Anticipation = 2,
+    /// <summary>L3 完整功能动作（240～420ms）：复制粘贴、保存、播放/暂停重组、下载、开关与复选框</summary>
+    L3Action = 3,
+    /// <summary>L4 关联视觉编排（350～650ms）：删卡消解、列表补位、排序、筛选、内容迁移、文件导入</summary>
+    L4Choreography = 4,
+    /// <summary>L5 容器与导航过渡：侧边栏两阶段展开、双端点滑块、Android 菜单移植、双层页面切换</summary>
+    L5Navigation = 5
+}
+
+/// <summary>交互语义运动阶段（第 05 节）</summary>
+public enum SemanticMotionPhase
+{
+    Resting = 0,
+    Awareness = 1,
+    Anticipation = 2,
+    Action = 3,
+    Coordination = 4,
+    Settlement = 5
+}
+
+/// <summary>动画降级与性能等级（第 20.5 节：完整 / 轻量 / 关闭）</summary>
+public enum MotionQualityLevel
+{
+    Full = 0,
+    Light = 1,
+    Off = 2
+}
+
+/// <summary>不可变三次贝塞尔曲线控制点描述（x1, y1, x2, y2）</summary>
+public readonly record struct MotionBezier(float X1, float Y1, float X2, float Y2);
+
+/// <summary>
+/// 语义化动效时间预算、参数令牌与曲线定义中心（独立于显示器刷新率）：
+/// 保留原有底盘材质兼容令牌，并集中定义 Omni Living Motion 全套确认参数与非线性缓动函数。
+/// </summary>
 public static class MotionProfile
 {
-    public const int Feedback = 100;
-    public const int State = 120;
-    public const int Micro = 140;
+    // === 保留底层材质切换与微状态兼容预算 ===
+    public const int Feedback = 80;
+    public const int PressRelease = 95;
+    public const int State = 100;
+    public const int Micro = 120;
+    public const int NavIndicator = 140;
+    public const int NavHoverEnter = 140;
+    public const int NavHoverExit = 110;
     public const int DropdownClose = 120;
-    public const int DropdownOpen = 180;
+    public const int DropdownOpen = 165;
     public const int TooltipIn = 120;
     public const int TooltipOut = 100;
-    public const int Transient = 160;
-    public const int Panel = 210;
-    public const int Page = 220;
-    public const int Layout = 260;
-    public const int Backdrop = 320;
-    // Native handover is covered first. Every material-dependent surface then
-    // shares the same reveal budget rather than extending past that handover.
-    public const int BackdropCover = 80;
+    public const int Transient = 140;
+    public const int Panel = 190;
+    public const int Page = 180;
+    public const int PageExit = 135;
+    public const int Layout = 200;
+    public const int Dialog = 190;
+    public const int Backdrop = 260;
+    // 原生材质控制权先用短桥覆盖，其余跟随界面在统一预算内揭示。
+    public const int BackdropCover = 60;
     public const int BackdropSurface = Backdrop - BackdropCover;
     public const int SplashEntry = 160;
-    public const int SplashTravel = 300;
-    public const int Startup = 240;
-    public const float EntryDistance = 6;
-    public static int Bounded(int milliseconds) => Math.Clamp(milliseconds, 80, 420);
+    public const int SplashTravel = 280;
+    public const int Startup = 220;
+    public const float EntryDistance = 12;
+
+    /// <summary>底层通用微观动画限幅（仅限材质与微状态），不得用于截断 430ms 页面与编排动画</summary>
+    public static int Bounded(int milliseconds) => Math.Clamp(milliseconds, 60, 420);
+
+    // === Living Motion 导航背景（第 06 / 17 节确认参数） ===
+    public const float NavigationHoverScale = 0.90f;
+    public const float NavigationSelectedScale = 1.00f;
+    public const int NavigationHoverDuration = 260;
+    public const int NavigationSelectDuration = 150;
+    public const int NavigationHoverExitDuration = 180;
+    public const int NavigationDeselectDuration = 200;
+    public const int NavigationDeselectToHoverDuration = 150;
+
+    // === Living Motion 侧边栏选中滑块双端点运动（第 07 / 17 节确认参数） ===
+    public const int NavigationIndicatorDuration = 310;
+    public const int NavigationIndicatorEndpointDelay = 30;
+    public const int NavigationIndicatorEndpointDuration = NavigationIndicatorDuration - NavigationIndicatorEndpointDelay; // 280ms
+    public const float NavigationIndicatorMaxStretch = 1.50f;
+    public const float NavigationIndicatorMinScaleY = 0.90f;
+
+    // === Living Motion 工作区双层页面过渡（第 08 / 17 节确认参数） ===
+    public const int PageExitDuration = 230;
+    public const float PageExitDistance = 33.33f;
+    public const int PageEnterDuration = 430;
+    public const float PageEnterDistance = 50.0f;
+    public const int PageEnterDelay = 40;
+    public const int PageTransitionTotalDuration = 470;
+    public const int PageTransitionOverlap = 190;
+
+    // === Living Motion Android OmniOptionMenu 移植参数（第 09 / 17 节确认参数） ===
+    public const int MenuOpenDuration = 350;
+    public const int MenuCloseDuration = 250;
+    public const float MenuInitialRevealSize = 32.0f;
+    public const float MenuContentTravel = 40.0f;
+    public const float MenuContentInitialScale = 0.97f;
+    public const float MenuDefaultWidth = 208.0f;
+    public const float MenuMaxHeight = 480.0f;
+    public const float MenuContainerCornerRadius = 20.0f;
+    public const float MenuItemCornerRadius = 14.0f;
+    public const float MenuItemMinHeight = 44.0f;
+    public const float MenuInnerPadding = 8.0f;
+    public const float MenuItemSpacing = 2.0f;
+    public const float MenuItemHorizontalPadding = 12.0f;
+    public const float MenuTriggerGap = 8.0f;
+    public const float MenuEdgeMargin = 16.0f;
+
+    // === Living Motion 功能交互与状态型控件参数（第 10~17 节） ===
+    public const int InputHoverDuration = 180;
+    public const int InputFocusBorderDuration = 100;
+    public const int InputLightExpansionDuration = 320;
+    public const int InputDecorativeCaretDuration = 220;
+    public const float InputHoverHaloRadiusDip = 68.0f; // 建议 48~72 DIP 之间取柔和无边界光学半径
+    public const float InputCaretJumpOffsetDip = 10.0f;  // 从下方 8~12 DIP 处跃出
+
+    public const int DeleteHoverDuration = 220;
+    public const float DeleteHoverLidAngle = 25.0f;
+    public const float DeleteHoverLidLiftDip = 0.72f;
+    public const int DeleteActionLidOpenDuration = 100;
+    public const float DeleteActionLidAngle = 40.0f;
+    public const int DeleteCardShrinkDelay = 60;
+    public const int DeleteCardShrinkDuration = 260;      // 60~320ms
+    public const int DeletePaperBallDelay = 95;
+    public const int DeletePaperBallDuration = 265;       // 95~360ms（落在 260~420ms 规范区间）
+    public const int DeleteLidCloseDelay = 290;
+    public const int DeleteLidCloseDuration = 120;        // 290~410ms
+    public const int DeleteListReflowDelay = 340;
+    public const int DeleteListReflowDuration = 270;      // 340~610ms（落在 300~650ms 且彻底避开垃圾桶收束交接）
+    public const int CardRemovalChoreographyDuration = 610;
+
+    public const int ToggleSwitchDuration = 240;
+    public const int CheckBoxDuration = 240;
+    public const int RadioButtonDuration = 220;
+    public const int SliderGrabDuration = 150;
+    public const float SliderMaxScale = 1.12f;
+    public const int RefreshIconDuration = 420;
+    public const int ActionIconHoverDuration = 200;
+    public const int ActionIconExecuteDuration = 300;
+
+    // === 第 16 节核心非线性运动曲线 ===
+    public static readonly MotionBezier EnterCurve = new(0.16f, 1.0f, 0.30f, 1.0f);
+    public static readonly MotionBezier NaturalExitCurve = new(0.40f, 0.0f, 0.60f, 1.0f);
+    public static readonly MotionBezier PageExitCurve = new(0.40f, 0.0f, 0.80f, 1.0f);
+    public static readonly MotionBezier MenuOpenCurve = new(0.34f, 1.25f, 0.64f, 1.0f);
+    public static readonly MotionBezier MenuCloseCurve = new(0.22f, 1.0f, 0.36f, 1.0f);
+
+    /// <summary>语义动效安全上限：保留 L4/L5 完整时长（如 430ms 入场、470ms 总过渡、610ms 删卡编排），仅拦截明显异常超长动画</summary>
+    public static int SemanticBounded(int milliseconds) => Math.Clamp(milliseconds, 40, 1200);
+
+    /// <summary>将持久化配置文本解析为动效等级枚举，未知值安全回退至 Full</summary>
+    public static MotionQualityLevel NormalizeQualityLevel(string? raw) => raw?.Trim().ToLowerInvariant() switch
+    {
+        "light" or "lite" => MotionQualityLevel.Light,
+        "off" or "none" or "disabled" => MotionQualityLevel.Off,
+        _ => MotionQualityLevel.Full
+    };
+
+    /// <summary>将动效等级枚举序列化为稳定配置字符串</summary>
+    public static string SerializeQualityLevel(MotionQualityLevel level) => level switch
+    {
+        MotionQualityLevel.Light => "light",
+        MotionQualityLevel.Off => "off",
+        _ => "full"
+    };
+
+    /// <summary>
+    /// 使用二分/牛顿混合求根在 CPU 侧精确求值三次贝塞尔进度，支持 Y 轴轻微过冲（如 Android MenuOpenCurve y1=1.25）。
+    /// 供动态裁剪动画、端点物理几何插值与核心单元测试统一使用。
+    /// </summary>
+    public static double EvaluateCubicBezier(MotionBezier curve, double progress)
+    {
+        if (progress <= 0.0) return 0.0;
+        if (progress >= 1.0) return 1.0;
+
+        static double Sample(double a1, double a2, double u) =>
+            ((1.0 - 3.0 * a2 + 3.0 * a1) * u + (3.0 * a2 - 6.0 * a1)) * u * u + 3.0 * a1 * u;
+
+        static double Slope(double a1, double a2, double u) =>
+            3.0 * (1.0 - 3.0 * a2 + 3.0 * a1) * u * u + 2.0 * (3.0 * a2 - 6.0 * a1) * u + 3.0 * a1;
+
+        var u = progress;
+        for (var i = 0; i < 6; i++)
+        {
+            var err = Sample(curve.X1, curve.X2, u) - progress;
+            var d = Slope(curve.X1, curve.X2, u);
+            if (Math.Abs(err) < 1e-6) return Sample(curve.Y1, curve.Y2, u);
+            if (Math.Abs(d) < 1e-6) break;
+            u = Math.Clamp(u - err / d, 0.0, 1.0);
+        }
+
+        double lo = 0.0, hi = 1.0;
+        u = progress;
+        for (var i = 0; i < 16; i++)
+        {
+            var x = Sample(curve.X1, curve.X2, u);
+            if (Math.Abs(x - progress) < 1e-6) break;
+            if (x < progress) lo = u; else hi = u;
+            u = 0.5 * (lo + hi);
+        }
+        return Sample(curve.Y1, curve.Y2, u);
+    }
 }

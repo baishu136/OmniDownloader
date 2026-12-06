@@ -3,7 +3,7 @@ using System.Runtime.CompilerServices;
 namespace OmniDownloader.WinUI.Core.Services;
 
 /// <summary>
-/// 全局动画状态协调器：集中管理多窗口可见性抑制、系统动画首选项同步与诊断覆盖状态，
+/// 全局动画状态协调器：集中管理多窗口可见性抑制、系统动画首选项同步、用户动效等级与诊断覆盖状态，
 /// 防止窗口隐藏/最小化恢复、系统设置切换或线程竞态导致全局动画永久失活。
 /// </summary>
 public sealed class MotionCoordinator
@@ -14,11 +14,31 @@ public sealed class MotionCoordinator
     private bool _osEnabled = true;
     private bool? _overrideSuppressed;
     private bool? _diagnosticPreference;
+    private MotionQualityLevel _userQualityLevel = MotionQualityLevel.Full;
 
     /// <summary>系统级客户端区域动画开关当前缓存值</summary>
     public bool OsAnimationsEnabled
     {
         get { lock (_lock) return _osEnabled; }
+    }
+
+    /// <summary>用户期望的交互动效等级（默认 Full）；实际生效值会受系统关闭动画优先约束</summary>
+    public MotionQualityLevel UserQualityLevel
+    {
+        get { lock (_lock) return _userQualityLevel; }
+    }
+
+    /// <summary>当前实际生效的动效等级：系统关闭动画或全部窗口隐藏时自动退化为 Off</summary>
+    public MotionQualityLevel EffectiveQuality
+    {
+        get
+        {
+            lock (_lock)
+            {
+                if (!ComputeEffectiveLocked()) return MotionQualityLevel.Off;
+                return _userQualityLevel;
+            }
+        }
     }
 
     /// <summary>是否因全部窗口不可见或外部抑制而暂停非必要动画</summary>
@@ -44,25 +64,12 @@ public sealed class MotionCoordinator
         }
     }
 
-    /// <summary>当前有效动画启用状态（综合诊断覆盖、系统偏好与窗口可见性）</summary>
+    /// <summary>当前有效动画启用状态（综合诊断覆盖、系统偏好、用户动效等级与窗口可见性）</summary>
     public bool EffectiveEnabled
     {
         get
         {
-            lock (_lock)
-            {
-                var sys = _diagnosticPreference ?? _osEnabled;
-                if (!sys) return false;
-                if (_windowVisibility.Count > 0)
-                {
-                    foreach (var visible in _windowVisibility.Values)
-                    {
-                        if (visible) return true;
-                    }
-                    return false;
-                }
-                return !(_overrideSuppressed ?? false);
-            }
+            lock (_lock) return ComputeEffectiveLocked();
         }
     }
 
@@ -170,6 +177,21 @@ public sealed class MotionCoordinator
         }
     }
 
+    /// <summary>设置用户期望动效等级（Full / Light / Off）；系统停用动画时仍优先遵守系统偏好</summary>
+    public (bool QualityChanged, bool EffectiveChanged, bool EffectiveEnabled, MotionQualityLevel EffectiveQuality) SetUserQualityLevel(MotionQualityLevel level)
+    {
+        lock (_lock)
+        {
+            var prevEffective = ComputeEffectiveLocked();
+            var prevQuality = prevEffective ? _userQualityLevel : MotionQualityLevel.Off;
+            var changed = _userQualityLevel != level;
+            _userQualityLevel = level;
+            var nextEffective = ComputeEffectiveLocked();
+            var nextQuality = nextEffective ? _userQualityLevel : MotionQualityLevel.Off;
+            return (changed, prevEffective != nextEffective, nextEffective, nextQuality);
+        }
+    }
+
     /// <summary>设置或清除诊断用动画偏好覆盖</summary>
     public (bool EffectiveChanged, bool EffectiveEnabled) SetDiagnosticPreference(bool? value)
     {
@@ -212,6 +234,8 @@ public sealed class MotionCoordinator
     private bool ComputeEffectiveLocked()
     {
         var sys = _diagnosticPreference ?? _osEnabled;
-        return sys && !ComputeSuppressedLocked();
+        if (!sys) return false;
+        if (_userQualityLevel == MotionQualityLevel.Off) return false;
+        return !ComputeSuppressedLocked();
     }
 }

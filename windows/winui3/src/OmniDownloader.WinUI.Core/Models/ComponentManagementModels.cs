@@ -177,9 +177,16 @@ public static class BackdropStyleLogic
         };
 
     /// <summary>
-    /// 规范化已有材质标识，保留液态玻璃、半调及纯色兼容选项。
+    /// 规范化设置界面当前公开可见的背景风格（隐藏黑白半调入口时回退到原生默认，保留玻璃、磨砂与纯色选项）。
     /// </summary>
-    public static string NormalizeVisibleStyle(string? style) => NormalizeStyle(style);
+    public static string NormalizeVisibleStyle(string? style) =>
+        NormalizeStyle(style) switch
+        {
+            SolidKey => SolidKey,
+            AcrylicKey => AcrylicKey,
+            AeroKey => AeroKey,
+            _ => AutoKey
+        };
 
     public static EffectiveBackdropKind ResolveEffectiveKind(
         string? requestedStyle,
@@ -262,6 +269,20 @@ public sealed class ManagedComponentItem
 /// </summary>
 public static class ComponentCatalog
 {
+    public const string CopyFileComponentId = "copy-file";
+
+    public static bool IsOptionalComponentEnabled(LocalClientState? state, string componentId)
+    {
+        if (state?.DisabledOptionalComponentIds is null || string.IsNullOrWhiteSpace(componentId))
+        {
+            return true;
+        }
+        return !state.DisabledOptionalComponentIds.Any(id => string.Equals(id, componentId, StringComparison.OrdinalIgnoreCase));
+    }
+
+    public static bool IsCopyFileEnabled(LocalClientState? state) =>
+        IsOptionalComponentEnabled(state, CopyFileComponentId);
+
     public static List<ManagedComponentItem> BuildItems(
         LocalClientState state,
         EngineDiagnostics? diagnostics,
@@ -349,6 +370,17 @@ public static class ComponentCatalog
                 StatusBadge = translate("可选"),
                 IsRequired = false,
                 IsEnabled = !disabledSet.Contains("webview2-bridge"),
+                IsCustom = false
+            },
+            new()
+            {
+                Id = CopyFileComponentId,
+                DisplayName = translate("复制文件功能"),
+                DisplayDescription = translate("可选在首页最近任务与任务页提供「复制文件 / 复制路径」、多选批量复制与卡片文件拖拽传输入口"),
+                Category = "optional",
+                StatusBadge = translate("可选"),
+                IsRequired = false,
+                IsEnabled = !disabledSet.Contains(CopyFileComponentId),
                 IsCustom = false
             }
         };

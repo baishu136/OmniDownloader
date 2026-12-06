@@ -35,15 +35,15 @@ public sealed class OmniApiClient : IDisposable
     private readonly HttpClient _http;
     private readonly HttpClient _sseHttp;
     private readonly bool _ownsHttp;
-    private volatile string _baseUrl;
-    private volatile Uri _baseUri;
+    private sealed record EndpointSnapshot(string BaseUrl, Uri BaseUri);
+    private volatile EndpointSnapshot _endpoint;
 
-    public string BaseUrl => _baseUrl;
+    public string BaseUrl => _endpoint.BaseUrl;
 
     public OmniApiClient(string baseUrl = "http://127.0.0.1:58000", HttpMessageHandler? customHandler = null)
     {
-        _baseUrl = NormalizeBaseUrl(baseUrl);
-        _baseUri = new Uri(_baseUrl + "/");
+        var normalized = NormalizeBaseUrl(baseUrl);
+        _endpoint = new EndpointSnapshot(normalized, new Uri(normalized + "/"));
         if (customHandler is not null)
         {
             _http = new HttpClient(customHandler, disposeHandler: false) { Timeout = TimeSpan.FromMinutes(3) };
@@ -72,9 +72,9 @@ public sealed class OmniApiClient : IDisposable
     public void UpdateBaseUrl(string baseUrl)
     {
         var normalized = NormalizeBaseUrl(baseUrl);
-        if (string.Equals(normalized, _baseUrl, StringComparison.OrdinalIgnoreCase)) return;
-        _baseUrl = normalized;
-        _baseUri = new Uri(normalized + "/");
+        var current = _endpoint;
+        if (string.Equals(normalized, current.BaseUrl, StringComparison.OrdinalIgnoreCase)) return;
+        _endpoint = new EndpointSnapshot(normalized, new Uri(normalized + "/"));
     }
 
     private static string NormalizeBaseUrl(string url)
@@ -95,7 +95,7 @@ public sealed class OmniApiClient : IDisposable
         return trimmed;
     }
 
-    private Uri BuildRequestUri(string path) => new(_baseUri, path.TrimStart('/'));
+    private Uri BuildRequestUri(string path) => new(_endpoint.BaseUri, path.TrimStart('/'));
 
     public string BuildAbsoluteUrl(string relativeOrAbsolute)
     {
@@ -105,7 +105,8 @@ public sealed class OmniApiClient : IDisposable
         {
             return relativeOrAbsolute;
         }
-        return _baseUrl + (relativeOrAbsolute.StartsWith('/') ? relativeOrAbsolute : "/" + relativeOrAbsolute);
+        var baseUrl = _endpoint.BaseUrl;
+        return baseUrl + (relativeOrAbsolute.StartsWith('/') ? relativeOrAbsolute : "/" + relativeOrAbsolute);
     }
 
     private static async Task EnsureSuccessAsync(HttpResponseMessage resp, CancellationToken ct)
