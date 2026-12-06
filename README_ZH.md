@@ -19,6 +19,10 @@
   <img src="docs/images/screenshot.jpg" alt="OmniDownloader 软件截图" />
 </p>
 
+<p align="center">
+  <img src="docs/images/screenshot-rules.jpg" alt="OmniDownloader Windows 桌面版下载规则" />
+</p>
+
 **OmniDownloader** 是一套现代化全平台多媒体音视频下载矩阵（涵盖 **Android 原生、Apple iOS 原生、Windows WinUI 3 原生桌面版、Web 网页配套后台版**）。支持 **哔哩哔哩 (4K/1080P60/DASH分离流/合集聚合)、抖音、快手、小红书、TikTok、YouTube、X (Twitter)、Instagram、Facebook、Pixiv** 等各大主流平台原画无水印音视频、图文及动图的高速提取与下载。
 
 </div>

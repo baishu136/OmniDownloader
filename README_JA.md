@@ -19,6 +19,10 @@
   <img src="docs/images/screenshot.jpg" alt="OmniDownloader スクリーンショット" />
 </p>
 
+<p align="center">
+  <img src="docs/images/screenshot-rules.jpg" alt="OmniDownloader Windows デスクトップ版のダウンロードルール" />
+</p>
+
 **OmniDownloader** は、クロスプラットフォームに対応した最新のマルチメディアダウンローダーです（**Android ネイティブ、Apple iOS ネイティブ、Windows WinUI 3 ネイティブデスクトップ、Web コンパニオン版**）。**Bilibili (4K/1080P60 DASH分離ストリーム合成/プレイリスト一括)、Douyin (抖音)、TikTok、Kuaishou (快手)、小紅書、YouTube、X (Twitter)、Instagram、Facebook、Pixiv** などの透かしなし高画質動画・音声・画像・GIF を高速に抽出・保存できます。
 
 </div>

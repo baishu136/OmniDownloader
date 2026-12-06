@@ -19,6 +19,10 @@
   <img src="docs/images/screenshot.jpg" alt="OmniDownloader Screenshot" />
 </p>
 
+<p align="center">
+  <img src="docs/images/screenshot-rules.jpg" alt="OmniDownloader Windows desktop: download rules" />
+</p>
+
 **OmniDownloader** is a modern, cross-platform multimedia downloader matrix (**Android native, Apple iOS native, Windows WinUI 3 native desktop, and Web companion service**). It supports ultra-fast extraction and direct downloading of original-quality videos, audio, image galleries, and animated GIFs without watermarks from major platforms including **Bilibili (4K/1080P60 DASH muxing & playlists), Douyin, TikTok, Kuaishou, Xiaohongshu, YouTube, X (Twitter), Instagram, Facebook, and Pixiv**.
 
 </div>
