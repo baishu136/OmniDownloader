@@ -154,6 +154,57 @@ public static class GlassScene
         private double _lastDrawCostMs;
         private long _presentedSource;
         private long _tracedFrames;
+        private double _frameBudgetMs = 1000d / 60;
+        private bool _hasTransientRetry;
+        private (double W, double H) _lastRootSize;
+        private static readonly Dictionary<IntPtr, double> MonitorFrameBudgetMs = new();
+        private const int MonitorInfoExFlag = 0;
+        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+        private struct MonitorInfoEx
+        {
+            public int CbSize;
+            public DesktopBackgroundSource.Rect RcMonitor;
+            public DesktopBackgroundSource.Rect RcWork;
+            public uint DwFlags;
+            [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)]
+            public string SzDevice;
+        }
+        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+        private struct DevModeShort
+        {
+            [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)] public string DmDeviceName;
+            public ushort DmSpecVersion, DmDriverVersion, DmSize, DmDriverExtra;
+            public uint DmFields;
+            public int DmPositionX, DmPositionY;
+            public uint DmDisplayOrientation, DmDisplayFixedOutput;
+            public short DmColor, DmDuplex, DmYResolution, DmTTOption, DmCollate;
+            [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)] public string DmFormName;
+            public ushort DmLogPixels;
+            public uint DmBitsPerPel, DmPelsWidth, DmPelsHeight, DmDisplayFlags, DmDisplayFrequency;
+        }
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern bool GetMonitorInfo(IntPtr hMonitor, ref MonitorInfoEx lpmi);
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern bool EnumDisplaySettings(string lpszDeviceName, int iModeNum, ref DevModeShort lpDevMode);
+        private static double QueryMonitorFrameBudgetMs(IntPtr monitor)
+        {
+            if (monitor == IntPtr.Zero) return 1000d / 60;
+            if (MonitorFrameBudgetMs.TryGetValue(monitor, out var cached)) return cached;
+            var budget = 1000d / 60;
+            try
+            {
+                var mi = new MonitorInfoEx { CbSize = Marshal.SizeOf<MonitorInfoEx>(), SzDevice = string.Empty };
+                if (GetMonitorInfo(monitor, ref mi) && !string.IsNullOrWhiteSpace(mi.SzDevice))
+                {
+                    var dm = new DevModeShort { DmDeviceName = string.Empty, DmFormName = string.Empty, DmSize = (ushort)Marshal.SizeOf<DevModeShort>() };
+                    if (EnumDisplaySettings(mi.SzDevice, -1 /* ENUM_CURRENT_SETTINGS */, ref dm) && dm.DmDisplayFrequency >= 40 && dm.DmDisplayFrequency <= 480)
+                    {
+                        budget = Math.Clamp(1000d / Math.Clamp((int)dm.DmDisplayFrequency, 60, 240), 4.0, 16.7);
+                    }
+                }
+            }
+            catch { }
+            MonitorFrameBudgetMs[monitor] = budget;
+            return budget;
+        }
         internal IntPtr Handle => _handle;
         internal void TraceState() => WindowMaterialTrace.Mark(_handle,"scene-focus-state",
             $"enabled={_enabled}:visible={Visible}:frame={_hasRenderedFrame}:host={_root.Children.Contains(_host)}:{_host.Visibility}:surface={_brush?.Surface is not null}:visual={ElementCompositionPreview.GetElementChildVisual(_host) is not null}:sources={_sources.Count}:frames={_tracedFrames}");
@@ -212,7 +263,7 @@ public static class GlassScene
                 if (!animate || !Motion.Enabled) Motion.Settle(_host);
                 return;
             }
-            if(!wasEnabled) { ++_version; Failure = null; SupportChanged?.Invoke(); }
+            if(!wasEnabled) { ++_version; Failure = null; _hasTransientRetry = false; SupportChanged?.Invoke(); }
             _animateReveal=animate;
             if(!_root.Children.Contains(_host)){_host.Visibility=Visibility.Collapsed;_root.Children.Insert(0,_host);}
             if(_hasRenderedFrame){Motion.SetVisible(_host,true,MotionProfile.BackdropSurface,0);if(!animate)Motion.Settle(_host);}
@@ -243,10 +294,14 @@ public static class GlassScene
         internal void SynchronizeSources()
         {
             if(_closed||!_enabled||!Visible){DetachSources();return;}
+            MonitorFrameBudgetMs.Clear();
             DesktopBackgroundSource.InvalidateExclusionCache();
             var environment=GlassEnvironment.FallbackReason;
             if(_environment!=environment){DetachSources();_environment=environment;}
             var monitors=DesktopBackgroundSource.MonitorsFor(_handle);
+            _frameBudgetMs = monitors.Count > 0
+                ? monitors.Select(QueryMonitorFrameBudgetMs).Min()
+                : QueryMonitorFrameBudgetMs(DesktopBackgroundSource.MonitorFor(_handle));
             _expectedCacheKey=CacheKey(monitors);
             ValidateCache();
             foreach(var old in _sources.Keys.Where(monitor=>!monitors.Contains(monitor)||!_sources[monitor].IsCurrentDisplay).ToArray()){_sources[old].Unsubscribe(_handle);_sources.Remove(old);}
@@ -305,7 +360,20 @@ public static class GlassScene
             }))_syncQueued=false;
         }
         private void RootLoaded(object sender,RoutedEventArgs args){if(_enabled)QueueSynchronization();}
-        private void SizeChanged(object sender,SizeChangedEventArgs args){if(_enabled)QueueSynchronization();}
+        private void SizeChanged(object sender,SizeChangedEventArgs args)
+        {
+            if (!_enabled) return;
+            var size = (_root.ActualWidth, _root.ActualHeight);
+            if (Math.Abs(size.Item1 - _lastRootSize.W) < 0.5 && Math.Abs(size.Item2 - _lastRootSize.H) < 0.5) return;
+            _lastRootSize = size;
+            if (_dragging && TryHandlePureMoveFastPath())
+            {
+                _expectedCacheKey = CacheKey(_sources.Keys.ToArray());
+                Queue(fromMove: true);
+                return;
+            }
+            QueueSynchronization();
+        }
         private (bool Dark,bool Authorized,int Width,int Height,double Scale,string Monitors) CacheKey(IReadOnlyList<IntPtr> monitors)
         {
             var scale=_root.XamlRoot?.RasterizationScale??1;
@@ -322,7 +390,11 @@ public static class GlassScene
                 _hasRenderedFrame=false;_cacheKey=null;
                 WindowMaterialTrace.Mark(_handle,"scene-cache-invalidated","unauthorized");
                 Motion.SetVisible(_host,false,0);Motion.Settle(_host);
-                if(_output is not null){using var drawing=CanvasComposition.CreateDrawingSession(_output);drawing.Clear(Paper);}
+                if(_output is not null)
+                {
+                    try { using var drawing=CanvasComposition.CreateDrawingSession(_output); drawing.Clear(Paper); }
+                    catch (Exception ex) { DesktopBackgroundSource.ReportDeviceLost(ex); }
+                }
                 return;
             }
             if(_cacheKey==current){WindowMaterialTrace.Mark(_handle,"scene-cache-reused");return;}
@@ -335,7 +407,11 @@ public static class GlassScene
             _hasRenderedFrame=false;_cacheKey=null;
             WindowMaterialTrace.Mark(_handle,"scene-cache-invalidated");
             Motion.SetVisible(_host,false,0);Motion.Settle(_host);
-            if(_output is not null){using var drawing=CanvasComposition.CreateDrawingSession(_output);drawing.Clear(Paper);}
+            if(_output is not null)
+            {
+                try { using var drawing=CanvasComposition.CreateDrawingSession(_output); drawing.Clear(Paper); }
+                catch (Exception ex) { DesktopBackgroundSource.ReportDeviceLost(ex); }
+            }
         }
         internal void WallpaperChanged(object? sender,EventArgs args)
         {
@@ -353,8 +429,12 @@ public static class GlassScene
             if(!_enabled||_closed||!_root.IsLoaded||!Visible)return;
             if(fromMove && !forceImmediate && _lastDrawTicks != 0)
             {
-                // 根据上次着色器实际耗时自适应拖拽重绘间隔，合并高频中间位置且优先响应最新位置
-                var minIntervalMs = _lastDrawCostMs > 16 ? 33.0 : _lastDrawCostMs > 8 ? 22.0 : 16.0;
+                // 根据显示器真实刷新率（如 240Hz / 144Hz / 60Hz）及上次着色器耗时动态节拍，不锁死 16ms
+                var minIntervalMs = _lastDrawCostMs > _frameBudgetMs * 1.6
+                    ? Math.Max(33.0, _frameBudgetMs * 2.0)
+                    : _lastDrawCostMs > _frameBudgetMs * 0.85
+                        ? Math.Max(14.0, _frameBudgetMs * 1.5)
+                        : _frameBudgetMs;
                 var elapsedMs = System.Diagnostics.Stopwatch.GetElapsedTime(_lastDrawTicks).TotalMilliseconds;
                 if(elapsedMs < minIntervalMs)
                 {
@@ -395,10 +475,21 @@ public static class GlassScene
                     SupportChanged?.Invoke();
                     Services.AppServices.WriteCrashLog("LiveHalftone",error);
                     DetachSources();
-                    // Keep the opaque host/root. A local failure must not expose
-                    // the input or permanently disable another window's scene.
-                    _enabled = lost;
+                    // Keep _enabled aligned with requested Halftone mode so device recovery
+                    // or explicit lifecycle refresh can restore rendering after transient errors.
                     ReleaseGraphics();
+                    if (!lost && !_hasTransientRetry)
+                    {
+                        _hasTransientRetry = true;
+                        _root.DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
+                        {
+                            if (!_closed && _enabled && Visible && _graphics is null)
+                            {
+                                SynchronizeSources();
+                                Queue();
+                            }
+                        });
+                    }
                 }
             });
         }
@@ -413,14 +504,28 @@ public static class GlassScene
                     return SystemParametersInfo(0x73,(uint)value.Capacity,value,0)?value.ToString():string.Empty;
                 });
                 if(_closed||!_enabled||version!=_version||string.IsNullOrEmpty(path))return;
-                using var image=await CanvasBitmap.LoadAsync(DesktopBackgroundSource.Device,path);
-                if(_closed||!_enabled||version!=_version)return;
+                var device = DesktopBackgroundSource.Device;
+                using var image=await CanvasBitmap.LoadAsync(device, path);
+                if(_closed||!_enabled||version!=_version||!ReferenceEquals(device, DesktopBackgroundSource.Device))return;
                 // Wallpaper files are not desktop captures. Decode asynchronously,
                 // retain only a downsampled GPU surface, never make a CPU copy.
                 var width=Math.Min(1024,(int)image.SizeInPixels.Width);
                 var height=Math.Max(1,(int)(width*image.SizeInPixels.Height/(double)image.SizeInPixels.Width));
-                _wallpaper=new(DesktopBackgroundSource.Device,width,height,96);
-                using(var draw=_wallpaper.CreateDrawingSession())draw.DrawImage(image,new Rect(0,0,width,height),new Rect(0,0,image.Size.Width,image.Size.Height));
+                var wallpaper = new CanvasRenderTarget(device, width, height, 96);
+                try
+                {
+                    using (var draw = wallpaper.CreateDrawingSession())
+                    {
+                        draw.DrawImage(image, new Rect(0, 0, width, height), new Rect(0, 0, image.Size.Width, image.Size.Height));
+                    }
+                    _wallpaper?.Dispose();
+                    _wallpaper = wallpaper;
+                }
+                catch
+                {
+                    wallpaper.Dispose();
+                    throw;
+                }
             }
             catch{ /* Native application background is the explicitly labelled last fallback. */ }
             finally{_loadingWallpaper=false;if(version!=_version)_wallpaperAttempted=false;if(!_closed&&_enabled){Queue();SupportChanged?.Invoke();}}

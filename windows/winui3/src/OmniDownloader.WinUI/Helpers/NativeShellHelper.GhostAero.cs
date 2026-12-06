@@ -109,6 +109,54 @@ public static partial class NativeShellHelper
         catch (Exception error) { GlassEnvironment.Failed(error); }
     }
 
+    private static Windows.UI.ViewManagement.UISettings? _ghostUiSettings;
+    private static long _ghostBorderCacheTicks;
+    private static bool _ghostColorPrevalence;
+    private static uint _ghostAccentBgr = 0xFFFFFFFFu;
+    private static readonly object GhostBorderCacheLock = new();
+
+    private static (bool ColorPrevalence, uint AccentBgr) GetCachedGhostBorderAccent()
+    {
+        var now = System.Diagnostics.Stopwatch.GetTimestamp();
+        lock (GhostBorderCacheLock)
+        {
+            if (_ghostBorderCacheTicks != 0 && System.Diagnostics.Stopwatch.GetElapsedTime(_ghostBorderCacheTicks, now).TotalMilliseconds < 1500)
+            {
+                return (_ghostColorPrevalence, _ghostAccentBgr);
+            }
+        }
+        var prevalence = false;
+        uint bgr = 0xFFFFFFFFu;
+        try
+        {
+            prevalence = Microsoft.Win32.Registry.GetValue(@"HKEY_CURRENT_USER\Software\Microsoft\Windows\DWM", "ColorPrevalence", 0) is int value && value != 0;
+            if (prevalence)
+            {
+                var ui = _ghostUiSettings ??= CreateGhostUiSettings();
+                var accent = ui.GetColorValue(Windows.UI.ViewManagement.UIColorType.Accent);
+                bgr = (uint)(accent.R | (accent.G << 8) | (accent.B << 16));
+            }
+        }
+        catch { }
+        lock (GhostBorderCacheLock)
+        {
+            _ghostColorPrevalence = prevalence;
+            _ghostAccentBgr = bgr;
+            _ghostBorderCacheTicks = now;
+        }
+        return (prevalence, bgr);
+    }
+
+    private static Windows.UI.ViewManagement.UISettings CreateGhostUiSettings()
+    {
+        var settings = new Windows.UI.ViewManagement.UISettings();
+        settings.ColorValuesChanged += (_, _) =>
+        {
+            lock (GhostBorderCacheLock) _ghostBorderCacheTicks = 0;
+        };
+        return settings;
+    }
+
     // Mirror the reference's system border behavior: Windows default, with
     // the user's system accent only when title-bar/border accents are enabled.
     internal static void UpdateGhostAeroBorder(IntPtr hwnd, bool? active = null)
@@ -117,11 +165,10 @@ public static partial class NativeShellHelper
         uint color = 0xFFFFFFFF;
         try
         {
-            if ((active ?? GhostForegroundWindow() == hwnd) &&
-                Microsoft.Win32.Registry.GetValue(@"HKEY_CURRENT_USER\Software\Microsoft\Windows\DWM", "ColorPrevalence", 0) is int value && value != 0)
+            if (active ?? GhostForegroundWindow() == hwnd)
             {
-                var accent = new Windows.UI.ViewManagement.UISettings().GetColorValue(Windows.UI.ViewManagement.UIColorType.Accent);
-                color = (uint)(accent.R | (accent.G << 8) | (accent.B << 16));
+                var (prevalence, accentBgr) = GetCachedGhostBorderAccent();
+                if (prevalence) color = accentBgr;
             }
         }
         catch { }

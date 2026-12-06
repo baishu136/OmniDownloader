@@ -84,6 +84,8 @@ public sealed class ClipboardWatcherService : IDisposable
     private bool _enabled;
     private bool _paused;
     private bool _disposed;
+    private int _readingClipboard;
+    private readonly CancellationTokenSource _disposeCts = new();
     private int _debounceMs = 550;
     private int _dedupWindowSec = 20;
     private uint _lastSequenceNumber;
@@ -233,7 +235,7 @@ public sealed class ClipboardWatcherService : IDisposable
             {
                 await Task.Delay(delay, cts.Token).ConfigureAwait(false);
                 if (cts.IsCancellationRequested || !_enabled || _paused || _disposed) return;
-                _dispatcher.TryEnqueue(async () =>
+                _dispatcher.TryEnqueue(DispatcherQueuePriority.Low, async () =>
                 {
                     if (cts.IsCancellationRequested || !_enabled || _paused || _disposed) return;
                     await ReadAndProcessClipboardAsync().ConfigureAwait(false);
@@ -250,6 +252,13 @@ public sealed class ClipboardWatcherService : IDisposable
 
     private async Task ReadAndProcessClipboardAsync()
     {
+        if (_disposed || !_enabled || _paused) return;
+        // 避免延迟渲染的外部剪贴板占用期间并发堆叠多个读取协程导致消息队列拥堵。
+        if (Interlocked.CompareExchange(ref _readingClipboard, 1, 0) != 0)
+        {
+            return;
+        }
+
         string text;
         try
         {
@@ -259,11 +268,15 @@ public sealed class ClipboardWatcherService : IDisposable
             {
                 return;
             }
-            text = (await view.GetTextAsync()).Trim();
+            text = (await view.GetTextAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(2), _disposeCts.Token)).Trim();
         }
         catch
         {
             return;
+        }
+        finally
+        {
+            Interlocked.Exchange(ref _readingClipboard, 0);
         }
 
         if (string.IsNullOrWhiteSpace(text) || text.Length > MaxCandidateTextLength)
@@ -310,6 +323,14 @@ public sealed class ClipboardWatcherService : IDisposable
     {
         if (_disposed) return;
         _disposed = true;
+        lock (_gate)
+        {
+            try { _debounceCts?.Cancel(); } catch { }
+            try { _debounceCts?.Dispose(); } catch { }
+            _debounceCts = null;
+        }
+        try { _disposeCts.Cancel(); } catch { }
+        try { _disposeCts.Dispose(); } catch { }
         StopListening();
         if (_hwnd != IntPtr.Zero)
         {

@@ -272,12 +272,12 @@ internal static class WindowMaterialPalette
     /// <summary>按当前元素实际主题解析激活画刷，优先命中窗口局部主题字典，避免 ClearValue 销毁 XAML 标记绑定。</summary>
     internal static Brush? ResolveThemeBrush(FrameworkElement element, string key)
     {
-        var themeKey = element.ActualTheme == ElementTheme.Dark ? "Default" : "Light";
+        var isDark = element.ActualTheme == ElementTheme.Dark;
         DependencyObject? node = element;
         while (node is not null)
         {
             if (node is FrameworkElement fe &&
-                TryGetBrushFromDictionaryTree(fe.Resources, themeKey, key, out var localBrush))
+                TryGetBrushFromDictionaryTree(fe.Resources, isDark, key, out var localBrush))
             {
                 return localBrush;
             }
@@ -285,31 +285,31 @@ internal static class WindowMaterialPalette
         }
 
         if (Application.Current?.Resources is { } appResources &&
-            TryGetBrushFromDictionaryTree(appResources, themeKey, key, out var appBrush))
+            TryGetBrushFromDictionaryTree(appResources, isDark, key, out var appBrush))
         {
             return appBrush;
         }
         return null;
     }
 
-    private static bool TryGetBrushFromDictionaryTree(ResourceDictionary? resources, string themeKey, string key, out Brush? brush)
+    private static bool TryGetBrushFromDictionaryTree(ResourceDictionary? resources, bool isDark, string key, out Brush? brush)
     {
         brush = null;
         if (resources is null) return false;
-        if (resources.ThemeDictionaries.Keys.Contains(themeKey) &&
-            resources.ThemeDictionaries.TryGetValue(themeKey, out var tdObj) &&
-            tdObj is ResourceDictionary td &&
-            td.Keys.Contains(key) &&
-            td.TryGetValue(key, out var val) &&
-            val is Brush themedBrush)
+
+        var candidates = isDark ? new[] { "Dark", "Default" } : new[] { "Light" };
+        foreach (var themeKey in candidates)
         {
-            brush = themedBrush;
-            return true;
-        }
-        if (resources.TryGetValue(key, out var directVal) && directVal is Brush directBrush)
-        {
-            brush = directBrush;
-            return true;
+            if (resources.ThemeDictionaries.Keys.Contains(themeKey) &&
+                resources.ThemeDictionaries.TryGetValue(themeKey, out var tdObj) &&
+                tdObj is ResourceDictionary td &&
+                td.Keys.Contains(key) &&
+                td.TryGetValue(key, out var val) &&
+                val is Brush themedBrush)
+            {
+                brush = themedBrush;
+                return true;
+            }
         }
         return false;
     }

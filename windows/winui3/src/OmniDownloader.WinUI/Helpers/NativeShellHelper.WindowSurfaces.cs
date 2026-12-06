@@ -26,6 +26,12 @@ public static partial class NativeShellHelper
         internal readonly SolidColorBrush DarkBorder = new(Microsoft.UI.Colors.Transparent);
         internal readonly SolidColorBrush Clear = new(Microsoft.UI.Colors.Transparent);
         internal readonly AdaptiveEdgeFadeController TopFrost = new();
+        internal CornerRadius ExpectedWorkspaceRadius = new(WindowSurfaceSpec.WorkspaceTopLeftRadiusDip, 0, 0, 0);
+        internal Thickness ExpectedWorkspaceBorder = new(WindowSurfaceSpec.WorkspaceBorderThicknessDip, WindowSurfaceSpec.WorkspaceBorderThicknessDip, 0, 0);
+        internal bool NavLoadedHooked;
+        internal WeakReference<Grid>? ObservedContentGrid;
+        internal bool SyncingContentGridGeometry;
+        internal bool ContentGridSyncQueued;
     }
 
     private static readonly ConditionalWeakTable<FrameworkElement, MainWindowSurfaces> MainSurfaces = new();
@@ -39,11 +45,14 @@ public static partial class NativeShellHelper
         return shell is not null && navigation is not null;
     }
 
-    /// <summary>Only main-window cards inherit the workspace; mini and auxiliary windows keep their palette.</summary>
+    /// <summary>Main window and floating mini window share unified workspace control translucency; auxiliary popups keep their palette.</summary>
     internal static MaterialPaletteSet AdaptMainWindowPalette(
         FrameworkElement root, MaterialPaletteSet spec, EffectiveBackdropKind kind, bool dark, bool pureBlackDark)
     {
-        if (GlassEnvironment.HighContrast || !TryGetMainSurfaces(root, out _, out _)) return spec;
+        if (GlassEnvironment.HighContrast) return spec;
+        var isMain = TryGetMainSurfaces(root, out _, out _);
+        var isMini = !isMain && (ReferenceEquals(root, Services.AppServices.Current.MiniWindow?.Content) || root.FindName("MiniSettingsButton") is not null);
+        if (!isMain && !isMini) return spec;
         var unifiedSurface = Services.AppServices.Current.LocalState.Current.UnifiedBackdropSurface;
         return WindowSurfaceSpec.AdaptPalette(spec, kind, dark, pureBlackDark, unifiedSurface);
     }
@@ -196,17 +205,77 @@ public static partial class NativeShellHelper
         SetResource(nav.Resources, "NavigationViewContentGridBorderThickness", activeBorder);
         SetResource(nav.Resources, "NavigationViewMinimalContentGridBorderThickness", minimalBorder);
         SetResource(nav.Resources, "TopNavigationViewContentGridBorderThickness", minimalBorder);
+        foreach (var themeKey in new[] { "Light", "Default" })
+        {
+            var themeDict = WindowMaterialPalette.Theme(nav.Resources, themeKey);
+            SetResource(themeDict, "NavigationViewContentGridCornerRadius", activeRadius);
+            SetResource(themeDict, "NavigationViewMinimalContentGridCornerRadius", minimalRadius);
+            SetResource(themeDict, "NavigationViewContentGridBorderThickness", activeBorder);
+            SetResource(themeDict, "NavigationViewMinimalContentGridBorderThickness", minimalBorder);
+        }
         SetResource(root.Resources, "OmniWorkspaceCornerRadius", activeRadius);
         SetResource(root.Resources, "OmniWorkspaceBorderThickness", activeBorder);
-        SyncNavigationContentGridGeometry(nav, activeRadius, activeBorder);
+
+        var state = MainSurfaces.GetValue(root, _ => new MainWindowSurfaces());
+        state.ExpectedWorkspaceRadius = activeRadius;
+        state.ExpectedWorkspaceBorder = activeBorder;
+        if (!state.NavLoadedHooked)
+        {
+            state.NavLoadedHooked = true;
+            nav.Loaded += (_, _) => SyncNavigationContentGridGeometry(nav, state);
+        }
+        SyncNavigationContentGridGeometry(nav, state);
+        if (!state.ContentGridSyncQueued && nav.DispatcherQueue is { } dq)
+        {
+            state.ContentGridSyncQueued = true;
+            if (!dq.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Normal, () =>
+            {
+                state.ContentGridSyncQueued = false;
+                SyncNavigationContentGridGeometry(nav, state);
+            }))
+            {
+                state.ContentGridSyncQueued = false;
+            }
+        }
     }
 
-    private static void SyncNavigationContentGridGeometry(NavigationView nav, CornerRadius cornerRadius, Thickness borderThickness)
+    private static void SyncNavigationContentGridGeometry(NavigationView nav, MainWindowSurfaces state)
     {
-        if (FindVisualChildByName(nav, "ContentGrid") is Grid contentGrid)
+        if (FindVisualChildByName(nav, "ContentGrid") is not Grid contentGrid) return;
+        if (state.ObservedContentGrid is null || !state.ObservedContentGrid.TryGetTarget(out var tracked) || !ReferenceEquals(tracked, contentGrid))
         {
-            if (contentGrid.CornerRadius != cornerRadius) contentGrid.CornerRadius = cornerRadius;
-            if (contentGrid.BorderThickness != borderThickness) contentGrid.BorderThickness = borderThickness;
+            state.ObservedContentGrid = new WeakReference<Grid>(contentGrid);
+            contentGrid.RegisterPropertyChangedCallback(Grid.CornerRadiusProperty, (_, _) =>
+            {
+                if (!state.SyncingContentGridGeometry && contentGrid.CornerRadius != state.ExpectedWorkspaceRadius)
+                {
+                    SyncNavigationContentGridGeometry(nav, state);
+                }
+            });
+            contentGrid.RegisterPropertyChangedCallback(Grid.BorderThicknessProperty, (_, _) =>
+            {
+                if (!state.SyncingContentGridGeometry && contentGrid.BorderThickness != state.ExpectedWorkspaceBorder)
+                {
+                    SyncNavigationContentGridGeometry(nav, state);
+                }
+            });
+        }
+
+        state.SyncingContentGridGeometry = true;
+        try
+        {
+            if (contentGrid.CornerRadius != state.ExpectedWorkspaceRadius)
+            {
+                contentGrid.CornerRadius = state.ExpectedWorkspaceRadius;
+            }
+            if (contentGrid.BorderThickness != state.ExpectedWorkspaceBorder)
+            {
+                contentGrid.BorderThickness = state.ExpectedWorkspaceBorder;
+            }
+        }
+        finally
+        {
+            state.SyncingContentGridGeometry = false;
         }
     }
 
@@ -284,10 +353,18 @@ public static partial class NativeShellHelper
         state.TopFrost.Apply(host, scroller, kind, dark, pureBlackDark, unifiedSurface, highContrast, isMinimalMode, animate);
     }
 
+    internal static void DetachEdgeFade(FrameworkElement root)
+    {
+        if (MainSurfaces.TryGetValue(root, out var state))
+        {
+            state.TopFrost.Detach();
+        }
+    }
     // The visual surface contains ONLY scrolling content pixels. It never samples
     // the window backdrop, the ScrollViewer chrome, or another HWND.
     private sealed class AdaptiveEdgeFadeController
     {
+        private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<Compositor, CompositionEffectFactory[]> BlurFactoriesByCompositor = new();
         private Border? _host;
         private ScrollViewer? _scroller;
         private UIElement? _capturedContent;
@@ -311,14 +388,43 @@ public static partial class NativeShellHelper
         private int _generation;
         private CompositionScopedBatch? _transition;
         private Windows.Foundation.TypedEventHandler<object, CompositionBatchCompletedEventArgs>? _completion;
+        private bool _gateOpen;
+        private bool _geometryApplied;
+        private EdgeGeometry _geometry;
         internal string Renderer { get; private set; } = "disabled";
         internal string? LastFailure { get; private set; }
 
+        /// <summary>Scroll independent geometry the strip is currently aligned to.</summary>
+        private readonly record struct EdgeGeometry(
+            float PresenterX, float PresenterY, float PresenterWidth, float PresenterHeight,
+            float ContentX, float ContentY)
+        {
+            public bool IsValid =>
+                float.IsFinite(PresenterX) && float.IsFinite(PresenterY) &&
+                PresenterWidth > 0 && PresenterHeight > 0 &&
+                float.IsFinite(ContentX) && float.IsFinite(ContentY);
+        }
+
 #if PERFORMANCE_PROBE
-        internal object Snapshot() => new { Renderer, LastFailure, _alphaFallback, _spec, presenterWidth = _presenter?.ActualWidth,
-            outputOffset = _output?.Offset.ToString(), outputSize = _output?.Size.ToString(),
-            clipTop = _contentClip?.TopInset, host = _host?.TransformToVisual(null).TransformPoint(new Point()),
-            presenter = _presenter?.TransformToVisual(null).TransformPoint(new Point()) };
+        internal object Snapshot()
+        {
+            float? contentX = null;
+            float? contentY = null;
+            if (_parameters is not null)
+            {
+                if (_parameters.TryGetScalar("ContentX", out var cx) == CompositionGetValueStatus.Succeeded) contentX = cx;
+                if (_parameters.TryGetScalar("ContentY", out var cy) == CompositionGetValueStatus.Succeeded) contentY = cy;
+            }
+            return new
+            {
+                Renderer, LastFailure, _alphaFallback, _spec, presenterWidth = _presenter?.ActualWidth,
+                outputOffset = _output?.Offset.ToString(), outputSize = _output?.Size.ToString(),
+                clipTop = _contentClip?.TopInset, gate = _gateOpen,
+                geometry = _geometry.ToString(), contentX, contentY,
+                host = _host?.TransformToVisual(null).TransformPoint(new Point()),
+                presenter = _presenter?.TransformToVisual(null).TransformPoint(new Point())
+            };
+        }
 #endif
 
         internal void Apply(Border host, ScrollViewer? scroller, EffectiveBackdropKind kind,
@@ -335,21 +441,41 @@ public static partial class NativeShellHelper
             }
             var spec = WindowSurfaceSpec.ResolveEdgeFade(kind, unifiedSurface, highContrast, dark && pureBlackDark);
             var changed = spec != _spec;
+            if (changed) _alphaFallback = false;
             _spec = spec;
             // This legacy XAML anchor is now only an empty composition host, never a veil.
             host.Background = null;
             host.Opacity = 1;
             host.Visibility = spec.Enabled ? Visibility.Visible : Visibility.Collapsed;
             host.Height = spec.HeightDip;
+            var scrollerChanged = !ReferenceEquals(_scroller, scroller);
             ObserveScroller(host, scroller);
             if (!spec.Enabled) { Release(); return; }
             if (changed && _output is not null) Configure(animate && Motion.Enabled);
-            Refresh();
+            if (!scrollerChanged) Refresh();
         }
 
-        internal void ObserveScroller(Border host, ScrollViewer? scroller)
+        internal void Detach()
         {
-            if (ReferenceEquals(_scroller, scroller)) { Refresh(); return; }
+            ObserveScroller(_host!, null);
+            if (_host is not null)
+            {
+                _host.Loaded -= OnLoaded;
+                _host.Unloaded -= OnUnloaded;
+                _host.SizeChanged -= OnSizeChanged;
+            }
+            if (_observingPreferences)
+            {
+                Motion.PreferencesChanged -= OnPreferencesChanged;
+                _observingPreferences = false;
+            }
+            _host = null;
+        }
+
+        internal void ObserveScroller(Border? host, ScrollViewer? scroller)
+        {
+            if (ReferenceEquals(_scroller, scroller)) return;
+            _alphaFallback = false;
             Release();
             if (_scroller is not null)
             {
@@ -367,8 +493,8 @@ public static partial class NativeShellHelper
                 scroller.SizeChanged += OnSizeChanged;
                 scroller.ViewChanged += OnViewChanged;
                 _extentToken = scroller.RegisterPropertyChangedCallback(ScrollViewer.ScrollableHeightProperty, (_, _) => Refresh());
+                Refresh();
             }
-            Refresh();
         }
 
         private void OnLoaded(object sender, RoutedEventArgs args)
@@ -404,45 +530,8 @@ public static partial class NativeShellHelper
             try
             {
                 _building = true;
-                if (_output is null)
-                {
-                    if (_scroller.Content is not UIElement content) return;
-                    _capturedContent = content;
-                    _presenter = FindVisualChild<ScrollContentPresenter>(_scroller);
-                    if (_presenter is null || _presenter.ActualWidth <= 0) return;
-                    _source = ElementCompositionPreview.GetElementVisual(_presenter);
-                    var compositor = _source.Compositor;
-                    _previousClip = _source.Clip;
-                    _contentClip = compositor.CreateInsetClip();
-                    _parameters = compositor.CreatePropertySet();
-                    _parameters.InsertScalar("Height", _spec.HeightDip);
-                    _parameters.InsertScalar("BlurMix", _spec.MaxSigmaDip > 0 ? 1 : 0);
-                    _scrollProperties = ElementCompositionPreview.GetScrollViewerManipulationPropertySet(_scroller);
-                    _surface = compositor.CreateVisualSurface();
-                    // Capture the content root before the viewport clip. Capturing the
-                    // presenter itself would capture our own strip exclusion as well.
-                    _surface.SourceVisual = ElementCompositionPreview.GetElementVisual(content);
-                    var contentOrigin = content.TransformToVisual(_presenter).TransformPoint(new Point());
-                    using (var position = compositor.CreateExpressionAnimation("Vector2(x, -scroll.Translation.Y - originY)"))
-                    {
-                        position.SetReferenceParameter("scroll", _scrollProperties);
-                        position.SetScalarParameter("x", -(float)contentOrigin.X);
-                        position.SetScalarParameter("originY", (float)(contentOrigin.Y + _scroller.VerticalOffset));
-                        _surface.StartAnimation("SourceOffset", position);
-                    }
-                    _sourceBrush = compositor.CreateSurfaceBrush(_surface);
-                    _sourceBrush.Stretch = CompositionStretch.None;
-                    _sourceBrush.HorizontalAlignmentRatio = 0;
-                    _sourceBrush.VerticalAlignmentRatio = 0;
-                    _output = compositor.CreateContainerVisual();
-                    _output.Clip = compositor.CreateInsetClip();
-                    ElementCompositionPreview.SetElementChildVisual(_host, _output);
-                    // XAML retains its tree and viewport hit testing. The content root
-                    // above is independent of this presenter's visual-only exclusion.
-                    _source.Clip = _contentClip;
-                    BuildPipeline(_spec.MaxSigmaDip > 0 && !_alphaFallback);
-                }
-                Resize();
+                if (_output is null) BuildSurface();
+                ApplyGeometry();
             }
             catch (Exception error)
             {
@@ -454,6 +543,83 @@ public static partial class NativeShellHelper
                 if (retryAlpha) _host.DispatcherQueue.TryEnqueue(Refresh);
             }
             finally { _building = false; }
+        }
+
+        private void BuildSurface()
+        {
+            if (_host is null || _scroller is null) return;
+            if (_scroller.Content is not UIElement content) return;
+            _presenter = FindVisualChild<ScrollContentPresenter>(_scroller);
+            if (_presenter is null || _presenter.ActualWidth <= 0) return;
+            _capturedContent = content;
+            if (content is FrameworkElement contentElement) contentElement.LayoutUpdated += OnContentLayoutUpdated;
+            _source = ElementCompositionPreview.GetElementVisual(_presenter);
+            var compositor = _source.Compositor;
+            _previousClip = _source.Clip;
+            _contentClip = compositor.CreateInsetClip();
+            // Keep whatever the framework already clipped on the presenter; only the top band is ours.
+            if (_previousClip is InsetClip previousInset)
+            {
+                _contentClip.LeftInset = previousInset.LeftInset;
+                _contentClip.RightInset = previousInset.RightInset;
+                _contentClip.BottomInset = previousInset.BottomInset;
+            }
+            _parameters = compositor.CreatePropertySet();
+            _parameters.InsertScalar("Height", _spec.HeightDip);
+            _parameters.InsertScalar("BlurMix", _spec.MaxSigmaDip > 0 ? 1 : 0);
+            // Leave the original band visible until the arranged viewport is valid.
+            _parameters.InsertScalar("Gate", 0);
+            _parameters.InsertScalar("ContentX", 0);
+            _parameters.InsertScalar("ContentY", 0);
+            _parameters.InsertScalar("ViewportWidth", 0);
+            _parameters.InsertScalar("BaseTopInset", (_previousClip as InsetClip)?.TopInset ?? 0);
+            _scrollProperties = ElementCompositionPreview.GetScrollViewerManipulationPropertySet(_scroller);
+            _surface = compositor.CreateVisualSurface();
+            // Capture the content root before the viewport clip. Capturing the
+            // presenter itself would capture our own strip exclusion as well.
+            _surface.SourceVisual = ElementCompositionPreview.GetElementVisual(content);
+            // Read layout and manipulation from the same composition tree. A XAML
+            // TransformToVisual snapshot can fold alignment or a target scroll offset in twice.
+            using (var position = compositor.CreateExpressionAnimation(
+                "Vector2(-content.Offset.X - scroll.Translation.X, -content.Offset.Y - scroll.Translation.Y)"))
+            {
+                position.SetReferenceParameter("content", _surface.SourceVisual);
+                position.SetReferenceParameter("scroll", _scrollProperties);
+                _surface.StartAnimation("SourceOffset", position);
+            }
+            _sourceBrush = compositor.CreateSurfaceBrush(_surface);
+            _sourceBrush.Stretch = CompositionStretch.None;
+            _sourceBrush.HorizontalAlignmentRatio = 0;
+            _sourceBrush.VerticalAlignmentRatio = 0;
+            _output = compositor.CreateContainerVisual();
+            _output.Clip = compositor.CreateInsetClip();
+            _output.Opacity = 0;
+            // Keep the redirected band under the same page/scroll ancestors as its source.
+            // Page entrance opacity/translation now applies to both halves identically.
+            ElementCompositionPreview.SetElementChildVisual(_scroller, _output);
+            // XAML retains its tree and viewport hit testing. The content root
+            // above is independent of this presenter's visual-only exclusion.
+            _source.Clip = _contentClip;
+            BuildPipeline(_spec.MaxSigmaDip > 0 && !_alphaFallback);
+            using (var size = compositor.CreateExpressionAnimation("Vector2(p.ViewportWidth, p.Height)"))
+            {
+                size.SetReferenceParameter("p", _parameters);
+                _output.StartAnimation("Size", size);
+            }
+            using (var opacity = compositor.CreateExpressionAnimation(Gate))
+            {
+                opacity.SetReferenceParameter("p", _parameters);
+                opacity.SetReferenceParameter("scroll", _scrollProperties);
+                _output.StartAnimation("Opacity", opacity);
+            }
+            using (var clip = compositor.CreateExpressionAnimation("Max(p.BaseTopInset, p.Height * " + Gate + ")"))
+            {
+                clip.SetReferenceParameter("p", _parameters);
+                clip.SetReferenceParameter("scroll", _scrollProperties);
+                _contentClip.StartAnimation("TopInset", clip);
+            }
+            _gateOpen = false;
+            _geometryApplied = false;
         }
 
         private static readonly string Progress = "Clamp(-scroll.Translation.Y / " +
@@ -474,15 +640,26 @@ public static partial class NativeShellHelper
                 CompositionBrush source = _sourceBrush!;
                 if (tier > 0)
                 {
-                    // BlurAmount is the D2D Gaussian standard deviation, in DIP.
-                    using var gaussian = new GaussianBlurEffect
+                    var factories = BlurFactoriesByCompositor.GetValue(compositor, c =>
                     {
-                        Name = "Blur", BlurAmount = _spec.MaxSigmaDip * tier / 3f,
-                        BorderMode = EffectBorderMode.Hard, Optimization = EffectOptimization.Balanced,
-                        Source = new CompositionEffectSourceParameter("Content")
-                    };
-                    using var factory = compositor.CreateEffectFactory(gaussian, new[] { "Blur.BlurAmount" });
-                    var brush = factory.CreateBrush();
+                        var list = new CompositionEffectFactory[3];
+                        for (var t = 1; t <= 3; t++)
+                        {
+                            // BlurAmount is the D2D Gaussian standard deviation, in DIP.
+                            using var gaussian = new GaussianBlurEffect
+                            {
+                                Name = "Blur",
+                                BlurAmount = Math.Max(0.1f, _spec.MaxSigmaDip * t / 3f),
+                                BorderMode = EffectBorderMode.Hard,
+                                Optimization = EffectOptimization.Balanced,
+                                Source = new CompositionEffectSourceParameter("Content")
+                            };
+                            list[t - 1] = c.CreateEffectFactory(gaussian, new[] { "Blur.BlurAmount" });
+                        }
+                        return list;
+                    });
+                    var brush = factories[tier - 1].CreateBrush();
+                    brush.Properties.InsertScalar("Blur.BlurAmount", _spec.MaxSigmaDip * tier / 3f);
                     brush.SetSourceParameter("Content", _sourceBrush);
                     _resources.Add(brush);
                     source = brush;
@@ -594,23 +771,57 @@ public static partial class NativeShellHelper
             _parameters!.StartAnimation(property, animation);
         }
 
-        private void Resize()
+        private void Resize() => ApplyGeometry(force: true);
+
+        private void OnContentLayoutUpdated(object? sender, object args)
         {
-            if (_host is null || _presenter is null || _output is null || _surface is null) return;
-            var point = _presenter.TransformToVisual(_host).TransformPoint(new Point(0, 0));
-            // Capture a 3-sigma extension. Only this small strip is ever rasterized twice.
+            if (_building || _output is null || !_spec.Enabled) return;
+            try { ApplyGeometry(); }
+            catch (Exception error) { LastFailure = error.ToString(); SetGate(false); }
+        }
+
+        /// <summary>
+        /// Commit viewport dimensions. The source expression follows layout/centering natively.
+        /// LayoutUpdated only samples geometry; equal geometry performs no composition writes.
+        /// The strip is local to the scroller, so page animations need no sampled global offset.
+        /// </summary>
+        private void ApplyGeometry(bool force = false)
+        {
+            if (_host is null || _presenter is null || _output is null || _surface is null ||
+                _parameters is null || _scroller is null || _capturedContent is not UIElement content) return;
+            var point = _presenter.TransformToVisual(_scroller).TransformPoint(new Point());
+            // TransformToVisual can include a target scroll offset before its composition
+            // translation commits. The handout visual's layout Offset excludes scrolling
+            // and centering; the expression above combines it with live manipulation once.
+            var origin = _surface.SourceVisual.Offset;
+            var geometry = new EdgeGeometry(
+                (float)point.X, (float)point.Y,
+                (float)_presenter.ActualWidth, (float)_presenter.ActualHeight,
+                origin.X, origin.Y);
+            if (!geometry.IsValid) { SetGate(false); return; }
+            if (!force && _geometryApplied && geometry == _geometry) return;
+            _geometry = geometry;
+            _geometryApplied = true;
+            _parameters.InsertScalar("ContentX", geometry.ContentX);
+            _parameters.InsertScalar("ContentY", geometry.ContentY);
+            _parameters.InsertScalar("ViewportWidth", geometry.PresenterWidth);
             var extent = Math.Min(_presenter.ActualHeight, _blurPipeline
                 ? WindowSurfaceSpec.MaxEdgeFadeHeightDip + 3 * WindowSurfaceSpec.MaxEdgeFadeSigmaDip : _spec.HeightDip);
-            _surface.SourceSize = new Vector2((float)_presenter.ActualWidth, (float)extent);
-            _output.Offset = new Vector3((float)point.X, (float)point.Y, 0);
-            _output.Size = new Vector2((float)_presenter.ActualWidth, 48);
-            using var height = _output.Compositor.CreateExpressionAnimation("Vector2(width, p.Height)");
-            height.SetScalarParameter("width", (float)_presenter.ActualWidth);
-            height.SetReferenceParameter("p", _parameters);
-            _output.StartAnimation("Size", height);
-            using var clip = _output.Compositor.CreateExpressionAnimation("p.Height");
-            clip.SetReferenceParameter("p", _parameters);
-            _contentClip!.StartAnimation("TopInset", clip);
+            _surface.SourceSize = new Vector2(geometry.PresenterWidth, (float)extent);
+            _output.Offset = new Vector3(geometry.PresenterX, geometry.PresenterY, 0);
+            SetGate(true);
+        }
+
+        // At rest, render the original XAML pixels, without redirecting or clipping a title.
+        // Once scrolling starts the existing coverage curve handles the continuous 16 DIP ramp.
+        // Gate must be binary: a fractional exclusion clip would double-paint the remaining band.
+        private static readonly string Gate = "(scroll.Translation.Y < -0.01 ? p.Gate : 0.0)";
+
+        private void SetGate(bool open)
+        {
+            if (_gateOpen == open) return;
+            _gateOpen = open;
+            _parameters?.InsertScalar("Gate", open ? 1 : 0);
         }
 
         private void CancelTransition()
@@ -624,8 +835,12 @@ public static partial class NativeShellHelper
         private void Release()
         {
             CancelTransition();
+            _gateOpen = false;
+            _geometryApplied = false;
             if (_source is not null && Equals(_source.Clip, _contentClip)) _source.Clip = _previousClip;
-            if (_host is not null) ElementCompositionPreview.SetElementChildVisual(_host, null);
+            if (_capturedContent is FrameworkElement contentElement) contentElement.LayoutUpdated -= OnContentLayoutUpdated;
+            if (_scroller is not null && Equals(ElementCompositionPreview.GetElementChildVisual(_scroller), _output))
+                ElementCompositionPreview.SetElementChildVisual(_scroller, null);
             if (_output is not null) { _output.Children.RemoveAll(); _output.Clip?.Dispose(); _output.Dispose(); }
             foreach (var resource in _resources.AsEnumerable().Reverse()) resource.Dispose();
             _resources.Clear();

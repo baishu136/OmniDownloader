@@ -303,6 +303,7 @@ public static class NativeFileTransferService
         }
 
         var oleInitHr = OleInitialize(IntPtr.Zero);
+        // S_OK (0) 或 S_FALSE (1) 表示当前调用成功增加了 OLE 初始化引用计数；按 COM 规范需配对释放。
         var mustUninit = oleInitHr == SOk || oleInitHr == SFalse;
         try
         {
@@ -342,7 +343,8 @@ public static class NativeFileTransferService
 
     private static bool TryOpenClipboardWithRetry(IntPtr ownerHwnd)
     {
-        for (var i = 0; i < 10; i++)
+        // 避免在 WinUI UI 线程使用 Thread.Sleep 阻塞消息泵；采用轻量 Thread.Yield 快速重试。
+        for (var i = 0; i < 4; i++)
         {
             if (OpenClipboard(ownerHwnd))
             {
@@ -352,7 +354,10 @@ public static class NativeFileTransferService
             {
                 return true;
             }
-            Thread.Sleep(15);
+            if (i < 3)
+            {
+                Thread.Yield();
+            }
         }
         return false;
     }

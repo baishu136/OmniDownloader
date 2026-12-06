@@ -219,6 +219,15 @@ public static partial class NativeShellHelper
                 try { cts.Cancel(); cts.Dispose(); } catch { }
                 BoundImageCts.Remove(img);
             }
+            // 仅在元素真正离开可视树保持卸载状态时释放离屏图像表面，保留内存中有界 LRU 字节缓存供快速重解码
+            img.DispatcherQueue?.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
+            {
+                if (!img.IsLoaded)
+                {
+                    BoundImageUrls.Remove(img);
+                    img.Source = null;
+                }
+            });
         };
     }
 
@@ -308,6 +317,7 @@ public static partial class NativeShellHelper
         public EffectiveBackdropKind Kind { get; set; }
         public string StyleKey { get; set; } = string.Empty;
         public bool IsDark { get; set; }
+        public bool PureBlackDark { get; set; }
         public long Epoch { get; set; }
         public string? FailureReason { get; set; }
     }
@@ -408,9 +418,12 @@ public static partial class NativeShellHelper
 
         if (useWin10Borderless)
         {
-            var chrome = new BorderlessWindowChromeHelper(window, titleBarDragRegion, win10ResizeLayer!, onMaximizedChanged);
-            chrome.UseNativeMove = true;
-            return chrome;
+            return new BorderlessWindowChromeHelper(
+                window,
+                titleBarDragRegion,
+                win10ResizeLayer!,
+                onMaximizedChanged,
+                useNativeMove: true);
         }
 
         if (AppWindowTitleBar.IsCustomizationSupported())
@@ -452,7 +465,9 @@ public static partial class NativeShellHelper
         if (AppliedWindowBackdrops.TryGetValue(window, out var current)
             && current.Kind == kind
             && string.Equals(current.StyleKey, styleKey, StringComparison.Ordinal)
-            && current.IsDark == isDark && BackdropBindingValid(window, kind))
+            && current.IsDark == isDark
+            && current.PureBlackDark == pureBlackDark
+            && BackdropBindingValid(window, kind))
         {
             return (kind, styleKey, surfaceBase, false);
         }
@@ -550,6 +565,7 @@ public static partial class NativeShellHelper
                 Kind = kind,
                 StyleKey = styleKey,
                 IsDark = isDark,
+                PureBlackDark = pureBlackDark,
                 Epoch = Interlocked.Increment(ref _backdropEpoch)
             });
         }
@@ -572,6 +588,7 @@ public static partial class NativeShellHelper
                 StyleKey = styleKey,
                 FailureReason = error.GetType().Name,
                 IsDark = isDark,
+                PureBlackDark = pureBlackDark,
                 Epoch = Interlocked.Increment(ref _backdropEpoch)
             });
             return (EffectiveBackdropKind.Solid, BackdropStyleLogic.SolidKey, ResolveSurfaceColor(EffectiveBackdropKind.Solid, isDark, pureBlackDark), true);
@@ -751,6 +768,10 @@ public static partial class NativeShellHelper
     private static Color _sysAccent, _sysLight1, _sysLight2, _sysLight3, _sysDark1, _sysDark2, _sysDark3;
     private static string? _lastAccentKey;
     private static (bool Glass, bool Dark) _lastAccentTextContext;
+    private static UISettings? _cachedUiSettings;
+    private static Color _lastAppliedSysAccent;
+    private static Color _lastAppliedSysLight1;
+    private static Color _lastAppliedSysDark1;
 
     /// <summary>
     /// 防止主题切换或刷新期间触发重复的 ActualThemeChanged 回调
@@ -770,7 +791,8 @@ public static partial class NativeShellHelper
     {
         try
         {
-            var bg = new UISettings().GetColorValue(UIColorType.Background);
+            var ui = _cachedUiSettings ??= new UISettings();
+            var bg = ui.GetColorValue(UIColorType.Background);
             return bg.R < 128 && bg.G < 128 && bg.B < 128;
         }
         catch
@@ -783,7 +805,7 @@ public static partial class NativeShellHelper
     {
         try
         {
-            var ui = new UISettings();
+            var ui = _cachedUiSettings ??= new UISettings();
             _sysAccent = ui.GetColorValue(UIColorType.Accent);
             _sysLight1 = ui.GetColorValue(UIColorType.AccentLight1);
             _sysLight2 = ui.GetColorValue(UIColorType.AccentLight2);
@@ -816,13 +838,16 @@ public static partial class NativeShellHelper
     private static bool ApplyAccentResources(string accentSetting, bool forceApply = false, bool glassText = false, bool dark = false)
     {
         var normalized = ThemeAccentHelper.NormalizeSetting(accentSetting);
-        if (!forceApply && _lastAccentTextContext == (glassText, dark) && string.Equals(_lastAccentKey, normalized, StringComparison.Ordinal) &&
-            normalized != ThemeAccentHelper.SystemKey)
+        if (!forceApply && _lastAccentTextContext == (glassText, dark) && string.Equals(_lastAccentKey, normalized, StringComparison.Ordinal))
         {
-            return false;
+            if (normalized != ThemeAccentHelper.SystemKey) return false;
+            RefreshSystemPalette();
+            if (_sysAccent == _lastAppliedSysAccent && _sysLight1 == _lastAppliedSysLight1 && _sysDark1 == _lastAppliedSysDark1)
+            {
+                return false;
+            }
         }
-
-        if (normalized == ThemeAccentHelper.SystemKey || forceApply)
+        else if (normalized == ThemeAccentHelper.SystemKey || forceApply)
         {
             RefreshSystemPalette();
         }
@@ -1045,6 +1070,9 @@ public static partial class NativeShellHelper
         var changed = !string.Equals(_lastAccentKey, normalized, StringComparison.Ordinal);
         _lastAccentKey = normalized;
         _lastAccentTextContext = (glassText, dark);
+        _lastAppliedSysAccent = _sysAccent;
+        _lastAppliedSysLight1 = _sysLight1;
+        _lastAppliedSysDark1 = _sysDark1;
         return changed;
     }
 
@@ -1212,16 +1240,27 @@ public static partial class NativeShellHelper
             }
             else if (!isMainSurfaceHost)
             {
-                // 辅助窗口与弹窗沿用 MaterialPaletteSpec.RootVeil 作为单层玻璃基底
-                var veilSpec = MaterialPaletteSpec.Resolve(appliedKind, isDark, pureBlackDark);
-                var veilColor = WindowMaterialPalette.ToUiColor(veilSpec.RootVeil);
-                targetBrush = appliedKind == EffectiveBackdropKind.Aero
-                    ? isDark
-                        ? (_aeroDarkBgBrush ??= new SolidColorBrush(veilColor))
-                        : (_aeroLightBgBrush ??= new SolidColorBrush(veilColor))
-                    : appliedKind == EffectiveBackdropKind.Acrylic
-                        ? new SolidColorBrush(veilColor)
-                        : (_transparentBrush ??= new SolidColorBrush(veilColor));
+                if (window is MiniWindow)
+                {
+                    // 小窗直接按主窗口同一 WindowSurfaceSpec 解析表层遮罩，消除透明度与通透度不同步问题
+                    var unifiedSurface = Services.AppServices.Current.LocalState.Current.UnifiedBackdropSurface;
+                    var miniSurfaces = WindowSurfaceSpec.Resolve(appliedKind, isDark, pureBlackDark, unifiedSurface);
+                    var miniColor = WindowMaterialPalette.ToUiColor(unifiedSurface ? miniSurfaces.ShellVeil : miniSurfaces.WorkspaceCombinedVeil);
+                    targetBrush = new SolidColorBrush(miniColor);
+                }
+                else
+                {
+                    // 其他辅助窗口与弹窗沿用 MaterialPaletteSpec.RootVeil 作为单层玻璃基底
+                    var veilSpec = MaterialPaletteSpec.Resolve(appliedKind, isDark, pureBlackDark);
+                    var veilColor = WindowMaterialPalette.ToUiColor(veilSpec.RootVeil);
+                    targetBrush = appliedKind == EffectiveBackdropKind.Aero
+                        ? isDark
+                            ? (_aeroDarkBgBrush ??= new SolidColorBrush(veilColor))
+                            : (_aeroLightBgBrush ??= new SolidColorBrush(veilColor))
+                        : appliedKind == EffectiveBackdropKind.Acrylic
+                            ? new SolidColorBrush(veilColor)
+                            : (_transparentBrush ??= new SolidColorBrush(veilColor));
+                }
             }
 
             if (targetBrush is not null)
@@ -1424,14 +1463,29 @@ public static partial class NativeShellHelper
 
     public static event Action<string>? ClipboardTextCopied;
 
-    public static void CopyText(string text)
+    public static bool TryCopyText(string text)
     {
         var value = text ?? string.Empty;
         ClipboardTextCopied?.Invoke(value);
-        var pkg = new DataPackage();
-        pkg.SetText(value);
-        Clipboard.SetContent(pkg);
+        for (var attempt = 0; attempt < 2; attempt++)
+        {
+            try
+            {
+                var pkg = new DataPackage { RequestedOperation = DataPackageOperation.Copy };
+                pkg.SetText(value);
+                Clipboard.SetContent(pkg);
+                try { Clipboard.Flush(); } catch { }
+                return true;
+            }
+            catch
+            {
+                if (attempt == 0) Thread.Yield();
+            }
+        }
+        return false;
     }
+
+    public static void CopyText(string text) => _ = TryCopyText(text);
 
     public static async Task<string?> PickFolderAsync(Window owner)
     {
@@ -1637,7 +1691,7 @@ public static partial class NativeShellHelper
         }
 
         return await InflightImageDownloads.GetAsync(cacheKey,
-            () => FetchCoverBytesWithFallbackAsync(url, taskId),
+            sharedCt => FetchCoverBytesWithFallbackAsync(url, taskId, sharedCt),
             data =>
             {
                 if (data is { Length: > 0 })
@@ -1659,18 +1713,18 @@ public static partial class NativeShellHelper
             }, ct);
     }
 
-    private static async Task<byte[]?> FetchCoverBytesWithFallbackAsync(string url, string taskId)
+    private static async Task<byte[]?> FetchCoverBytesWithFallbackAsync(string url, string taskId, CancellationToken ct)
     {
         if (!string.IsNullOrWhiteSpace(url))
         {
             if (IsLocalLoopbackUrl(url))
             {
-                var localPreview = await FetchBytesFromUrlCoreAsync(url, applyPlatformReferer: false, CancellationToken.None);
+                var localPreview = await FetchBytesFromUrlCoreAsync(url, applyPlatformReferer: false, ct).ConfigureAwait(false);
                 if (localPreview is { Length: > 0 }) return localPreview;
             }
             else if (!ShouldPreferBackendThumbProxy(url))
             {
-                var direct = await FetchBytesFromUrlCoreAsync(url, applyPlatformReferer: true, CancellationToken.None);
+                var direct = await FetchBytesFromUrlCoreAsync(url, applyPlatformReferer: true, ct).ConfigureAwait(false);
                 if (IsWicCompatibleHeader(direct))
                 {
                     return direct;
@@ -1678,9 +1732,10 @@ public static partial class NativeShellHelper
             }
         }
 
+        if (ct.IsCancellationRequested) return null;
         // 回退统一走后端 /api/media/thumb：支持应用内代理、平台 Cookie/Referer、WebP/AVIF 自动转码以及本地文件封面提取
         var proxyUrl = BuildBackendThumbUrl(url, taskId);
-        return await FetchBytesFromUrlCoreAsync(proxyUrl, applyPlatformReferer: false, CancellationToken.None);
+        return await FetchBytesFromUrlCoreAsync(proxyUrl, applyPlatformReferer: false, ct).ConfigureAwait(false);
     }
 
     private static void ApplyPlatformImageHeaders(HttpRequestMessage req, string url)
@@ -1822,10 +1877,7 @@ public static partial class NativeShellHelper
         if (bytes is null || bytes.Length < 12 || ct.IsCancellationRequested) return null;
         try
         {
-            var bmp = new BitmapImage
-            {
-                CreateOptions = BitmapCreateOptions.IgnoreImageCache
-            };
+            var bmp = new BitmapImage();
             if (decodePixelWidth > 0)
             {
                 bmp.DecodePixelType = DecodePixelType.Logical;

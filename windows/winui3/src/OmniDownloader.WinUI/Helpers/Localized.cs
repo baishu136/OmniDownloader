@@ -57,6 +57,10 @@ public static class Localized
                 {
                     values = new();
                     Sources.Add(target, values);
+                    if (Targets.Count >= 256 && Targets.Count % 64 == 0)
+                    {
+                        Targets.RemoveAll(w => !w.TryGetTarget(out _));
+                    }
                     Targets.Add(new(target));
                 }
                 values[property] = (string?)args.NewValue ?? string.Empty;

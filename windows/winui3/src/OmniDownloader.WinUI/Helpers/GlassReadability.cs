@@ -136,7 +136,7 @@ internal static class GlassReadability
 
     internal static void ContentShown(FrameworkElement root) => root.DispatcherQueue.TryEnqueue(
         Microsoft.UI.Dispatching.DispatcherQueuePriority.Low,
-        () => { if (root.IsLoaded) Scan(root, false, context: GetMode(root)); });
+        () => { if (root.IsLoaded) Refresh(root, false); });
 
     private static Color StrongInk(Color original) => original.R == 0 ? Color.FromArgb(197, 0, 0, 0) : Color.FromArgb(250, 255, 255, 255);
 
@@ -182,13 +182,27 @@ internal static class GlassReadability
             {
                 LabelControls.Add(control, new object());
                 // A collapsed section may realize a button's native text template
-                // only when it first acquires layout bounds.
-                control.SizeChanged += (_, _) => Scan(control, false, context: context);
+                // only when it first acquires layout bounds; disconnect after first realization.
+                if (control.ActualWidth <= 0 || control.ActualHeight <= 0)
+                {
+                    SizeChangedEventHandler? onFirstLayout = null;
+                    onFirstLayout = (_, _) =>
+                    {
+                        if (control.ActualWidth <= 0 || control.ActualHeight <= 0) return;
+                        control.SizeChanged -= onFirstLayout;
+                        if (control.IsLoaded) Scan(control, false, context: context);
+                    };
+                    control.SizeChanged += onFirstLayout;
+                }
                 if (control is NavigationViewItem item)
                     item.RegisterPropertyChangedCallback(NavigationViewItem.IsSelectedProperty, (_, _) =>
                         item.DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () => Scan(item, false, context: context)));
                 if (control is Expander expander)
-                    expander.RegisterPropertyChangedCallback(Expander.IsExpandedProperty, (_, _) => ContentShown(expander));
+                    expander.RegisterPropertyChangedCallback(Expander.IsExpandedProperty, (_, _) =>
+                    {
+                        Scanned.Remove(expander);
+                        ContentShown(expander);
+                    });
             }
         }
         if (root is Border border && ReferenceEquals(border.Style, Application.Current.Resources["OmniTagBorderStyle"])

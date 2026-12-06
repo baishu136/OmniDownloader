@@ -277,7 +277,10 @@ internal sealed class DesktopBackgroundSource : IDisposable
         if(_disposed||_stopped)return;
         try
         {
-            if(Retirements.TryGetValue(_monitor,out var retiring))await retiring;
+            if(Retirements.TryGetValue(_monitor,out var retiring))
+            {
+                try { await retiring; } catch { }
+            }
             if(_disposed||_stopped)return;
             if(!Services.AppServices.Current.LocalState.Current.HalftoneCaptureAuthorized)
                 throw new NotSupportedException("capture_not_authorized");
