@@ -33,6 +33,7 @@ public sealed partial class MiniModeViewModel : ObservableObject
     private string _trackedTaskId = string.Empty;
     private double _trackedTaskProgress;
     private bool _isTrackedTaskActive;
+    private CancellationTokenSource? _statusClearCts;
 
     private bool _isParametersExpanded;
     public bool IsParametersExpanded
@@ -46,6 +47,65 @@ public sealed partial class MiniModeViewModel : ObservableObject
         }
     }
     public string ParametersSummary => $"{(MaxHeight == 0 ? Loc.T("最高可用画质") : MaxHeight + "p")} · {(DownloadType == "AUDIO_ONLY" ? AudioFormat : Container).ToUpperInvariant()} · {Loc.T(UseRulesIfMatched ? "优先匹配下载规则" : "自定义参数直下")}";
+
+    /// <summary>精简版小窗底部显示的参数摘要（例如 "mp4 1080p"）。</summary>
+    public string MiniCompactFormatLabel
+    {
+        get
+        {
+            var baseLabel = DownloadType switch
+            {
+                "AUDIO_ONLY" => $"{AudioFormat} {Loc.T("音频")}",
+                "IMAGE" => Loc.T("高清原图"),
+                "IMAGE_ZIP" => Loc.T("图文 ZIP"),
+                "GIF" => Loc.T("GIF 动图"),
+                "COVER" => Loc.T("高清封面"),
+                "VIDEO_ONLY" => $"{Container} {(MaxHeight == 0 ? Loc.T("最高画质") : $"{MaxHeight}p")} ({Loc.T("纯视频")})",
+                _ => $"{Container} {(MaxHeight == 0 ? Loc.T("最高画质") : $"{MaxHeight}p")}"
+            };
+            return UseRulesIfMatched ? $"{baseLabel} · {Loc.T("规则")}" : baseLabel;
+        }
+    }
+
+    /// <summary>当前生效的小窗下载目标目录路径。</summary>
+    public string EffectiveDownloadPath
+    {
+        get
+        {
+            var local = _services.LocalState.Current;
+            if (!local.FollowDefaultDownloadDir)
+            {
+                if (DownloadType is "IMAGE" or "IMAGE_ZIP" or "COVER" && !string.IsNullOrWhiteSpace(local.ImageDownloadDir))
+                {
+                    return local.ImageDownloadDir.Trim();
+                }
+                if (DownloadType == "AUDIO_ONLY" && !string.IsNullOrWhiteSpace(local.AudioDownloadDir))
+                {
+                    return local.AudioDownloadDir.Trim();
+                }
+                if (DownloadType is "VIDEO_WITH_AUDIO" or "VIDEO_ONLY" or "GIF" && !string.IsNullOrWhiteSpace(local.VideoDownloadDir))
+                {
+                    return local.VideoDownloadDir.Trim();
+                }
+            }
+            var mainDir = _main.SettingsVm?.DownloadDir;
+            if (!string.IsNullOrWhiteSpace(mainDir)) return mainDir.Trim();
+            var fallback = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads");
+            return !string.IsNullOrWhiteSpace(fallback) ? fallback : Loc.T("默认下载目录");
+        }
+    }
+
+    /// <summary>底部精简信息行（下载参数 | 下载路径）。</summary>
+    public string BottomInfoLine => $"{MiniCompactFormatLabel} | {EffectiveDownloadPath}";
+
+    public string DisplayBottomLine => HasStatusMessage ? StatusMessage : BottomInfoLine;
+
+    public void NotifyDownloadPathChanged()
+    {
+        OnPropertyChanged(nameof(EffectiveDownloadPath));
+        OnPropertyChanged(nameof(BottomInfoLine));
+        OnPropertyChanged(nameof(DisplayBottomLine));
+    }
 
     public LocalizationService Loc => _services.Loc;
 
@@ -184,7 +244,7 @@ public sealed partial class MiniModeViewModel : ObservableObject
     }
 
     public bool CanSubmit => !IsSubmitting;
-    public string DownloadButtonText => IsSubmitting ? _services.Loc.T("提交中...") : _services.Loc.T("立即下载");
+    public string DownloadButtonText => IsSubmitting ? _services.Loc.T("提交中") : _services.Loc.T("立即下载");
 
     public string StatusMessage
     {
@@ -194,15 +254,68 @@ public sealed partial class MiniModeViewModel : ObservableObject
             if (SetProperty(ref _statusMessage, value))
             {
                 OnPropertyChanged(nameof(HasStatusMessage));
+                OnPropertyChanged(nameof(DisplayBottomLine));
+                ScheduleStatusAutoDismiss();
             }
         }
     }
 
-    public bool HasStatusError { get => _hasStatusError; set => SetProperty(ref _hasStatusError, value); }
+    public bool HasStatusError
+    {
+        get => _hasStatusError;
+        set
+        {
+            if (SetProperty(ref _hasStatusError, value))
+            {
+                ScheduleStatusAutoDismiss();
+            }
+        }
+    }
     public bool HasStatusMessage => !string.IsNullOrWhiteSpace(StatusMessage);
 
     public double TrackedTaskProgress { get => _trackedTaskProgress; set => SetProperty(ref _trackedTaskProgress, value); }
-    public bool IsTrackedTaskActive { get => _isTrackedTaskActive; set => SetProperty(ref _isTrackedTaskActive, value); }
+    public bool IsTrackedTaskActive
+    {
+        get => _isTrackedTaskActive;
+        set
+        {
+            if (SetProperty(ref _isTrackedTaskActive, value))
+            {
+                ScheduleStatusAutoDismiss();
+            }
+        }
+    }
+
+    private void ScheduleStatusAutoDismiss()
+    {
+        _statusClearCts?.Cancel();
+        _statusClearCts?.Dispose();
+        _statusClearCts = null;
+        if (string.IsNullOrWhiteSpace(_statusMessage) || IsSubmitting || IsTrackedTaskActive || HasStatusError)
+        {
+            return;
+        }
+        var cts = _statusClearCts = new CancellationTokenSource();
+        _ = AutoClearStatusAsync(cts.Token);
+    }
+
+    private async Task AutoClearStatusAsync(CancellationToken ct)
+    {
+        try
+        {
+            await Task.Delay(4500, ct);
+            _main.RunOnUi(() =>
+            {
+                if (!ct.IsCancellationRequested && !IsSubmitting && !IsTrackedTaskActive && !HasStatusError)
+                {
+                    StatusMessage = string.Empty;
+                }
+            });
+        }
+        catch (TaskCanceledException)
+        {
+        }
+    }
 
     public Visibility ShowVideoQualityOptions =>
         DownloadType is "VIDEO_WITH_AUDIO" or "VIDEO_ONLY" ? Visibility.Visible : Visibility.Collapsed;
@@ -220,6 +333,10 @@ public sealed partial class MiniModeViewModel : ObservableObject
         _services.Loc.LanguageChanged += (_, _) =>
         {
             OnPropertyChanged(nameof(ParametersSummary));
+            OnPropertyChanged(nameof(MiniCompactFormatLabel));
+            OnPropertyChanged(nameof(EffectiveDownloadPath));
+            OnPropertyChanged(nameof(BottomInfoLine));
+            OnPropertyChanged(nameof(DisplayBottomLine));
             OnPropertyChanged(nameof(InlineActionToolTip));
             OnPropertyChanged(nameof(DownloadButtonText));
         };
@@ -244,13 +361,22 @@ public sealed partial class MiniModeViewModel : ObservableObject
         {
             _syncingPrefs = false;
         }
+        RaiseSummaryChanged();
+    }
+
+    private void RaiseSummaryChanged()
+    {
         OnPropertyChanged(nameof(ParametersSummary));
+        OnPropertyChanged(nameof(MiniCompactFormatLabel));
+        OnPropertyChanged(nameof(EffectiveDownloadPath));
+        OnPropertyChanged(nameof(BottomInfoLine));
+        OnPropertyChanged(nameof(DisplayBottomLine));
     }
 
     private void SavePreferencesIfReady()
     {
         if (_syncingPrefs) return;
-        OnPropertyChanged(nameof(ParametersSummary));
+        RaiseSummaryChanged();
         var st = _services.LocalState.Current;
         st.MiniPreferences ??= new MiniDownloadPreferences();
         st.MiniPreferences.DownloadType = DownloadType;
@@ -452,5 +578,17 @@ public sealed partial class MiniModeViewModel : ObservableObject
     private void ExpandToTasks()
     {
         _main.RequestExpandMainTasks();
+    }
+
+    [RelayCommand]
+    private void OpenMiniSettings()
+    {
+        _services.ShowMainMiniSettings();
+    }
+
+    [RelayCommand]
+    private void ReturnToMainWindow()
+    {
+        _services.ShowMainWindow();
     }
 }

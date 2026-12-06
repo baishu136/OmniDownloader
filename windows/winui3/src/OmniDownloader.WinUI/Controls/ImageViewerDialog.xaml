@@ -26,9 +26,19 @@
         </Border>
 
         <Grid Grid.Row="1">
-            <Button x:Name="PrevBtn" locui:Localized.Content="上一张" HorizontalAlignment="Left" Click="PrevBtn_Click" />
+            <Button x:Name="PrevBtn" HorizontalAlignment="Left" Click="PrevBtn_Click">
+                <StackPanel Orientation="Horizontal" Spacing="5">
+                    <locui:SemanticChevronIcon Direction="Left" IconSize="12" />
+                    <TextBlock locui:Localized.Text="上一张" />
+                </StackPanel>
+            </Button>
             <TextBlock x:Name="CounterText" HorizontalAlignment="Center" VerticalAlignment="Center" Style="{StaticResource BodyStrongTextBlockStyle}" />
-            <Button x:Name="NextBtn" locui:Localized.Content="下一张" HorizontalAlignment="Right" Click="NextBtn_Click" />
+            <Button x:Name="NextBtn" HorizontalAlignment="Right" Click="NextBtn_Click">
+                <StackPanel Orientation="Horizontal" Spacing="5">
+                    <TextBlock locui:Localized.Text="下一张" />
+                    <locui:SemanticChevronIcon Direction="Right" IconSize="12" />
+                </StackPanel>
+            </Button>
         </Grid>
     </Grid>
 </ContentDialog>

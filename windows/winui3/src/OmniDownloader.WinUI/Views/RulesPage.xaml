@@ -7,7 +7,7 @@
     xmlns:models="using:OmniDownloader.WinUI.Core.Models"
     xmlns:controls="using:OmniDownloader.WinUI.Controls"
     SizeChanged="Page_SizeChanged"
-    NavigationCacheMode="Required">
+    NavigationCacheMode="Enabled">
 
     <ScrollViewer VerticalScrollBarVisibility="Auto">
         <Grid x:Name="ContentContainer" MaxWidth="960" Margin="24,18,24,24">
@@ -36,19 +36,19 @@
                             MinWidth="0" />
                         <Button Style="{StaticResource OmniPrimaryButtonStyle}" Command="{x:Bind Vm.ResetEditorToNewRuleCommand}" Click="NewRuleScroll_Click">
                             <StackPanel Orientation="Horizontal" Spacing="6">
-                                <FontIcon Glyph="&#xE710;" FontSize="13" />
+                                <locui:SemanticPlusAddIcon IconSize="13" />
                                 <TextBlock locui:Localized.Text="新建规则" />
                             </StackPanel>
                         </Button>
                         <Button Style="{StaticResource OmniSubtleTextButtonStyle}" Command="{x:Bind Vm.ImportRulesFileCommand}">
                             <StackPanel Orientation="Horizontal" Spacing="6">
-                                <FontIcon Glyph="&#xE8B5;" FontSize="13" />
+                                <locui:SemanticFolderIcon IconSize="13" />
                                 <TextBlock locui:Localized.Text="导入规则" />
                             </StackPanel>
                         </Button>
                         <Button Style="{StaticResource OmniSubtleTextButtonStyle}" Command="{x:Bind Vm.ExportRulesFileCommand}">
                             <StackPanel Orientation="Horizontal" Spacing="6">
-                                <FontIcon Glyph="&#xEDE1;" FontSize="13" />
+                                <locui:SemanticExportIcon IconSize="13" />
                                 <TextBlock locui:Localized.Text="导出 .omnirule.json" />
                             </StackPanel>
                         </Button>
@@ -143,7 +143,7 @@
                 <!-- === 视图 A：规则管理列表 + 编辑器 === -->
                 <StackPanel x:Name="PanelRules" Spacing="14">
                     <!-- 规则队列与优先级排序卡 -->
-                    <Border Style="{StaticResource OmniCardBorderStyle}">
+                    <Border x:Name="RulesListCard" Style="{StaticResource OmniCardBorderStyle}">
                         <StackPanel Spacing="10">
                             <Grid>
                                 <TextBlock locui:Localized.Text="已配置规则列表（按优先级从高到低匹配首个完整命中项）" Style="{StaticResource GroupHeaderTextStyle}" />
@@ -156,7 +156,7 @@
                                 TextWrapping="WrapWholeWords"
                                 Visibility="{x:Bind Vm.HasRules, Mode=OneWay, Converter={StaticResource BoolToVis}, ConverterParameter=Invert}" />
 
-                            <ItemsRepeater ItemsSource="{x:Bind Vm.Rules, Mode=OneWay}" locui:Motion.ItemsMotion="True">
+                            <ItemsRepeater x:Name="RulesListRepeater" ItemsSource="{x:Bind Vm.Rules, Mode=OneWay}" locui:Motion.ItemsMotion="True">
                                 <ItemsRepeater.Layout>
                                     <StackLayout Spacing="8" />
                                 </ItemsRepeater.Layout>
@@ -184,14 +184,19 @@
 
                                                 <controls:WrapPanel Grid.Column="2" HorizontalSpacing="4" VerticalSpacing="6" VerticalAlignment="Center">
                                                     <Button Style="{StaticResource OmniSubtleIconButtonStyle}" Width="30" Height="28" Padding="0" locui:Localized.ToolTip="上移优先级" Tag="{x:Bind}" Click="MoveRuleUpBtn_Click">
-                                                        <FontIcon Glyph="&#xE74A;" FontSize="12" />
+                                                        <locui:SemanticSortIcon SortDirection="Up" IconSize="12" />
                                                     </Button>
                                                     <Button Style="{StaticResource OmniSubtleIconButtonStyle}" Width="30" Height="28" Padding="0" locui:Localized.ToolTip="下移优先级" Tag="{x:Bind}" Click="MoveRuleDownBtn_Click">
-                                                        <FontIcon Glyph="&#xE74B;" FontSize="12" />
+                                                        <locui:SemanticSortIcon SortDirection="Down" IconSize="12" />
                                                     </Button>
                                                     <Button Style="{StaticResource OmniSubtleTextButtonStyle}" locui:Localized.Content="编辑" Padding="10,4" Tag="{x:Bind}" Click="EditRuleBtn_Click" />
                                                     <Button Style="{StaticResource OmniSubtleTextButtonStyle}" locui:Localized.Content="复制" Padding="10,4" Tag="{x:Bind}" Click="DuplicateRuleBtn_Click" />
-                                                    <Button Style="{StaticResource OmniDangerSubtleButtonStyle}" locui:Localized.Content="删除" Padding="10,4" Tag="{x:Bind}" Click="DeleteRuleBtn_Click" />
+                                                    <Button Style="{StaticResource OmniDangerSubtleButtonStyle}" Padding="10,4" Tag="{x:Bind}" Click="DeleteRuleBtn_Click">
+                                                        <StackPanel Orientation="Horizontal" Spacing="5">
+                                                            <locui:SemanticTrashIcon IconSize="13" />
+                                                            <TextBlock locui:Localized.Text="删除" />
+                                                        </StackPanel>
+                                                    </Button>
                                                 </controls:WrapPanel>
                                             </Grid>
                                         </Border>
@@ -212,7 +217,7 @@
                                 <TextBlock Grid.Column="0" locui:Localized.Text="规则编辑器" Style="{StaticResource PageSectionTitleStyle}" VerticalAlignment="Center" />
                                 <ToggleButton Grid.Column="1" IsChecked="{x:Bind Vm.IsJsonMode, Mode=TwoWay}">
                                     <StackPanel Orientation="Horizontal" Spacing="6">
-                                        <FontIcon Glyph="&#xE943;" FontSize="13" />
+                                        <locui:SemanticCodeJsonIcon IconSize="13" />
                                         <TextBlock locui:Localized.Text="高级 JSON 编辑器" />
                                     </StackPanel>
                                 </ToggleButton>
@@ -475,7 +480,7 @@
                             <controls:WrapPanel HorizontalSpacing="10" VerticalSpacing="8">
                                 <Button Style="{StaticResource OmniPrimaryButtonStyle}" IsEnabled="{x:Bind NotBusy(Vm.IsBusy), Mode=OneWay}" Command="{x:Bind Vm.SaveRuleCommand}">
                                     <StackPanel Orientation="Horizontal" Spacing="6">
-                                        <FontIcon Glyph="&#xE74E;" FontSize="14" />
+                                        <locui:SemanticSaveIcon IconSize="14" />
                                         <TextBlock locui:Localized.Text="保存规则" />
                                     </StackPanel>
                                 </Button>
@@ -500,7 +505,7 @@
                                 </ComboBox>
                                 <Button Style="{StaticResource AccentButtonStyle}" locui:Motion.PressFeedback="True" VerticalAlignment="Bottom" IsEnabled="{x:Bind NotBusy(Vm.IsTesting), Mode=OneWay}" Command="{x:Bind Vm.RunTestPreviewCommand}">
                                     <StackPanel Orientation="Horizontal" Spacing="6">
-                                        <FontIcon Glyph="&#xE768;" FontSize="13" />
+                                        <locui:SemanticPlayPauseIcon IconSize="13" />
                                         <TextBlock locui:Localized.Text="测试匹配并预览计划" />
                                     </StackPanel>
                                 </Button>

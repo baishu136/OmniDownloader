@@ -61,7 +61,12 @@
             Severity="Informational" />
 
         <controls:WrapPanel HorizontalSpacing="8" VerticalSpacing="8" HorizontalAlignment="Center">
-            <Button x:Name="RefreshBtn" locui:Localized.Content="刷新二维码" Click="RefreshQrBtn_Click" />
+            <Button x:Name="RefreshBtn" Click="RefreshQrBtn_Click">
+                <StackPanel Orientation="Horizontal" Spacing="6">
+                    <locui:SemanticRefreshIcon IconSize="13" />
+                    <TextBlock locui:Localized.Text="刷新二维码" />
+                </StackPanel>
+            </Button>
             <Button x:Name="OpenBrowserBtn" locui:Localized.Content="在浏览器中打开" IsEnabled="False" Click="OpenBrowserBtn_Click" />
             <Button locui:Localized.Content="改用网页登录" Click="SwitchWebLoginBtn_Click" />
         </controls:WrapPanel>

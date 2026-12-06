@@ -21,17 +21,21 @@ public sealed partial class BatchPage : Page
     {
         InitializeComponent();
         DataContext = Vm;
+        _appliedLanguage = AppServices.Current.Loc.CurrentLanguage;
         Loaded += BatchPage_Loaded;
         Unloaded += BatchPage_Unloaded;
     }
 
     private void BatchPage_Loaded(object sender, RoutedEventArgs e)
     {
+        if (Motion.IsTransitionGhost(this)) return;
         if (!_langHooked)
         {
             _langHooked = true;
             AppServices.Current.Loc.LanguageChanged += Loc_LanguageChanged;
             AppServices.Current.MainVm.RulesVm.RulesCatalogUpdated += RulesVm_RulesCatalogUpdated;
+            Vm.InputPastedFromClipboard += OnInputPasted;
+            Vm.DraftLinksImported += OnDraftLinksImported;
         }
         var lang = AppServices.Current.Loc.CurrentLanguage;
         if (!string.Equals(_appliedLanguage, lang, StringComparison.Ordinal))
@@ -42,7 +46,7 @@ public sealed partial class BatchPage : Page
             try { Bindings.Update(); } catch { }
         }
         SyncRuleSelectorSelection();
-        _ = Vm.RefreshBatchesIfVisibleAsync();
+        _ = Vm.RefreshBatchesIfVisibleAsync(force: false);
     }
 
     private void BatchPage_Unloaded(object sender, RoutedEventArgs e)
@@ -52,7 +56,20 @@ public sealed partial class BatchPage : Page
             _langHooked = false;
             AppServices.Current.Loc.LanguageChanged -= Loc_LanguageChanged;
             AppServices.Current.MainVm.RulesVm.RulesCatalogUpdated -= RulesVm_RulesCatalogUpdated;
+            Vm.InputPastedFromClipboard -= OnInputPasted;
+            Vm.DraftLinksImported -= OnDraftLinksImported;
         }
+    }
+
+    private void OnInputPasted() => LinkedMotionCoordinator.PulseTargetArrival(BatchRawBox, "paste");
+
+    private void OnDraftLinksImported()
+    {
+        DispatcherQueue?.TryEnqueue(() =>
+        {
+            LinkedMotionCoordinator.PulseTargetArrival(DraftLinksBorder, "import-txt");
+            LinkedMotionCoordinator.PulseNewTopItems(DraftLinksRepeater, maxCount: 4);
+        });
     }
 
     private void RulesVm_RulesCatalogUpdated(object? sender, EventArgs e) => SyncRuleSelectorSelection();
@@ -83,7 +100,6 @@ public sealed partial class BatchPage : Page
     private void Loc_LanguageChanged(object? sender, string e)
     {
         _appliedLanguage = AppServices.Current.Loc.CurrentLanguage;
-        Localized.RefreshTree(this);
         RefreshLocalizedTexts();
         try { Bindings.Update(); } catch { }
         SyncRuleSelectorSelection();
@@ -165,7 +181,12 @@ public sealed partial class BatchPage : Page
     {
         if (sender is Button btn && btn.Tag is string url)
         {
+            var beforeY = LinkedMotionCoordinator.CaptureVisibleItemsTopY(DraftLinksRepeater, DraftLinksRepeater);
             Vm.RemoveDraftLinkCommand.Execute(url);
+            if (beforeY.Count > 0)
+            {
+                DispatcherQueue?.TryEnqueue(() => LinkedMotionCoordinator.AnimateRepeaterReflow(DraftLinksRepeater, DraftLinksRepeater, beforeY, 0, Core.Services.MotionProfile.DeleteListReflowDuration));
+            }
         }
     }
 
@@ -198,6 +219,23 @@ public sealed partial class BatchPage : Page
         if (sender is Button btn && btn.Tag is string url)
         {
             Vm.SendRowToSingleAnalyzeCommand.Execute(url);
+        }
+    }
+
+    private void CopyBatchLinksBtn_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is Button btn && btn.Tag is BatchJobViewItem item)
+        {
+            Vm.CopyBatchLinksText(item);
+            SemanticIconBase.FindDescendant<SemanticCopyIcon>(btn)?.NotifyCopyResult(item.HasLinks);
+        }
+    }
+
+    private void CopySingleBatchLinkBtn_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is Button btn && btn.Tag is string url)
+        {
+            Vm.CopySingleRowLink(url);
         }
     }
 }

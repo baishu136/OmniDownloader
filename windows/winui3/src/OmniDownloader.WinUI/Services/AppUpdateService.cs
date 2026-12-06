@@ -88,14 +88,24 @@ public sealed class AppUpdateService
             {
                 var buffer = new byte[65536];
                 long received = 0;
+                int lastReportedPct = -1;
+                long lastReportTicks = 0;
                 int read;
                 while ((read = await remote.ReadAsync(buffer, ct).ConfigureAwait(false)) > 0)
                 {
                     await local.WriteAsync(buffer.AsMemory(0, read), ct).ConfigureAwait(false);
                     received += read;
-                    if (totalBytes > 0)
+                    if (totalBytes > 0 && progressPercent is not null)
                     {
-                        progressPercent?.Report(Math.Clamp(received * 100.0 / totalBytes, 0, 99));
+                        var pct = Math.Clamp(received * 100.0 / totalBytes, 0, 99);
+                        var pctInt = (int)Math.Floor(pct);
+                        var now = Environment.TickCount64;
+                        if (pctInt != lastReportedPct && (now - lastReportTicks >= 100 || lastReportedPct < 0))
+                        {
+                            lastReportedPct = pctInt;
+                            lastReportTicks = now;
+                            progressPercent.Report(pct);
+                        }
                     }
                 }
             }

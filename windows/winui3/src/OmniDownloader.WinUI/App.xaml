@@ -160,6 +160,8 @@
             <CornerRadius x:Key="OmniInnerCardCornerRadius">6</CornerRadius>
             <CornerRadius x:Key="OmniControlCornerRadius">6</CornerRadius>
             <CornerRadius x:Key="OmniOverlayCornerRadius">8</CornerRadius>
+            <CornerRadius x:Key="OmniMenuContainerCornerRadius">18</CornerRadius>
+            <CornerRadius x:Key="OmniMenuItemCornerRadius">12</CornerRadius>
             <CornerRadius x:Key="OmniTagCornerRadius">4</CornerRadius>
             <x:Double x:Key="OmniControlMinHeight">32</x:Double>
             <x:Double x:Key="OmniPrimaryButtonMinHeight">36</x:Double>
@@ -286,6 +288,27 @@
                 <Setter Property="Padding" Value="10,5" />
                 <Setter Property="BorderThickness" Value="1" />
                 <Setter Property="FontSize" Value="13" />
+            </Style>
+
+            <Style x:Key="OmniOptionMenuItemButtonStyle" TargetType="Button">
+                <Setter Property="Background" Value="Transparent" />
+                <Setter Property="BorderThickness" Value="0" />
+                <Setter Property="Padding" Value="0" />
+                <Setter Property="HorizontalAlignment" Value="Stretch" />
+                <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                <Setter Property="UseSystemFocusVisuals" Value="True" />
+                <Setter Property="Template">
+                    <Setter.Value>
+                        <ControlTemplate TargetType="Button">
+                            <ContentPresenter
+                                x:Name="ContentPresenter"
+                                Content="{TemplateBinding Content}"
+                                ContentTemplate="{TemplateBinding ContentTemplate}"
+                                HorizontalContentAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                VerticalContentAlignment="{TemplateBinding VerticalContentAlignment}" />
+                        </ControlTemplate>
+                    </Setter.Value>
+                </Setter>
             </Style>
 
             <!-- 四级危险操作按钮：语义危险色调 + 克制悬停按压反馈，不滥用品牌强调色 -->
@@ -495,6 +518,7 @@
                 <Setter Property="CornerRadius" Value="{StaticResource OmniControlCornerRadius}" />
                 <Setter Property="BorderThickness" Value="1" />
                 <Setter Property="FontSize" Value="{StaticResource OmniBodyFontSize}" />
+                <Setter Property="helpers:LivingInputBehavior.Enabled" Value="True" />
                 <Setter Property="Template">
                     <Setter.Value>
                         <ControlTemplate TargetType="TextBox">
@@ -570,8 +594,7 @@
                                         <VisualState x:Name="Focused">
                                             <VisualState.Setters>
                                                 <Setter Target="BorderElement.Background" Value="{ThemeResource TextControlBackgroundFocused}" />
-                                                <Setter Target="BorderElement.BorderBrush" Value="{ThemeResource TextControlBorderBrushFocused}" />
-                                                <Setter Target="BorderElement.BorderThickness" Value="{ThemeResource TextControlBorderThemeThicknessFocused}" />
+                                                <Setter Target="BorderElement.BorderBrush" Value="{ThemeResource TextControlBorderBrushPointerOver}" />
                                                 <Setter Target="ContentElement.Foreground" Value="{ThemeResource TextControlForegroundFocused}" />
                                             </VisualState.Setters>
                                             <Storyboard>
@@ -616,8 +639,57 @@
                                         <BrushTransition Duration="0:0:0.12" />
                                     </Border.BackgroundTransition>
                                 </Border>
+                                <!-- L2 + L3: 指针感知柔和光晕与点击聚焦柔和扩散光宿主（裁切于边框内部、非命中测试） -->
+                                <Grid
+                                    x:Name="InputLightingHost"
+                                    Grid.Row="1"
+                                    Grid.Column="0"
+                                    Grid.ColumnSpan="2"
+                                    IsHitTestVisible="False" />
+                                <!-- L4: 克制焦点边框层（由 LivingInputBehavior 按 100ms 合成过渡驱动） -->
+                                <Border
+                                    x:Name="StaticFocusBorder"
+                                    Grid.Row="1"
+                                    Grid.Column="0"
+                                    Grid.ColumnSpan="2"
+                                    CornerRadius="{TemplateBinding CornerRadius}"
+                                    BorderBrush="{ThemeResource TextControlBorderBrushFocused}"
+                                    BorderThickness="{ThemeResource TextControlBorderThemeThicknessFocused}"
+                                    Opacity="0"
+                                    IsHitTestVisible="False" />
+                                <Grid
+                                    x:Name="FocusUnderlineHost"
+                                    Grid.Row="1"
+                                    Grid.Column="0"
+                                    Grid.ColumnSpan="2"
+                                    Visibility="Collapsed"
+                                    IsHitTestVisible="False">
+                                    <Border
+                                        x:Name="FocusUnderlineBar"
+                                        VerticalAlignment="Bottom"
+                                        HorizontalAlignment="Stretch"
+                                        Height="2"
+                                        Background="{ThemeResource AccentFillColorDefaultBrush}"
+                                        Opacity="0" />
+                                </Grid>
                                 <ScrollViewer x:Name="ContentElement" Grid.Row="1" Grid.Column="0" HorizontalScrollMode="{TemplateBinding ScrollViewer.HorizontalScrollMode}" HorizontalScrollBarVisibility="{TemplateBinding ScrollViewer.HorizontalScrollBarVisibility}" VerticalScrollMode="{TemplateBinding ScrollViewer.VerticalScrollMode}" VerticalScrollBarVisibility="{TemplateBinding ScrollViewer.VerticalScrollBarVisibility}" IsHorizontalRailEnabled="{TemplateBinding ScrollViewer.IsHorizontalRailEnabled}" IsVerticalRailEnabled="{TemplateBinding ScrollViewer.IsVerticalRailEnabled}" IsDeferredScrollingEnabled="{TemplateBinding ScrollViewer.IsDeferredScrollingEnabled}" Margin="{TemplateBinding BorderThickness}" Padding="{TemplateBinding Padding}" Foreground="{TemplateBinding Foreground}" IsTabStop="False" AutomationProperties.AccessibilityView="Raw" ZoomMode="Disabled" />
                                 <TextBlock x:Name="PlaceholderTextContentPresenter" Grid.Row="1" Grid.Column="0" Grid.ColumnSpan="2" Foreground="{Binding PlaceholderForeground, RelativeSource={RelativeSource TemplatedParent}, TargetNullValue={ThemeResource TextControlPlaceholderForeground}}" Margin="{TemplateBinding BorderThickness}" Padding="{TemplateBinding Padding}" Text="{TemplateBinding PlaceholderText}" TextAlignment="{TemplateBinding TextAlignment}" TextWrapping="{TemplateBinding TextWrapping}" IsHitTestVisible="False" />
+                                <!-- L6: 临时装饰性插入光标层（仅在可靠映射真实插入位置时按 220ms 跃出，否则安全降级） -->
+                                <Canvas
+                                    x:Name="InputOverlayCanvas"
+                                    Grid.Row="1"
+                                    Grid.Column="0"
+                                    Grid.ColumnSpan="2"
+                                    IsHitTestVisible="False">
+                                    <Border
+                                        x:Name="DecorativeFocusCaret"
+                                        Width="2"
+                                        Height="18"
+                                        CornerRadius="1"
+                                        Background="{ThemeResource AccentFillColorDefaultBrush}"
+                                        Visibility="Collapsed"
+                                        IsHitTestVisible="False" />
+                                </Canvas>
                                 <Button x:Name="DeleteButton" Grid.Row="1" Grid.Column="1" Style="{StaticResource DeleteButtonStyle}" BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="{TemplateBinding CornerRadius}" Padding="{ThemeResource HelperButtonThemePadding}" IsTabStop="False" Visibility="Collapsed" Opacity="0" AutomationProperties.AccessibilityView="Raw" FontSize="{TemplateBinding FontSize}" Width="30" VerticalAlignment="Stretch" />
                                 <ContentPresenter x:Name="DescriptionPresenter" Grid.Row="2" Grid.Column="0" Grid.ColumnSpan="2" Content="{TemplateBinding Description}" Foreground="{ThemeResource SystemControlDescriptionTextForegroundBrush}" AutomationProperties.AccessibilityView="Raw" x:Load="False" />
                             </Grid>
@@ -797,7 +869,7 @@
                                 <FontIcon x:Name="DropDownGlyph" MinHeight="{ThemeResource ComboBoxMinHeight}" Grid.Row="1" Grid.Column="1" IsHitTestVisible="False" Margin="0,0,14,0" Foreground="{ThemeResource ComboBoxDropDownGlyphForeground}" HorizontalAlignment="Right" VerticalAlignment="Center" AutomationProperties.AccessibilityView="Raw" FontSize="11" Glyph="&#xE70D;" />
                                 <ContentPresenter x:Name="DescriptionPresenter" Grid.Row="2" Grid.Column="0" Grid.ColumnSpan="2" Foreground="{ThemeResource SystemControlDescriptionTextForegroundBrush}" Content="{TemplateBinding Description}" x:Load="False" />
                                 <Popup x:Name="Popup">
-                                    <Border x:Name="PopupBorder" Background="{ThemeResource ComboBoxDropDownBackground}" BackgroundSizing="InnerBorderEdge" BorderBrush="{ThemeResource ComboBoxDropDownBorderBrush}" BorderThickness="{ThemeResource ComboBoxDropdownBorderThickness}" Margin="0,-0.5,0,-1" Padding="{ThemeResource ComboBoxDropdownBorderPadding}" HorizontalAlignment="Stretch" CornerRadius="{StaticResource OmniOverlayCornerRadius}">
+                                    <Border x:Name="PopupBorder" Background="{ThemeResource ComboBoxDropDownBackground}" BackgroundSizing="InnerBorderEdge" BorderBrush="{ThemeResource ComboBoxDropDownBorderBrush}" BorderThickness="{ThemeResource ComboBoxDropdownBorderThickness}" Margin="0,-0.5,0,-1" Padding="8" HorizontalAlignment="Stretch" CornerRadius="{StaticResource OmniMenuContainerCornerRadius}">
                                         <ScrollViewer x:Name="ScrollViewer"
                                             Foreground="{ThemeResource ComboBoxDropDownForeground}"
                                             MinWidth="{Binding RelativeSource={RelativeSource TemplatedParent}, Path=TemplateSettings.DropDownContentMinWidth}"
@@ -824,10 +896,13 @@
             </Style>
 
             <Style TargetType="ComboBoxItem" BasedOn="{StaticResource DefaultComboBoxItemStyle}">
+                <Setter Property="CornerRadius" Value="{StaticResource OmniMenuItemCornerRadius}" />
+                <Setter Property="Padding" Value="12,8" />
+                <Setter Property="MinHeight" Value="40" />
                 <Setter Property="Template">
                     <Setter.Value>
                         <ControlTemplate TargetType="ComboBoxItem">
-                            <Grid x:Name="LayoutRoot" helpers:Motion.Feedback="True" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}" Margin="5,2,5,2" CornerRadius="{TemplateBinding CornerRadius}" Control.IsTemplateFocusTarget="True">
+                            <Grid x:Name="LayoutRoot" helpers:Motion.Feedback="True" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}" Margin="0,1" CornerRadius="{TemplateBinding CornerRadius}" Control.IsTemplateFocusTarget="True">
                                 <Grid.BackgroundTransition>
                                     <BrushTransition Duration="0:0:0.12" />
                                 </Grid.BackgroundTransition>
@@ -944,9 +1019,17 @@
 
             <Style TargetType="CheckBox" BasedOn="{StaticResource DefaultCheckBoxStyle}">
                 <Setter Property="CornerRadius" Value="4" />
+                <Setter Property="helpers:LivingStatefulControlBehavior.Enabled" Value="True" />
             </Style>
-            <Style TargetType="Slider" BasedOn="{StaticResource DefaultSliderStyle}" />
-            <Style TargetType="ToggleSwitch" BasedOn="{StaticResource DefaultToggleSwitchStyle}" />
+            <Style TargetType="RadioButton" BasedOn="{StaticResource DefaultRadioButtonStyle}">
+                <Setter Property="helpers:LivingStatefulControlBehavior.Enabled" Value="True" />
+            </Style>
+            <Style TargetType="Slider" BasedOn="{StaticResource DefaultSliderStyle}">
+                <Setter Property="helpers:LivingStatefulControlBehavior.Enabled" Value="True" />
+            </Style>
+            <Style TargetType="ToggleSwitch" BasedOn="{StaticResource DefaultToggleSwitchStyle}">
+                <Setter Property="helpers:LivingStatefulControlBehavior.Enabled" Value="True" />
+            </Style>
             <Style TargetType="ProgressBar" BasedOn="{StaticResource DefaultProgressBarStyle}">
                 <Setter Property="helpers:Motion.SmoothProgress" Value="True" />
             </Style>
@@ -973,7 +1056,10 @@
                 </Setter>
             </Style>
             <Style TargetType="MenuFlyoutPresenter" BasedOn="{StaticResource DefaultMenuFlyoutPresenterStyle}">
-                <Setter Property="CornerRadius" Value="{StaticResource OmniOverlayCornerRadius}" />
+                <Setter Property="CornerRadius" Value="{StaticResource OmniMenuContainerCornerRadius}" />
+                <Setter Property="Padding" Value="8" />
+                <Setter Property="MinWidth" Value="208" />
+                <Setter Property="MaxHeight" Value="480" />
                 <Setter Property="Template">
                     <Setter.Value>
                         <ControlTemplate TargetType="MenuFlyoutPresenter">
@@ -997,10 +1083,13 @@
                 </Setter>
             </Style>
             <Style TargetType="MenuFlyoutItem" BasedOn="{StaticResource DefaultMenuFlyoutItemStyle}">
+                <Setter Property="CornerRadius" Value="{StaticResource OmniMenuItemCornerRadius}" />
+                <Setter Property="Padding" Value="12,8" />
+                <Setter Property="MinHeight" Value="44" />
                 <Setter Property="Template">
                     <Setter.Value>
                         <ControlTemplate TargetType="MenuFlyoutItem">
-                            <Grid x:Name="LayoutRoot" helpers:Motion.Feedback="True" Padding="{TemplateBinding Padding}" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}" Margin="{StaticResource MenuFlyoutItemMargin}" CornerRadius="{TemplateBinding CornerRadius}">
+                            <Grid x:Name="LayoutRoot" helpers:Motion.Feedback="True" Padding="{TemplateBinding Padding}" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}" Margin="0,1" CornerRadius="{TemplateBinding CornerRadius}">
                                 <Grid.BackgroundTransition>
                                     <BrushTransition Duration="0:0:0.12" />
                                 </Grid.BackgroundTransition>

@@ -29,13 +29,25 @@ public sealed partial class MainViewModel : ObservableObject
     private (IReadOnlyList<DownloadTask> Tasks, (long Epoch, long Version) Cursor)? _deferredTaskSnapshot;
     private long _lastBatchRefreshMs;
     private volatile bool _isWindowActiveOrVisible = true;
+    private volatile bool _isMainWindowVisible = true;
     private volatile bool _pendingRestoreSync;
+    private volatile bool _pendingMainRestoreSync;
 
     public bool IsWindowActiveOrVisible => _isWindowActiveOrVisible;
-    public bool IsMainWindowVisible { get; private set; } = true;
+    public bool IsMainWindowVisible => _isMainWindowVisible;
+    private bool CanUpdateMainUi => _isWindowActiveOrVisible && _isMainWindowVisible;
+
     internal void SetMainWindowVisible(bool visible)
     {
-        IsMainWindowVisible = visible;
+        if (_isMainWindowVisible == visible) return;
+        _isMainWindowVisible = visible;
+        if (visible && _pendingMainRestoreSync && _isWindowActiveOrVisible)
+        {
+            _pendingMainRestoreSync = false;
+            ScheduleVisualFlush(immediate: true);
+            _ = RefreshTasksAsync();
+            _ = BatchVm.RefreshBatchesIfVisibleAsync();
+        }
     }
 
     public void SetWindowActiveOrVisible(bool visible)
@@ -43,9 +55,10 @@ public sealed partial class MainViewModel : ObservableObject
         if (_isWindowActiveOrVisible == visible) return;
         _isWindowActiveOrVisible = visible;
         Helpers.NativeShellHelper.SuppressNonEssentialAnimations = !visible;
-        if (visible && _pendingRestoreSync)
+        if (visible && (_pendingRestoreSync || (_isMainWindowVisible && _pendingMainRestoreSync)))
         {
             _pendingRestoreSync = false;
+            if (_isMainWindowVisible) _pendingMainRestoreSync = false;
             ScheduleVisualFlush(immediate: true);
             _ = RefreshTasksAsync();
             _ = BatchVm.RefreshBatchesIfVisibleAsync();
@@ -99,11 +112,14 @@ public sealed partial class MainViewModel : ObservableObject
     public event EventHandler? OnboardingRequested;
     public event EventHandler<(string Title, string Message, bool IsWarning)>? TrayBalloonRequested;
     public event EventHandler? ExpandMainTasksRequested;
+    public event EventHandler? OptionalComponentsChanged;
     public event EventHandler? ApplicationRestartRequested;
 
     public void RequestOnboarding() => OnboardingRequested?.Invoke(this, EventArgs.Empty);
 
     public void RequestExpandMainTasks() => ExpandMainTasksRequested?.Invoke(this, EventArgs.Empty);
+
+    public void NotifyOptionalComponentsChanged() => OptionalComponentsChanged?.Invoke(this, EventArgs.Empty);
 
     public void RequestAppRestartForUpdate() => ApplicationRestartRequested?.Invoke(this, EventArgs.Empty);
 
@@ -280,7 +296,7 @@ public sealed partial class MainViewModel : ObservableObject
 
     public async Task InitializeAsync()
     {
-        if (_isShuttingDown) return;
+        if (_isShuttingDown || string.Equals(Environment.GetEnvironmentVariable("OMNI_NO_BACKEND"), "1", StringComparison.Ordinal)) return;
         var envUrl = Environment.GetEnvironmentVariable("OMNI_API_BASE_URL");
         var baseUrl = string.IsNullOrWhiteSpace(envUrl) ? "http://127.0.0.1:58100" : envUrl;
         var preferDedicated = string.IsNullOrWhiteSpace(envUrl);
@@ -390,25 +406,33 @@ public sealed partial class MainViewModel : ObservableObject
 
     private void ApplyTaskSnapshot(IReadOnlyList<DownloadTask> tasks, (long Epoch, long Version) cursor)
     {
-        RunOnUi(() =>
+        RunOnUi(() => ApplyTaskSnapshotOnUi(tasks, cursor));
+    }
+
+    private void ApplyTaskSnapshotOnUi(IReadOnlyList<DownloadTask> tasks, (long Epoch, long Version) cursor)
+    {
+        var applied = _taskUpdates.TryApply(cursor.Epoch, () =>
         {
-            var applied = _taskUpdates.TryApply(cursor.Epoch, () =>
+            var merged = _taskUpdates.MergeSnapshot(tasks, cursor)!;
+            if (!_isWindowActiveOrVisible)
             {
-                var merged = _taskUpdates.MergeSnapshot(tasks, cursor)!;
-                if (!_isWindowActiveOrVisible)
-                {
-                    _deferredTaskSnapshot = (merged, _taskUpdates.Cursor);
-                    _pendingRestoreSync = true;
-                    return;
-                }
-                _deferredTaskSnapshot = null;
-                ActiveTasksCount = merged.Count(t => t.IsActive);
-                TasksVm.UpdateFromTasks(merged);
-                HomeVm.UpdateRecentTasks(merged);
-                MiniVm.UpdateTaskSnapshot(merged);
-            });
-            if (!applied) ScheduleTasksRefresh();
+                _deferredTaskSnapshot = (merged, _taskUpdates.Cursor);
+                _pendingRestoreSync = true;
+                return;
+            }
+            _deferredTaskSnapshot = null;
+            ActiveTasksCount = merged.Count(t => t.IsActive);
+            MiniVm.UpdateTaskSnapshot(merged);
+            if (!CanUpdateMainUi)
+            {
+                _deferredTaskSnapshot = (merged, _taskUpdates.Cursor);
+                _pendingMainRestoreSync = true;
+                return;
+            }
+            TasksVm.UpdateFromTasks(merged);
+            HomeVm.UpdateRecentTasks(merged);
         });
+        if (!applied) ScheduleTasksRefresh();
     }
 
     private void ScheduleVisualFlush(bool immediate = false)
@@ -430,22 +454,29 @@ public sealed partial class MainViewModel : ObservableObject
             {
                 lock (_sseLock) _visualFlushScheduled = false;
                 if (!_isWindowActiveOrVisible) { _pendingRestoreSync = true; return; }
-                if (_deferredTaskSnapshot is { } deferred)
+                if (CanUpdateMainUi && _deferredTaskSnapshot is { } deferred)
                 {
                     _deferredTaskSnapshot = null;
-                    ApplyTaskSnapshot(deferred.Tasks, deferred.Cursor);
+                    ApplyTaskSnapshotOnUi(deferred.Tasks, deferred.Cursor);
                 }
                 var batch = _taskUpdates.Drain();
-                _taskUpdates.TryApply(batch.Epoch, () =>
+                if (batch.Tasks.Length > 0)
                 {
-                    TasksVm.ApplyTaskUpdates(batch.Tasks);
-                    foreach (var task in batch.Tasks)
+                    _taskUpdates.TryApply(batch.Epoch, () =>
                     {
-                        HomeVm.ApplySingleRecentTaskUpdate(task);
-                        MiniVm.ApplySingleTaskUpdate(task);
-                    }
-                    ActiveTasksCount = TasksVm.ActiveCount;
-                });
+                        foreach (var task in batch.Tasks) MiniVm.ApplySingleTaskUpdate(task);
+                        if (CanUpdateMainUi)
+                        {
+                            TasksVm.ApplyTaskUpdates(batch.Tasks);
+                            HomeVm.ApplyRecentTaskUpdates(batch.Tasks);
+                            ActiveTasksCount = TasksVm.ActiveCount;
+                        }
+                        else
+                        {
+                            _pendingMainRestoreSync = true;
+                        }
+                    });
+                }
                 if (_taskUpdates.Count > 0) ScheduleVisualFlush();
             });
         }
@@ -574,8 +605,9 @@ public sealed partial class MainViewModel : ObservableObject
                 var isActiveTick = task.IsActive;
                 _taskUpdates.Put(task);
                 if (!_isWindowActiveOrVisible) _pendingRestoreSync = true;
+                else if (!_isMainWindowVisible) _pendingMainRestoreSync = true;
                 ScheduleVisualFlush();
-                if (_isWindowActiveOrVisible && (!isActiveTick || nowMs - Interlocked.Read(ref _lastBatchRefreshMs) >= 1200))
+                if (CanUpdateMainUi && (!isActiveTick || nowMs - Interlocked.Read(ref _lastBatchRefreshMs) >= 1200))
                 {
                     Interlocked.Exchange(ref _lastBatchRefreshMs, nowMs);
                     _ = BatchVm.RefreshBatchesIfVisibleAsync();
@@ -614,7 +646,9 @@ public sealed partial class MainViewModel : ObservableObject
                 if (eventType is "task_deleted" or "tasks_cleared" or "tasks_updated")
                 {
                     _taskUpdates.Invalidate();
+                    _deferredTaskSnapshot = null;
                     if (!_isWindowActiveOrVisible) _pendingRestoreSync = true;
+                    else if (!_isMainWindowVisible) _pendingMainRestoreSync = true;
                 }
                 ScheduleTasksRefresh(eventType == "progress" ? 280 : 120);
                 _ = BatchVm.RefreshBatchesIfVisibleAsync();

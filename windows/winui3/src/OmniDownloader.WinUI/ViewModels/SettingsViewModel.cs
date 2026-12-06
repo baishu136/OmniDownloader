@@ -72,9 +72,12 @@ public sealed partial class SettingsViewModel : ObservableObject
     private string _currentCategory = "root";
     private string _selectedLanguage;
     private string _selectedTheme;
+    private bool _localThemeEdited;
     private string _selectedBackdropStyle;
+    private string _selectedMotionLevel = "full";
     private string _selectedAccentColor;
     private bool _usePureBlackDark;
+    private bool _unifiedBackdropSurface;
     private string _downloadDir = string.Empty;
     private bool _followDefaultDownloadDir = true;
     private string _videoDownloadDir = string.Empty;
@@ -120,6 +123,17 @@ public sealed partial class SettingsViewModel : ObservableObject
     private string _gpuStatusBadge = string.Empty;
     private GpuStatusInfo? _lastGpuStatus;
 
+    public MiniModeViewModel MiniVm => _main.MiniVm;
+
+    [RelayCommand]
+    private void OpenMiniWindow() => _services.ShowMiniWindow();
+
+    private long _lastDiagnosticsLoadTickMs;
+    private bool _loadingDiagnostics;
+    private long _lastAccountsLoadTickMs;
+    private string _lastAccountsLoadedPlatform = string.Empty;
+    private bool _loadingAccounts;
+
     public string CurrentCategory
     {
         get => _currentCategory;
@@ -128,13 +142,41 @@ public sealed partial class SettingsViewModel : ObservableObject
             if (SetProperty(ref _currentCategory, value))
             {
                 OnPropertyChanged(nameof(IsRootPage));
-                if (value == "engine") _ = CheckEngineDiagnosticsAsync();
-                if (value == "accounts")
-                {
-                    _ = LoadSelectedSessionPolicyAsync();
-                    _ = LoadBilibiliAccountAsync();
-                }
+                if (value == "engine") _ = EnsureEngineDiagnosticsLoadedAsync();
+                if (value == "accounts") _ = EnsureAccountsDataLoadedAsync();
             }
+        }
+    }
+
+    public Task EnsureEngineDiagnosticsLoadedAsync()
+    {
+        var now = Environment.TickCount64;
+        if (_loadingDiagnostics || (_lastDiagnostics is not null && now - _lastDiagnosticsLoadTickMs < 2500))
+        {
+            return Task.CompletedTask;
+        }
+        return CheckEngineDiagnosticsAsync();
+    }
+
+    public async Task EnsureAccountsDataLoadedAsync()
+    {
+        var now = Environment.TickCount64;
+        if (_loadingAccounts ||
+            (string.Equals(_lastAccountsLoadedPlatform, SelectedSessionPlatform, StringComparison.Ordinal) &&
+             now - _lastAccountsLoadTickMs < 2500))
+        {
+            return;
+        }
+        _loadingAccounts = true;
+        try
+        {
+            await Task.WhenAll(LoadSelectedSessionPolicyAsync(), LoadBilibiliAccountAsync());
+            _lastAccountsLoadedPlatform = SelectedSessionPlatform;
+            _lastAccountsLoadTickMs = Environment.TickCount64;
+        }
+        finally
+        {
+            _loadingAccounts = false;
         }
     }
 
@@ -160,6 +202,7 @@ public sealed partial class SettingsViewModel : ObservableObject
         {
             if (SetProperty(ref _selectedTheme, value) && !string.IsNullOrWhiteSpace(value))
             {
+                if (!_suppressThemeSync) _localThemeEdited = true;
                 _services.LocalState.Current.Theme = value;
                 OnPropertyChanged(nameof(BackdropStyleDescription));
                 _services.LocalState.Save();
@@ -180,6 +223,21 @@ public sealed partial class SettingsViewModel : ObservableObject
             if (SetProperty(ref _usePureBlackDark, value))
             {
                 _services.LocalState.Current.UsePureBlackDarkMode = value;
+                OnPropertyChanged(nameof(BackdropStyleDescription));
+                _services.LocalState.Save();
+                _main.RaiseThemeChanged();
+            }
+        }
+    }
+
+    public bool UnifiedBackdropSurface
+    {
+        get => _unifiedBackdropSurface;
+        set
+        {
+            if (SetProperty(ref _unifiedBackdropSurface, value))
+            {
+                _services.LocalState.Current.UnifiedBackdropSurface = value;
                 OnPropertyChanged(nameof(BackdropStyleDescription));
                 _services.LocalState.Save();
                 _main.RaiseThemeChanged();
@@ -208,6 +266,21 @@ public sealed partial class SettingsViewModel : ObservableObject
         }
     }
 
+    public string SelectedMotionLevel
+    {
+        get => _selectedMotionLevel;
+        set
+        {
+            var norm = MotionProfile.SerializeQualityLevel(MotionProfile.NormalizeQualityLevel(value));
+            if (SetProperty(ref _selectedMotionLevel, norm))
+            {
+                _services.LocalState.Current.MotionLevel = norm;
+                _services.LocalState.SaveDeferred();
+                Helpers.Motion.SetUserQualityLevel(MotionProfile.NormalizeQualityLevel(norm));
+            }
+        }
+    }
+
     public string BackdropStyleDescription
     {
         get
@@ -224,9 +297,15 @@ public sealed partial class SettingsViewModel : ObservableObject
             }
             if (SelectedBackdropStyle is "aero" or "acrylic" && Helpers.GlassEnvironment.FallbackReason is not null)
                 return _services.Loc.T("透明玻璃不可用，当前已回退为纯色背景");
+            if (UnifiedBackdropSurface)
+            {
+                return SelectedBackdropStyle == "aero"
+                    ? _services.Loc.T("玻璃（Aero）：背景融合已开启，已移除分隔线并将框架材质同步到整个窗口")
+                    : _services.Loc.T("背景融合已开启：已移除侧边栏、标题栏与工作区分隔线，并将框架材质同步到整个窗口");
+            }
             if (SelectedBackdropStyle == "aero")
-                return _services.Loc.T("液态玻璃（Aero）：双区域通透层级与原生系统模糊；不主动采集桌面内容");
-            return _services.Loc.T("支持原生默认、纯色、磨砂玻璃、液态玻璃与黑白半调，双区域材质随主题统一联动");
+                return _services.Loc.T("玻璃（Aero）：双区域通透层级与原生系统模糊；不主动采集桌面内容");
+            return _services.Loc.T("支持原生默认、纯色、磨砂与玻璃，双区域材质随主题统一联动");
         }
     }
 
@@ -362,7 +441,17 @@ public sealed partial class SettingsViewModel : ObservableObject
         }
     }
 
-    public string DownloadDir { get => _downloadDir; set => SetProperty(ref _downloadDir, value); }
+    public string DownloadDir
+    {
+        get => _downloadDir;
+        set
+        {
+            if (SetProperty(ref _downloadDir, value))
+            {
+                _main.MiniVm.NotifyDownloadPathChanged();
+            }
+        }
+    }
     public bool FollowDefaultDownloadDir
     {
         get => _followDefaultDownloadDir;
@@ -373,6 +462,7 @@ public sealed partial class SettingsViewModel : ObservableObject
                 OnPropertyChanged(nameof(UseCustomMediaDirs));
                 _services.LocalState.Current.FollowDefaultDownloadDir = value;
                 _services.LocalState.Save();
+                _main.MiniVm.NotifyDownloadPathChanged();
                 if (!_suppressThemeSync && _main.IsBackendConnected)
                 {
                     _ = _services.ApiClient.UpdateSettingsAsync(new UpdateSettingsRequest { FollowDefaultDir = value });
@@ -381,9 +471,39 @@ public sealed partial class SettingsViewModel : ObservableObject
         }
     }
     public bool UseCustomMediaDirs => !FollowDefaultDownloadDir;
-    public string VideoDownloadDir { get => _videoDownloadDir; set => SetProperty(ref _videoDownloadDir, value); }
-    public string ImageDownloadDir { get => _imageDownloadDir; set => SetProperty(ref _imageDownloadDir, value); }
-    public string AudioDownloadDir { get => _audioDownloadDir; set => SetProperty(ref _audioDownloadDir, value); }
+    public string VideoDownloadDir
+    {
+        get => _videoDownloadDir;
+        set
+        {
+            if (SetProperty(ref _videoDownloadDir, value))
+            {
+                _main.MiniVm.NotifyDownloadPathChanged();
+            }
+        }
+    }
+    public string ImageDownloadDir
+    {
+        get => _imageDownloadDir;
+        set
+        {
+            if (SetProperty(ref _imageDownloadDir, value))
+            {
+                _main.MiniVm.NotifyDownloadPathChanged();
+            }
+        }
+    }
+    public string AudioDownloadDir
+    {
+        get => _audioDownloadDir;
+        set
+        {
+            if (SetProperty(ref _audioDownloadDir, value))
+            {
+                _main.MiniVm.NotifyDownloadPathChanged();
+            }
+        }
+    }
 
     public bool ShowRecentTasksOnHome
     {
@@ -594,7 +714,9 @@ public sealed partial class SettingsViewModel : ObservableObject
         _selectedBackdropStyle = BackdropStyleLogic.NormalizeVisibleStyle(services.LocalState.Current.BackdropStyle);
 #endif
         _selectedAccentColor = ThemeAccentHelper.NormalizeSetting(services.LocalState.Current.AccentColor);
+        _selectedMotionLevel = MotionProfile.SerializeQualityLevel(MotionProfile.NormalizeQualityLevel(services.LocalState.Current.MotionLevel));
         _usePureBlackDark = services.LocalState.Current.UsePureBlackDarkMode;
+        _unifiedBackdropSurface = services.LocalState.Current.UnifiedBackdropSurface;
         _showRecentTasksOnHome = services.LocalState.Current.ShowRecentTasksOnHome;
         _followDefaultDownloadDir = services.LocalState.Current.FollowDefaultDownloadDir;
         _videoDownloadDir = services.LocalState.Current.VideoDownloadDir;
@@ -767,7 +889,14 @@ public sealed partial class SettingsViewModel : ObservableObject
                     if (!string.IsNullOrWhiteSpace(s.Theme) &&
                         !string.Equals(_selectedTheme, s.Theme, StringComparison.OrdinalIgnoreCase))
                     {
-                        SelectedTheme = s.Theme;
+                        if (!_localThemeEdited && string.Equals(_selectedTheme, "system", StringComparison.OrdinalIgnoreCase))
+                        {
+                            SelectedTheme = s.Theme;
+                        }
+                        else
+                        {
+                            _ = _services.ApiClient.UpdateSettingsAsync(new UpdateSettingsRequest { Theme = _selectedTheme });
+                        }
                     }
                     var remoteAccent = ThemeAccentHelper.NormalizeSetting(s.AccentColor);
                     if (_selectedAccentColor == ThemeAccentHelper.SystemKey && remoteAccent != ThemeAccentHelper.SystemKey)
@@ -967,8 +1096,10 @@ public sealed partial class SettingsViewModel : ObservableObject
         {
             SelectedLanguage = _services.LocalState.Current.Language;
             SelectedTheme = _services.LocalState.Current.Theme;
+            SelectedMotionLevel = _services.LocalState.Current.MotionLevel;
             SelectedAccentColor = _services.LocalState.Current.AccentColor;
             UsePureBlackDark = _services.LocalState.Current.UsePureBlackDarkMode;
+            UnifiedBackdropSurface = _services.LocalState.Current.UnifiedBackdropSurface;
             ShowRecentTasksOnHome = _services.LocalState.Current.ShowRecentTasksOnHome;
             FollowDefaultDownloadDir = _services.LocalState.Current.FollowDefaultDownloadDir;
             VideoDownloadDir = _services.LocalState.Current.VideoDownloadDir;
@@ -1564,6 +1695,7 @@ public sealed partial class SettingsViewModel : ObservableObject
         }
         _services.LocalState.Save();
         RebuildManagedComponents();
+        _main.NotifyOptionalComponentsChanged();
     }
 
     public void RemoveCustomComponent(string? componentId)
@@ -1602,11 +1734,14 @@ public sealed partial class SettingsViewModel : ObservableObject
     [RelayCommand]
     public async Task CheckEngineDiagnosticsAsync()
     {
+        if (_loadingDiagnostics) return;
+        _loadingDiagnostics = true;
         EngineStatusSummary = _services.Loc.T("正在探测本机引擎环境...");
         try
         {
             var d = await _services.ApiClient.GetDiagnosticsAsync();
             _lastDiagnostics = d;
+            _lastDiagnosticsLoadTickMs = Environment.TickCount64;
             var gpu = d.Gpu ?? await _services.ApiClient.GetGpuStatusAsync(refresh: true);
             _lastGpuStatus = gpu;
             _main.RunOnUi(() =>
@@ -1623,6 +1758,10 @@ public sealed partial class SettingsViewModel : ObservableObject
             IsEngineReady = false;
             EngineReadyBadge = _services.Loc.T("未就绪");
             RebuildManagedComponents();
+        }
+        finally
+        {
+            _loadingDiagnostics = false;
         }
     }
 

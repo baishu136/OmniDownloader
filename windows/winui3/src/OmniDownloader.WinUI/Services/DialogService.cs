@@ -21,6 +21,8 @@ public sealed record CloseAppPromptResult(CloseAppDecision Decision, bool Rememb
 public sealed class DialogService : IDisposable
 {
     private readonly SemaphoreSlim _dialogGate = new(1, 1);
+    private readonly CancellationTokenSource _disposeCts = new();
+    private WeakReference<ContentDialog>? _activeDialog;
     private Window? _owner;
     private DispatcherQueue? _dispatcher;
     private volatile bool _disposed;
@@ -48,8 +50,17 @@ public sealed class DialogService : IDisposable
     private async Task<ContentDialogResult> ShowSerialOnUiAsync(Func<ContentDialog> factory)
     {
         if (_disposed || _dispatcher is null) return ContentDialogResult.None;
+        var cancelToken = _disposeCts.Token;
 
-        await _dialogGate.WaitAsync().ConfigureAwait(false);
+        try
+        {
+            await _dialogGate.WaitAsync(cancelToken).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is OperationCanceledException or ObjectDisposedException)
+        {
+            return ContentDialogResult.None;
+        }
+
         try
         {
             if (_disposed || _dispatcher is null) return ContentDialogResult.None;
@@ -57,6 +68,7 @@ public sealed class DialogService : IDisposable
 
             var enqueued = _dispatcher.TryEnqueue(async () =>
             {
+                ContentDialog? dialog = null;
                 try
                 {
                     var xamlRoot = TryGetXamlRoot();
@@ -65,7 +77,8 @@ public sealed class DialogService : IDisposable
                         tcs.TrySetResult(ContentDialogResult.None);
                         return;
                     }
-                    var dialog = factory();
+                    dialog = factory();
+                    _activeDialog = new WeakReference<ContentDialog>(dialog);
                     PrepareDialog(dialog, _owner, xamlRoot);
                     var res = await dialog.ShowAsync();
                     tcs.TrySetResult(res);
@@ -74,10 +87,22 @@ public sealed class DialogService : IDisposable
                 {
                     tcs.TrySetResult(ContentDialogResult.None);
                 }
+                finally
+                {
+                    if (dialog is not null && _activeDialog is not null &&
+                        _activeDialog.TryGetTarget(out var current) && ReferenceEquals(current, dialog))
+                    {
+                        _activeDialog = null;
+                    }
+                }
             });
 
             if (!enqueued) return ContentDialogResult.None;
-            return await tcs.Task.ConfigureAwait(false);
+            return await tcs.Task.WaitAsync(cancelToken).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+            return ContentDialogResult.None;
         }
         finally
         {
@@ -179,8 +204,17 @@ public sealed class DialogService : IDisposable
     public async Task<ContentDialogResult> ShowCustomDialogAsync(ContentDialog dialog)
     {
         if (_disposed || dialog is null) return ContentDialogResult.None;
+        var cancelToken = _disposeCts.Token;
 
-        await _dialogGate.WaitAsync().ConfigureAwait(false);
+        try
+        {
+            await _dialogGate.WaitAsync(cancelToken).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is OperationCanceledException or ObjectDisposedException)
+        {
+            return ContentDialogResult.None;
+        }
+
         try
         {
             if (_disposed) return ContentDialogResult.None;
@@ -193,6 +227,7 @@ public sealed class DialogService : IDisposable
                     {
                         var xr = TryGetXamlRoot();
                         if (xr is null) { tcs.TrySetResult(ContentDialogResult.None); return; }
+                        _activeDialog = new WeakReference<ContentDialog>(dialog);
                         PrepareDialog(dialog, _owner, xr);
                         tcs.TrySetResult(await dialog.ShowAsync());
                     }
@@ -200,16 +235,24 @@ public sealed class DialogService : IDisposable
                     {
                         tcs.TrySetResult(ContentDialogResult.None);
                     }
+                    finally
+                    {
+                        if (_activeDialog is not null && _activeDialog.TryGetTarget(out var current) && ReferenceEquals(current, dialog))
+                        {
+                            _activeDialog = null;
+                        }
+                    }
                 }))
                 {
                     return ContentDialogResult.None;
                 }
-                return await tcs.Task.ConfigureAwait(false);
+                return await tcs.Task.WaitAsync(cancelToken).ConfigureAwait(false);
             }
 
             var xamlRoot = TryGetXamlRoot();
             if (xamlRoot is null) return ContentDialogResult.None;
             PrepareDialog(dialog, _owner, xamlRoot);
+            _activeDialog = new WeakReference<ContentDialog>(dialog);
             try
             {
                 return await dialog.ShowAsync();
@@ -218,6 +261,17 @@ public sealed class DialogService : IDisposable
             {
                 return ContentDialogResult.None;
             }
+            finally
+            {
+                if (_activeDialog is not null && _activeDialog.TryGetTarget(out var current) && ReferenceEquals(current, dialog))
+                {
+                    _activeDialog = null;
+                }
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            return ContentDialogResult.None;
         }
         finally
         {
@@ -235,7 +289,34 @@ public sealed class DialogService : IDisposable
             return new CloseAppPromptResult(CloseAppDecision.Cancel, false);
         }
 
-        await _dialogGate.WaitAsync().ConfigureAwait(false);
+        var cancelToken = _disposeCts.Token;
+        bool acquired;
+        try
+        {
+            acquired = await _dialogGate.WaitAsync(TimeSpan.FromMilliseconds(250), cancelToken).ConfigureAwait(false);
+            if (!acquired)
+            {
+                // 若存在未关闭的其他前置弹窗阻塞关闭动作，先尝试收起该前置弹窗，避免点击窗口关闭时看似永久卡死。
+                if (_activeDialog is not null && _activeDialog.TryGetTarget(out var blocking))
+                {
+                    _dispatcher.TryEnqueue(() =>
+                    {
+                        try { blocking.Hide(); } catch { }
+                    });
+                }
+                acquired = await _dialogGate.WaitAsync(TimeSpan.FromSeconds(1), cancelToken).ConfigureAwait(false);
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            return new CloseAppPromptResult(CloseAppDecision.Cancel, false);
+        }
+
+        if (!acquired)
+        {
+            return new CloseAppPromptResult(CloseAppDecision.Cancel, false);
+        }
+
         try
         {
             if (_disposed || _dispatcher is null)
@@ -246,6 +327,7 @@ public sealed class DialogService : IDisposable
             var tcs = new TaskCompletionSource<CloseAppPromptResult>(TaskCreationOptions.RunContinuationsAsynchronously);
             var enqueued = _dispatcher.TryEnqueue(async () =>
             {
+                ContentDialog? dialog = null;
                 try
                 {
                     var xr = TryGetXamlRoot();
@@ -268,7 +350,7 @@ public sealed class DialogService : IDisposable
                     });
                     body.Children.Add(rememberCheck);
 
-                    var dialog = new ContentDialog
+                    dialog = new ContentDialog
                     {
                         Title = translate("关闭应用"),
                         Content = body,
@@ -277,6 +359,7 @@ public sealed class DialogService : IDisposable
                         CloseButtonText = translate("否"),
                         DefaultButton = ContentDialogButton.Close
                     };
+                    _activeDialog = new WeakReference<ContentDialog>(dialog);
                     PrepareDialog(dialog, _owner, xr);
                     var res = await dialog.ShowAsync();
                     var decision = res switch
@@ -291,10 +374,22 @@ public sealed class DialogService : IDisposable
                 {
                     tcs.TrySetResult(new CloseAppPromptResult(CloseAppDecision.Cancel, false));
                 }
+                finally
+                {
+                    if (dialog is not null && _activeDialog is not null &&
+                        _activeDialog.TryGetTarget(out var current) && ReferenceEquals(current, dialog))
+                    {
+                        _activeDialog = null;
+                    }
+                }
             });
 
             if (!enqueued) return new CloseAppPromptResult(CloseAppDecision.Cancel, false);
-            return await tcs.Task.ConfigureAwait(false);
+            return await tcs.Task.WaitAsync(cancelToken).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+            return new CloseAppPromptResult(CloseAppDecision.Cancel, false);
         }
         finally
         {
@@ -304,7 +399,19 @@ public sealed class DialogService : IDisposable
 
     public void Dispose()
     {
+        if (_disposed) return;
         _disposed = true;
+        try { _disposeCts.Cancel(); } catch { }
+        if (_activeDialog is not null && _activeDialog.TryGetTarget(out var blocking))
+        {
+            _dispatcher?.TryEnqueue(() =>
+            {
+                try { blocking.Hide(); } catch { }
+            });
+        }
+        try { _disposeCts.Dispose(); } catch { }
+        try { _dialogGate.Dispose(); } catch { }
+        _activeDialog = null;
         _owner = null;
         _dispatcher = null;
     }

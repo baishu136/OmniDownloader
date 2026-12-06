@@ -57,6 +57,7 @@
                                 PlaceholderText="{x:Bind Vm.Loc.HomePlaceholder, Mode=OneWay}"
                                 TextWrapping="Wrap"
                                 AcceptsReturn="True"
+                                locui:Motion.FocusUnderline="True"
                                 locui:TextBoxAutoGrow.MinLines="2"
                                 locui:TextBoxAutoGrow.MaxLines="5"
                                 Padding="12,10,48,10"
@@ -74,7 +75,7 @@
                                 VerticalAlignment="Top"
                                 locui:Localized.ToolTip="粘贴或清除"
                                 Command="{x:Bind Vm.InlinePasteOrClearCommand}">
-                                <FontIcon Glyph="{x:Bind InlineIconGlyph(Vm.HasInput), Mode=OneWay}" FontSize="15" />
+                                <locui:SemanticInlineInputActionIcon HasInput="{x:Bind Vm.HasInput, Mode=OneWay}" IconSize="15" />
                             </Button>
                         </Grid>
 
@@ -102,7 +103,7 @@
                                     IsEnabled="{x:Bind CanClickRuleRun(Vm.HasInput, Vm.IsAnalyzing), Mode=OneWay}"
                                     Command="{x:Bind Vm.ExecuteWithRuleCommand}">
                                     <StackPanel Orientation="Horizontal" Spacing="6">
-                                        <FontIcon Glyph="&#xE71C;" FontSize="13" />
+                                        <locui:SemanticFilterIcon IconSize="13" />
                                         <TextBlock locui:Localized.Text="按规则执行" />
                                     </StackPanel>
                                 </Button>
@@ -125,9 +126,8 @@
                                         Height="16"
                                         IsActive="{x:Bind Vm.IsAnalyzing, Mode=OneWay}"
                                         locui:Motion.Reveal="{x:Bind Vm.IsAnalyzing, Mode=OneWay}" />
-                                    <FontIcon
-                                        Glyph="&#xE945;"
-                                        FontSize="15"
+                                    <locui:SemanticAnalyzeIcon
+                                        IconSize="15"
                                         locui:Motion.HideWhen="{x:Bind Vm.IsAnalyzing, Mode=OneWay}" />
                                     <TextBlock Text="{x:Bind AnalyzeButtonText(Vm.IsAnalyzing), Mode=OneWay}" />
                                 </StackPanel>
@@ -190,6 +190,7 @@
 
                 <!-- 5. 图文解析结果多选网格 -->
                 <Border
+                    x:Name="ImageResultCard"
                     Style="{StaticResource OmniCardBorderStyle}"
                     locui:Motion.Reveal="{x:Bind Vm.HasImagePost, Mode=OneWay}">
                     <StackPanel Spacing="12">
@@ -278,7 +279,7 @@
                         <HyperlinkButton Grid.Column="1" Content="{x:Bind Vm.Loc.ViewAllLabel, Mode=OneWay}" HorizontalAlignment="Right" Padding="4,0" Click="GoAllTasks_Click" />
                     </Grid>
 
-                    <ItemsRepeater ItemsSource="{x:Bind Vm.RecentTasks, Mode=OneWay}" locui:Motion.ItemsMotion="True">
+                    <ItemsRepeater x:Name="RecentTasksRepeater" ItemsSource="{x:Bind Vm.RecentTasks, Mode=OneWay}" locui:Motion.ItemsMotion="True">
                         <ItemsRepeater.Layout>
                             <StackLayout Spacing="8" />
                         </ItemsRepeater.Layout>
@@ -287,10 +288,8 @@
                                 <Border
                                     Style="{StaticResource OmniCompactCardBorderStyle}"
                                     Tag="{x:Bind}"
-                                    PointerPressed="RecentTaskCard_PointerPressed"
-                                    PointerMoved="RecentTaskCard_PointerMoved"
-                                    PointerReleased="RecentTaskCard_PointerReleased"
-                                    PointerCaptureLost="RecentTaskCard_PointerCaptureLost">
+                                    CanDrag="{x:Bind CanShowCopyActions, Mode=OneWay}"
+                                    DragStarting="RecentTaskCard_DragStarting">
                                     <StackPanel Spacing="8">
                                         <Grid ColumnSpacing="10">
                                             <Grid.ColumnDefinitions>
@@ -334,7 +333,7 @@
                                                 Orientation="Horizontal"
                                                 Spacing="4"
                                                 VerticalAlignment="Center"
-                                                Visibility="{x:Bind IsCompleted, Mode=OneWay, Converter={StaticResource BoolToVis}}">
+                                                Visibility="{x:Bind CanShowCopyActions, Mode=OneWay, Converter={StaticResource BoolToVis}}">
                                                 <Button
                                                     Style="{StaticResource OmniSubtleTextButtonStyle}"
                                                     Padding="10,4"
@@ -342,7 +341,7 @@
                                                     Tag="{x:Bind}"
                                                     Click="CopyRecentTaskFileBtn_Click">
                                                     <StackPanel Orientation="Horizontal" Spacing="6">
-                                                        <FontIcon Glyph="&#xE8C8;" FontSize="13" />
+                                                        <locui:SemanticCopyIcon IconSize="13" />
                                                         <TextBlock locui:Localized.Text="复制文件" />
                                                     </StackPanel>
                                                 </Button>
@@ -351,10 +350,12 @@
                                                     Width="30"
                                                     Height="28"
                                                     Padding="0"
+                                                    locui:LivingPngIconFeedback.Role="CopyPath"
                                                     locui:Localized.ToolTip="仅复制本地文件路径文本"
+                                                    locui:Localized.Name="复制文件路径"
                                                     Tag="{x:Bind}"
                                                     Click="CopyRecentTaskPathBtn_Click">
-                                                    <FontIcon Glyph="&#xE71B;" FontSize="13" />
+                                                    <BitmapIcon UriSource="ms-appx:///Assets/Icons/copy_path.png" Width="14" Height="14" ShowAsMonochrome="True" />
                                                 </Button>
                                             </StackPanel>
                                         </Grid>

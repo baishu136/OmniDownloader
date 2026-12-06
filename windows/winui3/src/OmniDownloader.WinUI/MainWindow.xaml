@@ -147,6 +147,13 @@
                             <ResourceDictionary x:Key="Light">
                                 <SolidColorBrush x:Key="NavigationViewSelectionIndicatorForeground" Color="Transparent" />
                                 <SolidColorBrush x:Key="NavigationViewItemSeparatorForeground" Color="Transparent" />
+                                <SolidColorBrush x:Key="NavigationViewItemBackground" Color="Transparent" />
+                                <SolidColorBrush x:Key="NavigationViewItemBackgroundPointerOver" Color="Transparent" />
+                                <SolidColorBrush x:Key="NavigationViewItemBackgroundPressed" Color="Transparent" />
+                                <SolidColorBrush x:Key="NavigationViewItemBackgroundSelected" Color="Transparent" />
+                                <SolidColorBrush x:Key="NavigationViewItemBackgroundSelectedPointerOver" Color="Transparent" />
+                                <SolidColorBrush x:Key="NavigationViewItemBackgroundSelectedPressed" Color="Transparent" />
+                                <SolidColorBrush x:Key="NavigationViewButtonBackgroundPointerOver" Color="Transparent" />
                                 <SolidColorBrush x:Key="NavigationViewContentBackground" Color="Transparent" />
                                 <SolidColorBrush x:Key="NavigationViewExpandedPaneBackground" Color="Transparent" />
                                 <SolidColorBrush x:Key="NavigationViewTopPaneBackground" Color="Transparent" />
@@ -156,6 +163,13 @@
                             <ResourceDictionary x:Key="Default">
                                 <SolidColorBrush x:Key="NavigationViewSelectionIndicatorForeground" Color="Transparent" />
                                 <SolidColorBrush x:Key="NavigationViewItemSeparatorForeground" Color="Transparent" />
+                                <SolidColorBrush x:Key="NavigationViewItemBackground" Color="Transparent" />
+                                <SolidColorBrush x:Key="NavigationViewItemBackgroundPointerOver" Color="Transparent" />
+                                <SolidColorBrush x:Key="NavigationViewItemBackgroundPressed" Color="Transparent" />
+                                <SolidColorBrush x:Key="NavigationViewItemBackgroundSelected" Color="Transparent" />
+                                <SolidColorBrush x:Key="NavigationViewItemBackgroundSelectedPointerOver" Color="Transparent" />
+                                <SolidColorBrush x:Key="NavigationViewItemBackgroundSelectedPressed" Color="Transparent" />
+                                <SolidColorBrush x:Key="NavigationViewButtonBackgroundPointerOver" Color="Transparent" />
                                 <SolidColorBrush x:Key="NavigationViewContentBackground" Color="Transparent" />
                                 <SolidColorBrush x:Key="NavigationViewExpandedPaneBackground" Color="Transparent" />
                                 <SolidColorBrush x:Key="NavigationViewTopPaneBackground" Color="Transparent" />
@@ -176,17 +190,17 @@
                 </NavigationView.Resources>
 
                 <NavigationView.MenuItems>
-                    <NavigationViewItem x:Name="NavHome" Content="{x:Bind Vm.Loc.NavHome, Mode=OneWay}" Tag="home" IsSelected="True">
+                    <NavigationViewItem x:Name="NavHome" Content="{x:Bind Vm.Loc.NavHome, Mode=OneWay}" Tag="home" IsSelected="True" locui:Motion.NavHoverSpread="True">
                         <NavigationViewItem.Icon>
                             <FontIcon Glyph="&#xE80F;" />
                         </NavigationViewItem.Icon>
                     </NavigationViewItem>
-                    <NavigationViewItem x:Name="NavBatch" Content="{x:Bind Vm.Loc.NavBatch, Mode=OneWay}" Tag="batch">
+                    <NavigationViewItem x:Name="NavBatch" Content="{x:Bind Vm.Loc.NavBatch, Mode=OneWay}" Tag="batch" locui:Motion.NavHoverSpread="True">
                         <NavigationViewItem.Icon>
                             <FontIcon Glyph="&#xE8FD;" />
                         </NavigationViewItem.Icon>
                     </NavigationViewItem>
-                    <NavigationViewItem x:Name="NavTasks" Content="{x:Bind Vm.Loc.NavTasks, Mode=OneWay}" Tag="tasks">
+                    <NavigationViewItem x:Name="NavTasks" Content="{x:Bind Vm.Loc.NavTasks, Mode=OneWay}" Tag="tasks" locui:Motion.NavHoverSpread="True">
                         <NavigationViewItem.Icon>
                             <FontIcon Glyph="&#xE896;" />
                         </NavigationViewItem.Icon>
@@ -196,7 +210,7 @@
                                 Visibility="{x:Bind Vm.ActiveTasksBadgeVisibility, Mode=OneWay}" />
                         </NavigationViewItem.InfoBadge>
                     </NavigationViewItem>
-                    <NavigationViewItem x:Name="NavRules" Content="{x:Bind Vm.Loc.NavRules, Mode=OneWay}" Tag="rules">
+                    <NavigationViewItem x:Name="NavRules" Content="{x:Bind Vm.Loc.NavRules, Mode=OneWay}" Tag="rules" locui:Motion.NavHoverSpread="True">
                         <NavigationViewItem.Icon>
                             <FontIcon Glyph="&#xE71C;" />
                         </NavigationViewItem.Icon>
@@ -209,19 +223,26 @@
                 </NavigationView.MenuItems>
 
                 <NavigationView.FooterMenuItems>
-                    <NavigationViewItem x:Name="NavHelp" Content="{x:Bind Vm.Loc.NavHelp, Mode=OneWay}" Tag="help" SelectsOnInvoked="False" Tapped="NavHelp_Tapped">
+                    <NavigationViewItem x:Name="NavHelp" Content="{x:Bind Vm.Loc.NavHelp, Mode=OneWay}" Tag="help" SelectsOnInvoked="False" Tapped="NavHelp_Tapped" locui:Motion.NavHoverSpread="True">
                         <NavigationViewItem.Icon>
                             <FontIcon Glyph="&#xE897;" />
                         </NavigationViewItem.Icon>
                     </NavigationViewItem>
-                    <NavigationViewItem x:Name="NavSettings" Content="{x:Bind Vm.Loc.NavSettings, Mode=OneWay}" Tag="settings">
+                    <NavigationViewItem x:Name="NavSettings" Content="{x:Bind Vm.Loc.NavSettings, Mode=OneWay}" Tag="settings" locui:Motion.NavHoverSpread="True">
                         <NavigationViewItem.Icon>
                             <FontIcon Glyph="&#xE713;" />
                         </NavigationViewItem.Icon>
                     </NavigationViewItem>
                 </NavigationView.FooterMenuItems>
 
-                <Grid>
+                <Grid x:Name="ContentStageGrid" SizeChanged="ContentStageGrid_SizeChanged">
+                    <ContentPresenter
+                        x:Name="OutgoingPageHost"
+                        IsHitTestVisible="False"
+                        IsTabStop="False"
+                        HorizontalContentAlignment="Stretch"
+                        VerticalContentAlignment="Stretch"
+                        Visibility="Collapsed" />
                     <Frame x:Name="ContentFrame" />
 
                     <!-- Content-only adaptive edge fade; positioned at the active scroll viewport. -->
@@ -232,6 +253,11 @@
                         HorizontalAlignment="Stretch"
                         IsHitTestVisible="False"
                         Visibility="Collapsed" />
+
+                    <!-- 工作区局部跨控件视觉编排叠加层（严格裁剪在工作区内部、非命中测试） -->
+                    <Canvas
+                        x:Name="ChoreographyOverlay"
+                        IsHitTestVisible="False" />
 
                     <!-- 底部自适应全局 InfoBar 通知 -->
                     <InfoBar

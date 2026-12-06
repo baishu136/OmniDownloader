@@ -1,3 +1,4 @@
+using Microsoft.UI.Dispatching;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Media.Imaging;
@@ -11,23 +12,55 @@ namespace OmniDownloader.WinUI;
 // MiniVm and services; it never initializes a backend, SSE or clipboard watcher.
 public sealed partial class MiniWindow : Window
 {
+    private const int DefaultMiniWidthDip = 460;
+    private const int DefaultMiniHeightDip = 126;
+    private const int MinMiniWidthDip = 360;
+    private const int MinMiniHeightDip = 118;
+    private const int MaxMiniWidthDip = 760;
+    private const int MaxMiniHeightDip = 160;
+
     private bool _closed, _ready, _resizing;
-    private CancellationTokenSource? _resize;
-    private int _resizeVersion;
     private bool _applyingTheme;
+    private string? _appliedThemeKey;
+    private bool? _appliedTopmost;
+    private double _lastScale = 1.0;
+    private string _lastDisplaySignature = string.Empty;
+    private int _fitWidthDip, _fitHeightPx;
+    private bool _fitted, _autoHeight = true, _fitPending;
+    private readonly DispatcherQueueTimer _geometryTimer;
     private readonly BorderlessWindowChromeHelper? _chrome;
+    private TitleBarNativeRegions? _titleBarNativeRegions;
     private readonly WindowMoveSession _moveSession;
     private AppServices Services => AppServices.Current;
 
     public MiniWindow()
     {
         InitializeComponent();
-        _chrome = NativeShellHelper.ConfigureWindowChrome(this, TitleBar, 420, 310, ResizeLayer);
-        _chrome?.ConfigureBoundsLimits(340, 250, allowMaximize: false);
-        if (_chrome is not null) _chrome.UseNativeMove = true;
-        _moveSession = new WindowMoveSession(this, SaveBounds);
-        if (_chrome is not null) { CaptionButtons.Visibility = Visibility.Visible; TitleBar.Padding = new Thickness(12, 0, 0, 0); }
-        if (AppWindow.Presenter is OverlappedPresenter presenter) presenter.IsMaximizable = false;
+        _chrome = NativeShellHelper.ConfigureWindowChrome(this, TitleBar, DefaultMiniWidthDip, DefaultMiniHeightDip, ResizeLayer);
+        _chrome?.ConfigureBoundsLimits(MinMiniWidthDip, MinMiniHeightDip, allowMaximize: false);
+        _moveSession = new WindowMoveSession(this, OnMoveCompleted);
+        if (_chrome is null)
+        {
+            _moveSession.ConfigureMinMax(MinMiniWidthDip, MinMiniHeightDip, MaxMiniWidthDip, null);
+            if (OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22000))
+            {
+                _titleBarNativeRegions = new TitleBarNativeRegions(this, TitleBar,
+                    new FrameworkElement[] { MiniSettingsButton, PinButton, MainWindowButton });
+            }
+        }
+        _geometryTimer = DispatcherQueue.CreateTimer();
+        _geometryTimer.Interval = TimeSpan.FromMilliseconds(220);
+        _geometryTimer.IsRepeating = false;
+        _geometryTimer.Tick += OnGeometryTimerTick;
+        if (_chrome is not null)
+        {
+            CaptionButtons.Visibility = Visibility.Visible;
+            TitleBar.Padding = new Thickness(12, 0, 0, 0);
+        }
+        if (AppWindow.Presenter is OverlappedPresenter presenter)
+        {
+            presenter.IsMaximizable = false;
+        }
         var logo = Path.Combine(AppContext.BaseDirectory, "Assets", "logo.png");
         if (File.Exists(logo)) AppIcon.Source = new BitmapImage(new Uri(logo));
         ApplyTheme();
@@ -37,119 +70,298 @@ public sealed partial class MiniWindow : Window
         Services.Loc.LanguageChanged += LanguageChanged;
         Motion.Initialize(DispatcherQueue);
         Activated += Window_Activated;
-        RootGrid.ActualThemeChanged += (_, _) => { if (_ready && !NativeShellHelper.IsApplyingThemeRefresh) ApplyTheme(); };
-        RootGrid.SizeChanged += (_, _) => UpdateTitleBarInset();
-        RootGrid.Loaded += (_, _) => { UpdateTitleBarInset(); Localized.RefreshTree(RootGrid); GlassReadability.Refresh(RootGrid); ResizeForParameters(false); };
-        Panel.ParametersExpansionChanged += (_, _) => ResizeForParameters(true);
+        RootGrid.ActualThemeChanged += RootGrid_ActualThemeChanged;
+        RootGrid.SizeChanged += RootGrid_SizeChanged;
+        RootGrid.Loaded += RootGrid_Loaded;
         AppWindow.Changed += WindowChanged;
         Closed += WindowClosed;
         _ready = true;
+    }
+
+    private void RootGrid_ActualThemeChanged(FrameworkElement sender, object args)
+    {
+        if (_ready && !_closed && !NativeShellHelper.IsApplyingThemeRefresh) ApplyTheme();
+    }
+
+    private void RootGrid_SizeChanged(object sender, SizeChangedEventArgs args) => UpdateTitleBarInset();
+
+    private void RootGrid_Loaded(object sender, RoutedEventArgs args)
+    {
+        if (_closed) return;
+        UpdateTitleBarInset();
+        Localized.RefreshTree(RootGrid);
+        GlassReadability.Refresh(RootGrid);
+        ApplyTheme(force: true);
+        FitCompactHeight();
     }
 
     public void RestoreOrActivate()
     {
         if (_closed) return;
         if (AppWindow.Presenter is OverlappedPresenter presenter && presenter.State == OverlappedPresenterState.Minimized) presenter.Restore();
-        AppWindow.Show(); Activate(); ApplyTopmost();
+        AppWindow.Show();
+        Activate();
+        ApplyTheme();
+        ApplyTopmost(force: true);
+        if (_fitPending) FitCompactHeight();
         Services.SetWindowVisibility(this, true);
     }
 
     private double Scale => NativeShellHelper.WindowScale(this);
-    private RectInt32 WorkArea => DisplayArea.GetFromWindowId(AppWindow.Id, DisplayAreaFallback.Nearest).WorkArea;
+    private bool IsMinimized => AppWindow.Presenter is OverlappedPresenter p && p.State == OverlappedPresenterState.Minimized;
+
+    private RectInt32 WorkArea
+    {
+        get
+        {
+            try
+            {
+                return DisplayArea.GetFromWindowId(AppWindow.Id, DisplayAreaFallback.Nearest).WorkArea;
+            }
+            catch
+            {
+                // A torn-down or not-yet-realized window id must never take the geometry path down.
+                return DisplayArea.Primary.WorkArea;
+            }
+        }
+    }
 
     private void RestoreBounds()
     {
         var state = Services.LocalState.Current;
-        if (state.MiniWindowX is { } x && state.MiniWindowY is { } y)
-        {
-            var work = DisplayArea.GetFromPoint(new PointInt32(x, y), DisplayAreaFallback.Nearest).WorkArea;
-            AppWindow.Move(new PointInt32(Math.Clamp(x, work.X, work.X + Math.Max(0, work.Width - 300)), Math.Clamp(y, work.Y, work.Y + Math.Max(0, work.Height - 250))));
-        }
-        var area = WorkArea;
-        var height = state.MiniParametersExpanded ? state.MiniExpandedHeight : state.MiniCollapsedHeight;
-        var widthPx = Math.Min((int)(Math.Clamp(state.MiniWindowWidth, 340, 760) * Scale), area.Width);
-        var heightPx = Math.Min((int)(Math.Clamp(height, 280, 1080) * Scale), area.Height);
-        AppWindow.MoveAndResize(new RectInt32(Math.Clamp(AppWindow.Position.X, area.X, area.X + area.Width - widthPx), Math.Clamp(AppWindow.Position.Y, area.Y, area.Y + area.Height - heightPx), widthPx, heightPx));
+        var initialPosition = AppWindow.Position;
+        var savedWidth = state.MiniWindowWidth >= MinMiniWidthDip ? state.MiniWindowWidth : DefaultMiniWidthDip;
+        // Saved coordinates may be stale (monitor removed) or the minimized sentinel; resolve the
+        // nearest display once and clamp in physical pixels so DIP limits never mix with pixels.
+        var validPosition = state.MiniWindowX is { } sx && state.MiniWindowY is { } sy && sx != -32000 && sy != -32000;
+        var area = validPosition && state.MiniWindowX is { } savedX && state.MiniWindowY is { } savedY
+            ? DisplayArea.GetFromPoint(new PointInt32(savedX, savedY), DisplayAreaFallback.Nearest).WorkArea
+            : WorkArea;
+        // GetDpiForWindow must reflect the destination display before converting saved DIP sizes.
+        // The HWND is still hidden here, so the positioning step cannot flash on screen.
+        AppWindow.Move(new PointInt32(area.X, area.Y));
+        var scale = Scale;
+        var widthPx = Math.Min((int)Math.Round(Math.Clamp(savedWidth, MinMiniWidthDip, MaxMiniWidthDip) * scale), area.Width);
+        var heightPx = Math.Min((int)Math.Round(DefaultMiniHeightDip * scale), area.Height);
+        var targetX = validPosition ? state.MiniWindowX!.Value : initialPosition.X;
+        var targetY = validPosition ? state.MiniWindowY!.Value : initialPosition.Y;
+        AppWindow.MoveAndResize(new RectInt32(
+            Math.Clamp(targetX, area.X, area.X + Math.Max(0, area.Width - widthPx)),
+            Math.Clamp(targetY, area.Y, area.Y + Math.Max(0, area.Height - heightPx)),
+            widthPx,
+            heightPx));
+        _lastScale = scale;
+        _lastDisplaySignature = DisplaySignature();
     }
 
-    private async void ResizeForParameters(bool animate)
+    private static string DisplaySignature()
     {
-        if (_closed) return;
-        _resize?.Cancel(); _resize?.Dispose();
-        var cancel = _resize = new CancellationTokenSource(); var version = ++_resizeVersion;
-        var state = Services.LocalState.Current;
-        var contentHeight = Panel.ContentHeight(AppWindow.Size.Width / Scale) + 42;
-        var target = (int)Math.Ceiling(Math.Max(250, contentHeight) * Scale);
-        var area = WorkArea; target = Math.Min(target, area.Height);
-        _resizing = true;
-        if (AppWindow.Position.Y + target > area.Y + area.Height) AppWindow.Move(new PointInt32(AppWindow.Position.X, area.Y + area.Height - target));
-        var from = AppWindow.Size.Height; var width = AppWindow.Size.Width;
         try
         {
-            await Motion.ResizeHeightAsync(this, width, from, target, animate, cancel.Token);
+            return string.Join(
+                ";",
+                DisplayArea.FindAll().OrderBy(a => a.WorkArea.X).ThenBy(a => a.WorkArea.Y)
+                    .Select(a => $"{a.WorkArea.X},{a.WorkArea.Y},{a.WorkArea.Width},{a.WorkArea.Height}"));
         }
-        catch (OperationCanceledException) { }
+        catch
+        {
+            return string.Empty;
+        }
+    }
+
+    private void FitCompactHeight()
+    {
+        if (_closed) return;
+        // Resizing a minimized/hidden window writes the iconic rect into its restore bounds and
+        // measuring mid-drag fights the live resize session; defer until the window is usable again.
+        if (IsMinimized || !AppWindow.IsVisible || _moveSession.Active || !Panel.IsLoaded)
+        {
+            _fitPending = true;
+            return;
+        }
+        var scale = Scale;
+        var area = WorkArea;
+        var contentHeight = Panel.ContentHeight(Math.Max(MinMiniWidthDip, AppWindow.Size.Width / scale)) + 38;
+        var targetDip = Math.Clamp((int)Math.Ceiling(contentHeight), MinMiniHeightDip, MaxMiniHeightDip);
+        var targetPx = Math.Min((int)Math.Ceiling(targetDip * scale), area.Height);
+        _fitWidthDip = (int)Math.Round(AppWindow.Size.Width / scale);
+        _fitPending = false;
+        if (Math.Abs(AppWindow.Size.Height - targetPx) <= 2)
+        {
+            _fitHeightPx = AppWindow.Size.Height;
+            _fitted = true;
+            _autoHeight = true;
+            return;
+        }
+        _resizing = true;
+        try
+        {
+            AppWindow.Resize(new SizeInt32(AppWindow.Size.Width, targetPx));
+            // A grown compact height must not push the window below the work area.
+            var position = AppWindow.Position;
+            var clampedY = Math.Clamp(position.Y, area.Y, area.Y + Math.Max(0, area.Height - targetPx));
+            if (clampedY != position.Y) AppWindow.Move(new PointInt32(position.X, clampedY));
+            _fitHeightPx = targetPx;
+            _fitted = true;
+            _autoHeight = true;
+            SaveBounds();
+        }
         finally
         {
-            if (version == _resizeVersion)
-            {
-                _resizing = false;
-                if (!_closed) { SaveBounds(); GlassReadability.ContentShown(Panel); }
-            }
+            _resizing = false;
+        }
+    }
+
+    private void OnMoveCompleted()
+    {
+        if (_closed) return;
+        // Save cheap state immediately; defer XAML measurement/native resize until the move loop exits.
+        SaveBounds();
+        _geometryTimer.Stop();
+        _geometryTimer.Start();
+    }
+
+    private void OnGeometryTimerTick(DispatcherQueueTimer sender, object args)
+    {
+        sender.Stop();
+        OnGeometrySettled();
+    }
+
+    private void OnGeometryChanged()
+    {
+        if (_closed || _resizing || _moveSession.Active) return;
+        // A minimized or hidden window reports the iconic off-screen rect; it is never authoritative.
+        if (IsMinimized || !AppWindow.IsVisible) return;
+        SaveBounds();
+        // Clamping and re-fitting must never run inside a live drag/resize step: they would fight
+        // the pointer. Decide only once the geometry stops changing.
+        _geometryTimer.Stop();
+        _geometryTimer.Start();
+    }
+
+    private void OnGeometrySettled()
+    {
+        if (_closed || _resizing) return;
+        if (_moveSession.Active)
+        {
+            _geometryTimer.Stop();
+            _geometryTimer.Start();
+            return;
+        }
+        if (IsMinimized || !AppWindow.IsVisible) return;
+
+        // The settled geometry is the authoritative one; a native move/resize session suppressed
+        // the per-step saves, so persist it here.
+        SaveBounds();
+
+        var scale = Scale;
+        var area = WorkArea;
+        var signature = DisplaySignature();
+        var scaleChanged = Math.Abs(scale - _lastScale) > 0.001;
+        // Only a real display-configuration change (monitor removed, resolution or taskbar changed)
+        // may reposition the window; dragging it across monitors keeps the placement the user chose.
+        var displaysChanged = !string.Equals(signature, _lastDisplaySignature, StringComparison.Ordinal);
+        _lastScale = scale;
+        _lastDisplaySignature = signature;
+        if (scaleChanged || displaysChanged)
+        {
+            if (displaysChanged) ClampIntoWorkArea(scale, area);
+            if (_fitted && _autoHeight) FitCompactHeight();
+            else if (_fitted) _fitWidthDip = (int)Math.Round(AppWindow.Size.Width / scale);
+            return;
+        }
+
+        if (!_fitted) return;
+
+        var size = AppWindow.Size;
+        var widthChanged = Math.Abs((int)Math.Round(size.Width / scale) - _fitWidthDip) >= 2;
+        var heightChanged = Math.Abs(size.Height - _fitHeightPx) > 2;
+        if (heightChanged)
+        {
+            // The user took manual control of the height; stop auto-fitting so a later width
+            // change cannot fight the size they picked.
+            _autoHeight = false;
+        }
+        else if (widthChanged && _autoHeight)
+        {
+            // Content reflows with the width; re-fit the compact height once the size settles.
+            FitCompactHeight();
+        }
+    }
+
+    private void ClampIntoWorkArea(double scale, RectInt32 area)
+    {
+        var size = AppWindow.Size;
+        var position = AppWindow.Position;
+        var minWidthPx = Math.Min((int)Math.Round(MinMiniWidthDip * scale), area.Width);
+        var minHeightPx = Math.Min((int)Math.Round(MinMiniHeightDip * scale), area.Height);
+        var widthPx = Math.Clamp(size.Width, minWidthPx, Math.Max(minWidthPx, area.Width));
+        var heightPx = Math.Clamp(size.Height, minHeightPx, Math.Max(minHeightPx, area.Height));
+        var x = Math.Clamp(position.X, area.X, area.X + Math.Max(0, area.Width - widthPx));
+        var y = Math.Clamp(position.Y, area.Y, area.Y + Math.Max(0, area.Height - heightPx));
+        if (widthPx == size.Width && heightPx == size.Height && x == position.X && y == position.Y) return;
+        _resizing = true;
+        try
+        {
+            AppWindow.MoveAndResize(new RectInt32(x, y, widthPx, heightPx));
+        }
+        finally
+        {
+            _resizing = false;
         }
     }
 
     private void WindowChanged(AppWindow sender, AppWindowChangedEventArgs args)
     {
         if (!_ready || _closed) return;
-        if (args.DidPositionChange || args.DidSizeChange) { if (!_resizing && !_moveSession.Active) SaveBounds(); }
+        if (args.DidPositionChange || args.DidSizeChange)
+        {
+            OnGeometryChanged();
+        }
         if (args.DidVisibilityChange || args.DidPresenterChange)
         {
-            var visible = sender.IsVisible && (sender.Presenter is not OverlappedPresenter p || p.State != OverlappedPresenterState.Minimized);
+            var visible = sender.IsVisible && !IsMinimized;
             Services.SetWindowVisibility(this, visible);
-            if (!visible) { _resize?.Cancel(); }
+            if (visible)
+            {
+                // Presenter/visibility transitions can drop the native topmost band; re-assert it once.
+                _appliedTopmost = null;
+                ApplyTopmost();
+                if (_fitPending) FitCompactHeight();
+            }
         }
     }
 
     private void SaveBounds()
     {
+        if (_closed) return;
+        // Minimized windows report the iconic off-screen rect (e.g. -32000) and can report a
+        // collapsed size; persisting that would destroy the user's real placement on next start.
+        if (!AppWindow.IsVisible || IsMinimized) return;
+        var size = AppWindow.Size;
+        var scale = Scale;
+        if (size.Width <= 0 || size.Height <= 0 || scale <= 0) return;
         var state = Services.LocalState.Current;
-        state.MiniWindowX = AppWindow.Position.X; state.MiniWindowY = AppWindow.Position.Y;
-        state.MiniWindowWidth = (int)Math.Round(AppWindow.Size.Width / Scale);
-        state.MiniWindowHeight = (int)Math.Round(AppWindow.Size.Height / Scale);
-        if (state.MiniParametersExpanded) state.MiniExpandedHeight = state.MiniWindowHeight;
-        else state.MiniCollapsedHeight = state.MiniWindowHeight;
+        state.MiniWindowX = AppWindow.Position.X;
+        state.MiniWindowY = AppWindow.Position.Y;
+        state.MiniWindowWidth = (int)Math.Round(size.Width / scale);
+        state.MiniWindowHeight = (int)Math.Round(size.Height / scale);
         Services.LocalState.SaveDeferred(500);
     }
 
-    private void ApplyTopmost()
+    private void ApplyTopmost(bool force = false)
     {
         var pinned = Services.LocalState.Current.MiniWindowAlwaysOnTop;
-        NativeShellHelper.SetAlwaysOnTop(this, pinned);
+        // Re-asserting the z-order band on every activation reorders the window for no reason;
+        // only touch native state when the request actually changes.
+        if (force || _appliedTopmost != pinned)
+        {
+            _appliedTopmost = pinned;
+            NativeShellHelper.SetAlwaysOnTop(this, pinned);
+        }
+        PinButton.IsChecked = pinned;
         PinIcon.Glyph = pinned ? "\uE77A" : "\uE718";
         Motion.SetIconState(PinIcon, pinned ? "pinned" : "unpinned");
-        if (pinned)
-        {
-            if (RootGrid.Resources.ThemeDictionaries.TryGetValue(
-                    RootGrid.ActualTheme == ElementTheme.Dark ? "Default" : "Light", out var td) &&
-                td is ResourceDictionary dict &&
-                dict.TryGetValue("OmniTagSurfaceBrush", out var bg) &&
-                bg is Microsoft.UI.Xaml.Media.Brush bgBrush)
-            {
-                PinButton.Background = bgBrush;
-            }
-            if (Application.Current?.Resources is not null &&
-                Application.Current.Resources.TryGetValue("AccentTextFillColorPrimaryBrush", out var fg) &&
-                fg is Microsoft.UI.Xaml.Media.Brush fgBrush)
-            {
-                PinIcon.Foreground = fgBrush;
-            }
-        }
-        else
-        {
-            PinButton.ClearValue(Microsoft.UI.Xaml.Controls.Button.BackgroundProperty);
-            PinIcon.ClearValue(Microsoft.UI.Xaml.Controls.FontIcon.ForegroundProperty);
-        }
         Microsoft.UI.Xaml.Controls.ToolTipService.SetToolTip(PinButton, Services.Loc.T(pinned ? "取消窗口置顶" : "窗口置顶"));
     }
 
@@ -163,7 +375,7 @@ public sealed partial class MiniWindow : Window
             return;
         }
 
-        double rightInset = 104;
+        double rightInset = 98;
         try
         {
             if (AppWindowTitleBar.IsCustomizationSupported())
@@ -171,54 +383,110 @@ public sealed partial class MiniWindow : Window
                 var scale = RootGrid.XamlRoot?.RasterizationScale ?? Scale;
                 if (scale > 0 && AppWindow.TitleBar.RightInset > 0)
                 {
-                    rightInset = Math.Max(96, Math.Ceiling(AppWindow.TitleBar.RightInset / scale) + 6);
+                    rightInset = Math.Max(88, Math.Ceiling(AppWindow.TitleBar.RightInset / scale) + 4);
                 }
             }
         }
         catch
         {
         }
-        TitleBar.Padding = new Thickness(12, 0, rightInset, 0);
+        var targetPadding = new Thickness(12, 0, rightInset, 0);
+        if (TitleBar.Padding != targetPadding) TitleBar.Padding = targetPadding;
+        _titleBarNativeRegions?.Refresh();
     }
 
-    private void ApplyTheme()
+    private void ApplyTheme(bool force = false)
     {
         if (_closed || _applyingTheme) return;
-        _applyingTheme = true;
+        var state = Services.LocalState.Current;
 #if PERFORMANCE_PROBE
-        var backdropStyle = Services.LocalState.Current.BackdropStyle;
+        var backdropStyle = state.BackdropStyle;
 #else
-        var backdropStyle = Core.Models.BackdropStyleLogic.NormalizeVisibleStyle(Services.LocalState.Current.BackdropStyle);
+        var backdropStyle = Core.Models.BackdropStyleLogic.NormalizeVisibleStyle(state.BackdropStyle);
 #endif
+        // The material pipeline re-creates resources and re-queries the shell, so an unchanged
+        // request (every activation, every show) must stay a no-op.
+        var key = $"{state.Theme}|{state.UsePureBlackDarkMode}|{state.AccentColor}|{backdropStyle}|" +
+                  $"{state.UnifiedBackdropSurface}|{RootGrid.ActualTheme}|{GlassEnvironment.HighContrast}";
+        if (!force && string.Equals(_appliedThemeKey, key, StringComparison.Ordinal)) return;
+        _applyingTheme = true;
         try
         {
-            NativeShellHelper.ApplyThemeAndTitleBarColors(this, Services.LocalState.Current.Theme, Services.LocalState.Current.UsePureBlackDarkMode, Services.LocalState.Current.AccentColor, backdropStyle, enableBackdrop: true);
+            NativeShellHelper.ApplyThemeAndTitleBarColors(
+                this,
+                state.Theme,
+                state.UsePureBlackDarkMode,
+                state.AccentColor,
+                backdropStyle,
+                enableBackdrop: true);
             ApplyTopmost();
+            _appliedThemeKey = key;
         }
+        catch { _appliedThemeKey = null; throw; }
         finally { _applyingTheme = false; }
     }
-    private void ThemeChanged(object? sender, (string Theme, bool PureBlackDarkMode) args) { if (!_closed) ApplyTheme(); }
-    private void LanguageChanged(object? sender, string language) { if (!_closed) { Localized.RefreshTree(RootGrid); ApplyTopmost(); } }
-    private void Pin_Click(object sender, RoutedEventArgs args) { Services.LocalState.Current.MiniWindowAlwaysOnTop = !Services.LocalState.Current.MiniWindowAlwaysOnTop; Services.LocalState.SaveDeferred(); ApplyTopmost(); }
+
+    private void ThemeChanged(object? sender, (string Theme, bool PureBlackDarkMode) args)
+    {
+        if (_closed) return;
+        if (DispatcherQueue.HasThreadAccess) ApplyTheme(force: true);
+        else DispatcherQueue.TryEnqueue(() => ApplyTheme(force: true));
+    }
+
+    private void LanguageChanged(object? sender, string language)
+    {
+        if (_closed) return;
+        if (!DispatcherQueue.HasThreadAccess)
+        {
+            DispatcherQueue.TryEnqueue(() => LanguageChanged(sender, language));
+            return;
+        }
+        Localized.RefreshTree(RootGrid);
+        ApplyTopmost();
+        // Localized text can rewrap the panel; keep the compact height fitted while it is auto-managed.
+        if (_fitted && _autoHeight) FitCompactHeight();
+    }
+
+    private void Settings_Click(object sender, RoutedEventArgs args) => Services.ShowMainMiniSettings();
+    private void MainWindow_Click(object sender, RoutedEventArgs args) => Services.ShowMainWindow();
+    private void Pin_Click(object sender, RoutedEventArgs args)
+    {
+        Services.LocalState.Current.MiniWindowAlwaysOnTop = !Services.LocalState.Current.MiniWindowAlwaysOnTop;
+        Services.LocalState.SaveDeferred();
+        ApplyTopmost();
+    }
     private void Minimize_Click(object sender, RoutedEventArgs args) { if (_chrome is not null) _chrome.Minimize(); else (AppWindow.Presenter as OverlappedPresenter)?.Minimize(); }
     private void Close_Click(object sender, RoutedEventArgs args) => Close();
+
     private void Window_Activated(object sender, WindowActivatedEventArgs args)
     {
         if (_closed || args.WindowActivationState == WindowActivationState.Deactivated) return;
-        var visible = AppWindow.IsVisible && (AppWindow.Presenter is not OverlappedPresenter p || p.State != OverlappedPresenterState.Minimized);
+        var visible = AppWindow.IsVisible && !IsMinimized;
         if (visible) Services.SetWindowVisibility(this, true);
+        ApplyTheme();
         Motion.RefreshSystemPreference("mini-activated");
     }
 
     private void WindowClosed(object sender, WindowEventArgs args)
     {
+        SaveBounds();
+        Services.LocalState.Flush();
+        _closed = true;
         Closed -= WindowClosed;
         Activated -= Window_Activated;
+        RootGrid.ActualThemeChanged -= RootGrid_ActualThemeChanged;
+        RootGrid.SizeChanged -= RootGrid_SizeChanged;
+        RootGrid.Loaded -= RootGrid_Loaded;
+        _geometryTimer.Stop();
+        _geometryTimer.Tick -= OnGeometryTimerTick;
         _moveSession.Dispose();
-        _closed = true; _resize?.Cancel(); _resize?.Dispose();
+        _titleBarNativeRegions?.Dispose();
+        _titleBarNativeRegions = null;
+        _chrome?.Dispose();
         Panel.Detach();
         AppWindow.Changed -= WindowChanged;
-        Services.MainVm.ThemeAppearanceChanged -= ThemeChanged; Services.Loc.LanguageChanged -= LanguageChanged;
+        Services.MainVm.ThemeAppearanceChanged -= ThemeChanged;
+        Services.Loc.LanguageChanged -= LanguageChanged;
         Services.RemoveWindowVisibility(this);
     }
 }

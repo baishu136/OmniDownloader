@@ -1,10 +1,13 @@
+using System.ComponentModel;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
+using Microsoft.UI.Xaml.Media;
 using OmniDownloader.WinUI.Core.Models;
 using OmniDownloader.WinUI.Helpers;
 using OmniDownloader.WinUI.Services;
 using OmniDownloader.WinUI.ViewModels;
+using Windows.Foundation;
 
 namespace OmniDownloader.WinUI.Views;
 
@@ -15,69 +18,278 @@ public sealed partial class TasksPage : Page
 {
     public TasksViewModel Vm => AppServices.Current.MainVm.TasksVm;
 
+    // 标题列与操作列的列间距（与 XAML ColumnSpacing 一致）。
+    private const double HeaderColumnSpacing = 10;
+    // 宽布局下页面左右外边距合计（Margin 24 + 24）。
+    private const double WideHorizontalMargin = 48;
+    private const double WideTitleFontSize = 28;
+    private const double NarrowTitleFontSize = 22;
+    // 布局循环防抖带：宽→窄 与 窄→宽 使用不同阈值，避免拉伸窗口时往返。
+    private const double HeaderFitSlack = 12;
+
     private bool? _isNarrowLayout;
     private string? _appliedLanguage;
-    private readonly OleDragThresholdController _dragController = new();
+    private SelectorBarItem[]? _filterItems;
+    private double _filterMinWidth;
+    private double _filterReserve;
+    private double _filterReserveFontSize;
+    private bool _filterReserveQueued;
+    private bool _headerLayoutQueued;
+    private double _actionsNaturalWidth = double.NaN;
+    private double _titleNaturalWidth = double.NaN;
+    private bool _hasInitializedHeaderOnLoad;
+    private (bool CanMulti, bool CopyEnabled) _lastHeaderVisibilityState;
+    private string _lastFilterReserveSignature = string.Empty;
+
+    private SelectorBarItem[] FilterItems => _filterItems ??= new[] { AllFilterItem, ActiveFilterItem, CompletedFilterItem, FailedFilterItem };
 
     public TasksPage()
     {
         InitializeComponent();
+        _appliedLanguage = AppServices.Current.Loc.CurrentLanguage;
         DataContext = Vm;
         Loaded += (_, _) =>
         {
+            if (Motion.IsTransitionGhost(this)) return;
+            Vm.SyncCopyFileComponentState();
             AppServices.Current.Loc.LanguageChanged -= OnLanguageChanged;
             AppServices.Current.Loc.LanguageChanged += OnLanguageChanged;
+            Vm.PropertyChanged -= OnVmPropertyChanged;
+            Vm.PropertyChanged += OnVmPropertyChanged;
             var lang = AppServices.Current.Loc.CurrentLanguage;
-            if (!string.Equals(_appliedLanguage, lang, StringComparison.Ordinal))
+            var langChanged = !string.Equals(_appliedLanguage, lang, StringComparison.Ordinal);
+            if (langChanged)
             {
                 _appliedLanguage = lang;
                 Localized.RefreshTree(this);
                 try { Bindings.Update(); } catch { }
             }
+            var visibilityState = (Vm.CanShowMultiSelectToggle, Vm.IsCopyFileComponentEnabled);
+            if (!_hasInitializedHeaderOnLoad || langChanged || visibilityState != _lastHeaderVisibilityState)
+            {
+                _hasInitializedHeaderOnLoad = true;
+                _lastHeaderVisibilityState = visibilityState;
+                if (langChanged || _filterMinWidth <= 0)
+                {
+                    _filterMinWidth = 0;
+                    _lastFilterReserveSignature = string.Empty;
+                }
+                InvalidateHeaderMeasurements();
+                RequestHeaderLayout();
+            }
+            else if (_filterReserveQueued || _filterMinWidth <= 0)
+            {
+                UpdateFilterItemReserve(_isNarrowLayout == true, allowShrink: false);
+            }
         };
-        Unloaded += (_, _) => AppServices.Current.Loc.LanguageChanged -= OnLanguageChanged;
+        Unloaded += (_, _) =>
+        {
+            AppServices.Current.Loc.LanguageChanged -= OnLanguageChanged;
+            Vm.PropertyChanged -= OnVmPropertyChanged;
+        };
     }
 
     private void OnLanguageChanged(object? sender, string e)
     {
-        _appliedLanguage = AppServices.Current.Loc.CurrentLanguage;
+        var lang = AppServices.Current.Loc.CurrentLanguage;
+        if (string.Equals(_appliedLanguage, lang, StringComparison.Ordinal)) return;
+        _appliedLanguage = lang;
         Localized.RefreshTree(this);
         try { Bindings.Update(); } catch { }
+        // 文案长度变化会改变标题与操作区自然宽度，布局阈值需重算。
+        _filterMinWidth = 0;
+        _lastFilterReserveSignature = string.Empty;
+        InvalidateHeaderMeasurements();
+        RequestHeaderLayout();
+    }
+
+    private void OnVmPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        switch (e.PropertyName)
+        {
+            case nameof(TasksViewModel.CanShowMultiSelectToggle):
+            case nameof(TasksViewModel.IsCopyFileComponentEnabled):
+                // 多选开关显隐会改变操作区自然宽度。
+                InvalidateHeaderMeasurements();
+                RequestHeaderLayout();
+                break;
+            case nameof(TasksViewModel.AllTabText):
+            case nameof(TasksViewModel.ActiveTabText):
+            case nameof(TasksViewModel.CompletedTabText):
+            case nameof(TasksViewModel.FailedTabText):
+                RequestFilterReserveUpdate();
+                break;
+        }
     }
 
     private void Page_SizeChanged(object sender, SizeChangedEventArgs e)
     {
-        var w = e.NewSize.Width;
+        UpdateResponsiveLayout(e.NewSize.Width);
+    }
+
+    /// <summary>
+    /// 基于实测自然宽度决定头部布局：宽布局下标题与批量操作同行，
+    /// 只有宽度真的够用时才保持；否则操作区下沉到第二行，标题永不被挤压。
+    /// </summary>
+    private void UpdateResponsiveLayout(double pageWidth)
+    {
+        if (!IsLoaded || pageWidth <= 0) return;
+        var actionsWidth = MeasureActionsNaturalWidth();
+        var titleWidth = MeasureTitleNaturalWidth(WideTitleFontSize);
+        var available = Math.Min(ContentContainer.MaxWidth, pageWidth - WideHorizontalMargin);
+        var required = titleWidth + actionsWidth + HeaderColumnSpacing;
         var narrow = _isNarrowLayout switch
         {
-            null => w < 460,
-            true => w <= 476,
-            false => w < 448
+            null => available < required,
+            true => available < required + HeaderFitSlack,
+            false => available < required
         };
-        if (_isNarrowLayout == narrow) return;
-        _isNarrowLayout = narrow;
+        ApplyLayout(narrow, actionsWidth, pageWidth);
+        // 拉伸窗口时不重测文案；只有字号/语言变化后的首次计算需要重新预留。
+        if (_filterMinWidth == 0) UpdateFilterItemReserve(narrow, allowShrink: true);
+    }
 
-        ContentContainer.Margin = narrow ? new Thickness(14, 10, 14, 20) : new Thickness(24, 18, 24, 24);
-        PageTitleText.FontSize = narrow ? 22 : 28;
-        var filterPadding = narrow ? new Thickness(6, 7, 6, 5) : new Thickness(12, 10, 12, 7);
-        var filterFontSize = narrow ? 13.0 : 14.0;
-        AllFilterItem.Padding = filterPadding;
-        ActiveFilterItem.Padding = filterPadding;
-        CompletedFilterItem.Padding = filterPadding;
-        FailedFilterItem.Padding = filterPadding;
-        AllFilterItem.FontSize = filterFontSize;
-        ActiveFilterItem.FontSize = filterFontSize;
-        CompletedFilterItem.FontSize = filterFontSize;
-        FailedFilterItem.FontSize = filterFontSize;
-        Grid.SetRow(HeaderActionsPanel, narrow ? 1 : 0);
-        Grid.SetColumn(HeaderActionsPanel, narrow ? 0 : 1);
+    private void ApplyLayout(bool narrow, double actionsWidth, double pageWidth)
+    {
+        if (_isNarrowLayout != narrow)
+        {
+            _isNarrowLayout = narrow;
+            ContentContainer.Margin = narrow ? new Thickness(14, 10, 14, 20) : new Thickness(24, 18, 24, 24);
+            PageTitleText.FontSize = narrow ? NarrowTitleFontSize : WideTitleFontSize;
+            var filterPadding = narrow ? new Thickness(6, 7, 6, 5) : new Thickness(12, 10, 12, 7);
+            var filterFontSize = narrow ? 13.0 : 14.0;
+            foreach (var item in FilterItems)
+            {
+                item.Padding = filterPadding;
+                item.FontSize = filterFontSize;
+            }
+            Grid.SetRow(HeaderActionsPanel, narrow ? 1 : 0);
+            Grid.SetColumn(HeaderActionsPanel, narrow ? 0 : 1);
+            Grid.SetColumnSpan(HeaderActionsPanel, narrow ? 2 : 1);
+            Grid.SetColumnSpan(HeaderTitlePanel, narrow ? 2 : 1);
+            // 字号变化后筛选项的预留宽度需重新测量。
+            _filterMinWidth = 0;
+            _lastFilterReserveSignature = string.Empty;
+        }
+
+        // 自定义 WrapPanel 在有限约束下直接返回可用宽度，若不限制就会在 Auto 列里吃掉整行宽度，
+        // 把星号列（标题）挤到 0。这里把它限制为实测单行自然宽度。
+        var maxWidth = narrow ? double.PositiveInfinity : Math.Max(0, actionsWidth);
+        if (!double.Equals(HeaderActionsPanel.MaxWidth, maxWidth)) HeaderActionsPanel.MaxWidth = maxWidth;
+        // Above MaxWidth, an Auto-width ScrollViewer child can still shrink to its
+        // empty-state desired width. Give all filters the same bounded workspace width.
+        var contentWidth = Math.Max(0, Math.Min(ContentContainer.MaxWidth,
+            pageWidth - ContentContainer.Margin.Left - ContentContainer.Margin.Right));
+        if (double.IsNaN(ContentContainer.Width) || Math.Abs(ContentContainer.Width - contentWidth) > 0.1)
+            ContentContainer.Width = contentWidth;
+    }
+
+    private void InvalidateHeaderMeasurements()
+    {
+        _actionsNaturalWidth = double.NaN;
+        _titleNaturalWidth = double.NaN;
+    }
+
+    private void RequestHeaderLayout()
+    {
+        if (_headerLayoutQueued) return;
+        _headerLayoutQueued = true;
+        DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
+        {
+            _headerLayoutQueued = false;
+            if (IsLoaded) UpdateResponsiveLayout(ActualWidth);
+        });
+    }
+
+    // Natural widths change with text/visibility, not with every resize pixel.
+    private double MeasureActionsNaturalWidth()
+    {
+        if (!double.IsNaN(_actionsNaturalWidth)) return _actionsNaturalWidth;
+        HeaderActionsPanel.MaxWidth = double.PositiveInfinity;
+        HeaderActionsPanel.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+        return _actionsNaturalWidth = HeaderActionsPanel.DesiredSize.Width;
+    }
+
+    private double MeasureTitleNaturalWidth(double fontSize)
+    {
+        if (!double.IsNaN(_titleNaturalWidth)) return _titleNaturalWidth;
+        // A detached text probe avoids changing the live title font twice per resize.
+        var probe = new TextBlock
+        {
+            Text = PageTitleText.Text, FontSize = fontSize,
+            FontFamily = PageTitleText.FontFamily, FontWeight = PageTitleText.FontWeight,
+            CharacterSpacing = PageTitleText.CharacterSpacing
+        };
+        probe.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+        return _titleNaturalWidth = Math.Ceiling(probe.DesiredSize.Width + 2);
+    }
+
+    /// <summary>
+    /// 计数文案变长会推动后续筛选项；给四个项预留同一宽度，
+    /// 任务进度刷新计数时整行不再位移。字号/语言变化时才允许变窄，
+    /// 计数变化只允许变宽，并且合并到一次调度队列回合。
+    /// </summary>
+    private void UpdateFilterItemReserve(bool narrow, bool allowShrink)
+    {
+        if (!IsLoaded) return;
+        var sig = string.Concat(narrow ? "1|" : "0|", Vm?.AllTabText, "|", Vm?.ActiveTabText, "|", Vm?.CompletedTabText, "|", Vm?.FailedTabText);
+        if (!allowShrink && _filterMinWidth > 0 && string.Equals(_lastFilterReserveSignature, sig, StringComparison.Ordinal))
+        {
+            return;
+        }
+        _lastFilterReserveSignature = sig;
+        var items = FilterItems;
+        var widest = 0.0;
+        foreach (var item in items)
+        {
+            // MinWidth 会掩盖真实文案宽度，测量前先临时清零。
+            if (item.MinWidth > 0) item.MinWidth = 0;
+            item.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+            widest = Math.Max(widest, item.DesiredSize.Width);
+        }
+        var required = Math.Ceiling(widest + MeasureDigitReserve(narrow ? 13.0 : 14.0));
+        if (!allowShrink && required <= _filterMinWidth + 0.5)
+        {
+            foreach (var item in items) item.MinWidth = _filterMinWidth;
+            return;
+        }
+        _filterMinWidth = required;
+        foreach (var item in items) item.MinWidth = required;
+    }
+
+    private void RequestFilterReserveUpdate()
+    {
+        if (_filterReserveQueued) return;
+        _filterReserveQueued = true;
+        DispatcherQueue.TryEnqueue(() =>
+        {
+            _filterReserveQueued = false;
+            if (IsLoaded) UpdateFilterItemReserve(_isNarrowLayout == true, allowShrink: false);
+        });
+    }
+
+    /// <summary>为计数位数增长预留的宽度（按当前字号测量三位数字）。</summary>
+    private double MeasureDigitReserve(double fontSize)
+    {
+        if (_filterReserve > 0 && Math.Abs(_filterReserveFontSize - fontSize) < 0.01) return _filterReserve;
+        var probe = new TextBlock { Text = "000", FontSize = fontSize };
+        probe.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+        _filterReserveFontSize = fontSize;
+        _filterReserve = Math.Ceiling(probe.DesiredSize.Width * 1.1);
+        return _filterReserve;
     }
 
     private void TaskFilterBar_SelectionChanged(SelectorBar sender, SelectorBarSelectionChangedEventArgs args)
     {
         if (Vm is not null && sender.SelectedItem is SelectorBarItem item && item.Tag is string mode)
         {
+            var beforeY = LinkedMotionCoordinator.CaptureVisibleItemsTopY(TasksRepeater, TasksRepeater);
             Vm.FilterMode = mode;
+            if (beforeY.Count > 0)
+            {
+                DispatcherQueue?.TryEnqueue(() =>
+                    LinkedMotionCoordinator.AnimateRepeaterReflow(TasksRepeater, TasksRepeater, beforeY, 0, Core.Services.MotionProfile.DeleteListReflowDuration));
+            }
         }
     }
 
@@ -105,7 +317,12 @@ public sealed partial class TasksPage : Page
 
     private void DeleteSingleTaskBtn_Click(object sender, RoutedEventArgs e)
     {
-        if (sender is Button btn && btn.Tag is DownloadTask t) _ = Vm.DeleteSingleTaskCommand.ExecuteAsync(t);
+        if (sender is Button btn && btn.Tag is DownloadTask t)
+        {
+            _ = ExecuteDeleteWithChoreographyAsync(
+                btn,
+                beforeRemove => Vm.DeleteSingleTaskWithChoreographyAsync(t, beforeRemove));
+        }
     }
 
     private void ShowTaskErrorBtn_Click(object sender, RoutedEventArgs e)
@@ -135,8 +352,63 @@ public sealed partial class TasksPage : Page
 
     private void DeleteCollectionBtn_Click(object sender, RoutedEventArgs e)
     {
-        if (sender is Button btn && btn.Tag is TaskGroupViewModel g) _ = Vm.DeleteCollectionCommand.ExecuteAsync(g);
+        if (sender is Button btn && btn.Tag is TaskGroupViewModel g)
+        {
+            _ = ExecuteDeleteWithChoreographyAsync(
+                btn,
+                beforeRemove => Vm.DeleteCollectionWithChoreographyAsync(g, beforeRemove));
+        }
     }
+
+    private async Task ExecuteDeleteWithChoreographyAsync(
+        Button triggerBtn,
+        Func<Func<string, Task<Action<object>?>>, Task<bool>> invokeDeleteAsync)
+    {
+        var trashIcon = triggerBtn.Content as SemanticTrashIcon;
+        var cardRoot = FindTaskCardRoot(triggerBtn);
+        trashIcon?.OpenWideForDelete();
+
+        var launched = false;
+        try
+        {
+            await invokeDeleteAsync(async _ =>
+            {
+                var capture = await LivingDeleteChoreography.PrepareAfterRealDeleteAsync(cardRoot, triggerBtn, TasksRepeater);
+                if (capture is null) return null;
+                return source =>
+                {
+                    launched = true;
+                    LivingDeleteChoreography.Launch(capture, source);
+                };
+            });
+        }
+        finally
+        {
+            // 若用户取消确认框、后端失败、或处于 Off 降级未接管代理，自然闭合桶盖并归位
+            if (!launched)
+            {
+                trashIcon?.CloseLid();
+            }
+        }
+    }
+
+    private Border? FindTaskCardRoot(DependencyObject? origin)
+    {
+        var cur = origin;
+        while (cur is not null)
+        {
+            if (cur is Border border && ReferenceEquals(VisualTreeHelper.GetParent(border), TasksRepeater))
+            {
+                return border;
+            }
+            cur = VisualTreeHelper.GetParent(cur);
+        }
+        return null;
+    }
+
+#if PERFORMANCE_PROBE
+    internal ItemsRepeater? ProbeRepeater => TasksRepeater;
+#endif
 
     private void GroupSelectCheck_Click(object sender, RoutedEventArgs e)
     {
@@ -146,9 +418,22 @@ public sealed partial class TasksPage : Page
         }
     }
 
+    private void CopySelectedFilesBtn_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is Button btn)
+        {
+            var ok = Vm.ExecuteCopySelectedFiles();
+            SemanticIconBase.FindDescendant<SemanticCopyIcon>(btn)?.NotifyCopyResult(ok);
+        }
+    }
+
     private void CopyTaskFileBtn_Click(object sender, RoutedEventArgs e)
     {
-        if (sender is Button btn && btn.Tag is DownloadTask t) Vm.CopyTaskFile(t);
+        if (sender is Button btn && btn.Tag is DownloadTask t)
+        {
+            var ok = Vm.CopyTaskFile(t);
+            SemanticIconBase.FindDescendant<SemanticCopyIcon>(btn)?.NotifyCopyResult(ok);
+        }
     }
 
     private void CopyTaskPathBtn_Click(object sender, RoutedEventArgs e)
@@ -158,7 +443,11 @@ public sealed partial class TasksPage : Page
 
     private void CopyCollectionFilesBtn_Click(object sender, RoutedEventArgs e)
     {
-        if (sender is Button btn && btn.Tag is TaskGroupViewModel g) Vm.CopyCollectionFiles(g);
+        if (sender is Button btn && btn.Tag is TaskGroupViewModel g)
+        {
+            var ok = Vm.CopyCollectionFiles(g);
+            SemanticIconBase.FindDescendant<SemanticCopyIcon>(btn)?.NotifyCopyResult(ok);
+        }
     }
 
     private void CopyCollectionPathsBtn_Click(object sender, RoutedEventArgs e)
@@ -166,28 +455,28 @@ public sealed partial class TasksPage : Page
         if (sender is Button btn && btn.Tag is TaskGroupViewModel g) Vm.CopyCollectionFilePaths(g);
     }
 
-    private void TaskCard_PointerPressed(object sender, PointerRoutedEventArgs e)
+    private void CopyTaskUrlBtn_Click(object sender, RoutedEventArgs e)
     {
-        if (sender is not FrameworkElement el || el.Tag is not TaskGroupViewModel group || !group.CanCopyOrDrag) return;
-        _dragController.TryArm(el, e, Vm.ResolveDragTasks(group));
+        if (sender is Button btn && btn.Tag is DownloadTask t) Vm.CopyTaskVideoUrl(t);
     }
 
-    private void EpisodeRow_PointerPressed(object sender, PointerRoutedEventArgs e)
+    private async void TaskCard_DragStarting(UIElement sender, DragStartingEventArgs args)
     {
-        if (sender is not FrameworkElement el || el.Tag is not DownloadTask task || task.Status != "COMPLETED") return;
-        if (_dragController.TryArm(el, e, new[] { task }))
+        if (sender is not FrameworkElement el || el.Tag is not TaskGroupViewModel group || !group.CanCopyOrDrag)
         {
-            // 阻止事件继续冒泡到外层合集卡片，确保拖拽单集时仅拖出当前单集文件
-            e.Handled = true;
+            args.Cancel = true;
+            return;
         }
+        await FileTransferUiHelper.PrepareNativeDragFilesAsync(args, Vm.ResolveDragTasks(group), Vm.IsCopyFileComponentEnabled);
     }
 
-    private void TaskCard_PointerMoved(object sender, PointerRoutedEventArgs e) =>
-        _dragController.HandlePointerMoved(sender, e);
-
-    private void TaskCard_PointerReleased(object sender, PointerRoutedEventArgs e) =>
-        _dragController.HandlePointerEnded(sender);
-
-    private void TaskCard_PointerCaptureLost(object sender, PointerRoutedEventArgs e) =>
-        _dragController.HandlePointerEnded(sender);
+    private async void EpisodeRow_DragStarting(UIElement sender, DragStartingEventArgs args)
+    {
+        if (sender is not FrameworkElement el || el.Tag is not DownloadTask task || task.Status != "COMPLETED")
+        {
+            args.Cancel = true;
+            return;
+        }
+        await FileTransferUiHelper.PrepareNativeDragFilesAsync(args, new[] { task }, Vm.IsCopyFileComponentEnabled);
+    }
 }

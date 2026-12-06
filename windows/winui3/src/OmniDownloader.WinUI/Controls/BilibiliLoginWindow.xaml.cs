@@ -26,6 +26,7 @@ public sealed partial class BilibiliLoginWindow : Window
     private bool _isClosed;
     private bool _isImporting;
     private bool? _isNarrowToolbar;
+    private Microsoft.Web.WebView2.Core.CoreWebView2? _boundCore;
 
     public BilibiliLoginWindow(AppServices services)
     {
@@ -44,16 +45,18 @@ public sealed partial class BilibiliLoginWindow : Window
         NativeShellHelper.AttachAntiFlickerGuard(WindowNative.GetWindowHandle(this));
         ApplyTheme();
 
-        RootGrid.ActualThemeChanged += (_, _) =>
-        {
-            if (ThemeAppearanceLogic.ShouldReapplyOnActualThemeChanged(_services.LocalState.Current.Theme))
-            {
-                ApplyTheme();
-            }
-        };
+        RootGrid.ActualThemeChanged += RootGrid_ActualThemeChanged;
         _services.MainVm.ThemeAppearanceChanged += OnThemeChanged;
 
         _ = InitWebViewAsync();
+    }
+
+    private void RootGrid_ActualThemeChanged(FrameworkElement sender, object args)
+    {
+        if (!_isClosed && ThemeAppearanceLogic.ShouldReapplyOnActualThemeChanged(_services.LocalState.Current.Theme))
+        {
+            ApplyTheme();
+        }
     }
 
     private void OnThemeChanged(object? sender, (string Theme, bool PureBlack) e)
@@ -104,11 +107,61 @@ public sealed partial class BilibiliLoginWindow : Window
     private void BilibiliLoginWindow_Closed(object sender, WindowEventArgs args)
     {
         _isClosed = true;
-        _pollTimer?.Stop();
-        _pollTimer = null;
+        if (_pollTimer is { } timer)
+        {
+            timer.Stop();
+            timer.Tick -= PollTimer_Tick;
+            _pollTimer = null;
+        }
+        Closed -= BilibiliLoginWindow_Closed;
+        RootGrid.ActualThemeChanged -= RootGrid_ActualThemeChanged;
         _services.Loc.LanguageChanged -= OnLanguageChanged;
         _services.MainVm.ThemeAppearanceChanged -= OnThemeChanged;
+        LoginWebView.NavigationCompleted -= LoginWebView_NavigationCompleted;
+        if (_boundCore is { } core)
+        {
+            try
+            {
+                core.DownloadStarting -= Core_DownloadStarting;
+                core.NewWindowRequested -= Core_NewWindowRequested;
+            }
+            catch { }
+            _boundCore = null;
+        }
         try { LoginWebView.Close(); } catch { }
+    }
+
+    private static void Core_DownloadStarting(CoreWebView2 sender, CoreWebView2DownloadStartingEventArgs args)
+    {
+        args.Cancel = true;
+        args.Handled = true;
+    }
+
+    private void Core_NewWindowRequested(CoreWebView2 sender, CoreWebView2NewWindowRequestedEventArgs args)
+    {
+        if (_isClosed || string.IsNullOrWhiteSpace(args.Uri)) return;
+        args.Handled = true;
+        sender.Navigate(args.Uri);
+    }
+
+    private async void LoginWebView_NavigationCompleted(WebView2 sender, CoreWebView2NavigationCompletedEventArgs args)
+    {
+        if (_isClosed) return;
+        if (args.IsSuccess)
+        {
+            SetStatus(InfoBarSeverity.Informational, _services.Loc.T("请完成哔哩哔哩登录，检测到 SESSDATA 后将自动保存凭据"));
+            await TryCaptureAndImportAsync(explicitClick: false);
+        }
+        else
+        {
+            SetStatus(InfoBarSeverity.Warning, _services.Loc.T("页面加载未完成，可点击左侧刷新重试或检查网络代理"));
+        }
+    }
+
+    private async void PollTimer_Tick(DispatcherQueueTimer sender, object args)
+    {
+        if (_isClosed || _isImporting) return;
+        await TryCaptureAndImportAsync(explicitClick: false);
     }
 
     private async Task InitWebViewAsync()
@@ -119,35 +172,13 @@ public sealed partial class BilibiliLoginWindow : Window
             if (_isClosed || LoginWebView.CoreWebView2 is null) return;
 
             var core = LoginWebView.CoreWebView2;
-            core.DownloadStarting += (coreSender, dlArgs) =>
-            {
-                dlArgs.Cancel = true;
-                dlArgs.Handled = true;
-            };
-            core.NewWindowRequested += (_, e) =>
-            {
-                if (!string.IsNullOrWhiteSpace(e.Uri))
-                {
-                    e.Handled = true;
-                    core.Navigate(e.Uri);
-                }
-            };
-
-            LoginWebView.NavigationCompleted += async (_, args) =>
-            {
-                if (_isClosed) return;
-                if (args.IsSuccess)
-                {
-                    SetStatus(InfoBarSeverity.Informational, _services.Loc.T("请完成哔哩哔哩登录，检测到 SESSDATA 后将自动保存凭据"));
-                    await TryCaptureAndImportAsync(explicitClick: false);
-                }
-                else
-                {
-                    SetStatus(InfoBarSeverity.Warning, _services.Loc.T("页面加载未完成，可点击左侧刷新重试或检查网络代理"));
-                }
-            };
+            _boundCore = core;
+            core.DownloadStarting += Core_DownloadStarting;
+            core.NewWindowRequested += Core_NewWindowRequested;
+            LoginWebView.NavigationCompleted += LoginWebView_NavigationCompleted;
 
             await ClearBilibiliWebViewCookiesAsync();
+            if (_isClosed) return;
             core.Navigate(LoginUrl);
             StartPolling();
         }
@@ -164,14 +195,15 @@ public sealed partial class BilibiliLoginWindow : Window
 
     private void StartPolling()
     {
-        _pollTimer?.Stop();
+        if (_isClosed) return;
+        if (_pollTimer is { } prev)
+        {
+            prev.Stop();
+            prev.Tick -= PollTimer_Tick;
+        }
         var timer = _dispatcher.CreateTimer();
         timer.Interval = TimeSpan.FromMilliseconds(1500);
-        timer.Tick += async (_, _) =>
-        {
-            if (_isClosed || _isImporting) return;
-            await TryCaptureAndImportAsync(explicitClick: false);
-        };
+        timer.Tick += PollTimer_Tick;
         _pollTimer = timer;
         timer.Start();
     }

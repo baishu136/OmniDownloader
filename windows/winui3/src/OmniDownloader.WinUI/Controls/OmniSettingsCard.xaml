@@ -138,12 +138,12 @@
                 VerticalAlignment="Center"
                 HorizontalAlignment="Right" />
 
-            <FontIcon
+            <locui:SemanticChevronIcon
                 x:Name="ChevronIcon"
                 Grid.Row="0"
                 Grid.Column="3"
-                Glyph="&#xE76C;"
-                FontSize="12"
+                Direction="Right"
+                IconSize="12"
                 VerticalAlignment="Center"
                 IsHitTestVisible="False"
                 Foreground="{ThemeResource TextFillColorSecondaryBrush}"

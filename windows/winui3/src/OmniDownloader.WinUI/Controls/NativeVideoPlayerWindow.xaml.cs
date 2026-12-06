@@ -35,6 +35,7 @@ public sealed partial class NativeVideoPlayerWindow : Window
     private CancellationTokenSource? _hudCts;
 
     private BorderlessWindowChromeHelper? _chrome;
+    private WindowMoveSession? _moveSession;
 
     /// <summary>
     /// 按窗口宽度切换播放栏按钮区至第二行并自动换行，防止挤压或裁切标题与控制键；同步动态标题栏右侧安全留白。
@@ -43,8 +44,8 @@ public sealed partial class NativeVideoPlayerWindow : Window
     {
         if (_chrome is not null)
         {
-            TitleBarDragRegion.Padding = new Thickness(14, 0, 0, 0);
-            _chrome.RefreshHitRegions();
+            var targetPad = new Thickness(14, 0, 0, 0);
+            if (TitleBarDragRegion.Padding != targetPad) TitleBarDragRegion.Padding = targetPad;
         }
         else
         {
@@ -61,7 +62,8 @@ public sealed partial class NativeVideoPlayerWindow : Window
                 }
             }
             catch { }
-            TitleBarDragRegion.Padding = new Thickness(14, 0, rightInset, 0);
+            var targetPad = new Thickness(14, 0, rightInset, 0);
+            if (TitleBarDragRegion.Padding != targetPad) TitleBarDragRegion.Padding = targetPad;
         }
 
         var narrowToolbar = e.NewSize.Width < 760;
@@ -85,15 +87,10 @@ public sealed partial class NativeVideoPlayerWindow : Window
         _dispatcher = DispatcherQueue;
         _services.RegisterSecondaryWindow(this);
         _chrome = NativeShellHelper.ConfigureWindowChrome(this, TitleBarDragRegion, baseWidth: 1020, baseHeight: 680, win10ResizeLayer: Win10ResizeLayer);
+        try { _moveSession = new WindowMoveSession(this); } catch { }
         ApplyTheme();
 
-        RootGrid.ActualThemeChanged += (_, _) =>
-        {
-            if (ThemeAppearanceLogic.ShouldReapplyOnActualThemeChanged(_services.LocalState.Current.Theme))
-            {
-                ApplyTheme();
-            }
-        };
+        RootGrid.ActualThemeChanged += RootGrid_ActualThemeChanged;
         _services.MainVm.ThemeAppearanceChanged += OnThemeChanged;
         Closed += NativeVideoPlayerWindow_Closed;
 
@@ -331,7 +328,14 @@ public sealed partial class NativeVideoPlayerWindow : Window
         if (_isClosed) return;
         _dispatcher.TryEnqueue(() =>
         {
-            if (!_isClosed) LoadingRing.IsActive = false;
+            if (!_isClosed)
+            {
+                LoadingRing.IsActive = false;
+                if (SemanticIconBase.FindDescendant<Slider>(PlayerElement) is { } progressSlider)
+                {
+                    LivingStatefulControlBehavior.SetIsMediaProgress(progressSlider, true);
+                }
+            }
         });
     }
 
@@ -391,13 +395,27 @@ public sealed partial class NativeVideoPlayerWindow : Window
         try { src?.Dispose(); } catch { }
     }
 
+    private void RootGrid_ActualThemeChanged(FrameworkElement sender, object args)
+    {
+        if (!_isClosed && ThemeAppearanceLogic.ShouldReapplyOnActualThemeChanged(_services.LocalState.Current.Theme))
+        {
+            ApplyTheme();
+        }
+    }
+
     private void NativeVideoPlayerWindow_Closed(object sender, WindowEventArgs args)
     {
         _isClosed = true;
         _hudCts?.Cancel();
         _hudCts?.Dispose();
         _hudCts = null;
+        Closed -= NativeVideoPlayerWindow_Closed;
+        RootGrid.ActualThemeChanged -= RootGrid_ActualThemeChanged;
         _services.MainVm.ThemeAppearanceChanged -= OnThemeChanged;
+        _moveSession?.Dispose();
+        _moveSession = null;
+        _chrome?.Dispose();
+        _chrome = null;
         lock (ActiveLock) ActiveWindows.Remove(this);
         DisposeCurrentPlayer();
     }
@@ -459,7 +477,7 @@ public sealed partial class NativeVideoPlayerWindow : Window
     {
         _isPinnedOnTop = !_isPinnedOnTop;
         PinTopBtn.IsChecked = _isPinnedOnTop;
-        PinTopIcon.Glyph = _isPinnedOnTop ? "\uE840" : "\uE718";
+        PinTopIcon.IsPinned = _isPinnedOnTop;
         ApplyAlwaysOnTopState();
         ShowPlaybackHud(_isPinnedOnTop ? "\uE840" : "\uE718", _services.Loc.T(_isPinnedOnTop ? "已置顶窗口" : "已取消置顶"));
     }
@@ -523,7 +541,7 @@ public sealed partial class NativeVideoPlayerWindow : Window
             PlayerStageFrame.Margin = enter ? new Thickness(0) : new Thickness(14, 12, 14, 10);
             PlayerStageFrame.CornerRadius = enter ? new CornerRadius(0) : new CornerRadius(12);
             PlayerStageFrame.BorderThickness = enter ? new Thickness(0) : new Thickness(1);
-            FullscreenIcon.Glyph = enter ? "\uE73F" : "\uE740";
+            FullscreenIcon.IsFullscreen = enter;
             ApplyAlwaysOnTopState();
             ShowPlaybackHud(enter ? "\uE740" : "\uE73F", _services.Loc.T(enter ? "进入全屏" : "退出全屏"));
         }

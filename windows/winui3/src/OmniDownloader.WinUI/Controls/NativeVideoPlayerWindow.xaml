@@ -92,7 +92,7 @@
                 VerticalAlignment="Center">
                 <Button x:Name="PrevEpBtn" locui:Localized.ToolTip="上一集 (Ctrl+Left)" Visibility="Collapsed" Click="PrevEpBtn_Click" Padding="10,5" CornerRadius="6">
                     <StackPanel Orientation="Horizontal" Spacing="5">
-                        <FontIcon Glyph="&#xE892;" FontSize="12" />
+                        <locui:SemanticSkipTrackIcon IsNext="False" IconSize="12" />
                         <TextBlock locui:Localized.Text="上一集" />
                     </StackPanel>
                 </Button>
@@ -107,28 +107,28 @@
                 <Button x:Name="NextEpBtn" locui:Localized.ToolTip="下一集 (Ctrl+Right)" Visibility="Collapsed" Click="NextEpBtn_Click" Padding="10,5" CornerRadius="6">
                     <StackPanel Orientation="Horizontal" Spacing="5">
                         <TextBlock locui:Localized.Text="下一集" />
-                        <FontIcon Glyph="&#xE893;" FontSize="12" />
+                        <locui:SemanticSkipTrackIcon IsNext="True" IconSize="12" />
                     </StackPanel>
                 </Button>
 
                 <ToggleButton x:Name="PinTopBtn" locui:Localized.ToolTip="窗口置顶 (T)" Click="PinTopBtn_Click" Padding="9,5" CornerRadius="6">
-                    <FontIcon x:Name="PinTopIcon" Glyph="&#xE718;" FontSize="13" />
+                    <locui:SemanticPinIcon x:Name="PinTopIcon" IconSize="13" />
                 </ToggleButton>
 
                 <Button x:Name="FullscreenBtn" locui:Localized.ToolTip="全屏切换 (F / F11)" Click="FullscreenBtn_Click" Padding="9,5" CornerRadius="6">
-                    <FontIcon x:Name="FullscreenIcon" Glyph="&#xE740;" FontSize="13" />
+                    <locui:SemanticFullscreenIcon x:Name="FullscreenIcon" IconSize="13" />
                 </Button>
 
                 <Button locui:Localized.ToolTip="在电脑中定位文件" Click="LocateBtn_Click" Padding="10,5" CornerRadius="6">
                     <StackPanel Orientation="Horizontal" Spacing="6">
-                        <FontIcon Glyph="&#xE8B7;" FontSize="13" />
+                        <locui:SemanticFolderIcon IconSize="13" />
                         <TextBlock locui:Localized.Text="定位" />
                     </StackPanel>
                 </Button>
 
                 <Button Style="{StaticResource AccentButtonStyle}" locui:Localized.ToolTip="用系统默认播放器打开" Click="ExternalBtn_Click" Padding="10,5" CornerRadius="6">
                     <StackPanel Orientation="Horizontal" Spacing="6">
-                        <FontIcon Glyph="&#xE8A7;" FontSize="13" />
+                        <locui:SemanticExternalOpenIcon IconSize="13" />
                         <TextBlock locui:Localized.Text="系统播放" />
                     </StackPanel>
                 </Button>

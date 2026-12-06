@@ -16,6 +16,8 @@ public sealed partial class ImageViewerDialog : ContentDialog
     private readonly AppServices _services;
     private readonly ImagePost _post;
     private int _index;
+    private CancellationTokenSource? _loadCts;
+    private bool _closed;
 
     public ImageViewerDialog(AppServices services, ImagePost post, int startIndex)
     {
@@ -23,13 +25,28 @@ public sealed partial class ImageViewerDialog : ContentDialog
         _post = post;
         _index = Math.Clamp(startIndex, 0, Math.Max(0, post.Resources.Count - 1));
         InitializeComponent();
+        Closed += Dialog_Closed;
         Title = string.IsNullOrWhiteSpace(post.Title) ? _services.Loc.T("图片预览") : post.Title;
         _ = LoadCurrentAsync();
     }
 
+    private void Dialog_Closed(ContentDialog sender, ContentDialogClosedEventArgs args)
+    {
+        _closed = true;
+        Closed -= Dialog_Closed;
+        try { _loadCts?.Cancel(); } catch { }
+        try { _loadCts?.Dispose(); } catch { }
+        _loadCts = null;
+        LoadingRing.IsActive = false;
+        PreviewImage.Source = null;
+    }
+
     private async Task LoadCurrentAsync()
     {
-        if (_post.Resources.Count == 0) return;
+        if (_closed || _post.Resources.Count == 0) return;
+        try { _loadCts?.Cancel(); _loadCts?.Dispose(); } catch { }
+        var cts = new CancellationTokenSource();
+        _loadCts = cts;
 
         var res = _post.Resources[_index];
         CounterText.Text = $"{_index + 1} / {_post.Resources.Count}"
@@ -43,7 +60,8 @@ public sealed partial class ImageViewerDialog : ContentDialog
         PreviewImage.Source = null;
 
         var url = _services.ApiClient.BuildAbsoluteUrl(string.IsNullOrWhiteSpace(res.PreviewUrl) ? res.Url : res.PreviewUrl);
-        var bmp = await NativeShellHelper.LoadImageAsync(url, decodePixelWidth: 1200);
+        var bmp = await NativeShellHelper.LoadImageAsync(url, decodePixelWidth: 1200, ct: cts.Token);
+        if (_closed || cts.IsCancellationRequested) return;
 
         LoadingRing.IsActive = false;
         if (bmp is not null)

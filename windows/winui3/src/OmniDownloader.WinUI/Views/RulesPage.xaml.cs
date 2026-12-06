@@ -21,6 +21,7 @@ public sealed partial class RulesPage : Page
     public RulesPage()
     {
         InitializeComponent();
+        _appliedLanguage = AppServices.Current.Loc.CurrentLanguage;
         DataContext = Vm;
         Loaded += RulesPage_Loaded;
         Unloaded += RulesPage_Unloaded;
@@ -28,7 +29,14 @@ public sealed partial class RulesPage : Page
 
     private void RulesPage_Loaded(object sender, RoutedEventArgs e)
     {
+        if (Motion.IsTransitionGhost(this)) return;
+        Vm.PropertyChanged -= Vm_PropertyChanged;
         Vm.PropertyChanged += Vm_PropertyChanged;
+        Vm.SaveRuleCompleted -= OnSaveRuleCompleted;
+        Vm.SaveRuleCompleted += OnSaveRuleCompleted;
+        Vm.RulesImported -= OnRulesImported;
+        Vm.RulesImported += OnRulesImported;
+        AppServices.Current.Loc.LanguageChanged -= Loc_LanguageChanged;
         AppServices.Current.Loc.LanguageChanged += Loc_LanguageChanged;
         var lang = AppServices.Current.Loc.CurrentLanguage;
         if (!string.Equals(_appliedLanguage, lang, StringComparison.Ordinal))
@@ -38,18 +46,36 @@ public sealed partial class RulesPage : Page
             try { Bindings.Update(); } catch { }
         }
         SyncCombosFromVm();
-        _ = Vm.LoadOverviewAsync();
+        _ = Vm.LoadOverviewIfStaleAsync();
     }
 
     private void RulesPage_Unloaded(object sender, RoutedEventArgs e)
     {
         Vm.PropertyChanged -= Vm_PropertyChanged;
+        Vm.SaveRuleCompleted -= OnSaveRuleCompleted;
+        Vm.RulesImported -= OnRulesImported;
         AppServices.Current.Loc.LanguageChanged -= Loc_LanguageChanged;
+    }
+
+    private void OnRulesImported()
+    {
+        DispatcherQueue?.TryEnqueue(() =>
+        {
+            LinkedMotionCoordinator.PulseTargetArrival(RulesListCard, "import-rules");
+            LinkedMotionCoordinator.PulseNewTopItems(RulesListRepeater, maxCount: 2);
+        });
+    }
+
+    private void OnSaveRuleCompleted(bool success)
+    {
+        SemanticIconBase.FindDescendant<SemanticSaveIcon>(RuleEditorCard)?.NotifySaveResult(success);
     }
 
     private void Loc_LanguageChanged(object? sender, string e)
     {
-        _appliedLanguage = AppServices.Current.Loc.CurrentLanguage;
+        var lang = AppServices.Current.Loc.CurrentLanguage;
+        if (string.Equals(_appliedLanguage, lang, StringComparison.Ordinal)) return;
+        _appliedLanguage = lang;
         Localized.RefreshTree(this);
         SyncCombosFromVm();
         try { Bindings.Update(); } catch { }
@@ -142,7 +168,7 @@ public sealed partial class RulesPage : Page
         PanelRules.Visibility = tag == "rules" ? Visibility.Visible : Visibility.Collapsed;
         PanelTest.Visibility = tag == "test" ? Visibility.Visible : Visibility.Collapsed;
         PanelLogs.Visibility = tag == "logs" ? Visibility.Visible : Visibility.Collapsed;
-        if (tag == "logs") _ = Vm.LoadOverviewAsync();
+        if (tag == "logs") _ = Vm.LoadOverviewIfStaleAsync();
         if (!string.Equals(_lastSectionTag, tag, StringComparison.Ordinal))
         {
             _lastSectionTag = tag;
@@ -180,7 +206,7 @@ public sealed partial class RulesPage : Page
         if (AdvancedRuleFieldsPanel is not null)
         {
             if (IsLoaded && Motion.Enabled) Motion.SetVisible(AdvancedRuleFieldsPanel, open, Core.Services.MotionProfile.Panel, 4);
-            else AdvancedRuleFieldsPanel.Visibility = open ? Visibility.Visible : Visibility.Collapsed;
+            else Motion.SetImmediateVisibility(AdvancedRuleFieldsPanel, open);
         }
         if (AdvancedRuleFieldsToggleText is not null)
         {
@@ -201,12 +227,23 @@ public sealed partial class RulesPage : Page
 
     private void MoveRuleUpBtn_Click(object sender, RoutedEventArgs e)
     {
-        if (sender is Button b && b.Tag is RuleListItemVm item) _ = Vm.MoveRuleOrderAsync(item, -1);
+        if (sender is Button b && b.Tag is RuleListItemVm item) _ = ReorderRuleWithReflowAsync(item, -1);
     }
 
     private void MoveRuleDownBtn_Click(object sender, RoutedEventArgs e)
     {
-        if (sender is Button b && b.Tag is RuleListItemVm item) _ = Vm.MoveRuleOrderAsync(item, 1);
+        if (sender is Button b && b.Tag is RuleListItemVm item) _ = ReorderRuleWithReflowAsync(item, 1);
+    }
+
+    private async Task ReorderRuleWithReflowAsync(RuleListItemVm item, int delta)
+    {
+        var beforeY = LinkedMotionCoordinator.CaptureVisibleItemsTopY(RulesListRepeater, RulesListRepeater);
+        var moved = await Vm.MoveRuleOrderAsync(item, delta);
+        if (moved && beforeY.Count > 0)
+        {
+            DispatcherQueue?.TryEnqueue(() =>
+                LinkedMotionCoordinator.AnimateRepeaterReflow(RulesListRepeater, RulesListRepeater, beforeY, 0, Core.Services.MotionProfile.DeleteListReflowDuration));
+        }
     }
 
     private void EditRuleBtn_Click(object sender, RoutedEventArgs e)

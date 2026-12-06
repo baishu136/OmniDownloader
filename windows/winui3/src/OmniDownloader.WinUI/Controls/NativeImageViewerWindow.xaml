@@ -63,12 +63,12 @@
                 VerticalSpacing="6"
                 VerticalAlignment="Center">
                 <Button locui:Localized.ToolTip="缩小 (-)" Click="ZoomOutBtn_Click" Padding="8,5">
-                    <FontIcon Glyph="&#xE71F;" FontSize="14" />
+                    <locui:SemanticZoomIcon IsZoomIn="False" IconSize="14" />
                 </Button>
                 <Button x:Name="ZoomBadgeBtn" locui:Localized.Content="适应" locui:Localized.ToolTip="点击重置为适应窗口 (0)" Click="FitZoomBtn_Click" Padding="10,5" />
                 <Button Content="1:1" locui:Localized.ToolTip="原始像素大小 (1)" Click="ActualZoomBtn_Click" Padding="9,5" />
                 <Button locui:Localized.ToolTip="放大 (+)" Click="ZoomInBtn_Click" Padding="8,5">
-                    <FontIcon Glyph="&#xE8A3;" FontSize="14" />
+                    <locui:SemanticZoomIcon IsZoomIn="True" IconSize="14" />
                 </Button>
 
                 <Button
@@ -85,7 +85,7 @@
                     Click="LocateBtn_Click"
                     Padding="9,5">
                     <StackPanel Orientation="Horizontal" Spacing="6">
-                        <FontIcon Glyph="&#xE8B7;" FontSize="13" />
+                        <locui:SemanticFolderIcon IconSize="13" />
                         <TextBlock locui:Localized.Text="定位" />
                     </StackPanel>
                 </Button>
@@ -96,7 +96,7 @@
                     Visibility="Collapsed"
                     Click="OpenExternalBtn_Click"
                     Padding="9,5">
-                    <FontIcon Glyph="&#xE8A7;" FontSize="13" />
+                    <locui:SemanticExternalOpenIcon IconSize="13" />
                 </Button>
             </controls:WrapPanel>
         </Grid>
@@ -161,7 +161,7 @@
 
             <Button x:Name="PrevBtn" Grid.Column="0" locui:Localized.Name="上一张" HorizontalAlignment="Left" Click="PrevBtn_Click">
                 <StackPanel Orientation="Horizontal" Spacing="6">
-                    <FontIcon Glyph="&#xE76B;" FontSize="12" />
+                    <locui:SemanticChevronIcon Direction="Left" IconSize="12" />
                     <TextBlock locui:Localized.Text="上一张" />
                 </StackPanel>
             </Button>
@@ -180,7 +180,7 @@
             <Button x:Name="NextBtn" Grid.Column="2" locui:Localized.Name="下一张" HorizontalAlignment="Right" Click="NextBtn_Click">
                 <StackPanel Orientation="Horizontal" Spacing="6">
                     <TextBlock locui:Localized.Text="下一张" />
-                    <FontIcon Glyph="&#xE76C;" FontSize="12" />
+                    <locui:SemanticChevronIcon Direction="Right" IconSize="12" />
                 </StackPanel>
             </Button>
         </Grid>

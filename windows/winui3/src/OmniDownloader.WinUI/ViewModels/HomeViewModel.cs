@@ -52,6 +52,7 @@ public sealed partial class RecentTaskItem : ObservableObject
     private string _progressSummary = string.Empty;
     private string _etaSummary = string.Empty;
     private bool _isCompleted;
+    private bool _isCopyFileEnabled = true;
 
     public DownloadTask Task => _task;
     public string Title { get => _title; private set => SetProperty(ref _title, value); }
@@ -63,10 +64,23 @@ public sealed partial class RecentTaskItem : ObservableObject
     public string ProgressSummary { get => _progressSummary; private set => SetProperty(ref _progressSummary, value); }
     public string EtaSummary { get => _etaSummary; private set => SetProperty(ref _etaSummary, value); }
     public bool IsCompleted { get => _isCompleted; private set => SetProperty(ref _isCompleted, value); }
+    public bool IsCopyFileEnabled
+    {
+        get => _isCopyFileEnabled;
+        set
+        {
+            if (SetProperty(ref _isCopyFileEnabled, value))
+            {
+                OnPropertyChanged(nameof(CanShowCopyActions));
+            }
+        }
+    }
+    public bool CanShowCopyActions => IsCompleted && IsCopyFileEnabled;
 
-    public RecentTaskItem(DownloadTask task)
+    public RecentTaskItem(DownloadTask task, bool isCopyFileEnabled = true)
     {
         _task = task;
+        _isCopyFileEnabled = isCopyFileEnabled;
         UpdateFrom(task);
     }
 
@@ -79,6 +93,7 @@ public sealed partial class RecentTaskItem : ObservableObject
         StatusBadge = AppServices.Current.Loc.T(OmniDomainLogic.StatusLabelKey(task.Status));
         ShowProgress = task.Status is "DOWNLOADING" or "PROCESSING";
         IsCompleted = task.Status == "COMPLETED";
+        OnPropertyChanged(nameof(CanShowCopyActions));
         var clamped = Math.Clamp(task.Progress, 0, 100);
         ProgressValue = clamped;
         ProgressSummary = task.Status == "PROCESSING"
@@ -172,6 +187,8 @@ public sealed partial class HomeViewModel : ObservableObject
     public event EventHandler<string>? BuiltInBrowserAssistRequested;
     public event EventHandler<(ImagePost Post, int StartIndex)>? ImageViewerRequested;
 
+    public bool IsCopyFileComponentEnabled => ComponentCatalog.IsCopyFileEnabled(_services.LocalState.Current);
+
     public HomeViewModel(AppServices services, MainViewModel main)
     {
         _services = services;
@@ -185,12 +202,40 @@ public sealed partial class HomeViewModel : ObservableObject
                 item.UpdateFrom(item.Task);
             }
         };
+        _main.OptionalComponentsChanged += (_, _) => _main.RunOnUi(SyncCopyFileComponentState);
+    }
+
+    public void SyncCopyFileComponentState()
+    {
+        var enabled = IsCopyFileComponentEnabled;
+        OnPropertyChanged(nameof(IsCopyFileComponentEnabled));
+        foreach (var item in RecentTasks)
+        {
+            item.IsCopyFileEnabled = enabled;
+        }
     }
 
     public void UpdateRelaySites(IEnumerable<RelaySite> sites)
     {
+        var list = sites as IList<RelaySite> ?? sites.ToList();
+        var same = QuickRelaySites.Count == list.Count;
+        if (same)
+        {
+            for (var i = 0; i < list.Count; i++)
+            {
+                if (!string.Equals(QuickRelaySites[i].Id, list[i].Id, StringComparison.Ordinal) ||
+                    !string.Equals(QuickRelaySites[i].Name, list[i].Name, StringComparison.Ordinal) ||
+                    !string.Equals(QuickRelaySites[i].Url, list[i].Url, StringComparison.Ordinal))
+                {
+                    same = false;
+                    break;
+                }
+            }
+        }
+        if (same) return;
+
         QuickRelaySites.Clear();
-        foreach (var s in sites) QuickRelaySites.Add(s);
+        foreach (var s in list) QuickRelaySites.Add(s);
         OnPropertyChanged(nameof(HasRelaySites));
     }
 
@@ -206,25 +251,37 @@ public sealed partial class HomeViewModel : ObservableObject
         SyncRecentTasksCore();
     }
 
+    public void ApplyRecentTaskUpdates(IReadOnlyList<DownloadTask> tasks)
+    {
+        if (tasks.Count == 0) return;
+        for (var i = 0; i < tasks.Count; i++)
+        {
+            _recentSourceTasks.Update(tasks[i]);
+        }
+        SyncRecentTasksCore();
+    }
+
     public void RefreshAfterWindowRestore() => SyncRecentTasksCore();
 
     private void SyncRecentTasksCore()
     {
         var shown = _recentSourceTasks.Recent();
 
+        var copyFileEnabled = IsCopyFileComponentEnabled;
         var sameOrder = RecentTasks.Count == shown.Length &&
                         Enumerable.Range(0, shown.Length).All(i => string.Equals(RecentTasks[i].Task.Id, shown[i].Id, StringComparison.Ordinal));
         if (sameOrder)
         {
             for (var i = 0; i < shown.Length; i++)
             {
+                RecentTasks[i].IsCopyFileEnabled = copyFileEnabled;
                 RecentTasks[i].UpdateFrom(shown[i]);
             }
         }
         else
         {
             RecentTasks.Clear();
-            foreach (var t in shown) RecentTasks.Add(new RecentTaskItem(t));
+            foreach (var t in shown) RecentTasks.Add(new RecentTaskItem(t, copyFileEnabled));
             OnPropertyChanged(nameof(HasRecentTasks));
         }
         OnPropertyChanged(nameof(ShowRecentTasksSection));
@@ -241,6 +298,8 @@ public sealed partial class HomeViewModel : ObservableObject
         OnPropertyChanged(nameof(SelectedImagesCount));
         OnPropertyChanged(nameof(ImageSelectionSummary));
     }
+
+    public event Action? InputPastedFromClipboard;
 
     [RelayCommand]
     private void TogglePlatformsExpanded() => ArePlatformsExpanded = !ArePlatformsExpanded;
@@ -260,6 +319,7 @@ public sealed partial class HomeViewModel : ObservableObject
             return;
         }
         InputUrl = clip;
+        InputPastedFromClipboard?.Invoke();
         _main.Notify("已粘贴剪贴板内容", InfoBarSeverity.Informational);
     }
 
@@ -273,6 +333,7 @@ public sealed partial class HomeViewModel : ObservableObject
             return;
         }
         InputUrl = clip;
+        InputPastedFromClipboard?.Invoke();
         _main.Notify("已粘贴，开始解析...", InfoBarSeverity.Informational);
         await AnalyzeOrCancelAsync();
     }
@@ -437,22 +498,25 @@ public sealed partial class HomeViewModel : ObservableObject
         _ = AnalyzeOrCancelAsync();
     }
 
+    private void SelectableImageItem_PropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs args)
+    {
+        if (args.PropertyName == nameof(SelectableImageItem.IsSelected))
+        {
+            RefreshImageSelectionCount();
+        }
+    }
+
     public void LoadImagePost(ImagePost post)
     {
         CurrentImagePost = post;
+        DetachImageItemSubscriptions();
         ImageItems.Clear();
         for (var i = 0; i < post.Resources.Count; i++)
         {
             var res = post.Resources[i];
             var previewUrl = _services.ApiClient.BuildAbsoluteUrl(string.IsNullOrWhiteSpace(res.PreviewUrl) ? res.Url : res.PreviewUrl);
             var item = new SelectableImageItem(res, i, previewUrl);
-            item.PropertyChanged += (_, args) =>
-            {
-                if (args.PropertyName == nameof(SelectableImageItem.IsSelected))
-                {
-                    RefreshImageSelectionCount();
-                }
-            };
+            item.PropertyChanged += SelectableImageItem_PropertyChanged;
             ImageItems.Add(item);
         }
         RefreshImageSelectionCount();
@@ -461,16 +525,40 @@ public sealed partial class HomeViewModel : ObservableObject
     public void ClearImagePost()
     {
         CurrentImagePost = null;
+        DetachImageItemSubscriptions();
         ImageItems.Clear();
         RefreshImageSelectionCount();
     }
 
+    private void DetachImageItemSubscriptions()
+    {
+        foreach (var item in ImageItems)
+        {
+            item.PropertyChanged -= SelectableImageItem_PropertyChanged;
+        }
+    }
+
     public void ClearAll()
     {
+        CancelAnalyze();
         InputUrl = string.Empty;
         HasAnalyzeError = false;
         CurrentVideoMetadata = null;
         ClearImagePost();
+    }
+
+    private void CancelAnalyze()
+    {
+        try
+        {
+            _analyzeCts?.Cancel();
+            _analyzeCts?.Dispose();
+        }
+        catch { }
+        finally
+        {
+            _analyzeCts = null;
+        }
     }
 
     private void ShowAnalyzeError(Exception ex)
@@ -564,11 +652,12 @@ public sealed partial class HomeViewModel : ObservableObject
         var asZip = string.Equals(mode, "zip", StringComparison.OrdinalIgnoreCase);
         var tasks = new List<CreateTaskItem>();
 
+        var sourceUrl = string.IsNullOrWhiteSpace(CurrentImagePost.Url) ? InputUrl.Trim() : CurrentImagePost.Url;
         if (asZip)
         {
             tasks.Add(new CreateTaskItem
             {
-                Url = CurrentImagePost.Url,
+                Url = sourceUrl,
                 Title = CurrentImagePost.Title,
                 DownloadType = "IMAGE_ZIP",
                 ImagePlatform = CurrentImagePost.Platform,
@@ -578,12 +667,12 @@ public sealed partial class HomeViewModel : ObservableObject
         }
         else
         {
-            var colId = selectedIds.Count > 1 ? $"images:{CurrentImagePost.Url}:{DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()}" : null;
+            var colId = selectedIds.Count > 1 ? $"images:{sourceUrl}:{DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()}" : null;
             for (var idx = 0; idx < selectedIds.Count; idx++)
             {
                 tasks.Add(new CreateTaskItem
                 {
-                    Url = CurrentImagePost.Url,
+                    Url = sourceUrl,
                     Title = CurrentImagePost.Title,
                     DownloadType = "IMAGE",
                     ImagePlatform = CurrentImagePost.Platform,
@@ -727,15 +816,9 @@ public sealed partial class HomeViewModel : ObservableObject
         }
     }
 
-    public void CopyRecentTaskFile(RecentTaskItem? item)
-    {
-        if (item?.Task is null) return;
-        FileTransferUiHelper.CopyTasksFilesWithNotice(_services, new[] { item.Task });
-    }
+    public bool CopyRecentTaskFile(RecentTaskItem? item) =>
+        item?.Task is not null && FileTransferUiHelper.CopyTasksFilesWithNotice(_services, new[] { item.Task });
 
-    public void CopyRecentTaskFilePath(RecentTaskItem? item)
-    {
-        if (item?.Task is null) return;
-        FileTransferUiHelper.CopyTasksPathsWithNotice(_services, new[] { item.Task });
-    }
+    public bool CopyRecentTaskFilePath(RecentTaskItem? item) =>
+        item?.Task is not null && FileTransferUiHelper.CopyTasksPathsWithNotice(_services, new[] { item.Task });
 }

@@ -9,17 +9,19 @@
 
     <UserControl.Resources>
         <ResourceDictionary>
-            <!-- 高级哑光香槟金规格铭牌画刷：温润克制、深浅主题下皆保持清晰可读对比度 -->
-            <LinearGradientBrush x:Key="MetallicGoldBgBrush" StartPoint="0,0" EndPoint="1,1">
-                <GradientStop Color="#FFF5DF9E" Offset="0.00" />
-                <GradientStop Color="#FFE8C76E" Offset="0.48" />
-                <GradientStop Color="#FFD4AD48" Offset="1.00" />
-            </LinearGradientBrush>
-            <LinearGradientBrush x:Key="MetallicGoldBorderBrush" StartPoint="0,0" EndPoint="1,1">
-                <GradientStop Color="#55FFF4D1" Offset="0.00" />
-                <GradientStop Color="#55A88022" Offset="1.00" />
-            </LinearGradientBrush>
-            <SolidColorBrush x:Key="MetallicGoldTextBrush" Color="#FF241800" />
+            <ResourceDictionary.ThemeDictionaries>
+                <!-- 规格标记徽章：使用克制纯色哑光面与细线描边，完全移除多色渐变与金属高光 -->
+                <ResourceDictionary x:Key="Default">
+                    <SolidColorBrush x:Key="OmniSpecBadgeBgBrush" Color="#26F5C451" />
+                    <SolidColorBrush x:Key="OmniSpecBadgeBorderBrush" Color="#55E0AE3B" />
+                    <SolidColorBrush x:Key="OmniSpecBadgeTextBrush" Color="#FFF7D87C" />
+                </ResourceDictionary>
+                <ResourceDictionary x:Key="Light">
+                    <SolidColorBrush x:Key="OmniSpecBadgeBgBrush" Color="#1F9E6800" />
+                    <SolidColorBrush x:Key="OmniSpecBadgeBorderBrush" Color="#459E6800" />
+                    <SolidColorBrush x:Key="OmniSpecBadgeTextBrush" Color="#FF6D4500" />
+                </ResourceDictionary>
+            </ResourceDictionary.ThemeDictionaries>
 
         <!-- 未选中规格方格样式：统一四层交互态色板与轻触按压微反馈，禁止使用整卡 Opacity -->
         <Style x:Key="FormatTileNormalStyle" TargetType="Button">
@@ -91,20 +93,20 @@
             <Setter Property="Padding" Value="10,8" />
         </Style>
 
-        <!-- 框内右上角金属金色标签容器与文字样式 -->
+        <!-- 克制纯色高规格标识标签样式（零金属渐变或立体斜角高光） -->
         <Style x:Key="MetallicGoldBadgeBorderStyle" TargetType="Border">
-            <Setter Property="Background" Value="{StaticResource MetallicGoldBgBrush}" />
-            <Setter Property="BorderBrush" Value="{StaticResource MetallicGoldBorderBrush}" />
+            <Setter Property="Background" Value="{ThemeResource OmniSpecBadgeBgBrush}" />
+            <Setter Property="BorderBrush" Value="{ThemeResource OmniSpecBadgeBorderBrush}" />
             <Setter Property="BorderThickness" Value="1" />
-            <Setter Property="CornerRadius" Value="5" />
+            <Setter Property="CornerRadius" Value="4" />
             <Setter Property="Padding" Value="6,1.5" />
             <Setter Property="VerticalAlignment" Value="Top" />
         </Style>
         <Style x:Key="MetallicGoldBadgeTextStyle" TargetType="TextBlock">
             <Setter Property="FontSize" Value="10" />
-            <Setter Property="FontWeight" Value="Bold" />
-            <Setter Property="CharacterSpacing" Value="40" />
-            <Setter Property="Foreground" Value="{StaticResource MetallicGoldTextBrush}" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+            <Setter Property="CharacterSpacing" Value="24" />
+            <Setter Property="Foreground" Value="{ThemeResource OmniSpecBadgeTextBrush}" />
             <Setter Property="VerticalAlignment" Value="Center" />
         </Style>
 
@@ -342,7 +344,12 @@
 
         <!-- 7. 提交动作区 -->
         <controls:WrapPanel HorizontalSpacing="10" VerticalSpacing="8">
-            <Button x:Name="PrimaryAction" Style="{StaticResource OmniPrimaryButtonStyle}" Click="PrimaryAction_Click" />
+            <Button x:Name="PrimaryAction" Style="{StaticResource OmniPrimaryButtonStyle}" Click="PrimaryAction_Click">
+                <StackPanel Orientation="Horizontal" Spacing="6">
+                    <locui:SemanticDownloadIcon IconSize="14" />
+                    <TextBlock x:Name="PrimaryActionLabel" />
+                </StackPanel>
+            </Button>
             <Button x:Name="SecondaryAction" Visibility="Collapsed" Click="SecondaryAction_Click" />
         </controls:WrapPanel>
     </StackPanel>

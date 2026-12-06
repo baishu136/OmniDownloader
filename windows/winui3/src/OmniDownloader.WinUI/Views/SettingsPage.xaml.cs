@@ -21,7 +21,8 @@ public sealed partial class SettingsPage : Page
         ["network"] = "网络代理",
         ["relay"] = "中转站",
         ["accounts"] = "账号与 Cookie",
-        ["engine"] = "组件管理",
+        ["engine"] = "引擎、硬件与更新",
+        ["mini"] = "小窗设置",
         ["about"] = "关于"
     };
 
@@ -32,6 +33,8 @@ public sealed partial class SettingsPage : Page
     private bool? _isNarrowLayout;
     private string _lastCategory = "root";
     private string? _appliedLanguage;
+    private readonly HashSet<string> _loadedPanels = new(StringComparer.Ordinal);
+    private string _lastBreadcrumbKey = string.Empty;
 
     public SettingsPage()
     {
@@ -40,16 +43,19 @@ public sealed partial class SettingsPage : Page
 
         Loaded += SettingsPage_Loaded;
         Unloaded += SettingsPage_Unloaded;
-        ActualThemeChanged += (_, _) => UpdateBackdropPreviewTiles();
         AttachEvents();
 
+        _appliedLanguage = AppServices.Current.Loc.CurrentLanguage;
         SyncCombosFromVm();
         UpdateSubpageVisibility();
         UpdateBreadcrumb();
     }
 
+    private void OnPageActualThemeChanged(FrameworkElement sender, object args) => UpdateBackdropPreviewTiles();
+
     private void SettingsPage_Loaded(object sender, RoutedEventArgs e)
     {
+        if (Motion.IsTransitionGhost(this)) return;
         AttachEvents();
         var lang = AppServices.Current.Loc.CurrentLanguage;
         if (!string.Equals(_appliedLanguage, lang, StringComparison.Ordinal))
@@ -63,15 +69,18 @@ public sealed partial class SettingsPage : Page
         else
         {
             SyncCombosFromVm();
+            UpdateBreadcrumb();
         }
         UpdateSubpageVisibility();
 
         if (Vm.CurrentCategory == "accounts")
         {
-            _ = Vm.LoadSelectedSessionPolicyAsync();
-            _ = Vm.LoadBilibiliAccountAsync();
+            _ = Vm.EnsureAccountsDataLoadedAsync();
         }
-        else if (Vm.CurrentCategory == "engine") _ = Vm.CheckEngineDiagnosticsAsync();
+        else if (Vm.CurrentCategory == "engine")
+        {
+            _ = Vm.EnsureEngineDiagnosticsLoadedAsync();
+        }
     }
 
     private void SettingsPage_Unloaded(object sender, RoutedEventArgs e) => DetachEvents();
@@ -80,6 +89,8 @@ public sealed partial class SettingsPage : Page
     {
         if (_eventsHooked) return;
         _eventsHooked = true;
+        ActualThemeChanged -= OnPageActualThemeChanged;
+        ActualThemeChanged += OnPageActualThemeChanged;
         Vm.PropertyChanged += Vm_PropertyChanged;
         Vm.AddRelaySiteDialogRequested += Vm_AddRelaySiteDialogRequested;
         Vm.BilibiliGuideDialogRequested += Vm_BilibiliGuideDialogRequested;
@@ -87,6 +98,7 @@ public sealed partial class SettingsPage : Page
         Vm.BilibiliLoginWindowRequested += Vm_BilibiliLoginWindowRequested;
         Vm.PlatformCatalogDialogRequested += Vm_PlatformCatalogDialogRequested;
         Vm.AddCustomComponentDialogRequested += Vm_AddCustomComponentDialogRequested;
+        Vm.MiniVm.PropertyChanged += MiniVm_PropertyChanged;
         AppServices.Current.Loc.LanguageChanged += Loc_LanguageChanged;
     }
 
@@ -94,6 +106,7 @@ public sealed partial class SettingsPage : Page
     {
         if (!_eventsHooked) return;
         _eventsHooked = false;
+        ActualThemeChanged -= OnPageActualThemeChanged;
         Vm.PropertyChanged -= Vm_PropertyChanged;
         Vm.AddRelaySiteDialogRequested -= Vm_AddRelaySiteDialogRequested;
         Vm.BilibiliGuideDialogRequested -= Vm_BilibiliGuideDialogRequested;
@@ -101,14 +114,15 @@ public sealed partial class SettingsPage : Page
         Vm.BilibiliLoginWindowRequested -= Vm_BilibiliLoginWindowRequested;
         Vm.PlatformCatalogDialogRequested -= Vm_PlatformCatalogDialogRequested;
         Vm.AddCustomComponentDialogRequested -= Vm_AddCustomComponentDialogRequested;
+        Vm.MiniVm.PropertyChanged -= MiniVm_PropertyChanged;
         AppServices.Current.Loc.LanguageChanged -= Loc_LanguageChanged;
     }
 
     private void Loc_LanguageChanged(object? sender, string e)
     {
         _appliedLanguage = AppServices.Current.Loc.CurrentLanguage;
-        Localized.RefreshTree(this);
         SyncCombosFromVm(refreshLocalizedSelection: true);
+        _lastBreadcrumbKey = string.Empty;
         UpdateBreadcrumb();
         try { Bindings.Update(); } catch { }
     }
@@ -139,6 +153,7 @@ public sealed partial class SettingsPage : Page
         }
         else if (e.PropertyName is nameof(SettingsViewModel.SelectedTheme)
                  or nameof(SettingsViewModel.SelectedBackdropStyle)
+                 or nameof(SettingsViewModel.SelectedMotionLevel)
                  or nameof(SettingsViewModel.SelectedLanguage)
                  or nameof(SettingsViewModel.CloseBehaviorMode)
                  or nameof(SettingsViewModel.GpuPreferredVendor)
@@ -157,31 +172,72 @@ public sealed partial class SettingsPage : Page
         _syncingControls = true;
         try
         {
-            SelectComboByTag(LanguageCombo, Vm.SelectedLanguage);
-            SelectComboByTag(ThemeCombo, Vm.SelectedTheme);
-            SelectComboByTag(BackdropStyleCombo, Core.Models.BackdropStyleLogic.NormalizeVisibleStyle(Vm.SelectedBackdropStyle));
-            SelectComboByTag(CloseBehaviorCombo, Vm.CloseBehaviorMode);
-            SelectComboByTag(GpuVendorCombo, Vm.GpuPreferredVendor);
-            SelectSessionPlatform(Vm.SelectedSessionPlatform);
+            if (LanguageCombo is not null) SelectComboByTag(LanguageCombo, Vm.SelectedLanguage);
+            if (ThemeCombo is not null) SelectComboByTag(ThemeCombo, Vm.SelectedTheme);
+            if (BackdropStyleCombo is not null) SelectComboByTag(BackdropStyleCombo, Core.Models.BackdropStyleLogic.NormalizeVisibleStyle(Vm.SelectedBackdropStyle));
+            if (MotionLevelCombo is not null) SelectComboByTag(MotionLevelCombo, Vm.SelectedMotionLevel);
+            if (CloseBehaviorCombo is not null) SelectComboByTag(CloseBehaviorCombo, Vm.CloseBehaviorMode);
+            if (AutoStartToggle is not null && AutoStartToggle.IsOn != Vm.AutoStartWithWindows) AutoStartToggle.IsOn = Vm.AutoStartWithWindows;
+            if (GpuVendorCombo is not null && _loadedPanels.Contains("engine")) SelectComboByTag(GpuVendorCombo, Vm.GpuPreferredVendor);
+            if (SessionPlatformCombo is not null && _loadedPanels.Contains("accounts")) SelectSessionPlatform(Vm.SelectedSessionPlatform);
             // The selection reset is required after translating ComboBoxItem text.
             // Repeating it on every cached-page load rebuilds the native presenters.
             if (refreshLocalizedSelection)
             {
-                Localized.RefreshComboSelection(LanguageCombo);
-                Localized.RefreshComboSelection(ThemeCombo);
-                Localized.RefreshComboSelection(BackdropStyleCombo);
-                Localized.RefreshComboSelection(CloseBehaviorCombo);
-                Localized.RefreshComboSelection(GpuVendorCombo);
-                Localized.RefreshComboSelection(SessionPlatformCombo);
+                if (LanguageCombo is not null) Localized.RefreshComboSelection(LanguageCombo);
+                if (ThemeCombo is not null) Localized.RefreshComboSelection(ThemeCombo);
+                if (BackdropStyleCombo is not null) Localized.RefreshComboSelection(BackdropStyleCombo);
+                if (MotionLevelCombo is not null) Localized.RefreshComboSelection(MotionLevelCombo);
+                if (CloseBehaviorCombo is not null) Localized.RefreshComboSelection(CloseBehaviorCombo);
+                if (GpuVendorCombo is not null && _loadedPanels.Contains("engine")) Localized.RefreshComboSelection(GpuVendorCombo);
+                if (SessionPlatformCombo is not null && _loadedPanels.Contains("accounts")) Localized.RefreshComboSelection(SessionPlatformCombo);
             }
-            ConcurrentNumberBox.Value = Vm.MaxConcurrentTasks;
-            AutoStartToggle.IsOn = Vm.AutoStartWithWindows;
-            SessionDisableCookieToggle.IsOn = Vm.IsSelectedPlatformCookieDisabled;
+            if (ConcurrentNumberBox is not null && _loadedPanels.Contains("downloads")) ConcurrentNumberBox.Value = Vm.MaxConcurrentTasks;
+            if (SessionDisableCookieToggle is not null && _loadedPanels.Contains("accounts")) SessionDisableCookieToggle.IsOn = Vm.IsSelectedPlatformCookieDisabled;
+            SyncMiniCombosFromVm(refreshLocalizedSelection);
             UpdateBackdropPreviewTiles();
         }
         finally
         {
             _syncingControls = false;
+        }
+    }
+
+    private void MiniVm_PropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
+    {
+        if (!_loadedPanels.Contains("mini")) return;
+        if (e.PropertyName is nameof(MiniModeViewModel.DownloadType)
+            or nameof(MiniModeViewModel.MaxHeight)
+            or nameof(MiniModeViewModel.CodecPreference)
+            or nameof(MiniModeViewModel.Container)
+            or nameof(MiniModeViewModel.DynamicRangePreference)
+            or nameof(MiniModeViewModel.AudioFormat)
+            or nameof(MiniModeViewModel.AllowLowerQuality))
+        {
+            _syncingControls = true;
+            try { SyncMiniCombosFromVm(); }
+            finally { _syncingControls = false; }
+        }
+    }
+
+    private void SyncMiniCombosFromVm(bool refreshLocalizedSelection = false)
+    {
+        if (!_loadedPanels.Contains("mini") || MiniSettingsDownloadTypeCombo is null) return;
+        SelectComboByTag(MiniSettingsDownloadTypeCombo, Vm.MiniVm.DownloadType);
+        SelectComboByTag(MiniSettingsResolutionCombo, Vm.MiniVm.MaxHeight.ToString());
+        SelectComboByTag(MiniSettingsCodecCombo, Vm.MiniVm.CodecPreference);
+        SelectComboByTag(MiniSettingsContainerCombo, Vm.MiniVm.Container);
+        SelectComboByTag(MiniSettingsDynamicRangeCombo, Vm.MiniVm.DynamicRangePreference);
+        SelectComboByTag(MiniSettingsFallbackCombo, Vm.MiniVm.AllowLowerQuality ? "lower" : "exact");
+        SelectComboByTag(MiniSettingsAudioFormatCombo, Vm.MiniVm.AudioFormat);
+        if (refreshLocalizedSelection)
+        {
+            Localized.RefreshComboSelection(MiniSettingsDownloadTypeCombo);
+            Localized.RefreshComboSelection(MiniSettingsResolutionCombo);
+            Localized.RefreshComboSelection(MiniSettingsCodecCombo);
+            Localized.RefreshComboSelection(MiniSettingsDynamicRangeCombo);
+            Localized.RefreshComboSelection(MiniSettingsFallbackCombo);
+            Localized.RefreshComboSelection(MiniSettingsAudioFormatCombo);
         }
     }
 
@@ -214,49 +270,71 @@ public sealed partial class SettingsPage : Page
         }
     }
 
+    private FrameworkElement? EnsurePanelLoaded(string category)
+    {
+        var panelName = category switch
+        {
+            "downloads" => nameof(PanelDownloads),
+            "network" => nameof(PanelNetwork),
+            "relay" => nameof(PanelRelay),
+            "accounts" => nameof(PanelAccounts),
+            "engine" => nameof(PanelEngine),
+            "mini" => nameof(PanelMini),
+            "about" => nameof(PanelAbout),
+            _ => null
+        };
+        if (panelName is null) return null;
+
+        var newlyMaterialized = !_loadedPanels.Contains(category);
+        var panel = FindName(panelName) as FrameworkElement;
+        if (panel is not null && newlyMaterialized)
+        {
+            _loadedPanels.Add(category);
+            Localized.RefreshTree(panel);
+            SyncCombosFromVm(refreshLocalizedSelection: true);
+        }
+        return panel;
+    }
+
+    private static readonly (string Key, Func<SettingsPage, FrameworkElement?> Get)[] SubPanelAccessors =
+    {
+        ("downloads", p => p._loadedPanels.Contains("downloads") ? p.PanelDownloads : null),
+        ("network", p => p._loadedPanels.Contains("network") ? p.PanelNetwork : null),
+        ("relay", p => p._loadedPanels.Contains("relay") ? p.PanelRelay : null),
+        ("accounts", p => p._loadedPanels.Contains("accounts") ? p.PanelAccounts : null),
+        ("engine", p => p._loadedPanels.Contains("engine") ? p.PanelEngine : null),
+        ("mini", p => p._loadedPanels.Contains("mini") ? p.PanelMini : null),
+        ("about", p => p._loadedPanels.Contains("about") ? p.PanelAbout : null)
+    };
+
     private void UpdateSubpageVisibility()
     {
         var cat = Vm.CurrentCategory;
-        PanelDownloads.Visibility = cat == "downloads" ? Visibility.Visible : Visibility.Collapsed;
-        PanelNetwork.Visibility = cat == "network" ? Visibility.Visible : Visibility.Collapsed;
-        PanelRelay.Visibility = cat == "relay" ? Visibility.Visible : Visibility.Collapsed;
-        PanelAccounts.Visibility = cat == "accounts" ? Visibility.Visible : Visibility.Collapsed;
-        PanelEngine.Visibility = cat == "engine" ? Visibility.Visible : Visibility.Collapsed;
-        PanelAbout.Visibility = cat == "about" ? Visibility.Visible : Visibility.Collapsed;
+        var activeTarget = cat == "root" ? null : EnsurePanelLoaded(cat);
+
+        foreach (var (key, getter) in SubPanelAccessors)
+        {
+            var panel = getter(this);
+            if (panel is not null)
+            {
+                panel.Visibility = string.Equals(key, cat, StringComparison.Ordinal)
+                    ? Visibility.Visible
+                    : Visibility.Collapsed;
+            }
+        }
 
         if (!string.Equals(_lastCategory, cat, StringComparison.Ordinal))
         {
             if (cat == "root")
             {
-                if (PanelDownloads.Parent is Panel host)
+                if (PanelRoot is not null)
                 {
-                    foreach (var child in host.Children.Skip(1))
-                    {
-                        if (child is UIElement el && el.Visibility == Visibility.Visible)
-                        {
-                            NativeShellHelper.PlayFadeIn(el, durationMs: MotionProfile.Page, fromOffsetX: -MotionProfile.EntryDistance);
-                            break;
-                        }
-                    }
+                    NativeShellHelper.PlayFadeIn(PanelRoot, durationMs: MotionProfile.Page, fromOffsetX: -MotionProfile.EntryDistance);
                 }
             }
-            else
+            else if (activeTarget is not null)
             {
-                UIElement? target = cat switch
-                {
-                    "downloads" => PanelDownloads,
-                    "network" => PanelNetwork,
-                    "relay" => PanelRelay,
-                    "accounts" => PanelAccounts,
-                    "engine" => PanelEngine,
-                    "about" => PanelAbout,
-                    _ => null
-                };
-                if (target is not null)
-                {
-                    Localized.RefreshTree(target);
-                    NativeShellHelper.PlayFadeIn(target, durationMs: MotionProfile.Page, fromOffsetX: MotionProfile.EntryDistance);
-                }
+                NativeShellHelper.PlayFadeIn(activeTarget, durationMs: MotionProfile.Page, fromOffsetX: MotionProfile.EntryDistance);
             }
             _lastCategory = cat;
         }
@@ -264,8 +342,13 @@ public sealed partial class SettingsPage : Page
 
     private void UpdateBreadcrumb()
     {
-        var list = new List<string> { AppServices.Current.Loc.SettingsTitle };
-        if (Vm.CurrentCategory != "root" && CategoryNames.TryGetValue(Vm.CurrentCategory, out var subName))
+        var cat = Vm.CurrentCategory;
+        var key = $"{AppServices.Current.Loc.CurrentLanguage}:{cat}";
+        if (string.Equals(_lastBreadcrumbKey, key, StringComparison.Ordinal)) return;
+        _lastBreadcrumbKey = key;
+
+        var list = new List<string>(2) { AppServices.Current.Loc.SettingsTitle };
+        if (cat != "root" && CategoryNames.TryGetValue(cat, out var subName))
         {
             list.Add(AppServices.Current.Loc.T(subName));
         }
@@ -308,6 +391,15 @@ public sealed partial class SettingsPage : Page
         }
     }
 
+    private void MotionLevelCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_syncingControls || Localized.IsRefreshingSelection) return;
+        if (MotionLevelCombo.SelectedItem is ComboBoxItem item && item.Tag is string level)
+        {
+            Vm.SelectedMotionLevel = level;
+        }
+    }
+
     private void BackdropStyleCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
         if (_syncingControls || Localized.IsRefreshingSelection) return;
@@ -347,7 +439,6 @@ public sealed partial class SettingsPage : Page
         ApplyTileHighlight(PreviewTileSolid, current == "solid", accentBrush, normalBrush);
         ApplyTileHighlight(PreviewTileAcrylic, current == "acrylic", accentBrush, normalBrush);
         if (PreviewTileAero is not null) ApplyTileHighlight(PreviewTileAero, current == "aero", accentBrush, normalBrush);
-        if (PreviewTileHalftone is not null) ApplyTileHighlight(PreviewTileHalftone, current == "halftone", accentBrush, normalBrush);
     }
 
     private static void ApplyTileHighlight(
@@ -575,4 +666,67 @@ public sealed partial class SettingsPage : Page
 
     private void AboutPlatformsCard_Clicked(object sender, RoutedEventArgs e) =>
         Vm.ShowPlatformCatalogCommand.Execute(null);
+
+    private void MiniSettingsDownloadTypeCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_syncingControls || Localized.IsRefreshingSelection) return;
+        if (MiniSettingsDownloadTypeCombo.SelectedItem is ComboBoxItem ci && ci.Tag is string tag)
+        {
+            Vm.MiniVm.DownloadType = tag;
+        }
+    }
+
+    private void MiniSettingsResolutionCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_syncingControls || Localized.IsRefreshingSelection) return;
+        if (MiniSettingsResolutionCombo.SelectedItem is ComboBoxItem ci && ci.Tag is string tag && int.TryParse(tag, out var h))
+        {
+            Vm.MiniVm.MaxHeight = h;
+        }
+    }
+
+    private void MiniSettingsCodecCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_syncingControls || Localized.IsRefreshingSelection) return;
+        if (MiniSettingsCodecCombo.SelectedItem is ComboBoxItem ci && ci.Tag is string tag)
+        {
+            Vm.MiniVm.CodecPreference = tag;
+        }
+    }
+
+    private void MiniSettingsContainerCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_syncingControls || Localized.IsRefreshingSelection) return;
+        if (MiniSettingsContainerCombo.SelectedItem is ComboBoxItem ci && ci.Tag is string tag)
+        {
+            Vm.MiniVm.Container = tag;
+        }
+    }
+
+    private void MiniSettingsDynamicRangeCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_syncingControls || Localized.IsRefreshingSelection) return;
+        if (MiniSettingsDynamicRangeCombo.SelectedItem is ComboBoxItem ci && ci.Tag is string tag)
+        {
+            Vm.MiniVm.DynamicRangePreference = tag;
+        }
+    }
+
+    private void MiniSettingsFallbackCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_syncingControls || Localized.IsRefreshingSelection) return;
+        if (MiniSettingsFallbackCombo.SelectedItem is ComboBoxItem ci && ci.Tag is string tag)
+        {
+            Vm.MiniVm.AllowLowerQuality = !string.Equals(tag, "exact", StringComparison.OrdinalIgnoreCase);
+        }
+    }
+
+    private void MiniSettingsAudioFormatCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_syncingControls || Localized.IsRefreshingSelection) return;
+        if (MiniSettingsAudioFormatCombo.SelectedItem is ComboBoxItem ci && ci.Tag is string tag)
+        {
+            Vm.MiniVm.AudioFormat = tag;
+        }
+    }
 }

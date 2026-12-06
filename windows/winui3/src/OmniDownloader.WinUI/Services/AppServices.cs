@@ -88,6 +88,17 @@ public sealed class AppServices : IDisposable
         RemoveWindowVisibility(window);
     }
 
+    internal void ShowMainWindow()
+    {
+        _mainWindow?.RestoreFromTrayOrActivate();
+    }
+
+    internal void ShowMainMiniSettings()
+    {
+        _mainWindow?.RestoreFromTrayOrActivate();
+        MainVm.NavigateTo("settings", "mini");
+    }
+
     internal void ShowMainTasks()
     {
         _mainWindow?.RestoreFromTrayOrActivate();
@@ -179,6 +190,16 @@ public sealed class AppServices : IDisposable
 
     public void CloseAllSecondaryWindows()
     {
+        if (_miniWindow is { } mini)
+        {
+            try
+            {
+                if (mini.DispatcherQueue.HasThreadAccess) mini.Close();
+                else mini.DispatcherQueue.TryEnqueue(() => { try { mini.Close(); } catch { } });
+            }
+            catch { }
+        }
+
         List<Window> snapshot;
         lock (_windowsLock)
         {
@@ -188,12 +209,20 @@ public sealed class AppServices : IDisposable
 
         foreach (var w in snapshot)
         {
+            if (ReferenceEquals(w, _miniWindow)) continue;
             try
             {
-                w.DispatcherQueue?.TryEnqueue(() =>
+                if (w.DispatcherQueue is { HasThreadAccess: true })
                 {
-                    try { w.Close(); } catch { }
-                });
+                    w.Close();
+                }
+                else
+                {
+                    w.DispatcherQueue?.TryEnqueue(() =>
+                    {
+                        try { w.Close(); } catch { }
+                    });
+                }
             }
             catch
             {

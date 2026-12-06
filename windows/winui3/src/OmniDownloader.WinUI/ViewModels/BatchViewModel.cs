@@ -49,6 +49,15 @@ public sealed partial class BatchJobViewItem : ObservableObject
         _isExpanded = expanded;
         Rows = job.Items.Select(item => new BatchJobRowViewItem(item)).ToList();
     }
+
+    public bool HasLinks => Job.Items.Any(i => !string.IsNullOrWhiteSpace(i.Url));
+
+    public string CombinedUrlsText => string.Join(
+        Environment.NewLine,
+        Job.Items
+            .Select(i => i.Url?.Trim())
+            .Where(u => !string.IsNullOrWhiteSpace(u))
+            .Distinct(StringComparer.Ordinal)!);
 }
 
 public sealed class BatchJobRowViewItem
@@ -57,6 +66,7 @@ public sealed class BatchJobRowViewItem
     public string Url => Row.Url;
     public string Note => string.IsNullOrWhiteSpace(Row.Note) ? StatusLabel : Row.Note;
     public bool CanSendToSingleAnalyze => Row.Status is "FAILED" or "CANCELLED";
+    public bool HasUrl => !string.IsNullOrWhiteSpace(Row.Url);
 
     public string StatusLabel => Row.Status switch
     {
@@ -178,6 +188,9 @@ public sealed partial class BatchViewModel : ObservableObject
     [RelayCommand]
     private void SetManualMode() => IsManualMode = true;
 
+    public event Action? InputPastedFromClipboard;
+    public event Action? DraftLinksImported;
+
     [RelayCommand]
     private async Task PasteFromClipboardAsync()
     {
@@ -188,6 +201,7 @@ public sealed partial class BatchViewModel : ObservableObject
             return;
         }
         RawInputText = clip;
+        InputPastedFromClipboard?.Invoke();
         AddFromInputCore();
     }
 
@@ -201,6 +215,7 @@ public sealed partial class BatchViewModel : ObservableObject
             var text = await NativeShellHelper.PickTextFileContentAsync(owner, 100 * 1024, ".txt");
             if (text is null) return;
             RawInputText = string.IsNullOrWhiteSpace(RawInputText) ? text : $"{RawInputText}\n{text}";
+            DraftLinksImported?.Invoke();
         }
         catch (Exception ex)
         {
@@ -226,7 +241,11 @@ public sealed partial class BatchViewModel : ObservableObject
         }
 
         foreach (var link in added) DraftLinks.Add(link);
-        if (added.Count > 0) RawInputText = string.Empty;
+        if (added.Count > 0)
+        {
+            RawInputText = string.Empty;
+            DraftLinksImported?.Invoke();
+        }
         ValidationError = string.Empty;
         SaveDraftLinks();
         return true;
@@ -303,6 +322,7 @@ public sealed partial class BatchViewModel : ObservableObject
         try
         {
             var jobs = await _services.ApiClient.GetBatchesAsync();
+            _lastBatchesFetchTickMs = Environment.TickCount64;
             var items = jobs.SelectMany(j => j.Items).ToList();
             var queued = items.Count(i => i.Status == "QUEUED");
             var tasksTotal = items.Sum(i => i.TaskIds.Count);
@@ -325,7 +345,14 @@ public sealed partial class BatchViewModel : ObservableObject
                         _expandedBatchStates.Remove(staleId);
                     }
 
-                    Jobs.Clear();
+                    var existingById = new Dictionary<string, (int Index, BatchJobViewItem Item, string Sig)>(Jobs.Count, StringComparer.Ordinal);
+                    for (var idx = 0; idx < Jobs.Count; idx++)
+                    {
+                        var existingItem = Jobs[idx];
+                        existingById[existingItem.Job.Id] = (idx, existingItem, JobSignature(existingItem.Job));
+                    }
+
+                    var desired = new List<BatchJobViewItem>(ordered.Count);
                     foreach (var j in ordered)
                     {
                         var runningOrRetryable = j.Items.Any(i => i.Status is "PENDING" or "RESOLVING" or "FAILED" or "CANCELLED");
@@ -334,7 +361,34 @@ public sealed partial class BatchViewModel : ObservableObject
                             expanded = runningOrRetryable;
                             _expandedBatchStates[j.Id] = expanded;
                         }
-                        Jobs.Add(new BatchJobViewItem(j, expanded));
+                        if (existingById.TryGetValue(j.Id, out var old) && string.Equals(old.Sig, JobSignature(j), StringComparison.Ordinal))
+                        {
+                            old.Item.IsExpanded = expanded;
+                            desired.Add(old.Item);
+                        }
+                        else
+                        {
+                            desired.Add(new BatchJobViewItem(j, expanded));
+                        }
+                    }
+
+                    // 差量替换/增删，保留未变更的历史批次容器
+                    for (var idx = Jobs.Count - 1; idx >= 0; idx--)
+                    {
+                        if (!activeIds.Contains(Jobs[idx].Job.Id)) Jobs.RemoveAt(idx);
+                    }
+                    for (var i = 0; i < desired.Count; i++)
+                    {
+                        var next = desired[i];
+                        if (i < Jobs.Count && ReferenceEquals(Jobs[i], next)) continue;
+                        var curIdx = -1;
+                        for (var k = 0; k < Jobs.Count; k++)
+                        {
+                            if (string.Equals(Jobs[k].Job.Id, next.Job.Id, StringComparison.Ordinal)) { curIdx = k; break; }
+                        }
+                        if (curIdx < 0) Jobs.Insert(i, next);
+                        else if (ReferenceEquals(Jobs[curIdx], next)) Jobs.Move(curIdx, i);
+                        else { Jobs[curIdx] = next; if (curIdx != i) Jobs.Move(curIdx, i); }
                     }
                     OnPropertyChanged(nameof(HasJobs));
                 }
@@ -354,17 +408,29 @@ public sealed partial class BatchViewModel : ObservableObject
         }
     }
 
+    private static string JobSignature(BatchJob j) =>
+        $"{j.Id}:{j.Items.Count}:{string.Join(",", j.Items.Select(i => $"{i.Id}={i.Status}/{i.TaskIds.Count}"))}";
+
+    private long _lastBatchesFetchTickMs;
+
     private async Task ScheduleFollowUpRefreshAsync()
     {
         await Task.Delay(2500).ConfigureAwait(false);
-        if (!_services.IsShuttingDown && _main.SelectedNavKey == "batch")
+        if (!_services.IsShuttingDown && _main.IsMainWindowVisible && _main.SelectedNavKey == "batch")
         {
             await RefreshBatchesAsync().ConfigureAwait(false);
         }
     }
 
-    public Task RefreshBatchesIfVisibleAsync() =>
-        _main.IsMainWindowVisible && _main.SelectedNavKey == "batch" ? RefreshBatchesAsync() : Task.CompletedTask;
+    public Task RefreshBatchesIfVisibleAsync(bool force = true)
+    {
+        if (!_main.IsMainWindowVisible || _main.SelectedNavKey != "batch") return Task.CompletedTask;
+        if (!force && _lastBatchesFetchTickMs > 0 && unchecked(Environment.TickCount64 - _lastBatchesFetchTickMs) < 2500)
+        {
+            return Task.CompletedTask;
+        }
+        return RefreshBatchesAsync();
+    }
 
     [RelayCommand]
     private async Task CancelBatchJobAsync(string? jobId)
@@ -404,6 +470,46 @@ public sealed partial class BatchViewModel : ObservableObject
         if (!string.IsNullOrWhiteSpace(url))
         {
             _main.HomeVm.FillAndAnalyze(url);
+        }
+    }
+
+    public void CopyBatchLinksText(BatchJobViewItem? item)
+    {
+        var urls = item?.Job.Items
+            .Select(i => i.Url?.Trim())
+            .Where(u => !string.IsNullOrWhiteSpace(u))
+            .Distinct(StringComparer.Ordinal)
+            .ToList() ?? new List<string?>();
+        if (urls.Count == 0)
+        {
+            _main.Notify("该批次暂无可复制的链接", InfoBarSeverity.Warning);
+            return;
+        }
+        var payload = string.Join(Environment.NewLine, urls);
+        if (NativeShellHelper.TryCopyText(payload))
+        {
+            _main.Notify("已复制 %d 条链接文本", InfoBarSeverity.Informational, urls.Count);
+        }
+        else
+        {
+            _main.Notify("剪贴板当前正被其他应用占用，请稍后重试", InfoBarSeverity.Warning);
+        }
+    }
+
+    public void CopySingleRowLink(string? url)
+    {
+        var trimmed = url?.Trim() ?? string.Empty;
+        if (string.IsNullOrWhiteSpace(trimmed))
+        {
+            return;
+        }
+        if (NativeShellHelper.TryCopyText(trimmed))
+        {
+            _main.Notify("已复制链接", InfoBarSeverity.Informational);
+        }
+        else
+        {
+            _main.Notify("剪贴板当前正被其他应用占用，请稍后重试", InfoBarSeverity.Warning);
         }
     }
 

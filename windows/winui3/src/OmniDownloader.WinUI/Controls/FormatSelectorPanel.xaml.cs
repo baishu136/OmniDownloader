@@ -45,7 +45,7 @@ public sealed partial class FormatSelectorPanel : UserControl
     private bool _submitting;
     private bool _canSubmit = true;
     private bool IsPrimaryButtonEnabled { set { _canSubmit = value; PrimaryAction.IsEnabled = value && !_submitting; } }
-    private string PrimaryButtonText { set => PrimaryAction.Content = value; }
+    private string PrimaryButtonText { set => PrimaryActionLabel.Text = value; }
     private string SecondaryButtonText
     {
         set { SecondaryAction.Content = value; SecondaryAction.Visibility = string.IsNullOrEmpty(value) ? Visibility.Collapsed : Visibility.Visible; }
@@ -94,7 +94,8 @@ public sealed partial class FormatSelectorPanel : UserControl
             _suppressSelectionEvents = false;
         }
 
-        var needsRenderOnLoad = false;
+        var renderedLanguage = _services.Loc.CurrentLanguage;
+        var hasRenderedInitial = false;
         Loaded += (_, _) =>
         {
             _isClosed = false;
@@ -102,13 +103,21 @@ public sealed partial class FormatSelectorPanel : UserControl
             _services.Loc.LanguageChanged += OnLanguageChanged;
             _services.MainVm.RulesVm.RulesCatalogUpdated -= OnRulesCatalogUpdated;
             _services.MainVm.RulesVm.RulesCatalogUpdated += OnRulesCatalogUpdated;
-            Localized.RefreshTree(this);
             SyncCollectionRuleSelection();
             ApplyResponsiveLayout(ActualWidth);
-            if (needsRenderOnLoad)
+
+            var currentLang = _services.Loc.CurrentLanguage;
+            if (!string.Equals(renderedLanguage, currentLang, StringComparison.Ordinal))
             {
-                needsRenderOnLoad = false;
+                renderedLanguage = currentLang;
+                Localized.RefreshTree(this);
                 RenderMetadata();
+                hasRenderedInitial = true;
+            }
+            else if (!hasRenderedInitial)
+            {
+                RenderMetadata();
+                hasRenderedInitial = true;
             }
         };
         Unloaded += (_, _) =>
@@ -116,14 +125,13 @@ public sealed partial class FormatSelectorPanel : UserControl
             _services.Loc.LanguageChanged -= OnLanguageChanged;
             _services.MainVm.RulesVm.RulesCatalogUpdated -= OnRulesCatalogUpdated;
             _isClosed = true;
-            needsRenderOnLoad = true;
             _thumbCts?.Cancel();
             _thumbCts?.Dispose();
             _thumbCts = null;
-            ThumbImage.Source = null;
         };
 
         RenderMetadata();
+        hasRenderedInitial = true;
     }
 
     private void OnRulesCatalogUpdated(object? sender, EventArgs e) => SyncCollectionRuleSelection();
@@ -243,7 +251,6 @@ public sealed partial class FormatSelectorPanel : UserControl
 
     private void OnLanguageChanged(object? sender, string language)
     {
-        Localized.RefreshTree(this);
         RenderMetadata();
     }
 
@@ -463,8 +470,7 @@ public sealed partial class FormatSelectorPanel : UserControl
             };
             foreach (var badgeLabel in premiumBadges)
             {
-                // 内层顶部高光斜角边框，增强拉丝金属铭牌立体质感
-                var bevelBorder = new Border
+                var specBadge = new Border
                 {
                     Style = goldBadgeBorderStyle,
                     Child = new TextBlock
@@ -473,7 +479,7 @@ public sealed partial class FormatSelectorPanel : UserControl
                         Style = goldBadgeTextStyle
                     }
                 };
-                badgeStack.Children.Add(bevelBorder);
+                badgeStack.Children.Add(specBadge);
             }
             Grid.SetColumn(badgeStack, 1);
             topRow.Children.Add(badgeStack);
@@ -574,8 +580,8 @@ public sealed partial class FormatSelectorPanel : UserControl
                 var check = bottomRow.Children.OfType<FontIcon>().FirstOrDefault();
                 if (check is not null)
                 {
-                    if (IsLoaded && Motion.Enabled) Motion.SetVisible(check, selected, MotionProfile.Micro);
-                    else check.Visibility = selected ? Visibility.Visible : Visibility.Collapsed;
+                    if (IsLoaded) Motion.SetVisible(check, selected, MotionProfile.Micro);
+                    else Motion.SetImmediateVisibility(check, selected);
                 }
             }
         }
@@ -741,15 +747,15 @@ public sealed partial class FormatSelectorPanel : UserControl
 
     private void UpdateCollectionPanels()
     {
-        if (IsLoaded && Motion.Enabled)
+        if (IsLoaded)
         {
             Motion.SetVisible(SinglePartsPanel, !_isCollectionMode, MotionProfile.Panel, 4);
             Motion.SetVisible(CollectionChecklistPanel, _isCollectionMode, MotionProfile.Panel, 4);
         }
         else
         {
-            SinglePartsPanel.Visibility = _isCollectionMode ? Visibility.Collapsed : Visibility.Visible;
-            CollectionChecklistPanel.Visibility = _isCollectionMode ? Visibility.Visible : Visibility.Collapsed;
+            Motion.SetImmediateVisibility(SinglePartsPanel, !_isCollectionMode);
+            Motion.SetImmediateVisibility(CollectionChecklistPanel, _isCollectionMode);
         }
     }
 

@@ -26,12 +26,12 @@ public sealed partial class HomePage : Page
     private bool _vmEventsHooked;
     private bool? _isNarrowLayout;
     private string? _appliedLanguage;
-    private readonly OleDragThresholdController _dragController = new();
 
     public HomePage()
     {
         InitializeComponent();
         DataContext = Vm;
+        _appliedLanguage = AppServices.Current.Loc.CurrentLanguage;
 
         Loaded += HomePage_Loaded;
         Unloaded += HomePage_Unloaded;
@@ -40,6 +40,8 @@ public sealed partial class HomePage : Page
 
     private void HomePage_Loaded(object sender, RoutedEventArgs e)
     {
+        if (Motion.IsTransitionGhost(this)) return;
+        Vm.SyncCopyFileComponentState();
         AttachVmEvents();
         var lang = AppServices.Current.Loc.CurrentLanguage;
         if (!string.Equals(_appliedLanguage, lang, StringComparison.Ordinal))
@@ -63,6 +65,7 @@ public sealed partial class HomePage : Page
         Vm.PropertyChanged += Vm_PropertyChanged;
         Vm.BuiltInBrowserAssistRequested += Vm_BuiltInBrowserAssistRequested;
         Vm.ImageViewerRequested += Vm_ImageViewerRequested;
+        Vm.InputPastedFromClipboard += Vm_InputPastedFromClipboard;
         AppServices.Current.Loc.LanguageChanged += Loc_LanguageChanged;
         AppServices.Current.MainVm.RulesVm.RulesCatalogUpdated += RulesVm_RulesCatalogUpdated;
     }
@@ -75,8 +78,14 @@ public sealed partial class HomePage : Page
         Vm.PropertyChanged -= Vm_PropertyChanged;
         Vm.BuiltInBrowserAssistRequested -= Vm_BuiltInBrowserAssistRequested;
         Vm.ImageViewerRequested -= Vm_ImageViewerRequested;
+        Vm.InputPastedFromClipboard -= Vm_InputPastedFromClipboard;
         AppServices.Current.Loc.LanguageChanged -= Loc_LanguageChanged;
         AppServices.Current.MainVm.RulesVm.RulesCatalogUpdated -= RulesVm_RulesCatalogUpdated;
+    }
+
+    private void Vm_InputPastedFromClipboard()
+    {
+        LinkedMotionCoordinator.PulseTargetArrival(UrlInputBox, "paste");
     }
 
     private void RulesVm_RulesCatalogUpdated(object? sender, EventArgs e) => SyncRuleSelectorSelection();
@@ -107,7 +116,6 @@ public sealed partial class HomePage : Page
     private void Loc_LanguageChanged(object? sender, string e)
     {
         _appliedLanguage = AppServices.Current.Loc.CurrentLanguage;
-        Localized.RefreshTree(this);
         try { Bindings.Update(); } catch { }
         SyncRuleSelectorSelection();
     }
@@ -204,18 +212,28 @@ public sealed partial class HomePage : Page
     private void Vm_PropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs args)
     {
         if (args.PropertyName == nameof(HomeViewModel.CurrentVideoMetadata) && Vm.CurrentVideoMetadata is null)
+        {
+            if (FormatOptionsHost.Content is FormatSelectorPanel oldPanel)
+            {
+                oldPanel.SubmitRequested -= SubmitVideoTasks;
+            }
             FormatOptionsHost.Content = null;
+        }
     }
 
     private void Vm_VideoAnalyzedOptionsRequested(object? sender, VideoMetadata metadata) => ShowVideoOptions(metadata);
 
     private void ShowVideoOptions(VideoMetadata metadata)
     {
-        if (FormatOptionsHost.Content is FormatSelectorPanel current && ReferenceEquals(current.Metadata, metadata)) return;
+        if (FormatOptionsHost.Content is FormatSelectorPanel current)
+        {
+            if (ReferenceEquals(current.Metadata, metadata)) return;
+            current.SubmitRequested -= SubmitVideoTasks;
+        }
         var panel = new FormatSelectorPanel(AppServices.Current, metadata);
         panel.SubmitRequested += SubmitVideoTasks;
         FormatOptionsHost.Content = panel;
-        NativeShellHelper.PlayFadeIn(FormatOptionsHost, durationMs: MotionProfile.Panel, fromOffsetY: MotionProfile.EntryDistance);
+        LinkedMotionCoordinator.RevealLinkedResult(AnalyzeActionBtn, FormatOptionsHost);
     }
 
     private async void SubmitVideoTasks(FormatSelectorPanel panel, IReadOnlyList<CreateTaskItem> tasks)
@@ -225,6 +243,7 @@ public sealed partial class HomePage : Page
             await AppServices.Current.ApiClient.SubmitDownloadTasksAsync(tasks);
             AppServices.Current.MainVm.Notify("已加入 %d 个下载任务", InfoBarSeverity.Success, tasks.Count);
             await AppServices.Current.MainVm.RefreshTasksAsync();
+            DispatcherQueue.TryEnqueue(() => LinkedMotionCoordinator.PulseNewTopItems(RecentTasksRepeater, Math.Min(tasks.Count, 3)));
         }
         catch (Exception ex)
         {
@@ -312,7 +331,8 @@ public sealed partial class HomePage : Page
     {
         if (sender is Button btn && btn.Tag is RecentTaskItem item)
         {
-            Vm.CopyRecentTaskFile(item);
+            var ok = Vm.CopyRecentTaskFile(item);
+            SemanticIconBase.FindDescendant<SemanticCopyIcon>(btn)?.NotifyCopyResult(ok);
         }
     }
 
@@ -324,18 +344,13 @@ public sealed partial class HomePage : Page
         }
     }
 
-    private void RecentTaskCard_PointerPressed(object sender, PointerRoutedEventArgs e)
+    private async void RecentTaskCard_DragStarting(UIElement sender, DragStartingEventArgs args)
     {
-        if (sender is not FrameworkElement el || el.Tag is not RecentTaskItem item || !item.IsCompleted) return;
-        _dragController.TryArm(el, e, new[] { item.Task });
+        if (sender is not FrameworkElement el || el.Tag is not RecentTaskItem item || !item.CanShowCopyActions)
+        {
+            args.Cancel = true;
+            return;
+        }
+        await FileTransferUiHelper.PrepareNativeDragFilesAsync(args, new[] { item.Task }, Vm.IsCopyFileComponentEnabled);
     }
-
-    private void RecentTaskCard_PointerMoved(object sender, PointerRoutedEventArgs e) =>
-        _dragController.HandlePointerMoved(sender, e);
-
-    private void RecentTaskCard_PointerReleased(object sender, PointerRoutedEventArgs e) =>
-        _dragController.HandlePointerEnded(sender);
-
-    private void RecentTaskCard_PointerCaptureLost(object sender, PointerRoutedEventArgs e) =>
-        _dragController.HandlePointerEnded(sender);
 }

@@ -34,7 +34,7 @@
             </Grid.ColumnDefinitions>
 
             <Button Grid.Row="0" Grid.Column="0" locui:Localized.ToolTip="刷新页面" Click="ReloadBtn_Click">
-                <FontIcon Glyph="&#xE72C;" FontSize="14" />
+                <locui:SemanticRefreshIcon IconSize="14" />
             </Button>
 
             <TextBox
@@ -57,14 +57,14 @@
                     Style="{StaticResource AccentButtonStyle}"
                     Click="CaptureVideoBtn_Click">
                     <StackPanel Orientation="Horizontal" Spacing="6">
-                        <FontIcon Glyph="&#xE768;" FontSize="14" />
+                        <locui:SemanticPlayPauseIcon IconSize="14" />
                         <TextBlock locui:Localized.Text="读取已播放视频" />
                     </StackPanel>
                 </Button>
 
                 <Button Click="CaptureImagesBtn_Click">
                     <StackPanel Orientation="Horizontal" Spacing="6">
-                        <FontIcon Glyph="&#xEB9F;" FontSize="14" />
+                        <locui:SemanticImageGalleryIcon IconSize="14" />
                         <TextBlock locui:Localized.Text="提取页面图文" />
                     </StackPanel>
                 </Button>

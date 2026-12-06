@@ -28,6 +28,7 @@ public sealed partial class NativeImageViewerWindow : Window
     private CancellationTokenSource? _loadCts;
 
     private BorderlessWindowChromeHelper? _chrome;
+    private WindowMoveSession? _moveSession;
 
     /// <summary>
     /// 按窗口宽度切换图片工具栏折行状态及底部操作提示可见性，避免窄窗口按钮挤压或重叠。
@@ -36,8 +37,8 @@ public sealed partial class NativeImageViewerWindow : Window
     {
         if (_chrome is not null)
         {
-            TitleBarDragRegion.Padding = new Thickness(14, 0, 0, 0);
-            _chrome.RefreshHitRegions();
+            var targetPad = new Thickness(14, 0, 0, 0);
+            if (TitleBarDragRegion.Padding != targetPad) TitleBarDragRegion.Padding = targetPad;
         }
         else
         {
@@ -54,7 +55,8 @@ public sealed partial class NativeImageViewerWindow : Window
                 }
             }
             catch { }
-            TitleBarDragRegion.Padding = new Thickness(14, 0, rightInset, 0);
+            var targetPad = new Thickness(14, 0, rightInset, 0);
+            if (TitleBarDragRegion.Padding != targetPad) TitleBarDragRegion.Padding = targetPad;
         }
 
         var narrowToolbar = e.NewSize.Width < 720;
@@ -92,20 +94,23 @@ public sealed partial class NativeImageViewerWindow : Window
         WindowTitleText.Text = windowTitle;
 
         _chrome = NativeShellHelper.ConfigureWindowChrome(this, TitleBarDragRegion, baseWidth: 980, baseHeight: 720, win10ResizeLayer: Win10ResizeLayer);
+        try { _moveSession = new WindowMoveSession(this); } catch { }
 
         ApplyTheme();
 
-        RootGrid.ActualThemeChanged += (_, _) =>
-        {
-            if (ThemeAppearanceLogic.ShouldReapplyOnActualThemeChanged(_services.LocalState.Current.Theme))
-            {
-                ApplyTheme();
-            }
-        };
+        RootGrid.ActualThemeChanged += RootGrid_ActualThemeChanged;
         _services.MainVm.ThemeAppearanceChanged += OnThemeChanged;
         Closed += NativeImageViewerWindow_Closed;
 
         _ = LoadCurrentAsync();
+    }
+
+    private void RootGrid_ActualThemeChanged(FrameworkElement sender, object args)
+    {
+        if (!_isClosed && ThemeAppearanceLogic.ShouldReapplyOnActualThemeChanged(_services.LocalState.Current.Theme))
+        {
+            ApplyTheme();
+        }
     }
 
     private void OnThemeChanged(object? sender, (string Theme, bool PureBlack) e)
@@ -138,7 +143,13 @@ public sealed partial class NativeImageViewerWindow : Window
         _loadCts?.Cancel();
         _loadCts?.Dispose();
         _loadCts = null;
+        Closed -= NativeImageViewerWindow_Closed;
+        RootGrid.ActualThemeChanged -= RootGrid_ActualThemeChanged;
         _services.MainVm.ThemeAppearanceChanged -= OnThemeChanged;
+        _moveSession?.Dispose();
+        _moveSession = null;
+        _chrome?.Dispose();
+        _chrome = null;
         PreviewImage.Source = null;
     }
 

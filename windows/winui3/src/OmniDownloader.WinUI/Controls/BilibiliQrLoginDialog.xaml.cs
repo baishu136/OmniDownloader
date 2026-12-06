@@ -40,6 +40,7 @@ public sealed partial class BilibiliQrLoginDialog : ContentDialog
 
     private async void Dialog_Loaded(object sender, RoutedEventArgs e)
     {
+        Loaded -= Dialog_Loaded;
         Localized.RefreshTree(this);
         await LoadNewQrCodeAsync();
     }
@@ -47,6 +48,7 @@ public sealed partial class BilibiliQrLoginDialog : ContentDialog
     private void Dialog_Closed(ContentDialog sender, ContentDialogClosedEventArgs args)
     {
         _closed = true;
+        Loaded -= Dialog_Loaded;
         StopPolling();
         try { _requestCts?.Cancel(); } catch { }
         try { _requestCts?.Dispose(); } catch { }
@@ -55,8 +57,12 @@ public sealed partial class BilibiliQrLoginDialog : ContentDialog
 
     private void StopPolling()
     {
-        _pollTimer?.Stop();
-        _pollTimer = null;
+        if (_pollTimer is { } timer)
+        {
+            timer.Stop();
+            timer.Tick -= PollTimer_Tick;
+            _pollTimer = null;
+        }
     }
 
     private void StartPolling()
@@ -66,10 +72,13 @@ public sealed partial class BilibiliQrLoginDialog : ContentDialog
 
         var timer = _dispatcher.CreateTimer();
         timer.Interval = TimeSpan.FromMilliseconds(1500);
-        timer.Tick += async (_, _) => await PollOnceAsync();
+        timer.Tick += PollTimer_Tick;
         _pollTimer = timer;
         timer.Start();
     }
+
+    private async void PollTimer_Tick(DispatcherQueueTimer sender, object args)
+        => await PollOnceAsync();
 
     private CancellationToken ResetRequestToken()
     {

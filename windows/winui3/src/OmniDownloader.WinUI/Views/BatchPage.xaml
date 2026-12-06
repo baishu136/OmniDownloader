@@ -38,6 +38,7 @@
                             AcceptsReturn="True"
                             TextWrapping="Wrap"
                             Padding="12,10,12,10"
+                            locui:Motion.FocusUnderline="True"
                             locui:TextBoxAutoGrow.MinLines="2"
                             locui:TextBoxAutoGrow.MaxLines="10"
                             ScrollViewer.VerticalScrollBarVisibility="Auto"
@@ -50,8 +51,18 @@
                             Message="{x:Bind Vm.ValidationError, Mode=OneWay}" />
 
                         <controls:WrapPanel HorizontalSpacing="8" VerticalSpacing="8">
-                            <Button Style="{StaticResource OmniSubtleTextButtonStyle}" locui:Localized.Content="粘贴剪贴板" Command="{x:Bind Vm.PasteFromClipboardCommand}" />
-                            <Button Style="{StaticResource OmniSubtleTextButtonStyle}" locui:Localized.Content="导入 TXT" Command="{x:Bind Vm.ImportTxtFileCommand}" />
+                            <Button Style="{StaticResource OmniSubtleTextButtonStyle}" Command="{x:Bind Vm.PasteFromClipboardCommand}">
+                                <StackPanel Orientation="Horizontal" Spacing="6">
+                                    <locui:SemanticClipboardPasteIcon IconSize="14" />
+                                    <TextBlock locui:Localized.Text="粘贴剪贴板" />
+                                </StackPanel>
+                            </Button>
+                            <Button Style="{StaticResource OmniSubtleTextButtonStyle}" Command="{x:Bind Vm.ImportTxtFileCommand}">
+                                <StackPanel Orientation="Horizontal" Spacing="6">
+                                    <locui:SemanticAttachIcon IconSize="14" />
+                                    <TextBlock locui:Localized.Text="导入 TXT" />
+                                </StackPanel>
+                            </Button>
                             <Button
                                 Style="{StaticResource AccentButtonStyle}"
                                 locui:Motion.PressFeedback="True"
@@ -75,9 +86,9 @@
                             <Button Grid.Column="1" Style="{StaticResource OmniDangerSubtleButtonStyle}" locui:Localized.Content="清空输入" HorizontalAlignment="Right" Command="{x:Bind Vm.ClearDraftCommand}" />
                         </Grid>
 
-                        <Border Style="{StaticResource OmniCardInnerBorderStyle}" Padding="8">
+                        <Border x:Name="DraftLinksBorder" Style="{StaticResource OmniCardInnerBorderStyle}" Padding="8">
                             <ScrollViewer MaxHeight="220">
-                                <ItemsRepeater ItemsSource="{x:Bind Vm.DraftLinks, Mode=OneWay}" locui:Motion.ItemsMotion="True">
+                                <ItemsRepeater x:Name="DraftLinksRepeater" ItemsSource="{x:Bind Vm.DraftLinks, Mode=OneWay}" locui:Motion.ItemsMotion="True">
                                     <ItemsRepeater.Layout>
                                         <StackLayout Spacing="4" />
                                     </ItemsRepeater.Layout>
@@ -184,7 +195,7 @@
                             VerticalAlignment="Center"
                             Command="{x:Bind Vm.ClearBatchJobsCommand}">
                             <StackPanel Orientation="Horizontal" Spacing="6">
-                                <FontIcon Glyph="&#xE74D;" FontSize="13" />
+                                <locui:SemanticTrashIcon IconSize="13" />
                                 <TextBlock locui:Localized.Text="清空解析记录" />
                             </StackPanel>
                         </Button>
@@ -202,9 +213,24 @@
                                             <Grid.ColumnDefinitions>
                                                 <ColumnDefinition Width="*" />
                                                 <ColumnDefinition Width="Auto" />
+                                                <ColumnDefinition Width="Auto" />
                                             </Grid.ColumnDefinitions>
                                             <TextBlock Grid.Column="0" Text="{x:Bind HeaderText}" Style="{StaticResource BodyStrongTextBlockStyle}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
-                                            <Border Grid.Column="1" Style="{StaticResource OmniTagBorderStyle}">
+                                            <Button
+                                                Grid.Column="1"
+                                                Style="{StaticResource OmniSubtleIconButtonStyle}"
+                                                Width="28"
+                                                Height="26"
+                                                Padding="0"
+                                                VerticalAlignment="Center"
+                                                locui:Localized.ToolTip="复制链接文本"
+                                                locui:Localized.Name="复制链接文本"
+                                                Visibility="{x:Bind HasLinks, Converter={StaticResource BoolToVis}}"
+                                                Tag="{x:Bind}"
+                                                Click="CopyBatchLinksBtn_Click">
+                                                <locui:SemanticCopyIcon IconSize="12" />
+                                            </Button>
+                                            <Border Grid.Column="2" Style="{StaticResource OmniTagBorderStyle}" VerticalAlignment="Center">
                                                 <TextBlock Text="{x:Bind StatusBadge}" Style="{StaticResource CaptionTextBlockStyle}" />
                                             </Border>
                                         </Grid>
@@ -254,15 +280,29 @@
                                                                 <ColumnDefinition Width="Auto" />
                                                             </Grid.ColumnDefinitions>
                                                             <TextBlock Grid.Column="0" Text="{x:Bind Url}" TextTrimming="CharacterEllipsis" Style="{StaticResource CaptionTextBlockStyle}" VerticalAlignment="Center" />
-                                                            <TextBlock Grid.Column="1" Text="{x:Bind Note}" MaxWidth="140" TextTrimming="CharacterEllipsis" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" VerticalAlignment="Center" />
-                                                            <Button
-                                                                Grid.Column="2"
-                                                                Style="{StaticResource OmniSubtleTextButtonStyle}"
-                                                                locui:Localized.Content="单条解析"
-                                                                Padding="8,2"
-                                                                Visibility="{x:Bind CanSendToSingleAnalyze, Converter={StaticResource BoolToVis}}"
-                                                                Tag="{x:Bind Url}"
-                                                                Click="SendSingleAnalyzeBtn_Click" />
+                                                            <TextBlock Grid.Column="1" Text="{x:Bind Note}" MaxWidth="150" TextTrimming="CharacterEllipsis" ToolTipService.ToolTip="{x:Bind Note}" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" VerticalAlignment="Center" />
+                                                            <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                                                                <Button
+                                                                    Style="{StaticResource OmniSubtleTextButtonStyle}"
+                                                                    locui:Localized.Content="单条解析"
+                                                                    Padding="8,2"
+                                                                    Visibility="{x:Bind CanSendToSingleAnalyze, Converter={StaticResource BoolToVis}}"
+                                                                    Tag="{x:Bind Url}"
+                                                                    Click="SendSingleAnalyzeBtn_Click" />
+                                                                <Button
+                                                                    Style="{StaticResource OmniSubtleIconButtonStyle}"
+                                                                    Width="28"
+                                                                    Height="26"
+                                                                    Padding="0"
+                                                                    VerticalAlignment="Center"
+                                                                    locui:Localized.ToolTip="复制单条链接"
+                                                                    locui:Localized.Name="复制单条链接"
+                                                                    Visibility="{x:Bind HasUrl, Converter={StaticResource BoolToVis}}"
+                                                                    Tag="{x:Bind Url}"
+                                                                    Click="CopySingleBatchLinkBtn_Click">
+                                                                    <locui:SemanticLinkIcon IconSize="12" />
+                                                                </Button>
+                                                            </StackPanel>
                                                         </Grid>
                                                     </DataTemplate>
                                                 </ItemsRepeater.ItemTemplate>

@@ -51,6 +51,12 @@ public sealed partial class RulesViewModel : ObservableObject
 {
     private readonly AppServices _services;
     private readonly MainViewModel _main;
+    private readonly SemaphoreSlim _overviewGate = new(1, 1);
+    private long _lastOverviewUtcTicks;
+    private string _rulesSignature = string.Empty;
+    private string _pendingSignature = string.Empty;
+    private string _auditSignature = string.Empty;
+    private string _quickChoiceSignature = string.Empty;
     private bool _suppressPolicySync;
 
     private string _activeSection = "rules"; // rules | test | logs
@@ -285,14 +291,40 @@ public sealed partial class RulesViewModel : ObservableObject
         RebuildQuickChoices();
     }
 
-    public async Task LoadOverviewAsync()
+    public Task LoadOverviewIfStaleAsync(int staleMs = 2500)
+    {
+        if (!_main.IsBackendConnected) return Task.CompletedTask;
+        var ageMs = (DateTime.UtcNow.Ticks - Volatile.Read(ref _lastOverviewUtcTicks)) / TimeSpan.TicksPerMillisecond;
+        if (_lastOverviewUtcTicks > 0 && ageMs >= 0 && ageMs < staleMs) return Task.CompletedTask;
+        return LoadOverviewCoreAsync(force: false);
+    }
+
+    public Task LoadOverviewAsync() => LoadOverviewCoreAsync(force: true);
+
+    private async Task LoadOverviewCoreAsync(bool force)
     {
         if (!_main.IsBackendConnected) return;
-        IsLoading = true;
+        if (force)
+        {
+            await _overviewGate.WaitAsync().ConfigureAwait(false);
+        }
+        else if (!await _overviewGate.WaitAsync(0).ConfigureAwait(false))
+        {
+            return;
+        }
         try
         {
+            if (!force)
+            {
+                var ageMs = (DateTime.UtcNow.Ticks - Volatile.Read(ref _lastOverviewUtcTicks)) / TimeSpan.TicksPerMillisecond;
+                if (_lastOverviewUtcTicks > 0 && ageMs >= 0 && ageMs < 2500) return;
+            }
+            _main.RunOnUi(() => IsLoading = true);
             var ov = await _services.ApiClient.GetRulesOverviewAsync().ConfigureAwait(false);
             var audits = await _services.ApiClient.GetRuleAuditLogsAsync(100).ConfigureAwait(false);
+            var rulesSig = BuildRulesSignature(ov.Rules);
+            var pendingSig = BuildPendingSignature(ov.PendingConfirmations);
+            var auditSig = BuildAuditSignature(audits.Items);
 
             _main.RunOnUi(() =>
             {
@@ -313,38 +345,51 @@ public sealed partial class RulesViewModel : ObservableObject
 
                 DedupCount = ov.DedupSummary.TotalCount;
 
-                Rules.Clear();
-                foreach (var r in ov.Rules)
+                if (!string.Equals(_rulesSignature, rulesSig, StringComparison.Ordinal))
                 {
-                    Rules.Add(new RuleListItemVm(r));
+                    _rulesSignature = rulesSig;
+                    Rules.Clear();
+                    foreach (var r in ov.Rules)
+                    {
+                        Rules.Add(new RuleListItemVm(r));
+                    }
+                    OnPropertyChanged(nameof(HasRules));
                 }
-                OnPropertyChanged(nameof(HasRules));
 
-                PendingConfirmations.Clear();
-                foreach (var p in ov.PendingConfirmations)
+                if (!string.Equals(_pendingSignature, pendingSig, StringComparison.Ordinal))
                 {
-                    PendingConfirmations.Add(p);
+                    _pendingSignature = pendingSig;
+                    PendingConfirmations.Clear();
+                    foreach (var p in ov.PendingConfirmations)
+                    {
+                        PendingConfirmations.Add(p);
+                    }
+                    OnPropertyChanged(nameof(PendingConfirmCount));
+                    OnPropertyChanged(nameof(PendingConfirmBadgeVisibility));
+                    OnPropertyChanged(nameof(HasPendingConfirmations));
                 }
-                OnPropertyChanged(nameof(PendingConfirmCount));
-                OnPropertyChanged(nameof(PendingConfirmBadgeVisibility));
-                OnPropertyChanged(nameof(HasPendingConfirmations));
 
-                AuditLogs.Clear();
-                foreach (var a in audits.Items)
+                if (!string.Equals(_auditSignature, auditSig, StringComparison.Ordinal))
                 {
-                    AuditLogs.Add(a);
+                    _auditSignature = auditSig;
+                    AuditLogs.Clear();
+                    foreach (var a in audits.Items)
+                    {
+                        AuditLogs.Add(a);
+                    }
+                    OnPropertyChanged(nameof(HasAuditLogs));
                 }
-                OnPropertyChanged(nameof(HasAuditLogs));
 
                 if (SchemaDocs.Count == 0 && ov.SchemaDocs.Count > 0)
                 {
                     foreach (var doc in ov.SchemaDocs) SchemaDocs.Add(doc);
                 }
 
-                RebuildQuickChoices();
+                RebuildQuickChoicesIfChanged();
                 OnPropertyChanged(nameof(ClipboardStatusSummary));
                 RaisePolicyChanged();
             });
+            Volatile.Write(ref _lastOverviewUtcTicks, DateTime.UtcNow.Ticks);
         }
         catch (Exception ex)
         {
@@ -353,11 +398,59 @@ public sealed partial class RulesViewModel : ObservableObject
         finally
         {
             _main.RunOnUi(() => IsLoading = false);
+            _overviewGate.Release();
         }
+    }
+
+    private static string BuildRulesSignature(IReadOnlyList<DownloadRuleDto> rules)
+    {
+        if (rules.Count == 0) return string.Empty;
+        var sb = new System.Text.StringBuilder(rules.Count * 40);
+        foreach (var r in rules)
+        {
+            sb.Append(r.Id).Append('|').Append(r.Enabled ? '1' : '0').Append('|').Append(r.Priority).Append('|').Append(r.Name).Append('|').Append(r.UpdatedAt).Append(';');
+        }
+        return sb.ToString();
+    }
+
+    private static string BuildPendingSignature(IReadOnlyList<PendingConfirmationDto> items)
+    {
+        if (items.Count == 0) return string.Empty;
+        var sb = new System.Text.StringBuilder(items.Count * 36);
+        foreach (var p in items)
+        {
+            sb.Append(p.ConfirmId).Append('|').Append(p.CreatedAt).Append('|').Append(p.RuleId).Append('|').Append(p.Url).Append(';');
+        }
+        return sb.ToString();
+    }
+
+    private static string BuildAuditSignature(IReadOnlyList<RuleAuditItemDto> items)
+    {
+        if (items.Count == 0) return string.Empty;
+        var sb = new System.Text.StringBuilder(items.Count * 32);
+        foreach (var a in items)
+        {
+            sb.Append(a.Id).Append('|').Append(a.Timestamp).Append('|').Append(a.Status).Append('|').Append(a.RuleId).Append(';');
+        }
+        return sb.ToString();
+    }
+
+    private void RebuildQuickChoicesIfChanged()
+    {
+        var sb = new System.Text.StringBuilder(_services.Loc.CurrentLanguage);
+        foreach (var item in Rules)
+        {
+            sb.Append('|').Append(item.Id).Append(':').Append(item.IsEnabled ? '1' : '0').Append(':').Append(item.Name);
+        }
+        var sig = sb.ToString();
+        if (string.Equals(_quickChoiceSignature, sig, StringComparison.Ordinal) && QuickRuleChoices.Count > 0) return;
+        _quickChoiceSignature = sig;
+        RebuildQuickChoices();
     }
 
     public void RebuildQuickChoices()
     {
+        _quickChoiceSignature = string.Empty;
         QuickRuleChoices.Clear();
         QuickRuleChoices.Add(new RuleSelectorChoice
         {
@@ -622,6 +715,8 @@ public sealed partial class RulesViewModel : ObservableObject
         }
     }
 
+    public event Action<bool>? SaveRuleCompleted;
+
     [RelayCommand]
     public async Task SaveRuleAsync()
     {
@@ -637,6 +732,7 @@ public sealed partial class RulesViewModel : ObservableObject
                     JsonValidationError = true;
                     JsonValidationMessage = check.Error;
                     _main.Notify(check.Error, InfoBarSeverity.Error);
+                    SaveRuleCompleted?.Invoke(false);
                     return;
                 }
                 toSave = check.Rules[0];
@@ -658,10 +754,12 @@ public sealed partial class RulesViewModel : ObservableObject
             }
             await LoadOverviewAsync();
             _main.Notify("规则已保存", InfoBarSeverity.Success);
+            SaveRuleCompleted?.Invoke(true);
         }
         catch (Exception ex)
         {
             _main.Notify(ex.Message, InfoBarSeverity.Error);
+            SaveRuleCompleted?.Invoke(false);
         }
         finally
         {
@@ -684,21 +782,25 @@ public sealed partial class RulesViewModel : ObservableObject
         }
     }
 
-    public async Task MoveRuleOrderAsync(RuleListItemVm item, int delta)
+    public event Action? RulesImported;
+
+    public async Task<bool> MoveRuleOrderAsync(RuleListItemVm item, int delta)
     {
         var ids = Rules.Select(r => r.Id).ToList();
         var idx = ids.IndexOf(item.Id);
         var next = idx + delta;
-        if (idx < 0 || next < 0 || next >= ids.Count) return;
+        if (idx < 0 || next < 0 || next >= ids.Count) return false;
         (ids[idx], ids[next]) = (ids[next], ids[idx]);
         try
         {
             await _services.ApiClient.ReorderRulesAsync(ids);
             await LoadOverviewAsync();
+            return true;
         }
         catch (Exception ex)
         {
             _main.Notify(ex.Message, InfoBarSeverity.Error);
+            return false;
         }
     }
 
@@ -754,6 +856,7 @@ public sealed partial class RulesViewModel : ObservableObject
             var res = await _services.ApiClient.ImportRuleJsonAsync(rawJson);
             await LoadOverviewAsync();
             if (res.Rules.Count > 0) LoadRuleIntoEditor(res.Rules[0]);
+            if (res.ImportedCount > 0) RulesImported?.Invoke();
             var msg = res.Warnings.Count > 0
                 ? _services.Loc.T("已导入 %d 条规则；%s", res.ImportedCount, string.Join("；", res.Warnings))
                 : _services.Loc.T("已安全导入 %d 条规则", res.ImportedCount);

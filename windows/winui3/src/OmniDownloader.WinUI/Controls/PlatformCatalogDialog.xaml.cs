@@ -56,28 +56,51 @@ public sealed partial class PlatformCatalogDialog : ContentDialog
 
     private readonly AppServices _services;
     private List<string> _allExtractors = new();
+    private readonly CancellationTokenSource _loadCts = new();
+    private bool _closed;
 
     public PlatformCatalogDialog(AppServices services)
     {
         _services = services;
         InitializeComponent();
-        Loaded += (_, _) => Localized.RefreshTree(this);
+        Loaded += Dialog_Loaded;
+        Closed += Dialog_Closed;
         FeaturedHintText.Text = _services.Loc.SupportedPlatformsHint + "\n" + _services.Loc.T("部分高画质/会员或风控资源需在「设置 → 账号」完成登录后解析。");
         FeaturedPlatformsControl.ItemsSource = FeaturedPlatforms;
         _ = LoadCatalogAsync();
+    }
+
+    private void Dialog_Loaded(object sender, RoutedEventArgs e)
+    {
+        Loaded -= Dialog_Loaded;
+        Localized.RefreshTree(this);
+    }
+
+    private void Dialog_Closed(ContentDialog sender, ContentDialogClosedEventArgs args)
+    {
+        _closed = true;
+        Loaded -= Dialog_Loaded;
+        Closed -= Dialog_Closed;
+        try { _loadCts.Cancel(); } catch { }
+        try { _loadCts.Dispose(); } catch { }
     }
 
     private async Task LoadCatalogAsync()
     {
         try
         {
-            var data = await _services.ApiClient.GetPlatformCatalogAsync();
+            var data = await _services.ApiClient.GetPlatformCatalogAsync(_loadCts.Token);
+            if (_closed) return;
             _allExtractors = data.Extractors;
             LoadingRing.IsActive = false;
             ApplyFilter();
         }
+        catch (OperationCanceledException)
+        {
+        }
         catch (Exception ex)
         {
+            if (_closed) return;
             LoadingRing.IsActive = false;
             SummaryText.Text = ex.Message;
         }

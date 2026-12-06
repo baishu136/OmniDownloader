@@ -7,11 +7,11 @@
     xmlns:models="using:OmniDownloader.WinUI.Core.Models"
     xmlns:vm="using:OmniDownloader.WinUI.ViewModels"
     SizeChanged="Page_SizeChanged"
-    NavigationCacheMode="Required">
+    NavigationCacheMode="Enabled">
 
     <ScrollViewer VerticalScrollBarVisibility="Auto">
         <Grid x:Name="ContentContainer" MaxWidth="960" Margin="24,18,24,24">
-            <StackPanel Spacing="14">
+            <StackPanel x:Name="SettingsBodyStack" Spacing="14">
                 <!-- Windows 11 原生面包屑分层头 -->
                 <StackPanel Spacing="4">
                     <Grid>
@@ -24,7 +24,7 @@
                                 locui:Motion.HideWhen="{x:Bind Vm.IsRootPage, Mode=OneWay}"
                                 locui:Localized.ToolTip="返回偏好设置"
                                 Click="BackToRoot_Click">
-                                <FontIcon Glyph="&#xE72B;" FontSize="14" />
+                                <locui:SemanticBackArrowIcon IconSize="14" />
                             </Button>
                             <BreadcrumbBar x:Name="SettingsBreadcrumb" ItemClicked="SettingsBreadcrumb_ItemClicked" />
                         </StackPanel>
@@ -32,20 +32,8 @@
                 </StackPanel>
 
                 <!-- 0. 一级总览 (ROOT) -->
-                <StackPanel Spacing="10" Visibility="{x:Bind Vm.IsRootPage, Mode=OneWay, Converter={StaticResource BoolToVis}}">
-                    <TextBlock locui:Localized.Text="外观与语言" Style="{StaticResource GroupHeaderTextStyle}" />
-
-                    <controls:OmniSettingsCard
-                        Title="{x:Bind Vm.Loc.LanguageLabel, Mode=OneWay}"
-                        locui:Localized.Description="支持简中、繁中、English 与日本語即时切换"
-                        Glyph="&#xE774;">
-                        <ComboBox x:Name="LanguageCombo" MinWidth="128" SelectionChanged="LanguageCombo_SelectionChanged">
-                            <ComboBoxItem locui:Localized.Content="简体中文" Tag="zh-CN" />
-                            <ComboBoxItem locui:Localized.Content="繁體中文" Tag="zh-TW" />
-                            <ComboBoxItem Content="English" Tag="en" />
-                            <ComboBoxItem locui:Localized.Content="日本語" Tag="ja" />
-                        </ComboBox>
-                    </controls:OmniSettingsCard>
+                <StackPanel x:Name="PanelRoot" Spacing="10" Visibility="{x:Bind Vm.IsRootPage, Mode=OneWay, Converter={StaticResource BoolToVis}}">
+                    <TextBlock locui:Localized.Text="外观与窗口材质" Style="{StaticResource GroupHeaderTextStyle}" />
 
                     <controls:OmniSettingsCard
                         Title="{x:Bind Vm.Loc.ThemeLabel, Mode=OneWay}"
@@ -68,6 +56,28 @@
                             IsOn="{x:Bind Vm.UsePureBlackDark, Mode=TwoWay}" />
                     </controls:OmniSettingsCard>
 
+                    <controls:OmniSettingsCard
+                        locui:Localized.Title="背景融合"
+                        locui:Localized.Description="移除侧边栏、标题栏与工作区的分隔线，并将框架背景材质同步到整个窗口"
+                        Glyph="&#xE81E;">
+                        <ToggleSwitch
+                            x:Name="UnifiedBackdropToggle"
+                            locui:Localized.OffContent="关闭"
+                            locui:Localized.OnContent="开启"
+                            IsOn="{x:Bind Vm.UnifiedBackdropSurface, Mode=TwoWay}" />
+                    </controls:OmniSettingsCard>
+
+                    <controls:OmniSettingsCard
+                        locui:Localized.Title="交互动效"
+                        locui:Localized.Description="调节控件结构动画、局部光感与关联视觉编排等级（系统关闭动画时自动停用）"
+                        Glyph="&#xE945;">
+                        <ComboBox x:Name="MotionLevelCombo" MinWidth="154" SelectionChanged="MotionLevelCombo_SelectionChanged">
+                            <ComboBoxItem locui:Localized.Content="完整动效 (推荐)" Tag="full" />
+                            <ComboBoxItem locui:Localized.Content="轻量动效" Tag="light" />
+                            <ComboBoxItem locui:Localized.Content="关闭动效" Tag="off" />
+                        </ComboBox>
+                    </controls:OmniSettingsCard>
+
                     <Border Style="{StaticResource OmniCardBorderStyle}">
                         <StackPanel Spacing="12">
                             <Grid ColumnSpacing="12">
@@ -88,9 +98,8 @@
                                 <ComboBox Grid.Column="2" x:Name="BackdropStyleCombo" MinWidth="188" SelectionChanged="BackdropStyleCombo_SelectionChanged" VerticalAlignment="Center">
                                     <ComboBoxItem locui:Localized.Content="原生默认 (Default)" Tag="auto" />
                                     <ComboBoxItem locui:Localized.Content="纯色 (Solid)" Tag="solid" />
-                                    <ComboBoxItem locui:Localized.Content="磨砂玻璃 (Frosted Glass)" Tag="acrylic" />
-                                    <ComboBoxItem locui:Localized.Content="液态玻璃 (Liquid Glass)" Tag="aero" />
-                                    <ComboBoxItem locui:Localized.Content="黑白半调 (Monochrome Halftone)" Tag="halftone" />
+                                    <ComboBoxItem locui:Localized.Content="磨砂" Tag="acrylic" />
+                                    <ComboBoxItem locui:Localized.Content="玻璃" Tag="aero" />
                                 </ComboBox>
                             </Grid>
 
@@ -122,7 +131,7 @@
                                             <Border Height="32" CornerRadius="4" BorderThickness="1" BorderBrush="{ThemeResource OmniCardBorderBrush}" Background="{ThemeResource OmniTagSurfaceBrush}">
                                                 <Border Margin="5" CornerRadius="3" Background="{ThemeResource OmniCardHoverBrush}" />
                                             </Border>
-                                            <TextBlock locui:Localized.Text="磨砂玻璃" Style="{StaticResource CaptionTextBlockStyle}" HorizontalAlignment="Center" />
+                                            <TextBlock locui:Localized.Text="磨砂" Style="{StaticResource CaptionTextBlockStyle}" HorizontalAlignment="Center" />
                                         </StackPanel>
                                     </Border>
                                 </Button>
@@ -132,33 +141,11 @@
                                             <Border Height="32" CornerRadius="4" BorderThickness="1" BorderBrush="{ThemeResource OmniCardHoverBorderBrush}" Background="{ThemeResource OmniShellSurfaceBrush}">
                                                 <Border Margin="5" CornerRadius="3" BorderThickness="1,1,0,0" BorderBrush="{ThemeResource OmniWorkspaceBorderBrush}" Background="{ThemeResource OmniWorkspaceSurfaceBrush}" />
                                             </Border>
-                                            <TextBlock locui:Localized.Text="液态玻璃" Style="{StaticResource CaptionTextBlockStyle}" HorizontalAlignment="Center" />
-                                        </StackPanel>
-                                    </Border>
-                                </Button>
-                                <Button Padding="0" Background="Transparent" BorderThickness="0" Tag="halftone" Click="BackdropPreviewCard_Click">
-                                    <Border x:Name="PreviewTileHalftone" Width="132" Style="{StaticResource OmniCardInnerBorderStyle}" Padding="8,7" BorderThickness="1.5">
-                                        <StackPanel Spacing="6">
-                                            <Border Height="32" CornerRadius="4" BorderThickness="1" BorderBrush="{ThemeResource OmniCardBorderBrush}" Background="{ThemeResource OmniShellSurfaceBrush}">
-                                                <Border Margin="5" CornerRadius="3" Background="{ThemeResource OmniWorkspaceSurfaceBrush}">
-                                                    <FontIcon Glyph="&#xE790;" FontSize="12" HorizontalAlignment="Center" VerticalAlignment="Center" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                                                </Border>
-                                            </Border>
-                                            <TextBlock locui:Localized.Text="黑白半调" Style="{StaticResource CaptionTextBlockStyle}" HorizontalAlignment="Center" />
+                                            <TextBlock locui:Localized.Text="玻璃" Style="{StaticResource CaptionTextBlockStyle}" HorizontalAlignment="Center" />
                                         </StackPanel>
                                     </Border>
                                 </Button>
                             </controls:WrapPanel>
-                            <StackPanel Margin="32,0,0,0" Spacing="4" Visibility="{x:Bind Vm.HalftoneCaptureVisibility, Mode=OneWay}">
-                                <ToggleSwitch
-                                    locui:Localized.Header="允许实时黑白半调采样"
-                                    IsOn="{x:Bind Vm.HalftoneCaptureAuthorized, Mode=TwoWay}" />
-                                <TextBlock
-                                    locui:Localized.Text="用于将窗口背后的内容实时转换为黑白半调，不直接显示原始背景，仅本地 GPU 处理，不保存或上传。保留系统提示，离开半调或隐藏全部窗口时停止；采集期间本应用不出现在其他录屏中。"
-                                    Style="{StaticResource CaptionTextBlockStyle}"
-                                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                                    TextWrapping="WrapWholeWords" />
-                            </StackPanel>
                         </StackPanel>
                     </Border>
 
@@ -259,14 +246,18 @@
                         </StackPanel>
                     </Border>
 
+                    <TextBlock locui:Localized.Text="常规与窗口行为" Style="{StaticResource GroupHeaderTextStyle}" Margin="0,6,0,0" />
+
                     <controls:OmniSettingsCard
-                        locui:Localized.Title="在首页中展示最近任务"
-                        locui:Localized.Description="开启后将在首页底部显示最近或正在进行的下载任务（默认开启）"
-                        Glyph="&#xE81C;">
-                        <ToggleSwitch
-                            locui:Localized.OffContent="关闭"
-                            locui:Localized.OnContent="开启"
-                            IsOn="{x:Bind Vm.ShowRecentTasksOnHome, Mode=TwoWay}" />
+                        Title="{x:Bind Vm.Loc.LanguageLabel, Mode=OneWay}"
+                        locui:Localized.Description="支持简中、繁中、English 与日本語即时切换"
+                        Glyph="&#xE774;">
+                        <ComboBox x:Name="LanguageCombo" MinWidth="128" SelectionChanged="LanguageCombo_SelectionChanged">
+                            <ComboBoxItem locui:Localized.Content="简体中文" Tag="zh-CN" />
+                            <ComboBoxItem locui:Localized.Content="繁體中文" Tag="zh-TW" />
+                            <ComboBoxItem Content="English" Tag="en" />
+                            <ComboBoxItem locui:Localized.Content="日本語" Tag="ja" />
+                        </ComboBox>
                     </controls:OmniSettingsCard>
 
                     <controls:OmniSettingsCard
@@ -280,61 +271,47 @@
                         </ComboBox>
                     </controls:OmniSettingsCard>
 
-                    <Border Style="{StaticResource OmniCardBorderStyle}">
-                        <StackPanel Spacing="10">
-                            <Grid ColumnSpacing="12">
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="Auto" />
-                                    <ColumnDefinition Width="*" />
-                                    <ColumnDefinition Width="Auto" />
-                                </Grid.ColumnDefinitions>
-                                <FontIcon Grid.Column="0" Glyph="&#xE950;" FontSize="20" VerticalAlignment="Center" />
-                                <StackPanel Grid.Column="1" Spacing="3" VerticalAlignment="Center">
-                                    <controls:WrapPanel HorizontalSpacing="8" VerticalSpacing="4">
-                                        <TextBlock locui:Localized.Text="GPU 硬件加速" Style="{StaticResource BodyTextBlockStyle}" VerticalAlignment="Center" />
-                                        <Border Style="{StaticResource OmniTagBorderStyle}" Padding="8,2" VerticalAlignment="Center">
-                                            <TextBlock Text="{x:Bind Vm.GpuStatusBadge, Mode=OneWay}" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" />
-                                        </Border>
-                                    </controls:WrapPanel>
-                                    <TextBlock
-                                        Text="{x:Bind Vm.GpuStatusSummary, Mode=OneWay}"
-                                        Style="{StaticResource CaptionTextBlockStyle}"
-                                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                                        TextWrapping="WrapWholeWords" />
-                                </StackPanel>
-                                <ToggleSwitch
-                                    Grid.Column="2"
-                                    locui:Localized.OffContent="关闭"
-                                    locui:Localized.OnContent="开启"
-                                    IsOn="{x:Bind Vm.GpuAccelerationEnabled, Mode=TwoWay}"
-                                    VerticalAlignment="Center" />
-                            </Grid>
+                    <controls:OmniSettingsCard
+                        locui:Localized.Title="随 Windows 开机自动启动"
+                        locui:Localized.Description="登录后静默启动桌面客户端并驻留系统托盘，随需呼出标准窗口或小窗模式"
+                        Glyph="&#xE7E8;">
+                        <ToggleSwitch
+                            x:Name="AutoStartToggle"
+                            locui:Localized.OffContent="关闭"
+                            locui:Localized.OnContent="开启"
+                            IsOn="{x:Bind Vm.AutoStartWithWindows, Mode=OneWay}"
+                            Toggled="AutoStartToggle_Toggled" />
+                    </controls:OmniSettingsCard>
 
-                            <controls:WrapPanel
-                                Margin="32,0,0,0"
-                                HorizontalSpacing="8"
-                                VerticalSpacing="6"
-                                locui:Motion.Reveal="{x:Bind Vm.GpuAccelerationEnabled, Mode=OneWay}">
-                                <ComboBox x:Name="GpuVendorCombo" MinWidth="168" SelectionChanged="GpuVendorCombo_SelectionChanged">
-                                    <ComboBoxItem locui:Localized.Content="自动选择 (推荐)" Tag="auto" />
-                                    <ComboBoxItem Content="NVIDIA NVENC" Tag="nvidia" />
-                                    <ComboBoxItem Content="Intel QSV" Tag="intel" />
-                                    <ComboBoxItem Content="AMD AMF" Tag="amd" />
-                                </ComboBox>
-                                <Button locui:Localized.Content="刷新硬件探测" Command="{x:Bind Vm.RefreshGpuStatusCommand}" VerticalAlignment="Center" />
-                            </controls:WrapPanel>
-                        </StackPanel>
-                    </Border>
+                    <controls:OmniSettingsCard
+                        locui:Localized.Title="在首页中展示最近任务"
+                        locui:Localized.Description="开启后将在首页底部显示最近或正在进行的下载任务（默认开启）"
+                        Glyph="&#xE81C;">
+                        <ToggleSwitch
+                            locui:Localized.OffContent="关闭"
+                            locui:Localized.OnContent="开启"
+                            IsOn="{x:Bind Vm.ShowRecentTasksOnHome, Mode=TwoWay}" />
+                    </controls:OmniSettingsCard>
 
-                    <TextBlock locui:Localized.Text="功能设置" Style="{StaticResource GroupHeaderTextStyle}" />
+                    <TextBlock locui:Localized.Text="下载与小窗模式" Style="{StaticResource GroupHeaderTextStyle}" Margin="0,6,0,0" />
 
                     <controls:OmniSettingsCard
                         locui:Localized.Title="下载与存储"
-                        locui:Localized.Description="保存目录与并发任务数"
+                        locui:Localized.Description="管理默认下载目录、按媒体分类存储及最大并发任务数"
                         Glyph="&#xE8B7;"
                         IsClickEnabled="True"
                         Tag="downloads"
                         CardClicked="CategoryCard_Clicked" />
+
+                    <controls:OmniSettingsCard
+                        locui:Localized.Title="小窗设置"
+                        locui:Localized.Description="设置悬浮小窗默认下载类型、画质、编码与输出格式"
+                        Glyph="&#xE8A7;"
+                        IsClickEnabled="True"
+                        Tag="mini"
+                        CardClicked="CategoryCard_Clicked" />
+
+                    <TextBlock locui:Localized.Text="网络、中转与账号" Style="{StaticResource GroupHeaderTextStyle}" Margin="0,6,0,0" />
 
                     <controls:OmniSettingsCard
                         locui:Localized.Title="网络代理"
@@ -360,9 +337,11 @@
                         Tag="accounts"
                         CardClicked="CategoryCard_Clicked" />
 
+                    <TextBlock locui:Localized.Text="引擎、性能与关于" Style="{StaticResource GroupHeaderTextStyle}" Margin="0,6,0,0" />
+
                     <controls:OmniSettingsCard
-                        locui:Localized.Title="组件管理"
-                        locui:Localized.Description="管理核心与可选扩展组件启用状态，查看服务连接与自定义组件接入"
+                        locui:Localized.Title="引擎、硬件与更新"
+                        locui:Localized.Description="GPU 硬件加速、应用与引擎自动更新、核心组件启用状态与诊断"
                         Glyph="&#xE896;"
                         IsClickEnabled="True"
                         Tag="engine"
@@ -377,8 +356,9 @@
                         CardClicked="CategoryCard_Clicked" />
                 </StackPanel>
 
-                <!-- 1. 二级：下载与存储 -->
-                <StackPanel x:Name="PanelDownloads" Spacing="10" Visibility="Collapsed">
+                <!-- 1. 二级：下载与存储（按需加载） -->
+                <StackPanel x:Name="PanelDownloads" x:Load="False" Spacing="10" Visibility="Collapsed">
+                    <TextBlock locui:Localized.Text="存储路径与分类" Style="{StaticResource GroupHeaderTextStyle}" />
                     <controls:OmniSettingsCard
                         locui:Localized.Title="下载保存目录"
                         Description="{x:Bind Vm.DownloadDir, Mode=OneWay}"
@@ -454,6 +434,7 @@
                         </StackPanel>
                     </Border>
 
+                    <TextBlock locui:Localized.Text="任务调度" Style="{StaticResource GroupHeaderTextStyle}" Margin="0,6,0,0" />
                     <controls:OmniSettingsCard
                         locui:Localized.Title="最大同时下载任务数"
                         locui:Localized.Description="并发越高占用网络带宽越多（建议 2~5）"
@@ -470,8 +451,8 @@
 
                 </StackPanel>
 
-                <!-- 2. 二级：网络代理 -->
-                <StackPanel x:Name="PanelNetwork" Spacing="10" Visibility="Collapsed">
+                <!-- 2. 二级：网络代理（按需加载） -->
+                <StackPanel x:Name="PanelNetwork" x:Load="False" Spacing="10" Visibility="Collapsed">
                     <Border Style="{StaticResource OmniCardBorderStyle}">
                         <StackPanel Spacing="12">
                             <TextBlock locui:Localized.Text="网络代理设置 (Proxy)" Style="{StaticResource BodyStrongTextBlockStyle}" />
@@ -498,8 +479,8 @@
                     </Border>
                 </StackPanel>
 
-                <!-- 3. 二级：中转站 -->
-                <StackPanel x:Name="PanelRelay" Spacing="12" Visibility="Collapsed">
+                <!-- 3. 二级：中转站（按需加载） -->
+                <StackPanel x:Name="PanelRelay" x:Load="False" Spacing="12" Visibility="Collapsed">
                     <controls:WrapPanel HorizontalSpacing="10" VerticalSpacing="8">
                         <TextBlock Text="{x:Bind Vm.RelaySectionTitle, Mode=OneWay}" Style="{StaticResource GroupHeaderTextStyle}" VerticalAlignment="Center" />
                         <Button
@@ -542,8 +523,9 @@
                     </ItemsRepeater>
                 </StackPanel>
 
-                <!-- 4. 二级：账号与 Cookie -->
-                <StackPanel x:Name="PanelAccounts" Spacing="12" Visibility="Collapsed">
+                <!-- 4. 二级：账号与 Cookie（按需加载） -->
+                <StackPanel x:Name="PanelAccounts" x:Load="False" Spacing="10" Visibility="Collapsed">
+                    <TextBlock locui:Localized.Text="多平台 Cookie 会话隔离" Style="{StaticResource GroupHeaderTextStyle}" />
                     <Border Style="{StaticResource OmniCardBorderStyle}">
                         <StackPanel Spacing="12">
                             <controls:WrapPanel HorizontalSpacing="8" VerticalSpacing="6">
@@ -587,6 +569,7 @@
                     </Border>
 
                     <!-- 哔哩哔哩账号登录与快速凭证区 -->
+                    <TextBlock locui:Localized.Text="哔哩哔哩账号登录与高画质" Style="{StaticResource GroupHeaderTextStyle}" Margin="0,6,0,0" />
                     <Border Style="{StaticResource OmniCardBorderStyle}">
                         <StackPanel Spacing="10">
                             <StackPanel Spacing="4">
@@ -633,8 +616,142 @@
                     </Border>
                 </StackPanel>
 
-                <!-- 5. 二级：组件管理 -->
-                <StackPanel x:Name="PanelEngine" Spacing="10" Visibility="Collapsed">
+                <!-- 5. 二级：引擎、硬件与更新（按需加载） -->
+                <StackPanel x:Name="PanelEngine" x:Load="False" Spacing="10" Visibility="Collapsed">
+                    <TextBlock locui:Localized.Text="运行状态与硬件加速" Style="{StaticResource GroupHeaderTextStyle}" />
+
+                    <controls:OmniSettingsCard
+                        locui:Localized.Title="核心下载引擎运行状态"
+                        Description="{x:Bind Vm.EngineStatusSummary, Mode=OneWay}"
+                        Glyph="&#xE950;">
+                        <Border Style="{StaticResource OmniTagBorderStyle}">
+                            <TextBlock Text="{x:Bind Vm.EngineReadyBadge, Mode=OneWay}" Style="{StaticResource CaptionTextBlockStyle}" />
+                        </Border>
+                    </controls:OmniSettingsCard>
+
+                    <Border Style="{StaticResource OmniCardBorderStyle}">
+                        <StackPanel Spacing="10">
+                            <Grid ColumnSpacing="12">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <FontIcon Grid.Column="0" Glyph="&#xE950;" FontSize="20" VerticalAlignment="Center" />
+                                <StackPanel Grid.Column="1" Spacing="3" VerticalAlignment="Center">
+                                    <controls:WrapPanel HorizontalSpacing="8" VerticalSpacing="4">
+                                        <TextBlock locui:Localized.Text="GPU 硬件加速" Style="{StaticResource BodyTextBlockStyle}" VerticalAlignment="Center" />
+                                        <Border Style="{StaticResource OmniTagBorderStyle}" Padding="8,2" VerticalAlignment="Center">
+                                            <TextBlock Text="{x:Bind Vm.GpuStatusBadge, Mode=OneWay}" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" />
+                                        </Border>
+                                    </controls:WrapPanel>
+                                    <TextBlock
+                                        Text="{x:Bind Vm.GpuStatusSummary, Mode=OneWay}"
+                                        Style="{StaticResource CaptionTextBlockStyle}"
+                                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                        TextWrapping="WrapWholeWords" />
+                                </StackPanel>
+                                <ToggleSwitch
+                                    Grid.Column="2"
+                                    locui:Localized.OffContent="关闭"
+                                    locui:Localized.OnContent="开启"
+                                    IsOn="{x:Bind Vm.GpuAccelerationEnabled, Mode=TwoWay}"
+                                    VerticalAlignment="Center" />
+                            </Grid>
+
+                            <controls:WrapPanel
+                                Margin="32,0,0,0"
+                                HorizontalSpacing="8"
+                                VerticalSpacing="6"
+                                locui:Motion.Reveal="{x:Bind Vm.GpuAccelerationEnabled, Mode=OneWay}">
+                                <ComboBox x:Name="GpuVendorCombo" MinWidth="168" SelectionChanged="GpuVendorCombo_SelectionChanged">
+                                    <ComboBoxItem locui:Localized.Content="自动选择 (推荐)" Tag="auto" />
+                                    <ComboBoxItem Content="NVIDIA NVENC" Tag="nvidia" />
+                                    <ComboBoxItem Content="Intel QSV" Tag="intel" />
+                                    <ComboBoxItem Content="AMD AMF" Tag="amd" />
+                                </ComboBox>
+                                <Button locui:Localized.Content="刷新硬件探测" Command="{x:Bind Vm.RefreshGpuStatusCommand}" VerticalAlignment="Center" />
+                            </controls:WrapPanel>
+                        </StackPanel>
+                    </Border>
+
+                    <TextBlock locui:Localized.Text="应用与引擎更新" Style="{StaticResource GroupHeaderTextStyle}" Margin="0,6,0,0" />
+
+                    <controls:OmniSettingsCard
+                        locui:Localized.Title="启动时自动检测并下载应用更新"
+                        locui:Localized.Description="定期检测 GitHub Releases 新版本并在后台校验下载，确认空闲后重启替换"
+                        Glyph="&#xE896;">
+                        <ToggleSwitch
+                            x:Name="AutoCheckUpdatesToggle"
+                            locui:Localized.OffContent="关闭"
+                            locui:Localized.OnContent="开启"
+                            IsOn="{x:Bind Vm.AutoCheckAppUpdates, Mode=TwoWay}" />
+                    </controls:OmniSettingsCard>
+
+                    <controls:OmniSettingsCard
+                        locui:Localized.Title="自动更新下载引擎 (yt-dlp)"
+                        locui:Localized.Description="空闲时自动检出新版解析引擎并校验覆盖升级，下载进行中自动延后重启"
+                        Glyph="&#xE777;">
+                        <ToggleSwitch
+                            x:Name="AutoUpdateEngineToggle"
+                            locui:Localized.OffContent="关闭"
+                            locui:Localized.OnContent="开启"
+                            IsOn="{x:Bind Vm.AutoUpdateEngine, Mode=TwoWay}" />
+                    </controls:OmniSettingsCard>
+
+                    <Border Style="{StaticResource OmniCardBorderStyle}">
+                        <StackPanel Spacing="8">
+                            <TextBlock locui:Localized.Text="核心引擎维护与版本更新" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                            <TextBlock
+                                Text="{x:Bind Vm.EngineUpdateStatusText, Mode=OneWay}"
+                                Visibility="{x:Bind Vm.EngineUpdateStatusText, Mode=OneWay, Converter={StaticResource StrToVis}}"
+                                Style="{StaticResource CaptionTextBlockStyle}"
+                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                TextWrapping="WrapWholeWords" />
+                            <TextBlock
+                                Text="{x:Bind Vm.UpdateStatusText, Mode=OneWay}"
+                                Visibility="{x:Bind Vm.UpdateStatusText, Mode=OneWay, Converter={StaticResource StrToVis}}"
+                                Style="{StaticResource CaptionTextBlockStyle}"
+                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                TextWrapping="WrapWholeWords" />
+                            <ProgressBar
+                                Minimum="0"
+                                Maximum="100"
+                                Value="{x:Bind Vm.AppUpdateDownloadProgress, Mode=OneWay}"
+                                locui:Motion.Reveal="{x:Bind Vm.IsDownloadingAppUpdate, Mode=OneWay}" />
+                            <controls:WrapPanel HorizontalSpacing="8" VerticalSpacing="8">
+                                <Button locui:Localized.Content="重新启动核心引擎" Style="{StaticResource AccentButtonStyle}" locui:Motion.PressFeedback="True" Command="{x:Bind Vm.ReconnectCoreEngineCommand}" />
+                                <Button locui:Localized.Content="探测引擎组件状态" Command="{x:Bind Vm.CheckEngineDiagnosticsCommand}" />
+                                <Button locui:Localized.Content="更新下载引擎" Command="{x:Bind Vm.CheckAndUpdateEngineCommand}" />
+                                <Button
+                                    locui:Localized.Content="恢复内置引擎"
+                                    locui:Motion.Reveal="{x:Bind Vm.HasEngineOverride, Mode=OneWay}"
+                                    Command="{x:Bind Vm.RollbackEngineUpdateCommand}" />
+                                <Button locui:Localized.Content="检查应用更新" Command="{x:Bind Vm.CheckUpdateCommand}" />
+                                <Button
+                                    locui:Localized.Content="下载更新包"
+                                    Style="{StaticResource AccentButtonStyle}"
+                                    locui:Motion.Reveal="{x:Bind Vm.CanDownloadAppUpdate, Mode=OneWay}"
+                                    Command="{x:Bind Vm.DownloadAndStageUpdateCommand}" />
+                                <Button
+                                    locui:Localized.Content="取消下载"
+                                    locui:Motion.Reveal="{x:Bind Vm.IsDownloadingAppUpdate, Mode=OneWay}"
+                                    Command="{x:Bind Vm.CancelAppUpdateDownloadCommand}" />
+                                <Button
+                                    locui:Localized.Content="立即重启安装更新"
+                                    Style="{StaticResource AccentButtonStyle}"
+                                    locui:Motion.Reveal="{x:Bind Vm.HasStagedAppUpdate, Mode=OneWay}"
+                                    Command="{x:Bind Vm.ApplyDownloadedAppUpdateCommand}" />
+                                <Button
+                                    locui:Localized.Content="打开发布页"
+                                    locui:Motion.Reveal="{x:Bind Vm.HasUpdateUrl, Mode=OneWay}"
+                                    Command="{x:Bind Vm.OpenUpdateDownloadUrlCommand}" />
+                            </controls:WrapPanel>
+                        </StackPanel>
+                    </Border>
+
+                    <TextBlock locui:Localized.Text="核心与扩展组件清单" Style="{StaticResource GroupHeaderTextStyle}" Margin="0,6,0,0" />
+
                     <Border Style="{StaticResource OmniCardBorderStyle}">
                         <StackPanel Spacing="12">
                             <Grid ColumnSpacing="10">
@@ -704,7 +821,7 @@
                                                         Visibility="{x:Bind IsCustom, Mode=OneWay, Converter={StaticResource BoolToVis}}"
                                                         Tag="{x:Bind Id, Mode=OneWay}"
                                                         Click="RemoveCustomComponentBtn_Click">
-                                                        <FontIcon Glyph="&#xE74D;" FontSize="12" />
+                                                        <locui:SemanticTrashIcon IconSize="12" />
                                                     </Button>
                                                     <CheckBox
                                                         MinWidth="0"
@@ -723,101 +840,157 @@
                             </ItemsRepeater>
                         </StackPanel>
                     </Border>
-
-                    <controls:OmniSettingsCard
-                        locui:Localized.Title="随 Windows 开机自动启动"
-                        locui:Localized.Description="登录后静默启动桌面客户端并驻留系统托盘，随需呼出标准窗口或小窗模式"
-                        Glyph="&#xE7E8;">
-                        <ToggleSwitch
-                            x:Name="AutoStartToggle"
-                            locui:Localized.OffContent="关闭"
-                            locui:Localized.OnContent="开启"
-                            IsOn="{x:Bind Vm.AutoStartWithWindows, Mode=OneWay}"
-                            Toggled="AutoStartToggle_Toggled" />
-                    </controls:OmniSettingsCard>
-                    <controls:OmniSettingsCard
-                        locui:Localized.Title="启动时自动检测并下载应用更新"
-                        locui:Localized.Description="定期检测 GitHub Releases 新版本并在后台校验下载，确认空闲后重启替换"
-                        Glyph="&#xE896;">
-                        <ToggleSwitch
-                            x:Name="AutoCheckUpdatesToggle"
-                            locui:Localized.OffContent="关闭"
-                            locui:Localized.OnContent="开启"
-                            IsOn="{x:Bind Vm.AutoCheckAppUpdates, Mode=TwoWay}" />
-                    </controls:OmniSettingsCard>
-                    <controls:OmniSettingsCard
-                        locui:Localized.Title="自动更新下载引擎 (yt-dlp)"
-                        locui:Localized.Description="空闲时自动检出新版解析引擎并校验覆盖升级，下载进行中自动延后重启"
-                        Glyph="&#xE777;">
-                        <ToggleSwitch
-                            x:Name="AutoUpdateEngineToggle"
-                            locui:Localized.OffContent="关闭"
-                            locui:Localized.OnContent="开启"
-                            IsOn="{x:Bind Vm.AutoUpdateEngine, Mode=TwoWay}" />
-                    </controls:OmniSettingsCard>
-                    <controls:OmniSettingsCard
-                        locui:Localized.Title="核心下载引擎运行状态"
-                        Description="{x:Bind Vm.EngineStatusSummary, Mode=OneWay}"
-                        Glyph="&#xE950;">
-                        <Border Style="{StaticResource OmniTagBorderStyle}">
-                            <TextBlock Text="{x:Bind Vm.EngineReadyBadge, Mode=OneWay}" Style="{StaticResource CaptionTextBlockStyle}" />
-                        </Border>
-                    </controls:OmniSettingsCard>
-
-                    <Border Style="{StaticResource OmniCardBorderStyle}">
-                        <StackPanel Spacing="8">
-                            <TextBlock locui:Localized.Text="核心引擎维护与版本更新" Style="{StaticResource BodyStrongTextBlockStyle}" />
-                            <TextBlock
-                                Text="{x:Bind Vm.EngineUpdateStatusText, Mode=OneWay}"
-                                Visibility="{x:Bind Vm.EngineUpdateStatusText, Mode=OneWay, Converter={StaticResource StrToVis}}"
-                                Style="{StaticResource CaptionTextBlockStyle}"
-                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                                TextWrapping="WrapWholeWords" />
-                            <TextBlock
-                                Text="{x:Bind Vm.UpdateStatusText, Mode=OneWay}"
-                                Visibility="{x:Bind Vm.UpdateStatusText, Mode=OneWay, Converter={StaticResource StrToVis}}"
-                                Style="{StaticResource CaptionTextBlockStyle}"
-                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                                TextWrapping="WrapWholeWords" />
-                            <ProgressBar
-                                Minimum="0"
-                                Maximum="100"
-                                Value="{x:Bind Vm.AppUpdateDownloadProgress, Mode=OneWay}"
-                                locui:Motion.Reveal="{x:Bind Vm.IsDownloadingAppUpdate, Mode=OneWay}" />
-                            <controls:WrapPanel HorizontalSpacing="8" VerticalSpacing="8">
-                                <Button locui:Localized.Content="重新启动核心引擎" Style="{StaticResource AccentButtonStyle}" locui:Motion.PressFeedback="True" Command="{x:Bind Vm.ReconnectCoreEngineCommand}" />
-                                <Button locui:Localized.Content="探测引擎组件状态" Command="{x:Bind Vm.CheckEngineDiagnosticsCommand}" />
-                                <Button locui:Localized.Content="更新下载引擎" Command="{x:Bind Vm.CheckAndUpdateEngineCommand}" />
-                                <Button
-                                    locui:Localized.Content="恢复内置引擎"
-                                    locui:Motion.Reveal="{x:Bind Vm.HasEngineOverride, Mode=OneWay}"
-                                    Command="{x:Bind Vm.RollbackEngineUpdateCommand}" />
-                                <Button locui:Localized.Content="检查应用更新" Command="{x:Bind Vm.CheckUpdateCommand}" />
-                                <Button
-                                    locui:Localized.Content="下载更新包"
-                                    Style="{StaticResource AccentButtonStyle}"
-                                    locui:Motion.Reveal="{x:Bind Vm.CanDownloadAppUpdate, Mode=OneWay}"
-                                    Command="{x:Bind Vm.DownloadAndStageUpdateCommand}" />
-                                <Button
-                                    locui:Localized.Content="取消下载"
-                                    locui:Motion.Reveal="{x:Bind Vm.IsDownloadingAppUpdate, Mode=OneWay}"
-                                    Command="{x:Bind Vm.CancelAppUpdateDownloadCommand}" />
-                                <Button
-                                    locui:Localized.Content="立即重启安装更新"
-                                    Style="{StaticResource AccentButtonStyle}"
-                                    locui:Motion.Reveal="{x:Bind Vm.HasStagedAppUpdate, Mode=OneWay}"
-                                    Command="{x:Bind Vm.ApplyDownloadedAppUpdateCommand}" />
-                                <Button
-                                    locui:Localized.Content="打开发布页"
-                                    locui:Motion.Reveal="{x:Bind Vm.HasUpdateUrl, Mode=OneWay}"
-                                    Command="{x:Bind Vm.OpenUpdateDownloadUrlCommand}" />
-                            </controls:WrapPanel>
-                        </StackPanel>
-                    </Border>
                 </StackPanel>
 
-                <!-- 6. 二级：关于 -->
-                <StackPanel x:Name="PanelAbout" Spacing="12" Visibility="Collapsed">
+                <!-- 5.5 二级：小窗设置（按需加载） -->
+                <StackPanel x:Name="PanelMini" x:Load="False" Spacing="10" Visibility="Collapsed">
+                    <TextBlock locui:Localized.Text="小窗默认下载预设" Style="{StaticResource GroupHeaderTextStyle}" />
+                    <Border Style="{StaticResource OmniCoreCardBorderStyle}">
+                        <Grid ColumnSpacing="12">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <StackPanel Grid.Column="0" Spacing="4" VerticalAlignment="Center">
+                                <TextBlock locui:Localized.Text="当前小窗下载配置" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                                <TextBlock
+                                    Text="{x:Bind Vm.MiniVm.BottomInfoLine, Mode=OneWay}"
+                                    Style="{StaticResource CaptionTextBlockStyle}"
+                                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                    TextTrimming="CharacterEllipsis" />
+                            </StackPanel>
+                            <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                                <Button
+                                    locui:Localized.Content="打开小窗"
+                                    Command="{x:Bind Vm.OpenMiniWindowCommand}" />
+                                <Button
+                                    locui:Localized.Content="恢复默认"
+                                    Command="{x:Bind Vm.MiniVm.ResetDefaultPreferencesCommand}" />
+                            </StackPanel>
+                        </Grid>
+                    </Border>
+
+                    <controls:OmniSettingsCard
+                        locui:Localized.Title="下载类型"
+                        locui:Localized.Description="设置悬浮小窗提交任务时的默认媒体类型"
+                        Glyph="&#xE896;">
+                        <ComboBox
+                            x:Name="MiniSettingsDownloadTypeCombo"
+                            MinWidth="188"
+                            SelectionChanged="MiniSettingsDownloadTypeCombo_SelectionChanged">
+                            <ComboBoxItem locui:Localized.Content="音视频合并 (默认)" Tag="VIDEO_WITH_AUDIO" />
+                            <ComboBoxItem locui:Localized.Content="仅纯画面视频" Tag="VIDEO_ONLY" />
+                            <ComboBoxItem locui:Localized.Content="提取纯音频" Tag="AUDIO_ONLY" />
+                            <ComboBoxItem locui:Localized.Content="高清原图" Tag="IMAGE" />
+                            <ComboBoxItem locui:Localized.Content="图文打包 (ZIP)" Tag="IMAGE_ZIP" />
+                            <ComboBoxItem locui:Localized.Content="动图 (GIF)" Tag="GIF" />
+                            <ComboBoxItem locui:Localized.Content="保存高清封面" Tag="COVER" />
+                        </ComboBox>
+                    </controls:OmniSettingsCard>
+
+                    <Border Style="{StaticResource OmniCardBorderStyle}" Visibility="{x:Bind Vm.MiniVm.ShowVideoQualityOptions, Mode=OneWay}">
+                        <StackPanel Spacing="12">
+                            <ComboBox
+                                x:Name="MiniSettingsResolutionCombo"
+                                HorizontalAlignment="Stretch"
+                                locui:Localized.Header="画质上限"
+                                SelectionChanged="MiniSettingsResolutionCombo_SelectionChanged">
+                                <ComboBoxItem locui:Localized.Content="最高可用画质" Tag="0" />
+                                <ComboBoxItem locui:Localized.Content="4K 超清 (2160p)" Tag="2160" />
+                                <ComboBoxItem locui:Localized.Content="2K 超清 (1440p)" Tag="1440" />
+                                <ComboBoxItem locui:Localized.Content="1080p 全高清" Tag="1080" />
+                                <ComboBoxItem locui:Localized.Content="720p 高清" Tag="720" />
+                                <ComboBoxItem locui:Localized.Content="480p 标清" Tag="480" />
+                            </ComboBox>
+
+                            <Grid ColumnSpacing="10">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <ComboBox
+                                    x:Name="MiniSettingsCodecCombo"
+                                    Grid.Column="0"
+                                    HorizontalAlignment="Stretch"
+                                    locui:Localized.Header="视频编码"
+                                    SelectionChanged="MiniSettingsCodecCombo_SelectionChanged">
+                                    <ComboBoxItem locui:Localized.Content="自动最佳" Tag="auto" />
+                                    <ComboBoxItem Content="H.264 (AVC)" Tag="avc1" />
+                                    <ComboBoxItem Content="H.265 (HEVC)" Tag="hev1" />
+                                    <ComboBoxItem Content="AV1" Tag="av01" />
+                                    <ComboBoxItem Content="VP9" Tag="vp9" />
+                                </ComboBox>
+                                <ComboBox
+                                    x:Name="MiniSettingsContainerCombo"
+                                    Grid.Column="1"
+                                    HorizontalAlignment="Stretch"
+                                    locui:Localized.Header="输出容器"
+                                    SelectionChanged="MiniSettingsContainerCombo_SelectionChanged">
+                                    <ComboBoxItem Content="MP4" Tag="mp4" />
+                                    <ComboBoxItem Content="MKV" Tag="mkv" />
+                                    <ComboBoxItem Content="WebM" Tag="webm" />
+                                    <ComboBoxItem Content="MOV" Tag="mov" />
+                                </ComboBox>
+                            </Grid>
+
+                            <Grid ColumnSpacing="10">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <ComboBox
+                                    x:Name="MiniSettingsDynamicRangeCombo"
+                                    Grid.Column="0"
+                                    HorizontalAlignment="Stretch"
+                                    locui:Localized.Header="动态范围"
+                                    SelectionChanged="MiniSettingsDynamicRangeCombo_SelectionChanged">
+                                    <ComboBoxItem locui:Localized.Content="自动" Tag="auto" />
+                                    <ComboBoxItem locui:Localized.Content="HDR 优先" Tag="HDR" />
+                                    <ComboBoxItem locui:Localized.Content="SDR 兼容" Tag="SDR" />
+                                </ComboBox>
+                                <ComboBox
+                                    x:Name="MiniSettingsFallbackCombo"
+                                    Grid.Column="1"
+                                    HorizontalAlignment="Stretch"
+                                    locui:Localized.Header="回退策略"
+                                    SelectionChanged="MiniSettingsFallbackCombo_SelectionChanged">
+                                    <ComboBoxItem locui:Localized.Content="向下兼容" Tag="lower" />
+                                    <ComboBoxItem locui:Localized.Content="严格匹配" Tag="exact" />
+                                </ComboBox>
+                            </Grid>
+                        </StackPanel>
+                    </Border>
+
+                    <controls:OmniSettingsCard
+                        locui:Localized.Title="音频格式"
+                        locui:Localized.Description="仅提取纯音频时的目标封装格式"
+                        Glyph="&#xE8D6;"
+                        Visibility="{x:Bind Vm.MiniVm.ShowAudioFormatOptions, Mode=OneWay}">
+                        <ComboBox
+                            x:Name="MiniSettingsAudioFormatCombo"
+                            MinWidth="168"
+                            SelectionChanged="MiniSettingsAudioFormatCombo_SelectionChanged">
+                            <ComboBoxItem Content="MP3" Tag="mp3" />
+                            <ComboBoxItem Content="M4A" Tag="m4a" />
+                            <ComboBoxItem locui:Localized.Content="FLAC (无损)" Tag="flac" />
+                            <ComboBoxItem Content="OPUS" Tag="opus" />
+                        </ComboBox>
+                    </controls:OmniSettingsCard>
+
+                    <TextBlock locui:Localized.Text="规则联动" Style="{StaticResource GroupHeaderTextStyle}" Margin="0,6,0,0" />
+                    <controls:OmniSettingsCard
+                        locui:Localized.Title="优先匹配下载规则"
+                        locui:Localized.Description="命中已启用规则时优先按规则下载，关闭时直接按上方参数下载"
+                        Glyph="&#xE71C;">
+                        <ToggleSwitch
+                            locui:Localized.OffContent="关闭"
+                            locui:Localized.OnContent="开启"
+                            IsOn="{x:Bind Vm.MiniVm.UseRulesIfMatched, Mode=TwoWay}" />
+                    </controls:OmniSettingsCard>
+                </StackPanel>
+
+                <!-- 6. 二级：关于（按需加载） -->
+                <StackPanel x:Name="PanelAbout" x:Load="False" Spacing="12" Visibility="Collapsed">
                     <Border Style="{StaticResource OmniCoreCardBorderStyle}">
                         <StackPanel Spacing="10">
                             <StackPanel Orientation="Horizontal" Spacing="10">

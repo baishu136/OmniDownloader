@@ -21,6 +21,7 @@ public sealed partial class BrowserAssistWindow : Window
     private string _initialUrl;
     private bool _isClosed;
     private bool? _isNarrowToolbar;
+    private Microsoft.Web.WebView2.Core.CoreWebView2? _boundCore;
 
     public BrowserAssistWindow(AppServices services, string initialUrl)
     {
@@ -40,17 +41,19 @@ public sealed partial class BrowserAssistWindow : Window
         NativeShellHelper.AttachAntiFlickerGuard(WindowNative.GetWindowHandle(this));
         ApplyTheme();
 
-        RootGrid.ActualThemeChanged += (_, _) =>
-        {
-            if (ThemeAppearanceLogic.ShouldReapplyOnActualThemeChanged(_services.LocalState.Current.Theme))
-            {
-                ApplyTheme();
-            }
-        };
+        RootGrid.ActualThemeChanged += RootGrid_ActualThemeChanged;
         _services.MainVm.ThemeAppearanceChanged += OnThemeChanged;
 
         AddressBox.Text = _initialUrl;
         _ = InitWebViewAsync();
+    }
+
+    private void RootGrid_ActualThemeChanged(FrameworkElement sender, object args)
+    {
+        if (!_isClosed && ThemeAppearanceLogic.ShouldReapplyOnActualThemeChanged(_services.LocalState.Current.Theme))
+        {
+            ApplyTheme();
+        }
     }
 
     private void OnThemeChanged(object? sender, (string Theme, bool PureBlack) e)
@@ -101,9 +104,52 @@ public sealed partial class BrowserAssistWindow : Window
     private void BrowserAssistWindow_Closed(object sender, WindowEventArgs args)
     {
         _isClosed = true;
+        Closed -= BrowserAssistWindow_Closed;
+        RootGrid.ActualThemeChanged -= RootGrid_ActualThemeChanged;
         _services.Loc.LanguageChanged -= OnLanguageChanged;
         _services.MainVm.ThemeAppearanceChanged -= OnThemeChanged;
+        AssistWebView.NavigationCompleted -= AssistWebView_NavigationCompleted;
+        if (_boundCore is { } core)
+        {
+            try { core.DownloadStarting -= Core_DownloadStarting; } catch { }
+            _boundCore = null;
+        }
         try { AssistWebView.Close(); } catch { }
+    }
+
+    private void Core_DownloadStarting(Microsoft.Web.WebView2.Core.CoreWebView2 coreSender, Microsoft.Web.WebView2.Core.CoreWebView2DownloadStartingEventArgs dlArgs)
+    {
+        if (_isClosed) return;
+        // 客户端内置浏览器严禁落入 Edge 浏览器默认下载记录，全部拦截转由本地任务引擎直存
+        dlArgs.Cancel = true;
+        dlArgs.Handled = true;
+        var dlUri = dlArgs.DownloadOperation?.Uri;
+        if (!string.IsNullOrWhiteSpace(dlUri) &&
+            Uri.TryCreate(dlUri, UriKind.Absolute, out var parsed) &&
+            (parsed.Scheme == Uri.UriSchemeHttp || parsed.Scheme == Uri.UriSchemeHttps))
+        {
+            var candidate = new BrowserAssistCandidate
+            {
+                Url = dlUri,
+                Title = Path.GetFileNameWithoutExtension(dlArgs.ResultFilePath ?? string.Empty),
+                SourcePage = coreSender.Source ?? AssistWebView.Source?.ToString() ?? string.Empty
+            };
+            _dispatcher.TryEnqueue(() =>
+            {
+                if (!_isClosed)
+                {
+                    _ = _services.MainVm.HomeVm.ConfirmAndDownloadAssistVideoAsync(candidate);
+                }
+            });
+        }
+    }
+
+    private void AssistWebView_NavigationCompleted(WebView2 sender, Microsoft.Web.WebView2.Core.CoreWebView2NavigationCompletedEventArgs args)
+    {
+        if (!_isClosed)
+        {
+            AddressBox.Text = AssistWebView.Source?.ToString() ?? _initialUrl;
+        }
     }
 
     private static string NormalizeUrl(string raw)
@@ -124,38 +170,9 @@ public sealed partial class BrowserAssistWindow : Window
         {
             await WebViewEnvironmentHelper.EnsureInitializedAsync(AssistWebView, _services);
             if (_isClosed || AssistWebView.CoreWebView2 is null) return;
-            AssistWebView.CoreWebView2.DownloadStarting += (coreSender, dlArgs) =>
-            {
-                // 客户端内置浏览器严禁落入 Edge 浏览器默认下载记录，全部拦截转由本地任务引擎直存
-                dlArgs.Cancel = true;
-                dlArgs.Handled = true;
-                var dlUri = dlArgs.DownloadOperation?.Uri;
-                if (!string.IsNullOrWhiteSpace(dlUri) &&
-                    Uri.TryCreate(dlUri, UriKind.Absolute, out var parsed) &&
-                    (parsed.Scheme == Uri.UriSchemeHttp || parsed.Scheme == Uri.UriSchemeHttps))
-                {
-                    var candidate = new BrowserAssistCandidate
-                    {
-                        Url = dlUri,
-                        Title = Path.GetFileNameWithoutExtension(dlArgs.ResultFilePath ?? string.Empty),
-                        SourcePage = coreSender.Source ?? AssistWebView.Source?.ToString() ?? string.Empty
-                    };
-                    _dispatcher.TryEnqueue(() =>
-                    {
-                        if (!_isClosed)
-                        {
-                            _ = _services.MainVm.HomeVm.ConfirmAndDownloadAssistVideoAsync(candidate);
-                        }
-                    });
-                }
-            };
-            AssistWebView.NavigationCompleted += (_, _) =>
-            {
-                if (!_isClosed)
-                {
-                    AddressBox.Text = AssistWebView.Source?.ToString() ?? _initialUrl;
-                }
-            };
+            _boundCore = AssistWebView.CoreWebView2;
+            _boundCore.DownloadStarting += Core_DownloadStarting;
+            AssistWebView.NavigationCompleted += AssistWebView_NavigationCompleted;
             AssistWebView.Source = new Uri(_initialUrl);
         }
         catch (Exception ex)

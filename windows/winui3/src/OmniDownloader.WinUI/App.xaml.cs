@@ -62,7 +62,26 @@ public partial class App : Application
     protected override void OnLaunched(LaunchActivatedEventArgs args)
     {
         Motion.Initialize(Microsoft.UI.Dispatching.DispatcherQueue.GetForCurrentThread());
+        Motion.SetUserQualityLevel(Core.Services.MotionProfile.NormalizeQualityLevel(AppServices.Current.LocalState.Current.MotionLevel));
 #if PERFORMANCE_PROBE
+        var benchmarkQaOutput = Environment.GetEnvironmentVariable("OMNI_BENCHMARK_QA_OUTPUT");
+        if (!string.IsNullOrWhiteSpace(benchmarkQaOutput))
+        {
+            Diagnostics.LivingMotionBenchmarkProbe.Start(benchmarkQaOutput);
+            return;
+        }
+        var navigationMiniQaOutput = Environment.GetEnvironmentVariable("OMNI_NAV_MINI_QA_OUTPUT");
+        if (!string.IsNullOrWhiteSpace(navigationMiniQaOutput))
+        {
+            Diagnostics.NavigationMiniProbe.Start(navigationMiniQaOutput);
+            return;
+        }
+        var tasksQaOutput = Environment.GetEnvironmentVariable("OMNI_TASKS_QA_OUTPUT");
+        if (!string.IsNullOrWhiteSpace(tasksQaOutput))
+        {
+            Diagnostics.TasksStabilityProbe.Start(tasksQaOutput);
+            return;
+        }
         var dragProbeOutput = Environment.GetEnvironmentVariable("OMNI_DRAG_PROBE_OUTPUT");
         if (!string.IsNullOrWhiteSpace(dragProbeOutput))
         {
