@@ -88,7 +88,14 @@ internal static class PerformanceProbe
             Results.Add(new { kind = "ui-models", count, unchanged, burst, home, statusTransitions, dispatcherAccess = _window!.DispatcherQueue.HasThreadAccess });
         }
         VerifyModelBehavior();
-        await VerifySseAsync(main);
+        try
+        {
+            AppServices.Current.ApiClient.UpdateBaseUrl("http://127.0.0.1:1");
+            await VerifySseAsync(main);
+        }
+        finally
+        {
+        }
         await MeasureImagesAsync();
         // Actual production XAML page, verified separately from view-model timings.
         main.TasksVm.UpdateFromTasks(new[] { Item(0), Item(1, "COMPLETED"), new DownloadTask { Id = "episode-1", Title = "Collection episode", CollectionId = "collection", CollectionTitle = "Collection", Status = "WAITING_FOR_AUTH" } });
@@ -178,7 +185,9 @@ internal static class PerformanceProbe
         main.TasksVm.UpdateFromTasks(Array.Empty<DownloadTask>());
         await Task.Delay(160);
         var noResurrection = main.TasksVm.VisibleEntries.Count == 0;
-        Results.Add(new { kind = "sse", taskIds = 60, deliveredLatest = delivered, restoredLatest = restored, noResurrection, hiddenPropertyChanges });
+        var ssePassed = delivered == 60 && restored == 60 && noResurrection && hiddenPropertyChanges == 0;
+        Results.Add(new { kind = "sse", taskIds = 60, deliveredLatest = delivered, restoredLatest = restored, noResurrection, hiddenPropertyChanges, passed = ssePassed });
+        if (!ssePassed) throw new InvalidOperationException($"SSE verification failed: delivered={delivered}, restored={restored}, noResurrection={noResurrection}, hiddenChanges={hiddenPropertyChanges}");
     }
 
     private static int CountInflight() => (int)typeof(NativeShellHelper).GetField("InflightImageDownloads", PrivateStatic)!.GetValue(null)!.GetType().GetProperty("Count")!.GetValue(typeof(NativeShellHelper).GetField("InflightImageDownloads", PrivateStatic)!.GetValue(null))!;
@@ -235,15 +244,27 @@ internal static class PerformanceProbe
             cancel.Cancel();
             foreach (var subscriber in subscribers) try { await subscriber; } catch (OperationCanceledException) { }
             var deadline = DateTime.UtcNow.AddSeconds(15);
-            while ((Volatile.Read(ref finished) - beforeFinished < 96 || CountInflight() > 0) && DateTime.UtcNow < deadline)
+            var settledTicks = 0;
+            while (DateTime.UtcNow < deadline)
             {
-                // Baseline is expected to retain all completed fetch tasks, so wait for HTTP completion only.
-                if (Volatile.Read(ref finished) - beforeFinished >= 96) { await Task.Delay(250); break; }
+                var rNow = Volatile.Read(ref received) - before;
+                var fNow = Volatile.Read(ref finished) - beforeFinished;
+                if (fNow >= rNow && CountInflight() == 0)
+                {
+                    if (++settledTicks >= 3) break;
+                }
+                else
+                {
+                    settledTicks = 0;
+                }
                 await Task.Delay(25);
             }
-            if (finished - beforeFinished != 96) throw new InvalidOperationException("HTTP workload did not finish");
+            var finCount = Volatile.Read(ref finished) - beforeFinished;
+            var reqCount = Volatile.Read(ref received) - before;
+            if (finCount != reqCount) throw new InvalidOperationException($"HTTP workload did not finish ({finCount}/{reqCount})");
             GC.Collect(); GC.WaitForPendingFinalizers(); GC.Collect();
-            if (run >= 0) samples.Add(new { milliseconds = Stopwatch.GetElapsedTime(start).TotalMilliseconds, requests = received - before,
+            if (run >= 0) samples.Add(new { milliseconds = Stopwatch.GetElapsedTime(start).TotalMilliseconds, requests = reqCount,
+                abortedBeforeConnect = 96 - reqCount,
                 rootedCompletedFetches = CountInflight(), rootedFetchBytes = RootedInflightBytes(), managedBytes = GC.GetTotalMemory(true), cacheBytes = typeof(NativeShellHelper).GetField("_cachedBytesTotal", PrivateStatic)!.GetValue(null) });
         }
         ClearImageState(); var dedupBefore = received;

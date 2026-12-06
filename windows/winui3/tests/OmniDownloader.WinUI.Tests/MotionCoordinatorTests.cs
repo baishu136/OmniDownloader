@@ -144,4 +144,32 @@ public sealed class MotionCoordinatorTests
         Assert.True(coordinator.EffectiveEnabled);
         Assert.Equal(1, coordinator.VisibleWindowCount);
     }
+
+    [Fact]
+    public void QualityLevelDegradesGracefullyAndRespectsSystemDisabledPriority()
+    {
+        var coordinator = new MotionCoordinator();
+        var main = new object();
+        coordinator.UpdateOsPreference(true);
+        coordinator.SetWindowVisibility(main, true);
+
+        Assert.Equal(MotionQualityLevel.Full, coordinator.EffectiveQuality);
+
+        coordinator.SetUserQualityLevel(MotionQualityLevel.Light);
+        Assert.True(coordinator.EffectiveEnabled);
+        Assert.Equal(MotionQualityLevel.Light, coordinator.EffectiveQuality);
+
+        // 系统关闭动画时优先级高于用户选中的轻量/完整等级
+        coordinator.UpdateOsPreference(false);
+        Assert.False(coordinator.EffectiveEnabled);
+        Assert.Equal(MotionQualityLevel.Off, coordinator.EffectiveQuality);
+
+        coordinator.UpdateOsPreference(true);
+        Assert.True(coordinator.EffectiveEnabled);
+        Assert.Equal(MotionQualityLevel.Light, coordinator.EffectiveQuality);
+
+        coordinator.SetUserQualityLevel(MotionQualityLevel.Off);
+        Assert.False(coordinator.EffectiveEnabled);
+        Assert.Equal(MotionQualityLevel.Off, coordinator.EffectiveQuality);
+    }
 }

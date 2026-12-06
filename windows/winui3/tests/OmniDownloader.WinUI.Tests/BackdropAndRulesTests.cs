@@ -245,23 +245,30 @@ public sealed class BackdropAndRulesTests
     }
 
     [Fact]
-    public void VisibleBackdropModes_PreserveGlassAndHalftoneWithLegacyCompatibility()
+    public void VisibleBackdropModes_HideHalftoneRenameGlassAndExposeFusionOption()
     {
         Assert.Equal(BackdropStyleLogic.AutoKey, BackdropStyleLogic.NormalizeVisibleStyle("auto"));
         Assert.Equal(BackdropStyleLogic.SolidKey, BackdropStyleLogic.NormalizeVisibleStyle("solid"));
         Assert.Equal(BackdropStyleLogic.AcrylicKey, BackdropStyleLogic.NormalizeVisibleStyle("acrylic"));
         Assert.Equal(BackdropStyleLogic.AeroKey, BackdropStyleLogic.NormalizeVisibleStyle("aero"));
-        Assert.Equal(BackdropStyleLogic.MonochromeHalftoneKey, BackdropStyleLogic.NormalizeVisibleStyle("halftone"));
-        Assert.Equal(BackdropStyleLogic.MonochromeHalftoneKey, BackdropStyleLogic.NormalizeVisibleStyle("halftone_color"));
+        Assert.Equal(BackdropStyleLogic.AutoKey, BackdropStyleLogic.NormalizeVisibleStyle("halftone"));
+        Assert.Equal(BackdropStyleLogic.AutoKey, BackdropStyleLogic.NormalizeVisibleStyle("halftone_color"));
+        Assert.Equal(BackdropStyleLogic.AutoKey, BackdropStyleLogic.NormalizeVisibleStyle("monochrome_halftone"));
 
-        // 普通设置页应保留真实材质选择及已有的采样授权入口。
+        // 普通设置页应隐藏半调网点入口、保留玻璃与磨砂并更新名称，同时暴露背景融合开关。
         var xamlPath = Path.GetFullPath(Path.Combine(
             AppContext.BaseDirectory,
             "..", "..", "..", "..", "..",
             "src", "OmniDownloader.WinUI", "Views", "SettingsPage.xaml"));
         var xaml = File.ReadAllText(xamlPath);
         Assert.Contains("Tag=\"aero\"", xaml);
-        Assert.Contains("Tag=\"halftone\"", xaml);
-        Assert.Contains("HalftoneCaptureAuthorized", xaml);
+        Assert.Contains("\"磨砂\"", xaml);
+        Assert.Contains("\"玻璃\"", xaml);
+        Assert.Contains("UnifiedBackdropToggle", xaml);
+        Assert.DoesNotContain("Tag=\"halftone\"", xaml);
+        Assert.DoesNotContain("PreviewTileHalftone", xaml);
+        Assert.DoesNotContain("HalftoneCaptureAuthorized", xaml);
+        Assert.DoesNotContain("磨砂玻璃", xaml);
+        Assert.DoesNotContain("液态玻璃", xaml);
     }
 }

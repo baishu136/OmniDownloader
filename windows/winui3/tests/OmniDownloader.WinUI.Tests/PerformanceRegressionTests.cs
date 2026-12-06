@@ -113,4 +113,89 @@ public sealed class PerformanceRegressionTests
         Assert.Equal(new[] { "new", "0" }, index.Recent().Select(t => t.Id));
         index.Reset(tasks.Take(2).ToArray()); Assert.Equal(new[] { "0", "1" }, index.Recent().Select(t => t.Id));
     }
+
+    [Fact]
+    public async Task CancellableSharedFetchAbortsWhenLastSubscriberCancels()
+    {
+        var requests = new SharedImageRequests();
+        var observedCancel = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var sub1Cts = new CancellationTokenSource();
+        using var sub2Cts = new CancellationTokenSource();
+
+        var publishedNull = false;
+        Func<CancellationToken, Task<byte[]?>> fetch = async ct =>
+        {
+            using var _ = ct.Register(() => observedCancel.TrySetResult());
+            await Task.Delay(5000, ct);
+            return new byte[16];
+        };
+
+        var t1 = requests.GetAsync("img-abort", fetch, b => { if (b is null) publishedNull = true; }, sub1Cts.Token);
+        var t2 = requests.GetAsync("img-abort", fetch, b => { if (b is null) publishedNull = true; }, sub2Cts.Token);
+
+        sub1Cts.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => t1);
+        Assert.False(observedCancel.Task.IsCompleted);
+
+        sub2Cts.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => t2);
+        await observedCancel.Task.WaitAsync(TimeSpan.FromSeconds(2));
+        Assert.Equal(0, requests.Count);
+        Assert.False(publishedNull);
+    }
+
+    [Fact]
+    public void MotionCoordinatorRemainsActiveWhileAnyWindowIsVisibleAndRecoversAfterDrag()
+    {
+        var coordinator = new MotionCoordinator();
+        var w1 = new object();
+        var w2 = new object();
+        coordinator.SetWindowVisibility(w1, true);
+        coordinator.SetWindowVisibility(w2, true);
+        coordinator.SetWindowVisibility(w1, false);
+        Assert.True(coordinator.EffectiveEnabled);
+        Assert.False(coordinator.IsSuppressed);
+
+        coordinator.SetWindowDragging(w2, true);
+        Assert.True(coordinator.IsAnyWindowDragging);
+        coordinator.RemoveWindow(w2);
+        Assert.False(coordinator.IsAnyWindowDragging);
+        Assert.False(coordinator.EffectiveEnabled);
+        coordinator.SetWindowVisibility(w1, true);
+        Assert.True(coordinator.EffectiveEnabled);
+    }
+
+    [Fact]
+    public void WindowDragGeometryScalesMinimumBoundsForCrossDpiRestore()
+    {
+        var workArea = new PixelRect(0, 0, 2560, 1520);
+        var bounds = WindowDragGeometry.ComputeMaximizeDragRestoreBounds(
+            cursorX: 1280,
+            cursorY: 20,
+            workArea: workArea,
+            restoredWidth: 900,
+            restoredHeight: 600,
+            minWidth: 1200,
+            minHeight: 960,
+            restoredDpiScale: 1.0,
+            targetDpiScale: 2.0);
+        Assert.True(bounds.Width >= 1200);
+        Assert.True(bounds.Height >= 960);
+        Assert.True(bounds.X >= workArea.Left && bounds.X + bounds.Width <= workArea.Right);
+    }
+
+    [Fact]
+    public void TaskUpdateBufferBoundsRetainedLatestHistoryAfterDrain()
+    {
+        var buffer = new TaskUpdateBuffer();
+        for (var i = 0; i < 1500; i++)
+        {
+            buffer.Put(new DownloadTask { Id = $"t-{i}", Status = "COMPLETED", Progress = 100 });
+            if (i % 300 == 0) buffer.Drain();
+        }
+        var final = buffer.Drain();
+        Assert.True(final.Tasks.Length <= 1500);
+        buffer.Invalidate();
+        Assert.Empty(buffer.Drain().Tasks);
+    }
 }

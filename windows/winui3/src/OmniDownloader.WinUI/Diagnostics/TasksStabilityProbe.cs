@@ -1,0 +1,285 @@
+#if PERFORMANCE_PROBE
+using System.Collections.Concurrent;
+using System.Diagnostics;
+using System.Reflection;
+using System.Text.Json;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Hosting;
+using Microsoft.UI.Xaml.Media;
+using OmniDownloader.WinUI.Core.Models;
+using OmniDownloader.WinUI.Helpers;
+using OmniDownloader.WinUI.Services;
+using Windows.Foundation;
+
+namespace OmniDownloader.WinUI.Diagnostics;
+
+/// <summary>Isolated task geometry, realization, and resize regression measurements.</summary>
+internal static class TasksStabilityProbe
+{
+    private static MainWindow _window = null!;
+    private static FrameworkElement Root => (FrameworkElement)_window.Content;
+    private static Frame Frame => (Frame)Root.FindName("ContentFrame");
+    private static readonly List<object> Samples = new();
+    private static readonly Dictionary<string, bool> Checks = new();
+    private static readonly BindingFlags Private = BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public;
+    private static string _output = "";
+    private static int _layouts;
+
+    internal static void Start(string output)
+    {
+        Environment.SetEnvironmentVariable("OMNI_NO_BACKEND", "1");
+        _output = output;
+        Directory.CreateDirectory(Path.GetDirectoryName(output)!);
+        var local = AppServices.Current.LocalState.Current;
+        local.HasCompletedOnboarding = true;
+        local.AutoCheckAppUpdates = false;
+        local.AutoUpdateEngine = false;
+        local.UnifiedBackdropSurface = true;
+        local.Theme = "dark";
+        local.BackdropStyle = "solid";
+        NativeShellHelper.InitializeThemeResources(local.AccentColor);
+        _window = new MainWindow();
+        _window.Activate();
+        Root.LayoutUpdated += (_, _) => _layouts++;
+        _window.DispatcherQueue.TryEnqueue(async () =>
+        {
+            try
+            {
+                await Task.Delay(800);
+                await Run();
+                Write(null);
+                _window.Vm.PrepareShutdown();
+                await Task.Delay(100);
+                Environment.Exit(Checks.Values.All(x => x) ? 0 : 2);
+            }
+            catch (Exception error) { Write(error.ToString()); Environment.Exit(1); }
+        });
+    }
+
+    private static void Write(string? error) => File.WriteAllText(_output + ".json",
+        JsonSerializer.Serialize(new { error, checks = Checks, samples = Samples }, new JsonSerializerOptions { WriteIndented = true }));
+
+    private static T? Find<T>(DependencyObject root, Func<T, bool>? predicate = null) where T : DependencyObject
+    {
+        if (root is T value && (predicate is null || predicate(value))) return value;
+        for (var i = 0; i < VisualTreeHelper.GetChildrenCount(root); i++)
+            if (Find(VisualTreeHelper.GetChild(root, i), predicate) is { } found) return found;
+        return null;
+    }
+
+    private static object Bounds(FrameworkElement? element)
+    {
+        if (element is null) return new { missing = true };
+        var p = element.TransformToVisual(Root).TransformPoint(new Point());
+        return new { x = p.X, y = p.Y, width = element.ActualWidth, height = element.ActualHeight,
+            desiredWidth = element.DesiredSize.Width, desiredHeight = element.DesiredSize.Height };
+    }
+
+    private static object Geometry(string name)
+    {
+        var page = (Page)Frame.Content;
+        var scroller = Find<ScrollViewer>(page)!;
+        // SelectorBar itself contains an ItemsRepeater; identify the task data source.
+        var repeater = Find<ItemsRepeater>(page, r => ReferenceEquals(r.ItemsSource, _window.Vm.TasksVm.VisibleEntries))!;
+        var title = (TextBlock?)page.FindName("PageTitleText");
+        var actions = (FrameworkElement?)page.FindName("HeaderActionsPanel");
+        var realized = Enumerable.Range(0, VisualTreeHelper.GetChildrenCount(repeater))
+            .Count(i => VisualTreeHelper.GetChild(repeater, i) is UIElement child && repeater.GetElementIndex(child) >= 0);
+        Checks["virtualized-" + name] = _window.Vm.TasksVm.VisibleEntries.Count == 0
+            ? realized == 0 : realized < 100 && realized > 0;
+        Checks["finite-title-" + name] = title is { ActualWidth: > 30, ActualHeight: > 20 };
+        var manipulation = ElementCompositionPreview.GetScrollViewerManipulationPropertySet(scroller);
+        var translationStatus = manipulation.TryGetVector3("Translation", out var translation);
+        var contentVisual = ElementCompositionPreview.GetElementVisual((UIElement)scroller.Content);
+        return new { name, viewport = Bounds(scroller), title = Bounds(title), actions = Bounds(actions),
+            titleHost = Bounds(title?.Parent as FrameworkElement),
+            multiSelect = _window.Vm.TasksVm.CanShowMultiSelectToggle,
+            copyEnabled = _window.Vm.TasksVm.IsCopyFileComponentEnabled,
+            completed = _window.Vm.TasksVm.CompletedCount,
+            translationStatus = translationStatus.ToString(), translation = translation.ToString(),
+            contentVisualOffset = contentVisual.Offset.ToString(), contentParentOffset = contentVisual.Parent?.Offset.ToString(),
+            filter = Bounds(page.FindName("TaskFilterBar") as FrameworkElement),
+            content = Bounds(page.FindName("ContentContainer") as FrameworkElement), realized,
+            visibleEntries = _window.Vm.TasksVm.VisibleEntries.Count, offset = scroller.VerticalOffset,
+            rasterScale = Root.XamlRoot.RasterizationScale,
+            edge = NativeShellHelper.EdgeFadeSnapshot(Root), layouts = _layouts };
+    }
+
+    private static readonly bool WaitForSnapshot = string.Equals(Environment.GetEnvironmentVariable("OMNI_WAIT_FOR_SNAPSHOT"), "1", StringComparison.Ordinal);
+
+    private static async Task Shot(string name)
+    {
+        await Task.Delay(WaitForSnapshot ? 280 : 60);
+        var geometry = Geometry(name);
+        Samples.Add(geometry);
+        if (!WaitForSnapshot)
+        {
+            Checks["captured-" + name] = true;
+            return;
+        }
+        File.WriteAllText(_output + "-snapshot-request.json", JsonSerializer.Serialize(new { name,
+            hwnd = WinRT.Interop.WindowNative.GetWindowHandle(_window).ToInt64(), pid = Environment.ProcessId, geometry }));
+        for (var n = 0; n < 300 && File.Exists(_output + "-snapshot-request.json"); n++) await Task.Delay(30);
+        Checks["captured-" + name] = !File.Exists(_output + "-snapshot-request.json");
+    }
+
+    private static void ReleaseFadeForReference()
+    {
+        var table = typeof(NativeShellHelper).GetField("MainSurfaces", BindingFlags.Static | BindingFlags.NonPublic)!.GetValue(null)!;
+        object?[] args = { Root, null };
+        if ((bool)table.GetType().GetMethod("TryGetValue")!.Invoke(table, args)!)
+        {
+            var controller = args[1]!.GetType().GetField("TopFrost", Private)!.GetValue(args[1]);
+            controller!.GetType().GetMethod("Release", Private)!.Invoke(controller, null);
+        }
+    }
+
+    private static async Task Phase(string name, Func<Task> action)
+    {
+        var delays = new ConcurrentQueue<double>();
+        using var stop = new CancellationTokenSource();
+        var monitor = Task.Run(async () =>
+        {
+            try
+            {
+                while (!stop.IsCancellationRequested)
+                {
+                    var start = Stopwatch.GetTimestamp();
+                    _window.DispatcherQueue.TryEnqueue(() => delays.Enqueue(Stopwatch.GetElapsedTime(start).TotalMilliseconds));
+                    await Task.Delay(15, stop.Token);
+                }
+            }
+            catch (OperationCanceledException) { }
+        });
+        using var process = Process.GetCurrentProcess();
+        var cpu = process.TotalProcessorTime.TotalMilliseconds;
+        var layout = _layouts;
+        var clock = Stopwatch.StartNew();
+        await action();
+        stop.Cancel(); await monitor;
+        process.Refresh();
+        var sorted = delays.Order().ToArray();
+        Samples.Add(new { name, elapsedMs = clock.Elapsed.TotalMilliseconds,
+            cpuMs = process.TotalProcessorTime.TotalMilliseconds - cpu,
+            privateMiB = process.PrivateMemorySize64 / 1048576d,
+            queueP95Ms = sorted.Length == 0 ? 0 : sorted[(int)((sorted.Length - 1) * .95)],
+            queueMaxMs = sorted.LastOrDefault(), layouts = _layouts - layout });
+    }
+
+    private static async Task Run()
+    {
+        _window.AppWindow.Resize(new Windows.Graphics.SizeInt32(1800, 1000));
+        _window.Vm.NavigateTo("tasks");
+        await Task.Delay(450);
+        var tasks = Enumerable.Range(0, 1000).Select(i => new DownloadTask
+        {
+            Id = "tasks-qa-" + i, Title = "加载与缩放测试 #" + i,
+            Status = (i % 4) switch { 0 => "DOWNLOADING", 1 => "FAILED", _ => "COMPLETED" },
+            Progress = i % 4 == 0 ? 42 : 100, CreatedAt = 2000000000 - i
+        }).ToArray();
+        await Phase("load-1000", async () =>
+        {
+            var changes = 0;
+            System.Collections.Specialized.NotifyCollectionChangedEventHandler changed = (_, _) => changes++;
+            _window.Vm.TasksVm.VisibleEntries.CollectionChanged += changed;
+            var watch = Stopwatch.StartNew();
+            _window.Vm.TasksVm.UpdateFromTasks(tasks);
+            var updateMs = watch.Elapsed.TotalMilliseconds;
+            await Task.Delay(100);
+            Root.UpdateLayout();
+            _window.Vm.TasksVm.VisibleEntries.CollectionChanged -= changed;
+            Samples.Add(new { name = "load-model", updateMs, readyMs = watch.Elapsed.TotalMilliseconds, collectionEvents = changes });
+        });
+        await Shot("initial-1800");
+        foreach (var width in new[] { 3000, 2400, 1500, 1100, 820, 1040, 820, 3000 })
+        {
+            _window.AppWindow.Resize(new Windows.Graphics.SizeInt32(width, 960));
+            var scroll = Find<ScrollViewer>((DependencyObject)Frame.Content)!;
+            scroll.ChangeView(null, 0, null, true);
+            await Shot("resize-" + width + "-" + Samples.Count);
+            if (width is 820 or 3000)
+            {
+                ReleaseFadeForReference();
+                await Shot("reference-" + width + "-" + Samples.Count);
+            }
+            if (width == 3000)
+            {
+                scroll.ChangeView(null, 100, null, true);
+                await Shot("filter-edge-" + Samples.Count);
+                scroll.ChangeView(null, 0, null, true);
+            }
+        }
+        foreach (var style in new[] { "acrylic", "aero", "halftone", "solid" })
+        {
+            _window.Vm.SettingsVm.SelectedBackdropStyle = style;
+            _window.AppWindow.Resize(new Windows.Graphics.SizeInt32(1400, 960));
+            await Shot("material-" + style + "-top");
+            Find<ScrollViewer>((DependencyObject)Frame.Content)!.ChangeView(null, 16, null, true);
+            await Shot("material-" + style + "-scrolled");
+        }
+        Find<ScrollViewer>((DependencyObject)Frame.Content)!.ChangeView(null, 0, null, true);
+        await Phase("filter-switches", async () =>
+        {
+            var page = (Page)Frame.Content;
+            var bar = (SelectorBar)page.FindName("TaskFilterBar");
+            foreach (var item in new[] { "CompletedFilterItem", "ActiveFilterItem", "FailedFilterItem", "AllFilterItem" })
+            {
+                var watch = Stopwatch.StartNew();
+                bar.SelectedItem = (SelectorBarItem)page.FindName(item);
+                Root.UpdateLayout();
+                Samples.Add(new { name = "filter-" + item, elapsedMs = watch.Elapsed.TotalMilliseconds });
+                await Task.Delay(100);
+            }
+        });
+        await Shot("filters-final");
+        var cards = _window.Vm.TasksVm.VisibleEntries.ToArray();
+        var sameEvents = 0;
+        System.Collections.Specialized.NotifyCollectionChangedEventHandler sameChanged = (_, _) => sameEvents++;
+        _window.Vm.TasksVm.VisibleEntries.CollectionChanged += sameChanged;
+        await Phase("unchanged-snapshots-10", () =>
+        {
+            for (var i = 0; i < 10; i++) _window.Vm.TasksVm.UpdateFromTasks(tasks);
+            return Task.CompletedTask;
+        });
+        _window.Vm.TasksVm.VisibleEntries.CollectionChanged -= sameChanged;
+        Checks["unchanged-snapshots-no-collection-events"] = sameEvents == 0;
+        Checks["unchanged-snapshots-reuse-cards"] = cards.SequenceEqual(_window.Vm.TasksVm.VisibleEntries);
+        var first = _window.Vm.TasksVm.VisibleEntries[0];
+        _window.Vm.TasksVm.ApplySingleTaskUpdate(new DownloadTask
+        {
+            Id = tasks[0].Id, Title = tasks[0].Title, CreatedAt = tasks[0].CreatedAt,
+            Status = "DOWNLOADING", Progress = 43
+        });
+        Checks["progress-update-keeps-card"] = ReferenceEquals(first, _window.Vm.TasksVm.VisibleEntries[0]) && first.ProgressValue == 43;
+        _window.Vm.TasksVm.UpdateFromTasks(tasks);
+        Checks["authoritative-snapshot-can-roll-progress-back"] = first.ProgressValue == 42;
+        _window.Vm.TasksVm.UpdateFromTasks(tasks.Where(t => t.Status == "COMPLETED").ToArray());
+        var filterXs = new List<double>();
+        var filterPage = (Page)Frame.Content;
+        var filterBar = (SelectorBar)filterPage.FindName("TaskFilterBar");
+        foreach (var item in new[] { "AllFilterItem", "ActiveFilterItem", "CompletedFilterItem", "FailedFilterItem" })
+        {
+            filterBar.SelectedItem = (SelectorBarItem)filterPage.FindName(item);
+            Find<ScrollViewer>(filterPage)!.ChangeView(null, 0, null, true);
+            await Shot("empty-case-" + item);
+            filterXs.Add(filterBar.TransformToVisual(Root).TransformPoint(new Point()).X);
+        }
+        Checks["empty-and-populated-filters-keep-horizontal-position"] = filterXs.Max() - filterXs.Min() < 0.6;
+        filterBar.SelectedItem = (SelectorBarItem)filterPage.FindName("AllFilterItem");
+        _window.Vm.TasksVm.UpdateFromTasks(tasks);
+        await Phase("resize-stress-80", async () =>
+        {
+            for (var i = 0; i < 80; i++)
+            {
+                _window.AppWindow.Resize(new Windows.Graphics.SizeInt32(800 + (i % 20) * 65, 850 + (i % 4) * 15));
+                await Task.Delay(16);
+            }
+        });
+        _window.AppWindow.Resize(new Windows.Graphics.SizeInt32(1800, 1000));
+        for (var i = 0; i < 8; i++) { _window.Vm.NavigateTo("home"); await Task.Delay(25); _window.Vm.NavigateTo("tasks"); await Task.Delay(25); }
+        await Shot("navigation-return");
+        Checks["card-count-retained"] = _window.Vm.TasksVm.VisibleEntries.Count == 1000;
+    }
+}
+#endif

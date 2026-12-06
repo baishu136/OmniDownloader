@@ -47,4 +47,67 @@ public sealed class MotionProfileTests
         Assert.Equal(MotionProfile.DropdownClose, MotionProfile.Bounded(MotionProfile.DropdownClose));
         Assert.Equal(MotionProfile.Micro, MotionProfile.Bounded(MotionProfile.Micro));
     }
+
+    [Fact]
+    public void LivingMotionConfirmedTokensMatchSpecificationWithoutTruncation()
+    {
+        // 侧边栏两阶段与指示条参数
+        Assert.Equal(0.90f, MotionProfile.NavigationHoverScale);
+        Assert.Equal(1.00f, MotionProfile.NavigationSelectedScale);
+        Assert.Equal(260, MotionProfile.NavigationHoverDuration);
+        Assert.Equal(150, MotionProfile.NavigationSelectDuration);
+        Assert.Equal(180, MotionProfile.NavigationHoverExitDuration);
+        Assert.Equal(200, MotionProfile.NavigationDeselectDuration);
+        Assert.Equal(150, MotionProfile.NavigationDeselectToHoverDuration);
+
+        Assert.Equal(310, MotionProfile.NavigationIndicatorDuration);
+        Assert.Equal(30, MotionProfile.NavigationIndicatorEndpointDelay);
+        Assert.Equal(280, MotionProfile.NavigationIndicatorEndpointDuration);
+        Assert.Equal(1.50f, MotionProfile.NavigationIndicatorMaxStretch);
+        Assert.Equal(0.90f, MotionProfile.NavigationIndicatorMinScaleY);
+
+        // 工作区双层页面切换参数（430ms 严禁被通用 420ms 上限错误截断）
+        Assert.Equal(230, MotionProfile.PageExitDuration);
+        Assert.Equal(33.33f, MotionProfile.PageExitDistance);
+        Assert.Equal(430, MotionProfile.PageEnterDuration);
+        Assert.Equal(50.0f, MotionProfile.PageEnterDistance);
+        Assert.Equal(40, MotionProfile.PageEnterDelay);
+        Assert.Equal(470, MotionProfile.PageTransitionTotalDuration);
+        Assert.Equal(190, MotionProfile.PageTransitionOverlap);
+        Assert.Equal(MotionProfile.PageEnterDuration, MotionProfile.SemanticBounded(MotionProfile.PageEnterDuration));
+        Assert.Equal(MotionProfile.PageTransitionTotalDuration, MotionProfile.SemanticBounded(MotionProfile.PageTransitionTotalDuration));
+
+        // Android OmniOptionMenu 与标杆控件确认参数
+        Assert.Equal(350, MotionProfile.MenuOpenDuration);
+        Assert.Equal(250, MotionProfile.MenuCloseDuration);
+        Assert.Equal(32.0f, MotionProfile.MenuInitialRevealSize);
+        Assert.Equal(40.0f, MotionProfile.MenuContentTravel);
+        Assert.Equal(0.97f, MotionProfile.MenuContentInitialScale);
+        Assert.Equal(180, MotionProfile.InputHoverDuration);
+        Assert.Equal(100, MotionProfile.InputFocusBorderDuration);
+        Assert.Equal(320, MotionProfile.InputLightExpansionDuration);
+        Assert.Equal(220, MotionProfile.InputDecorativeCaretDuration);
+        Assert.Equal(220, MotionProfile.DeleteHoverDuration);
+        Assert.Equal(25.0f, MotionProfile.DeleteHoverLidAngle);
+        Assert.Equal(40.0f, MotionProfile.DeleteActionLidAngle);
+        Assert.Equal(240, MotionProfile.ToggleSwitchDuration);
+        Assert.Equal(240, MotionProfile.CheckBoxDuration);
+        Assert.Equal(420, MotionProfile.RefreshIconDuration);
+        Assert.Equal(610, MotionProfile.CardRemovalChoreographyDuration);
+    }
+
+    [Fact]
+    public void CubicBezierEvaluatorMatchesEndpointsAndAndroidMenuOvershoot()
+    {
+        Assert.Equal(0.0, MotionProfile.EvaluateCubicBezier(MotionProfile.EnterCurve, 0.0), 5);
+        Assert.Equal(1.0, MotionProfile.EvaluateCubicBezier(MotionProfile.EnterCurve, 1.0), 5);
+        Assert.True(MotionProfile.EvaluateCubicBezier(MotionProfile.EnterCurve, 0.25) > 0.55);
+
+        // Android OmniOptionMenu 展开曲线在后半段保留克制过冲，结束时精准回落至 1.0
+        var peak = Enumerable.Range(1, 99)
+            .Select(i => MotionProfile.EvaluateCubicBezier(MotionProfile.MenuOpenCurve, i / 100.0))
+            .Max();
+        Assert.InRange(peak, 1.01, 1.12);
+        Assert.Equal(1.0, MotionProfile.EvaluateCubicBezier(MotionProfile.MenuOpenCurve, 1.0), 5);
+    }
 }

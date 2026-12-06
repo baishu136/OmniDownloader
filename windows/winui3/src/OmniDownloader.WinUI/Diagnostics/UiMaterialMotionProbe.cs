@@ -47,8 +47,12 @@ internal static class UiMaterialMotionProbe
 
     public static void Start(string outputPrefix)
     {
-        AppServices.Current.LocalState.Current.HasCompletedOnboarding = true;
-        NativeShellHelper.InitializeThemeResources(AppServices.Current.LocalState.Current.AccentColor);
+        Environment.SetEnvironmentVariable("OMNI_NO_BACKEND", "1");
+        var local = AppServices.Current.LocalState.Current;
+        local.HasCompletedOnboarding = true;
+        local.AutoCheckAppUpdates = false;
+        local.AutoUpdateEngine = false;
+        NativeShellHelper.InitializeThemeResources(local.AccentColor);
         _window = new MainWindow();
         _window.Activate();
         var screenshotDir = Path.GetDirectoryName(outputPrefix)!;
@@ -98,7 +102,7 @@ internal static class UiMaterialMotionProbe
         for (var n = 0; n < 300 && !File.Exists(output + "-capture-ready"); n++) await Task.Delay(50);
         if (!File.Exists(output + "-capture-ready")) throw new TimeoutException("Owned-window capture was not ready");
         _window.Vm.TasksVm.UpdateFromTasks(Enumerable.Range(0, 100).Select(i => Item(i, 40)).ToArray());
-        AppServices.Current.LocalState.Current.UnifiedBackdropSurface = true;
+        _window.Vm.SettingsVm.UnifiedBackdropSurface = true;
         _window.Vm.NavigateTo("tasks");
         await Task.Delay(600);
         var frame = (Frame)root.FindName("ContentFrame");
@@ -435,6 +439,119 @@ internal static class UiMaterialMotionProbe
         Checks["100RandomLatestBackdrop"] = _window.Vm.SettingsVm.SelectedBackdropStyle == "aero";
         Checks["100RandomMotionAlive"] = Motion.Enabled == new UISettings().AnimationsEnabled;
 
+        // 3.5 双层切页出入场过渡 + 快速连点切页防停滞 + 缓存页离屏显隐状态同步回归检查
+        _window.Vm.NavigateTo("home");
+        await WaitTransitionsSettledAsync("dual-nav-home-ready");
+        await Task.Delay(40);
+        var homePageBeforeNav = frame.Content as FrameworkElement;
+        var outgoingHost = FindDescendant<ContentPresenter>(root, p => p.Name == "OutgoingPageHost");
+        _window.Vm.NavigateTo("batch");
+        for (var w = 0; w < 30; w++)
+        {
+            if (frame.Content?.GetType().Name == "BatchPage") break;
+            await Task.Delay(10);
+        }
+        var batchPageEl = frame.Content as FrameworkElement;
+        var outgoingVisibleMidFlight = false;
+        for (var w = 0; w < 24; w++)
+        {
+            if (outgoingHost is not null &&
+                outgoingHost.Visibility == Visibility.Visible &&
+                ReferenceEquals(outgoingHost.Content, homePageBeforeNav))
+            {
+                outgoingVisibleMidFlight = true;
+                break;
+            }
+            await Task.Delay(5);
+        }
+        await WaitTransitionsSettledAsync("dual-nav-settled");
+        await Task.Delay(50);
+        root.UpdateLayout();
+        var homeVisualAfterDual = homePageBeforeNav is not null
+            ? Microsoft.UI.Xaml.Hosting.ElementCompositionPreview.GetElementVisual(homePageBeforeNav)
+            : null;
+        var homeTransAfterDual = System.Numerics.Vector3.One;
+        homeVisualAfterDual?.Properties.TryGetVector3("Translation", out homeTransAfterDual);
+        PaletteSnapshots.Add(new
+        {
+            theme = "probe-dual-nav-debug",
+            outgoingVisibleMidFlight,
+            midHostVis = outgoingHost?.Visibility.ToString(),
+            midHostContent = outgoingHost?.Content?.GetType().Name,
+            endHostNull = outgoingHost?.Content is null,
+            endHostVis = outgoingHost?.Visibility.ToString(),
+            homeIsLoadedAfter = homePageBeforeNav?.IsLoaded,
+            homeOpacityAfter = homeVisualAfterDual?.Opacity,
+            homeTransYAfter = homeTransAfterDual.Y
+        });
+        Checks["dualPageTransitionShowsOutgoingThenDetachesCleanly"] =
+            outgoingVisibleMidFlight &&
+            outgoingHost is not null &&
+            outgoingHost.Content is null &&
+            outgoingHost.Visibility == Visibility.Collapsed &&
+            homePageBeforeNav is not null &&
+            !homePageBeforeNav.IsLoaded &&
+            homeVisualAfterDual is not null &&
+            homeVisualAfterDual.Opacity >= 0.99f &&
+            homeTransAfterDual == System.Numerics.Vector3.Zero;
+
+        await Phase("rapid-page-switch-burst", async () =>
+        {
+            var seq = new[] { "home", "batch", "tasks", "rules", "settings", "home", "batch", "rules", "home", "tasks", "batch", "settings" };
+            foreach (var key in seq)
+            {
+                _window.Vm.NavigateTo(key);
+                await Task.Delay(12);
+            }
+            await WaitTransitionsSettledAsync("rapid-page-switch-burst");
+            await Task.Delay(80);
+            root.UpdateLayout();
+        });
+        var burstActivePage = frame.Content as FrameworkElement;
+        var burstActiveVisual = burstActivePage is not null
+            ? Microsoft.UI.Xaml.Hosting.ElementCompositionPreview.GetElementVisual(burstActivePage)
+            : null;
+        var batchVisualAfterBurst = batchPageEl is not null
+            ? Microsoft.UI.Xaml.Hosting.ElementCompositionPreview.GetElementVisual(batchPageEl)
+            : null;
+        var batchTrans = System.Numerics.Vector3.One;
+        batchVisualAfterBurst?.Properties.TryGetVector3("Translation", out batchTrans);
+        var activeTrans = System.Numerics.Vector3.One;
+        burstActiveVisual?.Properties.TryGetVector3("Translation", out activeTrans);
+        Checks["rapidNavNoBackStackAccumulation"] = frame.BackStack.Count == 0 && burstActivePage?.GetType().Name == "SettingsPage";
+        Checks["rapidNavActivePageFullyOpaqueAndSettled"] = burstActiveVisual is not null && burstActiveVisual.Opacity >= 0.99f && activeTrans == System.Numerics.Vector3.Zero;
+        Checks["rapidNavOutgoingCachedPageClearedAndSettled"] = batchPageEl is not null && !batchPageEl.IsLoaded && batchVisualAfterBurst is not null && batchVisualAfterBurst.Opacity >= 0.99f && batchTrans == System.Numerics.Vector3.Zero &&
+            outgoingHost is not null && outgoingHost.Content is null && outgoingHost.Visibility == Visibility.Collapsed;
+
+        // 测试缓存页在未挂树（XamlRoot == null）期间变更 Reveal/HideWhen/子页状态后切回，不出现 Opacity=0 隐形停滞
+        _window.Vm.NavigateTo("home");
+        await Task.Delay(120);
+        _window.Vm.SettingsVm.OpenCategory("downloads");
+        await Task.Delay(30);
+        _window.Vm.NavigateTo("settings");
+        for (var w = 0; w < 30; w++)
+        {
+            if (frame.Content?.GetType().Name == "SettingsPage") break;
+            await Task.Delay(20);
+        }
+        await WaitTransitionsSettledAsync("offscreen-reveal-return");
+        await Task.Delay(80);
+        root.UpdateLayout();
+        var panelDownloads = frame.Content is DependencyObject offSettingsDep
+            ? FindDescendant<FrameworkElement>(offSettingsDep, e => e.Name == "PanelDownloads")
+            : null;
+        var panelVisual = panelDownloads is not null
+            ? Microsoft.UI.Xaml.Hosting.ElementCompositionPreview.GetElementVisual(panelDownloads)
+            : null;
+        Checks["offscreenCachedPageRevealSyncsVisualOpacity"] =
+            panelDownloads is not null &&
+            panelDownloads.Visibility == Visibility.Visible &&
+            panelVisual is not null &&
+            panelVisual.Opacity >= 0.99f;
+        _window.Vm.SettingsVm.GoBackToRoot();
+        await Task.Delay(120);
+        await WaitTransitionsSettledAsync("offscreen-reveal-cleanup");
+
         // 4. 缓存页 + 减少动态效果开关往返验证：关闭系统动效 -> 切页 -> 恢复动效 -> 回到缓存页，验证 BackgroundTransition & VisualState 全部恢复！
         _window.Vm.NavigateTo("settings");
         await Task.Delay(250);
@@ -532,6 +649,15 @@ internal static class UiMaterialMotionProbe
             var flyoutMenu = new MenuFlyout();
             NativeShellHelper.ConfigureFlyout(flyoutMenu);
             for (var itemIdx = 0; itemIdx < 8; itemIdx++) flyoutMenu.Items.Add(new MenuFlyoutItem { Text = $"操作项 #{itemIdx}" });
+            // 完整执行一次下拉框与 MenuFlyout 自然展开/归位周期（覆盖双层揭示与弹性曲线）
+            settingsThemeCombo.IsDropDownOpen = true;
+            await Task.Delay(260);
+            settingsThemeCombo.IsDropDownOpen = false;
+            await Task.Delay(160);
+            flyoutMenu.ShowAt(settingsThemeCombo);
+            await Task.Delay(260);
+            flyoutMenu.Hide();
+            await Task.Delay(160);
             for (var cycle = 0; cycle < 50; cycle++)
             {
                 settingsThemeCombo.IsDropDownOpen = true;
@@ -550,17 +676,57 @@ internal static class UiMaterialMotionProbe
         });
         Checks["dropdownFlyout100CyclesSettled"] = Motion.ActiveAnimationCount == 0 && Motion.ActiveColorAnimationCount == 0 && NativeShellHelper.ActiveBackdropTransitionCount == 0;
 
-        await Phase("progress-and-chevron-micro-states", async () =>
+        await Phase("mini-redesign-and-sync-check", async () =>
         {
             AppServices.Current.ShowMiniWindow();
             var miniWin = AppServices.Current.MiniWindow!;
-            await Task.Delay(150);
-            var panel = FindDescendant<MiniModePanel>((DependencyObject)miniWin.Content)!;
-            var paramsChevron = FindDescendant<FontIcon>(panel, f => f.Name == "ParametersChevron")!;
-            panel.Vm.IsParametersExpanded = true;
-            await Task.Delay(120);
-            panel.Vm.IsParametersExpanded = false;
-            await Task.Delay(120);
+            await Task.Delay(250);
+            var miniRoot = (Grid)miniWin.Content;
+            var panel = FindDescendant<MiniModePanel>(miniRoot)!;
+            var urlInput = FindDescendant<TextBox>(panel, t => t.Name == "MiniUrlInputBox");
+            var dlBtn = FindDescendant<Button>(panel, b => b.Name == "MiniDownloadButton");
+            var infoBtn = FindDescendant<Button>(panel, b => b.Name == "MiniBottomInfoButton");
+            var statusTxt = FindDescendant<TextBlock>(panel, t => t.Name == "MiniStatusText");
+            var settingsBtn = FindDescendant<Button>(miniRoot, b => b.Name == "MiniSettingsButton");
+            var scale = miniRoot.XamlRoot?.RasterizationScale ?? NativeShellHelper.WindowScale(miniWin);
+            var miniHeightDip = miniWin.AppWindow.Size.Height / Math.Max(0.5, scale);
+
+            var miniSyncOk = true;
+            foreach (var testCase in new[] { ("light", "solid", false), ("dark", "acrylic", true), ("dark", "aero", false), ("dark", "acrylic", false) })
+            {
+                _window.Vm.SettingsVm.SelectedTheme = testCase.Item1;
+                _window.Vm.SettingsVm.SelectedBackdropStyle = testCase.Item2;
+                _window.Vm.SettingsVm.UnifiedBackdropSurface = testCase.Item3;
+                await Task.Delay(320);
+                await WaitTransitionsSettledAsync($"mini-sync-{testCase.Item1}-{testCase.Item2}-{testCase.Item3}");
+                var expectedTheme = testCase.Item1 == "dark" ? ElementTheme.Dark : ElementTheme.Light;
+                var backdropMatch = miniWin.SystemBackdrop?.GetType() == _window.SystemBackdrop?.GetType();
+                var bgMatch = miniRoot.Background is SolidColorBrush;
+                miniSyncOk &= miniRoot.ActualTheme == expectedTheme && backdropMatch && bgMatch;
+            }
+            Checks["miniMaterialAndThemeSynchronized"] = miniSyncOk;
+
+            // 验证点击小窗设置按钮直达设置页「小窗设置」，且调整画质会实时刷新小窗底部信息行
+            panel.Vm.OpenMiniSettingsCommand.Execute(null);
+            await Task.Delay(260);
+            root.UpdateLayout();
+            var settingsPageEl = frame.Content as DependencyObject;
+            var panelMini = settingsPageEl is not null ? FindDescendant<FrameworkElement>(settingsPageEl, e => e.Name == "PanelMini") : null;
+            var panelMiniVisibleAtOpen = panelMini is not null && panelMini.Visibility == Visibility.Visible;
+            panel.Vm.MaxHeight = 1080;
+            panel.Vm.Container = "mp4";
+            await Task.Delay(80);
+            miniRoot.UpdateLayout();
+            var compactInfoOk = statusTxt is not null && statusTxt.Text.Contains("|");
+            if (captureSnapshots)
+            {
+                await CaptureXamlPngAsync(miniRoot, $"{outputPrefix}-dark-acrylic-mini-redesigned.png");
+                await CaptureXamlPngAsync(root, $"{outputPrefix}-dark-acrylic-settings-mini.png");
+            }
+            panel.Vm.ResetDefaultPreferencesCommand.Execute(null);
+            panel.Vm.StatusMessage = string.Empty;
+            _window.Vm.SettingsVm.GoBackToRoot();
+
             var bar = new ProgressBar { Maximum = 100, Value = 10, Width = 180 };
             root.Children.Add(bar);
             await Task.Delay(20);
@@ -573,7 +739,25 @@ internal static class UiMaterialMotionProbe
             root.Children.Remove(bar);
             miniWin.Close();
             await WaitTransitionsSettledAsync("micro-states-end");
-            Checks["miniChevronStillIntact"] = paramsChevron is not null;
+            PaletteSnapshots.Add(new
+            {
+                theme = "probe-mini-compact",
+                miniHeightDip,
+                bottomText = statusTxt?.Text,
+                hasUrlInput = urlInput is not null,
+                noWrap = urlInput?.TextWrapping == TextWrapping.NoWrap,
+                hasDlBtn = dlBtn is not null,
+                hasInfoBtn = infoBtn is not null,
+                hasSettingsBtn = settingsBtn is not null,
+                compactInfoOk,
+                panelMiniVisibleAtOpen
+            });
+            Checks["miniCompactSketchLayoutAndSettingsNav"] =
+                urlInput is not null && urlInput.TextWrapping == TextWrapping.NoWrap &&
+                dlBtn is not null && infoBtn is not null && settingsBtn is not null &&
+                miniHeightDip <= 170 &&
+                compactInfoOk &&
+                panelMiniVisibleAtOpen;
         });
 
         // 7.6 文本框卡片通透背景 + ComboBox +15% 抬升 + 主页(2~5行)/批量页(2~10行)动态增高验证
@@ -784,15 +968,283 @@ internal static class UiMaterialMotionProbe
                 if (frame.Content?.GetType().Name == "SettingsPage") break;
                 await Task.Delay(30);
             }
-            await Task.Delay(250);
+            await Task.Delay(450);
+            root.UpdateLayout();
             var settingsDep2 = (DependencyObject)frame.Content!;
             var settingsBorders = FindAll<Border>(settingsDep2).ToArray();
-            Checks["settingsFivePreviewTilesPresent"] =
+            var rootToggles = FindAll<ToggleSwitch>(settingsDep2).ToArray();
+            Checks["settingsFourPreviewTilesAndHiddenHalftone"] =
                 settingsBorders.Any(b => b.Name == "PreviewTileAuto") &&
                 settingsBorders.Any(b => b.Name == "PreviewTileSolid") &&
                 settingsBorders.Any(b => b.Name == "PreviewTileAcrylic") &&
                 settingsBorders.Any(b => b.Name == "PreviewTileAero") &&
-                settingsBorders.Any(b => b.Name == "PreviewTileHalftone");
+                !settingsBorders.Any(b => b.Name == "PreviewTileHalftone");
+            Checks["settingsUnifiedBackdropTogglePresent"] =
+                rootToggles.Any(t => t.Name == "UnifiedBackdropToggle");
+            var autoStartToggle = rootToggles.FirstOrDefault(t => t.Name == "AutoStartToggle");
+            var closeCombo = FindDescendant<ComboBox>(settingsDep2, c => c.Name == "CloseBehaviorCombo");
+            var gpuComboAtRoot = FindDescendant<ComboBox>(settingsDep2, c => c.Name == "GpuVendorCombo");
+            Checks["settingsReclassifiedRootGeneralControls"] =
+                autoStartToggle is not null && autoStartToggle.ActualWidth > 0 &&
+                closeCombo is not null && closeCombo.ActualWidth > 0 &&
+                (gpuComboAtRoot is null || gpuComboAtRoot.ActualWidth == 0);
+
+            var navItemsWithSpread = FindAll<NavigationViewItem>(nav).Where(Motion.GetNavHoverSpread).ToArray();
+            var toggleBtn = FindDescendant<Button>(nav, b => b.Name == "TogglePaneButton");
+            var navBatchItem = navItemsWithSpread.FirstOrDefault(i => i.Name == "NavBatch");
+            var hoverEnterTriggered = navBatchItem is not null && Motion.ProbeSimulateNavHover(navBatchItem, true);
+            await Task.Delay(20);
+            var hoverSpreadMidActive = Motion.ActiveAnimationCount > 0;
+            await WaitTransitionsSettledAsync("nav-hover-enter");
+            var batchSpreadSurface = navBatchItem is not null
+                ? FindDescendant<Border>(navBatchItem, b => b.Name == "OmniNavHoverSpreadSurface")
+                : null;
+            var batchSpreadVis = batchSpreadSurface is not null
+                ? Microsoft.UI.Xaml.Hosting.ElementCompositionPreview.GetElementVisual(batchSpreadSurface)
+                : null;
+            var hoverEnterOpaque = batchSpreadVis is not null &&
+                batchSpreadVis.Opacity >= 0.99f &&
+                MathF.Abs(batchSpreadVis.Scale.X - MotionProfile.NavigationHoverScale) < 0.02f &&
+                MathF.Abs(batchSpreadVis.Scale.Y - MotionProfile.NavigationHoverScale) < 0.02f;
+            if (navBatchItem is not null) Motion.ProbeSimulateNavHover(navBatchItem, false);
+            await WaitTransitionsSettledAsync("nav-hover-exit");
+            var unselectedSettled = navItemsWithSpread
+                .Where(i => !i.IsSelected)
+                .Select(i => FindDescendant<Border>(i, b => b.Name == "OmniNavHoverSpreadSurface"))
+                .Concat(toggleBtn is not null ? new[] { FindDescendant<Border>(toggleBtn, b => b.Name == "OmniNavHoverSpreadSurface") } : Array.Empty<Border?>())
+                .All(s =>
+                    s is not null &&
+                    s.ActualWidth > 0 &&
+                    s.ActualHeight > 0 &&
+                    Microsoft.UI.Xaml.Hosting.ElementCompositionPreview.GetElementVisual(s).Opacity <= 0.01f);
+            var selectedRetained = navItemsWithSpread
+                .Where(i => i.IsSelected)
+                .Select(i => FindDescendant<Border>(i, b => b.Name == "OmniNavHoverSpreadSurface"))
+                .All(s =>
+                {
+                    if (s is null) return false;
+                    var vis = Microsoft.UI.Xaml.Hosting.ElementCompositionPreview.GetElementVisual(s);
+                    return vis.Opacity >= 0.99f && vis.Scale == System.Numerics.Vector3.One;
+                });
+            Checks["sidebarHoverSpreadLayersMountedAndSettled"] =
+                navItemsWithSpread.Length == 6 &&
+                toggleBtn is not null &&
+                Motion.GetNavHoverSpread(toggleBtn) &&
+                hoverEnterTriggered &&
+                hoverSpreadMidActive &&
+                hoverEnterOpaque &&
+                unselectedSettled &&
+                selectedRetained;
+            var topFrost = FindDescendant<Border>(root, b => b.Name == "WorkspaceTopFrostHost");
+            Checks["topFrostHiddenWhenFusionDisabled"] = topFrost is not null && topFrost.Visibility == Visibility.Collapsed;
+
+            if (captureSnapshots)
+            {
+                await WaitTransitionsSettledAsync("settings-appearance-capture");
+                await Microsoft.UI.Xaml.Hosting.ElementCompositionPreview.GetElementVisual(root).Compositor.RequestCommitAsync();
+                await CaptureXamlPngAsync(root, $"{outputPrefix}-dark-acrylic-settings.png");
+            }
+
+            // 开启「背景融合」验证分隔线移除、圆角归零、整窗同步框架材质及工作区顶部柔和磨砂过渡层
+            _window.Vm.SettingsVm.UnifiedBackdropSurface = true;
+            await Task.Delay(380);
+            await WaitTransitionsSettledAsync("dual-fusion-enabled");
+            root.UpdateLayout();
+            var fusedWsBrush = nav.Resources["NavigationViewContentBackground"] as SolidColorBrush;
+            var fusedBorderBrush = nav.Resources["NavigationViewContentGridBorderBrush"] as SolidColorBrush;
+            var fusedRadius = (CornerRadius)nav.Resources["NavigationViewContentGridCornerRadius"];
+            var fusedBorderThick = (Thickness)nav.Resources["NavigationViewContentGridBorderThickness"];
+            var contentGrid = FindDescendant<Grid>(nav, g => g.Name == "ContentGrid");
+            var topFrostVisual = topFrost is not null
+                ? Microsoft.UI.Xaml.Hosting.ElementCompositionPreview.GetElementVisual(topFrost)
+                : null;
+            var settingsScroller = FindDescendant<ScrollViewer>(settingsDep2);
+            var settingsScrollerChild = settingsScroller is not null
+                ? Microsoft.UI.Xaml.Hosting.ElementCompositionPreview.GetElementChildVisual(settingsScroller)
+                : null;
+            Checks["unifiedBackdropRemovesBorderAndSyncsShell"] =
+                fusedWsBrush is not null && fusedWsBrush.Color.A == 0 &&
+                fusedBorderBrush is not null && fusedBorderBrush.Color.A == 0 &&
+                fusedRadius == new CornerRadius(0) &&
+                fusedBorderThick == new Thickness(0) &&
+                (contentGrid is null || (contentGrid.BorderThickness == new Thickness(0) && contentGrid.CornerRadius == new CornerRadius(0)));
+            var settingsAnchorReady =
+                topFrost is not null &&
+                topFrost.Visibility == Visibility.Visible &&
+                topFrost.Background is null &&
+                topFrostVisual is not null &&
+                topFrostVisual.Opacity >= 0.99f &&
+                Math.Abs(topFrost.Height - 40) < 0.1 &&
+                (settingsScroller is null || settingsScroller.ScrollableHeight <= 0.1 || settingsScrollerChild is not null);
+
+            // 验证背景融合下收缩为 Minimal 模式时顶部磨砂层高度自动延伸以覆盖 42 DIP 顶部导航内边距
+            _window.AppWindow.Resize(new Windows.Graphics.SizeInt32(520, 760));
+            for (var i = 0; i < 30; i++)
+            {
+                if (nav.DisplayMode == NavigationViewDisplayMode.Minimal) break;
+                await Task.Delay(30);
+            }
+            await Task.Delay(120);
+            root.UpdateLayout();
+            Checks["topFrostAdaptsToMinimalModeHeight"] =
+                nav.DisplayMode == NavigationViewDisplayMode.Minimal &&
+                topFrost is not null &&
+                Math.Abs(topFrost.Height - 40) < 0.1;
+            _window.AppWindow.Resize(origSize);
+            for (var i = 0; i < 30; i++)
+            {
+                if (nav.DisplayMode != NavigationViewDisplayMode.Minimal) break;
+                await Task.Delay(30);
+            }
+            await Task.Delay(120);
+
+            if (captureSnapshots)
+            {
+                _window.Vm.NavigateTo("home");
+                await Task.Delay(380);
+                root.UpdateLayout();
+                await Microsoft.UI.Xaml.Hosting.ElementCompositionPreview.GetElementVisual(root).Compositor.RequestCommitAsync();
+                await CaptureXamlPngAsync(root, $"{outputPrefix}-dark-acrylic-fusion-home.png");
+            }
+
+            // 验证页面静止时渐进模糊容器保持隐藏，随页面滚动立即按进度平滑显现，并采集深浅色实心与磨砂滚动截图
+            _window.Vm.NavigateTo("tasks");
+            await Task.Delay(380);
+            root.UpdateLayout();
+            var fusionTasksScroller = frame.Content is DependencyObject tasksScrollDep
+                ? FindDescendant<ScrollViewer>(tasksScrollDep)
+                : null;
+            var scrollerChildBeforeScroll = fusionTasksScroller is not null
+                ? Microsoft.UI.Xaml.Hosting.ElementCompositionPreview.GetElementChildVisual(fusionTasksScroller)
+                : null;
+            var frostZeroAtRest = fusionTasksScroller is not null &&
+                fusionTasksScroller.VerticalOffset < 1 &&
+                scrollerChildBeforeScroll is not null &&
+                scrollerChildBeforeScroll.Opacity < 0.05f;
+
+            if (fusionTasksScroller is not null)
+            {
+                fusionTasksScroller.ChangeView(null, 118, null, disableAnimation: true);
+                await Task.Delay(140);
+                root.UpdateLayout();
+            }
+            var scrollerChildAfterScroll = fusionTasksScroller is not null
+                ? Microsoft.UI.Xaml.Hosting.ElementCompositionPreview.GetElementChildVisual(fusionTasksScroller)
+                : null;
+            Checks["topFrostVisibleAndCompositedWhenFusionEnabled"] =
+                settingsAnchorReady && scrollerChildAfterScroll is not null;
+            Checks["topFrostScrollsFromHiddenToVisibleFade"] =
+                frostZeroAtRest &&
+                fusionTasksScroller is not null &&
+                fusionTasksScroller.VerticalOffset >= 40 &&
+                scrollerChildAfterScroll is not null &&
+                scrollerChildAfterScroll.IsVisible;
+
+            if (captureSnapshots && fusionTasksScroller is not null)
+            {
+                await Microsoft.UI.Xaml.Hosting.ElementCompositionPreview.GetElementVisual(root).Compositor.RequestCommitAsync();
+                await CaptureXamlPngAsync(root, $"{outputPrefix}-dark-acrylic-fusion-scrolled.png");
+
+                _window.Vm.SettingsVm.SelectedBackdropStyle = "solid";
+                await Task.Delay(380);
+                await WaitTransitionsSettledAsync("dark-solid-fusion-scrolled");
+                await Microsoft.UI.Xaml.Hosting.ElementCompositionPreview.GetElementVisual(root).Compositor.RequestCommitAsync();
+                await CaptureXamlPngAsync(root, $"{outputPrefix}-dark-solid-fusion-scrolled.png");
+
+                _window.Vm.SettingsVm.SelectedTheme = "light";
+                await Task.Delay(380);
+                await WaitTransitionsSettledAsync("light-solid-fusion-scrolled");
+                await Microsoft.UI.Xaml.Hosting.ElementCompositionPreview.GetElementVisual(root).Compositor.RequestCommitAsync();
+                await CaptureXamlPngAsync(root, $"{outputPrefix}-light-solid-fusion-scrolled.png");
+
+                _window.Vm.SettingsVm.SelectedTheme = "dark";
+                await Task.Delay(380);
+                fusionTasksScroller.ChangeView(null, 0, null, disableAnimation: true);
+                await Task.Delay(80);
+                _window.Vm.NavigateTo("home");
+                await Task.Delay(380);
+                await WaitTransitionsSettledAsync("solid-fusion-capture");
+                await Microsoft.UI.Xaml.Hosting.ElementCompositionPreview.GetElementVisual(root).Compositor.RequestCommitAsync();
+                await CaptureXamlPngAsync(root, $"{outputPrefix}-dark-solid-fusion-home.png");
+                _window.Vm.SettingsVm.SelectedBackdropStyle = "acrylic";
+                _window.Vm.NavigateTo("settings");
+                await Task.Delay(380);
+            }
+            else
+            {
+                if (fusionTasksScroller is not null)
+                {
+                    fusionTasksScroller.ChangeView(null, 0, null, disableAnimation: true);
+                    await Task.Delay(60);
+                }
+                _window.Vm.NavigateTo("settings");
+                await Task.Delay(250);
+            }
+
+            // 恢复双区域对比状态并核验关闭背景融合后 L 型拐角 8 DIP 圆角在 Expanded/Compact 均完整恢复
+            _window.Vm.SettingsVm.UnifiedBackdropSurface = false;
+            await Task.Delay(380);
+            await WaitTransitionsSettledAsync("dual-fusion-restored");
+            root.UpdateLayout();
+            var restoredGrid = FindDescendant<Grid>(nav, g => g.Name == "ContentGrid");
+            var expandedDisplayMode = nav.DisplayMode;
+            var expandedRadius = restoredGrid?.CornerRadius;
+            var expandedBorder = restoredGrid?.BorderThickness;
+            var expandedLCornerOk = restoredGrid is not null &&
+                restoredGrid.CornerRadius == new CornerRadius(8, 0, 0, 0) &&
+                restoredGrid.BorderThickness == new Thickness(1, 1, 0, 0);
+
+            var mainScale = root.XamlRoot?.RasterizationScale ?? NativeShellHelper.WindowScale(_window);
+            _window.AppWindow.Resize(new Windows.Graphics.SizeInt32(
+                (int)Math.Round(800 * mainScale),
+                (int)Math.Round(740 * mainScale)));
+            for (var i = 0; i < 30; i++)
+            {
+                if (nav.DisplayMode == NavigationViewDisplayMode.Compact) break;
+                await Task.Delay(30);
+            }
+            await Task.Delay(200);
+            root.UpdateLayout();
+            var compactDisplayMode = nav.DisplayMode;
+            var compactRadius = restoredGrid?.CornerRadius;
+            var compactBorder = restoredGrid?.BorderThickness;
+            var compactLCornerOk = restoredGrid is not null &&
+                nav.DisplayMode == NavigationViewDisplayMode.Compact &&
+                restoredGrid.CornerRadius == new CornerRadius(8, 0, 0, 0) &&
+                restoredGrid.BorderThickness == new Thickness(1, 1, 0, 0);
+            if (captureSnapshots)
+            {
+                await Microsoft.UI.Xaml.Hosting.ElementCompositionPreview.GetElementVisual(root).Compositor.RequestCommitAsync();
+                await CaptureXamlPngAsync(root, $"{outputPrefix}-dark-acrylic-fusion-restored-compact.png");
+            }
+            _window.AppWindow.Resize(origSize);
+            for (var i = 0; i < 30; i++)
+            {
+                if (nav.DisplayMode != NavigationViewDisplayMode.Compact && nav.DisplayMode != NavigationViewDisplayMode.Minimal) break;
+                await Task.Delay(30);
+            }
+            await Task.Delay(200);
+            root.UpdateLayout();
+            PaletteSnapshots.Add(new
+            {
+                theme = "probe-lcorner-restored",
+                mainScale,
+                expandedDisplayMode = expandedDisplayMode.ToString(),
+                expandedRadius = expandedRadius?.ToString(),
+                expandedBorder = expandedBorder?.ToString(),
+                compactDisplayMode = compactDisplayMode.ToString(),
+                compactRadius = compactRadius?.ToString(),
+                compactBorder = compactBorder?.ToString()
+            });
+
+            Checks["lCornerRadiusRestoredAfterFusionOff"] = expandedLCornerOk && compactLCornerOk;
+            Checks["topFrostCollapsesWhenFusionRestored"] = topFrost is not null && topFrost.Visibility == Visibility.Collapsed;
+
+            var navPill = FindDescendant<Border>(root, b => b.Name == "NavSelectionPill");
+            var pillVisual = navPill is not null
+                ? Microsoft.UI.Xaml.Hosting.ElementCompositionPreview.GetElementVisual(navPill)
+                : null;
+            Checks["navPillScaleSettledAfterMotion"] = pillVisual is not null && pillVisual.Scale == System.Numerics.Vector3.One;
 
             // Halftone 切换 + 尺寸缩放稳定性回归验证
             _window.Vm.SettingsVm.SelectedBackdropStyle = "halftone";
@@ -805,19 +1257,16 @@ internal static class UiMaterialMotionProbe
             await Task.Delay(380);
             await WaitTransitionsSettledAsync("dual-restore-acrylic");
 
-            if (captureSnapshots)
-            {
-                await Microsoft.UI.Xaml.Hosting.ElementCompositionPreview.GetElementVisual(root).Compositor.RequestCommitAsync();
-                await CaptureXamlPngAsync(root, $"{outputPrefix}-dark-acrylic-settings.png");
-            }
-
             _window.Vm.SettingsVm.OpenCategory("engine");
             await Task.Delay(220);
             root.UpdateLayout();
             var settingsToggles = FindAll<ToggleSwitch>(settingsDep2).ToArray();
+            var gpuComboInEngine = FindDescendant<ComboBox>(settingsDep2, c => c.Name == "GpuVendorCombo");
             Checks["settingsAutoUpdateTogglesPresent"] =
                 settingsToggles.Any(t => t.Name == "AutoCheckUpdatesToggle") &&
-                settingsToggles.Any(t => t.Name == "AutoUpdateEngineToggle");
+                settingsToggles.Any(t => t.Name == "AutoUpdateEngineToggle") &&
+                gpuComboInEngine is not null &&
+                gpuComboInEngine.ActualWidth > 0;
 
             if (captureSnapshots)
             {
@@ -826,6 +1275,48 @@ internal static class UiMaterialMotionProbe
             }
             _window.Vm.SettingsVm.GoBackToRoot();
             await Task.Delay(120);
+        });
+
+        // 7b. 窗口最大化/还原、最小化/恢复与连续弹窗耐久性验证
+        await Phase("window-state-and-dialog-stress", async () =>
+        {
+            if (_window.AppWindow.Presenter is Microsoft.UI.Windowing.OverlappedPresenter op)
+            {
+                for (var i = 0; i < 40; i++)
+                {
+                    if ((i & 1) == 0) op.Maximize();
+                    else op.Restore();
+                    await Task.Delay(12);
+                }
+                op.Restore();
+                await Task.Delay(60);
+
+                for (var i = 0; i < 20; i++)
+                {
+                    op.Minimize();
+                    await Task.Delay(20);
+                    op.Restore();
+                    await Task.Delay(20);
+                }
+            }
+
+            for (var i = 0; i < 20; i++)
+            {
+                var dlg = new ContentDialog
+                {
+                    Title = $"Stress #{i}",
+                    Content = "Stability check",
+                    CloseButtonText = "OK"
+                };
+                var showTask = AppServices.Current.Dialogs.ShowCustomDialogAsync(dlg);
+                await Task.Delay(25);
+                try { dlg.Hide(); } catch { }
+                await showTask;
+            }
+
+            await WaitTransitionsSettledAsync("stress-end");
+            Checks["stressZeroStuckAnimations"] = Motion.ActiveAnimationCount == 0 && Motion.ActiveColorAnimationCount == 0 && NativeShellHelper.ActiveBackdropTransitionCount == 0;
+            Checks["stressMotionMatchesOs"] = Motion.Enabled == new UISettings().AnimationsEnabled;
         });
 
         // 8. 静置 1.5s 空闲状态占用检查（无动画、无过渡、低 CPU）

@@ -35,7 +35,9 @@ public sealed class DownloadLabelLocalizationTests
         [
             "原生默认",
             "纯色极简",
-            "磨砂玻璃",
+            "磨砂",
+            "玻璃",
+            "背景融合",
             "失败 (%d)",
             "暂无失败或已取消的任务",
             "重试失败集",

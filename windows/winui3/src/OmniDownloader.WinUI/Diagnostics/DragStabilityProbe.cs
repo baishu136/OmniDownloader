@@ -97,8 +97,14 @@ internal static class DragStabilityProbe
         var state = AppServices.Current.LocalState.Current;
         state.HasCompletedOnboarding = true;
         state.HalftoneCaptureAuthorized = true;
+        state.AutoCheckAppUpdates = false;
+        state.AutoUpdateEngine = false;
         state.SavedCloseBehavior = "exit";
         state.AlwaysRememberCloseBehavior = true;
+        if (string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("OMNI_DRAG_DOWNLOAD_URL")))
+        {
+            Environment.SetEnvironmentVariable("OMNI_NO_BACKEND", "1");
+        }
 
         NativeShellHelper.InitializeThemeResources(state.AccentColor);
         _main = new MainWindow();
@@ -581,7 +587,14 @@ internal static class DragStabilityProbe
         Checks["postDragUiResponsive"] = true;
         Checks["postDragMotionEnabled"] = Motion.Enabled == new UISettings().AnimationsEnabled;
         _main.Vm.NavigateTo("settings");
-        await Task.Delay(250);
+        for (var waitMs = 0; waitMs < 500; waitMs += 25)
+        {
+            await Task.Delay(25);
+            if (Motion.ActiveAnimationCount == 0 && Motion.ActiveColorAnimationCount == 0 && NativeShellHelper.ActiveBackdropTransitionCount == 0)
+            {
+                break;
+            }
+        }
         Checks["postDragNavigateStillWorks"] = _main.Vm.SelectedNavKey == "settings";
         Checks["postDragNoStuckAnimations"] = Motion.ActiveAnimationCount == 0 && Motion.ActiveColorAnimationCount == 0 && NativeShellHelper.ActiveBackdropTransitionCount == 0;
 

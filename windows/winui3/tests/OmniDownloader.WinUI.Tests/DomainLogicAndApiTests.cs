@@ -264,14 +264,19 @@ public sealed class DomainLogicAndApiTests
 
         Assert.Equal(MediaViewKind.Video, OmniDomainLogic.ResolveMediaViewKind(videoTask));
         Assert.Equal("播放", OmniDomainLogic.TaskViewActionText(videoTask));
+        Assert.Equal("ms-appx:///Assets/Icons/play_video.png", OmniDomainLogic.TaskViewActionIconAsset(videoTask));
         Assert.Equal(MediaViewKind.Audio, OmniDomainLogic.ResolveMediaViewKind(audioTask));
         Assert.Equal("播放", OmniDomainLogic.TaskViewActionText(audioTask));
+        Assert.Equal("ms-appx:///Assets/Icons/play_audio.png", OmniDomainLogic.TaskViewActionIconAsset(audioTask));
         Assert.Equal(MediaViewKind.Image, OmniDomainLogic.ResolveMediaViewKind(imageTask));
         Assert.Equal("查看", OmniDomainLogic.TaskViewActionText(imageTask));
+        Assert.Equal("ms-appx:///Assets/Icons/view_image.png", OmniDomainLogic.TaskViewActionIconAsset(imageTask));
         Assert.Equal(MediaViewKind.Image, OmniDomainLogic.ResolveMediaViewKind(coverTask));
         Assert.Equal(MediaViewKind.Video, OmniDomainLogic.ResolveMediaViewKind(gifAsMp4));
         Assert.Equal(MediaViewKind.ImageArchive, OmniDomainLogic.ResolveMediaViewKind(zipTask));
         Assert.Equal("查看", OmniDomainLogic.TaskViewActionText(zipTask));
+        Assert.Equal("ms-appx:///Assets/Icons/view_image.png", OmniDomainLogic.TaskViewActionIconAsset(zipTask));
+        Assert.Equal("ms-appx:///Assets/Icons/play_video.png", OmniDomainLogic.TaskViewActionIconAsset(null));
 
         var tempZip = Path.Combine(Path.GetTempPath(), $"omni-zip-{Guid.NewGuid():N}.zip");
         try
@@ -502,6 +507,23 @@ public sealed class DomainLogicAndApiTests
             Assert.False(deno.IsRequired);
             Assert.True(deno.CanToggle);
             Assert.False(deno.IsEnabled);
+
+            var copyFile = items.First(i => i.Id == ComponentCatalog.CopyFileComponentId);
+            Assert.False(copyFile.IsRequired);
+            Assert.True(copyFile.CanToggle);
+            Assert.True(copyFile.IsEnabled);
+            Assert.True(ComponentCatalog.IsCopyFileEnabled(reloaded.Current));
+
+            reloaded.Current.DisabledOptionalComponentIds.Add(ComponentCatalog.CopyFileComponentId);
+            Assert.False(ComponentCatalog.IsCopyFileEnabled(reloaded.Current));
+            var itemsDisabled = ComponentCatalog.BuildItems(
+                reloaded.Current,
+                diag,
+                isBackendConnected: true,
+                serviceBaseUrl: "http://127.0.0.1:58000",
+                translate: s => s,
+                translateFormat: (tpl, args) => tpl.Replace("%s", args.FirstOrDefault()?.ToString() ?? string.Empty));
+            Assert.False(itemsDisabled.First(i => i.Id == ComponentCatalog.CopyFileComponentId).IsEnabled);
 
             var custom = items.First(i => i.Id == "custom-aria2");
             Assert.True(custom.IsCustom);

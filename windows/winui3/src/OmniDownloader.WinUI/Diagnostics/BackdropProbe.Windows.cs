@@ -17,7 +17,6 @@ internal static partial class BackdropProbe
 {
     [DllImport("user32.dll", EntryPoint="GetWindowLongPtrW")] private static extern IntPtr WindowStyle(IntPtr hwnd, int index);
     private static T MiniField<T>(MiniWindow window, string field) => (T)typeof(MiniWindow).GetField(field, Instance)!.GetValue(window)!;
-    private static ToggleButton Toggle(MiniWindow window) => (ToggleButton)typeof(MiniModePanel).GetField("ParametersToggle", Instance)!.GetValue(MiniField<MiniModePanel>(window,"Panel"))!;
     private static bool Pinned(Window window) => (WindowStyle(WinRT.Interop.WindowNative.GetWindowHandle(window),-20).ToInt64() & 8) != 0;
     private static object Bounds(Window window) => new { x=window.AppWindow.Position.X, y=window.AppWindow.Position.Y, width=window.AppWindow.Size.Width, height=window.AppWindow.Size.Height };
     private static string BoundsKey(Window window) => JsonSerializer.Serialize(Bounds(window));
@@ -55,12 +54,7 @@ internal static partial class BackdropProbe
         await Screenshot("windows-initial-collapsed");
 
         miniVm.MaxHeight=720; miniVm.Container="mp4"; miniVm.UseRulesIfMatched=false;
-        await Phase("mini-fold-reverse",1,async()=>
-        {
-            for(var i=0;i<12;i++) { Toggle(mini).IsChecked=i%2==0; await Task.Delay(45); }
-            Toggle(mini).IsChecked=true; await Task.Delay(340);
-        });
-        Checks["foldRetainsParameters"]=miniVm.IsParametersExpanded&&miniVm.MaxHeight==720&&miniVm.Container=="mp4";
+        Checks["foldRetainsParameters"]=miniVm.MaxHeight==720&&miniVm.Container=="mp4";
         var work=DisplayArea.GetFromWindowId(mini.AppWindow.Id,DisplayAreaFallback.Nearest).WorkArea;
         Checks["miniHeightInsideWorkArea"]=mini.AppWindow.Size.Height<=work.Height&&mini.AppWindow.Position.Y>=work.Y;
         await Screenshot("windows-expanded");
@@ -87,8 +81,8 @@ internal static partial class BackdropProbe
         }
         var language=services.Loc.CurrentLanguage;
         services.Loc.SetLanguage("en");await Task.Delay(100);
-        var heading=Find<Microsoft.UI.Xaml.Controls.TextBlock>(Toggle(mini))!;
-        Checks["sharedLanguage"]=heading.Text==services.Loc.T("自定义下载参数")&&heading.Text!="自定义下载参数";
+        var downloadBtn=MiniField<MiniModePanel>(mini,"Panel").FindName("MiniDownloadButton") as Microsoft.UI.Xaml.Controls.Button;
+        Checks["sharedLanguage"]=miniVm.DownloadButtonText==services.Loc.T("立即下载")&&miniVm.DownloadButtonText!="立即下载";
         services.Loc.SetLanguage(language);
         vm.SettingsVm.SelectedTheme="dark";
         services.LocalState.Current.UsePureBlackDarkMode=true;vm.RaiseThemeChanged();await Task.Delay(400);
@@ -101,7 +95,7 @@ internal static partial class BackdropProbe
             for(var i=0;i<12;i++) { closedWindows.Add(new(mini));mini.Close(); await Task.Delay(50); services.ShowMiniWindow(); mini=services.MiniWindow!; await Task.Delay(75); }
             await Task.Delay(400);
         });
-        Checks["miniPreferencesPersist"]=miniVm.IsParametersExpanded&&Toggle(mini).IsChecked==true&&Pinned(mini)&&miniVm.MaxHeight==720;
+        Checks["miniPreferencesPersist"]=Pinned(mini)&&miniVm.MaxHeight==720;
         // Diagnostic-only reachability check. Product code never forces GC.
         // RenderTargetBitmap/WGC can still own the most recent XAML commits.
         // Drain commits/finalizers before measuring persistent reachability.
@@ -118,7 +112,7 @@ internal static partial class BackdropProbe
         Checks["noDuplicateSse"]=ReferenceEquals(sse,typeof(ViewModels.MainViewModel).GetField("_sseCts",Instance)!.GetValue(vm));
         Checks["noDuplicateClipboardWatcher"]=ReferenceEquals(clipboard,typeof(MainWindow).GetField("_clipboardWatcher",Instance)!.GetValue(_window));
         Checks["oneSecondaryWindow"]=((System.Collections.ICollection)typeof(AppServices).GetField("_secondaryWindows",Instance)!.GetValue(services)!).Count==1;
-        typeof(MiniWindow).GetMethod("Tasks_Click",Instance)!.Invoke(mini,new object[]{mini,new RoutedEventArgs()}); await Task.Delay(250);
+        miniVm.ExpandToTasksCommand.Execute(null); await Task.Delay(250);
         Checks["viewTasksActivatesMain"]=vm.SelectedNavKey=="tasks"&&_window.AppWindow.IsVisible&&mini.AppWindow.IsVisible;
         Checks["mainBoundsUnchangedAfterAllMiniOperations"]=BoundsKey(_window)==mainBounds;
         Checks["splashNotReplayed"]=_window.StartupPlayCount==1&&_window.SplashRemoved;
@@ -132,8 +126,8 @@ internal static partial class BackdropProbe
         await Screenshot("windows-compatibility-fallback");
         GlassEnvironment.SetDiagnosticFallback(null);await WaitForBackdropAsync("windows-policy-restored");
         Checks["transparentRestoredBothWindows"]=_window.SystemBackdrop is TransparentGlassBackdrop { IsTransparent:true }&&mini.SystemBackdrop is TransparentGlassBackdrop { IsTransparent:true };
-        Motion.SetDiagnosticPreference(false);Toggle(mini).IsChecked=false;await Task.Delay(80);
-        Checks["reducedMotionMiniSettles"]=!miniVm.IsParametersExpanded&&Motion.ActiveAnimationCount==0;
+        Motion.SetDiagnosticPreference(false);await Task.Delay(80);
+        Checks["reducedMotionMiniSettles"]=Motion.ActiveAnimationCount==0;
         Motion.SetDiagnosticPreference(null);
 
         if(Environment.GetEnvironmentVariable("OMNI_WINDOW_DOWNLOAD_URL") is { Length:>0 } url)
@@ -147,7 +141,7 @@ internal static partial class BackdropProbe
             Checks["downloadUsesOriginalSse"]=ReferenceEquals(sse,typeof(ViewModels.MainViewModel).GetField("_sseCts",Instance)!.GetValue(vm));
             await Screenshot("windows-shared-download-completed");
         }
-        Toggle(mini).IsChecked=false;await Task.Delay(350);await Screenshot("windows-final-collapsed");
+        await Task.Delay(150);await Screenshot("windows-final-collapsed");
         await Phase("two-window-idle",1,()=>Task.Delay(2400),false);
         mini.Close();await Task.Delay(350);
         Checks["miniCloseLeavesMainAndBackend"]=services.MiniWindow is null&&_window.AppWindow.IsVisible&&vm.IsBackendConnected;
