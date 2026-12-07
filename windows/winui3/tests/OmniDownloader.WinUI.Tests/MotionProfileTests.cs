@@ -49,16 +49,16 @@ public sealed class MotionProfileTests
     }
 
     [Fact]
-    public void LivingMotionConfirmedTokensMatchSpecificationWithoutTruncation()
+    public void WindowsInteractionBudgetsKeepHoverAndNavigationResponsive()
     {
         // 侧边栏两阶段与指示条参数
-        Assert.Equal(0.90f, MotionProfile.NavigationHoverScale);
+        Assert.Equal(0.95f, MotionProfile.NavigationHoverScale);
         Assert.Equal(1.00f, MotionProfile.NavigationSelectedScale);
         Assert.Equal(260, MotionProfile.NavigationHoverDuration);
         Assert.Equal(150, MotionProfile.NavigationSelectDuration);
-        Assert.Equal(180, MotionProfile.NavigationHoverExitDuration);
-        Assert.Equal(200, MotionProfile.NavigationDeselectDuration);
-        Assert.Equal(150, MotionProfile.NavigationDeselectToHoverDuration);
+        Assert.InRange(MotionProfile.NavigationHoverExitDuration, 1, 100);
+        Assert.InRange(MotionProfile.NavigationDeselectDuration, 1, 100);
+        Assert.InRange(MotionProfile.NavigationDeselectToHoverDuration, 1, 100);
 
         Assert.Equal(310, MotionProfile.NavigationIndicatorDuration);
         Assert.Equal(30, MotionProfile.NavigationIndicatorEndpointDelay);
@@ -66,16 +66,16 @@ public sealed class MotionProfileTests
         Assert.Equal(1.50f, MotionProfile.NavigationIndicatorMaxStretch);
         Assert.Equal(0.90f, MotionProfile.NavigationIndicatorMinScaleY);
 
-        // 工作区双层页面切换参数（430ms 严禁被通用 420ms 上限错误截断）
-        Assert.Equal(230, MotionProfile.PageExitDuration);
-        Assert.Equal(33.33f, MotionProfile.PageExitDistance);
-        Assert.Equal(430, MotionProfile.PageEnterDuration);
-        Assert.Equal(50.0f, MotionProfile.PageEnterDistance);
-        Assert.Equal(40, MotionProfile.PageEnterDelay);
-        Assert.Equal(470, MotionProfile.PageTransitionTotalDuration);
-        Assert.Equal(190, MotionProfile.PageTransitionOverlap);
+        // No hidden interval or long-distance travel before a cached page becomes readable.
+        Assert.InRange(MotionProfile.PageEnterDuration, 120, 220);
+        Assert.InRange(MotionProfile.PageEnterDistance, 0, 16);
+        Assert.Equal(0, MotionProfile.PageEnterDelay);
+        Assert.InRange(MotionProfile.PageTransitionTotalDuration, MotionProfile.PageEnterDuration, 220);
         Assert.Equal(MotionProfile.PageEnterDuration, MotionProfile.SemanticBounded(MotionProfile.PageEnterDuration));
         Assert.Equal(MotionProfile.PageTransitionTotalDuration, MotionProfile.SemanticBounded(MotionProfile.PageTransitionTotalDuration));
+        Assert.Equal(100, MotionProfile.WindowEntranceRegionOverlap);
+        Assert.Equal(MotionProfile.WindowEntranceDuration - MotionProfile.WindowEntranceRegionOverlap, MotionProfile.WindowEntranceRegionDelay);
+        Assert.InRange(MotionProfile.WindowEntranceInitialScale, .5f, .9f);
 
         // Android OmniOptionMenu 与标杆控件确认参数
         Assert.Equal(350, MotionProfile.MenuOpenDuration);

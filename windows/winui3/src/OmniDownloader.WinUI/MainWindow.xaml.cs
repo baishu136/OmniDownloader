@@ -63,6 +63,8 @@ public sealed partial class MainWindow : Window
     private SplashTransition? _splash;
     private InitialWindowSurface? _initialSurface;
     private InitialBackdropCover? _initialBackdrop;
+    private bool _layoutRecoveryQueued;
+    private long _lastLayoutRecovery;
 #if PERFORMANCE_PROBE
     internal int StartupPlayCount { get; private set; }
     internal long StartupAnimationStartedClock { get; private set; }
@@ -229,8 +231,31 @@ public sealed partial class MainWindow : Window
     }
     private async Task ReleaseInitialSurfaceAsync()
     {
-        try { await Microsoft.UI.Xaml.Hosting.ElementCompositionPreview.GetElementVisual(RootGrid).Compositor.RequestCommitAsync(); }
+        try
+        {
+            var commit = Microsoft.UI.Xaml.Hosting.ElementCompositionPreview.GetElementVisual(RootGrid).Compositor.RequestCommitAsync();
+            await commit.AsTask().WaitAsync(TimeSpan.FromMilliseconds(600));
+        }
+        catch (TimeoutException) { }
         finally { ReleaseInitialSurface(); }
+    }
+
+    internal void RecoverFromLayoutCycle()
+    {
+        var now = Environment.TickCount64;
+        if (_isClosed || _layoutRecoveryQueued || (_lastLayoutRecovery != 0 && now - _lastLayoutRecovery < 2000)) return;
+        _lastLayoutRecovery = now;
+        _layoutRecoveryQueued = true;
+        if (!DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
+        {
+            _layoutRecoveryQueued = false;
+            if (_isClosed) return;
+            _splash?.Finish();
+            Motion.SettleTransientVisuals();
+            Motion.ReleaseOutgoingTransitionHost(OutgoingPageHost);
+            ContentFrame.InvalidateMeasure();
+            RootGrid.InvalidateArrange();
+        })) _layoutRecoveryQueued = false;
     }
 
     private void PlayInitialEntrance()
@@ -881,16 +906,13 @@ public sealed partial class MainWindow : Window
         _currentNavKey = key;
         TriggerImmediateNavPillUpdate(key, animate: true);
 
-        var outgoingPage = ContentFrame.Content as UIElement;
-        var shouldPlayOutgoing = PageTransitionCoordinator.PrepareOutgoing(outgoingPage, OutgoingPageHost, out var savedOutgoingScrollY);
-        _pendingOutgoingPage = shouldPlayOutgoing ? outgoingPage : null;
-        _pendingOutgoingScrollY = savedOutgoingScrollY;
+        _pendingOutgoingPage = null;
+        _pendingOutgoingScrollY = 0;
         _pendingPageTransition = true;
         bool navigated;
         try
         {
-            // 统一交由可随时中断与清理旧页状态的 Motion.PlayPageTransition 驱动双层出入场，
-            // 禁用 Frame 原生 EntranceNavigationTransitionInfo 以彻底杜绝快速连点时缓存页标题残影停滞。
+            // Navigate immediately; only the incoming visual moves, without reparenting cached pages.
             navigated = ContentFrame.Navigate(pageType, null, new SuppressNavigationTransitionInfo());
         }
         catch (Exception ex)

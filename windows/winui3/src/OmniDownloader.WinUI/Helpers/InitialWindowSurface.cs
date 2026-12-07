@@ -13,22 +13,18 @@ namespace OmniDownloader.WinUI.Helpers;
 internal sealed class InitialWindowSurface : IDisposable
 {
     private delegate IntPtr Procedure(IntPtr h, uint message, IntPtr w, IntPtr l, UIntPtr id, UIntPtr data);
-    [StructLayout(LayoutKind.Sequential)] private struct Rect { public int Left, Top, Right, Bottom; }
     [StructLayout(LayoutKind.Sequential, Size = 72)] private struct Paint { public IntPtr DC; }
     [StructLayout(LayoutKind.Sequential)] private struct BitmapInfo
     {
         public uint Size; public int Width, Height; public ushort Planes, Bits;
         public uint Compression, ImageSize; public int XPels, YPels; public uint Used, Important;
     }
-    [DllImport("user32.dll")] private static extern bool GetClientRect(IntPtr h, out Rect rect);
     [DllImport("dwmapi.dll")] private static extern int DwmSetWindowAttribute(IntPtr h, int attribute, ref int value, int size);
     [DllImport("user32.dll")] private static extern bool IsWindowVisible(IntPtr h);
     [DllImport("user32.dll")] private static extern IntPtr GetWindowDC(IntPtr h);
     [DllImport("user32.dll")] private static extern IntPtr BeginPaint(IntPtr h, out Paint paint);
     [DllImport("user32.dll")] private static extern bool EndPaint(IntPtr h, ref Paint paint);
-    [DllImport("user32.dll")] private static extern IntPtr GetDC(IntPtr h);
     [DllImport("user32.dll")] private static extern int ReleaseDC(IntPtr h, IntPtr dc);
-    [DllImport("user32.dll")] private static extern bool FillRect(IntPtr dc, ref Rect rect, IntPtr brush);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern IntPtr LoadImage(IntPtr instance, string name, uint type, int width, int height, uint flags);
     [DllImport("user32.dll")] private static extern bool DrawIconEx(IntPtr dc, int x, int y, IntPtr icon, int width, int height, uint step, IntPtr brush, uint flags);
     [DllImport("user32.dll")] private static extern bool DestroyIcon(IntPtr icon);
@@ -37,7 +33,6 @@ internal sealed class InitialWindowSurface : IDisposable
     [DllImport("gdi32.dll")] private static extern IntPtr CreateDIBSection(IntPtr dc, ref BitmapInfo info, uint usage, out IntPtr bits, IntPtr section, uint offset);
     [DllImport("gdi32.dll")] private static extern IntPtr SelectObject(IntPtr dc, IntPtr value);
     [DllImport("gdi32.dll")] private static extern bool DeleteObject(IntPtr value);
-    [DllImport("gdi32.dll")] private static extern IntPtr GetStockObject(int index);
     [DllImport("gdi32.dll")] private static extern bool BitBlt(IntPtr target, int x, int y, int width, int height, IntPtr source, int sx, int sy, uint operation);
     [DllImport("comctl32.dll")] private static extern bool SetWindowSubclass(IntPtr h, Procedure callback, UIntPtr id, UIntPtr data);
     [DllImport("comctl32.dll")] private static extern bool RemoveWindowSubclass(IntPtr h, Procedure callback, UIntPtr id);
@@ -131,8 +126,7 @@ internal sealed class InitialWindowSurface : IDisposable
             DeleteDC(_dc); _dc = IntPtr.Zero;
         }
         if (_bitmap != IntPtr.Zero) { DeleteObject(_bitmap); _bitmap = IntPtr.Zero; }
-        var target = GetDC(_hwnd);
-        try { if (target != IntPtr.Zero && GetClientRect(_hwnd, out var rect)) FillRect(target, ref rect, GetStockObject(4)); }
-        finally { if (target != IntPtr.Zero) ReleaseDC(_hwnd, target); }
+        // XAML has already presented. Erasing the retained HWND here with
+        // BLACK_BRUSH exposes a black frame when DWM restores its cached surface.
     }
 }

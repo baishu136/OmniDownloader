@@ -29,9 +29,17 @@ internal static class WindowMaterialPalette
         internal readonly Dictionary<string, (bool Exists, object? Value)> Original = new();
         internal readonly Dictionary<string, SolidColorBrush> OwnedBrushes = new();
         internal readonly Dictionary<DependencyObject, SurfacePlate> Surfaces = new();
+        internal readonly List<WeakReference<FrameworkElement>> PopupSurfaces = new();
+    }
+
+    private sealed class PopupBinding(FrameworkElement root)
+    {
+        internal readonly WeakReference<FrameworkElement> Owner = new(root);
+        internal readonly Dictionary<string, (bool Exists, object? Value)> OriginalResources = new();
     }
 
     private static readonly ConditionalWeakTable<FrameworkElement, Palette> Windows = new();
+    private static readonly ConditionalWeakTable<FrameworkElement, PopupBinding> PopupOwners = new();
 
     internal static State? Get(FrameworkElement? root) =>
         root is not null && Windows.TryGetValue(root, out var value) ? value.State : null;
@@ -66,6 +74,7 @@ internal static class WindowMaterialPalette
         {
             RestoreHighContrastOriginals(root, palette);
             RestoreSurfacePlates(root, palette, animate, useCustomPlate: false, Microsoft.UI.Colors.Transparent);
+            RefreshPopupSurfaces(root, palette);
             return;
         }
 
@@ -206,6 +215,34 @@ internal static class WindowMaterialPalette
             Brush("ComboBoxForegroundPressed", spec.ButtonForegroundPressed);
             Brush("ComboBoxForegroundDisabled", spec.ButtonForegroundDisabled);
 
+            // A popup belongs to its triggering window. Reuse the already-adapted
+            // control material (including its alpha), never an application-global
+            // solid popup tint that silently discards that window's settings.
+            Brush("ComboBoxDropDownBackground", spec.ComboBoxRest);
+            Brush("MenuFlyoutPresenterBackground", spec.ComboBoxRest);
+            Brush("FlyoutPresenterBackground", spec.ComboBoxRest);
+            Brush("ComboBoxDropDownForeground", spec.TextPrimary);
+            Brush("MenuFlyoutPresenterForeground", spec.TextPrimary);
+            Brush("FlyoutPresenterForeground", spec.TextPrimary);
+            Brush("ComboBoxItemBackgroundPointerOver", spec.ListRowHover);
+            Brush("ComboBoxItemBackgroundPressed", spec.ListRowSelected);
+            Brush("ComboBoxItemBackgroundSelected", spec.ListRowSelected);
+            Brush("ComboBoxItemBackgroundSelectedUnfocused", spec.ListRowSelected);
+            Brush("ComboBoxItemBackgroundSelectedPointerOver", spec.ListRowSelected);
+            Brush("ComboBoxItemBackgroundSelectedPressed", spec.ListRowSelected);
+            Brush("ComboBoxItemForeground", spec.TextPrimary);
+            Brush("ComboBoxItemForegroundPointerOver", spec.TextPrimary);
+            Brush("ComboBoxItemForegroundPressed", spec.TextPrimary);
+            Brush("ComboBoxItemForegroundSelected", spec.TextPrimary);
+            Brush("ComboBoxItemForegroundSelectedUnfocused", spec.TextPrimary);
+            Brush("ComboBoxItemForegroundSelectedPointerOver", spec.TextPrimary);
+            Brush("ComboBoxItemForegroundSelectedPressed", spec.TextPrimary);
+            Brush("MenuFlyoutItemBackgroundPointerOver", spec.ListRowHover);
+            Brush("MenuFlyoutItemBackgroundPressed", spec.ListRowSelected);
+            Brush("MenuFlyoutItemForeground", spec.TextPrimary);
+            Brush("MenuFlyoutItemForegroundPointerOver", spec.TextPrimary);
+            Brush("MenuFlyoutItemForegroundPressed", spec.TextPrimary);
+
             // 层级文字色：保持主标题 -> 副标题 -> 辅助说明 -> 禁用态清晰视觉阶梯
             Brush("TextFillColorPrimaryBrush", spec.TextPrimary);
             Brush("TextFillColorSecondaryBrush", spec.TextSecondary);
@@ -215,6 +252,98 @@ internal static class WindowMaterialPalette
 
         var useTitlePlate = spec.TitleBarSurface.A > 0;
         RestoreSurfacePlates(root, palette, animate, useTitlePlate, ToUiColor(spec.TitleBarSurface));
+        RefreshPopupSurfaces(root, palette);
+    }
+
+    /// <summary>Connect a disconnected popup visual to its own window's live material brushes.</summary>
+    internal static void ApplyPopupSurface(FrameworkElement surface, FrameworkElement? anchor = null)
+    {
+        var root = anchor?.XamlRoot?.Content as FrameworkElement ?? surface.XamlRoot?.Content as FrameworkElement;
+        if (root is null && PopupOwners.TryGetValue(surface, out var prior)) prior.Owner.TryGetTarget(out root);
+        if (root is null || !Windows.TryGetValue(root, out var palette)) return;
+        if (!PopupOwners.TryGetValue(surface, out var binding) || !binding.Owner.TryGetTarget(out var previous) || !ReferenceEquals(previous, root))
+        {
+            if (binding is not null) RestorePopupResources(surface, binding);
+            PopupOwners.Remove(surface);
+            binding = new PopupBinding(root);
+            PopupOwners.Add(surface, binding);
+            palette.PopupSurfaces.Add(new WeakReference<FrameworkElement>(surface));
+        }
+
+        // Normal popups have no decorative outline or visual scroll rail.
+        // Accessibility mode keeps explicit system boundaries and scroll affordances.
+        var highContrast = GlassEnvironment.HighContrast;
+        if (surface is Border popupBorder)
+        {
+            popupBorder.BorderThickness = new Thickness(highContrast ? 1 : 0);
+            popupBorder.BorderBrush = highContrast ? new SolidColorBrush(GlassEnvironment.Foreground) : null;
+            if (popupBorder.Child is ScrollViewer scroll)
+            {
+                scroll.VerticalScrollBarVisibility = highContrast ? ScrollBarVisibility.Auto : ScrollBarVisibility.Hidden;
+                scroll.HorizontalScrollBarVisibility = highContrast ? ScrollBarVisibility.Auto : ScrollBarVisibility.Hidden;
+            }
+        }
+
+        if (highContrast)
+        {
+            // Remove copied normal-theme slots so system selection and focus ink
+            // can resolve again; use explicit system colors only for the plate.
+            RestorePopupResources(surface, binding);
+            Assign(new SolidColorBrush(GlassEnvironment.Background));
+            return;
+        }
+
+        surface.RequestedTheme = root.ActualTheme;
+        // Popup visual trees do not inherit the anchor's resource chain. Copy
+        // references, not colors: theme/material transitions update in place.
+        foreach (var themeKey in new[] { "Light", "Default" })
+        {
+            var theme = Theme(surface.Resources, themeKey);
+            foreach (var (slot, brush) in palette.OwnedBrushes)
+            {
+                if (!slot.StartsWith(themeKey + "/", StringComparison.Ordinal)) continue;
+                var key = slot[(themeKey.Length + 1)..];
+                if (!binding.OriginalResources.ContainsKey(slot))
+                {
+                    var exists = theme.Keys.Contains(key);
+                    binding.OriginalResources[slot] = (exists, exists ? theme[key] : null);
+                }
+                if (!theme.Keys.Contains(key) || !ReferenceEquals(theme[key], brush)) theme[key] = brush;
+            }
+        }
+        var activeKey = palette.State.Dark ? "Default" : "Light";
+        if (palette.OwnedBrushes.TryGetValue(activeKey + "/ComboBoxDropDownBackground", out var background)) Assign(background);
+
+        void Assign(Brush brush)
+        {
+            switch (surface)
+            {
+                case Border border when !ReferenceEquals(border.Background, brush): border.Background = brush; break;
+                case Panel panel when !ReferenceEquals(panel.Background, brush): panel.Background = brush; break;
+                case Control control when !ReferenceEquals(control.Background, brush): control.Background = brush; break;
+            }
+        }
+    }
+
+    private static void RestorePopupResources(FrameworkElement surface, PopupBinding binding)
+    {
+        foreach (var (slot, original) in binding.OriginalResources)
+        {
+            var slash = slot.IndexOf('/');
+            var theme = Theme(surface.Resources, slot[..slash]);
+            var key = slot[(slash + 1)..];
+            if (original.Exists) theme[key] = original.Value!;
+            else theme.Remove(key);
+        }
+        binding.OriginalResources.Clear();
+    }
+
+    private static void RefreshPopupSurfaces(FrameworkElement root, Palette palette)
+    {
+        palette.PopupSurfaces.RemoveAll(weak => !weak.TryGetTarget(out var surface) ||
+            !PopupOwners.TryGetValue(surface, out var binding) || !binding.Owner.TryGetTarget(out var owner) || !ReferenceEquals(owner, root));
+        foreach (var weak in palette.PopupSurfaces)
+            if (weak.TryGetTarget(out var surface)) ApplyPopupSurface(surface, root);
     }
 
     private static void RestoreHighContrastOriginals(FrameworkElement root, Palette palette)
@@ -297,19 +426,30 @@ internal static class WindowMaterialPalette
         brush = null;
         if (resources is null) return false;
 
-        var candidates = isDark ? new[] { "Dark", "Default" } : new[] { "Light" };
+        var candidates = GlassEnvironment.HighContrast
+            ? new[] { "HighContrast" }
+            : isDark ? new[] { "Dark", "Default" } : new[] { "Light" };
         foreach (var themeKey in candidates)
         {
-            if (resources.ThemeDictionaries.Keys.Contains(themeKey) &&
-                resources.ThemeDictionaries.TryGetValue(themeKey, out var tdObj) &&
+            // Ask WinUI to resolve the key directly; enumerating Keys is not
+            // needed to establish whether native resource lookup can find it.
+            if (resources.ThemeDictionaries.TryGetValue(themeKey, out var tdObj) &&
                 tdObj is ResourceDictionary td &&
-                td.Keys.Contains(key) &&
                 td.TryGetValue(key, out var val) &&
                 val is Brush themedBrush)
             {
                 brush = themedBrush;
                 return true;
             }
+        }
+        if (resources.TryGetValue(key, out var plain) && plain is Brush plainBrush)
+        {
+            brush = plainBrush;
+            return true;
+        }
+        for (var i = resources.MergedDictionaries.Count - 1; i >= 0; i--)
+        {
+            if (TryGetBrushFromDictionaryTree(resources.MergedDictionaries[i], isDark, key, out brush)) return true;
         }
         return false;
     }

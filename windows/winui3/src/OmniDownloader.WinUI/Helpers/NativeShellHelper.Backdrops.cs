@@ -79,8 +79,11 @@ public static partial class NativeShellHelper
             if (custom)
             {
                 var pureBlack = Services.AppServices.Current.LocalState.Current.UsePureBlackDarkMode;
+                var ownedPopup = _flyout.Target is FrameworkElement anchor
+                    ? WindowMaterialPalette.ResolveThemeBrush(anchor, "ComboBoxDropDownBackground") as Microsoft.UI.Xaml.Media.SolidColorBrush
+                    : null;
                 var spec = MaterialPaletteSpec.Resolve(kind, dark, pureBlack);
-                var color = WindowMaterialPalette.ToUiColor(spec.PopupSurface);
+                var color = ownedPopup?.Color ?? WindowMaterialPalette.ToUiColor(spec.ComboBoxRest);
                 Motion.AnimateColor(_brush!, color, animate, MotionProfile.BackdropSurface);
             }
             if (_flyout is MenuFlyout menu) menu.MenuFlyoutPresenterStyle = custom ? _style : _original;
@@ -88,8 +91,9 @@ public static partial class NativeShellHelper
         }
     }
 
-    private static void ApplyTransientSurfaceResources(ResourceDictionary resources, EffectiveBackdropKind kind, bool isDark, bool pureBlackDark, bool animate)
+    private static void ApplyTransientSurfaceResources(FrameworkElement root, EffectiveBackdropKind kind, bool isDark, bool pureBlackDark, bool animate)
     {
+        var resources = root.Resources;
         // Let WinUI's HighContrast theme supply native system menu/dialog ink
         // and surfaces instead of imposing our normal custom solid palette.
         if (GlassEnvironment.HighContrast) kind = EffectiveBackdropKind.NativeOriginal;
@@ -103,11 +107,12 @@ public static partial class NativeShellHelper
             if (!resources.ThemeDictionaries.TryGetValue(theme, out var value) || value is not ResourceDictionary dict) continue;
             var dark = theme == "Default";
             var animateSlot = animate && string.Equals(theme, activeThemeKey, StringComparison.Ordinal);
-            var spec = MaterialPaletteSpec.Resolve(kind, dark, dark && pureBlackDark);
-            var color = WindowMaterialPalette.ToUiColor(spec.PopupSurface);
+            var spec = AdaptMainWindowPalette(root, MaterialPaletteSpec.Resolve(kind, dark, dark && pureBlackDark), kind, dark, dark && pureBlackDark);
+            var color = WindowMaterialPalette.ToUiColor(spec.ComboBoxRest);
             var borderColor = WindowMaterialPalette.ToUiColor(spec.PopupBorder);
             var originals = OriginalTransientResources.GetValue(dict, _ => new());
-            var popupBgKeys = new[] { "FlyoutPresenterBackground", "MenuFlyoutPresenterBackground", "CommandBarFlyoutBackground", "ContentDialogBackground", "ComboBoxDropDownBackground", "AutoSuggestBoxSuggestionsListBackground" };
+            // ComboBox/Menu/Flyout slots are live owner brushes from WindowMaterialPalette.
+            var popupBgKeys = new[] { "CommandBarFlyoutBackground", "AutoSuggestBoxSuggestionsListBackground" };
             var popupBorderKeys = new[] { "MenuFlyoutPresenterBorderBrush", "FlyoutBorderThemeBrush", "ComboBoxDropDownBorderBrush", "ContentDialogBorderBrush" };
 
             void ApplyOrRestoreKeys(string[] keys, Color targetColor)
@@ -138,6 +143,7 @@ public static partial class NativeShellHelper
             }
 
             ApplyOrRestoreKeys(popupBgKeys, color);
+            ApplyOrRestoreKeys(new[] { "ContentDialogBackground" }, WindowMaterialPalette.ToUiColor(spec.PopupSurface));
             ApplyOrRestoreKeys(popupBorderKeys, borderColor);
         }
     }
@@ -180,7 +186,7 @@ public static partial class NativeShellHelper
             transparentSupported: style == BackdropStyleLogic.AeroKey ? GlassEnvironment.FallbackReason is null : null);
         var unifiedSurface = Services.AppServices.Current.LocalState.Current.UnifiedBackdropSurface;
         var visualKey = $"{style}|{dark}|{pureBlackDark}|{enableBackdrop}";
-        var key = $"{visualKey}|{accentColorHex}|{unifiedSurface}";
+        var key = $"{visualKey}|{accentColorHex}|{unifiedSurface}|{GlassEnvironment.HighContrast}|{GlassEnvironment.FallbackReason}";
         state.RefreshAction = () =>
         {
             var latest=Services.AppServices.Current.LocalState.Current;
@@ -297,6 +303,14 @@ public static partial class NativeShellHelper
             if(_closed)return;
             var version=_runtime.Request(style);
             if(WindowMaterialTrace.Log.IsEnabled())WindowMaterialTrace.Mark(WinRT.Interop.WindowNative.GetWindowHandle(Window),"material-requested",$"{version}:{style}:{_runtime.Activity}");
+            // Restore/focus is not a theme switch. Keep healthy native targets
+            // and the current XAML palette rather than rebuilding both for the same key.
+            if (_mask is null && _pending is null && !_requestQueued && _latestRequest is null && _appliedKey == key &&
+                AppliedWindowBackdrops.TryGetValue(Window, out var current) && BackdropBindingValid(Window, current.Kind))
+            {
+                _runtime.Commit(version, current.Kind, current.FailureReason);
+                return;
+            }
             if(opaqueIncoming&&Window.Content is Panel panel)
             {
                 var rootBrush=RootSurfaceBrushes.GetValue(panel,_=>new Microsoft.UI.Xaml.Media.SolidColorBrush(surface));

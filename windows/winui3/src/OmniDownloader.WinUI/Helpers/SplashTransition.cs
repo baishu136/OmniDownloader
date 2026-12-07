@@ -1,5 +1,6 @@
 using System.Numerics;
 using Microsoft.UI.Composition;
+using Microsoft.UI.Dispatching;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
@@ -10,26 +11,31 @@ using Windows.Foundation;
 
 namespace OmniDownloader.WinUI.Helpers;
 
-// One HWND, one temporary icon and a few major region visuals. No backend
-// wait, per-frame layout work, extra window or persistent rendering handler.
+// One HWND: a short native silhouette reveal includes the system backdrop,
+// while Composition scales its XAML surface and brings the main regions in.
+// Startup never depends on an image/backend, a snapshot, or a layout resize.
 internal sealed class SplashTransition : IDisposable
 {
     private readonly Window _window;
     private readonly Grid _root, _overlay;
     private readonly FrameworkElement _content, _title, _navigation, _body;
-    private readonly Image _icon, _targetIcon;
+    private readonly Image _icon;
     private readonly Border _background = new() { IsHitTestVisible = false };
     private readonly Action? _releaseInitialSurface;
     private readonly CancellationTokenSource _cancel = new();
     private readonly TaskCompletionSource _finished = new(TaskCreationOptions.RunContinuationsAsynchronously);
-    private readonly TaskCompletionSource _iconReady = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private readonly Dictionary<UIElement, (Vector3 Scale, float Opacity, Vector3 Translation)> _originals = new();
+    private readonly HashSet<UIElement> _scaled = new(), _faded = new(), _translated = new();
+    private readonly Vector3 _rootCenter;
+    private readonly bool _contentHitTest;
+    private readonly DispatcherQueueTimer _watchdog;
+    private WindowEntranceClip? _windowClip;
     private CompositionScopedBatch? _batch;
     private TypedEventHandler<object, CompositionBatchCompletedEventArgs>? _handler;
     private EventHandler<object>? _visibleFrame;
     private XamlRoot? _xamlRoot;
     private double _rasterScale;
-    private readonly float _originalTargetOpacity;
-    private bool _started, _done;
+    private bool _started, _done, _released, _activated;
     public Task Completion => _finished.Task;
 
     public SplashTransition(Window window, Grid root, FrameworkElement content, Grid overlay, Image icon,
@@ -37,36 +43,74 @@ internal sealed class SplashTransition : IDisposable
         Action? releaseInitialSurface = null)
     {
         _window = window; _root = root; _content = content; _overlay = overlay;
-        _icon = icon; _targetIcon = targetIcon; _title = title; _navigation = navigation; _body = body;
+        _icon = icon; _title = title; _navigation = navigation; _body = body;
         _releaseInitialSurface = releaseInitialSurface;
-        icon.ImageOpened += IconOpened; icon.ImageFailed += IconFailed;
-        if (icon.Source is null || icon.Source is Microsoft.UI.Xaml.Media.Imaging.BitmapSource { PixelWidth: > 0 }) _iconReady.TrySetResult();
-        overlay.Background = null; overlay.Children.Insert(0, _background);
-        overlay.IsHitTestVisible = false; overlay.Visibility = Visibility.Visible;
-        foreach (var element in new UIElement[] { content, icon, title, navigation, body }) ElementCompositionPreview.SetIsTranslationEnabled(element, true);
-        var contentVisual = Visual(content); contentVisual.Scale = new(.97f, .97f, 1); contentVisual.Opacity = 0;
-        var iconVisual = Visual(icon); iconVisual.Scale = new(.8f, .8f, 1); iconVisual.Opacity = 0;
-        _originalTargetOpacity = Visual(targetIcon).Opacity; Visual(targetIcon).Opacity = 0;
-        root.SizeChanged += SizeChanged; window.AppWindow.Changed += WindowChanged;
-        window.Closed += Closed; Motion.PreferencesChanged += PreferencesChanged;
+        _contentHitTest = content.IsHitTestVisible;
+        content.IsHitTestVisible = false;
+        Remember(root); Remember(content); Remember(title); Remember(body);
+        _rootCenter = Visual(root).CenterPoint;
+        _faded.Add(content);
+        Visual(content).Opacity = 0;
+
+        // The startup sheet belongs below the real shell. The legacy temporary
+        // logo stays collapsed; the title's real icon remains untouched.
+        _ = targetIcon;
+        icon.Visibility = Visibility.Collapsed;
+        overlay.Background = null; overlay.IsHitTestVisible = false;
+        overlay.Visibility = Visibility.Collapsed;
+        Grid.SetRowSpan(_background, Math.Max(1, root.RowDefinitions.Count));
+        root.Children.Insert(0, _background);
         UpdateTheme();
+        if (Motion.IsFullMotion)
+            _windowClip = WindowEntranceClip.TryCreate(window, MotionProfile.WindowEntranceInitialScale, MotionProfile.WindowEntranceDuration);
+        if (_windowClip is not null) _windowClip.Interrupted += Finish;
+
+        root.SizeChanged += SizeChanged; window.AppWindow.Changed += WindowChanged;
+        window.Closed += Closed; window.Activated += Activated;
+        Motion.PreferencesChanged += PreferencesChanged;
+
+        // Also covers a window hidden before Loaded/Rendering, or a compositor
+        // that stops producing frames. This is one shot, never a polling timer.
+        _watchdog = root.DispatcherQueue.CreateTimer();
+        _watchdog.IsRepeating = false;
+        _watchdog.Interval = TimeSpan.FromMilliseconds(1800);
+        _watchdog.Tick += Watchdog;
+        _watchdog.Start();
     }
+
     private static Visual Visual(UIElement element) => ElementCompositionPreview.GetElementVisual(element);
+    private void Remember(UIElement element)
+    {
+        if (_originals.ContainsKey(element)) return;
+        ElementCompositionPreview.SetIsTranslationEnabled(element, true);
+        var visual = Visual(element);
+        visual.Properties.TryGetVector3("Translation", out var translation);
+        _originals.Add(element, (visual.Scale, visual.Opacity, translation));
+    }
+
     public void UpdateTheme()
     {
         if (!_done) _background.Background = new SolidColorBrush(NativeShellHelper.StartupSurface(_root));
     }
-    private void PreferencesChanged() { if (!Motion.Enabled) Finish(); }
-    private void IconOpened(object sender, RoutedEventArgs args) => _iconReady.TrySetResult();
-    private void IconFailed(object sender, ExceptionRoutedEventArgs args) => _iconReady.TrySetResult();
+    private void PreferencesChanged() { if (!Motion.IsFullMotion) Finish(); }
+    private void Watchdog(DispatcherQueueTimer sender, object args) => Finish();
     private void SizeChanged(object sender, SizeChangedEventArgs args) { if (_started) Finish(); }
     private void WindowChanged(AppWindow sender, AppWindowChangedEventArgs args)
     {
-        if (_started && (!sender.IsVisible || sender.Presenter is OverlappedPresenter { State: OverlappedPresenterState.Minimized })) Finish();
+        if (_done) return;
+        if (((_started || _activated) && !sender.IsVisible) || args.DidSizeChange || args.DidPositionChange ||
+            sender.Presenter is OverlappedPresenter { State: OverlappedPresenterState.Minimized }) Finish();
+    }
+    private void Activated(object sender, WindowActivatedEventArgs args)
+    {
+        if (args.WindowActivationState != WindowActivationState.Deactivated) _activated = true;
+        else if (_started || _activated) Finish();
     }
     private void Closed(object sender, WindowEventArgs args) => Finish();
     private void RootChanged(XamlRoot sender, XamlRootChangedEventArgs args)
-    { if (sender.RasterizationScale != _rasterScale) Finish(); }
+    {
+        if (sender.RasterizationScale != _rasterScale || !sender.IsHostVisible) Finish();
+    }
 
     public async void Start(Action onExitStarted)
     {
@@ -75,85 +119,91 @@ internal sealed class SplashTransition : IDisposable
         try
         {
             if (!Motion.Enabled) { Finish(); return; }
-            await _iconReady.Task.WaitAsync(_cancel.Token);
-            var content = Visual(_content); var icon = Visual(_icon);
-            content.CenterPoint = new((float)_content.ActualWidth / 2, (float)_content.ActualHeight / 2, 0);
-            icon.CenterPoint = new((float)_icon.ActualWidth / 2, (float)_icon.ActualHeight / 2, 0);
-            ElementCompositionPreview.SetIsTranslationEnabled(_icon, true);
-            _xamlRoot = _root.XamlRoot; _rasterScale = _xamlRoot.RasterizationScale; _xamlRoot.Changed += RootChanged;
-            await content.Compositor.RequestCommitAsync();
+            _xamlRoot = _root.XamlRoot;
+            if (_xamlRoot is null || !_xamlRoot.IsHostVisible) { Finish(); return; }
+            _rasterScale = _xamlRoot.RasterizationScale;
+            _xamlRoot.Changed += RootChanged;
+
+            var root = Visual(_root);
+            var fullEntrance = Motion.IsFullMotion && _windowClip is not null;
+            root.CenterPoint = new((float)_root.ActualWidth / 2, (float)_root.ActualHeight / 2, 0);
+            if (fullEntrance)
+            {
+                _scaled.Add(_root);
+                root.Scale = _originals[_root].Scale * new Vector3(MotionProfile.WindowEntranceInitialScale, MotionProfile.WindowEntranceInitialScale, 1);
+            }
+
+            // MainNavigationHost also contains the page. Resolve the pane's
+            // actual template surface so page and navigation do not inherit
+            // one another's entrance transform or opacity.
+            var navigation = FindPane(_navigation);
+            if (navigation is not null) Remember(navigation);
+            PrepareRegion(_title); PrepareRegion(_body);
+            if (navigation is not null) PrepareRegion(navigation);
+            Visual(_content).Opacity = _originals[_content].Opacity;
+
+            await CommitAsync(root.Compositor).WaitAsync(TimeSpan.FromMilliseconds(500), _cancel.Token);
             if (_done) return;
             var visible = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             _visibleFrame = (_, _) =>
             {
-                Microsoft.UI.Xaml.Media.CompositionTarget.Rendering -= _visibleFrame;
-                _visibleFrame = null; visible.TrySetResult();
+                CompositionTarget.Rendering -= _visibleFrame;
+                _visibleFrame = null;
+                visible.TrySetResult();
             };
-            Microsoft.UI.Xaml.Media.CompositionTarget.Rendering += _visibleFrame;
-            await visible.Task.WaitAsync(_cancel.Token);
+            CompositionTarget.Rendering += _visibleFrame;
+            await visible.Task.WaitAsync(TimeSpan.FromMilliseconds(350), _cancel.Token);
             if (_done) return;
-            _releaseInitialSurface?.Invoke();
-#if PERFORMANCE_PROBE
-            Diagnostics.StartupTrace.Splash(_root, "splash-icon-entry");
-#endif
-            await BatchAsync(() =>
-            {
-                Scalar(icon, "Opacity", 0, 1, MotionProfile.SplashEntry);
-                Scale(icon, .8f, 1, MotionProfile.SplashEntry);
-            });
-            if (_done || !Motion.Enabled) { Finish(); return; }
-            // Layout is already ready under the opaque cover, so the optional
-            // stationary hold is skipped. Initialization has continued in parallel.
-            var destination = TargetGeometry();
-#if PERFORMANCE_PROBE
-            Diagnostics.StartupTrace.SharedElement(_root, destination?.Translation, destination?.Scale);
-#endif
+            ReleaseInitialSurface();
             onExitStarted();
+#if PERFORMANCE_PROBE
+            Diagnostics.StartupTrace.Splash(_root, "window-entrance");
+#endif
+            var duration = fullEntrance ? MotionProfile.WindowEntranceDuration : MotionProfile.Micro;
+            var regionDelay = fullEntrance ? MotionProfile.WindowEntranceRegionDelay : 0;
+            var regionDuration = fullEntrance ? MotionProfile.WindowEntranceRegionDuration : MotionProfile.Micro;
+            _windowClip?.Start();
             await BatchAsync(() =>
             {
-                Scalar(Visual(_background), "Opacity", 1, 0, MotionProfile.Startup);
-                Scalar(content, "Opacity", 0, 1, MotionProfile.Startup);
-                Scale(content, .97f, 1, MotionProfile.SplashTravel);
-                Region(_title, Vector3.Zero, 0);
-                Region(_navigation, new(-6, 0, 0), 25);
-                Region(_body, new(0, 12, 0), 50);
-                if (destination is { } target)
-                {
-                    Vector(icon, "Translation", Vector3.Zero, target.Translation, MotionProfile.SplashTravel);
-                    Scale(icon, 1, target.Scale, MotionProfile.SplashTravel);
-                }
-                else
-                {
-                    Scalar(icon, "Opacity", 1, 0, MotionProfile.Startup);
-                    Scale(icon, 1, .85f, MotionProfile.SplashTravel);
-                }
-            });
+                if (fullEntrance)
+                    Vector(root, "Scale", root.Scale, _originals[_root].Scale, duration);
+                Scalar(Visual(_background), "Opacity", 1, 0, regionDuration, regionDelay);
+                Region(_title, fullEntrance ? new(-14, -10, 0) : Vector3.Zero, regionDuration, regionDelay);
+                if (navigation is not null)
+                    Region(navigation, fullEntrance ? new(-20, 14, 0) : Vector3.Zero, regionDuration, regionDelay);
+                Region(_body, fullEntrance ? new(22, 18, 0) : Vector3.Zero, regionDuration, regionDelay);
+            }, regionDelay + regionDuration);
             Finish();
         }
         catch (OperationCanceledException) { }
+        catch (TimeoutException) { Finish(); }
         catch (Exception error) { Services.AppServices.WriteCrashLog("SplashTransition", error); Finish(); }
     }
 
-    private (Vector3 Translation, float Scale)? TargetGeometry()
+    private static FrameworkElement? FindPane(DependencyObject element)
     {
-        if (!_targetIcon.IsLoaded || _targetIcon.Visibility != Visibility.Visible || _targetIcon.Source is null || _targetIcon.ActualWidth <= 0 || _icon.ActualWidth <= 0) return null;
-        try
-        {
-            // Resolve inside the parent first: TransformToVisual(root) would
-            // include the currently presented .97 parent scale. Its center is
-            // invariant, so translate the local layout vector from that center.
-            var center = new Point(_content.ActualWidth / 2, _content.ActualHeight / 2);
-            var parentCenter = _content.TransformToVisual(_root).TransformPoint(center);
-            var end = _targetIcon.TransformToVisual(_content).TransformPoint(new Point(_targetIcon.ActualWidth / 2, _targetIcon.ActualHeight / 2));
-            var start = _icon.TransformToVisual(_root).TransformPoint(new Point(_icon.ActualWidth / 2, _icon.ActualHeight / 2));
-            var x = parentCenter.X + end.X - center.X; var y = parentCenter.Y + end.Y - center.Y;
-            if (!double.IsFinite(x) || !double.IsFinite(y) || x < 0 || y < 0 || x > _root.ActualWidth || y > _root.ActualHeight) return null;
-            return (new((float)(x - start.X), (float)(y - start.Y), 0),
-                (float)Math.Min(_targetIcon.ActualWidth / _icon.ActualWidth, _targetIcon.ActualHeight / _icon.ActualHeight));
-        }
-        catch (ArgumentException) { return null; }
+        if (element is FrameworkElement { Name: "PaneContentGrid" } pane) return pane;
+        for (var i = 0; i < VisualTreeHelper.GetChildrenCount(element); i++)
+            if (FindPane(VisualTreeHelper.GetChild(element, i)) is { } result) return result;
+        return null;
     }
-    private async Task BatchAsync(Action start)
+
+    private static async Task CommitAsync(Compositor compositor) => await compositor.RequestCommitAsync();
+    private void PrepareRegion(FrameworkElement element)
+    {
+        _faded.Add(element);
+        Visual(element).Opacity = 0;
+    }
+    private void Region(FrameworkElement element, Vector3 offset, int duration, int delay)
+    {
+        var visual = Visual(element);
+        var original = _originals[element];
+        _translated.Add(element);
+        Scalar(visual, "Opacity", 0, original.Opacity, duration, delay);
+        Vector(visual, "Translation", original.Translation + offset, original.Translation, duration, delay);
+    }
+
+    private async Task BatchAsync(Action start, int duration)
     {
         var completion = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var batch = _batch = Visual(_root).Compositor.CreateScopedBatch(CompositionBatchTypes.Animation);
@@ -163,14 +213,15 @@ internal sealed class SplashTransition : IDisposable
             CancelBatch(); completion.TrySetResult();
         };
         batch.Completed += _handler; start(); batch.End();
-        await completion.Task.WaitAsync(_cancel.Token);
+        await completion.Task.WaitAsync(TimeSpan.FromMilliseconds(duration + 450), _cancel.Token);
     }
     private static void Scalar(Visual visual, string property, float from, float to, int duration, int delay = 0)
     {
         using var animation = visual.Compositor.CreateScalarKeyFrameAnimation();
         animation.InsertKeyFrame(0, from); animation.InsertKeyFrame(1, to, Motion.Ease(visual.Compositor));
         animation.Duration = TimeSpan.FromMilliseconds(duration); animation.DelayTime = TimeSpan.FromMilliseconds(delay);
-        animation.DelayBehavior = AnimationDelayBehavior.SetInitialValueBeforeDelay; animation.StopBehavior = AnimationStopBehavior.LeaveCurrentValue;
+        animation.DelayBehavior = AnimationDelayBehavior.SetInitialValueBeforeDelay;
+        animation.StopBehavior = AnimationStopBehavior.SetToFinalValue;
         visual.StartAnimation(property, animation);
     }
     private static void Vector(Visual visual, string property, Vector3 from, Vector3 to, int duration, int delay = 0)
@@ -178,15 +229,9 @@ internal sealed class SplashTransition : IDisposable
         using var animation = visual.Compositor.CreateVector3KeyFrameAnimation();
         animation.InsertKeyFrame(0, from); animation.InsertKeyFrame(1, to, Motion.Ease(visual.Compositor));
         animation.Duration = TimeSpan.FromMilliseconds(duration); animation.DelayTime = TimeSpan.FromMilliseconds(delay);
-        animation.DelayBehavior = AnimationDelayBehavior.SetInitialValueBeforeDelay; animation.StopBehavior = AnimationStopBehavior.LeaveCurrentValue;
+        animation.DelayBehavior = AnimationDelayBehavior.SetInitialValueBeforeDelay;
+        animation.StopBehavior = AnimationStopBehavior.SetToFinalValue;
         visual.StartAnimation(property, animation);
-    }
-    private static void Scale(Visual visual, float from, float to, int duration) => Vector(visual, "Scale", new(from, from, 1), new(to, to, 1), duration);
-    private static void Region(FrameworkElement element, Vector3 offset, int delay)
-    {
-        ElementCompositionPreview.SetIsTranslationEnabled(element, true); var visual = Visual(element);
-        Scalar(visual, "Opacity", 0, 1, MotionProfile.Startup, delay);
-        Vector(visual, "Translation", offset, Vector3.Zero, MotionProfile.Startup, delay);
     }
     private void CancelBatch()
     {
@@ -195,35 +240,59 @@ internal sealed class SplashTransition : IDisposable
         _batch = null; _handler = null;
         try { batch.Dispose(); } catch (System.Runtime.InteropServices.COMException) { }
     }
+    private void ReleaseInitialSurface()
+    {
+        if (_released) return;
+        _released = true;
+        _releaseInitialSurface?.Invoke();
+    }
+
     public void Finish()
     {
         if (_done) return;
-        _done = true; _cancel.Cancel(); CancelBatch();
-        _releaseInitialSurface?.Invoke();
-#if PERFORMANCE_PROBE
-        Diagnostics.StartupTrace.Splash(_root, "splash-finished");
-        Diagnostics.StartupTrace.Backdrop(_window);
-#endif
-        if (_visibleFrame is not null) Microsoft.UI.Xaml.Media.CompositionTarget.Rendering -= _visibleFrame;
+        _done = true;
+        _watchdog.Stop(); _watchdog.Tick -= Watchdog;
+        _cancel.Cancel(); CancelBatch();
+        if (_windowClip is not null)
+        {
+            _windowClip.Interrupted -= Finish;
+            _windowClip.Dispose(); _windowClip = null;
+        }
+        if (_visibleFrame is not null) CompositionTarget.Rendering -= _visibleFrame;
         _visibleFrame = null;
-        _root.SizeChanged -= SizeChanged; _window.AppWindow.Changed -= WindowChanged; _window.Closed -= Closed;
+        _root.SizeChanged -= SizeChanged; _window.AppWindow.Changed -= WindowChanged;
+        _window.Closed -= Closed; _window.Activated -= Activated;
         if (_xamlRoot is not null) _xamlRoot.Changed -= RootChanged;
         _xamlRoot = null; Motion.PreferencesChanged -= PreferencesChanged;
-        _icon.ImageOpened -= IconOpened; _icon.ImageFailed -= IconFailed;
-        foreach (var element in new UIElement[] { _content, _icon, _title, _navigation, _body })
+        foreach (var (element, original) in _originals)
         {
             try
             {
-                var visual = Visual(element); visual.StopAnimation("Scale"); visual.Scale = Vector3.One;
-                visual.StopAnimation("Opacity"); visual.Opacity = 1;
-                visual.StopAnimation("Translation"); visual.Properties.InsertVector3("Translation", Vector3.Zero);
+                var visual = Visual(element);
+                if (_scaled.Contains(element)) { visual.StopAnimation("Scale"); visual.Scale = original.Scale; }
+                if (_faded.Contains(element)) { visual.StopAnimation("Opacity"); visual.Opacity = original.Opacity; }
+                if (_translated.Contains(element))
+                {
+                    visual.StopAnimation("Translation"); visual.Properties.InsertVector3("Translation", original.Translation);
+                }
+                if (ReferenceEquals(element, _root)) visual.CenterPoint = _rootCenter;
             }
             catch (System.Runtime.InteropServices.COMException) { /* XAML may already be tearing down its compositor. */ }
         }
-        try { Visual(_targetIcon).Opacity = _originalTargetOpacity; Visual(_background).StopAnimation("Opacity"); }
+        _content.IsHitTestVisible = _contentHitTest;
+        try { Visual(_background).StopAnimation("Opacity"); }
         catch (System.Runtime.InteropServices.COMException) { }
-        _root.Children.Remove(_overlay); _overlay.Children.Clear(); _overlay.Background = null; _background.Background = null; _icon.Source = null;
-        _finished.TrySetResult(); _cancel.Dispose();
+        _root.Children.Remove(_background); _background.Background = null;
+        _root.Children.Remove(_overlay); _overlay.Children.Clear(); _overlay.Background = null; _icon.Source = null;
+        try { ReleaseInitialSurface(); }
+        finally
+        {
+#if PERFORMANCE_PROBE
+            Diagnostics.StartupTrace.Splash(_root, "splash-finished");
+            Diagnostics.StartupTrace.Backdrop(_window);
+#endif
+            _finished.TrySetResult(); _cancel.Dispose();
+        }
     }
     public void Dispose() => Finish();
 }

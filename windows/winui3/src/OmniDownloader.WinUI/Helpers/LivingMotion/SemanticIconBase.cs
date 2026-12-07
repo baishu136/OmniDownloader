@@ -15,7 +15,8 @@ namespace OmniDownloader.WinUI.Helpers;
 
 /// <summary>
 /// 语义化矢量结构图标公共基座：
-/// 统一托管 16×16 标准视窗缩放、宿主按键悬停/按压/禁用状态联动、
+/// Preserves 16×16 geometry, display-space stroke weight and host interaction state.
+/// </summary>
 public abstract class SemanticIconBase : Grid, ILivingMotionParticipant
 {
     public static readonly DependencyProperty IconSizeProperty = DependencyProperty.Register(
@@ -57,7 +58,10 @@ public abstract class SemanticIconBase : Grid, ILivingMotionParticipant
     protected readonly Canvas IconCanvas;
     private protected readonly SemanticMotionController Controller;
 
+    private const double DesignViewportSize = 16.0;
+    private const double DefaultStrokeWeight = 1.35;
     private readonly List<(XamlPath Path, bool HasStroke, bool HasFill)> _themedShapes = new();
+    private readonly Dictionary<XamlPath, double> _strokeRatios = new();
     private readonly PointerEventHandler _enteredHandler;
     private readonly PointerEventHandler _exitedHandler;
     private readonly PointerEventHandler _pressedHandler;
@@ -113,14 +117,19 @@ public abstract class SemanticIconBase : Grid, ILivingMotionParticipant
         var size = IconSize > 0 ? IconSize : 15.0;
         Width = size;
         Height = size;
+        UpdateStrokeThickness();
     }
 
     private void UpdateStrokeThickness()
     {
-        var thickness = StrokeThickness > 0 ? StrokeThickness : 1.35;
-        foreach (var (path, hasStroke, _) in _themedShapes)
+        // Viewbox scales geometry and ink together. Compensate only its layout
+        // scale, so 14/15/20-DIP instances retain the same apparent line weight.
+        // Keep each path's intentionally finer detail in proportion as well.
+        var size = IconSize > 0 ? IconSize : 15.0;
+        var weight = StrokeThickness > 0 ? StrokeThickness : DefaultStrokeWeight;
+        foreach (var (path, ratio) in _strokeRatios)
         {
-            if (hasStroke) path.StrokeThickness = thickness;
+            path.StrokeThickness = weight * ratio * DesignViewportSize / size;
         }
     }
 
@@ -153,6 +162,12 @@ public abstract class SemanticIconBase : Grid, ILivingMotionParticipant
     protected void RegisterThemedShape(XamlPath shape, bool stroke, bool fill)
     {
         _themedShapes.Add((shape, stroke, fill));
+        if (stroke)
+        {
+            var weight = StrokeThickness > 0 ? StrokeThickness : DefaultStrokeWeight;
+            _strokeRatios[shape] = shape.StrokeThickness / weight;
+            UpdateStrokeThickness();
+        }
         if (_currentInkBrush is not null)
         {
             if (stroke) shape.Stroke = _currentInkBrush;

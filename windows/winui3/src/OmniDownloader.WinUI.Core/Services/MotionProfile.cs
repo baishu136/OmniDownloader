@@ -70,19 +70,26 @@ public static class MotionProfile
     public const int SplashEntry = 160;
     public const int SplashTravel = 280;
     public const int Startup = 220;
+    // Cold launch: actual window silhouette grows first; the major regions
+    // arrive during its last 100ms and settle without a logo hand-off.
+    public const int WindowEntranceDuration = 360;
+    public const int WindowEntranceRegionOverlap = 100;
+    public const int WindowEntranceRegionDuration = 220;
+    public const int WindowEntranceRegionDelay = WindowEntranceDuration - WindowEntranceRegionOverlap;
+    public const float WindowEntranceInitialScale = 0.72f;
     public const float EntryDistance = 12;
 
-    /// <summary>底层通用微观动画限幅（仅限材质与微状态），不得用于截断 430ms 页面与编排动画</summary>
+    /// <summary>材质和微状态的通用限幅；窗口与关联编排使用各自的时间预算。</summary>
     public static int Bounded(int milliseconds) => Math.Clamp(milliseconds, 60, 420);
 
     // === Living Motion 导航背景（第 06 / 17 节确认参数） ===
-    public const float NavigationHoverScale = 0.90f;
+    public const float NavigationHoverScale = 0.95f;
     public const float NavigationSelectedScale = 1.00f;
     public const int NavigationHoverDuration = 260;
     public const int NavigationSelectDuration = 150;
-    public const int NavigationHoverExitDuration = 180;
-    public const int NavigationDeselectDuration = 200;
-    public const int NavigationDeselectToHoverDuration = 150;
+    public const int NavigationHoverExitDuration = 90;
+    public const int NavigationDeselectDuration = 90;
+    public const int NavigationDeselectToHoverDuration = 90;
 
     // === Living Motion 侧边栏选中滑块双端点运动（第 07 / 17 节确认参数） ===
     public const int NavigationIndicatorDuration = 310;
@@ -92,13 +99,13 @@ public static class MotionProfile
     public const float NavigationIndicatorMinScaleY = 0.90f;
 
     // === Living Motion 工作区双层页面过渡（第 08 / 17 节确认参数） ===
-    public const int PageExitDuration = 230;
-    public const float PageExitDistance = 33.33f;
-    public const int PageEnterDuration = 430;
-    public const float PageEnterDistance = 50.0f;
-    public const int PageEnterDelay = 40;
-    public const int PageTransitionTotalDuration = 470;
-    public const int PageTransitionOverlap = 190;
+    public const int PageExitDuration = 90;
+    public const float PageExitDistance = 0;
+    public const int PageEnterDuration = 180;
+    public const float PageEnterDistance = 12.0f;
+    public const int PageEnterDelay = 0;
+    public const int PageTransitionTotalDuration = PageEnterDuration;
+    public const int PageTransitionOverlap = 0;
 
     // === Living Motion Android OmniOptionMenu 移植参数（第 09 / 17 节确认参数） ===
     public const int MenuOpenDuration = 350;

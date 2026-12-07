@@ -35,7 +35,6 @@ internal static partial class BackdropProbe
     public static void Start(string output)
     {
         _output=output;
-        if (Environment.GetEnvironmentVariable("OMNI_BACKDROP_TRAY")!="1" && Motion.Enabled) InitialBackdropCover.PrepareDevice();
         NativeShellHelper.InitializeThemeResources(AppServices.Current.LocalState.Current.AccentColor);
         var started=Stopwatch.GetTimestamp();_window=new MainWindow(Environment.GetEnvironmentVariable("OMNI_BACKDROP_TRAY")=="1");_constructMs=Stopwatch.GetElapsedTime(started).TotalMilliseconds;
         if(Environment.GetEnvironmentVariable("OMNI_GLASS_VISUAL")=="1")_window.AppWindow.Move(new Windows.Graphics.PointInt32(150,100));

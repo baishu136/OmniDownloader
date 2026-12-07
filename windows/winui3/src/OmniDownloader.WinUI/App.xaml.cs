@@ -25,6 +25,13 @@ public partial class App : Application
         UnhandledException += (_, e) =>
         {
             AppServices.WriteCrashLog("Application.UnhandledException", e.Exception);
+            if (e.Exception.GetType().FullName == "Microsoft.UI.Xaml.LayoutCycleException")
+            {
+                // Adding a notification to the failing tree would schedule another layout cycle.
+                e.Handled = true;
+                _mainWindow?.RecoverFromLayoutCycle();
+                return;
+            }
             // 仅在非致命 UI 异常且窗口尚未销毁时挽救提示，并避免通知内部再次抛异常
             e.Handled = true;
             try
@@ -64,6 +71,12 @@ public partial class App : Application
         Motion.Initialize(Microsoft.UI.Dispatching.DispatcherQueue.GetForCurrentThread());
         Motion.SetUserQualityLevel(Core.Services.MotionProfile.NormalizeQualityLevel(AppServices.Current.LocalState.Current.MotionLevel));
 #if PERFORMANCE_PROBE
+        var refreshOutput = Environment.GetEnvironmentVariable("OMNI_UI_REFRESH_QA_OUTPUT");
+        if (!string.IsNullOrWhiteSpace(refreshOutput))
+        {
+            Diagnostics.UiRefreshProbe.Start(refreshOutput);
+            return;
+        }
         var benchmarkQaOutput = Environment.GetEnvironmentVariable("OMNI_BENCHMARK_QA_OUTPUT");
         if (!string.IsNullOrWhiteSpace(benchmarkQaOutput))
         {
@@ -132,7 +145,6 @@ public partial class App : Application
 
         _ = Task.Run(NativeShellHelper.CleanupLegacyWebAutostartEntries);
         var startInTray = IsAutostartLaunch();
-        if (!startInTray && Motion.Enabled) InitialBackdropCover.PrepareDevice();
 
         try
         {

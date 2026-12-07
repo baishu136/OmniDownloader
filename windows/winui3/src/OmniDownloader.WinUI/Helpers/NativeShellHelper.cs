@@ -1,4 +1,4 @@
-﻿using System.Collections.Concurrent;
+using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.IO.Compression;
 using System.Net;
@@ -977,7 +977,9 @@ public static partial class NativeShellHelper
                 ["SliderThumbBackground"] = fill,
                 ["SliderThumbBackgroundPointerOver"] = fillHover,
                 ["SliderThumbBackgroundPressed"] = fillPressed,
-                ["TextControlBorderBrushFocused"] = fill,
+                // Input focus is a neutral full ring, independent of the user's accent.
+                // This map only owns Light/Default; HighContrast keeps system resources.
+                ["TextControlBorderBrushFocused"] = Microsoft.UI.Colors.White,
                 ["HyperlinkButtonForeground"] = txtPrimary,
                 ["HyperlinkButtonForegroundPointerOver"] = txtSecondary
             };
@@ -1139,7 +1141,7 @@ public static partial class NativeShellHelper
             WindowMaterialPalette.Apply(root, appliedKind, isDark, animateSurfaces, pureBlackDark);
             WindowMaterialPalette.Theme(root.Resources, "Light");
             WindowMaterialPalette.Theme(root.Resources, "Default");
-            ApplyTransientSurfaceResources(root.Resources, appliedKind, isDark, pureBlackDark, animateSurfaces);
+            ApplyTransientSurfaceResources(root, appliedKind, isDark, pureBlackDark, animateSurfaces);
         }
 
         try

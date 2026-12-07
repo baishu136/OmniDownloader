@@ -13,6 +13,9 @@
             <!-- 预置 Light / Default(Dark) 主题可原地调色中性通透四层视觉画刷，切换材质或主题时就地更新 Color 彻底消除闪烁与控件断档 -->
             <ResourceDictionary.ThemeDictionaries>
                 <ResourceDictionary x:Key="Light">
+                    <SolidColorBrush x:Key="TextControlBorderBrushFocused" Color="#FFFFFFFF" />
+                    <Thickness x:Key="TextControlBorderThemeThicknessFocused">1.5</Thickness>
+                    <SolidColorBrush x:Key="OmniInputInnerHighlightBrush" Color="#18FFFFFF" />
                     <SolidColorBrush x:Key="OmniCoreCardSurfaceBrush" Color="#E8FFFFFF" />
                     <SolidColorBrush x:Key="OmniCoreCardBorderBrush" Color="#12121417" />
                     <SolidColorBrush x:Key="OmniCardSurfaceBrush" Color="#D8FFFFFF" />
@@ -78,6 +81,9 @@
                     <SolidColorBrush x:Key="OmniWorkspaceBorderBrush" Color="#14000000" />
                 </ResourceDictionary>
                 <ResourceDictionary x:Key="Default">
+                    <SolidColorBrush x:Key="TextControlBorderBrushFocused" Color="#FFFFFFFF" />
+                    <Thickness x:Key="TextControlBorderThemeThicknessFocused">1.5</Thickness>
+                    <SolidColorBrush x:Key="OmniInputInnerHighlightBrush" Color="#18FFFFFF" />
                     <SolidColorBrush x:Key="OmniCoreCardSurfaceBrush" Color="#E026272B" />
                     <SolidColorBrush x:Key="OmniCoreCardBorderBrush" Color="#16FFFFFF" />
                     <SolidColorBrush x:Key="OmniCardSurfaceBrush" Color="#CE242528" />
@@ -639,14 +645,17 @@
                                         <BrushTransition Duration="0:0:0.12" />
                                     </Border.BackgroundTransition>
                                 </Border>
-                                <!-- L2 + L3: 指针感知柔和光晕与点击聚焦柔和扩散光宿主（裁切于边框内部、非命中测试） -->
-                                <Grid
-                                    x:Name="InputLightingHost"
+                                <!-- Fixed inner light and full focus ring crossfade without changing input layout. -->
+                                <Border
+                                    x:Name="InputInnerHighlight"
                                     Grid.Row="1"
                                     Grid.Column="0"
                                     Grid.ColumnSpan="2"
+                                    Margin="1"
+                                    CornerRadius="{TemplateBinding CornerRadius}"
+                                    Background="{ThemeResource OmniInputInnerHighlightBrush}"
+                                    Opacity="0"
                                     IsHitTestVisible="False" />
-                                <!-- L4: 克制焦点边框层（由 LivingInputBehavior 按 100ms 合成过渡驱动） -->
                                 <Border
                                     x:Name="StaticFocusBorder"
                                     Grid.Row="1"
@@ -657,39 +666,8 @@
                                     BorderThickness="{ThemeResource TextControlBorderThemeThicknessFocused}"
                                     Opacity="0"
                                     IsHitTestVisible="False" />
-                                <Grid
-                                    x:Name="FocusUnderlineHost"
-                                    Grid.Row="1"
-                                    Grid.Column="0"
-                                    Grid.ColumnSpan="2"
-                                    Visibility="Collapsed"
-                                    IsHitTestVisible="False">
-                                    <Border
-                                        x:Name="FocusUnderlineBar"
-                                        VerticalAlignment="Bottom"
-                                        HorizontalAlignment="Stretch"
-                                        Height="2"
-                                        Background="{ThemeResource AccentFillColorDefaultBrush}"
-                                        Opacity="0" />
-                                </Grid>
                                 <ScrollViewer x:Name="ContentElement" Grid.Row="1" Grid.Column="0" HorizontalScrollMode="{TemplateBinding ScrollViewer.HorizontalScrollMode}" HorizontalScrollBarVisibility="{TemplateBinding ScrollViewer.HorizontalScrollBarVisibility}" VerticalScrollMode="{TemplateBinding ScrollViewer.VerticalScrollMode}" VerticalScrollBarVisibility="{TemplateBinding ScrollViewer.VerticalScrollBarVisibility}" IsHorizontalRailEnabled="{TemplateBinding ScrollViewer.IsHorizontalRailEnabled}" IsVerticalRailEnabled="{TemplateBinding ScrollViewer.IsVerticalRailEnabled}" IsDeferredScrollingEnabled="{TemplateBinding ScrollViewer.IsDeferredScrollingEnabled}" Margin="{TemplateBinding BorderThickness}" Padding="{TemplateBinding Padding}" Foreground="{TemplateBinding Foreground}" IsTabStop="False" AutomationProperties.AccessibilityView="Raw" ZoomMode="Disabled" />
                                 <TextBlock x:Name="PlaceholderTextContentPresenter" Grid.Row="1" Grid.Column="0" Grid.ColumnSpan="2" Foreground="{Binding PlaceholderForeground, RelativeSource={RelativeSource TemplatedParent}, TargetNullValue={ThemeResource TextControlPlaceholderForeground}}" Margin="{TemplateBinding BorderThickness}" Padding="{TemplateBinding Padding}" Text="{TemplateBinding PlaceholderText}" TextAlignment="{TemplateBinding TextAlignment}" TextWrapping="{TemplateBinding TextWrapping}" IsHitTestVisible="False" />
-                                <!-- L6: 临时装饰性插入光标层（仅在可靠映射真实插入位置时按 220ms 跃出，否则安全降级） -->
-                                <Canvas
-                                    x:Name="InputOverlayCanvas"
-                                    Grid.Row="1"
-                                    Grid.Column="0"
-                                    Grid.ColumnSpan="2"
-                                    IsHitTestVisible="False">
-                                    <Border
-                                        x:Name="DecorativeFocusCaret"
-                                        Width="2"
-                                        Height="18"
-                                        CornerRadius="1"
-                                        Background="{ThemeResource AccentFillColorDefaultBrush}"
-                                        Visibility="Collapsed"
-                                        IsHitTestVisible="False" />
-                                </Canvas>
                                 <Button x:Name="DeleteButton" Grid.Row="1" Grid.Column="1" Style="{StaticResource DeleteButtonStyle}" BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="{TemplateBinding CornerRadius}" Padding="{ThemeResource HelperButtonThemePadding}" IsTabStop="False" Visibility="Collapsed" Opacity="0" AutomationProperties.AccessibilityView="Raw" FontSize="{TemplateBinding FontSize}" Width="30" VerticalAlignment="Stretch" />
                                 <ContentPresenter x:Name="DescriptionPresenter" Grid.Row="2" Grid.Column="0" Grid.ColumnSpan="2" Content="{TemplateBinding Description}" Foreground="{ThemeResource SystemControlDescriptionTextForegroundBrush}" AutomationProperties.AccessibilityView="Raw" x:Load="False" />
                             </Grid>
@@ -699,6 +677,7 @@
             </Style>
 
             <Style TargetType="ComboBox" BasedOn="{StaticResource DefaultComboBoxStyle}">
+                <Setter Property="UseSystemFocusVisuals" Value="True" />
                 <Setter Property="CornerRadius" Value="{StaticResource OmniControlCornerRadius}" />
                 <Setter Property="BorderThickness" Value="1" />
                 <Setter Property="helpers:Motion.ComboBoxMotion" Value="True" />
@@ -766,7 +745,6 @@
                                         <VisualState x:Name="Focused">
                                             <VisualState.Setters>
                                                 <Setter Target="HighlightBackground.Opacity" Value="1" />
-                                                <Setter Target="Pill.Opacity" Value="1" />
                                                 <Setter Target="ContentPresenter.Foreground" Value="{ThemeResource ComboBoxForegroundFocused}" />
                                                 <Setter Target="DropDownGlyph.Foreground" Value="{ThemeResource ComboBoxDropDownGlyphForegroundFocused}" />
                                             </VisualState.Setters>
@@ -779,7 +757,6 @@
                                         <VisualState x:Name="FocusedPressed">
                                             <VisualState.Setters>
                                                 <Setter Target="HighlightBackground.Opacity" Value="1" />
-                                                <Setter Target="Pill.Opacity" Value="1" />
                                                 <Setter Target="ContentPresenter.Foreground" Value="{ThemeResource ComboBoxForegroundFocusedPressed}" />
                                                 <Setter Target="DropDownGlyph.Foreground" Value="{ThemeResource ComboBoxDropDownGlyphForegroundFocusedPressed}" />
                                             </VisualState.Setters>
@@ -850,35 +827,30 @@
                                 </Grid.ColumnDefinitions>
 
                                 <ContentPresenter x:Name="HeaderContentPresenter" Grid.Row="0" Grid.Column="0" Grid.ColumnSpan="2" Content="{TemplateBinding Header}" ContentTemplate="{TemplateBinding HeaderTemplate}" FlowDirection="{TemplateBinding FlowDirection}" Foreground="{ThemeResource ComboBoxHeaderForeground}" FontWeight="{ThemeResource ComboBoxHeaderThemeFontWeight}" LineHeight="20" Margin="{ThemeResource ComboBoxTopHeaderMargin}" TextWrapping="Wrap" VerticalAlignment="Top" Visibility="Collapsed" x:DeferLoadStrategy="Lazy" />
-                                <Border x:Name="HighlightBackground" Grid.Row="1" Grid.Column="0" Grid.ColumnSpan="2" Margin="-4" Background="{ThemeResource ComboBoxBackgroundFocused}" BorderBrush="{ThemeResource ComboBoxBackgroundBorderBrushFocused}" BorderThickness="{StaticResource ComboBoxBackgroundBorderThicknessFocused}" CornerRadius="{StaticResource ComboBoxHiglightBorderCornerRadius}" Opacity="0" />
+                                <Border x:Name="HighlightBackground" Grid.Row="1" Grid.Column="0" Grid.ColumnSpan="2" Background="{ThemeResource ComboBoxBackgroundFocused}" BorderThickness="0" CornerRadius="{TemplateBinding CornerRadius}" Opacity="0" />
                                 <Border x:Name="Background" helpers:Motion.Feedback="True" Grid.Row="1" Grid.Column="0" Grid.ColumnSpan="2" Translation="0,0,1" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="{TemplateBinding CornerRadius}" Control.IsTemplateFocusTarget="True" MinWidth="{ThemeResource ComboBoxThemeMinWidth}">
                                     <Border.BackgroundTransition>
                                         <BrushTransition Duration="0:0:0.12" />
                                     </Border.BackgroundTransition>
                                 </Border>
-                                <Rectangle x:Name="Pill" Style="{StaticResource ComboBoxItemPill}" Margin="1,0,0,0" Grid.Row="1" Grid.Column="0" Opacity="0">
-                                    <Rectangle.RenderTransform>
-                                        <CompositeTransform x:Name="PillTransform" ScaleY="1" />
-                                    </Rectangle.RenderTransform>
-                                </Rectangle>
                                 <ContentPresenter x:Name="ContentPresenter" Grid.Row="1" Grid.Column="0" Foreground="{TemplateBinding Foreground}" Margin="{TemplateBinding Padding}" HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}" VerticalAlignment="{TemplateBinding VerticalContentAlignment}">
                                     <TextBlock x:Name="PlaceholderTextBlock" Text="{TemplateBinding PlaceholderText}" Foreground="{Binding PlaceholderForeground, RelativeSource={RelativeSource TemplatedParent}, TargetNullValue={ThemeResource ComboBoxPlaceHolderForeground}}" />
                                 </ContentPresenter>
                                 <TextBox x:Name="EditableText" Grid.Row="1" Grid.Column="0" Grid.ColumnSpan="2" Style="{TemplateBinding TextBoxStyle}" Margin="0,0,0,0" Padding="{ThemeResource ComboBoxEditableTextPadding}" BorderBrush="Transparent" HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}" VerticalAlignment="{TemplateBinding VerticalContentAlignment}" PlaceholderText="{TemplateBinding PlaceholderText}" Foreground="{Binding PlaceholderForeground, RelativeSource={RelativeSource TemplatedParent}, TargetNullValue={ThemeResource ComboBoxPlaceHolderForeground}}" Text="{Binding RelativeSource={RelativeSource TemplatedParent}, Path=Text, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" Visibility="Collapsed" Header="{TemplateBinding Header}" AutomationProperties.Name="{TemplateBinding AutomationProperties.Name}" x:Load="False" CornerRadius="{TemplateBinding CornerRadius}" />
                                 <Border x:Name="DropDownOverlay" Grid.Row="1" Grid.Column="1" Background="Transparent" Margin="4,4,4,4" Visibility="Collapsed" CornerRadius="{StaticResource ComboBoxDropDownButtonBackgroundCornerRadius}" Width="30" HorizontalAlignment="Right" x:Load="False" />
-                                <FontIcon x:Name="DropDownGlyph" MinHeight="{ThemeResource ComboBoxMinHeight}" Grid.Row="1" Grid.Column="1" IsHitTestVisible="False" Margin="0,0,14,0" Foreground="{ThemeResource ComboBoxDropDownGlyphForeground}" HorizontalAlignment="Right" VerticalAlignment="Center" AutomationProperties.AccessibilityView="Raw" FontSize="11" Glyph="&#xE70D;" />
+                                <FontIcon x:Name="DropDownGlyph" MinHeight="{ThemeResource ComboBoxMinHeight}" Grid.Row="1" Grid.Column="1" IsHitTestVisible="False" Margin="0,0,14,0" Foreground="{ThemeResource ComboBoxDropDownGlyphForeground}" HorizontalAlignment="Right" VerticalAlignment="Center" AutomationProperties.AccessibilityView="Raw" FontFamily="{ThemeResource SymbolThemeFontFamily}" FontSize="11" Glyph="&#xE70D;" />
                                 <ContentPresenter x:Name="DescriptionPresenter" Grid.Row="2" Grid.Column="0" Grid.ColumnSpan="2" Foreground="{ThemeResource SystemControlDescriptionTextForegroundBrush}" Content="{TemplateBinding Description}" x:Load="False" />
                                 <Popup x:Name="Popup">
-                                    <Border x:Name="PopupBorder" Background="{ThemeResource ComboBoxDropDownBackground}" BackgroundSizing="InnerBorderEdge" BorderBrush="{ThemeResource ComboBoxDropDownBorderBrush}" BorderThickness="{ThemeResource ComboBoxDropdownBorderThickness}" Margin="0,-0.5,0,-1" Padding="8" HorizontalAlignment="Stretch" CornerRadius="{StaticResource OmniMenuContainerCornerRadius}">
+                                    <Border x:Name="PopupBorder" Background="{ThemeResource ComboBoxDropDownBackground}" BackgroundSizing="InnerBorderEdge" BorderThickness="0" Padding="8" HorizontalAlignment="Stretch" CornerRadius="{StaticResource OmniMenuContainerCornerRadius}">
                                         <ScrollViewer x:Name="ScrollViewer"
                                             Foreground="{ThemeResource ComboBoxDropDownForeground}"
                                             MinWidth="{Binding RelativeSource={RelativeSource TemplatedParent}, Path=TemplateSettings.DropDownContentMinWidth}"
                                             VerticalSnapPointsType="OptionalSingle"
                                             VerticalSnapPointsAlignment="Near"
                                             HorizontalScrollMode="{TemplateBinding ScrollViewer.HorizontalScrollMode}"
-                                            HorizontalScrollBarVisibility="{TemplateBinding ScrollViewer.HorizontalScrollBarVisibility}"
+                                            HorizontalScrollBarVisibility="Hidden"
                                             VerticalScrollMode="{TemplateBinding ScrollViewer.VerticalScrollMode}"
-                                            VerticalScrollBarVisibility="{TemplateBinding ScrollViewer.VerticalScrollBarVisibility}"
+                                            VerticalScrollBarVisibility="Hidden"
                                             IsHorizontalRailEnabled="{TemplateBinding ScrollViewer.IsHorizontalRailEnabled}"
                                             IsVerticalRailEnabled="{TemplateBinding ScrollViewer.IsVerticalRailEnabled}"
                                             IsDeferredScrollingEnabled="{TemplateBinding ScrollViewer.IsDeferredScrollingEnabled}"
@@ -902,7 +874,7 @@
                 <Setter Property="Template">
                     <Setter.Value>
                         <ControlTemplate TargetType="ComboBoxItem">
-                            <Grid x:Name="LayoutRoot" helpers:Motion.Feedback="True" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}" Margin="0,1" CornerRadius="{TemplateBinding CornerRadius}" Control.IsTemplateFocusTarget="True">
+                            <Grid x:Name="LayoutRoot" helpers:Motion.Feedback="True" Background="{TemplateBinding Background}" BorderThickness="0" Margin="0,1" CornerRadius="{TemplateBinding CornerRadius}" Control.IsTemplateFocusTarget="True">
                                 <Grid.BackgroundTransition>
                                     <BrushTransition Duration="0:0:0.12" />
                                 </Grid.BackgroundTransition>
@@ -912,76 +884,50 @@
                                         <VisualState x:Name="PointerOver">
                                             <VisualState.Setters>
                                                 <Setter Target="LayoutRoot.Background" Value="{ThemeResource ComboBoxItemBackgroundPointerOver}" />
-                                                <Setter Target="LayoutRoot.BorderBrush" Value="{ThemeResource ComboBoxItemBorderBrushPointerOver}" />
                                                 <Setter Target="ContentPresenter.Foreground" Value="{ThemeResource ComboBoxItemForegroundPointerOver}" />
                                             </VisualState.Setters>
                                         </VisualState>
                                         <VisualState x:Name="Disabled">
                                             <VisualState.Setters>
                                                 <Setter Target="LayoutRoot.Background" Value="{ThemeResource ComboBoxItemBackgroundDisabled}" />
-                                                <Setter Target="LayoutRoot.BorderBrush" Value="{ThemeResource ComboBoxItemBorderBrushDisabled}" />
                                                 <Setter Target="ContentPresenter.Foreground" Value="{ThemeResource ComboBoxItemForegroundDisabled}" />
                                             </VisualState.Setters>
                                         </VisualState>
                                         <VisualState x:Name="Pressed">
                                             <VisualState.Setters>
                                                 <Setter Target="LayoutRoot.Background" Value="{ThemeResource ComboBoxItemBackgroundPressed}" />
-                                                <Setter Target="LayoutRoot.BorderBrush" Value="{ThemeResource ComboBoxItemBorderBrushPressed}" />
                                                 <Setter Target="ContentPresenter.Foreground" Value="{ThemeResource ComboBoxItemForegroundPressed}" />
                                             </VisualState.Setters>
                                         </VisualState>
                                         <VisualState x:Name="Selected">
-                                            <Storyboard>
-                                                <DoubleAnimation Storyboard.TargetName="Pill" Storyboard.TargetProperty="Opacity" To="1" Duration="0:0:0.12">
-                                                    <DoubleAnimation.EasingFunction>
-                                                        <CubicEase EasingMode="EaseOut" />
-                                                    </DoubleAnimation.EasingFunction>
-                                                </DoubleAnimation>
-                                            </Storyboard>
                                             <VisualState.Setters>
                                                 <Setter Target="LayoutRoot.Background" Value="{ThemeResource ComboBoxItemBackgroundSelected}" />
-                                                <Setter Target="LayoutRoot.BorderBrush" Value="{ThemeResource ComboBoxItemBorderBrushSelected}" />
                                                 <Setter Target="ContentPresenter.Foreground" Value="{ThemeResource ComboBoxItemForegroundSelected}" />
                                             </VisualState.Setters>
                                         </VisualState>
                                         <VisualState x:Name="SelectedUnfocused">
-                                            <Storyboard>
-                                                <DoubleAnimation Storyboard.TargetName="Pill" Storyboard.TargetProperty="Opacity" To="1" Duration="0:0:0.12" />
-                                            </Storyboard>
                                             <VisualState.Setters>
                                                 <Setter Target="LayoutRoot.Background" Value="{ThemeResource ComboBoxItemBackgroundSelectedUnfocused}" />
-                                                <Setter Target="LayoutRoot.BorderBrush" Value="{ThemeResource ComboBoxItemBorderBrushSelectedUnfocused}" />
                                                 <Setter Target="ContentPresenter.Foreground" Value="{ThemeResource ComboBoxItemForegroundSelectedUnfocused}" />
                                             </VisualState.Setters>
                                         </VisualState>
                                         <VisualState x:Name="SelectedDisabled">
                                             <VisualState.Setters>
-                                                <Setter Target="Pill.Opacity" Value="1" />
                                                 <Setter Target="LayoutRoot.Background" Value="{ThemeResource ComboBoxItemBackgroundSelectedDisabled}" />
-                                                <Setter Target="LayoutRoot.BorderBrush" Value="{ThemeResource ComboBoxItemBorderBrushSelectedDisabled}" />
                                                 <Setter Target="ContentPresenter.Foreground" Value="{ThemeResource ComboBoxItemForegroundSelectedDisabled}" />
                                             </VisualState.Setters>
                                         </VisualState>
                                         <VisualState x:Name="SelectedPointerOver">
                                             <VisualState.Setters>
-                                                <Setter Target="Pill.Opacity" Value="1" />
                                                 <Setter Target="LayoutRoot.Background" Value="{ThemeResource ComboBoxItemBackgroundSelectedPointerOver}" />
-                                                <Setter Target="LayoutRoot.BorderBrush" Value="{ThemeResource ComboBoxItemBorderBrushSelectedPointerOver}" />
                                                 <Setter Target="ContentPresenter.Foreground" Value="{ThemeResource ComboBoxItemForegroundSelectedPointerOver}" />
                                             </VisualState.Setters>
                                         </VisualState>
                                         <VisualState x:Name="SelectedPressed">
                                             <VisualState.Setters>
-                                                <Setter Target="Pill.Opacity" Value="1" />
                                                 <Setter Target="LayoutRoot.Background" Value="{ThemeResource ComboBoxItemBackgroundSelectedPressed}" />
-                                                <Setter Target="LayoutRoot.BorderBrush" Value="{ThemeResource ComboBoxItemBorderBrushSelectedPressed}" />
                                                 <Setter Target="ContentPresenter.Foreground" Value="{ThemeResource ComboBoxItemForegroundSelectedPressed}" />
                                             </VisualState.Setters>
-                                            <Storyboard>
-                                                <DoubleAnimationUsingKeyFrames Storyboard.TargetName="PillTransform" Storyboard.TargetProperty="ScaleY">
-                                                    <SplineDoubleKeyFrame KeyTime="{StaticResource ComboBoxItemScaleAnimationDuration}" Value="{StaticResource ComboBoxItemPillMinScale}" KeySpline="0,0,0,1" />
-                                                </DoubleAnimationUsingKeyFrames>
-                                            </Storyboard>
                                         </VisualState>
                                     </VisualStateGroup>
                                     <VisualStateGroup x:Name="InputModeStates">
@@ -998,11 +944,6 @@
                                         </VisualState>
                                     </VisualStateGroup>
                                 </VisualStateManager.VisualStateGroups>
-                                <Rectangle x:Name="Pill" Style="{StaticResource ComboBoxItemPill}" Grid.Row="1" Grid.Column="0" Opacity="0">
-                                    <Rectangle.RenderTransform>
-                                        <CompositeTransform x:Name="PillTransform" ScaleY="1" />
-                                    </Rectangle.RenderTransform>
-                                </Rectangle>
                                 <ContentPresenter x:Name="ContentPresenter"
                                     Content="{TemplateBinding Content}"
                                     ContentTransitions="{TemplateBinding ContentTransitions}"
@@ -1057,6 +998,7 @@
             </Style>
             <Style TargetType="MenuFlyoutPresenter" BasedOn="{StaticResource DefaultMenuFlyoutPresenterStyle}">
                 <Setter Property="CornerRadius" Value="{StaticResource OmniMenuContainerCornerRadius}" />
+                <Setter Property="BorderThickness" Value="0" />
                 <Setter Property="Padding" Value="8" />
                 <Setter Property="MinWidth" Value="208" />
                 <Setter Property="MaxHeight" Value="480" />
@@ -1068,9 +1010,9 @@
                                     Margin="{TemplateBinding Padding}"
                                     MinWidth="{Binding RelativeSource={RelativeSource TemplatedParent}, Path=TemplateSettings.FlyoutContentMinWidth}"
                                     HorizontalScrollMode="{TemplateBinding ScrollViewer.HorizontalScrollMode}"
-                                    HorizontalScrollBarVisibility="{TemplateBinding ScrollViewer.HorizontalScrollBarVisibility}"
+                                    HorizontalScrollBarVisibility="Hidden"
                                     VerticalScrollMode="{TemplateBinding ScrollViewer.VerticalScrollMode}"
-                                    VerticalScrollBarVisibility="{TemplateBinding ScrollViewer.VerticalScrollBarVisibility}"
+                                    VerticalScrollBarVisibility="Hidden"
                                     IsHorizontalRailEnabled="{TemplateBinding ScrollViewer.IsHorizontalRailEnabled}"
                                     IsVerticalRailEnabled="{TemplateBinding ScrollViewer.IsVerticalRailEnabled}"
                                     ZoomMode="{TemplateBinding ScrollViewer.ZoomMode}"
@@ -1175,6 +1117,7 @@
             </Style>
             <Style TargetType="FlyoutPresenter" BasedOn="{StaticResource DefaultFlyoutPresenterStyle}">
                 <Setter Property="CornerRadius" Value="{StaticResource OmniOverlayCornerRadius}" />
+                <Setter Property="BorderThickness" Value="0" />
                 <Setter Property="Template">
                     <Setter.Value>
                         <ControlTemplate TargetType="FlyoutPresenter">
@@ -1182,9 +1125,9 @@
                                 <ScrollViewer x:Name="ScrollViewer"
                                     ZoomMode="{TemplateBinding ScrollViewer.ZoomMode}"
                                     HorizontalScrollMode="{TemplateBinding ScrollViewer.HorizontalScrollMode}"
-                                    HorizontalScrollBarVisibility="{TemplateBinding ScrollViewer.HorizontalScrollBarVisibility}"
+                                    HorizontalScrollBarVisibility="Hidden"
                                     VerticalScrollMode="{TemplateBinding ScrollViewer.VerticalScrollMode}"
-                                    VerticalScrollBarVisibility="{TemplateBinding ScrollViewer.VerticalScrollBarVisibility}"
+                                    VerticalScrollBarVisibility="Hidden"
                                     AutomationProperties.AccessibilityView="Raw">
                                     <ContentPresenter Content="{TemplateBinding Content}"
                                         ContentTemplate="{TemplateBinding ContentTemplate}"
