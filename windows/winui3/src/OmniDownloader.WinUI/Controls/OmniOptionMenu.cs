@@ -155,8 +155,10 @@ internal sealed class OmniOptionMenu : ILivingMotionParticipant
         StartOpenReveal();
 
         // 首项自动接收键盘焦点，保证键盘无障碍可用
+        var focusGeneration = _lifecycleGen;
         anchor.DispatcherQueue?.TryEnqueue(() =>
         {
+            if (focusGeneration != _lifecycleGen || State is OptionMenuState.Closed or OptionMenuState.Closing) return;
             var focusTarget = _itemButtons.FirstOrDefault(b => b.IsEnabled);
             focusTarget?.Focus(FocusState.Programmatic);
         });
@@ -171,25 +173,6 @@ internal sealed class OmniOptionMenu : ILivingMotionParticipant
         _itemButtons.Clear();
 
         var isDark = anchor.ActualTheme == ElementTheme.Dark;
-        // 09.4：保留 Android 菜单简洁、独立的实体（不透明）统一主题色板，绝不继承透明工作区或受 OS 浅色污染
-        var paletteSpec = MaterialPaletteSpec.Resolve(EffectiveBackdropKind.Solid, isDark: isDark, pureBlackDark: false);
-        var defaultBgColor = WindowMaterialPalette.ToUiColor(paletteSpec.PopupSurface);
-        var defaultBorderColor = WindowMaterialPalette.ToUiColor(paletteSpec.PopupBorder);
-        defaultBgColor.A = 255;
-
-        Brush containerBg = new SolidColorBrush(defaultBgColor);
-        if (WindowMaterialPalette.ResolveThemeBrush(anchor, "ComboBoxDropDownBackground") is SolidColorBrush scb)
-        {
-            var resolvedLuma = scb.Color.R * 0.299 + scb.Color.G * 0.587 + scb.Color.B * 0.114;
-            if ((isDark && resolvedLuma < 110) || (!isDark && resolvedLuma > 160))
-            {
-                var opaque = scb.Color;
-                opaque.A = 255;
-                containerBg = new SolidColorBrush(opaque);
-            }
-        }
-        var containerBorder = WindowMaterialPalette.ResolveThemeBrush(anchor, "ComboBoxDropDownBorderBrush")
-            ?? new SolidColorBrush(defaultBorderColor);
         var fgBrush = WindowMaterialPalette.ResolveThemeBrush(anchor, "TextFillColorPrimaryBrush")
             ?? new SolidColorBrush(isDark ? Color.FromArgb(255, 242, 242, 242) : Color.FromArgb(255, 23, 25, 28));
         var hoverBrush = WindowMaterialPalette.ResolveThemeBrush(anchor, "SubtleFillColorSecondaryBrush")
@@ -212,7 +195,7 @@ internal sealed class OmniOptionMenu : ILivingMotionParticipant
         _scrollViewer = new ScrollViewer
         {
             Content = _itemsHost,
-            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+            VerticalScrollBarVisibility = GlassEnvironment.HighContrast ? ScrollBarVisibility.Auto : ScrollBarVisibility.Hidden,
             HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
             HorizontalScrollMode = ScrollMode.Disabled,
             ZoomMode = ZoomMode.Disabled
@@ -220,13 +203,15 @@ internal sealed class OmniOptionMenu : ILivingMotionParticipant
 
         _panel = new Border
         {
-            Background = containerBg,
-            BorderBrush = containerBorder,
-            BorderThickness = new Thickness(1),
+            Background = WindowMaterialPalette.ResolveThemeBrush(anchor, "ComboBoxDropDownBackground")
+                ?? new SolidColorBrush(WindowMaterialPalette.ToUiColor(MaterialPaletteSpec.Resolve(EffectiveBackdropKind.Solid, isDark, false).PopupSurface)),
+            BorderBrush = GlassEnvironment.HighContrast ? new SolidColorBrush(GlassEnvironment.Foreground) : null,
+            BorderThickness = new Thickness(GlassEnvironment.HighContrast ? 1 : 0),
             CornerRadius = new CornerRadius(MotionProfile.MenuContainerCornerRadius),
             Padding = new Thickness(MotionProfile.MenuInnerPadding),
             Child = _scrollViewer
         };
+        WindowMaterialPalette.ApplyPopupSurface(_panel, anchor);
 
         var canvas = new Canvas();
         canvas.Children.Add(_panel);
@@ -300,6 +285,8 @@ internal sealed class OmniOptionMenu : ILivingMotionParticipant
             rowGrid.Children.Add(checkBox);
         }
 
+        var clearBrush = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
+        var hovered = false;
         var itemBorder = new Border
         {
             CornerRadius = new CornerRadius(MotionProfile.MenuItemCornerRadius),
@@ -330,14 +317,17 @@ internal sealed class OmniOptionMenu : ILivingMotionParticipant
 
         btn.PointerEntered += (_, _) =>
         {
+            hovered = true;
             if (!_isClosingStarted && btn.IsEnabled) itemBorder.Background = hoverBrush;
         };
-        btn.PointerExited += (_, _) => itemBorder.Background = new SolidColorBrush(Color.FromArgb(0, 0, 0, 0));
+        btn.PointerExited += (_, _) => { hovered = false; itemBorder.Background = clearBrush; };
         btn.PointerPressed += (_, _) =>
         {
             if (!_isClosingStarted && btn.IsEnabled) itemBorder.Background = pressedBrush;
         };
-        btn.PointerReleased += (_, _) => itemBorder.Background = new SolidColorBrush(Color.FromArgb(0, 0, 0, 0));
+        btn.PointerReleased += (_, _) => itemBorder.Background = hovered ? hoverBrush : clearBrush;
+        btn.PointerCaptureLost += (_, _) => itemBorder.Background = hovered ? hoverBrush : clearBrush;
+        btn.PointerCanceled += (_, _) => { hovered = false; itemBorder.Background = clearBrush; };
         btn.Click += (_, _) =>
         {
             if (_isClosingStarted || State is OptionMenuState.Closing or OptionMenuState.Closed || !item.IsEnabled) return;
@@ -387,7 +377,11 @@ internal sealed class OmniOptionMenu : ILivingMotionParticipant
 
         if (!deferActionUntilClosed && action is not null)
         {
+            var actionGeneration = _lifecycleGen;
             try { action(); } catch { }
+            // A business action may synchronously show a replacement menu or
+            // unload its anchor. Its new surface must not inherit this close.
+            if (actionGeneration != _lifecycleGen || State != OptionMenuState.Closing) return;
             _pendingAfterClose = null;
         }
         else

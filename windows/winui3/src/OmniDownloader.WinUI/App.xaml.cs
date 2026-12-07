@@ -71,6 +71,12 @@ public partial class App : Application
         Motion.Initialize(Microsoft.UI.Dispatching.DispatcherQueue.GetForCurrentThread());
         Motion.SetUserQualityLevel(Core.Services.MotionProfile.NormalizeQualityLevel(AppServices.Current.LocalState.Current.MotionLevel));
 #if PERFORMANCE_PROBE
+        var refinementOutput = Environment.GetEnvironmentVariable("OMNI_UI_REFINEMENT_OUTPUT");
+        if (!string.IsNullOrWhiteSpace(refinementOutput))
+        {
+            Diagnostics.UiRefinementProbe.Start(refinementOutput);
+            return;
+        }
         var refreshOutput = Environment.GetEnvironmentVariable("OMNI_UI_REFRESH_QA_OUTPUT");
         if (!string.IsNullOrWhiteSpace(refreshOutput))
         {

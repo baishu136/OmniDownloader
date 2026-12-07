@@ -31,6 +31,7 @@ public sealed partial class FormatSelectorPanel : UserControl
     private double _currentTileWidth = 172;
     private int _currentLayoutMode = -1;
     private bool? _isCompactHeader;
+    private readonly List<(Grid Row, WrapPanel? Badges, double ResolutionWidth)> _formatHeaders = new();
 
     /// <summary>
     /// 关联的视频解析结果元数据
@@ -228,7 +229,7 @@ public sealed partial class FormatSelectorPanel : UserControl
         }
 
         // 3. 同步调整现有视频流方格宽度
-        var (_, tileWidth) = OmniDomainLogic.ComputeFormatGridColumnsAndTileWidth(width, VideoFormatGrid.HorizontalSpacing);
+        var (_, tileWidth) = OmniDomainLogic.ComputeFormatGridColumnsAndTileWidth(FormatGridMeasureWidth(width), VideoFormatGrid.HorizontalSpacing);
         if (Math.Abs(tileWidth - _currentTileWidth) >= 1)
         {
             _currentTileWidth = tileWidth;
@@ -239,6 +240,7 @@ public sealed partial class FormatSelectorPanel : UserControl
                     btn.Width = tileWidth;
                 }
             }
+            UpdateFormatHeaders();
         }
     }
 
@@ -247,6 +249,16 @@ public sealed partial class FormatSelectorPanel : UserControl
         Grid.SetRow(element, row);
         Grid.SetColumn(element, column);
         Grid.SetColumnSpan(element, columnSpan);
+    }
+
+    private double FormatGridMeasureWidth(double arrangedWidth)
+    {
+        // Layout rounding can make ActualWidth wider than the measure constraint
+        // (observed at 175% DPI). Otherwise Measure wraps a row which Arrange
+        // then puts back on one line, leaving an empty row above the actions.
+        var measuredWidth = VideoFormatGrid.DesiredSize.Width;
+        return measuredWidth > 0 && double.IsFinite(measuredWidth)
+            ? Math.Min(arrangedWidth, measuredWidth) : arrangedWidth;
     }
 
     private void OnLanguageChanged(object? sender, string language)
@@ -403,10 +415,11 @@ public sealed partial class FormatSelectorPanel : UserControl
 
     private void RenderVideoFormats(IReadOnlyList<FormatOption> formats)
     {
+        _formatHeaders.Clear();
         VideoFormatGrid.Children.Clear();
         if (ActualWidth > 0)
         {
-            (_, _currentTileWidth) = OmniDomainLogic.ComputeFormatGridColumnsAndTileWidth(ActualWidth, VideoFormatGrid.HorizontalSpacing);
+            (_, _currentTileWidth) = OmniDomainLogic.ComputeFormatGridColumnsAndTileWidth(FormatGridMeasureWidth(ActualWidth), VideoFormatGrid.HorizontalSpacing);
         }
 
         if (formats.Count == 0)
@@ -435,6 +448,23 @@ public sealed partial class FormatSelectorPanel : UserControl
             var tile = BuildFormatTile(fmt, isSelected);
             VideoFormatGrid.Children.Add(tile);
         }
+        UpdateFormatHeaders();
+    }
+
+    private void UpdateFormatHeaders()
+    {
+        // Selection keeps the existing 1+11 / 2+10 inset compensation. Header
+        // layout changes only with metadata/width, never on a selection click.
+        double height = 0;
+        foreach (var header in _formatHeaders)
+        {
+            if (header.Badges is not { } badges) continue;
+            var width = Math.Max(56, _currentTileWidth - 24 - header.ResolutionWidth - header.Row.ColumnSpacing);
+            badges.MaxWidth = width;
+            badges.Measure(new Windows.Foundation.Size(width, double.PositiveInfinity));
+            height = Math.Max(height, badges.DesiredSize.Height);
+        }
+        foreach (var header in _formatHeaders) header.Row.MinHeight = Math.Ceiling(height);
     }
 
     private Button BuildFormatTile(FormatOption fmt, bool isSelected)
@@ -457,17 +487,22 @@ public sealed partial class FormatSelectorPanel : UserControl
         };
         Grid.SetColumn(resText, 0);
         topRow.Children.Add(resText);
+        resText.Measure(new Windows.Foundation.Size(double.PositiveInfinity, double.PositiveInfinity));
+        var resolutionWidth = Math.Ceiling(resText.DesiredSize.Width);
+        resText.MinWidth = resolutionWidth;
 
         var premiumBadges = fmt.GetPremiumBadges();
+        WrapPanel? badgeFlow = null;
         if (premiumBadges.Count > 0)
         {
-            var badgeStack = new StackPanel
+            var badgeStack = new WrapPanel
             {
-                Orientation = Orientation.Horizontal,
-                Spacing = 4,
+                HorizontalSpacing = 4,
+                VerticalSpacing = 4,
                 HorizontalAlignment = HorizontalAlignment.Right,
                 VerticalAlignment = VerticalAlignment.Top
             };
+            badgeFlow = badgeStack;
             foreach (var badgeLabel in premiumBadges)
             {
                 var specBadge = new Border
@@ -506,6 +541,8 @@ public sealed partial class FormatSelectorPanel : UserControl
                 topRow.Children.Add(tierBadge);
             }
         }
+
+        _formatHeaders.Add((topRow, badgeFlow, resolutionWidth));
 
         // 中行：格式与编码（右上角已展示 HDR / 超高帧率徽章时自动去重）
         var formatText = new TextBlock
@@ -550,7 +587,9 @@ public sealed partial class FormatSelectorPanel : UserControl
             Style = Resources[styleKey] as Style,
             Content = stack
         };
-        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(button, fmt.DisplaySummary);
+        var extraSpecs = premiumBadges.Where(label => !fmt.DisplaySummary.Contains(label, StringComparison.OrdinalIgnoreCase)).ToArray();
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(button,
+            extraSpecs.Length == 0 ? fmt.DisplaySummary : fmt.DisplaySummary + " · " + string.Join(" · ", extraSpecs));
         button.Click += FormatTile_Click;
 
         return button;
@@ -591,11 +630,14 @@ public sealed partial class FormatSelectorPanel : UserControl
     {
         var showVideo = _downloadType is "VIDEO_WITH_AUDIO" or "VIDEO_ONLY";
         ContainerCombo.Visibility = showVideo ? Visibility.Visible : Visibility.Collapsed;
-        VideoOptionsPanel.Visibility = showVideo ? Visibility.Visible : Visibility.Collapsed;
-        AudioOptionsPanel.Visibility = _downloadType == "AUDIO_ONLY" ? Visibility.Visible : Visibility.Collapsed;
-        GifHintBar.Visibility = _downloadType == "GIF" ? Visibility.Visible : Visibility.Collapsed;
+        // Visibility and the motion target's semantic destination must agree.
+        // A direct Visibility write leaves an old arrival target marked visible;
+        // its completion or cached-page Unloaded cleanup can reopen the old type.
+        Motion.SetImmediateVisibility(VideoOptionsPanel, showVideo);
+        Motion.SetImmediateVisibility(AudioOptionsPanel, _downloadType == "AUDIO_ONLY");
+        Motion.SetImmediateVisibility(GifHintBar, _downloadType == "GIF");
         var activePanel = showVideo ? (UIElement)VideoOptionsPanel : (_downloadType == "AUDIO_ONLY" ? AudioOptionsPanel : GifHintBar);
-        NativeShellHelper.PlayFadeIn(activePanel, durationMs: MotionProfile.Panel, fromOffsetY: MotionProfile.EntryDistance);
+        if (IsLoaded) Motion.Arrive(activePanel, MotionProfile.Transient, y: 4, initialOpacity: .72f);
 
         ResolutionHintText.Text = _services.Loc.T(_downloadType == "VIDEO_ONLY"
             ? "纯画面模式：自动去除音轨导出静音视频"

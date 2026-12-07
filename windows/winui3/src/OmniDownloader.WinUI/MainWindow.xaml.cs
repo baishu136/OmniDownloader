@@ -855,8 +855,27 @@ public sealed partial class MainWindow : Window
         if (args.SelectedItem is NavigationViewItem item && item.Tag is string key && PageRoutes.ContainsKey(key))
         {
             Vm.SelectedNavKey = key;
-            NavigateToPage(key);
+            QueueSidebarNavigation(key);
         }
+    }
+
+    private int _sidebarNavigationVersion;
+
+    private async void QueueSidebarNavigation(string key)
+    {
+        var version = ++_sidebarNavigationVersion;
+        TriggerImmediateNavPillUpdate(key, animate: true);
+        try
+        {
+            // Submit the existing selected/pressed visuals before constructing
+            // a cold page. This awaits a commit, never an animation's duration.
+            await Microsoft.UI.Xaml.Hosting.ElementCompositionPreview.GetElementVisual(RootGrid)
+                .Compositor.RequestCommitAsync().AsTask().WaitAsync(TimeSpan.FromMilliseconds(40));
+        }
+        catch (Exception error) when (error is TimeoutException or System.Runtime.InteropServices.COMException) { }
+        catch (OperationCanceledException) { return; }
+        if (_isClosed || version != _sidebarNavigationVersion || Vm.SelectedNavKey != key) return;
+        NavigateToPage(key, feedbackAlreadySubmitted: true);
     }
 
     private string _currentNavKey = "home";
@@ -874,8 +893,9 @@ public sealed partial class MainWindow : Window
         _ => 0
     };
 
-    private void NavigateToPage(string key)
+    private void NavigateToPage(string key, bool feedbackAlreadySubmitted = false)
     {
+        ++_sidebarNavigationVersion;
         if (!PageRoutes.TryGetValue(key, out var pageType)) return;
 
         var previousKey = _currentNavKey;
@@ -904,7 +924,7 @@ public sealed partial class MainWindow : Window
         // 先落地侧边栏指示滑块，再执行开销较大的 Frame.Navigate / Motion 入场 / 滚动观察器同步：
         // 选中反馈与页面内容切换解耦，点击后立即可见，不再等待整段同步导航完成。
         _currentNavKey = key;
-        TriggerImmediateNavPillUpdate(key, animate: true);
+        if (!feedbackAlreadySubmitted) TriggerImmediateNavPillUpdate(key, animate: true);
 
         _pendingOutgoingPage = null;
         _pendingOutgoingScrollY = 0;

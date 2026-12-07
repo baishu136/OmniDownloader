@@ -241,7 +241,16 @@ public static partial class NativeShellHelper
 
     private static void SyncNavigationContentGridGeometry(NavigationView nav, MainWindowSurfaces state)
     {
-        if (FindVisualChildByName(nav, "ContentGrid") is not Grid contentGrid) return;
+        // NavigationViewItemPresenter also owns a ContentGrid. Resolve from the
+        // actual workspace towards its template root, never through the pane's
+        // unrelated item templates (which appear first in the visual tree).
+        Grid? contentGrid = null;
+        for (var parent = nav.Content as DependencyObject; parent is not null && !ReferenceEquals(parent, nav);
+             parent = VisualTreeHelper.GetParent(parent))
+        {
+            if (parent is Grid { Name: "ContentGrid" } candidate) { contentGrid = candidate; break; }
+        }
+        if (contentGrid is null) return;
         if (state.ObservedContentGrid is null || !state.ObservedContentGrid.TryGetTarget(out var tracked) || !ReferenceEquals(tracked, contentGrid))
         {
             state.ObservedContentGrid = new WeakReference<Grid>(contentGrid);
@@ -277,24 +286,6 @@ public static partial class NativeShellHelper
         {
             state.SyncingContentGridGeometry = false;
         }
-    }
-
-    private static FrameworkElement? FindVisualChildByName(DependencyObject root, string name)
-    {
-        var count = VisualTreeHelper.GetChildrenCount(root);
-        for (var i = 0; i < count; i++)
-        {
-            var child = VisualTreeHelper.GetChild(root, i);
-            if (child is FrameworkElement fe && string.Equals(fe.Name, name, StringComparison.Ordinal))
-            {
-                return fe;
-            }
-            if (FindVisualChildByName(child, name) is { } nested)
-            {
-                return nested;
-            }
-        }
-        return null;
     }
 
     private static void SetResource(ResourceDictionary dictionary, string key, object value)

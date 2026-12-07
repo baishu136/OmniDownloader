@@ -292,7 +292,7 @@ public static class LivingStatefulControlBehavior
         {
             EnsureParts();
             UpdateGlowPalette();
-            if (!CanAnimate(_ts) || _knob is null) return;
+            if (!CanAnimate(_ts) || _knob is null) { SettleImmediate(); return; }
 
             var dur = MotionProfile.ToggleSwitchDuration;
             MarkActive(dur);
@@ -302,8 +302,15 @@ public static class LivingStatefulControlBehavior
             v.CenterPoint = new Vector3(w * 0.5f, h * 0.5f, 0f);
             var rest = _hovered ? 1.10f : 1.0f;
 
-            CompositionVectorHelper.AnimateVector3(v, "Scale", new Vector3(1.18f, 0.94f, 1f), 95, MotionProfile.EnterCurve);
-            CompositionVectorHelper.AnimateVector3(v, "Scale", new Vector3(rest, rest, 1f), dur - 95, MotionProfile.EnterCurve, delayMs: 95);
+            // One writer and one animation: a second delayed StartAnimation on
+            // Scale cancels the first segment before it is ever presented.
+            using var animation = v.Compositor.CreateVector3KeyFrameAnimation();
+            animation.InsertExpressionKeyFrame(0, "this.StartingValue");
+            animation.InsertKeyFrame(Math.Clamp(95f / dur, .1f, .9f), new Vector3(1.18f, .94f, 1), Motion.Ease(v.Compositor));
+            animation.InsertKeyFrame(1, new Vector3(rest, rest, 1), Motion.Ease(v.Compositor));
+            animation.Duration = TimeSpan.FromMilliseconds(dur);
+            animation.StopBehavior = AnimationStopBehavior.SetToFinalValue;
+            v.StartAnimation("Scale", animation);
         }
 
         private void MarkActive(int ms)

@@ -21,6 +21,11 @@
                     <SolidColorBrush x:Key="OmniSpecBadgeBorderBrush" Color="#459E6800" />
                     <SolidColorBrush x:Key="OmniSpecBadgeTextBrush" Color="#FF6D4500" />
                 </ResourceDictionary>
+                <ResourceDictionary x:Key="HighContrast">
+                    <SolidColorBrush x:Key="OmniSpecBadgeBgBrush" Color="{ThemeResource SystemColorWindowColor}" />
+                    <SolidColorBrush x:Key="OmniSpecBadgeBorderBrush" Color="{ThemeResource SystemColorWindowTextColor}" />
+                    <SolidColorBrush x:Key="OmniSpecBadgeTextBrush" Color="{ThemeResource SystemColorWindowTextColor}" />
+                </ResourceDictionary>
             </ResourceDictionary.ThemeDictionaries>
 
         <!-- 未选中规格方格样式：统一四层交互态色板与轻触按压微反馈，禁止使用整卡 Opacity -->

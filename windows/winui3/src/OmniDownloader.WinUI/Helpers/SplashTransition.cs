@@ -5,6 +5,7 @@ using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Hosting;
+using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using OmniDownloader.WinUI.Core.Services;
 using Windows.Foundation;
@@ -28,6 +29,8 @@ internal sealed class SplashTransition : IDisposable
     private readonly HashSet<UIElement> _scaled = new(), _faded = new(), _translated = new();
     private readonly Vector3 _rootCenter;
     private readonly bool _contentHitTest;
+    private readonly PointerEventHandler _pointerInput;
+    private readonly KeyEventHandler _keyInput;
     private readonly DispatcherQueueTimer _watchdog;
     private WindowEntranceClip? _windowClip;
     private CompositionScopedBatch? _batch;
@@ -76,6 +79,10 @@ internal sealed class SplashTransition : IDisposable
         _watchdog.Interval = TimeSpan.FromMilliseconds(1800);
         _watchdog.Tick += Watchdog;
         _watchdog.Start();
+        _pointerInput = (_, _) => { if (_started) Finish(); };
+        _keyInput = (_, _) => { if (_started) Finish(); };
+        root.AddHandler(UIElement.PointerPressedEvent, _pointerInput, true);
+        root.AddHandler(UIElement.KeyDownEvent, _keyInput, true);
     }
 
     private static Visual Visual(UIElement element) => ElementCompositionPreview.GetElementVisual(element);
@@ -155,6 +162,9 @@ internal sealed class SplashTransition : IDisposable
             await visible.Task.WaitAsync(TimeSpan.FromMilliseconds(350), _cancel.Token);
             if (_done) return;
             ReleaseInitialSurface();
+            // The first committed UI is usable while its visual entrance runs.
+            // A user's first interaction settles our transforms immediately.
+            _content.IsHitTestVisible = _contentHitTest;
             onExitStarted();
 #if PERFORMANCE_PROBE
             Diagnostics.StartupTrace.Splash(_root, "window-entrance");
@@ -261,6 +271,8 @@ internal sealed class SplashTransition : IDisposable
         if (_visibleFrame is not null) CompositionTarget.Rendering -= _visibleFrame;
         _visibleFrame = null;
         _root.SizeChanged -= SizeChanged; _window.AppWindow.Changed -= WindowChanged;
+        _root.RemoveHandler(UIElement.PointerPressedEvent, _pointerInput);
+        _root.RemoveHandler(UIElement.KeyDownEvent, _keyInput);
         _window.Closed -= Closed; _window.Activated -= Activated;
         if (_xamlRoot is not null) _xamlRoot.Changed -= RootChanged;
         _xamlRoot = null; Motion.PreferencesChanged -= PreferencesChanged;

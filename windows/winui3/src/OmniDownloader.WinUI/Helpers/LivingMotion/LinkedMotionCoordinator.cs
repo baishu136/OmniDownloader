@@ -244,25 +244,13 @@ internal static class LinkedMotionCoordinator
     public static void RevealLinkedResult(FrameworkElement? sourceAnchor, FrameworkElement? resultTarget)
     {
         if (resultTarget is null || !resultTarget.IsLoaded) return;
-        if (!Motion.Enabled || Motion.QualityLevel == MotionQualityLevel.Off)
-        {
-            resultTarget.Opacity = 1;
-            return;
-        }
-
         var localLink = AreInSameVisibleViewport(sourceAnchor, resultTarget, out _, out _);
-        var fromY = localLink && Motion.IsFullMotion ? 18f : 8f;
-        var dur = Motion.QualityLevel == MotionQualityLevel.Light ? 180 : 280;
-
-        ElementCompositionPreview.SetIsTranslationEnabled(resultTarget, true);
-        var v = ElementCompositionPreview.GetElementVisual(resultTarget);
-        v.StopAnimation("Translation");
-        v.StopAnimation("Opacity");
-        v.Opacity = 0f;
-        v.Properties.InsertVector3("Translation", new Vector3(0f, fromY, 0f));
-
-        CompositionVectorHelper.AnimateScalar(v, "Opacity", 1f, dur, MotionProfile.EnterCurve);
-        CompositionVectorHelper.AnimateVector3(v, "Translation", Vector3.Zero, dur, MotionProfile.EnterCurve);
+        // The shared target owns both properties, cancellation and Unloaded /
+        // reduced-motion cleanup. Keep results readable and clickable from the
+        // first frame; a replacement result continues the current entrance.
+        Motion.Arrive(resultTarget,
+            Motion.QualityLevel == MotionQualityLevel.Light ? MotionProfile.Transient : MotionProfile.Panel,
+            y: localLink && Motion.IsFullMotion ? 8 : 4, initialOpacity: .72f);
     }
 
     /// <summary>
