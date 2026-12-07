@@ -306,7 +306,7 @@ public static partial class NativeShellHelper
             // Restore/focus is not a theme switch. Keep healthy native targets
             // and the current XAML palette rather than rebuilding both for the same key.
             if (_mask is null && _pending is null && !_requestQueued && _latestRequest is null && _appliedKey == key &&
-                AppliedWindowBackdrops.TryGetValue(Window, out var current) && BackdropBindingValid(Window, current.Kind))
+                AppliedWindowBackdrops.TryGetValue(Window, out var current) && current.FailureReason is null && BackdropBindingValid(Window, current.Kind))
             {
                 _runtime.Commit(version, current.Kind, current.FailureReason);
                 return;
