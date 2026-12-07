@@ -8,9 +8,13 @@ import time
 import copy
 from core.config import config
 from core.models import TaskStatus, DownloadType
-from core.session_store import sessions
+from core.session_store import sessions, DOMAINS as SESSION_DOMAINS
 from engine.media_resolver import resolve_images, download_images
 from engine.ytdlp_engine import YtDlpEngine, clean_media_title
+
+
+def _session_generation(platform_name):
+    return sessions.status(platform_name)['generation'] if platform_name in SESSION_DOMAINS else 'none:0'
 
 
 class ImageEngine:
@@ -19,7 +23,7 @@ class ImageEngine:
     @staticmethod
     def remember(post):
         if len(ImageEngine._posts) >= 32: ImageEngine._posts.clear()
-        ImageEngine._posts[(post['url'], post['platform'], sessions.status(post['platform'])['generation'], config.proxy_url)] = (time.monotonic(), copy.deepcopy(post))
+        ImageEngine._posts[(post['url'], post['platform'], _session_generation(post['platform']), config.proxy_url)] = (time.monotonic(), copy.deepcopy(post))
 
     @staticmethod
     async def extract(url, platform):
@@ -41,7 +45,7 @@ class ImageEngine:
             source = directory / Path(record.get('file', 'missing')).name
             if record.get('signature') != signature or not source.is_file():
                 with sessions.cookie_file(task.image_platform) as cookie:
-                    saved = ImageEngine._posts.get((task.url, task.image_platform, sessions.status(task.image_platform)['generation'], config.proxy_url))
+                    saved = ImageEngine._posts.get((task.url, task.image_platform, _session_generation(task.image_platform), config.proxy_url))
                     post = copy.deepcopy(saved[1]) if saved and time.monotonic() - saved[0] < 600 else None
                     result = download_images(task.url, task.image_platform, task.selected_image_ids, directory,
                         task.download_type == DownloadType.IMAGE_ZIP, cookie, config.proxy_url, cancel,

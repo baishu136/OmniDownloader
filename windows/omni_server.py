@@ -48,7 +48,10 @@ from engine.bilibili_extractor import BilibiliDirectExtractor
 from engine.domestic_extractor import DomesticDirectExtractor
 from engine.tiktok_extractor import TikTokDirectExtractor
 from engine.ytdlp_engine import YtDlpEngine
+from engine.subprocess_util import install_yt_dlp_no_window_guard, no_window_subprocess_kwargs
 from engine.thumbnail import resolve_thumb_platform_and_headers as _resolve_thumb_platform_and_headers
+
+install_yt_dlp_no_window_guard()
 
 @asynccontextmanager
 async def lifespan(application):
@@ -378,15 +381,16 @@ def _extract_local_task_thumb_bytes(task_id: str) -> tuple[bytes, str] | None:
         try:
             from engine.gpu_accel import resolve_hwaccel_decode_args
             hw_args = resolve_hwaccel_decode_args(str(ffmpeg_bin))
+            subprocess_kw = no_window_subprocess_kwargs()
             cmd = [str(ffmpeg_bin), '-v', 'error', *hw_args, '-threads', '2', '-ss', '0.5', '-i', str(local_path),
                    '-vframes', '1', '-vf', 'scale=360:-1', '-f', 'image2pipe', '-vcodec', 'mjpeg', '-']
-            res = subprocess.run(cmd, capture_output=True, timeout=4, check=False)
+            res = subprocess.run(cmd, capture_output=True, timeout=4, check=False, **subprocess_kw)
             if res.returncode != 0 and hw_args:
                 # 硬件解码异常时自动回退至软件解码提取缩略图
                 res = subprocess.run(
                     [str(ffmpeg_bin), '-v', 'error', '-threads', '2', '-ss', '0.5', '-i', str(local_path),
                      '-vframes', '1', '-vf', 'scale=360:-1', '-f', 'image2pipe', '-vcodec', 'mjpeg', '-'],
-                    capture_output=True, timeout=4, check=False
+                    capture_output=True, timeout=4, check=False, **subprocess_kw
                 )
             if res.returncode == 0 and res.stdout:
                 return _normalize_thumb_bytes_for_winui(res.stdout)
@@ -462,6 +466,14 @@ def publish_image_preview(post):
     return post
 
 
+def _preserve_source_url(candidate: Any, fallback: str) -> str:
+    """确保每条下载记录都优先保留有效的作品源链接。"""
+    text = str(candidate or "").strip()
+    if text:
+        return text
+    return str(fallback or "").strip()
+
+
 @app.post('/api/images/analyze')
 async def analyze_image_post(req: AnalyzeRequest):
     from engine.images import ImageEngine
@@ -469,7 +481,11 @@ async def analyze_image_post(req: AnalyzeRequest):
     from engine.media_errors import sanitize
     url = UrlSniffer.extract_url(req.url) or req.url.strip()
     try:
+        if url:
+            url = await UrlSniffer.sanitize_and_resolve_url(url, config.proxy_url)
         post = await ImageEngine.extract(url, platform(url))
+        if isinstance(post, dict) and not str(post.get("url") or "").strip():
+            post["url"] = url
         return publish_image_preview(post)
     except Exception as error: raise HTTPException(400, sanitize(error))
 
@@ -525,33 +541,53 @@ async def analyze_url(req: AnalyzeRequest):
     if site in ("抖音", "小红书", "快手", "小黑盒", "Pixiv"):
         from engine.platforms import PlatformEngine
         from engine.media_errors import sanitize
-        try: return await PlatformEngine.extract(clean_url, site)
-        except Exception as exc: raise HTTPException(status_code=400, detail=sanitize(exc))
+        try:
+            meta = await PlatformEngine.extract(clean_url, site)
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=sanitize(exc))
+        if not str(getattr(meta, "url", "") or "").strip():
+            meta.url = clean_url
+        return meta
 
     # 1. 哔哩哔哩原生解析
     if site == "哔哩哔哩":
         try:
-            return await BilibiliDirectExtractor.extract(clean_url)
+            meta = await BilibiliDirectExtractor.extract(clean_url)
+            if not str(getattr(meta, "url", "") or "").strip():
+                meta.url = clean_url
+            return meta
         except Exception as e:
             raise HTTPException(status_code=400, detail=f"B站解析异常: {str(e)}")
 
     # 2. 国内平台（抖音、快手、小红书）原生极速直连
     if DomesticDirectExtractor.is_supported(site):
         try:
-            return await DomesticDirectExtractor.extract(clean_url, site)
+            meta = await DomesticDirectExtractor.extract(clean_url, site)
+            if not str(getattr(meta, "url", "") or "").strip():
+                meta.url = clean_url
+            return meta
         except Exception as e:
             print(f"[OmniServer] {site} 原生解析失败，降级通用引擎: {e}")
 
     # 3. TikTok 原生解析
     if site == "TikTok" or TikTokDirectExtractor.is_supported(clean_url):
         try:
-            return await TikTokDirectExtractor.extract(clean_url)
+            meta = await TikTokDirectExtractor.extract(clean_url)
+            if not str(getattr(meta, "url", "") or "").strip():
+                meta.url = clean_url
+            return meta
         except Exception as e:
+            from engine.media_errors import code, sanitize
+            if code(e) in ("NO_MEDIA", "AUTH_REQUIRED", "CHALLENGE_REQUIRED", "ACCESS_DENIED"):
+                raise HTTPException(status_code=400, detail=sanitize(e))
             print(f"[OmniServer] TikTok 原生解析失败，降级通用引擎: {e}")
 
     # 4. 通用与海外主流平台走 yt-dlp 引擎
     try:
-        return await YtDlpEngine.extract(clean_url, site)
+        meta = await YtDlpEngine.extract(clean_url, site)
+        if not str(getattr(meta, "url", "") or "").strip():
+            meta.url = clean_url
+        return meta
     except Exception as e:
         raise HTTPException(status_code=400, detail=f"解析媒体资源失败: {str(e)}")
 
@@ -589,19 +625,27 @@ async def create_download_tasks(req: BatchCreateTaskRequest):
 async def analyze_media(req: AnalyzeRequest):
     from engine.platforms import platform
     from engine.media_errors import code, sanitize
+    from engine.reddit_images import is_share_url as is_reddit_share, parse_post_id as reddit_post_id
+    from engine.youtube_images import parse_post_id as youtube_post_id
     from urllib.parse import urlsplit
     raw = UrlSniffer.extract_url(req.url) or req.url
     site = platform(raw)
     bilibili_kind = None
-    if site == '哔哩哔哩':
-        # b23 links can identify either a video or a dynamic. Resolve once
-        # before choosing a parser, including region/language-prefixed paths.
+    host = (urlsplit(raw).hostname or '').lower()
+    photo_share = (
+        host in ('t.cn', 'vm.tiktok.com', 'vt.tiktok.com')
+        or (site == 'TikTok' and urlsplit(raw).path.startswith('/t/'))
+        or is_reddit_share(raw)
+    )
+    if site == '哔哩哔哩' or photo_share:
+        # Resolve ambiguous shares before selecting video versus photo parsers.
         try:
             raw = await UrlSniffer.sanitize_and_resolve_url(raw, config.proxy_url)
         except Exception as error:
             raise HTTPException(400, sanitize(error)) from error
         req = req.model_copy(update={'url': raw})
         site = platform(raw)
+        host = (urlsplit(raw).hostname or '').lower()
         if site == '哔哩哔哩':
             from engine.media_resolver import content_id
             from engine.bilibili_extractor import BilibiliDirectExtractor
@@ -610,18 +654,34 @@ async def analyze_media(req: AnalyzeRequest):
                 bilibili_kind = 'images'
             elif re.search(r'/(?:video/(?:bv[a-z0-9]{10}|av\d+)|bangumi/play/(?:ep|ss)\d+)(?:/|$)', path) or BilibiliDirectExtractor.extract_bvid(raw):
                 bilibili_kind = 'video'
-    image_sites = {'抖音', '快手', '小红书', 'Pixiv', '哔哩哔哩', 'X (Twitter)', 'Pinterest', 'Instagram', 'Facebook'}
+    image_sites = {
+        '抖音', '快手', '小红书', 'Pixiv', '哔哩哔哩', 'X (Twitter)',
+        'Pinterest', 'Instagram', 'Facebook', '微博', 'TikTok',
+        'Reddit', 'YouTube', '小黑盒',
+    }
     path_lower = urlsplit(raw).path.lower()
+    yt_post = site == 'YouTube' and bool(youtube_post_id(raw))
+    reddit_gallery = site == 'Reddit' and (path_lower.startswith('/gallery/') or host == 'i.redd.it')
+    reddit_video = site == 'Reddit' and host == 'v.redd.it'
     image_first = (
         site == 'Pixiv'
         or '/note/' in path_lower
         or '/opus/' in path_lower
         or (site == 'Instagram' and '/p/' in path_lower)
         or (site == 'Facebook' and any(seg in path_lower for seg in ('/share/p/', '/posts/', '/photo', '/permalink', '/media/set')))
+        or (site == '微博' and not path_lower.startswith('/tv/') and host != 'video.weibo.com')
+        or (site == 'TikTok' and '/photo/' in path_lower)
+        or (site == 'Reddit' and not reddit_video and (reddit_gallery or bool(reddit_post_id(raw))))
+        or yt_post
+        or site == '小黑盒'
     )
     parsers = [('images', analyze_image_post), ('video', analyze_url)] if image_first else [('video', analyze_url), ('images', analyze_image_post)]
     if bilibili_kind:
         parsers = [(bilibili_kind, analyze_url if bilibili_kind == 'video' else analyze_image_post)]
+    elif (site == 'TikTok' and '/photo/' in path_lower) or yt_post or reddit_gallery:
+        parsers = [('images', analyze_image_post)]
+    elif (site == 'YouTube' and not yt_post) or reddit_video:
+        parsers = [('video', analyze_url)]
     first_error = None
     for index, (kind, parser) in enumerate(parsers):
         try:
@@ -780,7 +840,7 @@ async def quick_download(req: QuickDownloadRequest, request: Request):
 
         res_label = picked_fmt.resolution_label if picked_fmt else (f"{req.max_height}p" if req.max_height > 0 else "best")
         task_items.append(CreateTaskItem(
-            url=target_media.url or meta.url,
+            url=_preserve_source_url(target_media.url or meta.url, target_url),
             title=target_media.title or meta.title,
             downloadType=dtype,
             selectedResolution=picked_fmt.format_id if picked_fmt else res_label,
@@ -817,7 +877,7 @@ async def _commit_rule_plan_tasks(
     payload: List[CreateTaskItem] = []
     for p in planned:
         payload.append(CreateTaskItem(
-            url=p["url"],
+            url=_preserve_source_url(p.get("url"), url),
             title=p["title"],
             author=p.get("author", ""),
             thumbnailUrl=p.get("thumbnailUrl", ""),
@@ -972,7 +1032,7 @@ async def enqueue_batch_row(row, options):
             raise HTTPException(400, '未取得图片')
         image_type = 'IMAGE' if options['type'] == 'IMAGE' else 'IMAGE_ZIP'
         groups = [[identifier] for identifier in ids] if image_type == 'IMAGE' else [ids]
-        payload = [CreateTaskItem(url=data['url'], title=data['title'], downloadType=image_type,
+        payload = [CreateTaskItem(url=_preserve_source_url(data.get('url'), row['url']), title=data['title'], downloadType=image_type,
             imagePlatform=data['platform'], selectedImageIds=group, collectionId=collection,
             episodeIndex=index + 1, episodeTotal=len(groups),
             clientSource=options.get('clientSource', '')) for index, group in enumerate(groups)]
@@ -983,7 +1043,7 @@ async def enqueue_batch_row(row, options):
         children = meta.multi_media_list if options['allEpisodes'] and meta.multi_media_list else [meta]
         if len(children) > 100:
             raise HTTPException(400, '单条链接最多下载 100 个分集，请分批处理')
-        payload = [CreateTaskItem(url=child.url, title=child.title, author=child.author, thumbnailUrl=child.thumbnail_url,
+        payload = [CreateTaskItem(url=_preserve_source_url(child.url or meta.url, row['url']), title=child.title, author=child.author, thumbnailUrl=child.thumbnail_url,
             downloadType=options['type'], audioFormat=options['audio'], mediaId=child.media_id,
             collectionId=collection, collectionTitle=meta.title, episodeIndex=index + 1, episodeTotal=len(children),
             clientSource=options.get('clientSource', ''))

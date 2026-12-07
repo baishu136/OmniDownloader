@@ -23,7 +23,10 @@ UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like 
 DOMAINS = {'抖音': ('douyin.com', 'iesdouyin.com'), '小红书': ('xiaohongshu.com', 'xhslink.cn', 'xhslink.com'),
            'Pixiv': ('pixiv.net',), 'X (Twitter)': ('x.com', 'twitter.com'), 'Pinterest': ('pinterest.com', 'pin.it'),
            '快手': ('kuaishou.com', 'chenzhongtech.com'), '哔哩哔哩': ('bilibili.com', 'b23.tv'),
-           'Instagram': ('instagram.com', 'instagr.am'), 'Facebook': ('facebook.com', 'fb.watch', 'fb.me')}
+           'Instagram': ('instagram.com', 'instagr.am'), 'Facebook': ('facebook.com', 'fb.watch', 'fb.me'),
+           '微博': ('weibo.com', 'weibo.cn'), 'TikTok': ('tiktok.com',),
+           'Reddit': ('reddit.com', 'redd.it', 'i.redd.it'), 'YouTube': ('youtube.com', 'youtu.be'),
+           '小黑盒': ('xiaoheihe.cn', 'heybox.cn')}
 MAX_IMAGES = 200
 
 
@@ -121,6 +124,18 @@ def find_object(value, identifier, keys):
 def content_id(url, platform):
     parsed = urlsplit(url)
     path = parsed.path
+    if platform == '微博':
+        from engine.weibo_images import parse_post_id
+        return parse_post_id(url) or ''
+    if platform == 'Reddit':
+        from engine.reddit_images import parse_post_id
+        return parse_post_id(url) or ''
+    if platform == 'YouTube':
+        from engine.youtube_images import parse_post_id
+        return parse_post_id(url) or ''
+    if platform == '小黑盒':
+        from engine.heybox_images import parse_post_id
+        return parse_post_id(url) or ''
     if platform == 'Facebook':
         query = parse_qs(parsed.query)
         for key in ('fbid', 'story_fbid', 'set'):
@@ -148,7 +163,8 @@ def content_id(url, platform):
                '小红书': r'/(?:explore|discovery/item|item)/([a-zA-Z0-9]+)',
                'X (Twitter)': r'/status/(\d+)', 'Pinterest': r'/pin/(?:[^/]*--)?(\d+)',
                '快手': r'/(?:short-video|photo)/([a-zA-Z0-9]+)',
-               'Instagram': r'/(?:p|reel|tv)/([A-Za-z0-9_-]+)'}[platform]
+               'Instagram': r'/(?:p|reel|tv)/([A-Za-z0-9_-]+)',
+               'TikTok': r'/@[^/]+/(?:photo|video)/(\d+)(?:/|$)'}[platform]
     match = re.search(pattern, path)
     if match: return match[1]
     if platform == '抖音': return (parse_qs(parsed.query).get('modal_id') or [''])[0]
@@ -163,7 +179,10 @@ def resource(url, post_id, platform, width=0, height=0, original=False, identifi
     referer = {'Pixiv': 'https://www.pixiv.net/', '小红书': 'https://www.xiaohongshu.com/',
                '抖音': 'https://www.douyin.com/', 'X (Twitter)': 'https://x.com/', 'Pinterest': 'https://www.pinterest.com/',
                '快手': 'https://www.kuaishou.com/', '哔哩哔哩': 'https://www.bilibili.com/',
-               'Instagram': 'https://www.instagram.com/', 'Facebook': 'https://www.facebook.com/'}[platform]
+               'Instagram': 'https://www.instagram.com/', 'Facebook': 'https://www.facebook.com/',
+               '微博': 'https://weibo.com/', 'TikTok': 'https://www.tiktok.com/',
+               'Reddit': 'https://www.reddit.com/', 'YouTube': 'https://www.youtube.com/',
+               '小黑盒': 'https://www.xiaoheihe.cn/'}[platform]
     return {'id': f'{post_id}:{identity}', 'url': url, 'width': int(width or 0), 'height': int(height or 0),
             'original': bool(original), 'watermark': 'SERVER_ORIGINAL' if original else 'UNCONFIRMED', 'headers': {'Referer': referer}}
 
@@ -1224,8 +1243,35 @@ def resolve_facebook_images(client, url):
     return canonical, post_id, title, author, resources
 
 
+def resolve_weibo_images(client, url, cookie_file=None, proxy=''):
+    from engine.weibo_images import resolve_weibo_images as resolve_post
+    from engine.media_errors import code, sanitize
+    import yt_dlp
+
+    # Reuse the pinned extractor's first-party guest/session handling. Only the
+    # requested status is fetched; photo extraction validates its identity below.
+    with yt_dlp.YoutubeDL(ydl_options(cookie_file, proxy)) as engine:
+        extractor = engine.get_info_extractor('Weibo')
+
+        def fetch_status(identifier):
+            try:
+                return extractor._weibo_download_json(
+                    'https://weibo.com/ajax/statuses/show', identifier, query={'id': identifier})
+            except Exception as error:
+                category = code(error)
+                status = getattr(getattr(error, 'cause', error), 'status', None)
+                http_error = re.search(r'\bHTTP(?: Error)?\s*:?\s*(401|403|429)\b', str(error), re.I)
+                status = int(http_error[1]) if http_error else status
+                if status in (401, 403): category = 'AUTH_REQUIRED'
+                elif status == 429: category = 'RATE_LIMITED'
+                raise MediaError(category, '微博图文解析失败：' + sanitize(error)) from error
+
+        return resolve_post(client, url, page=page, resource=resource, MediaError=MediaError,
+                            fetch_status=fetch_status)
+
+
 def resolve_images(url, platform, cookie_file=None, proxy=''):
-    if platform not in DOMAINS: raise MediaError('NO_MEDIA', '图文页支持抖音、快手、B站动态、Pixiv、小红书、X、Pinterest、Instagram、Facebook')
+    if platform not in DOMAINS: raise MediaError('NO_MEDIA', '图文页支持抖音、快手、B站动态、Pixiv、小红书、X、Pinterest、Instagram、Facebook、微博、TikTok、Reddit、YouTube 社区与小黑盒')
     client = session(cookie_file, proxy)
     route = 'native'
     if platform == 'Pixiv': values = resolve_pixiv(client, url)
@@ -1236,6 +1282,24 @@ def resolve_images(url, platform, cookie_file=None, proxy=''):
     elif platform == '哔哩哔哩': values = resolve_bilibili_images(client, url)
     elif platform == 'Instagram': values = resolve_instagram_images(client, url)
     elif platform == 'Facebook': values = resolve_facebook_images(client, url)
+    elif platform in ('微博', 'TikTok', 'Reddit', 'YouTube', '小黑盒'):
+        try:
+            if platform == '微博':
+                values = resolve_weibo_images(client, url, cookie_file, proxy)
+            elif platform == 'TikTok':
+                from engine.tiktok_images import resolve_tiktok_images
+                values = resolve_tiktok_images(client, url, page=page, resource=resource, MediaError=MediaError)
+            elif platform == 'Reddit':
+                from engine.reddit_images import resolve_reddit_images
+                values = resolve_reddit_images(client, url, page=page, resource=resource, MediaError=MediaError)
+            elif platform == 'YouTube':
+                from engine.youtube_images import resolve_youtube_images
+                values = resolve_youtube_images(client, url, page=page, resource=resource, MediaError=MediaError)
+            else:
+                from engine.heybox_images import resolve_heybox_images
+                values = resolve_heybox_images(client, url, page=page, resource=resource, MediaError=MediaError)
+        finally:
+            client.close()
     else:
         values = resolve_twitter_images(url, cookie_file, proxy)
         route = values[-1]; values = values[:-1]

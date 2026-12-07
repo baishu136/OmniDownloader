@@ -11,6 +11,9 @@ import threading
 import time
 from urllib.parse import parse_qs, urlencode, urlsplit, urlunsplit
 import yt_dlp
+from engine.subprocess_util import install_yt_dlp_no_window_guard
+
+install_yt_dlp_no_window_guard()
 from core.models import VideoMetadata, FormatOption, DownloadType, TaskStatus
 from core.config import config
 from core.session_store import sessions, DOMAINS

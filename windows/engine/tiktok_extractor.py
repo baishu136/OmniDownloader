@@ -52,6 +52,8 @@ class TikTokDirectExtractor:
             raise RuntimeError(f"TikTok 直连解析接口反馈: {res_json.get('msg', '解析失败')}")
 
         data = res_json.get("data", {})
+        if data.get("images"):
+            raise RuntimeError("[NO_MEDIA] 这是 TikTok 图文作品，请使用图文下载")
         title = data.get("title", "").strip() or "TikTok短视频"
         author = data.get("author", {}).get("nickname", "TikTok用户")
         duration = data.get("duration", 0)

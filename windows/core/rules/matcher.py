@@ -158,7 +158,7 @@ def match_rule_pre_parse(
         # 若只是域名/短链重定向前不一致且可能还原，按严格模式还是只针对有正则/关键词 URL 判定：
         # 如果没有任何未知短链，直接前置排除；否则留待解析后 canonical URL 再核一次
         host = extract_domain(url)
-        short_hosts = {"b23.tv", "v.douyin.com", "v.kuaishou.com", "xhslink.com", "xhslink.cn", "t.co", "vm.tiktok.com", "vt.tiktok.com", "pin.it", "fb.watch", "fb.me", "t.cn"}
+        short_hosts = {"b23.tv", "v.douyin.com", "v.kuaishou.com", "xhslink.com", "xhslink.cn", "t.co", "vm.tiktok.com", "vt.tiktok.com", "pin.it", "fb.watch", "fb.me", "t.cn", "redd.it", "instagr.am", "youtu.be"}
         if host not in short_hosts:
             return False, "解析前 URL 模式不匹配"
 

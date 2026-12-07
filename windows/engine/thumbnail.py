@@ -67,6 +67,7 @@ def download_cover_image(url, directory, platform_hint, progress, cancel):
     finally:
         partial.unlink(missing_ok=True)
 
+
 def resolve_thumb_platform_and_headers(target_url: str, platform_hint: str = '') -> tuple[str, dict[str, str]]:
     """根据封面域名推断平台标识与防盗链请求头（Referer/Accept）。"""
     host = (urllib.parse.urlparse(target_url).hostname or '').lower()
@@ -81,6 +82,9 @@ def resolve_thumb_platform_and_headers(target_url: str, platform_hint: str = '')
         return (platform_hint or '微博'), {**headers, 'Referer': 'https://weibo.com/'}
     if any(k in host for k in ('xhscdn.com', 'xiaohongshu.com')):
         return (platform_hint or '小红书'), {**headers, 'Referer': 'https://www.xiaohongshu.com/'}
+    if platform_hint == 'TikTok' or any(host == domain or host.endswith('.' + domain)
+            for domain in ('tiktok.com', 'tiktokcdn.com', 'tiktokcdn-us.com', 'ibytedtos.com')):
+        return ('TikTok', {**headers, 'Referer': 'https://www.tiktok.com/'})
     if any(k in host for k in ('douyinpic.com', 'byteimg.com', 'douyincdn.com', 'douyin.com', 'iesdouyin.com')):
         return (platform_hint or '抖音'), {**headers, 'Referer': 'https://www.douyin.com/'}
     if any(k in host for k in ('yximgs.com', 'kuaishou.com', 'kwimgs.com')):
@@ -91,4 +95,10 @@ def resolve_thumb_platform_and_headers(target_url: str, platform_hint: str = '')
         return (platform_hint or 'Facebook'), {**headers, 'Referer': 'https://www.facebook.com/'}
     if any(k in host for k in ('twimg.com', 'x.com', 'twitter.com')):
         return (platform_hint or 'X (Twitter)'), {**headers, 'Referer': 'https://x.com/'}
+    if platform_hint == 'Reddit' or any(k in host for k in ('redd.it', 'reddit.com', 'redditmedia.com', 'redditstatic.com')):
+        return (platform_hint or 'Reddit'), {**headers, 'Referer': 'https://www.reddit.com/'}
+    if platform_hint == 'YouTube' or any(k in host for k in ('ytimg.com', 'ggpht.com', 'googleusercontent.com', 'youtube.com')):
+        return (platform_hint or 'YouTube'), {**headers, 'Referer': 'https://www.youtube.com/'}
+    if platform_hint == '小黑盒' or any(k in host for k in ('xiaoheihe.cn', 'heybox.cn', 'max-c.com', 'maxjia.com')):
+        return (platform_hint or '小黑盒'), {**headers, 'Referer': 'https://www.xiaoheihe.cn/'}
     return (platform_hint or ''), headers

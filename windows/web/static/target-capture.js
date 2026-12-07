@@ -7,7 +7,8 @@
   const roots=[];
   const hosts={'抖音':['douyin.com','iesdouyin.com'],'快手':['kuaishou.com','kwai.com','gifshow.com'],'小红书':['xiaohongshu.com','rednote.com'],
     'X (Twitter)':['x.com','twitter.com','syndication.twimg.com'],'TikTok':['tiktok.com'],'Instagram':['instagram.com'],
-    'Facebook':['facebook.com'],'Pinterest':['pinterest.com'],'Pixiv':['pixiv.net'],'哔哩哔哩':['bilibili.com'],'小黑盒':['xiaoheihe.cn','heybox.cn']};
+    'Facebook':['facebook.com'],'Pinterest':['pinterest.com'],'Pixiv':['pixiv.net'],'哔哩哔哩':['bilibili.com'],
+    '小黑盒':['xiaoheihe.cn','heybox.cn'],'微博':['weibo.com','weibo.cn'],'Reddit':['reddit.com'],'YouTube':['youtube.com']};
   const owns=(host,domain)=>host===domain||host.endsWith('.'+domain);
   const firstParty=url=>{try{return (hosts[target.site]||[]).some(h=>owns(new URL(url,location.href).hostname,h));}catch{return false;}};
   const safe=url=>{try{const u=new URL(url);return ['https:','http:'].includes(u.protocol)&&!u.username&&!u.password;}catch{return false;}};
@@ -37,9 +38,11 @@
   function pageID(){
     const u=new URL(location.href),p=u.pathname;
     const patterns={'抖音':/\/(?:video|note|share\/video|share\/note)\/(\d+)/,'快手':/\/(?:short-video|photo)\/([a-zA-Z0-9]+)/,
-      '小红书':/\/(?:explore|discovery\/item)\/([a-zA-Z0-9]+)/,'X (Twitter)':/\/status\/(\d+)/,'TikTok':/\/video\/(\d+)/,
-      'Instagram':/\/(?:p|reel)\/([a-zA-Z0-9_-]+)/,'Pinterest':/\/pin\/(\d+)/,'Pixiv':/\/artworks\/(\d+)/,'哔哩哔哩':/\/(?:opus|video)\/(BV[a-zA-Z0-9]+|\d+)/};
+      '小红书':/\/(?:explore|discovery\/item)\/([a-zA-Z0-9]+)/,'X (Twitter)':/\/status\/(\d+)/,'TikTok':/\/(?:photo|video)\/(\d+)/,
+      'Instagram':/\/(?:p|reel)\/([a-zA-Z0-9_-]+)/,'Pinterest':/\/pin\/(\d+)/,'Pixiv':/\/artworks\/(\d+)/,'哔哩哔哩':/\/(?:opus|video)\/(BV[a-zA-Z0-9]+|\d+)/,
+      '微博':/\/(?:status|detail|comment|\d+)\/([A-Za-z0-9]+)/,'Reddit':/\/(?:gallery|comments)\/([a-zA-Z0-9]+)/};
     if(target.site==='Facebook')return u.searchParams.get('v')||p.match(/\/(?:videos|reel)\/(\d+)/)?.[1]||'';
+    if(target.site==='YouTube')return p.match(/\/post\/([A-Za-z0-9_-]+)/)?.[1]||u.searchParams.get('lb')||'';
     if(target.site==='小黑盒')return u.searchParams.get('link_id')||p.match(/\/(?:app\/bbs\/link|bbs\/link)\/(\d+)/)?.[1]||'';
     return p.match(patterns[target.site]||/$a/)?.[1]||'';
   }
@@ -89,9 +92,11 @@
     function generic(node){
       const site=target.site;
       if(site==='TikTok'){
-        output.title ||= node.desc||'';output.author ||= node.author?.nickname||'';const v=node.video||{},m=video(target.id,number(v.duration)*1000);if(!m)return;
+        output.title ||= node.desc||'';output.author ||= node.author?.nickname||'';
+        for(const img of list(node.imagePost?.images)){const urls=list(img.imageURL?.urlList||img.imageURL?.url_list||img.displayImage?.urlList);const u=urls.find(safe);if(u)addImage(u,img.imageWidth,img.imageHeight,false);}
+        const v=node.video||{};if(v.playAddr||v.downloadAddr||list(v.bitrateInfo).length){const m=video(target.id,number(v.duration)*1000);if(m){
         for(const value of [v.playAddr,v.downloadAddr]){if(typeof value==='string')addFormat(m,value,v.width,v.height);else for(const url of list(value?.urlList||value?.url_list))addFormat(m,url,value.width,value.height);}
-        for(const rate of list(v.bitrateInfo))for(const url of list(rate.PlayAddr?.UrlList))addFormat(m,url,rate.PlayAddr?.Width,rate.PlayAddr?.Height,{bitrateKbps:number(rate.Bitrate)/1000});
+        for(const rate of list(v.bitrateInfo))for(const url of list(rate.PlayAddr?.UrlList))addFormat(m,url,rate.PlayAddr?.Width,rate.PlayAddr?.Height,{bitrateKbps:number(rate.Bitrate)/1000});}}
       }else if(site==='Instagram'){
         output.title ||= node.edge_media_to_caption?.edges?.[0]?.node?.text||node.caption?.text||'';output.author ||= node.owner?.username||node.user?.username||'';
         const entries=node.edge_sidecar_to_children?.edges?.map(e=>e.node)||node.carousel_media||[node];
@@ -108,12 +113,16 @@
         output.title ||= node.name||node.title||'';
       }else if(site==='小黑盒'){
         output.title ||= node.title||node.name||'';output.author ||= node.user?.username||node.user?.nickname||'';
-        const m=video(target.id,number(node.duration_ms));if(!m)return;
-        const rows=[node.video,node.video_info,...list(node.videos)].filter(Boolean);
-        for(const v of rows){const url=typeof v==='string'?v:v.url||v.video_url||v.play_url;if(url&&/\.(?:mp4|m3u8)(?:[?#]|$)/i.test(url))addFormat(m,url,v.width,v.height);}
-        for(const url of [node.video_url,node.videoUrl,node.play_url])if(url&&/\.(?:mp4|m3u8)(?:[?#]|$)/i.test(url))addFormat(m,url);
+        for(const img of [...list(node.imgs),...list(node.img_list),...list(node.images)]){const u=typeof img==='string'?img:(img.url||img.img||img.src);if(u)addImage(u,img.width||img.w,img.height||img.h);}
+        for(const blk of list(node.text_list||node.content_list))if(blk&&['img','image','pic','picture'].includes(String(blk.type||'').toLowerCase()))addImage(blk.url||blk.img||blk.src,blk.width||blk.w,blk.height||blk.h);
         const content=String(node.content||node.html||'');
-        for(const match of content.matchAll(/<(?:video|source)\b[^>]*\bsrc=["'](https?:\/\/[^"'<>]+)["']/gi))addFormat(m,match[1].replaceAll('&amp;','&'));
+        for(const match of content.matchAll(/<img\b[^>]*\bsrc=["'](https?:\/\/[^"'<>]+)["']/gi))addImage(match[1].replaceAll('&amp;','&'));
+        const rows=[node.video,node.video_info,...list(node.videos)].filter(Boolean);
+        const directUrls=[node.video_url,node.videoUrl,node.play_url].filter(u=>u&&/\.(?:mp4|m3u8)(?:[?#]|$)/i.test(u));
+        const bodyVideos=[...content.matchAll(/<(?:video|source)\b[^>]*\bsrc=["'](https?:\/\/[^"'<>]+)["']/gi)].map(x=>x[1].replaceAll('&amp;','&'));
+        if(rows.length||directUrls.length||bodyVideos.length){const m=video(target.id,number(node.duration_ms));if(m){
+          for(const v of rows){const url=typeof v==='string'?v:v.url||v.video_url||v.play_url;if(url&&/\.(?:mp4|m3u8)(?:[?#]|$)/i.test(url))addFormat(m,url,v.width,v.height);}
+          for(const url of directUrls)addFormat(m,url);for(const url of bodyVideos)addFormat(m,url);}}
       }else if(site==='快手'){
         const p=node.photo||node;output.title ||= p.caption||p.title||'';const m=video(target.id,p.duration||p.durationMs);if(!m)return;
         for(const v of [p.mainMvUrls,p.videoResource?.h264?.adaptationSet?.[0]?.representation,p.videoResource?.hevc?.adaptationSet?.[0]?.representation].flatMap(list))addFormat(m,v.url,v.width,v.height,{bitrateKbps:number(v.avgBitrate)/1000});

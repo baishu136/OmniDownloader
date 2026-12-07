@@ -49,11 +49,19 @@ def create_shortcut(shortcut_path: Path, target: str, description: str = "OmniDo
     sc.Description = "{description}"
     sc.Save
     """
+    import subprocess
+    from engine.subprocess_util import no_window_subprocess_kwargs
+
     temp_vbs = BASE_DIR / "_temp_sc.vbs"
     try:
         with open(temp_vbs, "w", encoding="gbk") as f:
             f.write(vbs_script)
-        os.system(f'cscript //nologo "{temp_vbs}"')
+        subprocess.run(
+            ["cscript", "//nologo", str(temp_vbs)],
+            capture_output=True,
+            check=False,
+            **no_window_subprocess_kwargs(),
+        )
     finally:
         if temp_vbs.exists():
             try:
@@ -114,7 +122,13 @@ def create_start_menu_shortcut():
         }}
         """
         import subprocess
-        subprocess.run(["powershell", "-NoProfile", "-Command", ps_cmd], capture_output=True, check=False)
+        from engine.subprocess_util import no_window_subprocess_kwargs
+        subprocess.run(
+            ["powershell", "-NoProfile", "-Command", ps_cmd],
+            capture_output=True,
+            check=False,
+            **no_window_subprocess_kwargs(),
+        )
     except Exception:
         pass
 

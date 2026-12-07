@@ -23,7 +23,7 @@ HOSTS = {'微博': ('weibo.com', 'weibo.cn'), '哔哩哔哩': ('bilibili.com', '
          '小黑盒': ('xiaoheihe.cn', 'heybox.cn'), 'Pixiv': ('pixiv.net',),
          'TikTok': ('tiktok.com',), '快手': ('kuaishou.com', 'kwai.com', 'gifshow.com', 'chenzhongtech.com'),
          'Instagram': ('instagram.com', 'instagr.am'), 'Facebook': ('facebook.com', 'fb.watch', 'fb.me'),
-         'Pinterest': ('pinterest.com', 'pin.it')}
+         'Pinterest': ('pinterest.com', 'pin.it'), 'Reddit': ('reddit.com', 'redd.it', 'i.redd.it', 'v.redd.it')}
 
 
 def platform(url):
@@ -45,7 +45,7 @@ def normalize(url):
             raise ValueError('[AUTH_REQUIRED] 登录页没有合法内容地址')
         return urlunsplit(urlsplit(target)._replace(scheme='https'))
     if platform(url) == '微博':
-        match = re.fullmatch(r'/(?:status|detail|\d+)/([A-Za-z0-9]+)/?', parts.path)
+        match = re.fullmatch(r'/(?:status|detail|comment|\d+)/([A-Za-z0-9]+)/?', parts.path)
         media = parse_qs(parts.query).get('omni_media', [''])[0]
         suffix = '?' + urlencode({'omni_media': media}) if media else ''
         if match: return 'https://m.weibo.cn/detail/' + match[1] + suffix

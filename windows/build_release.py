@@ -39,7 +39,10 @@ def main():
                    '--add-data', f'{BASE / "bin"};bin',
                    '--collect-all', 'yt_dlp_ejs', '--collect-all', 'yt_dlp', '--collect-all', 'websockets', '--copy-metadata', 'yt-dlp', '--copy-metadata', 'yt-dlp-ejs',
                    '--hidden-import', 'yt_dlp', '--hidden-import', 'core.rules', '--hidden-import', 'uvicorn.logging', '--hidden-import', 'uvicorn.loops.auto',
-                   '--hidden-import', 'uvicorn.protocols.http.auto', '--hidden-import', 'uvicorn.protocols.websockets.auto']
+                   '--hidden-import', 'uvicorn.protocols.http.auto', '--hidden-import', 'uvicorn.protocols.websockets.auto',
+                   '--hidden-import', 'engine.weibo_images', '--hidden-import', 'engine.tiktok_images',
+                   '--hidden-import', 'engine.reddit_images', '--hidden-import', 'engine.youtube_images',
+                   '--hidden-import', 'engine.heybox_images', '--hidden-import', 'engine.subprocess_util']
         if kind != 'core':
             command += ['--add-data', f'{BASE / "web"};web']
         else:
@@ -60,7 +63,7 @@ def main():
         (result / '使用说明.txt').write_text(
             f'OmniDownloader {VERSION}\n双击{name}.exe启动。\n设置 → 账号 → 浏览器登录；Google登录后返回目标平台，再点击保存会话并关闭。\n也可导入对应平台Netscape Cookie文件；凭据由Windows用户DPAPI保护。\n'
             '最高画质按实际可访问源排序，不保证账户可取得4K/8K。\n充电专属视频需要对应账户权益；试看不会作为完整成品。\n'
-            '小黑盒动态页面请使用桌面独立版辅助浏览器，播放目标后手动确认捕获媒体。\nPixiv支持Ugoira MP4/GIF/帧ZIP；独立图文页支持抖音、快手、B站动态、Pixiv、小红书、X、Pinterest的可访问图片及ZIP。\n'
+            '小黑盒动态页面请使用桌面独立版辅助浏览器，播放目标后手动确认捕获媒体。\nPixiv支持Ugoira MP4/GIF/帧ZIP；图文解析支持抖音、快手、B站动态、Pixiv、小红书、X、Pinterest、Instagram、Facebook、微博、TikTok、Reddit、YouTube 社区及小黑盒的可访问图片及ZIP。\n'
             '故障任务可重试；导出失败会保留已验证成品。用户数据位于%LOCALAPPDATA%\\OmniDownloader。\n', encoding='utf-8')
         release = BASE / 'release'; release.mkdir(exist_ok=True)
         with zipfile.ZipFile(release / f'{name}-{VERSION}.zip', 'w', zipfile.ZIP_DEFLATED) as archive:

@@ -51,13 +51,17 @@ class UrlSniffer:
         from engine.platforms import normalize, http, page, platform
         clean = normalize(raw_url.strip())
         from urllib.parse import urljoin, urlsplit
-        host = (urlsplit(clean).hostname or '').lower()
-        short = host in ('b23.tv', 'v.douyin.com', 'v.kuaishou.com', 'xhslink.com', 'xhslink.cn', 't.co', 'vm.tiktok.com', 'vt.tiktok.com', 'pin.it', 'fb.watch', 'fb.me', 'instagr.am', 't.cn')
+        parts = urlsplit(clean)
+        host = (parts.hostname or '').lower()
+        site = platform(clean)
+        reddit_share = host == 'redd.it' or (site == 'Reddit' and bool(re.search(r'^/(?:r|u|user)/[^/]+/s/[A-Za-z0-9_-]+', parts.path.lower())))
+        photo_share = host in ('t.cn', 'vm.tiktok.com', 'vt.tiktok.com') or (site == 'TikTok' and parts.path.startswith('/t/')) or reddit_share
+        short = photo_share or host in ('b23.tv', 'v.douyin.com', 'v.kuaishou.com', 'xhslink.com', 'xhslink.cn', 't.co', 'pin.it', 'fb.watch', 'fb.me', 'instagr.am')
         if not short: return clean
         def resolve():
-            session = http(platform(clean))
-            if platform(clean) == '哔哩哔哩':
-                from engine.media_resolver import check_response
+            session = http(site)
+            if site == '哔哩哔哩' or photo_share:
+                from engine.media_resolver import check_response, content_id
                 current = clean
                 for _ in range(5):
                     resp = session.get(current, timeout=15, allow_redirects=False, stream=True)
@@ -71,6 +75,11 @@ class UrlSniffer:
                                 raise RuntimeError('[AUTH_REQUIRED] 请验证会话后重新解析原内容页')
                             if any(x in target_path for x in ('captcha', 'challenge')):
                                 raise RuntimeError('[CHALLENGE_REQUIRED] 请在浏览器完成验证')
+                            # The target's structured parser can use its scoped session;
+                            # do not force an anonymous HTML fetch after resolving a share.
+                            target_site = platform(target)
+                            if photo_share and target_site in ('微博', 'TikTok', 'Reddit') and content_id(target, target_site):
+                                return normalize(target)
                             current = target
                             continue
                         cur_host = (urlsplit(current).hostname or '').lower()
