@@ -119,7 +119,7 @@ internal static class MotionProbe
             { for(var i=0;i<8;i++){_window.AppWindow.Resize(new Windows.Graphics.SizeInt32(i%2==0?1040:980,720));await Task.Delay(125);} });
             _window.Vm.NavigateTo("tasks"); await Task.Delay(200);
             await Phase("scroll",run,async()=>
-            { var scroll=Descendant<ScrollViewer>(Control<Frame>("ContentFrame"));if(scroll is null)throw new Exception("Tasks scroller not realized");for(var i=0;i<10;i++){scroll.ChangeView(null,i%2==0?Math.Min(2400,scroll.ScrollableHeight):0,null,false);await Task.Delay(100);} });
+            { var scroll=Descendant<ScrollViewer>(_window.ActiveWorkspacePage!);if(scroll is null)throw new Exception("Tasks scroller not realized");for(var i=0;i<10;i++){scroll.ChangeView(null,i%2==0?Math.Min(2400,scroll.ScrollableHeight):0,null,false);await Task.Delay(100);} });
             await Phase("concurrent",run,async()=>
             {
                 var handle=typeof(ViewModels.MainViewModel).GetMethod("HandleSsePayload",Flags)!;
@@ -135,7 +135,7 @@ internal static class MotionProbe
                 for(var i=0;i<12;i++){FeedbackEvents.Add(new{time=Clock(),visible=i%2==0,run});NativeShellHelper.FadeSetVisibility(surface,i%2==0,160,4);await Task.Delay(65);}
                 NativeShellHelper.FadeSetVisibility(surface,true,160,4);await Task.Delay(250);
                 if(surface.Visibility!=Visibility.Visible)throw new Exception("Interrupted fade ended in wrong visibility");
-                var button=Descendant<Button>(Control<Frame>("ContentFrame"));
+                var button=Descendant<Button>(_window.ActiveWorkspacePage!);
                 if(button is not null){foreach(var state in new[]{"PointerOver","Pressed","Normal"}){VisualStateManager.GoToState(button,state,true);await Task.Delay(90);}}
                 var flyout=new MenuFlyout();flyout.Items.Add(new MenuFlyoutItem{Text="Motion fixture"});if(button is not null){flyout.ShowAt(button);await Task.Delay(200);flyout.Hide();}
                 root.Children.Remove(surface);
@@ -179,7 +179,7 @@ internal static class MotionProbe
             notice.IsOpen=false;await Task.Delay(250);
             Checks["notificationClosePreservesLogic"]=!_window.Vm.IsNoticeOpen&&!notice.IsOpen&&notice.Visibility==Visibility.Collapsed;
             _window.Vm.NavigateTo("home");await Task.Delay(250);
-            var home=Control<Frame>("ContentFrame").Content;
+            var home=_window.ActiveWorkspacePage!;
             var metadata=new VideoMetadata{Url="https://example.test/motion",Title="Motion media fixture",AvailableVideoFormats=new(){new FormatOption{FormatId="fixture-1080",Width=1920,Height=1080,ResolutionLabel="1080p",Ext="mp4"}}};
             typeof(ViewModels.HomeViewModel).GetProperty("CurrentVideoMetadata")!.SetValue(_window.Vm.HomeVm,metadata);
             home.GetType().GetMethod("ShowVideoOptions",Flags)!.Invoke(home,new object[]{metadata});await Task.Delay(260);
@@ -194,12 +194,12 @@ internal static class MotionProbe
             _window.Vm.TasksVm.ToggleCollectionExpandedCommand.Execute(group);await Task.Delay(35);
             _window.Vm.TasksVm.ToggleCollectionExpandedCommand.Execute(group);await Task.Delay(280);
             var expandedGetter=motionType.GetMethod("GetExpanded")!;
-            var details=Descendant<Border>(Control<Frame>("ContentFrame"),border=>(bool)expandedGetter.Invoke(null,new object[]{border})!);
+            var details=Descendant<Border>(_window.ActiveWorkspacePage!,border=>(bool)expandedGetter.Invoke(null,new object[]{border})!);
             Checks["disclosureReversal"]=group.IsExpanded&&details is {Visibility:Visibility.Visible,ActualHeight:>0};
             _window.Vm.TasksVm.ToggleCollectionExpandedCommand.Execute(group);await Task.Delay(280);
             Checks["disclosureCollapse"]=!group.IsExpanded&&details?.Visibility==Visibility.Collapsed;
             _window.Vm.NavigateTo("settings");await Task.Delay(250);
-            var settings=Control<Frame>("ContentFrame").Content;
+            var settings=_window.ActiveWorkspacePage!;
             var themeCombo=(ComboBox)settings.GetType().GetField("ThemeCombo",Flags)!.GetValue(settings)!;
             AppServices.Current.Loc.SetLanguage("en");await Task.Delay(200);
             Checks["localizedComboEnglish"]=((ComboBoxItem)themeCombo.Items[0]).Content?.ToString()==AppServices.Current.Loc.T("跟随系统")&&themeCombo.SelectedIndex>=0;

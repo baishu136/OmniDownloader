@@ -10,7 +10,7 @@ namespace OmniDownloader.WinUI.Views;
 /// <summary>
 /// 批量下载页视图
 /// </summary>
-public sealed partial class BatchPage : Page
+public sealed partial class BatchPage : Page, ICachedWorkspacePage
 {
     public BatchViewModel Vm => AppServices.Current.MainVm.BatchVm;
 
@@ -47,14 +47,29 @@ public sealed partial class BatchPage : Page
             try { Bindings.Update(); } catch { }
         }
         SyncRuleSelectorSelection();
-        var epoch = AppServices.Current.MainVm.RouteEpoch;
-        DispatcherQueue?.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Normal, () =>
+    }
+
+    public void OnCacheActivated(bool isFirstActivation)
+    {
+        if (isFirstActivation) return;
+        SyncRuleSelectorSelection();
+    }
+
+    public void OnNavigationSettled()
+    {
+        var lang = AppServices.Current.Loc.CurrentLanguage;
+        if (!string.Equals(_appliedLanguage, lang, StringComparison.Ordinal))
         {
-            if (IsLoaded && AppServices.Current.MainVm.IsRouteCurrent(epoch, "batch"))
-            {
-                _ = Vm.RefreshBatchesIfVisibleAsync(force: false);
-            }
-        });
+            _appliedLanguage = lang;
+            Localized.RefreshTree(this);
+            RefreshLocalizedTexts();
+            try { Bindings.Update(); } catch { }
+            SyncRuleSelectorSelection();
+        }
+        if (IsLoaded && AppServices.Current.MainVm.IsRouteCurrent(AppServices.Current.MainVm.RouteEpoch, "batch"))
+        {
+            _ = Vm.RefreshBatchesIfVisibleAsync(force: false);
+        }
     }
 
     private void BatchPage_Unloaded(object sender, RoutedEventArgs e)

@@ -19,7 +19,8 @@ internal static class TasksStabilityProbe
 {
     private static MainWindow _window = null!;
     private static FrameworkElement Root => (FrameworkElement)_window.Content;
-    private static Frame Frame => (Frame)Root.FindName("ContentFrame");
+    private static Grid PageHost => (Grid)Root.FindName("PageCacheHost");
+    private static Page CurrentPage => _window.ActiveWorkspacePage!;
     private static readonly List<object> Samples = new();
     private static readonly Dictionary<string, bool> Checks = new();
     private static readonly BindingFlags Private = BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public;
@@ -78,7 +79,7 @@ internal static class TasksStabilityProbe
 
     private static object Geometry(string name)
     {
-        var page = (Page)Frame.Content;
+        var page = CurrentPage;
         var scroller = Find<ScrollViewer>(page)!;
         // SelectorBar itself contains an ItemsRepeater; identify the task data source.
         var repeater = Find<ItemsRepeater>(page, r => ReferenceEquals(r.ItemsSource, _window.Vm.TasksVm.VisibleEntries))!;
@@ -195,7 +196,7 @@ internal static class TasksStabilityProbe
         foreach (var width in new[] { 3000, 2400, 1500, 1100, 820, 1040, 820, 3000 })
         {
             _window.AppWindow.Resize(new Windows.Graphics.SizeInt32(width, 960));
-            var scroll = Find<ScrollViewer>((DependencyObject)Frame.Content)!;
+            var scroll = Find<ScrollViewer>(CurrentPage)!;
             scroll.ChangeView(null, 0, null, true);
             await Shot("resize-" + width + "-" + Samples.Count);
             if (width is 820 or 3000)
@@ -215,13 +216,13 @@ internal static class TasksStabilityProbe
             _window.Vm.SettingsVm.SelectedBackdropStyle = style;
             _window.AppWindow.Resize(new Windows.Graphics.SizeInt32(1400, 960));
             await Shot("material-" + style + "-top");
-            Find<ScrollViewer>((DependencyObject)Frame.Content)!.ChangeView(null, 16, null, true);
+            Find<ScrollViewer>(CurrentPage)!.ChangeView(null, 16, null, true);
             await Shot("material-" + style + "-scrolled");
         }
-        Find<ScrollViewer>((DependencyObject)Frame.Content)!.ChangeView(null, 0, null, true);
+        Find<ScrollViewer>(CurrentPage)!.ChangeView(null, 0, null, true);
         await Phase("filter-switches", async () =>
         {
-            var page = (Page)Frame.Content;
+            var page = CurrentPage;
             var bar = (SelectorBar)page.FindName("TaskFilterBar");
             foreach (var item in new[] { "CompletedFilterItem", "ActiveFilterItem", "FailedFilterItem", "AllFilterItem" })
             {
@@ -256,7 +257,7 @@ internal static class TasksStabilityProbe
         Checks["authoritative-snapshot-can-roll-progress-back"] = first.ProgressValue == 42;
         _window.Vm.TasksVm.UpdateFromTasks(tasks.Where(t => t.Status == "COMPLETED").ToArray());
         var filterXs = new List<double>();
-        var filterPage = (Page)Frame.Content;
+        var filterPage = CurrentPage;
         var filterBar = (SelectorBar)filterPage.FindName("TaskFilterBar");
         foreach (var item in new[] { "AllFilterItem", "ActiveFilterItem", "CompletedFilterItem", "FailedFilterItem" })
         {

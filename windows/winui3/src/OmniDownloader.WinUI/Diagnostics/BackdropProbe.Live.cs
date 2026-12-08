@@ -152,7 +152,7 @@ internal static partial class BackdropProbe
         Checks["sourceGpuReady"]=DesktopBackgroundSource.ProcessedFrames>0;
         Select("halftone");GlassScene.RefreshCapturePermission();await Task.Delay(700);
         vm.NavigateTo("settings");await Task.Delay(350);
-        var settings=(Microsoft.UI.Xaml.Controls.Page)Control<Microsoft.UI.Xaml.Controls.Frame>("ContentFrame").Content;
+        var settings=(Microsoft.UI.Xaml.Controls.Page)_window.ActiveWorkspacePage!;
         var selector=(Microsoft.UI.Xaml.Controls.ComboBox)settings.FindName("BackdropStyleCombo");
         Checks["fiveMaterialChoices"]=selector.Items.Count==5&&string.Join(",",selector.Items.Cast<Microsoft.UI.Xaml.Controls.ComboBoxItem>().Select(item=>item.Tag))=="auto,solid,acrylic,aero,halftone";
         DesktopBackgroundSource.FreezeForVisualValidation();await Task.Delay(80);await Screenshot("paper-settings-five-choices");GlassScene.RefreshCapturePermission();await Task.Delay(650);

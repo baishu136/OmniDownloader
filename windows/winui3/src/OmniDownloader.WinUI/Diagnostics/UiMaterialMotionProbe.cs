@@ -105,8 +105,7 @@ internal static class UiMaterialMotionProbe
         _window.Vm.SettingsVm.UnifiedBackdropSurface = true;
         _window.Vm.NavigateTo("tasks");
         await Task.Delay(600);
-        var frame = (Frame)root.FindName("ContentFrame");
-        var scroll = FindDescendant<ScrollViewer>((DependencyObject)frame.Content)!;
+        var scroll = FindDescendant<ScrollViewer>((DependencyObject)_window.ActiveWorkspacePage!)!;
         async Task Shot(string name)
         {
             await Task.Delay(300);
@@ -287,7 +286,7 @@ internal static class UiMaterialMotionProbe
     private static async Task RunFullMatrixAsync(string outputPrefix)
     {
         var root = (Grid)_window.Content;
-        var frame = (Frame)typeof(MainWindow).GetField("ContentFrame", Flags)!.GetValue(_window)!;
+        var pageHost = (Grid)typeof(MainWindow).GetField("PageCacheHost", Flags)!.GetValue(_window)!;
         var nav = (NavigationView)typeof(MainWindow).GetField("MainNavView", Flags)!.GetValue(_window)!;
         var tasks = Enumerable.Range(0, 300).Select(i => Item(i)).ToArray();
         _window.Vm.TasksVm.UpdateFromTasks(tasks);
@@ -333,7 +332,7 @@ internal static class UiMaterialMotionProbe
                 _window.Vm.NavigateTo("home");
                 await Task.Delay(120);
                 var homeTagFg = accentTxt;
-                var analyzeBtn = frame.Content is DependencyObject homeDepBtn
+                var analyzeBtn = _window.ActiveWorkspacePage is DependencyObject homeDepBtn
                     ? FindAll<Button>(homeDepBtn).FirstOrDefault(b => b.Name == "AnalyzeActionBtn")
                     : null;
                 var analyzeRoot = analyzeBtn is not null ? FindDescendant<Border>(analyzeBtn, b => b.Name == "RootBorder") : null;
@@ -396,7 +395,7 @@ internal static class UiMaterialMotionProbe
                         };
                         for (var w = 0; w < 40; w++)
                         {
-                            if (frame.Content?.GetType().Name == targetPageName) break;
+                            if (_window.ActiveWorkspacePage?.GetType().Name == targetPageName) break;
                             await Task.Delay(30);
                         }
                         await Task.Delay(450);
@@ -445,15 +444,15 @@ internal static class UiMaterialMotionProbe
         _window.Vm.NavigateTo("home");
         await WaitTransitionsSettledAsync("dual-nav-home-ready");
         await Task.Delay(40);
-        var homePageBeforeNav = frame.Content as FrameworkElement;
+        var homePageBeforeNav = _window.ActiveWorkspacePage as FrameworkElement;
         var outgoingHost = FindDescendant<ContentPresenter>(root, p => p.Name == "OutgoingPageHost");
         _window.Vm.NavigateTo("batch");
         for (var w = 0; w < 30; w++)
         {
-            if (frame.Content?.GetType().Name == "BatchPage") break;
+            if (_window.ActiveWorkspacePage?.GetType().Name == "BatchPage") break;
             await Task.Delay(10);
         }
-        var batchPageEl = frame.Content as FrameworkElement;
+        var batchPageEl = _window.ActiveWorkspacePage as FrameworkElement;
         var outgoingVisibleMidFlight = false;
         for (var w = 0; w < 24; w++)
         {
@@ -509,7 +508,7 @@ internal static class UiMaterialMotionProbe
             await Task.Delay(80);
             root.UpdateLayout();
         });
-        var burstActivePage = frame.Content as FrameworkElement;
+        var burstActivePage = _window.ActiveWorkspacePage as FrameworkElement;
         var burstActiveVisual = burstActivePage is not null
             ? Microsoft.UI.Xaml.Hosting.ElementCompositionPreview.GetElementVisual(burstActivePage)
             : null;
@@ -520,9 +519,9 @@ internal static class UiMaterialMotionProbe
         batchVisualAfterBurst?.Properties.TryGetVector3("Translation", out batchTrans);
         var activeTrans = System.Numerics.Vector3.One;
         burstActiveVisual?.Properties.TryGetVector3("Translation", out activeTrans);
-        Checks["rapidNavNoBackStackAccumulation"] = frame.BackStack.Count == 0 && burstActivePage?.GetType().Name == "SettingsPage";
+        Checks["rapidNavNoBackStackAccumulation"] = pageHost.Children.OfType<Page>().Count(p => p.Visibility == Visibility.Visible) == 1 && burstActivePage?.GetType().Name == "SettingsPage";
         Checks["rapidNavActivePageFullyOpaqueAndSettled"] = burstActiveVisual is not null && burstActiveVisual.Opacity >= 0.99f && activeTrans == System.Numerics.Vector3.Zero;
-        Checks["rapidNavOutgoingCachedPageClearedAndSettled"] = batchPageEl is not null && !batchPageEl.IsLoaded && batchVisualAfterBurst is not null && batchVisualAfterBurst.Opacity >= 0.99f && batchTrans == System.Numerics.Vector3.Zero &&
+        Checks["rapidNavOutgoingCachedPageClearedAndSettled"] = batchPageEl is not null && batchPageEl.Visibility == Visibility.Collapsed && !batchPageEl.IsHitTestVisible && batchVisualAfterBurst is not null && batchVisualAfterBurst.Opacity >= 0.99f && batchTrans == System.Numerics.Vector3.Zero &&
             outgoingHost is not null && outgoingHost.Content is null && outgoingHost.Visibility == Visibility.Collapsed;
 
         // 测试缓存页在未挂树（XamlRoot == null）期间变更 Reveal/HideWhen/子页状态后切回，不出现 Opacity=0 隐形停滞
@@ -533,13 +532,13 @@ internal static class UiMaterialMotionProbe
         _window.Vm.NavigateTo("settings");
         for (var w = 0; w < 30; w++)
         {
-            if (frame.Content?.GetType().Name == "SettingsPage") break;
+            if (_window.ActiveWorkspacePage?.GetType().Name == "SettingsPage") break;
             await Task.Delay(20);
         }
         await WaitTransitionsSettledAsync("offscreen-reveal-return");
         await Task.Delay(80);
         root.UpdateLayout();
-        var panelDownloads = frame.Content is DependencyObject offSettingsDep
+        var panelDownloads = _window.ActiveWorkspacePage is DependencyObject offSettingsDep
             ? FindDescendant<FrameworkElement>(offSettingsDep, e => e.Name == "PanelDownloads")
             : null;
         var panelVisual = panelDownloads is not null
@@ -557,7 +556,7 @@ internal static class UiMaterialMotionProbe
         // 4. 缓存页 + 减少动态效果开关往返验证：关闭系统动效 -> 切页 -> 恢复动效 -> 回到缓存页，验证 BackgroundTransition & VisualState 全部恢复！
         _window.Vm.NavigateTo("settings");
         await Task.Delay(250);
-        var cardInSettings = frame.Content is DependencyObject settingsDep
+        var cardInSettings = _window.ActiveWorkspacePage is DependencyObject settingsDep
             ? FindAll<OmniSettingsCard>(settingsDep).FirstOrDefault(c => c.IsClickEnabled)
             : null;
         var cardBorder = cardInSettings is not null ? FindDescendant<Border>(cardInSettings, b => b.Name == "CardSurface") : null;
@@ -568,14 +567,14 @@ internal static class UiMaterialMotionProbe
         await Task.Delay(120);
         _window.Vm.RulesVm.RebuildQuickChoices();
         await Task.Delay(60);
-        var homeCombo = frame.Content is DependencyObject homeDep2
+        var homeCombo = _window.ActiveWorkspacePage is DependencyObject homeDep2
             ? FindAll<ComboBox>(homeDep2).FirstOrDefault(c => c.Name == "HomeRuleSelectorCombo")
             : null;
         Checks["homeRuleComboSelectedAfterRebuild"] = homeCombo is not null && homeCombo.SelectedIndex >= 0 && homeCombo.SelectedItem is not null;
 
         _window.Vm.NavigateTo("rules");
         await Task.Delay(120);
-        var rulesNumberBox = frame.Content is DependencyObject rulesDep
+        var rulesNumberBox = _window.ActiveWorkspacePage is DependencyObject rulesDep
             ? FindAll<NumberBox>(rulesDep).FirstOrDefault()
             : null;
         Checks["rulesNumberBoxHeaderPresent"] = rulesNumberBox?.Header is string headerStr && !string.IsNullOrWhiteSpace(headerStr);
@@ -611,7 +610,9 @@ internal static class UiMaterialMotionProbe
         // 6. 任务列表高速滚动 + 增量更新不丢动效与不重刷整个列表
         _window.Vm.NavigateTo("tasks");
         await Task.Delay(250);
-        var scroller = FindDescendant<ScrollViewer>(frame);
+        var scroller = _window.ActiveWorkspacePage is DependencyObject tasksDep
+            ? FindDescendant<ScrollViewer>(tasksDep)
+            : null;
         var handle = typeof(ViewModels.MainViewModel).GetMethod("HandleSsePayload", Flags)!;
         await Phase("300-tasks-scroll-plus-sse", async () =>
         {
@@ -633,7 +634,8 @@ internal static class UiMaterialMotionProbe
         var dialog = new ContentDialog { Title = "材质诊断弹窗", Content = "验证磨砂玻璃下弹窗与按钮清晰可读", CloseButtonText = "关闭" };
         var showTask = AppServices.Current.Dialogs.ShowCustomDialogAsync(dialog);
         await Task.Delay(180);
-        Checks["acrylicDialogReadableAlpha"] = dialog.Background is SolidColorBrush dlgBg && dlgBg.Color.A >= 235;
+        Checks["acrylicDialogReadableAlpha"] = (dialog.Background is OmniPopupBackdropBrush dlgBlur && dlgBlur.UseLocalBlur && dlgBlur.HasActiveEffectBrush && dlgBlur.TintColor.A >= 140)
+            || (dialog.Background is SolidColorBrush dlgBg && dlgBg.Color.A >= 235);
         if (captureSnapshots)
         {
             await CaptureXamlPngAsync(root, $"{outputPrefix}-dark-acrylic-dialog.png");
@@ -646,7 +648,7 @@ internal static class UiMaterialMotionProbe
         await Task.Delay(200);
         await Phase("100-dropdown-and-flyout-cycles", async () =>
         {
-            var settingsObj = frame.Content!;
+            var settingsObj = _window.ActiveWorkspacePage!;
             var settingsThemeCombo = (ComboBox)settingsObj.GetType().GetField("ThemeCombo", Flags)!.GetValue(settingsObj)!;
             var flyoutMenu = new MenuFlyout();
             NativeShellHelper.ConfigureFlyout(flyoutMenu);
@@ -712,7 +714,7 @@ internal static class UiMaterialMotionProbe
             panel.Vm.OpenMiniSettingsCommand.Execute(null);
             await Task.Delay(260);
             root.UpdateLayout();
-            var settingsPageEl = frame.Content as DependencyObject;
+            var settingsPageEl = _window.ActiveWorkspacePage as DependencyObject;
             var panelMini = settingsPageEl is not null ? FindDescendant<FrameworkElement>(settingsPageEl, e => e.Name == "PanelMini") : null;
             var panelMiniVisibleAtOpen = panelMini is not null && panelMini.Visibility == Visibility.Visible;
             panel.Vm.MaxHeight = 1080;
@@ -773,12 +775,12 @@ internal static class UiMaterialMotionProbe
             _window.Vm.NavigateTo("home");
             for (var w = 0; w < 40; w++)
             {
-                if (frame.Content?.GetType().Name == "HomePage") break;
+                if (_window.ActiveWorkspacePage?.GetType().Name == "HomePage") break;
                 await Task.Delay(30);
             }
             await Task.Delay(300);
 
-            var homeRoot = (DependencyObject)frame.Content!;
+            var homeRoot = (DependencyObject)_window.ActiveWorkspacePage!;
             var urlBox = FindAll<TextBox>(homeRoot).FirstOrDefault(t => t.Name == "UrlInputBox")!;
             var ruleCombo = FindAll<ComboBox>(homeRoot).FirstOrDefault(c => c.Name == "HomeRuleSelectorCombo")!;
             var coreCardBorder = ((urlBox.Parent as FrameworkElement)?.Parent as FrameworkElement)?.Parent as Border;
@@ -831,12 +833,12 @@ internal static class UiMaterialMotionProbe
             _window.Vm.NavigateTo("batch");
             for (var w = 0; w < 40; w++)
             {
-                if (frame.Content?.GetType().Name == "BatchPage") break;
+                if (_window.ActiveWorkspacePage?.GetType().Name == "BatchPage") break;
                 await Task.Delay(30);
             }
             await Task.Delay(300);
 
-            var batchRoot = (DependencyObject)frame.Content!;
+            var batchRoot = (DependencyObject)_window.ActiveWorkspacePage!;
             var batchBox = FindAll<TextBox>(batchRoot).FirstOrDefault(t => t.Name == "BatchRawBox")!;
             root.UpdateLayout();
             var bEmpty = batchBox.ActualHeight;
@@ -967,12 +969,12 @@ internal static class UiMaterialMotionProbe
             _window.Vm.NavigateTo("settings");
             for (var w = 0; w < 40; w++)
             {
-                if (frame.Content?.GetType().Name == "SettingsPage") break;
+                if (_window.ActiveWorkspacePage?.GetType().Name == "SettingsPage") break;
                 await Task.Delay(30);
             }
             await Task.Delay(450);
             root.UpdateLayout();
-            var settingsDep2 = (DependencyObject)frame.Content!;
+            var settingsDep2 = (DependencyObject)_window.ActiveWorkspacePage!;
             var settingsBorders = FindAll<Border>(settingsDep2).ToArray();
             var rootToggles = FindAll<ToggleSwitch>(settingsDep2).ToArray();
             Checks["settingsFourPreviewTilesAndHiddenHalftone"] =
@@ -1113,7 +1115,7 @@ internal static class UiMaterialMotionProbe
             _window.Vm.NavigateTo("tasks");
             await Task.Delay(380);
             root.UpdateLayout();
-            var fusionTasksScroller = frame.Content is DependencyObject tasksScrollDep
+            var fusionTasksScroller = _window.ActiveWorkspacePage is DependencyObject tasksScrollDep
                 ? FindDescendant<ScrollViewer>(tasksScrollDep)
                 : null;
             var scrollerChildBeforeScroll = fusionTasksScroller is not null

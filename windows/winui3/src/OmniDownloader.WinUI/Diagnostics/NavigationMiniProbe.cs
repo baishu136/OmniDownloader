@@ -24,7 +24,8 @@ internal static class NavigationMiniProbe
     private static readonly string[] Routes = { "home", "batch", "tasks", "rules", "settings" };
     private static string _output = "";
     private static AppServices Services => AppServices.Current;
-    private static Frame Frame => (Frame)((FrameworkElement)_window.Content).FindName("ContentFrame");
+    private static Grid PageHost => (Grid)((FrameworkElement)_window.Content).FindName("PageCacheHost");
+    private static Page? CurrentPage => _window.ActiveWorkspacePage;
 
     internal static void Start(string output)
     {
@@ -134,7 +135,7 @@ internal static class NavigationMiniProbe
             _window.Vm.NavigateTo(route);
             await Render();
             await Task.Delay(80);
-            pages[route] = Frame.Content;
+            pages[route] = CurrentPage!;
         }
         var timings = new List<(string Route, double SyncMs, double RenderMs)>();
         for (var n = 0; n < 80; n++)
@@ -144,7 +145,7 @@ internal static class NavigationMiniProbe
             var clock = Stopwatch.StartNew();
             _window.Vm.NavigateTo(route);
             var sync = clock.Elapsed.TotalMilliseconds;
-            var pageVisual = ElementCompositionPreview.GetElementVisual((UIElement)Frame.Content);
+            var pageVisual = ElementCompositionPreview.GetElementVisual((UIElement)CurrentPage!);
             var immediateOpacity = pageVisual.Opacity;
             var rendered = await Render();
             var elapsed = clock.Elapsed.TotalMilliseconds;
@@ -152,9 +153,9 @@ internal static class NavigationMiniProbe
             var opacityAfter50Ms = pageVisual.Opacity;
             var opacitySampleMs = clock.Elapsed.TotalMilliseconds;
             timings.Add((route, sync, elapsed));
-            Checks["cached-" + route] = Checks.GetValueOrDefault("cached-" + route, true) && ReferenceEquals(pages[route], Frame.Content);
+            Checks["cached-" + route] = Checks.GetValueOrDefault("cached-" + route, true) && ReferenceEquals(pages[route], CurrentPage);
             Checks["rendered-navigation-" + n] = rendered;
-            Checks["backstack-empty-" + n] = !Frame.CanGoBack && Frame.BackStackDepth == 0;
+            Checks["backstack-empty-" + n] = PageHost.Children.OfType<Page>().Count(p => p.Visibility == Visibility.Visible) == 1 && ReferenceEquals(CurrentPage, pages[route]);
             if (n < 30 || n >= 75)
             {
                 Samples.Add(new { phase = "navigation", n, route, syncMs = sync, firstRenderMs = elapsed,
@@ -170,16 +171,16 @@ internal static class NavigationMiniProbe
                 averageSyncMs = sorted.Average(), p95SyncMs = sorted[(int)Math.Ceiling(sorted.Length * .95) - 1],
                 averageFirstRenderMs = sortedRender.Average(), p95FirstRenderMs = sortedRender[(int)Math.Ceiling(sortedRender.Length * .95) - 1] });
         }
-        var current = Frame.Content;
+        var current = CurrentPage!;
         _window.Vm.NavigateTo("settings");
-        Checks["same-route-keeps-page"] = ReferenceEquals(current, Frame.Content);
+        Checks["same-route-keeps-page"] = ReferenceEquals(current, CurrentPage);
         var rapid = Stopwatch.StartNew();
         for (var n = 0; n < 120; n++) _window.Vm.NavigateTo(Routes[n % Routes.Length]);
         Samples.Add(new { phase = "rapid-navigation", count = 120, elapsedMs = rapid.Elapsed.TotalMilliseconds });
         await Render();
         await Task.Delay(400);
-        Checks["rapid-final-page"] = ReferenceEquals(pages["settings"], Frame.Content);
-        var visual = ElementCompositionPreview.GetElementVisual((UIElement)Frame.Content);
+        Checks["rapid-final-page"] = ReferenceEquals(pages["settings"], CurrentPage);
+        var visual = ElementCompositionPreview.GetElementVisual((UIElement)CurrentPage!);
         Checks["rapid-final-opacity"] = visual.Opacity >= .99f;
         await Shot("navigation-final", _window);
 

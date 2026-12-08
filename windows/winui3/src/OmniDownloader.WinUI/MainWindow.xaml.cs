@@ -77,6 +77,8 @@ public sealed partial class MainWindow : Window
         _startInTray = startInTray;
         _startupPlayed = startInTray;
         InitializeComponent();
+        // 指示条显隐、坐标位移与拉伸缩放完全交由 Composition Visual 驱动，首次定位前先在合成层置透明
+        Motion.HidePill(NavSelectionPill);
 #if PERFORMANCE_PROBE
         Diagnostics.StartupTrace.Write(this, "initialized", _splash is not null, _startupPlayed);
 #endif
@@ -171,10 +173,8 @@ public sealed partial class MainWindow : Window
         AppWindow.Changed += AppWindow_Changed;
         Closed += MainWindow_Closed;
 
-        ContentFrame.CacheSize = 6;
-        ContentFrame.Navigated += ContentFrame_Navigated;
-        ContentFrame.ContentTransitions?.Clear();
-        ContentFrame.Navigate(typeof(HomePage), null, new SuppressNavigationTransitionInfo());
+        // 持久化页面缓存容器初始化：仅在首次访问时挂载目标页，后续切换零销毁/零重建
+        InitializeCachedHomePage();
         RootGrid.Loaded += RootGrid_Loaded;
         AppServices.Current.Loc.LanguageChanged += OnWindowLanguageChanged;
         MainNavView.Loaded += MainNavView_Loaded;
@@ -192,7 +192,7 @@ public sealed partial class MainWindow : Window
             try { _initialSurface = new InitialWindowSurface(this, NativeShellHelper.StartupSurface(RootGrid), icon: false, suppressSystemTransition: Motion.Enabled); }
             catch (System.ComponentModel.Win32Exception) { _initialSurface = null; }
             if (Motion.Enabled) _splash = new SplashTransition(this, RootGrid, ShellContent, StartupSplash, StartupIcon,
-                TitleAppIcon, AppTitleBar, MainNavigationHost, ContentFrame, ReleaseInitialSurface);
+                TitleAppIcon, AppTitleBar, MainNavigationHost, PageCacheHost, ReleaseInitialSurface);
         }
 #if PERFORMANCE_PROBE
         Diagnostics.StartupTrace.Write(this, "constructor-ready", _splash is not null, _startupPlayed);
@@ -249,6 +249,7 @@ public sealed partial class MainWindow : Window
     {
         _initialBackdrop?.Dispose(); _initialBackdrop = null;
         _initialSurface?.Dispose(); _initialSurface = null;
+        ScheduleIdlePagePrewarm();
     }
     private async Task ReleaseInitialSurfaceAsync()
     {
@@ -274,7 +275,7 @@ public sealed partial class MainWindow : Window
             _splash?.Finish();
             Motion.SettleTransientVisuals();
             Motion.ReleaseOutgoingTransitionHost(OutgoingPageHost);
-            ContentFrame.InvalidateMeasure();
+            PageCacheHost.InvalidateMeasure();
             RootGrid.InvalidateArrange();
         })) _layoutRecoveryQueued = false;
     }
@@ -465,7 +466,10 @@ public sealed partial class MainWindow : Window
         MainNavView.UnregisterPropertyChangedCallback(NavigationView.IsPaneOpenProperty, _navPaneOpenToken);
         AppWindow.Closing -= AppWindow_Closing;
         AppWindow.Changed -= AppWindow_Changed;
-        ContentFrame.Navigated -= ContentFrame_Navigated;
+        _navSettleTimer?.Stop();
+        _navSettleTimer = null;
+        _idlePrewarmTimer?.Stop();
+        _idlePrewarmTimer = null;
         MainNavView.Loaded -= MainNavView_Loaded;
         MainNavView.LayoutUpdated -= MainNavView_InitialLayoutUpdated;
         AppServices.Current.Loc.LanguageChanged -= OnWindowLanguageChanged;
@@ -480,7 +484,9 @@ public sealed partial class MainWindow : Window
         _moveSession = null;
         _win10ChromeHelper?.Dispose();
         _win10ChromeHelper = null;
-        if (ContentFrame.CanGoBack) ContentFrame.BackStack.Clear();
+        _cachedPages.Clear();
+        _glassHookedPages.Clear();
+        _activePage = null;
         AppServices.Current.LocalState.Flush();
         Vm.PrepareShutdown();
     }
@@ -532,32 +538,6 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    private void ContentFrame_Navigated(object sender, Microsoft.UI.Xaml.Navigation.NavigationEventArgs args)
-    {
-        Motion.RefreshSystemPreference("page-navigated");
-        if (args.Content is FrameworkElement page)
-        {
-            page.Loaded -= GlassReadability.PageLoaded;
-            page.Loaded += GlassReadability.PageLoaded;
-            GlassReadability.ContentShown(page);
-        }
-        if (_pendingPageTransition)
-        {
-            _pendingPageTransition = false;
-            var prevOutgoing = _pendingOutgoingPage;
-            var prevScrollY = _pendingOutgoingScrollY;
-            _pendingOutgoingPage = null;
-            _pendingOutgoingScrollY = 0;
-            PageTransitionCoordinator.PlayTransition(
-                args.Content as UIElement,
-                prevOutgoing,
-                OutgoingPageHost,
-                prevScrollY,
-                ContentFrame);
-            NativeShellHelper.SyncWorkspaceTopFrostScrollObserver(this, ContentFrame);
-        }
-    }
-
     private void RootGrid_Loaded(object sender, RoutedEventArgs e)
     {
         if (_isClosed) return;
@@ -570,6 +550,12 @@ public sealed partial class MainWindow : Window
         UpdateTitleBarLayout();
         Localized.RefreshTree(RootGrid);
         GlassReadability.Refresh(RootGrid);
+        if (_activePage is { } activePage)
+        {
+            EnsurePageGlassHooked(activePage);
+            GlassReadability.ContentShown(activePage);
+            NativeShellHelper.SyncWorkspaceTopFrostScrollObserver(this, activePage);
+        }
         UpdateTitleBarControlVisuals();
         PlayInitialEntrance();
         if (_splash is null) _ = ReleaseInitialSurfaceAsync();
@@ -588,11 +574,58 @@ public sealed partial class MainWindow : Window
         }
     }
 
+    private static readonly string[] IdlePrewarmOrder = ["tasks", "batch", "settings", "rules"];
+    private Microsoft.UI.Dispatching.DispatcherQueueTimer? _idlePrewarmTimer;
+    private int _idlePrewarmIndex;
+    private bool _idlePrewarmStarted;
+
+    private void ScheduleIdlePagePrewarm()
+    {
+        if (_isClosed || _idlePrewarmStarted) return;
+        _idlePrewarmStarted = true;
+        _idlePrewarmTimer = DispatcherQueue.CreateTimer();
+        _idlePrewarmTimer.Interval = TimeSpan.FromMilliseconds(900);
+        _idlePrewarmTimer.IsRepeating = false;
+        _idlePrewarmTimer.Tick += OnIdlePrewarmTick;
+        _idlePrewarmTimer.Start();
+    }
+
+    private void OnIdlePrewarmTick(Microsoft.UI.Dispatching.DispatcherQueueTimer sender, object args)
+    {
+        if (_isClosed)
+        {
+            sender.Stop();
+            return;
+        }
+        while (_idlePrewarmIndex < IdlePrewarmOrder.Length)
+        {
+            var route = IdlePrewarmOrder[_idlePrewarmIndex++];
+            if (_cachedPages.ContainsKey(route)) continue;
+            // 在空闲优先级下静默预构建尚未访问的缓存页（保持 Collapsed），消除首次点击时的 XAML 解析卡顿
+            DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
+            {
+                if (_isClosed || _cachedPages.ContainsKey(route)) return;
+                try { GetOrCreateCachedPage(route, out _); } catch { }
+            });
+            break;
+        }
+        if (_idlePrewarmIndex < IdlePrewarmOrder.Length)
+        {
+            sender.Interval = TimeSpan.FromMilliseconds(180);
+            sender.Start();
+        }
+        else
+        {
+            sender.Stop();
+        }
+    }
+
     private void MainNavView_Loaded(object sender, RoutedEventArgs e)
     {
         MainNavView.Loaded -= MainNavView_Loaded;
         AttachNavigationButtonHoverEffects();
         ScheduleNavPillUpdate(animate: false);
+        if (_splash is null) ScheduleIdlePagePrewarm();
     }
 
     private void OnAppCopiedClipboardText(string text) => _clipboardWatcher?.SuppressEcho(text);
@@ -843,7 +876,7 @@ public sealed partial class MainWindow : Window
         var contentPad = args.DisplayMode == NavigationViewDisplayMode.Minimal
             ? new Thickness(0, 42, 0, 0)
             : new Thickness(0);
-        ContentFrame.Padding = contentPad;
+        PageCacheHost.Padding = contentPad;
         OutgoingPageHost.Padding = contentPad;
         NativeShellHelper.RefreshMainWindowNavigationSurfaces(this, sender);
         ScheduleNavPillUpdate(animate: false);
@@ -877,32 +910,50 @@ public sealed partial class MainWindow : Window
 
     private void Vm_NavigationRequested(object? sender, (string PageKey, string? SettingsCategory) e)
     {
-        RequestNavigation(e.PageKey, e.SettingsCategory, waitVisualCommit: false, source: "program");
+        RequestNavigation(e.PageKey, e.SettingsCategory, source: "program");
+    }
+
+    private void MainNavView_ItemInvoked(NavigationView sender, NavigationViewItemInvokedEventArgs args)
+    {
+        if (_updatingNav || _isClosed) return;
+        if (args.InvokedItemContainer is NavigationViewItem item &&
+            item.Tag is string key &&
+            PageRoutes.ContainsKey(key))
+        {
+            RequestNavigation(key, settingsCategory: null, source: "invoked");
+        }
     }
 
     private void MainNavView_SelectionChanged(NavigationView sender, NavigationViewSelectionChangedEventArgs args)
     {
-        if (_updatingNav) return;
+        if (_updatingNav || _isClosed) return;
         if (args.SelectedItem is NavigationViewItem item && item.Tag is string key && PageRoutes.ContainsKey(key))
         {
-            RequestNavigation(key, settingsCategory: null, waitVisualCommit: true, source: "sidebar");
+            // 若 ItemInvoked 刚同步提交相同目标页，直接忽略 WinUI 补发的重复 SelectionChanged，避免重启动画或二义回跳
+            if (string.Equals(_intendedNavKey, key, StringComparison.Ordinal) &&
+                string.Equals(_committedNavKey, key, StringComparison.Ordinal))
+            {
+                return;
+            }
+            RequestNavigation(key, settingsCategory: null, source: "sidebar");
         }
     }
 
+    private readonly Dictionary<string, Page> _cachedPages = new(StringComparer.Ordinal);
+    private readonly HashSet<Page> _glassHookedPages = new();
+    private Page? _activePage;
+    private Microsoft.UI.Dispatching.DispatcherQueueTimer? _navSettleTimer;
+    private long _navSettleVersion;
     private string _intendedNavKey = "home";
     private string _committedNavKey = "home";
     private string _visualAnchorNavKey = "home";
-    private string? _pendingSettingsCategory;
     private long _navIntentVersion;
-    private bool _navCommitWorkerActive;
-    private bool _hasPendingNavigation;
-    private bool _pendingPageTransition;
-    private UIElement? _pendingOutgoingPage;
-    private double _pendingOutgoingScrollY;
 
     internal string IntendedNavKey => _intendedNavKey;
     internal string CommittedNavKey => _committedNavKey;
     internal string VisualAnchorNavKey => _visualAnchorNavKey;
+    internal Page? ActiveWorkspacePage => _activePage;
+    internal Panel WorkspacePageHost => PageCacheHost;
 
     private static int NavOrder(string key) => key switch
     {
@@ -921,6 +972,53 @@ public sealed partial class MainWindow : Window
         WindowMaterialTrace.Mark(hwnd, "nav-" + stage, $"key={key}:ver={version}:committed={_committedNavKey}:anchor={_visualAnchorNavKey}{(string.IsNullOrEmpty(detail) ? string.Empty : ":" + detail)}");
     }
 
+    private void InitializeCachedHomePage()
+    {
+        var page = GetOrCreateCachedPage("home", out _);
+        page.Visibility = Visibility.Visible;
+        page.IsHitTestVisible = true;
+        _activePage = page;
+        _committedNavKey = "home";
+        _intendedNavKey = "home";
+        _visualAnchorNavKey = "home";
+        if (page is ICachedWorkspacePage cached)
+        {
+            cached.OnCacheActivated(isFirstActivation: true);
+        }
+    }
+
+    private Page GetOrCreateCachedPage(string key, out bool isFirstActivation)
+    {
+        if (_cachedPages.TryGetValue(key, out var existing))
+        {
+            isFirstActivation = false;
+            return existing;
+        }
+
+        Page created = key switch
+        {
+            "batch" => new BatchPage(),
+            "tasks" => new TasksPage(),
+            "rules" => new RulesPage(),
+            "settings" => new SettingsPage(),
+            _ => new HomePage()
+        };
+        created.Visibility = Visibility.Collapsed;
+        created.IsHitTestVisible = false;
+        _cachedPages[key] = created;
+        PageCacheHost.Children.Add(created);
+        isFirstActivation = true;
+        return created;
+    }
+
+    private void EnsurePageGlassHooked(Page page)
+    {
+        if (_glassHookedPages.Add(page))
+        {
+            page.Loaded += GlassReadability.PageLoaded;
+        }
+    }
+
     private void SetNavSelectionItemWithoutEvent(NavigationViewItem navItem)
     {
         _updatingNav = true;
@@ -937,10 +1035,10 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    private void RequestNavigation(string key, string? settingsCategory, bool waitVisualCommit, string source)
+    private void RequestNavigation(string key, string? settingsCategory, string source)
     {
         if (_isClosed) return;
-        if (!PageRoutes.TryGetValue(key, out var pageType))
+        if (!PageRoutes.ContainsKey(key))
         {
             SetNavSelectionItemWithoutEvent(ResolveNavItem(_committedNavKey));
             TriggerImmediateNavPillUpdate(_committedNavKey, animate: false);
@@ -951,115 +1049,70 @@ public sealed partial class MainWindow : Window
         Vm.AdvanceRouteEpoch();
         _intendedNavKey = key;
         _visualAnchorNavKey = key;
-        _pendingSettingsCategory = string.Equals(key, "settings", StringComparison.Ordinal) ? settingsCategory : null;
 
-        // 1. 立即同步侧栏高亮项与指示条目标行（彻底不读旧 _committedNavKey）
+        // 0ms 即时同步侧栏高亮与合成层指示条目标（不阻塞 Compositor 提交也不等待异步队列）
         SetNavSelectionItemWithoutEvent(ResolveNavItem(key));
         TriggerImmediateNavPillUpdate(key, animate: true);
         RecordNavTimeline("intended", key, version, $"src={source}:cat={settingsCategory ?? "-"}");
 
-        if (ContentFrame.CurrentSourcePageType == pageType &&
-            string.Equals(_committedNavKey, key, StringComparison.Ordinal) &&
-            !_hasPendingNavigation)
-        {
-            Vm.CommitNavigatedRoute(key, _pendingSettingsCategory);
-            _pendingSettingsCategory = null;
-            TriggerImmediateNavPillUpdate(key, animate: false);
-            RecordNavTimeline("already-active", key, version);
-            return;
-        }
-
-        if (!waitVisualCommit)
-        {
-            _hasPendingNavigation = false;
-            var cat = _pendingSettingsCategory;
-            _pendingSettingsCategory = null;
-            CommitNavigationCore(key, version, cat);
-            return;
-        }
-
-        // 单一队列等待最新目标：连续快速点击只更新 _intendedNavKey 和视觉锚点，绝不堆叠多个 Commit 等待或依次加载旧页面。
-        _hasPendingNavigation = true;
-        if (!_navCommitWorkerActive)
-        {
-            _navCommitWorkerActive = true;
-            _ = RunCoalescedNavigationWorkerAsync();
-        }
-    }
-
-    private async Task RunCoalescedNavigationWorkerAsync()
-    {
-        try
-        {
-            try
-            {
-                await Microsoft.UI.Xaml.Hosting.ElementCompositionPreview.GetElementVisual(RootGrid)
-                    .Compositor.RequestCommitAsync().AsTask().WaitAsync(TimeSpan.FromMilliseconds(32));
-            }
-            catch (Exception error) when (error is TimeoutException or System.Runtime.InteropServices.COMException or OperationCanceledException) { }
-
-            while (!_isClosed && _hasPendingNavigation)
-            {
-                _hasPendingNavigation = false;
-                var targetKey = _intendedNavKey;
-                var targetVersion = _navIntentVersion;
-                var targetCategory = _pendingSettingsCategory;
-                _pendingSettingsCategory = null;
-
-                CommitNavigationCore(targetKey, targetVersion, targetCategory);
-            }
-        }
-        finally
-        {
-            _navCommitWorkerActive = false;
-        }
+        CommitNavigationCore(key, version, settingsCategory);
     }
 
     private void CommitNavigationCore(string key, long intentVersion, string? settingsCategory)
     {
-        if (_isClosed || intentVersion != _navIntentVersion || !PageRoutes.TryGetValue(key, out var pageType))
+        if (_isClosed || intentVersion != _navIntentVersion || !PageRoutes.ContainsKey(key))
         {
             return;
         }
 
         var previousKey = _committedNavKey;
+        var previousPage = _activePage;
         var navItem = ResolveNavItem(key);
         SetNavSelectionItemWithoutEvent(navItem);
         _visualAnchorNavKey = key;
 
-        if (ContentFrame.CurrentSourcePageType == pageType)
+        if (string.Equals(previousKey, key, StringComparison.Ordinal) &&
+            previousPage is not null &&
+            previousPage.Visibility == Visibility.Visible)
         {
-            _committedNavKey = key;
+            if (string.Equals(key, "settings", StringComparison.Ordinal) && !string.IsNullOrWhiteSpace(settingsCategory))
+            {
+                Vm.SettingsVm.OpenCategory(settingsCategory);
+                if (previousPage is ICachedWorkspacePage activeCached) activeCached.OnCacheActivated(false);
+            }
             Vm.CommitNavigatedRoute(key, settingsCategory);
             TriggerImmediateNavPillUpdate(key, animate: false);
             RecordNavTimeline("committed-same", key, intentVersion);
+            ArmDeferredNavigationSettle(intentVersion);
             return;
         }
 
-        // 已开始的同步 Frame.Navigate 不假装可撤回，先设定预提交路由状态避免首帧回调期间产生误判；若失败立即回滚。
         _committedNavKey = key;
         if (string.Equals(key, "settings", StringComparison.Ordinal) && !string.IsNullOrWhiteSpace(settingsCategory))
         {
             Vm.SettingsVm.OpenCategory(settingsCategory);
         }
 
-        _pendingOutgoingPage = null;
-        _pendingOutgoingScrollY = 0;
-        _pendingPageTransition = true;
         RecordNavTimeline("commit-begin", key, intentVersion);
-        try { WindowMaterialTrace.ArmFrameBurst(WinRT.Interop.WindowNative.GetWindowHandle(this), DispatcherQueue, "nav-commit"); } catch { }
-
-        bool navigated = false;
+        Page? nextPage = null;
+        var isFirstActivation = false;
         var navSw = System.Diagnostics.Stopwatch.StartNew();
         try
         {
-            // 立即切页，仅对进入页做轻量位移，绝不重挂旧页或动及窗口接缝。
-            navigated = ContentFrame.Navigate(pageType, null, new SuppressNavigationTransitionInfo());
+            nextPage = GetOrCreateCachedPage(key, out isFirstActivation);
+            if (previousPage is not null && !ReferenceEquals(previousPage, nextPage))
+            {
+                previousPage.IsHitTestVisible = false;
+                previousPage.Visibility = Visibility.Collapsed;
+            }
+            nextPage.IsHitTestVisible = true;
+            nextPage.Visibility = Visibility.Visible;
+            _activePage = nextPage;
         }
         catch (Exception ex)
         {
-            navigated = false;
-            AppServices.WriteCrashLog("NavigateToPage", ex);
+            nextPage = null;
+            AppServices.WriteCrashLog("NavigateToCachedPage", ex);
         }
         finally
         {
@@ -1068,21 +1121,23 @@ public sealed partial class MainWindow : Window
             {
                 WindowMaterialTrace.RecordSlowOperation(
                     WinRT.Interop.WindowNative.GetWindowHandle(this),
-                    "nav-frame",
+                    "nav-cache-switch",
                     elapsedMs,
-                    $"key={key}:ok={navigated}");
+                    $"key={key}:first={isFirstActivation}:ok={nextPage is not null}");
             }
             catch { }
         }
 
-        if (!navigated)
+        if (nextPage is null)
         {
-            _pendingPageTransition = false;
-            _pendingOutgoingPage = null;
-            _pendingOutgoingScrollY = 0;
             RecordNavTimeline("commit-failed", key, intentVersion, $"revert={previousKey}");
-
             _committedNavKey = previousKey;
+            if (previousPage is not null)
+            {
+                previousPage.IsHitTestVisible = true;
+                previousPage.Visibility = Visibility.Visible;
+                _activePage = previousPage;
+            }
             if (intentVersion == _navIntentVersion)
             {
                 _intendedNavKey = previousKey;
@@ -1094,13 +1149,47 @@ public sealed partial class MainWindow : Window
             return;
         }
 
+        // 仅做零分配合成器入场 + 轻量表单同步；耗时树扫描/系统配置查询/延迟请求均防抖后在停稳帧执行
+        PageTransitionCoordinator.PlayTransition(nextPage, previousPage, OutgoingPageHost, 0, PageCacheHost);
+        if (nextPage is ICachedWorkspacePage cachedPage)
+        {
+            cachedPage.OnCacheActivated(isFirstActivation);
+        }
+        NativeShellHelper.PrepareWorkspaceTopFrostForPageSwitch(this);
         Vm.CommitNavigatedRoute(key, settingsCategory);
         RecordNavTimeline("committed", key, intentVersion);
+        ArmDeferredNavigationSettle(intentVersion);
+    }
 
-        if (ContentFrame.CanGoBack)
+    private void ArmDeferredNavigationSettle(long intentVersion)
+    {
+        _navSettleVersion = intentVersion;
+        if (_navSettleTimer is null)
         {
-            ContentFrame.BackStack.Clear();
+            _navSettleTimer = DispatcherQueue.CreateTimer();
+            _navSettleTimer.Interval = TimeSpan.FromMilliseconds(90);
+            _navSettleTimer.IsRepeating = false;
+            _navSettleTimer.Tick += OnNavigationSettleTick;
         }
+        _navSettleTimer.Stop();
+        _navSettleTimer.Start();
+    }
+
+    private void OnNavigationSettleTick(Microsoft.UI.Dispatching.DispatcherQueueTimer sender, object args)
+    {
+        if (_isClosed || _navSettleVersion != _navIntentVersion) return;
+        Motion.RefreshSystemPreference("page-navigated");
+        if (_activePage is { } settledPage)
+        {
+            EnsurePageGlassHooked(settledPage);
+            GlassReadability.ContentShown(settledPage);
+            NativeShellHelper.SyncWorkspaceTopFrostScrollObserver(this, settledPage);
+            if (settledPage is ICachedWorkspacePage cached)
+            {
+                cached.OnNavigationSettled();
+            }
+        }
+        try { WindowMaterialTrace.ArmFrameBurst(WinRT.Interop.WindowNative.GetWindowHandle(this), DispatcherQueue, "nav-settle"); } catch { }
     }
 
     private void TriggerImmediateNavPillUpdate(string key, bool animate)
@@ -1194,11 +1283,7 @@ public sealed partial class MainWindow : Window
             var targetX = Math.Round(pt.X + 4.0);
             var targetY = pt.Y + Math.Max(0, (item.ActualHeight - pillHeight) * 0.5);
 
-            // 布局属性固定归零，全部坐标与中心缩放过渡交由合成器执行
-            NavPillTranslate.X = 0;
-            NavPillTranslate.Y = 0;
-            NavPillScale.ScaleY = 1;
-            NavSelectionPill.Opacity = 1;
+            // 坐标平移、弹性拉伸缩放与显隐完全交由 Composition Visual 驱动，不在 XAML 层覆盖属性
             var mode = Motion.MovePillTracked(NavSelectionPill, new System.Numerics.Vector3((float)targetX, (float)targetY, 0), animate && _hasPositionedNavPill);
             if (!_hasPositionedNavPill)
             {

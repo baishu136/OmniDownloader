@@ -16,8 +16,10 @@ public sealed record PopupBlurSpec(
 public static class PopupBlurPolicy
 {
     public const int MaxLayoutRetries = 2;
-    public const int VisibilityWatchdogMs = 85;
-    public const float RevealStartOpacity = 0.84f;
+    public const int VisibilityWatchdogMs = 240;
+    public const int RevealDurationMs = 205;
+    public const int LightRevealDurationMs = 135;
+    public const float RevealStartOpacity = 0.28f;
 
     public static PopupBlurSpec Resolve(
         EffectiveBackdropKind kind,
@@ -26,7 +28,9 @@ public static class PopupBlurPolicy
         bool highContrast,
         bool transparencyEnabled,
         bool motionEnabled,
-        ArgbColor? adaptedSolidFallback = null)
+        ArgbColor? adaptedSolidFallback = null,
+        bool unifiedSurface = false,
+        ArgbColor? wallpaperTint = null)
     {
         var fallback = adaptedSolidFallback ?? MaterialPaletteSpec.Resolve(kind, dark, pureBlackDark).PopupSurface;
         var canBlur = !highContrast
@@ -40,11 +44,69 @@ public static class PopupBlurPolicy
             return new PopupBlurSpec(false, 0f, fallback, fallback);
         }
 
-        var isAero = kind == EffectiveBackdropKind.Aero;
-        var radius = isAero ? 20f : 16f;
-        var tint = dark
-            ? (isAero ? new ArgbColor(180, 32, 34, 38) : new ArgbColor(192, 34, 36, 40))
-            : (isAero ? new ArgbColor(188, 250, 252, 255) : new ArgbColor(198, 252, 253, 255));
+        // 将弹出菜单/下拉面板的高斯模糊半径与遮罩透光率严格对齐主窗口材质
+        var radius = kind switch
+        {
+            EffectiveBackdropKind.Aero => 20f,
+            EffectiveBackdropKind.Acrylic => 28f,
+            _ => 32f
+        };
+
+        var alpha = (kind, dark, unifiedSurface) switch
+        {
+            (EffectiveBackdropKind.Aero, true, true) => (byte)156,
+            (EffectiveBackdropKind.Aero, true, false) => (byte)162,
+            (EffectiveBackdropKind.Aero, false, true) => (byte)138,
+            (EffectiveBackdropKind.Aero, false, false) => (byte)144,
+            (EffectiveBackdropKind.Acrylic, true, true) => (byte)162,
+            (EffectiveBackdropKind.Acrylic, true, false) => (byte)168,
+            (EffectiveBackdropKind.Acrylic, false, true) => (byte)146,
+            (EffectiveBackdropKind.Acrylic, false, false) => (byte)154,
+            (_, true, true) => (byte)168,
+            (_, true, false) => (byte)176,
+            (_, false, true) => (byte)158,
+            (_, false, false) => (byte)168
+        };
+
+        ArgbColor tint;
+        if (dark)
+        {
+            var baseDark = kind == EffectiveBackdropKind.Aero
+                ? (R: 18, G: 22, B: 28)
+                : kind == EffectiveBackdropKind.Acrylic
+                    ? (R: 24, G: 26, B: 30)
+                    : (R: 28, G: 30, B: 34);
+            if (wallpaperTint is { } wt && kind is EffectiveBackdropKind.WallpaperMica or EffectiveBackdropKind.WallpaperMicaAlt)
+            {
+                tint = new ArgbColor(
+                    alpha,
+                    (byte)Math.Clamp((baseDark.R * 7 + Math.Min((int)wt.R, 54) * 3) / 10, 14, 42),
+                    (byte)Math.Clamp((baseDark.G * 7 + Math.Min((int)wt.G, 54) * 3) / 10, 16, 44),
+                    (byte)Math.Clamp((baseDark.B * 7 + Math.Min((int)wt.B, 58) * 3) / 10, 18, 48));
+            }
+            else
+            {
+                tint = new ArgbColor(alpha, (byte)baseDark.R, (byte)baseDark.G, (byte)baseDark.B);
+            }
+        }
+        else
+        {
+            var baseLight = kind == EffectiveBackdropKind.Aero
+                ? (R: 248, G: 251, B: 255)
+                : (R: 250, G: 252, B: 255);
+            if (wallpaperTint is { } wt && kind is EffectiveBackdropKind.WallpaperMica or EffectiveBackdropKind.WallpaperMicaAlt)
+            {
+                tint = new ArgbColor(
+                    alpha,
+                    (byte)Math.Clamp((baseLight.R * 8 + wt.R * 2) / 10, 224, 255),
+                    (byte)Math.Clamp((baseLight.G * 8 + wt.G * 2) / 10, 226, 255),
+                    (byte)Math.Clamp((baseLight.B * 8 + wt.B * 2) / 10, 228, 255));
+            }
+            else
+            {
+                tint = new ArgbColor(alpha, (byte)baseLight.R, (byte)baseLight.G, (byte)baseLight.B);
+            }
+        }
 
         return new PopupBlurSpec(true, radius, tint, fallback);
     }

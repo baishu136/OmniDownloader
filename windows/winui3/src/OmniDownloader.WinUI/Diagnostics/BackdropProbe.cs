@@ -220,7 +220,7 @@ internal static partial class BackdropProbe
                 Materials.Add(Snapshot(style,theme));await Screenshot(theme+"-"+style);await ContrastSnapshot(theme+"-"+style);
                 Checks["actualForeground/"+theme+"/"+style]=GetForegroundWindow()==WinRT.Interop.WindowNative.GetWindowHandle(_window);
                 if(style is not ("solid" or "halftone"))Checks["actualActive/"+theme+"/"+style]=_window.SystemBackdrop is TransparentGlassBackdrop { IsTransparent:true } || GetController()?.GetType().GetProperty("State")?.GetValue(GetController())?.ToString()=="Active";
-                var scroll=Find<ScrollViewer>(Control<Frame>("ContentFrame"))!;
+                var scroll=Find<ScrollViewer>(_window.ActiveWorkspacePage!)!;
                 scroll.ChangeView(null,Math.Min(1000,scroll.ScrollableHeight),null,true);await Task.Delay(250);
                 await Screenshot(theme+"-"+style+"-recycled");await ContrastSnapshot(theme+"-"+style+"-recycled");
                 scroll.ChangeView(null,0,null,true);await Task.Delay(150);
@@ -270,7 +270,7 @@ internal static partial class BackdropProbe
         _underlay!.Activate();await Task.Delay(200);Materials.Add(Snapshot("aero","dark-inactive"));
         _window.Activate();await Task.Delay(200);Materials.Add(Snapshot("aero","dark-reactivated"));
         _window.Vm.NavigateTo("settings");await Task.Delay(350);
-        var settings=Control<Frame>("ContentFrame").Content;
+        var settings=_window.ActiveWorkspacePage!;
         var combo=(ComboBox)settings.GetType().GetField("BackdropStyleCombo",Instance)!.GetValue(settings)!;
         foreach(var index in new[]{0,1,2,3,4})
         {
@@ -320,7 +320,7 @@ internal static partial class BackdropProbe
     private static async Task CheckElevatedSurfaces(string style,string theme)
     {
         var optimized=typeof(NativeShellHelper).GetProperty("ActiveBackdropTransitionCount",BindingFlags.NonPublic|BindingFlags.Static) is not null;
-        var button=Find<Button>(Control<Frame>("ContentFrame"))!;
+        var button=Find<Button>(_window.ActiveWorkspacePage!)!;
         var flyout=new MenuFlyout();typeof(NativeShellHelper).GetMethod("ConfigureFlyout")?.Invoke(null,new object[]{flyout});flyout.Items.Add(new MenuFlyoutItem{Text="Material menu fixture"});flyout.ShowAt(button);await Task.Delay(150);
         var presenter=VisualTreeHelper.GetOpenPopupsForXamlRoot(((FrameworkElement)_window.Content).XamlRoot).Select(p=>p.Child).Where(p=>p is not null).Select(p=>Find<MenuFlyoutPresenter>(p!)).FirstOrDefault(p=>p is not null);
         Materials.Add(new{menuCase=theme+"/"+style,menuBackground=presenter?.Background?.GetType().Name,menuAlpha=WindowMaterialPalette.TryGetBrushColor(presenter?.Background,out var mc)?mc.A:(byte?)null,menuBackdrop=presenter?.SystemBackdrop?.GetType().Name,menuStyleSetters=presenter?.Style?.Setters.Count});
@@ -364,7 +364,7 @@ internal static partial class BackdropProbe
                 await CheckElevatedSurfaces(style,theme);
                 EnsureActiveMaterial();await Task.Delay(80);
                 if(Environment.GetEnvironmentVariable("OMNI_BACKDROP_QA_ONLY")=="1")continue;
-                var scroll=Find<ScrollViewer>(Control<Frame>("ContentFrame"))!;
+                var scroll=Find<ScrollViewer>(_window.ActiveWorkspacePage!)!;
                 for(var run=0;run<4;run++)
                 {
                     await Phase(theme+"/"+style+"/idle",run,()=>Task.Delay(600),false);
@@ -395,7 +395,7 @@ internal static partial class BackdropProbe
             Select("solid");await Task.Delay(25);Select("acrylic");preference.Invoke(null,new object?[]{false});
             Checks["reducedMotionAppliesLatestImmediately"]=(int)active.GetValue(null)! ==0&&_window.SystemBackdrop is not null;
             preference.Invoke(null,new object?[]{null});
-            _window.Vm.NavigateTo("settings");await Task.Delay(350);var settings=Control<Frame>("ContentFrame").Content;
+            _window.Vm.NavigateTo("settings");await Task.Delay(350);var settings=_window.ActiveWorkspacePage!;
             var combo=(ComboBox)settings.GetType().GetField("BackdropStyleCombo",Instance)!.GetValue(settings)!;
             Checks["fiveOrderedChoices"]=string.Join(",",combo.Items.Cast<ComboBoxItem>().Select(x=>x.Tag))=="auto,solid,acrylic,aero,halftone";
         }

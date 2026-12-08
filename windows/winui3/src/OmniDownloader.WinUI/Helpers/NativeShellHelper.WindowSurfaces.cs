@@ -294,11 +294,18 @@ public static partial class NativeShellHelper
             dictionary[key] = value;
     }
 
-    internal static void SyncWorkspaceTopFrostScrollObserver(Window window, Frame frame)
+    internal static void PrepareWorkspaceTopFrostForPageSwitch(Window window)
     {
         if (window.Content is not FrameworkElement root || !MainSurfaces.TryGetValue(root, out var state)) return;
         if (root.FindName("WorkspaceTopFrostHost") is not Border host) return;
-        var scroller = ResolveActiveScrollViewer(frame);
+        state.TopFrost.ObserveScroller(host, null);
+    }
+
+    internal static void SyncWorkspaceTopFrostScrollObserver(Window window, FrameworkElement? hostOrPage)
+    {
+        if (window.Content is not FrameworkElement root || !MainSurfaces.TryGetValue(root, out var state)) return;
+        if (root.FindName("WorkspaceTopFrostHost") is not Border host) return;
+        var scroller = ResolveActiveScrollViewer(hostOrPage);
         state.TopFrost.ObserveScroller(host, scroller);
     }
 
@@ -306,13 +313,27 @@ public static partial class NativeShellHelper
     internal static object EdgeFadeSnapshot(FrameworkElement root) => MainSurfaces.GetValue(root, _ => new MainWindowSurfaces()).TopFrost.Snapshot();
 #endif
 
-    private static ScrollViewer? ResolveActiveScrollViewer(Frame? frame)
+    private static ScrollViewer? ResolveActiveScrollViewer(FrameworkElement? hostOrPage)
     {
-        if (frame?.Content is Page page)
+        if (hostOrPage is Frame frame && frame.Content is Page framePage)
         {
-            return page.Content as ScrollViewer ?? FindVisualChild<ScrollViewer>(page);
+            return framePage.Content as ScrollViewer ?? FindVisualChild<ScrollViewer>(framePage);
         }
-        return frame is not null ? FindVisualChild<ScrollViewer>(frame) : null;
+        if (hostOrPage is Page directPage)
+        {
+            return directPage.Content as ScrollViewer ?? FindVisualChild<ScrollViewer>(directPage);
+        }
+        if (hostOrPage is Panel cacheHost)
+        {
+            foreach (var child in cacheHost.Children)
+            {
+                if (child is Page { Visibility: Visibility.Visible } activePage)
+                {
+                    return activePage.Content as ScrollViewer ?? FindVisualChild<ScrollViewer>(activePage);
+                }
+            }
+        }
+        return hostOrPage is not null ? FindVisualChild<ScrollViewer>(hostOrPage) : null;
     }
 
     private static T? FindVisualChild<T>(DependencyObject? root) where T : DependencyObject
@@ -340,7 +361,8 @@ public static partial class NativeShellHelper
         bool animate)
     {
         if (root.FindName("WorkspaceTopFrostHost") is not Border host) return;
-        var scroller = ResolveActiveScrollViewer(root.FindName("ContentFrame") as Frame);
+        var scroller = ResolveActiveScrollViewer(
+            root.FindName("PageCacheHost") as FrameworkElement ?? root.FindName("ContentFrame") as FrameworkElement);
         state.TopFrost.Apply(host, scroller, kind, dark, pureBlackDark, unifiedSurface, highContrast, isMinimalMode, animate);
     }
 

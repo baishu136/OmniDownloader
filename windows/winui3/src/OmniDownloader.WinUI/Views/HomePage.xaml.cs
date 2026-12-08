@@ -18,7 +18,7 @@ namespace OmniDownloader.WinUI.Views;
 /// <summary>
 /// 首页视图：链接解析、页内格式选择、图文网格多选、原生看图及内置浏览器辅助调起
 /// </summary>
-public sealed partial class HomePage : Page
+public sealed partial class HomePage : Page, ICachedWorkspacePage
 {
     public HomeViewModel Vm => AppServices.Current.MainVm.HomeVm;
 
@@ -52,6 +52,26 @@ public sealed partial class HomePage : Page
         }
 
         SyncRuleSelectorSelection();
+        if (Vm.CurrentVideoMetadata is not null) ShowVideoOptions(Vm.CurrentVideoMetadata);
+    }
+
+    public void OnCacheActivated(bool isFirstActivation)
+    {
+        if (isFirstActivation) return;
+        Vm.SyncCopyFileComponentState();
+        SyncRuleSelectorSelection();
+    }
+
+    public void OnNavigationSettled()
+    {
+        var lang = AppServices.Current.Loc.CurrentLanguage;
+        if (!string.Equals(_appliedLanguage, lang, StringComparison.Ordinal))
+        {
+            _appliedLanguage = lang;
+            Localized.RefreshTree(this);
+            try { Bindings.Update(); } catch { }
+            SyncRuleSelectorSelection();
+        }
         if (Vm.CurrentVideoMetadata is not null) ShowVideoOptions(Vm.CurrentVideoMetadata);
     }
 

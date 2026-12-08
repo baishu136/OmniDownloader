@@ -19,6 +19,9 @@ public static partial class NativeShellHelper
     private static readonly ConditionalWeakTable<ResourceDictionary, Dictionary<string, (bool Existed, object? Value)>> OriginalTransientResources = new();
     private static readonly ConditionalWeakTable<Microsoft.UI.Xaml.Controls.Primitives.FlyoutBase, FlyoutMaterialBinding> FlyoutBindings = new();
     private static readonly List<WeakReference<FlyoutMaterialBinding>> TrackedFlyouts = new();
+    private static readonly ConditionalWeakTable<ContentDialog, DialogMaterialBinding> DialogBindings = new();
+    private static readonly List<WeakReference<DialogMaterialBinding>> TrackedDialogs = new();
+    private static readonly ConditionalWeakTable<FrameworkElement, Dictionary<string, OmniPopupBackdropBrush>> RootDialogBrushes = new();
 
     public static void ConfigureFlyout(Microsoft.UI.Xaml.Controls.Primitives.FlyoutBase flyout)
         => FlyoutBindings.GetValue(flyout, value => new FlyoutMaterialBinding(value)).Refresh(false);
@@ -31,107 +34,236 @@ public static partial class NativeShellHelper
 
     internal static void ConfigureDialogSurface(ContentDialog dialog, Window? owner)
     {
-        if (GlassEnvironment.HighContrast || owner is null) return;
-        var dark = owner.Content is FrameworkElement { ActualTheme: ElementTheme.Dark };
-        var local = Services.AppServices.Current.LocalState.Current;
-        var pureBlack = local.UsePureBlackDarkMode;
-        var dividerInk = dark ? (byte)255 : (byte)0;
-        var dividerColor = Color.FromArgb(dark ? (byte)18 : (byte)16, dividerInk, dividerInk, dividerInk);
-
-        if (dialog is Controls.PlatformCatalogDialog catalogDialog)
+        if (owner is null) return;
+        var binding = DialogBindings.GetValue(dialog, d =>
         {
-            ConfigurePlatformCatalogDialogSurface(catalogDialog, owner, dark, pureBlack, local.UnifiedBackdropSurface, dividerColor);
-            return;
-        }
-
-        var smokeColor = Color.FromArgb(DialogSurfacePolicy.ResolveDefaultSmokeAlpha(dark, highContrast: false), 14, 16, 20);
-
-        // 统一轻量模态遮罩与一体化内容/底栏分隔线，消除原版弹窗厚重双层色块割裂感
-        dialog.Resources["ContentDialogSmokeFill"] = new Microsoft.UI.Xaml.Media.SolidColorBrush(smokeColor);
-        dialog.Resources["ContentDialogTopOverlay"] = new Microsoft.UI.Xaml.Media.SolidColorBrush(Microsoft.UI.Colors.Transparent);
-        dialog.Resources["ContentDialogSeparatorBorderBrush"] = new Microsoft.UI.Xaml.Media.SolidColorBrush(dividerColor);
-
-        if (!AppliedWindowBackdrops.TryGetValue(owner, out var state)) return;
-        if (state.Kind != EffectiveBackdropKind.Solid && !BackdropStyleLogic.IsCustom(state.Kind)) return;
-
-        var spec = MaterialPaletteSpec.Resolve(state.Kind, dark, pureBlack);
-        var color = WindowMaterialPalette.ToUiColor(spec.PopupSurface);
-        var borderColor = WindowMaterialPalette.ToUiColor(spec.PopupBorder);
-        // 弹窗可能在应用级动态字典更新前就已解析模板画刷，局部写入所属窗口的升阶弹出层色板以保持高可读性与材质协调
-        var brush = new Microsoft.UI.Xaml.Media.SolidColorBrush(color);
-        var borderBrush = new Microsoft.UI.Xaml.Media.SolidColorBrush(borderColor);
-        dialog.Resources["ContentDialogBackground"] = brush;
-        dialog.Resources["ContentDialogBorderBrush"] = borderBrush;
-        dialog.Resources["ContentDialogSeparatorBorderBrush"] = new Microsoft.UI.Xaml.Media.SolidColorBrush(WindowMaterialPalette.ToUiColor(spec.Divider));
-        dialog.Background = brush;
-        dialog.BorderBrush = borderBrush;
+            var item = new DialogMaterialBinding(d);
+            TrackedDialogs.RemoveAll(w => !w.TryGetTarget(out _));
+            TrackedDialogs.Add(new WeakReference<DialogMaterialBinding>(item));
+            return item;
+        });
+        binding.Apply(owner);
     }
 
-    private static void ConfigurePlatformCatalogDialogSurface(
-        Controls.PlatformCatalogDialog dialog,
-        Window owner,
-        bool dark,
-        bool pureBlack,
-        bool unifiedSurface,
-        Color dividerColor)
+    private sealed class DialogMaterialBinding
     {
-        var kind = AppliedWindowBackdrops.TryGetValue(owner, out var state)
-            ? state.Kind
-            : BackdropStyleLogic.ResolveEffectiveKind(
-                BackdropStyleLogic.NormalizeVisibleStyle(Services.AppServices.Current.LocalState.Current.BackdropStyle),
+        private readonly ContentDialog _dialog;
+        private Window? _owner;
+        private Microsoft.UI.Xaml.Media.Brush? _smokeBrush;
+        private Microsoft.UI.Xaml.Media.Brush? _surfaceBrush;
+        private Microsoft.UI.Xaml.Media.Brush? _borderBrush;
+        private Microsoft.UI.Xaml.Media.Brush? _transparentBrush;
+
+        public DialogMaterialBinding(ContentDialog dialog)
+        {
+            _dialog = dialog;
+            dialog.Loaded += OnLoaded;
+            dialog.Opened += OnOpened;
+            dialog.Closed += OnClosed;
+        }
+
+        public bool MatchesOwner(Window owner) => ReferenceEquals(_owner, owner);
+
+        public void Apply(Window owner)
+        {
+            _owner = owner;
+            if (GlassEnvironment.HighContrast)
+            {
+                _smokeBrush = null;
+                _surfaceBrush = null;
+                _borderBrush = null;
+                _transparentBrush = null;
+                return;
+            }
+
+            var dark = owner.Content is FrameworkElement { ActualTheme: ElementTheme.Dark };
+            var local = Services.AppServices.Current.LocalState.Current;
+            var pureBlack = local.UsePureBlackDarkMode;
+            var dividerInk = dark ? (byte)255 : (byte)0;
+            var dividerColor = Color.FromArgb(dark ? (byte)18 : (byte)16, dividerInk, dividerInk, dividerInk);
+
+            var kind = AppliedWindowBackdrops.TryGetValue(owner, out var state)
+                ? state.Kind
+                : BackdropStyleLogic.ResolveEffectiveKind(
+                    BackdropStyleLogic.NormalizeVisibleStyle(local.BackdropStyle),
+                    dark,
+                    pureBlack,
+                    IsMicaSupportedSafe(),
+                    IsAcrylicSupportedSafe());
+
+            ArgbColor? wallpaperTint = null;
+            if (kind is EffectiveBackdropKind.WallpaperMica or EffectiveBackdropKind.WallpaperMicaAlt)
+            {
+                var win10Color = DesktopWallpaperTintHelper.ResolveMicaSurfaceColor(dark, kind == EffectiveBackdropKind.WallpaperMicaAlt);
+                wallpaperTint = new ArgbColor(win10Color.A, win10Color.R, win10Color.G, win10Color.B);
+            }
+
+            var motionBlur = Motion.Enabled && Motion.QualityLevel != MotionQualityLevel.Off;
+            var isCatalog = _dialog is Controls.PlatformCatalogDialog;
+            var spec = DialogSurfacePolicy.ResolveDialogSurface(
+                kind,
                 dark,
                 pureBlack,
-                IsMicaSupportedSafe(),
-                IsAcrylicSupportedSafe());
+                local.UnifiedBackdropSurface,
+                GlassEnvironment.HighContrast,
+                GlassEnvironment.TransparencyEnabled,
+                motionBlur,
+                isLightDismissCatalog: isCatalog,
+                wallpaperTint: wallpaperTint);
 
-        ArgbColor? wallpaperTint = null;
-        if (kind is EffectiveBackdropKind.WallpaperMica or EffectiveBackdropKind.WallpaperMicaAlt)
-        {
-            var win10Color = DesktopWallpaperTintHelper.ResolveMicaSurfaceColor(dark, kind == EffectiveBackdropKind.WallpaperMicaAlt);
-            wallpaperTint = new ArgbColor(win10Color.A, win10Color.R, win10Color.G, win10Color.B);
+            var smokeBrush = new Microsoft.UI.Xaml.Media.SolidColorBrush(Color.FromArgb(spec.SmokeAlpha, 14, 16, 20));
+            var transparentBrush = new Microsoft.UI.Xaml.Media.SolidColorBrush(Microsoft.UI.Colors.Transparent);
+            var borderBrush = new Microsoft.UI.Xaml.Media.SolidColorBrush(WindowMaterialPalette.ToUiColor(spec.BorderColor));
+            var dividerBrush = new Microsoft.UI.Xaml.Media.SolidColorBrush(dividerColor);
+
+            Microsoft.UI.Xaml.Media.Brush surfaceBrush = _surfaceBrush is OmniPopupBackdropBrush existingBlur
+                ? existingBlur
+                : new OmniPopupBackdropBrush(
+                    useBlur: spec.BlurEnabled,
+                    blurRadiusDip: spec.BlurRadiusDip,
+                    tintColor: WindowMaterialPalette.ToUiColor(spec.TintColor),
+                    solidColor: WindowMaterialPalette.ToUiColor(spec.SolidColor));
+
+            if (surfaceBrush is OmniPopupBackdropBrush popupBlur)
+            {
+                popupBlur.Update(
+                    spec.BlurEnabled,
+                    spec.BlurRadiusDip,
+                    WindowMaterialPalette.ToUiColor(spec.TintColor),
+                    WindowMaterialPalette.ToUiColor(spec.SolidColor),
+                    animate: false);
+            }
+
+            _smokeBrush = smokeBrush;
+            _surfaceBrush = surfaceBrush;
+            _borderBrush = borderBrush;
+            _transparentBrush = transparentBrush;
+
+            ApplyDialogResourceInAllThemes(_dialog.Resources, "ContentDialogSmokeFill", smokeBrush);
+            ApplyDialogResourceInAllThemes(_dialog.Resources, "ContentDialogTopOverlay", transparentBrush);
+            ApplyDialogResourceInAllThemes(_dialog.Resources, "ContentDialogBackground", surfaceBrush);
+            ApplyDialogResourceInAllThemes(_dialog.Resources, "ContentDialogBorderBrush", borderBrush);
+            ApplyDialogResourceInAllThemes(_dialog.Resources, "ContentDialogCommandSpaceBackground", transparentBrush);
+            ApplyDialogResourceInAllThemes(_dialog.Resources, "ContentDialogSeparatorBorderBrush", dividerBrush);
+
+            _dialog.Background = surfaceBrush;
+            _dialog.BorderBrush = borderBrush;
+            SyncTemplateSurfaces();
         }
 
-        var motionBlur = Motion.Enabled && Motion.QualityLevel != MotionQualityLevel.Off;
-        var spec = DialogSurfacePolicy.ResolvePlatformCatalog(
-            kind,
-            dark,
-            pureBlack,
-            unifiedSurface,
-            GlassEnvironment.HighContrast,
-            GlassEnvironment.TransparencyEnabled,
-            motionBlur,
-            wallpaperTint);
+        private void OnLoaded(object sender, RoutedEventArgs e) => SyncTemplateSurfaces();
+        private void OnOpened(ContentDialog sender, ContentDialogOpenedEventArgs args) => SyncTemplateSurfaces();
 
-        // 减弱支持平台目录页背景遮罩，并同步覆盖 ThemeDictionaries 避免被默认主题资源压暗
-        var smokeBrush = new Microsoft.UI.Xaml.Media.SolidColorBrush(Color.FromArgb(spec.SmokeAlpha, 14, 16, 20));
-        var transparentBrush = new Microsoft.UI.Xaml.Media.SolidColorBrush(Microsoft.UI.Colors.Transparent);
-        var borderBrush = new Microsoft.UI.Xaml.Media.SolidColorBrush(WindowMaterialPalette.ToUiColor(spec.BorderColor));
-        var dividerBrush = new Microsoft.UI.Xaml.Media.SolidColorBrush(dividerColor);
-
-        Microsoft.UI.Xaml.Media.Brush surfaceBrush;
-        if (spec.BlurEnabled)
+        private void OnClosed(ContentDialog sender, ContentDialogClosedEventArgs args)
         {
-            surfaceBrush = new OmniPopupBackdropBrush(
-                useBlur: true,
-                blurRadiusDip: spec.BlurRadiusDip,
-                tintColor: WindowMaterialPalette.ToUiColor(spec.TintColor),
-                solidColor: WindowMaterialPalette.ToUiColor(spec.SolidColor));
-        }
-        else
-        {
-            surfaceBrush = new Microsoft.UI.Xaml.Media.SolidColorBrush(WindowMaterialPalette.ToUiColor(spec.SolidColor));
+            _dialog.Loaded -= OnLoaded;
+            _dialog.Opened -= OnOpened;
+            _dialog.Closed -= OnClosed;
+            _owner = null;
+            _smokeBrush = null;
+            _surfaceBrush = null;
+            _borderBrush = null;
+            _transparentBrush = null;
         }
 
-        ApplyDialogResourceInAllThemes(dialog.Resources, "ContentDialogSmokeFill", smokeBrush);
-        ApplyDialogResourceInAllThemes(dialog.Resources, "ContentDialogTopOverlay", transparentBrush);
-        ApplyDialogResourceInAllThemes(dialog.Resources, "ContentDialogBackground", surfaceBrush);
-        ApplyDialogResourceInAllThemes(dialog.Resources, "ContentDialogBorderBrush", borderBrush);
-        ApplyDialogResourceInAllThemes(dialog.Resources, "ContentDialogCommandSpaceBackground", transparentBrush);
-        ApplyDialogResourceInAllThemes(dialog.Resources, "ContentDialogSeparatorBorderBrush", dividerBrush);
+        private void SyncTemplateSurfaces()
+        {
+            if (_surfaceBrush is null || _transparentBrush is null) return;
+            try
+            {
+                _dialog.Background = _surfaceBrush;
+                if (_borderBrush is not null) _dialog.BorderBrush = _borderBrush;
 
-        dialog.Background = surfaceBrush;
-        dialog.BorderBrush = borderBrush;
-        dialog.ApplyPlatformCatalogSurfaceSpec(smokeBrush, surfaceBrush, borderBrush, transparentBrush);
+                // 唯一主体背景层：仅 BackgroundElement 承担表面模糊/纯色画刷，DialogSpace/CommandSpace/TopOverlay 一律置透明消除双层叠色
+                var bgBorder = FindTemplateElement<Border>(_dialog, "BackgroundElement");
+                if (bgBorder is not null)
+                {
+                    bgBorder.Background = _surfaceBrush;
+                    if (_borderBrush is not null) bgBorder.BorderBrush = _borderBrush;
+                }
+
+                if (FindTemplateElement<Panel>(_dialog, "DialogSpace") is { } dialogSpacePanel)
+                {
+                    dialogSpacePanel.Background = _transparentBrush;
+                }
+                else if (FindTemplateElement<Border>(_dialog, "DialogSpace") is { } dialogSpaceBorder)
+                {
+                    dialogSpaceBorder.Background = _transparentBrush;
+                }
+
+                if (FindTemplateElement<Border>(_dialog, "CommandSpace") is { } cmdBorder)
+                {
+                    cmdBorder.Background = _transparentBrush;
+                }
+                else if (FindTemplateElement<Panel>(_dialog, "CommandSpace") is { } cmdPanel)
+                {
+                    cmdPanel.Background = _transparentBrush;
+                }
+
+                if (FindTemplateElement<FrameworkElement>(_dialog, "ContentDialogTopOverlay") is { } topOverlay)
+                {
+                    switch (topOverlay)
+                    {
+                        case Border b: b.Background = _transparentBrush; break;
+                        case Panel p: p.Background = _transparentBrush; break;
+                        case Microsoft.UI.Xaml.Shapes.Shape s: s.Fill = _transparentBrush; break;
+                    }
+                }
+
+                if (_smokeBrush is not null)
+                {
+                    foreach (var candidateName in new[] { "SmokeLayerBackground", "LayoutRoot" })
+                    {
+                        if (FindTemplateElement<FrameworkElement>(_dialog, candidateName) is { } smokeEl &&
+                            !ReferenceEquals(smokeEl, bgBorder))
+                        {
+                            if (candidateName == "LayoutRoot" && bgBorder is not null && IsDescendant(bgBorder, smokeEl))
+                            {
+                                continue;
+                            }
+                            if (smokeEl is Border smokeBorder && !ReferenceEquals(smokeBorder.Background, _surfaceBrush))
+                            {
+                                smokeBorder.Background = _smokeBrush;
+                            }
+                            else if (smokeEl is Microsoft.UI.Xaml.Shapes.Shape smokeShape)
+                            {
+                                smokeShape.Fill = _smokeBrush;
+                            }
+                            else if (smokeEl is Panel smokePanel && !ReferenceEquals(smokePanel.Background, _surfaceBrush))
+                            {
+                                smokePanel.Background = _smokeBrush;
+                            }
+                        }
+                    }
+                }
+            }
+            catch { }
+        }
+
+        private static bool IsDescendant(DependencyObject ancestor, DependencyObject node)
+        {
+            for (var p = Microsoft.UI.Xaml.Media.VisualTreeHelper.GetParent(node); p is not null; p = Microsoft.UI.Xaml.Media.VisualTreeHelper.GetParent(p))
+            {
+                if (ReferenceEquals(p, ancestor)) return true;
+            }
+            return false;
+        }
+
+        private static T? FindTemplateElement<T>(DependencyObject? root, string targetName) where T : FrameworkElement
+        {
+            if (root is null) return null;
+            var count = Microsoft.UI.Xaml.Media.VisualTreeHelper.GetChildrenCount(root);
+            for (var i = 0; i < count; i++)
+            {
+                var child = Microsoft.UI.Xaml.Media.VisualTreeHelper.GetChild(root, i);
+                if (child is T match && string.Equals(match.Name, targetName, StringComparison.Ordinal))
+                {
+                    return match;
+                }
+                if (FindTemplateElement<T>(child, targetName) is { } nested) return nested;
+            }
+            return null;
+        }
     }
 
     private static void ApplyDialogResourceInAllThemes(ResourceDictionary resources, string key, object value)
@@ -173,7 +305,7 @@ public static partial class NativeShellHelper
         private readonly Style? _original;
         private Style? _style;
         private Microsoft.UI.Xaml.Media.Brush? _currentBrush;
-        private Microsoft.UI.Xaml.Media.SolidColorBrush? _fallbackBrush;
+        private OmniPopupBackdropBrush? _fallbackPopupBrush;
         public FlyoutMaterialBinding(Microsoft.UI.Xaml.Controls.Primitives.FlyoutBase flyout)
         {
             _flyout = flyout;
@@ -183,35 +315,70 @@ public static partial class NativeShellHelper
         }
         public void Refresh(bool animate)
         {
-            var owner = WindowMaterialPalette.Get(_flyout.Target?.XamlRoot?.Content as FrameworkElement);
-            var kind = owner?.Kind ?? EffectiveBackdropKind.NativeOriginal;
-            var dark = owner?.Dark ?? false;
-            var custom = kind == EffectiveBackdropKind.Solid || BackdropStyleLogic.IsCustom(kind);
-            if (!custom || GlassEnvironment.HighContrast)
+            if (GlassEnvironment.HighContrast)
             {
                 if (_flyout is MenuFlyout nativeMenu) nativeMenu.MenuFlyoutPresenterStyle = _original;
                 else if (_flyout is Flyout nativeFlyout) nativeFlyout.FlyoutPresenterStyle = _original;
                 return;
             }
 
+            var root = _flyout.Target?.XamlRoot?.Content as FrameworkElement
+                       ?? _flyout.XamlRoot?.Content as FrameworkElement;
+            var owner = WindowMaterialPalette.Get(root);
+            var dark = owner?.Dark ?? (root?.ActualTheme == ElementTheme.Dark);
+            var local = Services.AppServices.Current.LocalState.Current;
+            var kind = owner?.Kind ?? BackdropStyleLogic.ResolveEffectiveKind(
+                BackdropStyleLogic.NormalizeVisibleStyle(local.BackdropStyle),
+                dark,
+                local.UsePureBlackDarkMode,
+                IsMicaSupportedSafe(),
+                IsAcrylicSupportedSafe());
+
             var targetType = _flyout is MenuFlyout ? typeof(MenuFlyoutPresenter) : typeof(FlyoutPresenter);
             var baseStyle = _original ?? (Application.Current?.Resources.TryGetValue(targetType, out var implicitObj) == true ? implicitObj as Style : null);
+            var brushKey = _flyout is MenuFlyout ? "MenuFlyoutPresenterBackground" : "FlyoutPresenterBackground";
             var ownerPopupBrush = _flyout.Target is FrameworkElement anchor
-                ? WindowMaterialPalette.ResolveThemeBrush(anchor, _flyout is MenuFlyout ? "MenuFlyoutPresenterBackground" : "FlyoutPresenterBackground")
-                : null;
+                ? WindowMaterialPalette.ResolveThemeBrush(anchor, brushKey)
+                : (root is not null ? WindowMaterialPalette.ResolveThemeBrush(root, brushKey) : null);
 
             Microsoft.UI.Xaml.Media.Brush targetBrush;
-            if (ownerPopupBrush is not null)
+            if (ownerPopupBrush is OmniPopupBackdropBrush syncedPopupBrush)
             {
-                targetBrush = ownerPopupBrush;
+                // 优先直接复用当前窗口材质词典的实时 OmniPopupBackdropBrush，避免与 WindowMaterialPalette.ApplyPopupSurface 冲突
+                targetBrush = syncedPopupBrush;
             }
             else
             {
-                _fallbackBrush ??= new Microsoft.UI.Xaml.Media.SolidColorBrush();
-                var pureBlack = Services.AppServices.Current.LocalState.Current.UsePureBlackDarkMode;
-                var spec = MaterialPaletteSpec.Resolve(kind, dark, pureBlack);
-                Motion.AnimateColor(_fallbackBrush, WindowMaterialPalette.ToUiColor(spec.PopupSurface), animate, MotionProfile.BackdropSurface);
-                targetBrush = _fallbackBrush;
+                var pureBlack = local.UsePureBlackDarkMode;
+                ArgbColor? wallpaperTint = null;
+                if (kind is EffectiveBackdropKind.WallpaperMica or EffectiveBackdropKind.WallpaperMicaAlt)
+                {
+                    var win10Color = DesktopWallpaperTintHelper.ResolveMicaSurfaceColor(dark, kind == EffectiveBackdropKind.WallpaperMicaAlt);
+                    wallpaperTint = new ArgbColor(win10Color.A, win10Color.R, win10Color.G, win10Color.B);
+                }
+                var blurSpec = PopupBlurPolicy.Resolve(
+                    kind,
+                    dark: dark,
+                    pureBlackDark: dark && pureBlack,
+                    highContrast: false,
+                    transparencyEnabled: GlassEnvironment.FallbackReason is null,
+                    motionEnabled: Motion.Enabled && Motion.QualityLevel != MotionQualityLevel.Off,
+                    adaptedSolidFallback: ownerPopupBrush is Microsoft.UI.Xaml.Media.SolidColorBrush sb
+                        ? new ArgbColor(sb.Color.A, sb.Color.R, sb.Color.G, sb.Color.B)
+                        : null,
+                    unifiedSurface: local.UnifiedBackdropSurface,
+                    wallpaperTint: wallpaperTint);
+                var tintUi = WindowMaterialPalette.ToUiColor(blurSpec.TintColor);
+                var solidUi = WindowMaterialPalette.ToUiColor(blurSpec.SolidFallbackColor);
+                if (_fallbackPopupBrush is null)
+                {
+                    _fallbackPopupBrush = new OmniPopupBackdropBrush(blurSpec.BlurEnabled, blurSpec.BlurRadiusDip, tintUi, solidUi);
+                }
+                else
+                {
+                    _fallbackPopupBrush.Update(blurSpec.BlurEnabled, blurSpec.BlurRadiusDip, tintUi, solidUi, animate);
+                }
+                targetBrush = _fallbackPopupBrush;
             }
 
             if (_style is null || !ReferenceEquals(_currentBrush, targetBrush))
@@ -238,6 +405,10 @@ public static partial class NativeShellHelper
         // Solid stays opaque; custom glass stays light. Default and accessibility
         // modes restore the original native resources.
         var activeThemeKey = isDark ? "Default" : "Light";
+        var rootDialogBrushes = RootDialogBrushes.GetValue(root, _ => new Dictionary<string, OmniPopupBackdropBrush>(StringComparer.Ordinal));
+        var unifiedSurface = Services.AppServices.Current.LocalState.Current.UnifiedBackdropSurface;
+        var motionBlur = Motion.Enabled && Motion.QualityLevel != MotionQualityLevel.Off;
+
         foreach (var theme in new[] { "Light", "Default" })
         {
             if (!resources.ThemeDictionaries.TryGetValue(theme, out var value) || value is not ResourceDictionary dict) continue;
@@ -275,15 +446,79 @@ public static partial class NativeShellHelper
                     {
                         Motion.AnimateColor(brush, targetColor, animateSlot, MotionProfile.BackdropSurface);
                     }
+                    else
+                    {
+                        dict[key] = new Microsoft.UI.Xaml.Media.SolidColorBrush(targetColor);
+                    }
                 }
             }
 
             ApplyOrRestoreKeys(popupBgKeys, color);
-            ApplyOrRestoreKeys(new[] { "ContentDialogBackground" }, WindowMaterialPalette.ToUiColor(spec.PopupSurface));
-            ApplyOrRestoreKeys(new[] { "ContentDialogTopOverlay" }, Microsoft.UI.Colors.Transparent);
+            ApplyOrRestoreKeys(new[] { "ContentDialogTopOverlay", "ContentDialogCommandSpaceBackground" }, Microsoft.UI.Colors.Transparent);
             ApplyOrRestoreKeys(new[] { "ContentDialogSeparatorBorderBrush" }, WindowMaterialPalette.ToUiColor(spec.Divider));
-            ApplyOrRestoreKeys(new[] { "ContentDialogSmokeFill" }, Color.FromArgb(dark ? (byte)96 : (byte)60, 14, 16, 20));
+            ApplyOrRestoreKeys(new[] { "ContentDialogSmokeFill" }, Color.FromArgb(DialogSurfacePolicy.ResolveDefaultSmokeAlpha(dark, GlassEnvironment.HighContrast), 14, 16, 20));
             ApplyOrRestoreKeys(popupBorderKeys, borderColor);
+
+            // 同步主题词典中的 ContentDialogBackground 为与窗口材质对齐的动态模糊画刷，杜绝被固态画刷覆盖
+            const string dialogBgKey = "ContentDialogBackground";
+            if (GlassEnvironment.HighContrast)
+            {
+                if (originals.Remove(dialogBgKey, out var oldDialogBg))
+                {
+                    if (oldDialogBg.Existed) dict[dialogBgKey] = oldDialogBg.Value!;
+                    else dict.Remove(dialogBgKey);
+                }
+            }
+            else
+            {
+                ArgbColor? themeWallpaperTint = null;
+                if (kind is EffectiveBackdropKind.WallpaperMica or EffectiveBackdropKind.WallpaperMicaAlt)
+                {
+                    var win10Color = DesktopWallpaperTintHelper.ResolveMicaSurfaceColor(dark, kind == EffectiveBackdropKind.WallpaperMicaAlt);
+                    themeWallpaperTint = new ArgbColor(win10Color.A, win10Color.R, win10Color.G, win10Color.B);
+                }
+                var dialogSpec = DialogSurfacePolicy.ResolveDialogSurface(
+                    kind,
+                    dark,
+                    dark && pureBlackDark,
+                    unifiedSurface,
+                    highContrast: false,
+                    GlassEnvironment.TransparencyEnabled,
+                    motionBlur,
+                    isLightDismissCatalog: false,
+                    wallpaperTint: themeWallpaperTint);
+                var tintUi = WindowMaterialPalette.ToUiColor(dialogSpec.TintColor);
+                var solidUi = WindowMaterialPalette.ToUiColor(dialogSpec.SolidColor);
+                if (!originals.ContainsKey(dialogBgKey))
+                {
+                    var exists = dict.Keys.Contains(dialogBgKey);
+                    originals[dialogBgKey] = (exists, exists ? dict[dialogBgKey] : null);
+                }
+                if (!rootDialogBrushes.TryGetValue(theme, out var dialogBrush))
+                {
+                    dialogBrush = new OmniPopupBackdropBrush(dialogSpec.BlurEnabled, dialogSpec.BlurRadiusDip, tintUi, solidUi);
+                    rootDialogBrushes[theme] = dialogBrush;
+                }
+                else
+                {
+                    dialogBrush.Update(dialogSpec.BlurEnabled, dialogSpec.BlurRadiusDip, tintUi, solidUi, animateSlot);
+                }
+                dict[dialogBgKey] = dialogBrush;
+            }
+        }
+
+        // 若主窗口当前正展示任意 ContentDialog，切换背景/主题时同步更新其遮罩、模糊、Tint 与单层模板
+        TrackedDialogs.RemoveAll(weak => !weak.TryGetTarget(out _));
+        var ownerWindow = root == Services.AppServices.Current.MainWindow?.Content ? Services.AppServices.Current.MainWindow : null;
+        if (ownerWindow is not null)
+        {
+            foreach (var weak in TrackedDialogs)
+            {
+                if (weak.TryGetTarget(out var dBinding) && dBinding.MatchesOwner(ownerWindow))
+                {
+                    dBinding.Apply(ownerWindow);
+                }
+            }
         }
     }
 

@@ -16,7 +16,7 @@ namespace OmniDownloader.WinUI.Views;
 /// <summary>
 /// 下载任务管理视图
 /// </summary>
-public sealed partial class TasksPage : Page
+public sealed partial class TasksPage : Page, ICachedWorkspacePage
 {
     public TasksViewModel Vm => AppServices.Current.MainVm.TasksVm;
 
@@ -133,6 +133,36 @@ public sealed partial class TasksPage : Page
             AppServices.Current.Loc.LanguageChanged -= OnLanguageChanged;
             Vm.PropertyChanged -= OnVmPropertyChanged;
         };
+    }
+
+    public void OnCacheActivated(bool isFirstActivation)
+    {
+        if (isFirstActivation) return;
+        Vm.SyncCopyFileComponentState();
+    }
+
+    public void OnNavigationSettled()
+    {
+        var lang = AppServices.Current.Loc.CurrentLanguage;
+        var langChanged = !string.Equals(_appliedLanguage, lang, StringComparison.Ordinal);
+        if (langChanged)
+        {
+            _appliedLanguage = lang;
+            Localized.RefreshTree(this);
+            try { Bindings.Update(); } catch { }
+        }
+        var visibilityState = (Vm.CanShowMultiSelectToggle, Vm.IsCopyFileComponentEnabled);
+        if (langChanged || visibilityState != _lastHeaderVisibilityState)
+        {
+            _lastHeaderVisibilityState = visibilityState;
+            if (langChanged)
+            {
+                _filterMinWidth = 0;
+                _lastFilterReserveSignature = string.Empty;
+            }
+            InvalidateHeaderMeasurements();
+            RequestHeaderLayout();
+        }
     }
 
     private void OnLanguageChanged(object? sender, string e)

@@ -12,7 +12,7 @@ namespace OmniDownloader.WinUI.Views;
 /// <summary>
 /// 分层设置视图：一级概览 + 六大二级设置子页（基于 BreadcrumbBar 面包屑导航）
 /// </summary>
-public sealed partial class SettingsPage : Page
+public sealed partial class SettingsPage : Page, ICachedWorkspacePage
 {
     private static readonly Dictionary<string, string> CategoryNames = new()
     {
@@ -72,7 +72,7 @@ public sealed partial class SettingsPage : Page
         }
         else if (_syncedOnInit)
         {
-            // 构造已完成首帧同步，避免导航 Loaded 重复刷新整页下拉框与面板显隐
+            // 构造已完成首帧同步，避免首次挂载 Loaded 重复刷新整页下拉框与面板显隐
             _syncedOnInit = false;
         }
         else
@@ -81,20 +81,36 @@ public sealed partial class SettingsPage : Page
             UpdateBreadcrumb();
             UpdateSubpageVisibility();
         }
+    }
 
-        if (Vm.CurrentCategory == "accounts" || Vm.CurrentCategory == "engine")
+    public void OnCacheActivated(bool isFirstActivation)
+    {
+        UpdateSubpageVisibility();
+        UpdateBreadcrumb();
+        if (!isFirstActivation)
         {
-            var epoch = AppServices.Current.MainVm.RouteEpoch;
-            var cat = Vm.CurrentCategory;
-            DispatcherQueue?.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Normal, () =>
-            {
-                if (!IsLoaded || !AppServices.Current.MainVm.IsRouteCurrent(epoch, "settings") || !string.Equals(Vm.CurrentCategory, cat, StringComparison.Ordinal))
-                {
-                    return;
-                }
-                if (cat == "accounts") _ = Vm.EnsureAccountsDataLoadedAsync();
-                else if (cat == "engine") _ = Vm.EnsureEngineDiagnosticsLoadedAsync();
-            });
+            SyncCombosFromVm();
+        }
+    }
+
+    public void OnNavigationSettled()
+    {
+        var lang = AppServices.Current.Loc.CurrentLanguage;
+        if (!string.Equals(_appliedLanguage, lang, StringComparison.Ordinal))
+        {
+            _appliedLanguage = lang;
+            Localized.RefreshTree(this);
+            SyncCombosFromVm(refreshLocalizedSelection: true);
+            UpdateBreadcrumb();
+            UpdateSubpageVisibility();
+            try { Bindings.Update(); } catch { }
+        }
+
+        var cat = Vm.CurrentCategory;
+        if (IsLoaded && AppServices.Current.MainVm.IsRouteCurrent(AppServices.Current.MainVm.RouteEpoch, "settings"))
+        {
+            if (cat == "accounts") _ = Vm.EnsureAccountsDataLoadedAsync();
+            else if (cat == "engine") _ = Vm.EnsureEngineDiagnosticsLoadedAsync();
         }
     }
 

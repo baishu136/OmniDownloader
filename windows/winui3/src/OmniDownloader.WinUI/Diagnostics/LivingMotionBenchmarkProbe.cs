@@ -129,8 +129,7 @@ internal static class LivingMotionBenchmarkProbe
                     _window.Vm.NavigateTo("home");
                     await Task.Delay(520);
 
-                    var frame = FindDescendant<Frame>(root, f => f.Name == "ContentFrame");
-                    var urlBox = frame?.Content is DependencyObject pageObj
+                    var urlBox = _window.ActiveWorkspacePage is DependencyObject pageObj
                         ? FindDescendant<TextBox>(pageObj, t => t.Name == "UrlInputBox")
                         : null;
                     Checks[$"input-found-{theme}-{backdrop}"] = urlBox is not null && urlBox.IsLoaded;
@@ -204,8 +203,7 @@ internal static class LivingMotionBenchmarkProbe
                     _window.Vm.NavigateTo("tasks");
                     await Task.Delay(560);
 
-                    var frame = FindDescendant<Frame>(root, f => f.Name == "ContentFrame");
-                    var tasksPage = frame?.Content as TasksPage;
+                    var tasksPage = _window.ActiveWorkspacePage as TasksPage;
                     var repeater = tasksPage?.ProbeRepeater;
                     Checks[$"tasks-ready-{theme}-{backdrop}"] = repeater is not null;
                     if (repeater is null) continue;
@@ -305,8 +303,7 @@ internal static class LivingMotionBenchmarkProbe
                     _window.Vm.NavigateTo("tasks");
                     await Task.Delay(320);
 
-                    var frame = FindDescendant<Frame>(root, f => f.Name == "ContentFrame");
-                    var repeater = (frame?.Content as TasksPage)?.ProbeRepeater;
+                    var repeater = (_window.ActiveWorkspacePage as TasksPage)?.ProbeRepeater;
                     var card = repeater?.TryGetElement(1) as Border;
                     var btn = card is not null ? FindDescendant<Button>(card, b => b.Content is SemanticTrashIcon) : null;
                     var overlay = repeater is not null ? LinkedMotionCoordinator.ResolveOverlayHost(repeater) : null;
@@ -483,9 +480,8 @@ internal static class LivingMotionBenchmarkProbe
         }
         await Task.Delay(540);
         for (var w = 0; w < 15 && Motion.ActiveAnimationCount > 0; w++) await Task.Delay(25);
-        var frame = FindDescendant<Frame>(root, f => f.Name == "ContentFrame");
         var outgoing = FindDescendant<ContentPresenter>(root, p => p.Name == "OutgoingPageHost");
-        var isSettings = frame?.Content is Views.SettingsPage;
+        var isSettings = _window.ActiveWorkspacePage is Views.SettingsPage;
         var outCollapsed = outgoing?.Visibility == Visibility.Collapsed;
         var activeAfterNav = Motion.ActiveAnimationCount;
         Checks["s8-nav-105-cycles-clean"] = isSettings && outCollapsed && activeAfterNav == 0;
@@ -550,7 +546,7 @@ internal static class LivingMotionBenchmarkProbe
         {
             navCycles = navTimes.Count,
             navP50Ms = nav50, navP95Ms = nav95, navP99Ms = navMax > 0 ? nav99 : 0, navMaxMs = navMax,
-            navFinalPage = frame?.Content?.GetType().Name,
+            navFinalPage = _window.ActiveWorkspacePage?.GetType().Name,
             navFinalOutCollapsed = outCollapsed,
             navFinalActiveAnimations = activeAfterNav,
             menuCycles = menuTimes.Count,
@@ -576,8 +572,7 @@ internal static class LivingMotionBenchmarkProbe
             _window.Vm.NavigateTo("rules");
             await Task.Delay(540);
 
-            var frame = FindDescendant<Frame>(root, f => f.Name == "ContentFrame");
-            var rulesPage = frame?.Content as RulesPage;
+            var rulesPage = _window.ActiveWorkspacePage as RulesPage;
             var ts = rulesPage is not null ? FindDescendant<ToggleSwitch>(rulesPage) : null;
             var cb = rulesPage is not null ? FindDescendant<CheckBox>(rulesPage) : null;
             Checks[$"s6-rules-controls-ready-{theme}"] = ts is not null && cb is not null;
@@ -609,7 +604,7 @@ internal static class LivingMotionBenchmarkProbe
             // 2) Settings 滑块 Slider 局部光感 + RadioButton 内点收缩/舒展（注入临时测试面板于 Settings 展示验证并清理）
             _window.Vm.NavigateTo("settings");
             await Task.Delay(540);
-            var settingsPage = frame?.Content as SettingsPage;
+            var settingsPage = _window.ActiveWorkspacePage as SettingsPage;
             var sc = settingsPage is not null ? FindDescendant<StackPanel>(settingsPage, s => s.Name == "PanelRoot") : null;
             if (sc is not null)
             {
@@ -642,7 +637,7 @@ internal static class LivingMotionBenchmarkProbe
             SeedSampleTasks($"s6-{theme}");
             _window.Vm.NavigateTo("tasks");
             await Task.Delay(520);
-            var tasksPage = frame?.Content as TasksPage;
+            var tasksPage = _window.ActiveWorkspacePage as TasksPage;
             var tasksFilter = tasksPage is not null ? FindDescendant<SelectorBar>(tasksPage, sb => sb.Name == "TaskFilterBar") : null;
             if (tasksFilter is not null && tasksFilter.Items.Count >= 3)
             {
@@ -653,7 +648,7 @@ internal static class LivingMotionBenchmarkProbe
 
             _window.Vm.NavigateTo("home");
             await Task.Delay(520);
-            var homePage = frame?.Content as HomePage;
+            var homePage = _window.ActiveWorkspacePage as HomePage;
             var urlBox = homePage is not null ? FindDescendant<TextBox>(homePage, tb => tb.Name == "UrlInputBox") : null;
             if (urlBox is not null)
             {
@@ -676,8 +671,7 @@ internal static class LivingMotionBenchmarkProbe
             _window.Vm.NavigateTo("home");
             await Task.Delay(540);
 
-            var frame = FindDescendant<Frame>(root, f => f.Name == "ContentFrame");
-            var homePage = frame?.Content as HomePage;
+            var homePage = _window.ActiveWorkspacePage as HomePage;
             var pasteBtn = homePage is not null ? FindDescendant<Button>(homePage, b => b.Name == "InlinePasteClearBtn") : null;
             var pasteIcon = pasteBtn is not null ? FindDescendant<SemanticInlineInputActionIcon>(pasteBtn) : null;
             var analyzeBtn = homePage is not null ? FindDescendant<Button>(homePage, b => b.Name == "AnalyzeActionBtn") : null;
@@ -699,7 +693,7 @@ internal static class LivingMotionBenchmarkProbe
             // 验证任务页与功能语义按钮（复制对勾 + 保留的用户 PNG 按钮语义反馈 + 垃圾桶/多选/打开文件夹）
             _window.Vm.NavigateTo("tasks");
             await Task.Delay(540);
-            var tasksPage = frame?.Content as TasksPage;
+            var tasksPage = _window.ActiveWorkspacePage as TasksPage;
             var copyIcon = tasksPage is not null ? FindDescendant<SemanticCopyIcon>(tasksPage) : null;
             var folderIcon = tasksPage is not null ? FindDescendant<SemanticFolderIcon>(tasksPage) : null;
             var multiIcon = tasksPage is not null ? FindDescendant<SemanticMultiSelectIcon>(tasksPage) : null;
@@ -723,7 +717,7 @@ internal static class LivingMotionBenchmarkProbe
             // 验证规则页保存/排序/筛选/播放暂停连贯形变图标
             _window.Vm.NavigateTo("rules");
             await Task.Delay(540);
-            var rulesPage = frame?.Content as RulesPage;
+            var rulesPage = _window.ActiveWorkspacePage as RulesPage;
             var saveIcon = rulesPage is not null ? FindDescendant<SemanticSaveIcon>(rulesPage) : null;
             var addIcon = rulesPage is not null ? FindDescendant<SemanticPlusAddIcon>(rulesPage) : null;
             var jsonIcon = rulesPage is not null ? FindDescendant<SemanticCodeJsonIcon>(rulesPage) : null;
@@ -752,11 +746,10 @@ internal static class LivingMotionBenchmarkProbe
             _window.Vm.NavigateTo("home");
             await Task.Delay(540);
 
-            var frame = FindDescendant<Frame>(root, f => f.Name == "ContentFrame");
-            var ruleCombo = frame?.Content is DependencyObject pageObj
+            var ruleCombo = _window.ActiveWorkspacePage is DependencyObject pageObj
                 ? FindDescendant<ComboBox>(pageObj, c => c.Name == "HomeRuleSelectorCombo")
                 : null;
-            var analyzeBtn = frame?.Content is DependencyObject p2
+            var analyzeBtn = _window.ActiveWorkspacePage is DependencyObject p2
                 ? FindDescendant<Button>(p2, b => b.Name == "AnalyzeActionBtn")
                 : null;
             Checks[$"s4-anchors-ready-{theme}"] = ruleCombo is not null && analyzeBtn is not null;
@@ -829,11 +822,11 @@ internal static class LivingMotionBenchmarkProbe
             var navTasks = nav is not null ? FindDescendant<NavigationViewItem>(nav, i => i.Name == "NavTasks") : null;
             var pill = FindDescendant<Border>(root, b => b.Name == "NavSelectionPill");
             var outgoingHost = FindDescendant<ContentPresenter>(root, p => p.Name == "OutgoingPageHost");
-            var frame = FindDescendant<Frame>(root, f => f.Name == "ContentFrame");
+            var pageHost = FindDescendant<Grid>(root, g => g.Name == "PageCacheHost");
 
             Checks[$"s3-nav-ready-{theme}-{backdrop}"] =
-                navHome is not null && navBatch is not null && navTasks is not null && pill is not null && outgoingHost is not null && frame is not null;
-            if (navBatch is null || navTasks is null || pill is null || frame is null) continue;
+                navHome is not null && navBatch is not null && navTasks is not null && pill is not null && outgoingHost is not null && pageHost is not null;
+            if (navBatch is null || navTasks is null || pill is null || pageHost is null) continue;
 
             // 先静默预热缓存各页一次再切回 home，确保后续测量严格反映纯过渡时长与双端点中段拉伸（不受初次 XAML JIT 冷启干扰）
             _window.Vm.NavigateTo("batch"); await Task.Delay(550);
@@ -894,7 +887,7 @@ internal static class LivingMotionBenchmarkProbe
                 await Task.Delay(25);
             }
             await Task.Delay(580);
-            var finalHomeVis = Microsoft.UI.Xaml.Hosting.ElementCompositionPreview.GetElementVisual((UIElement)frame.Content);
+            var finalHomeVis = Microsoft.UI.Xaml.Hosting.ElementCompositionPreview.GetElementVisual((UIElement)_window.ActiveWorkspacePage!);
             Checks[$"s3-rapid-burst-clean-{theme}-{backdrop}"] =
                 finalHomeVis.Opacity >= 0.99f &&
                 (outgoingHost?.Visibility == Visibility.Collapsed) &&

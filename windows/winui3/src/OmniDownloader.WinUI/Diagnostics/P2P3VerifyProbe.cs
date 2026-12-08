@@ -34,22 +34,37 @@ internal static class P2P3VerifyProbe
                 await Task.Delay(300);
 
                 var root = (FrameworkElement)w.Content;
-                var frame = (Frame)root.FindName("ContentFrame");
+                var pageHost = (Grid)root.FindName("PageCacheHost");
 
-                // 1. P2-11: Nav switch + simultaneous same-row layout update should align without canceling animation
+                // 1. Task 1 & P2-11: 纯合成器跨行弹性位移与纵向拉伸 + 零 XAML TransformGroup + 零残留副本
                 w.Vm.NavigateTo("home");
                 await Task.Delay(250);
+                var pill = (Border)root.FindName("NavSelectionPill");
+                var pillCanvas = (Canvas)root.FindName("NavIndicatorCanvas");
+                var pillVisual = ElementCompositionPreview.GetElementVisual(pill);
+                checks["task1-no-xaml-rendertransform"] = pill.RenderTransform is not Microsoft.UI.Xaml.Media.TransformGroup && Math.Abs(pill.Opacity - 1.0) < 0.01;
+
                 w.Vm.NavigateTo("settings");
-                await Task.Delay(15); // mid-flight during 140ms pill expansion
+                await Task.Delay(24); // 中段抽样（检验合成层 Scale 与 Translation 控制器同时在跑，且仍只有 1 个指示条）
+                var midScaleCtl = pillVisual.TryGetAnimationController("Scale");
+                var midTransCtl = pillVisual.TryGetAnimationController("Translation");
+                var midChildrenCount = pillCanvas.Children.Count;
+                await CaptureProbeShotAsync(outputPath, w, "pill-mid-travel");
                 typeof(MainWindow).GetMethod("ScheduleNavPillUpdate", Flags)!.Invoke(w, new object[] { false });
-                await Task.Delay(350);
+                await Task.Delay(360);
+                var endScale = pillVisual.Scale;
+                var endChildrenCount = pillCanvas.Children.Count;
                 var trace = WindowMaterialTrace.SnapshotRecentEntries();
                 checks["p2-11-trace-ring-active"] = trace.Length > 0 && trace.Any(x => x.Contains("op=nav-intended")) && trace.Any(x => x.Contains("op=nav-committed"));
                 checks["p2-11-no-pill-align-kill"] = trace.Any(x => x.Contains("mode=animate")) && !trace.Any(x => x.Contains("key=settings") && x.Contains("mode=settle") && !x.Contains("anim=False"));
+                checks["task1-elastic-controllers-active"] = midScaleCtl is not null && midTransCtl is not null;
+                checks["task1-single-pill-no-ghosts"] = midChildrenCount == 1 && endChildrenCount == 1;
+                checks["task1-pill-settled-scale-one"] = endScale == System.Numerics.Vector3.One && pillVisual.Opacity >= 0.99f;
+                details["navPill"] = new { hasMidScaleCtl = midScaleCtl is not null, hasMidTransCtl = midTransCtl is not null, endScale = $"{endScale.X:F2},{endScale.Y:F2}", midChildrenCount, endChildrenCount };
                 details["navTraceTail"] = trace.Where(x => x.Contains("pill-anchored") || x.Contains("nav-")).TakeLast(12).ToArray();
 
-                // 2. P2-12: Verify formal ComboBox blur + visibility across Acrylic Dark/Light, Aero Dark, Solid Dark, and Motion Off
-                async Task VerifyComboCase(string label, string theme, string style, bool? motionOverride, bool expectBlur, float expectedRadius)
+                // 2. Task 2 & P2-12: 真实 ComboBox 与 MenuFlyout 完整展开动效 + 对齐主窗口材质模糊参数
+                async Task VerifyComboAndFlyoutCase(string label, string theme, string style, bool? motionOverride, bool expectBlur, float expectedRadius)
                 {
                     var st = AppServices.Current.LocalState.Current;
                     st.Theme = theme;
@@ -57,22 +72,26 @@ internal static class P2P3VerifyProbe
                     Motion.SetDiagnosticPreference(motionOverride);
                     typeof(MainWindow).GetMethod("ApplyCurrentTheme", Flags)!.Invoke(w, null);
                     w.Vm.NavigateTo("home");
-                    await Task.Delay(280);
+                    await Task.Delay(320);
 
-                    var home = (FrameworkElement)frame.Content;
-                    var combo = FindDescendant<ComboBox>(home, c => c.Name == "HomeQuickRuleCombo")
+                    var home = (FrameworkElement)w.ActiveWorkspacePage!;
+                    var combo = FindDescendant<ComboBox>(home, c => c.Name == "HomeRuleSelectorCombo")
                         ?? FindDescendant<ComboBox>(home, _ => true)!;
 
-                    // Rapid toggle reopen stress + final open check
+                    // 高频开合防闪烁后展开测试
                     for (var i = 0; i < 4; i++)
                     {
                         combo.IsDropDownOpen = true;
                         await Task.Delay(18);
-                        combo.IsDropDownOpen = false;
+                        if (label is "acrylic-dark" or "mica-dark")
+                    {
+                        await CaptureProbeShotAsync(outputPath, w, $"combo-{label}");
+                    }
+                    combo.IsDropDownOpen = false;
                         await Task.Delay(15);
                     }
                     combo.IsDropDownOpen = true;
-                    await Task.Delay(260);
+                    await Task.Delay(340);
 
                     var border = FindDescendant<Border>(combo, b => b.Name == "PopupBorder")
                         ?? VisualTreeHelper.GetOpenPopupsForXamlRoot(root.XamlRoot)
@@ -90,11 +109,47 @@ internal static class P2P3VerifyProbe
 
                     checks[$"{label}-visible"] = border is { ActualWidth: > 1, ActualHeight: > 1 }
                         && popupVis is { Opacity: >= 0.99f }
+                        && popupVis.Clip is null
                         && (contentVis is null || contentVis.Opacity >= 0.99f);
                     checks[$"{label}-blur-state"] = bgBrush is not null
                         && bgBrush.UseLocalBlur == expectBlur
                         && (!expectBlur || (bgBrush.HasActiveEffectBrush && bgBrush.LastBuildError is null && MathF.Abs(bgBrush.BlurRadiusDip - expectedRadius) < 0.5f));
                     checks[$"{label}-focus-fg-valid"] = focusFg is not null;
+
+                    if (label is "acrylic-dark" or "mica-dark")
+                    {
+                        await CaptureProbeShotAsync(outputPath, w, $"combo-{label}");
+                    }
+                    combo.IsDropDownOpen = false;
+                    await Task.Delay(100);
+
+                    // 验证真实 MenuFlyout（带 FollowBackdrop）与窗口材质模糊及 SystemBackdrop 清除
+                    var analyzeBtn = FindDescendant<Button>(home, b => b.Name == "AnalyzeActionBtn")!;
+                    var flyout = new MenuFlyout();
+                    NativeShellHelper.ConfigureFlyout(flyout);
+                    flyout.Items.Add(new MenuFlyoutItem { Text = "下拉同步检查 1" });
+                    flyout.Items.Add(new MenuFlyoutItem { Text = "下拉同步检查 2" });
+                    flyout.ShowAt(analyzeBtn);
+                    await Task.Delay(340);
+                    var presenter = VisualTreeHelper.GetOpenPopupsForXamlRoot(root.XamlRoot)
+                        .Select(p => p.Child).Where(c => c is not null)
+                        .Select(c => FindDescendant<MenuFlyoutPresenter>(c!, _ => true))
+                        .FirstOrDefault(p => p is not null);
+                    var flyoutBorder = presenter is not null ? FindDescendant<Border>(presenter, _ => true) : null;
+                    var flyoutBrush = flyoutBorder?.Background as OmniPopupBackdropBrush ?? presenter?.Background as OmniPopupBackdropBrush;
+                    var flyoutVis = flyoutBorder is not null ? ElementCompositionPreview.GetElementVisual(flyoutBorder) : null;
+                    checks[$"{label}-flyout-synced"] = presenter is not null
+                        && presenter.SystemBackdrop is null
+                        && flyoutBrush is not null
+                        && flyoutBrush.UseLocalBlur == expectBlur
+                        && (!expectBlur || MathF.Abs(flyoutBrush.BlurRadiusDip - expectedRadius) < 0.5f)
+                        && flyoutVis is { Opacity: >= 0.99f, Clip: null };
+                    if (label is "acrylic-dark" or "aero-dark")
+                    {
+                        await CaptureProbeShotAsync(outputPath, w, $"flyout-{label}");
+                    }
+                    flyout.Hide();
+                    await Task.Delay(80);
 
                     details[label] = new
                     {
@@ -105,25 +160,75 @@ internal static class P2P3VerifyProbe
                         brushType = border?.Background?.GetType().Name,
                         useBlur = bgBrush?.UseLocalBlur,
                         blurRadius = bgBrush?.BlurRadiusDip,
+                        tintAlpha = bgBrush?.TintColor.A,
                         hasEffectBrush = bgBrush?.HasActiveEffectBrush,
+                        flyoutBrushType = (flyoutBorder?.Background ?? presenter?.Background)?.GetType().Name,
+                        flyoutAlpha = flyoutBrush?.TintColor.A,
                         buildErr = bgBrush?.LastBuildError,
                         focusFg
                     };
-                    combo.IsDropDownOpen = false;
-                    await Task.Delay(100);
                 }
 
-                await VerifyComboCase("acrylic-dark", "dark", "acrylic", null, expectBlur: true, expectedRadius: 16f);
-                await VerifyComboCase("acrylic-light", "light", "acrylic", null, expectBlur: true, expectedRadius: 16f);
-                await VerifyComboCase("aero-dark", "dark", "aero", null, expectBlur: true, expectedRadius: 20f);
-                await VerifyComboCase("solid-dark", "dark", "solid", null, expectBlur: false, expectedRadius: 0f);
-                await VerifyComboCase("motion-off-acrylic", "dark", "acrylic", false, expectBlur: false, expectedRadius: 0f);
+                await VerifyComboAndFlyoutCase("acrylic-dark", "dark", "acrylic", null, expectBlur: true, expectedRadius: 28f);
+                await VerifyComboAndFlyoutCase("acrylic-light", "light", "acrylic", null, expectBlur: true, expectedRadius: 28f);
+                await VerifyComboAndFlyoutCase("aero-dark", "dark", "aero", null, expectBlur: true, expectedRadius: 20f);
+                await VerifyComboAndFlyoutCase("mica-dark", "dark", "auto", null, expectBlur: true, expectedRadius: 32f);
+                await VerifyComboAndFlyoutCase("solid-dark", "dark", "solid", null, expectBlur: false, expectedRadius: 0f);
+                await VerifyComboAndFlyoutCase("motion-off-acrylic", "dark", "acrylic", false, expectBlur: false, expectedRadius: 0f);
                 Motion.SetDiagnosticPreference(null);
 
-                // 3. P2-13: RulesPage lazy load on PanelTest / PanelLogs (inspect live visual tree before FindName realization!)
+                // 3. Task 3: 全客户端 ContentDialog（常规确认框 + 目录弹窗）同步背景材质与单层无叠色验证
+                async Task VerifyDialogCase(string caseName, string theme, string style, bool catalog, bool expectBlur, float expectedRadius)
+                {
+                    var st = AppServices.Current.LocalState.Current;
+                    st.Theme = theme;
+                    st.BackdropStyle = style;
+                    typeof(MainWindow).GetMethod("ApplyCurrentTheme", Flags)!.Invoke(w, null);
+                    await Task.Delay(240);
+
+                    ContentDialog dlg = catalog
+                        ? new Controls.PlatformCatalogDialog(AppServices.Current)
+                        : new ContentDialog { Title = "确认操作", Content = "验证统一模态弹窗背景同步与单层绘制", PrimaryButtonText = "确定", CloseButtonText = "取消" };
+                    var showTask = AppServices.Current.Dialogs.ShowCustomDialogAsync(dlg);
+                    await Task.Delay(240);
+
+                    var bgEl = FindDescendant<Border>(dlg, b => b.Name == "BackgroundElement");
+                    var dlgSpace = FindDescendant<FrameworkElement>(dlg, f => f.Name == "DialogSpace");
+                    var dlgSpaceBg = (dlgSpace as Panel)?.Background as SolidColorBrush ?? (dlgSpace as Border)?.Background as SolidColorBrush;
+                    var bgBrush = bgEl?.Background as OmniPopupBackdropBrush ?? dlg.Background as OmniPopupBackdropBrush;
+
+                    checks[$"{caseName}-single-layer"] = bgEl is not null
+                        && bgBrush is not null
+                        && bgBrush.UseLocalBlur == expectBlur
+                        && (!expectBlur || (bgBrush.HasActiveEffectBrush && MathF.Abs(bgBrush.BlurRadiusDip - expectedRadius) < 0.5f))
+                        && (dlgSpaceBg is null || dlgSpaceBg.Color.A == 0);
+
+                    details[caseName] = new
+                    {
+                        bgBrushType = bgEl?.Background?.GetType().Name,
+                        useBlur = bgBrush?.UseLocalBlur,
+                        blurRadius = bgBrush?.BlurRadiusDip,
+                        tintAlpha = bgBrush?.TintColor.A,
+                        dialogSpaceAlpha = dlgSpaceBg?.Color.A
+                    };
+                    if (caseName is "dialog-confirm-acrylic-dark" or "dialog-confirm-mica-light" or "dialog-catalog-aero-dark")
+                    {
+                        await CaptureProbeShotAsync(outputPath, w, caseName);
+                    }
+                    dlg.Hide();
+                    await showTask;
+                    await Task.Delay(80);
+                }
+
+                await VerifyDialogCase("dialog-confirm-acrylic-dark", "dark", "acrylic", catalog: false, expectBlur: true, expectedRadius: 28f);
+                await VerifyDialogCase("dialog-confirm-mica-light", "light", "auto", catalog: false, expectBlur: true, expectedRadius: 32f);
+                await VerifyDialogCase("dialog-catalog-aero-dark", "dark", "aero", catalog: true, expectBlur: true, expectedRadius: 18f);
+                await VerifyDialogCase("dialog-confirm-solid-dark", "dark", "solid", catalog: false, expectBlur: false, expectedRadius: 0f);
+
+                // 4. Task 4 & P2-13: 常驻页面缓存高速无延迟连点 + 规则页延迟渲染不破坏
                 w.Vm.NavigateTo("rules");
-                await Task.Delay(250);
-                var rulesPage = (FrameworkElement)frame.Content;
+                await Task.Delay(260);
+                var rulesPage = (FrameworkElement)w.ActiveWorkspacePage!;
                 var panelRules = FindDescendant<StackPanel>(rulesPage, p => p.Name == "PanelRules");
                 var panelTestBefore = FindDescendant<StackPanel>(rulesPage, p => p.Name == "PanelTest");
                 var panelLogsBefore = FindDescendant<StackPanel>(rulesPage, p => p.Name == "PanelLogs");
@@ -137,7 +242,25 @@ internal static class P2P3VerifyProbe
                     checks["p2-13-rules-test-realizes"] = FindDescendant<StackPanel>(rulesPage, p => p.Name == "PanelTest") is { Visibility: Visibility.Visible };
                 }
 
-                // 4. P2-14: Always-on light trace ring contains lifecycle & slow/activation marks with ETW off
+                // 预热全 5 页后验证 10 次连续高速切换：纯缓存页切换极快 (< 50ms) 且仅最后 1 页 Visible
+                foreach (var warmup in new[] { "home", "batch", "tasks", "rules", "settings" })
+                {
+                    w.Vm.NavigateTo(warmup);
+                    await Task.Delay(35);
+                }
+                await Task.Delay(120);
+                var navSw = Stopwatch.StartNew();
+                foreach (var r in new[] { "home", "batch", "tasks", "rules", "settings", "home", "tasks", "batch", "rules", "tasks" })
+                {
+                    w.Vm.NavigateTo(r);
+                }
+                var syncTotalMs = navSw.Elapsed.TotalMilliseconds;
+                await Task.Delay(220);
+                var visibleCount = pageHost.Children.OfType<Page>().Count(p => p.Visibility == Visibility.Visible);
+                checks["task4-rapid-10-hops-instant"] = syncTotalMs < 60.0 && visibleCount == 1 && w.CommittedNavKey == "tasks";
+                details["rapidNav10Ms"] = syncTotalMs;
+
+                // 5. P2-14: Always-on light trace ring contains lifecycle & slow/activation marks with ETW off
                 var ring = WindowMaterialTrace.SnapshotRecentEntries();
                 checks["p2-14-etw-off-ring-populated"] = !WindowMaterialTrace.Log.IsEnabled()
                     && ring.Any(e => e.Contains("op=material-requested"))
@@ -158,6 +281,25 @@ internal static class P2P3VerifyProbe
             await Task.Delay(100);
             Environment.Exit(error is null && checks.Values.All(v => v) ? 0 : 2);
         });
+    }
+
+    private static async Task CaptureProbeShotAsync(string outputPath, Window window, string name)
+    {
+        if (!string.Equals(Environment.GetEnvironmentVariable("OMNI_WAIT_FOR_SNAPSHOT"), "1", StringComparison.Ordinal))
+        {
+            return;
+        }
+        var request = outputPath + "-snapshot-request.json";
+        File.WriteAllText(request, JsonSerializer.Serialize(new
+        {
+            name,
+            hwnd = WinRT.Interop.WindowNative.GetWindowHandle(window).ToInt64(),
+            pid = Environment.ProcessId
+        }));
+        for (var n = 0; n < 200 && File.Exists(request); n++)
+        {
+            await Task.Delay(20);
+        }
     }
 
     private static T? FindDescendant<T>(DependencyObject root, Func<T, bool> predicate) where T : DependencyObject

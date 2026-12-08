@@ -130,7 +130,7 @@ internal static class UiRefinementProbe
     private static async Task Formats()
     {
         W.Vm.NavigateTo("home");await Task.Delay(180);
-        var home=Control<Frame>("ContentFrame").Content;
+        var home=W.ActiveWorkspacePage!;
         var meta=Fixture();typeof(ViewModels.HomeViewModel).GetProperty("CurrentVideoMetadata")!.SetValue(W.Vm.HomeVm,meta);
         home.GetType().GetMethod("ShowVideoOptions",Flags)!.Invoke(home,new object[]{meta});await Task.Delay(200);
         var panel=Nodes((DependencyObject)home).OfType<FormatSelectorPanel>().Single();
@@ -181,13 +181,13 @@ internal static class UiRefinementProbe
     }
     private static async Task NavigationAndMenus()
     {
-        var frame=Control<Frame>("ContentFrame");var timings=new List<double>();
+        var timings=new List<double>();
         foreach(var route in new[]{"home","batch","tasks","rules","settings"}){W.Vm.NavigateTo(route);await Task.Delay(160);}
         for(int i=0;i<30;i++)
         {
             var clock=Stopwatch.StartNew();W.Vm.NavigateTo(new[]{"home","batch","tasks","rules","settings"}[i%5]);timings.Add(clock.Elapsed.TotalMilliseconds);await Task.Delay(18);
         }
-        await Task.Delay(250);Sample(new {phase="navigation",timings,contentVisible=ElementCompositionPreview.GetElementVisual((UIElement)frame.Content).Opacity});
+        await Task.Delay(250);Sample(new {phase="navigation",timings,contentVisible=ElementCompositionPreview.GetElementVisual((UIElement)W.ActiveWorkspacePage!).Opacity});
         var anchor=Control<NavigationViewItem>("NavSettings");var menu=new OmniOptionMenu();var calls=0;
         var second=new[]{new OmniOptionMenuItem("最新菜单",()=>calls++)};
         menu.ShowAt(anchor,new[]{new OmniOptionMenuItem("重开菜单",()=>menu.ShowAt(anchor,second))});await Task.Delay(280);
@@ -201,7 +201,7 @@ internal static class UiRefinementProbe
     private static async Task Toggle()
     {
         W.Vm.NavigateTo("settings");await Task.Delay(250);
-        var page=(DependencyObject)Control<Frame>("ContentFrame").Content;
+        var page=(DependencyObject)W.ActiveWorkspacePage!;
         var card=Nodes(page).OfType<OmniSettingsCard>().First(c=>c.Title.Contains("最近任务"));
         var toggle=Nodes(card).OfType<ToggleSwitch>().Single();
         var originalValue=toggle.IsOn;
@@ -232,7 +232,7 @@ internal static class UiRefinementProbe
         var tasks=Enumerable.Range(0,420).Select(i=>new DownloadTask{Id="refinement-"+i,Title="滚动回收验证 "+i,Status="COMPLETED",CreatedAt=2000000000-i,CollectionId=i<24?"refinement-series":null,CollectionTitle=i<24?"剧集":null,EpisodeIndex=i<24?i+1:0}).ToArray();
         W.Vm.TasksVm.UpdateFromTasks(tasks);W.Vm.NavigateTo("tasks");await Task.Delay(250);
         var group=W.Vm.TasksVm.VisibleEntries.First();W.Vm.TasksVm.ToggleCollectionExpandedCommand.Execute(group);await Task.Delay(150);
-        var page=(DependencyObject)Control<Frame>("ContentFrame").Content;var scroll=Nodes(page).OfType<ScrollViewer>().First();
+        var page=(DependencyObject)W.ActiveWorkspacePage!;var scroll=Nodes(page).OfType<ScrollViewer>().First();
         for(int i=0;i<18;i++){scroll.ChangeView(null,i%2==0?scroll.ScrollableHeight:0,null,true);await Task.Delay(25);}
         Checks["long-list-expansion-model-kept"]=group.IsExpanded;
         Sample(new {phase="long-list",tasks=tasks.Length,realizedRepeaters=Nodes(page).OfType<ItemsRepeater>().Select(r=>new {r.Name,children=VisualTreeHelper.GetChildrenCount(r)})});

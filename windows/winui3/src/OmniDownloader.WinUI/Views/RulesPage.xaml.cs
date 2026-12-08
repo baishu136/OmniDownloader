@@ -9,7 +9,7 @@ namespace OmniDownloader.WinUI.Views;
 /// <summary>
 /// Omni Download Rules 自定义规则管理页：列表排序、可视化与 JSON 双编辑器、 dry-run 测试与审计记录
 /// </summary>
-public sealed partial class RulesPage : Page
+public sealed partial class RulesPage : Page, ICachedWorkspacePage
 {
     public RulesViewModel Vm => AppServices.Current.MainVm.RulesVm;
 
@@ -46,14 +46,28 @@ public sealed partial class RulesPage : Page
             try { Bindings.Update(); } catch { }
         }
         SyncCombosFromVm();
-        var epoch = AppServices.Current.MainVm.RouteEpoch;
-        DispatcherQueue?.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Normal, () =>
+    }
+
+    public void OnCacheActivated(bool isFirstActivation)
+    {
+        if (isFirstActivation) return;
+        SyncCombosFromVm();
+    }
+
+    public void OnNavigationSettled()
+    {
+        var lang = AppServices.Current.Loc.CurrentLanguage;
+        if (!string.Equals(_appliedLanguage, lang, StringComparison.Ordinal))
         {
-            if (IsLoaded && AppServices.Current.MainVm.IsRouteCurrent(epoch, "rules"))
-            {
-                _ = Vm.LoadOverviewIfStaleAsync();
-            }
-        });
+            _appliedLanguage = lang;
+            Localized.RefreshTree(this);
+            SyncCombosFromVm();
+            try { Bindings.Update(); } catch { }
+        }
+        if (IsLoaded && AppServices.Current.MainVm.IsRouteCurrent(AppServices.Current.MainVm.RouteEpoch, "rules"))
+        {
+            _ = Vm.LoadOverviewIfStaleAsync();
+        }
     }
 
     private void RulesPage_Unloaded(object sender, RoutedEventArgs e)

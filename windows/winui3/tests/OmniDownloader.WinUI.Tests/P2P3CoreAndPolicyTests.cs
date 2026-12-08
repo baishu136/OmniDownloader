@@ -36,6 +36,15 @@ public sealed class P2P3CoreAndPolicyTests
         Assert.Equal(PillMoveDisposition.SettleImmediate, PillMotionPolicy.DecideMove(
             hadTarget: true, isHidden: false, rowChanged: true, animate: true,
             motionEnabled: false, isWindowDragging: false, isAnimatingOrRetiring: false));
+
+        var smallStretch = PillMotionPolicy.ComputeElasticStretchScale(0f, MotionQualityLevel.Full);
+        var rowStretch = PillMotionPolicy.ComputeElasticStretchScale(48f, MotionQualityLevel.Full);
+        var farStretch = PillMotionPolicy.ComputeElasticStretchScale(280f, MotionQualityLevel.Full);
+        Assert.True(rowStretch.PeakScaleY > 1.3f);
+        Assert.True(farStretch.PeakScaleY > rowStretch.PeakScaleY);
+        Assert.True(farStretch.PeakScaleY <= 2.45f);
+        Assert.True(smallStretch.PeakScaleY < rowStretch.PeakScaleY);
+        Assert.True(PillMotionPolicy.ComputeTravelDurationMs(280f, MotionQualityLevel.Full) > PillMotionPolicy.ComputeTravelDurationMs(0f, MotionQualityLevel.Full));
     }
 
     [Theory]
@@ -81,7 +90,15 @@ public sealed class P2P3CoreAndPolicyTests
         Assert.True(PopupBlurPolicy.CanDeferPopupLayout(0));
         Assert.True(PopupBlurPolicy.CanDeferPopupLayout(1));
         Assert.False(PopupBlurPolicy.CanDeferPopupLayout(PopupBlurPolicy.MaxLayoutRetries));
-        Assert.True(PopupBlurPolicy.RevealStartOpacity >= 0.8f);
+        Assert.InRange(PopupBlurPolicy.RevealStartOpacity, 0.2f, 0.55f);
+        Assert.True(PopupBlurPolicy.VisibilityWatchdogMs >= PopupBlurPolicy.RevealDurationMs);
+        var acrylicDarkBlur = PopupBlurPolicy.Resolve(EffectiveBackdropKind.Acrylic, dark: true, pureBlackDark: false, highContrast: false, transparencyEnabled: true, motionEnabled: true);
+        var aeroDarkBlur = PopupBlurPolicy.Resolve(EffectiveBackdropKind.Aero, dark: true, pureBlackDark: false, highContrast: false, transparencyEnabled: true, motionEnabled: true);
+        var micaDarkBlur = PopupBlurPolicy.Resolve(EffectiveBackdropKind.MicaBase, dark: true, pureBlackDark: false, highContrast: false, transparencyEnabled: true, motionEnabled: true);
+        Assert.Equal(20f, aeroDarkBlur.BlurRadiusDip);
+        Assert.Equal(28f, acrylicDarkBlur.BlurRadiusDip);
+        Assert.Equal(32f, micaDarkBlur.BlurRadiusDip);
+        Assert.True(aeroDarkBlur.TintColor.A < 170 && acrylicDarkBlur.TintColor.A < 180);
     }
 
     [Fact]
@@ -160,6 +177,20 @@ public sealed class P2P3CoreAndPolicyTests
         Assert.True(acrylicDark.BlurEnabled);
         Assert.Equal(28f, acrylicDark.BlurRadiusDip);
         Assert.InRange(acrylicDark.TintColor.A, (byte)110, (byte)160);
+
+        var regularModalAcrylic = DialogSurfacePolicy.ResolveDialogSurface(
+            EffectiveBackdropKind.Acrylic, dark: true, pureBlackDark: false, unifiedSurface: false,
+            highContrast: false, transparencyEnabled: true, motionEnabled: true, isLightDismissCatalog: false);
+        Assert.True(regularModalAcrylic.BlurEnabled);
+        Assert.Equal(28f, regularModalAcrylic.BlurRadiusDip);
+        Assert.Equal(defaultDarkSmoke, regularModalAcrylic.SmokeAlpha);
+        Assert.InRange(regularModalAcrylic.TintColor.A, (byte)140, (byte)175);
+
+        var regularModalMica = DialogSurfacePolicy.ResolveDialogSurface(
+            EffectiveBackdropKind.MicaBase, dark: false, pureBlackDark: false, unifiedSurface: true,
+            highContrast: false, transparencyEnabled: true, motionEnabled: true, isLightDismissCatalog: false);
+        Assert.True(regularModalMica.BlurEnabled);
+        Assert.Equal(32f, regularModalMica.BlurRadiusDip);
 
         var aeroLight = DialogSurfacePolicy.ResolvePlatformCatalog(
             EffectiveBackdropKind.Aero, dark: false, pureBlackDark: false, unifiedSurface: true,

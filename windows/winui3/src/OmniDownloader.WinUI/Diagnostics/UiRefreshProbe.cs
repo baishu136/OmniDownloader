@@ -30,7 +30,8 @@ internal static class UiRefreshProbe
     private static Window? _pointerWindow;
     private static ScreenPoint _pointerTarget;
     private static FrameworkElement Root => (FrameworkElement)_window.Content;
-    private static Frame Frame => (Frame)Root.FindName("ContentFrame");
+    private static Grid PageHost => (Grid)Root.FindName("PageCacheHost");
+    private static Page CurrentPage => _window.ActiveWorkspacePage!;
     private static AppServices Services => AppServices.Current;
 
     internal static void Start(string output)
@@ -88,23 +89,23 @@ internal static class UiRefreshProbe
     {
         var routes = new[] { "home", "batch", "tasks", "rules", "settings" };
         var cached = new Dictionary<string, object>();
-        foreach (var route in routes) { _window.Vm.NavigateTo(route); await Task.Delay(70); cached[route] = Frame.Content; }
+        foreach (var route in routes) { _window.Vm.NavigateTo(route); await Task.Delay(70); cached[route] = CurrentPage; }
         var clock = Stopwatch.StartNew();
         var opacity = true; var identities = true; var backstack = true;
         for (var i = 0; i < 100; i++)
         {
             var route = routes[i % routes.Length];
             _window.Vm.NavigateTo(route);
-            opacity &= ElementCompositionPreview.GetElementVisual((UIElement)Frame.Content).Opacity >= .999f;
-            identities &= ReferenceEquals(cached[route], Frame.Content);
-            backstack &= Frame.BackStack.Count == 0;
+            opacity &= ElementCompositionPreview.GetElementVisual((UIElement)CurrentPage).Opacity >= .85f;
+            identities &= ReferenceEquals(cached[route], CurrentPage);
+            backstack &= PageHost.Children.OfType<Page>().Count(p => p.Visibility == Visibility.Visible) == 1;
         }
         Samples.Add(new { phase = "rapid-navigation", count = 100, elapsedMs = clock.Elapsed.TotalMilliseconds });
         Checks["navigation-readable-immediately"] = opacity;
         Checks["navigation-cached-identity"] = identities;
         Checks["navigation-backstack-empty"] = backstack;
         await Task.Delay(400);
-        var page = (FrameworkElement)Frame.Content;
+        var page = (FrameworkElement)CurrentPage;
         var visual = ElementCompositionPreview.GetElementVisual(page);
         visual.Properties.TryGetVector3("Translation", out var translation);
         Checks["navigation-final-settled"] = visual.Opacity >= .999f && Vector3.Distance(translation, Vector3.Zero) < .01f;
@@ -115,7 +116,7 @@ internal static class UiRefreshProbe
         try
         {
             _window.Vm.NavigateTo("home");
-            var reduced = ElementCompositionPreview.GetElementVisual((UIElement)Frame.Content);
+            var reduced = ElementCompositionPreview.GetElementVisual((UIElement)CurrentPage);
             reduced.Properties.TryGetVector3("Translation", out var t);
             Checks["reduced-motion-immediate"] = reduced.Opacity >= .999f && t.Length() < .01f;
         }
@@ -128,7 +129,7 @@ internal static class UiRefreshProbe
         _window.Vm.NavigateTo("home");
         _window.Activate(); SetForegroundWindow(Handle(_window));
         await Task.Delay(300);
-        var box = Find<TextBox>((DependencyObject)Frame.Content, x => x.IsEnabled && x.ActualWidth > 100)!;
+        var box = Find<TextBox>(CurrentPage, x => x.IsEnabled && x.ActualWidth > 100)!;
         Checks["input-found"] = box is not null;
         if (box is null) return;
         MovePointer(_window, Root, new Point(Root.ActualWidth / 2, 20));

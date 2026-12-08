@@ -227,6 +227,13 @@ internal static class WindowMaterialPalette
             Brush("ComboBoxDropDownGlyphForegroundFocusedPressed", spec.ButtonForegroundPressed);
             Brush("ComboBoxDropDownGlyphForegroundDisabled", spec.ButtonForegroundDisabled);
 
+            ArgbColor? themeWallpaperTint = null;
+            if (kind is EffectiveBackdropKind.WallpaperMica or EffectiveBackdropKind.WallpaperMicaAlt)
+            {
+                var win10Color = DesktopWallpaperTintHelper.ResolveMicaSurfaceColor(themeDark, kind == EffectiveBackdropKind.WallpaperMicaAlt);
+                themeWallpaperTint = new ArgbColor(win10Color.A, win10Color.R, win10Color.G, win10Color.B);
+            }
+
             var popupBlurSpec = PopupBlurPolicy.Resolve(
                 kind,
                 dark: themeDark,
@@ -234,7 +241,9 @@ internal static class WindowMaterialPalette
                 highContrast: GlassEnvironment.HighContrast,
                 transparencyEnabled: GlassEnvironment.FallbackReason is null,
                 motionEnabled: Motion.Enabled && Motion.QualityLevel != MotionQualityLevel.Off,
-                adaptedSolidFallback: spec.PopupSurface);
+                adaptedSolidFallback: spec.PopupSurface,
+                unifiedSurface: Services.AppServices.Current.LocalState.Current.UnifiedBackdropSurface,
+                wallpaperTint: themeWallpaperTint);
 
             void PopupBrush(string key)
             {
@@ -378,11 +387,18 @@ internal static class WindowMaterialPalette
                 if (!theme.Keys.Contains(key) || !ReferenceEquals(theme[key], popupBrush)) theme[key] = popupBrush;
             }
         }
-        if (palette.OwnedPopupBrushes.TryGetValue(activeKey + "/ComboBoxDropDownBackground", out var popupBackground))
+        var slotKey = surface is MenuFlyoutPresenter
+            ? activeKey + "/MenuFlyoutPresenterBackground"
+            : surface is FlyoutPresenter
+                ? activeKey + "/FlyoutPresenterBackground"
+                : activeKey + "/ComboBoxDropDownBackground";
+        if (palette.OwnedPopupBrushes.TryGetValue(slotKey, out var popupBackground) ||
+            palette.OwnedPopupBrushes.TryGetValue(activeKey + "/ComboBoxDropDownBackground", out popupBackground))
         {
             Assign(popupBackground);
         }
-        else if (palette.OwnedBrushes.TryGetValue(activeKey + "/ComboBoxDropDownBackground", out var background))
+        else if (palette.OwnedBrushes.TryGetValue(slotKey, out var background) ||
+                 palette.OwnedBrushes.TryGetValue(activeKey + "/ComboBoxDropDownBackground", out background))
         {
             Assign(background);
         }
