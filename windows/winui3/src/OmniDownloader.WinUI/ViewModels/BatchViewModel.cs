@@ -560,6 +560,68 @@ public sealed partial class BatchViewModel : ObservableObject
     [RelayCommand]
     private void NavigateToTasks() => _main.NavigateTo("tasks");
 
+    private void RefreshSummaryTextFromJobs()
+    {
+        var items = Jobs.SelectMany(j => j.Rows.Select(r => r.Row)).ToList();
+        if (items.Count == 0)
+        {
+            SummaryText = string.Empty;
+            return;
+        }
+        var queued = items.Count(i => i.Status == "QUEUED");
+        var tasksTotal = items.Sum(i => i.TaskIds.Count);
+        SummaryText = _services.Loc.T("已提交 %d / %d 条 · 生成 %d 个任务", queued, items.Count, tasksTotal);
+    }
+
+    [RelayCommand]
+    private Task DeleteBatchJobAsync(BatchJobViewItem? item) =>
+        DeleteBatchJobWithChoreographyAsync(item, null);
+
+    public async Task<bool> DeleteBatchJobWithChoreographyAsync(
+        BatchJobViewItem? item,
+        Func<string, Task<Action<object>?>>? beforeLocalRemoveAsync)
+    {
+        if (item is null) return false;
+
+        if (item.IsRunning)
+        {
+            var ok = await _services.Dialogs.ConfirmAsync(
+                _services.Loc.T("删除批次记录"),
+                _services.Loc.T("该批次正在解析中，确定停止解析并删除该批次记录吗？（已加入下载队列的任务和本地文件不会被删除）"),
+                _services.Loc.T("立即删除"),
+                _services.Loc.T("取消"),
+                destructive: true);
+            if (!ok) return false;
+        }
+
+        try
+        {
+            await _services.ApiClient.DeleteBatchAsync(item.Job.Id);
+
+            Action<object>? launchChoreography = null;
+            if (beforeLocalRemoveAsync is not null)
+            {
+                launchChoreography = await beforeLocalRemoveAsync(item.Job.Id);
+            }
+
+            Jobs.Remove(item);
+            _expandedBatchStates.Remove(item.Job.Id);
+            _lastJobsSignature = string.Empty;
+            RefreshSummaryTextFromJobs();
+            OnPropertyChanged(nameof(HasJobs));
+
+            launchChoreography?.Invoke(item.Job.Id);
+            _main.Notify("已删除批次解析记录", InfoBarSeverity.Informational);
+            return true;
+        }
+        catch (Exception ex)
+        {
+            _main.Notify(ex.Message, InfoBarSeverity.Error);
+            await RefreshBatchesAsync();
+            return false;
+        }
+    }
+
     [RelayCommand]
     private async Task ClearBatchJobsAsync()
     {

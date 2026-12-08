@@ -1,5 +1,6 @@
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Media;
 using OmniDownloader.WinUI.Helpers;
 using OmniDownloader.WinUI.Services;
 using OmniDownloader.WinUI.ViewModels;
@@ -251,5 +252,60 @@ public sealed partial class BatchPage : Page
             var copied = Vm.CopySingleRowLink(url);
             SemanticIconBase.FindDescendant<SemanticCopyIcon>(btn)?.NotifyCopyResult(copied);
         }
+    }
+
+    private void DeleteBatchBtn_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is Button btn && btn.Tag is BatchJobViewItem item)
+        {
+            _ = ExecuteDeleteWithChoreographyAsync(
+                btn,
+                beforeRemove => Vm.DeleteBatchJobWithChoreographyAsync(item, beforeRemove));
+        }
+    }
+
+    private async Task ExecuteDeleteWithChoreographyAsync(
+        Button triggerBtn,
+        Func<Func<string, Task<Action<object>?>>, Task<bool>> invokeDeleteAsync)
+    {
+        var trashIcon = triggerBtn.Content as SemanticTrashIcon;
+        var cardRoot = FindBatchCardRoot(triggerBtn);
+        trashIcon?.OpenWideForDelete();
+
+        var launched = false;
+        try
+        {
+            await invokeDeleteAsync(async _ =>
+            {
+                var capture = await LivingDeleteChoreography.PrepareAfterRealDeleteAsync(cardRoot, triggerBtn, BatchJobsRepeater);
+                if (capture is null) return null;
+                return source =>
+                {
+                    launched = true;
+                    LivingDeleteChoreography.Launch(capture, source);
+                };
+            });
+        }
+        finally
+        {
+            if (!launched)
+            {
+                trashIcon?.CloseLid();
+            }
+        }
+    }
+
+    private Border? FindBatchCardRoot(DependencyObject? origin)
+    {
+        var cur = origin;
+        while (cur is not null)
+        {
+            if (cur is Border border && ReferenceEquals(VisualTreeHelper.GetParent(border), BatchJobsRepeater))
+            {
+                return border;
+            }
+            cur = VisualTreeHelper.GetParent(cur);
+        }
+        return null;
     }
 }

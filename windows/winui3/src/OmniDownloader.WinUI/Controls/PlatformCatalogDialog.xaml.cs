@@ -58,29 +58,124 @@ public sealed partial class PlatformCatalogDialog : ContentDialog
     private List<string> _allExtractors = new();
     private readonly CancellationTokenSource _loadCts = new();
     private bool _closed;
+    private Brush? _smokeBrush;
+    private Brush? _surfaceBrush;
+    private Brush? _borderBrush;
+    private Brush? _transparentBrush;
 
     public PlatformCatalogDialog(AppServices services)
     {
         _services = services;
         InitializeComponent();
         Loaded += Dialog_Loaded;
+        Opened += Dialog_Opened;
         Closed += Dialog_Closed;
         FeaturedHintText.Text = _services.Loc.SupportedPlatformsHint + "\n" + _services.Loc.T("部分高画质/会员或风控资源需在「设置 → 账号」完成登录后解析。");
         FeaturedPlatformsControl.ItemsSource = FeaturedPlatforms;
         _ = LoadCatalogAsync();
     }
 
+    internal void ApplyPlatformCatalogSurfaceSpec(Brush smokeBrush, Brush surfaceBrush, Brush borderBrush, Brush transparentBrush)
+    {
+        _smokeBrush = smokeBrush;
+        _surfaceBrush = surfaceBrush;
+        _borderBrush = borderBrush;
+        _transparentBrush = transparentBrush;
+        SyncTemplateSurfaces();
+    }
+
     private void Dialog_Loaded(object sender, RoutedEventArgs e)
     {
         Loaded -= Dialog_Loaded;
         Localized.RefreshTree(this);
+        SyncTemplateSurfaces();
+    }
+
+    private void Dialog_Opened(ContentDialog sender, ContentDialogOpenedEventArgs args)
+    {
+        SyncTemplateSurfaces();
+    }
+
+    private void SyncTemplateSurfaces()
+    {
+        if (_surfaceBrush is null) return;
+        try
+        {
+            Background = _surfaceBrush;
+            if (_borderBrush is not null) BorderBrush = _borderBrush;
+
+            // 沿可视化模板确保遮罩层与底层弹窗背景一致落地，清除内置主题叠色阻挡毛玻璃采样
+            if (FindTemplateElement<Border>(this, "BackgroundElement") is { } bgBorder)
+            {
+                bgBorder.Background = _surfaceBrush;
+                if (_borderBrush is not null) bgBorder.BorderBrush = _borderBrush;
+            }
+            if (FindTemplateElement<Grid>(this, "DialogSpace") is { } dialogSpace)
+            {
+                dialogSpace.Background = _surfaceBrush;
+            }
+            if (_transparentBrush is not null && FindTemplateElement<Border>(this, "CommandSpace") is { } cmdBorder)
+            {
+                cmdBorder.Background = _transparentBrush;
+            }
+            if (_transparentBrush is not null && FindTemplateElement<Grid>(this, "CommandSpace") is { } cmdGrid)
+            {
+                cmdGrid.Background = _transparentBrush;
+            }
+            if (_smokeBrush is not null)
+            {
+                // ContentDialog 可能把全屏 SmokeLayer 放在 SmokeLayerBackground / LayoutRoot 的 Border 或 Rectangle 上
+                foreach (var candidateName in new[] { "SmokeLayerBackground", "LayoutRoot" })
+                {
+                    if (FindTemplateElement<FrameworkElement>(this, candidateName) is { } smokeEl)
+                    {
+                        if (smokeEl is Border smokeBorder &&
+                            (candidateName == "SmokeLayerBackground" || !ReferenceEquals(smokeBorder.Background, _surfaceBrush)))
+                        {
+                            smokeBorder.Background = _smokeBrush;
+                        }
+                        else if (smokeEl is Microsoft.UI.Xaml.Shapes.Shape smokeShape)
+                        {
+                            smokeShape.Fill = _smokeBrush;
+                        }
+                        else if (smokeEl is Panel smokePanel && !ReferenceEquals(smokePanel.Background, _surfaceBrush))
+                        {
+                            smokePanel.Background = _smokeBrush;
+                        }
+                    }
+                }
+            }
+        }
+        catch { }
+    }
+
+    private static T? FindTemplateElement<T>(DependencyObject? root, string targetName) where T : FrameworkElement
+    {
+        if (root is null) return null;
+        var count = VisualTreeHelper.GetChildrenCount(root);
+        for (var i = 0; i < count; i++)
+        {
+            var child = VisualTreeHelper.GetChild(root, i);
+            if (child is T match && string.Equals(match.Name, targetName, StringComparison.Ordinal))
+            {
+                return match;
+            }
+            var nested = FindTemplateElement<T>(child, targetName);
+            if (nested is not null) return nested;
+        }
+        return null;
     }
 
     private void Dialog_Closed(ContentDialog sender, ContentDialogClosedEventArgs args)
     {
         _closed = true;
         Loaded -= Dialog_Loaded;
+        Opened -= Dialog_Opened;
         Closed -= Dialog_Closed;
+        _smokeBrush = null;
+        _surfaceBrush = null;
+        _borderBrush = null;
+        _transparentBrush = null;
         try { _loadCts.Cancel(); } catch { }
         try { _loadCts.Dispose(); } catch { }
     }

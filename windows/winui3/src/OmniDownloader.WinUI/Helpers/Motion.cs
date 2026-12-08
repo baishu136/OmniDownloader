@@ -19,7 +19,7 @@ namespace OmniDownloader.WinUI.Helpers;
 /// 通过 WinRT UISettings 与 Win32 SPI_GETCLIENTAREAANIMATION 双向校核，结合多窗口可见性协调器与过期批次自愈机制，
 /// 彻底防止休眠/跨页缓存/托盘恢复或异常处理缺口导致的全局动画永久丢失。
 /// </summary>
-public static class Motion
+public static partial class Motion
 {
     private const uint SpiGetClientAreaAnimation = 0x1042;
 
@@ -879,11 +879,24 @@ public static class Motion
     public static void MovePill(UIElement pill, Vector3 destination, bool animate)
         => MovePillTracked(pill, destination, animate);
 
+    private static WeakReference<UIElement>? _activeNavPill;
+
     internal static string MovePillTracked(UIElement pill, Vector3 destination, bool animate)
     {
         if (pill is null) return "noop";
+        _activeNavPill = new WeakReference<UIElement>(pill);
         var state = PillMotionStates.GetValue(pill, static el => new PillMotionState(el));
         return state.Move(destination, animate);
+    }
+
+    internal static void PulseActiveNavPillPress()
+    {
+        if (_activeNavPill is not null &&
+            _activeNavPill.TryGetTarget(out var pill) &&
+            PillMotionStates.TryGetValue(pill, out var state))
+        {
+            state.PulsePress();
+        }
     }
 
     /// <summary>隐藏侧边栏指示条并立即回收所有退场残影（例如窄窗抽屉收起时）。</summary>
@@ -946,6 +959,11 @@ public static class Motion
     public static void SetImmediateVisibility(UIElement? element, bool visible)
     {
         if (element is null) return;
+        if (ExpandStates.TryGetValue(element, out var expandState))
+        {
+            expandState.SetImmediate(visible);
+            return;
+        }
         if (Targets.TryGetValue(element, out var target))
         {
             target.SetImmediateVisibility(visible);
@@ -1146,7 +1164,7 @@ public static class Motion
                 ApplyUnloadedVisibility(element, fe, visible);
                 return;
             }
-            SetVisible(element, visible, MotionProfile.Panel, 4);
+            AnimateExpandedContainer(element, visible);
         }));
     public static bool GetExpanded(DependencyObject element) => (bool)element.GetValue(ExpandedProperty);
     public static void SetExpanded(DependencyObject element, bool value) => element.SetValue(ExpandedProperty, value);
@@ -1332,12 +1350,13 @@ public static class Motion
             }
 
             var expandMs = QualityLevel == MotionQualityLevel.Light
-                ? Math.Min(105, MotionProfile.NavigationIndicatorExpandDuration)
+                ? Math.Min(115, MotionProfile.NavigationIndicatorExpandDuration)
                 : MotionProfile.NavigationIndicatorExpandDuration;
             _animStartMs = Environment.TickCount64;
             _animDurMs = expandMs;
             _fromScaleY = startScaleY;
             _fromOpacity = startOpacity;
+            var fullScale = QualityLevel == MotionQualityLevel.Full;
 
             _aux.Start(expandMs, (v, compositor) =>
             {
@@ -1349,20 +1368,58 @@ public static class Motion
                 v.CenterPoint = center;
 
                 using var scaleAnim = compositor.CreateVector3KeyFrameAnimation();
-                scaleAnim.InsertKeyFrame(0f, new Vector3(1f, startScaleY, 1f));
-                scaleAnim.InsertKeyFrame(1f, Vector3.One, ease);
+                if (fullScale)
+                {
+                    scaleAnim.InsertKeyFrame(0f, new Vector3(MotionProfile.NavigationIndicatorStartScaleX, startScaleY, 1f));
+                    scaleAnim.InsertKeyFrame(0.54f, new Vector3(MotionProfile.NavigationIndicatorPeakScaleX, MotionProfile.NavigationIndicatorPeakScaleY, 1f), ease);
+                    scaleAnim.InsertKeyFrame(1f, Vector3.One, NaturalExitEase(compositor));
+                }
+                else
+                {
+                    scaleAnim.InsertKeyFrame(0f, new Vector3(0.68f, Math.Max(0.28f, startScaleY), 1f));
+                    scaleAnim.InsertKeyFrame(1f, Vector3.One, ease);
+                }
                 scaleAnim.Duration = dur;
                 scaleAnim.StopBehavior = AnimationStopBehavior.SetToFinalValue;
                 v.StartAnimation("Scale", scaleAnim);
 
                 using var opAnim = compositor.CreateScalarKeyFrameAnimation();
                 opAnim.InsertKeyFrame(0f, startOpacity);
-                opAnim.InsertKeyFrame(1f, 1f, ease);
+                opAnim.InsertKeyFrame(0.45f, 1f, ease);
+                opAnim.InsertKeyFrame(1f, 1f);
                 opAnim.Duration = dur;
                 opAnim.StopBehavior = AnimationStopBehavior.SetToFinalValue;
                 v.StartAnimation("Opacity", opAnim);
             }, semantic: true);
             return "animate";
+        }
+
+        public void PulsePress()
+        {
+            if (_isHidden || !_hasTarget || !Enabled || QualityLevel == MotionQualityLevel.Off || _aux.IsAnimating)
+            {
+                return;
+            }
+            if (_pill is FrameworkElement fe && !fe.IsLoaded) return;
+
+            var (w, h) = ResolvePillSize();
+            var center = new Vector3(w * 0.5f, h * 0.5f, 0f);
+            var durMs = QualityLevel == MotionQualityLevel.Light
+                ? Math.Min(110, MotionProfile.NavigationIndicatorPressPulseDuration)
+                : MotionProfile.NavigationIndicatorPressPulseDuration;
+
+            _aux.Start(durMs, (v, compositor) =>
+            {
+                var dur = TimeSpan.FromMilliseconds(durMs);
+                v.CenterPoint = center;
+                using var scaleAnim = compositor.CreateVector3KeyFrameAnimation();
+                scaleAnim.InsertKeyFrame(0f, Vector3.One);
+                scaleAnim.InsertKeyFrame(0.38f, new Vector3(MotionProfile.NavigationIndicatorPressScaleX, MotionProfile.NavigationIndicatorPressScaleY, 1f), Ease(compositor));
+                scaleAnim.InsertKeyFrame(1f, Vector3.One, NaturalExitEase(compositor));
+                scaleAnim.Duration = dur;
+                scaleAnim.StopBehavior = AnimationStopBehavior.SetToFinalValue;
+                v.StartAnimation("Scale", scaleAnim);
+            }, semantic: true);
         }
 
         public void Hide()
@@ -1458,7 +1515,7 @@ public static class Motion
 
                 using var scaleAnim = compositor.CreateVector3KeyFrameAnimation();
                 scaleAnim.InsertKeyFrame(0f, new Vector3(1f, fromScaleY, 1f));
-                scaleAnim.InsertKeyFrame(1f, new Vector3(1f, 0.04f, 1f), ease);
+                scaleAnim.InsertKeyFrame(1f, new Vector3(MotionProfile.NavigationIndicatorRetireEndScaleX, 0.04f, 1f), ease);
                 scaleAnim.Duration = dur;
                 scaleAnim.StopBehavior = AnimationStopBehavior.SetToFinalValue;
                 v.StartAnimation("Scale", scaleAnim);
@@ -3293,6 +3350,10 @@ public static class Motion
             EnsureParts();
             _pressed = true;
             TransitionSurfaceTo(MotionProfile.NavigationSelectedScale, 1f, MotionProfile.NavigationSelectDuration, true);
+            if (IsControlSelected)
+            {
+                PulseActiveNavPillPress();
+            }
         }
 
         private void OnPointerReleased(object sender, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e)

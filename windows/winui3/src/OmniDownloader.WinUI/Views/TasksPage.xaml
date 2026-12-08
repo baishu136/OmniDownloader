@@ -148,6 +148,7 @@
                                         <Grid ColumnSpacing="10">
                                             <Grid.ColumnDefinitions>
                                                 <ColumnDefinition Width="Auto" />
+                                                <ColumnDefinition Width="80" />
                                                 <ColumnDefinition Width="*" />
                                             </Grid.ColumnDefinitions>
 
@@ -163,8 +164,37 @@
 
                                             <ContentControl
                                                 Grid.Column="1"
+                                                IsTabStop="{x:Bind views:TasksPage.CanFocusSingleCover(IsCompleted, IsFailedOrCancelled, ShowMultiSelectCheck, CanCopyOrDrag), Mode=OneWay}"
+                                                UseSystemFocusVisuals="True"
+                                                AutomationProperties.Name="{x:Bind Title, Mode=OneWay}"
+                                                ToolTipService.ToolTip="{x:Bind views:TasksPage.SingleCoverToolTip(IsCompleted, IsFailedOrCancelled, ShowMultiSelectCheck, CanCopyOrDrag), Mode=OneWay}"
+                                                Tag="{x:Bind}"
+                                                PointerEntered="SingleCover_PointerEntered"
+                                                PointerExited="SingleCover_PointerExited"
+                                                PointerPressed="InteractiveSurface_PointerPressed"
+                                                Tapped="SingleCover_Tapped"
+                                                KeyDown="SingleCover_KeyDown">
+                                                <Border Width="80" Height="50" CornerRadius="6" Background="{ThemeResource OmniCardInnerSurfaceBrush}" BorderBrush="{ThemeResource OmniCardInnerBorderBrush}" BorderThickness="1">
+                                                    <Grid>
+                                                        <FontIcon
+                                                            Glyph="{x:Bind PlaceholderGlyph, Mode=OneWay}"
+                                                            FontSize="20"
+                                                            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                            Visibility="{x:Bind views:TasksPage.BoolToInverseVis(IsFailedOrCancelled), Mode=OneWay}" />
+                                                        <Image Opacity="0" locui:NativeShellHelper.BoundThumbnailUrl="{x:Bind ThumbnailUrl, Mode=OneWay}" locui:NativeShellHelper.BoundTaskId="{x:Bind Primary.Id, Mode=OneWay}" locui:NativeShellHelper.ThumbnailDecodeWidth="200" Stretch="UniformToFill" />
+                                                        <Grid Visibility="{x:Bind IsFailedOrCancelled, Mode=OneWay, Converter={StaticResource BoolToVis}}">
+                                                            <Border Background="{ThemeResource OmniCardInnerSurfaceBrush}" Opacity="0.72" />
+                                                            <locui:SemanticRefreshIcon IconSize="20" StrokeThickness="1.65" Foreground="{ThemeResource OmniDangerBtnFg}" />
+                                                        </Grid>
+                                                    </Grid>
+                                                </Border>
+                                            </ContentControl>
+
+                                            <ContentControl
+                                                Grid.Column="2"
                                                 HorizontalAlignment="Stretch"
                                                 HorizontalContentAlignment="Stretch"
+                                                VerticalAlignment="Center"
                                                 IsTabStop="{x:Bind views:TasksPage.CanFocusSingleHeader(IsCompleted, ShowMultiSelectCheck, CanCopyOrDrag), Mode=OneWay}"
                                                 UseSystemFocusVisuals="True"
                                                 AutomationProperties.Name="{x:Bind Title, Mode=OneWay}"
@@ -173,32 +203,18 @@
                                                 PointerPressed="InteractiveSurface_PointerPressed"
                                                 Tapped="SingleCardHeader_Tapped"
                                                 KeyDown="SingleCardHeader_KeyDown">
-                                                <Grid ColumnSpacing="12" Background="Transparent">
-                                                    <Grid.ColumnDefinitions>
-                                                        <ColumnDefinition Width="80" />
-                                                        <ColumnDefinition Width="*" />
-                                                    </Grid.ColumnDefinitions>
-
-                                                    <Border Grid.Column="0" Width="80" Height="50" CornerRadius="6" Background="{ThemeResource OmniCardInnerSurfaceBrush}" BorderBrush="{ThemeResource OmniCardInnerBorderBrush}" BorderThickness="1">
-                                                        <Grid>
-                                                            <FontIcon Glyph="{x:Bind PlaceholderGlyph, Mode=OneWay}" FontSize="20" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                                                            <Image Opacity="0" locui:NativeShellHelper.BoundThumbnailUrl="{x:Bind ThumbnailUrl, Mode=OneWay}" locui:NativeShellHelper.BoundTaskId="{x:Bind Primary.Id, Mode=OneWay}" locui:NativeShellHelper.ThumbnailDecodeWidth="200" Stretch="UniformToFill" />
-                                                        </Grid>
-                                                    </Border>
-
-                                                    <StackPanel Grid.Column="1" Spacing="3" VerticalAlignment="Center">
-                                                        <TextBlock Text="{x:Bind Title, Mode=OneWay}" Style="{StaticResource BodyStrongTextBlockStyle}" MaxLines="2" TextTrimming="CharacterEllipsis" TextWrapping="WrapWholeWords" />
-                                                        <controls:WrapPanel HorizontalSpacing="6" VerticalSpacing="3">
-                                                            <Border Style="{StaticResource OmniTagBorderStyle}">
-                                                                <TextBlock Text="{x:Bind TypeBadge, Mode=OneWay}" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" />
-                                                            </Border>
-                                                            <Border Style="{StaticResource OmniTagBorderStyle}">
-                                                                <TextBlock Text="{x:Bind StatusBadge, Mode=OneWay}" Style="{StaticResource CaptionTextBlockStyle}" />
-                                                            </Border>
-                                                            <TextBlock Text="{x:Bind FileSizeText, Mode=OneWay}" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" VerticalAlignment="Center" />
-                                                        </controls:WrapPanel>
-                                                    </StackPanel>
-                                                </Grid>
+                                                <StackPanel Spacing="3" VerticalAlignment="Center" Background="Transparent">
+                                                    <TextBlock Text="{x:Bind Title, Mode=OneWay}" Style="{StaticResource BodyStrongTextBlockStyle}" MaxLines="2" TextTrimming="CharacterEllipsis" TextWrapping="WrapWholeWords" />
+                                                    <controls:WrapPanel HorizontalSpacing="6" VerticalSpacing="3">
+                                                        <Border Style="{StaticResource OmniTagBorderStyle}">
+                                                            <TextBlock Text="{x:Bind TypeBadge, Mode=OneWay}" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" />
+                                                        </Border>
+                                                        <Border Style="{StaticResource OmniTagBorderStyle}">
+                                                            <TextBlock Text="{x:Bind StatusBadge, Mode=OneWay}" Style="{StaticResource CaptionTextBlockStyle}" />
+                                                        </Border>
+                                                        <TextBlock Text="{x:Bind FileSizeText, Mode=OneWay}" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" VerticalAlignment="Center" />
+                                                    </controls:WrapPanel>
+                                                </StackPanel>
                                             </ContentControl>
                                         </Grid>
 
@@ -246,18 +262,6 @@
                                                 Visibility="{x:Bind IsActive, Mode=OneWay, Converter={StaticResource BoolToVis}}"
                                                 Tag="{x:Bind Primary, Mode=OneWay}"
                                                 Click="CancelTaskBtn_Click" />
-                                            <Button
-                                                Style="{StaticResource AccentButtonStyle}"
-                                                Height="30"
-                                                Padding="10,4"
-                                                Visibility="{x:Bind IsFailedOrCancelled, Mode=OneWay, Converter={StaticResource BoolToVis}}"
-                                                Tag="{x:Bind Primary, Mode=OneWay}"
-                                                Click="RetryTaskBtn_Click">
-                                                <StackPanel Orientation="Horizontal" Spacing="6">
-                                                    <locui:SemanticRefreshIcon IconSize="16" />
-                                                    <TextBlock locui:Localized.Text="重试" />
-                                                </StackPanel>
-                                            </Button>
                                             <Button
                                                 Style="{StaticResource OmniSubtleTextButtonStyle}"
                                                 Padding="10,4"
@@ -366,7 +370,7 @@
                                                             <TextBlock Text="{x:Bind CollectionBadge, Mode=OneWay}" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" />
                                                         </Border>
                                                         <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
-                                                            <FontIcon Glyph="{x:Bind views:TasksPage.ExpandChevron(IsExpanded), Mode=OneWay}" FontSize="10" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" />
+                                                            <FontIcon Glyph="&#xE70D;" locui:Motion.ChevronExpanded="{x:Bind IsExpanded, Mode=OneWay}" FontSize="10" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" />
                                                             <TextBlock Text="{x:Bind CollectionExpandText, Mode=OneWay}" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" />
                                                         </StackPanel>
                                                     </controls:WrapPanel>

@@ -241,6 +241,9 @@ public sealed class OmniApiClient : IDisposable
     public Task<JsonElement> ClearBatchesAsync(bool clearAll = true, CancellationToken ct = default) =>
         SendJsonAsync<JsonElement>(HttpMethod.Post, $"/api/batches/clear?clearAll={(clearAll ? "true" : "false")}", null, ct);
 
+    public Task<JsonElement> DeleteBatchAsync(string batchId, CancellationToken ct = default) =>
+        SendJsonAsync<JsonElement>(HttpMethod.Delete, $"/api/batches/{Uri.EscapeDataString(batchId)}", null, ct);
+
     // === 设置与中转站 ===
 
     public Task<AppSettings> GetSettingsAsync(CancellationToken ct = default) =>

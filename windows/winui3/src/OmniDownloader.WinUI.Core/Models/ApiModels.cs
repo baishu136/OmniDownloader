@@ -1033,6 +1033,7 @@ public enum ThumbnailPlaceholderKind
 public enum TaskCardSurfaceZone
 {
     SingleHeaderOrCover,
+    SingleCover,
     CollectionCover,
     CollectionSummary,
     EpisodeRow
@@ -1046,6 +1047,7 @@ public enum TaskCardClickAction
     None,
     ToggleMultiSelect,
     OpenMedia,
+    RetryTask,
     OpenCollectionFirstPlayable,
     ToggleCollectionExpand
 }
@@ -2012,14 +2014,15 @@ public static class OmniDomainLogic
     }
 
     /// <summary>
-    /// 解析点击任务卡片头部、封面、摘要或子集行时的动作：多选模式下只切换选择并跳过不支持项。
+    /// 解析点击任务卡片头部、封面、摘要或子集行时的动作：多选模式下只切换选择并跳过不支持项；失败/已取消单任务点击封面触发重试。
     /// </summary>
     public static TaskCardClickAction ResolveTaskCardClickAction(
         TaskCardSurfaceZone zone,
         bool isMultiSelectMode,
         bool canCopyOrDrag,
         bool isCompleted,
-        bool collectionHasCompleted)
+        bool collectionHasCompleted,
+        bool isFailedOrCancelled = false)
     {
         if (isMultiSelectMode)
         {
@@ -2028,6 +2031,9 @@ public static class OmniDomainLogic
 
         return zone switch
         {
+            TaskCardSurfaceZone.SingleCover => isCompleted
+                ? TaskCardClickAction.OpenMedia
+                : (isFailedOrCancelled ? TaskCardClickAction.RetryTask : TaskCardClickAction.None),
             TaskCardSurfaceZone.SingleHeaderOrCover => isCompleted ? TaskCardClickAction.OpenMedia : TaskCardClickAction.None,
             TaskCardSurfaceZone.CollectionCover => collectionHasCompleted
                 ? TaskCardClickAction.OpenCollectionFirstPlayable

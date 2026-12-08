@@ -91,13 +91,25 @@ public static class MotionProfile
     public const int NavigationDeselectDuration = 90;
     public const int NavigationDeselectToHoverDuration = 90;
 
-    // === Living Motion 侧边栏选中指示条参数（取消跨行位移：旧行中心收短 + 新行中心展开） ===
+    // === Living Motion 侧边栏选中指示条参数（双轴向心缩放展开 + 旧位置收缩退出 + 按压微反馈） ===
     public const float NavigationIndicatorWidthDip = 3.0f;
     public const float NavigationIndicatorHeightDip = 19.2f;
     public const float NavigationIndicatorCornerRadiusDip = 1.5f;
-    public const int NavigationIndicatorShrinkDuration = 90;
-    public const int NavigationIndicatorExpandDuration = 140;
+    public const int NavigationIndicatorShrinkDuration = 110;
+    public const int NavigationIndicatorExpandDuration = 180;
+    public const int NavigationIndicatorPressPulseDuration = 165;
+    public const float NavigationIndicatorStartScaleX = 0.36f;
+    public const float NavigationIndicatorPeakScaleX = 1.18f;
+    public const float NavigationIndicatorPeakScaleY = 1.09f;
+    public const float NavigationIndicatorRetireEndScaleX = 0.28f;
+    public const float NavigationIndicatorPressScaleX = 1.12f;
+    public const float NavigationIndicatorPressScaleY = 0.74f;
     public const int NavigationIndicatorMaxRetiringCount = 2;
+
+    // === Living Motion 卡片可展开明细区参数（平滑布局高度 + 裁剪揭示 + 连续打断反向） ===
+    public const int CardExpandDuration = 240;
+    public const int CardCollapseDuration = 190;
+    public const float CardExpandShiftDip = 8.0f;
 
     // === Living Motion 工作区双层页面过渡（第 08 / 17 节确认参数） ===
     public const int PageExitDuration = 90;
@@ -136,17 +148,17 @@ public static class MotionProfile
     public const int DeleteHoverDuration = 220;
     public const float DeleteHoverLidAngle = 25.0f;
     public const float DeleteHoverLidLiftDip = 0.72f;
-    public const int DeleteActionLidOpenDuration = 100;
-    public const float DeleteActionLidAngle = 40.0f;
-    public const int DeleteCardShrinkDelay = 60;
-    public const int DeleteCardShrinkDuration = 260;      // 60~320ms
-    public const int DeletePaperBallDelay = 95;
-    public const int DeletePaperBallDuration = 265;       // 95~360ms（落在 260~420ms 规范区间）
-    public const int DeleteLidCloseDelay = 290;
-    public const int DeleteLidCloseDuration = 120;        // 290~410ms
-    public const int DeleteListReflowDelay = 340;
-    public const int DeleteListReflowDuration = 270;      // 340~610ms（落在 300~650ms 且彻底避开垃圾桶收束交接）
-    public const int CardRemovalChoreographyDuration = 610;
+    public const int DeleteActionLidOpenDuration = 90;
+    public const float DeleteActionLidAngle = 42.0f;
+    public const int DeleteCardShrinkDelay = 35;
+    public const int DeleteCardShrinkDuration = 230;      // 35~265ms
+    public const int DeletePaperBallDelay = 75;
+    public const int DeletePaperBallDuration = 235;       // 75~310ms（平滑弧线入桶）
+    public const int DeleteLidCloseDelay = 240;
+    public const int DeleteLidCloseDuration = 110;        // 240~350ms
+    public const int DeleteListReflowDelay = 155;
+    public const int DeleteListReflowDuration = 255;      // 155~410ms（与卡片收敛自然衔接，无僵持等待）
+    public const int CardRemovalChoreographyDuration = 420;
 
     public const int ToggleSwitchDuration = 240;
     public const int CheckBoxDuration = 240;

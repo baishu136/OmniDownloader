@@ -157,12 +157,16 @@ class BatchManager:
         async def work():
             try:
                 for row in job['items']:
+                    if identifier not in self.jobs:
+                        return
                     if row['status'] != 'PENDING':
                         continue
                     row.update(status='RESOLVING', note='正在解析')
                     self.save()
                     try:
                         row['taskIds'] = await asyncio.wait_for(enqueue(row, job['options']), timeout=150)
+                        if identifier not in self.jobs:
+                            return
                         override_status = row.pop('_rule_status', None)
                         override_note = row.pop('_rule_note', None)
                         row.update(
@@ -172,17 +176,21 @@ class BatchManager:
                     except asyncio.CancelledError:
                         row.pop('_rule_status', None)
                         row.pop('_rule_note', None)
-                        row.update(status='CANCELLED', note='已停止添加下载')
+                        if identifier in self.jobs:
+                            row.update(status='CANCELLED', note='已停止添加下载')
                         raise
                     except Exception as error:
                         row.pop('_rule_status', None)
                         row.pop('_rule_note', None)
-                        from engine.media_errors import sanitize
-                        row.update(status='FAILED', note=sanitize(getattr(error, 'detail', str(error)))[:400])
+                        if identifier in self.jobs:
+                            from engine.media_errors import sanitize
+                            row.update(status='FAILED', note=sanitize(getattr(error, 'detail', str(error)))[:400])
                     finally:
-                        self.save()
+                        if identifier in self.jobs:
+                            self.save()
             finally:
-                self.save()
+                if identifier in self.jobs:
+                    self.save()
                 try:
                     await self.flush()
                 finally:
@@ -191,13 +199,29 @@ class BatchManager:
         self.workers[identifier] = asyncio.create_task(work())
 
     def cancel(self, identifier):
-        for row in self.jobs[identifier]['items']:
+        job = self.jobs.get(identifier)
+        if job is None:
+            return
+        for row in job['items']:
             if row['status'] == 'PENDING':
                 row.update(status='CANCELLED', note='已停止添加下载')
         worker = self.workers.get(identifier)
         if worker:
             worker.cancel()
         self.save()
+
+    def delete(self, identifier: str) -> bool:
+        """删除单条批量解析历史记录；若该批次仍在解析中，安全取消其工作协程"""
+        if identifier not in self.jobs:
+            return False
+        worker = self.workers.pop(identifier, None)
+        if worker:
+            self._retiring_workers.add(worker)
+            worker.add_done_callback(self._retiring_workers.discard)
+            worker.cancel()
+        self.jobs.pop(identifier, None)
+        self.save()
+        return True
 
     def clear(self, clear_all: bool = True) -> int:
         """清空批量解析历史记录；若 clear_all 为 True，同时停止进行中的解析协程"""

@@ -264,6 +264,9 @@ public sealed class SemanticRefreshIcon : SemanticIconBase
 
     protected override void OnHostPressed() => TriggerRefreshTurn();
 
+    /// <summary>由外部非 Button 封面容器联动悬停预览状态。</summary>
+    public void SetExternalHover(bool hovered) => SetExternalPointerHover(hovered);
+
     /// <summary>从当前角度顺滑完成一次 420ms 完整加速减速旋转并收束回稳定态。</summary>
     public void TriggerRefreshTurn()
     {

@@ -33,10 +33,18 @@ public static partial class NativeShellHelper
     {
         if (GlassEnvironment.HighContrast || owner is null) return;
         var dark = owner.Content is FrameworkElement { ActualTheme: ElementTheme.Dark };
-        var pureBlack = Services.AppServices.Current.LocalState.Current.UsePureBlackDarkMode;
-        var smokeColor = Color.FromArgb(dark ? (byte)96 : (byte)60, 14, 16, 20);
+        var local = Services.AppServices.Current.LocalState.Current;
+        var pureBlack = local.UsePureBlackDarkMode;
         var dividerInk = dark ? (byte)255 : (byte)0;
         var dividerColor = Color.FromArgb(dark ? (byte)18 : (byte)16, dividerInk, dividerInk, dividerInk);
+
+        if (dialog is Controls.PlatformCatalogDialog catalogDialog)
+        {
+            ConfigurePlatformCatalogDialogSurface(catalogDialog, owner, dark, pureBlack, local.UnifiedBackdropSurface, dividerColor);
+            return;
+        }
+
+        var smokeColor = Color.FromArgb(DialogSurfacePolicy.ResolveDefaultSmokeAlpha(dark, highContrast: false), 14, 16, 20);
 
         // 统一轻量模态遮罩与一体化内容/底栏分隔线，消除原版弹窗厚重双层色块割裂感
         dialog.Resources["ContentDialogSmokeFill"] = new Microsoft.UI.Xaml.Media.SolidColorBrush(smokeColor);
@@ -57,6 +65,80 @@ public static partial class NativeShellHelper
         dialog.Resources["ContentDialogSeparatorBorderBrush"] = new Microsoft.UI.Xaml.Media.SolidColorBrush(WindowMaterialPalette.ToUiColor(spec.Divider));
         dialog.Background = brush;
         dialog.BorderBrush = borderBrush;
+    }
+
+    private static void ConfigurePlatformCatalogDialogSurface(
+        Controls.PlatformCatalogDialog dialog,
+        Window owner,
+        bool dark,
+        bool pureBlack,
+        bool unifiedSurface,
+        Color dividerColor)
+    {
+        var kind = AppliedWindowBackdrops.TryGetValue(owner, out var state)
+            ? state.Kind
+            : BackdropStyleLogic.ResolveEffectiveKind(
+                BackdropStyleLogic.NormalizeVisibleStyle(Services.AppServices.Current.LocalState.Current.BackdropStyle),
+                dark,
+                pureBlack,
+                IsMicaSupportedSafe(),
+                IsAcrylicSupportedSafe());
+
+        ArgbColor? wallpaperTint = null;
+        if (kind is EffectiveBackdropKind.WallpaperMica or EffectiveBackdropKind.WallpaperMicaAlt)
+        {
+            var win10Color = DesktopWallpaperTintHelper.ResolveMicaSurfaceColor(dark, kind == EffectiveBackdropKind.WallpaperMicaAlt);
+            wallpaperTint = new ArgbColor(win10Color.A, win10Color.R, win10Color.G, win10Color.B);
+        }
+
+        var motionBlur = Motion.Enabled && Motion.QualityLevel != MotionQualityLevel.Off;
+        var spec = DialogSurfacePolicy.ResolvePlatformCatalog(
+            kind,
+            dark,
+            pureBlack,
+            unifiedSurface,
+            GlassEnvironment.HighContrast,
+            GlassEnvironment.TransparencyEnabled,
+            motionBlur,
+            wallpaperTint);
+
+        // 减弱支持平台目录页背景遮罩，并同步覆盖 ThemeDictionaries 避免被默认主题资源压暗
+        var smokeBrush = new Microsoft.UI.Xaml.Media.SolidColorBrush(Color.FromArgb(spec.SmokeAlpha, 14, 16, 20));
+        var transparentBrush = new Microsoft.UI.Xaml.Media.SolidColorBrush(Microsoft.UI.Colors.Transparent);
+        var borderBrush = new Microsoft.UI.Xaml.Media.SolidColorBrush(WindowMaterialPalette.ToUiColor(spec.BorderColor));
+        var dividerBrush = new Microsoft.UI.Xaml.Media.SolidColorBrush(dividerColor);
+
+        Microsoft.UI.Xaml.Media.Brush surfaceBrush;
+        if (spec.BlurEnabled)
+        {
+            surfaceBrush = new OmniPopupBackdropBrush(
+                useBlur: true,
+                blurRadiusDip: spec.BlurRadiusDip,
+                tintColor: WindowMaterialPalette.ToUiColor(spec.TintColor),
+                solidColor: WindowMaterialPalette.ToUiColor(spec.SolidColor));
+        }
+        else
+        {
+            surfaceBrush = new Microsoft.UI.Xaml.Media.SolidColorBrush(WindowMaterialPalette.ToUiColor(spec.SolidColor));
+        }
+
+        ApplyDialogResourceInAllThemes(dialog.Resources, "ContentDialogSmokeFill", smokeBrush);
+        ApplyDialogResourceInAllThemes(dialog.Resources, "ContentDialogTopOverlay", transparentBrush);
+        ApplyDialogResourceInAllThemes(dialog.Resources, "ContentDialogBackground", surfaceBrush);
+        ApplyDialogResourceInAllThemes(dialog.Resources, "ContentDialogBorderBrush", borderBrush);
+        ApplyDialogResourceInAllThemes(dialog.Resources, "ContentDialogCommandSpaceBackground", transparentBrush);
+        ApplyDialogResourceInAllThemes(dialog.Resources, "ContentDialogSeparatorBorderBrush", dividerBrush);
+
+        dialog.Background = surfaceBrush;
+        dialog.BorderBrush = borderBrush;
+        dialog.ApplyPlatformCatalogSurfaceSpec(smokeBrush, surfaceBrush, borderBrush, transparentBrush);
+    }
+
+    private static void ApplyDialogResourceInAllThemes(ResourceDictionary resources, string key, object value)
+    {
+        resources[key] = value;
+        WindowMaterialPalette.Theme(resources, "Light")[key] = value;
+        WindowMaterialPalette.Theme(resources, "Default")[key] = value;
     }
 
     internal static void ApplyDestructiveDialogButtonStyle(ContentDialog dialog, Window? owner, bool active)

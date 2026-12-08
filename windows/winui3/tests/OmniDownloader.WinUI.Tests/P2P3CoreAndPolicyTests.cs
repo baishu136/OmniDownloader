@@ -146,4 +146,68 @@ public sealed class P2P3CoreAndPolicyTests
         using var zeroDoc = JsonDocument.Parse("{\"status\":\"success\",\"count\":0,\"tasks\":[]}");
         Assert.False(BrowserAssistPolicy.IsDownloadEnqueueConfirmed(zeroDoc.RootElement, out _));
     }
+
+    [Fact]
+    public void DialogSurfacePolicyWeakensCatalogSmokeAndMatchesBackdropBlurAndOpacity()
+    {
+        var defaultDarkSmoke = DialogSurfacePolicy.ResolveDefaultSmokeAlpha(dark: true, highContrast: false);
+        var defaultLightSmoke = DialogSurfacePolicy.ResolveDefaultSmokeAlpha(dark: false, highContrast: false);
+
+        var acrylicDark = DialogSurfacePolicy.ResolvePlatformCatalog(
+            EffectiveBackdropKind.Acrylic, dark: true, pureBlackDark: false, unifiedSurface: false,
+            highContrast: false, transparencyEnabled: true, motionEnabled: true);
+        Assert.True(acrylicDark.SmokeAlpha < defaultDarkSmoke / 2);
+        Assert.True(acrylicDark.BlurEnabled);
+        Assert.Equal(28f, acrylicDark.BlurRadiusDip);
+        Assert.InRange(acrylicDark.TintColor.A, (byte)110, (byte)160);
+
+        var aeroLight = DialogSurfacePolicy.ResolvePlatformCatalog(
+            EffectiveBackdropKind.Aero, dark: false, pureBlackDark: false, unifiedSurface: true,
+            highContrast: false, transparencyEnabled: true, motionEnabled: true);
+        Assert.True(aeroLight.SmokeAlpha < defaultLightSmoke / 2);
+        Assert.True(aeroLight.BlurEnabled);
+        Assert.True(aeroLight.BlurRadiusDip < acrylicDark.BlurRadiusDip);
+        Assert.True(aeroLight.TintColor.A < acrylicDark.TintColor.A);
+
+        var solidDark = DialogSurfacePolicy.ResolvePlatformCatalog(
+            EffectiveBackdropKind.Solid, dark: true, pureBlackDark: false, unifiedSurface: false,
+            highContrast: false, transparencyEnabled: true, motionEnabled: true);
+        Assert.False(solidDark.BlurEnabled);
+        Assert.Equal(255, solidDark.TintColor.A);
+
+        var pureBlack = DialogSurfacePolicy.ResolvePlatformCatalog(
+            EffectiveBackdropKind.Acrylic, dark: true, pureBlackDark: true, unifiedSurface: false,
+            highContrast: false, transparencyEnabled: true, motionEnabled: true);
+        Assert.False(pureBlack.BlurEnabled);
+        Assert.Equal(255, pureBlack.TintColor.A);
+
+        var reducedMotion = DialogSurfacePolicy.ResolvePlatformCatalog(
+            EffectiveBackdropKind.Acrylic, dark: true, pureBlackDark: false, unifiedSurface: false,
+            highContrast: false, transparencyEnabled: true, motionEnabled: false);
+        Assert.False(reducedMotion.BlurEnabled);
+    }
+
+    [Fact]
+    public void FailedTaskCoverClickTriggersRetryAndHeaderDoesNot()
+    {
+        Assert.Equal(TaskCardClickAction.RetryTask, OmniDomainLogic.ResolveTaskCardClickAction(
+            TaskCardSurfaceZone.SingleCover, isMultiSelectMode: false, canCopyOrDrag: false,
+            isCompleted: false, collectionHasCompleted: false, isFailedOrCancelled: true));
+
+        Assert.Equal(TaskCardClickAction.OpenMedia, OmniDomainLogic.ResolveTaskCardClickAction(
+            TaskCardSurfaceZone.SingleCover, isMultiSelectMode: false, canCopyOrDrag: false,
+            isCompleted: true, collectionHasCompleted: false, isFailedOrCancelled: false));
+
+        Assert.Equal(TaskCardClickAction.None, OmniDomainLogic.ResolveTaskCardClickAction(
+            TaskCardSurfaceZone.SingleHeaderOrCover, isMultiSelectMode: false, canCopyOrDrag: false,
+            isCompleted: false, collectionHasCompleted: false, isFailedOrCancelled: true));
+
+        Assert.Equal(TaskCardClickAction.None, OmniDomainLogic.ResolveTaskCardClickAction(
+            TaskCardSurfaceZone.SingleCover, isMultiSelectMode: false, canCopyOrDrag: false,
+            isCompleted: false, collectionHasCompleted: false, isFailedOrCancelled: false));
+
+        Assert.Equal(TaskCardClickAction.ToggleMultiSelect, OmniDomainLogic.ResolveTaskCardClickAction(
+            TaskCardSurfaceZone.SingleCover, isMultiSelectMode: true, canCopyOrDrag: true,
+            isCompleted: true, collectionHasCompleted: false, isFailedOrCancelled: false));
+    }
 }

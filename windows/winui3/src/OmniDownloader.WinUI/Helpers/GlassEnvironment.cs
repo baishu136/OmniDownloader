@@ -34,6 +34,7 @@ internal static class GlassEnvironment
         try { _accessibility.HighContrastChanged += (_, _) => Notify(); } catch (COMException) { }
     }
     internal static bool HighContrast { get { Initialize(); return _highContrast; } }
+    internal static bool TransparencyEnabled { get { Initialize(); return !_highContrast && (_ui?.AdvancedEffectsEnabled ?? true); } }
     internal static Windows.UI.Color Background { get { Initialize(); return _ui!.GetColorValue(UIColorType.Background); } }
     internal static Windows.UI.Color Foreground { get { Initialize(); return _ui!.GetColorValue(UIColorType.Foreground); } }
 

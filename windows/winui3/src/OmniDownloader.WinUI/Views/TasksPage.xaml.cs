@@ -47,11 +47,25 @@ public sealed partial class TasksPage : Page
     public static bool CanFocusSingleHeader(bool isCompleted, bool showMultiSelectCheck, bool canCopyOrDrag) =>
         isCompleted || (showMultiSelectCheck && canCopyOrDrag);
 
+    public static bool CanFocusSingleCover(bool isCompleted, bool isFailedOrCancelled, bool showMultiSelectCheck, bool canCopyOrDrag) =>
+        isCompleted || isFailedOrCancelled || (showMultiSelectCheck && canCopyOrDrag);
+
+    public static Visibility BoolToInverseVis(bool value) => value ? Visibility.Collapsed : Visibility.Visible;
+
     public static string? SingleHeaderToolTip(bool isCompleted, bool showMultiSelectCheck, bool canCopyOrDrag)
     {
         if (showMultiSelectCheck)
             return canCopyOrDrag ? AppServices.Current.Loc.T("复制文件") : null;
         return isCompleted ? AppServices.Current.Loc.T("点击打开或查看；右键显示操作菜单") : null;
+    }
+
+    public static string? SingleCoverToolTip(bool isCompleted, bool isFailedOrCancelled, bool showMultiSelectCheck, bool canCopyOrDrag)
+    {
+        if (showMultiSelectCheck)
+            return canCopyOrDrag ? AppServices.Current.Loc.T("复制文件") : null;
+        if (isCompleted) return AppServices.Current.Loc.T("点击打开或查看；右键显示操作菜单");
+        if (isFailedOrCancelled) return AppServices.Current.Loc.T("点击封面重试下载");
+        return null;
     }
 
     public static string? CollectionCoverToolTip(bool collectionHasCompleted, bool showMultiSelectCheck, bool canCopyOrDrag)
@@ -381,14 +395,21 @@ public sealed partial class TasksPage : Page
         }
     }
 
-    private void ExecuteSurfaceAction(TaskGroupViewModel group, TaskCardSurfaceZone zone, DownloadTask? episodeTask = null)
+    private void ExecuteSurfaceAction(
+        TaskGroupViewModel group,
+        TaskCardSurfaceZone zone,
+        DownloadTask? episodeTask = null,
+        DependencyObject? sourceVisual = null)
     {
+        var isCompleted = zone == TaskCardSurfaceZone.EpisodeRow ? (episodeTask?.Status == "COMPLETED") : group.IsCompleted;
+        var isFailedOrCancelled = zone == TaskCardSurfaceZone.SingleCover && group.IsFailedOrCancelled;
         var action = OmniDomainLogic.ResolveTaskCardClickAction(
             zone,
             Vm.IsMultiSelectMode,
             group.CanCopyOrDrag,
-            zone == TaskCardSurfaceZone.EpisodeRow ? (episodeTask?.Status == "COMPLETED") : group.IsCompleted,
-            group.CollectionHasCompleted);
+            isCompleted,
+            group.CollectionHasCompleted,
+            isFailedOrCancelled);
 
         switch (action)
         {
@@ -401,6 +422,10 @@ public sealed partial class TasksPage : Page
                 else
                     _ = Vm.PlayTaskCommand.ExecuteAsync(group.Primary);
                 break;
+            case TaskCardClickAction.RetryTask:
+                SemanticIconBase.FindDescendant<SemanticRefreshIcon>(sourceVisual)?.TriggerRefreshTurn();
+                _ = Vm.RetryTaskCommand.ExecuteAsync(group.Primary);
+                break;
             case TaskCardClickAction.OpenCollectionFirstPlayable:
                 Vm.PlayFirstInCollectionCommand.Execute(group);
                 break;
@@ -408,6 +433,38 @@ public sealed partial class TasksPage : Page
                 Vm.ToggleCollectionExpandedCommand.Execute(group);
                 break;
         }
+    }
+
+    private void SingleCover_PointerEntered(object sender, PointerRoutedEventArgs e)
+    {
+        if (sender is FrameworkElement el && el.Tag is TaskGroupViewModel { IsFailedOrCancelled: true } && !Vm.IsMultiSelectMode)
+        {
+            SemanticIconBase.FindDescendant<SemanticRefreshIcon>(el)?.SetExternalHover(true);
+        }
+    }
+
+    private void SingleCover_PointerExited(object sender, PointerRoutedEventArgs e)
+    {
+        if (sender is FrameworkElement el)
+        {
+            SemanticIconBase.FindDescendant<SemanticRefreshIcon>(el)?.SetExternalHover(false);
+        }
+    }
+
+    private void SingleCover_Tapped(object sender, TappedRoutedEventArgs e)
+    {
+        if (sender is not FrameworkElement el || el.Tag is not TaskGroupViewModel group) return;
+        if (!IsSafeDirectClick(sender, e, e.GetPosition(el))) return;
+        e.Handled = true;
+        ExecuteSurfaceAction(group, TaskCardSurfaceZone.SingleCover, sourceVisual: el);
+    }
+
+    private void SingleCover_KeyDown(object sender, KeyRoutedEventArgs e)
+    {
+        if (e.Key is not (VirtualKey.Enter or VirtualKey.Space)) return;
+        if (sender is not FrameworkElement el || el.Tag is not TaskGroupViewModel group) return;
+        e.Handled = true;
+        ExecuteSurfaceAction(group, TaskCardSurfaceZone.SingleCover, sourceVisual: el);
     }
 
     private void SingleCardHeader_Tapped(object sender, TappedRoutedEventArgs e)

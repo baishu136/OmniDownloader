@@ -237,7 +237,6 @@ public static partial class NativeShellHelper
         if (FindThumbnailPlaceholder(img) is { } placeholder)
         {
             Motion.Settle(placeholder);
-            placeholder.Visibility = Visibility.Visible;
             placeholder.Opacity = 1;
         }
     }

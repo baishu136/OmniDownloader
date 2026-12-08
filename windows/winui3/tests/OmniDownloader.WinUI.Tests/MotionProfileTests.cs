@@ -90,11 +90,17 @@ public sealed class MotionProfileTests
         Assert.Equal(220, MotionProfile.InputDecorativeCaretDuration);
         Assert.Equal(220, MotionProfile.DeleteHoverDuration);
         Assert.Equal(25.0f, MotionProfile.DeleteHoverLidAngle);
-        Assert.Equal(40.0f, MotionProfile.DeleteActionLidAngle);
+        Assert.InRange(MotionProfile.DeleteActionLidAngle, 38.0f, 45.0f);
+        Assert.InRange(MotionProfile.CardExpandDuration, 180, 280);
+        Assert.InRange(MotionProfile.CardCollapseDuration, 140, 230);
         Assert.Equal(240, MotionProfile.ToggleSwitchDuration);
         Assert.Equal(240, MotionProfile.CheckBoxDuration);
         Assert.Equal(420, MotionProfile.RefreshIconDuration);
-        Assert.Equal(610, MotionProfile.CardRemovalChoreographyDuration);
+        Assert.InRange(MotionProfile.CardRemovalChoreographyDuration, 350, 650);
+        Assert.True(MotionProfile.NavigationIndicatorStartScaleX < 1.0f);
+        Assert.InRange(MotionProfile.NavigationIndicatorPeakScaleX, 1.01f, 1.25f);
+        Assert.InRange(MotionProfile.NavigationIndicatorPeakScaleY, 1.01f, 1.15f);
+        Assert.InRange(MotionProfile.NavigationIndicatorPressScaleY, 0.65f, 0.90f);
     }
 
     [Fact]

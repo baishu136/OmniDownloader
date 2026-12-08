@@ -156,7 +156,7 @@ internal static class LivingDeleteChoreography
             return;
         }
 
-        // 先对发生位移动作的其余列表项做 FLIP 上移（Light 模式 240ms，Full 模式按规范 300ms 延迟 + 310ms = 610ms）
+        // 先对发生位移动作的其余列表项做 FLIP 上移（Light 轻量模式零延迟 190ms 快速补位，Full 模式 155ms 延迟 + 255ms 顺滑上移 = 410ms）
         var isFull = Motion.QualityLevel == MotionQualityLevel.Full;
         if (capture.Repeater is not null && capture.BeforeTopY.Count > 0)
         {
@@ -165,8 +165,8 @@ internal static class LivingDeleteChoreography
                 capture.Repeater,
                 capture.ReferenceRoot,
                 capture.BeforeTopY,
-                delayMs: isFull ? MotionProfile.DeleteListReflowDelay : 60,
-                durationMs: isFull ? MotionProfile.DeleteListReflowDuration : 240);
+                delayMs: isFull ? MotionProfile.DeleteListReflowDelay : 0,
+                durationMs: isFull ? MotionProfile.DeleteListReflowDuration : 190);
         }
 
         if (!isFull)
@@ -227,11 +227,11 @@ internal static class LivingDeleteChoreography
                 _completed = (_, _) => Cleanup();
                 batch.Completed += _completed;
 
-                var dur = TimeSpan.FromMilliseconds(180);
+                var dur = TimeSpan.FromMilliseconds(160);
                 var ease = Motion.NaturalExitEase(compositor);
 
                 using var op = compositor.CreateScalarKeyFrameAnimation();
-                op.InsertKeyFrame(0f, 0.85f);
+                op.InsertKeyFrame(0f, 0.90f);
                 op.InsertKeyFrame(1f, 0f, ease);
                 op.Duration = dur;
                 op.StopBehavior = AnimationStopBehavior.SetToFinalValue;
@@ -239,10 +239,17 @@ internal static class LivingDeleteChoreography
 
                 using var sc = compositor.CreateVector3KeyFrameAnimation();
                 sc.InsertKeyFrame(0f, Vector3.One);
-                sc.InsertKeyFrame(1f, new Vector3(0.95f, 0.90f, 1f), ease);
+                sc.InsertKeyFrame(1f, new Vector3(0.96f, 0.88f, 1f), ease);
                 sc.Duration = dur;
                 sc.StopBehavior = AnimationStopBehavior.SetToFinalValue;
                 v.StartAnimation("Scale", sc);
+
+                using var tr = compositor.CreateVector3KeyFrameAnimation();
+                tr.InsertKeyFrame(0f, Vector3.Zero);
+                tr.InsertKeyFrame(1f, new Vector3(-10f, 0f, 0f), ease);
+                tr.Duration = dur;
+                tr.StopBehavior = AnimationStopBehavior.SetToFinalValue;
+                v.StartAnimation("Translation", tr);
 
                 batch.End();
             }
@@ -375,10 +382,10 @@ internal static class LivingDeleteChoreography
                 _masterCompleted = (_, _) => Cleanup();
                 batch.Completed += _masterCompleted;
 
-                // 阶段 A (0~100ms): 桶盖继续由 25° 展开至 40°
+                // 阶段 A (0~90ms): 桶盖顺滑从当前态张开至 42°
                 _trashProxyIcon.OpenWideForDelete();
 
-                // 阶段 B (60~360ms): 卡片向删除键收束并伴随内容自然淡出，不挤压出难看文字团
+                // 阶段 B (35~265ms): 卡片向删除键聚拢收束并在前半程保留清晰体态后再柔和移交纸团
                 cardV.CenterPoint = new Vector3((float)(cap.CardBounds.Width * 0.5), (float)(cap.CardBounds.Height * 0.5), 0f);
                 var cardDelta = new Vector3(trashCenterX - (float)(cap.CardBounds.X + cap.CardBounds.Width * 0.5),
                                             trashCenterY - (float)(cap.CardBounds.Y + cap.CardBounds.Height * 0.5), 0f);
@@ -389,8 +396,8 @@ internal static class LivingDeleteChoreography
 
                 using var cardScale = compositor.CreateVector3KeyFrameAnimation();
                 cardScale.InsertKeyFrame(0f, Vector3.One);
-                cardScale.InsertKeyFrame(0.45f, new Vector3(0.62f, 0.62f, 1f), enterEase);
-                cardScale.InsertKeyFrame(1f, new Vector3(0.18f, 0.22f, 1f), exitEase);
+                cardScale.InsertKeyFrame(0.42f, new Vector3(0.68f, 0.56f, 1f), enterEase);
+                cardScale.InsertKeyFrame(1f, new Vector3(0.16f, 0.18f, 1f), exitEase);
                 cardScale.Duration = cardDur;
                 cardScale.DelayTime = cardDelay;
                 cardScale.StopBehavior = AnimationStopBehavior.SetToFinalValue;
@@ -398,7 +405,7 @@ internal static class LivingDeleteChoreography
 
                 using var cardTrans = compositor.CreateVector3KeyFrameAnimation();
                 cardTrans.InsertKeyFrame(0f, Vector3.Zero);
-                cardTrans.InsertKeyFrame(1f, cardDelta * 0.88f, enterEase);
+                cardTrans.InsertKeyFrame(1f, cardDelta * 0.90f, enterEase);
                 cardTrans.Duration = cardDur;
                 cardTrans.DelayTime = cardDelay;
                 cardTrans.StopBehavior = AnimationStopBehavior.SetToFinalValue;
@@ -406,28 +413,28 @@ internal static class LivingDeleteChoreography
 
                 using var cardOp = compositor.CreateScalarKeyFrameAnimation();
                 cardOp.InsertKeyFrame(0f, 1f);
-                cardOp.InsertKeyFrame(0.34f, 0.44f, enterEase);
-                cardOp.InsertKeyFrame(0.68f, 0.05f, exitEase);
+                cardOp.InsertKeyFrame(0.45f, 0.62f, enterEase);
+                cardOp.InsertKeyFrame(0.78f, 0.12f, exitEase);
                 cardOp.InsertKeyFrame(1f, 0f);
                 cardOp.Duration = cardDur;
                 cardOp.DelayTime = cardDelay;
                 cardOp.StopBehavior = AnimationStopBehavior.SetToFinalValue;
                 cardV.StartAnimation("Opacity", cardOp);
 
-                // 阶段 C (100~400ms): 矢量纸团接棒沿着短距离自然弧线飞入敞开的垃圾桶口并缩隐
+                // 阶段 C (75~310ms): 矢量纸团接棒沿自然抛物线投入敞开的垃圾桶口并缩隐
                 ballV.CenterPoint = new Vector3(9f, 9f, 0f);
                 ballV.Opacity = 0f;
-                ballV.Scale = new Vector3(0.65f, 0.65f, 1f);
+                ballV.Scale = new Vector3(0.70f, 0.70f, 1f);
 
                 var ballEndX = trashCenterX - 9f - ballStartX;
                 var ballEndY = (trashCenterY - 1.5f) - 9f - ballStartY;
-                var arcLiftY = MathF.Min(ballEndY, 0f) - 18f; // 向上的弧线抛物顶点
+                var arcLiftY = MathF.Min(ballEndY, 0f) - 20f; // 柔和的抛物线高点
                 var ballDur = TimeSpan.FromMilliseconds(MotionProfile.DeletePaperBallDuration);
                 var ballDelay = TimeSpan.FromMilliseconds(MotionProfile.DeletePaperBallDelay);
 
                 using var ballTrans = compositor.CreateVector3KeyFrameAnimation();
                 ballTrans.InsertKeyFrame(0f, Vector3.Zero);
-                ballTrans.InsertKeyFrame(0.38f, new Vector3(ballEndX * 0.45f, arcLiftY, 0f), enterEase);
+                ballTrans.InsertKeyFrame(0.36f, new Vector3(ballEndX * 0.44f, arcLiftY, 0f), enterEase);
                 ballTrans.InsertKeyFrame(0.84f, new Vector3(ballEndX, ballEndY - 2f, 0f), Motion.PageExitEase(compositor));
                 ballTrans.InsertKeyFrame(1f, new Vector3(ballEndX, ballEndY + 1f, 0f));
                 ballTrans.Duration = ballDur;
@@ -436,18 +443,18 @@ internal static class LivingDeleteChoreography
                 ballV.StartAnimation("Translation", ballTrans);
 
                 using var ballScale = compositor.CreateVector3KeyFrameAnimation();
-                ballScale.InsertKeyFrame(0f, new Vector3(0.65f, 0.65f, 1f));
-                ballScale.InsertKeyFrame(0.28f, new Vector3(1.06f, 1.06f, 1f), enterEase);
-                ballScale.InsertKeyFrame(0.75f, new Vector3(0.82f, 0.82f, 1f), exitEase);
-                ballScale.InsertKeyFrame(1f, new Vector3(0.22f, 0.22f, 1f), exitEase);
+                ballScale.InsertKeyFrame(0f, new Vector3(0.70f, 0.70f, 1f));
+                ballScale.InsertKeyFrame(0.28f, new Vector3(1.08f, 1.04f, 1f), enterEase);
+                ballScale.InsertKeyFrame(0.76f, new Vector3(0.82f, 0.82f, 1f), exitEase);
+                ballScale.InsertKeyFrame(1f, new Vector3(0.18f, 0.18f, 1f), exitEase);
                 ballScale.Duration = ballDur;
                 ballScale.DelayTime = ballDelay;
                 ballScale.StopBehavior = AnimationStopBehavior.SetToFinalValue;
                 ballV.StartAnimation("Scale", ballScale);
 
                 using var ballRot = compositor.CreateScalarKeyFrameAnimation();
-                ballRot.InsertKeyFrame(0f, -12f);
-                ballRot.InsertKeyFrame(1f, 185f, enterEase);
+                ballRot.InsertKeyFrame(0f, -14f);
+                ballRot.InsertKeyFrame(1f, 175f, enterEase);
                 ballRot.Duration = ballDur;
                 ballRot.DelayTime = ballDelay;
                 ballRot.StopBehavior = AnimationStopBehavior.SetToFinalValue;
@@ -455,23 +462,32 @@ internal static class LivingDeleteChoreography
 
                 using var ballOp = compositor.CreateScalarKeyFrameAnimation();
                 ballOp.InsertKeyFrame(0f, 0f);
-                ballOp.InsertKeyFrame(0.18f, 1f, enterEase);
-                ballOp.InsertKeyFrame(0.76f, 0.92f);
+                ballOp.InsertKeyFrame(0.16f, 1f, enterEase);
+                ballOp.InsertKeyFrame(0.78f, 0.94f);
                 ballOp.InsertKeyFrame(1f, 0f, exitEase);
                 ballOp.Duration = ballDur;
                 ballOp.DelayTime = ballDelay;
                 ballOp.StopBehavior = AnimationStopBehavior.SetToFinalValue;
                 ballV.StartAnimation("Opacity", ballOp);
 
-                // 阶段 D (290~410ms): 纸团进桶后桶盖自然合拢；并在 315~410ms 内利落淡出独立垃圾桶代理，确保在下方卡片上移穿过前彻底退出
+                // 阶段 D (195~355ms): 纸团落入桶口瞬间给予克制轻吞微缩放反馈，随后合盖并收尾淡出独立垃圾桶代理
                 _trashProxyIcon.CloseLid(MotionProfile.DeleteLidCloseDuration, MotionProfile.DeleteLidCloseDelay);
 
                 trashHostV.CenterPoint = new Vector3((float)(cap.TrashBtnBounds.Width * 0.5), (float)(cap.TrashBtnBounds.Height * 0.5), 0f);
+                using var trashScale = compositor.CreateVector3KeyFrameAnimation();
+                trashScale.InsertKeyFrame(0f, Vector3.One);
+                trashScale.InsertKeyFrame(0.45f, new Vector3(1.07f, 0.95f, 1f), enterEase);
+                trashScale.InsertKeyFrame(1f, new Vector3(0.90f, 0.90f, 1f), exitEase);
+                trashScale.DelayTime = TimeSpan.FromMilliseconds(195);
+                trashScale.Duration = TimeSpan.FromMilliseconds(160);
+                trashScale.StopBehavior = AnimationStopBehavior.SetToFinalValue;
+                trashHostV.StartAnimation("Scale", trashScale);
+
                 using var trashFade = compositor.CreateScalarKeyFrameAnimation();
                 trashFade.InsertKeyFrame(0f, 1f);
-                trashFade.InsertKeyFrame(0.74f, 1f);
+                trashFade.InsertKeyFrame(0.72f, 1f);
                 trashFade.InsertKeyFrame(1f, 0f, exitEase);
-                trashFade.Duration = TimeSpan.FromMilliseconds(395);
+                trashFade.Duration = TimeSpan.FromMilliseconds(355);
                 trashFade.StopBehavior = AnimationStopBehavior.SetToFinalValue;
                 trashHostV.StartAnimation("Opacity", trashFade);
 

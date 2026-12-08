@@ -201,7 +201,7 @@
                         </Button>
                     </Grid>
 
-                    <ItemsRepeater ItemsSource="{x:Bind Vm.Jobs, Mode=OneWay}" locui:Motion.ItemsMotion="True">
+                    <ItemsRepeater x:Name="BatchJobsRepeater" ItemsSource="{x:Bind Vm.Jobs, Mode=OneWay}" locui:Motion.ItemsMotion="True">
                         <ItemsRepeater.Layout>
                             <StackLayout Spacing="8" />
                         </ItemsRepeater.Layout>
@@ -214,10 +214,24 @@
                                                 <ColumnDefinition Width="*" />
                                                 <ColumnDefinition Width="Auto" />
                                                 <ColumnDefinition Width="Auto" />
+                                                <ColumnDefinition Width="Auto" />
                                             </Grid.ColumnDefinitions>
                                             <TextBlock Grid.Column="0" Text="{x:Bind HeaderText}" Style="{StaticResource BodyStrongTextBlockStyle}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
                                             <Button
                                                 Grid.Column="1"
+                                                Style="{StaticResource OmniDangerSubtleButtonStyle}"
+                                                Width="30"
+                                                Height="28"
+                                                Padding="0"
+                                                VerticalAlignment="Center"
+                                                locui:Localized.ToolTip="删除批次记录"
+                                                locui:Localized.Name="删除批次记录"
+                                                Tag="{x:Bind}"
+                                                Click="DeleteBatchBtn_Click">
+                                                <locui:SemanticTrashIcon IconSize="15" />
+                                            </Button>
+                                            <Button
+                                                Grid.Column="2"
                                                 Style="{StaticResource OmniSubtleIconButtonStyle}"
                                                 Width="30"
                                                 Height="28"
@@ -230,7 +244,7 @@
                                                 Click="CopyBatchLinksBtn_Click">
                                                 <locui:SemanticCopyIcon IconSize="15" />
                                             </Button>
-                                            <Border Grid.Column="2" Style="{StaticResource OmniTagBorderStyle}" VerticalAlignment="Center">
+                                            <Border Grid.Column="3" Style="{StaticResource OmniTagBorderStyle}" VerticalAlignment="Center">
                                                 <TextBlock Text="{x:Bind StatusBadge}" Style="{StaticResource CaptionTextBlockStyle}" />
                                             </Border>
                                         </Grid>

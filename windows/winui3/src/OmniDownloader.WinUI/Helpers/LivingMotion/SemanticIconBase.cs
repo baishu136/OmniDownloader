@@ -324,6 +324,14 @@ public abstract class SemanticIconBase : Grid, ILivingMotionParticipant
 
     public void SettleImmediate() => Controller.SettleImmediate();
 
+    protected void SetExternalPointerHover(bool hovered)
+    {
+        if (_hovered == hovered) return;
+        _hovered = hovered;
+        Controller.UpdatePointerFlags(hovered: hovered);
+        OnHostHoverChanged(hovered);
+    }
+
     protected virtual void OnIconLoaded() { }
     protected virtual void OnHostHoverChanged(bool hovered) { }
     protected virtual void OnHostPressed() { }

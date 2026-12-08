@@ -1275,7 +1275,18 @@ async def clear_batches(request: Request, clearAll: bool = True):
     """清空批量解析历史记录（不影响已提交到下载队列的任务与本地文件）"""
     require_local_session_action(request)
     cleared = batch_manager.clear(clear_all=clearAll)
+    await batch_manager.flush()
     return {'status': 'success', 'cleared': cleared}
+
+
+@app.delete('/api/batches/{identifier}')
+async def delete_batch(identifier: str, request: Request):
+    """删除单条批量解析历史记录（不影响已加入下载队列的任务与本地文件）"""
+    require_local_session_action(request)
+    if not batch_manager.delete(identifier):
+        raise HTTPException(404, '批次不存在')
+    await batch_manager.flush()
+    return {'status': 'success', 'deleted': True, 'id': identifier}
 
 
 @app.post('/api/batches/{identifier}/{action}')
