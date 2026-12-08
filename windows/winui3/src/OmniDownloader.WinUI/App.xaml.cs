@@ -71,6 +71,12 @@ public partial class App : Application
         Motion.Initialize(Microsoft.UI.Dispatching.DispatcherQueue.GetForCurrentThread());
         Motion.SetUserQualityLevel(Core.Services.MotionProfile.NormalizeQualityLevel(AppServices.Current.LocalState.Current.MotionLevel));
 #if PERFORMANCE_PROBE
+        var p2p3Output = Environment.GetEnvironmentVariable("OMNI_P2_P3_PROBE_OUTPUT");
+        if (!string.IsNullOrWhiteSpace(p2p3Output))
+        {
+            Diagnostics.P2P3VerifyProbe.Start(p2p3Output);
+            return;
+        }
         var refinementOutput = Environment.GetEnvironmentVariable("OMNI_UI_REFINEMENT_OUTPUT");
         if (!string.IsNullOrWhiteSpace(refinementOutput))
         {

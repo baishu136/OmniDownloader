@@ -172,17 +172,20 @@ public sealed partial class RulesPage : Page
     private void RulesSectionBar_SelectionChanged(SelectorBar sender, SelectorBarSelectionChangedEventArgs args)
     {
         var tag = (sender.SelectedItem as SelectorBarItem)?.Tag as string ?? "rules";
+        var panelTest = PanelTest ?? (tag == "test" ? FindName("PanelTest") as StackPanel : null);
+        var panelLogs = PanelLogs ?? (tag == "logs" ? FindName("PanelLogs") as StackPanel : null);
+
         PanelRules.Visibility = tag == "rules" ? Visibility.Visible : Visibility.Collapsed;
-        PanelTest.Visibility = tag == "test" ? Visibility.Visible : Visibility.Collapsed;
-        PanelLogs.Visibility = tag == "logs" ? Visibility.Visible : Visibility.Collapsed;
+        if (panelTest is not null) panelTest.Visibility = tag == "test" ? Visibility.Visible : Visibility.Collapsed;
+        if (panelLogs is not null) panelLogs.Visibility = tag == "logs" ? Visibility.Visible : Visibility.Collapsed;
         if (tag == "logs") _ = Vm.LoadOverviewIfStaleAsync();
         if (!string.Equals(_lastSectionTag, tag, StringComparison.Ordinal))
         {
             _lastSectionTag = tag;
             UIElement target = tag switch
             {
-                "test" => PanelTest,
-                "logs" => PanelLogs,
+                "test" when panelTest is not null => panelTest,
+                "logs" when panelLogs is not null => panelLogs,
                 _ => PanelRules
             };
             NativeShellHelper.PlayFadeIn(target, durationMs: Core.Services.MotionProfile.Panel, fromOffsetX: Core.Services.MotionProfile.EntryDistance);

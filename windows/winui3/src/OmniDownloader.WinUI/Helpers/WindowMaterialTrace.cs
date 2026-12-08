@@ -16,7 +16,7 @@ internal sealed class WindowMaterialTrace : EventSource
 {
     internal static readonly WindowMaterialTrace Log = new();
     private static readonly object RingLock = new();
-    private static readonly string[] RingBuffer = new string[128];
+    private static readonly string[] RingBuffer = new string[256];
     private static int _ringHead;
     private static int _ringCount;
     private static readonly object MonitorLock = new();
@@ -24,6 +24,9 @@ internal sealed class WindowMaterialTrace : EventSource
     private static IntPtr _monitorHwnd;
     private static bool _renderHooked;
     private static long _lastRenderStamp;
+    private static long _burstUntilTickMs;
+    private static int _burstSlowFramesRecorded;
+    private static string _burstReason = string.Empty;
 
     [DllImport("user32.dll")]
     private static extern uint InSendMessageEx(IntPtr reserved);
@@ -50,6 +53,7 @@ internal sealed class WindowMaterialTrace : EventSource
             _monitorHwnd = IntPtr.Zero;
             dq = _monitorDispatcher;
             _monitorDispatcher = null;
+            _burstUntilTickMs = 0;
             shouldUnhook = _renderHooked;
         }
         if (shouldUnhook && dq is not null)
@@ -58,10 +62,32 @@ internal sealed class WindowMaterialTrace : EventSource
         }
     }
 
+    /// <summary>在窗口激活、材质切换或页面切换期间开启短时有界慢帧捕获，空闲后自动摘除以免持续唤醒渲染循环。</summary>
+    internal static void ArmFrameBurst(IntPtr hwnd, DispatcherQueue? dispatcher, string reason, int durationMs = 650)
+    {
+        var until = Environment.TickCount64 + Math.Clamp(durationMs, 150, 2000);
+        lock (MonitorLock)
+        {
+            if (hwnd != IntPtr.Zero) _monitorHwnd = hwnd;
+            if (dispatcher is not null) _monitorDispatcher = dispatcher;
+            if (until > _burstUntilTickMs) _burstUntilTickMs = until;
+            _burstSlowFramesRecorded = 0;
+            _burstReason = reason;
+        }
+        SyncRenderHookState();
+    }
+
     protected override void OnEventCommand(EventCommandEventArgs command)
     {
         base.OnEventCommand(command);
         SyncRenderHookState();
+    }
+
+    private static bool ShouldHookRenderingLocked()
+    {
+        if (_monitorDispatcher is null || _monitorHwnd == IntPtr.Zero) return false;
+        if (Log.IsEnabled()) return true;
+        return _burstUntilTickMs > Environment.TickCount64;
     }
 
     private static void SyncRenderHookState()
@@ -71,14 +97,14 @@ internal sealed class WindowMaterialTrace : EventSource
         lock (MonitorLock)
         {
             dq = _monitorDispatcher;
-            needHook = _monitorHwnd != IntPtr.Zero && dq is not null && Log.IsEnabled();
+            needHook = ShouldHookRenderingLocked();
             if (needHook == _renderHooked) return;
         }
         dq?.TryEnqueue(() =>
         {
             lock (MonitorLock)
             {
-                var shouldHook = _monitorHwnd != IntPtr.Zero && _monitorDispatcher is not null && Log.IsEnabled();
+                var shouldHook = ShouldHookRenderingLocked();
                 if (shouldHook && !_renderHooked)
                 {
                     _lastRenderStamp = Stopwatch.GetTimestamp();
@@ -111,23 +137,46 @@ internal sealed class WindowMaterialTrace : EventSource
         var now = Stopwatch.GetTimestamp();
         var prev = _lastRenderStamp;
         _lastRenderStamp = now;
-        if (prev <= 0 || !Log.IsEnabled()) return;
-        var deltaMs = Stopwatch.GetElapsedTime(prev, now).TotalMilliseconds;
-        // 仅记录真实掉帧/卡顿级别帧间隔（>= 42ms 且 < 500ms），避免高刷空闲唤醒节拍误报
-        if (deltaMs is >= 42.0 and < 500.0)
+        var etwActive = Log.IsEnabled();
+        var nowTick = Environment.TickCount64;
+        bool burstExpired;
+        IntPtr hwnd;
+        string burstReason;
+        lock (MonitorLock)
         {
-            IntPtr hwnd;
-            lock (MonitorLock) hwnd = _monitorHwnd;
-            Mark(hwnd, "slow-frame", $"deltaMs={deltaMs:F2}");
+            hwnd = _monitorHwnd;
+            burstReason = _burstReason;
+            burstExpired = !etwActive && _burstUntilTickMs <= nowTick;
+            if (burstExpired && _renderHooked)
+            {
+                try { CompositionTarget.Rendering -= OnCompositionRendering; } catch { }
+                _renderHooked = false;
+            }
+        }
+        if (prev <= 0 || (!etwActive && burstExpired)) return;
+        var deltaMs = Stopwatch.GetElapsedTime(prev, now).TotalMilliseconds;
+        // 常驻轻诊断：突发窗口期记录 >= 36ms 掉帧（最多 4 条以免刷爆 256 槽位，跳过 30/60Hz 正常刷新节拍）
+        var threshold = etwActive ? 42.0 : 36.0;
+        if (deltaMs >= threshold && deltaMs < 500.0)
+        {
+            if (!etwActive)
+            {
+                lock (MonitorLock)
+                {
+                    if (_burstSlowFramesRecorded >= 4) return;
+                    _burstSlowFramesRecorded++;
+                }
+            }
+            Mark(hwnd, "slow-frame", $"deltaMs={deltaMs:F2}:burst={(string.IsNullOrEmpty(burstReason) ? "etw" : burstReason)}");
         }
     }
 
     [NonEvent]
     internal static void RecordSlowOperation(IntPtr window, string operation, double elapsedMs, string detail = "")
     {
-        if (elapsedMs >= 16.0 || Log.IsEnabled())
+        if (elapsedMs >= 16.7 || Log.IsEnabled())
         {
-            Mark(window, elapsedMs >= 16.0 ? "slow-op" : "op-timing", $"{operation}:ms={elapsedMs:F2}{(string.IsNullOrEmpty(detail) ? string.Empty : ":" + detail)}");
+            Mark(window, elapsedMs >= 16.7 ? "slow-op" : "op-timing", $"{operation}:ms={elapsedMs:F2}{(string.IsNullOrEmpty(detail) ? string.Empty : ":" + detail)}");
         }
     }
 

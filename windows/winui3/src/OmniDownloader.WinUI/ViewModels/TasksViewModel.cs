@@ -1096,13 +1096,21 @@ public sealed partial class TasksViewModel : ObservableObject
             checkBox);
         if (result != ContentDialogResult.Primary) return false;
 
+        var deleteFile = checkBox.IsChecked == true;
         try
         {
-            if (checkBox.IsChecked == true)
+            if (deleteFile)
             {
-                NativeVideoPlayerWindow.ReleaseFileLocks(new[] { task.LocalFilePath });
+                await NativeVideoPlayerWindow.ReleaseFileLocksAsync(new[] { task.LocalFilePath });
             }
-            await _services.ApiClient.DeleteTaskAsync(task.Id, checkBox.IsChecked == true);
+            var resp = await _services.ApiClient.DeleteTaskAsync(task.Id, deleteFile);
+            if (!resp.Deleted)
+            {
+                _main.Notify(
+                    string.IsNullOrWhiteSpace(resp.Detail) ? _services.Loc.T("删除失败") : resp.Detail,
+                    InfoBarSeverity.Error);
+                return false;
+            }
 
             var groupKey = string.IsNullOrWhiteSpace(task.CollectionId) ? $"single:{task.Id}" : $"col:{task.CollectionId}";
             Action<object>? launchChoreography = null;
@@ -1117,6 +1125,10 @@ public sealed partial class TasksViewModel : ObservableObject
                 launchChoreography(groupKey);
             }
 
+            if (deleteFile && string.Equals(resp.FileAction, "missing", StringComparison.OrdinalIgnoreCase))
+            {
+                _main.Notify("原本地文件已不存在，已移除任务记录", InfoBarSeverity.Informational);
+            }
             await _main.RefreshTasksAsync();
             return true;
         }
@@ -1146,29 +1158,48 @@ public sealed partial class TasksViewModel : ObservableObject
         var deleteFile = checkBox.IsChecked == true;
         if (deleteFile)
         {
-            NativeVideoPlayerWindow.ReleaseFileLocks(group.Entry.Items.Select(t => t.LocalFilePath));
+            await NativeVideoPlayerWindow.ReleaseFileLocksAsync(group.Entry.Items.Select(t => t.LocalFilePath));
         }
 
         var deletedIds = new List<string>(group.Entry.Items.Count);
-        foreach (var t in group.Entry.Items)
+        var missingFileCount = 0;
+        var failedReasons = new List<string>();
+        foreach (var t in group.Entry.Items.ToList())
         {
             try
             {
-                await _services.ApiClient.DeleteTaskAsync(t.Id, deleteFile);
-                deletedIds.Add(t.Id);
+                var resp = await _services.ApiClient.DeleteTaskAsync(t.Id, deleteFile);
+                if (resp.Deleted)
+                {
+                    deletedIds.Add(t.Id);
+                    if (string.Equals(resp.FileAction, "missing", StringComparison.OrdinalIgnoreCase))
+                    {
+                        missingFileCount++;
+                    }
+                }
+                else
+                {
+                    failedReasons.Add($"{t.Title}: {(string.IsNullOrWhiteSpace(resp.Detail) ? _services.Loc.T("删除失败") : resp.Detail)}");
+                }
             }
-            catch { }
+            catch (Exception ex)
+            {
+                failedReasons.Add($"{t.Title}: {ex.Message}");
+            }
         }
 
         if (deletedIds.Count == 0)
         {
+            var reasonSummary = failedReasons.Count > 0 ? failedReasons[0] : _services.Loc.T("未能删除合集记录");
+            _main.Notify(reasonSummary, InfoBarSeverity.Error);
             await _main.RefreshTasksAsync();
             return false;
         }
 
         var groupKey = group.Entry.Key;
+        var allRemoved = deletedIds.Count == group.Entry.Items.Count && failedReasons.Count == 0;
         Action<object>? launchChoreography = null;
-        if (beforeLocalRemoveAsync is not null && deletedIds.Count == group.Entry.Items.Count)
+        if (beforeLocalRemoveAsync is not null && allRemoved)
         {
             launchChoreography = await beforeLocalRemoveAsync(groupKey);
         }
@@ -1179,8 +1210,26 @@ public sealed partial class TasksViewModel : ObservableObject
             launchChoreography(groupKey);
         }
 
+        if (failedReasons.Count > 0)
+        {
+            _main.Notify(
+                "合集仅部分删除：已移除 %d 项，%d 项失败（%s）",
+                InfoBarSeverity.Warning,
+                deletedIds.Count,
+                failedReasons.Count,
+                failedReasons[0]);
+        }
+        else if (deleteFile && missingFileCount > 0)
+        {
+            _main.Notify(
+                "已移除 %d 项合集记录（其中 %d 项原本地文件已不存在）",
+                InfoBarSeverity.Informational,
+                deletedIds.Count,
+                missingFileCount);
+        }
+
         await _main.RefreshTasksAsync();
-        return true;
+        return allRemoved;
     }
 
     private void RemoveTasksLocally(IEnumerable<string> taskIds)
@@ -1228,33 +1277,75 @@ public sealed partial class TasksViewModel : ObservableObject
             return;
         }
 
-        // 若有未完成任务，支持先确认终止或只清已结束任务（对齐 Web / Android 逻辑）
-        var onlyActive = _rawTasks.All(t => t.IsActive);
-        if (onlyActive)
+        var activeCount = _rawTasks.Count(t => t.IsActive);
+        var finishedCount = _rawTasks.Count(t => t.Status is "COMPLETED" or "FAILED" or "CANCELLED");
+
+        string? clearMode = null;
+        if (FilterMode == "active" || finishedCount == 0)
         {
+            if (activeCount == 0)
+            {
+                _main.Notify("没有可终止或清理的活动任务", InfoBarSeverity.Informational);
+                return;
+            }
             var killOk = await _services.Dialogs.ConfirmAsync(
                 _services.Loc.T("终止未完成任务"),
-                _services.Loc.T("确定要终止所有未完成的下载任务并删除残留文件吗？此操作将立即停止下载并清理未完成的临时文件。"),
+                _services.Loc.T("确定要终止所有未完成的下载任务并删除残留临时文件吗？（不会删除已完成的本地文件）"),
                 _services.Loc.T("终止并清理"),
                 _services.Loc.T("取消"),
                 destructive: true);
             if (!killOk) return;
-            await _services.ApiClient.ClearTasksAsync(clearAll: true);
-            _main.Notify("已终止所有未完成任务", InfoBarSeverity.Informational);
-            await _main.RefreshTasksAsync();
-            return;
+            clearMode = "active";
+        }
+        else if (FilterMode is "completed" or "failed" || activeCount == 0)
+        {
+            if (finishedCount == 0)
+            {
+                _main.Notify("没有可清理的已结束任务记录", InfoBarSeverity.Informational);
+                return;
+            }
+            var clearOk = await _services.Dialogs.ConfirmAsync(
+                _services.Loc.T("清除下载记录"),
+                _services.Loc.T("确定要清除所有已结束的任务记录吗？\n（包含已完成、下载失败与已取消任务，本地已保存的视频文件与进行中的任务不会被影响）"),
+                _services.Loc.T("仅清已结束记录"),
+                _services.Loc.T("取消"),
+                destructive: true);
+            if (!clearOk) return;
+            clearMode = "finished";
+        }
+        else
+        {
+            // 全部页签下同时存在活动与已结束任务，明确提供二选一操作，杜绝误停进行中下载或混清
+            var choice = await _services.Dialogs.ConfirmThreeWayAsync(
+                _services.Loc.T("清理任务队列"),
+                _services.Loc.T("当前队列包含 %d 个未完成任务与 %d 条已结束记录，请选择清理方式（本地已完成的成品文件均会保留）：", activeCount, finishedCount),
+                _services.Loc.T("终止未完成并清理"),
+                _services.Loc.T("仅清已结束记录"),
+                _services.Loc.T("取消"),
+                primaryDestructive: true);
+            if (choice == ContentDialogResult.Primary) clearMode = "active";
+            else if (choice == ContentDialogResult.Secondary) clearMode = "finished";
+            else return;
         }
 
-        var clearOk = await _services.Dialogs.ConfirmAsync(
-            _services.Loc.T("清除下载记录"),
-            _services.Loc.T("确定要清除所有已结束的任务记录吗？\n（包含已完成、下载失败与已取消任务，本地已保存的视频文件不会被删除）"),
-            _services.Loc.T("立即清除"),
-            _services.Loc.T("取消"),
-            destructive: true);
-        if (!clearOk) return;
-
-        await _services.ApiClient.ClearTasksAsync(clearAll: false);
-        await _main.RefreshTasksAsync();
+        try
+        {
+            var res = await _services.ApiClient.ClearTasksAsync(clearMode);
+            var severity = res.Status switch
+            {
+                "timeout" => InfoBarSeverity.Error,
+                "partial" => InfoBarSeverity.Warning,
+                _ => InfoBarSeverity.Informational
+            };
+            _main.Notify(
+                string.IsNullOrWhiteSpace(res.Detail) ? _services.Loc.T("已清理下载记录") : res.Detail,
+                severity);
+            await _main.RefreshTasksAsync();
+        }
+        catch (Exception ex)
+        {
+            _main.Notify(ex.Message, InfoBarSeverity.Error);
+        }
     }
 
     /// <summary>

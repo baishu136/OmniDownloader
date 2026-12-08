@@ -148,11 +148,12 @@ public sealed partial class MainViewModel : ObservableObject
     public MainViewModel(AppServices services)
     {
         _services = services;
+        // RulesVm 必须在 HomeVm / BatchVm 之前构建，供两者构造函数安全订阅规则目录变更通知
+        RulesVm = new RulesViewModel(services, this);
         HomeVm = new HomeViewModel(services, this);
         MiniVm = new MiniModeViewModel(services, this);
         BatchVm = new BatchViewModel(services, this);
         TasksVm = new TasksViewModel(services, this);
-        RulesVm = new RulesViewModel(services, this);
         SettingsVm = new SettingsViewModel(services, this);
         _backendStatusText = _services.Loc.T("正在连接本地核心引擎...");
         _services.Loc.LanguageChanged += (_, _) =>
@@ -627,6 +628,12 @@ public sealed partial class MainViewModel : ObservableObject
                     Interlocked.Exchange(ref _lastBatchRefreshMs, nowMs);
                     _ = BatchVm.RefreshBatchesIfVisibleAsync();
                 }
+                return;
+            }
+
+            if (eventType == "rules_updated")
+            {
+                _ = RulesVm.LoadOverviewAsync();
                 return;
             }
 

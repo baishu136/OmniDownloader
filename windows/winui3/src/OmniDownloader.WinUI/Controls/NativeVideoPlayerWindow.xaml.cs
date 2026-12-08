@@ -24,6 +24,7 @@ public sealed partial class NativeVideoPlayerWindow : Window
     private readonly AppServices _services;
     private readonly IReadOnlyList<DownloadTask> _playlist;
     private readonly Microsoft.UI.Dispatching.DispatcherQueue _dispatcher;
+    private readonly TaskCompletionSource _closedTcs = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private int _index;
     private MediaPlayer? _player;
     private MediaSource? _currentSource;
@@ -125,37 +126,99 @@ public sealed partial class NativeVideoPlayerWindow : Window
     }
 
     /// <summary>
-    /// 在删除本地媒体文件前调用，及时释放可能正被播放窗口占用的文件句柄
+    /// 在删除本地媒体文件前调用，及时释放可能正被播放窗口占用的文件句柄（旧同步包装保留兼容）
     /// </summary>
     public static void ReleaseFileLocks(IEnumerable<string?> filePaths)
     {
-        var targets = new HashSet<string>(
-            filePaths.Where(p => !string.IsNullOrWhiteSpace(p)).Select(p => Path.GetFullPath(p!)),
-            StringComparer.OrdinalIgnoreCase);
+        _ = ReleaseFileLocksAsync(filePaths);
+    }
+
+    /// <summary>
+    /// 在删除本地媒体文件前调用并真实等待相关播放窗口关闭与句柄释放完成，再放行磁盘删除。
+    /// </summary>
+    public static async Task ReleaseFileLocksAsync(IEnumerable<string?> filePaths, CancellationToken ct = default)
+    {
+        var targets = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var raw in filePaths)
+        {
+            if (string.IsNullOrWhiteSpace(raw)) continue;
+            try { targets.Add(Path.GetFullPath(raw)); } catch { }
+        }
         if (targets.Count == 0) return;
 
         List<NativeVideoPlayerWindow> snapshot;
         lock (ActiveLock) snapshot = ActiveWindows.ToList();
 
+        var waitTasks = new List<Task>();
         foreach (var win in snapshot)
         {
             if (win._isClosed) continue;
-            var currentPath = win._playlist.ElementAtOrDefault(win._index)?.LocalFilePath;
-            if (!string.IsNullOrWhiteSpace(currentPath) && targets.Contains(Path.GetFullPath(currentPath)))
+            var matchesWindow = win._playlist.Any(item =>
+            {
+                if (string.IsNullOrWhiteSpace(item.LocalFilePath)) return false;
+                try { return targets.Contains(Path.GetFullPath(item.LocalFilePath)); }
+                catch { return false; }
+            });
+            if (!matchesWindow) continue;
+
+            var tcs = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            void ReleaseAndClose()
             {
                 try
                 {
-                    win._dispatcher.TryEnqueue(() =>
+                    if (!win._isClosed)
                     {
-                        if (!win._isClosed)
-                        {
-                            win.DisposeCurrentPlayer();
-                            try { win.Close(); } catch { }
-                        }
-                    });
+                        Interlocked.Increment(ref win._loadGeneration);
+                        win.DisposeCurrentPlayer();
+                        try { win.Close(); } catch { }
+                    }
+                    tcs.TrySetResult();
                 }
                 catch
                 {
+                    tcs.TrySetResult();
+                }
+            }
+
+            try
+            {
+                if (win._dispatcher.HasThreadAccess)
+                {
+                    ReleaseAndClose();
+                }
+                else if (!win._dispatcher.TryEnqueue(ReleaseAndClose))
+                {
+                    tcs.TrySetResult();
+                }
+            }
+            catch
+            {
+                tcs.TrySetResult();
+            }
+
+            waitTasks.Add(Task.WhenAll(
+                tcs.Task,
+                win._closedTcs.Task.WaitAsync(TimeSpan.FromSeconds(2), ct).ContinueWith(_ => { }, TaskScheduler.Default)));
+        }
+
+        if (waitTasks.Count > 0)
+        {
+            try { await Task.WhenAll(waitTasks).ConfigureAwait(false); } catch { }
+            // MediaFoundation 销毁源句柄存在毫秒级尾部释放，最多等待 320ms 确认释放收敛
+            foreach (var targetPath in targets)
+            {
+                if (!File.Exists(targetPath)) continue;
+                for (var attempt = 0; attempt < 6; attempt++)
+                {
+                    try
+                    {
+                        using var fs = new FileStream(targetPath, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
+                        break;
+                    }
+                    catch
+                    {
+                        try { await Task.Delay(50, ct).ConfigureAwait(false); } catch { break; }
+                    }
                 }
             }
         }
@@ -418,6 +481,7 @@ public sealed partial class NativeVideoPlayerWindow : Window
         _chrome = null;
         lock (ActiveLock) ActiveWindows.Remove(this);
         DisposeCurrentPlayer();
+        _closedTcs.TrySetResult();
     }
 
     private void PrevEpBtn_Click(object sender, RoutedEventArgs e)

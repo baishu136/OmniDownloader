@@ -42,9 +42,7 @@ public sealed partial class TasksPage : Page
     private bool _hasInitializedHeaderOnLoad;
     private (bool CanMulti, bool CopyEnabled) _lastHeaderVisibilityState;
     private string _lastFilterReserveSignature = string.Empty;
-    private long _lastDragTicks;
-    private Point _lastPressPoint;
-    private bool _hasLastPressPoint;
+    private readonly Core.Services.PointerDragScopeGuard _dragScopeGuard = new();
 
     public static bool CanFocusSingleHeader(bool isCompleted, bool showMultiSelectCheck, bool canCopyOrDrag) =>
         isCompleted || (showMultiSelectCheck && canCopyOrDrag);
@@ -329,14 +327,23 @@ public sealed partial class TasksPage : Page
 
 
 
+    private static object ResolveSurfaceSource(object sender, RoutedEventArgs e)
+    {
+        if (sender is FrameworkElement fe)
+        {
+            if (fe.Tag is TaskEpisodeViewModel ep) return ep.Task;
+            if (fe.Tag is not null) return fe.Tag;
+            return fe;
+        }
+        return sender;
+    }
+
     private bool IsSafeDirectClick(object sender, RoutedEventArgs e, Point? releasePos = null)
     {
-        if (Environment.TickCount64 - _lastDragTicks < 450) return false;
-        if (_hasLastPressPoint && releasePos is { } pt)
+        var source = ResolveSurfaceSource(sender, e);
+        if (!_dragScopeGuard.CanTriggerDirectClick(source, releasePos?.X, releasePos?.Y))
         {
-            var dx = pt.X - _lastPressPoint.X;
-            var dy = pt.Y - _lastPressPoint.Y;
-            if (dx * dx + dy * dy > 64.0) return false;
+            return false;
         }
         return !IsOriginatingFromChildControl(e.OriginalSource as DependencyObject, sender as DependencyObject);
     }
@@ -366,10 +373,11 @@ public sealed partial class TasksPage : Page
 
     private void InteractiveSurface_PointerPressed(object sender, PointerRoutedEventArgs e)
     {
-        if (sender is UIElement el)
+        if (sender is FrameworkElement el)
         {
-            _lastPressPoint = e.GetCurrentPoint(el).Position;
-            _hasLastPressPoint = true;
+            var pt = e.GetCurrentPoint(el);
+            var source = ResolveSurfaceSource(sender, e);
+            _dragScopeGuard.RecordPointerPressed(pt.PointerId, pt.Position.X, pt.Position.Y, source);
         }
     }
 
@@ -828,7 +836,7 @@ public sealed partial class TasksPage : Page
             args.Cancel = true;
             return;
         }
-        _lastDragTicks = Environment.TickCount64;
+        _dragScopeGuard.RecordDragStarting(group);
         await FileTransferUiHelper.PrepareNativeDragFilesAsync(args, Vm.ResolveDragTasks(group), Vm.IsCopyFileComponentEnabled);
     }
 
@@ -839,7 +847,8 @@ public sealed partial class TasksPage : Page
             args.Cancel = true;
             return;
         }
-        _lastDragTicks = Environment.TickCount64;
+        // 分集行交互容器的 Tag 是 TaskEpisodeViewModel（或底层 Task），按两级检查拦截同集误点即可
+        _dragScopeGuard.RecordDragStarting(task);
         await FileTransferUiHelper.PrepareNativeDragFilesAsync(args, new[] { task }, Vm.IsCopyFileComponentEnabled);
     }
 }

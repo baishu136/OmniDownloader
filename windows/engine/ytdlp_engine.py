@@ -266,7 +266,10 @@ class YtDlpEngine:
 
     @staticmethod
     def workspace(task):
-        return Path(os.environ.get('OMNI_STATE_DIR') or Path(os.environ.get('LOCALAPPDATA', Path.home())) / 'OmniDownloader') / 'media_tasks' / task.id
+        from engine.ffmpeg_helper import get_task_attempt_id
+        base = Path(os.environ.get('OMNI_STATE_DIR') or Path(os.environ.get('LOCALAPPDATA', Path.home())) / 'OmniDownloader') / 'media_tasks' / task.id
+        attempt = get_task_attempt_id(task)
+        return base / f'attempt_{attempt}' if attempt is not None else base
 
     @staticmethod
     def signature(task):
@@ -418,7 +421,9 @@ class YtDlpEngine:
                 shutil.copyfile(source, target)
                 source = target
             ready.write_text(json.dumps({'signature': signature, 'file': source.name}), encoding='utf-8')
-        if cancel_event.is_set(): raise RuntimeError('[CANCELLED] 用户取消')
+        from engine.ffmpeg_helper import is_current_attempt_active, task_partial_suffix
+        if cancel_event.is_set() or not is_current_attempt_active():
+            raise RuntimeError('[CANCELLED] 用户取消')
         from core.rules.output_helper import resolve_task_export_target
         destination, dup_action = resolve_task_export_target(task, title, source.suffix)
         if dup_action == 'skip':
@@ -429,14 +434,21 @@ class YtDlpEngine:
             ready.unlink(missing_ok=True)
             on_progress(100, '', '', TaskStatus.PROCESSING)
             return str(destination)
+        partial = destination.with_name('.' + destination.name + task_partial_suffix(task))
         try:
             destination.parent.mkdir(parents=True, exist_ok=True)
-            partial = destination.with_name('.' + destination.name + '.' + task.id + '.part')
             shutil.copy2(source, partial)
             if partial.stat().st_size != source.stat().st_size: raise OSError('导出长度不符')
+            if cancel_event.is_set() or not is_current_attempt_active():
+                raise RuntimeError('[CANCELLED] 用户取消')
             partial.replace(destination)
             source.unlink()
         except OSError as exc: raise RuntimeError('[EXPORT_FAILED] 成品已保留，可以重试导出') from exc
+        finally:
+            try:
+                partial.unlink(missing_ok=True)
+            except Exception:
+                pass
         ready.unlink(missing_ok=True)
         on_progress(100, '', '', TaskStatus.PROCESSING)
         return str(destination)

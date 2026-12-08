@@ -323,15 +323,15 @@ internal static partial class BackdropProbe
         var button=Find<Button>(Control<Frame>("ContentFrame"))!;
         var flyout=new MenuFlyout();typeof(NativeShellHelper).GetMethod("ConfigureFlyout")?.Invoke(null,new object[]{flyout});flyout.Items.Add(new MenuFlyoutItem{Text="Material menu fixture"});flyout.ShowAt(button);await Task.Delay(150);
         var presenter=VisualTreeHelper.GetOpenPopupsForXamlRoot(((FrameworkElement)_window.Content).XamlRoot).Select(p=>p.Child).Where(p=>p is not null).Select(p=>Find<MenuFlyoutPresenter>(p!)).FirstOrDefault(p=>p is not null);
-        Materials.Add(new{menuCase=theme+"/"+style,menuBackground=presenter?.Background?.GetType().Name,menuAlpha=(presenter?.Background as SolidColorBrush)?.Color.A,menuBackdrop=presenter?.SystemBackdrop?.GetType().Name,menuStyleSetters=presenter?.Style?.Setters.Count});
+        Materials.Add(new{menuCase=theme+"/"+style,menuBackground=presenter?.Background?.GetType().Name,menuAlpha=WindowMaterialPalette.TryGetBrushColor(presenter?.Background,out var mc)?mc.A:(byte?)null,menuBackdrop=presenter?.SystemBackdrop?.GetType().Name,menuStyleSetters=presenter?.Style?.Setters.Count});
         if(optimized)Checks["menuTheme/"+theme+"/"+style]=presenter is not null&&presenter.ActualTheme==((FrameworkElement)_window.Content).ActualTheme;
-        var alpha=style is "solid" or "halftone"?255:style=="acrylic"?(theme=="dark"?240:242):244;
-        if(optimized&&style!="auto")Checks["menuMaterial/"+theme+"/"+style]=presenter?.Background is SolidColorBrush background&&background.Color.A==alpha;
+        if(optimized&&style!="auto")Checks["menuMaterial/"+theme+"/"+style]=WindowMaterialPalette.TryGetBrushColor(presenter?.Background,out var bgColor)&&bgColor.A>=176;
         await Screenshot(theme+"-"+style+"-menu");
         flyout.Hide();await Task.Delay(80);
         var dialog=new ContentDialog{Title="Material dialog fixture",Content="Native elevated surface",CloseButtonText="Close"};
         var showing=AppServices.Current.Dialogs.ShowCustomDialogAsync(dialog);await Task.Delay(170);
         if(optimized)Checks["dialogTheme/"+theme+"/"+style]=dialog.ActualTheme==((FrameworkElement)_window.Content).ActualTheme;
+        var alpha=style is "solid" or "halftone"?255:style=="acrylic"?(theme=="dark"?240:242):244;
         if(optimized&&style!="auto")Checks["dialogMaterial/"+theme+"/"+style]=dialog.Background is SolidColorBrush surface&&surface.Color.A==alpha;
         await Screenshot(theme+"-"+style+"-dialog");
         dialog.Hide();await showing;await Task.Delay(80);

@@ -61,7 +61,11 @@ class AppConfig:
                     self.enable_web_service = bool(data.get("enable_web_service", True))
                     self.proxy_url = data.get("proxy_url", "")
                     self.bilibili_cookie = data.get("bilibili_cookie", "")
-                    self.max_concurrent_tasks = data.get("max_concurrent_tasks", 3)
+                    raw_concurrent = data.get("max_concurrent_tasks", 3)
+                    try:
+                        self.max_concurrent_tasks = max(1, min(10, int(raw_concurrent or 3)))
+                    except (TypeError, ValueError):
+                        self.max_concurrent_tasks = 3
                     self.gpu_acceleration_enabled = bool(data.get("gpu_acceleration_enabled", True))
                     raw_vendor = str(data.get("gpu_preferred_vendor", "auto") or "auto").strip().lower()
                     self.gpu_preferred_vendor = raw_vendor if raw_vendor in ("auto", "nvidia", "intel", "amd", "software") else "auto"

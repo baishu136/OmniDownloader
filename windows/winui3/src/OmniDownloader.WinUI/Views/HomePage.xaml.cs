@@ -93,6 +93,7 @@ public sealed partial class HomePage : Page
     private void SyncRuleSelectorSelection()
     {
         if (HomeRuleSelectorCombo is null || Vm is null) return;
+        Vm.EnsureValidRuleSelection();
         var choices = Vm.QuickRuleChoices;
         if (choices.Count == 0) return;
 
@@ -106,7 +107,12 @@ public sealed partial class HomePage : Page
                 break;
             }
         }
-        if (idx < 0) idx = 0;
+        if (idx < 0)
+        {
+            idx = 0;
+            Vm.SelectedRuleMode = choices[0].Mode;
+            Vm.SelectedRuleId = choices[0].RuleId;
+        }
         if (HomeRuleSelectorCombo.SelectedIndex != idx)
         {
             HomeRuleSelectorCombo.SelectedIndex = idx;
@@ -259,7 +265,7 @@ public sealed partial class HomePage : Page
         {
             try
             {
-                _assistWindow.Activate();
+                _assistWindow.ActivateAndNavigateIfNeeded(url);
                 return;
             }
             catch
@@ -319,13 +325,13 @@ public sealed partial class HomePage : Page
         }
     }
 
-    private long _lastRecentDragTicks;
+    private readonly Core.Services.PointerDragScopeGuard _recentDragGuard = new();
 
     private void RecentTaskCard_Tapped(object sender, TappedRoutedEventArgs e)
     {
-        if (Environment.TickCount64 - _lastRecentDragTicks < 450) return;
         if (sender is FrameworkElement el && el.Tag is RecentTaskItem item)
         {
+            if (!_recentDragGuard.CanTriggerDirectClick(item)) return;
             _ = Vm.OpenRecentTaskAsync(item);
         }
     }
@@ -355,7 +361,7 @@ public sealed partial class HomePage : Page
             args.Cancel = true;
             return;
         }
-        _lastRecentDragTicks = Environment.TickCount64;
+        _recentDragGuard.RecordDragStarting(item);
         await FileTransferUiHelper.PrepareNativeDragFilesAsync(args, new[] { item.Task }, Vm.IsCopyFileComponentEnabled);
     }
 }

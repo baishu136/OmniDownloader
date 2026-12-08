@@ -144,6 +144,37 @@ public sealed class DialogService : IDisposable
         return result == ContentDialogResult.Primary;
     }
 
+    public Task<ContentDialogResult> ConfirmThreeWayAsync(
+        string title,
+        string message,
+        string primaryText,
+        string secondaryText,
+        string closeText = "取消",
+        bool primaryDestructive = false)
+    {
+        return ShowSerialOnUiAsync(() =>
+        {
+            var dialog = new ContentDialog
+            {
+                Title = title,
+                Content = new TextBlock
+                {
+                    Text = message,
+                    TextWrapping = TextWrapping.WrapWholeWords
+                },
+                PrimaryButtonText = OmniDownloader.WinUI.Core.Services.LocalizationService.Instance.T(primaryText),
+                SecondaryButtonText = OmniDownloader.WinUI.Core.Services.LocalizationService.Instance.T(secondaryText),
+                CloseButtonText = OmniDownloader.WinUI.Core.Services.LocalizationService.Instance.T(closeText),
+                DefaultButton = ContentDialogButton.Close
+            };
+            if (primaryDestructive)
+            {
+                NativeShellHelper.ApplyDestructiveDialogButtonStyle(dialog, _owner, active: true);
+            }
+            return dialog;
+        });
+    }
+
     public async Task ShowMessageAsync(string title, string message, string closeText = "关闭")
     {
         await ShowSerialOnUiAsync(() => new ContentDialog

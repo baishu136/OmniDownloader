@@ -90,7 +90,8 @@ public static partial class NativeShellHelper
         private readonly Microsoft.UI.Xaml.Controls.Primitives.FlyoutBase _flyout;
         private readonly Style? _original;
         private Style? _style;
-        private Microsoft.UI.Xaml.Media.SolidColorBrush? _brush;
+        private Microsoft.UI.Xaml.Media.Brush? _currentBrush;
+        private Microsoft.UI.Xaml.Media.SolidColorBrush? _fallbackBrush;
         public FlyoutMaterialBinding(Microsoft.UI.Xaml.Controls.Primitives.FlyoutBase flyout)
         {
             _flyout = flyout;
@@ -104,27 +105,43 @@ public static partial class NativeShellHelper
             var kind = owner?.Kind ?? EffectiveBackdropKind.NativeOriginal;
             var dark = owner?.Dark ?? false;
             var custom = kind == EffectiveBackdropKind.Solid || BackdropStyleLogic.IsCustom(kind);
-            if (custom && _style is null)
+            if (!custom || GlassEnvironment.HighContrast)
             {
-                var targetType = _flyout is MenuFlyout ? typeof(MenuFlyoutPresenter) : typeof(FlyoutPresenter);
-                var baseStyle = _original ?? (Application.Current?.Resources.TryGetValue(targetType, out var implicitObj) == true ? implicitObj as Style : null);
-                _brush = new Microsoft.UI.Xaml.Media.SolidColorBrush();
+                if (_flyout is MenuFlyout nativeMenu) nativeMenu.MenuFlyoutPresenterStyle = _original;
+                else if (_flyout is Flyout nativeFlyout) nativeFlyout.FlyoutPresenterStyle = _original;
+                return;
+            }
+
+            var targetType = _flyout is MenuFlyout ? typeof(MenuFlyoutPresenter) : typeof(FlyoutPresenter);
+            var baseStyle = _original ?? (Application.Current?.Resources.TryGetValue(targetType, out var implicitObj) == true ? implicitObj as Style : null);
+            var ownerPopupBrush = _flyout.Target is FrameworkElement anchor
+                ? WindowMaterialPalette.ResolveThemeBrush(anchor, _flyout is MenuFlyout ? "MenuFlyoutPresenterBackground" : "FlyoutPresenterBackground")
+                : null;
+
+            Microsoft.UI.Xaml.Media.Brush targetBrush;
+            if (ownerPopupBrush is not null)
+            {
+                targetBrush = ownerPopupBrush;
+            }
+            else
+            {
+                _fallbackBrush ??= new Microsoft.UI.Xaml.Media.SolidColorBrush();
+                var pureBlack = Services.AppServices.Current.LocalState.Current.UsePureBlackDarkMode;
+                var spec = MaterialPaletteSpec.Resolve(kind, dark, pureBlack);
+                Motion.AnimateColor(_fallbackBrush, WindowMaterialPalette.ToUiColor(spec.PopupSurface), animate, MotionProfile.BackdropSurface);
+                targetBrush = _fallbackBrush;
+            }
+
+            if (_style is null || !ReferenceEquals(_currentBrush, targetBrush))
+            {
+                _currentBrush = targetBrush;
                 _style = new Style { TargetType = targetType, BasedOn = baseStyle };
-                _style.Setters.Add(new Setter(Control.BackgroundProperty, _brush));
+                _style.Setters.Add(new Setter(Control.BackgroundProperty, targetBrush));
                 if (_flyout is MenuFlyout) _style.Setters.Add(new Setter { Property = MenuFlyoutPresenter.SystemBackdropProperty, Value = null });
             }
-            if (custom)
-            {
-                var pureBlack = Services.AppServices.Current.LocalState.Current.UsePureBlackDarkMode;
-                var ownedPopup = _flyout.Target is FrameworkElement anchor
-                    ? WindowMaterialPalette.ResolveThemeBrush(anchor, "ComboBoxDropDownBackground") as Microsoft.UI.Xaml.Media.SolidColorBrush
-                    : null;
-                var spec = MaterialPaletteSpec.Resolve(kind, dark, pureBlack);
-                var color = ownedPopup?.Color ?? WindowMaterialPalette.ToUiColor(spec.ComboBoxRest);
-                Motion.AnimateColor(_brush!, color, animate, MotionProfile.BackdropSurface);
-            }
-            if (_flyout is MenuFlyout menu) menu.MenuFlyoutPresenterStyle = custom ? _style : _original;
-            else if (_flyout is Flyout flyout) flyout.FlyoutPresenterStyle = custom ? _style : _original;
+
+            if (_flyout is MenuFlyout menu) menu.MenuFlyoutPresenterStyle = _style;
+            else if (_flyout is Flyout flyout) flyout.FlyoutPresenterStyle = _style;
         }
     }
 
@@ -192,7 +209,11 @@ public static partial class NativeShellHelper
     {
         GlassEnvironment.Initialize();
         GlassEnvironment.Changed += () => VisitBackdropStates(state => state.RefreshAction?.Invoke());
-        Motion.PreferencesChanged += () => VisitBackdropStates(state => { if (!Motion.Enabled) state.CompleteImmediately(); });
+        Motion.PreferencesChanged += () => VisitBackdropStates(state =>
+        {
+            if (!Motion.Enabled) state.CompleteImmediately();
+            state.RefreshAction?.Invoke();
+        });
         DesktopWallpaperTintHelper.TintChanged += (_, _) => VisitBackdropStates(state => state.RefreshWallpaper());
     }
 
@@ -225,8 +246,9 @@ public static partial class NativeShellHelper
         var kind = BackdropStyleLogic.ResolveEffectiveKind(style, dark, pureBlackDark, IsMicaSupportedSafe(), IsAcrylicSupportedSafe(),
             transparentSupported: style == BackdropStyleLogic.AeroKey ? GlassEnvironment.FallbackReason is null : null);
         var unifiedSurface = Services.AppServices.Current.LocalState.Current.UnifiedBackdropSurface;
+        var motionBlur = Motion.Enabled && Motion.QualityLevel != MotionQualityLevel.Off;
         var visualKey = $"{style}|{dark}|{pureBlackDark}|{enableBackdrop}";
-        var key = $"{visualKey}|{accentColorHex}|{unifiedSurface}|{GlassEnvironment.HighContrast}|{GlassEnvironment.FallbackReason}";
+        var key = $"{visualKey}|{accentColorHex}|{unifiedSurface}|{GlassEnvironment.HighContrast}|{GlassEnvironment.FallbackReason}|{motionBlur}";
         state.RefreshAction = () =>
         {
             var latest=Services.AppServices.Current.LocalState.Current;
@@ -317,9 +339,10 @@ public static partial class NativeShellHelper
         {
             _active=args.WindowActivationState!=WindowActivationState.Deactivated;
             UpdateActivity();
-            if(WindowMaterialTrace.Log.IsEnabled())
-                WindowMaterialTrace.Mark(WinRT.Interop.WindowNative.GetWindowHandle(Window),"window-activated",$"state={args.WindowActivationState}:active={_active}:kind={_runtime.ActualKind}:style={_runtime.DesiredStyle}");
-            if(_active||WindowMaterialTrace.Log.IsEnabled())Window.DispatcherQueue.TryEnqueue(()=>
+            var hwnd = WinRT.Interop.WindowNative.GetWindowHandle(Window);
+            WindowMaterialTrace.Mark(hwnd,"window-activated",$"state={args.WindowActivationState}:active={_active}:kind={_runtime.ActualKind}:style={_runtime.DesiredStyle}");
+            WindowMaterialTrace.ArmFrameBurst(hwnd, Window.DispatcherQueue, "window-activated");
+            Window.DispatcherQueue.TryEnqueue(()=>
             {
                 if(_closed)return;
                 // Input activation is not a material switch. A confirmed failed
@@ -327,7 +350,7 @@ public static partial class NativeShellHelper
                 if(_active)GlassScene.RefreshDisplayLayout(onlyRecoverFailures:true);
                 if (AppliedWindowBackdrops.TryGetValue(Window, out var bState) && bState.Kind == EffectiveBackdropKind.Aero)
                 {
-                    UpdateGhostAeroBorder(WinRT.Interop.WindowNative.GetWindowHandle(Window), _active);
+                    UpdateGhostAeroBorder(hwnd, _active);
                 }
                 GlassScene.TraceWindowState(Window);
             });
@@ -336,7 +359,7 @@ public static partial class NativeShellHelper
         {
             var visible=Window.AppWindow.IsVisible&&Window.AppWindow.Presenter is not Microsoft.UI.Windowing.OverlappedPresenter { State: Microsoft.UI.Windowing.OverlappedPresenterState.Minimized };
             _runtime.SetActivity(!visible?WindowMaterialState.WindowActivity.Suspended:_active?WindowMaterialState.WindowActivity.Visible:WindowMaterialState.WindowActivity.Background);
-            if(WindowMaterialTrace.Log.IsEnabled())WindowMaterialTrace.Mark(WinRT.Interop.WindowNative.GetWindowHandle(Window),"window-activity",$"{_runtime.Version}:{_runtime.DesiredStyle}:{_runtime.ActualKind}:{_runtime.Activity}");
+            WindowMaterialTrace.Mark(WinRT.Interop.WindowNative.GetWindowHandle(Window),"window-activity",$"{_runtime.Version}:{_runtime.DesiredStyle}:{_runtime.ActualKind}:{_runtime.Activity}");
         }
 
         public void RefreshWallpaper()
@@ -350,7 +373,9 @@ public static partial class NativeShellHelper
         {
             if(_closed)return;
             var version=_runtime.Request(style);
-            if(WindowMaterialTrace.Log.IsEnabled())WindowMaterialTrace.Mark(WinRT.Interop.WindowNative.GetWindowHandle(Window),"material-requested",$"{version}:{style}:{_runtime.Activity}");
+            var hwnd = WinRT.Interop.WindowNative.GetWindowHandle(Window);
+            WindowMaterialTrace.Mark(hwnd,"material-requested",$"{version}:{style}:{_runtime.Activity}");
+            WindowMaterialTrace.ArmFrameBurst(hwnd, Window.DispatcherQueue, "material-requested");
             // Restore/focus is not a theme switch. Keep healthy native targets
             // and the current XAML palette rather than rebuilding both for the same key.
             if (_mask is null && _pending is null && !_requestQueued && _latestRequest is null && _appliedKey == key &&

@@ -4,6 +4,7 @@ import copy
 import json
 import re
 import uuid
+import time
 from pathlib import Path
 from core.config import CONFIG_FILE
 from core.session_store import protect
@@ -26,13 +27,69 @@ class BatchManager:
         self.jobs = {}
         self.workers = {}
         self._retiring_workers = set()
+        self.load_error = None
+        self.quarantined_file = None
+        self._preserve_corrupt_source = False
         self._writer = DeferredSnapshotWriter(self._write_snapshot)
-        if self.path.exists():
-            self.jobs = json.loads(protect(self.path.read_bytes(), decrypt=True))
-            for job in self.jobs.values():
-                for row in job['items']:
-                    if row['status'] in ('PENDING', 'RESOLVING'):
-                        row.update(status='CANCELLED', note='服务重启，请重试未提交的链接')
+        self._load_persisted_jobs()
+
+    def _load_persisted_jobs(self):
+        if not self.path.exists():
+            return
+        try:
+            raw = self.path.read_bytes()
+            decrypted = protect(raw, decrypt=True)
+            parsed = json.loads(decrypted)
+        except Exception as exc:
+            self.load_error = f'批次存档解密或解析失败（{type(exc).__name__}: {exc}），已保留原文件供恢复'
+            self._preserve_corrupt_source = True
+            self.jobs = {}
+            print(f'[BatchManager] {self.load_error}')
+            return
+
+        if not isinstance(parsed, dict):
+            self.load_error = f'批次存档根节点结构异常（期望 dict，实际 {type(parsed).__name__}），已保留原文件供恢复'
+            self._preserve_corrupt_source = True
+            self.jobs = {}
+            print(f'[BatchManager] {self.load_error}')
+            return
+
+        valid_jobs = {}
+        invalid_job_ids = []
+        for job_id, job in parsed.items():
+            if not isinstance(job_id, str) or not isinstance(job, dict) or not isinstance(job.get('items'), list):
+                invalid_job_ids.append(str(job_id))
+                continue
+            valid_items = []
+            bad_item = False
+            for row in job['items']:
+                if not isinstance(row, dict) or not isinstance(row.get('url'), str) or not isinstance(row.get('status'), str):
+                    bad_item = True
+                    continue
+                if row['status'] in ('PENDING', 'RESOLVING'):
+                    row.update(status='CANCELLED', note='服务重启，请重试未提交的链接')
+                valid_items.append(row)
+            if bad_item and not valid_items:
+                invalid_job_ids.append(job_id)
+                continue
+            if bad_item:
+                job = dict(job)
+                job['items'] = valid_items
+                invalid_job_ids.append(job_id)
+            valid_jobs[job_id] = job
+
+        self.jobs = valid_jobs
+        if invalid_job_ids:
+            self.load_error = f'批次存档包含结构异常条目（{", ".join(invalid_job_ids[:5])}），已隔离坏数据并保留原档供恢复'
+            self._preserve_corrupt_source = True
+            print(f'[BatchManager] {self.load_error}')
+
+    def get_diagnostics(self):
+        return {
+            'loadError': self.load_error,
+            'quarantinedFile': str(self.quarantined_file) if self.quarantined_file else '',
+            'corruptSourcePreserved': bool(self._preserve_corrupt_source),
+        }
 
     def save(self):
         self._writer.request(lambda: copy.deepcopy(self.jobs))
@@ -48,8 +105,27 @@ class BatchManager:
             await asyncio.gather(*workers, return_exceptions=True)
         await self.flush()
 
+    def _backup_corrupt_source_locked(self):
+        if not self._preserve_corrupt_source or not self.path.exists():
+            self._preserve_corrupt_source = False
+            return
+        try:
+            stamp = time.strftime('%Y%m%d-%H%M%S')
+            candidate = self.path.with_name(f'{self.path.name}.corrupt.{stamp}.bak')
+            suffix = 1
+            while candidate.exists():
+                candidate = self.path.with_name(f'{self.path.name}.corrupt.{stamp}.{suffix}.bak')
+                suffix += 1
+            import shutil
+            shutil.copy2(self.path, candidate)
+            self.quarantined_file = candidate
+            self._preserve_corrupt_source = False
+        except Exception as exc:
+            print(f'[BatchManager] 保留损坏批次原档备份失败: {exc}')
+
     def _write_snapshot(self, snapshot):
         self.path.parent.mkdir(parents=True, exist_ok=True)
+        self._backup_corrupt_source_locked()
         temporary = self.path.with_suffix('.tmp')
         temporary.write_bytes(protect(json.dumps(snapshot, ensure_ascii=False).encode()))
         temporary.replace(self.path)

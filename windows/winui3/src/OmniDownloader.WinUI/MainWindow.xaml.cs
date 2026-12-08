@@ -182,9 +182,7 @@ public sealed partial class MainWindow : Window
 
         if (startInTray)
         {
-            _hiddenToTray = true;
-            AppServices.Current.SetWindowVisibility(this, false);
-            TrayIconManager.HideToTray(this);
+            MinimizeOrHideToTray(isStartup: true);
         }
         else
         {
@@ -209,6 +207,29 @@ public sealed partial class MainWindow : Window
 #endif
             if (!_isClosed) _ = Vm.InitializeAsync();
         });
+    }
+
+    private void MinimizeOrHideToTray(bool isStartup = false)
+    {
+        var registered = _trayIcon is not null && _trayIcon.EnsureRegistered();
+        if (TrayClosePolicy.ResolveHideDisposition(registered) == TrayHideDisposition.HideToTray)
+        {
+            _hiddenToTray = true;
+            AppServices.Current.SetWindowVisibility(this, false);
+            TrayIconManager.HideToTray(this);
+            return;
+        }
+
+        _hiddenToTray = false;
+        if (AppWindow.Presenter is OverlappedPresenter presenter)
+        {
+            presenter.Minimize();
+        }
+        AppServices.Current.SetWindowVisibility(this, true);
+        if (!isStartup)
+        {
+            Vm.Notify("系统托盘图标注册失败，已改为最小化到任务栏以确保可重新打开窗口", InfoBarSeverity.Warning);
+        }
     }
 
     public void RestoreFromTrayOrActivate()
@@ -287,9 +308,7 @@ public sealed partial class MainWindow : Window
         {
             if (string.Equals(st.SavedCloseBehavior, "tray", StringComparison.OrdinalIgnoreCase))
             {
-                _hiddenToTray = true;
-                AppServices.Current.SetWindowVisibility(this, false);
-                TrayIconManager.HideToTray(this);
+                MinimizeOrHideToTray();
                 return;
             }
             if (string.Equals(st.SavedCloseBehavior, "exit", StringComparison.OrdinalIgnoreCase))
@@ -315,9 +334,7 @@ public sealed partial class MainWindow : Window
 
             if (result.Decision == CloseAppDecision.MinimizeToTray)
             {
-                _hiddenToTray = true;
-                AppServices.Current.SetWindowVisibility(this, false);
-                TrayIconManager.HideToTray(this);
+                MinimizeOrHideToTray();
             }
             else if (result.Decision == CloseAppDecision.Exit)
             {
@@ -1030,6 +1047,7 @@ public sealed partial class MainWindow : Window
         _pendingOutgoingScrollY = 0;
         _pendingPageTransition = true;
         RecordNavTimeline("commit-begin", key, intentVersion);
+        try { WindowMaterialTrace.ArmFrameBurst(WinRT.Interop.WindowNative.GetWindowHandle(this), DispatcherQueue, "nav-commit"); } catch { }
 
         bool navigated = false;
         var navSw = System.Diagnostics.Stopwatch.StartNew();
@@ -1090,8 +1108,7 @@ public sealed partial class MainWindow : Window
         var item = ResolveNavItem(key);
         if (NavIndicatorCanvas is { IsLoaded: true } && item.ActualHeight > 0 && item.ActualWidth > 0)
         {
-            UpdateNavSelectionPill(key, animate);
-            return;
+            if (UpdateNavSelectionPill(key, animate)) return;
         }
         ScheduleNavPillUpdate(animate);
     }
@@ -1135,7 +1152,11 @@ public sealed partial class MainWindow : Window
             _navPillUpdateQueued = false;
             var shouldAnimate = _navPillAnimatePending;
             _navPillAnimatePending = false;
-            UpdateNavSelectionPill(_visualAnchorNavKey, shouldAnimate);
+            if (!UpdateNavSelectionPill(_visualAnchorNavKey, shouldAnimate) && shouldAnimate)
+            {
+                // 若当前导航项尚未完成测量，保留动画意图待下一轮布局完成再播放
+                _navPillAnimatePending = true;
+            }
         })) _navPillUpdateQueued = false;
     }
 
@@ -1148,9 +1169,9 @@ public sealed partial class MainWindow : Window
         _ => NavHome
     };
 
-    private void UpdateNavSelectionPill(string key, bool animate)
+    private bool UpdateNavSelectionPill(string key, bool animate)
     {
-        if (_isClosed || NavSelectionPill is null || NavIndicatorCanvas is null) return;
+        if (_isClosed || NavSelectionPill is null || NavIndicatorCanvas is null) return true;
         if (MainNavView.DisplayMode == NavigationViewDisplayMode.Minimal && !MainNavView.IsPaneOpen)
         {
             Motion.HidePill(NavSelectionPill);
@@ -1158,16 +1179,16 @@ public sealed partial class MainWindow : Window
             {
                 MainNavView.LayoutUpdated -= MainNavView_InitialLayoutUpdated;
             }
-            return;
+            return true;
         }
 
         var item = ResolveNavItem(key);
-        if (item.ActualHeight <= 0 || item.ActualWidth <= 0) return;
+        if (item.ActualHeight <= 0 || item.ActualWidth <= 0) return false;
 
         try
         {
             var pt = item.TransformToVisual(NavIndicatorCanvas).TransformPoint(new Windows.Foundation.Point(0, 0));
-            if (double.IsNaN(pt.X) || double.IsNaN(pt.Y)) return;
+            if (double.IsNaN(pt.X) || double.IsNaN(pt.Y)) return false;
 
             var pillHeight = NavSelectionPill.ActualHeight > 0 ? NavSelectionPill.ActualHeight : NavSelectionPill.Height;
             var targetX = Math.Round(pt.X + 4.0);
@@ -1178,16 +1199,21 @@ public sealed partial class MainWindow : Window
             NavPillTranslate.Y = 0;
             NavPillScale.ScaleY = 1;
             NavSelectionPill.Opacity = 1;
-            Motion.MovePill(NavSelectionPill, new System.Numerics.Vector3((float)targetX, (float)targetY, 0), animate && _hasPositionedNavPill);
+            var mode = Motion.MovePillTracked(NavSelectionPill, new System.Numerics.Vector3((float)targetX, (float)targetY, 0), animate && _hasPositionedNavPill);
             if (!_hasPositionedNavPill)
             {
                 _hasPositionedNavPill = true;
                 MainNavView.LayoutUpdated -= MainNavView_InitialLayoutUpdated;
             }
-            RecordNavTimeline("pill-anchored", key, _navIntentVersion, $"y={targetY:F1}:anim={animate}");
+            if (!string.Equals(mode, "noop", StringComparison.Ordinal))
+            {
+                RecordNavTimeline("pill-anchored", key, _navIntentVersion, $"y={targetY:F1}:anim={animate}:mode={mode}");
+            }
+            return true;
         }
         catch
         {
+            return false;
         }
     }
 

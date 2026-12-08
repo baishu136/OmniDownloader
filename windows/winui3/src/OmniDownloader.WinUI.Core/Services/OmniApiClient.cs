@@ -208,11 +208,18 @@ public sealed class OmniApiClient : IDisposable
     public Task<JsonElement> CancelTaskAsync(string taskId, CancellationToken ct = default) =>
         SendJsonAsync<JsonElement>(HttpMethod.Post, $"/api/tasks/{Uri.EscapeDataString(taskId)}/cancel", null, ct);
 
-    public Task<JsonElement> DeleteTaskAsync(string taskId, bool deleteFile, CancellationToken ct = default) =>
-        SendJsonAsync<JsonElement>(HttpMethod.Delete, $"/api/tasks/{Uri.EscapeDataString(taskId)}?deleteFile={(deleteFile ? "true" : "false")}", null, ct);
+    public Task<DeleteTaskResult> DeleteTaskAsync(string taskId, bool deleteFile, CancellationToken ct = default) =>
+        SendJsonAsync<DeleteTaskResult>(HttpMethod.Delete, $"/api/tasks/{Uri.EscapeDataString(taskId)}?deleteFile={(deleteFile ? "true" : "false")}", null, ct);
 
-    public Task<JsonElement> ClearTasksAsync(bool clearAll, CancellationToken ct = default) =>
-        SendJsonAsync<JsonElement>(HttpMethod.Post, $"/api/tasks/clear?clearAll={(clearAll ? "true" : "false")}", null, ct);
+    public Task<ClearTasksResult> ClearTasksAsync(bool clearAll, CancellationToken ct = default) =>
+        ClearTasksAsync(clearAll ? "all" : "finished", ct);
+
+    public Task<ClearTasksResult> ClearTasksAsync(string mode, CancellationToken ct = default)
+    {
+        var normalizedMode = mode is "finished" or "active" or "all" ? mode : "finished";
+        var clearAllFlag = normalizedMode == "all" ? "true" : "false";
+        return SendJsonAsync<ClearTasksResult>(HttpMethod.Post, $"/api/tasks/clear?clearAll={clearAllFlag}&mode={normalizedMode}", null, ct);
+    }
 
     public Task<JsonElement> OpenTaskFileAsync(string taskId, CancellationToken ct = default) =>
         SendJsonAsync<JsonElement>(HttpMethod.Post, $"/api/tasks/{Uri.EscapeDataString(taskId)}/open", null, ct);

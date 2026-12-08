@@ -28,6 +28,7 @@ internal static class WindowMaterialPalette
         internal State State = new(EffectiveBackdropKind.Solid, false);
         internal readonly Dictionary<string, (bool Exists, object? Value)> Original = new();
         internal readonly Dictionary<string, SolidColorBrush> OwnedBrushes = new();
+        internal readonly Dictionary<string, OmniPopupBackdropBrush> OwnedPopupBrushes = new();
         internal readonly Dictionary<DependencyObject, SurfacePlate> Surfaces = new();
         internal readonly List<WeakReference<FrameworkElement>> PopupSurfaces = new();
     }
@@ -88,6 +89,7 @@ internal static class WindowMaterialPalette
             // Light 与 Default 槽位均同步为当前窗口实际主题配色，确保任意控件内部回退均不会误抓错误主题的浅灰底色；
             // 仅对当前活动主题槽位发起颜色过渡动画，避免双倍 Storyboard 开销与未上树画刷超时。
             var dict = Theme(root.Resources, theme);
+            var themeDark = string.Equals(theme, "Default", StringComparison.Ordinal);
             var animateThemeSlot = animate && string.Equals(theme, activeThemeKey, StringComparison.Ordinal);
 
             void Brush(string key, ArgbColor color)
@@ -206,6 +208,8 @@ internal static class WindowMaterialPalette
             Brush("ComboBoxBackgroundPointerOver", spec.ComboBoxHover);
             Brush("ComboBoxBackgroundPressed", spec.ComboBoxPressed);
             Brush("ComboBoxBackgroundDisabled", spec.ComboBoxDisabled);
+            Brush("ComboBoxBackgroundFocused", spec.ComboBoxHover);
+            Brush("ComboBoxBackgroundFocusedPressed", spec.ComboBoxPressed);
             Brush("ComboBoxBorderBrush", spec.InputBorderRest);
             Brush("ComboBoxBorderBrushPointerOver", spec.InputBorderHover);
             Brush("ComboBoxBorderBrushPressed", spec.InputBorderHover);
@@ -214,12 +218,55 @@ internal static class WindowMaterialPalette
             Brush("ComboBoxForegroundPointerOver", spec.ButtonForeground);
             Brush("ComboBoxForegroundPressed", spec.ButtonForegroundPressed);
             Brush("ComboBoxForegroundDisabled", spec.ButtonForegroundDisabled);
+            Brush("ComboBoxForegroundFocused", spec.ButtonForeground);
+            Brush("ComboBoxForegroundFocusedPressed", spec.ButtonForegroundPressed);
+            Brush("ComboBoxPlaceHolderForeground", spec.TextTertiary);
+            Brush("ComboBoxPlaceHolderForegroundFocused", spec.TextTertiary);
+            Brush("ComboBoxDropDownGlyphForeground", spec.ButtonForeground);
+            Brush("ComboBoxDropDownGlyphForegroundFocused", spec.ButtonForeground);
+            Brush("ComboBoxDropDownGlyphForegroundFocusedPressed", spec.ButtonForegroundPressed);
+            Brush("ComboBoxDropDownGlyphForegroundDisabled", spec.ButtonForegroundDisabled);
 
-            // 弹出菜单/下拉面板统一使用提升层 PopupSurface 与克制 1 DIP 边线（ComboBox 按钮关闭态保留 spec.ComboBoxRest），
-            // 兼顾亚克力/液态玻璃下的层级隔离与文本高对比度可读性。
-            Brush("ComboBoxDropDownBackground", spec.PopupSurface);
-            Brush("MenuFlyoutPresenterBackground", spec.PopupSurface);
-            Brush("FlyoutPresenterBackground", spec.PopupSurface);
+            var popupBlurSpec = PopupBlurPolicy.Resolve(
+                kind,
+                dark: themeDark,
+                pureBlackDark: themeDark && pureBlackDark,
+                highContrast: GlassEnvironment.HighContrast,
+                transparencyEnabled: GlassEnvironment.FallbackReason is null,
+                motionEnabled: Motion.Enabled && Motion.QualityLevel != MotionQualityLevel.Off,
+                adaptedSolidFallback: spec.PopupSurface);
+
+            void PopupBrush(string key)
+            {
+                var slot = theme + "/" + key;
+                var solidUi = ToUiColor(popupBlurSpec.SolidFallbackColor);
+                var tintUi = ToUiColor(popupBlurSpec.TintColor);
+                if (!palette.Original.ContainsKey(slot))
+                {
+                    var owns = dict.Keys.Contains(key);
+                    var original = owns ? dict[key] : null;
+                    palette.Original[slot] = (owns, original is SolidColorBrush saved ? new SolidColorBrush(saved.Color) : original);
+                }
+                if (palette.OwnedPopupBrushes.TryGetValue(slot, out var ownedPopupBrush))
+                {
+                    if (!dict.Keys.Contains(key) || !ReferenceEquals(dict[key], ownedPopupBrush))
+                    {
+                        dict[key] = ownedPopupBrush;
+                    }
+                    ownedPopupBrush.Update(popupBlurSpec.BlurEnabled, popupBlurSpec.BlurRadiusDip, tintUi, solidUi, animateThemeSlot);
+                }
+                else
+                {
+                    var created = new OmniPopupBackdropBrush(popupBlurSpec.BlurEnabled, popupBlurSpec.BlurRadiusDip, tintUi, solidUi);
+                    palette.OwnedPopupBrushes[slot] = created;
+                    dict[key] = created;
+                }
+            }
+
+            // 弹出菜单/下拉面板：透明/亚克力/云母+开启动效时采用应用内局部高斯模糊，其它场景自动回退清晰纯色面
+            PopupBrush("ComboBoxDropDownBackground");
+            PopupBrush("MenuFlyoutPresenterBackground");
+            PopupBrush("FlyoutPresenterBackground");
             Brush("ComboBoxDropDownBorderBrush", spec.PopupBorder);
             Brush("MenuFlyoutPresenterBorderBrush", spec.PopupBorder);
             Brush("FlyoutBorderThemeBrush", spec.PopupBorder);
@@ -319,8 +366,26 @@ internal static class WindowMaterialPalette
                 }
                 if (!theme.Keys.Contains(key) || !ReferenceEquals(theme[key], brush)) theme[key] = brush;
             }
+            foreach (var (slot, popupBrush) in palette.OwnedPopupBrushes)
+            {
+                if (!slot.StartsWith(themeKey + "/", StringComparison.Ordinal)) continue;
+                var key = slot[(themeKey.Length + 1)..];
+                if (!binding.OriginalResources.ContainsKey(slot))
+                {
+                    var exists = theme.Keys.Contains(key);
+                    binding.OriginalResources[slot] = (exists, exists ? theme[key] : null);
+                }
+                if (!theme.Keys.Contains(key) || !ReferenceEquals(theme[key], popupBrush)) theme[key] = popupBrush;
+            }
         }
-        if (palette.OwnedBrushes.TryGetValue(activeKey + "/ComboBoxDropDownBackground", out var background)) Assign(background);
+        if (palette.OwnedPopupBrushes.TryGetValue(activeKey + "/ComboBoxDropDownBackground", out var popupBackground))
+        {
+            Assign(popupBackground);
+        }
+        else if (palette.OwnedBrushes.TryGetValue(activeKey + "/ComboBoxDropDownBackground", out var background))
+        {
+            Assign(background);
+        }
 
         void Assign(Brush brush)
         {
@@ -367,8 +432,25 @@ internal static class WindowMaterialPalette
                 else dict.Remove(key);
                 palette.Original.Remove(slot);
                 palette.OwnedBrushes.Remove(slot);
+                palette.OwnedPopupBrushes.Remove(slot);
             }
         }
+    }
+
+    internal static bool TryGetBrushColor(object? brushObj, out Color color)
+    {
+        if (brushObj is SolidColorBrush solid)
+        {
+            color = solid.Color;
+            return true;
+        }
+        if (brushObj is OmniPopupBackdropBrush popup)
+        {
+            color = popup.UseLocalBlur ? popup.TintColor : popup.SolidColor;
+            return true;
+        }
+        color = default;
+        return false;
     }
 
     private static void RestoreSurfacePlates(FrameworkElement root, Palette palette, bool animate, bool useCustomPlate, Color targetColor)

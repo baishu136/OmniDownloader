@@ -1141,8 +1141,26 @@ public sealed partial class SettingsViewModel : ObservableObject
     {
         try
         {
-            await _services.ApiClient.UpdateSettingsAsync(new UpdateSettingsRequest { MaxConcurrentTasks = value });
-            _main.Notify("并发数已更新", InfoBarSeverity.Informational);
+            var res = await _services.ApiClient.UpdateSettingsAsync(new UpdateSettingsRequest { MaxConcurrentTasks = value });
+            if (res.TryGetProperty("concurrency", out var conc) &&
+                conc.TryGetProperty("appliedImmediately", out var appliedProp) &&
+                appliedProp.ValueKind == System.Text.Json.JsonValueKind.True)
+            {
+                var limit = conc.TryGetProperty("limit", out var lProp) && lProp.TryGetInt32(out var lVal) ? lVal : value;
+                var inFlight = conc.TryGetProperty("activeRunningCount", out var rProp) && rProp.TryGetInt32(out var rVal) ? rVal : 0;
+                if (inFlight > limit)
+                {
+                    _main.Notify("最大并发数已调为 %d（当前 %d 个运行中任务完成后将按新上限调度）", InfoBarSeverity.Informational, limit, inFlight);
+                }
+                else
+                {
+                    _main.Notify("最大并发数已在线生效（当前上限：%d）", InfoBarSeverity.Success, limit);
+                }
+            }
+            else
+            {
+                _main.Notify("并发数已保存为 %d，将在下次启动核心服务后生效", InfoBarSeverity.Warning, value);
+            }
         }
         catch (Exception ex)
         {

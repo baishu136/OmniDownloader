@@ -149,7 +149,7 @@ class UpdateSettingsRequest(BaseModel):
     enable_web_service: Optional[bool] = Field(None, alias="enableWebService")
     proxy_url: Optional[str] = Field(None, alias="proxyUrl")
     bilibili_cookie: Optional[str] = Field(None, alias="bilibiliCookie")
-    max_concurrent_tasks: Optional[int] = Field(None, alias="maxConcurrentTasks")
+    max_concurrent_tasks: Optional[int] = Field(None, ge=1, le=10, alias="maxConcurrentTasks")
     gpu_acceleration_enabled: Optional[bool] = Field(None, alias="gpuAccelerationEnabled")
     gpu_preferred_vendor: Optional[str] = Field(None, alias="gpuPreferredVendor")
     theme: Optional[Literal["auto", "light", "dark"]] = None
@@ -606,8 +606,8 @@ _FORMAT_PROBE_SEMAPHORE = asyncio.Semaphore(2)
 
 @app.post("/api/media/probe-size")
 async def probe_selected_format_size(req: ProbeFormatSizeRequest):
-    """按需为当前选中的单一格式做轻量级字节大小探测：低并发上限、短超时、绝不拉取正文与批量预探测。"""
-    from engine.size_helper import probe_remote_content_length, resolve_format_size_fields
+    """按需为当前选中的单一格式做轻量级字节大小探测：屏蔽分段播放清单，支持 B 站分 P 与仅含粗估/缺音轨的按需补查。"""
+    from engine.size_helper import is_segmented_stream, probe_remote_content_length
     from engine.bilibili_extractor import BilibiliDirectExtractor
     from engine.platforms import PlatformEngine
     from engine.ytdlp_engine import YtDlpEngine
@@ -619,9 +619,17 @@ async def probe_selected_format_size(req: ProbeFormatSizeRequest):
         return {"formatId": fmt_id, "sizeBytes": None, "sizeSource": "unknown", "audioSizeBytes": None, "audioSizeSource": "unknown"}
 
     stream_url = ""
+    stream_protocol = ""
+    stream_ext = ""
     stream_headers: dict = {}
     audio_url = ""
-    duration_sec = max(0.0, float(req.duration_ms or 0) / 1000.0)
+    audio_protocol = ""
+    audio_ext = ""
+    known_video_exact: Optional[int] = None
+    known_video_approx: Optional[int] = None
+    known_audio_exact: Optional[int] = None
+    known_audio_approx: Optional[int] = None
+    needs_audio = (req.download_type or "").upper() == "VIDEO_WITH_AUDIO"
 
     # 1. 优先复用平台提取器内存缓存
     if (cached_plat := PlatformEngine._sources.get(clean_url)):
@@ -630,22 +638,30 @@ async def probe_selected_format_size(req: ProbeFormatSizeRequest):
         for idx, opt in enumerate(plat_formats):
             if str(opt.format_id) == fmt_id and idx < len(plat_urls):
                 stream_url = plat_urls[idx]
+                stream_ext = str(getattr(opt, "ext", "") or "")
                 break
         if not stream_url and plat_urls and not fmt_id:
             stream_url = plat_urls[0]
 
-    # 2. B站 DASH 缓存源
-    if not stream_url:
+    # 2. B站 DASH 缓存源（切换分 P 时按需仅查该单一分 P）
+    if not stream_url and UrlSniffer.identify_site(clean_url) == "哔哩哔哩":
         with BilibiliDirectExtractor._cookie_lock:
             bili_src = BilibiliDirectExtractor._probe_sources.get(clean_url)
+        if not bili_src:
+            async with _FORMAT_PROBE_SEMAPHORE:
+                bili_src = await asyncio.to_thread(BilibiliDirectExtractor.probe_part_streams, clean_url)
         if bili_src:
             stream_headers = dict(bili_src.get("headers") or {})
-            stream_url = (bili_src.get("video") or {}).get(fmt_id, "")
+            video_map = bili_src.get("video") or {}
             audio_map = bili_src.get("audio") or {}
-            if audio_map:
-                audio_url = next(iter(audio_map.values()), "")
+            if (req.download_type or "").upper() == "AUDIO_ONLY":
+                stream_url = audio_map.get(fmt_id, "") or next(iter(audio_map.values()), "")
+            else:
+                stream_url = video_map.get(fmt_id, "")
+                if audio_map:
+                    audio_url = next(iter(audio_map.values()), "")
 
-    # 3. yt-dlp 内存缓存源
+    # 3. yt-dlp 内存缓存源（不跳过已有 filesize_approx 的项，并补充独立音频轨道探测）
     if not stream_url:
         site = UrlSniffer.identify_site(clean_url)
         cache_key = YtDlpEngine._key(clean_url, site)
@@ -654,33 +670,94 @@ async def probe_selected_format_size(req: ProbeFormatSizeRequest):
         if cached_ydl and isinstance(cached_ydl[1], dict):
             info = cached_ydl[1]
             stream_headers = dict(info.get("http_headers") or {})
-            if not duration_sec:
-                duration_sec = float(info.get("duration") or 0)
-            for f in info.get("formats") or []:
-                if str(f.get("format_id", "")) == fmt_id:
-                    exact = f.get("filesize") or f.get("filesize_approx")
-                    if exact:
-                        sz_b, sz_s, _ = resolve_format_size_fields(exact_bytes=f.get("filesize"), approx_bytes=f.get("filesize_approx"))
-                        return {"formatId": fmt_id, "sizeBytes": sz_b, "sizeSource": sz_s, "audioSizeBytes": None, "audioSizeSource": "unknown"}
-                    stream_url = f.get("url") or ""
-                    break
+            formats_list = info.get("formats") or []
+            target_fmt = next((f for f in formats_list if str(f.get("format_id", "")) == fmt_id), None)
+            if target_fmt is not None:
+                stream_url = str(target_fmt.get("url") or "")
+                stream_protocol = str(target_fmt.get("protocol") or "")
+                stream_ext = str(target_fmt.get("ext") or "")
+                if target_fmt.get("filesize"):
+                    try:
+                        val = int(float(target_fmt["filesize"]))
+                        if val > 0:
+                            known_video_exact = val
+                    except (TypeError, ValueError):
+                        pass
+                elif target_fmt.get("filesize_approx"):
+                    try:
+                        val = int(float(target_fmt["filesize_approx"]))
+                        if val > 0:
+                            known_video_approx = val
+                    except (TypeError, ValueError):
+                        pass
+                is_video_only = target_fmt.get("acodec") in (None, "", "none")
+                if needs_audio and is_video_only:
+                    audio_cands = [f for f in formats_list if f.get("vcodec") == "none" and f.get("url")]
+                    if audio_cands:
+                        best_audio = max(audio_cands, key=lambda af: float(af.get("abr") or af.get("tbr") or 0))
+                        if best_audio.get("filesize"):
+                            try:
+                                aval = int(float(best_audio["filesize"]))
+                                if aval > 0:
+                                    known_audio_exact = aval
+                            except (TypeError, ValueError):
+                                pass
+                        else:
+                            if best_audio.get("filesize_approx"):
+                                try:
+                                    aval = int(float(best_audio["filesize_approx"]))
+                                    if aval > 0:
+                                        known_audio_approx = aval
+                                except (TypeError, ValueError):
+                                    pass
+                            audio_url = str(best_audio.get("url") or "")
+                            audio_protocol = str(best_audio.get("protocol") or "")
+                            audio_ext = str(best_audio.get("ext") or "")
 
     # 4. 直链型 formatId（抖音/快手/小红书/TikTok 等直链提取结果）
     if not stream_url and (fmt_id.startswith("http://") or fmt_id.startswith("https://")):
         stream_url = fmt_id
 
-    if not stream_url:
-        return {"formatId": fmt_id, "sizeBytes": None, "sizeSource": "unknown", "audioSizeBytes": None, "audioSizeSource": "unknown"}
+    v_bytes: Optional[int] = known_video_exact
+    v_src = "exact" if known_video_exact else "unknown"
+    a_bytes: Optional[int] = known_audio_exact
+    a_src = "exact" if known_audio_exact else "unknown"
 
-    async with _FORMAT_PROBE_SEMAPHORE:
-        v_bytes, v_src = await asyncio.to_thread(
-            probe_remote_content_length, stream_url, stream_headers, 3.5, fmt_id
-        )
-        a_bytes, a_src = (None, "unknown")
-        if audio_url and req.download_type == "VIDEO_WITH_AUDIO":
-            a_bytes, a_src = await asyncio.to_thread(
-                probe_remote_content_length, audio_url, stream_headers, 3.0, "audio"
-            )
+    need_probe_video = v_bytes is None and bool(stream_url) and not is_segmented_stream(stream_url, protocol=stream_protocol, ext=stream_ext)
+    need_probe_audio = needs_audio and a_bytes is None and bool(audio_url) and not is_segmented_stream(audio_url, protocol=audio_protocol, ext=audio_ext)
+
+    if need_probe_video or need_probe_audio:
+        async with _FORMAT_PROBE_SEMAPHORE:
+            if need_probe_video:
+                p_bytes, p_src = await asyncio.to_thread(
+                    probe_remote_content_length,
+                    stream_url,
+                    stream_headers,
+                    3.5,
+                    fmt_id,
+                    stream_protocol,
+                    stream_ext,
+                )
+                if p_bytes and p_src == "exact":
+                    v_bytes, v_src = p_bytes, p_src
+            if need_probe_audio:
+                pa_bytes, pa_src = await asyncio.to_thread(
+                    probe_remote_content_length,
+                    audio_url,
+                    stream_headers,
+                    3.0,
+                    "audio",
+                    audio_protocol,
+                    audio_ext,
+                )
+                if pa_bytes and pa_src == "exact":
+                    a_bytes, a_src = pa_bytes, pa_src
+
+    if v_bytes is None and known_video_approx:
+        v_bytes, v_src = known_video_approx, "approx"
+    if a_bytes is None and known_audio_approx:
+        a_bytes, a_src = known_audio_approx, "approx"
+
     return {
         "formatId": fmt_id,
         "sizeBytes": v_bytes,
@@ -1237,17 +1314,19 @@ async def cancel_task(task_id: str):
 
 @app.delete("/api/tasks/{task_id}")
 async def delete_task(task_id: str, deleteFile: bool = False):
-    """删除任务记录（可指定是否同时删除已下载文件）"""
-    await task_manager.delete_task(task_id, delete_file=deleteFile)
-    return {"status": "success"}
+    """删除任务记录（勾选同时删除本地文件时先确认磁盘删除成功，失败则返回原因并保留记录）"""
+    res = await task_manager.delete_task(task_id, delete_file=deleteFile)
+    if not res.get("deleted"):
+        code_status = 404 if res.get("status") == "not_found" else 409
+        return JSONResponse(status_code=code_status, content=res)
+    return res
 
 
 @app.post("/api/tasks/clear")
 @app.delete("/api/tasks/clear")
-async def clear_tasks(clearAll: bool = False):
-    """一键清空下载记录（默认仅清空已完成/失败/已取消的任务，clearAll=True 时清空全部任务）"""
-    await task_manager.clear_all_tasks(clear_only_finished=not clearAll)
-    return {"status": "success"}
+async def clear_tasks(clearAll: bool = False, mode: Optional[Literal["finished", "active", "all"]] = None):
+    """按作用域清空下载记录：finished 仅清已结束记录；active 仅终止未完成任务并清理临时产物；all 终止并清理全部记录（保留已完成文件）。"""
+    return await task_manager.clear_all_tasks(clear_only_finished=not clearAll, mode=mode)
 
 
 @app.post("/api/tasks/{task_id}/open")
@@ -1456,8 +1535,11 @@ async def update_settings(req: UpdateSettingsRequest, request: Request):
             from core.browser_login import browser_login
             await asyncio.to_thread(browser_login.clear, '哔哩哔哩')
         config.bilibili_cookie = ""
+    concurrency_result = None
     if req.max_concurrent_tasks is not None:
-        config.max_concurrent_tasks = req.max_concurrent_tasks
+        clamped_concurrent = max(1, min(10, int(req.max_concurrent_tasks)))
+        config.max_concurrent_tasks = clamped_concurrent
+        concurrency_result = await task_manager.set_max_concurrent_tasks(clamped_concurrent)
     if req.gpu_acceleration_enabled is not None:
         config.gpu_acceleration_enabled = bool(req.gpu_acceleration_enabled)
     if req.gpu_preferred_vendor is not None:
@@ -1489,7 +1571,10 @@ async def update_settings(req: UpdateSettingsRequest, request: Request):
         updated["autoStart"] = is_autostart_enabled()
     except Exception:
         updated["autoStart"] = False
-    return {"status": "success", "config": updated}
+    result = {"status": "success", "config": updated}
+    if concurrency_result is not None:
+        result["concurrency"] = concurrency_result
+    return result
 
 
 @app.get("/api/events")
@@ -1931,6 +2016,7 @@ async def create_or_save_rule(request: Request):
     try:
         rule = DownloadRule.model_validate(body)
         saved = rule_store.upsert_rule(rule)
+        await task_manager.broadcast_event({"type": "rules_updated"})
         return {"status": "success", "rule": saved.model_dump(by_alias=True, mode="json")}
     except Exception as exc:
         raise HTTPException(400, str(exc)) from None
@@ -1949,6 +2035,7 @@ async def update_download_rule(rule_id: str, request: Request):
     try:
         rule = DownloadRule.model_validate(body)
         saved = rule_store.upsert_rule(rule)
+        await task_manager.broadcast_event({"type": "rules_updated"})
         return {"status": "success", "rule": saved.model_dump(by_alias=True, mode="json")}
     except Exception as exc:
         raise HTTPException(400, str(exc)) from None
@@ -1961,6 +2048,7 @@ async def duplicate_download_rule(rule_id: str, request: Request):
     cloned = rule_store.duplicate_rule(rule_id)
     if cloned is None:
         raise HTTPException(404, "规则不存在")
+    await task_manager.broadcast_event({"type": "rules_updated"})
     return {"status": "success", "rule": cloned.model_dump(by_alias=True, mode="json")}
 
 
@@ -1970,6 +2058,7 @@ async def delete_download_rule(rule_id: str, request: Request):
     from core.rules import rule_store
     if not rule_store.delete_rule(rule_id):
         raise HTTPException(404, "规则不存在")
+    await task_manager.broadcast_event({"type": "rules_updated"})
     return {"status": "success"}
 
 
@@ -1978,6 +2067,7 @@ async def reorder_download_rules(req: RuleReorderRequest, request: Request):
     require_local_session_action(request)
     from core.rules import rule_store
     rules = rule_store.reorder_rules(req.orderedIds)
+    await task_manager.broadcast_event({"type": "rules_updated"})
     return {"status": "success", "rules": [r.model_dump(by_alias=True, mode="json") for r in rules]}
 
 
@@ -1986,6 +2076,7 @@ async def update_rule_settings(req: RuleSettingsUpdateRequest, request: Request)
     require_local_session_action(request)
     from core.rules import rule_store
     updated = rule_store.update_settings(req.model_dump(exclude_none=True))
+    await task_manager.broadcast_event({"type": "rules_updated"})
     return {"status": "success", "settings": updated.model_dump(by_alias=True)}
 
 
@@ -2012,6 +2103,7 @@ async def import_rules_bundle(req: RuleJsonPayloadRequest, request: Request):
         raw_rules, parse_warnings = parse_and_validate_rule_json(req.jsonText)
         safe_rules, safety_notes = apply_external_import_safety_guard(raw_rules)
         imported = [rule_store.upsert_rule(r).model_dump(by_alias=True, mode="json") for r in safe_rules]
+        await task_manager.broadcast_event({"type": "rules_updated"})
         return {
             "status": "success",
             "importedCount": len(imported),

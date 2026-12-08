@@ -87,6 +87,42 @@ def _normalized_proxy() -> Dict[str, str]:
     return {"http": proxy, "https": proxy}
 
 
+_SEGMENTED_PROTOCOLS = {"m3u8", "m3u8_native", "http_dash_segments", "dash", "hls", "f4m", "ism"}
+_SEGMENTED_CONTENT_HINTS = (
+    "mpegurl",
+    "dash+xml",
+    "f4m+xml",
+    "text/html",
+    "text/plain",
+    "application/json",
+    "application/xml",
+    "text/xml",
+)
+
+
+def is_segmented_stream(url: str = "", protocol: str = "", ext: str = "", content_type: str = "") -> bool:
+    """判定流是否为分段播放清单/动态切片或非单文件网页响应，禁止将其 HTTP 长度当作媒体大小。"""
+    clean_url = (url or "").strip()
+    proto = (protocol or "").strip().lower()
+    extension = (ext or "").strip().lower().lstrip(".")
+    ct = (content_type or "").strip().lower()
+
+    if proto in _SEGMENTED_PROTOCOLS:
+        return True
+    if extension in ("m3u8", "mpd"):
+        return True
+    if ct and any(hint in ct for hint in _SEGMENTED_CONTENT_HINTS):
+        return True
+    if clean_url:
+        try:
+            path_lower = (urlsplit(clean_url).path or "").lower()
+            if path_lower.endswith((".m3u8", ".mpd", ".f4m", ".ism")) or "/manifest" in path_lower:
+                return True
+        except Exception:
+            pass
+    return False
+
+
 def _parse_content_range_total(header_value: str) -> Optional[int]:
     if not header_value or "/" not in header_value:
         return None
@@ -102,10 +138,14 @@ def probe_remote_content_length(
     headers: Optional[Dict[str, str]] = None,
     timeout: float = 3.5,
     cache_key_extra: str = "",
+    protocol: str = "",
+    ext: str = "",
 ) -> Tuple[Optional[int], str]:
-    """仅对单条已选中流做轻量 HEAD / bytes=0-0 长度探测（不下载正文、带短 TTL 缓存）。"""
+    """仅对单条已选中可信单文件流做轻量 HEAD / bytes=0-0 长度探测（不下载正文、屏蔽分段流清单）。"""
     clean_url = (stream_url or "").strip()
     if not clean_url or not (clean_url.startswith("http://") or clean_url.startswith("https://")):
+        return None, "unknown"
+    if is_segmented_stream(clean_url, protocol=protocol, ext=ext):
         return None, "unknown"
 
     cache_key = (clean_url, cache_key_extra)
@@ -123,31 +163,38 @@ def probe_remote_content_length(
     source = "unknown"
     try:
         resp = requests.head(clean_url, headers=req_headers, proxies=proxies, timeout=timeout, allow_redirects=True)
-        cl = resp.headers.get("Content-Length", "").strip()
-        if resp.status_code < 400 and cl.isdigit() and int(cl) > 0:
-            size_val = int(cl)
-            source = "exact"
+        resp_ct = resp.headers.get("Content-Type", "")
+        resp_url = str(getattr(resp, "url", "") or clean_url)
+        if is_segmented_stream(resp_url, protocol=protocol, ext=ext, content_type=resp_ct):
+            size_val, source = None, "unknown"
         else:
-            range_headers = dict(req_headers)
-            range_headers["Range"] = "bytes=0-0"
-            with requests.get(
-                clean_url,
-                headers=range_headers,
-                proxies=proxies,
-                timeout=timeout,
-                stream=True,
-                allow_redirects=True,
-            ) as r_get:
-                if r_get.status_code < 400:
-                    cr_total = _parse_content_range_total(r_get.headers.get("Content-Range", ""))
-                    if cr_total:
-                        size_val = cr_total
-                        source = "exact"
-                    else:
-                        cl2 = r_get.headers.get("Content-Length", "").strip()
-                        if cl2.isdigit() and int(cl2) > 1:
-                            size_val = int(cl2)
+            cl = resp.headers.get("Content-Length", "").strip()
+            if resp.status_code < 400 and cl.isdigit() and int(cl) > 0:
+                size_val = int(cl)
+                source = "exact"
+            else:
+                range_headers = dict(req_headers)
+                range_headers["Range"] = "bytes=0-0"
+                with requests.get(
+                    clean_url,
+                    headers=range_headers,
+                    proxies=proxies,
+                    timeout=timeout,
+                    stream=True,
+                    allow_redirects=True,
+                ) as r_get:
+                    r_ct = r_get.headers.get("Content-Type", "")
+                    r_url = str(getattr(r_get, "url", "") or clean_url)
+                    if r_get.status_code < 400 and not is_segmented_stream(r_url, protocol=protocol, ext=ext, content_type=r_ct):
+                        cr_total = _parse_content_range_total(r_get.headers.get("Content-Range", ""))
+                        if cr_total:
+                            size_val = cr_total
                             source = "exact"
+                        else:
+                            cl2 = r_get.headers.get("Content-Length", "").strip()
+                            if cl2.isdigit() and int(cl2) > 1:
+                                size_val = int(cl2)
+                                source = "exact"
     except Exception:
         size_val = None
         source = "unknown"

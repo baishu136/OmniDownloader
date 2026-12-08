@@ -33,6 +33,7 @@ public sealed partial class SettingsPage : Page
     private bool? _isNarrowLayout;
     private string _lastCategory = "root";
     private string? _appliedLanguage;
+    private bool _syncedOnInit;
     private readonly HashSet<string> _loadedPanels = new(StringComparer.Ordinal);
     private string _lastBreadcrumbKey = string.Empty;
 
@@ -49,6 +50,7 @@ public sealed partial class SettingsPage : Page
         SyncCombosFromVm();
         UpdateSubpageVisibility();
         UpdateBreadcrumb();
+        _syncedOnInit = true;
     }
 
     private void OnPageActualThemeChanged(FrameworkElement sender, object args) => UpdateBackdropPreviewTiles();
@@ -61,17 +63,24 @@ public sealed partial class SettingsPage : Page
         if (!string.Equals(_appliedLanguage, lang, StringComparison.Ordinal))
         {
             _appliedLanguage = lang;
+            _syncedOnInit = false;
             Localized.RefreshTree(this);
             SyncCombosFromVm(refreshLocalizedSelection: true);
             UpdateBreadcrumb();
+            UpdateSubpageVisibility();
             try { Bindings.Update(); } catch { }
+        }
+        else if (_syncedOnInit)
+        {
+            // 构造已完成首帧同步，避免导航 Loaded 重复刷新整页下拉框与面板显隐
+            _syncedOnInit = false;
         }
         else
         {
             SyncCombosFromVm();
             UpdateBreadcrumb();
+            UpdateSubpageVisibility();
         }
-        UpdateSubpageVisibility();
 
         if (Vm.CurrentCategory == "accounts" || Vm.CurrentCategory == "engine")
         {

@@ -838,24 +838,33 @@ public static class Motion
             return;
         }
         var isFull = QualityLevel == MotionQualityLevel.Full;
-        var enterMs = isFull ? 180 : 120;
-        var distance = isFull ? 12f : 6f;
+        var enterMs = isFull ? 170 : 105;
+        var distance = isFull ? 7f : 4f;
+        var startOpacity = isFull ? 0.90f : 0.94f;
 
-        // 页面始终可读；只动画位移，并让快速重入从合成器的当前呈现值接续。
+        // 严格保持首帧可读（禁用 0 透明度起手），在 160-180ms 内平滑完成微位移与轻透明度过渡并支持快速重入接续
         aux.Start(enterMs, (v, compositor) =>
         {
             var ease = Ease(compositor);
             var duration = TimeSpan.FromMilliseconds(enterMs);
 
-            v.StopAnimation("Opacity");
-            v.Opacity = 1f;
             v.Scale = Vector3.One;
             v.RotationAngleInDegrees = 0f;
             if (!retarget)
             {
+                v.StopAnimation("Opacity");
+                v.Opacity = startOpacity;
                 v.StopAnimation("Translation");
                 v.Properties.InsertVector3("Translation", new Vector3(0f, distance, 0f));
             }
+
+            using var opacity = compositor.CreateScalarKeyFrameAnimation();
+            opacity.InsertExpressionKeyFrame(0f, "this.StartingValue");
+            opacity.InsertKeyFrame(0.85f, 1f, ease);
+            opacity.InsertKeyFrame(1f, 1f);
+            opacity.Duration = duration;
+            opacity.StopBehavior = AnimationStopBehavior.SetToFinalValue;
+            v.StartAnimation("Opacity", opacity);
 
             using var translation = compositor.CreateVector3KeyFrameAnimation();
             translation.InsertExpressionKeyFrame(0f, "this.StartingValue");
@@ -868,10 +877,13 @@ public static class Motion
 
     /// <summary>侧边栏指示条切换：取消跨行位移，由旧行从中心收短、新行同时从中心展开，最终仅保留唯一完整指示条。</summary>
     public static void MovePill(UIElement pill, Vector3 destination, bool animate)
+        => MovePillTracked(pill, destination, animate);
+
+    internal static string MovePillTracked(UIElement pill, Vector3 destination, bool animate)
     {
-        if (pill is null) return;
+        if (pill is null) return "noop";
         var state = PillMotionStates.GetValue(pill, static el => new PillMotionState(el));
-        state.Move(destination, animate);
+        return state.Move(destination, animate);
     }
 
     /// <summary>隐藏侧边栏指示条并立即回收所有退场残影（例如窄窗抽屉收起时）。</summary>
@@ -1214,6 +1226,7 @@ public static class Motion
         private readonly AuxTarget _aux;
         private readonly List<RetiringPillSlot> _retiring = new();
         private bool _hasTarget;
+        private bool _isHidden;
         private Vector3 _destination;
         private long _animStartMs;
         private int _animDurMs;
@@ -1233,48 +1246,61 @@ public static class Motion
                 _fromOpacity = 1f;
                 v.Properties.InsertVector3("Translation", _destination);
                 v.Scale = Vector3.One;
-                v.Opacity = 1f;
+                v.Opacity = _isHidden ? 0f : 1f;
                 ClearRetiringSlots();
             });
         }
 
-        public void Move(Vector3 destination, bool animate)
+        public string Move(Vector3 destination, bool animate)
         {
             var previousDest = _destination;
             var hadTarget = _hasTarget;
+            var wasHidden = _isHidden;
             var rowChanged = hadTarget && MathF.Abs(previousDest.Y - destination.Y) >= 1f;
+            var isAnimatingOrRetiring = _aux.IsAnimating || _retiring.Count > 0;
+            var motionEnabled = Enabled && QualityLevel != MotionQualityLevel.Off;
 
-            if (hadTarget && !rowChanged && Vector3.DistanceSquared(_destination, destination) < 0.01f &&
-                (!animate || !Enabled || QualityLevel == MotionQualityLevel.Off || !_aux.IsAnimating))
+            if (hadTarget && !wasHidden && !rowChanged && Vector3.DistanceSquared(_destination, destination) < 0.01f && !isAnimatingOrRetiring)
             {
-                if (!_aux.IsAnimating)
-                {
-                    _aux.Settle();
-                    ClearRetiringSlots();
-                }
-                return;
+                _aux.Settle();
+                ClearRetiringSlots();
+                _pill.Opacity = 1;
+                return "noop";
             }
 
             var (w, h) = ResolvePillSize();
             var center = new Vector3(w * 0.5f, h * 0.5f, 0f);
             _aux.Visual.CenterPoint = center;
 
-            if (!hadTarget || !animate || !Enabled || QualityLevel == MotionQualityLevel.Off || IsAnyWindowDragging)
+            var disposition = PillMotionPolicy.DecideMove(
+                hadTarget,
+                wasHidden,
+                rowChanged,
+                animate,
+                motionEnabled,
+                IsAnyWindowDragging,
+                isAnimatingOrRetiring);
+
+            if (disposition == PillMoveDisposition.AlignInFlight)
             {
+                // 同行位置微调（例如展开/收起侧栏 X 变化或 DPI 校准）：保留进行中的中心展开与退场动画，不触发强行结算闪烁
+                _destination = destination;
+                _aux.Visual.Properties.InsertVector3("Translation", destination);
+                return "align";
+            }
+
+            if (disposition == PillMoveDisposition.SettleImmediate)
+            {
+                _isHidden = false;
                 _hasTarget = true;
                 _destination = destination;
                 _aux.Settle();
                 ClearRetiringSlots();
-                return;
+                _pill.Opacity = 1;
+                return "settle";
             }
 
-            if (!rowChanged)
-            {
-                // 同行位置微调（例如展开/收起侧栏 X 变化或 DPI 校准）：保留进行中的中心展开动画，不重复触发闪烁
-                _destination = destination;
-                _aux.Visual.Properties.InsertVector3("Translation", destination);
-                return;
-            }
+            _isHidden = false;
 
             var (prevCurScaleY, prevCurOpacity) = EstimatePrimaryCurrent();
             RetiringPillSlot? reclaimed = null;
@@ -1336,10 +1362,12 @@ public static class Motion
                 opAnim.StopBehavior = AnimationStopBehavior.SetToFinalValue;
                 v.StartAnimation("Opacity", opAnim);
             }, semantic: true);
+            return "animate";
         }
 
         public void Hide()
         {
+            _isHidden = true;
             ClearRetiringSlots();
             _aux.Cancel();
             _animDurMs = 0;
@@ -1960,6 +1988,7 @@ public static class Motion
             var width = Math.Max(1f, (float)surface.ActualWidth);
             var height = Math.Max(1f, (float)surface.ActualHeight);
             var durMs = QualityLevel == MotionQualityLevel.Light ? MotionProfile.DropdownClose : MotionProfile.DropdownOpen;
+            var startOpacity = PopupBlurPolicy.RevealStartOpacity;
 
             containerAux.Start(durMs, (v, compositor) =>
             {
@@ -1967,13 +1996,13 @@ public static class Motion
                 var dur = TimeSpan.FromMilliseconds(durMs);
                 v.Clip = null;
                 v.CenterPoint = new Vector3(width * 0.5f, opensUp ? height : 0f, 0f);
-                v.Opacity = 0f;
+                v.Opacity = startOpacity;
                 v.Scale = new Vector3(1f, 0.96f, 1f);
                 var startOffset = new Vector3(0f, opensUp ? 4f : -4f, 0f);
                 v.Properties.InsertVector3("Translation", startOffset);
 
                 using var op = compositor.CreateScalarKeyFrameAnimation();
-                op.InsertKeyFrame(0f, 0f);
+                op.InsertKeyFrame(0f, startOpacity);
                 op.InsertKeyFrame(0.75f, 1f, ease);
                 op.InsertKeyFrame(1f, 1f);
                 op.Duration = dur;
@@ -1999,11 +2028,11 @@ public static class Motion
                     var cv = ElementCompositionPreview.GetElementVisual(innerContent);
                     cv.StopAnimation("Opacity");
                     cv.StopAnimation("Translation");
-                    cv.Opacity = 0f;
+                    cv.Opacity = startOpacity;
                     cv.Properties.InsertVector3("Translation", new Vector3(0f, opensUp ? 3f : -3f, 0f));
 
                     using var cop = compositor.CreateScalarKeyFrameAnimation();
-                    cop.InsertKeyFrame(0f, 0f);
+                    cop.InsertKeyFrame(0f, startOpacity);
                     cop.InsertKeyFrame(1f, 1f, ease);
                     cop.Duration = dur;
                     cop.StopBehavior = AnimationStopBehavior.SetToFinalValue;
@@ -2165,6 +2194,8 @@ public static class Motion
             private AuxTarget? _glyphAux;
             private bool _waitingSize;
             private int _queuedOpenGen = -1;
+            private int _layoutRetries;
+            private Microsoft.UI.Dispatching.DispatcherQueueTimer? _visibilityWatchdog;
 
             public void Attach()
             {
@@ -2180,6 +2211,8 @@ public static class Motion
                 if (!_attached) return;
                 _attached = false;
                 _queuedOpenGen = -1;
+                _layoutRetries = 0;
+                StopWatchdog();
                 combo.DropDownOpened -= OnDropDownOpened;
                 combo.DropDownClosed -= OnDropDownClosed;
                 combo.Unloaded -= OnUnloaded;
@@ -2193,10 +2226,53 @@ public static class Motion
             {
                 _openGen++;
                 _queuedOpenGen = -1;
+                _layoutRetries = 0;
+                StopWatchdog();
                 DetachPopupSizeWait();
                 _popupAux?.Settle();
                 _glyphAux?.Settle();
                 RestorePopupLimits(_popupBorder);
+            }
+
+            private void ArmVisibilityWatchdog(int gen, int timeoutMs)
+            {
+                var dq = combo.DispatcherQueue;
+                if (dq is null) return;
+                _visibilityWatchdog ??= dq.CreateTimer();
+                _visibilityWatchdog.Stop();
+                _visibilityWatchdog.Interval = TimeSpan.FromMilliseconds(Math.Max(40, timeoutMs));
+                _visibilityWatchdog.IsRepeating = false;
+                _visibilityWatchdog.Tick -= OnWatchdogTick;
+                _visibilityWatchdog.Tick += OnWatchdogTick;
+                _visibilityWatchdog.Start();
+
+                void OnWatchdogTick(Microsoft.UI.Dispatching.DispatcherQueueTimer sender, object args)
+                {
+                    sender.Tick -= OnWatchdogTick;
+                    if (!_attached || gen != _openGen || _popupBorder is null || _popupAux is null) return;
+                    if (!combo.IsDropDownOpen)
+                    {
+                        _popupAux.Settle();
+                        return;
+                    }
+                    DetachPopupSizeWait();
+                    _queuedOpenGen = -1;
+                    try
+                    {
+                        if (_popupBorder.ActualHeight >= 1 && _popupBorder.ActualWidth >= 1)
+                        {
+                            WindowMaterialPalette.ApplyPopupSurface(_popupBorder, combo);
+                            PlacePopupOutsideAnchor(_popupBorder, combo);
+                        }
+                    }
+                    catch { }
+                    _popupAux.Settle();
+                }
+            }
+
+            private void StopWatchdog()
+            {
+                try { _visibilityWatchdog?.Stop(); } catch { }
             }
 
             private void DetachPopupSizeWait()
@@ -2232,24 +2308,40 @@ public static class Motion
             {
                 if (!combo.IsDropDownOpen) return;
                 var gen = ++_openGen;
+                _layoutRetries = 0;
+                StopWatchdog();
                 DetachPopupSizeWait();
                 EnsureParts();
                 AnimateGlyph(open: true);
 
                 if (_popupBorder is null || _popupAux is null) return;
                 WindowMaterialPalette.ApplyPopupSurface(_popupBorder, combo);
+                // 禁止在等待布局阶段将弹窗置于 Opacity=0；任何情况下都保持可读可见。
+                ResetDropdownSurface(_popupBorder, _popupAux.Visual, _popupContent);
 
-                // ComboBox's native ArrangePopup runs after DropDownOpened, and again
-                // during its child SizeChanged. It writes both Popup offsets to align
-                // the selected item over the faceplate. Position only after that layout
-                // work, rather than letting that later native pass undo our placement.
-                _popupAux.Visual.Opacity = 0f;
+                if (!Enabled || QualityLevel == MotionQualityLevel.Off)
+                {
+                    if (_popupBorder.ActualHeight >= 1 && _popupBorder.ActualWidth >= 1)
+                    {
+                        PlacePopupOutsideAnchor(_popupBorder, combo);
+                    }
+                    else
+                    {
+                        _waitingSize = true;
+                        _popupBorder.SizeChanged += OnPopupBorderSizeChanged;
+                        QueuePopupOpen(gen);
+                        ArmVisibilityWatchdog(gen, PopupBlurPolicy.VisibilityWatchdogMs);
+                    }
+                    return;
+                }
+
                 if (_popupBorder.ActualHeight < 1 || _popupBorder.ActualWidth < 1)
                 {
                     _waitingSize = true;
                     _popupBorder.SizeChanged += OnPopupBorderSizeChanged;
                 }
                 QueuePopupOpen(gen);
+                ArmVisibilityWatchdog(gen, PopupBlurPolicy.VisibilityWatchdogMs);
             }
 
             private void OnPopupBorderSizeChanged(object sender, SizeChangedEventArgs e)
@@ -2281,24 +2373,28 @@ public static class Motion
             private void PlayPopupOpen(int gen)
             {
                 if (gen != _openGen || _popupBorder is null || _popupAux is null) return;
-                if (!combo.IsDropDownOpen) { _popupAux.Settle(); return; }
+                if (!combo.IsDropDownOpen) { StopWatchdog(); _popupAux.Settle(); return; }
                 WindowMaterialPalette.ApplyPopupSurface(_popupBorder, combo);
                 var origin = PlacePopupOutsideAnchor(_popupBorder, combo);
-                if (origin.SizeChanged)
+                if (origin.SizeChanged && PopupBlurPolicy.CanDeferPopupLayout(_layoutRetries))
                 {
-                    _popupAux.Visual.Opacity = 0f;
+                    _layoutRetries++;
                     _waitingSize = true;
                     _popupBorder.SizeChanged += OnPopupBorderSizeChanged;
                     QueuePopupOpen(gen);
+                    ArmVisibilityWatchdog(gen, PopupBlurPolicy.VisibilityWatchdogMs);
                     return;
                 }
                 StartComboDropdownReveal(_popupAux, _popupBorder, _popupContent, origin);
+                ArmVisibilityWatchdog(gen, MotionProfile.DropdownOpen + PopupBlurPolicy.VisibilityWatchdogMs);
             }
 
             private void OnDropDownClosed(object? sender, object e)
             {
                 _openGen++;
                 _queuedOpenGen = -1;
+                _layoutRetries = 0;
+                StopWatchdog();
                 DetachPopupSizeWait();
                 EnsureParts();
                 _popupAux?.Settle();
@@ -2344,6 +2440,8 @@ public static class Motion
             private bool _attached;
             private bool _waitingSize;
             private int _openGen;
+            private int _layoutRetries;
+            private Microsoft.UI.Dispatching.DispatcherQueueTimer? _visibilityWatchdog;
 
             public PopupSurfaceMotionState(FrameworkElement surface)
             {
@@ -2365,6 +2463,8 @@ public static class Motion
             {
                 if (!_attached) return;
                 _attached = false;
+                _layoutRetries = 0;
+                StopWatchdog();
                 _surface.Loaded -= OnLoaded;
                 _surface.Unloaded -= OnUnloaded;
                 StopSizeWait();
@@ -2377,9 +2477,43 @@ public static class Motion
             private void OnUnloaded(object sender, RoutedEventArgs e)
             {
                 _openGen++;
+                _layoutRetries = 0;
+                StopWatchdog();
                 StopSizeWait();
                 _aux.Settle();
                 RestorePopupLimits(_surface);
+            }
+
+            private void ArmVisibilityWatchdog(int gen, int timeoutMs)
+            {
+                var dq = _surface.DispatcherQueue;
+                if (dq is null) return;
+                _visibilityWatchdog ??= dq.CreateTimer();
+                _visibilityWatchdog.Stop();
+                _visibilityWatchdog.Interval = TimeSpan.FromMilliseconds(Math.Max(40, timeoutMs));
+                _visibilityWatchdog.IsRepeating = false;
+                _visibilityWatchdog.Tick -= OnWatchdogTick;
+                _visibilityWatchdog.Tick += OnWatchdogTick;
+                _visibilityWatchdog.Start();
+
+                void OnWatchdogTick(Microsoft.UI.Dispatching.DispatcherQueueTimer sender, object args)
+                {
+                    sender.Tick -= OnWatchdogTick;
+                    if (!_attached || gen != _openGen) return;
+                    StopSizeWait();
+                    if (_surface.IsLoaded && _surface.ActualHeight >= 1 && _surface.ActualWidth >= 1)
+                    {
+                        var trigger = ResolveTrigger();
+                        WindowMaterialPalette.ApplyPopupSurface(_surface, trigger);
+                        PlacePopupOutsideAnchor(_surface, trigger);
+                    }
+                    _aux.Settle();
+                }
+            }
+
+            private void StopWatchdog()
+            {
+                try { _visibilityWatchdog?.Stop(); } catch { }
             }
 
             private void StopSizeWait()
@@ -2394,13 +2528,17 @@ public static class Motion
             private void PlayOrDefer()
             {
                 var gen = ++_openGen;
+                _layoutRetries = 0;
+                StopWatchdog();
                 StopSizeWait();
                 WindowMaterialPalette.ApplyPopupSurface(_surface, ResolveTrigger());
+                // 禁止等待期间隐形（Opacity = 0），始终以可读态完成排版兜底。
+                ResetDropdownSurface(_surface, _aux.Visual, _content);
                 if (_surface.ActualHeight < 1 || _surface.ActualWidth < 1)
                 {
-                    _aux.Visual.Opacity = 0f;
                     _waitingSize = true;
                     _surface.SizeChanged += OnSizeChanged;
+                    ArmVisibilityWatchdog(gen, PopupBlurPolicy.VisibilityWatchdogMs);
                     _surface.DispatcherQueue?.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
                     {
                         if (_waitingSize && gen == _openGen)
@@ -2425,15 +2563,16 @@ public static class Motion
 
             private void PlayOpen(int gen)
             {
-                if (gen != _openGen || !_surface.IsLoaded) { _aux.Settle(); return; }
+                if (gen != _openGen || !_surface.IsLoaded) { StopWatchdog(); _aux.Settle(); return; }
                 var trigger = ResolveTrigger();
                 WindowMaterialPalette.ApplyPopupSurface(_surface, trigger);
                 var origin = PlacePopupOutsideAnchor(_surface, trigger);
-                if (origin.SizeChanged)
+                if (origin.SizeChanged && PopupBlurPolicy.CanDeferPopupLayout(_layoutRetries))
                 {
-                    _aux.Visual.Opacity = 0f;
+                    _layoutRetries++;
                     _waitingSize = true;
                     _surface.SizeChanged += OnSizeChanged;
+                    ArmVisibilityWatchdog(gen, PopupBlurPolicy.VisibilityWatchdogMs);
                     _surface.DispatcherQueue?.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
                     {
                         if (!_waitingSize || gen != _openGen) return;
@@ -2443,6 +2582,7 @@ public static class Motion
                     return;
                 }
                 StartComboDropdownReveal(_aux, _surface, _content, origin);
+                ArmVisibilityWatchdog(gen, MotionProfile.DropdownOpen + PopupBlurPolicy.VisibilityWatchdogMs);
             }
 
             private FrameworkElement? ResolveTrigger() =>

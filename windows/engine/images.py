@@ -52,18 +52,21 @@ class ImageEngine:
                         lambda value: progress(value, '', '正在保存原图', TaskStatus.DOWNLOADING), post=post)
                 source = Path(result['path'])
                 ready.write_text(json.dumps({'signature': signature, 'file': source.name}), encoding='utf-8')
-            if cancel.is_set(): raise RuntimeError('[CANCELLED] 用户取消')
+            from engine.ffmpeg_helper import is_current_attempt_active, task_partial_suffix
+            if cancel.is_set() or not is_current_attempt_active(): raise RuntimeError('[CANCELLED] 用户取消')
             progress(98, '', '正在导出', TaskStatus.PROCESSING)
             from core.rules.output_helper import resolve_task_export_target
             destination, dup_action = resolve_task_export_target(task, clean_media_title(task.title), source.suffix)
             if dup_action == 'skip':
                 ready.unlink(missing_ok=True); source.unlink(missing_ok=True)
                 return str(destination)
-            partial = destination.with_name('.' + destination.name + '.' + task.id + '.part')
+            partial = destination.with_name('.' + destination.name + task_partial_suffix(task))
             try:
                 destination.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copyfile(source, partial)
                 if source.stat().st_size != partial.stat().st_size: raise OSError('导出大小不符')
+                if cancel.is_set() or not is_current_attempt_active():
+                    raise RuntimeError('[CANCELLED] 用户取消')
                 partial.replace(destination)
             except OSError as error:
                 raise RuntimeError('[EXPORT_FAILED] 原图成品已保留，请更换目录后重试导出') from error

@@ -168,10 +168,7 @@ public abstract class SafeSystemBackdropBase : SystemBackdrop
                 _configuration=ResolveSafeConfiguration(_connectedTarget,_connectedRoot,_configuration);
                 _controller.SetSystemBackdropConfiguration(_configuration);
                 ConnectionFailure=null;
-                if (WindowMaterialTrace.Log.IsEnabled())
-                {
-                    WindowMaterialTrace.Mark(_connectedHwnd, "backdrop-config-applied", $"{GetType().Name}:state={_controller.State}:theme={_configuration.Theme}:input={_configuration.IsInputActive}");
-                }
+                WindowMaterialTrace.Mark(_connectedHwnd, "backdrop-config-applied", $"{GetType().Name}:state={_controller.State}:theme={_configuration.Theme}:input={_configuration.IsInputActive}");
                 WindowMaterialTrace.RecordSlowOperation(_connectedHwnd, "backdrop-config-apply", sw.Elapsed.TotalMilliseconds);
             }
             catch(Exception error)
@@ -222,7 +219,7 @@ public abstract class SafeSystemBackdropBase : SystemBackdrop
                 cfg.Theme = expected;
             }
         }
-        if (WindowMaterialTrace.Log.IsEnabled() && xamlRoot is not null)
+        if (xamlRoot is not null)
             WindowMaterialTrace.Mark(Microsoft.UI.Win32Interop.GetWindowFromWindowId(xamlRoot.ContentIslandEnvironment.AppWindowId),
                 "system-configuration", $"{GetType().Name}:input={cfg.IsInputActive}:defaultInput={defaults?.IsInputActive}:owned={!ReferenceEquals(cfg, defaults)}:highContrast={cfg.IsHighContrast}:attached={_targetAttached}:brush={target?.SystemBackdrop is not null}");
         return cfg;

@@ -12,7 +12,9 @@ import time
 import asyncio
 import traceback
 import subprocess
+from contextlib import asynccontextmanager
 from pathlib import Path
+import shutil
 from typing import Dict, List, Optional, Callable, Set
 from collections import OrderedDict
 
@@ -25,8 +27,100 @@ from engine.bilibili_extractor import BilibiliDirectExtractor
 from engine.domestic_extractor import DomesticDirectExtractor
 from engine.tiktok_extractor import TikTokDirectExtractor
 from engine.ytdlp_engine import YtDlpEngine
+from engine.ffmpeg_helper import (
+    attempt_context,
+    attempt_validator_context,
+    cancel_context,
+)
 
 TASKS_STORAGE_FILE = Path(os.environ["OMNI_STATE_DIR"]) / "tasks.json" if os.environ.get("OMNI_STATE_DIR") else (Path(os.environ.get("LOCALAPPDATA", Path.home())) / "OmniDownloader" / "tasks.json" if getattr(sys, "frozen", False) else Path(__file__).parent.parent / "tasks.json")
+
+_FINISHED_STATUSES = {TaskStatus.COMPLETED, TaskStatus.FAILED, TaskStatus.CANCELLED}
+_ACTIVE_STATUSES = {TaskStatus.PENDING, TaskStatus.DOWNLOADING, TaskStatus.PROCESSING, TaskStatus.WAITING_FOR_AUTH}
+
+
+class _DynamicSemaphore:
+    """支持在线调整并发上限，并在排队期间可由取消事件立即唤醒退出的信号量。"""
+
+    def __init__(self, limit: int = 3):
+        self._limit = max(1, min(10, int(limit or 3)))
+        self._in_flight = 0
+        self._cond = asyncio.Condition()
+
+    @property
+    def limit(self) -> int:
+        return self._limit
+
+    @property
+    def in_flight(self) -> int:
+        return self._in_flight
+
+    async def set_limit(self, new_limit: int) -> int:
+        clamped = max(1, min(10, int(new_limit)))
+        async with self._cond:
+            self._limit = clamped
+            self._cond.notify_all()
+        return clamped
+
+    async def acquire(self, cancel_ev: Optional[asyncio.Event] = None) -> bool:
+        async with self._cond:
+            while self._in_flight >= self._limit:
+                if cancel_ev is not None and cancel_ev.is_set():
+                    return False
+                wait_task = asyncio.create_task(self._cond.wait())
+                if cancel_ev is None:
+                    try:
+                        await wait_task
+                    except BaseException:
+                        wait_task.cancel()
+                        raise
+                else:
+                    cancel_task = asyncio.create_task(cancel_ev.wait())
+                    try:
+                        done, pending = await asyncio.wait(
+                            {wait_task, cancel_task},
+                            return_when=asyncio.FIRST_COMPLETED,
+                        )
+                    except BaseException:
+                        wait_task.cancel()
+                        cancel_task.cancel()
+                        self._cond.notify(1)
+                        raise
+                    for p in pending:
+                        p.cancel()
+                    if pending:
+                        await asyncio.gather(*pending, return_exceptions=True)
+                    if cancel_task in done or cancel_ev.is_set():
+                        # 若等待唤醒与取消同时命中，顺延唤醒下一排队任务以防遗漏
+                        if wait_task in done:
+                            self._cond.notify(1)
+                        return False
+            if cancel_ev is not None and cancel_ev.is_set():
+                return False
+            self._in_flight += 1
+            return True
+
+    async def release_async(self) -> None:
+        async with self._cond:
+            if self._in_flight > 0:
+                self._in_flight -= 1
+            self._cond.notify(1)
+
+    @asynccontextmanager
+    async def slot(self, cancel_ev: Optional[asyncio.Event] = None):
+        acquired = await self.acquire(cancel_ev)
+        try:
+            yield acquired
+        finally:
+            if acquired:
+                await self.release_async()
+
+    async def __aenter__(self):
+        await self.acquire(None)
+        return self
+
+    async def __aexit__(self, exc_type, exc, tb):
+        await self.release_async()
 
 
 class TaskManager:
@@ -44,30 +138,72 @@ class TaskManager:
         self.cancel_events: Dict[str, asyncio.Event] = {}
         self.running_tasks = {}
         self._download_workers = set()
+        self._workers_by_task: Dict[str, Set[asyncio.Task]] = {}
+        self._task_generations: Dict[str, int] = {}
         self.listeners: Set[asyncio.Queue] = set()
-        self.semaphore = asyncio.Semaphore(config.max_concurrent_tasks)
+        self.semaphore = _DynamicSemaphore(config.max_concurrent_tasks)
+        self.load_error: Optional[str] = None
+        self.quarantined_file: Optional[Path] = None
+        self._preserve_corrupt_source: bool = False
         self._load_persisted_tasks()
 
+    def _generations(self) -> Dict[str, int]:
+        gens = getattr(self, "_task_generations", None)
+        if gens is None:
+            gens = {}
+            self._task_generations = gens
+        return gens
+
+    def _workers_map(self) -> Dict[str, Set[asyncio.Task]]:
+        wmap = getattr(self, "_workers_by_task", None)
+        if wmap is None:
+            wmap = {}
+            self._workers_by_task = wmap
+        return wmap
+
     def _load_persisted_tasks(self):
-        """恢复本地历史任务"""
-        if TASKS_STORAGE_FILE.exists():
+        """恢复本地历史任务，对损坏文件保留原档并按单条容错"""
+        if not TASKS_STORAGE_FILE.exists():
+            return
+        try:
+            raw = TASKS_STORAGE_FILE.read_bytes()
+            if raw.startswith(b'OMNI3:'):
+                data = json.loads(protect(raw[6:], decrypt=True))
+            else:
+                data = json.loads(raw.decode('utf-8'))
+                backup = TASKS_STORAGE_FILE.with_suffix('.pre-v3.bin')
+                if not backup.exists():
+                    backup.write_bytes(b'OMNI3:' + protect(raw))
+        except Exception as e:
+            self.load_error = f"读取任务历史异常（{type(e).__name__}: {e}），已保留原文件供恢复"
+            self._preserve_corrupt_source = True
+            print(f"[TaskManager] {self.load_error}")
+            return
+
+        if not isinstance(data, list):
+            self.load_error = f"任务历史结构异常（期望 list，实际 {type(data).__name__}），已保留原文件供恢复"
+            self._preserve_corrupt_source = True
+            print(f"[TaskManager] {self.load_error}")
+            return
+
+        skipped = 0
+        for item in data:
             try:
-                with open(TASKS_STORAGE_FILE, "rb") as f:
-                    raw = f.read()
-                    if raw.startswith(b'OMNI3:'): data = json.loads(protect(raw[6:], decrypt=True))
-                    else:
-                        data = json.loads(raw.decode('utf-8'))
-                        backup = TASKS_STORAGE_FILE.with_suffix('.pre-v3.bin')
-                        if not backup.exists(): backup.write_bytes(b'OMNI3:' + protect(raw))
-                    for item in data:
-                        task = DownloadTask(**item)
-                        # 如果退出前任务是下载中或等待中，重启后重置为失败或取消
-                        if task.status in [TaskStatus.DOWNLOADING, TaskStatus.PROCESSING, TaskStatus.PENDING]:
-                            task.status = TaskStatus.CANCELLED
-                            task.error_message = "程序退出已中断"
-                        self.tasks[task.id] = task
-            except Exception as e:
-                print(f"[TaskManager] 读取任务历史异常: {e}")
+                if not isinstance(item, dict):
+                    skipped += 1
+                    continue
+                task = DownloadTask(**item)
+                if task.status in [TaskStatus.DOWNLOADING, TaskStatus.PROCESSING, TaskStatus.PENDING]:
+                    task.status = TaskStatus.CANCELLED
+                    task.error_message = "程序退出已中断"
+                self.tasks[task.id] = task
+                self._generations().setdefault(task.id, 1)
+            except Exception:
+                skipped += 1
+        if skipped:
+            self.load_error = f"任务历史中有 {skipped} 条记录结构异常已隔离跳过，其余记录正常恢复"
+            self._preserve_corrupt_source = True
+            print(f"[TaskManager] {self.load_error}")
 
     def _save_persisted_tasks(self):
         """防抖调度任务历史加密落盘（有事件循环时卸载至工作线程合并高频写入，无事件循环时直接同步落盘）。"""
@@ -75,11 +211,60 @@ class TaskManager:
 
     def _persistence_writer(self):
         if not hasattr(self, "_history_writer"):
-            self._history_writer = DeferredSnapshotWriter(self._write_persisted_snapshot, delay=0.55)
+            self._history_writer = DeferredSnapshotWriter(self._write_snapshot_preserving_corrupt, delay=0.55)
         return self._history_writer
 
+    def _backup_corrupt_tasks_source_locked(self) -> None:
+        if not getattr(self, "_preserve_corrupt_source", False) or not TASKS_STORAGE_FILE.exists():
+            self._preserve_corrupt_source = False
+            return
+        try:
+            stamp = time.strftime("%Y%m%d-%H%M%S")
+            candidate = TASKS_STORAGE_FILE.with_name(f"{TASKS_STORAGE_FILE.name}.corrupt.{stamp}.bak")
+            suffix = 1
+            while candidate.exists():
+                candidate = TASKS_STORAGE_FILE.with_name(f"{TASKS_STORAGE_FILE.name}.corrupt.{stamp}.{suffix}.bak")
+                suffix += 1
+            shutil.copy2(TASKS_STORAGE_FILE, candidate)
+            self.quarantined_file = candidate
+            self._preserve_corrupt_source = False
+        except Exception as exc:
+            print(f"[TaskManager] 保留损坏任务原档备份失败: {exc}")
+
+    def _write_snapshot_preserving_corrupt(self, data: list) -> None:
+        self._backup_corrupt_tasks_source_locked()
+        self._write_persisted_snapshot(data)
+
     def _history_snapshot(self):
-        return [t.model_dump(by_alias=True) for t in list(self.tasks.values())[-100:]]
+        # 仅对已结束历史保留最近 100 条；活动、排队、处理中及等待授权任务永远不被裁剪
+        finished_ids = [
+            tid for tid, t in self.tasks.items()
+            if t.status in _FINISHED_STATUSES
+        ]
+        keep_finished = set(finished_ids[-100:])
+        return [
+            t.model_dump(by_alias=True)
+            for tid, t in self.tasks.items()
+            if t.status in _ACTIVE_STATUSES or tid in keep_finished
+        ]
+
+    async def set_max_concurrent_tasks(self, new_limit: int) -> dict:
+        """安全在线更新并发上限：调大立即唤醒等待任务，调小不强杀已运行任务。"""
+        clamped = max(1, min(10, int(new_limit)))
+        sem = getattr(self, "semaphore", None)
+        if hasattr(sem, "set_limit"):
+            await sem.set_limit(clamped)
+            in_flight = sem.in_flight
+            return {
+                "appliedImmediately": True,
+                "limit": clamped,
+                "activeRunningCount": in_flight,
+            }
+        return {
+            "appliedImmediately": False,
+            "limit": clamped,
+            "activeRunningCount": 0,
+        }
 
     def flush_persisted_tasks_sync(self) -> None:
         writer = self._persistence_writer()
@@ -107,7 +292,9 @@ class TaskManager:
                 ev.set()
             except Exception:
                 pass
-        workers = set(getattr(self, "running_tasks", {}).values()) | getattr(self, "_download_workers", set())
+        workers = set(getattr(self, "running_tasks", {}).values()) | set(getattr(self, "_download_workers", set()))
+        for wset in self._workers_map().values():
+            workers.update(wset)
         running = [worker for worker in workers if not worker.done()]
         for worker in running:
             worker.cancel()
@@ -222,6 +409,7 @@ class TaskManager:
         )
 
         self.tasks[task_id] = task
+        self._generations()[task_id] = self._generations().get(task_id, 0) + 1
         self.cancel_events[task_id] = asyncio.Event()
         self._save_persisted_tasks()
         self._register_task_in_dedup_index(task, status="QUEUED")
@@ -232,15 +420,29 @@ class TaskManager:
         return task
 
     def _start_download(self, task_id):
-        worker = asyncio.create_task(self._process_task(task_id))
+        gen = self._generations().setdefault(task_id, 1)
+        tok = attempt_context.set(gen)
+        try:
+            worker = asyncio.create_task(self._process_task(task_id))
+        finally:
+            attempt_context.reset(tok)
         self.running_tasks[task_id] = worker
         if not hasattr(self, "_download_workers"):
             self._download_workers = set()
         self._download_workers.add(worker)
+        wmap = self._workers_map()
+        wmap.setdefault(task_id, set()).add(worker)
+
         def finished(completed):
             self._download_workers.discard(completed)
             if self.running_tasks.get(task_id) is completed:
                 self.running_tasks.pop(task_id, None)
+            bucket = wmap.get(task_id)
+            if bucket is not None:
+                bucket.discard(completed)
+                if not bucket:
+                    wmap.pop(task_id, None)
+
         worker.add_done_callback(finished)
 
     def _register_task_in_dedup_index(self, task: DownloadTask, status: str, local_file_path: str = "") -> None:
@@ -289,22 +491,170 @@ class TaskManager:
         except Exception:
             pass
 
+    def _active_workers_for(self, task_id: str) -> List[asyncio.Task]:
+        candidates: Set[asyncio.Task] = set()
+        wmap = self._workers_map()
+        if task_id in wmap:
+            candidates.update(wmap[task_id])
+        running = getattr(self, "running_tasks", {}).get(task_id)
+        if running is not None:
+            candidates.add(running)
+        return [w for w in candidates if not w.done()]
+
+    async def _wait_for_task_workers(self, task_ids: List[str], timeout: float = 5.0) -> Set[str]:
+        """等待目标任务的运行协程全部结束，返回仍在运行（超时未停）的任务 ID 集合。"""
+        by_task: Dict[str, List[asyncio.Task]] = {}
+        all_workers: List[asyncio.Task] = []
+        for tid in task_ids:
+            ws = self._active_workers_for(tid)
+            if ws:
+                by_task[tid] = ws
+                all_workers.extend(ws)
+        if all_workers and timeout > 0:
+            try:
+                await asyncio.wait(all_workers, timeout=timeout)
+            except Exception:
+                pass
+        still_running: Set[str] = set()
+        for tid, ws in by_task.items():
+            if any(not w.done() for w in ws):
+                still_running.add(tid)
+        return still_running
+
+    @staticmethod
+    def _candidate_part_dirs(task: Optional[DownloadTask]) -> List[Path]:
+        dirs: List[Path] = []
+        seen: Set[str] = set()
+
+        def add_dir(p: Path) -> None:
+            key = str(p)
+            if key not in seen:
+                seen.add(key)
+                dirs.append(p)
+
+        add_dir(Path(config.download_dir))
+        if task is not None:
+            try:
+                typed_dir = Path(config.resolve_download_dir(task.download_type))
+                add_dir(typed_dir)
+                override = (getattr(task, "output_dir_override", "") or "").strip()
+                if override:
+                    cand = Path(override)
+                    if cand.is_absolute():
+                        add_dir(cand)
+                    else:
+                        add_dir(typed_dir / cand)
+                if getattr(task, "local_file_path", ""):
+                    lp = Path(task.local_file_path).parent
+                    if str(lp):
+                        add_dir(lp)
+            except Exception:
+                pass
+        return dirs
+
+    def _cleanup_task_temp_artifacts(
+        self,
+        task_id: str,
+        attempt: Optional[int] = None,
+        delete_root: bool = False,
+        task: Optional[DownloadTask] = None,
+    ) -> int:
+        """仅清理明确归属指定任务（或指定轮次）的临时工作目录与 .part 文件，绝不删除正式成品。"""
+        cleaned = 0
+        state_dir = Path(
+            os.environ.get("OMNI_STATE_DIR")
+            or (
+                Path(os.environ.get("LOCALAPPDATA", Path.home())) / "OmniDownloader"
+                if getattr(sys, "frozen", False)
+                else Path(__file__).parent.parent
+            )
+        )
+        # 兼容 YtDlpEngine.workspace 与默认测试状态目录定位
+        ws_roots = {
+            state_dir / "media_tasks" / task_id,
+            (Path(os.environ.get("OMNI_STATE_DIR") or Path(os.environ.get("LOCALAPPDATA", Path.home())) / "OmniDownloader")) / "media_tasks" / task_id,
+        }
+        for ws_root in ws_roots:
+            target_ws = ws_root if delete_root else (ws_root / f"attempt_{attempt}" if attempt is not None else None)
+            if target_ws is not None and target_ws.exists():
+                try:
+                    shutil.rmtree(target_ws, ignore_errors=False)
+                    cleaned += 1
+                except Exception:
+                    shutil.rmtree(target_ws, ignore_errors=True)
+                if not delete_root:
+                    try:
+                        if ws_root.is_dir() and not any(ws_root.iterdir()):
+                            ws_root.rmdir()
+                    except Exception:
+                        pass
+
+        staging_dir = Path(config.download_dir) / ".staging"
+        if staging_dir.is_dir():
+            patterns = (
+                [f"domestic_{task_id}*.mp4", f"tiktok_{task_id}*.mp4"]
+                if delete_root
+                else ([f"domestic_{task_id}_g{attempt}.mp4", f"tiktok_{task_id}_g{attempt}.mp4"] if attempt is not None else [])
+            )
+            for pat in patterns:
+                for p in staging_dir.glob(pat):
+                    if p.is_file():
+                        try:
+                            p.unlink(missing_ok=True)
+                            cleaned += 1
+                        except Exception:
+                            pass
+
+        for directory in self._candidate_part_dirs(task):
+            if not directory.is_dir():
+                continue
+            part_patterns = (
+                [f".*.{task_id}.part", f".*.{task_id}.g*.part"]
+                if delete_root
+                else ([f".*.{task_id}.g{attempt}.part"] if attempt is not None else [])
+            )
+            for pat in part_patterns:
+                for p in directory.glob(pat):
+                    if p.is_file() and p.name.startswith(".") and p.name.endswith(".part"):
+                        try:
+                            p.unlink(missing_ok=True)
+                            cleaned += 1
+                        except Exception:
+                            pass
+        return cleaned
+
     async def retry_task(self, task_id):
         task = self.tasks.get(task_id)
-        if not task or task.status not in (TaskStatus.FAILED, TaskStatus.CANCELLED, TaskStatus.WAITING_FOR_AUTH): return False
+        if not task or task.status not in (TaskStatus.FAILED, TaskStatus.CANCELLED, TaskStatus.WAITING_FOR_AUTH):
+            return False
+
+        # 先终止旧轮次（如仍在收敛退出），再递增轮次代数并重置任务字段隔离写回
+        prev_ev = self.cancel_events.get(task_id)
+        if prev_ev is not None:
+            prev_ev.set()
+        gens = self._generations()
+        gens[task_id] = gens.get(task_id, 1) + 1
+
         task.status = TaskStatus.PENDING
-        task.error_message = ''; task.error_code = ''; task.progress = 0
+        task.error_message = ''
+        task.error_code = ''
+        task.progress = 0.0
+        task.speed_text = ''
+        task.eta_text = ''
+        task.file_size_text = ''
+        task.local_file_path = ''
         self.cancel_events[task_id] = asyncio.Event()
+        self._register_task_in_dedup_index(task, status="QUEUED")
         self._save_persisted_tasks()
         await self.broadcast_task_update(task)
         self._start_download(task_id)
         return True
 
-    async def cancel_task(self, task_id: str):
+    async def cancel_task(self, task_id: str, wait_timeout: float = 0.0) -> bool:
         """取消指定任务"""
         task = self.tasks.get(task_id)
         if not task:
-            return
+            return False
         if task_id in self.cancel_events:
             self.cancel_events[task_id].set()
 
@@ -321,44 +671,225 @@ class TaskManager:
             self._save_persisted_tasks()
             await self.broadcast_task_update(task)
 
-    async def delete_task(self, task_id: str, delete_file: bool = False):
-        """从记录中删除任务"""
-        await self.cancel_task(task_id)
-        task = self.tasks.pop(task_id, None)
+        if wait_timeout > 0:
+            still_running = await self._wait_for_task_workers([task_id], timeout=wait_timeout)
+            if task_id not in still_running:
+                self._cleanup_task_temp_artifacts(task_id, delete_root=True, task=task)
+                return True
+            return False
+        return True
+
+    async def delete_task(self, task_id: str, delete_file: bool = False, wait_timeout: float = 5.0) -> dict:
+        """从记录中删除任务；若要求同时删本地文件，先等待停止并删盘确认成功后才移除记录。"""
+        task = self.tasks.get(task_id)
+        if not task:
+            return {
+                "status": "not_found",
+                "deleted": False,
+                "fileAction": "none",
+                "errorCode": "TASK_NOT_FOUND",
+                "detail": "任务记录不存在",
+            }
+
+        # 先递增代次阻止在途旧轮次继续回写，并确保先停下活跃执行协程
+        gens = self._generations()
+        gens[task_id] = gens.get(task_id, 1) + 1
+        ev = self.cancel_events.get(task_id)
+        if ev is not None:
+            ev.set()
+
+        still_running = await self._wait_for_task_workers([task_id], timeout=wait_timeout)
+        if task_id in still_running:
+            if task.status in (TaskStatus.PENDING, TaskStatus.DOWNLOADING, TaskStatus.PROCESSING):
+                task.status = TaskStatus.CANCELLED
+                task.error_message = "正在停止后台下载，暂未删除"
+                task.speed_text = ""
+                task.eta_text = ""
+                self._save_persisted_tasks()
+                await self.broadcast_task_update(task)
+            return {
+                "status": "timeout",
+                "deleted": False,
+                "fileAction": "none",
+                "errorCode": "STOP_TIMEOUT",
+                "detail": "任务仍在停止中，无法安全删除，请稍后再试",
+            }
+
+        file_action = "kept"
+        detail = "已删除任务记录"
+        if delete_file:
+            local_path = (task.local_file_path or "").strip()
+            if not local_path or not os.path.exists(local_path):
+                file_action = "missing"
+                detail = "原本地文件已不存在，已移除任务记录"
+            else:
+                last_exc: Optional[OSError] = None
+                removed = False
+                for attempt_idx in range(4):
+                    try:
+                        os.remove(local_path)
+                        removed = True
+                        break
+                    except OSError as exc:
+                        last_exc = exc
+                        if attempt_idx < 3:
+                            await asyncio.sleep(0.06)
+                if not removed:
+                    win_err = getattr(last_exc, "winerror", None)
+                    file_name = Path(local_path).name
+                    if win_err in (32, 33):
+                        err_code = "FILE_LOCKED"
+                        err_msg = f"文件正被其他程序占用，无法删除：{file_name}"
+                    elif isinstance(last_exc, PermissionError):
+                        err_code = "PERMISSION_DENIED"
+                        err_msg = f"没有权限或文件受保护，无法删除：{file_name}"
+                    else:
+                        err_code = "FILE_DELETE_FAILED"
+                        err_msg = f"删除本地文件失败（{file_name}）：{last_exc}"
+                    return {
+                        "status": "failed",
+                        "deleted": False,
+                        "fileAction": "failed",
+                        "errorCode": err_code,
+                        "detail": err_msg,
+                    }
+                file_action = "deleted"
+                detail = "已删除任务及本地文件"
+
+        self.tasks.pop(task_id, None)
         self.cancel_events.pop(task_id, None)
+        gens.pop(task_id, None)
         try:
             from core.rules.store import rule_store
             rule_store.mark_task_inactive(task_id)
         except Exception:
             pass
-
-        if task and delete_file and task.local_file_path and os.path.exists(task.local_file_path):
-            try:
-                os.remove(task.local_file_path)
-            except Exception:
-                pass
+        self._cleanup_task_temp_artifacts(task_id, delete_root=True, task=task)
 
         self._save_persisted_tasks()
-        payload = {"type": "task_deleted", "taskId": task_id}
-        self._broadcast(payload)
+        self._broadcast({"type": "task_deleted", "taskId": task_id})
+        return {
+            "status": "success",
+            "deleted": True,
+            "fileAction": file_action,
+            "detail": detail,
+        }
 
-    async def clear_all_tasks(self, clear_only_finished: bool = True):
-        """一键清空下载记录"""
-        if clear_only_finished:
-            to_remove = [
-                tid for tid, t in self.tasks.items()
-                if t.status in [TaskStatus.COMPLETED, TaskStatus.FAILED, TaskStatus.CANCELLED]
-            ]
+    async def clear_all_tasks(
+        self,
+        clear_only_finished: bool = True,
+        mode: Optional[str] = None,
+        wait_timeout: float = 5.0,
+    ) -> dict:
+        """按作用域清理记录：finished（仅清已结束）、active（终止未完成并清临时文件）、all（终止未完成并清全部记录，不删已完成本地成品）。"""
+        effective_mode = mode if mode in ("finished", "active", "all") else ("finished" if clear_only_finished else "all")
+        gens = self._generations()
+
+        target_finished_ids: List[str] = []
+        target_active_ids: List[str] = []
+        for tid, t in list(self.tasks.items()):
+            if t.status in _FINISHED_STATUSES:
+                if effective_mode in ("finished", "all"):
+                    target_finished_ids.append(tid)
+            elif t.status in _ACTIVE_STATUSES:
+                if effective_mode in ("active", "all"):
+                    target_active_ids.append(tid)
+
+        cancelled_ids: List[str] = []
+        cleared_ids: List[str] = []
+        timed_out_ids: List[str] = []
+        cleaned_temp_count = 0
+
+        # 1. 对目标未完成/等待授权任务先发送取消信号并递增代次，然后真实等待停止
+        if target_active_ids:
+            for tid in target_active_ids:
+                gens[tid] = gens.get(tid, 1) + 1
+                ev = self.cancel_events.get(tid)
+                if ev is None:
+                    ev = asyncio.Event()
+                    self.cancel_events[tid] = ev
+                ev.set()
+            still_running = await self._wait_for_task_workers(target_active_ids, timeout=wait_timeout)
+            for tid in target_active_ids:
+                t = self.tasks.get(tid)
+                if t is None:
+                    continue
+                if tid in still_running:
+                    timed_out_ids.append(tid)
+                    t.status = TaskStatus.CANCELLED
+                    t.error_message = "正在等待后台下载停止，暂未清理记录"
+                    t.speed_text = ""
+                    t.eta_text = ""
+                    try:
+                        from core.rules.store import rule_store
+                        rule_store.mark_task_inactive(tid)
+                    except Exception:
+                        pass
+                else:
+                    try:
+                        from core.rules.store import rule_store
+                        rule_store.mark_task_inactive(tid)
+                    except Exception:
+                        pass
+                    self.tasks.pop(tid, None)
+                    self.cancel_events.pop(tid, None)
+                    gens.pop(tid, None)
+                    cleaned_temp_count += self._cleanup_task_temp_artifacts(tid, delete_root=True, task=t)
+                    cancelled_ids.append(tid)
+                    cleared_ids.append(tid)
+
+        # 2. 对目标已结束记录仅移除记录与残留内部临时目录（绝不删除本地已完成成品）
+        if target_finished_ids:
+            still_running_finished = await self._wait_for_task_workers(target_finished_ids, timeout=min(0.5, wait_timeout))
+            for tid in target_finished_ids:
+                t = self.tasks.get(tid)
+                if t is None:
+                    continue
+                if tid in still_running_finished:
+                    timed_out_ids.append(tid)
+                    continue
+                try:
+                    from core.rules.store import rule_store
+                    rule_store.mark_task_inactive(tid)
+                except Exception:
+                    pass
+                self.tasks.pop(tid, None)
+                self.cancel_events.pop(tid, None)
+                gens.pop(tid, None)
+                cleaned_temp_count += self._cleanup_task_temp_artifacts(tid, delete_root=True, task=t)
+                cleared_ids.append(tid)
+
+        if cleared_ids or timed_out_ids:
+            self._save_persisted_tasks()
+            self._broadcast({"type": "tasks_cleared"})
+
+        if timed_out_ids and not cleared_ids:
+            status = "timeout"
+            detail = f"{len(timed_out_ids)} 个任务停止超时，已保留记录以防后台继续写入"
+        elif timed_out_ids:
+            status = "partial"
+            detail = f"已清理 {len(cleared_ids)} 项，另有 {len(timed_out_ids)} 个任务停止超时仍保留"
+        elif not cleared_ids:
+            status = "empty"
+            detail = "没有可清理的匹配任务"
         else:
-            to_remove = list(self.tasks.keys())
+            status = "success"
+            detail = (
+                f"已终止并清理 {len(cancelled_ids)} 个未完成任务"
+                if effective_mode == "active"
+                else f"已清除 {len(cleared_ids)} 条任务记录"
+            )
 
-        for tid in to_remove:
-            self.tasks.pop(tid, None)
-            self.cancel_events.pop(tid, None)
-
-        self._save_persisted_tasks()
-        payload = {"type": "tasks_cleared"}
-        self._broadcast(payload)
+        return {
+            "status": status,
+            "mode": effective_mode,
+            "clearedCount": len(cleared_ids),
+            "cancelledCount": len(cancelled_ids),
+            "cleanedTempCount": cleaned_temp_count,
+            "timedOutTaskIds": timed_out_ids,
+            "retainedCount": len(self.tasks),
+            "detail": detail,
+        }
 
     def open_file_in_explorer(self, task_id: str) -> bool:
         """在 Windows 资源管理器中高亮定位文件"""
@@ -381,19 +912,42 @@ class TaskManager:
         return False
 
     async def _process_task(self, task_id: str):
-        """单个任务执行协程，带并发信号量控制"""
-        task = self.tasks.get(task_id)
-        if not task:
+        """单个任务执行协程，按执行轮次与并发信号量隔离状态与临时产物"""
+        live_task = self.tasks.get(task_id)
+        if not live_task:
             return
+
+        attempt_gen = attempt_context.get()
+        if attempt_gen is None:
+            attempt_gen = self._generations().setdefault(task_id, 1)
 
         cancel_ev = self.cancel_events.get(task_id, asyncio.Event())
 
-        async with self.semaphore:
-            if cancel_ev.is_set():
+        def _is_current_attempt() -> bool:
+            return (
+                self.tasks.get(task_id) is live_task
+                and self._generations().get(task_id, attempt_gen) == attempt_gen
+            )
+
+        # 使用深拷贝副本隔离底层引擎对任务字段的变更；只有当前最新轮次才允许在事件循环中写回 live_task
+        working_task = live_task.model_copy(deep=True)
+        try:
+            object.__setattr__(working_task, "_attempt_generation", attempt_gen)
+        except Exception:
+            pass
+
+        sem = self.semaphore
+        acquire_ctx = sem.slot(cancel_ev) if hasattr(sem, "slot") else sem
+
+        async with acquire_ctx as slot_acquired:
+            if slot_acquired is False or cancel_ev.is_set() or not _is_current_attempt():
+                if not _is_current_attempt():
+                    self._cleanup_task_temp_artifacts(task_id, attempt=attempt_gen, delete_root=False, task=working_task)
                 return
 
-            task.status = TaskStatus.DOWNLOADING
-            await self.broadcast_task_update(task)
+            live_task.status = TaskStatus.DOWNLOADING
+            working_task.status = TaskStatus.DOWNLOADING
+            await self.broadcast_task_update(live_task)
 
             loop = asyncio.get_running_loop()
             last_broadcast_time = [0.0]
@@ -401,11 +955,12 @@ class TaskManager:
             last_prog = [-1.0]
 
             def on_progress(prog: float, speed: str, eta: str, status: TaskStatus):
-                if cancel_ev.is_set() or task.status == TaskStatus.CANCELLED: return
-                task.progress = prog
-                task.speed_text = speed
-                task.eta_text = eta
-                task.status = status
+                if cancel_ev.is_set() or not _is_current_attempt():
+                    return
+                working_task.progress = prog
+                working_task.speed_text = speed
+                working_task.eta_text = eta
+                working_task.status = status
 
                 now = time.monotonic()
                 is_status_changed = status != last_status[0]
@@ -416,85 +971,110 @@ class TaskManager:
                     last_status[0] = status
                     last_prog[0] = prog
 
-                    def _safe_broadcast():
-                        asyncio.create_task(self.broadcast_task_update(task))
+                    def _apply_and_broadcast():
+                        if cancel_ev.is_set() or not _is_current_attempt() or live_task.status == TaskStatus.CANCELLED:
+                            return
+                        live_task.progress = prog
+                        live_task.speed_text = speed
+                        live_task.eta_text = eta
+                        live_task.status = status
+                        asyncio.create_task(self.broadcast_task_update(live_task))
 
                     try:
-                        loop.call_soon_threadsafe(_safe_broadcast)
+                        loop.call_soon_threadsafe(_apply_and_broadcast)
                     except Exception:
                         pass
 
-            from engine.ffmpeg_helper import cancel_context
             cancel_token = cancel_context.set(cancel_ev)
+            attempt_tok = attempt_context.set(attempt_gen)
+            validator_tok = attempt_validator_context.set(lambda: (not cancel_ev.is_set()) and _is_current_attempt())
             try:
-                site = UrlSniffer.identify_site(task.url)
+                site = UrlSniffer.identify_site(working_task.url)
 
-                if task.download_type == DownloadType.COVER and task.thumbnail_url:
+                if working_task.download_type == DownloadType.COVER and working_task.thumbnail_url:
                     # The selected image is sufficient; unavailable video streams
                     # must not prevent saving an already resolved cover.
-                    final_path = await YtDlpEngine.download(task, on_progress, cancel_ev)
-                elif task.download_type in (DownloadType.IMAGE, DownloadType.IMAGE_ZIP):
+                    final_path = await YtDlpEngine.download(working_task, on_progress, cancel_ev)
+                elif working_task.download_type in (DownloadType.IMAGE, DownloadType.IMAGE_ZIP):
                     from engine.images import ImageEngine
-                    final_path = await ImageEngine.download(task, on_progress, cancel_ev)
+                    final_path = await ImageEngine.download(working_task, on_progress, cancel_ev)
                 elif site in ("抖音", "小红书", "快手", "小黑盒", "Pixiv"):
                     from engine.platforms import PlatformEngine
-                    final_path = await PlatformEngine.download(task, on_progress, cancel_ev)
+                    final_path = await PlatformEngine.download(working_task, on_progress, cancel_ev)
                 elif site == "哔哩哔哩":
-                    final_path = await BilibiliDirectExtractor.download(task, on_progress, cancel_ev)
-                elif DomesticDirectExtractor.is_supported(site) and (task.selected_resolution.startswith("http") or task.download_type in [DownloadType.AUDIO_ONLY, DownloadType.COVER, DownloadType.VIDEO_WITH_AUDIO]):
+                    final_path = await BilibiliDirectExtractor.download(working_task, on_progress, cancel_ev)
+                elif DomesticDirectExtractor.is_supported(site) and (working_task.selected_resolution.startswith("http") or working_task.download_type in [DownloadType.AUDIO_ONLY, DownloadType.COVER, DownloadType.VIDEO_WITH_AUDIO]):
                     try:
-                        final_path = await DomesticDirectExtractor.download(task, on_progress, cancel_ev)
+                        final_path = await DomesticDirectExtractor.download(working_task, on_progress, cancel_ev)
                     except Exception as e:
+                        if cancel_ev.is_set() or not _is_current_attempt():
+                            raise
                         print(f"[TaskManager] 国内直连下载失败，降级通用引擎: {e}")
-                        final_path = await YtDlpEngine.download(task, on_progress, cancel_ev)
-                elif site == "TikTok" or TikTokDirectExtractor.is_supported(task.url):
+                        final_path = await YtDlpEngine.download(working_task, on_progress, cancel_ev)
+                elif site == "TikTok" or TikTokDirectExtractor.is_supported(working_task.url):
                     try:
-                        final_path = await TikTokDirectExtractor.download(task, on_progress, cancel_ev)
+                        final_path = await TikTokDirectExtractor.download(working_task, on_progress, cancel_ev)
                     except Exception as e:
+                        if cancel_ev.is_set() or not _is_current_attempt():
+                            raise
                         print(f"[TaskManager] TikTok 直连下载失败，降级通用引擎: {e}")
-                        final_path = await YtDlpEngine.download(task, on_progress, cancel_ev)
+                        final_path = await YtDlpEngine.download(working_task, on_progress, cancel_ev)
                 else:
-                    final_path = await YtDlpEngine.download(task, on_progress, cancel_ev)
+                    final_path = await YtDlpEngine.download(working_task, on_progress, cancel_ev)
 
-                if cancel_ev.is_set(): raise asyncio.CancelledError()
-                task.local_file_path = final_path
-                task.status = TaskStatus.COMPLETED
-                task.progress = 100.0
-                task.speed_text = ""
-                task.eta_text = ""
-                if os.path.exists(final_path):
+                if cancel_ev.is_set() or not _is_current_attempt():
+                    raise asyncio.CancelledError()
+
+                live_task.local_file_path = final_path
+                live_task.status = TaskStatus.COMPLETED
+                live_task.progress = 100.0
+                live_task.speed_text = ""
+                live_task.eta_text = ""
+                live_task.error_message = ""
+                live_task.error_code = ""
+                if final_path and os.path.exists(final_path):
                     size = os.path.getsize(final_path)
-                    task.file_size_text = f"{size / (1024 * 1024):.1f} MB"
-                self._register_task_in_dedup_index(task, status="COMPLETED", local_file_path=final_path)
+                    live_task.file_size_text = f"{size / (1024 * 1024):.1f} MB"
+                self._register_task_in_dedup_index(live_task, status="COMPLETED", local_file_path=final_path)
             except asyncio.CancelledError:
-                task.status = TaskStatus.CANCELLED
-                task.error_message = "下载已取消"
-                try:
-                    from core.rules.store import rule_store
-                    rule_store.mark_task_inactive(task_id)
-                except Exception:
-                    pass
+                if _is_current_attempt():
+                    live_task.status = TaskStatus.CANCELLED
+                    live_task.error_message = "下载已取消"
+                    live_task.speed_text = ""
+                    live_task.eta_text = ""
+                    try:
+                        from core.rules.store import rule_store
+                        rule_store.mark_task_inactive(task_id)
+                    except Exception:
+                        pass
             except Exception as e:
+                if not _is_current_attempt():
+                    return
                 if cancel_ev.is_set():
-                    task.status = TaskStatus.CANCELLED
-                    task.error_message = '下载已取消'
-                    task.error_code = 'CANCELLED'
+                    live_task.status = TaskStatus.CANCELLED
+                    live_task.error_message = '下载已取消'
+                    live_task.error_code = 'CANCELLED'
+                    live_task.speed_text = ""
+                    live_task.eta_text = ""
                     try:
                         from core.rules.store import rule_store
                         rule_store.mark_task_inactive(task_id)
                     except Exception:
                         pass
                     return
-                task.status = TaskStatus.FAILED
+                live_task.status = TaskStatus.FAILED
+                live_task.speed_text = ""
+                live_task.eta_text = ""
                 try:
                     from core.rules.store import rule_store
                     rule_store.mark_task_inactive(task_id)
                 except Exception:
                     pass
                 from engine.media_errors import sanitize, code
-                task.error_message = sanitize(e)
-                task.error_code = code(e)
-                if task.error_code in ("AUTH_REQUIRED", "CHALLENGE_REQUIRED"): task.status = TaskStatus.WAITING_FOR_AUTH
+                live_task.error_message = sanitize(e)
+                live_task.error_code = code(e)
+                if live_task.error_code in ("AUTH_REQUIRED", "CHALLENGE_REQUIRED"):
+                    live_task.status = TaskStatus.WAITING_FOR_AUTH
                 err_msg = __import__("engine.media_errors", fromlist=["sanitize"]).sanitize(traceback.format_exc())
                 print(f"[TaskManager] 任务 {task_id} 执行异常: {err_msg}")
                 try:
@@ -504,9 +1084,14 @@ class TaskManager:
                 except Exception:
                     pass
             finally:
+                attempt_validator_context.reset(validator_tok)
+                attempt_context.reset(attempt_tok)
                 cancel_context.reset(cancel_token)
-                self._save_persisted_tasks()
-                await self.broadcast_task_update(task)
+                # 清理仅归属本轮次的临时沙盒工作目录（绝不波及并发重试中的新轮次）
+                self._cleanup_task_temp_artifacts(task_id, attempt=attempt_gen, delete_root=False, task=working_task)
+                if _is_current_attempt():
+                    self._save_persisted_tasks()
+                    await self.broadcast_task_update(live_task)
 
 
 task_manager = TaskManager()

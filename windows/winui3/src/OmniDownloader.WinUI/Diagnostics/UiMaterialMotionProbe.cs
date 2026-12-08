@@ -316,7 +316,9 @@ internal static class UiMaterialMotionProbe
                 var cardBg = ((SolidColorBrush)dict["OmniCardSurfaceBrush"]).Color;
                 var innerBg = ((SolidColorBrush)dict["OmniCardInnerSurfaceBrush"]).Color;
                 var navBorder = ((SolidColorBrush)nav.Resources["NavigationViewContentGridBorderBrush"]).Color;
-                var popupBg = ((SolidColorBrush)dict["MenuFlyoutPresenterBackground"]).Color;
+                var popupBg = WindowMaterialPalette.TryGetBrushColor(dict["MenuFlyoutPresenterBackground"], out var parsedPopup)
+                    ? parsedPopup
+                    : Colors.Transparent;
                 var appTd = (ResourceDictionary)Application.Current.Resources.ThemeDictionaries[tdKey];
                 var accentTxt = appTd.TryGetValue("AccentTextFillColorPrimaryBrush", out var accTxtObj) && accTxtObj is SolidColorBrush accTxtBrush
                     ? accTxtBrush.Color

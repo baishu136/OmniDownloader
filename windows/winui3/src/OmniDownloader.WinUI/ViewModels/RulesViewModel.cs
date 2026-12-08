@@ -283,6 +283,9 @@ public sealed partial class RulesViewModel : ObservableObject
     public event EventHandler<RuleSettingsDto>? ClipboardPolicyChanged;
     public event EventHandler? RulesCatalogUpdated;
 
+    private readonly List<DownloadRuleDto> _catalogRules = new();
+    private long _lastCatalogUtcTicks;
+
     public RulesViewModel(AppServices services, MainViewModel main)
     {
         _services = services;
@@ -300,6 +303,37 @@ public sealed partial class RulesViewModel : ObservableObject
     }
 
     public Task LoadOverviewAsync() => LoadOverviewCoreAsync(force: true);
+
+    /// <summary>
+    /// 校验并将已删除/已禁用的 specific 规则选择退回 auto，避免前端将失效 ruleId 发往后端。
+    /// </summary>
+    public bool TryValidateAndNormalizeRuleSelection(ref string ruleMode, ref string ruleId, out string? errorMessage)
+    {
+        errorMessage = null;
+        if (!string.Equals(ruleMode, "specific", StringComparison.Ordinal))
+        {
+            return true;
+        }
+        if (string.IsNullOrWhiteSpace(ruleId))
+        {
+            ruleMode = "auto";
+            ruleId = string.Empty;
+            errorMessage = _services.Loc.T("当前所选规则无效，已自动切换为「自动匹配已启用规则」");
+            return false;
+        }
+        var targetId = ruleId;
+        var matched = _catalogRules.FirstOrDefault(r => string.Equals(r.Id, targetId, StringComparison.Ordinal));
+        if (matched is null || !matched.Enabled)
+        {
+            ruleMode = "auto";
+            ruleId = string.Empty;
+            errorMessage = matched is null
+                ? _services.Loc.T("所选下载规则已被删除，已为您切回「自动匹配已启用规则」")
+                : _services.Loc.T("所选下载规则「%s」已禁用，已为您切回「自动匹配已启用规则」", matched.Name);
+            return false;
+        }
+        return true;
+    }
 
     private async Task LoadOverviewCoreAsync(bool force)
     {
@@ -319,17 +353,25 @@ public sealed partial class RulesViewModel : ObservableObject
             if (!force)
             {
                 var ageMs = (DateTime.UtcNow.Ticks - Volatile.Read(ref _lastOverviewUtcTicks)) / TimeSpan.TicksPerMillisecond;
-                if (_lastOverviewUtcTicks > 0 && ageMs >= 0 && ageMs < 2500) return;
+                var catAgeMs = (DateTime.UtcNow.Ticks - Volatile.Read(ref _lastCatalogUtcTicks)) / TimeSpan.TicksPerMillisecond;
+                if (_lastOverviewUtcTicks > 0 && ageMs >= 0 && ageMs < 2500 &&
+                    _lastCatalogUtcTicks > 0 && catAgeMs >= 0 && catAgeMs < 2500)
+                {
+                    return;
+                }
             }
+            var onRulesAtStart = _main.IsRouteCurrent(routeEpoch, "rules");
             _main.RunOnUi(() =>
             {
                 if (_main.IsRouteCurrent(routeEpoch, "rules")) IsLoading = true;
             });
             var ov = await _services.ApiClient.GetRulesOverviewAsync().ConfigureAwait(false);
-            var audits = await _services.ApiClient.GetRuleAuditLogsAsync(100).ConfigureAwait(false);
+            var audits = onRulesAtStart
+                ? await _services.ApiClient.GetRuleAuditLogsAsync(100).ConfigureAwait(false)
+                : null;
             var rulesSig = BuildRulesSignature(ov.Rules);
             var pendingSig = BuildPendingSignature(ov.PendingConfirmations);
-            var auditSig = BuildAuditSignature(audits.Items);
+            var auditSig = audits is not null ? BuildAuditSignature(audits.Items) : _auditSignature;
 
             _main.RunOnUi(() =>
             {
@@ -352,10 +394,19 @@ public sealed partial class RulesViewModel : ObservableObject
                 OnPropertyChanged(nameof(ClipboardStatusSummary));
                 RaisePolicyChanged();
 
-                // 若当前已切离规则页（且发起时就在规则页），仅更新后台计数/徽标，不重建隐藏页面的 Repeater 集合；下次返回再实时对齐
+                // 共享规则目录及首页/批量快捷选项始终无条件刷新，绝不因当前未打开规则页而被截断
+                _catalogRules.Clear();
+                foreach (var r in ov.Rules)
+                {
+                    _catalogRules.Add(r);
+                }
+                RebuildQuickChoicesIfChanged();
+                Volatile.Write(ref _lastCatalogUtcTicks, DateTime.UtcNow.Ticks);
+
+                // 若当前已切离规则页，跳过渲染规则页专属重型列表（AuditLogs / SchemaDocs）与 Repeater 重建
                 var stillOnRules = string.Equals(_main.SelectedNavKey, "rules", StringComparison.Ordinal) &&
                                    (_main.RouteEpoch == routeEpoch || !string.Equals(capturedNavKey, "rules", StringComparison.Ordinal));
-                if (!stillOnRules)
+                if (!stillOnRules || audits is null)
                 {
                     if (!string.Equals(_pendingSignature, pendingSig, StringComparison.Ordinal))
                     {
@@ -410,7 +461,6 @@ public sealed partial class RulesViewModel : ObservableObject
                     foreach (var doc in ov.SchemaDocs) SchemaDocs.Add(doc);
                 }
 
-                RebuildQuickChoicesIfChanged();
                 Volatile.Write(ref _lastOverviewUtcTicks, DateTime.UtcNow.Ticks);
             });
         }
@@ -458,12 +508,18 @@ public sealed partial class RulesViewModel : ObservableObject
         return sb.ToString();
     }
 
+    private IReadOnlyList<(string Id, string Name, bool Enabled)> GetCatalogSummary() =>
+        _catalogRules.Count > 0
+            ? _catalogRules.Select(r => (r.Id, r.Name, r.Enabled)).ToList()
+            : Rules.Select(r => (r.Id, r.Name, r.IsEnabled)).ToList();
+
     private void RebuildQuickChoicesIfChanged()
     {
+        var summary = GetCatalogSummary();
         var sb = new System.Text.StringBuilder(_services.Loc.CurrentLanguage);
-        foreach (var item in Rules)
+        foreach (var item in summary)
         {
-            sb.Append('|').Append(item.Id).Append(':').Append(item.IsEnabled ? '1' : '0').Append(':').Append(item.Name);
+            sb.Append('|').Append(item.Id).Append(':').Append(item.Enabled ? '1' : '0').Append(':').Append(item.Name);
         }
         var sig = sb.ToString();
         if (string.Equals(_quickChoiceSignature, sig, StringComparison.Ordinal) && QuickRuleChoices.Count > 0) return;
@@ -474,6 +530,7 @@ public sealed partial class RulesViewModel : ObservableObject
     public void RebuildQuickChoices()
     {
         _quickChoiceSignature = string.Empty;
+        var summary = GetCatalogSummary();
         QuickRuleChoices.Clear();
         QuickRuleChoices.Add(new RuleSelectorChoice
         {
@@ -487,14 +544,15 @@ public sealed partial class RulesViewModel : ObservableObject
             RuleId = string.Empty,
             DisplayName = _services.Loc.T("不使用规则（按手动参数）")
         });
-        foreach (var item in Rules)
+        // 仅将已启用的规则列入特定规则快捷下拉，已禁用或删除的规则不再保留为可用选项
+        foreach (var item in summary)
         {
-            var tag = item.IsEnabled ? "" : $" ({_services.Loc.T("已禁用")})";
+            if (!item.Enabled) continue;
             QuickRuleChoices.Add(new RuleSelectorChoice
             {
                 Mode = "specific",
                 RuleId = item.Id,
-                DisplayName = $"{item.Name}{tag}"
+                DisplayName = item.Name
             });
         }
         RulesCatalogUpdated?.Invoke(this, EventArgs.Empty);

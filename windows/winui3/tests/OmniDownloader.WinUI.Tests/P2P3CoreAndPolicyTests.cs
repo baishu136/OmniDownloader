@@ -1,0 +1,149 @@
+using System.Text.Json;
+using OmniDownloader.WinUI.Core.Models;
+using OmniDownloader.WinUI.Core.Services;
+using Xunit;
+
+namespace OmniDownloader.WinUI.Tests;
+
+public sealed class P2P3CoreAndPolicyTests
+{
+    [Fact]
+    public void PillMotionPolicy_SameRowLayoutUpdateDoesNotInterruptActiveAnimation()
+    {
+        var disposition = PillMotionPolicy.DecideMove(
+            hadTarget: true,
+            isHidden: false,
+            rowChanged: false,
+            animate: false,
+            motionEnabled: true,
+            isWindowDragging: false,
+            isAnimatingOrRetiring: true);
+
+        Assert.Equal(PillMoveDisposition.AlignInFlight, disposition);
+    }
+
+    [Fact]
+    public void PillMotionPolicy_RowChangeAndHiddenRestoreDecideCorrectly()
+    {
+        Assert.Equal(PillMoveDisposition.AnimateTransition, PillMotionPolicy.DecideMove(
+            hadTarget: true, isHidden: false, rowChanged: true, animate: true,
+            motionEnabled: true, isWindowDragging: false, isAnimatingOrRetiring: false));
+
+        Assert.Equal(PillMoveDisposition.SettleImmediate, PillMotionPolicy.DecideMove(
+            hadTarget: true, isHidden: true, rowChanged: false, animate: false,
+            motionEnabled: true, isWindowDragging: false, isAnimatingOrRetiring: false));
+
+        Assert.Equal(PillMoveDisposition.SettleImmediate, PillMotionPolicy.DecideMove(
+            hadTarget: true, isHidden: false, rowChanged: true, animate: true,
+            motionEnabled: false, isWindowDragging: false, isAnimatingOrRetiring: false));
+    }
+
+    [Theory]
+    [InlineData(EffectiveBackdropKind.Acrylic, true)]
+    [InlineData(EffectiveBackdropKind.Acrylic, false)]
+    [InlineData(EffectiveBackdropKind.Aero, true)]
+    [InlineData(EffectiveBackdropKind.Aero, false)]
+    [InlineData(EffectiveBackdropKind.MicaBase, false)]
+    public void PopupBlurPolicy_TransparentModesEnableInAppBlurWithReadableTint(EffectiveBackdropKind kind, bool dark)
+    {
+        var spec = PopupBlurPolicy.Resolve(kind, dark, pureBlackDark: false, highContrast: false, transparencyEnabled: true, motionEnabled: true);
+        Assert.True(spec.BlurEnabled);
+        Assert.True(spec.BlurRadiusDip >= 16f);
+
+        var textInk = MaterialPaletteSpec.Resolve(kind, dark, false).TextPrimary;
+        var worstBg = dark ? new ArgbColor(255, 255, 255, 255) : new ArgbColor(255, 0, 0, 0);
+        var composited = MaterialPaletteSpec.CompositeOver(spec.TintColor, worstBg);
+        Assert.True(MaterialPaletteSpec.ContrastRatio(textInk, composited) >= 4.5,
+            $"Contrast {MaterialPaletteSpec.ContrastRatio(textInk, composited):F2} below 4.5 for {kind} dark={dark}");
+    }
+
+    [Theory]
+    [InlineData(EffectiveBackdropKind.Solid, false, false, true, true)]
+    [InlineData(EffectiveBackdropKind.MonochromeHalftone, true, false, true, true)]
+    [InlineData(EffectiveBackdropKind.Acrylic, false, true, true, true)]
+    [InlineData(EffectiveBackdropKind.Acrylic, false, false, false, true)]
+    [InlineData(EffectiveBackdropKind.Aero, false, false, true, false)]
+    public void PopupBlurPolicy_FallsBackToCrispSolidUnderRestrictedModes(
+        EffectiveBackdropKind kind,
+        bool pureBlack,
+        bool highContrast,
+        bool transparencyEnabled,
+        bool motionEnabled)
+    {
+        var spec = PopupBlurPolicy.Resolve(kind, dark: pureBlack, pureBlackDark: pureBlack, highContrast, transparencyEnabled, motionEnabled);
+        Assert.False(spec.BlurEnabled);
+        Assert.Equal(0f, spec.BlurRadiusDip);
+    }
+
+    [Fact]
+    public void PopupBlurPolicy_CapsLayoutRetriesAndNeverStartsAtZeroOpacity()
+    {
+        Assert.True(PopupBlurPolicy.CanDeferPopupLayout(0));
+        Assert.True(PopupBlurPolicy.CanDeferPopupLayout(1));
+        Assert.False(PopupBlurPolicy.CanDeferPopupLayout(PopupBlurPolicy.MaxLayoutRetries));
+        Assert.True(PopupBlurPolicy.RevealStartOpacity >= 0.8f);
+    }
+
+    [Fact]
+    public void MiniWindowBoundsPolicy_PreservesManualHeightAndClampsMultiDpiWorkArea()
+    {
+        Assert.False(MiniWindowBoundsPolicy.HasValidSavedPosition(-32000, -32000));
+        Assert.True(MiniWindowBoundsPolicy.HasValidSavedPosition(120, 80));
+
+        // 150% DPI monitor, user manually dragged MiniWindow to 280 DIP tall
+        var manualPlan = MiniWindowBoundsPolicy.ComputeRestorePlan(
+            savedX: 2500, savedY: 900,
+            savedWidthDip: 480, savedHeightDip: 280, savedHeightManual: true,
+            scale: 1.5,
+            workX: 1920, workY: 0, workWidthPx: 1200, workHeightPx: 720,
+            fallbackX: 1950, fallbackY: 50);
+
+        Assert.False(manualPlan.AutoHeight);
+        Assert.Equal(720, manualPlan.WidthPx);
+        Assert.Equal(420, manualPlan.HeightPx);
+        Assert.InRange(manualPlan.X, 1920, 1920 + 1200 - manualPlan.WidthPx);
+        Assert.InRange(manualPlan.Y, 0, 720 - manualPlan.HeightPx);
+
+        // Fresh auto-fit state ignores legacy default height 560 and uses compact AutoHeight
+        var autoPlan = MiniWindowBoundsPolicy.ComputeRestorePlan(
+            savedX: null, savedY: null,
+            savedWidthDip: 420, savedHeightDip: 560, savedHeightManual: false,
+            scale: 1.0,
+            workX: 0, workY: 0, workWidthPx: 1920, workHeightPx: 1040,
+            fallbackX: 100, fallbackY: 100);
+        Assert.True(autoPlan.AutoHeight);
+        Assert.Equal(MiniWindowBoundsPolicy.DefaultHeightDip, autoPlan.HeightPx);
+    }
+
+    [Fact]
+    public void TrayClosePolicy_NeverHidesWindowWhenTrayIconRegistrationFailed()
+    {
+        Assert.Equal(TrayHideDisposition.HideToTray, TrayClosePolicy.ResolveHideDisposition(true));
+        Assert.Equal(TrayHideDisposition.MinimizeToTaskbarWithWarning, TrayClosePolicy.ResolveHideDisposition(false));
+    }
+
+    [Fact]
+    public void BrowserAssistPolicy_ClassifiesBlobDataVsHttpAndChecksEnqueueConfirmation()
+    {
+        var blobCheck = BrowserAssistPolicy.ValidateCandidate(new BrowserAssistCandidate { Url = "blob:https://example.com/uuid" });
+        Assert.False(blobCheck.IsEligible);
+        Assert.Equal("BLOB_UNSUPPORTED", blobCheck.ReasonCode);
+
+        var dataCheck = BrowserAssistPolicy.ValidateCandidate(new BrowserAssistCandidate { Url = "data:video/mp4;base64,AAAA" });
+        Assert.False(dataCheck.IsEligible);
+        Assert.Equal("DATA_URI_UNSUPPORTED", dataCheck.ReasonCode);
+
+        var validCheck = BrowserAssistPolicy.ValidateCandidate(new BrowserAssistCandidate { Url = "https://cdn.example.com/v.mp4" });
+        Assert.True(validCheck.IsEligible);
+
+        Assert.True(BrowserAssistPolicy.ShouldNavigateOnReuse("https://www.bilibili.com/video/BV1", "https://www.douyin.com/video/123"));
+        Assert.False(BrowserAssistPolicy.ShouldNavigateOnReuse("https://www.douyin.com/video/123", "https://www.douyin.com/video/123"));
+
+        using var okDoc = JsonDocument.Parse("{\"status\":\"success\",\"count\":1,\"tasks\":[{\"id\":\"t1\"}]}");
+        Assert.True(BrowserAssistPolicy.IsDownloadEnqueueConfirmed(okDoc.RootElement, out var created));
+        Assert.Equal(1, created);
+
+        using var zeroDoc = JsonDocument.Parse("{\"status\":\"success\",\"count\":0,\"tasks\":[]}");
+        Assert.False(BrowserAssistPolicy.IsDownloadEnqueueConfirmed(zeroDoc.RootElement, out _));
+    }
+}

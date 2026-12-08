@@ -43,6 +43,7 @@ public sealed class LocalClientState
     public bool IsMiniMode { get; set; } = false;
     public int MiniWindowWidth { get; set; } = 420;
     public int MiniWindowHeight { get; set; } = 560;
+    public bool MiniWindowHeightManual { get; set; } = false;
     public int? MiniWindowX { get; set; }
     public int? MiniWindowY { get; set; }
     public bool MiniWindowAlwaysOnTop { get; set; }
@@ -68,9 +69,20 @@ public sealed class LocalStateService : IDisposable
     private readonly string _stateFilePath;
     private readonly object _lock = new();
     private Timer? _saveTimer;
-    private volatile bool _dirty;
+    private bool _dirty;
+    private bool _disposed;
+    private bool _preserveCorruptSource;
+    private long _stateVersion;
+    private long _persistedVersion;
 
     public LocalClientState Current { get; private set; }
+    public string StateFilePath => _stateFilePath;
+    public bool IsDirty { get { lock (_lock) return _dirty; } }
+    public int ConsecutiveSaveFailures { get; private set; }
+    public string? LastSaveError { get; private set; }
+    public string? LastLoadError { get; private set; }
+    public string? QuarantinedCorruptFilePath { get; private set; }
+    public event Action<string, int>? SaveFailed;
 
     public LocalStateService(string? customDirectory = null)
     {
@@ -97,14 +109,70 @@ public sealed class LocalStateService : IDisposable
             if (File.Exists(_stateFilePath))
             {
                 var json = File.ReadAllText(_stateFilePath);
-                return JsonSerializer.Deserialize<LocalClientState>(json) ?? new LocalClientState();
+                var parsed = JsonSerializer.Deserialize<LocalClientState>(json);
+                if (parsed is null)
+                {
+                    LastLoadError = "本地状态文件反序列化为空，已保留原文件供恢复";
+                    _preserveCorruptSource = true;
+                    return new LocalClientState();
+                }
+                return parsed;
             }
         }
-        catch
+        catch (Exception ex)
         {
-            // 读取损坏时使用默认配置而不崩溃
+            // 损坏时使用默认配置而不崩溃，且先保留原文件待覆盖前隔离备份
+            LastLoadError = $"{ex.GetType().Name}: {ex.Message}";
+            _preserveCorruptSource = File.Exists(_stateFilePath);
+            System.Diagnostics.Trace.WriteLine($"[LocalStateService] 读取配置失败，已保留原文件: {LastLoadError}");
         }
         return new LocalClientState();
+    }
+
+    private void BackupCorruptSourceLocked()
+    {
+        if (!_preserveCorruptSource || !File.Exists(_stateFilePath))
+        {
+            _preserveCorruptSource = false;
+            return;
+        }
+        try
+        {
+            var dir = Path.GetDirectoryName(_stateFilePath) ?? ".";
+            var name = Path.GetFileName(_stateFilePath);
+            var stamp = DateTime.Now.ToString("yyyyMMdd-HHmmss");
+            var candidate = Path.Combine(dir, $"{name}.corrupt.{stamp}.bak");
+            var idx = 1;
+            while (File.Exists(candidate))
+            {
+                candidate = Path.Combine(dir, $"{name}.corrupt.{stamp}.{idx}.bak");
+                idx++;
+            }
+            File.Copy(_stateFilePath, candidate, overwrite: false);
+            QuarantinedCorruptFilePath = candidate;
+            _preserveCorruptSource = false;
+        }
+        catch (Exception ex)
+        {
+            System.Diagnostics.Trace.WriteLine($"[LocalStateService] 备份损坏配置失败: {ex.Message}");
+        }
+    }
+
+    /// <summary>
+    /// 在内部状态锁保护下安全修改并调度防抖保存（推荐用于集合修改，避免后台序列化竞态）
+    /// </summary>
+    public void UpdateAndSave(Action<LocalClientState> updater, bool immediate = false, int delayMs = 350)
+    {
+        if (updater is null) return;
+        lock (_lock)
+        {
+            if (_disposed) return;
+            updater(Current);
+            _stateVersion++;
+            _dirty = true;
+        }
+        if (immediate) Save();
+        else SaveDeferred(delayMs);
     }
 
     /// <summary>
@@ -114,6 +182,8 @@ public sealed class LocalStateService : IDisposable
     {
         lock (_lock)
         {
+            if (_disposed) return;
+            _stateVersion++;
             _dirty = true;
             _saveTimer ??= new Timer(_ => Save(), null, Timeout.Infinite, Timeout.Infinite);
             try
@@ -126,44 +196,99 @@ public sealed class LocalStateService : IDisposable
         }
     }
 
-    public void Flush()
+    public bool Flush()
     {
-        bool needSave;
         lock (_lock)
         {
-            needSave = _dirty;
-        }
-        if (needSave)
-        {
-            Save();
+            if (_disposed) return false;
+            try
+            {
+                _saveTimer?.Change(Timeout.Infinite, Timeout.Infinite);
+            }
+            catch (ObjectDisposedException)
+            {
+            }
+            if (!_dirty) return true;
+            return SaveInternalLocked();
         }
     }
 
-    public void Save()
+    public bool Save()
     {
         lock (_lock)
         {
-            _dirty = false;
+            if (_disposed) return false;
             try
             {
-                var dir = Path.GetDirectoryName(_stateFilePath);
-                if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
-                var tmp = _stateFilePath + ".tmp";
-                File.WriteAllText(tmp, JsonSerializer.Serialize(Current, JsonOptions));
-                File.Move(tmp, _stateFilePath, overwrite: true);
+                _saveTimer?.Change(Timeout.Infinite, Timeout.Infinite);
             }
-            catch
+            catch (ObjectDisposedException)
             {
-                // 忽略瞬时磁盘锁定错误
+            }
+            return SaveInternalLocked();
+        }
+    }
+
+    private bool SaveInternalLocked()
+    {
+        // 仅在写盘和原子替换全部成功后才清零 _dirty；期间若发生新变更则继续保留待保存标记
+        var targetVersion = _stateVersion;
+        string? tempPath = null;
+        try
+        {
+            var json = JsonSerializer.Serialize(Current, JsonOptions);
+            var dir = Path.GetDirectoryName(_stateFilePath);
+            if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
+            BackupCorruptSourceLocked();
+            tempPath = $"{_stateFilePath}.{Guid.NewGuid():N}.tmp";
+            File.WriteAllText(tempPath, json);
+            File.Move(tempPath, _stateFilePath, overwrite: true);
+            tempPath = null;
+
+            _persistedVersion = targetVersion;
+            if (_stateVersion == targetVersion)
+            {
+                _dirty = false;
+            }
+            ConsecutiveSaveFailures = 0;
+            LastSaveError = null;
+            return true;
+        }
+        catch (Exception ex)
+        {
+            _dirty = true;
+            ConsecutiveSaveFailures++;
+            LastSaveError = $"{ex.GetType().Name}: {ex.Message}";
+            System.Diagnostics.Trace.WriteLine($"[LocalStateService] 保存失败（连续第 {ConsecutiveSaveFailures} 次）: {LastSaveError}");
+            try { SaveFailed?.Invoke(LastSaveError, ConsecutiveSaveFailures); } catch { }
+            return false;
+        }
+        finally
+        {
+            if (!string.IsNullOrEmpty(tempPath))
+            {
+                try { File.Delete(tempPath); } catch { }
             }
         }
     }
 
     public void Dispose()
     {
-        Flush();
         lock (_lock)
         {
+            if (_disposed) return;
+            try
+            {
+                _saveTimer?.Change(Timeout.Infinite, Timeout.Infinite);
+            }
+            catch (ObjectDisposedException)
+            {
+            }
+            if (_dirty)
+            {
+                SaveInternalLocked();
+            }
+            _disposed = true;
             _saveTimer?.Dispose();
             _saveTimer = null;
         }

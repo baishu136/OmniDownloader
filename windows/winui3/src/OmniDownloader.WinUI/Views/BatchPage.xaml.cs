@@ -84,6 +84,7 @@ public sealed partial class BatchPage : Page
     private void SyncRuleSelectorSelection()
     {
         if (BatchRuleCombo is null || Vm is null) return;
+        Vm.EnsureValidRuleSelection();
         var choices = Vm.QuickRuleChoices;
         if (choices.Count == 0) return;
 
@@ -97,7 +98,12 @@ public sealed partial class BatchPage : Page
                 break;
             }
         }
-        if (idx < 0) idx = 0;
+        if (idx < 0)
+        {
+            idx = 0;
+            Vm.SelectedRuleMode = choices[0].Mode;
+            Vm.SelectedRuleId = choices[0].RuleId;
+        }
         if (BatchRuleCombo.SelectedIndex != idx)
         {
             BatchRuleCombo.SelectedIndex = idx;

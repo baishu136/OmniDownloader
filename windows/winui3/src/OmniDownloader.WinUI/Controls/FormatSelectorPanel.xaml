@@ -318,7 +318,8 @@
                             x:Name="CollectionRuleCombo"
                             MinWidth="170"
                             DisplayMemberPath="DisplayName"
-                            SelectedIndex="0" />
+                            SelectedIndex="0"
+                            SelectionChanged="CollectionRuleCombo_SelectionChanged" />
                         <Button locui:Localized.Content="按规则筛选下载" Click="ApplyCollectionRule_Click" />
                     </controls:WrapPanel>
                     <TextBlock x:Name="EpisodesCountText" Grid.Column="1" VerticalAlignment="Center" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" />

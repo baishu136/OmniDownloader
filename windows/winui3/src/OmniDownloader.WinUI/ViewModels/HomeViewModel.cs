@@ -206,6 +206,20 @@ public sealed partial class HomeViewModel : ObservableObject
             }
         };
         _main.OptionalComponentsChanged += (_, _) => _main.RunOnUi(SyncCopyFileComponentState);
+        _main.RulesVm.RulesCatalogUpdated += (_, _) => _main.RunOnUi(EnsureValidRuleSelection);
+    }
+
+    public void EnsureValidRuleSelection()
+    {
+        if (!string.Equals(SelectedRuleMode, "specific", StringComparison.Ordinal)) return;
+        var stillValid = QuickRuleChoices.Any(c =>
+            string.Equals(c.Mode, "specific", StringComparison.Ordinal) &&
+            string.Equals(c.RuleId, SelectedRuleId, StringComparison.Ordinal));
+        if (!stillValid)
+        {
+            SelectedRuleMode = "auto";
+            SelectedRuleId = string.Empty;
+        }
     }
 
     public void SyncCopyFileComponentState()
@@ -412,6 +426,16 @@ public sealed partial class HomeViewModel : ObservableObject
             return;
         }
 
+        var ruleMode = SelectedRuleMode;
+        var ruleId = SelectedRuleId;
+        if (!_main.RulesVm.TryValidateAndNormalizeRuleSelection(ref ruleMode, ref ruleId, out var ruleErr))
+        {
+            SelectedRuleMode = ruleMode;
+            SelectedRuleId = ruleId;
+            _main.Notify(ruleErr ?? _services.Loc.T("所选下载规则已失效，已切回「自动匹配已启用规则」"), InfoBarSeverity.Warning);
+            return;
+        }
+
         IsAnalyzing = true;
         HasAnalyzeError = false;
         try
@@ -419,8 +443,8 @@ public sealed partial class HomeViewModel : ObservableObject
             var resp = await _services.ApiClient.ExecuteRulesAsync(
                 url,
                 trigger: "manual",
-                ruleMode: SelectedRuleMode,
-                ruleId: SelectedRuleId,
+                ruleMode: ruleMode,
+                ruleId: ruleId,
                 clientSource: "winui");
 
             if (!resp.Matched || resp.Results.Count == 0)
@@ -741,8 +765,17 @@ public sealed partial class HomeViewModel : ObservableObject
         }
     }
 
-    public async Task ConfirmAndDownloadAssistVideoAsync(BrowserAssistCandidate source)
+    public async Task<bool> ConfirmAndDownloadAssistVideoAsync(BrowserAssistCandidate source)
     {
+        var check = BrowserAssistPolicy.ValidateCandidate(source);
+        if (!check.IsEligible)
+        {
+            _main.Notify(check.MessageKey, InfoBarSeverity.Warning);
+            return false;
+        }
+
+        // 先恢复并激活主窗口，避免主窗口最小化/托盘隐藏时确认弹窗不可见
+        _services.ShowMainWindow();
         var host = Uri.TryCreate(source.Url, UriKind.Absolute, out var uri) ? uri.Host : source.Url;
         var title = string.IsNullOrWhiteSpace(source.Title) ? _services.Loc.T("已播放媒体") : source.Title;
         var ok = await _services.Dialogs.ConfirmAsync(
@@ -750,22 +783,37 @@ public sealed partial class HomeViewModel : ObservableObject
             $"{title}\n{source.Width}×{source.Height} · {host}",
             _services.Loc.T("开始下载"),
             _services.Loc.T("取消"));
-        if (!ok) return;
+        if (!ok) return false;
 
-        await _services.ApiClient.SubmitDownloadTasksAsync(new[]
+        try
         {
-            new CreateTaskItem
+            var resp = await _services.ApiClient.SubmitDownloadTasksAsync(new[]
             {
-                Url = source.Url,
-                Title = title,
-                DownloadType = "VIDEO_WITH_AUDIO",
-                SelectedResolution = "best",
-                QualitySelection = new QualitySelection { Mode = "BEST_AVAILABLE" }
+                new CreateTaskItem
+                {
+                    Url = source.Url,
+                    Title = title,
+                    DownloadType = "VIDEO_WITH_AUDIO",
+                    SelectedResolution = "best",
+                    QualitySelection = new QualitySelection { Mode = "BEST_AVAILABLE" }
+                }
+            });
+            if (!BrowserAssistPolicy.IsDownloadEnqueueConfirmed(resp, out _))
+            {
+                _main.Notify("提交下载失败：引擎未确认创建任务", InfoBarSeverity.Error);
+                return false;
             }
-        });
-        _main.Notify("已加入下载队列", InfoBarSeverity.Success);
-        await _main.RefreshTasksAsync();
-        _main.NavigateTo("tasks");
+
+            _main.Notify("已加入下载队列", InfoBarSeverity.Success);
+            await _main.RefreshTasksAsync();
+            _main.NavigateTo("tasks");
+            return true;
+        }
+        catch (Exception ex)
+        {
+            _main.Notify(ex.Message, InfoBarSeverity.Error);
+            return false;
+        }
     }
 
     [RelayCommand]

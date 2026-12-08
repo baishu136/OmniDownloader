@@ -24,10 +24,13 @@ public sealed partial class FormatSelectorPanel : UserControl
     private string _downloadType = "VIDEO_WITH_AUDIO";
     private string _selectedFormatId = "best";
     private string _audioFormat = "mp3";
+    private string _selectedCollectionRuleMode = "auto";
+    private string _selectedCollectionRuleId = string.Empty;
     private bool _suppressSelectionEvents;
     private bool _isClosed;
     private CancellationTokenSource? _thumbCts;
     private CancellationTokenSource? _probeCts;
+    private long _probeEpoch;
     private readonly Dictionary<string, TextBlock> _tileSizeTexts = new(StringComparer.Ordinal);
     private readonly Dictionary<string, ProbeFormatSizeResponse> _probeCache = new(StringComparer.Ordinal);
 
@@ -143,29 +146,57 @@ public sealed partial class FormatSelectorPanel : UserControl
 
     private void OnRulesCatalogUpdated(object? sender, EventArgs e) => SyncCollectionRuleSelection();
 
+    private void CollectionRuleCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_suppressSelectionEvents) return;
+        if (CollectionRuleCombo?.SelectedItem is RuleSelectorChoice choice)
+        {
+            _selectedCollectionRuleMode = choice.Mode;
+            _selectedCollectionRuleId = choice.RuleId;
+        }
+    }
+
     private void SyncCollectionRuleSelection()
     {
         if (CollectionRuleCombo is null) return;
         var choices = _services.MainVm.RulesVm.QuickRuleChoices;
         if (choices.Count == 0) return;
-        var current = CollectionRuleCombo.SelectedItem as RuleSelectorChoice;
-        var idx = -1;
-        if (current is not null)
+
+        var mode = _selectedCollectionRuleMode;
+        var ruleId = _selectedCollectionRuleId;
+        if (!_services.MainVm.RulesVm.TryValidateAndNormalizeRuleSelection(ref mode, ref ruleId, out _))
         {
-            for (var i = 0; i < choices.Count; i++)
+            _selectedCollectionRuleMode = mode;
+            _selectedCollectionRuleId = ruleId;
+        }
+
+        var idx = -1;
+        for (var i = 0; i < choices.Count; i++)
+        {
+            if (string.Equals(choices[i].Mode, _selectedCollectionRuleMode, StringComparison.Ordinal) &&
+                string.Equals(choices[i].RuleId, _selectedCollectionRuleId, StringComparison.Ordinal))
             {
-                if (string.Equals(choices[i].Mode, current.Mode, StringComparison.Ordinal) &&
-                    string.Equals(choices[i].RuleId, current.RuleId, StringComparison.Ordinal))
-                {
-                    idx = i;
-                    break;
-                }
+                idx = i;
+                break;
             }
         }
-        if (idx < 0) idx = 0;
-        if (CollectionRuleCombo.SelectedIndex != idx)
+        if (idx < 0)
         {
-            CollectionRuleCombo.SelectedIndex = idx;
+            idx = 0;
+            _selectedCollectionRuleMode = choices[0].Mode;
+            _selectedCollectionRuleId = choices[0].RuleId;
+        }
+        _suppressSelectionEvents = true;
+        try
+        {
+            if (CollectionRuleCombo.SelectedIndex != idx)
+            {
+                CollectionRuleCombo.SelectedIndex = idx;
+            }
+        }
+        finally
+        {
+            _suppressSelectionEvents = false;
         }
     }
 
@@ -773,9 +804,24 @@ public sealed partial class FormatSelectorPanel : UserControl
         {
             var (isApprox, body) = FormatOption.FormatByteSizeParts(estimate.TotalBytes, estimate.Source);
             var sizeStr = isApprox ? _services.Loc.T("约 %s", body) : body;
-            if (estimate.TotalCount > 1 && estimate.KnownCount < estimate.TotalCount)
+            if (estimate.TotalCount > 1)
             {
-                sizeStr = _services.Loc.T("约 %s（%d/%d 集已知）", body, estimate.KnownCount, estimate.TotalCount);
+                if (estimate.HasPendingAudio && estimate.KnownCount == 0)
+                {
+                    sizeStr = _services.Loc.T("视频约 %s（共 %d 集，音频待定）", body, estimate.TotalCount);
+                }
+                else if (estimate.HasPendingAudio)
+                {
+                    sizeStr = _services.Loc.T("约 %s（%d/%d 集完整，%d 集音频待定）", body, estimate.KnownCount, estimate.TotalCount, estimate.PartialAudioPendingCount);
+                }
+                else if (estimate.KnownCount < estimate.TotalCount)
+                {
+                    sizeStr = _services.Loc.T("约 %s（%d/%d 集已知）", body, estimate.KnownCount, estimate.TotalCount);
+                }
+            }
+            else if (estimate.HasPendingAudio)
+            {
+                sizeStr = _services.Loc.T("视频约 %s，音频待定", body);
             }
             summary = _services.Loc.T("预计总大小：%s", sizeStr + coverTag);
         }
@@ -790,17 +836,42 @@ public sealed partial class FormatSelectorPanel : UserControl
 
     private void TriggerSelectedFormatProbeIfNeeded()
     {
+        var probeEpoch = Interlocked.Increment(ref _probeEpoch);
         _probeCts?.Cancel();
         _probeCts?.Dispose();
         _probeCts = null;
 
-        if (_isClosed || _downloadType is not ("VIDEO_WITH_AUDIO" or "VIDEO_ONLY")) return;
+        if (_isClosed) return;
         if (!string.IsNullOrEmpty(Environment.GetEnvironmentVariable("OMNI_NO_BACKEND"))) return;
 
         var media = CurrentMedia();
         var selectedFmt = media.AvailableVideoFormats.FirstOrDefault(f => f.FormatId == _selectedFormatId);
-        if (selectedFmt is null) return;
-        if (selectedFmt.SizeBytes is > 0 || !string.IsNullOrWhiteSpace(selectedFmt.ApproximateSize) || selectedFmt.VideoBitrateKbps > 0)
+        FormatOption? probeAudioOption = null;
+        string probeFmtId;
+
+        if (_downloadType is "VIDEO_WITH_AUDIO" or "VIDEO_ONLY")
+        {
+            if (selectedFmt is null) return;
+            var needVideoProbe = !string.Equals(selectedFmt.SizeSource, "exact", StringComparison.OrdinalIgnoreCase);
+            var isVideoOnlyTrack = selectedFmt.IsVideoOnly || string.Equals(selectedFmt.ACodec, "none", StringComparison.OrdinalIgnoreCase);
+            var needAudioProbe = _downloadType == "VIDEO_WITH_AUDIO"
+                && isVideoOnlyTrack
+                && !string.Equals(selectedFmt.AudioSizeSource, "exact", StringComparison.OrdinalIgnoreCase);
+            if (!needVideoProbe && !needAudioProbe) return;
+            probeFmtId = selectedFmt.FormatId;
+        }
+        else if (_downloadType == "AUDIO_ONLY")
+        {
+            var extTarget = (_audioFormat ?? "mp3").Trim().ToLowerInvariant();
+            probeAudioOption = media.AvailableAudioFormats.FirstOrDefault(a =>
+                (string.Equals(a.Ext, extTarget, StringComparison.OrdinalIgnoreCase)
+                 || (extTarget == "m4a" && string.Equals(a.Ext, "aac", StringComparison.OrdinalIgnoreCase))
+                 || (extTarget == "opus" && string.Equals(a.Ext, "webm", StringComparison.OrdinalIgnoreCase)))
+                && !string.Equals(a.SizeSource, "exact", StringComparison.OrdinalIgnoreCase));
+            if (probeAudioOption is null) return;
+            probeFmtId = probeAudioOption.FormatId;
+        }
+        else
         {
             return;
         }
@@ -811,59 +882,111 @@ public sealed partial class FormatSelectorPanel : UserControl
             return;
         }
 
-        var cacheKey = $"{targetUrl}||{selectedFmt.FormatId}||{_downloadType}";
+        var partIdx = _selectedPartIndex;
+        var dlType = _downloadType;
+        var audioFmt = _audioFormat ?? "mp3";
+        var cacheKey = $"{targetUrl}||{partIdx}||{probeFmtId}||{dlType}||{audioFmt}";
         if (_probeCache.TryGetValue(cacheKey, out var cached))
         {
-            ApplyProbedFormatSize(selectedFmt, cached);
+            ApplyProbedFormatSize(selectedFmt, probeAudioOption, cached);
             return;
         }
 
         var cts = new CancellationTokenSource();
         _probeCts = cts;
-        var expectedFmtId = selectedFmt.FormatId;
+        var expectedVideoFmtId = _selectedFormatId;
         var durationMs = media.ExpectedDurationMs > 0 ? media.ExpectedDurationMs : _metadata.ExpectedDurationMs;
 
-        _ = ProbeSelectedFormatCoreAsync(targetUrl, selectedFmt, expectedFmtId, durationMs, cacheKey, cts);
+        _ = ProbeSelectedFormatCoreAsync(
+            targetUrl,
+            media,
+            selectedFmt,
+            probeAudioOption,
+            probeFmtId,
+            expectedVideoFmtId,
+            partIdx,
+            dlType,
+            audioFmt,
+            durationMs,
+            cacheKey,
+            probeEpoch,
+            cts);
     }
 
     private async Task ProbeSelectedFormatCoreAsync(
         string targetUrl,
-        FormatOption fmt,
-        string expectedFmtId,
+        VideoMetadata expectedMedia,
+        FormatOption? videoFmt,
+        FormatOption? audioFmtOption,
+        string probeFmtId,
+        string expectedVideoFmtId,
+        int expectedPartIndex,
+        string expectedDownloadType,
+        string expectedAudioFormat,
         long durationMs,
         string cacheKey,
+        long expectedProbeEpoch,
         CancellationTokenSource cts)
     {
         try
         {
+            // 快速切选格式/分P时防抖 80ms，取消途中被超越的请求，仅探测最终停留选项
+            await Task.Delay(80, cts.Token);
+            if (_isClosed || cts.IsCancellationRequested || Volatile.Read(ref _probeEpoch) != expectedProbeEpoch) return;
+
             var resp = await _services.ApiClient.ProbeFormatSizeAsync(
-                targetUrl, expectedFmtId, _downloadType, _audioFormat, durationMs, cts.Token);
+                targetUrl, probeFmtId, expectedDownloadType, expectedAudioFormat, durationMs, cts.Token);
             if (_isClosed || cts.IsCancellationRequested) return;
 
             _probeCache[cacheKey] = resp;
-            if (!string.Equals(_selectedFormatId, expectedFmtId, StringComparison.Ordinal)) return;
-            ApplyProbedFormatSize(fmt, resp);
+
+            if (Volatile.Read(ref _probeEpoch) != expectedProbeEpoch ||
+                _selectedPartIndex != expectedPartIndex ||
+                !ReferenceEquals(CurrentMedia(), expectedMedia) ||
+                !string.Equals(_downloadType, expectedDownloadType, StringComparison.Ordinal) ||
+                !string.Equals(_audioFormat, expectedAudioFormat, StringComparison.Ordinal) ||
+                (expectedDownloadType != "AUDIO_ONLY" && !string.Equals(_selectedFormatId, expectedVideoFmtId, StringComparison.Ordinal)))
+            {
+                return;
+            }
+            ApplyProbedFormatSize(videoFmt, audioFmtOption, resp);
         }
         catch
         {
         }
     }
 
-    private void ApplyProbedFormatSize(FormatOption fmt, ProbeFormatSizeResponse resp)
+    private void ApplyProbedFormatSize(FormatOption? videoFmt, FormatOption? audioFmtOption, ProbeFormatSizeResponse resp)
     {
-        if (resp.SizeBytes is > 0)
+        if (audioFmtOption is not null)
         {
-            fmt.SizeBytes = resp.SizeBytes;
-            fmt.SizeSource = resp.SizeSource;
+            if (resp.SizeBytes is > 0 && string.Equals(resp.SizeSource, "exact", StringComparison.OrdinalIgnoreCase))
+            {
+                audioFmtOption.SizeBytes = resp.SizeBytes;
+                audioFmtOption.SizeSource = resp.SizeSource;
+            }
+            UpdateActionButtonsText();
+            return;
         }
-        if (resp.AudioSizeBytes is > 0)
+
+        if (videoFmt is not null)
         {
-            fmt.AudioSizeBytes = resp.AudioSizeBytes;
-            fmt.AudioSizeSource = resp.AudioSizeSource;
-        }
-        if (_tileSizeTexts.TryGetValue(fmt.FormatId, out var tb))
-        {
-            tb.Text = FormatLocalizedTileSizeText(fmt);
+            if (resp.SizeBytes is > 0 &&
+                (string.Equals(resp.SizeSource, "exact", StringComparison.OrdinalIgnoreCase) || videoFmt.SizeBytes is not > 0))
+            {
+                videoFmt.SizeBytes = resp.SizeBytes;
+                videoFmt.SizeSource = resp.SizeSource;
+            }
+            if (resp.AudioSizeBytes is > 0 &&
+                (string.Equals(resp.AudioSizeSource, "exact", StringComparison.OrdinalIgnoreCase) || videoFmt.AudioSizeBytes is not > 0))
+            {
+                videoFmt.AudioSizeBytes = resp.AudioSizeBytes;
+                videoFmt.AudioSizeSource = resp.AudioSizeSource;
+            }
+            if (_tileSizeTexts.TryGetValue(videoFmt.FormatId, out var tb))
+            {
+                tb.Text = FormatLocalizedTileSizeText(videoFmt);
+            }
         }
         UpdateActionButtonsText();
     }
@@ -1017,11 +1140,19 @@ public sealed partial class FormatSelectorPanel : UserControl
     {
         if (_submitting) return;
         var choice = CollectionRuleCombo.SelectedItem as RuleSelectorChoice;
-        var ruleMode = choice?.Mode ?? "auto";
-        var ruleId = choice?.RuleId ?? string.Empty;
+        var ruleMode = choice?.Mode ?? _selectedCollectionRuleMode ?? "auto";
+        var ruleId = choice?.RuleId ?? _selectedCollectionRuleId ?? string.Empty;
         if (ruleMode == "bypass")
         {
             _services.MainVm.Notify("当前已选择“不使用规则”，请手动勾选分集后下载", InfoBarSeverity.Informational);
+            return;
+        }
+        if (!_services.MainVm.RulesVm.TryValidateAndNormalizeRuleSelection(ref ruleMode, ref ruleId, out var ruleErr))
+        {
+            _selectedCollectionRuleMode = ruleMode;
+            _selectedCollectionRuleId = ruleId;
+            SyncCollectionRuleSelection();
+            _services.MainVm.Notify(ruleErr ?? _services.Loc.T("所选下载规则已失效，已切回「自动匹配已启用规则」"), InfoBarSeverity.Warning);
             return;
         }
 
@@ -1104,6 +1235,7 @@ public sealed partial class FormatSelectorPanel : UserControl
         {
             _audioFormat = af;
             UpdateActionButtonsText();
+            TriggerSelectedFormatProbeIfNeeded();
         }
     }
 }

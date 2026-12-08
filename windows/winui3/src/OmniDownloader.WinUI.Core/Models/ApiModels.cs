@@ -1548,10 +1548,17 @@ public static class OmniDomainLogic
         return byDim ?? formats.FirstOrDefault(f => f.ResolutionLabel == selected.ResolutionLabel) ?? formats[0];
     }
 
-    public sealed record DownloadSizeEstimate(long? TotalBytes, string Source, int KnownCount, int TotalCount);
+    public sealed record DownloadSizeEstimate(
+        long? TotalBytes,
+        string Source,
+        int KnownCount,
+        int TotalCount,
+        bool HasPendingAudio = false,
+        int PartialAudioPendingCount = 0);
 
     /// <summary>
     /// 计算当前选中单集或合集方案（含视频、匹配音轨或纯音频）的预期下载字节大小。
+    /// 区分完整已知、仅视频已知音频待定与未知；合集绝不将部分已知/缺音频集混算成完整总量。
     /// </summary>
     public static DownloadSizeEstimate ComputeSelectedDownloadSize(
         VideoMetadata currentMedia,
@@ -1572,8 +1579,10 @@ public static class OmniDomainLogic
             var indices = selectedIndices ?? Array.Empty<int>();
             if (indices.Count == 0) return new DownloadSizeEstimate(null, "empty", 0, 0);
 
-            long sum = 0;
-            var known = 0;
+            long completeSum = 0;
+            long partialAudioSum = 0;
+            var completeKnown = 0;
+            var pendingAudioCount = 0;
             var allExact = true;
             foreach (var idx in indices)
             {
@@ -1581,10 +1590,16 @@ public static class OmniDomainLogic
                 var ep = rootMetadata.MultiMediaList[idx];
                 var epFmt = MatchFormatForEpisode(ep, selectedVideoFormat);
                 var single = ComputeSingleMediaSize(ep, downloadType, epFmt, audioFormat);
-                if (single.TotalBytes is > 0)
+                if (single.HasPendingAudio && single.TotalBytes is > 0)
                 {
-                    sum += single.TotalBytes.Value;
-                    known++;
+                    partialAudioSum += single.TotalBytes.Value;
+                    pendingAudioCount++;
+                    allExact = false;
+                }
+                else if (single.TotalBytes is > 0)
+                {
+                    completeSum += single.TotalBytes.Value;
+                    completeKnown++;
                     if (!string.Equals(single.Source, "exact", StringComparison.OrdinalIgnoreCase))
                     {
                         allExact = false;
@@ -1595,8 +1610,33 @@ public static class OmniDomainLogic
                     allExact = false;
                 }
             }
-            if (known == 0) return new DownloadSizeEstimate(null, "unknown", 0, indices.Count);
-            return new DownloadSizeEstimate(sum, allExact && known == indices.Count ? "exact" : "approx", known, indices.Count);
+
+            if (completeKnown == 0 && pendingAudioCount == 0)
+            {
+                return new DownloadSizeEstimate(null, "unknown", 0, indices.Count);
+            }
+
+            if (completeKnown == 0 && pendingAudioCount > 0)
+            {
+                return new DownloadSizeEstimate(
+                    partialAudioSum,
+                    "approx",
+                    pendingAudioCount,
+                    indices.Count,
+                    HasPendingAudio: true,
+                    PartialAudioPendingCount: pendingAudioCount);
+            }
+
+            // 存在音频待定分集或未知分集时，不可按全部集完整之和展示，且绝不标记为 exact
+            var finalSum = completeSum + partialAudioSum;
+            var finalSource = (allExact && completeKnown == indices.Count && pendingAudioCount == 0) ? "exact" : "approx";
+            return new DownloadSizeEstimate(
+                finalSum,
+                finalSource,
+                completeKnown,
+                indices.Count,
+                HasPendingAudio: pendingAudioCount > 0,
+                PartialAudioPendingCount: pendingAudioCount);
         }
 
         return ComputeSingleMediaSize(currentMedia, downloadType, selectedVideoFormat, audioFormat);
@@ -1620,23 +1660,34 @@ public static class OmniDomainLogic
                     : new DownloadSizeEstimate(null, "unknown", 0, 1);
             }
 
-            var matchedAudio = media.AvailableAudioFormats.FirstOrDefault(a =>
-                string.Equals(a.Ext, extTarget, StringComparison.OrdinalIgnoreCase) && a.SizeBytes is > 0)
-                ?? media.AvailableAudioFormats.FirstOrDefault(a => a.SizeBytes is > 0);
+            // 若目标为 MP3 且存在原生 MP3 直出轨，优先使用；否则基于目标 320kbps 时长估算（绝不拿原流当作转码精确体积）
+            if (extTarget == "mp3")
+            {
+                var nativeMp3 = media.AvailableAudioFormats.FirstOrDefault(a =>
+                    string.Equals(a.Ext, "mp3", StringComparison.OrdinalIgnoreCase) && a.SizeBytes is > 0);
+                if (nativeMp3 is { SizeBytes: > 0 })
+                {
+                    return new DownloadSizeEstimate(nativeMp3.SizeBytes, nativeMp3.SizeSource, 1, 1);
+                }
+                if (media.ExpectedDurationMs > 0)
+                {
+                    var estMp3 = (long)Math.Round(320_000.0 * (media.ExpectedDurationMs / 1000.0) / 8.0);
+                    return estMp3 > 0 ? new DownloadSizeEstimate(estMp3, "approx", 1, 1) : new DownloadSizeEstimate(null, "unknown", 0, 1);
+                }
+                return new DownloadSizeEstimate(null, "unknown", 0, 1);
+            }
 
-            if (extTarget == "mp3" && media.ExpectedDurationMs > 0)
+            // m4a / opus 等：仅当存在同容器/同编码流才可采用其 SizeSource；若需跨容器转码，不直接沿用源流大小冒充精确值
+            var matchedSameExt = media.AvailableAudioFormats.FirstOrDefault(a =>
+                IsCompatibleAudioContainer(a.Ext, extTarget) && a.SizeBytes is > 0);
+            if (matchedSameExt is { SizeBytes: > 0 })
             {
-                var estMp3 = (long)Math.Round(320_000.0 * (media.ExpectedDurationMs / 1000.0) / 8.0);
-                return estMp3 > 0 ? new DownloadSizeEstimate(estMp3, "approx", 1, 1) : new DownloadSizeEstimate(null, "unknown", 0, 1);
+                return new DownloadSizeEstimate(matchedSameExt.SizeBytes, matchedSameExt.SizeSource, 1, 1);
             }
-            if (matchedAudio is { SizeBytes: > 0 })
+            if (extTarget == "m4a" && fmt is { AudioSizeBytes: > 0 })
             {
-                var sameCodec = string.Equals(matchedAudio.Ext, extTarget, StringComparison.OrdinalIgnoreCase);
-                return new DownloadSizeEstimate(matchedAudio.SizeBytes, sameCodec ? matchedAudio.SizeSource : "approx", 1, 1);
-            }
-            if (fmt is { AudioSizeBytes: > 0 })
-            {
-                return new DownloadSizeEstimate(fmt.AudioSizeBytes, "approx", 1, 1);
+                var audioSrc = string.IsNullOrWhiteSpace(fmt.AudioSizeSource) ? "approx" : fmt.AudioSizeSource;
+                return new DownloadSizeEstimate(fmt.AudioSizeBytes, audioSrc, 1, 1);
             }
             return new DownloadSizeEstimate(null, "unknown", 0, 1);
         }
@@ -1644,7 +1695,7 @@ public static class OmniDomainLogic
         if (fmt is null) return new DownloadSizeEstimate(null, "unknown", 0, 1);
 
         var videoBytes = fmt.SizeBytes;
-        var videoSource = fmt.SizeSource;
+        var videoSource = string.IsNullOrWhiteSpace(fmt.SizeSource) ? "unknown" : fmt.SizeSource;
         if (videoBytes is not > 0 && fmt.VideoBitrateKbps > 0 && media.ExpectedDurationMs > 0)
         {
             videoBytes = (long)Math.Round(fmt.VideoBitrateKbps * 1000.0 * (media.ExpectedDurationMs / 1000.0) / 8.0);
@@ -1657,7 +1708,8 @@ public static class OmniDomainLogic
         }
         if (videoBytes is not > 0) return new DownloadSizeEstimate(null, "unknown", 0, 1);
 
-        if (string.Equals(downloadType, "VIDEO_WITH_AUDIO", StringComparison.OrdinalIgnoreCase) && fmt.IsVideoOnly)
+        var isVideoOnlyTrack = fmt.IsVideoOnly || string.Equals(fmt.ACodec, "none", StringComparison.OrdinalIgnoreCase);
+        if (string.Equals(downloadType, "VIDEO_WITH_AUDIO", StringComparison.OrdinalIgnoreCase) && isVideoOnlyTrack)
         {
             var audioBytes = fmt.AudioSizeBytes
                 ?? media.AvailableAudioFormats.FirstOrDefault(a => a.SizeBytes is > 0)?.SizeBytes;
@@ -1670,10 +1722,19 @@ public static class OmniDomainLogic
                     && string.Equals(audioSource, "exact", StringComparison.OrdinalIgnoreCase);
                 return new DownloadSizeEstimate(videoBytes.Value + audioBytes.Value, combinedExact ? "exact" : "approx", 1, 1);
             }
-            return new DownloadSizeEstimate(videoBytes, "approx", 1, 1);
+            return new DownloadSizeEstimate(videoBytes, videoSource, 1, 1, HasPendingAudio: true, PartialAudioPendingCount: 1);
         }
 
         return new DownloadSizeEstimate(videoBytes, videoSource, 1, 1);
+    }
+
+    private static bool IsCompatibleAudioContainer(string? sourceExt, string targetExt)
+    {
+        var s = (sourceExt ?? string.Empty).Trim().ToLowerInvariant();
+        var t = (targetExt ?? string.Empty).Trim().ToLowerInvariant();
+        if (string.Equals(s, t, StringComparison.Ordinal)) return true;
+        return (t == "m4a" && s is "aac" or "mp4a")
+            || (t == "opus" && s == "webm");
     }
 
     /// <summary>解析形如 "256 MB" / "约 1.24 GB" / "450 KB" 的展示体积文本为估算字节数，兜底用于未提供 SizeBytes 的旧元数据。</summary>
@@ -2069,4 +2130,49 @@ public sealed class QuickDownloadResponse
 
     [JsonPropertyName("warnings")]
     public List<string> Warnings { get; set; } = new();
+}
+
+public sealed class DeleteTaskResult
+{
+    [JsonPropertyName("status")]
+    public string Status { get; set; } = string.Empty;
+
+    [JsonPropertyName("deleted")]
+    public bool Deleted { get; set; }
+
+    [JsonPropertyName("fileAction")]
+    public string FileAction { get; set; } = string.Empty;
+
+    [JsonPropertyName("errorCode")]
+    public string ErrorCode { get; set; } = string.Empty;
+
+    [JsonPropertyName("detail")]
+    public string Detail { get; set; } = string.Empty;
+}
+
+public sealed class ClearTasksResult
+{
+    [JsonPropertyName("status")]
+    public string Status { get; set; } = string.Empty;
+
+    [JsonPropertyName("mode")]
+    public string Mode { get; set; } = string.Empty;
+
+    [JsonPropertyName("clearedCount")]
+    public int ClearedCount { get; set; }
+
+    [JsonPropertyName("cancelledCount")]
+    public int CancelledCount { get; set; }
+
+    [JsonPropertyName("cleanedTempCount")]
+    public int CleanedTempCount { get; set; }
+
+    [JsonPropertyName("timedOutTaskIds")]
+    public List<string> TimedOutTaskIds { get; set; } = new();
+
+    [JsonPropertyName("retainedCount")]
+    public int RetainedCount { get; set; }
+
+    [JsonPropertyName("detail")]
+    public string Detail { get; set; } = string.Empty;
 }

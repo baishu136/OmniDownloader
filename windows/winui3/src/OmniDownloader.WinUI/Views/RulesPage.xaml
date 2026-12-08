@@ -491,7 +491,7 @@
                 </StackPanel>
 
                 <!-- === 视图 B：测试链接与计划预览台 === -->
-                <StackPanel x:Name="PanelTest" Spacing="14" Visibility="Collapsed">
+                <StackPanel x:Name="PanelTest" x:Load="False" Spacing="14" Visibility="Collapsed">
                     <Border Style="{StaticResource OmniCardBorderStyle}">
                         <StackPanel Spacing="12">
                             <TextBlock locui:Localized.Text="规则干跑预览台（安全测试，不写入下载队列与磁盘）" Style="{StaticResource BodyStrongTextBlockStyle}" />
@@ -528,7 +528,7 @@
                 </StackPanel>
 
                 <!-- === 视图 C：执行记录与跨入口去重索引 === -->
-                <StackPanel x:Name="PanelLogs" Spacing="14" Visibility="Collapsed">
+                <StackPanel x:Name="PanelLogs" x:Load="False" Spacing="14" Visibility="Collapsed">
                     <Border Style="{StaticResource OmniCardBorderStyle}">
                         <StackPanel Spacing="12">
                             <Grid ColumnSpacing="10">

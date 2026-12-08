@@ -395,6 +395,53 @@ class BilibiliDirectExtractor:
         )
 
     @classmethod
+    def probe_part_streams(cls, raw_url: str) -> Optional[Dict[str, Any]]:
+        """按需仅拉取当前切选的单一分P/合集条目的流地址供体积探测使用，不批量探测全部剧集。"""
+        bvid = cls.extract_bvid(raw_url)
+        if not bvid:
+            return None
+        headers = {
+            "User-Agent": PC_UA,
+            "Referer": "https://www.bilibili.com/",
+            "Origin": "https://www.bilibili.com",
+            "Accept-Language": "zh-CN,zh;q=0.9,en;q=0.8",
+            "Cookie": cls._get_cookie_header(),
+        }
+        try:
+            view = cls._view_info(bvid, headers)
+            if view.get("code", 0) != 0:
+                return None
+            data = view.get("data") or {}
+            pages = data.get("pages") or []
+            p_match = re.search(r"[?&]p=(\d+)", raw_url)
+            target_p = int(p_match.group(1)) if p_match else 1
+            cid = pages[target_p - 1].get("cid", 0) if (pages and 1 <= target_p <= len(pages)) else data.get("cid", 0)
+            if not cid:
+                return None
+            play_api = f"https://api.bilibili.com/x/player/playurl?bvid={bvid}&cid={cid}&qn=120&fnval=4048&fnver=0&fourk=1"
+            play_resp = cls._playinfo(play_api, headers)
+            if play_resp.get("code", 0) != 0:
+                return None
+            play_resp = cls._expand(play_resp, play_api, headers)
+            dash = (play_resp.get("data") or {}).get("dash") or {}
+            streams = dash.get("video", [])
+            audio_streams = dash.get("audio", [])
+            canonical_url = f"https://www.bilibili.com/video/{bvid}" + (f"?p={target_p}" if target_p > 1 else "")
+            entry = {
+                "created": time.monotonic(),
+                "headers": {"User-Agent": PC_UA, "Referer": canonical_url, "Origin": "https://www.bilibili.com"},
+                "video": {f'{v.get("id")}-{v.get("codecid", 0)}': (v.get("baseUrl") or v.get("base_url") or "") for v in streams},
+                "audio": {f'audio-{a.get("id")}': (a.get("baseUrl") or a.get("base_url") or "") for a in audio_streams},
+            }
+            with cls._cookie_lock:
+                if len(cls._probe_sources) >= 64:
+                    cls._probe_sources.clear()
+                cls._probe_sources[canonical_url] = entry
+            return entry
+        except Exception:
+            return None
+
+    @classmethod
     def _request_json(cls, url: str, headers: Dict[str, str], context: str, allow_412_refresh: bool = True) -> dict:
         """安全请求 B 站 JSON 接口：识别 404/412/429/401/403 及非 JSON 拦截页，必要时刷新 buvid 后重试一次。"""
         response = cls.session.get(url, headers=headers, timeout=12)
