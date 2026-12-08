@@ -46,7 +46,7 @@ public sealed class SemanticTrashIcon : SemanticIconBase
         var bodyPath = CreateStrokePath(MakeGeometry(
             bodyFig,
             MakeLine(6.45, 7.25, 6.7, 12.0),
-            MakeLine(9.55, 7.25, 9.3, 12.0)));
+            MakeLine(9.55, 7.25, 9.3, 12.0)), strokeThickness: 1.5);
         IconCanvas.Children.Add(bodyPath);
 
         // 2. 桶盖 + 提手组合层（同属 16x16 画布坐标系，转轴精准锁在左盖缘 (2.4, 4.9)）
@@ -76,7 +76,7 @@ public sealed class SemanticTrashIcon : SemanticIconBase
 
         var lidPath = CreateStrokePath(MakeGeometry(
             MakeLine(2.4, 4.85, 13.6, 4.85),
-            handleFig));
+            handleFig), strokeThickness: 1.5);
         _lidContainer.Children.Add(lidPath);
         IconCanvas.Children.Add(_lidContainer);
 

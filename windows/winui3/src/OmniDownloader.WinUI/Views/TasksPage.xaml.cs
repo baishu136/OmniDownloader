@@ -1,6 +1,7 @@
 using System.ComponentModel;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using OmniDownloader.WinUI.Core.Models;
@@ -8,6 +9,7 @@ using OmniDownloader.WinUI.Helpers;
 using OmniDownloader.WinUI.Services;
 using OmniDownloader.WinUI.ViewModels;
 using Windows.Foundation;
+using Windows.System;
 
 namespace OmniDownloader.WinUI.Views;
 
@@ -40,6 +42,38 @@ public sealed partial class TasksPage : Page
     private bool _hasInitializedHeaderOnLoad;
     private (bool CanMulti, bool CopyEnabled) _lastHeaderVisibilityState;
     private string _lastFilterReserveSignature = string.Empty;
+    private long _lastDragTicks;
+    private Point _lastPressPoint;
+    private bool _hasLastPressPoint;
+
+    public static bool CanFocusSingleHeader(bool isCompleted, bool showMultiSelectCheck, bool canCopyOrDrag) =>
+        isCompleted || (showMultiSelectCheck && canCopyOrDrag);
+
+    public static string? SingleHeaderToolTip(bool isCompleted, bool showMultiSelectCheck, bool canCopyOrDrag)
+    {
+        if (showMultiSelectCheck)
+            return canCopyOrDrag ? AppServices.Current.Loc.T("复制文件") : null;
+        return isCompleted ? AppServices.Current.Loc.T("点击打开或查看；右键显示操作菜单") : null;
+    }
+
+    public static string? CollectionCoverToolTip(bool collectionHasCompleted, bool showMultiSelectCheck, bool canCopyOrDrag)
+    {
+        if (showMultiSelectCheck)
+            return canCopyOrDrag ? AppServices.Current.Loc.T("复制文件") : null;
+        return AppServices.Current.Loc.T(collectionHasCompleted ? "点击播放首个已完成集" : "点击展开或收起分集明细");
+    }
+
+    public static string? CollectionSummaryToolTip(bool showMultiSelectCheck, bool canCopyOrDrag)
+    {
+        if (showMultiSelectCheck)
+            return canCopyOrDrag ? AppServices.Current.Loc.T("复制文件") : null;
+        return AppServices.Current.Loc.T("点击展开或收起分集明细");
+    }
+
+    public static string? EpisodeRowToolTip(bool isCompleted) =>
+        isCompleted ? AppServices.Current.Loc.T("点击打开或查看；右键显示操作菜单") : null;
+
+    public static string ExpandChevron(bool isExpanded) => isExpanded ? "\uE70E" : "\uE70D";
 
     private SelectorBarItem[] FilterItems => _filterItems ??= new[] { AllFilterItem, ActiveFilterItem, CompletedFilterItem, FailedFilterItem };
 
@@ -295,6 +329,324 @@ public sealed partial class TasksPage : Page
 
 
 
+    private bool IsSafeDirectClick(object sender, RoutedEventArgs e, Point? releasePos = null)
+    {
+        if (Environment.TickCount64 - _lastDragTicks < 450) return false;
+        if (_hasLastPressPoint && releasePos is { } pt)
+        {
+            var dx = pt.X - _lastPressPoint.X;
+            var dy = pt.Y - _lastPressPoint.Y;
+            if (dx * dx + dy * dy > 64.0) return false;
+        }
+        return !IsOriginatingFromChildControl(e.OriginalSource as DependencyObject, sender as DependencyObject);
+    }
+
+    private static bool IsOriginatingFromChildControl(DependencyObject? source, DependencyObject? boundary)
+    {
+        var cur = source;
+        while (cur is not null && !ReferenceEquals(cur, boundary))
+        {
+            if (cur is ButtonBase) return true;
+            if (cur is TextBlock tb && !string.IsNullOrEmpty(tb.SelectedText)) return true;
+            cur = VisualTreeHelper.GetParent(cur);
+        }
+        return false;
+    }
+
+    private static TaskGroupViewModel? FindAncestorGroup(DependencyObject? origin)
+    {
+        var cur = origin;
+        while (cur is not null)
+        {
+            if (cur is FrameworkElement fe && fe.DataContext is TaskGroupViewModel g) return g;
+            cur = VisualTreeHelper.GetParent(cur);
+        }
+        return null;
+    }
+
+    private void InteractiveSurface_PointerPressed(object sender, PointerRoutedEventArgs e)
+    {
+        if (sender is UIElement el)
+        {
+            _lastPressPoint = e.GetCurrentPoint(el).Position;
+            _hasLastPressPoint = true;
+        }
+    }
+
+    private void ExecuteSurfaceAction(TaskGroupViewModel group, TaskCardSurfaceZone zone, DownloadTask? episodeTask = null)
+    {
+        var action = OmniDomainLogic.ResolveTaskCardClickAction(
+            zone,
+            Vm.IsMultiSelectMode,
+            group.CanCopyOrDrag,
+            zone == TaskCardSurfaceZone.EpisodeRow ? (episodeTask?.Status == "COMPLETED") : group.IsCompleted,
+            group.CollectionHasCompleted);
+
+        switch (action)
+        {
+            case TaskCardClickAction.ToggleMultiSelect:
+                Vm.UpdateGroupSelection(group, !group.IsSelectedForCopy);
+                break;
+            case TaskCardClickAction.OpenMedia:
+                if (zone == TaskCardSurfaceZone.EpisodeRow && episodeTask is not null)
+                    _ = Vm.PlayTaskCommand.ExecuteAsync(episodeTask);
+                else
+                    _ = Vm.PlayTaskCommand.ExecuteAsync(group.Primary);
+                break;
+            case TaskCardClickAction.OpenCollectionFirstPlayable:
+                Vm.PlayFirstInCollectionCommand.Execute(group);
+                break;
+            case TaskCardClickAction.ToggleCollectionExpand:
+                Vm.ToggleCollectionExpandedCommand.Execute(group);
+                break;
+        }
+    }
+
+    private void SingleCardHeader_Tapped(object sender, TappedRoutedEventArgs e)
+    {
+        if (sender is not FrameworkElement el || el.Tag is not TaskGroupViewModel group) return;
+        if (!IsSafeDirectClick(sender, e, e.GetPosition(el))) return;
+        e.Handled = true;
+        ExecuteSurfaceAction(group, TaskCardSurfaceZone.SingleHeaderOrCover);
+    }
+
+    private void SingleCardHeader_KeyDown(object sender, KeyRoutedEventArgs e)
+    {
+        if (e.Key is not (VirtualKey.Enter or VirtualKey.Space)) return;
+        if (sender is not FrameworkElement el || el.Tag is not TaskGroupViewModel group) return;
+        e.Handled = true;
+        ExecuteSurfaceAction(group, TaskCardSurfaceZone.SingleHeaderOrCover);
+    }
+
+    private void CollectionCover_Tapped(object sender, TappedRoutedEventArgs e)
+    {
+        if (sender is not FrameworkElement el || el.Tag is not TaskGroupViewModel group) return;
+        if (!IsSafeDirectClick(sender, e, e.GetPosition(el))) return;
+        e.Handled = true;
+        ExecuteSurfaceAction(group, TaskCardSurfaceZone.CollectionCover);
+    }
+
+    private void CollectionCover_KeyDown(object sender, KeyRoutedEventArgs e)
+    {
+        if (e.Key is not (VirtualKey.Enter or VirtualKey.Space)) return;
+        if (sender is not FrameworkElement el || el.Tag is not TaskGroupViewModel group) return;
+        e.Handled = true;
+        ExecuteSurfaceAction(group, TaskCardSurfaceZone.CollectionCover);
+    }
+
+    private void CollectionSummary_Tapped(object sender, TappedRoutedEventArgs e)
+    {
+        if (sender is not FrameworkElement el || el.Tag is not TaskGroupViewModel group) return;
+        if (!IsSafeDirectClick(sender, e, e.GetPosition(el))) return;
+        e.Handled = true;
+        ExecuteSurfaceAction(group, TaskCardSurfaceZone.CollectionSummary);
+    }
+
+    private void CollectionSummary_KeyDown(object sender, KeyRoutedEventArgs e)
+    {
+        if (e.Key is not (VirtualKey.Enter or VirtualKey.Space)) return;
+        if (sender is not FrameworkElement el || el.Tag is not TaskGroupViewModel group) return;
+        e.Handled = true;
+        ExecuteSurfaceAction(group, TaskCardSurfaceZone.CollectionSummary);
+    }
+
+    private void EpisodeRow_Tapped(object sender, TappedRoutedEventArgs e)
+    {
+        if (sender is not FrameworkElement el || el.Tag is not TaskEpisodeViewModel ep) return;
+        if (!IsSafeDirectClick(sender, e, e.GetPosition(el))) return;
+        var parentGroup = FindAncestorGroup(el);
+        if (parentGroup is null) return;
+        e.Handled = true;
+        ExecuteSurfaceAction(parentGroup, TaskCardSurfaceZone.EpisodeRow, ep.Task);
+    }
+
+    private void EpisodeRow_KeyDown(object sender, KeyRoutedEventArgs e)
+    {
+        if (e.Key is not (VirtualKey.Enter or VirtualKey.Space)) return;
+        if (sender is not FrameworkElement el || el.Tag is not TaskEpisodeViewModel ep) return;
+        var parentGroup = FindAncestorGroup(el);
+        if (parentGroup is null) return;
+        e.Handled = true;
+        ExecuteSurfaceAction(parentGroup, TaskCardSurfaceZone.EpisodeRow, ep.Task);
+    }
+
+    private static MenuFlyoutItem CreateMenuItem(string text, string glyph, Action onClick)
+    {
+        var item = new MenuFlyoutItem
+        {
+            Text = text,
+            Icon = new FontIcon { Glyph = glyph }
+        };
+        item.Click += (_, _) => onClick();
+        return item;
+    }
+
+    private Button? FindCardTrashButton(DependencyObject? origin)
+    {
+        var cardRoot = FindTaskCardRoot(origin);
+        if (cardRoot is null) return null;
+        return FindFirstDescendant<Button>(cardRoot, static b => b.Content is SemanticTrashIcon && b.Visibility == Visibility.Visible)
+            ?? FindFirstDescendant<Button>(cardRoot, static b => b.Content is SemanticTrashIcon);
+    }
+
+    private static T? FindFirstDescendant<T>(DependencyObject root, Func<T, bool> predicate) where T : DependencyObject
+    {
+        for (var i = 0; i < VisualTreeHelper.GetChildrenCount(root); i++)
+        {
+            var child = VisualTreeHelper.GetChild(root, i);
+            if (child is T typed && predicate(typed)) return typed;
+            var nested = FindFirstDescendant(child, predicate);
+            if (nested is not null) return nested;
+        }
+        return null;
+    }
+
+    private void SingleCardFlyout_Opening(object? sender, object e)
+    {
+        if (sender is not MenuFlyout flyout) return;
+        var anchor = flyout.Target as FrameworkElement;
+        var group = anchor?.Tag as TaskGroupViewModel ?? anchor?.DataContext as TaskGroupViewModel;
+        flyout.Items.Clear();
+        if (group is null) return;
+
+        var loc = AppServices.Current.Loc;
+        if (group.IsCompleted)
+        {
+            flyout.Items.Add(CreateMenuItem(group.PrimaryActionText, group.PrimaryActionGlyph, () => _ = Vm.PlayTaskCommand.ExecuteAsync(group.Primary)));
+            flyout.Items.Add(CreateMenuItem(loc.T("在电脑中定位"), "\uE8B7", () => _ = Vm.LocateFileCommand.ExecuteAsync(group.Primary)));
+        }
+        if (group.IsFailedOrCancelled)
+        {
+            flyout.Items.Add(CreateMenuItem(loc.T("重试"), "\uE72C", () => _ = Vm.RetryTaskCommand.ExecuteAsync(group.Primary)));
+        }
+        if (group.HasError)
+        {
+            flyout.Items.Add(CreateMenuItem(loc.T("查看详情"), "\uE946", () => _ = Vm.ShowTaskErrorDetailCommand.ExecuteAsync(group.Primary)));
+        }
+        if (group.IsActive)
+        {
+            flyout.Items.Add(CreateMenuItem(loc.T("取消"), "\uE711", () => _ = Vm.CancelTaskCommand.ExecuteAsync(group.Primary)));
+        }
+
+        if (group.CanShowSingleCopyActions || group.HasTaskUrl)
+        {
+            if (flyout.Items.Count > 0) flyout.Items.Add(new MenuFlyoutSeparator());
+            if (group.CanShowSingleCopyActions)
+            {
+                flyout.Items.Add(CreateMenuItem(loc.T("复制文件"), "\uE8C8", () => Vm.CopyTaskFile(group.Primary)));
+                flyout.Items.Add(CreateMenuItem(loc.T("复制文件路径"), "\uE8A5", () => Vm.CopyTaskFilePath(group.Primary)));
+            }
+            if (group.HasTaskUrl)
+            {
+                flyout.Items.Add(CreateMenuItem(loc.T("复制视频链接"), "\uE71B", () => Vm.CopyTaskVideoUrl(group.Primary)));
+            }
+        }
+
+        if (flyout.Items.Count > 0) flyout.Items.Add(new MenuFlyoutSeparator());
+        flyout.Items.Add(CreateMenuItem(loc.T("删除"), "\uE74D", () =>
+        {
+            var trashBtn = FindCardTrashButton(anchor);
+            if (trashBtn is not null)
+            {
+                _ = ExecuteDeleteWithChoreographyAsync(trashBtn, beforeRemove => Vm.DeleteSingleTaskWithChoreographyAsync(group.Primary, beforeRemove));
+            }
+            else
+            {
+                _ = Vm.DeleteSingleTaskWithChoreographyAsync(group.Primary, null);
+            }
+        }));
+    }
+
+    private void CollectionCardFlyout_Opening(object? sender, object e)
+    {
+        if (sender is not MenuFlyout flyout) return;
+        var anchor = flyout.Target as FrameworkElement;
+        var group = anchor?.Tag as TaskGroupViewModel ?? anchor?.DataContext as TaskGroupViewModel;
+        flyout.Items.Clear();
+        if (group is null) return;
+
+        var loc = AppServices.Current.Loc;
+        if (group.CollectionHasCompleted)
+        {
+            flyout.Items.Add(CreateMenuItem(group.CollectionPlayText, group.PrimaryActionGlyph, () => Vm.PlayFirstInCollectionCommand.Execute(group)));
+        }
+        flyout.Items.Add(CreateMenuItem(group.CollectionExpandText, ExpandChevron(group.IsExpanded), () => Vm.ToggleCollectionExpandedCommand.Execute(group)));
+        if (group.CollectionHasFailed)
+        {
+            flyout.Items.Add(CreateMenuItem(loc.T("重试失败集"), "\uE72C", () => _ = Vm.RetryCollectionFailedCommand.ExecuteAsync(group)));
+        }
+        if (group.CollectionHasActive)
+        {
+            flyout.Items.Add(CreateMenuItem(loc.T("取消未完成集"), "\uE711", () => _ = Vm.CancelCollectionActiveCommand.ExecuteAsync(group)));
+        }
+
+        if (group.CanShowCollectionCopyActions || group.HasTaskUrl)
+        {
+            flyout.Items.Add(new MenuFlyoutSeparator());
+            if (group.CanShowCollectionCopyActions)
+            {
+                flyout.Items.Add(CreateMenuItem(loc.T("复制文件"), "\uE8C8", () => Vm.CopyCollectionFiles(group)));
+                flyout.Items.Add(CreateMenuItem(loc.T("复制文件路径"), "\uE8A5", () => Vm.CopyCollectionFilePaths(group)));
+            }
+            if (group.HasTaskUrl)
+            {
+                flyout.Items.Add(CreateMenuItem(loc.T("复制视频链接"), "\uE71B", () => Vm.CopyTaskVideoUrl(group.Primary)));
+            }
+        }
+
+        flyout.Items.Add(new MenuFlyoutSeparator());
+        flyout.Items.Add(CreateMenuItem(loc.T("删除合集"), "\uE74D", () =>
+        {
+            var trashBtn = FindCardTrashButton(anchor);
+            if (trashBtn is not null)
+            {
+                _ = ExecuteDeleteWithChoreographyAsync(trashBtn, beforeRemove => Vm.DeleteCollectionWithChoreographyAsync(group, beforeRemove));
+            }
+            else
+            {
+                _ = Vm.DeleteCollectionWithChoreographyAsync(group, null);
+            }
+        }));
+    }
+
+    private void EpisodeFlyout_Opening(object? sender, object e)
+    {
+        if (sender is not MenuFlyout flyout) return;
+        var anchor = flyout.Target as FrameworkElement;
+        var ep = anchor?.Tag as TaskEpisodeViewModel ?? anchor?.DataContext as TaskEpisodeViewModel;
+        flyout.Items.Clear();
+        if (ep is null) return;
+
+        var loc = AppServices.Current.Loc;
+        if (ep.IsCompleted)
+        {
+            flyout.Items.Add(CreateMenuItem(ep.ActionText, OmniDomainLogic.TaskViewActionGlyph(ep.Task), () => _ = Vm.PlayTaskCommand.ExecuteAsync(ep.Task)));
+            flyout.Items.Add(CreateMenuItem(loc.T("在电脑中定位"), "\uE8B7", () => _ = Vm.LocateFileCommand.ExecuteAsync(ep.Task)));
+        }
+        if (ep.IsFailedOrCancelled)
+        {
+            flyout.Items.Add(CreateMenuItem(loc.T("重试"), "\uE72C", () => _ = Vm.RetryTaskCommand.ExecuteAsync(ep.Task)));
+        }
+        if (ep.IsActive)
+        {
+            flyout.Items.Add(CreateMenuItem(loc.T("取消"), "\uE711", () => _ = Vm.CancelTaskCommand.ExecuteAsync(ep.Task)));
+        }
+
+        if (ep.CanShowEpisodeCopyActions || ep.HasTaskUrl)
+        {
+            if (flyout.Items.Count > 0) flyout.Items.Add(new MenuFlyoutSeparator());
+            if (ep.CanShowEpisodeCopyActions)
+            {
+                flyout.Items.Add(CreateMenuItem(loc.T("复制文件"), "\uE8C8", () => Vm.CopyTaskFile(ep.Task)));
+                flyout.Items.Add(CreateMenuItem(loc.T("复制文件路径"), "\uE8A5", () => Vm.CopyTaskFilePath(ep.Task)));
+            }
+            if (ep.HasTaskUrl)
+            {
+                flyout.Items.Add(CreateMenuItem(loc.T("复制视频链接"), "\uE71B", () => Vm.CopyTaskVideoUrl(ep.Task)));
+            }
+        }
+    }
+
     private void PlayTaskBtn_Click(object sender, RoutedEventArgs e)
     {
         if (sender is Button btn && btn.Tag is DownloadTask t) _ = Vm.PlayTaskCommand.ExecuteAsync(t);
@@ -427,6 +779,15 @@ public sealed partial class TasksPage : Page
         }
     }
 
+    private void CopySelectedPathsBtn_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is Button btn)
+        {
+            var ok = Vm.ExecuteCopySelectedFilePaths();
+            SemanticIconBase.FindDescendant<SemanticCopyPathIcon>(btn)?.NotifyCopyResult(ok);
+        }
+    }
+
     private void CopyTaskFileBtn_Click(object sender, RoutedEventArgs e)
     {
         if (sender is Button btn && btn.Tag is DownloadTask t)
@@ -467,6 +828,7 @@ public sealed partial class TasksPage : Page
             args.Cancel = true;
             return;
         }
+        _lastDragTicks = Environment.TickCount64;
         await FileTransferUiHelper.PrepareNativeDragFilesAsync(args, Vm.ResolveDragTasks(group), Vm.IsCopyFileComponentEnabled);
     }
 
@@ -477,6 +839,7 @@ public sealed partial class TasksPage : Page
             args.Cancel = true;
             return;
         }
+        _lastDragTicks = Environment.TickCount64;
         await FileTransferUiHelper.PrepareNativeDragFilesAsync(args, new[] { task }, Vm.IsCopyFileComponentEnabled);
     }
 }

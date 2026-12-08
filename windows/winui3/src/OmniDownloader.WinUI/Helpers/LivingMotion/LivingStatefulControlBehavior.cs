@@ -244,7 +244,7 @@ public static class LivingStatefulControlBehavior
             var isDark = _ts.ActualTheme == ElementTheme.Dark;
             var c = _glowBrush.Compositor;
             _glowBrush.ColorStops.Clear();
-            var peakAlpha = (byte)(_ts.IsOn ? (isDark ? 34 : 28) : (isDark ? 24 : 28));
+            var peakAlpha = (byte)(_ts.IsOn ? (isDark ? 22 : 18) : (isDark ? 16 : 18));
             var tint = _ts.IsOn ? accent : (isDark ? Color.FromArgb(255, 225, 232, 244) : Color.FromArgb(255, 65, 85, 115));
             _glowBrush.ColorStops.Add(c.CreateColorGradientStop(0.0f, Color.FromArgb(peakAlpha, tint.R, tint.G, tint.B)));
             _glowBrush.ColorStops.Add(c.CreateColorGradientStop(0.6f, Color.FromArgb((byte)(peakAlpha / 3), tint.R, tint.G, tint.B)));
@@ -952,7 +952,7 @@ public static class LivingStatefulControlBehavior
             var accent = ResolveAccentColor(_slider);
             var c = _thumbGlowBrush.Compositor;
             var isDark = _slider.ActualTheme == ElementTheme.Dark;
-            var peak = (byte)(isDark ? 42 : 34);
+            var peak = (byte)(isDark ? 26 : 20);
             _thumbGlowBrush.ColorStops.Clear();
             _thumbGlowBrush.ColorStops.Add(c.CreateColorGradientStop(0f, Color.FromArgb(peak, accent.R, accent.G, accent.B)));
             _thumbGlowBrush.ColorStops.Add(c.CreateColorGradientStop(0.55f, Color.FromArgb((byte)(peak / 3), accent.R, accent.G, accent.B)));

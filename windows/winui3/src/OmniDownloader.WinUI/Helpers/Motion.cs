@@ -866,12 +866,26 @@ public static class Motion
         }, semantic: true);
     }
 
-    /// <summary>侧边栏指示滑块位移与微弱弹性拉伸过渡：滑动中段柔和拉长，落位后平滑回缩至标准尺寸。</summary>
+    /// <summary>侧边栏指示条切换：取消跨行位移，由旧行从中心收短、新行同时从中心展开，最终仅保留唯一完整指示条。</summary>
     public static void MovePill(UIElement pill, Vector3 destination, bool animate)
     {
         if (pill is null) return;
         var state = PillMotionStates.GetValue(pill, static el => new PillMotionState(el));
         state.Move(destination, animate);
+    }
+
+    /// <summary>隐藏侧边栏指示条并立即回收所有退场残影（例如窄窗抽屉收起时）。</summary>
+    public static void HidePill(UIElement? pill)
+    {
+        if (pill is null) return;
+        if (PillMotionStates.TryGetValue(pill, out var state))
+        {
+            state.Hide();
+        }
+        else if (pill is UIElement el)
+        {
+            el.Opacity = 0;
+        }
     }
 
     private static void SettleSubtree(DependencyObject root)
@@ -1162,16 +1176,49 @@ public static class Motion
 
     private sealed class PillMotionState
     {
+        private sealed class RetiringPillSlot
+        {
+            public readonly Border Border;
+            public readonly Visual Visual;
+            public readonly AuxTarget Aux;
+            public float TargetY;
+            public float FromScaleY;
+            public float FromOpacity;
+            public long AnimStartMs;
+            public int AnimDurMs;
+            public bool Disposed;
+
+            public RetiringPillSlot(Border border, Action<RetiringPillSlot> onFinished)
+            {
+                Border = border;
+                ElementCompositionPreview.SetIsTranslationEnabled(border, true);
+                Visual = ElementCompositionPreview.GetElementVisual(border);
+                Aux = new AuxTarget(border, _ =>
+                {
+                    if (!Disposed) onFinished(this);
+                });
+            }
+
+            public (float ScaleY, float Opacity) EstimateCurrent()
+            {
+                if (Disposed || !Aux.IsAnimating || AnimDurMs <= 0) return (0.04f, 0f);
+                var t = Math.Clamp((Environment.TickCount64 - AnimStartMs) / (double)AnimDurMs, 0.0, 1.0);
+                var p = (float)MotionProfile.EvaluateCubicBezier(MotionProfile.NaturalExitCurve, t);
+                return (
+                    Math.Clamp(FromScaleY + (0.04f - FromScaleY) * p, 0.04f, 1.0f),
+                    Math.Clamp(FromOpacity * (1f - p), 0f, 1f));
+            }
+        }
+
         private readonly UIElement _pill;
         private readonly AuxTarget _aux;
+        private readonly List<RetiringPillSlot> _retiring = new();
         private bool _hasTarget;
         private Vector3 _destination;
-        private Vector3 _prevDestination;
         private long _animStartMs;
         private int _animDurMs;
-        private CompositionPropertySet? _endpoints;
-        private ExpressionAnimation? _translationExpr;
-        private ExpressionAnimation? _scaleExpr;
+        private float _fromScaleY = 1f;
+        private float _fromOpacity = 1f;
 
         public PillMotionState(UIElement pill)
         {
@@ -1180,133 +1227,249 @@ public static class Motion
             {
                 v.StopAnimation("Translation");
                 v.StopAnimation("Scale");
-                _endpoints?.StopAnimation("FrontY");
-                _endpoints?.StopAnimation("BackY");
-                _endpoints?.StopAnimation("TargetX");
-                _endpoints?.InsertScalar("FrontY", _destination.Y);
-                _endpoints?.InsertScalar("BackY", _destination.Y);
-                _endpoints?.InsertScalar("TargetX", _destination.X);
+                v.StopAnimation("Opacity");
                 _animDurMs = 0;
+                _fromScaleY = 1f;
+                _fromOpacity = 1f;
                 v.Properties.InsertVector3("Translation", _destination);
                 v.Scale = Vector3.One;
+                v.Opacity = 1f;
+                ClearRetiringSlots();
             });
         }
 
         public void Move(Vector3 destination, bool animate)
         {
-            var estCurrentY = EstimateCurrentVisualY();
-            var deltaY = _hasTarget ? MathF.Abs(destination.Y - estCurrentY) : 0f;
-            if (_hasTarget && _destination == destination && (!animate || !Enabled || QualityLevel == MotionQualityLevel.Off || !_aux.IsAnimating))
+            var previousDest = _destination;
+            var hadTarget = _hasTarget;
+            var rowChanged = hadTarget && MathF.Abs(previousDest.Y - destination.Y) >= 1f;
+
+            if (hadTarget && !rowChanged && Vector3.DistanceSquared(_destination, destination) < 0.01f &&
+                (!animate || !Enabled || QualityLevel == MotionQualityLevel.Off || !_aux.IsAnimating))
             {
                 if (!_aux.IsAnimating)
                 {
                     _aux.Settle();
+                    ClearRetiringSlots();
                 }
                 return;
             }
 
-            var startDest = _hasTarget ? _destination : destination;
-            _hasTarget = true;
-            _prevDestination = startDest;
-            _destination = destination;
-            if (_pill is FrameworkElement fe && fe.ActualWidth > 0 && fe.ActualHeight > 0)
-            {
-                _aux.Visual.CenterPoint = new Vector3((float)(fe.ActualWidth * 0.5), (float)(fe.ActualHeight * 0.5), 0f);
-            }
-            else
-            {
-                _aux.Visual.CenterPoint = new Vector3(1.5f, 8f, 0f);
-            }
+            var (w, h) = ResolvePillSize();
+            var center = new Vector3(w * 0.5f, h * 0.5f, 0f);
+            _aux.Visual.CenterPoint = center;
 
-            if (!animate || !Enabled || QualityLevel == MotionQualityLevel.Off || IsAnyWindowDragging || deltaY < 1f)
+            if (!hadTarget || !animate || !Enabled || QualityLevel == MotionQualityLevel.Off || IsAnyWindowDragging)
             {
+                _hasTarget = true;
+                _destination = destination;
                 _aux.Settle();
+                ClearRetiringSlots();
                 return;
             }
 
-            if (QualityLevel == MotionQualityLevel.Light)
+            if (!rowChanged)
             {
-                _animStartMs = Environment.TickCount64;
-                _animDurMs = 170;
-                _aux.Start(_animDurMs, (v, compositor) =>
-                {
-                    var ease = Ease(compositor);
-                    using var tr = compositor.CreateVector3KeyFrameAnimation();
-                    tr.InsertExpressionKeyFrame(0f, "this.StartingValue");
-                    tr.InsertKeyFrame(1f, destination, ease);
-                    tr.Duration = TimeSpan.FromMilliseconds(170);
-                    tr.StopBehavior = AnimationStopBehavior.SetToFinalValue;
-                    v.StartAnimation("Translation", tr);
-                    v.Scale = Vector3.One;
-                }, semantic: true);
+                // 同行位置微调（例如展开/收起侧栏 X 变化或 DPI 校准）：保留进行中的中心展开动画，不重复触发闪烁
+                _destination = destination;
+                _aux.Visual.Properties.InsertVector3("Translation", destination);
                 return;
             }
 
-            var totalMs = MotionProfile.NavigationIndicatorDuration;
-            var delayMs = MotionProfile.NavigationIndicatorEndpointDelay;
-            var endMs = MotionProfile.NavigationIndicatorEndpointDuration;
-            var dir = destination.Y >= estCurrentY ? 1f : -1f;
-            _animStartMs = Environment.TickCount64;
-            _animDurMs = totalMs;
-
-            _aux.Start(totalMs, (v, compositor) =>
+            var (prevCurScaleY, prevCurOpacity) = EstimatePrimaryCurrent();
+            RetiringPillSlot? reclaimed = null;
+            for (var i = _retiring.Count - 1; i >= 0; i--)
             {
-                if (_endpoints is null)
+                if (MathF.Abs(_retiring[i].TargetY - destination.Y) < 2.0f)
                 {
-                    _endpoints = compositor.CreatePropertySet();
-                    _endpoints.InsertScalar("FrontY", startDest.Y);
-                    _endpoints.InsertScalar("BackY", startDest.Y);
-                    _endpoints.InsertScalar("TargetX", startDest.X);
-                    _endpoints.InsertScalar("Dir", dir);
-
-                    _translationExpr = compositor.CreateExpressionAnimation(
-                        "Vector3(ep.TargetX, (ep.FrontY + ep.BackY) * 0.5, 0.0)");
-                    _translationExpr.SetReferenceParameter("ep", _endpoints);
-
-                    // 前后端间距顺滑映射为 [0.90, 1.50] 区间纵向形变，严禁超长条穿屏与过冲回弹
-                    _scaleExpr = compositor.CreateExpressionAnimation(
-                        "Vector3(1.0, Clamp(((ep.FrontY - ep.BackY) * ep.Dir) >= 0.0 ? (1.0 + 0.5 * (((ep.FrontY - ep.BackY) * ep.Dir) / (((ep.FrontY - ep.BackY) * ep.Dir) + 26.0))) : (1.0 - 0.1 * ((-(ep.FrontY - ep.BackY) * ep.Dir) / ((-(ep.FrontY - ep.BackY) * ep.Dir) + 18.0))), 0.9, 1.5), 1.0)");
-                    _scaleExpr.SetReferenceParameter("ep", _endpoints);
+                    reclaimed = _retiring[i];
+                    break;
                 }
+            }
 
-                _endpoints.InsertScalar("Dir", dir);
-                v.StartAnimation("Translation", _translationExpr!);
-                v.StartAnimation("Scale", _scaleExpr!);
+            var startScaleY = 0.14f;
+            var startOpacity = 0.25f;
+            if (reclaimed is not null)
+            {
+                (startScaleY, startOpacity) = reclaimed.EstimateCurrent();
+                startScaleY = Math.Clamp(startScaleY, 0.14f, 0.98f);
+                startOpacity = Math.Clamp(startOpacity, 0.25f, 1.0f);
+                RemoveRetiringSlot(reclaimed);
+            }
 
+            _hasTarget = true;
+            _destination = destination;
+
+            if (prevCurScaleY > 0.06f && prevCurOpacity > 0.05f)
+            {
+                SpawnRetiringSlot(previousDest, w, h, prevCurScaleY, prevCurOpacity);
+            }
+
+            var expandMs = QualityLevel == MotionQualityLevel.Light
+                ? Math.Min(105, MotionProfile.NavigationIndicatorExpandDuration)
+                : MotionProfile.NavigationIndicatorExpandDuration;
+            _animStartMs = Environment.TickCount64;
+            _animDurMs = expandMs;
+            _fromScaleY = startScaleY;
+            _fromOpacity = startOpacity;
+
+            _aux.Start(expandMs, (v, compositor) =>
+            {
                 var ease = Ease(compositor);
-                var endDur = TimeSpan.FromMilliseconds(endMs);
+                var dur = TimeSpan.FromMilliseconds(expandMs);
 
-                using var frontAnim = compositor.CreateScalarKeyFrameAnimation();
-                frontAnim.InsertExpressionKeyFrame(0f, "this.StartingValue");
-                frontAnim.InsertKeyFrame(1f, destination.Y, ease);
-                frontAnim.Duration = endDur;
-                frontAnim.StopBehavior = AnimationStopBehavior.SetToFinalValue;
-                _endpoints.StartAnimation("FrontY", frontAnim);
+                v.StopAnimation("Translation");
+                v.Properties.InsertVector3("Translation", destination);
+                v.CenterPoint = center;
 
-                using var backAnim = compositor.CreateScalarKeyFrameAnimation();
-                backAnim.InsertExpressionKeyFrame(0f, "this.StartingValue");
-                backAnim.InsertKeyFrame(1f, destination.Y, ease);
-                backAnim.Duration = endDur;
-                backAnim.DelayTime = TimeSpan.FromMilliseconds(delayMs);
-                backAnim.StopBehavior = AnimationStopBehavior.SetToFinalValue;
-                _endpoints.StartAnimation("BackY", backAnim);
+                using var scaleAnim = compositor.CreateVector3KeyFrameAnimation();
+                scaleAnim.InsertKeyFrame(0f, new Vector3(1f, startScaleY, 1f));
+                scaleAnim.InsertKeyFrame(1f, Vector3.One, ease);
+                scaleAnim.Duration = dur;
+                scaleAnim.StopBehavior = AnimationStopBehavior.SetToFinalValue;
+                v.StartAnimation("Scale", scaleAnim);
 
-                using var xAnim = compositor.CreateScalarKeyFrameAnimation();
-                xAnim.InsertExpressionKeyFrame(0f, "this.StartingValue");
-                xAnim.InsertKeyFrame(1f, destination.X, ease);
-                xAnim.Duration = endDur;
-                xAnim.StopBehavior = AnimationStopBehavior.SetToFinalValue;
-                _endpoints.StartAnimation("TargetX", xAnim);
+                using var opAnim = compositor.CreateScalarKeyFrameAnimation();
+                opAnim.InsertKeyFrame(0f, startOpacity);
+                opAnim.InsertKeyFrame(1f, 1f, ease);
+                opAnim.Duration = dur;
+                opAnim.StopBehavior = AnimationStopBehavior.SetToFinalValue;
+                v.StartAnimation("Opacity", opAnim);
             }, semantic: true);
         }
 
-        private float EstimateCurrentVisualY()
+        public void Hide()
         {
-            if (!_hasTarget) return 0f;
-            if (!_aux.IsAnimating || _animDurMs <= 0) return _destination.Y;
+            ClearRetiringSlots();
+            _aux.Cancel();
+            _animDurMs = 0;
+            try
+            {
+                _aux.Visual.StopAnimation("Scale");
+                _aux.Visual.StopAnimation("Opacity");
+                _aux.Visual.Scale = Vector3.One;
+                _aux.Visual.Opacity = 0f;
+            }
+            catch { }
+            _pill.Opacity = 0;
+        }
+
+        private (float Width, float Height) ResolvePillSize()
+        {
+            if (_pill is FrameworkElement fe)
+            {
+                var w = fe.ActualWidth > 0 ? (float)fe.ActualWidth : (fe.Width > 0 ? (float)fe.Width : MotionProfile.NavigationIndicatorWidthDip);
+                var h = fe.ActualHeight > 0 ? (float)fe.ActualHeight : (fe.Height > 0 ? (float)fe.Height : MotionProfile.NavigationIndicatorHeightDip);
+                return (w, h);
+            }
+            return (MotionProfile.NavigationIndicatorWidthDip, MotionProfile.NavigationIndicatorHeightDip);
+        }
+
+        private (float ScaleY, float Opacity) EstimatePrimaryCurrent()
+        {
+            if (!_hasTarget) return (1f, 1f);
+            if (!_aux.IsAnimating || _animDurMs <= 0) return (1f, 1f);
             var t = Math.Clamp((Environment.TickCount64 - _animStartMs) / (double)_animDurMs, 0.0, 1.0);
             var p = (float)MotionProfile.EvaluateCubicBezier(MotionProfile.EnterCurve, t);
-            return _prevDestination.Y + (_destination.Y - _prevDestination.Y) * p;
+            return (
+                Math.Clamp(_fromScaleY + (1f - _fromScaleY) * p, 0.04f, 1f),
+                Math.Clamp(_fromOpacity + (1f - _fromOpacity) * p, 0f, 1f));
+        }
+
+        private void SpawnRetiringSlot(Vector3 oldPos, float w, float h, float fromScaleY, float fromOpacity)
+        {
+            if ((_pill as FrameworkElement)?.Parent is not Canvas canvas) return;
+
+            for (var i = _retiring.Count - 1; i >= 0; i--)
+            {
+                if (MathF.Abs(_retiring[i].TargetY - oldPos.Y) < 2.0f)
+                {
+                    RemoveRetiringSlot(_retiring[i]);
+                }
+            }
+            while (_retiring.Count >= MotionProfile.NavigationIndicatorMaxRetiringCount)
+            {
+                RemoveRetiringSlot(_retiring[0]);
+            }
+
+            var radius = MotionProfile.NavigationIndicatorCornerRadiusDip;
+            var ghostBorder = new Border
+            {
+                Width = w,
+                Height = h,
+                CornerRadius = new CornerRadius(radius),
+                Background = (_pill as Border)?.Background,
+                IsHitTestVisible = false,
+                RenderTransformOrigin = new Windows.Foundation.Point(0.5, 0.5)
+            };
+            Canvas.SetLeft(ghostBorder, 0);
+            Canvas.SetTop(ghostBorder, 0);
+            canvas.Children.Add(ghostBorder);
+
+            var shrinkMs = QualityLevel == MotionQualityLevel.Light
+                ? Math.Min(65, MotionProfile.NavigationIndicatorShrinkDuration)
+                : MotionProfile.NavigationIndicatorShrinkDuration;
+            var slot = new RetiringPillSlot(ghostBorder, RemoveRetiringSlot)
+            {
+                TargetY = oldPos.Y,
+                FromScaleY = fromScaleY,
+                FromOpacity = fromOpacity,
+                AnimStartMs = Environment.TickCount64,
+                AnimDurMs = shrinkMs
+            };
+            _retiring.Add(slot);
+
+            var center = new Vector3(w * 0.5f, h * 0.5f, 0f);
+            slot.Aux.Start(shrinkMs, (v, compositor) =>
+            {
+                var ease = NaturalExitEase(compositor);
+                var dur = TimeSpan.FromMilliseconds(shrinkMs);
+
+                v.Properties.InsertVector3("Translation", oldPos);
+                v.CenterPoint = center;
+
+                using var scaleAnim = compositor.CreateVector3KeyFrameAnimation();
+                scaleAnim.InsertKeyFrame(0f, new Vector3(1f, fromScaleY, 1f));
+                scaleAnim.InsertKeyFrame(1f, new Vector3(1f, 0.04f, 1f), ease);
+                scaleAnim.Duration = dur;
+                scaleAnim.StopBehavior = AnimationStopBehavior.SetToFinalValue;
+                v.StartAnimation("Scale", scaleAnim);
+
+                using var opAnim = compositor.CreateScalarKeyFrameAnimation();
+                opAnim.InsertKeyFrame(0f, fromOpacity);
+                opAnim.InsertKeyFrame(1f, 0f, ease);
+                opAnim.Duration = dur;
+                opAnim.StopBehavior = AnimationStopBehavior.SetToFinalValue;
+                v.StartAnimation("Opacity", opAnim);
+            }, semantic: true);
+        }
+
+        private void RemoveRetiringSlot(RetiringPillSlot slot)
+        {
+            if (slot.Disposed) return;
+            slot.Disposed = true;
+            _retiring.Remove(slot);
+            slot.Aux.Cancel();
+            try
+            {
+                slot.Visual.StopAnimation("Scale");
+                slot.Visual.StopAnimation("Opacity");
+                slot.Visual.Opacity = 0f;
+            }
+            catch { }
+            if (slot.Border.Parent is Canvas c)
+            {
+                c.Children.Remove(slot.Border);
+            }
+        }
+
+        private void ClearRetiringSlots()
+        {
+            if (_retiring.Count == 0) return;
+            foreach (var slot in _retiring.ToArray())
+            {
+                RemoveRetiringSlot(slot);
+            }
         }
     }
     private static readonly ConditionalWeakTable<ComboBox, ComboBoxMotionState> ComboBoxStates = new();
@@ -1777,6 +1940,87 @@ public static class Motion
             catch { }
         }
 
+        /// <summary>
+        /// 正式桌面下拉与上下文菜单的克制入场动效：约 145ms 单调减速（零过冲），
+        /// 沿触发边缘微幅 4 DIP 纵移与轻度纵向展开，避免跨平台 350ms 过冲对高频表单造成的滞后感。
+        /// </summary>
+        private static void StartComboDropdownReveal(
+            AuxTarget containerAux,
+            FrameworkElement surface,
+            FrameworkElement? content,
+            DropdownOrigin origin)
+        {
+            if (!Enabled || QualityLevel == MotionQualityLevel.Off)
+            {
+                ResetDropdownSurface(surface, containerAux.Visual, content);
+                return;
+            }
+
+            var opensUp = origin.FromBottom;
+            var width = Math.Max(1f, (float)surface.ActualWidth);
+            var height = Math.Max(1f, (float)surface.ActualHeight);
+            var durMs = QualityLevel == MotionQualityLevel.Light ? MotionProfile.DropdownClose : MotionProfile.DropdownOpen;
+
+            containerAux.Start(durMs, (v, compositor) =>
+            {
+                var ease = Ease(compositor);
+                var dur = TimeSpan.FromMilliseconds(durMs);
+                v.Clip = null;
+                v.CenterPoint = new Vector3(width * 0.5f, opensUp ? height : 0f, 0f);
+                v.Opacity = 0f;
+                v.Scale = new Vector3(1f, 0.96f, 1f);
+                var startOffset = new Vector3(0f, opensUp ? 4f : -4f, 0f);
+                v.Properties.InsertVector3("Translation", startOffset);
+
+                using var op = compositor.CreateScalarKeyFrameAnimation();
+                op.InsertKeyFrame(0f, 0f);
+                op.InsertKeyFrame(0.75f, 1f, ease);
+                op.InsertKeyFrame(1f, 1f);
+                op.Duration = dur;
+                op.StopBehavior = AnimationStopBehavior.SetToFinalValue;
+                v.StartAnimation("Opacity", op);
+
+                using var tr = compositor.CreateVector3KeyFrameAnimation();
+                tr.InsertKeyFrame(0f, startOffset);
+                tr.InsertKeyFrame(1f, Vector3.Zero, ease);
+                tr.Duration = dur;
+                tr.StopBehavior = AnimationStopBehavior.SetToFinalValue;
+                v.StartAnimation("Translation", tr);
+
+                using var sc = compositor.CreateVector3KeyFrameAnimation();
+                sc.InsertKeyFrame(0f, new Vector3(1f, 0.96f, 1f));
+                sc.InsertKeyFrame(1f, Vector3.One, ease);
+                sc.Duration = dur;
+                sc.StopBehavior = AnimationStopBehavior.SetToFinalValue;
+                v.StartAnimation("Scale", sc);
+
+                if (contentElementOrNull(content) is { } innerContent)
+                {
+                    var cv = ElementCompositionPreview.GetElementVisual(innerContent);
+                    cv.StopAnimation("Opacity");
+                    cv.StopAnimation("Translation");
+                    cv.Opacity = 0f;
+                    cv.Properties.InsertVector3("Translation", new Vector3(0f, opensUp ? 3f : -3f, 0f));
+
+                    using var cop = compositor.CreateScalarKeyFrameAnimation();
+                    cop.InsertKeyFrame(0f, 0f);
+                    cop.InsertKeyFrame(1f, 1f, ease);
+                    cop.Duration = dur;
+                    cop.StopBehavior = AnimationStopBehavior.SetToFinalValue;
+                    cv.StartAnimation("Opacity", cop);
+
+                    using var ctr = compositor.CreateVector3KeyFrameAnimation();
+                    ctr.InsertKeyFrame(0f, new Vector3(0f, opensUp ? 3f : -3f, 0f));
+                    ctr.InsertKeyFrame(1f, Vector3.Zero, ease);
+                    ctr.Duration = dur;
+                    ctr.StopBehavior = AnimationStopBehavior.SetToFinalValue;
+                    cv.StartAnimation("Translation", ctr);
+                }
+            }, semantic: true);
+
+            static FrameworkElement? contentElementOrNull(FrameworkElement? el) => el is { IsLoaded: true } ? el : null;
+        }
+
         private static void StartDropdownReveal(
             AuxTarget containerAux,
             FrameworkElement surface,
@@ -2048,7 +2292,7 @@ public static class Motion
                     QueuePopupOpen(gen);
                     return;
                 }
-                StartDropdownReveal(_popupAux, _popupBorder, _popupContent, origin, isMenuFlyout: false);
+                StartComboDropdownReveal(_popupAux, _popupBorder, _popupContent, origin);
             }
 
             private void OnDropDownClosed(object? sender, object e)
@@ -2066,7 +2310,7 @@ public static class Motion
             {
                 if (_glyph is null || _glyphAux is null) return;
                 var targetAngle = open ? 180f : 0f;
-                var duration = open ? MotionProfile.MenuOpenDuration : MotionProfile.MenuCloseDuration;
+                var duration = open ? MotionProfile.DropdownOpen : MotionProfile.DropdownClose;
                 try
                 {
                     if (!Enabled || QualityLevel == MotionQualityLevel.Off || !_glyph.IsLoaded || _glyph.ActualWidth < 1 || _glyph.ActualHeight < 1)
@@ -2198,7 +2442,7 @@ public static class Motion
                     });
                     return;
                 }
-                StartDropdownReveal(_aux, _surface, _content, origin, isMenuFlyout: true);
+                StartComboDropdownReveal(_aux, _surface, _content, origin);
             }
 
             private FrameworkElement? ResolveTrigger() =>
@@ -2805,24 +3049,21 @@ public static class Motion
 
             if (isSelected)
             {
-                // 06.3：从当前动画进度接续从中心扩张至 100% (150ms, CubicBezier(0.16, 1, 0.3, 1))
-                TransitionSurfaceTo(
-                    targetScale: MotionProfile.NavigationSelectedScale,
-                    targetOpacity: 1f,
-                    durationMs: MotionProfile.NavigationSelectDuration,
-                    isEnterCurve: true);
+                // 新行选中底色立即落位，避免切页时新旧两行底色短时间双亮或滞后于指示条
+                _hovered = false;
+                _pressed = false;
+                _targetScale = MotionProfile.NavigationSelectedScale;
+                _targetOpacity = 1f;
+                _surfaceAux.Settle();
             }
             else
             {
-                // Another item owns selection: clear the old background within 90ms,
-                // even when the pointer has not yet delivered its exit event.
+                // 旧行取消选中时底色同步立即切换清理，不留跨行拖影
                 _hovered = false;
                 _pressed = false;
-                TransitionSurfaceTo(
-                    targetScale: 0f,
-                    targetOpacity: 0f,
-                    durationMs: Math.Min(90, MotionProfile.NavigationDeselectDuration),
-                    isEnterCurve: false);
+                _targetScale = 0f;
+                _targetOpacity = 0f;
+                _surfaceAux.Settle();
             }
         }
 

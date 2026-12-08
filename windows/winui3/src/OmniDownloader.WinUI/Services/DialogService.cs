@@ -40,6 +40,10 @@ public sealed class DialogService : IDisposable
     private static void PrepareDialog(ContentDialog dialog, Window? owner, XamlRoot xamlRoot)
     {
         dialog.XamlRoot = xamlRoot;
+        if (dialog.CornerRadius == default)
+        {
+            dialog.CornerRadius = new CornerRadius(12);
+        }
         if (owner?.Content is FrameworkElement root)
         {
             dialog.RequestedTheme = root.ActualTheme;
@@ -117,17 +121,25 @@ public sealed class DialogService : IDisposable
         string closeText = "取消",
         bool destructive = false)
     {
-        var result = await ShowSerialOnUiAsync(() => new ContentDialog
+        var result = await ShowSerialOnUiAsync(() =>
         {
-            Title = title,
-            Content = new TextBlock
+            var dialog = new ContentDialog
             {
-                Text = message,
-                TextWrapping = TextWrapping.WrapWholeWords
-            },
-            PrimaryButtonText = OmniDownloader.WinUI.Core.Services.LocalizationService.Instance.T(primaryText),
-            CloseButtonText = OmniDownloader.WinUI.Core.Services.LocalizationService.Instance.T(closeText),
-            DefaultButton = destructive ? ContentDialogButton.Close : ContentDialogButton.Primary
+                Title = title,
+                Content = new TextBlock
+                {
+                    Text = message,
+                    TextWrapping = TextWrapping.WrapWholeWords
+                },
+                PrimaryButtonText = OmniDownloader.WinUI.Core.Services.LocalizationService.Instance.T(primaryText),
+                CloseButtonText = OmniDownloader.WinUI.Core.Services.LocalizationService.Instance.T(closeText),
+                DefaultButton = destructive ? ContentDialogButton.Close : ContentDialogButton.Primary
+            };
+            if (destructive)
+            {
+                NativeShellHelper.ApplyDestructiveDialogButtonStyle(dialog, _owner, active: true);
+            }
+            return dialog;
         });
         return result == ContentDialogResult.Primary;
     }

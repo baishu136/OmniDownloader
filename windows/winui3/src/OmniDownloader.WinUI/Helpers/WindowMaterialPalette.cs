@@ -215,12 +215,14 @@ internal static class WindowMaterialPalette
             Brush("ComboBoxForegroundPressed", spec.ButtonForegroundPressed);
             Brush("ComboBoxForegroundDisabled", spec.ButtonForegroundDisabled);
 
-            // A popup belongs to its triggering window. Reuse the already-adapted
-            // control material (including its alpha), never an application-global
-            // solid popup tint that silently discards that window's settings.
-            Brush("ComboBoxDropDownBackground", spec.ComboBoxRest);
-            Brush("MenuFlyoutPresenterBackground", spec.ComboBoxRest);
-            Brush("FlyoutPresenterBackground", spec.ComboBoxRest);
+            // 弹出菜单/下拉面板统一使用提升层 PopupSurface 与克制 1 DIP 边线（ComboBox 按钮关闭态保留 spec.ComboBoxRest），
+            // 兼顾亚克力/液态玻璃下的层级隔离与文本高对比度可读性。
+            Brush("ComboBoxDropDownBackground", spec.PopupSurface);
+            Brush("MenuFlyoutPresenterBackground", spec.PopupSurface);
+            Brush("FlyoutPresenterBackground", spec.PopupSurface);
+            Brush("ComboBoxDropDownBorderBrush", spec.PopupBorder);
+            Brush("MenuFlyoutPresenterBorderBrush", spec.PopupBorder);
+            Brush("FlyoutBorderThemeBrush", spec.PopupBorder);
             Brush("ComboBoxDropDownForeground", spec.TextPrimary);
             Brush("MenuFlyoutPresenterForeground", spec.TextPrimary);
             Brush("FlyoutPresenterForeground", spec.TextPrimary);
@@ -270,13 +272,20 @@ internal static class WindowMaterialPalette
             palette.PopupSurfaces.Add(new WeakReference<FrameworkElement>(surface));
         }
 
-        // Normal popups have no decorative outline or visual scroll rail.
-        // Accessibility mode keeps explicit system boundaries and scroll affordances.
+        // 常规桌面下拉面板保留克制 1 DIP 轮廓细边（与窗口面板边线同色系），高对比度模式下切换为系统前景色。
         var highContrast = GlassEnvironment.HighContrast;
+        var activeKey = palette.State.Dark ? "Default" : "Light";
         if (surface is Border popupBorder)
         {
-            popupBorder.BorderThickness = new Thickness(highContrast ? 1 : 0);
-            popupBorder.BorderBrush = highContrast ? new SolidColorBrush(GlassEnvironment.Foreground) : null;
+            popupBorder.BorderThickness = new Thickness(1);
+            if (highContrast)
+            {
+                popupBorder.BorderBrush = new SolidColorBrush(GlassEnvironment.Foreground);
+            }
+            else if (palette.OwnedBrushes.TryGetValue(activeKey + "/ComboBoxDropDownBorderBrush", out var popupBorderBrush))
+            {
+                popupBorder.BorderBrush = popupBorderBrush;
+            }
             if (popupBorder.Child is ScrollViewer scroll)
             {
                 scroll.VerticalScrollBarVisibility = highContrast ? ScrollBarVisibility.Auto : ScrollBarVisibility.Hidden;
@@ -311,7 +320,6 @@ internal static class WindowMaterialPalette
                 if (!theme.Keys.Contains(key) || !ReferenceEquals(theme[key], brush)) theme[key] = brush;
             }
         }
-        var activeKey = palette.State.Dark ? "Default" : "Light";
         if (palette.OwnedBrushes.TryGetValue(activeKey + "/ComboBoxDropDownBackground", out var background)) Assign(background);
 
         void Assign(Brush brush)

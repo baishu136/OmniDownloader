@@ -166,8 +166,8 @@
             <CornerRadius x:Key="OmniInnerCardCornerRadius">6</CornerRadius>
             <CornerRadius x:Key="OmniControlCornerRadius">6</CornerRadius>
             <CornerRadius x:Key="OmniOverlayCornerRadius">8</CornerRadius>
-            <CornerRadius x:Key="OmniMenuContainerCornerRadius">18</CornerRadius>
-            <CornerRadius x:Key="OmniMenuItemCornerRadius">12</CornerRadius>
+            <CornerRadius x:Key="OmniMenuContainerCornerRadius">10</CornerRadius>
+            <CornerRadius x:Key="OmniMenuItemCornerRadius">6</CornerRadius>
             <CornerRadius x:Key="OmniTagCornerRadius">4</CornerRadius>
             <x:Double x:Key="OmniControlMinHeight">32</x:Double>
             <x:Double x:Key="OmniPrimaryButtonMinHeight">36</x:Double>
@@ -841,7 +841,7 @@
                                 <FontIcon x:Name="DropDownGlyph" MinHeight="{ThemeResource ComboBoxMinHeight}" Grid.Row="1" Grid.Column="1" IsHitTestVisible="False" Margin="0,0,14,0" Foreground="{ThemeResource ComboBoxDropDownGlyphForeground}" HorizontalAlignment="Right" VerticalAlignment="Center" AutomationProperties.AccessibilityView="Raw" FontFamily="{ThemeResource SymbolThemeFontFamily}" FontSize="11" Glyph="&#xE70D;" />
                                 <ContentPresenter x:Name="DescriptionPresenter" Grid.Row="2" Grid.Column="0" Grid.ColumnSpan="2" Foreground="{ThemeResource SystemControlDescriptionTextForegroundBrush}" Content="{TemplateBinding Description}" x:Load="False" />
                                 <Popup x:Name="Popup">
-                                    <Border x:Name="PopupBorder" Background="{ThemeResource ComboBoxDropDownBackground}" BackgroundSizing="InnerBorderEdge" BorderThickness="0" Padding="8" HorizontalAlignment="Stretch" CornerRadius="{StaticResource OmniMenuContainerCornerRadius}">
+                                    <Border x:Name="PopupBorder" Background="{ThemeResource ComboBoxDropDownBackground}" BorderBrush="{ThemeResource ComboBoxDropDownBorderBrush}" BackgroundSizing="InnerBorderEdge" BorderThickness="1" Padding="4" HorizontalAlignment="Stretch" CornerRadius="{StaticResource OmniMenuContainerCornerRadius}">
                                         <ScrollViewer x:Name="ScrollViewer"
                                             Foreground="{ThemeResource ComboBoxDropDownForeground}"
                                             MinWidth="{Binding RelativeSource={RelativeSource TemplatedParent}, Path=TemplateSettings.DropDownContentMinWidth}"
@@ -869,8 +869,8 @@
 
             <Style TargetType="ComboBoxItem" BasedOn="{StaticResource DefaultComboBoxItemStyle}">
                 <Setter Property="CornerRadius" Value="{StaticResource OmniMenuItemCornerRadius}" />
-                <Setter Property="Padding" Value="12,8" />
-                <Setter Property="MinHeight" Value="40" />
+                <Setter Property="Padding" Value="10,6" />
+                <Setter Property="MinHeight" Value="34" />
                 <Setter Property="Template">
                     <Setter.Value>
                         <ControlTemplate TargetType="ComboBoxItem">
@@ -998,8 +998,8 @@
             </Style>
             <Style TargetType="MenuFlyoutPresenter" BasedOn="{StaticResource DefaultMenuFlyoutPresenterStyle}">
                 <Setter Property="CornerRadius" Value="{StaticResource OmniMenuContainerCornerRadius}" />
-                <Setter Property="BorderThickness" Value="0" />
-                <Setter Property="Padding" Value="8" />
+                <Setter Property="BorderThickness" Value="1" />
+                <Setter Property="Padding" Value="4" />
                 <Setter Property="MinWidth" Value="208" />
                 <Setter Property="MaxHeight" Value="480" />
                 <Setter Property="Template">
@@ -1026,8 +1026,8 @@
             </Style>
             <Style TargetType="MenuFlyoutItem" BasedOn="{StaticResource DefaultMenuFlyoutItemStyle}">
                 <Setter Property="CornerRadius" Value="{StaticResource OmniMenuItemCornerRadius}" />
-                <Setter Property="Padding" Value="12,8" />
-                <Setter Property="MinHeight" Value="44" />
+                <Setter Property="Padding" Value="10,6" />
+                <Setter Property="MinHeight" Value="36" />
                 <Setter Property="Template">
                     <Setter.Value>
                         <ControlTemplate TargetType="MenuFlyoutItem">
@@ -1473,6 +1473,10 @@
                         </ControlTemplate>
                     </Setter.Value>
                 </Setter>
+            </Style>
+
+            <Style TargetType="ContentDialog" BasedOn="{StaticResource DefaultContentDialogStyle}">
+                <Setter Property="CornerRadius" Value="12" />
             </Style>
         </ResourceDictionary>
     </Application.Resources>

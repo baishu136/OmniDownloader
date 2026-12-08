@@ -592,6 +592,104 @@ async def analyze_url(req: AnalyzeRequest):
         raise HTTPException(status_code=400, detail=f"解析媒体资源失败: {str(e)}")
 
 
+class ProbeFormatSizeRequest(BaseModel):
+    url: str
+    format_id: str = Field("", alias="formatId")
+    download_type: str = Field("VIDEO_WITH_AUDIO", alias="downloadType")
+    audio_format: str = Field("mp3", alias="audioFormat")
+    duration_ms: int = Field(0, alias="durationMs")
+    model_config = {"populate_by_name": True}
+
+
+_FORMAT_PROBE_SEMAPHORE = asyncio.Semaphore(2)
+
+
+@app.post("/api/media/probe-size")
+async def probe_selected_format_size(req: ProbeFormatSizeRequest):
+    """按需为当前选中的单一格式做轻量级字节大小探测：低并发上限、短超时、绝不拉取正文与批量预探测。"""
+    from engine.size_helper import probe_remote_content_length, resolve_format_size_fields
+    from engine.bilibili_extractor import BilibiliDirectExtractor
+    from engine.platforms import PlatformEngine
+    from engine.ytdlp_engine import YtDlpEngine
+    from engine.url_sniffer import UrlSniffer
+
+    clean_url = (UrlSniffer.extract_url(req.url) or req.url or "").strip()
+    fmt_id = (req.format_id or "").strip()
+    if not clean_url:
+        return {"formatId": fmt_id, "sizeBytes": None, "sizeSource": "unknown", "audioSizeBytes": None, "audioSizeSource": "unknown"}
+
+    stream_url = ""
+    stream_headers: dict = {}
+    audio_url = ""
+    duration_sec = max(0.0, float(req.duration_ms or 0) / 1000.0)
+
+    # 1. 优先复用平台提取器内存缓存
+    if (cached_plat := PlatformEngine._sources.get(clean_url)):
+        plat_formats = cached_plat.get("formats") or []
+        plat_urls = cached_plat.get("urls") or []
+        for idx, opt in enumerate(plat_formats):
+            if str(opt.format_id) == fmt_id and idx < len(plat_urls):
+                stream_url = plat_urls[idx]
+                break
+        if not stream_url and plat_urls and not fmt_id:
+            stream_url = plat_urls[0]
+
+    # 2. B站 DASH 缓存源
+    if not stream_url:
+        with BilibiliDirectExtractor._cookie_lock:
+            bili_src = BilibiliDirectExtractor._probe_sources.get(clean_url)
+        if bili_src:
+            stream_headers = dict(bili_src.get("headers") or {})
+            stream_url = (bili_src.get("video") or {}).get(fmt_id, "")
+            audio_map = bili_src.get("audio") or {}
+            if audio_map:
+                audio_url = next(iter(audio_map.values()), "")
+
+    # 3. yt-dlp 内存缓存源
+    if not stream_url:
+        site = UrlSniffer.identify_site(clean_url)
+        cache_key = YtDlpEngine._key(clean_url, site)
+        with YtDlpEngine._lock:
+            cached_ydl = YtDlpEngine._cache.get(cache_key)
+        if cached_ydl and isinstance(cached_ydl[1], dict):
+            info = cached_ydl[1]
+            stream_headers = dict(info.get("http_headers") or {})
+            if not duration_sec:
+                duration_sec = float(info.get("duration") or 0)
+            for f in info.get("formats") or []:
+                if str(f.get("format_id", "")) == fmt_id:
+                    exact = f.get("filesize") or f.get("filesize_approx")
+                    if exact:
+                        sz_b, sz_s, _ = resolve_format_size_fields(exact_bytes=f.get("filesize"), approx_bytes=f.get("filesize_approx"))
+                        return {"formatId": fmt_id, "sizeBytes": sz_b, "sizeSource": sz_s, "audioSizeBytes": None, "audioSizeSource": "unknown"}
+                    stream_url = f.get("url") or ""
+                    break
+
+    # 4. 直链型 formatId（抖音/快手/小红书/TikTok 等直链提取结果）
+    if not stream_url and (fmt_id.startswith("http://") or fmt_id.startswith("https://")):
+        stream_url = fmt_id
+
+    if not stream_url:
+        return {"formatId": fmt_id, "sizeBytes": None, "sizeSource": "unknown", "audioSizeBytes": None, "audioSizeSource": "unknown"}
+
+    async with _FORMAT_PROBE_SEMAPHORE:
+        v_bytes, v_src = await asyncio.to_thread(
+            probe_remote_content_length, stream_url, stream_headers, 3.5, fmt_id
+        )
+        a_bytes, a_src = (None, "unknown")
+        if audio_url and req.download_type == "VIDEO_WITH_AUDIO":
+            a_bytes, a_src = await asyncio.to_thread(
+                probe_remote_content_length, audio_url, stream_headers, 3.0, "audio"
+            )
+    return {
+        "formatId": fmt_id,
+        "sizeBytes": v_bytes,
+        "sizeSource": v_src,
+        "audioSizeBytes": a_bytes,
+        "audioSizeSource": a_src,
+    }
+
+
 @app.post("/api/download")
 async def create_download_tasks(req: BatchCreateTaskRequest):
     """批量提交下载任务（支持单集与合集多选）"""

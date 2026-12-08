@@ -46,7 +46,14 @@ public sealed partial class RulesPage : Page
             try { Bindings.Update(); } catch { }
         }
         SyncCombosFromVm();
-        _ = Vm.LoadOverviewIfStaleAsync();
+        var epoch = AppServices.Current.MainVm.RouteEpoch;
+        DispatcherQueue?.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Normal, () =>
+        {
+            if (IsLoaded && AppServices.Current.MainVm.IsRouteCurrent(epoch, "rules"))
+            {
+                _ = Vm.LoadOverviewIfStaleAsync();
+            }
+        });
     }
 
     private void RulesPage_Unloaded(object sender, RoutedEventArgs e)

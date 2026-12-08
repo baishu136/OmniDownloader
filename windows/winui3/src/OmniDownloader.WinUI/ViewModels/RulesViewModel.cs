@@ -314,12 +314,17 @@ public sealed partial class RulesViewModel : ObservableObject
         }
         try
         {
+            var routeEpoch = _main.RouteEpoch;
+            var capturedNavKey = _main.SelectedNavKey;
             if (!force)
             {
                 var ageMs = (DateTime.UtcNow.Ticks - Volatile.Read(ref _lastOverviewUtcTicks)) / TimeSpan.TicksPerMillisecond;
                 if (_lastOverviewUtcTicks > 0 && ageMs >= 0 && ageMs < 2500) return;
             }
-            _main.RunOnUi(() => IsLoading = true);
+            _main.RunOnUi(() =>
+            {
+                if (_main.IsRouteCurrent(routeEpoch, "rules")) IsLoading = true;
+            });
             var ov = await _services.ApiClient.GetRulesOverviewAsync().ConfigureAwait(false);
             var audits = await _services.ApiClient.GetRuleAuditLogsAsync(100).ConfigureAwait(false);
             var rulesSig = BuildRulesSignature(ov.Rules);
@@ -344,6 +349,26 @@ public sealed partial class RulesViewModel : ObservableObject
                 }
 
                 DedupCount = ov.DedupSummary.TotalCount;
+                OnPropertyChanged(nameof(ClipboardStatusSummary));
+                RaisePolicyChanged();
+
+                // 若当前已切离规则页（且发起时就在规则页），仅更新后台计数/徽标，不重建隐藏页面的 Repeater 集合；下次返回再实时对齐
+                var stillOnRules = string.Equals(_main.SelectedNavKey, "rules", StringComparison.Ordinal) &&
+                                   (_main.RouteEpoch == routeEpoch || !string.Equals(capturedNavKey, "rules", StringComparison.Ordinal));
+                if (!stillOnRules)
+                {
+                    if (!string.Equals(_pendingSignature, pendingSig, StringComparison.Ordinal))
+                    {
+                        _pendingSignature = pendingSig;
+                        PendingConfirmations.Clear();
+                        foreach (var p in ov.PendingConfirmations) PendingConfirmations.Add(p);
+                        OnPropertyChanged(nameof(PendingConfirmCount));
+                        OnPropertyChanged(nameof(PendingConfirmBadgeVisibility));
+                        OnPropertyChanged(nameof(HasPendingConfirmations));
+                    }
+                    Volatile.Write(ref _lastOverviewUtcTicks, 0);
+                    return;
+                }
 
                 if (!string.Equals(_rulesSignature, rulesSig, StringComparison.Ordinal))
                 {
@@ -386,10 +411,8 @@ public sealed partial class RulesViewModel : ObservableObject
                 }
 
                 RebuildQuickChoicesIfChanged();
-                OnPropertyChanged(nameof(ClipboardStatusSummary));
-                RaisePolicyChanged();
+                Volatile.Write(ref _lastOverviewUtcTicks, DateTime.UtcNow.Ticks);
             });
-            Volatile.Write(ref _lastOverviewUtcTicks, DateTime.UtcNow.Ticks);
         }
         catch (Exception ex)
         {

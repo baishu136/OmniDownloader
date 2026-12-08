@@ -16,6 +16,42 @@ public sealed class AnalyzeRequest
 /// <summary>
 /// 统一分析入口 /api/media/analyze 返回包
 /// </summary>
+public sealed class ProbeFormatSizeRequest
+{
+    [JsonPropertyName("url")]
+    public string Url { get; set; } = string.Empty;
+
+    [JsonPropertyName("formatId")]
+    public string FormatId { get; set; } = string.Empty;
+
+    [JsonPropertyName("downloadType")]
+    public string DownloadType { get; set; } = "VIDEO_WITH_AUDIO";
+
+    [JsonPropertyName("audioFormat")]
+    public string AudioFormat { get; set; } = "mp3";
+
+    [JsonPropertyName("durationMs")]
+    public long DurationMs { get; set; }
+}
+
+public sealed class ProbeFormatSizeResponse
+{
+    [JsonPropertyName("formatId")]
+    public string FormatId { get; set; } = string.Empty;
+
+    [JsonPropertyName("sizeBytes")]
+    public long? SizeBytes { get; set; }
+
+    [JsonPropertyName("sizeSource")]
+    public string SizeSource { get; set; } = "unknown";
+
+    [JsonPropertyName("audioSizeBytes")]
+    public long? AudioSizeBytes { get; set; }
+
+    [JsonPropertyName("audioSizeSource")]
+    public string AudioSizeSource { get; set; } = "unknown";
+}
+
 public sealed class MediaAnalyzeEnvelope
 {
     [JsonPropertyName("kind")]
@@ -78,6 +114,18 @@ public sealed class FormatOption
     [JsonPropertyName("approximateSize")]
     public string ApproximateSize { get; set; } = string.Empty;
 
+    [JsonPropertyName("sizeBytes")]
+    public long? SizeBytes { get; set; }
+
+    [JsonPropertyName("sizeSource")]
+    public string SizeSource { get; set; } = "unknown";
+
+    [JsonPropertyName("audioSizeBytes")]
+    public long? AudioSizeBytes { get; set; }
+
+    [JsonPropertyName("audioSizeSource")]
+    public string AudioSizeSource { get; set; } = "unknown";
+
     [JsonPropertyName("isVideoOnly")]
     public bool IsVideoOnly { get; set; }
 
@@ -121,13 +169,15 @@ public sealed class FormatOption
             var codecTag = FormatCodecTag(VCodec);
             if (!string.IsNullOrEmpty(codecTag)) extra.Add(codecTag);
 
-            var tail = !string.IsNullOrWhiteSpace(ApproximateSize)
-                ? ApproximateSize
-                : (!string.IsNullOrWhiteSpace(Note)
-                    ? Note
-                    : (VideoBitrateKbps >= 1000
-                        ? $"{VideoBitrateKbps / 1000.0:0.0} Mbps"
-                        : (VideoBitrateKbps > 0 ? $"{VideoBitrateKbps:0} kbps" : "自动体积")));
+            var tail = SizeBytes is > 0
+                ? FormatByteSizeDisplay(SizeBytes, SizeSource)
+                : (!string.IsNullOrWhiteSpace(ApproximateSize)
+                    ? ApproximateSize
+                    : (!string.IsNullOrWhiteSpace(Note)
+                        ? Note
+                        : (VideoBitrateKbps >= 1000
+                            ? $"{VideoBitrateKbps / 1000.0:0.0} Mbps"
+                            : (VideoBitrateKbps > 0 ? $"{VideoBitrateKbps:0} kbps" : "未知"))));
 
             var extraText = extra.Count > 0 ? $" · {string.Join(" · ", extra)}" : string.Empty;
             return $"{dims} · {extText}{extraText} · {tail}";
@@ -294,42 +344,77 @@ public sealed class FormatOption
     /// 去重高光角标的紧凑格式摘要：避免右上角已展示 HDR / >=100FPS 徽章时在正文行重复出现
     /// </summary>
     [JsonIgnore]
-    public string TileCompactFormatText
-    {
-        get
-        {
-            var badges = GetPremiumBadges();
-            var hasFpsBadge = badges.Any(b => b.EndsWith("FPS", StringComparison.OrdinalIgnoreCase));
-            var hasHdrBadge = badges.Any(b => b.Contains("HDR", StringComparison.OrdinalIgnoreCase)
-                                           || b.Contains("HLG", StringComparison.OrdinalIgnoreCase)
-                                           || b.Contains("Dolby", StringComparison.OrdinalIgnoreCase));
+    public string DisplayCodecTag => FormatCodecTag(VCodec);
 
-            var parts = new List<string> { string.IsNullOrWhiteSpace(Ext) ? "MP4" : Ext.ToUpperInvariant() };
+    [JsonIgnore]
+    public string DisplayCodecBadgeTag => OmniDomainLogic.NormalizeCodecPreferenceKey(VCodec) switch
+    {
+        "avc" => "AVC",
+        "hev" => "HEVC",
+        "av01" => "AV1",
+        "vp9" => "VP9",
+        _ => FormatCodecTag(VCodec)
+    };
+
+    [JsonIgnore]
+    public string TileCompactFormatText => BuildCompactFormatText(includeCodec: true);
+
+    public string BuildCompactFormatText(bool includeCodec)
+    {
+        var badges = GetPremiumBadges();
+        var hasFpsBadge = badges.Any(b => b.EndsWith("FPS", StringComparison.OrdinalIgnoreCase));
+        var hasHdrBadge = badges.Any(b => b.Contains("HDR", StringComparison.OrdinalIgnoreCase)
+                                       || b.Contains("HLG", StringComparison.OrdinalIgnoreCase)
+                                       || b.Contains("Dolby", StringComparison.OrdinalIgnoreCase));
+
+        var parts = new List<string> { string.IsNullOrWhiteSpace(Ext) ? "MP4" : Ext.ToUpperInvariant() };
+        if (includeCodec)
+        {
             var codecTag = FormatCodecTag(VCodec);
             if (!string.IsNullOrEmpty(codecTag)) parts.Add(codecTag);
-            if (Fps >= 50 && !hasFpsBadge) parts.Add($"{Fps}fps");
-            if (!hasHdrBadge && !string.IsNullOrWhiteSpace(DynamicRange) && !DynamicRange.Equals("SDR", StringComparison.OrdinalIgnoreCase))
-            {
-                parts.Add(DynamicRange.ToUpperInvariant());
-            }
-            return string.Join(" · ", parts);
         }
+        if (Fps >= 50 && !hasFpsBadge) parts.Add($"{Fps}fps");
+        if (!hasHdrBadge && !string.IsNullOrWhiteSpace(DynamicRange) && !DynamicRange.Equals("SDR", StringComparison.OrdinalIgnoreCase))
+        {
+            parts.Add(DynamicRange.ToUpperInvariant());
+        }
+        return string.Join(" · ", parts);
     }
 
     /// <summary>
-    /// 方格卡片体积或码率摘要（缺省时显示自动体积）
+    /// 方格卡片体积或码率摘要（精确/估算/未知）
     /// </summary>
     [JsonIgnore]
     public string TileSizeText
     {
         get
         {
+            if (SizeBytes is > 0) return FormatByteSizeDisplay(SizeBytes, SizeSource);
             if (!string.IsNullOrWhiteSpace(ApproximateSize)) return ApproximateSize;
             if (VideoBitrateKbps >= 1000) return $"{VideoBitrateKbps / 1000.0:0.0} Mbps";
             if (VideoBitrateKbps > 0) return $"{VideoBitrateKbps:0} kbps";
             if (!string.IsNullOrWhiteSpace(Note) && string.IsNullOrEmpty(FormatCodecTag(VCodec))) return Note;
-            return "自动体积";
+            return "未知";
         }
+    }
+
+    public static (bool IsApprox, string BodyText) FormatByteSizeParts(long? bytes, string? source)
+    {
+        if (bytes is not > 0) return (false, string.Empty);
+        var v = bytes.Value;
+        var text = v >= 1073741824L
+            ? $"{v / 1073741824.0:0.00} GB"
+            : (v >= 1048576L
+                ? $"{v / 1048576.0:0.0} MB"
+                : (v >= 1024L ? $"{Math.Round(v / 1024.0):0} KB" : $"{v} B"));
+        return (string.Equals(source, "approx", StringComparison.OrdinalIgnoreCase), text);
+    }
+
+    public static string FormatByteSizeDisplay(long? bytes, string? source)
+    {
+        var (isApprox, body) = FormatByteSizeParts(bytes, source);
+        if (string.IsNullOrEmpty(body)) return "未知";
+        return isApprox ? $"约 {body}" : body;
     }
 
     private static string FormatCodecTag(string? vcodec)
@@ -932,6 +1017,40 @@ public enum MediaViewKind
 }
 
 /// <summary>
+/// 任务卡片缩略图占位类型（仅未知类型留用通用占位）。
+/// </summary>
+public enum ThumbnailPlaceholderKind
+{
+    Video,
+    Audio,
+    Image,
+    Generic
+}
+
+/// <summary>
+/// 任务卡片上的直接交互区域分类。
+/// </summary>
+public enum TaskCardSurfaceZone
+{
+    SingleHeaderOrCover,
+    CollectionCover,
+    CollectionSummary,
+    EpisodeRow
+}
+
+/// <summary>
+/// 点击任务卡表面区域后解析出的唯一意图。
+/// </summary>
+public enum TaskCardClickAction
+{
+    None,
+    ToggleMultiSelect,
+    OpenMedia,
+    OpenCollectionFirstPlayable,
+    ToggleCollectionExpand
+}
+
+/// <summary>
 /// 引擎组件诊断信息，对应 /api/engine/diagnostics
 /// </summary>
 public sealed class GpuAdapterInfo
@@ -1360,14 +1479,243 @@ public static class OmniDomainLogic
                 var w = selectedFormat.Width;
                 var h = selectedFormat.Height;
                 selection.MaxHeight = w > 0 && h > 0 ? Math.Min(w, h) : Math.Max(w, h);
+                ApplySelectedFormatIntent(selection, selectedFormat);
             }
             else
             {
                 selection.MaxHeight = 0;
             }
         }
+        else if (policyKey == "EXACT_FORMAT" && selectedFormat is not null)
+        {
+            ApplySelectedFormatIntent(selection, selectedFormat);
+        }
 
         return selection;
+    }
+
+    public static string NormalizeCodecPreferenceKey(string? vcodec)
+    {
+        if (string.IsNullOrWhiteSpace(vcodec)) return "auto";
+        var lower = vcodec.ToLowerInvariant();
+        if (lower.StartsWith("avc") || lower.Contains("h264")) return "avc";
+        if (lower.StartsWith("hev") || lower.StartsWith("hvc") || lower.Contains("h265")) return "hev";
+        if (lower.StartsWith("av01") || lower == "av1") return "av01";
+        if (lower.StartsWith("vp09") || lower.StartsWith("vp9")) return "vp9";
+        return "auto";
+    }
+
+    private static void ApplySelectedFormatIntent(QualitySelection selection, FormatOption fmt)
+    {
+        if (string.Equals(selection.CodecPreference, "auto", StringComparison.OrdinalIgnoreCase))
+        {
+            var codecKey = NormalizeCodecPreferenceKey(fmt.VCodec);
+            if (codecKey != "auto") selection.CodecPreference = codecKey;
+        }
+        if (selection.TargetFps <= 0 && fmt.Fps >= 50)
+        {
+            selection.TargetFps = fmt.Fps;
+        }
+        if (string.Equals(selection.DynamicRangePreference, "auto", StringComparison.OrdinalIgnoreCase) &&
+            !string.IsNullOrWhiteSpace(fmt.DynamicRange))
+        {
+            selection.DynamicRangePreference = fmt.DynamicRange.Contains("HDR", StringComparison.OrdinalIgnoreCase)
+                || fmt.DynamicRange.Contains("HLG", StringComparison.OrdinalIgnoreCase)
+                || fmt.DynamicRange.Contains("Dolby", StringComparison.OrdinalIgnoreCase)
+                ? "HDR" : "SDR";
+        }
+    }
+
+    /// <summary>
+    /// 在分集/多视频列表中按 FormatId 或同分辨率+编码精准匹配当前选中规格。
+    /// </summary>
+    public static FormatOption? MatchFormatForEpisode(VideoMetadata episode, FormatOption? selected)
+    {
+        var formats = episode.AvailableVideoFormats;
+        if (formats.Count == 0) return null;
+        if (selected is null) return formats[0];
+
+        var exact = formats.FirstOrDefault(f => string.Equals(f.FormatId, selected.FormatId, StringComparison.Ordinal));
+        if (exact is not null) return exact;
+
+        var selCodec = NormalizeCodecPreferenceKey(selected.VCodec);
+        var byDimAndCodec = formats.FirstOrDefault(f =>
+            f.Width == selected.Width && f.Height == selected.Height &&
+            (selCodec == "auto" || string.Equals(NormalizeCodecPreferenceKey(f.VCodec), selCodec, StringComparison.Ordinal)));
+        if (byDimAndCodec is not null) return byDimAndCodec;
+
+        var byDim = formats.FirstOrDefault(f => f.Width == selected.Width && f.Height == selected.Height);
+        return byDim ?? formats.FirstOrDefault(f => f.ResolutionLabel == selected.ResolutionLabel) ?? formats[0];
+    }
+
+    public sealed record DownloadSizeEstimate(long? TotalBytes, string Source, int KnownCount, int TotalCount);
+
+    /// <summary>
+    /// 计算当前选中单集或合集方案（含视频、匹配音轨或纯音频）的预期下载字节大小。
+    /// </summary>
+    public static DownloadSizeEstimate ComputeSelectedDownloadSize(
+        VideoMetadata currentMedia,
+        VideoMetadata rootMetadata,
+        string downloadType,
+        FormatOption? selectedVideoFormat,
+        string audioFormat,
+        bool isCollectionMode,
+        IReadOnlyList<int>? selectedIndices)
+    {
+        if (string.Equals(downloadType, "GIF", StringComparison.OrdinalIgnoreCase))
+        {
+            return new DownloadSizeEstimate(null, "unknown", 0, 1);
+        }
+
+        if (isCollectionMode && rootMetadata.MultiMediaList.Count > 1)
+        {
+            var indices = selectedIndices ?? Array.Empty<int>();
+            if (indices.Count == 0) return new DownloadSizeEstimate(null, "empty", 0, 0);
+
+            long sum = 0;
+            var known = 0;
+            var allExact = true;
+            foreach (var idx in indices)
+            {
+                if (idx < 0 || idx >= rootMetadata.MultiMediaList.Count) continue;
+                var ep = rootMetadata.MultiMediaList[idx];
+                var epFmt = MatchFormatForEpisode(ep, selectedVideoFormat);
+                var single = ComputeSingleMediaSize(ep, downloadType, epFmt, audioFormat);
+                if (single.TotalBytes is > 0)
+                {
+                    sum += single.TotalBytes.Value;
+                    known++;
+                    if (!string.Equals(single.Source, "exact", StringComparison.OrdinalIgnoreCase))
+                    {
+                        allExact = false;
+                    }
+                }
+                else
+                {
+                    allExact = false;
+                }
+            }
+            if (known == 0) return new DownloadSizeEstimate(null, "unknown", 0, indices.Count);
+            return new DownloadSizeEstimate(sum, allExact && known == indices.Count ? "exact" : "approx", known, indices.Count);
+        }
+
+        return ComputeSingleMediaSize(currentMedia, downloadType, selectedVideoFormat, audioFormat);
+    }
+
+    private static DownloadSizeEstimate ComputeSingleMediaSize(
+        VideoMetadata media,
+        string downloadType,
+        FormatOption? fmt,
+        string audioFormat)
+    {
+        if (string.Equals(downloadType, "AUDIO_ONLY", StringComparison.OrdinalIgnoreCase))
+        {
+            var extTarget = (audioFormat ?? "mp3").Trim().ToLowerInvariant();
+            if (extTarget == "flac")
+            {
+                var flacSrc = media.AvailableAudioFormats.FirstOrDefault(a =>
+                    string.Equals(a.Ext, "flac", StringComparison.OrdinalIgnoreCase) && a.SizeBytes is > 0);
+                return flacSrc is not null
+                    ? new DownloadSizeEstimate(flacSrc.SizeBytes, flacSrc.SizeSource, 1, 1)
+                    : new DownloadSizeEstimate(null, "unknown", 0, 1);
+            }
+
+            var matchedAudio = media.AvailableAudioFormats.FirstOrDefault(a =>
+                string.Equals(a.Ext, extTarget, StringComparison.OrdinalIgnoreCase) && a.SizeBytes is > 0)
+                ?? media.AvailableAudioFormats.FirstOrDefault(a => a.SizeBytes is > 0);
+
+            if (extTarget == "mp3" && media.ExpectedDurationMs > 0)
+            {
+                var estMp3 = (long)Math.Round(320_000.0 * (media.ExpectedDurationMs / 1000.0) / 8.0);
+                return estMp3 > 0 ? new DownloadSizeEstimate(estMp3, "approx", 1, 1) : new DownloadSizeEstimate(null, "unknown", 0, 1);
+            }
+            if (matchedAudio is { SizeBytes: > 0 })
+            {
+                var sameCodec = string.Equals(matchedAudio.Ext, extTarget, StringComparison.OrdinalIgnoreCase);
+                return new DownloadSizeEstimate(matchedAudio.SizeBytes, sameCodec ? matchedAudio.SizeSource : "approx", 1, 1);
+            }
+            if (fmt is { AudioSizeBytes: > 0 })
+            {
+                return new DownloadSizeEstimate(fmt.AudioSizeBytes, "approx", 1, 1);
+            }
+            return new DownloadSizeEstimate(null, "unknown", 0, 1);
+        }
+
+        if (fmt is null) return new DownloadSizeEstimate(null, "unknown", 0, 1);
+
+        var videoBytes = fmt.SizeBytes;
+        var videoSource = fmt.SizeSource;
+        if (videoBytes is not > 0 && fmt.VideoBitrateKbps > 0 && media.ExpectedDurationMs > 0)
+        {
+            videoBytes = (long)Math.Round(fmt.VideoBitrateKbps * 1000.0 * (media.ExpectedDurationMs / 1000.0) / 8.0);
+            videoSource = "approx";
+        }
+        if (videoBytes is not > 0 && TryParseDisplaySizeBytes(fmt.ApproximateSize, out var parsedVideoBytes))
+        {
+            videoBytes = parsedVideoBytes;
+            videoSource = "approx";
+        }
+        if (videoBytes is not > 0) return new DownloadSizeEstimate(null, "unknown", 0, 1);
+
+        if (string.Equals(downloadType, "VIDEO_WITH_AUDIO", StringComparison.OrdinalIgnoreCase) && fmt.IsVideoOnly)
+        {
+            var audioBytes = fmt.AudioSizeBytes
+                ?? media.AvailableAudioFormats.FirstOrDefault(a => a.SizeBytes is > 0)?.SizeBytes;
+            var audioSource = fmt.AudioSizeBytes is > 0
+                ? fmt.AudioSizeSource
+                : media.AvailableAudioFormats.FirstOrDefault(a => a.SizeBytes is > 0)?.SizeSource ?? "unknown";
+            if (audioBytes is > 0)
+            {
+                var combinedExact = string.Equals(videoSource, "exact", StringComparison.OrdinalIgnoreCase)
+                    && string.Equals(audioSource, "exact", StringComparison.OrdinalIgnoreCase);
+                return new DownloadSizeEstimate(videoBytes.Value + audioBytes.Value, combinedExact ? "exact" : "approx", 1, 1);
+            }
+            return new DownloadSizeEstimate(videoBytes, "approx", 1, 1);
+        }
+
+        return new DownloadSizeEstimate(videoBytes, videoSource, 1, 1);
+    }
+
+    /// <summary>解析形如 "256 MB" / "约 1.24 GB" / "450 KB" 的展示体积文本为估算字节数，兜底用于未提供 SizeBytes 的旧元数据。</summary>
+    public static bool TryParseDisplaySizeBytes(string? raw, out long bytes)
+    {
+        bytes = 0;
+        if (string.IsNullOrWhiteSpace(raw)) return false;
+        var span = raw.Trim();
+        if (span.StartsWith("约", StringComparison.Ordinal)) span = span[1..].Trim();
+        if (span.StartsWith("~", StringComparison.Ordinal)) span = span[1..].Trim();
+
+        var splitIdx = -1;
+        for (var i = 0; i < span.Length; i++)
+        {
+            var ch = span[i];
+            if ((ch >= '0' && ch <= '9') || ch == '.') splitIdx = i;
+            else break;
+        }
+        if (splitIdx < 0) return false;
+
+        if (!double.TryParse(
+                span[..(splitIdx + 1)],
+                System.Globalization.NumberStyles.Float,
+                System.Globalization.CultureInfo.InvariantCulture,
+                out var val) || val <= 0)
+        {
+            return false;
+        }
+
+        var unit = span[(splitIdx + 1)..].Trim().ToUpperInvariant();
+        double mult = unit switch
+        {
+            "TB" or "TIB" => 1099511627776.0,
+            "GB" or "GIB" => 1073741824.0,
+            "MB" or "MIB" => 1048576.0,
+            "KB" or "KIB" => 1024.0,
+            "B" or "BYTES" => 1.0,
+            _ => 0.0
+        };
+        if (mult <= 0.0) return false;
+        bytes = (long)Math.Round(val * mult);
+        return bytes > 0;
     }
 
     /// <summary>
@@ -1540,6 +1888,94 @@ public static class OmniDomainLogic
         MediaViewKind.Audio => "ms-appx:///Assets/Icons/play_audio.png",
         _ => "ms-appx:///Assets/Icons/play_video.png"
     };
+
+    /// <summary>
+    /// 根据任务下载类型及真实文件扩展名区分视频、音频、图片占位类型；仅无法识别的未知类型返回 Generic。
+    /// </summary>
+    public static ThumbnailPlaceholderKind ResolveThumbnailPlaceholderKind(DownloadTask? task)
+    {
+        if (task is null) return ThumbnailPlaceholderKind.Generic;
+
+        var ext = Path.GetExtension(task.LocalFilePath ?? string.Empty);
+        if (!string.IsNullOrEmpty(ext))
+        {
+            if (SupportedVideoExtensions.Contains(ext)) return ThumbnailPlaceholderKind.Video;
+            if (SupportedAudioExtensions.Contains(ext)) return ThumbnailPlaceholderKind.Audio;
+            if (SupportedImageExtensions.Contains(ext) || string.Equals(ext, ".zip", StringComparison.OrdinalIgnoreCase))
+                return ThumbnailPlaceholderKind.Image;
+        }
+
+        return (task.DownloadType ?? string.Empty).Trim().ToUpperInvariant() switch
+        {
+            "VIDEO_WITH_AUDIO" or "VIDEO_ONLY" => ThumbnailPlaceholderKind.Video,
+            "AUDIO_ONLY" => ThumbnailPlaceholderKind.Audio,
+            "IMAGE" or "IMAGE_ZIP" or "GIF" or "COVER" => ThumbnailPlaceholderKind.Image,
+            _ => ThumbnailPlaceholderKind.Generic
+        };
+    }
+
+    /// <summary>
+    /// 为单任务或合集任务返回语义明确的缩略图占位 Segoe Fluent 字形（混合合集或未知类型回退通用合集/媒体字形）。
+    /// </summary>
+    public static string TaskThumbnailPlaceholderGlyph(
+        DownloadTask? primary,
+        bool isCollection = false,
+        IReadOnlyList<DownloadTask>? collectionItems = null)
+    {
+        var kind = ResolveThumbnailPlaceholderKind(primary);
+        if (isCollection && collectionItems is { Count: > 1 })
+        {
+            var first = ResolveThumbnailPlaceholderKind(collectionItems[0]);
+            var allSame = first != ThumbnailPlaceholderKind.Generic;
+            if (allSame)
+            {
+                for (var i = 1; i < collectionItems.Count; i++)
+                {
+                    if (ResolveThumbnailPlaceholderKind(collectionItems[i]) != first)
+                    {
+                        allSame = false;
+                        break;
+                    }
+                }
+            }
+            kind = allSame ? first : ThumbnailPlaceholderKind.Generic;
+        }
+
+        return kind switch
+        {
+            ThumbnailPlaceholderKind.Video => "\uE714",
+            ThumbnailPlaceholderKind.Audio => "\uE8D6",
+            ThumbnailPlaceholderKind.Image => "\uEB9F",
+            _ => isCollection ? "\uE8FD" : "\uE8B2"
+        };
+    }
+
+    /// <summary>
+    /// 解析点击任务卡片头部、封面、摘要或子集行时的动作：多选模式下只切换选择并跳过不支持项。
+    /// </summary>
+    public static TaskCardClickAction ResolveTaskCardClickAction(
+        TaskCardSurfaceZone zone,
+        bool isMultiSelectMode,
+        bool canCopyOrDrag,
+        bool isCompleted,
+        bool collectionHasCompleted)
+    {
+        if (isMultiSelectMode)
+        {
+            return canCopyOrDrag ? TaskCardClickAction.ToggleMultiSelect : TaskCardClickAction.None;
+        }
+
+        return zone switch
+        {
+            TaskCardSurfaceZone.SingleHeaderOrCover => isCompleted ? TaskCardClickAction.OpenMedia : TaskCardClickAction.None,
+            TaskCardSurfaceZone.CollectionCover => collectionHasCompleted
+                ? TaskCardClickAction.OpenCollectionFirstPlayable
+                : TaskCardClickAction.ToggleCollectionExpand,
+            TaskCardSurfaceZone.CollectionSummary => TaskCardClickAction.ToggleCollectionExpand,
+            TaskCardSurfaceZone.EpisodeRow => isCompleted ? TaskCardClickAction.OpenMedia : TaskCardClickAction.None,
+            _ => TaskCardClickAction.None
+        };
+    }
 
     /// <summary>
     /// 安全读取图集 ZIP 中的图片条目清单并按自然数字顺序排列

@@ -318,10 +318,10 @@ public sealed class SemanticCopyIcon : SemanticIconBase
     public SemanticCopyIcon()
     {
         var backSheet = CreateStrokePath(MakeGeometry(MakePolyline(false, false,
-            (5.6, 4.3), (5.6, 3.1), (6.3, 2.3), (12.5, 2.3), (13.3, 3.1), (13.3, 10.2), (12.5, 11.0), (11.1, 11.0))));
+            (5.6, 4.3), (5.6, 3.1), (6.3, 2.3), (12.5, 2.3), (13.3, 3.1), (13.3, 10.2), (12.5, 11.0), (11.1, 11.0))), strokeThickness: 1.5);
 
         var frontSheet = CreateStrokePath(MakeGeometry(MakePolyline(true, false,
-            (2.7, 5.8), (3.5, 5.0), (9.9, 5.0), (10.7, 5.8), (10.7, 12.9), (9.9, 13.7), (3.5, 13.7), (2.7, 12.9))));
+            (2.7, 5.8), (3.5, 5.0), (9.9, 5.0), (10.7, 5.8), (10.7, 12.9), (9.9, 13.7), (3.5, 13.7), (2.7, 12.9))), strokeThickness: 1.5);
 
         var frontLines = CreateStrokePath(MakeGeometry(
             MakeLine(4.5, 8.2, 8.9, 8.2),
@@ -574,6 +574,120 @@ public sealed class SemanticSaveIcon : SemanticIconBase
         ResetMotionVisual(_shutterVisual);
         ResetMotionVisual(_dataBlockVisual);
         ResetMotionVisual(_checkGroupVisual, opacity: 0f);
+        if (_checkClip is not null)
+        {
+            try
+            {
+                _checkClip.StopAnimation("RightInset");
+                _checkClip.RightInset = 16f;
+            }
+            catch { }
+        }
+    }
+}
+
+/// <summary>
+/// 复制文件路径矢量图标（16 DIP 画框 / 1.5 DIP 描边）：文档边框内嵌路径斜杠与光标底线，真实复制成功时呈现克制对勾。
+/// </summary>
+public sealed class SemanticCopyPathIcon : SemanticIconBase
+{
+    private readonly Visual _frameVisual;
+    private readonly Visual _pathGlyphVisual;
+    private readonly Visual _checkVisual;
+    private readonly InsetClip? _checkClip;
+    private long _resultSeq;
+
+    public SemanticCopyPathIcon()
+    {
+        var frame = CreateStrokePath(MakeGeometry(MakePolyline(true, false,
+            (3.0, 3.0), (3.8, 2.2), (10.6, 2.2), (13.0, 4.6),
+            (13.0, 13.0), (12.2, 13.8), (3.8, 13.8), (3.0, 13.0))), strokeThickness: 1.5);
+
+        var pathGlyph = CreateStrokePath(MakeGeometry(
+            MakeLine(5.4, 10.6, 8.2, 5.8),
+            MakeLine(8.3, 10.6, 11.0, 10.6)), strokeThickness: 1.45);
+
+        var checkGroup = new Canvas { Width = 16, Height = 16 };
+        var checkPath = CreateStrokePath(MakeGeometry(MakePolyline(false, false,
+            (5.0, 8.8), (7.1, 10.9), (11.2, 6.4))), strokeThickness: 1.5);
+        checkGroup.Children.Add(checkPath);
+
+        IconCanvas.Children.Add(frame);
+        IconCanvas.Children.Add(pathGlyph);
+        IconCanvas.Children.Add(checkGroup);
+
+        _frameVisual = PrepareMotionVisual(frame, 8.0, 8.0);
+        _pathGlyphVisual = PrepareMotionVisual(pathGlyph, 8.2, 8.2);
+        _checkVisual = PrepareMotionVisual(checkGroup, 8.0, 8.5);
+        _checkVisual.Opacity = 0f;
+
+        try
+        {
+            _checkClip = _checkVisual.Compositor.CreateInsetClip(0f, 0f, 16f, 0f);
+            _checkVisual.Clip = _checkClip;
+        }
+        catch { }
+    }
+
+    protected override void OnHostHoverChanged(bool hovered)
+    {
+        if (!ShouldAnimateSemantic) { OnSettleImmediate(); return; }
+        var gen = Controller.AdvanceGeneration(hovered ? SemanticMotionPhase.Anticipation : SemanticMotionPhase.Settlement, 190);
+        AnimateVisualTranslation(_pathGlyphVisual, hovered ? new Vector3(0.45f, -0.35f, 0f) : Vector3.Zero, 180, hovered ? MotionProfile.EnterCurve : MotionProfile.NaturalExitCurve);
+        if (!hovered) ScheduleSettlementMark(gen, 190);
+    }
+
+    protected override void OnHostPressed()
+    {
+        if (!ShouldAnimateSemantic) return;
+        var gen = Controller.AdvanceGeneration(SemanticMotionPhase.Action, 240);
+        AnimateVisualTranslation(_frameVisual, new Vector3(0f, 0.45f, 0f), 100, MotionProfile.EnterCurve);
+        AnimateVisualTranslation(_frameVisual, Vector3.Zero, 140, MotionProfile.NaturalExitCurve, delayMs: 100);
+        ScheduleSettlementMark(gen, 240);
+    }
+
+    /// <summary>在真实路径文本写入剪贴板成功后展示克制确认勾线并自然恢复静态外观。</summary>
+    public void NotifyCopyResult(bool success)
+    {
+        if (!success) return;
+        var seq = Interlocked.Increment(ref _resultSeq);
+        if (!ShouldAnimateSemantic) return;
+
+        var gen = Controller.AdvanceGeneration(SemanticMotionPhase.Coordination, 1050);
+        AnimateVisualOpacity(_pathGlyphVisual, 0.12f, 100, MotionProfile.NaturalExitCurve);
+        _checkVisual.Opacity = 1f;
+        if (_checkClip is not null)
+        {
+            _checkClip.StopAnimation("RightInset");
+            _checkClip.RightInset = 12f;
+            CompositionVectorHelper.AnimateScalar(_checkClip, "RightInset", 0f, 200, MotionProfile.EnterCurve, delayMs: 40);
+        }
+        _ = RestoreLaterAsync(seq, gen);
+    }
+
+    private async Task RestoreLaterAsync(long seq, long gen)
+    {
+        try
+        {
+            await Task.Delay(820);
+            if (seq != Volatile.Read(ref _resultSeq)) return;
+            DispatcherQueue?.TryEnqueue(() =>
+            {
+                if (seq != Volatile.Read(ref _resultSeq)) return;
+                AnimateVisualOpacity(_checkVisual, 0f, 180, MotionProfile.NaturalExitCurve);
+                AnimateVisualOpacity(_pathGlyphVisual, 1f, 200, MotionProfile.EnterCurve);
+                Controller.MarkSettled(gen);
+            });
+        }
+        catch { }
+    }
+
+    protected override void OnSettleImmediate()
+    {
+        Interlocked.Increment(ref _resultSeq);
+        ResetMotionVisual(_frameVisual);
+        ResetMotionVisual(_pathGlyphVisual);
+        ResetMotionVisual(_checkVisual, opacity: 0f);
         if (_checkClip is not null)
         {
             try

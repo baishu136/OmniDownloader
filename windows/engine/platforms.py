@@ -141,14 +141,23 @@ class PlatformEngine:
                 result = resolve(raw, lambda: resolve_site_video(raw, site, cookie, config.proxy_url), cancelled)
             identifier, title = result['id'], result['title']
             author, thumbnail = result.get('uploader') or '', result.get('thumbnail') or ''
+            from engine.size_helper import resolve_format_size_fields
+            dur_sec = float(result.get('duration') or 0)
             formats, urls = [], []
             for item in result['formats']:
                 source = item['url']; w, h = item.get('width') or 0, item.get('height') or 0
                 identity = hashlib.sha256(source.encode()).hexdigest()[:20]
                 urls.append(source)
+                kbps = float(item.get('bitrateKbps') or 0)
+                sz_bytes, sz_src, sz_text = resolve_format_size_fields(
+                    exact_bytes=item.get('sizeBytes') or item.get('size'),
+                    bitrate_kbps=kbps,
+                    duration_sec=dur_sec,
+                )
                 formats.append(FormatOption(formatId='dy_' + identity, resolutionLabel=label(w, h) if w or h else '源视频（尺寸未知）', width=w, height=h,
                     fps=int(item.get('fps') or 0), vcodec=item.get('vcodec') or '', dynamicRange=item.get('dynamicRange') or item.get('dynamic_range') or '',
-                    videoBitrateKbps=item.get('bitrateKbps') or 0, dimensionsVerified=bool(item.get('dimensions_verified'))))
+                    videoBitrateKbps=kbps, sizeBytes=sz_bytes, sizeSource=sz_src, approximateSize=sz_text,
+                    dimensionsVerified=bool(item.get('dimensions_verified'))))
         elif site == '快手':
             from engine.kuaishou import parse_page
             from engine.media_resolver import UA

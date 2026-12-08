@@ -410,7 +410,7 @@ public sealed class DomainLogicAndApiTests
         Assert.Equal("480×654", h264.TileResolutionText);
         Assert.Equal("480p", h264.TileTierBadgeText);
         Assert.Equal("MP4 · H.264", h264.TileFormatText);
-        Assert.Equal("自动体积", h264.TileSizeText);
+        Assert.Equal("未知", h264.TileSizeText);
 
         var hdr4k = new FormatOption
         {
@@ -915,6 +915,145 @@ public sealed class DomainLogicAndApiTests
             Fps = 60
         };
         Assert.Contains("60fps", mid60.TileCompactFormatText, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public void TaskThumbnailPlaceholderGlyph_DistinguishesMediaTypesAndReservesGenericForUnknown()
+    {
+        Assert.Equal(ThumbnailPlaceholderKind.Video, OmniDomainLogic.ResolveThumbnailPlaceholderKind(new DownloadTask { DownloadType = "VIDEO_WITH_AUDIO" }));
+        Assert.Equal(ThumbnailPlaceholderKind.Video, OmniDomainLogic.ResolveThumbnailPlaceholderKind(new DownloadTask { DownloadType = "VIDEO_ONLY" }));
+        Assert.Equal(ThumbnailPlaceholderKind.Audio, OmniDomainLogic.ResolveThumbnailPlaceholderKind(new DownloadTask { DownloadType = "AUDIO_ONLY" }));
+        Assert.Equal(ThumbnailPlaceholderKind.Image, OmniDomainLogic.ResolveThumbnailPlaceholderKind(new DownloadTask { DownloadType = "IMAGE" }));
+        Assert.Equal(ThumbnailPlaceholderKind.Image, OmniDomainLogic.ResolveThumbnailPlaceholderKind(new DownloadTask { DownloadType = "IMAGE_ZIP" }));
+        Assert.Equal(ThumbnailPlaceholderKind.Image, OmniDomainLogic.ResolveThumbnailPlaceholderKind(new DownloadTask { DownloadType = "GIF" }));
+        Assert.Equal(ThumbnailPlaceholderKind.Generic, OmniDomainLogic.ResolveThumbnailPlaceholderKind(new DownloadTask { DownloadType = "UNKNOWN_TYPE" }));
+
+        Assert.Equal("\uE714", OmniDomainLogic.TaskThumbnailPlaceholderGlyph(new DownloadTask { DownloadType = "VIDEO_WITH_AUDIO" }));
+        Assert.Equal("\uE8D6", OmniDomainLogic.TaskThumbnailPlaceholderGlyph(new DownloadTask { DownloadType = "AUDIO_ONLY" }));
+        Assert.Equal("\uEB9F", OmniDomainLogic.TaskThumbnailPlaceholderGlyph(new DownloadTask { DownloadType = "IMAGE" }));
+        Assert.Equal("\uE8B2", OmniDomainLogic.TaskThumbnailPlaceholderGlyph(new DownloadTask { DownloadType = "UNKNOWN" }));
+        Assert.Equal("\uE8FD", OmniDomainLogic.TaskThumbnailPlaceholderGlyph(
+            new DownloadTask { DownloadType = "VIDEO_WITH_AUDIO" },
+            isCollection: true,
+            collectionItems: new[] { new DownloadTask { DownloadType = "VIDEO_WITH_AUDIO" }, new DownloadTask { DownloadType = "AUDIO_ONLY" } }));
+    }
+
+    [Fact]
+    public void ResolveTaskCardClickAction_RoutesDirectOpenExpandAndMultiSelectSafely()
+    {
+        Assert.Equal(TaskCardClickAction.OpenMedia,
+            OmniDomainLogic.ResolveTaskCardClickAction(TaskCardSurfaceZone.SingleHeaderOrCover, false, true, true, false));
+        Assert.Equal(TaskCardClickAction.None,
+            OmniDomainLogic.ResolveTaskCardClickAction(TaskCardSurfaceZone.SingleHeaderOrCover, false, false, false, false));
+
+        Assert.Equal(TaskCardClickAction.OpenCollectionFirstPlayable,
+            OmniDomainLogic.ResolveTaskCardClickAction(TaskCardSurfaceZone.CollectionCover, false, true, false, true));
+        Assert.Equal(TaskCardClickAction.ToggleCollectionExpand,
+            OmniDomainLogic.ResolveTaskCardClickAction(TaskCardSurfaceZone.CollectionCover, false, false, false, false));
+        Assert.Equal(TaskCardClickAction.ToggleCollectionExpand,
+            OmniDomainLogic.ResolveTaskCardClickAction(TaskCardSurfaceZone.CollectionSummary, false, true, false, true));
+
+        Assert.Equal(TaskCardClickAction.OpenMedia,
+            OmniDomainLogic.ResolveTaskCardClickAction(TaskCardSurfaceZone.EpisodeRow, false, true, true, true));
+        Assert.Equal(TaskCardClickAction.None,
+            OmniDomainLogic.ResolveTaskCardClickAction(TaskCardSurfaceZone.EpisodeRow, false, false, false, true));
+
+        // Multi-select mode never opens media and skips unsupported items.
+        Assert.Equal(TaskCardClickAction.ToggleMultiSelect,
+            OmniDomainLogic.ResolveTaskCardClickAction(TaskCardSurfaceZone.SingleHeaderOrCover, true, true, true, false));
+        Assert.Equal(TaskCardClickAction.None,
+            OmniDomainLogic.ResolveTaskCardClickAction(TaskCardSurfaceZone.SingleHeaderOrCover, true, false, false, false));
+        Assert.Equal(TaskCardClickAction.ToggleMultiSelect,
+            OmniDomainLogic.ResolveTaskCardClickAction(TaskCardSurfaceZone.EpisodeRow, true, true, true, true));
+    }
+
+    [Fact]
+    public void FormatOption_TileSizeText_FormatsExactApproxUnknownWithoutAutoSizePlaceholder()
+    {
+        var exact = new FormatOption { FormatId = "1", ResolutionLabel = "1080p", SizeBytes = 52_428_800, SizeSource = "exact" };
+        Assert.Equal("50.0 MB", exact.TileSizeText);
+
+        var approx = new FormatOption { FormatId = "2", ResolutionLabel = "1080p", SizeBytes = 104_857_600, SizeSource = "approx" };
+        Assert.Equal("约 100.0 MB", approx.TileSizeText);
+
+        var unknown = new FormatOption { FormatId = "3", ResolutionLabel = "1080p", SizeSource = "unknown" };
+        Assert.Equal("未知", unknown.TileSizeText);
+        Assert.DoesNotContain("自动体积", unknown.DisplaySummary, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void BuildQualityPolicy_And_MatchFormatForEpisode_PreserveSameResolutionMultiCodecIntent()
+    {
+        var av1 = new FormatOption { FormatId = "80-13", Width = 1920, Height = 1080, Fps = 60, VCodec = "av01.0.08M.08", DynamicRange = "HDR" };
+        var hevc = new FormatOption { FormatId = "80-12", Width = 1920, Height = 1080, Fps = 30, VCodec = "hev1.1.6.L120.90" };
+        var avc = new FormatOption { FormatId = "80-7", Width = 1920, Height = 1080, Fps = 30, VCodec = "avc1.64002a" };
+
+        var batchPolicy = OmniDomainLogic.BuildQualityPolicy("EXACT_FORMAT", "mp4", true, isBatchCollection: true, selectedFormat: av1);
+        Assert.Equal("MAX_HEIGHT", batchPolicy.Mode);
+        Assert.Equal(1080, batchPolicy.MaxHeight);
+        Assert.Equal("av01", batchPolicy.CodecPreference);
+        Assert.Equal(60, batchPolicy.TargetFps);
+        Assert.Equal("HDR", batchPolicy.DynamicRangePreference);
+
+        var episode = new VideoMetadata { AvailableVideoFormats = new() { avc, hevc } };
+        var matched = OmniDomainLogic.MatchFormatForEpisode(episode, new FormatOption { FormatId = "other-hevc", Width = 1920, Height = 1080, VCodec = "hev1.1.6.L150" });
+        Assert.NotNull(matched);
+        Assert.Equal("80-12", matched!.FormatId);
+    }
+
+    [Fact]
+    public void ComputeSelectedDownloadSize_ReactsToModeAudioCollectionSelection()
+    {
+        var fmt = new FormatOption
+        {
+            FormatId = "80-12",
+            Width = 1920,
+            Height = 1080,
+            IsVideoOnly = true,
+            VCodec = "hev1",
+            SizeBytes = 100_000_000,
+            SizeSource = "approx",
+            AudioSizeBytes = 8_000_000,
+            AudioSizeSource = "approx"
+        };
+        var ep1 = new VideoMetadata
+        {
+            ExpectedDurationMs = 120_000,
+            AvailableVideoFormats = new() { fmt },
+            AvailableAudioFormats = new() { new FormatOption { FormatId = "a1", IsAudioOnly = true, Ext = "m4a", SizeBytes = 8_000_000, SizeSource = "exact" } }
+        };
+        var ep2 = new VideoMetadata
+        {
+            ExpectedDurationMs = 60_000,
+            AvailableVideoFormats = new() { new FormatOption { FormatId = "80-12", Width = 1920, Height = 1080, IsVideoOnly = true, VCodec = "hev1", SizeBytes = 50_000_000, SizeSource = "exact", AudioSizeBytes = 4_000_000, AudioSizeSource = "exact" } }
+        };
+        var root = new VideoMetadata { MultiMediaList = new() { ep1, ep2 } };
+
+        var withAudio = OmniDomainLogic.ComputeSelectedDownloadSize(ep1, root, "VIDEO_WITH_AUDIO", fmt, "mp3", false, null);
+        Assert.Equal(108_000_000L, withAudio.TotalBytes);
+
+        var videoOnly = OmniDomainLogic.ComputeSelectedDownloadSize(ep1, root, "VIDEO_ONLY", fmt, "mp3", false, null);
+        Assert.Equal(100_000_000L, videoOnly.TotalBytes);
+
+        var audioMp3 = OmniDomainLogic.ComputeSelectedDownloadSize(ep1, root, "AUDIO_ONLY", fmt, "mp3", false, null);
+        Assert.Equal(4_800_000L, audioMp3.TotalBytes);
+
+        var gifEst = OmniDomainLogic.ComputeSelectedDownloadSize(ep1, root, "GIF", fmt, "mp3", false, null);
+        Assert.Null(gifEst.TotalBytes);
+
+        var colAll = OmniDomainLogic.ComputeSelectedDownloadSize(ep1, root, "VIDEO_WITH_AUDIO", fmt, "mp3", true, new[] { 0, 1 });
+        Assert.Equal(162_000_000L, colAll.TotalBytes);
+        Assert.Equal(2, colAll.KnownCount);
+
+        var colOne = OmniDomainLogic.ComputeSelectedDownloadSize(ep1, root, "VIDEO_WITH_AUDIO", fmt, "mp3", true, new[] { 1 });
+        Assert.Equal(54_000_000L, colOne.TotalBytes);
+        Assert.Equal("exact", colOne.Source);
+
+        var approxOnlyFmt = new FormatOption { FormatId = "approx-256", Width = 3840, Height = 2160, ApproximateSize = "256 MB" };
+        var approxMedia = new VideoMetadata { AvailableVideoFormats = new() { approxOnlyFmt } };
+        var approxEst = OmniDomainLogic.ComputeSelectedDownloadSize(approxMedia, approxMedia, "VIDEO_WITH_AUDIO", approxOnlyFmt, "mp3", false, null);
+        Assert.Equal(256L * 1024L * 1024L, approxEst.TotalBytes);
+        Assert.Equal("approx", approxEst.Source);
     }
 
     private sealed class StubHttpMessageHandler(Func<HttpRequestMessage, HttpResponseMessage> responder) : HttpMessageHandler

@@ -17,13 +17,13 @@ public sealed class SemanticFolderIcon : SemanticIconBase
     {
         var back = CreateStrokePath(MakeGeometry(MakePolyline(false, false,
             (2.2, 6.2), (2.2, 3.6), (2.9, 2.9), (6.0, 2.9), (7.3, 4.4),
-            (13.1, 4.4), (13.8, 5.1), (13.8, 6.2))));
+            (13.1, 4.4), (13.8, 5.1), (13.8, 6.2))), strokeThickness: 1.5);
 
         var innerPaper = CreateStrokePath(MakeGeometry(MakePolyline(false, false,
-            (4.2, 6.6), (4.2, 5.2), (11.8, 5.2), (11.8, 6.6))), strokeThickness: 1.25);
+            (4.2, 6.6), (4.2, 5.2), (11.8, 5.2), (11.8, 6.6))), strokeThickness: 1.3);
 
         var frontFlap = CreateStrokePath(MakeGeometry(MakePolyline(true, false,
-            (2.2, 6.4), (13.8, 6.4), (13.8, 12.5), (13.1, 13.2), (2.9, 13.2), (2.2, 12.5))));
+            (2.2, 6.4), (13.8, 6.4), (13.8, 12.5), (13.1, 13.2), (2.9, 13.2), (2.2, 12.5))), strokeThickness: 1.5);
 
         IconCanvas.Children.Add(back);
         IconCanvas.Children.Add(innerPaper);
@@ -91,15 +91,15 @@ public sealed class SemanticAttachIcon : SemanticIconBase
     public SemanticAttachIcon()
     {
         var outer = CreateStrokePath(MakeGeometry(
-            MakeArcFigure(11.4, 5.2, 6.4, 3.8, 3.4, 3.4, Microsoft.UI.Xaml.Media.SweepDirection.Counterclockwise),
-            MakeLine(6.4, 3.8, 3.6, 8.6),
-            MakeArcFigure(3.6, 8.6, 9.0, 12.0, 3.1, 3.1, Microsoft.UI.Xaml.Media.SweepDirection.Counterclockwise),
-            MakeLine(9.0, 12.0, 12.6, 6.2)));
+            MakeArcFigure(11.6, 5.0, 6.3, 3.5, 3.6, 3.6, Microsoft.UI.Xaml.Media.SweepDirection.Counterclockwise),
+            MakeLine(6.3, 3.5, 3.3, 8.7),
+            MakeArcFigure(3.3, 8.7, 9.1, 12.3, 3.3, 3.3, Microsoft.UI.Xaml.Media.SweepDirection.Counterclockwise),
+            MakeLine(9.1, 12.3, 12.9, 6.0)), strokeThickness: 1.5);
 
         var inner = CreateStrokePath(MakeGeometry(
-            MakeLine(10.7, 6.2, 7.6, 11.0),
-            MakeArcFigure(7.6, 11.0, 5.6, 9.7, 1.4, 1.4),
-            MakeLine(5.6, 9.7, 8.4, 5.2)), strokeThickness: 1.30);
+            MakeLine(10.9, 6.0, 7.6, 11.2),
+            MakeArcFigure(7.6, 11.2, 5.5, 9.8, 1.5, 1.5),
+            MakeLine(5.5, 9.8, 8.4, 5.0)), strokeThickness: 1.35);
 
         IconCanvas.Children.Add(outer);
         IconCanvas.Children.Add(inner);
@@ -317,12 +317,12 @@ public sealed class SemanticSortIcon : SemanticIconBase
     public SemanticSortIcon()
     {
         _upArrowPath = CreateStrokePath(MakeGeometry(
-            MakeLine(5.4, 12.6, 5.4, 3.4),
-            MakePolyline(false, false, (3.2, 5.6), (5.4, 3.3), (7.6, 5.6))));
+            MakeLine(5.4, 12.9, 5.4, 3.1),
+            MakePolyline(false, false, (3.1, 5.5), (5.4, 3.0), (7.7, 5.5))), strokeThickness: 1.5);
 
         _downArrowPath = CreateStrokePath(MakeGeometry(
-            MakeLine(10.6, 3.4, 10.6, 12.6),
-            MakePolyline(false, false, (8.4, 10.4), (10.6, 12.7), (12.8, 10.4))));
+            MakeLine(10.6, 3.1, 10.6, 12.9),
+            MakePolyline(false, false, (8.3, 10.5), (10.6, 13.0), (12.9, 10.5))), strokeThickness: 1.5);
 
         IconCanvas.Children.Add(_upArrowPath);
         IconCanvas.Children.Add(_downArrowPath);
@@ -476,10 +476,10 @@ public sealed class SemanticLinkIcon : SemanticIconBase
     public SemanticLinkIcon()
     {
         var left = CreateStrokePath(MakeGeometry(MakePolyline(false, false,
-            (6.8, 10.6), (5.0, 12.4), (3.1, 10.5), (4.9, 8.7), (6.5, 7.1), (8.2, 8.8))));
+            (6.7, 10.8), (4.8, 12.7), (2.7, 10.6), (4.6, 8.7), (6.4, 7.0), (8.2, 8.8))), strokeThickness: 1.5);
 
         var right = CreateStrokePath(MakeGeometry(MakePolyline(false, false,
-            (9.2, 5.4), (11.0, 3.6), (12.9, 5.5), (11.1, 7.3), (9.5, 8.9), (7.8, 7.2))));
+            (9.3, 5.2), (11.2, 3.3), (13.3, 5.4), (11.4, 7.3), (9.6, 9.0), (7.8, 7.2))), strokeThickness: 1.5);
 
         IconCanvas.Children.Add(left);
         IconCanvas.Children.Add(right);
@@ -872,8 +872,8 @@ public sealed class SemanticPlusAddIcon : SemanticIconBase
     public SemanticPlusAddIcon()
     {
         var cross = CreateStrokePath(MakeGeometry(
-            MakeLine(8.0, 2.8, 8.0, 13.2),
-            MakeLine(2.8, 8.0, 13.2, 8.0)));
+            MakeLine(8.0, 2.45, 8.0, 13.55),
+            MakeLine(2.45, 8.0, 13.55, 8.0)), strokeThickness: 1.5);
         IconCanvas.Children.Add(cross);
         _crossVisual = PrepareMotionVisual(cross, 8.0, 8.0);
     }
@@ -1066,8 +1066,8 @@ public sealed class SemanticBackArrowIcon : SemanticIconBase
     public SemanticBackArrowIcon()
     {
         var arrow = CreateStrokePath(MakeGeometry(
-            MakeLine(13.2, 8.0, 3.0, 8.0),
-            MakePolyline(false, false, (7.2, 3.8), (2.9, 8.0), (7.2, 12.2))));
+            MakeLine(13.55, 8.0, 2.65, 8.0),
+            MakePolyline(false, false, (7.0, 3.55), (2.55, 8.0), (7.0, 12.45))), strokeThickness: 1.5);
         IconCanvas.Children.Add(arrow);
         _arrowVisual = PrepareMotionVisual(arrow, 8.0, 8.0);
     }

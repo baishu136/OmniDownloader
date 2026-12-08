@@ -36,8 +36,8 @@ public sealed class MotionProfileTests
         Assert.InRange(MotionProfile.Feedback, 80, 110);
         Assert.InRange(MotionProfile.State, 100, 130);
         Assert.InRange(MotionProfile.Micro, 120, 160);
-        Assert.InRange(MotionProfile.DropdownOpen, 160, 200);
-        Assert.InRange(MotionProfile.DropdownClose, 100, 140);
+        Assert.InRange(MotionProfile.DropdownOpen, 130, 180);
+        Assert.InRange(MotionProfile.DropdownClose, 90, 130);
         Assert.InRange(MotionProfile.TooltipIn, 100, 150);
         Assert.InRange(MotionProfile.TooltipOut, 80, 120);
         Assert.InRange(MotionProfile.Panel, 180, 240);
@@ -60,11 +60,12 @@ public sealed class MotionProfileTests
         Assert.InRange(MotionProfile.NavigationDeselectDuration, 1, 100);
         Assert.InRange(MotionProfile.NavigationDeselectToHoverDuration, 1, 100);
 
-        Assert.Equal(310, MotionProfile.NavigationIndicatorDuration);
-        Assert.Equal(30, MotionProfile.NavigationIndicatorEndpointDelay);
-        Assert.Equal(280, MotionProfile.NavigationIndicatorEndpointDuration);
-        Assert.Equal(1.50f, MotionProfile.NavigationIndicatorMaxStretch);
-        Assert.Equal(0.90f, MotionProfile.NavigationIndicatorMinScaleY);
+        Assert.Equal(3.0f, MotionProfile.NavigationIndicatorWidthDip);
+        Assert.Equal(19.2f, MotionProfile.NavigationIndicatorHeightDip);
+        Assert.Equal(1.5f, MotionProfile.NavigationIndicatorCornerRadiusDip);
+        Assert.InRange(MotionProfile.NavigationIndicatorShrinkDuration, 60, 120);
+        Assert.InRange(MotionProfile.NavigationIndicatorExpandDuration, 110, 180);
+        Assert.True(MotionProfile.NavigationIndicatorMaxRetiringCount >= 1);
 
         // No hidden interval or long-distance travel before a cached page becomes readable.
         Assert.InRange(MotionProfile.PageEnterDuration, 120, 220);

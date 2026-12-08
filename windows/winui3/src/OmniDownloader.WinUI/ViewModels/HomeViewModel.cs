@@ -53,12 +53,14 @@ public sealed partial class RecentTaskItem : ObservableObject
     private string _etaSummary = string.Empty;
     private bool _isCompleted;
     private bool _isCopyFileEnabled = true;
+    private string _placeholderGlyph = "\uE8B2";
 
     public DownloadTask Task => _task;
     public string Title { get => _title; private set => SetProperty(ref _title, value); }
     public string ThumbnailUrl { get => _thumbnailUrl; private set => SetProperty(ref _thumbnailUrl, value); }
     public string TypeBadge { get => _typeBadge; private set => SetProperty(ref _typeBadge, value); }
     public string StatusBadge { get => _statusBadge; private set => SetProperty(ref _statusBadge, value); }
+    public string PlaceholderGlyph { get => _placeholderGlyph; private set => SetProperty(ref _placeholderGlyph, value); }
     public bool ShowProgress { get => _showProgress; private set => SetProperty(ref _showProgress, value); }
     public double ProgressValue { get => _progressValue; private set => SetProperty(ref _progressValue, value); }
     public string ProgressSummary { get => _progressSummary; private set => SetProperty(ref _progressSummary, value); }
@@ -91,6 +93,7 @@ public sealed partial class RecentTaskItem : ObservableObject
         ThumbnailUrl = task.ThumbnailUrl ?? string.Empty;
         TypeBadge = AppServices.Current.Loc.T(OmniDomainLogic.TypeLabelKey(task.DownloadType));
         StatusBadge = AppServices.Current.Loc.T(OmniDomainLogic.StatusLabelKey(task.Status));
+        PlaceholderGlyph = OmniDomainLogic.TaskThumbnailPlaceholderGlyph(task);
         ShowProgress = task.Status is "DOWNLOADING" or "PROCESSING";
         IsCompleted = task.Status == "COMPLETED";
         OnPropertyChanged(nameof(CanShowCopyActions));

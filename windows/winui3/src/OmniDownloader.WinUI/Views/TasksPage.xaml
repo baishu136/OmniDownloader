@@ -4,6 +4,7 @@
     xmlns:locui="using:OmniDownloader.WinUI.Helpers"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:vm="using:OmniDownloader.WinUI.ViewModels"
+    xmlns:views="using:OmniDownloader.WinUI.Views"
     xmlns:controls="using:OmniDownloader.WinUI.Controls"
     SizeChanged="Page_SizeChanged"
     NavigationCacheMode="Required">
@@ -13,8 +14,8 @@
         HorizontalScrollBarVisibility="Disabled"
         HorizontalScrollMode="Disabled"
         HorizontalContentAlignment="Stretch">
-        <Grid x:Name="ContentContainer" MaxWidth="960" Margin="24,18,24,24">
-            <StackPanel Spacing="14">
+        <Grid x:Name="ContentContainer" MaxWidth="960" Margin="24,16,24,24">
+            <StackPanel Spacing="12">
                 <!-- 顶部标题与批量操作（支持窄窗口自动换行） -->
                 <Grid RowSpacing="10" ColumnSpacing="10">
                     <Grid.RowDefinitions>
@@ -43,19 +44,19 @@
                             IsChecked="{x:Bind Vm.IsMultiSelectMode, Mode=TwoWay}"
                             Visibility="{x:Bind Vm.CanShowMultiSelectToggle, Mode=OneWay, Converter={StaticResource BoolToVis}}">
                             <StackPanel Orientation="Horizontal" Spacing="6">
-                                <locui:SemanticMultiSelectIcon IconSize="14" />
+                                <locui:SemanticMultiSelectIcon IconSize="16" />
                                 <TextBlock locui:Localized.Text="多选复制" />
                             </StackPanel>
                         </ToggleButton>
                         <Button Style="{StaticResource OmniSubtleTextButtonStyle}" Command="{x:Bind Vm.OpenDownloadFolderCommand}">
                             <StackPanel Orientation="Horizontal" Spacing="6">
-                                <locui:SemanticFolderIcon IconSize="14" />
+                                <locui:SemanticFolderIcon IconSize="16" />
                                 <TextBlock locui:Localized.Text="打开文件夹" />
                             </StackPanel>
                         </Button>
                         <Button x:Name="ClearRecordsBtn" Style="{StaticResource OmniDangerSubtleButtonStyle}" Command="{x:Bind Vm.ClearRecordsCommand}">
                             <StackPanel Orientation="Horizontal" Spacing="6">
-                                <locui:SemanticTrashIcon IconSize="14" />
+                                <locui:SemanticTrashIcon IconSize="16" />
                                 <TextBlock locui:Localized.Text="清空记录" />
                             </StackPanel>
                         </Button>
@@ -97,15 +98,15 @@
                                 IsEnabled="{x:Bind Vm.HasSelectedFiles, Mode=OneWay}"
                                 Click="CopySelectedFilesBtn_Click">
                                 <StackPanel Orientation="Horizontal" Spacing="6">
-                                    <locui:SemanticCopyIcon IconSize="13" />
+                                    <locui:SemanticCopyIcon IconSize="16" />
                                     <TextBlock locui:Localized.Text="复制所选文件" />
                                 </StackPanel>
                             </Button>
                             <Button
                                 IsEnabled="{x:Bind Vm.HasSelectedFiles, Mode=OneWay}"
-                                Command="{x:Bind Vm.CopySelectedFilePathsCommand}">
+                                Click="CopySelectedPathsBtn_Click">
                                 <StackPanel Orientation="Horizontal" Spacing="6">
-                                    <BitmapIcon UriSource="ms-appx:///Assets/Icons/copy_path.png" Width="13" Height="13" ShowAsMonochrome="True" />
+                                    <locui:SemanticCopyPathIcon IconSize="16" />
                                     <TextBlock locui:Localized.Text="复制所选路径" />
                                 </StackPanel>
                             </Button>
@@ -127,23 +128,26 @@
                 <!-- 任务与合集分组列表 -->
                 <ItemsRepeater x:Name="TasksRepeater" ItemsSource="{x:Bind Vm.VisibleEntries, Mode=OneWay}" locui:Motion.ItemsMotion="True">
                     <ItemsRepeater.Layout>
-                        <StackLayout Spacing="8" />
+                        <StackLayout Spacing="6" />
                     </ItemsRepeater.Layout>
                     <ItemsRepeater.ItemTemplate>
                         <DataTemplate x:DataType="vm:TaskGroupViewModel">
-                            <Border Style="{StaticResource OmniCompactCardBorderStyle}">
-                                <StackPanel Spacing="10">
-                                    <!-- A. 单任务卡片内容（按可选组件开启安全 WinUI 拖拽，复制文件与路径并入底部操作行最右侧） -->
+                            <Border Style="{StaticResource OmniCompactCardBorderStyle}" Padding="12,10">
+                                <StackPanel Spacing="6">
+                                    <!-- A. 单任务卡片内容（已完成封面/标题/摘要直开媒体；低频次要操作收入「更多」与右键菜单） -->
                                     <StackPanel
-                                        Spacing="10"
+                                        Spacing="6"
+                                        Background="Transparent"
                                         Visibility="{x:Bind IsSingle, Mode=OneWay, Converter={StaticResource BoolToVis}}"
                                         Tag="{x:Bind}"
                                         CanDrag="{x:Bind CanCopyOrDrag, Mode=OneWay}"
                                         DragStarting="TaskCard_DragStarting">
-                                        <Grid ColumnSpacing="12">
+                                        <StackPanel.ContextFlyout>
+                                            <MenuFlyout Opening="SingleCardFlyout_Opening" />
+                                        </StackPanel.ContextFlyout>
+                                        <Grid ColumnSpacing="10">
                                             <Grid.ColumnDefinitions>
                                                 <ColumnDefinition Width="Auto" />
-                                                <ColumnDefinition Width="80" />
                                                 <ColumnDefinition Width="*" />
                                             </Grid.ColumnDefinitions>
 
@@ -157,28 +161,48 @@
                                                 Tag="{x:Bind}"
                                                 Click="GroupSelectCheck_Click" />
 
-                                            <Border Grid.Column="1" Width="80" Height="52" CornerRadius="6" Background="{ThemeResource OmniCardInnerSurfaceBrush}" BorderBrush="{ThemeResource OmniCardInnerBorderBrush}" BorderThickness="1">
-                                                <Grid>
-                                                    <FontIcon Glyph="&#xE8B2;" FontSize="20" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                                                    <Image locui:NativeShellHelper.BoundThumbnailUrl="{x:Bind ThumbnailUrl, Mode=OneWay}" locui:NativeShellHelper.BoundTaskId="{x:Bind Primary.Id, Mode=OneWay}" locui:NativeShellHelper.ThumbnailDecodeWidth="200" Stretch="UniformToFill" />
-                                                </Grid>
-                                            </Border>
+                                            <ContentControl
+                                                Grid.Column="1"
+                                                HorizontalAlignment="Stretch"
+                                                HorizontalContentAlignment="Stretch"
+                                                IsTabStop="{x:Bind views:TasksPage.CanFocusSingleHeader(IsCompleted, ShowMultiSelectCheck, CanCopyOrDrag), Mode=OneWay}"
+                                                UseSystemFocusVisuals="True"
+                                                AutomationProperties.Name="{x:Bind Title, Mode=OneWay}"
+                                                ToolTipService.ToolTip="{x:Bind views:TasksPage.SingleHeaderToolTip(IsCompleted, ShowMultiSelectCheck, CanCopyOrDrag), Mode=OneWay}"
+                                                Tag="{x:Bind}"
+                                                PointerPressed="InteractiveSurface_PointerPressed"
+                                                Tapped="SingleCardHeader_Tapped"
+                                                KeyDown="SingleCardHeader_KeyDown">
+                                                <Grid ColumnSpacing="12" Background="Transparent">
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="80" />
+                                                        <ColumnDefinition Width="*" />
+                                                    </Grid.ColumnDefinitions>
 
-                                            <StackPanel Grid.Column="2" Spacing="4" VerticalAlignment="Center">
-                                                <TextBlock Text="{x:Bind Title, Mode=OneWay}" Style="{StaticResource BodyStrongTextBlockStyle}" MaxLines="2" TextTrimming="CharacterEllipsis" TextWrapping="WrapWholeWords" />
-                                                <controls:WrapPanel HorizontalSpacing="6" VerticalSpacing="4">
-                                                    <Border Style="{StaticResource OmniTagBorderStyle}">
-                                                        <TextBlock Text="{x:Bind TypeBadge, Mode=OneWay}" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" />
+                                                    <Border Grid.Column="0" Width="80" Height="50" CornerRadius="6" Background="{ThemeResource OmniCardInnerSurfaceBrush}" BorderBrush="{ThemeResource OmniCardInnerBorderBrush}" BorderThickness="1">
+                                                        <Grid>
+                                                            <FontIcon Glyph="{x:Bind PlaceholderGlyph, Mode=OneWay}" FontSize="20" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                                            <Image Opacity="0" locui:NativeShellHelper.BoundThumbnailUrl="{x:Bind ThumbnailUrl, Mode=OneWay}" locui:NativeShellHelper.BoundTaskId="{x:Bind Primary.Id, Mode=OneWay}" locui:NativeShellHelper.ThumbnailDecodeWidth="200" Stretch="UniformToFill" />
+                                                        </Grid>
                                                     </Border>
-                                                    <Border Style="{StaticResource OmniTagBorderStyle}">
-                                                        <TextBlock Text="{x:Bind StatusBadge, Mode=OneWay}" Style="{StaticResource CaptionTextBlockStyle}" />
-                                                    </Border>
-                                                    <TextBlock Text="{x:Bind FileSizeText, Mode=OneWay}" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" VerticalAlignment="Center" />
-                                                </controls:WrapPanel>
-                                            </StackPanel>
+
+                                                    <StackPanel Grid.Column="1" Spacing="3" VerticalAlignment="Center">
+                                                        <TextBlock Text="{x:Bind Title, Mode=OneWay}" Style="{StaticResource BodyStrongTextBlockStyle}" MaxLines="2" TextTrimming="CharacterEllipsis" TextWrapping="WrapWholeWords" />
+                                                        <controls:WrapPanel HorizontalSpacing="6" VerticalSpacing="3">
+                                                            <Border Style="{StaticResource OmniTagBorderStyle}">
+                                                                <TextBlock Text="{x:Bind TypeBadge, Mode=OneWay}" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" />
+                                                            </Border>
+                                                            <Border Style="{StaticResource OmniTagBorderStyle}">
+                                                                <TextBlock Text="{x:Bind StatusBadge, Mode=OneWay}" Style="{StaticResource CaptionTextBlockStyle}" />
+                                                            </Border>
+                                                            <TextBlock Text="{x:Bind FileSizeText, Mode=OneWay}" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" VerticalAlignment="Center" />
+                                                        </controls:WrapPanel>
+                                                    </StackPanel>
+                                                </Grid>
+                                            </ContentControl>
                                         </Grid>
 
-                                        <StackPanel Spacing="4" Visibility="{x:Bind ShowProgressBar, Mode=OneWay, Converter={StaticResource BoolToVis}}">
+                                        <StackPanel Spacing="3" Visibility="{x:Bind ShowProgressBar, Mode=OneWay, Converter={StaticResource BoolToVis}}">
                                             <ProgressBar Value="{x:Bind ProgressValue, Mode=OneWay}" Maximum="100" />
                                             <Grid ColumnSpacing="8">
                                                 <Grid.ColumnDefinitions>
@@ -201,110 +225,93 @@
                                             </InfoBar.ActionButton>
                                         </InfoBar>
 
-                                        <!-- 卡片操作按钮改为自适应 WrapPanel，窄窗自动换行绝不溢出 -->
-                                        <controls:WrapPanel HorizontalSpacing="8" VerticalSpacing="8">
-                                            <Button
-                                                Style="{StaticResource AccentButtonStyle}"
-                                                locui:LivingPngIconFeedback.Role="MediaPlay"
-                                                AutomationProperties.Name="{x:Bind PrimaryActionText, Mode=OneWay}"
-                                                Visibility="{x:Bind IsCompleted, Mode=OneWay, Converter={StaticResource BoolToVis}}"
-                                                Tag="{x:Bind Primary, Mode=OneWay}"
-                                                Click="PlayTaskBtn_Click">
-                                                <StackPanel Orientation="Horizontal" Spacing="6">
-                                                    <BitmapIcon UriSource="{x:Bind PrimaryActionIconUri, Mode=OneWay}" Width="14" Height="14" ShowAsMonochrome="True" />
-                                                    <TextBlock Text="{x:Bind PrimaryActionText, Mode=OneWay}" />
-                                                </StackPanel>
-                                            </Button>
+                                        <!-- 卡片精简操作行（移除常驻播放按钮；低频动作收窄菜单「更多」） -->
+                                        <controls:WrapPanel HorizontalSpacing="6" VerticalSpacing="6">
                                             <Button
                                                 Style="{StaticResource OmniSubtleIconButtonStyle}"
                                                 Width="32"
-                                                Height="32"
+                                                Height="30"
                                                 Padding="0"
-                                                locui:LivingPngIconFeedback.Role="LocateFolder"
                                                 locui:Localized.ToolTip="在电脑中定位"
                                                 locui:Localized.Name="在电脑中定位"
                                                 Visibility="{x:Bind IsCompleted, Mode=OneWay, Converter={StaticResource BoolToVis}}"
                                                 Tag="{x:Bind Primary, Mode=OneWay}"
                                                 Click="LocateTaskBtn_Click">
-                                                <BitmapIcon UriSource="ms-appx:///Assets/Icons/locate_folder.png" Width="15" Height="15" ShowAsMonochrome="True" />
+                                                <locui:SemanticFolderIcon IconSize="16" />
                                             </Button>
                                             <Button
                                                 locui:Localized.Content="取消"
-                                                Height="32"
+                                                Height="30"
+                                                Padding="10,4"
                                                 Visibility="{x:Bind IsActive, Mode=OneWay, Converter={StaticResource BoolToVis}}"
                                                 Tag="{x:Bind Primary, Mode=OneWay}"
                                                 Click="CancelTaskBtn_Click" />
                                             <Button
                                                 Style="{StaticResource AccentButtonStyle}"
-                                                locui:LivingPngIconFeedback.Role="Retry"
+                                                Height="30"
+                                                Padding="10,4"
                                                 Visibility="{x:Bind IsFailedOrCancelled, Mode=OneWay, Converter={StaticResource BoolToVis}}"
                                                 Tag="{x:Bind Primary, Mode=OneWay}"
                                                 Click="RetryTaskBtn_Click">
                                                 <StackPanel Orientation="Horizontal" Spacing="6">
-                                                    <BitmapIcon UriSource="ms-appx:///Assets/Icons/retry.png" Width="14" Height="14" ShowAsMonochrome="True" />
+                                                    <locui:SemanticRefreshIcon IconSize="16" />
                                                     <TextBlock locui:Localized.Text="重试" />
                                                 </StackPanel>
                                             </Button>
                                             <Button
-                                                Style="{StaticResource OmniDangerSubtleButtonStyle}"
-                                                Width="32"
-                                                Height="32"
-                                                Padding="0"
-                                                locui:Localized.ToolTip="删除"
-                                                Tag="{x:Bind Primary, Mode=OneWay}"
-                                                Click="DeleteSingleTaskBtn_Click">
-                                                <locui:SemanticTrashIcon IconSize="15" />
-                                            </Button>
-                                            <Button
-                                                Style="{StaticResource OmniSubtleIconButtonStyle}"
-                                                Width="32"
-                                                Height="32"
-                                                Padding="0"
-                                                locui:LivingPngIconFeedback.Role="CopyUrl"
-                                                locui:Localized.ToolTip="复制视频链接"
-                                                locui:Localized.Name="复制视频链接"
-                                                Visibility="{x:Bind HasTaskUrl, Mode=OneWay, Converter={StaticResource BoolToVis}}"
-                                                Tag="{x:Bind Primary, Mode=OneWay}"
-                                                Click="CopyTaskUrlBtn_Click">
-                                                <BitmapIcon UriSource="ms-appx:///Assets/Icons/copy_url.png" Width="14" Height="14" ShowAsMonochrome="True" />
-                                            </Button>
-                                            <Button
                                                 Style="{StaticResource OmniSubtleTextButtonStyle}"
                                                 Padding="10,4"
-                                                Height="32"
+                                                Height="30"
                                                 locui:Localized.ToolTip="复制文件到剪贴板（可直接 Ctrl+V 粘贴至微信/QQ/资源管理器等应用）"
                                                 Visibility="{x:Bind CanShowSingleCopyActions, Mode=OneWay, Converter={StaticResource BoolToVis}}"
                                                 Tag="{x:Bind Primary, Mode=OneWay}"
                                                 Click="CopyTaskFileBtn_Click">
                                                 <StackPanel Orientation="Horizontal" Spacing="6">
-                                                    <locui:SemanticCopyIcon IconSize="13" />
+                                                    <locui:SemanticCopyIcon IconSize="16" />
                                                     <TextBlock locui:Localized.Text="复制文件" />
                                                 </StackPanel>
                                             </Button>
                                             <Button
-                                                Style="{StaticResource OmniSubtleIconButtonStyle}"
+                                                Style="{StaticResource OmniDangerSubtleButtonStyle}"
                                                 Width="32"
-                                                Height="32"
+                                                Height="30"
                                                 Padding="0"
-                                                locui:LivingPngIconFeedback.Role="CopyPath"
-                                                locui:Localized.ToolTip="仅复制本地文件路径文本"
-                                                locui:Localized.Name="复制文件路径"
-                                                Visibility="{x:Bind CanShowSingleCopyActions, Mode=OneWay, Converter={StaticResource BoolToVis}}"
+                                                locui:Localized.ToolTip="删除"
+                                                locui:Localized.Name="删除"
                                                 Tag="{x:Bind Primary, Mode=OneWay}"
-                                                Click="CopyTaskPathBtn_Click">
-                                                <BitmapIcon UriSource="ms-appx:///Assets/Icons/copy_path.png" Width="15" Height="15" ShowAsMonochrome="True" />
+                                                Click="DeleteSingleTaskBtn_Click">
+                                                <locui:SemanticTrashIcon IconSize="16" />
+                                            </Button>
+                                            <Button
+                                                Style="{StaticResource OmniSubtleTextButtonStyle}"
+                                                Padding="8,4"
+                                                Height="30"
+                                                locui:Localized.ToolTip="更多操作"
+                                                locui:Localized.Name="更多操作"
+                                                Tag="{x:Bind}">
+                                                <StackPanel Orientation="Horizontal" Spacing="4">
+                                                    <locui:SemanticMoreIcon IconSize="16" />
+                                                    <TextBlock locui:Localized.Text="更多" />
+                                                </StackPanel>
+                                                <Button.Flyout>
+                                                    <MenuFlyout Opening="SingleCardFlyout_Opening" />
+                                                </Button.Flyout>
                                             </Button>
                                         </controls:WrapPanel>
                                     </StackPanel>
 
-                                    <!-- B. 合集折叠分组卡片内容 -->
-                                    <StackPanel Spacing="10" Visibility="{x:Bind IsCollection, Mode=OneWay, Converter={StaticResource BoolToVis}}">
-                                        <Grid
-                                            ColumnSpacing="12"
-                                            Background="Transparent"
-                                            Tag="{x:Bind}"
-                                            CanDrag="{x:Bind CanCopyOrDrag, Mode=OneWay}"
-                                            DragStarting="TaskCard_DragStarting">
+                                    <!-- B. 合集折叠分组卡片内容（封面直开首个可播项；摘要区点击展开/收起；移除常驻播放首集按钮） -->
+                                    <StackPanel
+                                        Spacing="6"
+                                        Background="Transparent"
+                                        Visibility="{x:Bind IsCollection, Mode=OneWay, Converter={StaticResource BoolToVis}}"
+                                        Tag="{x:Bind}"
+                                        CanDrag="{x:Bind CanCopyOrDrag, Mode=OneWay}"
+                                        DragStarting="TaskCard_DragStarting">
+                                        <StackPanel.ContextFlyout>
+                                            <MenuFlyout Opening="CollectionCardFlyout_Opening" />
+                                        </StackPanel.ContextFlyout>
+                                        <Grid ColumnSpacing="10">
                                             <Grid.ColumnDefinitions>
                                                 <ColumnDefinition Width="Auto" />
                                                 <ColumnDefinition Width="80" />
@@ -321,114 +328,121 @@
                                                 Tag="{x:Bind}"
                                                 Click="GroupSelectCheck_Click" />
 
-                                            <Border Grid.Column="1" Width="80" Height="52" CornerRadius="6" Background="{ThemeResource OmniCardInnerSurfaceBrush}" BorderBrush="{ThemeResource OmniCardInnerBorderBrush}" BorderThickness="1">
-                                                <Grid>
-                                                    <FontIcon Glyph="&#xE8FD;" FontSize="20" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                                                    <Image locui:NativeShellHelper.BoundThumbnailUrl="{x:Bind ThumbnailUrl, Mode=OneWay}" locui:NativeShellHelper.BoundTaskId="{x:Bind Primary.Id, Mode=OneWay}" locui:NativeShellHelper.ThumbnailDecodeWidth="200" Stretch="UniformToFill" />
-                                                </Grid>
-                                            </Border>
-
-                                            <StackPanel Grid.Column="2" Spacing="4" VerticalAlignment="Center">
-                                                <TextBlock Text="{x:Bind Title, Mode=OneWay}" Style="{StaticResource BodyStrongTextBlockStyle}" MaxLines="2" TextTrimming="CharacterEllipsis" TextWrapping="WrapWholeWords" />
-                                                <Border Style="{StaticResource OmniTagBorderStyle}" HorizontalAlignment="Left">
-                                                    <TextBlock Text="{x:Bind CollectionBadge, Mode=OneWay}" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" />
+                                            <ContentControl
+                                                Grid.Column="1"
+                                                IsTabStop="True"
+                                                UseSystemFocusVisuals="True"
+                                                AutomationProperties.Name="{x:Bind CollectionPlayText, Mode=OneWay}"
+                                                ToolTipService.ToolTip="{x:Bind views:TasksPage.CollectionCoverToolTip(CollectionHasCompleted, ShowMultiSelectCheck, CanCopyOrDrag), Mode=OneWay}"
+                                                Tag="{x:Bind}"
+                                                PointerPressed="InteractiveSurface_PointerPressed"
+                                                Tapped="CollectionCover_Tapped"
+                                                KeyDown="CollectionCover_KeyDown">
+                                                <Border Width="80" Height="50" CornerRadius="6" Background="{ThemeResource OmniCardInnerSurfaceBrush}" BorderBrush="{ThemeResource OmniCardInnerBorderBrush}" BorderThickness="1">
+                                                    <Grid>
+                                                        <FontIcon Glyph="{x:Bind PlaceholderGlyph, Mode=OneWay}" FontSize="20" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                                        <Image Opacity="0" locui:NativeShellHelper.BoundThumbnailUrl="{x:Bind ThumbnailUrl, Mode=OneWay}" locui:NativeShellHelper.BoundTaskId="{x:Bind Primary.Id, Mode=OneWay}" locui:NativeShellHelper.ThumbnailDecodeWidth="200" Stretch="UniformToFill" />
+                                                    </Grid>
                                                 </Border>
-                                            </StackPanel>
+                                            </ContentControl>
+
+                                            <ContentControl
+                                                Grid.Column="2"
+                                                HorizontalAlignment="Stretch"
+                                                HorizontalContentAlignment="Stretch"
+                                                VerticalAlignment="Center"
+                                                IsTabStop="True"
+                                                UseSystemFocusVisuals="True"
+                                                AutomationProperties.Name="{x:Bind Title, Mode=OneWay}"
+                                                ToolTipService.ToolTip="{x:Bind views:TasksPage.CollectionSummaryToolTip(ShowMultiSelectCheck, CanCopyOrDrag), Mode=OneWay}"
+                                                Tag="{x:Bind}"
+                                                PointerPressed="InteractiveSurface_PointerPressed"
+                                                Tapped="CollectionSummary_Tapped"
+                                                KeyDown="CollectionSummary_KeyDown">
+                                                <StackPanel Spacing="3" Background="Transparent">
+                                                    <TextBlock Text="{x:Bind Title, Mode=OneWay}" Style="{StaticResource BodyStrongTextBlockStyle}" MaxLines="2" TextTrimming="CharacterEllipsis" TextWrapping="WrapWholeWords" />
+                                                    <controls:WrapPanel HorizontalSpacing="6" VerticalSpacing="3">
+                                                        <Border Style="{StaticResource OmniTagBorderStyle}">
+                                                            <TextBlock Text="{x:Bind CollectionBadge, Mode=OneWay}" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" />
+                                                        </Border>
+                                                        <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                                                            <FontIcon Glyph="{x:Bind views:TasksPage.ExpandChevron(IsExpanded), Mode=OneWay}" FontSize="10" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" />
+                                                            <TextBlock Text="{x:Bind CollectionExpandText, Mode=OneWay}" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" />
+                                                        </StackPanel>
+                                                    </controls:WrapPanel>
+                                                </StackPanel>
+                                            </ContentControl>
                                         </Grid>
 
-                                        <StackPanel Spacing="4">
+                                        <StackPanel
+                                            Spacing="3"
+                                            Background="Transparent"
+                                            Tag="{x:Bind}"
+                                            PointerPressed="InteractiveSurface_PointerPressed"
+                                            Tapped="CollectionSummary_Tapped">
                                             <TextBlock Text="{x:Bind CollectionProgressSummary, Mode=OneWay}" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="WrapWholeWords" />
                                             <ProgressBar Value="{x:Bind CollectionProgressValue, Mode=OneWay}" Maximum="100" />
                                         </StackPanel>
 
-                                        <StackPanel Spacing="8">
-                                            <HyperlinkButton
-                                                Content="{x:Bind CollectionExpandText, Mode=OneWay}"
-                                                Padding="0"
+                                        <controls:WrapPanel HorizontalSpacing="6" VerticalSpacing="6">
+                                            <Button
+                                                Height="30"
+                                                Padding="10,4"
+                                                Visibility="{x:Bind CollectionHasFailed, Mode=OneWay, Converter={StaticResource BoolToVis}}"
                                                 Tag="{x:Bind}"
-                                                Click="ToggleCollectionBtn_Click" />
-
-                                            <controls:WrapPanel HorizontalSpacing="8" VerticalSpacing="8">
-                                                <Button
-                                                    Style="{StaticResource AccentButtonStyle}"
-                                                    locui:LivingPngIconFeedback.Role="MediaPlay"
-                                                    AutomationProperties.Name="{x:Bind CollectionPlayText, Mode=OneWay}"
-                                                    Visibility="{x:Bind CollectionHasCompleted, Mode=OneWay, Converter={StaticResource BoolToVis}}"
-                                                    Tag="{x:Bind}"
-                                                    Click="PlayFirstCollectionBtn_Click">
-                                                    <StackPanel Orientation="Horizontal" Spacing="6">
-                                                        <BitmapIcon UriSource="{x:Bind CollectionPlayIconUri, Mode=OneWay}" Width="14" Height="14" ShowAsMonochrome="True" />
-                                                        <TextBlock Text="{x:Bind CollectionPlayText, Mode=OneWay}" />
-                                                    </StackPanel>
-                                                </Button>
-                                                <Button
-                                                    Height="32"
-                                                    locui:LivingPngIconFeedback.Role="Retry"
-                                                    Visibility="{x:Bind CollectionHasFailed, Mode=OneWay, Converter={StaticResource BoolToVis}}"
-                                                    Tag="{x:Bind}"
-                                                    Click="RetryCollectionBtn_Click">
-                                                    <StackPanel Orientation="Horizontal" Spacing="6">
-                                                        <BitmapIcon UriSource="ms-appx:///Assets/Icons/retry.png" Width="14" Height="14" ShowAsMonochrome="True" />
-                                                        <TextBlock locui:Localized.Text="重试失败集" />
-                                                    </StackPanel>
-                                                </Button>
-                                                <Button
-                                                    locui:Localized.Content="取消未完成集"
-                                                    Height="32"
-                                                    Visibility="{x:Bind CollectionHasActive, Mode=OneWay, Converter={StaticResource BoolToVis}}"
-                                                    Tag="{x:Bind}"
-                                                    Click="CancelCollectionBtn_Click" />
-                                                <Button
-                                                    Style="{StaticResource OmniDangerSubtleButtonStyle}"
-                                                    Width="32"
-                                                    Height="32"
-                                                    Padding="0"
-                                                    locui:Localized.ToolTip="删除合集"
-                                                    Tag="{x:Bind}"
-                                                    Click="DeleteCollectionBtn_Click">
-                                                    <locui:SemanticTrashIcon IconSize="15" />
-                                                </Button>
-                                                <Button
-                                                    Style="{StaticResource OmniSubtleIconButtonStyle}"
-                                                    Width="32"
-                                                    Height="32"
-                                                    Padding="0"
-                                                    locui:LivingPngIconFeedback.Role="CopyUrl"
-                                                    locui:Localized.ToolTip="复制视频链接"
-                                                    locui:Localized.Name="复制视频链接"
-                                                    Visibility="{x:Bind HasTaskUrl, Mode=OneWay, Converter={StaticResource BoolToVis}}"
-                                                    Tag="{x:Bind Primary, Mode=OneWay}"
-                                                    Click="CopyTaskUrlBtn_Click">
-                                                    <BitmapIcon UriSource="ms-appx:///Assets/Icons/copy_url.png" Width="14" Height="14" ShowAsMonochrome="True" />
-                                                </Button>
-                                                <Button
-                                                    Style="{StaticResource OmniSubtleTextButtonStyle}"
-                                                    Padding="10,4"
-                                                    Height="32"
-                                                    locui:Localized.ToolTip="批量复制合集内全部已完成文件到剪贴板"
-                                                    Visibility="{x:Bind CanShowCollectionCopyActions, Mode=OneWay, Converter={StaticResource BoolToVis}}"
-                                                    Tag="{x:Bind}"
-                                                    Click="CopyCollectionFilesBtn_Click">
-                                                    <StackPanel Orientation="Horizontal" Spacing="6">
-                                                        <locui:SemanticCopyIcon IconSize="13" />
-                                                        <TextBlock locui:Localized.Text="复制文件" />
-                                                    </StackPanel>
-                                                </Button>
-                                                <Button
-                                                    Style="{StaticResource OmniSubtleIconButtonStyle}"
-                                                    Width="32"
-                                                    Height="32"
-                                                    Padding="0"
-                                                    locui:LivingPngIconFeedback.Role="CopyPath"
-                                                    locui:Localized.ToolTip="仅复制合集内全部文件路径文本"
-                                                    locui:Localized.Name="复制文件路径"
-                                                    Visibility="{x:Bind CanShowCollectionCopyActions, Mode=OneWay, Converter={StaticResource BoolToVis}}"
-                                                    Tag="{x:Bind}"
-                                                    Click="CopyCollectionPathsBtn_Click">
-                                                    <BitmapIcon UriSource="ms-appx:///Assets/Icons/copy_path.png" Width="15" Height="15" ShowAsMonochrome="True" />
-                                                </Button>
-                                            </controls:WrapPanel>
-                                        </StackPanel>
+                                                Click="RetryCollectionBtn_Click">
+                                                <StackPanel Orientation="Horizontal" Spacing="6">
+                                                    <locui:SemanticRefreshIcon IconSize="16" />
+                                                    <TextBlock locui:Localized.Text="重试失败集" />
+                                                </StackPanel>
+                                            </Button>
+                                            <Button
+                                                locui:Localized.Content="取消未完成集"
+                                                Height="30"
+                                                Padding="10,4"
+                                                Visibility="{x:Bind CollectionHasActive, Mode=OneWay, Converter={StaticResource BoolToVis}}"
+                                                Tag="{x:Bind}"
+                                                Click="CancelCollectionBtn_Click" />
+                                            <Button
+                                                Style="{StaticResource OmniSubtleTextButtonStyle}"
+                                                Padding="10,4"
+                                                Height="30"
+                                                locui:Localized.ToolTip="批量复制合集内全部已完成文件到剪贴板"
+                                                Visibility="{x:Bind CanShowCollectionCopyActions, Mode=OneWay, Converter={StaticResource BoolToVis}}"
+                                                Tag="{x:Bind}"
+                                                Click="CopyCollectionFilesBtn_Click">
+                                                <StackPanel Orientation="Horizontal" Spacing="6">
+                                                    <locui:SemanticCopyIcon IconSize="16" />
+                                                    <TextBlock locui:Localized.Text="复制文件" />
+                                                </StackPanel>
+                                            </Button>
+                                            <Button
+                                                Style="{StaticResource OmniDangerSubtleButtonStyle}"
+                                                Width="32"
+                                                Height="30"
+                                                Padding="0"
+                                                locui:Localized.ToolTip="删除合集"
+                                                locui:Localized.Name="删除合集"
+                                                Tag="{x:Bind}"
+                                                Click="DeleteCollectionBtn_Click">
+                                                <locui:SemanticTrashIcon IconSize="16" />
+                                            </Button>
+                                            <Button
+                                                Style="{StaticResource OmniSubtleTextButtonStyle}"
+                                                Padding="8,4"
+                                                Height="30"
+                                                locui:Localized.ToolTip="更多操作"
+                                                locui:Localized.Name="更多操作"
+                                                Tag="{x:Bind}">
+                                                <StackPanel Orientation="Horizontal" Spacing="4">
+                                                    <locui:SemanticMoreIcon IconSize="16" />
+                                                    <TextBlock locui:Localized.Text="更多" />
+                                                </StackPanel>
+                                                <Button.Flyout>
+                                                    <MenuFlyout Opening="CollectionCardFlyout_Opening" />
+                                                </Button.Flyout>
+                                            </Button>
+                                        </controls:WrapPanel>
 
                                         <!-- 展开的子集明细行 -->
                                         <Border
@@ -438,82 +452,78 @@
                                             BorderBrush="{ThemeResource OmniCardInnerBorderBrush}"
                                             BorderThickness="1"
                                             CornerRadius="6"
-                                            Padding="10">
+                                            Padding="8,6">
                                             <ItemsRepeater ItemsSource="{x:Bind Episodes, Mode=OneWay}">
                                                 <ItemsRepeater.Layout>
-                                                    <StackLayout Spacing="8" />
+                                                    <StackLayout Spacing="4" />
                                                 </ItemsRepeater.Layout>
                                                 <ItemsRepeater.ItemTemplate>
                                                     <DataTemplate x:DataType="vm:TaskEpisodeViewModel">
                                                         <StackPanel
-                                                            Spacing="6"
-                                                            Padding="2,4"
+                                                            Spacing="4"
+                                                            Padding="2,3"
                                                             Background="Transparent"
                                                             Tag="{x:Bind Task, Mode=OneWay}"
                                                             CanDrag="{x:Bind CanShowEpisodeCopyActions, Mode=OneWay}"
                                                             DragStarting="EpisodeRow_DragStarting">
-                                                            <Grid ColumnSpacing="8">
-                                                                <Grid.ColumnDefinitions>
-                                                                    <ColumnDefinition Width="Auto" />
-                                                                    <ColumnDefinition Width="*" />
-                                                                </Grid.ColumnDefinitions>
-                                                                <Border Grid.Column="0" Style="{StaticResource OmniTagBorderStyle}" VerticalAlignment="Center">
-                                                                    <TextBlock Text="{x:Bind EpisodeTag, Mode=OneWay}" Style="{StaticResource CaptionTextBlockStyle}" />
-                                                                </Border>
-                                                                <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="1">
-                                                                    <TextBlock Text="{x:Bind Title, Mode=OneWay}" Style="{StaticResource CaptionTextBlockStyle}" TextTrimming="CharacterEllipsis" />
-                                                                    <TextBlock
-                                                                        Text="{x:Bind DetailLine, Mode=OneWay}"
-                                                                        ToolTipService.ToolTip="{x:Bind DetailLine, Mode=OneWay}"
-                                                                        Style="{StaticResource CaptionTextBlockStyle}"
-                                                                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                                                                        TextWrapping="WrapWholeWords" />
-                                                                </StackPanel>
-                                                            </Grid>
-                                                            <controls:WrapPanel HorizontalSpacing="6" VerticalSpacing="6">
-                                                                <Button
-                                                                    Style="{StaticResource OmniSubtleTextButtonStyle}"
-                                                                    Padding="8,3"
-                                                                    Height="26"
-                                                                    locui:LivingPngIconFeedback.Role="MediaPlay"
-                                                                    AutomationProperties.Name="{x:Bind ActionText, Mode=OneWay}"
-                                                                    Visibility="{x:Bind IsCompleted, Mode=OneWay, Converter={StaticResource BoolToVis}}"
-                                                                    Tag="{x:Bind Task, Mode=OneWay}"
-                                                                    Click="PlayTaskBtn_Click">
-                                                                    <StackPanel Orientation="Horizontal" Spacing="5">
-                                                                        <BitmapIcon UriSource="{x:Bind ActionIconUri, Mode=OneWay}" Width="12" Height="12" ShowAsMonochrome="True" />
-                                                                        <TextBlock Text="{x:Bind ActionText, Mode=OneWay}" />
+                                                            <StackPanel.ContextFlyout>
+                                                                <MenuFlyout Opening="EpisodeFlyout_Opening" />
+                                                            </StackPanel.ContextFlyout>
+                                                            <ContentControl
+                                                                HorizontalAlignment="Stretch"
+                                                                HorizontalContentAlignment="Stretch"
+                                                                IsTabStop="{x:Bind IsCompleted, Mode=OneWay}"
+                                                                UseSystemFocusVisuals="True"
+                                                                AutomationProperties.Name="{x:Bind Title, Mode=OneWay}"
+                                                                ToolTipService.ToolTip="{x:Bind views:TasksPage.EpisodeRowToolTip(IsCompleted), Mode=OneWay}"
+                                                                Tag="{x:Bind}"
+                                                                PointerPressed="InteractiveSurface_PointerPressed"
+                                                                Tapped="EpisodeRow_Tapped"
+                                                                KeyDown="EpisodeRow_KeyDown">
+                                                                <Grid ColumnSpacing="8" Background="Transparent">
+                                                                    <Grid.ColumnDefinitions>
+                                                                        <ColumnDefinition Width="Auto" />
+                                                                        <ColumnDefinition Width="*" />
+                                                                    </Grid.ColumnDefinitions>
+                                                                    <Border Grid.Column="0" Style="{StaticResource OmniTagBorderStyle}" VerticalAlignment="Center">
+                                                                        <TextBlock Text="{x:Bind EpisodeTag, Mode=OneWay}" Style="{StaticResource CaptionTextBlockStyle}" />
+                                                                    </Border>
+                                                                    <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="1">
+                                                                        <TextBlock Text="{x:Bind Title, Mode=OneWay}" Style="{StaticResource CaptionTextBlockStyle}" TextTrimming="CharacterEllipsis" />
+                                                                        <TextBlock
+                                                                            Text="{x:Bind DetailLine, Mode=OneWay}"
+                                                                            ToolTipService.ToolTip="{x:Bind DetailLine, Mode=OneWay}"
+                                                                            Style="{StaticResource CaptionTextBlockStyle}"
+                                                                            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                                            TextWrapping="WrapWholeWords" />
                                                                     </StackPanel>
-                                                                </Button>
+                                                                </Grid>
+                                                            </ContentControl>
+                                                            <controls:WrapPanel HorizontalSpacing="4" VerticalSpacing="4">
                                                                 <Button
                                                                     Style="{StaticResource OmniSubtleIconButtonStyle}"
                                                                     Width="28"
                                                                     Height="26"
                                                                     Padding="0"
-                                                                    locui:LivingPngIconFeedback.Role="LocateFolder"
                                                                     locui:Localized.ToolTip="在电脑中定位"
                                                                     locui:Localized.Name="在电脑中定位"
                                                                     Visibility="{x:Bind IsCompleted, Mode=OneWay, Converter={StaticResource BoolToVis}}"
                                                                     Tag="{x:Bind Task, Mode=OneWay}"
                                                                     Click="LocateTaskBtn_Click">
-                                                                    <BitmapIcon UriSource="ms-appx:///Assets/Icons/locate_folder.png" Width="13" Height="13" ShowAsMonochrome="True" />
+                                                                    <locui:SemanticFolderIcon IconSize="14" />
                                                                 </Button>
                                                                 <Button Style="{StaticResource OmniDangerSubtleButtonStyle}" locui:Localized.Content="取消" Padding="8,3" Height="26" Visibility="{x:Bind IsActive, Mode=OneWay, Converter={StaticResource BoolToVis}}" Tag="{x:Bind Task, Mode=OneWay}" Click="CancelTaskBtn_Click" />
                                                                 <Button
                                                                     Style="{StaticResource OmniSubtleTextButtonStyle}"
                                                                     Padding="8,3"
                                                                     Height="26"
-                                                                    locui:LivingPngIconFeedback.Role="Retry"
                                                                     Visibility="{x:Bind IsFailedOrCancelled, Mode=OneWay, Converter={StaticResource BoolToVis}}"
                                                                     Tag="{x:Bind Task, Mode=OneWay}"
                                                                     Click="RetryTaskBtn_Click">
                                                                     <StackPanel Orientation="Horizontal" Spacing="5">
-                                                                        <BitmapIcon UriSource="ms-appx:///Assets/Icons/retry.png" Width="12" Height="12" ShowAsMonochrome="True" />
+                                                                        <locui:SemanticRefreshIcon IconSize="13.5" />
                                                                         <TextBlock locui:Localized.Text="重试" />
                                                                     </StackPanel>
-                                                                </Button>
-                                                                <Button Style="{StaticResource OmniSubtleIconButtonStyle}" Width="28" Height="26" Padding="0" locui:LivingPngIconFeedback.Role="CopyUrl" locui:Localized.ToolTip="复制视频链接" locui:Localized.Name="复制视频链接" Visibility="{x:Bind HasTaskUrl, Mode=OneWay, Converter={StaticResource BoolToVis}}" Tag="{x:Bind Task, Mode=OneWay}" Click="CopyTaskUrlBtn_Click">
-                                                                    <BitmapIcon UriSource="ms-appx:///Assets/Icons/copy_url.png" Width="12" Height="12" ShowAsMonochrome="True" />
                                                                 </Button>
                                                                 <Button
                                                                     Style="{StaticResource OmniSubtleTextButtonStyle}"
@@ -524,12 +534,24 @@
                                                                     Tag="{x:Bind Task, Mode=OneWay}"
                                                                     Click="CopyTaskFileBtn_Click">
                                                                     <StackPanel Orientation="Horizontal" Spacing="5">
-                                                                        <locui:SemanticCopyIcon IconSize="12" />
+                                                                        <locui:SemanticCopyIcon IconSize="13.5" />
                                                                         <TextBlock locui:Localized.Text="复制文件" />
                                                                     </StackPanel>
                                                                 </Button>
-                                                                <Button Style="{StaticResource OmniSubtleIconButtonStyle}" Width="28" Height="26" Padding="0" locui:LivingPngIconFeedback.Role="CopyPath" locui:Localized.ToolTip="复制文件路径" locui:Localized.Name="复制文件路径" Visibility="{x:Bind CanShowEpisodeCopyActions, Mode=OneWay, Converter={StaticResource BoolToVis}}" Tag="{x:Bind Task, Mode=OneWay}" Click="CopyTaskPathBtn_Click">
-                                                                    <BitmapIcon UriSource="ms-appx:///Assets/Icons/copy_path.png" Width="13" Height="13" ShowAsMonochrome="True" />
+                                                                <Button
+                                                                    Style="{StaticResource OmniSubtleTextButtonStyle}"
+                                                                    Padding="8,3"
+                                                                    Height="26"
+                                                                    locui:Localized.ToolTip="更多操作"
+                                                                    locui:Localized.Name="更多操作"
+                                                                    Tag="{x:Bind}">
+                                                                    <StackPanel Orientation="Horizontal" Spacing="4">
+                                                                        <locui:SemanticMoreIcon IconSize="13.5" />
+                                                                        <TextBlock locui:Localized.Text="更多" />
+                                                                    </StackPanel>
+                                                                    <Button.Flyout>
+                                                                        <MenuFlyout Opening="EpisodeFlyout_Opening" />
+                                                                    </Button.Flyout>
                                                                 </Button>
                                                             </controls:WrapPanel>
                                                         </StackPanel>

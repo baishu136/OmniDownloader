@@ -66,6 +66,7 @@ public sealed partial class MainViewModel : ObservableObject
     }
 
     private string _selectedNavKey = "home";
+    private long _routeEpoch;
     private bool _isBackendConnected;
     private string _backendStatusText = "正在连接本地核心引擎...";
     private int _activeTasksCount;
@@ -74,6 +75,19 @@ public sealed partial class MainViewModel : ObservableObject
     private InfoBarSeverity _noticeSeverity = InfoBarSeverity.Informational;
 
     public string SelectedNavKey { get => _selectedNavKey; set => SetProperty(ref _selectedNavKey, value); }
+    public long RouteEpoch => System.Threading.Volatile.Read(ref _routeEpoch);
+    public long AdvanceRouteEpoch() => System.Threading.Interlocked.Increment(ref _routeEpoch);
+    public bool IsRouteCurrent(long epoch, string pageKey) =>
+        RouteEpoch == epoch && string.Equals(SelectedNavKey, pageKey, StringComparison.Ordinal);
+
+    public void CommitNavigatedRoute(string pageKey, string? settingsCategory = null)
+    {
+        SelectedNavKey = pageKey;
+        if (string.Equals(pageKey, "settings", StringComparison.Ordinal) && !string.IsNullOrWhiteSpace(settingsCategory))
+        {
+            SettingsVm.OpenCategory(settingsCategory);
+        }
+    }
     public bool IsBackendConnected { get => _isBackendConnected; set => SetProperty(ref _isBackendConnected, value); }
     public string BackendStatusText { get => _backendStatusText; set => SetProperty(ref _backendStatusText, value); }
     public int ActiveTasksCount
@@ -279,12 +293,13 @@ public sealed partial class MainViewModel : ObservableObject
 
     public void NavigateTo(string pageKey, string? settingsCategory = null)
     {
-        SelectedNavKey = pageKey;
-        if (pageKey == "settings" && !string.IsNullOrWhiteSpace(settingsCategory))
+        var handler = NavigationRequested;
+        if (handler is null)
         {
-            SettingsVm.OpenCategory(settingsCategory);
+            CommitNavigatedRoute(pageKey, settingsCategory);
+            return;
         }
-        NavigationRequested?.Invoke(this, (pageKey, settingsCategory));
+        handler.Invoke(this, (pageKey, settingsCategory));
     }
 
     public void RaiseThemeChanged()

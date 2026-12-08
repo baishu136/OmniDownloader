@@ -37,7 +37,100 @@ def format_duration(seconds: int) -> str:
     return f"{h:02d}:{m:02d}:{s:02d}" if h > 0 else f"{m:02d}:{s:02d}"
 
 
-def collection_items(data, bvid, owner, pic, formats, account):
+def _parse_frame_rate(raw_rate) -> int:
+    try:
+        parts = str(raw_rate or "0").split("/")
+        if len(parts) == 2 and float(parts[1]):
+            return int(round(float(parts[0]) / float(parts[1])))
+        return int(round(float(parts[0])))
+    except Exception:
+        return 0
+
+
+def _build_bili_audio_formats(audio_streams: list, duration_sec: float) -> List[FormatOption]:
+    from engine.size_helper import resolve_format_size_fields
+    items: List[FormatOption] = []
+    for a in sorted(audio_streams or [], key=lambda s: float(s.get("bandwidth") or 0), reverse=True):
+        bw = float(a.get("bandwidth") or 0)
+        sz_bytes, sz_src, sz_text = resolve_format_size_fields(
+            exact_bytes=a.get("size"),
+            bitrate_bps=bw,
+            duration_sec=duration_sec,
+        )
+        items.append(FormatOption(
+            formatId=f'audio-{a.get("id")}',
+            resolutionLabel="音频",
+            ext="m4a",
+            isAudioOnly=True,
+            acodec=a.get("codecs") or "mp4a.40.2",
+            videoBitrateKbps=round(bw / 1000.0, 1) if bw > 0 else 0,
+            sizeBytes=sz_bytes,
+            sizeSource=sz_src,
+            approximateSize=sz_text,
+        ))
+    return items
+
+
+def _build_bili_video_formats(video_streams: list, duration_sec: float, audio_formats: List[FormatOption]) -> List[FormatOption]:
+    from engine.quality import label
+    from engine.size_helper import resolve_format_size_fields
+    best_audio = next((a for a in audio_formats if a.size_bytes and a.size_bytes > 0), None)
+    best_audio_bytes = best_audio.size_bytes if best_audio else None
+    best_audio_source = best_audio.size_source if best_audio else "unknown"
+
+    formats: List[FormatOption] = []
+    for v in sorted(video_streams or [], key=lambda f: ((f.get("width") or 0) * (f.get("height") or 0), f.get("bandwidth") or 0), reverse=True):
+        w, h = v.get("width") or 0, v.get("height") or 0
+        bw = float(v.get("bandwidth") or 0)
+        sz_bytes, sz_src, sz_text = resolve_format_size_fields(
+            exact_bytes=v.get("size"),
+            bitrate_bps=bw,
+            duration_sec=duration_sec,
+        )
+        formats.append(FormatOption(
+            formatId=f'{v.get("id")}-{v.get("codecid", 0)}',
+            resolutionLabel=label(w, h),
+            width=w,
+            height=h,
+            fps=_parse_frame_rate(v.get("frame_rate")),
+            vcodec=v.get("codecs") or "",
+            isVideoOnly=True,
+            ext="mp4",
+            videoBitrateKbps=round(bw / 1000.0, 1) if bw > 0 else 0,
+            sizeBytes=sz_bytes,
+            sizeSource=sz_src,
+            approximateSize=sz_text,
+            audioSizeBytes=best_audio_bytes,
+            audioSizeSource=best_audio_source,
+        ))
+    return formats
+
+
+def _scale_formats_for_duration(formats: List[FormatOption], duration_sec: float, best_audio_kbps: float = 0) -> List[FormatOption]:
+    from engine.size_helper import resolve_format_size_fields
+    if duration_sec <= 0:
+        return formats
+    scaled: List[FormatOption] = []
+    audio_bytes, audio_src, _ = resolve_format_size_fields(bitrate_kbps=best_audio_kbps, duration_sec=duration_sec)
+    for fmt in formats:
+        sz_bytes, sz_src, sz_text = resolve_format_size_fields(
+            bitrate_kbps=fmt.video_bitrate_kbps,
+            duration_sec=duration_sec,
+        )
+        if sz_bytes:
+            scaled.append(fmt.model_copy(update={
+                "size_bytes": sz_bytes,
+                "size_source": sz_src,
+                "approximate_size": sz_text,
+                "audio_size_bytes": audio_bytes if audio_bytes else fmt.audio_size_bytes,
+                "audio_size_source": audio_src if audio_bytes else fmt.audio_size_source,
+            }))
+        else:
+            scaled.append(fmt)
+    return scaled
+
+
+def collection_items(data, bvid, owner, pic, formats, account, raw_video_streams=None, raw_audio_streams=None):
     """Expand pages or UGC seasons with each child's own BV/CID and duration."""
     pages = data.get('pages') or []
     children = []
@@ -62,12 +155,18 @@ def collection_items(data, bvid, owner, pic, formats, account):
         if identity in seen: continue
         seen.add(identity)
         cid = page.get('cid')
+        dur_sec = float(duration or 0)
+        child_audio = _build_bili_audio_formats(raw_audio_streams, dur_sec) if raw_audio_streams is not None else []
+        if raw_video_streams is not None:
+            child_formats = _build_bili_video_formats(raw_video_streams, dur_sec, child_audio)
+        else:
+            child_formats = _scale_formats_for_duration(formats, dur_sec)
         children.append(VideoMetadata(url=f'https://www.bilibili.com/video/{target}' + (f'?p={number}' if number > 1 else ''),
             title=title, author=owner, durationText=format_duration(duration),
             mediaId=f'{target}:{cid}' if cid else '', expectedDurationMs=int(duration * 1000),
             thumbnailUrl='https:' + cover if cover.startswith('//') else cover,
             accountId=account['id'], accountName=account['name'], accountVerifiedAt=account['checkedAt'],
-            siteName='哔哩哔哩', availableVideoFormats=formats))
+            siteName='哔哩哔哩', availableVideoFormats=child_formats, availableAudioFormats=child_audio))
     return children
 
 
@@ -78,6 +177,7 @@ class BilibiliDirectExtractor:
     _cookies_ready = False
     _cookie_lock = threading.Lock()
     _guest_cookies: Dict[str, str] = {}
+    _probe_sources: Dict[str, Dict[str, Any]] = {}
 
     @classmethod
     def _normalized_proxy(cls) -> str:
@@ -249,24 +349,36 @@ class BilibiliDirectExtractor:
         accept_desc = play_data.get("accept_description", [])
 
         # Real DASH candidates; dimensions and codec are separate from Bilibili qn.
-        from engine.quality import label, score
-        streams = play_data.get("dash", {}).get("video", [])
-        for v in sorted(streams, key=lambda f: ((f.get("width") or 0) * (f.get("height") or 0), f.get("bandwidth") or 0), reverse=True):
-            w, h = v.get("width") or 0, v.get("height") or 0
-            video_formats.append(FormatOption(formatId=f'{v.get("id")}-{v.get("codecid", 0)}',
-                resolutionLabel=label(w, h), width=w, height=h, vcodec=v.get("codecs") or "",
-                isVideoOnly=True, ext="mp4"))
+        part_duration_sec = float((pages[target_p - 1].get("duration") if pages and target_p <= len(pages) else duration) or duration or 0)
+        dash = play_data.get("dash") or {}
+        streams = dash.get("video", [])
+        audio_streams = dash.get("audio", [])
+        audio_formats = _build_bili_audio_formats(audio_streams, part_duration_sec)
+        video_formats = _build_bili_video_formats(streams, part_duration_sec, audio_formats)
 
         if not video_formats:
             raise RuntimeError('[MEDIA_UNCONFIRMED] 当前账号未取得真实DASH格式，请检查登录和权益')
 
+        canonical_url = f"https://www.bilibili.com/video/{bvid}" + (f"?p={target_p}" if target_p > 1 else "")
+        stream_urls = {f'{v.get("id")}-{v.get("codecid", 0)}': (v.get("baseUrl") or v.get("base_url") or "") for v in streams}
+        audio_urls = {f'audio-{a.get("id")}': (a.get("baseUrl") or a.get("base_url") or "") for a in audio_streams}
+        with cls._cookie_lock:
+            if len(cls._probe_sources) >= 64:
+                cls._probe_sources.clear()
+            cls._probe_sources[canonical_url] = {
+                "created": time.monotonic(),
+                "headers": {"User-Agent": PC_UA, "Referer": canonical_url, "Origin": "https://www.bilibili.com"},
+                "video": stream_urls,
+                "audio": audio_urls,
+            }
+
         expected_part = (pages[target_p-1].get('duration', 0) if pages else duration) * 1000
         returned = play_data.get('timelength', 0)
         if expected_part and returned and returned + 2000 < expected_part: raise RuntimeError('[PREVIEW_ONLY] 平台返回时长短于目标分P')
-        multi_list = collection_items(data, bvid, owner, pic, video_formats, account)
+        multi_list = collection_items(data, bvid, owner, pic, video_formats, account, raw_video_streams=streams, raw_audio_streams=audio_streams)
         final_title = f"{title} (共{len(multi_list)}集)" if multi_list else title
         return VideoMetadata(
-            url=f"https://www.bilibili.com/video/{bvid}" + (f"?p={target_p}" if target_p > 1 else ""),
+            url=canonical_url,
             mediaId=f"{bvid}:{cid}", expectedDurationMs=int((pages[target_p-1].get("duration", 0) if pages else duration) * 1000),
             accessState=access_state(None if exclusive is None else exclusive == 1, account['verified'], bool(streams), False, expected_part, returned),
             accountId=account['id'], accountName=account['name'], accountVerifiedAt=account['checkedAt'],
@@ -278,6 +390,7 @@ class BilibiliDirectExtractor:
             thumbnailUrl=pic,
             siteName="哔哩哔哩",
             availableVideoFormats=video_formats,
+            availableAudioFormats=audio_formats,
             multiMediaList=multi_list
         )
 

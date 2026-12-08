@@ -187,18 +187,76 @@ class YtDlpEngine:
     @classmethod
     def _metadata(cls, info, url, site):
         from engine.service_features import has_video
+        from engine.size_helper import resolve_format_size_fields
+        dur_sec = float(info.get('duration') or 0)
         video, audio = [], []
+        best_audio_bytes, best_audio_source = None, 'unknown'
+        best_m4a_bytes, best_m4a_source = None, 'unknown'
+        best_webm_bytes, best_webm_source = None, 'unknown'
+
         for f in sorted(info.get('formats') or [], key=score, reverse=True):
             if f.get('has_drm'): continue
             w, h = int(f.get('width') or 0), int(f.get('height') or 0)
             if f.get('vcodec') == 'none':
-                audio.append(FormatOption(formatId=str(f['format_id']), resolutionLabel='音频', isAudioOnly=True, ext=f.get('ext') or 'm4a'))
+                abr = float(f.get('abr') or f.get('tbr') or 0)
+                sz_bytes, sz_src, sz_text = resolve_format_size_fields(
+                    exact_bytes=f.get('filesize'),
+                    approx_bytes=f.get('filesize_approx'),
+                    bitrate_kbps=abr,
+                    duration_sec=dur_sec,
+                )
+                ext_val = f.get('ext') or 'm4a'
+                audio.append(FormatOption(
+                    formatId=str(f['format_id']),
+                    resolutionLabel='音频',
+                    isAudioOnly=True,
+                    ext=ext_val,
+                    acodec=f.get('acodec') or '',
+                    videoBitrateKbps=round(abr, 1) if abr > 0 else 0,
+                    sizeBytes=sz_bytes,
+                    sizeSource=sz_src,
+                    approximateSize=sz_text,
+                ))
+                if sz_bytes and sz_bytes > 0:
+                    if best_audio_bytes is None:
+                        best_audio_bytes, best_audio_source = sz_bytes, sz_src
+                    if ext_val in ('m4a', 'mp4', 'aac') and best_m4a_bytes is None:
+                        best_m4a_bytes, best_m4a_source = sz_bytes, sz_src
+                    elif ext_val in ('webm', 'opus') and best_webm_bytes is None:
+                        best_webm_bytes, best_webm_source = sz_bytes, sz_src
             elif (site in ('网络视频', '微博') and has_video(f)) or w or h or (site == 'X (Twitter)' and 'video.twimg.com/tweet_video/' in f.get('url', '')):
-                video.append(FormatOption(formatId=str(f['format_id']), resolutionLabel=label(w, h) if w or h else '源视频（尺寸待确认）',
-                    width=w, height=h, fps=int(f.get('fps') or 0), ext=f.get('ext') or '',
+                tbr = float(f.get('tbr') or f.get('vbr') or 0)
+                sz_bytes, sz_src, sz_text = resolve_format_size_fields(
+                    exact_bytes=f.get('filesize'),
+                    approx_bytes=f.get('filesize_approx'),
+                    bitrate_kbps=tbr,
+                    duration_sec=dur_sec,
+                )
+                is_vo = f.get('acodec') == 'none'
+                ext_val = f.get('ext') or ''
+                aud_b, aud_s = (None, 'unknown')
+                if is_vo:
+                    if ext_val == 'webm' and best_webm_bytes:
+                        aud_b, aud_s = best_webm_bytes, best_webm_source
+                    elif ext_val in ('mp4', 'm4v', '') and best_m4a_bytes:
+                        aud_b, aud_s = best_m4a_bytes, best_m4a_source
+                    elif best_audio_bytes:
+                        aud_b, aud_s = best_audio_bytes, best_audio_source
+                video.append(FormatOption(
+                    formatId=str(f['format_id']),
+                    resolutionLabel=label(w, h) if w or h else '源视频（尺寸待确认）',
+                    width=w, height=h, fps=int(f.get('fps') or 0), ext=ext_val,
                     vcodec=f.get('vcodec') or '', acodec=f.get('acodec') or '',
-                    isVideoOnly=f.get('acodec') == 'none', approximateSize=format_bytes(f.get('filesize') or f.get('filesize_approx')),
-                    note=' · '.join(filter(None, [f.get('vcodec'), f.get('dynamic_range')]))))
+                    isVideoOnly=is_vo,
+                    approximateSize=sz_text,
+                    sizeBytes=sz_bytes,
+                    sizeSource=sz_src,
+                    audioSizeBytes=aud_b,
+                    audioSizeSource=aud_s,
+                    videoBitrateKbps=round(tbr, 1) if tbr > 0 else 0,
+                    dynamicRange=f.get('dynamic_range') or '',
+                    note=' · '.join(filter(None, [f.get('vcodec'), f.get('dynamic_range')])),
+                ))
         if not video: raise RuntimeError('[MEDIA_UNCONFIRMED] 未取得真实视频格式')
         return VideoMetadata(url=url, title=info.get('title') or '媒体', author=info.get('uploader') or '',
             isGif=site == 'X (Twitter)' and any('video.twimg.com/tweet_video/' in f.get('url', '') for f in info.get('formats') or []) and not any('ext_tw_video' in f.get('url', '') or 'amplify_video' in f.get('url', '') for f in info.get('formats') or []),

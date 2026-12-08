@@ -27,6 +27,9 @@ public sealed partial class FormatSelectorPanel : UserControl
     private bool _suppressSelectionEvents;
     private bool _isClosed;
     private CancellationTokenSource? _thumbCts;
+    private CancellationTokenSource? _probeCts;
+    private readonly Dictionary<string, TextBlock> _tileSizeTexts = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, ProbeFormatSizeResponse> _probeCache = new(StringComparer.Ordinal);
 
     private double _currentTileWidth = 172;
     private int _currentLayoutMode = -1;
@@ -129,6 +132,9 @@ public sealed partial class FormatSelectorPanel : UserControl
             _thumbCts?.Cancel();
             _thumbCts?.Dispose();
             _thumbCts = null;
+            _probeCts?.Cancel();
+            _probeCts?.Dispose();
+            _probeCts = null;
         };
 
         RenderMetadata();
@@ -308,9 +314,11 @@ public sealed partial class FormatSelectorPanel : UserControl
             RenderCollectionCheckboxes();
         }
 
+        ThumbPlaceholderIcon.Glyph = media.IsGif ? "\uEB9F" : "\uE714";
         UpdateDownloadTypeUi();
         RenderVideoFormats(media.AvailableVideoFormats);
         UpdateActionButtonsText();
+        TriggerSelectedFormatProbeIfNeeded();
 
         var thumbUrl = string.IsNullOrWhiteSpace(media.ThumbnailUrl) ? _metadata.ThumbnailUrl : media.ThumbnailUrl;
         CoverActionPanel.Visibility = string.IsNullOrWhiteSpace(thumbUrl) ? Visibility.Collapsed : Visibility.Visible;
@@ -323,24 +331,27 @@ public sealed partial class FormatSelectorPanel : UserControl
         _thumbCts?.Dispose();
         _thumbCts = null;
 
+        Motion.Settle(ThumbImage);
+        ThumbImage.Opacity = 0;
+        ThumbPlaceholderIcon.Opacity = 1;
+
         if (_isClosed || string.IsNullOrWhiteSpace(thumbUrl))
         {
             ThumbImage.Source = null;
             return;
         }
 
+        ThumbImage.Source = null;
         var cts = new CancellationTokenSource();
         _thumbCts = cts;
         try
         {
             var bmp = await NativeShellHelper.LoadImageAsync(thumbUrl, decodePixelWidth: 260, ct: cts.Token);
-            if (!_isClosed && !cts.IsCancellationRequested)
+            if (!_isClosed && !cts.IsCancellationRequested && bmp is { PixelWidth: > 0, PixelHeight: > 0 })
             {
                 ThumbImage.Source = bmp;
-            if (bmp is not null)
-            {
+                ThumbPlaceholderIcon.Opacity = 0;
                 NativeShellHelper.PlayFadeIn(ThumbImage, durationMs: MotionProfile.Transient);
-            }
             }
         }
         catch
@@ -416,6 +427,7 @@ public sealed partial class FormatSelectorPanel : UserControl
     private void RenderVideoFormats(IReadOnlyList<FormatOption> formats)
     {
         _formatHeaders.Clear();
+        _tileSizeTexts.Clear();
         VideoFormatGrid.Children.Clear();
         if (ActualWidth > 0)
         {
@@ -437,6 +449,12 @@ public sealed partial class FormatSelectorPanel : UserControl
             return;
         }
 
+        var duplicateResolutions = new HashSet<string>(
+            formats.GroupBy(f => f.TileResolutionText, StringComparer.Ordinal)
+                   .Where(g => g.Count() > 1)
+                   .Select(g => g.Key),
+            StringComparer.Ordinal);
+
         var selectedFmtId = formats.Any(f => f.FormatId == _selectedFormatId)
             ? _selectedFormatId
             : formats[0].FormatId;
@@ -445,7 +463,8 @@ public sealed partial class FormatSelectorPanel : UserControl
         foreach (var fmt in formats)
         {
             var isSelected = fmt.FormatId == selectedFmtId;
-            var tile = BuildFormatTile(fmt, isSelected);
+            var highlightCodec = duplicateResolutions.Contains(fmt.TileResolutionText);
+            var tile = BuildFormatTile(fmt, isSelected, highlightCodec);
             VideoFormatGrid.Children.Add(tile);
         }
         UpdateFormatHeaders();
@@ -453,13 +472,12 @@ public sealed partial class FormatSelectorPanel : UserControl
 
     private void UpdateFormatHeaders()
     {
-        // Selection keeps the existing 1+11 / 2+10 inset compensation. Header
-        // layout changes only with metadata/width, never on a selection click.
-        double height = 0;
+        // 顶部右侧预留固定 18x18 选中对勾区，切换选中态时卡片高度与内部文字零位移
+        double height = 18;
         foreach (var header in _formatHeaders)
         {
             if (header.Badges is not { } badges) continue;
-            var width = Math.Max(56, _currentTileWidth - 24 - header.ResolutionWidth - header.Row.ColumnSpacing);
+            var width = Math.Max(48, _currentTileWidth - 46 - header.ResolutionWidth - header.Row.ColumnSpacing * 2);
             badges.MaxWidth = width;
             badges.Measure(new Windows.Foundation.Size(width, double.PositiveInfinity));
             height = Math.Max(height, badges.DesiredSize.Height);
@@ -467,17 +485,31 @@ public sealed partial class FormatSelectorPanel : UserControl
         foreach (var header in _formatHeaders) header.Row.MinHeight = Math.Ceiling(height);
     }
 
-    private Button BuildFormatTile(FormatOption fmt, bool isSelected)
+    private string FormatLocalizedTileSizeText(FormatOption fmt)
+    {
+        if (fmt.SizeBytes is > 0)
+        {
+            var (isApprox, body) = FormatOption.FormatByteSizeParts(fmt.SizeBytes, fmt.SizeSource);
+            return isApprox ? _services.Loc.T("约 %s", body) : body;
+        }
+        return _services.Loc.T(fmt.TileSizeText);
+    }
+
+    private Button BuildFormatTile(FormatOption fmt, bool isSelected, bool highlightCodec)
     {
         var secondaryStyle = Resources["TileSecondaryTextStyle"] as Style;
         var tagBorderStyle = Application.Current.Resources["OmniTagBorderStyle"] as Style;
         var goldBadgeBorderStyle = Resources["MetallicGoldBadgeBorderStyle"] as Style;
         var goldBadgeTextStyle = Resources["MetallicGoldBadgeTextStyle"] as Style;
+        var checkBadgeStyle = Resources["TileCheckBadgeStyle"] as Style;
+        var codecBorderStyle = Resources["CodecPillBorderStyle"] as Style;
+        var codecTextStyle = Resources["CodecPillTextStyle"] as Style;
 
-        // 顶行：左侧分辨率主标题 + 框内右上角金属金高亮规格标签 (<4K> / <8K> / <HDR> / <Hi-Res>...)
-        var topRow = new Grid { ColumnSpacing = 6 };
+        // 顶行：左侧分辨率 + 规格标签 + 固定占位右上角高对比中性对勾标记
+        var topRow = new Grid { ColumnSpacing = 4 };
         topRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         topRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        topRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(18) });
 
         var resText = new TextBlock
         {
@@ -542,43 +574,74 @@ public sealed partial class FormatSelectorPanel : UserControl
             }
         }
 
+        var checkBadge = new Border
+        {
+            Tag = "SelectionCheckBadge",
+            Style = checkBadgeStyle,
+            IsHitTestVisible = false,
+            Opacity = isSelected ? 1 : 0,
+            OpacityTransition = Motion.Enabled ? new ScalarTransition { Duration = TimeSpan.FromMilliseconds(120) } : null,
+            Child = new FontIcon
+            {
+                Style = Resources["TileCheckIconStyle"] as Style
+            }
+        };
+        Grid.SetColumn(checkBadge, 2);
+        topRow.Children.Add(checkBadge);
+
         _formatHeaders.Add((topRow, badgeFlow, resolutionWidth));
 
-        // 中行：格式与编码（右上角已展示 HDR / 超高帧率徽章时自动去重）
+        // 中行：格式 + 高可见度编码徽章（同分辨率多编码如 1080p AV1/HEVC/AVC 时显著区分）
+        var codecTag = fmt.DisplayCodecBadgeTag;
+        var hasCodecPill = !string.IsNullOrEmpty(codecTag);
+        var formatRow = new WrapPanel
+        {
+            HorizontalSpacing = 5,
+            VerticalSpacing = 2,
+            VerticalAlignment = VerticalAlignment.Center
+        };
         var formatText = new TextBlock
         {
-            Text = _services.Loc.T(fmt.TileCompactFormatText),
-            Style = secondaryStyle
-        };
-
-        // 底行：左侧预估体积或码率 + 右侧选中勾标（避免与右上角金属标签争抢空间）
-        var bottomRow = new Grid { ColumnSpacing = 6 };
-        bottomRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        bottomRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-
-        var sizeText = new TextBlock
-        {
-            Text = _services.Loc.T(fmt.TileSizeText),
+            Text = _services.Loc.T(fmt.BuildCompactFormatText(includeCodec: !hasCodecPill)),
             Style = secondaryStyle,
             VerticalAlignment = VerticalAlignment.Center
         };
-        Grid.SetColumn(sizeText, 0);
-        bottomRow.Children.Add(sizeText);
+        formatRow.Children.Add(formatText);
 
-        var checkIcon = new FontIcon
+        if (hasCodecPill)
         {
-            Style = Resources["TileCheckIconStyle"] as Style,
-            Visibility = isSelected ? Visibility.Visible : Visibility.Collapsed
+            var codecBadge = new Border
+            {
+                Style = highlightCodec ? codecBorderStyle : tagBorderStyle,
+                Child = new TextBlock
+                {
+                    Text = codecTag,
+                    Style = highlightCodec ? codecTextStyle : secondaryStyle
+                }
+            };
+            if (!highlightCodec)
+            {
+                codecBadge.Padding = new Thickness(5, 0, 5, 1);
+                codecBadge.VerticalAlignment = VerticalAlignment.Center;
+                if (codecBadge.Child is TextBlock tb) tb.FontSize = 11;
+            }
+            formatRow.Children.Add(codecBadge);
+        }
+
+        // 底行：结构化大小或码率（移除「自动体积」，按真实字节显示精确 / 约... / 未知）
+        var sizeText = new TextBlock
+        {
+            Text = FormatLocalizedTileSizeText(fmt),
+            Style = secondaryStyle,
+            VerticalAlignment = VerticalAlignment.Center
         };
-        Grid.SetColumn(checkIcon, 1);
-        bottomRow.Children.Add(checkIcon);
+        _tileSizeTexts[fmt.FormatId] = sizeText;
 
         var stack = new StackPanel { Spacing = 3 };
         stack.Children.Add(topRow);
-        stack.Children.Add(formatText);
-        stack.Children.Add(bottomRow);
+        stack.Children.Add(formatRow);
+        stack.Children.Add(sizeText);
 
-        // 统一使用简洁中性卡片样式，仅通过边框强调选中状态，不再整卡染金
         var styleKey = isSelected ? "FormatTileSelectedStyle" : "FormatTileNormalStyle";
         var button = new Button
         {
@@ -602,6 +665,7 @@ public sealed partial class FormatSelectorPanel : UserControl
 
         UpdateFormatTileSelectionVisuals();
         UpdateActionButtonsText();
+        TriggerSelectedFormatProbeIfNeeded();
     }
 
     private void UpdateFormatTileSelectionVisuals()
@@ -614,13 +678,13 @@ public sealed partial class FormatSelectorPanel : UserControl
             if (child is not Button btn || btn.Tag is not string fid) continue;
             var selected = fid == _selectedFormatId;
             btn.Style = selected ? selectedStyle : normalStyle;
-            if (btn.Content is StackPanel sp && sp.Children.LastOrDefault() is Grid bottomRow)
+            if (btn.Content is StackPanel sp && sp.Children.FirstOrDefault() is Grid topRow)
             {
-                var check = bottomRow.Children.OfType<FontIcon>().FirstOrDefault();
-                if (check is not null)
+                var badge = topRow.Children.OfType<Border>().FirstOrDefault(b => Equals(b.Tag, "SelectionCheckBadge"));
+                if (badge is not null)
                 {
-                    if (IsLoaded) Motion.SetVisible(check, selected, MotionProfile.Micro);
-                    else Motion.SetImmediateVisibility(check, selected);
+                    badge.OpacityTransition = Motion.Enabled ? new ScalarTransition { Duration = TimeSpan.FromMilliseconds(120) } : null;
+                    badge.Opacity = selected ? 1 : 0;
                 }
             }
         }
@@ -681,6 +745,127 @@ public sealed partial class FormatSelectorPanel : UserControl
             };
             SecondaryButtonText = hasMulti ? _services.Loc.T("切换为合集多选下载 (%d 集)", _metadata.MultiMediaList.Count) : string.Empty;
         }
+
+        UpdateEstimatedTotalSizeDisplay(media, selectedFmt, hasCover);
+    }
+
+    private void UpdateEstimatedTotalSizeDisplay(VideoMetadata media, FormatOption? selectedFmt, bool hasCover)
+    {
+        var selectedList = _selectedEpisodes.OrderBy(i => i).ToList();
+        var estimate = OmniDomainLogic.ComputeSelectedDownloadSize(
+            media,
+            _metadata,
+            _downloadType,
+            selectedFmt,
+            _audioFormat,
+            _isCollectionMode,
+            selectedList);
+
+        if (estimate.Source == "empty")
+        {
+            EstimatedTotalSizeBadge.Visibility = Visibility.Collapsed;
+            return;
+        }
+
+        var coverTag = SaveCoverCheck.IsChecked == true && hasCover ? _services.Loc.T(" + 封面") : string.Empty;
+        string summary;
+        if (estimate.TotalBytes is > 0)
+        {
+            var (isApprox, body) = FormatOption.FormatByteSizeParts(estimate.TotalBytes, estimate.Source);
+            var sizeStr = isApprox ? _services.Loc.T("约 %s", body) : body;
+            if (estimate.TotalCount > 1 && estimate.KnownCount < estimate.TotalCount)
+            {
+                sizeStr = _services.Loc.T("约 %s（%d/%d 集已知）", body, estimate.KnownCount, estimate.TotalCount);
+            }
+            summary = _services.Loc.T("预计总大小：%s", sizeStr + coverTag);
+        }
+        else
+        {
+            summary = _services.Loc.T("预计总大小：未知") + coverTag;
+        }
+
+        EstimatedTotalSizeText.Text = summary;
+        EstimatedTotalSizeBadge.Visibility = Visibility.Visible;
+    }
+
+    private void TriggerSelectedFormatProbeIfNeeded()
+    {
+        _probeCts?.Cancel();
+        _probeCts?.Dispose();
+        _probeCts = null;
+
+        if (_isClosed || _downloadType is not ("VIDEO_WITH_AUDIO" or "VIDEO_ONLY")) return;
+        if (!string.IsNullOrEmpty(Environment.GetEnvironmentVariable("OMNI_NO_BACKEND"))) return;
+
+        var media = CurrentMedia();
+        var selectedFmt = media.AvailableVideoFormats.FirstOrDefault(f => f.FormatId == _selectedFormatId);
+        if (selectedFmt is null) return;
+        if (selectedFmt.SizeBytes is > 0 || !string.IsNullOrWhiteSpace(selectedFmt.ApproximateSize) || selectedFmt.VideoBitrateKbps > 0)
+        {
+            return;
+        }
+
+        var targetUrl = string.IsNullOrWhiteSpace(media.Url) ? _metadata.Url : media.Url;
+        if (!Uri.TryCreate(targetUrl, UriKind.Absolute, out var uri) || uri.Host.Equals("example.test", StringComparison.OrdinalIgnoreCase))
+        {
+            return;
+        }
+
+        var cacheKey = $"{targetUrl}||{selectedFmt.FormatId}||{_downloadType}";
+        if (_probeCache.TryGetValue(cacheKey, out var cached))
+        {
+            ApplyProbedFormatSize(selectedFmt, cached);
+            return;
+        }
+
+        var cts = new CancellationTokenSource();
+        _probeCts = cts;
+        var expectedFmtId = selectedFmt.FormatId;
+        var durationMs = media.ExpectedDurationMs > 0 ? media.ExpectedDurationMs : _metadata.ExpectedDurationMs;
+
+        _ = ProbeSelectedFormatCoreAsync(targetUrl, selectedFmt, expectedFmtId, durationMs, cacheKey, cts);
+    }
+
+    private async Task ProbeSelectedFormatCoreAsync(
+        string targetUrl,
+        FormatOption fmt,
+        string expectedFmtId,
+        long durationMs,
+        string cacheKey,
+        CancellationTokenSource cts)
+    {
+        try
+        {
+            var resp = await _services.ApiClient.ProbeFormatSizeAsync(
+                targetUrl, expectedFmtId, _downloadType, _audioFormat, durationMs, cts.Token);
+            if (_isClosed || cts.IsCancellationRequested) return;
+
+            _probeCache[cacheKey] = resp;
+            if (!string.Equals(_selectedFormatId, expectedFmtId, StringComparison.Ordinal)) return;
+            ApplyProbedFormatSize(fmt, resp);
+        }
+        catch
+        {
+        }
+    }
+
+    private void ApplyProbedFormatSize(FormatOption fmt, ProbeFormatSizeResponse resp)
+    {
+        if (resp.SizeBytes is > 0)
+        {
+            fmt.SizeBytes = resp.SizeBytes;
+            fmt.SizeSource = resp.SizeSource;
+        }
+        if (resp.AudioSizeBytes is > 0)
+        {
+            fmt.AudioSizeBytes = resp.AudioSizeBytes;
+            fmt.AudioSizeSource = resp.AudioSizeSource;
+        }
+        if (_tileSizeTexts.TryGetValue(fmt.FormatId, out var tb))
+        {
+            tb.Text = FormatLocalizedTileSizeText(fmt);
+        }
+        UpdateActionButtonsText();
     }
 
     private QualitySelection BuildPolicy(bool isBatchCollection)
@@ -704,15 +889,18 @@ public sealed partial class FormatSelectorPanel : UserControl
                 : _selectedEpisodes.OrderBy(i => i).ToList();
 
             var policy = BuildPolicy(isBatchCollection: true);
+            var selectedFmt = media.AvailableVideoFormats.FirstOrDefault(f => f.FormatId == _selectedFormatId);
             foreach (var index in indices)
             {
                 var ep = multi[index];
+                var matchedEpFmt = OmniDomainLogic.MatchFormatForEpisode(ep, selectedFmt);
                 tasks.Add(new CreateTaskItem
                 {
                     Url = string.IsNullOrWhiteSpace(ep.Url) ? _metadata.Url : ep.Url,
                     Title = $"{_metadata.Title} - {ep.Title}",
                     DownloadType = _downloadType,
-                    SelectedResolution = "best",
+                    SelectedResolution = matchedEpFmt?.FormatId ?? "best",
+                    SelectedVideoFormatId = matchedEpFmt?.FormatId ?? string.Empty,
                     MediaId = ep.MediaId,
                     QualitySelection = policy,
                     AudioFormat = _audioFormat,
@@ -906,6 +1094,7 @@ public sealed partial class FormatSelectorPanel : UserControl
             _downloadType = type;
             UpdateDownloadTypeUi();
             UpdateActionButtonsText();
+            TriggerSelectedFormatProbeIfNeeded();
         }
     }
 

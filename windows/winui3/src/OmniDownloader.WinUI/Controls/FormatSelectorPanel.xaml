@@ -15,87 +15,120 @@
                     <SolidColorBrush x:Key="OmniSpecBadgeBgBrush" Color="#26F5C451" />
                     <SolidColorBrush x:Key="OmniSpecBadgeBorderBrush" Color="#55E0AE3B" />
                     <SolidColorBrush x:Key="OmniSpecBadgeTextBrush" Color="#FFF7D87C" />
+                    <SolidColorBrush x:Key="OmniFormatSelectedBgBrush" Color="#26FFFFFF" />
+                    <SolidColorBrush x:Key="OmniFormatSelectedBorderBrush" Color="#F2FFFFFF" />
+                    <SolidColorBrush x:Key="OmniFormatSelectedCheckBgBrush" Color="#FFF4F6FA" />
+                    <SolidColorBrush x:Key="OmniFormatSelectedCheckFgBrush" Color="#FF14171D" />
+                    <SolidColorBrush x:Key="OmniCodecPillBgBrush" Color="#22FFFFFF" />
+                    <SolidColorBrush x:Key="OmniCodecPillBorderBrush" Color="#4DFFFFFF" />
+                    <SolidColorBrush x:Key="OmniCodecPillFgBrush" Color="#FFF7F8FA" />
                 </ResourceDictionary>
                 <ResourceDictionary x:Key="Light">
                     <SolidColorBrush x:Key="OmniSpecBadgeBgBrush" Color="#1F9E6800" />
                     <SolidColorBrush x:Key="OmniSpecBadgeBorderBrush" Color="#459E6800" />
                     <SolidColorBrush x:Key="OmniSpecBadgeTextBrush" Color="#FF6D4500" />
+                    <SolidColorBrush x:Key="OmniFormatSelectedBgBrush" Color="#18181A1F" />
+                    <SolidColorBrush x:Key="OmniFormatSelectedBorderBrush" Color="#E6181A1F" />
+                    <SolidColorBrush x:Key="OmniFormatSelectedCheckBgBrush" Color="#E6181A1F" />
+                    <SolidColorBrush x:Key="OmniFormatSelectedCheckFgBrush" Color="#FFFFFFFF" />
+                    <SolidColorBrush x:Key="OmniCodecPillBgBrush" Color="#12000000" />
+                    <SolidColorBrush x:Key="OmniCodecPillBorderBrush" Color="#33000000" />
+                    <SolidColorBrush x:Key="OmniCodecPillFgBrush" Color="#E0000000" />
                 </ResourceDictionary>
                 <ResourceDictionary x:Key="HighContrast">
                     <SolidColorBrush x:Key="OmniSpecBadgeBgBrush" Color="{ThemeResource SystemColorWindowColor}" />
                     <SolidColorBrush x:Key="OmniSpecBadgeBorderBrush" Color="{ThemeResource SystemColorWindowTextColor}" />
                     <SolidColorBrush x:Key="OmniSpecBadgeTextBrush" Color="{ThemeResource SystemColorWindowTextColor}" />
+                    <SolidColorBrush x:Key="OmniFormatSelectedBgBrush" Color="{ThemeResource SystemColorWindowColor}" />
+                    <SolidColorBrush x:Key="OmniFormatSelectedBorderBrush" Color="{ThemeResource SystemColorHighlightColor}" />
+                    <SolidColorBrush x:Key="OmniFormatSelectedCheckBgBrush" Color="{ThemeResource SystemColorHighlightColor}" />
+                    <SolidColorBrush x:Key="OmniFormatSelectedCheckFgBrush" Color="{ThemeResource SystemColorHighlightTextColor}" />
+                    <SolidColorBrush x:Key="OmniCodecPillBgBrush" Color="{ThemeResource SystemColorWindowColor}" />
+                    <SolidColorBrush x:Key="OmniCodecPillBorderBrush" Color="{ThemeResource SystemColorWindowTextColor}" />
+                    <SolidColorBrush x:Key="OmniCodecPillFgBrush" Color="{ThemeResource SystemColorWindowTextColor}" />
                 </ResourceDictionary>
             </ResourceDictionary.ThemeDictionaries>
 
-        <!-- 未选中规格方格样式：统一四层交互态色板与轻触按压微反馈，禁止使用整卡 Opacity -->
+        <!-- 未选中规格方格样式：悬停仅作用于 TileSurface，外层 SelectionBorder 独立承载持久高对比选中描边，键盘焦点使用独立系统框 -->
         <Style x:Key="FormatTileNormalStyle" TargetType="Button">
             <Setter Property="Background" Value="{ThemeResource OmniCardInnerSurfaceBrush}" />
-            <Setter Property="BorderBrush" Value="{ThemeResource OmniCardInnerBorderBrush}" />
-            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="BorderBrush" Value="Transparent" />
+            <Setter Property="BorderThickness" Value="0" />
             <Setter Property="CornerRadius" Value="8" />
             <Setter Property="Padding" Value="11,9" />
             <Setter Property="HorizontalContentAlignment" Value="Stretch" />
             <Setter Property="VerticalContentAlignment" Value="Stretch" />
+            <Setter Property="UseSystemFocusVisuals" Value="True" />
+            <Setter Property="FocusVisualMargin" Value="2" />
+            <Setter Property="FocusVisualPrimaryThickness" Value="1.5" />
+            <Setter Property="FocusVisualSecondaryThickness" Value="1" />
             <Setter Property="locui:Motion.PressFeedback" Value="True" />
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="Button">
-                        <Border
-                            x:Name="TileSurface"
-                            locui:Motion.Feedback="True"
-                            Background="{TemplateBinding Background}"
-                            BorderBrush="{TemplateBinding BorderBrush}"
-                            BorderThickness="{TemplateBinding BorderThickness}"
-                            CornerRadius="{TemplateBinding CornerRadius}">
-                            <Border.BackgroundTransition>
-                                <BrushTransition Duration="0:0:0.12" />
-                            </Border.BackgroundTransition>
-                            <VisualStateManager.VisualStateGroups>
-                                <VisualStateGroup x:Name="CommonStates">
-                                    <VisualState x:Name="Normal" />
-                                    <VisualState x:Name="PointerOver">
-                                        <Storyboard>
-                                            <ObjectAnimationUsingKeyFrames Storyboard.TargetName="TileSurface" Storyboard.TargetProperty="Background">
-                                                <DiscreteObjectKeyFrame KeyTime="0" Value="{ThemeResource OmniCardHoverBrush}" />
-                                            </ObjectAnimationUsingKeyFrames>
-                                            <ObjectAnimationUsingKeyFrames Storyboard.TargetName="TileSurface" Storyboard.TargetProperty="BorderBrush">
-                                                <DiscreteObjectKeyFrame KeyTime="0" Value="{ThemeResource OmniCardHoverBorderBrush}" />
-                                            </ObjectAnimationUsingKeyFrames>
-                                        </Storyboard>
-                                    </VisualState>
-                                    <VisualState x:Name="Pressed">
-                                        <Storyboard>
-                                            <ObjectAnimationUsingKeyFrames Storyboard.TargetName="TileSurface" Storyboard.TargetProperty="Background">
-                                                <DiscreteObjectKeyFrame KeyTime="0" Value="{ThemeResource OmniCardPressedBrush}" />
-                                            </ObjectAnimationUsingKeyFrames>
-                                        </Storyboard>
-                                    </VisualState>
-                                    <VisualState x:Name="Disabled">
-                                        <Storyboard>
-                                            <ObjectAnimationUsingKeyFrames Storyboard.TargetName="TileSurface" Storyboard.TargetProperty="Background">
-                                                <DiscreteObjectKeyFrame KeyTime="0" Value="{ThemeResource ControlFillColorDisabledBrush}" />
-                                            </ObjectAnimationUsingKeyFrames>
-                                        </Storyboard>
-                                    </VisualState>
-                                </VisualStateGroup>
-                            </VisualStateManager.VisualStateGroups>
-                            <ContentPresenter
-                                Content="{TemplateBinding Content}"
-                                ContentTemplate="{TemplateBinding ContentTemplate}"
-                                Margin="{TemplateBinding Padding}" />
-                        </Border>
+                        <Grid>
+                            <Border
+                                x:Name="TileSurface"
+                                locui:Motion.Feedback="True"
+                                Background="{TemplateBinding Background}"
+                                BorderBrush="{ThemeResource OmniCardInnerBorderBrush}"
+                                BorderThickness="1"
+                                CornerRadius="{TemplateBinding CornerRadius}">
+                                <Border.BackgroundTransition>
+                                    <BrushTransition Duration="0:0:0.12" />
+                                </Border.BackgroundTransition>
+                                <VisualStateManager.VisualStateGroups>
+                                    <VisualStateGroup x:Name="CommonStates">
+                                        <VisualState x:Name="Normal" />
+                                        <VisualState x:Name="PointerOver">
+                                            <Storyboard>
+                                                <ObjectAnimationUsingKeyFrames Storyboard.TargetName="TileSurface" Storyboard.TargetProperty="Background">
+                                                    <DiscreteObjectKeyFrame KeyTime="0" Value="{ThemeResource OmniCardHoverBrush}" />
+                                                </ObjectAnimationUsingKeyFrames>
+                                                <ObjectAnimationUsingKeyFrames Storyboard.TargetName="TileSurface" Storyboard.TargetProperty="BorderBrush">
+                                                    <DiscreteObjectKeyFrame KeyTime="0" Value="{ThemeResource OmniCardHoverBorderBrush}" />
+                                                </ObjectAnimationUsingKeyFrames>
+                                            </Storyboard>
+                                        </VisualState>
+                                        <VisualState x:Name="Pressed">
+                                            <Storyboard>
+                                                <ObjectAnimationUsingKeyFrames Storyboard.TargetName="TileSurface" Storyboard.TargetProperty="Background">
+                                                    <DiscreteObjectKeyFrame KeyTime="0" Value="{ThemeResource OmniCardPressedBrush}" />
+                                                </ObjectAnimationUsingKeyFrames>
+                                            </Storyboard>
+                                        </VisualState>
+                                        <VisualState x:Name="Disabled">
+                                            <Storyboard>
+                                                <ObjectAnimationUsingKeyFrames Storyboard.TargetName="TileSurface" Storyboard.TargetProperty="Background">
+                                                    <DiscreteObjectKeyFrame KeyTime="0" Value="{ThemeResource ControlFillColorDisabledBrush}" />
+                                                </ObjectAnimationUsingKeyFrames>
+                                            </Storyboard>
+                                        </VisualState>
+                                    </VisualStateGroup>
+                                </VisualStateManager.VisualStateGroups>
+                                <ContentPresenter
+                                    Content="{TemplateBinding Content}"
+                                    ContentTemplate="{TemplateBinding ContentTemplate}"
+                                    Margin="{TemplateBinding Padding}" />
+                            </Border>
+                            <Border
+                                x:Name="SelectionBorder"
+                                IsHitTestVisible="False"
+                                BorderBrush="{TemplateBinding BorderBrush}"
+                                BorderThickness="{TemplateBinding BorderThickness}"
+                                CornerRadius="{TemplateBinding CornerRadius}" />
+                        </Grid>
                     </ControlTemplate>
                 </Setter.Value>
             </Setter>
         </Style>
 
-        <!-- 已选中规格方格样式：2px 强调色描边与柔和提亮卡片表面，内圈 Padding 抵消 1px 差值保证无抖动 -->
+        <!-- 已选中规格方格样式：高对比中性 2px 描边与温和底色提亮，悬停不覆盖选中态且尺寸零位移 -->
         <Style x:Key="FormatTileSelectedStyle" TargetType="Button" BasedOn="{StaticResource FormatTileNormalStyle}">
-            <Setter Property="Background" Value="{ThemeResource OmniCardSurfaceBrush}" />
-            <Setter Property="BorderBrush" Value="{ThemeResource AccentFillColorDefaultBrush}" />
+            <Setter Property="Background" Value="{ThemeResource OmniFormatSelectedBgBrush}" />
+            <Setter Property="BorderBrush" Value="{ThemeResource OmniFormatSelectedBorderBrush}" />
             <Setter Property="BorderThickness" Value="2" />
-            <Setter Property="Padding" Value="10,8" />
+            <Setter Property="Padding" Value="11,9" />
         </Style>
 
         <!-- 克制纯色高规格标识标签样式（零金属渐变或立体斜角高光） -->
@@ -129,9 +162,32 @@
         </Style>
         <Style x:Key="TileCheckIconStyle" TargetType="FontIcon">
             <Setter Property="Glyph" Value="&#xE73E;" />
-            <Setter Property="FontSize" Value="12" />
-            <Setter Property="Foreground" Value="{ThemeResource AccentTextFillColorPrimaryBrush}" />
+            <Setter Property="FontSize" Value="10" />
+            <Setter Property="FontWeight" Value="Bold" />
+            <Setter Property="Foreground" Value="{ThemeResource OmniFormatSelectedCheckFgBrush}" />
+            <Setter Property="HorizontalAlignment" Value="Center" />
             <Setter Property="VerticalAlignment" Value="Center" />
+        </Style>
+        <Style x:Key="TileCheckBadgeStyle" TargetType="Border">
+            <Setter Property="Width" Value="18" />
+            <Setter Property="Height" Value="18" />
+            <Setter Property="CornerRadius" Value="9" />
+            <Setter Property="Background" Value="{ThemeResource OmniFormatSelectedCheckBgBrush}" />
+            <Setter Property="HorizontalAlignment" Value="Right" />
+            <Setter Property="VerticalAlignment" Value="Top" />
+        </Style>
+        <Style x:Key="CodecPillBorderStyle" TargetType="Border">
+            <Setter Property="Background" Value="{ThemeResource OmniCodecPillBgBrush}" />
+            <Setter Property="BorderBrush" Value="{ThemeResource OmniCodecPillBorderBrush}" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="CornerRadius" Value="4" />
+            <Setter Property="Padding" Value="5,0,5,1" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+        </Style>
+        <Style x:Key="CodecPillTextStyle" TargetType="TextBlock" BasedOn="{StaticResource CaptionTextBlockStyle}">
+            <Setter Property="FontSize" Value="11" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+            <Setter Property="Foreground" Value="{ThemeResource OmniCodecPillFgBrush}" />
         </Style>
         <Style x:Key="TileFallbackBorderStyle" TargetType="Border">
             <Setter Property="CornerRadius" Value="8" />
@@ -166,8 +222,8 @@
                 BorderBrush="{ThemeResource OmniCardInnerBorderBrush}"
                 BorderThickness="1">
                 <Grid>
-                    <FontIcon Glyph="&#xE8B2;" FontSize="22" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                    <Image x:Name="ThumbImage" Stretch="UniformToFill" />
+                    <FontIcon x:Name="ThumbPlaceholderIcon" Glyph="&#xE714;" FontSize="22" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                    <Image x:Name="ThumbImage" Opacity="0" Stretch="UniformToFill" />
                 </Grid>
             </Border>
 
@@ -347,15 +403,26 @@
             locui:Localized.Title="动态图转换"
             locui:Localized.Message="将使用本地 FFmpeg 自动生成调色板并导出高质量动图 GIF 文件。" />
 
-        <!-- 7. 提交动作区 -->
+        <!-- 7. 提交动作区与当前方案预期总体积 -->
         <controls:WrapPanel HorizontalSpacing="10" VerticalSpacing="8">
             <Button x:Name="PrimaryAction" Style="{StaticResource OmniPrimaryButtonStyle}" Click="PrimaryAction_Click">
                 <StackPanel Orientation="Horizontal" Spacing="6">
-                    <locui:SemanticDownloadIcon IconSize="14" />
+                    <locui:SemanticDownloadIcon IconSize="16" />
                     <TextBlock x:Name="PrimaryActionLabel" />
                 </StackPanel>
             </Button>
             <Button x:Name="SecondaryAction" Visibility="Collapsed" Click="SecondaryAction_Click" />
+            <Border
+                x:Name="EstimatedTotalSizeBadge"
+                Style="{StaticResource OmniTagBorderStyle}"
+                Padding="10,6"
+                VerticalAlignment="Center"
+                Visibility="Collapsed">
+                <TextBlock
+                    x:Name="EstimatedTotalSizeText"
+                    Style="{StaticResource CaptionTextBlockStyle}"
+                    Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
+            </Border>
         </controls:WrapPanel>
     </StackPanel>
 </UserControl>

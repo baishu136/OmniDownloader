@@ -132,7 +132,18 @@ public sealed partial class TaskGroupViewModel : ObservableObject
 
     public bool IsCollection { get => _isCollection; private set => SetProperty(ref _isCollection, value); }
     public bool IsSingle { get => _isSingle; private set => SetProperty(ref _isSingle, value); }
-    public DownloadTask Primary { get => _primary; private set => SetProperty(ref _primary, value); }
+    public DownloadTask Primary
+    {
+        get => _primary;
+        private set
+        {
+            if (SetProperty(ref _primary, value))
+            {
+                OnPropertyChanged(nameof(PlaceholderGlyph));
+            }
+        }
+    }
+    public string PlaceholderGlyph => OmniDomainLogic.TaskThumbnailPlaceholderGlyph(_primary, _isCollection, _entry.Items);
     public string Title { get => _title; private set => SetProperty(ref _title, value); }
     public ObservableCollection<TaskEpisodeViewModel> Episodes { get; } = new();
 
@@ -193,6 +204,7 @@ public sealed partial class TaskGroupViewModel : ObservableObject
                 Items = new[] { task }
             };
             Primary = task;
+            OnPropertyChanged(nameof(PlaceholderGlyph));
             var clamped = Math.Clamp(task.Progress, 0, 100);
             ProgressValue = clamped;
             ProgressSummary = task.Status == "PROCESSING"
@@ -267,6 +279,7 @@ public sealed partial class TaskGroupViewModel : ObservableObject
             Items = updatedItems
         };
         Primary = primary;
+        OnPropertyChanged(nameof(PlaceholderGlyph));
         CollectionProgressValue = overall;
         CollectionHasCompleted = completed > 0;
         CollectionHasActive = updatedItems.Any(t => t.IsActive);
@@ -303,6 +316,7 @@ public sealed partial class TaskGroupViewModel : ObservableObject
         IsSingle = !entry.IsCollection;
         var p = entry.PrimaryItem;
         Primary = p;
+        OnPropertyChanged(nameof(PlaceholderGlyph));
         var loc = AppServices.Current.Loc;
         Title = string.IsNullOrWhiteSpace(entry.Title) ? loc.T("下载任务") : entry.Title;
 
@@ -410,6 +424,7 @@ public sealed partial class TaskGroupViewModel : ObservableObject
             }
         }
     }
+
 }
 
 public sealed partial class TaskEpisodeViewModel : ObservableObject
@@ -893,11 +908,16 @@ public sealed partial class TasksViewModel : ObservableObject
     [RelayCommand]
     private void CopySelectedFilePaths()
     {
+        ExecuteCopySelectedFilePaths();
+    }
+
+    public bool ExecuteCopySelectedFilePaths()
+    {
         var selectedTasks = VisibleEntries
             .Where(v => v.IsSelectedForCopy && v.CanCopyOrDrag)
             .SelectMany(v => v.GetCompletedLocalTasks())
             .ToList();
-        CopyTasksPathsCore(selectedTasks);
+        return CopyTasksPathsCore(selectedTasks);
     }
 
     private bool CopyTasksFilesCore(IReadOnlyList<DownloadTask> tasks) =>
@@ -1070,24 +1090,10 @@ public sealed partial class TasksViewModel : ObservableObject
     {
         if (task is null) return false;
         var checkBox = new CheckBox { Content = _services.Loc.T("同时删除本地文件") };
-        var stack = new StackPanel { Spacing = 10 };
-        stack.Children.Add(new TextBlock
-        {
-            Text = _services.Loc.T("确定删除任务「%s」？", task.Title),
-            TextWrapping = Microsoft.UI.Xaml.TextWrapping.WrapWholeWords
-        });
-        stack.Children.Add(checkBox);
-
-        var dialog = new ContentDialog
-        {
-            Title = _services.Loc.T("删除"),
-            Content = stack,
-            PrimaryButtonText = _services.Loc.T("删除"),
-            CloseButtonText = _services.Loc.T("取消"),
-            DefaultButton = ContentDialogButton.Close
-        };
-
-        var result = await _services.Dialogs.ShowCustomDialogAsync(dialog);
+        var result = await ConfirmTaskDeletionAsync(
+            _services.Loc.T("删除"),
+            _services.Loc.T("确定删除任务「%s」？", task.Title),
+            checkBox);
         if (result != ContentDialogResult.Primary) return false;
 
         try
@@ -1131,24 +1137,10 @@ public sealed partial class TasksViewModel : ObservableObject
     {
         if (group is null) return false;
         var checkBox = new CheckBox { Content = _services.Loc.T("同时删除本地文件") };
-        var stack = new StackPanel { Spacing = 10 };
-        stack.Children.Add(new TextBlock
-        {
-            Text = _services.Loc.T("确定删除合集「%s」的全部 %d 条任务记录？", group.Title, group.Entry.Items.Count),
-            TextWrapping = Microsoft.UI.Xaml.TextWrapping.WrapWholeWords
-        });
-        stack.Children.Add(checkBox);
-
-        var dialog = new ContentDialog
-        {
-            Title = _services.Loc.T("删除合集记录"),
-            Content = stack,
-            PrimaryButtonText = _services.Loc.T("删除"),
-            CloseButtonText = _services.Loc.T("取消"),
-            DefaultButton = ContentDialogButton.Close
-        };
-
-        var result = await _services.Dialogs.ShowCustomDialogAsync(dialog);
+        var result = await ConfirmTaskDeletionAsync(
+            _services.Loc.T("删除合集记录"),
+            _services.Loc.T("确定删除合集「%s」的全部 %d 条任务记录？", group.Title, group.Entry.Items.Count),
+            checkBox);
         if (result != ContentDialogResult.Primary) return false;
 
         var deleteFile = checkBox.IsChecked == true;
@@ -1263,5 +1255,99 @@ public sealed partial class TasksViewModel : ObservableObject
 
         await _services.ApiClient.ClearTasksAsync(clearAll: false);
         await _main.RefreshTasksAsync();
+    }
+
+    /// <summary>
+    /// 构建单条与合集共用的任务删除确认弹窗：默认聚焦「取消」防误触，
+    /// 仅当勾选「同时删除本地文件」时动态展开不可恢复警告条并强化确认按钮语气。
+    /// </summary>
+    private async Task<ContentDialogResult> ConfirmTaskDeletionAsync(
+        string title,
+        string promptText,
+        CheckBox deleteLocalCheckBox)
+    {
+        var root = _services.MainWindow?.Content as Microsoft.UI.Xaml.FrameworkElement;
+        var safeHint = new TextBlock
+        {
+            Text = _services.Loc.T("仅移除下载列表记录，本地已保存文件将保留。"),
+            TextWrapping = Microsoft.UI.Xaml.TextWrapping.WrapWholeWords,
+            FontSize = 12,
+            Foreground = (root is not null ? WindowMaterialPalette.ResolveThemeBrush(root, "TextFillColorSecondaryBrush") : null)
+        };
+
+        var isDark = root?.ActualTheme == Microsoft.UI.Xaml.ElementTheme.Dark;
+        var dangerBg = (root is not null ? WindowMaterialPalette.ResolveThemeBrush(root, "OmniDangerBtnBg") : null)
+            ?? new Microsoft.UI.Xaml.Media.SolidColorBrush(isDark ? Windows.UI.Color.FromArgb(24, 248, 113, 113) : Windows.UI.Color.FromArgb(18, 196, 43, 28));
+        var dangerBorder = (root is not null ? WindowMaterialPalette.ResolveThemeBrush(root, "OmniDangerBtnBorder") : null)
+            ?? new Microsoft.UI.Xaml.Media.SolidColorBrush(isDark ? Windows.UI.Color.FromArgb(44, 248, 113, 113) : Windows.UI.Color.FromArgb(32, 196, 43, 28));
+        var dangerFg = (root is not null ? WindowMaterialPalette.ResolveThemeBrush(root, "OmniDangerBtnFg") : null)
+            ?? new Microsoft.UI.Xaml.Media.SolidColorBrush(isDark ? Windows.UI.Color.FromArgb(255, 252, 165, 165) : Windows.UI.Color.FromArgb(255, 168, 30, 22));
+
+        var warnRow = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Spacing = 8
+        };
+        warnRow.Children.Add(new FontIcon
+        {
+            Glyph = "\uE7BA",
+            FontSize = 14,
+            Foreground = dangerFg,
+            VerticalAlignment = Microsoft.UI.Xaml.VerticalAlignment.Center
+        });
+        warnRow.Children.Add(new TextBlock
+        {
+            Text = _services.Loc.T("将同时永久删除本地文件，删除后无法恢复。"),
+            TextWrapping = Microsoft.UI.Xaml.TextWrapping.WrapWholeWords,
+            FontSize = 12,
+            FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+            Foreground = dangerFg,
+            VerticalAlignment = Microsoft.UI.Xaml.VerticalAlignment.Center,
+            MaxWidth = 340
+        });
+        var dangerBanner = new Border
+        {
+            Background = dangerBg,
+            BorderBrush = dangerBorder,
+            BorderThickness = new Microsoft.UI.Xaml.Thickness(1),
+            CornerRadius = new Microsoft.UI.Xaml.CornerRadius(6),
+            Padding = new Microsoft.UI.Xaml.Thickness(10, 8, 10, 8),
+            Visibility = Microsoft.UI.Xaml.Visibility.Collapsed,
+            Child = warnRow
+        };
+
+        var stack = new StackPanel { Spacing = 10 };
+        stack.Children.Add(new TextBlock
+        {
+            Text = promptText,
+            TextWrapping = Microsoft.UI.Xaml.TextWrapping.WrapWholeWords
+        });
+        stack.Children.Add(deleteLocalCheckBox);
+        stack.Children.Add(safeHint);
+        stack.Children.Add(dangerBanner);
+
+        var dialog = new ContentDialog
+        {
+            Title = title,
+            Content = stack,
+            PrimaryButtonText = _services.Loc.T("删除记录"),
+            CloseButtonText = _services.Loc.T("取消"),
+            DefaultButton = ContentDialogButton.Close
+        };
+
+        void SyncDeleteWarningState()
+        {
+            var deleteLocal = deleteLocalCheckBox.IsChecked == true;
+            safeHint.Visibility = deleteLocal ? Microsoft.UI.Xaml.Visibility.Collapsed : Microsoft.UI.Xaml.Visibility.Visible;
+            dangerBanner.Visibility = deleteLocal ? Microsoft.UI.Xaml.Visibility.Visible : Microsoft.UI.Xaml.Visibility.Collapsed;
+            dialog.PrimaryButtonText = _services.Loc.T(deleteLocal ? "永久删除" : "删除记录");
+            NativeShellHelper.ApplyDestructiveDialogButtonStyle(dialog, _services.MainWindow, active: deleteLocal);
+        }
+
+        deleteLocalCheckBox.Checked += (_, _) => SyncDeleteWarningState();
+        deleteLocalCheckBox.Unchecked += (_, _) => SyncDeleteWarningState();
+        SyncDeleteWarningState();
+
+        return await _services.Dialogs.ShowCustomDialogAsync(dialog);
     }
 }

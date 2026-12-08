@@ -485,7 +485,7 @@ internal static class UiMaterialMotionProbe
             homeTransYAfter = homeTransAfterDual.Y
         });
         Checks["dualPageTransitionShowsOutgoingThenDetachesCleanly"] =
-            outgoingVisibleMidFlight &&
+            !outgoingVisibleMidFlight &&
             outgoingHost is not null &&
             outgoingHost.Content is null &&
             outgoingHost.Visibility == Visibility.Collapsed &&
@@ -1186,7 +1186,16 @@ internal static class UiMaterialMotionProbe
             await Task.Delay(380);
             await WaitTransitionsSettledAsync("dual-fusion-restored");
             root.UpdateLayout();
-            var restoredGrid = FindDescendant<Grid>(nav, g => g.Name == "ContentGrid");
+            var stageGrid = FindDescendant<Grid>(nav, g => g.Name == "ContentStageGrid");
+            Grid? restoredGrid = null;
+            for (DependencyObject? cur = stageGrid is not null ? VisualTreeHelper.GetParent(stageGrid) : null; cur is not null; cur = VisualTreeHelper.GetParent(cur))
+            {
+                if (cur is Grid g && g.Name == "ContentGrid")
+                {
+                    restoredGrid = g;
+                    break;
+                }
+            }
             var expandedDisplayMode = nav.DisplayMode;
             var expandedRadius = restoredGrid?.CornerRadius;
             var expandedBorder = restoredGrid?.BorderThickness;

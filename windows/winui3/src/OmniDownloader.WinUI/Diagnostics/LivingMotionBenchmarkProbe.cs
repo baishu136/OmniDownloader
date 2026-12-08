@@ -173,7 +173,7 @@ internal static class LivingMotionBenchmarkProbe
                             await CaptureRtbToBufferAsync(bufferedFrames, root, suffix + "_rtb");
                             if (delayMs == 65)
                             {
-                                Checks[$"input-caret-resolved-{theme}-{backdrop}"] = snap.LastCaretInfo.StartsWith("ok(", StringComparison.Ordinal);
+                                Checks[$"input-caret-resolved-{theme}-{backdrop}"] = !snap.CaretAnimating && snap.LastCaretInfo.Contains("native-caret", StringComparison.Ordinal);
                                 Samples.Add(new { benchmark = "input-caret", theme, backdrop, caretInfo = snap.LastCaretInfo });
                             }
                             if (delayMs == 135)

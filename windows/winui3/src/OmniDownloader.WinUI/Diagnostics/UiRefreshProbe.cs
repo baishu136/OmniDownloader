@@ -235,7 +235,7 @@ internal static class UiRefreshProbe
                 Checks["menu-no-trigger-overlap-" + i] = overlap < .5;
                 Checks["menu-within-root-and-workarea-" + i] = bounds.Left >= area.Left - .5 && bounds.Top >= area.Top - .5 && bounds.Right <= area.Right + .5 && bounds.Bottom <= area.Bottom + .5;
                 Checks["menu-owner-material-brush-" + i] = GlassEnvironment.HighContrast ? border.Background is SolidColorBrush b && b.Color == GlassEnvironment.Background : ReferenceEquals(border.Background, brush);
-                Checks["menu-outline-" + i] = border.BorderThickness == new Thickness(GlassEnvironment.HighContrast ? 1 : 0);
+                Checks["menu-outline-" + i] = border.BorderThickness == new Thickness(1);
                 Samples.Add(new { phase = "popup", corner = i, anchor, bounds, area, overlap, sameBrush = ReferenceEquals(border.Background, brush), color = (border.Background as SolidColorBrush)?.Color.ToString() });
                 await Shot("popup-corner-" + i, _owner);
             }

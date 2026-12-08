@@ -19,6 +19,7 @@ public sealed class AppServices : IDisposable
     private MiniWindow? _miniWindow;
     private readonly Dictionary<Window, bool> _visibleWindows = new();
     private readonly Dictionary<Window, Windows.Foundation.TypedEventHandler<Microsoft.UI.Windowing.AppWindow, Microsoft.UI.Windowing.AppWindowChangedEventArgs>> _secondaryAppWindowHandlers = new();
+    internal MainWindow? MainWindow => _mainWindow;
     internal MiniWindow? MiniWindow => _miniWindow;
 
     /// <summary>小窗模式开关变化通知，供主窗口同步标题栏小窗按键的激活样式</summary>

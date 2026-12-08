@@ -24,7 +24,7 @@
                                 locui:Motion.HideWhen="{x:Bind Vm.IsRootPage, Mode=OneWay}"
                                 locui:Localized.ToolTip="返回偏好设置"
                                 Click="BackToRoot_Click">
-                                <locui:SemanticBackArrowIcon IconSize="14" />
+                                <locui:SemanticBackArrowIcon IconSize="16" />
                             </Button>
                             <BreadcrumbBar x:Name="SettingsBreadcrumb" ItemClicked="SettingsBreadcrumb_ItemClicked" />
                         </StackPanel>
@@ -821,7 +821,7 @@
                                                         Visibility="{x:Bind IsCustom, Mode=OneWay, Converter={StaticResource BoolToVis}}"
                                                         Tag="{x:Bind Id, Mode=OneWay}"
                                                         Click="RemoveCustomComponentBtn_Click">
-                                                        <locui:SemanticTrashIcon IconSize="12" />
+                                                        <locui:SemanticTrashIcon IconSize="14" />
                                                     </Button>
                                                     <CheckBox
                                                         MinWidth="0"

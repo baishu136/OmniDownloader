@@ -73,13 +73,19 @@ public sealed partial class SettingsPage : Page
         }
         UpdateSubpageVisibility();
 
-        if (Vm.CurrentCategory == "accounts")
+        if (Vm.CurrentCategory == "accounts" || Vm.CurrentCategory == "engine")
         {
-            _ = Vm.EnsureAccountsDataLoadedAsync();
-        }
-        else if (Vm.CurrentCategory == "engine")
-        {
-            _ = Vm.EnsureEngineDiagnosticsLoadedAsync();
+            var epoch = AppServices.Current.MainVm.RouteEpoch;
+            var cat = Vm.CurrentCategory;
+            DispatcherQueue?.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Normal, () =>
+            {
+                if (!IsLoaded || !AppServices.Current.MainVm.IsRouteCurrent(epoch, "settings") || !string.Equals(Vm.CurrentCategory, cat, StringComparison.Ordinal))
+                {
+                    return;
+                }
+                if (cat == "accounts") _ = Vm.EnsureAccountsDataLoadedAsync();
+                else if (cat == "engine") _ = Vm.EnsureEngineDiagnosticsLoadedAsync();
+            });
         }
     }
 

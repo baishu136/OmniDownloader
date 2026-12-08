@@ -319,8 +319,11 @@ public sealed partial class HomePage : Page
         }
     }
 
+    private long _lastRecentDragTicks;
+
     private void RecentTaskCard_Tapped(object sender, TappedRoutedEventArgs e)
     {
+        if (Environment.TickCount64 - _lastRecentDragTicks < 450) return;
         if (sender is FrameworkElement el && el.Tag is RecentTaskItem item)
         {
             _ = Vm.OpenRecentTaskAsync(item);
@@ -340,7 +343,8 @@ public sealed partial class HomePage : Page
     {
         if (sender is Button btn && btn.Tag is RecentTaskItem item)
         {
-            Vm.CopyRecentTaskFilePath(item);
+            var ok = Vm.CopyRecentTaskFilePath(item);
+            SemanticIconBase.FindDescendant<SemanticCopyPathIcon>(btn)?.NotifyCopyResult(ok);
         }
     }
 
@@ -351,6 +355,7 @@ public sealed partial class HomePage : Page
             args.Cancel = true;
             return;
         }
+        _lastRecentDragTicks = Environment.TickCount64;
         await FileTransferUiHelper.PrepareNativeDragFilesAsync(args, new[] { item.Task }, Vm.IsCopyFileComponentEnabled);
     }
 }

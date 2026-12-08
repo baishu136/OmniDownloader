@@ -126,8 +126,17 @@ public sealed class PerformanceRegressionTests
         Func<CancellationToken, Task<byte[]?>> fetch = async ct =>
         {
             using var _ = ct.Register(() => observedCancel.TrySetResult());
-            await Task.Delay(5000, ct);
-            return new byte[16];
+            try
+            {
+                await Task.Delay(5000, ct);
+                return new byte[16];
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                // Task.Delay 的 LIFO 取消回调可能先于上面的 Register 恢复并触发 using Dispose，确保此处也同步标记取消已送达。
+                observedCancel.TrySetResult();
+                throw;
+            }
         };
 
         var t1 = requests.GetAsync("img-abort", fetch, b => { if (b is null) publishedNull = true; }, sub1Cts.Token);

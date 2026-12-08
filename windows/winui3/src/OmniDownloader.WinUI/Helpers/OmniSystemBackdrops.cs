@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Text;
 using Microsoft.UI.Composition;
@@ -19,6 +20,7 @@ public abstract class SafeSystemBackdropBase : SystemBackdrop
     private ISystemBackdropControllerWithTargets? _controller;
     private SystemBackdropConfiguration? _configuration;
     private ICompositionSupportsSystemBackdrop? _connectedTarget;
+    private IntPtr _connectedHwnd;
     private bool _isDisposing;
     private bool _targetSuspended;
     private XamlRoot? _connectedRoot;
@@ -67,6 +69,7 @@ public abstract class SafeSystemBackdropBase : SystemBackdrop
             _configuration = ResolveSafeConfiguration(_connectedTarget, _connectedRoot, _configuration);
             _controller.SetSystemBackdropConfiguration(_configuration);
             _targetAttached = _controller.AddSystemBackdropTarget(_connectedTarget);
+            WindowMaterialTrace.Mark(_connectedHwnd, "backdrop-rebind-target", $"{GetType().Name}:attached={_targetAttached}:state={_controller.State}:hasBrush={_connectedTarget.SystemBackdrop is not null}");
             return _targetAttached && _connectedTarget.SystemBackdrop is not null;
         }
         catch (Exception error)
@@ -94,15 +97,19 @@ public abstract class SafeSystemBackdropBase : SystemBackdrop
         ConnectionFailure = null;
         _connectedTarget = connectedTarget;
         _connectedRoot = xamlRoot;
+        try { _connectedHwnd = Microsoft.UI.Win32Interop.GetWindowFromWindowId(xamlRoot.ContentIslandEnvironment.AppWindowId); }
+        catch { _connectedHwnd = IntPtr.Zero; }
 
         try
         {
             _configuration = ResolveSafeConfiguration(connectedTarget, xamlRoot, existing: null);
             var controller = CreateController();
             _controller = controller;
+            controller.StateChanged += OnControllerStateChanged;
             OnControllerAttached(controller);
             controller.SetSystemBackdropConfiguration(_configuration);
             if (!_targetSuspended) _targetAttached = controller.AddSystemBackdropTarget(connectedTarget);
+            WindowMaterialTrace.Mark(_connectedHwnd, "backdrop-controller-connected", $"{GetType().Name}:state={controller.State}:attached={_targetAttached}:suspended={_targetSuspended}");
         }
         catch (Exception error)
         {
@@ -155,15 +162,22 @@ public abstract class SafeSystemBackdropBase : SystemBackdrop
         {
             _configurationQueued=false;
             if(_isDisposing||_controller is null||_connectedTarget is null)return;
+            var sw = Stopwatch.StartNew();
             try
             {
                 _configuration=ResolveSafeConfiguration(_connectedTarget,_connectedRoot,_configuration);
                 _controller.SetSystemBackdropConfiguration(_configuration);
                 ConnectionFailure=null;
+                if (WindowMaterialTrace.Log.IsEnabled())
+                {
+                    WindowMaterialTrace.Mark(_connectedHwnd, "backdrop-config-applied", $"{GetType().Name}:state={_controller.State}:theme={_configuration.Theme}:input={_configuration.IsInputActive}");
+                }
+                WindowMaterialTrace.RecordSlowOperation(_connectedHwnd, "backdrop-config-apply", sw.Elapsed.TotalMilliseconds);
             }
             catch(Exception error)
             {
                 ConnectionFailure=error;
+                WindowMaterialTrace.Mark(_connectedHwnd, "backdrop-config-error", $"{GetType().Name}:{error.Message}");
             }
         }))_configurationQueued=false;
     }
@@ -221,12 +235,22 @@ public abstract class SafeSystemBackdropBase : SystemBackdrop
         _ => SystemBackdropTheme.Default
     };
 
+    private void OnControllerStateChanged(ISystemBackdropControllerWithTargets sender, object args)
+    {
+        if (_isDisposing || !ReferenceEquals(sender, _controller)) return;
+        WindowMaterialTrace.Mark(
+            _connectedHwnd,
+            "backdrop-controller-state",
+            $"{GetType().Name}:state={sender.State}:attached={_targetAttached}:suspended={_targetSuspended}:input={_configuration?.IsInputActive}");
+    }
+
     private void DetachCurrentController(ICompositionSupportsSystemBackdrop? target)
     {
         var controller = _controller;
         _controller = null;
         _targetAttached = false;
         if (controller is null) return;
+        try { controller.StateChanged -= OnControllerStateChanged; } catch { }
         if (target is not null)
         {
             try { controller.RemoveSystemBackdropTarget(target); } catch { }

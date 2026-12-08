@@ -53,8 +53,8 @@ public static class MotionProfile
     public const int NavIndicator = 140;
     public const int NavHoverEnter = 140;
     public const int NavHoverExit = 110;
-    public const int DropdownClose = 120;
-    public const int DropdownOpen = 165;
+    public const int DropdownClose = 100;
+    public const int DropdownOpen = 145;
     public const int TooltipIn = 120;
     public const int TooltipOut = 100;
     public const int Transient = 140;
@@ -91,12 +91,13 @@ public static class MotionProfile
     public const int NavigationDeselectDuration = 90;
     public const int NavigationDeselectToHoverDuration = 90;
 
-    // === Living Motion 侧边栏选中滑块双端点运动（第 07 / 17 节确认参数） ===
-    public const int NavigationIndicatorDuration = 310;
-    public const int NavigationIndicatorEndpointDelay = 30;
-    public const int NavigationIndicatorEndpointDuration = NavigationIndicatorDuration - NavigationIndicatorEndpointDelay; // 280ms
-    public const float NavigationIndicatorMaxStretch = 1.50f;
-    public const float NavigationIndicatorMinScaleY = 0.90f;
+    // === Living Motion 侧边栏选中指示条参数（取消跨行位移：旧行中心收短 + 新行中心展开） ===
+    public const float NavigationIndicatorWidthDip = 3.0f;
+    public const float NavigationIndicatorHeightDip = 19.2f;
+    public const float NavigationIndicatorCornerRadiusDip = 1.5f;
+    public const int NavigationIndicatorShrinkDuration = 90;
+    public const int NavigationIndicatorExpandDuration = 140;
+    public const int NavigationIndicatorMaxRetiringCount = 2;
 
     // === Living Motion 工作区双层页面过渡（第 08 / 17 节确认参数） ===
     public const int PageExitDuration = 90;

@@ -155,8 +155,24 @@ public static partial class NativeShellHelper
     private static long _cachedBytesTotal;
     private static readonly ConcurrentDictionary<string, DateTimeOffset> FailedImageUrls = new(StringComparer.Ordinal);
     private static readonly SharedImageRequests InflightImageDownloads = new();
-    private static readonly ConditionalWeakTable<Microsoft.UI.Xaml.Controls.Image, string> BoundImageUrls = new();
-    private static readonly ConditionalWeakTable<Microsoft.UI.Xaml.Controls.Image, CancellationTokenSource> BoundImageCts = new();
+    private static readonly object RevealedThumbsLock = new();
+    private static readonly HashSet<string> RevealedThumbKeys = new(StringComparer.Ordinal);
+    private static readonly Queue<string> RevealedThumbOrder = new();
+    private const int MaxRevealedThumbKeys = 512;
+    private static readonly ConditionalWeakTable<Microsoft.UI.Xaml.Controls.Image, ThumbLoadState> BoundImageStates = new();
+
+    private sealed class ThumbLoadState
+    {
+        public long Generation;
+        public string ActiveKey = string.Empty;
+        public string LoadedKey = string.Empty;
+        public long PendingRevealGen;
+        public bool PendingFadeIn;
+        public bool IsRevealed;
+        public CancellationTokenSource? Cts;
+        public bool HooksAttached;
+        public bool DispatchQueued;
+    }
     /// <summary>Shared compositor entry point; replacement preserves current presentation.</summary>
     public static void PlayFadeIn(UIElement? element, int durationMs = MotionProfile.Page, double fromOffsetY = 0, double fromOffsetX = 0)
         => Motion.Arrive(element,durationMs,(float)fromOffsetY,(float)fromOffsetX);
@@ -194,41 +210,165 @@ public static partial class NativeShellHelper
     public static int GetThumbnailDecodeWidth(DependencyObject obj) => (int)(obj.GetValue(ThumbnailDecodeWidthProperty) ?? 280);
     public static void SetThumbnailDecodeWidth(DependencyObject obj, int value) => obj.SetValue(ThumbnailDecodeWidthProperty, value);
 
-    private static readonly ConditionalWeakTable<Microsoft.UI.Xaml.Controls.Image, object> HookedThumbnailImages = new();
+    private static ThumbLoadState GetThumbState(Microsoft.UI.Xaml.Controls.Image img) =>
+        BoundImageStates.GetValue(img, static _ => new ThumbLoadState());
+
+    private static FrameworkElement? FindThumbnailPlaceholder(Microsoft.UI.Xaml.Controls.Image img)
+    {
+        if (img.Parent is not Microsoft.UI.Xaml.Controls.Panel panel) return null;
+        for (var i = 0; i < panel.Children.Count; i++)
+        {
+            if (panel.Children[i] is FrameworkElement fe && !ReferenceEquals(fe, img) && fe is not Microsoft.UI.Xaml.Controls.Image)
+            {
+                return fe;
+            }
+        }
+        return null;
+    }
+
+    private static void RestoreThumbnailPlaceholder(Microsoft.UI.Xaml.Controls.Image img, ThumbLoadState state)
+    {
+        Motion.Settle(img);
+        img.Opacity = 0;
+        img.Source = null;
+        state.LoadedKey = string.Empty;
+        state.PendingRevealGen = 0;
+        state.IsRevealed = false;
+        if (FindThumbnailPlaceholder(img) is { } placeholder)
+        {
+            Motion.Settle(placeholder);
+            placeholder.Visibility = Visibility.Visible;
+            placeholder.Opacity = 1;
+        }
+    }
+
+    private static void CompleteVerifiedThumbnailReveal(Microsoft.UI.Xaml.Controls.Image img, ThumbLoadState state, long expectedGen, string expectedKey)
+    {
+        if (state.Generation != expectedGen || state.PendingRevealGen != expectedGen || !img.IsLoaded) return;
+        if (img.Source is not BitmapImage bmp || bmp.PixelWidth <= 0 || bmp.PixelHeight <= 0) return;
+
+        var liveKey = $"{ResolveEffectiveBoundUrl(img)}##{GetBoundTaskId(img).Trim()}";
+        if (!string.Equals(liveKey, expectedKey, StringComparison.Ordinal))
+        {
+            RestoreThumbnailPlaceholder(img, state);
+            return;
+        }
+
+        if (state.IsRevealed) return;
+        state.IsRevealed = true;
+        MarkThumbRevealed(expectedKey);
+
+        if (state.PendingFadeIn && Motion.Enabled && img.XamlRoot is not null)
+        {
+            Motion.Arrive(img, MotionProfile.Transient, y: 0, initialOpacity: 0f);
+        }
+        else
+        {
+            Motion.Settle(img);
+            img.Opacity = 1;
+        }
+
+        if (FindThumbnailPlaceholder(img) is { } placeholder)
+        {
+            placeholder.Opacity = 0;
+        }
+    }
+
+    private static void CancelPendingThumbRequest(ThumbLoadState state)
+    {
+        if (state.Cts is null) return;
+        try { state.Cts.Cancel(); state.Cts.Dispose(); } catch { }
+        state.Cts = null;
+    }
 
     private static void OnThumbnailBindingChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
     {
         if (d is not Microsoft.UI.Xaml.Controls.Image img) return;
         EnsureThumbnailLifecycleHooked(img);
+        var state = GetThumbState(img);
+        var url = ResolveEffectiveBoundUrl(img);
+        var taskId = GetBoundTaskId(img).Trim();
+        var nextKey = $"{url}##{taskId}";
+
+        if (img.Source is not null && state.IsRevealed && string.Equals(state.LoadedKey, nextKey, StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        // 容器复用或绑定变更时立即取消旧请求并恢复对应类型的语义占位，避免错图跨容器闪烁
+        state.Generation++;
+        CancelPendingThumbRequest(state);
+        RestoreThumbnailPlaceholder(img, state);
         if (img.IsLoaded)
         {
-            _ = ReloadBoundImageAsync(img);
+            ScheduleBoundImageReload(img, state);
         }
     }
 
     private static void EnsureThumbnailLifecycleHooked(Microsoft.UI.Xaml.Controls.Image img)
     {
-        if (HookedThumbnailImages.TryGetValue(img, out _)) return;
-        HookedThumbnailImages.Add(img, new object());
-        img.Loaded += (_, _) => _ = ReloadBoundImageAsync(img);
+        var state = GetThumbState(img);
+        if (state.HooksAttached) return;
+        state.HooksAttached = true;
+
+        img.ImageOpened += (_, _) =>
+        {
+            var s = GetThumbState(img);
+            if (s.PendingRevealGen > 0 && s.PendingRevealGen == s.Generation)
+            {
+                CompleteVerifiedThumbnailReveal(img, s, s.PendingRevealGen, s.LoadedKey);
+            }
+        };
+
+        img.ImageFailed += (_, _) =>
+        {
+            var s = GetThumbState(img);
+            s.Generation++;
+            CancelPendingThumbRequest(s);
+            RestoreThumbnailPlaceholder(img, s);
+        };
+
+        img.Loaded += (_, _) =>
+        {
+            var s = GetThumbState(img);
+            ScheduleBoundImageReload(img, s);
+        };
+
         img.Unloaded += (_, _) =>
         {
-            Motion.Settle(img);
-            if (BoundImageCts.TryGetValue(img, out var cts))
-            {
-                try { cts.Cancel(); cts.Dispose(); } catch { }
-                BoundImageCts.Remove(img);
-            }
-            // 仅在元素真正离开可视树保持卸载状态时释放离屏图像表面，保留内存中有界 LRU 字节缓存供快速重解码
+            var s = GetThumbState(img);
+            s.Generation++;
+            CancelPendingThumbRequest(s);
+            // 仅在元素真正离开可视树保持卸载状态时释放离屏图像表面，恢复占位并保留内存有界 LRU 字节缓存
             img.DispatcherQueue?.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
             {
                 if (!img.IsLoaded)
                 {
-                    BoundImageUrls.Remove(img);
-                    img.Source = null;
+                    RestoreThumbnailPlaceholder(img, s);
                 }
             });
         };
+    }
+
+    private static void ScheduleBoundImageReload(Microsoft.UI.Xaml.Controls.Image img, ThumbLoadState state)
+    {
+        if (img.DispatcherQueue is { } dq)
+        {
+            if (state.DispatchQueued) return;
+            state.DispatchQueued = true;
+            dq.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Normal, () =>
+            {
+                state.DispatchQueued = false;
+                if (img.IsLoaded)
+                {
+                    _ = ReloadBoundImageAsync(img);
+                }
+            });
+        }
+        else
+        {
+            _ = ReloadBoundImageAsync(img);
+        }
     }
 
     private static string ResolveEffectiveBoundUrl(Microsoft.UI.Xaml.Controls.Image img)
@@ -238,55 +378,93 @@ public static partial class NativeShellHelper
         return (img.Tag as string)?.Trim() ?? string.Empty;
     }
 
+    private static bool IsThumbRevealedBefore(string bindingKey)
+    {
+        lock (RevealedThumbsLock) return RevealedThumbKeys.Contains(bindingKey);
+    }
+
+    private static void MarkThumbRevealed(string bindingKey)
+    {
+        if (string.IsNullOrWhiteSpace(bindingKey)) return;
+        lock (RevealedThumbsLock)
+        {
+            if (!RevealedThumbKeys.Add(bindingKey)) return;
+            RevealedThumbOrder.Enqueue(bindingKey);
+            while (RevealedThumbOrder.Count > MaxRevealedThumbKeys)
+            {
+                RevealedThumbKeys.Remove(RevealedThumbOrder.Dequeue());
+            }
+        }
+    }
+
     private static async Task ReloadBoundImageAsync(Microsoft.UI.Xaml.Controls.Image img)
     {
+        var state = GetThumbState(img);
         var url = ResolveEffectiveBoundUrl(img);
         var taskId = GetBoundTaskId(img).Trim();
         var cacheKey = $"{url}##{taskId}";
 
         if (string.IsNullOrWhiteSpace(url) && string.IsNullOrWhiteSpace(taskId))
         {
-            Motion.Settle(img);
-            if (BoundImageCts.TryGetValue(img, out var oldCts))
-            {
-                try { oldCts.Cancel(); oldCts.Dispose(); } catch { }
-                BoundImageCts.Remove(img);
-            }
-            BoundImageUrls.Remove(img);
-            img.Source = null;
+            state.Generation++;
+            CancelPendingThumbRequest(state);
+            RestoreThumbnailPlaceholder(img, state);
             return;
         }
 
-        if (img.Source is not null && BoundImageUrls.TryGetValue(img, out var loadedKey) && string.Equals(loadedKey, cacheKey, StringComparison.Ordinal))
+        if (img.Source is not null && state.IsRevealed && string.Equals(state.LoadedKey, cacheKey, StringComparison.Ordinal))
+        {
+            return;
+        }
+        if (state.Cts is { IsCancellationRequested: false } && string.Equals(state.ActiveKey, cacheKey, StringComparison.Ordinal))
         {
             return;
         }
 
-        if (BoundImageCts.TryGetValue(img, out var prevCts))
-        {
-            try { prevCts.Cancel(); prevCts.Dispose(); } catch { }
-        }
-        Motion.Settle(img);
+        var gen = ++state.Generation;
+        CancelPendingThumbRequest(state);
+        RestoreThumbnailPlaceholder(img, state);
+
         var cts = new CancellationTokenSource();
-        BoundImageCts.AddOrUpdate(img, cts);
-        BoundImageUrls.Remove(img);
-        img.Source = null;
+        state.Cts = cts;
+        state.ActiveKey = cacheKey;
+
+        var normalizedUrl = ResolveNormalizedImageUrl(url);
+        var byteCacheKey = string.IsNullOrWhiteSpace(normalizedUrl) ? $"task://{taskId}" : normalizedUrl;
+        var hasWarmBytes = TryGetCachedImageBytes(byteCacheKey, out _);
+        var revealedBefore = IsThumbRevealedBefore(cacheKey);
 
         var decodeWidth = GetThumbnailDecodeWidth(img);
         if (decodeWidth <= 0) decodeWidth = 280;
 
         var bmp = await LoadImageAsync(url, decodePixelWidth: decodeWidth, ct: cts.Token, taskId: taskId);
-        if (cts.IsCancellationRequested || !img.IsLoaded) return;
+        if (state.Generation != gen || cts.IsCancellationRequested || !img.IsLoaded) return;
 
         var latestKey = $"{ResolveEffectiveBoundUrl(img)}##{GetBoundTaskId(img).Trim()}";
-        if (bmp is not null && string.Equals(latestKey, cacheKey, StringComparison.Ordinal))
+        if (bmp is null || bmp.PixelWidth <= 0 || bmp.PixelHeight <= 0 || !string.Equals(latestKey, cacheKey, StringComparison.Ordinal))
         {
-            BoundImageUrls.AddOrUpdate(img, cacheKey);
-            img.Source = bmp;
-            if (Motion.Enabled && img.XamlRoot is not null)
+            RestoreThumbnailPlaceholder(img, state);
+            return;
+        }
+
+        state.LoadedKey = cacheKey;
+        state.PendingRevealGen = gen;
+        // 首次显现保留柔和淡入；长列表高速滚动复用且已缓存/显示过则直接切图，避免整列同步闪烁
+        state.PendingFadeIn = !(hasWarmBytes && revealedBefore);
+        state.IsRevealed = false;
+        img.Source = bmp;
+
+        // WinUI 内存 SetSourceAsync 解码完成时 PixelWidth 已就绪；兜底在短延迟后确认 ImageOpened 并显示，避免极少数场景卡在透明态
+        await Task.Delay(32, cts.Token).ContinueWith(static _ => { }, TaskScheduler.Default);
+        if (state.Generation == gen && !cts.IsCancellationRequested && img.IsLoaded && !state.IsRevealed)
+        {
+            img.DispatcherQueue?.TryEnqueue(() =>
             {
-                Motion.Arrive(img, MotionProfile.Transient, y: 0, initialOpacity: 0f);
-            }
+                if (state.Generation == gen && !state.IsRevealed)
+                {
+                    CompleteVerifiedThumbnailReveal(img, state, gen, cacheKey);
+                }
+            });
         }
     }
 
@@ -1089,6 +1267,7 @@ public static partial class NativeShellHelper
         bool animateSurfaces = false)
     {
         if (window.Content is not FrameworkElement root) return;
+        var coreSw = System.Diagnostics.Stopwatch.StartNew();
 
         var desiredTheme = themePreference switch
         {
@@ -1312,6 +1491,16 @@ public static partial class NativeShellHelper
             tb.ButtonHoverForegroundColor = tb.ButtonForegroundColor;
             tb.ButtonPressedForegroundColor = tb.ButtonForegroundColor;
         }
+
+        try
+        {
+            var traceHwnd = WindowNative.GetWindowHandle(window);
+            if (traceHwnd != IntPtr.Zero)
+            {
+                WindowMaterialTrace.RecordSlowOperation(traceHwnd, "apply-theme-backdrop", coreSw.Elapsed.TotalMilliseconds, $"kind={appliedKind}:replaced={backdropInstanceReplaced}:anim={animateSurfaces}");
+            }
+        }
+        catch { }
 
     }
 

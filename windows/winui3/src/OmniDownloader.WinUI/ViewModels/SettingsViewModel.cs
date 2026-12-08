@@ -161,6 +161,8 @@ public sealed partial class SettingsViewModel : ObservableObject
     public async Task EnsureAccountsDataLoadedAsync()
     {
         var now = Environment.TickCount64;
+        var routeEpoch = _main.RouteEpoch;
+        var targetCategory = CurrentCategory;
         if (_loadingAccounts ||
             (string.Equals(_lastAccountsLoadedPlatform, SelectedSessionPlatform, StringComparison.Ordinal) &&
              now - _lastAccountsLoadTickMs < 2500))
@@ -171,8 +173,11 @@ public sealed partial class SettingsViewModel : ObservableObject
         try
         {
             await Task.WhenAll(LoadSelectedSessionPolicyAsync(), LoadBilibiliAccountAsync());
-            _lastAccountsLoadedPlatform = SelectedSessionPlatform;
-            _lastAccountsLoadTickMs = Environment.TickCount64;
+            if (_main.IsRouteCurrent(routeEpoch, "settings") && string.Equals(CurrentCategory, targetCategory, StringComparison.Ordinal))
+            {
+                _lastAccountsLoadedPlatform = SelectedSessionPlatform;
+                _lastAccountsLoadTickMs = Environment.TickCount64;
+            }
         }
         finally
         {
@@ -1375,15 +1380,22 @@ public sealed partial class SettingsViewModel : ObservableObject
     public async Task LoadSelectedSessionPolicyAsync()
     {
         if (!_main.IsBackendConnected) return;
+        var routeEpoch = _main.RouteEpoch;
+        var platformSnap = SelectedSessionPlatform;
         try
         {
             var all = await _services.ApiClient.GetSessionsAsync();
-            var info = all.FirstOrDefault(s => s.Platform == SelectedSessionPlatform);
+            var info = all.FirstOrDefault(s => s.Platform == platformSnap);
             var enabled = info is null || info.Enabled;
             var st = info?.State ?? "MISSING";
 
             _main.RunOnUi(() =>
             {
+                if (_main.RouteEpoch != routeEpoch && !string.Equals(_main.SelectedNavKey, "settings", StringComparison.Ordinal))
+                {
+                    return;
+                }
+                if (!string.Equals(SelectedSessionPlatform, platformSnap, StringComparison.Ordinal)) return;
                 IsSelectedPlatformCookieDisabled = !enabled;
                 SessionStatusBadge = !enabled
                     ? _services.Loc.T("已停用（保留原凭证）")
@@ -1736,28 +1748,40 @@ public sealed partial class SettingsViewModel : ObservableObject
     {
         if (_loadingDiagnostics) return;
         _loadingDiagnostics = true;
+        var routeEpoch = _main.RouteEpoch;
         EngineStatusSummary = _services.Loc.T("正在探测本机引擎环境...");
         try
         {
             var d = await _services.ApiClient.GetDiagnosticsAsync();
-            _lastDiagnostics = d;
-            _lastDiagnosticsLoadTickMs = Environment.TickCount64;
             var gpu = d.Gpu ?? await _services.ApiClient.GetGpuStatusAsync(refresh: true);
-            _lastGpuStatus = gpu;
             _main.RunOnUi(() =>
             {
+                _lastDiagnostics = d;
+                _lastDiagnosticsLoadTickMs = Environment.TickCount64;
+                _lastGpuStatus = gpu;
+                if (_main.RouteEpoch != routeEpoch && !string.Equals(_main.SelectedNavKey, "settings", StringComparison.Ordinal))
+                {
+                    return;
+                }
                 ApplyDiagnosticsTexts(d);
                 ApplyGpuStatusTexts(gpu);
+                RebuildManagedComponents();
             });
-            RebuildManagedComponents();
         }
         catch (Exception ex)
         {
-            _lastDiagnostics = null;
-            EngineStatusSummary = ex.Message;
-            IsEngineReady = false;
-            EngineReadyBadge = _services.Loc.T("未就绪");
-            RebuildManagedComponents();
+            _main.RunOnUi(() =>
+            {
+                _lastDiagnostics = null;
+                if (_main.RouteEpoch != routeEpoch && !string.Equals(_main.SelectedNavKey, "settings", StringComparison.Ordinal))
+                {
+                    return;
+                }
+                EngineStatusSummary = ex.Message;
+                IsEngineReady = false;
+                EngineReadyBadge = _services.Loc.T("未就绪");
+                RebuildManagedComponents();
+            });
         }
         finally
         {

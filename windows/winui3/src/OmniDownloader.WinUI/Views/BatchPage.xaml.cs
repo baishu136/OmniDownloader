@@ -46,7 +46,14 @@ public sealed partial class BatchPage : Page
             try { Bindings.Update(); } catch { }
         }
         SyncRuleSelectorSelection();
-        _ = Vm.RefreshBatchesIfVisibleAsync(force: false);
+        var epoch = AppServices.Current.MainVm.RouteEpoch;
+        DispatcherQueue?.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Normal, () =>
+        {
+            if (IsLoaded && AppServices.Current.MainVm.IsRouteCurrent(epoch, "batch"))
+            {
+                _ = Vm.RefreshBatchesIfVisibleAsync(force: false);
+            }
+        });
     }
 
     private void BatchPage_Unloaded(object sender, RoutedEventArgs e)
@@ -226,8 +233,8 @@ public sealed partial class BatchPage : Page
     {
         if (sender is Button btn && btn.Tag is BatchJobViewItem item)
         {
-            Vm.CopyBatchLinksText(item);
-            SemanticIconBase.FindDescendant<SemanticCopyIcon>(btn)?.NotifyCopyResult(item.HasLinks);
+            var copied = Vm.CopyBatchLinksText(item);
+            SemanticIconBase.FindDescendant<SemanticCopyIcon>(btn)?.NotifyCopyResult(copied);
         }
     }
 
@@ -235,7 +242,8 @@ public sealed partial class BatchPage : Page
     {
         if (sender is Button btn && btn.Tag is string url)
         {
-            Vm.CopySingleRowLink(url);
+            var copied = Vm.CopySingleRowLink(url);
+            SemanticIconBase.FindDescendant<SemanticCopyIcon>(btn)?.NotifyCopyResult(copied);
         }
     }
 }

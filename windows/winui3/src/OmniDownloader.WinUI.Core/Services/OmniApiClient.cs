@@ -174,6 +174,26 @@ public sealed class OmniApiClient : IDisposable
         return ("video", video, null);
     }
 
+    public Task<ProbeFormatSizeResponse> ProbeFormatSizeAsync(
+        string url,
+        string formatId,
+        string downloadType,
+        string audioFormat,
+        long durationMs,
+        CancellationToken ct = default) =>
+        SendJsonAsync<ProbeFormatSizeResponse>(
+            HttpMethod.Post,
+            "/api/media/probe-size",
+            new ProbeFormatSizeRequest
+            {
+                Url = url,
+                FormatId = formatId,
+                DownloadType = downloadType,
+                AudioFormat = audioFormat,
+                DurationMs = durationMs
+            },
+            ct);
+
     // === 任务提交与下载管理 ===
 
     public Task<JsonElement> SubmitDownloadTasksAsync(IEnumerable<CreateTaskItem> items, CancellationToken ct = default) =>

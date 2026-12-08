@@ -132,6 +132,7 @@
                 CompactModeThresholdWidth="680"
                 ExpandedModeThresholdWidth="940"
                 DisplayModeChanged="MainNavView_DisplayModeChanged"
+                SizeChanged="MainNavView_SizeChanged"
                 SelectionChanged="MainNavView_SelectionChanged"
                 PaneOpening="MainNavView_PaneOpening"
                 PaneOpened="MainNavView_PaneStateChanged"
@@ -228,7 +229,7 @@
                             <FontIcon Glyph="&#xE897;" />
                         </NavigationViewItem.Icon>
                     </NavigationViewItem>
-                    <NavigationViewItem x:Name="NavSettings" Content="{x:Bind Vm.Loc.NavSettings, Mode=OneWay}" Tag="settings" locui:Motion.NavHoverSpread="True">
+                    <NavigationViewItem x:Name="NavSettings" Content="{x:Bind Vm.Loc.NavSettings, Mode=OneWay}" Tag="settings" SizeChanged="NavAnchorItem_SizeChanged" locui:Motion.NavHoverSpread="True">
                         <NavigationViewItem.Icon>
                             <FontIcon Glyph="&#xE713;" />
                         </NavigationViewItem.Icon>
@@ -280,7 +281,7 @@
                 <Border
                     x:Name="NavSelectionPill"
                     Width="3"
-                    Height="16"
+                    Height="19.2"
                     CornerRadius="1.5"
                     Background="{ThemeResource AccentFillColorDefaultBrush}"
                     RenderTransformOrigin="0.5,0.5"

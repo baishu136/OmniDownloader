@@ -319,6 +319,7 @@ public sealed partial class BatchViewModel : ObservableObject
     {
         if (_refreshing || !_main.IsBackendConnected) return;
         _refreshing = true;
+        var routeEpoch = _main.RouteEpoch;
         try
         {
             var jobs = await _services.ApiClient.GetBatchesAsync();
@@ -332,6 +333,12 @@ public sealed partial class BatchViewModel : ObservableObject
 
             _main.RunOnUi(() =>
             {
+                if (!_main.IsRouteCurrent(routeEpoch, "batch"))
+                {
+                    // 已切换离开批量页：延后刷新可见列表，避免在后台无谓触发非活跃页面 Repeater 重排
+                    _lastBatchesFetchTickMs = 0;
+                    return;
+                }
                 SummaryText = items.Count > 0
                     ? _services.Loc.T("已提交 %d / %d 条 · 生成 %d 个任务", queued, items.Count, tasksTotal)
                     : string.Empty;
@@ -473,7 +480,7 @@ public sealed partial class BatchViewModel : ObservableObject
         }
     }
 
-    public void CopyBatchLinksText(BatchJobViewItem? item)
+    public bool CopyBatchLinksText(BatchJobViewItem? item)
     {
         var urls = item?.Job.Items
             .Select(i => i.Url?.Trim())
@@ -483,33 +490,37 @@ public sealed partial class BatchViewModel : ObservableObject
         if (urls.Count == 0)
         {
             _main.Notify("该批次暂无可复制的链接", InfoBarSeverity.Warning);
-            return;
+            return false;
         }
         var payload = string.Join(Environment.NewLine, urls);
         if (NativeShellHelper.TryCopyText(payload))
         {
             _main.Notify("已复制 %d 条链接文本", InfoBarSeverity.Informational, urls.Count);
+            return true;
         }
         else
         {
             _main.Notify("剪贴板当前正被其他应用占用，请稍后重试", InfoBarSeverity.Warning);
+            return false;
         }
     }
 
-    public void CopySingleRowLink(string? url)
+    public bool CopySingleRowLink(string? url)
     {
         var trimmed = url?.Trim() ?? string.Empty;
         if (string.IsNullOrWhiteSpace(trimmed))
         {
-            return;
+            return false;
         }
         if (NativeShellHelper.TryCopyText(trimmed))
         {
             _main.Notify("已复制链接", InfoBarSeverity.Informational);
+            return true;
         }
         else
         {
             _main.Notify("剪贴板当前正被其他应用占用，请稍后重试", InfoBarSeverity.Warning);
+            return false;
         }
     }
 

@@ -31,11 +31,21 @@ public static partial class NativeShellHelper
 
     internal static void ConfigureDialogSurface(ContentDialog dialog, Window? owner)
     {
-        if (GlassEnvironment.HighContrast || owner is null ||
-            !AppliedWindowBackdrops.TryGetValue(owner, out var state)) return;
-        if (state.Kind != EffectiveBackdropKind.Solid && !BackdropStyleLogic.IsCustom(state.Kind)) return;
+        if (GlassEnvironment.HighContrast || owner is null) return;
         var dark = owner.Content is FrameworkElement { ActualTheme: ElementTheme.Dark };
         var pureBlack = Services.AppServices.Current.LocalState.Current.UsePureBlackDarkMode;
+        var smokeColor = Color.FromArgb(dark ? (byte)96 : (byte)60, 14, 16, 20);
+        var dividerInk = dark ? (byte)255 : (byte)0;
+        var dividerColor = Color.FromArgb(dark ? (byte)18 : (byte)16, dividerInk, dividerInk, dividerInk);
+
+        // 统一轻量模态遮罩与一体化内容/底栏分隔线，消除原版弹窗厚重双层色块割裂感
+        dialog.Resources["ContentDialogSmokeFill"] = new Microsoft.UI.Xaml.Media.SolidColorBrush(smokeColor);
+        dialog.Resources["ContentDialogTopOverlay"] = new Microsoft.UI.Xaml.Media.SolidColorBrush(Microsoft.UI.Colors.Transparent);
+        dialog.Resources["ContentDialogSeparatorBorderBrush"] = new Microsoft.UI.Xaml.Media.SolidColorBrush(dividerColor);
+
+        if (!AppliedWindowBackdrops.TryGetValue(owner, out var state)) return;
+        if (state.Kind != EffectiveBackdropKind.Solid && !BackdropStyleLogic.IsCustom(state.Kind)) return;
+
         var spec = MaterialPaletteSpec.Resolve(state.Kind, dark, pureBlack);
         var color = WindowMaterialPalette.ToUiColor(spec.PopupSurface);
         var borderColor = WindowMaterialPalette.ToUiColor(spec.PopupBorder);
@@ -44,8 +54,35 @@ public static partial class NativeShellHelper
         var borderBrush = new Microsoft.UI.Xaml.Media.SolidColorBrush(borderColor);
         dialog.Resources["ContentDialogBackground"] = brush;
         dialog.Resources["ContentDialogBorderBrush"] = borderBrush;
+        dialog.Resources["ContentDialogSeparatorBorderBrush"] = new Microsoft.UI.Xaml.Media.SolidColorBrush(WindowMaterialPalette.ToUiColor(spec.Divider));
         dialog.Background = brush;
         dialog.BorderBrush = borderBrush;
+    }
+
+    internal static void ApplyDestructiveDialogButtonStyle(ContentDialog dialog, Window? owner, bool active)
+    {
+        if (!active || GlassEnvironment.HighContrast)
+        {
+            dialog.ClearValue(ContentDialog.PrimaryButtonStyleProperty);
+            return;
+        }
+
+        var root = owner?.Content as FrameworkElement ?? dialog.XamlRoot?.Content as FrameworkElement;
+        var isDark = (root?.ActualTheme ?? dialog.ActualTheme) == ElementTheme.Dark;
+        var bg = (root is not null ? WindowMaterialPalette.ResolveThemeBrush(root, "OmniDangerBtnBg") : null)
+            ?? new Microsoft.UI.Xaml.Media.SolidColorBrush(isDark ? Color.FromArgb(30, 248, 113, 113) : Color.FromArgb(22, 196, 43, 28));
+        var fg = (root is not null ? WindowMaterialPalette.ResolveThemeBrush(root, "OmniDangerBtnFg") : null)
+            ?? new Microsoft.UI.Xaml.Media.SolidColorBrush(isDark ? Color.FromArgb(255, 252, 165, 165) : Color.FromArgb(255, 168, 30, 22));
+        var border = (root is not null ? WindowMaterialPalette.ResolveThemeBrush(root, "OmniDangerBtnBorder") : null)
+            ?? new Microsoft.UI.Xaml.Media.SolidColorBrush(isDark ? Color.FromArgb(56, 248, 113, 113) : Color.FromArgb(42, 196, 43, 28));
+
+        var baseStyle = Application.Current?.Resources.TryGetValue("DefaultButtonStyle", out var obj) == true ? obj as Style : null;
+        var style = new Style { TargetType = typeof(Button), BasedOn = baseStyle };
+        style.Setters.Add(new Setter(Control.BackgroundProperty, bg));
+        style.Setters.Add(new Setter(Control.ForegroundProperty, fg));
+        style.Setters.Add(new Setter(Control.BorderBrushProperty, border));
+        style.Setters.Add(new Setter(Control.BorderThicknessProperty, new Thickness(1)));
+        dialog.PrimaryButtonStyle = style;
     }
 
     private sealed class FlyoutMaterialBinding
@@ -144,6 +181,9 @@ public static partial class NativeShellHelper
 
             ApplyOrRestoreKeys(popupBgKeys, color);
             ApplyOrRestoreKeys(new[] { "ContentDialogBackground" }, WindowMaterialPalette.ToUiColor(spec.PopupSurface));
+            ApplyOrRestoreKeys(new[] { "ContentDialogTopOverlay" }, Microsoft.UI.Colors.Transparent);
+            ApplyOrRestoreKeys(new[] { "ContentDialogSeparatorBorderBrush" }, WindowMaterialPalette.ToUiColor(spec.Divider));
+            ApplyOrRestoreKeys(new[] { "ContentDialogSmokeFill" }, Color.FromArgb(dark ? (byte)96 : (byte)60, 14, 16, 20));
             ApplyOrRestoreKeys(popupBorderKeys, borderColor);
         }
     }
@@ -233,10 +273,16 @@ public static partial class NativeShellHelper
             window.AppWindow.Changed += OnWindowChanged;
             window.Closed += OnClosed;
             window.Activated += OnActivated;
+            try
+            {
+                WindowMaterialTrace.RegisterFrameMonitor(WinRT.Interop.WindowNative.GetWindowHandle(window), window.DispatcherQueue);
+            }
+            catch { }
         }
 
         private void OnClosed(object sender, WindowEventArgs args)
         {
+            try { WindowMaterialTrace.UnregisterFrameMonitor(WinRT.Interop.WindowNative.GetWindowHandle(Window)); } catch { }
             Window.Closed -= OnClosed;
             Window.AppWindow.Changed -= OnWindowChanged;
             Window.Activated -= OnActivated;
@@ -271,6 +317,8 @@ public static partial class NativeShellHelper
         {
             _active=args.WindowActivationState!=WindowActivationState.Deactivated;
             UpdateActivity();
+            if(WindowMaterialTrace.Log.IsEnabled())
+                WindowMaterialTrace.Mark(WinRT.Interop.WindowNative.GetWindowHandle(Window),"window-activated",$"state={args.WindowActivationState}:active={_active}:kind={_runtime.ActualKind}:style={_runtime.DesiredStyle}");
             if(_active||WindowMaterialTrace.Log.IsEnabled())Window.DispatcherQueue.TryEnqueue(()=>
             {
                 if(_closed)return;
