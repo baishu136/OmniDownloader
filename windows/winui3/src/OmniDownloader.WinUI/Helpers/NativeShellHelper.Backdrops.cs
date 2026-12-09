@@ -24,7 +24,12 @@ public static partial class NativeShellHelper
     private static readonly ConditionalWeakTable<FrameworkElement, Dictionary<string, OmniPopupBackdropBrush>> RootDialogBrushes = new();
 
     public static void ConfigureFlyout(Microsoft.UI.Xaml.Controls.Primitives.FlyoutBase flyout)
-        => FlyoutBindings.GetValue(flyout, value => new FlyoutMaterialBinding(value)).Refresh(false);
+    {
+        // WinUI 3 的 Flyout 默认托管为独立顶层弹窗宿主，Compositor.CreateBackdropBrush() 无法跨宿主采样主窗口内容，
+        // 模糊层只会退化成纯色面；约束到窗口 XAML 树内才能让 OmniPopupBackdropBrush 真实高斯模糊背后内容。
+        try { flyout.ShouldConstrainToRootBounds = true; } catch { }
+        FlyoutBindings.GetValue(flyout, value => new FlyoutMaterialBinding(value)).Refresh(false);
+    }
 
     public static readonly DependencyProperty FollowBackdropProperty = DependencyProperty.RegisterAttached(
         "FollowBackdrop", typeof(bool), typeof(NativeShellHelper), new PropertyMetadata(false, (target, args) =>

@@ -228,6 +228,8 @@ internal sealed class OmniOptionMenu : ILivingMotionParticipant
         _popup = new Popup
         {
             IsLightDismissEnabled = false,
+            // 约束进窗口 XAML 树，锚定菜单底下的局部高斯模糊才能真采样主窗口内容
+            ShouldConstrainToRootBounds = true,
             Child = _dismissScrim
         };
     }

@@ -707,6 +707,7 @@
                                                 <Setter Target="Background.Background" Value="{ThemeResource ComboBoxBackgroundPointerOver}" />
                                                 <Setter Target="Background.BorderBrush" Value="{ThemeResource ComboBoxBorderBrushPointerOver}" />
                                                 <Setter Target="ContentPresenter.Foreground" Value="{ThemeResource ComboBoxForegroundPointerOver}" />
+                                                <Setter Target="OpenSelectionFallbackText.Foreground" Value="{ThemeResource ComboBoxForegroundPointerOver}" />
                                             </VisualState.Setters>
                                             <Storyboard>
                                                 <ObjectAnimationUsingKeyFrames Storyboard.TargetName="PlaceholderTextBlock" Storyboard.TargetProperty="Foreground">
@@ -719,6 +720,7 @@
                                                 <Setter Target="Background.Background" Value="{ThemeResource ComboBoxBackgroundPressed}" />
                                                 <Setter Target="Background.BorderBrush" Value="{ThemeResource ComboBoxBorderBrushPressed}" />
                                                 <Setter Target="ContentPresenter.Foreground" Value="{ThemeResource ComboBoxForegroundPressed}" />
+                                                <Setter Target="OpenSelectionFallbackText.Foreground" Value="{ThemeResource ComboBoxForegroundPressed}" />
                                             </VisualState.Setters>
                                             <Storyboard>
                                                 <ObjectAnimationUsingKeyFrames Storyboard.TargetName="PlaceholderTextBlock" Storyboard.TargetProperty="Foreground">
@@ -732,6 +734,7 @@
                                                 <Setter Target="Background.BorderBrush" Value="{ThemeResource ComboBoxBorderBrushDisabled}" />
                                                 <Setter Target="HeaderContentPresenter.Foreground" Value="{ThemeResource ComboBoxHeaderForegroundDisabled}" />
                                                 <Setter Target="ContentPresenter.Foreground" Value="{ThemeResource ComboBoxForegroundDisabled}" />
+                                                <Setter Target="OpenSelectionFallbackText.Foreground" Value="{ThemeResource ComboBoxForegroundDisabled}" />
                                                 <Setter Target="DropDownGlyph.Foreground" Value="{ThemeResource ComboBoxDropDownGlyphForegroundDisabled}" />
                                             </VisualState.Setters>
                                             <Storyboard>
@@ -746,6 +749,7 @@
                                             <VisualState.Setters>
                                                 <Setter Target="HighlightBackground.Opacity" Value="1" />
                                                 <Setter Target="ContentPresenter.Foreground" Value="{ThemeResource ComboBoxForegroundFocused}" />
+                                                <Setter Target="OpenSelectionFallbackText.Foreground" Value="{ThemeResource ComboBoxForegroundFocused}" />
                                                 <Setter Target="DropDownGlyph.Foreground" Value="{ThemeResource ComboBoxDropDownGlyphForegroundFocused}" />
                                             </VisualState.Setters>
                                             <Storyboard>
@@ -758,6 +762,7 @@
                                             <VisualState.Setters>
                                                 <Setter Target="HighlightBackground.Opacity" Value="1" />
                                                 <Setter Target="ContentPresenter.Foreground" Value="{ThemeResource ComboBoxForegroundFocusedPressed}" />
+                                                <Setter Target="OpenSelectionFallbackText.Foreground" Value="{ThemeResource ComboBoxForegroundFocusedPressed}" />
                                                 <Setter Target="DropDownGlyph.Foreground" Value="{ThemeResource ComboBoxDropDownGlyphForegroundFocusedPressed}" />
                                             </VisualState.Setters>
                                             <Storyboard>
@@ -836,11 +841,28 @@
                                 <ContentPresenter x:Name="ContentPresenter" Grid.Row="1" Grid.Column="0" Foreground="{TemplateBinding Foreground}" Margin="{TemplateBinding Padding}" HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}" VerticalAlignment="{TemplateBinding VerticalContentAlignment}">
                                     <TextBlock x:Name="PlaceholderTextBlock" Text="{TemplateBinding PlaceholderText}" Foreground="{Binding PlaceholderForeground, RelativeSource={RelativeSource TemplatedParent}, TargetNullValue={ThemeResource ComboBoxPlaceHolderForeground}}" />
                                 </ContentPresenter>
+                                <TextBlock x:Name="OpenSelectionFallbackText"
+                                    Grid.Row="1"
+                                    Grid.Column="0"
+                                    TextTrimming="CharacterEllipsis"
+                                    TextWrapping="NoWrap"
+                                    IsHitTestVisible="False"
+                                    Visibility="Collapsed"
+                                    Foreground="{TemplateBinding Foreground}"
+                                    FontFamily="{TemplateBinding FontFamily}"
+                                    FontSize="{TemplateBinding FontSize}"
+                                    FontWeight="{TemplateBinding FontWeight}"
+                                    FontStretch="{TemplateBinding FontStretch}"
+                                    FontStyle="{TemplateBinding FontStyle}"
+                                    Margin="{TemplateBinding Padding}"
+                                    HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                    VerticalAlignment="{TemplateBinding VerticalContentAlignment}"
+                                    AutomationProperties.AccessibilityView="Raw" />
                                 <TextBox x:Name="EditableText" Grid.Row="1" Grid.Column="0" Grid.ColumnSpan="2" Style="{TemplateBinding TextBoxStyle}" Margin="0,0,0,0" Padding="{ThemeResource ComboBoxEditableTextPadding}" BorderBrush="Transparent" HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}" VerticalAlignment="{TemplateBinding VerticalContentAlignment}" PlaceholderText="{TemplateBinding PlaceholderText}" Foreground="{Binding PlaceholderForeground, RelativeSource={RelativeSource TemplatedParent}, TargetNullValue={ThemeResource ComboBoxPlaceHolderForeground}}" Text="{Binding RelativeSource={RelativeSource TemplatedParent}, Path=Text, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" Visibility="Collapsed" Header="{TemplateBinding Header}" AutomationProperties.Name="{TemplateBinding AutomationProperties.Name}" x:Load="False" CornerRadius="{TemplateBinding CornerRadius}" />
                                 <Border x:Name="DropDownOverlay" Grid.Row="1" Grid.Column="1" Background="Transparent" Margin="4,4,4,4" Visibility="Collapsed" CornerRadius="{StaticResource ComboBoxDropDownButtonBackgroundCornerRadius}" Width="30" HorizontalAlignment="Right" x:Load="False" />
                                 <FontIcon x:Name="DropDownGlyph" MinHeight="{ThemeResource ComboBoxMinHeight}" Grid.Row="1" Grid.Column="1" IsHitTestVisible="False" Margin="0,0,14,0" Foreground="{ThemeResource ComboBoxDropDownGlyphForeground}" HorizontalAlignment="Right" VerticalAlignment="Center" AutomationProperties.AccessibilityView="Raw" FontFamily="{ThemeResource SymbolThemeFontFamily}" FontSize="11" Glyph="&#xE70D;" />
                                 <ContentPresenter x:Name="DescriptionPresenter" Grid.Row="2" Grid.Column="0" Grid.ColumnSpan="2" Foreground="{ThemeResource SystemControlDescriptionTextForegroundBrush}" Content="{TemplateBinding Description}" x:Load="False" />
-                                <Popup x:Name="Popup">
+                                <Popup x:Name="Popup" ShouldConstrainToRootBounds="True">
                                     <Border x:Name="PopupBorder" Background="{ThemeResource ComboBoxDropDownBackground}" BorderBrush="{ThemeResource ComboBoxDropDownBorderBrush}" BackgroundSizing="InnerBorderEdge" BorderThickness="1" Padding="4" HorizontalAlignment="Stretch" CornerRadius="{StaticResource OmniMenuContainerCornerRadius}">
                                         <ScrollViewer x:Name="ScrollViewer"
                                             Foreground="{ThemeResource ComboBoxDropDownForeground}"

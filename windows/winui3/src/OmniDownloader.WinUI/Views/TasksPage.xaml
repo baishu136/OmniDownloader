@@ -143,7 +143,7 @@
                                         CanDrag="{x:Bind CanCopyOrDrag, Mode=OneWay}"
                                         DragStarting="TaskCard_DragStarting">
                                         <StackPanel.ContextFlyout>
-                                            <MenuFlyout Opening="SingleCardFlyout_Opening" />
+                                            <MenuFlyout ShouldConstrainToRootBounds="True" Opening="SingleCardFlyout_Opening" />
                                         </StackPanel.ContextFlyout>
                                         <Grid ColumnSpacing="10">
                                             <Grid.ColumnDefinitions>
@@ -298,7 +298,7 @@
                                                     <TextBlock locui:Localized.Text="更多" />
                                                 </StackPanel>
                                                 <Button.Flyout>
-                                                    <MenuFlyout Opening="SingleCardFlyout_Opening" />
+                                                    <MenuFlyout ShouldConstrainToRootBounds="True" Opening="SingleCardFlyout_Opening" />
                                                 </Button.Flyout>
                                             </Button>
                                         </controls:WrapPanel>
@@ -313,7 +313,7 @@
                                         CanDrag="{x:Bind CanCopyOrDrag, Mode=OneWay}"
                                         DragStarting="TaskCard_DragStarting">
                                         <StackPanel.ContextFlyout>
-                                            <MenuFlyout Opening="CollectionCardFlyout_Opening" />
+                                            <MenuFlyout ShouldConstrainToRootBounds="True" Opening="CollectionCardFlyout_Opening" />
                                         </StackPanel.ContextFlyout>
                                         <Grid ColumnSpacing="10">
                                             <Grid.ColumnDefinitions>
@@ -443,7 +443,7 @@
                                                     <TextBlock locui:Localized.Text="更多" />
                                                 </StackPanel>
                                                 <Button.Flyout>
-                                                    <MenuFlyout Opening="CollectionCardFlyout_Opening" />
+                                                    <MenuFlyout ShouldConstrainToRootBounds="True" Opening="CollectionCardFlyout_Opening" />
                                                 </Button.Flyout>
                                             </Button>
                                         </controls:WrapPanel>
@@ -471,7 +471,7 @@
                                                             CanDrag="{x:Bind CanShowEpisodeCopyActions, Mode=OneWay}"
                                                             DragStarting="EpisodeRow_DragStarting">
                                                             <StackPanel.ContextFlyout>
-                                                                <MenuFlyout Opening="EpisodeFlyout_Opening" />
+                                                                <MenuFlyout ShouldConstrainToRootBounds="True" Opening="EpisodeFlyout_Opening" />
                                                             </StackPanel.ContextFlyout>
                                                             <ContentControl
                                                                 HorizontalAlignment="Stretch"
@@ -554,7 +554,7 @@
                                                                         <TextBlock locui:Localized.Text="更多" />
                                                                     </StackPanel>
                                                                     <Button.Flyout>
-                                                                        <MenuFlyout Opening="EpisodeFlyout_Opening" />
+                                                                        <MenuFlyout ShouldConstrainToRootBounds="True" Opening="EpisodeFlyout_Opening" />
                                                                     </Button.Flyout>
                                                                 </Button>
                                                             </controls:WrapPanel>

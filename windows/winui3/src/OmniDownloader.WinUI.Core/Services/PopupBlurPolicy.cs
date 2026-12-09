@@ -52,20 +52,22 @@ public static class PopupBlurPolicy
             _ => 32f
         };
 
+        // 底色透光率与“背后模糊纹理肉眼可辨”直接相关：旧值（深色 156–176 / 浅色 138–168）几乎把
+        // 采样到的模糊内容压成纯色面；这里下调到深色 112–138 / 浅色 120–148，让高斯模糊纹理真正透出。
         var alpha = (kind, dark, unifiedSurface) switch
         {
-            (EffectiveBackdropKind.Aero, true, true) => (byte)156,
-            (EffectiveBackdropKind.Aero, true, false) => (byte)162,
-            (EffectiveBackdropKind.Aero, false, true) => (byte)138,
-            (EffectiveBackdropKind.Aero, false, false) => (byte)144,
-            (EffectiveBackdropKind.Acrylic, true, true) => (byte)162,
-            (EffectiveBackdropKind.Acrylic, true, false) => (byte)168,
-            (EffectiveBackdropKind.Acrylic, false, true) => (byte)146,
-            (EffectiveBackdropKind.Acrylic, false, false) => (byte)154,
-            (_, true, true) => (byte)168,
-            (_, true, false) => (byte)176,
-            (_, false, true) => (byte)158,
-            (_, false, false) => (byte)168
+            (EffectiveBackdropKind.Aero, true, true) => (byte)122,
+            (EffectiveBackdropKind.Aero, true, false) => (byte)128,
+            (EffectiveBackdropKind.Aero, false, true) => (byte)124,
+            (EffectiveBackdropKind.Aero, false, false) => (byte)130,
+            (EffectiveBackdropKind.Acrylic, true, true) => (byte)126,
+            (EffectiveBackdropKind.Acrylic, true, false) => (byte)132,
+            (EffectiveBackdropKind.Acrylic, false, true) => (byte)132,
+            (EffectiveBackdropKind.Acrylic, false, false) => (byte)138,
+            (_, true, true) => (byte)130,
+            (_, true, false) => (byte)138,
+            (_, false, true) => (byte)136,
+            (_, false, false) => (byte)144
         };
 
         ArgbColor tint;
