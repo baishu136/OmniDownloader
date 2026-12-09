@@ -1102,11 +1102,14 @@ public sealed partial class MainWindow : Window
             nextPage = GetOrCreateCachedPage(key, out isFirstActivation);
             if (previousPage is not null && !ReferenceEquals(previousPage, nextPage))
             {
+                // 允许新旧两页短时并存：旧页保持可见由合成退场动画接管，仅立即让出命中与层级，
+                // 使退场、折返接管与高速连点都能从当前实时视觉帧接续。
                 previousPage.IsHitTestVisible = false;
-                previousPage.Visibility = Visibility.Collapsed;
+                Canvas.SetZIndex(previousPage, 0);
             }
             nextPage.IsHitTestVisible = true;
             nextPage.Visibility = Visibility.Visible;
+            Canvas.SetZIndex(nextPage, 1);
             _activePage = nextPage;
         }
         catch (Exception ex)
@@ -1136,6 +1139,7 @@ public sealed partial class MainWindow : Window
             {
                 previousPage.IsHitTestVisible = true;
                 previousPage.Visibility = Visibility.Visible;
+                Canvas.SetZIndex(previousPage, 1);
                 _activePage = previousPage;
             }
             if (intentVersion == _navIntentVersion)
@@ -1150,7 +1154,9 @@ public sealed partial class MainWindow : Window
         }
 
         // 仅做零分配合成器入场 + 轻量表单同步；耗时树扫描/系统配置查询/延迟请求均防抖后在停稳帧执行
-        PageTransitionCoordinator.PlayTransition(nextPage, previousPage, OutgoingPageHost, 0, PageCacheHost);
+        // 方向严格跟随侧边栏顺序：向下切 +1（新页自下向上接管）、向上切 -1（完全反向）、同级或首次切入 0。
+        var direction = Math.Sign(NavOrder(key) - NavOrder(previousKey));
+        PageTransitionCoordinator.PlayTransition(nextPage, previousPage, OutgoingPageHost, 0, PageCacheHost, direction, isFirstActivation);
         if (nextPage is ICachedWorkspacePage cachedPage)
         {
             cachedPage.OnCacheActivated(isFirstActivation);

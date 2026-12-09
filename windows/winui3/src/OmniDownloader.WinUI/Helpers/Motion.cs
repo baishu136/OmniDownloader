@@ -796,83 +796,337 @@ public static partial class Motion
         ReleaseOutgoingTransitionHost(outgoingHost);
         if (outgoingPage is null) return false;
 
-        if (PageAuxTargets.TryGetValue(outgoingPage, out var outgoingAux)) outgoingAux.Settle();
+        SettlePageTransition(outgoingPage, visible: null);
         SettleSubtree(outgoingPage);
         return false;
     }
 
-    /// <summary>新页立即可见并短距离落位；每次请求替换当前动画，不等待旧页 Unloaded 或创建离场宿主。</summary>
+    /// <summary>
+    /// 工作区切页「景深压入 × 顺势接管」(Fluent Depth Handover)：
+    /// 新页沿侧边栏顺序方向从景深中压入并接管前景，旧页以更短的加速退散压入背景，全程由合成器驱动。
+    /// direction = Math.Sign(NavOrder(target) - NavOrder(previous))：向下切为 +1、向上切为 -1、同级或首次切入为 0。
+    /// 保持旧签名兼容：direction 缺省为 1，旧调用方无需改动。
+    /// </summary>
     public static void PlayPageTransition(
         UIElement? incomingPage,
         UIElement? outgoingPage,
         ContentPresenter? outgoingHost,
         double savedScrollOffsetY = 0,
-        FrameworkElement? layoutContainer = null)
+        FrameworkElement? layoutContainer = null,
+        int direction = 1,
+        bool isFirstActivation = false)
     {
         ReleaseOutgoingTransitionHost(outgoingHost);
-        PlayPageEntrance(incomingPage, outgoingPage);
+        PlayPageHandover(incomingPage, outgoingPage, layoutContainer, direction, isFirstActivation);
     }
 
-    /// <summary>为页面切换提供可中断的合成入场过渡，切页前立即落地旧页与子树动画，避免快速连点时标题或文本停滞。</summary>
-    public static void PlayPageEntrance(UIElement? incomingPage, UIElement? outgoingPage = null)
+    /// <summary>兼容旧入口：无容器信息时按页面自身所在宿主执行同一套切页接管。</summary>
+    public static void PlayPageEntrance(UIElement? incomingPage, UIElement? outgoingPage = null, int direction = 1)
+        => PlayPageHandover(incomingPage, outgoingPage, null, direction, isFirstActivation: false);
+
+    private static readonly ConditionalWeakTable<UIElement, PageTransitionState> PageTransitionStates = new();
+
+    private enum PageTransitionPhase
     {
-        if (outgoingPage is not null && !ReferenceEquals(outgoingPage, incomingPage))
+        Idle,
+        Entering,
+        Exiting
+    }
+
+    /// <summary>
+    /// 单个常驻页面的切页状态：代次令牌隔离过期回调，阶段标记区分入场/退场，
+    /// 每次都新建独立 <see cref="CompositionScopedBatch"/> 以便动画随时被打断而不影响其它页面。
+    /// </summary>
+    private sealed class PageTransitionState
+    {
+        public readonly UIElement Element;
+        public readonly Visual Visual;
+        public PageTransitionPhase Phase = PageTransitionPhase.Idle;
+        public long Generation;
+        public CompositionScopedBatch? Batch;
+        public TypedEventHandler<object, CompositionBatchCompletedEventArgs>? Completion;
+
+        public PageTransitionState(UIElement element)
         {
-            if (PageAuxTargets.TryGetValue(outgoingPage, out var outgoingAux)) outgoingAux.Settle();
-            SettleSubtree(outgoingPage);
+            Element = element;
+            ElementCompositionPreview.SetIsTranslationEnabled(element, true);
+            Visual = ElementCompositionPreview.GetElementVisual(element);
+            if (element is FrameworkElement fe) fe.Unloaded += (_, _) => SettlePageTransition(fe, visible: false);
         }
 
-        if (incomingPage is null) return;
-        var aux = PageAuxTargets.GetValue(incomingPage, static el => new AuxTarget(el, static v =>
+        public void CancelBatch()
         {
-            v.StopAnimation("Opacity");
-            v.StopAnimation("Translation");
-            v.Opacity = 1f;
-            v.Properties.InsertVector3("Translation", Vector3.Zero);
-        }));
-        var retarget = aux.IsAnimating;
-        if (!retarget) SettleSubtree(incomingPage);
-        if (!Enabled || QualityLevel == MotionQualityLevel.Off || IsAnyWindowDragging)
+            var batch = Batch;
+            var completion = Completion;
+            Batch = null;
+            Completion = null;
+            if (batch is null) return;
+            try
+            {
+                if (completion is not null) batch.Completed -= completion;
+                batch.Dispose();
+            }
+            catch { }
+        }
+    }
+
+    private static void PlayPageHandover(
+        UIElement? incomingPage,
+        UIElement? outgoingPage,
+        FrameworkElement? layoutContainer,
+        int direction,
+        bool isFirstActivation)
+    {
+        if (incomingPage is null && outgoingPage is null) return;
+        if (incomingPage is not null && ReferenceEquals(incomingPage, outgoingPage))
         {
-            aux.Settle();
+            SettlePageTransition(incomingPage, visible: true);
             return;
         }
-        var isFull = QualityLevel == MotionQualityLevel.Full;
-        var enterMs = isFull ? 170 : 105;
-        var distance = isFull ? 7f : 4f;
-        var startOpacity = isFull ? 0.90f : 0.94f;
 
-        // 严格保持首帧可读（禁用 0 透明度起手），在 160-180ms 内平滑完成微位移与轻透明度过渡并支持快速重入接续
-        aux.Start(enterMs, (v, compositor) =>
+        layoutContainer ??= PageContainerOf(incomingPage) ?? PageContainerOf(outgoingPage);
+        // 同屏上限 1 个退场页 + 1 个入场页：本次以外的任何可见页（例如 100ms 内连点遗留的最早退场页）立即结算隐藏
+        CollapseStalePages(layoutContainer, incomingPage, outgoingPage);
+
+        var animate = Enabled && QualityLevel != MotionQualityLevel.Off && !IsAnyWindowDragging;
+        // direction == 0 且首次启动（页面刚创建、尚无稳定布局）时直接同步落位，不做无意义的景深位移
+        var skip = !animate || (direction == 0 && isFirstActivation);
+
+        if (outgoingPage is not null)
         {
-            var ease = Ease(compositor);
-            var duration = TimeSpan.FromMilliseconds(enterMs);
+            if (skip) SettlePageTransition(outgoingPage, visible: false);
+            else StartPageExit(outgoingPage, direction);
+        }
+        if (incomingPage is null) return;
+        if (skip) SettlePageTransition(incomingPage, visible: true);
+        else StartPageEnter(incomingPage, direction);
+    }
 
-            v.Scale = Vector3.One;
-            v.RotationAngleInDegrees = 0f;
-            if (!retarget)
+    private static FrameworkElement? PageContainerOf(UIElement? page) =>
+        page is FrameworkElement fe ? fe.Parent as FrameworkElement : null;
+
+    /// <summary>立即结算并隐藏除本次切换双方之外的所有页面，杜绝高速连点造成的叠罗汉。</summary>
+    private static void CollapseStalePages(FrameworkElement? host, UIElement? keepA, UIElement? keepB)
+    {
+        if (host is not Panel panel) return;
+        UIElement[] children;
+        try { children = panel.Children.OfType<UIElement>().ToArray(); }
+        catch { return; }
+        foreach (var page in children)
+        {
+            if (ReferenceEquals(page, keepA) || ReferenceEquals(page, keepB)) continue;
+            if (page.Visibility != Visibility.Visible) continue;
+            SettlePageTransition(page, visible: false);
+        }
+    }
+
+    /// <summary>
+    /// 立即结算页面合成态：动画停止并归位到可读态（Opacity = 1 / Translation = 0 / Scale = 1）。
+    /// <paramref name="visible"/> 为 null 时保留可见性，仅清理动画。
+    /// </summary>
+    private static void SettlePageTransition(UIElement page, bool? visible)
+    {
+        var state = PageTransitionStates.GetValue(page, static el => new PageTransitionState(el));
+        state.Generation++;
+        state.Phase = PageTransitionPhase.Idle;
+        state.CancelBatch();
+        try
+        {
+            var visual = state.Visual;
+            visual.StopAnimation("Opacity");
+            visual.StopAnimation("Translation");
+            visual.StopAnimation("Scale");
+            visual.Opacity = 1f;
+            visual.Properties.InsertVector3("Translation", Vector3.Zero);
+            visual.Scale = Vector3.One;
+            visual.CenterPoint = Vector3.Zero;
+        }
+        catch { }
+        if (visible is null) return;
+        page.IsHitTestVisible = visible.Value;
+        page.Visibility = visible.Value ? Visibility.Visible : Visibility.Collapsed;
+        if (!visible.Value)
+        {
+            // 退场完成后统一落地页内子树动画，避免隐藏页继续占用合成器
+            try { SettleSubtree(page); } catch { }
+        }
+    }
+
+    private static void ApplyPageTransitionCenter(UIElement page, Visual visual)
+    {
+        if (page is not FrameworkElement fe) return;
+        if (fe.ActualWidth < 1 || fe.ActualHeight < 1)
+        {
+            // 首次激活的页面可能尚未排版；同步一次布局，保证景深缩放的轴心准确落在页面中心
+            try { fe.UpdateLayout(); } catch { }
+        }
+        if (fe.ActualWidth > 0 && fe.ActualHeight > 0)
+        {
+            visual.CenterPoint = new Vector3((float)(fe.ActualWidth * 0.5), (float)(fe.ActualHeight * 0.5), 0f);
+        }
+    }
+
+    /// <summary>新页入场：静止页从规范起点压入，动画中途接管页以 this.StartingValue 从实时位置平滑归位。</summary>
+    private static void StartPageEnter(UIElement page, int direction)
+    {
+        var state = PageTransitionStates.GetValue(page, static el => new PageTransitionState(el));
+        var wasMoving = state.Phase != PageTransitionPhase.Idle;
+        var gen = ++state.Generation;
+        state.Phase = PageTransitionPhase.Entering;
+        state.CancelBatch();
+
+        var isFull = QualityLevel == MotionQualityLevel.Full;
+        var durMs = isFull ? MotionProfile.PageEnterDuration : MotionProfile.PageEnterDurationLight;
+        var shift = (isFull ? MotionProfile.PageEnterDistance : MotionProfile.PageEnterDistanceLight) * direction;
+        var startScale = isFull ? MotionProfile.PageEnterScale : MotionProfile.PageEnterScaleLight;
+        var startOpacity = MotionProfile.PageEnterStartOpacity;
+        var revealT = Math.Clamp((float)MotionProfile.PageEnterOpacityRevealMs / Math.Max(1, durMs), 0.02f, 1f);
+
+        try
+        {
+            var visual = state.Visual;
+            var compositor = visual.Compositor;
+            ApplyPageTransitionCenter(page, visual);
+            if (!wasMoving)
             {
-                v.StopAnimation("Opacity");
-                v.Opacity = startOpacity;
-                v.StopAnimation("Translation");
-                v.Properties.InsertVector3("Translation", new Vector3(0f, distance, 0f));
+                // Idle / 已完全隐藏：从规范起点进入（位移 direction * shift、景深 startScale、不透明度 startOpacity）
+                visual.StopAnimation("Opacity");
+                visual.StopAnimation("Translation");
+                visual.StopAnimation("Scale");
+                visual.Opacity = startOpacity;
+                visual.Properties.InsertVector3("Translation", new Vector3(0f, shift, 0f));
+                visual.Scale = new Vector3(startScale, startScale, 1f);
+            }
+            // 中途接管（例如 A → B → A 折返）：不重置起点，第 0 帧取 this.StartingValue 平滑拉回目标态
+
+            var batch = compositor.CreateScopedBatch(CompositionBatchTypes.Animation);
+            state.Batch = batch;
+            var completion = new TypedEventHandler<object, CompositionBatchCompletedEventArgs>((_, _) =>
+            {
+                if (gen != state.Generation || state.Phase != PageTransitionPhase.Entering) return;
+                state.Phase = PageTransitionPhase.Idle;
+                state.CancelBatch();
+                try
+                {
+                    var v = state.Visual;
+                    v.Opacity = 1f;
+                    v.Properties.InsertVector3("Translation", Vector3.Zero);
+                    v.Scale = Vector3.One;
+                }
+                catch { }
+            });
+            state.Completion = completion;
+            batch.Completed += completion;
+
+            var duration = TimeSpan.FromMilliseconds(durMs);
+            var ease = CreateBezierEase(compositor, MotionProfile.PageHandoverEnterCurve);
+
+            using (var opacity = compositor.CreateScalarKeyFrameAnimation())
+            {
+                opacity.InsertExpressionKeyFrame(0f, "this.StartingValue");
+                opacity.InsertKeyFrame(revealT, 1f, ease);
+                if (revealT < 0.999f) opacity.InsertKeyFrame(1f, 1f);
+                opacity.Duration = duration;
+                opacity.StopBehavior = AnimationStopBehavior.SetToFinalValue;
+                visual.StartAnimation("Opacity", opacity);
             }
 
-            using var opacity = compositor.CreateScalarKeyFrameAnimation();
-            opacity.InsertExpressionKeyFrame(0f, "this.StartingValue");
-            opacity.InsertKeyFrame(0.85f, 1f, ease);
-            opacity.InsertKeyFrame(1f, 1f);
-            opacity.Duration = duration;
-            opacity.StopBehavior = AnimationStopBehavior.SetToFinalValue;
-            v.StartAnimation("Opacity", opacity);
+            using (var translation = compositor.CreateVector3KeyFrameAnimation())
+            {
+                translation.InsertExpressionKeyFrame(0f, "this.StartingValue");
+                translation.InsertKeyFrame(1f, Vector3.Zero, ease);
+                translation.Duration = duration;
+                translation.StopBehavior = AnimationStopBehavior.SetToFinalValue;
+                visual.StartAnimation("Translation", translation);
+            }
 
-            using var translation = compositor.CreateVector3KeyFrameAnimation();
-            translation.InsertExpressionKeyFrame(0f, "this.StartingValue");
-            translation.InsertKeyFrame(1f, Vector3.Zero, ease);
-            translation.Duration = duration;
-            translation.StopBehavior = AnimationStopBehavior.SetToFinalValue;
-            v.StartAnimation("Translation", translation);
-        }, semantic: true);
+            using (var scale = compositor.CreateVector3KeyFrameAnimation())
+            {
+                scale.InsertExpressionKeyFrame(0f, "this.StartingValue");
+                scale.InsertKeyFrame(1f, Vector3.One, ease);
+                scale.Duration = duration;
+                scale.StopBehavior = AnimationStopBehavior.SetToFinalValue;
+                visual.StartAnimation("Scale", scale);
+            }
+
+            batch.End();
+        }
+        catch (Exception ex)
+        {
+            WindowMaterialTrace.MarkMotion("page-enter-error", Coordinator.OsAnimationsEnabled, Coordinator.IsSuppressed, true, ex.Message);
+            SettlePageTransition(page, visible: true);
+        }
+    }
+
+    /// <summary>旧页退场：从当前实时态（或在途入场态）直接压入背景退散，结束后只有代次校验通过的原始回调才能隐藏该页。</summary>
+    private static void StartPageExit(UIElement page, int direction)
+    {
+        var state = PageTransitionStates.GetValue(page, static el => new PageTransitionState(el));
+        var gen = ++state.Generation;
+        state.Phase = PageTransitionPhase.Exiting;
+        state.CancelBatch();
+
+        var isFull = QualityLevel == MotionQualityLevel.Full;
+        var durMs = isFull ? MotionProfile.PageExitDuration : MotionProfile.PageExitDurationLight;
+        var shift = -(isFull ? MotionProfile.PageExitDistance : MotionProfile.PageExitDistanceLight) * direction;
+        var endScale = isFull ? MotionProfile.PageExitScale : MotionProfile.PageExitScaleLight;
+
+        try
+        {
+            var visual = state.Visual;
+            var compositor = visual.Compositor;
+            ApplyPageTransitionCenter(page, visual);
+
+            var batch = compositor.CreateScopedBatch(CompositionBatchTypes.Animation);
+            state.Batch = batch;
+            var completion = new TypedEventHandler<object, CompositionBatchCompletedEventArgs>((_, _) =>
+            {
+                // 过期回调必须静默忽略：期间该页可能已被重新切回（Gen 递增且 Phase = Entering）
+                if (gen != state.Generation || state.Phase != PageTransitionPhase.Exiting) return;
+                SettlePageTransition(page, visible: false);
+            });
+            state.Completion = completion;
+            batch.Completed += completion;
+
+            var duration = TimeSpan.FromMilliseconds(durMs);
+            var ease = CreateBezierEase(compositor, MotionProfile.PageHandoverExitCurve);
+            var endOffset = new Vector3(0f, shift, 0f);
+            var endScaleVector = new Vector3(endScale, endScale, 1f);
+
+            using (var opacity = compositor.CreateScalarKeyFrameAnimation())
+            {
+                opacity.InsertExpressionKeyFrame(0f, "this.StartingValue");
+                opacity.InsertKeyFrame(1f, 0f, ease);
+                opacity.Duration = duration;
+                opacity.StopBehavior = AnimationStopBehavior.SetToFinalValue;
+                visual.StartAnimation("Opacity", opacity);
+            }
+
+            using (var translation = compositor.CreateVector3KeyFrameAnimation())
+            {
+                translation.InsertExpressionKeyFrame(0f, "this.StartingValue");
+                translation.InsertKeyFrame(1f, endOffset, ease);
+                translation.Duration = duration;
+                translation.StopBehavior = AnimationStopBehavior.SetToFinalValue;
+                visual.StartAnimation("Translation", translation);
+            }
+
+            using (var scale = compositor.CreateVector3KeyFrameAnimation())
+            {
+                scale.InsertExpressionKeyFrame(0f, "this.StartingValue");
+                scale.InsertKeyFrame(1f, endScaleVector, ease);
+                scale.Duration = duration;
+                scale.StopBehavior = AnimationStopBehavior.SetToFinalValue;
+                visual.StartAnimation("Scale", scale);
+            }
+
+            batch.End();
+        }
+        catch (Exception ex)
+        {
+            WindowMaterialTrace.MarkMotion("page-exit-error", Coordinator.OsAnimationsEnabled, Coordinator.IsSuppressed, true, ex.Message);
+            SettlePageTransition(page, visible: false);
+        }
     }
 
     /// <summary>侧边栏指示条切换：由主指示条自身在合成层持续弹性滑移并伴随纵向拉伸回弹。</summary>

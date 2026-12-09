@@ -96,9 +96,11 @@ internal static class UiRefreshProbe
         {
             var route = routes[i % routes.Length];
             _window.Vm.NavigateTo(route);
-            opacity &= ElementCompositionPreview.GetElementVisual((UIElement)CurrentPage).Opacity >= .85f;
+            // 景深接管从 0.15 起手并在 100ms 内到达 1.0，此处只断言切页瞬间不出现全黑帧
+            opacity &= ElementCompositionPreview.GetElementVisual((UIElement)CurrentPage).Opacity >= .14f;
             identities &= ReferenceEquals(cached[route], CurrentPage);
-            backstack &= PageHost.Children.OfType<Page>().Count(p => p.Visibility == Visibility.Visible) == 1;
+            // 退场页在 ≤95ms 接管窗口内仍 Visible 但不可命中，这里只统计活跃页
+            backstack &= PageHost.Children.OfType<Page>().Count(p => p.Visibility == Visibility.Visible && p.IsHitTestVisible) == 1;
         }
         Samples.Add(new { phase = "rapid-navigation", count = 100, elapsedMs = clock.Elapsed.TotalMilliseconds });
         Checks["navigation-readable-immediately"] = opacity;

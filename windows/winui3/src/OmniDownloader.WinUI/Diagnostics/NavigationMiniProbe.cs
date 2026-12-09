@@ -155,7 +155,8 @@ internal static class NavigationMiniProbe
             timings.Add((route, sync, elapsed));
             Checks["cached-" + route] = Checks.GetValueOrDefault("cached-" + route, true) && ReferenceEquals(pages[route], CurrentPage);
             Checks["rendered-navigation-" + n] = rendered;
-            Checks["backstack-empty-" + n] = PageHost.Children.OfType<Page>().Count(p => p.Visibility == Visibility.Visible) == 1 && ReferenceEquals(CurrentPage, pages[route]);
+            // 双层接管窗口内（≤95ms）退场页仍保持 Visible 但不参与命中，此处只统计真正接管的活跃页
+            Checks["backstack-empty-" + n] = PageHost.Children.OfType<Page>().Count(p => p.Visibility == Visibility.Visible && p.IsHitTestVisible) == 1 && ReferenceEquals(CurrentPage, pages[route]);
             if (n < 30 || n >= 75)
             {
                 Samples.Add(new { phase = "navigation", n, route, syncMs = sync, firstRenderMs = elapsed,

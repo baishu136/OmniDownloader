@@ -111,11 +111,25 @@ public static class MotionProfile
     public const int CardCollapseDuration = 190;
     public const float CardExpandShiftDip = 8.0f;
 
-    // === Living Motion 工作区双层页面过渡（第 08 / 17 节确认参数） ===
-    public const int PageExitDuration = 90;
-    public const float PageExitDistance = 0;
-    public const int PageEnterDuration = 180;
-    public const float PageEnterDistance = 12.0f;
+    // === Living Motion 工作区切页「景深压入 × 顺势接管」(Fluent Depth Handover) ===
+    // 方向严格跟随侧边栏顺序：direction = Math.Sign(NavOrder(target) - NavOrder(previous))，
+    // 向下切为 +1、向上切为 -1、同级或首次切入为 0。
+    // 入场（新页顺势接管前景）：位移 direction * 14 → 0，景深 0.986 → 1.0，不透明度 0.15 → 1.0（前 100ms 到位）。
+    // 退场（旧页压入背景退散）：位移 0 → -direction * 6，景深 1.0 → 0.975，不透明度 1.0 → 0；时长必须显著短于入场，避免新旧文字重影。
+    public const int PageEnterDuration = 200;      // Full
+    public const int PageEnterDurationLight = 120; // Light
+    public const int PageExitDuration = 95;        // Full
+    public const int PageExitDurationLight = 65;   // Light
+    public const float PageEnterDistance = 14.0f;  // Full：direction * 14 DIP → 0
+    public const float PageEnterDistanceLight = 8.0f;
+    public const float PageExitDistance = 6.0f;    // Full：0 → -direction * 6 DIP
+    public const float PageExitDistanceLight = 4.0f;
+    public const float PageEnterScale = 0.986f;    // Full：CenterPoint 恒置于页面中心
+    public const float PageEnterScaleLight = 0.992f;
+    public const float PageExitScale = 0.975f;     // Full：1.0 → 0.975
+    public const float PageExitScaleLight = 0.986f;
+    public const float PageEnterStartOpacity = 0.15f;
+    public const int PageEnterOpacityRevealMs = 100;   // 前 100ms 即到达 1.0，保证首帧可读、无长时间半透明重影
     public const int PageEnterDelay = 0;
     public const int PageTransitionTotalDuration = PageEnterDuration;
     public const int PageTransitionOverlap = 0;
@@ -173,6 +187,9 @@ public static class MotionProfile
     public static readonly MotionBezier EnterCurve = new(0.16f, 1.0f, 0.30f, 1.0f);
     public static readonly MotionBezier NaturalExitCurve = new(0.40f, 0.0f, 0.60f, 1.0f);
     public static readonly MotionBezier PageExitCurve = new(0.40f, 0.0f, 0.80f, 1.0f);
+    // 切页接管：入场快出慢入（起手迅速、尾段沉稳落位），退场加速退散
+    public static readonly MotionBezier PageHandoverEnterCurve = new(0.10f, 0.90f, 0.20f, 1.00f);
+    public static readonly MotionBezier PageHandoverExitCurve = new(0.40f, 0.00f, 1.00f, 1.00f);
     public static readonly MotionBezier MenuOpenCurve = new(0.34f, 1.25f, 0.64f, 1.0f);
     public static readonly MotionBezier MenuCloseCurve = new(0.22f, 1.0f, 0.36f, 1.0f);
 
