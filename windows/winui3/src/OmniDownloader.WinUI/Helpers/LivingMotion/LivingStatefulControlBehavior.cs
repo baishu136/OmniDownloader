@@ -142,6 +142,10 @@ public static class LivingStatefulControlBehavior
         private readonly PointerEventHandler _enteredHandler;
         private readonly PointerEventHandler _exitedHandler;
         private readonly PointerEventHandler _movedHandler;
+        private const float HoverKnobScale = 1.14f;
+        private const int HoverInDurationMs = 160;
+        private const int HoverOutDurationMs = 180;
+
         private FrameworkElement? _knob;
         private FrameworkElement? _trackOuter;
         private Border? _glowHost;
@@ -251,6 +255,17 @@ public static class LivingStatefulControlBehavior
             _glowBrush.ColorStops.Add(c.CreateColorGradientStop(1.0f, Color.FromArgb(0, tint.R, tint.G, tint.B)));
         }
 
+        /// <summary>
+        /// WinUI 原生模板可能在 PointerOver 时对圆点施加 XAML ScaleTransform，
+        /// 它会与合成缩放相乘形成生硬跳变；动画前先把原生缩放复位到 1。
+        /// </summary>
+        private void NeutralizeNativeKnobScale()
+        {
+            if (_knob?.RenderTransform is not ScaleTransform scale) return;
+            if (Math.Abs(scale.ScaleX - 1f) > 0.001f) scale.ScaleX = 1f;
+            if (Math.Abs(scale.ScaleY - 1f) > 0.001f) scale.ScaleY = 1f;
+        }
+
         private void UpdateGlowCenter(PointerRoutedEventArgs e)
         {
             if (!_hovered || _glowHost is null || _glowBrush is null || !Motion.IsFullMotion) return;
@@ -273,14 +288,21 @@ public static class LivingStatefulControlBehavior
                 SettleImmediate();
                 return;
             }
-            MarkActive(190);
+            MarkActive(hovered ? HoverInDurationMs : HoverOutDurationMs);
             if (_knob is not null)
             {
+                NeutralizeNativeKnobScale();
                 var v = ElementCompositionPreview.GetElementVisual(_knob);
                 var w = _knob.ActualWidth > 0 ? (float)_knob.ActualWidth : 12f;
                 var h = _knob.ActualHeight > 0 ? (float)_knob.ActualHeight : 12f;
                 v.CenterPoint = new Vector3(w * 0.5f, h * 0.5f, 0f);
-                CompositionVectorHelper.AnimateVector3(v, "Scale", hovered ? new Vector3(1.10f, 1.10f, 1f) : Vector3.One, 180, MotionProfile.EnterCurve);
+                var target = hovered ? HoverKnobScale : 1.0f;
+                CompositionVectorHelper.AnimateVector3(
+                    v,
+                    "Scale",
+                    new Vector3(target, target, 1f),
+                    hovered ? HoverInDurationMs : HoverOutDurationMs,
+                    MotionProfile.PageHandoverEnterCurve);
             }
             if (_glowVisual is not null && Motion.IsFullMotion)
             {
@@ -300,7 +322,7 @@ public static class LivingStatefulControlBehavior
             var w = _knob.ActualWidth > 0 ? (float)_knob.ActualWidth : 12f;
             var h = _knob.ActualHeight > 0 ? (float)_knob.ActualHeight : 12f;
             v.CenterPoint = new Vector3(w * 0.5f, h * 0.5f, 0f);
-            var rest = _hovered ? 1.10f : 1.0f;
+            var rest = _hovered ? HoverKnobScale : 1.0f;
 
             // One writer and one animation: a second delayed StartAnimation on
             // Scale cancels the first segment before it is ever presented.
@@ -331,6 +353,7 @@ public static class LivingStatefulControlBehavior
                     var v = ElementCompositionPreview.GetElementVisual(_knob);
                     v.StopAnimation("Scale");
                     v.Scale = Vector3.One;
+                    NeutralizeNativeKnobScale();
                 }
                 catch { }
             }

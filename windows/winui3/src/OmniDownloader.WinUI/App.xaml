@@ -13,6 +13,7 @@
             <!-- 预置 Light / Default(Dark) 主题可原地调色中性通透四层视觉画刷，切换材质或主题时就地更新 Color 彻底消除闪烁与控件断档 -->
             <ResourceDictionary.ThemeDictionaries>
                 <ResourceDictionary x:Key="Light">
+                    <Thickness x:Key="OmniLargeButtonBorderThickness">0</Thickness>
                     <SolidColorBrush x:Key="TextControlBorderBrushFocused" Color="#FFFFFFFF" />
                     <Thickness x:Key="TextControlBorderThemeThicknessFocused">1.5</Thickness>
                     <SolidColorBrush x:Key="OmniInputInnerHighlightBrush" Color="#18FFFFFF" />
@@ -81,6 +82,7 @@
                     <SolidColorBrush x:Key="OmniWorkspaceBorderBrush" Color="#14000000" />
                 </ResourceDictionary>
                 <ResourceDictionary x:Key="Default">
+                    <Thickness x:Key="OmniLargeButtonBorderThickness">0</Thickness>
                     <SolidColorBrush x:Key="TextControlBorderBrushFocused" Color="#FFFFFFFF" />
                     <Thickness x:Key="TextControlBorderThemeThicknessFocused">1.5</Thickness>
                     <SolidColorBrush x:Key="OmniInputInnerHighlightBrush" Color="#18FFFFFF" />
@@ -147,6 +149,10 @@
                     <SolidColorBrush x:Key="OmniShellSurfaceBrush" Color="#00141414" />
                     <SolidColorBrush x:Key="OmniWorkspaceSurfaceBrush" Color="#8C1E1E1E" />
                     <SolidColorBrush x:Key="OmniWorkspaceBorderBrush" Color="#14FFFFFF" />
+                </ResourceDictionary>
+                <ResourceDictionary x:Key="HighContrast">
+                    <!-- 高对比度无障碍模式保留 1 DIP 描边；常规/浅深色大按钮无描边 -->
+                    <Thickness x:Key="OmniLargeButtonBorderThickness">1</Thickness>
                 </ResourceDictionary>
             </ResourceDictionary.ThemeDictionaries>
 
@@ -237,6 +243,8 @@
                 <Setter Property="Template">
                     <Setter.Value>
                         <ControlTemplate TargetType="Button">
+                            <Grid x:Name="PressHitHost" Background="Transparent">
+                                <Grid x:Name="PressVisual">
                             <Border
                                 x:Name="RootBorder"
                                 helpers:Motion.Feedback="True"
@@ -251,16 +259,6 @@
                                 <VisualStateManager.VisualStateGroups>
                                     <VisualStateGroup x:Name="CommonStates">
                                         <VisualState x:Name="Normal" />
-                                        <VisualState x:Name="PointerOver">
-                                            <Storyboard>
-                                                <ObjectAnimationUsingKeyFrames Storyboard.TargetName="RootBorder" Storyboard.TargetProperty="Background">
-                                                    <DiscreteObjectKeyFrame KeyTime="0" Value="{ThemeResource OmniSubtleButtonHoverBrush}" />
-                                                </ObjectAnimationUsingKeyFrames>
-                                                <ObjectAnimationUsingKeyFrames Storyboard.TargetName="RootBorder" Storyboard.TargetProperty="BorderBrush">
-                                                    <DiscreteObjectKeyFrame KeyTime="0" Value="{ThemeResource OmniCardInnerBorderBrush}" />
-                                                </ObjectAnimationUsingKeyFrames>
-                                            </Storyboard>
-                                        </VisualState>
                                         <VisualState x:Name="Pressed">
                                             <Storyboard>
                                                 <ObjectAnimationUsingKeyFrames Storyboard.TargetName="RootBorder" Storyboard.TargetProperty="Background">
@@ -285,6 +283,8 @@
                                     HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
                                     VerticalAlignment="{TemplateBinding VerticalContentAlignment}" />
                             </Border>
+                                </Grid>
+                            </Grid>
                         </ControlTemplate>
                     </Setter.Value>
                 </Setter>
@@ -322,7 +322,7 @@
                 <Setter Property="Background" Value="{ThemeResource OmniDangerBtnBg}" />
                 <Setter Property="Foreground" Value="{ThemeResource OmniDangerBtnFg}" />
                 <Setter Property="BorderBrush" Value="{ThemeResource OmniDangerBtnBorder}" />
-                <Setter Property="BorderThickness" Value="1" />
+                <Setter Property="BorderThickness" Value="{ThemeResource OmniLargeButtonBorderThickness}" />
                 <Setter Property="CornerRadius" Value="{StaticResource OmniControlCornerRadius}" />
                 <Setter Property="Padding" Value="12,5" />
                 <Setter Property="VerticalAlignment" Value="Center" />
@@ -332,6 +332,8 @@
                 <Setter Property="Template">
                     <Setter.Value>
                         <ControlTemplate TargetType="Button">
+                            <Grid x:Name="PressHitHost" Background="Transparent">
+                                <Grid x:Name="PressVisual">
                             <Border
                                 x:Name="RootBorder"
                                 helpers:Motion.Feedback="True"
@@ -346,13 +348,6 @@
                                 <VisualStateManager.VisualStateGroups>
                                     <VisualStateGroup x:Name="CommonStates">
                                         <VisualState x:Name="Normal" />
-                                        <VisualState x:Name="PointerOver">
-                                            <VisualState.Setters>
-                                                <Setter Target="RootBorder.Background" Value="{ThemeResource OmniDangerBtnBgHover}" />
-                                                <Setter Target="RootBorder.BorderBrush" Value="{ThemeResource OmniDangerBtnBorder}" />
-                                                <Setter Target="ContentPresenter.Foreground" Value="{ThemeResource OmniDangerBtnFg}" />
-                                            </VisualState.Setters>
-                                        </VisualState>
                                         <VisualState x:Name="Pressed">
                                             <VisualState.Setters>
                                                 <Setter Target="RootBorder.Background" Value="{ThemeResource OmniDangerBtnBgPressed}" />
@@ -377,6 +372,8 @@
                                     HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
                                     VerticalAlignment="{TemplateBinding VerticalContentAlignment}" />
                             </Border>
+                                </Grid>
+                            </Grid>
                         </ControlTemplate>
                     </Setter.Value>
                 </Setter>
@@ -392,12 +389,14 @@
             <!-- 二级次要操作按钮（默认 Button 全局风格，低存在感自然融入所属卡片，统一 120ms 状态与 100ms 按压反馈） -->
             <Style TargetType="Button" BasedOn="{StaticResource DefaultButtonStyle}">
                 <Setter Property="CornerRadius" Value="{StaticResource OmniControlCornerRadius}" />
-                <Setter Property="BorderThickness" Value="1" />
+                <Setter Property="BorderThickness" Value="{ThemeResource OmniLargeButtonBorderThickness}" />
                 <Setter Property="Padding" Value="12,5" />
                 <Setter Property="helpers:Motion.PressFeedback" Value="True" />
                 <Setter Property="Template">
                     <Setter.Value>
                         <ControlTemplate TargetType="Button">
+                            <Grid x:Name="PressHitHost" Background="Transparent">
+                                <Grid x:Name="PressVisual">
                             <ContentPresenter
                                 x:Name="ContentPresenter"
                                 helpers:Motion.Feedback="True"
@@ -420,13 +419,6 @@
                                 <VisualStateManager.VisualStateGroups>
                                     <VisualStateGroup x:Name="CommonStates">
                                         <VisualState x:Name="Normal" />
-                                        <VisualState x:Name="PointerOver">
-                                            <VisualState.Setters>
-                                                <Setter Target="ContentPresenter.Background" Value="{ThemeResource ButtonBackgroundPointerOver}" />
-                                                <Setter Target="ContentPresenter.BorderBrush" Value="{ThemeResource ButtonBorderBrushPointerOver}" />
-                                                <Setter Target="ContentPresenter.Foreground" Value="{ThemeResource ButtonForegroundPointerOver}" />
-                                            </VisualState.Setters>
-                                        </VisualState>
                                         <VisualState x:Name="Pressed">
                                             <VisualState.Setters>
                                                 <Setter Target="ContentPresenter.Background" Value="{ThemeResource ButtonBackgroundPressed}" />
@@ -444,6 +436,8 @@
                                     </VisualStateGroup>
                                 </VisualStateManager.VisualStateGroups>
                             </ContentPresenter>
+                                </Grid>
+                            </Grid>
                         </ControlTemplate>
                     </Setter.Value>
                 </Setter>
@@ -453,12 +447,14 @@
                 <Setter Property="Foreground" Value="{ThemeResource OmniAccentBtnFg}" />
                 <Setter Property="BorderBrush" Value="{ThemeResource OmniAccentBtnBorder}" />
                 <Setter Property="CornerRadius" Value="{StaticResource OmniControlCornerRadius}" />
-                <Setter Property="BorderThickness" Value="1" />
+                <Setter Property="BorderThickness" Value="{ThemeResource OmniLargeButtonBorderThickness}" />
                 <Setter Property="Padding" Value="14,6" />
                 <Setter Property="helpers:Motion.PressFeedback" Value="True" />
                 <Setter Property="Template">
                     <Setter.Value>
                         <ControlTemplate TargetType="Button">
+                            <Grid x:Name="PressHitHost" Background="Transparent">
+                                <Grid x:Name="PressVisual">
                             <Border
                                 x:Name="RootBorder"
                                 helpers:Motion.Feedback="True"
@@ -473,13 +469,6 @@
                                 <VisualStateManager.VisualStateGroups>
                                     <VisualStateGroup x:Name="CommonStates">
                                         <VisualState x:Name="Normal" />
-                                        <VisualState x:Name="PointerOver">
-                                            <VisualState.Setters>
-                                                <Setter Target="RootBorder.Background" Value="{ThemeResource OmniAccentBtnBgHover}" />
-                                                <Setter Target="RootBorder.BorderBrush" Value="{ThemeResource OmniAccentBtnBorder}" />
-                                                <Setter Target="ContentPresenter.Foreground" Value="{ThemeResource OmniAccentBtnFg}" />
-                                            </VisualState.Setters>
-                                        </VisualState>
                                         <VisualState x:Name="Pressed">
                                             <VisualState.Setters>
                                                 <Setter Target="RootBorder.Background" Value="{ThemeResource OmniAccentBtnBgPressed}" />
@@ -505,6 +494,8 @@
                                     VerticalAlignment="{TemplateBinding VerticalContentAlignment}"
                                     AutomationProperties.AccessibilityView="Raw" />
                             </Border>
+                                </Grid>
+                            </Grid>
                         </ControlTemplate>
                     </Setter.Value>
                 </Setter>

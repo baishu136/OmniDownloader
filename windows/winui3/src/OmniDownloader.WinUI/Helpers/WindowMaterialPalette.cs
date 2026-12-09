@@ -139,12 +139,13 @@ internal static class WindowMaterialPalette
             Brush("DividerStrokeColorDefaultBrush", spec.Divider);
 
             // Tier 4a：通用次级按钮、开关按钮、辅助按钮与四级危险操作色板
+            // 大按钮悬浮不再变色：PointerOver 与 Normal 保持一致，悬浮反馈完全交给 90% 柔和缩放
             Brush("ButtonBackground", spec.ButtonRest);
-            Brush("ButtonBackgroundPointerOver", spec.ButtonHover);
+            Brush("ButtonBackgroundPointerOver", spec.ButtonRest);
             Brush("ButtonBackgroundPressed", spec.ButtonPressed);
             Brush("ButtonBackgroundDisabled", spec.ButtonDisabled);
             Brush("ButtonBorderBrush", spec.ButtonBorderRest);
-            Brush("ButtonBorderBrushPointerOver", spec.ButtonBorderHover);
+            Brush("ButtonBorderBrushPointerOver", spec.ButtonBorderRest);
             Brush("ButtonBorderBrushPressed", spec.ButtonBorderPressed);
             Brush("ButtonBorderBrushDisabled", spec.ButtonBorderDisabled);
             Brush("ButtonForeground", spec.ButtonForeground);

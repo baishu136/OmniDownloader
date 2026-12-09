@@ -65,12 +65,39 @@
 
                 <!-- 4 段原生分段筛选器（全部 / 下载中 / 已完成 / 失败异常；窄屏支持压缩内边距与水平安全滚动） -->
                 <ScrollViewer HorizontalScrollMode="Auto" HorizontalScrollBarVisibility="Auto" VerticalScrollMode="Disabled" VerticalScrollBarVisibility="Disabled">
-                    <SelectorBar x:Name="TaskFilterBar" SelectionChanged="TaskFilterBar_SelectionChanged">
-                        <SelectorBarItem x:Name="AllFilterItem" Text="{x:Bind Vm.AllTabText, Mode=OneWay}" Tag="all" IsSelected="True" />
-                        <SelectorBarItem x:Name="ActiveFilterItem" Text="{x:Bind Vm.ActiveTabText, Mode=OneWay}" Tag="active" />
-                        <SelectorBarItem x:Name="CompletedFilterItem" Text="{x:Bind Vm.CompletedTabText, Mode=OneWay}" Tag="completed" />
-                        <SelectorBarItem x:Name="FailedFilterItem" Text="{x:Bind Vm.FailedTabText, Mode=OneWay}" Tag="failed" />
-                    </SelectorBar>
+                    <Grid x:Name="TaskFilterHost"
+                          Loaded="TaskFilterHost_Loaded"
+                          SizeChanged="TaskFilterHost_SizeChanged">
+                        <SelectorBar x:Name="TaskFilterBar"
+                                     SelectionChanged="TaskFilterBar_SelectionChanged"
+                                     SizeChanged="TaskFilterHost_SizeChanged">
+                            <SelectorBar.Resources>
+                                <!-- 原生选中指示条置为透明，避免与自定义合成滑块叠成双条线 -->
+                                <SolidColorBrush x:Key="SelectorBarSelectionIndicatorFill" Color="Transparent" />
+                                <SolidColorBrush x:Key="SelectorBarSelectionIndicatorFillPointerOver" Color="Transparent" />
+                                <SolidColorBrush x:Key="SelectorBarSelectionIndicatorFillPressed" Color="Transparent" />
+                                <SolidColorBrush x:Key="SelectorBarSelectionIndicatorBackground" Color="Transparent" />
+                                <SolidColorBrush x:Key="SelectorBarItemSelectionIndicatorBackground" Color="Transparent" />
+                            </SelectorBar.Resources>
+                            <SelectorBarItem x:Name="AllFilterItem" Text="{x:Bind Vm.AllTabText, Mode=OneWay}" Tag="all" IsSelected="True" />
+                            <SelectorBarItem x:Name="ActiveFilterItem" Text="{x:Bind Vm.ActiveTabText, Mode=OneWay}" Tag="active" />
+                            <SelectorBarItem x:Name="CompletedFilterItem" Text="{x:Bind Vm.CompletedTabText, Mode=OneWay}" Tag="completed" />
+                            <SelectorBarItem x:Name="FailedFilterItem" Text="{x:Bind Vm.FailedTabText, Mode=OneWay}" Tag="failed" />
+                        </SelectorBar>
+                        <!-- 自定义跟手滑块：非命中测试，完全由 Composition 驱动 -->
+                        <Canvas x:Name="TaskFilterIndicatorCanvas"
+                                Height="4"
+                                IsHitTestVisible="False"
+                                VerticalAlignment="Bottom"
+                                HorizontalAlignment="Stretch">
+                            <Border x:Name="TaskFilterIndicatorPill"
+                                    Canvas.Top="1"
+                                    Width="18"
+                                    Height="3"
+                                    CornerRadius="1.5"
+                                    Background="{ThemeResource AccentFillColorDefaultBrush}" />
+                        </Canvas>
+                    </Grid>
                 </ScrollViewer>
 
                 <!-- 批量文件多选操作条 -->

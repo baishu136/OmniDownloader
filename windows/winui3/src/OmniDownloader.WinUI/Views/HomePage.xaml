@@ -18,33 +18,14 @@
                         <RowDefinition Height="Auto" />
                         <RowDefinition Height="Auto" />
                     </Grid.RowDefinitions>
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="*" />
-                        <ColumnDefinition Width="Auto" />
-                    </Grid.ColumnDefinitions>
 
-                    <StackPanel x:Name="HeroTitlePanel" Grid.Row="0" Grid.Column="0" VerticalAlignment="Center">
+                    <StackPanel x:Name="HeroTitlePanel" Grid.Row="0" VerticalAlignment="Center">
                         <TextBlock
                             x:Name="HeroTitleText"
                             Text="OmniDownloader"
                             Style="{StaticResource OmniPageTitleStyle}"
                             VerticalAlignment="Center" />
                     </StackPanel>
-
-                    <Button
-                        x:Name="HeroCatalogBtn"
-                        Grid.Row="0"
-                        Grid.Column="1"
-                        Style="{StaticResource OmniSubtleTextButtonStyle}"
-                        locui:Localized.Name="支持平台目录"
-                        HorizontalAlignment="Right"
-                        VerticalAlignment="Center"
-                        Click="OpenPlatformCatalog_Click">
-                        <StackPanel Orientation="Horizontal" Spacing="6">
-                            <FontIcon Glyph="&#xE774;" FontSize="16" />
-                            <TextBlock locui:Localized.Text="支持平台目录" />
-                        </StackPanel>
-                    </Button>
                 </Grid>
 
                 <!-- 2. 核心链接输入与解析卡片 -->

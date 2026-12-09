@@ -106,9 +106,21 @@ public static class MotionProfile
     public const float NavigationIndicatorPressScaleY = 0.74f;
     public const int NavigationIndicatorMaxRetiringCount = 2;
 
+    // 按钮三态缩放（命中体积与视觉主体分离）
+    public const float ButtonHoverScale = 0.90f;
+    public const int ButtonHoverInDuration = 160;
+    public const int ButtonHoverOutDuration = 190;
+    public const float ButtonClickPeakScale = 1.04f;
+    public const int ButtonClickBounceDuration = 220;
+
+    // 通用水平指示滑块（如任务页分段筛选器）：GPU 位移 + 左缘锚定宽度形变
+    public const int HorizontalPillSlideDuration = 200;
+
     // === Living Motion 卡片可展开明细区参数（平滑布局高度 + 裁剪揭示 + 连续打断反向） ===
-    public const int CardExpandDuration = 240;
+    public const int CardExpandDuration = 220;
+    public const int CardExpandDurationLight = 140;
     public const int CardCollapseDuration = 190;
+    public const int CardCollapseDurationLight = 130;
     public const float CardExpandShiftDip = 8.0f;
 
     // === Living Motion 工作区切页「景深压入 × 顺势接管」(Fluent Depth Handover) ===

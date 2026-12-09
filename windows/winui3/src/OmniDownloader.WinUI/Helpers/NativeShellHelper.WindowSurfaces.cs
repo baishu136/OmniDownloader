@@ -294,11 +294,16 @@ public static partial class NativeShellHelper
             dictionary[key] = value;
     }
 
-    internal static void PrepareWorkspaceTopFrostForPageSwitch(Window window)
+    /// <summary>
+    /// 切页时直接解析目标缓存页现有的 ScrollViewer 并无缝交接顶部遮罩：
+    /// 不再先传 null 强制隐藏，避免「先消失、90ms 后再亮起」的闪烁。
+    /// </summary>
+    internal static void PrepareWorkspaceTopFrostForPageSwitch(Window window, FrameworkElement? nextPage = null)
     {
         if (window.Content is not FrameworkElement root || !MainSurfaces.TryGetValue(root, out var state)) return;
         if (root.FindName("WorkspaceTopFrostHost") is not Border host) return;
-        state.TopFrost.ObserveScroller(host, null);
+        var scroller = ResolveActiveScrollViewer(nextPage);
+        state.TopFrost.ObserveScroller(host, scroller, animateHandover: true);
     }
 
     internal static void SyncWorkspaceTopFrostScrollObserver(Window window, FrameworkElement? hostOrPage)
@@ -382,6 +387,7 @@ public static partial class NativeShellHelper
         private ScrollViewer? _scroller;
         private UIElement? _capturedContent;
         private long _extentToken;
+        private long _handoverGen;
         private ScrollContentPresenter? _presenter;
         private Visual? _source;
         private CompositionClip? _previousClip;
@@ -485,9 +491,35 @@ public static partial class NativeShellHelper
             _host = null;
         }
 
-        internal void ObserveScroller(Border? host, ScrollViewer? scroller)
+        /// <summary>顶部遮罩当前是否有可见内容（供切页交接判断是否需要淡入淡出）。</summary>
+        internal bool IsShowing => _output is not null && _output.Opacity > 0.05f;
+
+        internal void ObserveScroller(Border? host, ScrollViewer? scroller) => ObserveScroller(host, scroller, animateHandover: false);
+
+        internal void ObserveScroller(Border? host, ScrollViewer? scroller, bool animateHandover)
         {
             if (ReferenceEquals(_scroller, scroller)) return;
+
+            var handoverGen = ++_handoverGen;
+            var wasShowing = IsShowing;
+            var willShow = scroller is not null && scroller.ScrollableHeight > 0.1 && scroller.VerticalOffset > 0.5;
+
+            // 旧页已滚动、目标页归顶：先柔和淡出旧遮罩，收尾后再真正重绑，避免硬切与跳闪
+            if (animateHandover && host is not null && wasShowing && !willShow)
+            {
+                FadeHost(host, 1f, 0f, 110, () =>
+                {
+                    if (handoverGen != _handoverGen) return;
+                    RebindScroller(host, scroller, fadeIn: false);
+                });
+                return;
+            }
+
+            RebindScroller(host, scroller, fadeIn: animateHandover && host is not null && !wasShowing && willShow);
+        }
+
+        private void RebindScroller(Border? host, ScrollViewer? scroller, bool fadeIn)
+        {
             _alphaFallback = false;
             Release();
             if (_scroller is not null)
@@ -508,6 +540,51 @@ public static partial class NativeShellHelper
                 _extentToken = scroller.RegisterPropertyChangedCallback(ScrollViewer.ScrollableHeightProperty, (_, _) => Refresh());
                 Refresh();
             }
+            if (host is null) return;
+            if (fadeIn) FadeHost(host, 0f, 1f, 120, null);
+            else ResetHostOpacity(host);
+        }
+
+        private void FadeHost(Border host, float from, float to, int durationMs, Action? onCompleted)
+        {
+            if (!host.IsLoaded) { onCompleted?.Invoke(); return; }
+            try
+            {
+                var visual = ElementCompositionPreview.GetElementVisual(host);
+                var compositor = visual.Compositor;
+                visual.StopAnimation("Opacity");
+                visual.Opacity = from;
+                var batch = compositor.CreateScopedBatch(CompositionBatchTypes.Animation);
+                if (onCompleted is not null)
+                {
+                    var gen = _handoverGen;
+                    batch.Completed += (_, _) => { if (gen == _handoverGen) onCompleted(); };
+                }
+                using (var fade = compositor.CreateScalarKeyFrameAnimation())
+                {
+                    fade.InsertKeyFrame(0f, from);
+                    fade.InsertKeyFrame(1f, to, Motion.Ease(compositor));
+                    fade.Duration = TimeSpan.FromMilliseconds(Math.Max(40, durationMs));
+                    fade.StopBehavior = AnimationStopBehavior.SetToFinalValue;
+                    visual.StartAnimation("Opacity", fade);
+                }
+                batch.End();
+            }
+            catch
+            {
+                onCompleted?.Invoke();
+            }
+        }
+
+        private static void ResetHostOpacity(Border host)
+        {
+            try
+            {
+                var visual = ElementCompositionPreview.GetElementVisual(host);
+                visual.StopAnimation("Opacity");
+                visual.Opacity = 1f;
+            }
+            catch { }
         }
 
         private void OnLoaded(object sender, RoutedEventArgs args)

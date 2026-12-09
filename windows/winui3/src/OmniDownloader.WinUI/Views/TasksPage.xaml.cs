@@ -357,6 +357,7 @@ public sealed partial class TasksPage : Page, ICachedWorkspacePage
 
     private void TaskFilterBar_SelectionChanged(SelectorBar sender, SelectorBarSelectionChangedEventArgs args)
     {
+        SyncTaskFilterIndicator(animate: true);
         if (Vm is not null && sender.SelectedItem is SelectorBarItem item && item.Tag is string mode)
         {
             var beforeY = LinkedMotionCoordinator.CaptureVisibleItemsTopY(TasksRepeater, TasksRepeater);
@@ -368,6 +369,97 @@ public sealed partial class TasksPage : Page, ICachedWorkspacePage
             }
         }
     }
+
+    private void TaskFilterHost_Loaded(object sender, RoutedEventArgs e)
+    {
+        if (TaskFilterBar is null) return;
+        foreach (var filterItem in TaskFilterBar.Items.OfType<SelectorBarItem>())
+        {
+            filterItem.SizeChanged -= TaskFilterItem_SizeChanged;
+            filterItem.SizeChanged += TaskFilterItem_SizeChanged;
+        }
+        HideNativeFilterIndicators();
+        SyncTaskFilterIndicator(animate: false);
+    }
+
+    private void TaskFilterItem_SizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        // 仅窗口缩放或任务计数刷新导致的宽度微调：对齐不播放大幅动画
+        SyncTaskFilterIndicator(animate: false);
+    }
+
+    private void TaskFilterHost_SizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        HideNativeFilterIndicators();
+        SyncTaskFilterIndicator(animate: false);
+    }
+
+    /// <summary>把自定义合成滑块对齐到当前选中分段项（宽度取项宽居中缩进，贴齐项底部）。</summary>
+    private void SyncTaskFilterIndicator(bool animate)
+    {
+        if (TaskFilterBar?.SelectedItem is not SelectorBarItem selected ||
+            TaskFilterIndicatorPill is null ||
+            TaskFilterIndicatorCanvas is null ||
+            selected.ActualWidth < 1)
+        {
+            return;
+        }
+
+        HideNativeFilterIndicators();
+        double originX;
+        try
+        {
+            originX = selected.TransformToVisual(TaskFilterIndicatorCanvas).TransformPoint(new Point(0, 0)).X;
+        }
+        catch
+        {
+            return;
+        }
+
+        var pillWidth = Math.Max(18, selected.ActualWidth - 16);
+        var pillX = originX + (selected.ActualWidth - pillWidth) / 2;
+        Motion.SlideHorizontalPill(TaskFilterIndicatorPill, pillX, pillWidth, animate);
+    }
+
+    private readonly HashSet<FrameworkElement> _hiddenNativeIndicators = new();
+
+    /// <summary>把 SelectorBar 原生底部指示条（PART_SelectionVisual）隐去，避免与自定义滑块重叠成双条线。</summary>
+    private void HideNativeFilterIndicators()
+    {
+        if (TaskFilterBar is null) return;
+        foreach (var filterItem in TaskFilterBar.Items.OfType<SelectorBarItem>())
+        {
+            HideNativeIndicatorIn(filterItem, 0);
+        }
+    }
+
+    private void HideNativeIndicatorIn(DependencyObject root, int depth)
+    {
+        if (depth > 6) return;
+        var count = VisualTreeHelper.GetChildrenCount(root);
+        for (var i = 0; i < count; i++)
+        {
+            var child = VisualTreeHelper.GetChild(root, i);
+            if (child is FrameworkElement fe && IsNativeSelectionVisual(fe))
+            {
+                var indicator = fe;
+                if (indicator.Opacity > 0) indicator.Opacity = 0;
+                if (_hiddenNativeIndicators.Add(indicator))
+                {
+                    // SelectorBar 会在选中/悬浮状态里重新把原生指示条点亮，这里持续压回 0
+                    indicator.RegisterPropertyChangedCallback(UIElement.OpacityProperty, (sender, _) =>
+                    {
+                        if (sender is UIElement element && element.Opacity > 0.01) element.Opacity = 0;
+                    });
+                }
+            }
+            HideNativeIndicatorIn(child, depth + 1);
+        }
+    }
+
+    private static bool IsNativeSelectionVisual(FrameworkElement element) =>
+        element.Name.IndexOf("SelectionVisual", StringComparison.OrdinalIgnoreCase) >= 0 ||
+        element.Name.IndexOf("SelectionIndicator", StringComparison.OrdinalIgnoreCase) >= 0;
 
 
 

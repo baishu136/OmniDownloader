@@ -1161,7 +1161,7 @@ public sealed partial class MainWindow : Window
         {
             cachedPage.OnCacheActivated(isFirstActivation);
         }
-        NativeShellHelper.PrepareWorkspaceTopFrostForPageSwitch(this);
+        NativeShellHelper.PrepareWorkspaceTopFrostForPageSwitch(this, nextPage);
         Vm.CommitNavigatedRoute(key, settingsCategory);
         RecordNavTimeline("committed", key, intentVersion);
         ArmDeferredNavigationSettle(intentVersion);
@@ -1312,10 +1312,45 @@ public sealed partial class MainWindow : Window
     {
         try
         {
-            await AppServices.Current.Dialogs.ShowMessageAsync(
-                AppServices.Current.Loc.T("帮助与快捷指南"),
-                AppServices.Current.Loc.T("1. 在首页粘贴主流视频或图文分享文本，按回车或点击「立即解析」，即可选择 4K/8K 清晰度、纯音频或无水印图文；\n2. 可随时点击标题栏右侧的小窗按钮进入极简悬浮小窗，搭配「窗口置顶」直接在桌面边缘自定义参数一键下载；\n3. 如需登录解锁高画质或受限内容，可前往「设置 → 账号与 Cookie」完成内置浏览器登录或导入 Cookie；\n4. 批量下载支持粘贴最多 100 条去重链接或导入 TXT 文件，应用数据与凭据加密存储于 %LOCALAPPDATA%\\OmniDownloader。"),
-                AppServices.Current.Loc.T("关闭"));
+            var loc = AppServices.Current.Loc;
+            var guideContent = new StackPanel { Spacing = 10 };
+            foreach (var line in new[]
+            {
+                "1. 在首页粘贴主流视频或图文分享文本，按回车或点击「立即解析」，即可选择 4K/8K 清晰度、纯音频或无水印图文；",
+                "2. 可随时点击标题栏右侧的小窗按钮进入极简悬浮小窗，搭配「窗口置顶」直接在桌面边缘自定义参数一键下载；",
+                "3. 如需登录解锁高画质或受限内容，可前往「设置 → 账号与 Cookie」完成内置浏览器登录或导入 Cookie；",
+                "4. 批量下载支持粘贴最多 100 条去重链接或导入 TXT 文件，应用数据与凭据加密存储于 %LOCALAPPDATA%\\OmniDownloader。"
+            })
+            {
+                guideContent.Children.Add(new TextBlock
+                {
+                    Text = loc.T(line),
+                    TextWrapping = TextWrapping.Wrap,
+                    LineHeight = 21
+                });
+            }
+
+            var dialog = new ContentDialog
+            {
+                Title = loc.T("帮助与快捷指南"),
+                Content = new ScrollViewer
+                {
+                    Content = guideContent,
+                    MaxHeight = 420,
+                    VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+                    HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled
+                },
+                PrimaryButtonText = loc.T("查看支持平台目录"),
+                CloseButtonText = loc.T("关闭"),
+                DefaultButton = ContentDialogButton.Close
+            };
+
+            var result = await AppServices.Current.Dialogs.ShowCustomDialogAsync(dialog);
+            if (result != ContentDialogResult.Primary) return;
+
+            // 帮助弹窗已完整关闭且 DialogService 串行门控已释放，此处再串行打开平台目录，
+            // 避免两个 ContentDialog 同时打开触发 WinUI 3 异常
+            await AppServices.Current.Dialogs.ShowCustomDialogAsync(new PlatformCatalogDialog(AppServices.Current));
         }
         catch (Exception ex)
         {

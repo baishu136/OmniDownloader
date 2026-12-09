@@ -160,11 +160,7 @@ public sealed partial class HomePage : Page, ICachedWorkspacePage
 
         ContentContainer.Margin = narrow ? new Thickness(14, 10, 14, 20) : new Thickness(24, 18, 24, 24);
         HeroTitleText.FontSize = narrow ? 22 : 28;
-        Grid.SetColumnSpan(HeroTitlePanel, narrow ? 2 : 1);
-
-        Grid.SetRow(HeroCatalogBtn, narrow ? 1 : 0);
-        Grid.SetColumn(HeroCatalogBtn, narrow ? 0 : 1);
-        HeroCatalogBtn.HorizontalAlignment = narrow ? HorizontalAlignment.Left : HorizontalAlignment.Right;
+        Grid.SetColumnSpan(HeroTitlePanel, 1);
 
         if (narrow)
         {
@@ -302,19 +298,6 @@ public sealed partial class HomePage : Page, ICachedWorkspacePage
     private void Vm_ImageViewerRequested(object? sender, (ImagePost Post, int StartIndex) args)
     {
         MediaWindowCoordinator.OpenImagePost(AppServices.Current, args.Post, args.StartIndex);
-    }
-
-    private async void OpenPlatformCatalog_Click(object sender, RoutedEventArgs e)
-    {
-        try
-        {
-            var dialog = new PlatformCatalogDialog(AppServices.Current);
-            await AppServices.Current.Dialogs.ShowCustomDialogAsync(dialog);
-        }
-        catch (Exception ex)
-        {
-            AppServices.WriteCrashLog("HomePage.OpenCatalog", ex);
-        }
     }
 
     private void GoRelaySettings_Click(object sender, RoutedEventArgs e) =>

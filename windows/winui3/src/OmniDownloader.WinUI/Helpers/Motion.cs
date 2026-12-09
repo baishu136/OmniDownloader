@@ -45,7 +45,9 @@ public static partial class Motion
     private static bool _everAppliedDisabledFeedback;
     private static int _targetAddsSincePrune;
     private static int _auxAddsSincePrune;
-    private static readonly ConditionalWeakTable<UIElement, object> PressScaleTargets = new();
+    private static readonly ConditionalWeakTable<UIElement, PressScaleState> PressScaleTargets = new();
+    private static readonly Microsoft.UI.Xaml.Input.PointerEventHandler PressEnteredHandler = OnInteractivePointerEntered;
+    private static readonly Microsoft.UI.Xaml.Input.PointerEventHandler PressExitHandler = OnInteractivePointerExited;
     private static readonly Microsoft.UI.Xaml.Input.PointerEventHandler PressPressedHandler = OnInteractivePointerPressed;
     private static readonly Microsoft.UI.Xaml.Input.PointerEventHandler PressReleasedHandler = OnInteractivePointerReleased;
     private static readonly RoutedEventHandler PressUnloadedHandler = OnInteractiveUnloaded;
@@ -522,12 +524,13 @@ public static partial class Motion
     private static void AttachPressFeedback(UIElement element)
     {
         if (PressScaleTargets.TryGetValue(element, out _)) return;
-        PressScaleTargets.Add(element, new object());
+        PressScaleTargets.Add(element, new PressScaleState());
+        element.AddHandler(UIElement.PointerEnteredEvent, PressEnteredHandler, true);
+        element.AddHandler(UIElement.PointerExitedEvent, PressExitHandler, true);
         element.AddHandler(UIElement.PointerPressedEvent, PressPressedHandler, true);
         element.AddHandler(UIElement.PointerReleasedEvent, PressReleasedHandler, true);
         element.AddHandler(UIElement.PointerCanceledEvent, PressReleasedHandler, true);
         element.AddHandler(UIElement.PointerCaptureLostEvent, PressReleasedHandler, true);
-        element.AddHandler(UIElement.PointerExitedEvent, PressReleasedHandler, true);
         if (element is FrameworkElement fe) fe.Unloaded += PressUnloadedHandler;
         if (element is Control ctrl) ctrl.IsEnabledChanged += PressEnabledChangedHandler;
     }
@@ -535,11 +538,12 @@ public static partial class Motion
     private static void DetachPressFeedback(UIElement element)
     {
         if (!PressScaleTargets.Remove(element)) return;
+        element.RemoveHandler(UIElement.PointerEnteredEvent, PressEnteredHandler);
+        element.RemoveHandler(UIElement.PointerExitedEvent, PressExitHandler);
         element.RemoveHandler(UIElement.PointerPressedEvent, PressPressedHandler);
         element.RemoveHandler(UIElement.PointerReleasedEvent, PressReleasedHandler);
         element.RemoveHandler(UIElement.PointerCanceledEvent, PressReleasedHandler);
         element.RemoveHandler(UIElement.PointerCaptureLostEvent, PressReleasedHandler);
-        element.RemoveHandler(UIElement.PointerExitedEvent, PressReleasedHandler);
         if (element is FrameworkElement fe) fe.Unloaded -= PressUnloadedHandler;
         if (element is Control ctrl) ctrl.IsEnabledChanged -= PressEnabledChangedHandler;
         ResetPressScaleImmediate(element);
@@ -555,8 +559,27 @@ public static partial class Motion
         if (sender is UIElement el && e.NewValue is false) ResetPressScaleImmediate(el);
     }
 
+    private sealed class PressScaleState
+    {
+        public bool Hovered;
+        public bool Pressed;
+        public UIElement? VisualTarget;
+    }
+
     private static void ResetPressScaleImmediate(UIElement element)
     {
+        ResetPressScaleVisual(element);
+        if (PressScaleTargets.TryGetValue(element, out var state))
+        {
+            state.Hovered = false;
+            state.Pressed = false;
+            ResetPressScaleVisual(state.VisualTarget);
+        }
+    }
+
+    private static void ResetPressScaleVisual(UIElement? element)
+    {
+        if (element is null) return;
         try
         {
             var visual = ElementCompositionPreview.GetElementVisual(element);
@@ -566,41 +589,106 @@ public static partial class Motion
         catch { }
     }
 
+    /// <summary>视觉缩放目标是模板内的 PressVisual 层，按钮根布局与命中体积保持 100% 不变。</summary>
+    private static UIElement ResolvePressVisual(UIElement owner, PressScaleState state)
+    {
+        if (state.VisualTarget is FrameworkElement cached && cached.IsLoaded) return cached;
+        var found = FindDescendantByName(owner, "PressVisual") ?? owner;
+        state.VisualTarget = found;
+        return found;
+    }
+
+    private static void OnInteractivePointerEntered(object sender, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e)
+    {
+        if (sender is not UIElement element) return;
+        if (element is Control { IsEnabled: false }) return;
+        if (element is DependencyObject d && GetSemanticControl(d)) return;
+        if (!PressScaleTargets.TryGetValue(element, out var state)) return;
+        state.Hovered = true;
+        AnimatePressVisual(element, state, clicked: false);
+    }
+
+    private static void OnInteractivePointerExited(object sender, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e)
+    {
+        if (sender is not UIElement element) return;
+        if (!PressScaleTargets.TryGetValue(element, out var state)) return;
+        state.Hovered = false;
+        state.Pressed = false;
+        AnimatePressVisual(element, state, clicked: false);
+    }
+
     private static void OnInteractivePointerPressed(object sender, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e)
     {
         if (sender is Control { IsEnabled: false }) return;
         if (sender is DependencyObject d && GetSemanticControl(d)) return;
-        if (sender is UIElement el) AnimatePressScale(el, pressed: true);
+        if (sender is UIElement el && PressScaleTargets.TryGetValue(el, out var state)) state.Pressed = true;
     }
 
     private static void OnInteractivePointerReleased(object sender, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e)
     {
-        if (sender is UIElement el) AnimatePressScale(el, pressed: false);
+        if (sender is not UIElement element) return;
+        if (element is DependencyObject d && GetSemanticControl(d)) return;
+        if (!PressScaleTargets.TryGetValue(element, out var state)) return;
+        var clicked = state.Pressed;
+        state.Pressed = false;
+        if (!clicked) return;
+        // 指针释放确认点击：先柔和过冲到 1.04，再按当前悬浮状态收敛回稳态
+        AnimatePressVisual(element, state, clicked: true);
     }
 
-    private static void AnimatePressScale(UIElement element, bool pressed)
+    /// <summary>
+    /// 三态速度曲线（全部合成层、可用 this.StartingValue 随时打断）：
+    /// 悬浮 0.90 / 160ms，移开 1.0 / 190ms，点击过冲 1.04 / 220ms 后收敛到 0.90 或 1.0。
+    /// </summary>
+    private static void AnimatePressVisual(UIElement owner, PressScaleState state, bool clicked)
     {
         try
         {
-            if (element is FrameworkElement { IsLoaded: false }) return;
-            var visual = ElementCompositionPreview.GetElementVisual(element);
-            var targetScale = pressed ? new Vector3(0.976f, 0.976f, 1f) : Vector3.One;
-            if (!Enabled)
+            var target = ResolvePressVisual(owner, state);
+            if (target is not FrameworkElement fe || !fe.IsLoaded) return;
+            var visual = ElementCompositionPreview.GetElementVisual(target);
+            if (!Enabled || QualityLevel == MotionQualityLevel.Off)
             {
                 visual.StopAnimation("Scale");
                 visual.Scale = Vector3.One;
                 return;
             }
-            if (element is FrameworkElement fe && fe.ActualWidth > 0 && fe.ActualHeight > 0)
+
+            var width = fe.ActualWidth > 0 ? fe.ActualWidth : (owner as FrameworkElement)?.ActualWidth ?? 0;
+            var height = fe.ActualHeight > 0 ? fe.ActualHeight : (owner as FrameworkElement)?.ActualHeight ?? 0;
+            if (width > 0 && height > 0)
             {
-                visual.CenterPoint = new Vector3((float)(fe.ActualWidth * 0.5), (float)(fe.ActualHeight * 0.5), 0f);
+                visual.CenterPoint = new Vector3((float)(width * 0.5), (float)(height * 0.5), 0f);
             }
-            using var anim = visual.Compositor.CreateVector3KeyFrameAnimation();
-            anim.InsertExpressionKeyFrame(0, "this.StartingValue");
-            anim.InsertKeyFrame(1, targetScale, Ease(visual.Compositor));
-            anim.Duration = TimeSpan.FromMilliseconds(pressed ? MotionProfile.Feedback : MotionProfile.PressRelease);
-            anim.StopBehavior = AnimationStopBehavior.SetToFinalValue;
-            visual.StartAnimation("Scale", anim);
+
+            var rest = state.Hovered ? MotionProfile.ButtonHoverScale : 1.0f;
+            var compositor = visual.Compositor;
+
+            if (!clicked)
+            {
+                var hoverDuration = state.Hovered ? MotionProfile.ButtonHoverInDuration : MotionProfile.ButtonHoverOutDuration;
+                using var hover = compositor.CreateVector3KeyFrameAnimation();
+                hover.InsertExpressionKeyFrame(0f, "this.StartingValue");
+                hover.InsertKeyFrame(1f, new Vector3(rest, rest, 1f), CreateBezierEase(compositor, MotionProfile.PageHandoverEnterCurve));
+                hover.Duration = TimeSpan.FromMilliseconds(hoverDuration);
+                hover.StopBehavior = AnimationStopBehavior.SetToFinalValue;
+                visual.StartAnimation("Scale", hover);
+                return;
+            }
+
+            using var bounce = compositor.CreateVector3KeyFrameAnimation();
+            bounce.InsertExpressionKeyFrame(0f, "this.StartingValue");
+            bounce.InsertKeyFrame(
+                0.45f,
+                new Vector3(MotionProfile.ButtonClickPeakScale, MotionProfile.ButtonClickPeakScale, 1f),
+                CreateBezierEase(compositor, MotionProfile.MenuOpenCurve));
+            bounce.InsertKeyFrame(
+                1f,
+                new Vector3(rest, rest, 1f),
+                CreateBezierEase(compositor, MotionProfile.NaturalExitCurve));
+            bounce.Duration = TimeSpan.FromMilliseconds(MotionProfile.ButtonClickBounceDuration);
+            bounce.StopBehavior = AnimationStopBehavior.SetToFinalValue;
+            visual.StartAnimation("Scale", bounce);
         }
         catch { }
     }
@@ -1126,6 +1214,165 @@ public static partial class Motion
         {
             WindowMaterialTrace.MarkMotion("page-exit-error", Coordinator.OsAnimationsEnabled, Coordinator.IsSuppressed, true, ex.Message);
             SettlePageTransition(page, visible: false);
+        }
+    }
+
+    private static readonly ConditionalWeakTable<UIElement, HorizontalPillSlideState> HorizontalPillStates = new();
+
+    /// <summary>
+    /// 通用水平指示滑块（分段筛选器等）：由 GPU 合成层驱动横向位移 + 左缘锚定的宽度形变，
+    /// 支持高速连点时以 this.StartingValue 从实时位置/宽度无缝改道，不产生逐帧布局。
+    /// </summary>
+    public static void SlideHorizontalPill(UIElement pill, double x, double width, bool animate)
+        => HorizontalPillStates.GetValue(pill, static el => new HorizontalPillSlideState(el)).Move(x, width, animate);
+
+    private sealed class HorizontalPillSlideState : ILivingMotionParticipant
+    {
+        private readonly UIElement _pill;
+        private readonly Visual _visual;
+        private CompositionScopedBatch? _batch;
+        private TypedEventHandler<object, CompositionBatchCompletedEventArgs>? _completion;
+        private long _gen;
+        private bool _animating;
+        private double _currentX;
+        private double _currentWidth;
+
+        public bool IsAnimating => _animating;
+
+        public HorizontalPillSlideState(UIElement pill)
+        {
+            _pill = pill;
+            ElementCompositionPreview.SetIsTranslationEnabled(pill, true);
+            _visual = ElementCompositionPreview.GetElementVisual(pill);
+        }
+
+        public void SettleImmediate()
+        {
+            _gen++;
+            _animating = false;
+            CancelBatch();
+            try
+            {
+                _visual.StopAnimation("Translation");
+                _visual.StopAnimation("Scale");
+                _visual.Scale = Vector3.One;
+                _visual.Properties.InsertVector3("Translation", new Vector3((float)_currentX, 0f, 0f));
+            }
+            catch { }
+        }
+
+        public void Move(double x, double width, bool animate)
+        {
+            width = Math.Max(1.0, width);
+            x = Math.Max(0.0, x);
+            var target = new Vector3((float)x, 0f, 0f);
+            var canAnimate = animate && Enabled && QualityLevel != MotionQualityLevel.Off && _pill is FrameworkElement { IsLoaded: true };
+
+            if (!canAnimate)
+            {
+                _gen++;
+                _animating = false;
+                CancelBatch();
+                if (_pill is FrameworkElement idle) idle.Width = width;
+                try
+                {
+                    _visual.StopAnimation("Translation");
+                    _visual.StopAnimation("Scale");
+                    _visual.Scale = Vector3.One;
+                    _visual.Properties.InsertVector3("Translation", target);
+                }
+                catch { }
+                _currentX = x;
+                _currentWidth = width;
+                return;
+            }
+
+            var fromX = _currentWidth > 0 ? _currentX : x;
+            var fromWidth = _currentWidth > 0 ? _currentWidth : width;
+            var wasAnimating = _animating;
+            var gen = ++_gen;
+            CancelBatch();
+
+            if (_pill is FrameworkElement fe)
+            {
+                fe.Width = width;
+                if (fe.ActualHeight > 0) _visual.CenterPoint = new Vector3(0f, (float)(fe.ActualHeight * 0.5), 0f);
+            }
+
+            if (!wasAnimating)
+            {
+                // 首帧：左缘锚定在旧位置、宽度先保持旧宽，再形变到新目标
+                try
+                {
+                    _visual.StopAnimation("Translation");
+                    _visual.StopAnimation("Scale");
+                    _visual.Properties.InsertVector3("Translation", new Vector3((float)fromX, 0f, 0f));
+                    _visual.Scale = new Vector3((float)Math.Clamp(fromWidth / width, 0.05, 20.0), 1f, 1f);
+                }
+                catch { }
+            }
+
+            _currentX = x;
+            _currentWidth = width;
+
+            var compositor = _visual.Compositor;
+            var duration = TimeSpan.FromMilliseconds(MotionProfile.HorizontalPillSlideDuration);
+            var ease = CreateBezierEase(compositor, MotionProfile.PageHandoverEnterCurve);
+
+            var batch = compositor.CreateScopedBatch(CompositionBatchTypes.Animation);
+            _batch = batch;
+            var completion = new TypedEventHandler<object, CompositionBatchCompletedEventArgs>((_, _) =>
+            {
+                if (gen != _gen) return;
+                _animating = false;
+                CancelBatch();
+                try
+                {
+                    _visual.Scale = Vector3.One;
+                    _visual.Properties.InsertVector3("Translation", new Vector3((float)_currentX, 0f, 0f));
+                }
+                catch { }
+            });
+            _completion = completion;
+            batch.Completed += completion;
+
+            _animating = true;
+            RegisterLivingParticipant(this);
+
+            using (var translation = compositor.CreateVector3KeyFrameAnimation())
+            {
+                translation.InsertExpressionKeyFrame(0f, "this.StartingValue");
+                translation.InsertKeyFrame(1f, target, ease);
+                translation.Duration = duration;
+                translation.StopBehavior = AnimationStopBehavior.SetToFinalValue;
+                _visual.StartAnimation("Translation", translation);
+            }
+
+            using (var scale = compositor.CreateVector3KeyFrameAnimation())
+            {
+                scale.InsertExpressionKeyFrame(0f, "this.StartingValue");
+                scale.InsertKeyFrame(1f, Vector3.One, ease);
+                scale.Duration = duration;
+                scale.StopBehavior = AnimationStopBehavior.SetToFinalValue;
+                _visual.StartAnimation("Scale", scale);
+            }
+
+            batch.End();
+        }
+
+        private void CancelBatch()
+        {
+            var batch = _batch;
+            var completion = _completion;
+            _batch = null;
+            _completion = null;
+            if (batch is null) return;
+            try
+            {
+                if (completion is not null) batch.Completed -= completion;
+                batch.Dispose();
+            }
+            catch { }
         }
     }
 
