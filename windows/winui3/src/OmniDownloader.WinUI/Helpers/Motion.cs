@@ -1126,6 +1126,215 @@ public static partial class Motion
     public static void SlideHorizontalPill(UIElement pill, double x, double width, bool animate)
         => HorizontalPillStates.GetValue(pill, static el => new HorizontalPillSlideState(el)).Move(x, width, animate);
 
+    private static readonly ConditionalWeakTable<SelectorBar, AnimatedSelectorBarState> AnimatedSelectorBarStates = new();
+
+    /// <summary>
+    /// 通用 SelectorBar 跟手滑块：自动压制原生 PART_SelectedPipe，并用合成层绘制 16–28 DIP 短胶囊，
+    /// 选中项变化时以 GPU 位移 + 宽度形变平滑跟随（支持连点改道），零逐帧布局。
+    /// </summary>
+    public static readonly DependencyProperty AnimatedSelectorBarProperty = DependencyProperty.RegisterAttached(
+        "AnimatedSelectorBar", typeof(bool), typeof(Motion), new PropertyMetadata(false, (d, e) =>
+        {
+            if (d is not SelectorBar bar) return;
+            if (e?.NewValue is true) AnimatedSelectorBarStates.GetValue(bar, static b => new AnimatedSelectorBarState(b)).Attach();
+            else if (AnimatedSelectorBarStates.TryGetValue(bar, out var state)) state.Detach();
+        }));
+    public static bool GetAnimatedSelectorBar(DependencyObject element) => (bool)element.GetValue(AnimatedSelectorBarProperty);
+    public static void SetAnimatedSelectorBar(DependencyObject element, bool value) => element.SetValue(AnimatedSelectorBarProperty, value);
+
+    private sealed class AnimatedSelectorBarState : ILivingMotionParticipant
+    {
+        private const float PillHeight = 3f;
+        private const float PillRadius = 1.5f;
+        private const float PillBottomInset = 4f;
+
+        private readonly SelectorBar _bar;
+        private readonly HashSet<FrameworkElement> _hiddenNative = new();
+        private ShapeVisual? _visual;
+        private CompositionRoundedRectangleGeometry? _geometry;
+        private CompositionSpriteShape? _shape;
+        private bool _attached;
+        private bool _animating;
+
+        public AnimatedSelectorBarState(SelectorBar bar) => _bar = bar;
+
+        public bool IsAnimating => _animating;
+
+        public void SettleImmediate() => Update(animate: false);
+
+        public void Attach()
+        {
+            if (_attached) return;
+            _attached = true;
+            _bar.Loaded += OnLoaded;
+            _bar.Unloaded += OnUnloaded;
+            _bar.SelectionChanged += OnSelectionChanged;
+            _bar.SizeChanged += OnSizeChanged;
+            if (_bar.IsLoaded) OnLoaded(_bar, null!);
+        }
+
+        public void Detach()
+        {
+            if (!_attached) return;
+            _attached = false;
+            _bar.Loaded -= OnLoaded;
+            _bar.Unloaded -= OnUnloaded;
+            _bar.SelectionChanged -= OnSelectionChanged;
+            _bar.SizeChanged -= OnSizeChanged;
+            try { ElementCompositionPreview.SetElementChildVisual(_bar, null); } catch { }
+            _visual = null;
+            _geometry = null;
+            _shape = null;
+        }
+
+        private void OnLoaded(object sender, RoutedEventArgs e)
+        {
+            BuildVisual();
+            SuppressNativePipes();
+            Update(animate: false);
+        }
+
+        private void OnUnloaded(object sender, RoutedEventArgs e) => Detach();
+
+        private void OnSelectionChanged(SelectorBar sender, SelectorBarSelectionChangedEventArgs args)
+        {
+            SuppressNativePipes();
+            Update(animate: true);
+        }
+
+        private void OnSizeChanged(object sender, SizeChangedEventArgs e) => Update(animate: false);
+
+        private void BuildVisual()
+        {
+            if (_visual is not null) return;
+            try
+            {
+                var host = ElementCompositionPreview.GetElementVisual(_bar);
+                var compositor = host.Compositor;
+                var accent = ResolveAccentColor();
+                _geometry = compositor.CreateRoundedRectangleGeometry();
+                _geometry.CornerRadius = new Vector2(PillRadius, PillRadius);
+                _geometry.Size = new Vector2(18f, PillHeight);
+                _shape = compositor.CreateSpriteShape(_geometry);
+                _shape.FillBrush = compositor.CreateColorBrush(accent);
+                _visual = compositor.CreateShapeVisual();
+                _visual.Shapes.Add(_shape);
+                ElementCompositionPreview.SetElementChildVisual(_bar, _visual);
+            }
+            catch { }
+        }
+
+        private Color ResolveAccentColor()
+        {
+            try
+            {
+                if (WindowMaterialPalette.ResolveThemeBrush(_bar, "AccentFillColorDefaultBrush") is SolidColorBrush accent)
+                {
+                    return accent.Color;
+                }
+            }
+            catch { }
+            return Color.FromArgb(255, 96, 205, 255);
+        }
+
+        private void Update(bool animate)
+        {
+            if (_visual is null || _geometry is null || _shape is null) return;
+            if (_bar.SelectedItem is not SelectorBarItem selected || selected.ActualWidth < 1) return;
+            try
+            {
+                var origin = selected.TransformToVisual(_bar).TransformPoint(new Point(0, 0));
+                var width = Math.Clamp(selected.ActualWidth * 0.36, 16, 28);
+                var x = origin.X + (selected.ActualWidth - width) / 2;
+                var height = Math.Max(1f, (float)_bar.ActualHeight);
+                var y = Math.Max(0f, height - PillBottomInset);
+                _visual.Size = new Vector2(Math.Max(1f, (float)_bar.ActualWidth), height);
+
+                var targetSize = new Vector2((float)width, PillHeight);
+                var targetOffset = new Vector2((float)x, y);
+                if (!animate || !Enabled || QualityLevel == MotionQualityLevel.Off)
+                {
+                    _geometry.StopAnimation("Size");
+                    _geometry.StopAnimation("Offset");
+                    _geometry.Size = targetSize;
+                    _geometry.Offset = targetOffset;
+                    _animating = false;
+                    return;
+                }
+
+                var compositor = _geometry.Compositor;
+                var ease = CreateBezierEase(compositor, MotionProfile.EnterCurve);
+                var duration = TimeSpan.FromMilliseconds(MotionProfile.HorizontalPillSlideDuration);
+                using (var size = compositor.CreateVector2KeyFrameAnimation())
+                {
+                    size.InsertExpressionKeyFrame(0f, "this.StartingValue");
+                    size.InsertKeyFrame(1f, targetSize, ease);
+                    size.Duration = duration;
+                    size.StopBehavior = AnimationStopBehavior.SetToFinalValue;
+                    _geometry.StartAnimation("Size", size);
+                }
+                using (var offset = compositor.CreateVector2KeyFrameAnimation())
+                {
+                    offset.InsertExpressionKeyFrame(0f, "this.StartingValue");
+                    offset.InsertKeyFrame(1f, targetOffset, ease);
+                    offset.Duration = duration;
+                    offset.StopBehavior = AnimationStopBehavior.SetToFinalValue;
+                    _geometry.StartAnimation("Offset", offset);
+                }
+                _animating = true;
+                RegisterLivingParticipant(this);
+            }
+            catch { }
+        }
+
+        private void SuppressNativePipes()
+        {
+            foreach (var item in _bar.Items.OfType<SelectorBarItem>())
+            {
+                SuppressIn(item, 0);
+            }
+
+            void SuppressIn(DependencyObject node, int depth)
+            {
+                if (depth > 6) return;
+                var count = VisualTreeHelper.GetChildrenCount(node);
+                for (var i = 0; i < count; i++)
+                {
+                    var child = VisualTreeHelper.GetChild(node, i);
+                    if (child is FrameworkElement fe && IsNativePipe(fe))
+                    {
+                        fe.Opacity = 0;
+                        fe.IsHitTestVisible = false;
+                        if (_hiddenNative.Add(fe))
+                        {
+                            fe.RegisterPropertyChangedCallback(UIElement.OpacityProperty, (sender, _) =>
+                            {
+                                if (sender is UIElement element && element.Opacity > 0.01) element.Opacity = 0;
+                            });
+                        }
+                    }
+                    SuppressIn(child, depth + 1);
+                }
+            }
+
+            static bool IsNativePipe(FrameworkElement element)
+            {
+                var name = element.Name ?? string.Empty;
+                if (name.IndexOf("SelectedPipe", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                    name.IndexOf("SelectionPipe", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                    name.IndexOf("SelectionIndicator", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                    name.IndexOf("SelectionVisual", StringComparison.OrdinalIgnoreCase) >= 0)
+                {
+                    return true;
+                }
+                return element is Microsoft.UI.Xaml.Shapes.Rectangle or Border
+                    && element.ActualHeight is > 0 and <= 5
+                    && element.ActualWidth > 0
+                    && element.VerticalAlignment is VerticalAlignment.Bottom or VerticalAlignment.Stretch;
+            }
+        }
+    }
+
     private sealed class HorizontalPillSlideState : ILivingMotionParticipant
     {
         private readonly UIElement _pill;

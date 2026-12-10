@@ -27,7 +27,7 @@
                 <!-- 批量文本导入卡片 -->
                 <Border Style="{StaticResource OmniCoreCardBorderStyle}">
                     <StackPanel Spacing="12">
-                        <SelectorBar x:Name="InputModeBar" SelectionChanged="InputModeBar_SelectionChanged">
+                        <SelectorBar locui:Motion.AnimatedSelectorBar="True" x:Name="InputModeBar" SelectionChanged="InputModeBar_SelectionChanged">
                             <SelectorBarItem x:Name="SmartModeItem" locui:Localized.Text="智能识别" Tag="smart" IsSelected="True" />
                             <SelectorBarItem x:Name="ManualModeItem" locui:Localized.Text="逐条输入" Tag="manual" />
                         </SelectorBar>

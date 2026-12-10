@@ -24,7 +24,7 @@
             TextWrapping="WrapWholeWords" />
 
         <!-- 步骤分段导航指示 -->
-        <SelectorBar x:Name="StepBar" SelectionChanged="StepBar_SelectionChanged">
+        <SelectorBar locui:Motion.AnimatedSelectorBar="True" x:Name="StepBar" SelectionChanged="StepBar_SelectionChanged">
             <SelectorBarItem x:Name="Step0Item" locui:Localized.Text="1. 主题色设置" Tag="0" />
             <SelectorBarItem x:Name="Step1Item" locui:Localized.Text="2. 保存目录" Tag="1" />
         </SelectorBar>

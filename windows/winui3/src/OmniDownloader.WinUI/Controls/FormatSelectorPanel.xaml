@@ -290,7 +290,7 @@
 
         <!-- 2. 合集与单集模式切换（多P时显示） -->
         <StackPanel x:Name="CollectionSection" Spacing="8" Visibility="Collapsed">
-            <SelectorBar x:Name="ModeSelectorBar" SelectionChanged="ModeSelectorBar_SelectionChanged">
+            <SelectorBar locui:Motion.AnimatedSelectorBar="True" x:Name="ModeSelectorBar" SelectionChanged="ModeSelectorBar_SelectionChanged">
                 <SelectorBarItem x:Name="SingleModeItem" locui:Localized.Text="下载单集" Tag="single" IsSelected="True" />
                 <SelectorBarItem x:Name="CollectionModeItem" locui:Localized.Text="下载合集" Tag="collection" />
             </SelectorBar>

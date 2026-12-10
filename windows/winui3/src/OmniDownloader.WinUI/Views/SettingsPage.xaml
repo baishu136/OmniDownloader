@@ -740,14 +740,17 @@
                                 Value="{x:Bind Vm.AppUpdateDownloadProgress, Mode=OneWay}"
                                 locui:Motion.Reveal="{x:Bind Vm.IsDownloadingAppUpdate, Mode=OneWay}" />
                             <controls:WrapPanel HorizontalSpacing="8" VerticalSpacing="8">
-                                <Button locui:Localized.Content="重新启动核心引擎" Style="{StaticResource AccentButtonStyle}" locui:Motion.PressFeedback="True" Command="{x:Bind Vm.ReconnectCoreEngineCommand}" />
-                                <Button locui:Localized.Content="探测引擎组件状态" Command="{x:Bind Vm.CheckEngineDiagnosticsCommand}" />
-                                <Button locui:Localized.Content="更新下载引擎" Command="{x:Bind Vm.CheckAndUpdateEngineCommand}" />
-                                <Button
-                                    locui:Localized.Content="恢复内置引擎"
-                                    locui:Motion.Reveal="{x:Bind Vm.HasEngineOverride, Mode=OneWay}"
-                                    Command="{x:Bind Vm.RollbackEngineUpdateCommand}" />
+                                <Button locui:Localized.Content="更新下载引擎" Style="{StaticResource AccentButtonStyle}" locui:Motion.PressFeedback="True" Command="{x:Bind Vm.CheckAndUpdateEngineCommand}" />
                                 <Button locui:Localized.Content="检查应用更新" Command="{x:Bind Vm.CheckUpdateCommand}" />
+                                <Button x:Name="MoreMaintenanceBtn" locui:Localized.Content="更多维护操作">
+                                    <Button.Flyout>
+                                        <MenuFlyout ShouldConstrainToRootBounds="True" Placement="TopEdgeAlignedLeft">
+                                            <MenuFlyoutItem locui:Localized.Text="探测引擎组件状态" Command="{x:Bind Vm.CheckEngineDiagnosticsCommand}" />
+                                            <MenuFlyoutItem locui:Localized.Text="重新启动核心引擎" Command="{x:Bind Vm.ReconnectCoreEngineCommand}" />
+                                            <MenuFlyoutItem locui:Localized.Text="恢复内置引擎" Command="{x:Bind Vm.RollbackEngineUpdateCommand}" />
+                                        </MenuFlyout>
+                                    </Button.Flyout>
+                                </Button>
                                 <Button
                                     locui:Localized.Content="下载更新包"
                                     Style="{StaticResource AccentButtonStyle}"

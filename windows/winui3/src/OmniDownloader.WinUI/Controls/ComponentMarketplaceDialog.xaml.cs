@@ -79,8 +79,10 @@ public sealed partial class ComponentMarketplaceDialog : ContentDialog
     private readonly ComponentRegistryService _registry = new();
     private readonly List<(ComponentRepositoryEntry Repository, ComponentRegistryDocument Document)> _sources = new();
     private string _selectedRepoId = "all";
+    private string _selectedCategory = "all";
     private string _keyword = string.Empty;
     private MarketplaceItemVm? _pendingInstall;
+    private bool _searchExpanded;
 
     public ObservableCollection<MarketplaceItemVm> Items { get; } = new();
 
@@ -93,9 +95,64 @@ public sealed partial class ComponentMarketplaceDialog : ContentDialog
 
     private async void OnLoaded(object sender, RoutedEventArgs e)
     {
+        BuildSkeleton();
+        ShowSkeleton(true);
         await ReloadAsync(forceRefresh: false);
         RebuildRepoTabs();
         UpdateEmptyHint();
+        ShowSkeleton(false);
+    }
+
+    private void BuildSkeleton()
+    {
+        if (SkeletonList.ItemsSource is not null) return;
+        var placeholders = new List<object>();
+        for (var i = 0; i < 6; i++) placeholders.Add(new object());
+        SkeletonList.ItemsSource = placeholders;
+    }
+
+    /// <summary>骨架屏显隐 + 真实卡片柔和交叉淡入（GPU Opacity，约 200ms）。</summary>
+    private async void ShowSkeleton(bool show)
+    {
+        try
+        {
+            SkeletonLayer.Visibility = Visibility.Visible;
+            var skeleton = ElementCompositionPreview.GetElementVisual(SkeletonLayer);
+            var list = ElementCompositionPreview.GetElementVisual(ListScroller);
+            var compositor = skeleton.Compositor;
+            var duration = TimeSpan.FromMilliseconds(200);
+            skeleton.StopAnimation("Opacity");
+            list.StopAnimation("Opacity");
+            if (show)
+            {
+                skeleton.Opacity = 1;
+                list.Opacity = 0;
+                using var breathe = compositor.CreateScalarKeyFrameAnimation();
+                breathe.InsertKeyFrame(0f, 0.35f);
+                breathe.InsertKeyFrame(0.5f, 0.72f);
+                breathe.InsertKeyFrame(1f, 0.35f);
+                breathe.Duration = TimeSpan.FromMilliseconds(1400);
+                breathe.IterationBehavior = AnimationIterationBehavior.Forever;
+                skeleton.StartAnimation("Opacity", breathe);
+                return;
+            }
+
+            using var fadeOut = compositor.CreateScalarKeyFrameAnimation();
+            fadeOut.InsertKeyFrame(0f, skeleton.Opacity);
+            fadeOut.InsertKeyFrame(1f, 0f);
+            fadeOut.Duration = duration;
+            fadeOut.StopBehavior = AnimationStopBehavior.SetToFinalValue;
+            skeleton.StartAnimation("Opacity", fadeOut);
+            using var fadeIn = compositor.CreateScalarKeyFrameAnimation();
+            fadeIn.InsertKeyFrame(0f, 0f);
+            fadeIn.InsertKeyFrame(1f, 1f);
+            fadeIn.Duration = duration;
+            fadeIn.StopBehavior = AnimationStopBehavior.SetToFinalValue;
+            list.StartAnimation("Opacity", fadeIn);
+            await Task.Delay(210);
+            if (!show) SkeletonLayer.Visibility = Visibility.Collapsed;
+        }
+        catch { SkeletonLayer.Visibility = show ? Visibility.Visible : Visibility.Collapsed; }
     }
 
     // ---------------- 数据加载 ----------------
@@ -127,9 +184,25 @@ public sealed partial class ComponentMarketplaceDialog : ContentDialog
         Items.Clear();
         foreach (var entry in results)
         {
+            if (!MatchesCategory(entry.Item.Kind)) continue;
             Items.Add(new MarketplaceItemVm { Entry = entry });
         }
         UpdateEmptyHint();
+    }
+
+    /// <summary>分类筛选：全部 / 核心 / 解析器 / 工具 / 扩展。</summary>
+    private bool MatchesCategory(string kind)
+    {
+        if (_selectedCategory is "all" or "") return true;
+        var normalized = (kind ?? string.Empty).ToLowerInvariant();
+        return _selectedCategory switch
+        {
+            "core" => normalized is "binary" or "python",
+            "parser" => normalized is "extension" or "extractor",
+            "tool" => normalized is "tool" or "asset",
+            "extension" => normalized is "extension" or "postprocessor",
+            _ => true
+        };
     }
 
     private void UpdateEmptyHint()
@@ -141,32 +214,121 @@ public sealed partial class ComponentMarketplaceDialog : ContentDialog
 
     // ---------------- 顶栏仓库切换 ----------------
 
-    private void RebuildRepoTabs()
+    private void RepoSwitchBtn_Click(object sender, RoutedEventArgs e)
     {
-        RepoTabsPanel.Children.Clear();
-        AddTab("all", _services.Loc.T("全部"), _selectedRepoId == "all");
+        var flyout = new MenuFlyout { ShouldConstrainToRootBounds = true };
+        var all = new MenuFlyoutItem { Text = _services.Loc.T("全部仓库"), IsEnabled = _selectedRepoId != "all" };
+        all.Click += (_, _) => { _selectedRepoId = "all"; OnRepoChanged(); };
+        flyout.Items.Add(all);
         foreach (var repo in EnabledRepositories)
         {
-            AddTab(repo.Id, repo.Name, string.Equals(_selectedRepoId, repo.Id, StringComparison.OrdinalIgnoreCase));
+            var item = new MenuFlyoutItem
+            {
+                Text = repo.Name,
+                IsEnabled = !string.Equals(_selectedRepoId, repo.Id, StringComparison.OrdinalIgnoreCase)
+            };
+            var id = repo.Id;
+            item.Click += (_, _) => { _selectedRepoId = id; OnRepoChanged(); };
+            flyout.Items.Add(item);
         }
+        flyout.ShowAt(RepoSwitchBtn);
+    }
 
-        void AddTab(string id, string name, bool selected)
+    private void OnRepoChanged()
+    {
+        var repo = EnabledRepositories.FirstOrDefault(r => string.Equals(r.Id, _selectedRepoId, StringComparison.OrdinalIgnoreCase));
+        ShopNameText.Text = repo?.Name ?? "Components";
+        RebuildRepoTabs();
+        _ = ReloadWithSkeletonAsync();
+    }
+
+    private async Task ReloadWithSkeletonAsync()
+    {
+        ShowSkeleton(true);
+        await ReloadAsync(forceRefresh: true);
+        ShowSkeleton(false);
+    }
+
+    private async void SearchToggleBtn_Click(object sender, RoutedEventArgs e)
+    {
+        _searchExpanded = !_searchExpanded;
+        try
         {
-            var button = new Button
+            var visual = ElementCompositionPreview.GetElementVisual(SearchBox);
+            var compositor = visual.Compositor;
+            SearchBox.MinWidth = _searchExpanded ? 220 : 0;
+            SearchBox.IsHitTestVisible = _searchExpanded;
+            SearchBox.Width = _searchExpanded ? 220 : 0;
+            using var opacity = compositor.CreateScalarKeyFrameAnimation();
+            opacity.InsertKeyFrame(0f, _searchExpanded ? 0f : 1f);
+            opacity.InsertKeyFrame(1f, _searchExpanded ? 1f : 0f);
+            opacity.Duration = TimeSpan.FromMilliseconds(200);
+            opacity.StopBehavior = AnimationStopBehavior.SetToFinalValue;
+            visual.StartAnimation("Opacity", opacity);
+            await Task.Delay(210);
+            if (!_searchExpanded)
             {
-                Content = name,
-                Tag = id,
-                Style = (Style)Application.Current.Resources[selected ? "AccentButtonStyle" : "OmniSubtleTextButtonStyle"],
-                Padding = new Thickness(12, 5, 12, 5)
-            };
-            button.Click += (s, _) =>
+                SearchBox.Text = string.Empty;
+                SearchBox.Opacity = 0;
+            }
+            else
             {
-                _selectedRepoId = (string)((Button)s!).Tag;
-                RebuildRepoTabs();
-                ApplyFilter();
-            };
-            RepoTabsPanel.Children.Add(button);
+                SearchBox.Opacity = 1;
+                SearchBox.Focus(FocusState.Programmatic);
+            }
         }
+        catch { }
+    }
+
+    private void SearchBox_LostFocus(object sender, RoutedEventArgs e)
+    {
+        if (!string.IsNullOrWhiteSpace(SearchBox.Text) || !_searchExpanded) return;
+        _searchExpanded = false;
+        SearchBox.Width = 0;
+        SearchBox.MinWidth = 0;
+        SearchBox.IsHitTestVisible = false;
+        SearchBox.Opacity = 0;
+    }
+
+    private void CategoryBtn_Click(object sender, RoutedEventArgs e)
+    {
+        var flyout = new MenuFlyout { ShouldConstrainToRootBounds = true };
+        foreach (var (key, label) in new[]
+        {
+            ("all", _services.Loc.T("全部")),
+            ("core", _services.Loc.T("核心")),
+            ("parser", _services.Loc.T("解析器")),
+            ("tool", _services.Loc.T("工具")),
+            ("extension", _services.Loc.T("扩展"))
+        })
+        {
+            var item = new MenuFlyoutItem
+            {
+                Text = string.Equals(_selectedCategory, key, StringComparison.Ordinal) ? "✓ " + label : label
+            };
+            item.Click += (_, _) => { _selectedCategory = key; ApplyFilter(); };
+            flyout.Items.Add(item);
+        }
+        flyout.ShowAt(CategoryBtn);
+    }
+
+    private async void MoreBtn_Click(object sender, RoutedEventArgs e)
+    {
+        var flyout = new MenuFlyout { ShouldConstrainToRootBounds = true };
+        var manage = new MenuFlyoutItem { Text = _services.Loc.T("管理与添加组件仓库") };
+        manage.Click += async (_, _) => { RebuildRepoList(); await SwitchViewAsync(toManage: true); };
+        var refresh = new MenuFlyoutItem { Text = _services.Loc.T("刷新") };
+        refresh.Click += async (_, _) => { ShowSkeleton(true); await ReloadAsync(forceRefresh: true); RebuildRepoTabs(); ShowSkeleton(false); };
+        flyout.Items.Add(manage);
+        flyout.Items.Add(refresh);
+        flyout.ShowAt(MoreBtn);
+    }
+
+    /// <summary>顶栏商店名跟随当前仓库（原胶囊标签列表已改为「显示其他仓库」菜单）。</summary>
+    private void RebuildRepoTabs()
+    {
+        var repo = EnabledRepositories.FirstOrDefault(r => string.Equals(r.Id, _selectedRepoId, StringComparison.OrdinalIgnoreCase));
+        ShopNameText.Text = repo?.Name ?? "Components";
     }
 
     private void SearchBox_TextChanged(object sender, TextChangedEventArgs e)

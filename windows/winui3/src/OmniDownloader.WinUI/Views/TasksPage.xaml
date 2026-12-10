@@ -115,8 +115,14 @@
                                 Text="{x:Bind Vm.SelectedCountText, Mode=OneWay}"
                                 Style="{StaticResource BodyStrongTextBlockStyle}"
                                 VerticalAlignment="Center" />
-                            <Button locui:Localized.Content="全选已完成" Padding="9,4" Command="{x:Bind Vm.SelectAllCompletedCommand}" />
+                            <Button locui:Localized.Content="全选" Padding="9,4" Command="{x:Bind Vm.SelectAllCompletedCommand}" />
                             <Button locui:Localized.Content="清空选择" Padding="9,4" Command="{x:Bind Vm.ClearMultiSelectionCommand}" />
+                            <Button locui:Localized.Content="删除记录" Padding="9,4"
+                                    IsEnabled="{x:Bind Vm.HasSelectedFiles, Mode=OneWay}"
+                                    Command="{x:Bind Vm.DeleteSelectedRecordsCommand}" />
+                            <Button Style="{StaticResource OmniDangerButtonStyle}" locui:Localized.Content="删除记录和文件" Padding="9,4"
+                                    IsEnabled="{x:Bind Vm.HasSelectedFiles, Mode=OneWay}"
+                                    Command="{x:Bind Vm.DeleteSelectedRecordsAndFilesCommand}" />
                         </controls:WrapPanel>
                         <controls:WrapPanel Grid.Column="1" HorizontalSpacing="8" VerticalSpacing="6" VerticalAlignment="Center">
                             <Button

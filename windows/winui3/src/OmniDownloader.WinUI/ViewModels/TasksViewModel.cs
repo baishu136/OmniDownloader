@@ -569,9 +569,10 @@ public sealed partial class TasksViewModel : ObservableObject
     }
 
     public bool IsCopyFileComponentEnabled => ComponentCatalog.IsCopyFileEnabled(_services.LocalState.Current);
-    public bool CanShowMultiSelectToggle => IsCopyFileComponentEnabled && HasCompletedTasks;
+    // 多选不再要求已完成：允许勾选任意状态的任务，用于批量删除记录 / 删除记录和文件
+    public bool CanShowMultiSelectToggle => VisibleEntries.Count > 0;
     public bool HasCompletedTasks => CompletedCount > 0;
-    public int SelectedGroupCount => VisibleEntries.Count(v => v.IsSelectedForCopy && v.CanCopyOrDrag);
+    public int SelectedGroupCount => VisibleEntries.Count(v => v.IsSelectedForCopy);
     public bool HasSelectedFiles => SelectedGroupCount > 0;
     public string SelectedCountText => _services.Loc.T("已选 %d 项", SelectedGroupCount);
 
@@ -844,13 +845,70 @@ public sealed partial class TasksViewModel : ObservableObject
     {
         foreach (var item in VisibleEntries)
         {
-            if (item.CanCopyOrDrag)
-            {
-                item.IsSelectedForCopy = true;
-                _selectedGroupKeys.Add(item.Entry.Key);
-            }
+            item.IsSelectedForCopy = true;
+            _selectedGroupKeys.Add(item.Entry.Key);
         }
         NotifyMultiSelectProperties();
+    }
+
+    [RelayCommand]
+    private Task DeleteSelectedRecordsAsync() => DeleteSelectedAsync(defaultDeleteFiles: false);
+
+    [RelayCommand]
+    private Task DeleteSelectedRecordsAndFilesAsync() => DeleteSelectedAsync(defaultDeleteFiles: true);
+
+    /// <summary>批量删除已勾选任务的记录（可选同时删除本地文件），完成后退出多选并刷新列表。</summary>
+    private async Task DeleteSelectedAsync(bool defaultDeleteFiles)
+    {
+        var targets = VisibleEntries.Where(v => v.IsSelectedForCopy).ToList();
+        if (targets.Count == 0) return;
+        var total = targets.Sum(g => g.Entry.Items.Count);
+
+        var checkBox = new CheckBox
+        {
+            Content = _services.Loc.T("同时删除本地文件"),
+            IsChecked = defaultDeleteFiles
+        };
+        var title = defaultDeleteFiles ? _services.Loc.T("删除记录和文件") : _services.Loc.T("删除记录");
+        var prompt = defaultDeleteFiles
+            ? _services.Loc.T("确定删除选中的 %d 条任务记录并同时删除本地文件？此操作不可撤销。", total)
+            : _services.Loc.T("确定删除选中的 %d 条任务记录？本地文件将保留。", total);
+        var result = await ConfirmTaskDeletionAsync(title, prompt, checkBox);
+        if (result != ContentDialogResult.Primary) return;
+
+        var deleteFiles = checkBox.IsChecked == true;
+        if (deleteFiles)
+        {
+            await NativeVideoPlayerWindow.ReleaseFileLocksAsync(targets.SelectMany(g => g.Entry.Items).Select(t => t.LocalFilePath));
+        }
+
+        var deletedIds = new List<string>();
+        var failed = new List<string>();
+        foreach (var task in targets.SelectMany(g => g.Entry.Items).ToList())
+        {
+            try
+            {
+                var resp = await _services.ApiClient.DeleteTaskAsync(task.Id, deleteFiles);
+                if (resp.Deleted) deletedIds.Add(task.Id);
+                else failed.Add(task.Title);
+            }
+            catch (Exception ex)
+            {
+                failed.Add(task.Title + ": " + ex.Message);
+            }
+        }
+
+        if (deletedIds.Count > 0)
+        {
+            RemoveTasksLocally(deletedIds);
+            IsMultiSelectMode = false;
+            await _main.RefreshTasksAsync();
+        }
+        _main.Notify(
+            failed.Count == 0
+                ? _services.Loc.T("已删除 %d 条任务记录", deletedIds.Count)
+                : _services.Loc.T("删除失败：%s", failed[0]),
+            failed.Count == 0 ? InfoBarSeverity.Informational : InfoBarSeverity.Error);
     }
 
     [RelayCommand]

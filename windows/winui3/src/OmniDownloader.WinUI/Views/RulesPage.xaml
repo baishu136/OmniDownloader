@@ -134,7 +134,7 @@
                 </Border>
 
                 <!-- 4. 子视图切换条：规则管理与编辑 / 链接测试台 / 执行记录 -->
-                <SelectorBar x:Name="RulesSectionBar" SelectionChanged="RulesSectionBar_SelectionChanged">
+                <SelectorBar locui:Motion.AnimatedSelectorBar="True" x:Name="RulesSectionBar" SelectionChanged="RulesSectionBar_SelectionChanged">
                     <SelectorBarItem x:Name="SectionRulesItem" locui:Localized.Text="规则管理与编辑器" Tag="rules" IsSelected="True" />
                     <SelectorBarItem x:Name="SectionTestItem" locui:Localized.Text="测试链接预览" Tag="test" />
                     <SelectorBarItem x:Name="SectionLogsItem" locui:Localized.Text="执行记录与去重" Tag="logs" />
