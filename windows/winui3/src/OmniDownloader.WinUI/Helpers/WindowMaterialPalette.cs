@@ -28,7 +28,7 @@ internal static class WindowMaterialPalette
         internal State State = new(EffectiveBackdropKind.Solid, false);
         internal readonly Dictionary<string, (bool Exists, object? Value)> Original = new();
         internal readonly Dictionary<string, SolidColorBrush> OwnedBrushes = new();
-        internal readonly Dictionary<string, OmniPopupBackdropBrush> OwnedPopupBrushes = new();
+        internal readonly Dictionary<string, Brush> OwnedPopupBrushes = new();
         internal readonly Dictionary<DependencyObject, SurfacePlate> Surfaces = new();
         internal readonly List<WeakReference<FrameworkElement>> PopupSurfaces = new();
     }
@@ -139,13 +139,12 @@ internal static class WindowMaterialPalette
             Brush("DividerStrokeColorDefaultBrush", spec.Divider);
 
             // Tier 4a：通用次级按钮、开关按钮、辅助按钮与四级危险操作色板
-            // 大按钮悬浮不再变色：PointerOver 与 Normal 保持一致，悬浮反馈完全交给 90% 柔和缩放
             Brush("ButtonBackground", spec.ButtonRest);
-            Brush("ButtonBackgroundPointerOver", spec.ButtonRest);
+            Brush("ButtonBackgroundPointerOver", spec.ButtonHover);
             Brush("ButtonBackgroundPressed", spec.ButtonPressed);
             Brush("ButtonBackgroundDisabled", spec.ButtonDisabled);
             Brush("ButtonBorderBrush", spec.ButtonBorderRest);
-            Brush("ButtonBorderBrushPointerOver", spec.ButtonBorderRest);
+            Brush("ButtonBorderBrushPointerOver", spec.ButtonBorderHover);
             Brush("ButtonBorderBrushPressed", spec.ButtonBorderPressed);
             Brush("ButtonBorderBrushDisabled", spec.ButtonBorderDisabled);
             Brush("ButtonForeground", spec.ButtonForeground);
@@ -257,20 +256,35 @@ internal static class WindowMaterialPalette
                     var original = owns ? dict[key] : null;
                     palette.Original[slot] = (owns, original is SolidColorBrush saved ? new SolidColorBrush(saved.Color) : original);
                 }
-                if (palette.OwnedPopupBrushes.TryGetValue(slot, out var ownedPopupBrush))
+
+                // 弹窗与主窗口处于同一 XAML 视觉树（Popup.ShouldConstrainToRootBounds = true）后，
+                // WinUI 原生 AcrylicBrush 能真正采样并磨砂模糊背后内容；关闭模糊时回退清晰纯色面。
+                var wantsBlur = popupBlurSpec.BlurEnabled;
+                if (!wantsBlur)
                 {
-                    if (!dict.Keys.Contains(key) || !ReferenceEquals(dict[key], ownedPopupBrush))
+                    if (palette.OwnedPopupBrushes.TryGetValue(slot, out var solid) && solid is SolidColorBrush existingSolid)
                     {
-                        dict[key] = ownedPopupBrush;
+                        existingSolid.Color = solidUi;
+                        dict[key] = existingSolid;
+                        return;
                     }
-                    ownedPopupBrush.Update(popupBlurSpec.BlurEnabled, popupBlurSpec.BlurRadiusDip, tintUi, solidUi, animateThemeSlot);
+                    // 旧版本可能残留 OmniPopupBackdropBrush（纯色模式）：重建为普通纯色画刷
+                    var createdSolid = new SolidColorBrush(solidUi);
+                    palette.OwnedPopupBrushes[slot] = createdSolid;
+                    dict[key] = createdSolid;
+                    return;
                 }
-                else
+
+                if (palette.OwnedPopupBrushes.TryGetValue(slot, out var owned) && owned is AcrylicBrush acrylic)
                 {
-                    var created = new OmniPopupBackdropBrush(popupBlurSpec.BlurEnabled, popupBlurSpec.BlurRadiusDip, tintUi, solidUi);
-                    palette.OwnedPopupBrushes[slot] = created;
-                    dict[key] = created;
+                    UpdatePopupAcrylic(acrylic, tintUi, solidUi, themeDark);
+                    if (!dict.Keys.Contains(key) || !ReferenceEquals(dict[key], acrylic)) dict[key] = acrylic;
+                    return;
                 }
+
+                var created = CreatePopupAcrylic(tintUi, solidUi, themeDark);
+                palette.OwnedPopupBrushes[slot] = created;
+                dict[key] = created;
             }
 
             // 弹出菜单/下拉面板：透明/亚克力/云母+开启动效时采用应用内局部高斯模糊，其它场景自动回退清晰纯色面
@@ -454,6 +468,22 @@ internal static class WindowMaterialPalette
         }
     }
 
+    /// <summary>按当前主题创建原生 AcrylicBrush：TintOpacity / TintLuminosityOpacity 取可感知磨砂区间。</summary>
+    private static AcrylicBrush CreatePopupAcrylic(Color tint, Color fallback, bool dark)
+    {
+        var brush = new AcrylicBrush { FallbackColor = fallback };
+        UpdatePopupAcrylic(brush, tint, fallback, dark);
+        return brush;
+    }
+
+    private static void UpdatePopupAcrylic(AcrylicBrush brush, Color tint, Color fallback, bool dark)
+    {
+        brush.TintColor = Color.FromArgb(255, tint.R, tint.G, tint.B);
+        brush.TintOpacity = dark ? PopupBlurPolicy.AcrylicDarkTintOpacity : PopupBlurPolicy.AcrylicLightTintOpacity;
+        brush.TintLuminosityOpacity = dark ? PopupBlurPolicy.AcrylicDarkLuminosityOpacity : PopupBlurPolicy.AcrylicLightLuminosityOpacity;
+        brush.FallbackColor = fallback;
+    }
+
     internal static bool TryGetBrushColor(object? brushObj, out Color color)
     {
         if (brushObj is SolidColorBrush solid)
@@ -464,6 +494,11 @@ internal static class WindowMaterialPalette
         if (brushObj is OmniPopupBackdropBrush popup)
         {
             color = popup.UseLocalBlur ? popup.TintColor : popup.SolidColor;
+            return true;
+        }
+        if (brushObj is AcrylicBrush acrylic)
+        {
+            color = acrylic.FallbackColor;
             return true;
         }
         color = default;

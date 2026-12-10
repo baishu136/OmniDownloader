@@ -4,6 +4,7 @@ using Microsoft.UI.Composition;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Hosting;
+using Microsoft.UI.Xaml.Media;
 using OmniDownloader.WinUI.Core.Models;
 using OmniDownloader.WinUI.Core.Services;
 using Windows.Foundation;
@@ -310,7 +311,8 @@ public static partial class NativeShellHelper
         private readonly Style? _original;
         private Style? _style;
         private Microsoft.UI.Xaml.Media.Brush? _currentBrush;
-        private OmniPopupBackdropBrush? _fallbackPopupBrush;
+        private AcrylicBrush? _fallbackAcrylicBrush;
+        private Microsoft.UI.Xaml.Media.SolidColorBrush? _fallbackSolidBrush;
         public FlyoutMaterialBinding(Microsoft.UI.Xaml.Controls.Primitives.FlyoutBase flyout)
         {
             _flyout = flyout;
@@ -347,10 +349,10 @@ public static partial class NativeShellHelper
                 : (root is not null ? WindowMaterialPalette.ResolveThemeBrush(root, brushKey) : null);
 
             Microsoft.UI.Xaml.Media.Brush targetBrush;
-            if (ownerPopupBrush is OmniPopupBackdropBrush syncedPopupBrush)
+            if (ownerPopupBrush is AcrylicBrush or OmniPopupBackdropBrush or Microsoft.UI.Xaml.Media.SolidColorBrush)
             {
-                // 优先直接复用当前窗口材质词典的实时 OmniPopupBackdropBrush，避免与 WindowMaterialPalette.ApplyPopupSurface 冲突
-                targetBrush = syncedPopupBrush;
+                // 优先直接复用当前窗口材质词典的实时画刷（AcrylicBrush 负责真实磨砂模糊），避免与 WindowMaterialPalette.ApplyPopupSurface 冲突
+                targetBrush = ownerPopupBrush;
             }
             else
             {
@@ -375,15 +377,25 @@ public static partial class NativeShellHelper
                     wallpaperTint: wallpaperTint);
                 var tintUi = WindowMaterialPalette.ToUiColor(blurSpec.TintColor);
                 var solidUi = WindowMaterialPalette.ToUiColor(blurSpec.SolidFallbackColor);
-                if (_fallbackPopupBrush is null)
+                if (blurSpec.BlurEnabled)
                 {
-                    _fallbackPopupBrush = new OmniPopupBackdropBrush(blurSpec.BlurEnabled, blurSpec.BlurRadiusDip, tintUi, solidUi);
+                    // 窗口内弹窗用原生 AcrylicBrush 采样真实背后内容
+                    if (_fallbackAcrylicBrush is null)
+                    {
+                        _fallbackAcrylicBrush = new AcrylicBrush { FallbackColor = solidUi };
+                    }
+                    _fallbackAcrylicBrush.TintColor = Microsoft.UI.ColorHelper.FromArgb(255, tintUi.R, tintUi.G, tintUi.B);
+                    _fallbackAcrylicBrush.TintOpacity = dark ? PopupBlurPolicy.AcrylicDarkTintOpacity : PopupBlurPolicy.AcrylicLightTintOpacity;
+                    _fallbackAcrylicBrush.TintLuminosityOpacity = dark ? PopupBlurPolicy.AcrylicDarkLuminosityOpacity : PopupBlurPolicy.AcrylicLightLuminosityOpacity;
+                    _fallbackAcrylicBrush.FallbackColor = solidUi;
+                    targetBrush = _fallbackAcrylicBrush;
                 }
                 else
                 {
-                    _fallbackPopupBrush.Update(blurSpec.BlurEnabled, blurSpec.BlurRadiusDip, tintUi, solidUi, animate);
+                    if (_fallbackSolidBrush is null) _fallbackSolidBrush = new Microsoft.UI.Xaml.Media.SolidColorBrush(solidUi);
+                    else _fallbackSolidBrush.Color = solidUi;
+                    targetBrush = _fallbackSolidBrush;
                 }
-                targetBrush = _fallbackPopupBrush;
             }
 
             if (_style is null || !ReferenceEquals(_currentBrush, targetBrush))

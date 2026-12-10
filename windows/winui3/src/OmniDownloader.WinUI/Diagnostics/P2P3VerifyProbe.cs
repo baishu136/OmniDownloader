@@ -103,7 +103,9 @@ internal static class P2P3VerifyProbe
                     var popupVis = border is not null ? ElementCompositionPreview.GetElementVisual(border) : null;
                     var contentEl = (border as Border)?.Child as FrameworkElement;
                     var contentVis = contentEl is not null ? ElementCompositionPreview.GetElementVisual(contentEl) : null;
-                    var bgBrush = border?.Background as OmniPopupBackdropBrush;
+                    // 弹窗模糊现由 WinUI 原生 AcrylicBrush 承担（关闭模糊时回退纯色画刷）
+                    var bgAcrylic = border?.Background as Microsoft.UI.Xaml.Media.AcrylicBrush;
+                    var bgSolid = border?.Background as Microsoft.UI.Xaml.Media.SolidColorBrush;
                     var focusFg = WindowMaterialPalette.TryGetBrushColor(WindowMaterialPalette.ResolveThemeBrush(root, "ComboBoxForegroundFocused"), out var fgC)
                         ? $"#{fgC.A:X2}{fgC.R:X2}{fgC.G:X2}{fgC.B:X2}" : null;
 
@@ -111,9 +113,9 @@ internal static class P2P3VerifyProbe
                         && popupVis is { Opacity: >= 0.99f }
                         && popupVis.Clip is null
                         && (contentVis is null || contentVis.Opacity >= 0.99f);
-                    checks[$"{label}-blur-state"] = bgBrush is not null
-                        && bgBrush.UseLocalBlur == expectBlur
-                        && (!expectBlur || (bgBrush.HasActiveEffectBrush && bgBrush.LastBuildError is null && MathF.Abs(bgBrush.BlurRadiusDip - expectedRadius) < 0.5f));
+                    checks[$"{label}-blur-state"] = expectBlur
+                        ? bgAcrylic is { TintOpacity: >= 0.5 and <= 0.7, TintLuminosityOpacity: >= 0.6 and <= 0.85 }
+                        : bgSolid is not null && bgSolid.Color.A >= 240;
                     checks[$"{label}-focus-fg-valid"] = focusFg is not null;
 
                     if (label is "acrylic-dark" or "mica-dark")
@@ -136,13 +138,16 @@ internal static class P2P3VerifyProbe
                         .Select(c => FindDescendant<MenuFlyoutPresenter>(c!, _ => true))
                         .FirstOrDefault(p => p is not null);
                     var flyoutBorder = presenter is not null ? FindDescendant<Border>(presenter, _ => true) : null;
-                    var flyoutBrush = flyoutBorder?.Background as OmniPopupBackdropBrush ?? presenter?.Background as OmniPopupBackdropBrush;
+                    var flyoutAcrylic = flyoutBorder?.Background as Microsoft.UI.Xaml.Media.AcrylicBrush
+                        ?? presenter?.Background as Microsoft.UI.Xaml.Media.AcrylicBrush;
+                    var flyoutSolid = flyoutBorder?.Background as Microsoft.UI.Xaml.Media.SolidColorBrush
+                        ?? presenter?.Background as Microsoft.UI.Xaml.Media.SolidColorBrush;
                     var flyoutVis = flyoutBorder is not null ? ElementCompositionPreview.GetElementVisual(flyoutBorder) : null;
                     checks[$"{label}-flyout-synced"] = presenter is not null
                         && presenter.SystemBackdrop is null
-                        && flyoutBrush is not null
-                        && flyoutBrush.UseLocalBlur == expectBlur
-                        && (!expectBlur || MathF.Abs(flyoutBrush.BlurRadiusDip - expectedRadius) < 0.5f)
+                        && (expectBlur
+                            ? flyoutAcrylic is { TintOpacity: >= 0.5 and <= 0.7 }
+                            : flyoutSolid is not null && flyoutSolid.Color.A >= 240)
                         && flyoutVis is { Opacity: >= 0.99f, Clip: null };
                     if (label is "acrylic-dark" or "aero-dark")
                     {
@@ -158,13 +163,10 @@ internal static class P2P3VerifyProbe
                         popupOpacity = popupVis?.Opacity,
                         contentOpacity = contentVis?.Opacity,
                         brushType = border?.Background?.GetType().Name,
-                        useBlur = bgBrush?.UseLocalBlur,
-                        blurRadius = bgBrush?.BlurRadiusDip,
-                        tintAlpha = bgBrush?.TintColor.A,
-                        hasEffectBrush = bgBrush?.HasActiveEffectBrush,
+                        tintOpacity = bgAcrylic?.TintOpacity,
+                        tintLuminosity = bgAcrylic?.TintLuminosityOpacity,
+                        solidAlpha = bgSolid?.Color.A,
                         flyoutBrushType = (flyoutBorder?.Background ?? presenter?.Background)?.GetType().Name,
-                        flyoutAlpha = flyoutBrush?.TintColor.A,
-                        buildErr = bgBrush?.LastBuildError,
                         focusFg
                     };
                 }

@@ -74,9 +74,15 @@ public sealed class MotionProfileTests
         Assert.InRange(MotionProfile.PageTransitionTotalDuration, MotionProfile.PageEnterDuration, 220);
         Assert.Equal(MotionProfile.PageEnterDuration, MotionProfile.SemanticBounded(MotionProfile.PageEnterDuration));
         Assert.Equal(MotionProfile.PageTransitionTotalDuration, MotionProfile.SemanticBounded(MotionProfile.PageTransitionTotalDuration));
-        Assert.Equal(100, MotionProfile.WindowEntranceRegionOverlap);
-        Assert.Equal(MotionProfile.WindowEntranceDuration - MotionProfile.WindowEntranceRegionOverlap, MotionProfile.WindowEntranceRegionDelay);
-        Assert.InRange(MotionProfile.WindowEntranceInitialScale, .5f, .9f);
+        // 开屏「通透玻璃 · 呼吸舒展」：三段交叠纯 GPU 编排（图标 220 / 壳层 190-540 / 主区 240-580）
+        Assert.InRange(MotionProfile.SplashIconInDuration, 160, 260);
+        Assert.InRange(MotionProfile.SplashIconOutDelay, 150, 220);
+        Assert.InRange(MotionProfile.SplashTitleDelay + MotionProfile.SplashTitleDuration, 420, 520);
+        Assert.InRange(MotionProfile.SplashNavDelay + MotionProfile.SplashNavDuration, 480, 580);
+        Assert.InRange(MotionProfile.SplashBodyDelay + MotionProfile.SplashBodyDuration, 520, 620);
+        Assert.InRange(MotionProfile.SplashWatchdogMs, 1000, 1600);
+        Assert.InRange(MotionProfile.SplashInterruptIconFadeMs, 60, 140);
+        Assert.InRange(MotionProfile.SplashInterruptSettleMs, 90, 200);
 
         // Android OmniOptionMenu 与标杆控件确认参数
         Assert.Equal(350, MotionProfile.MenuOpenDuration);
@@ -91,8 +97,8 @@ public sealed class MotionProfileTests
         Assert.Equal(220, MotionProfile.DeleteHoverDuration);
         Assert.Equal(25.0f, MotionProfile.DeleteHoverLidAngle);
         Assert.InRange(MotionProfile.DeleteActionLidAngle, 38.0f, 45.0f);
-        Assert.InRange(MotionProfile.CardExpandDuration, 180, 280);
-        Assert.InRange(MotionProfile.CardCollapseDuration, 140, 230);
+        Assert.InRange(MotionProfile.CardExpandDuration, 220, 300);
+        Assert.InRange(MotionProfile.CardCollapseDuration, 180, 260);
         Assert.Equal(240, MotionProfile.ToggleSwitchDuration);
         Assert.Equal(240, MotionProfile.CheckBoxDuration);
         Assert.Equal(420, MotionProfile.RefreshIconDuration);

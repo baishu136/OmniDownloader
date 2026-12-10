@@ -45,9 +45,7 @@ public static partial class Motion
     private static bool _everAppliedDisabledFeedback;
     private static int _targetAddsSincePrune;
     private static int _auxAddsSincePrune;
-    private static readonly ConditionalWeakTable<UIElement, PressScaleState> PressScaleTargets = new();
-    private static readonly Microsoft.UI.Xaml.Input.PointerEventHandler PressEnteredHandler = OnInteractivePointerEntered;
-    private static readonly Microsoft.UI.Xaml.Input.PointerEventHandler PressExitHandler = OnInteractivePointerExited;
+    private static readonly ConditionalWeakTable<UIElement, object> PressScaleTargets = new();
     private static readonly Microsoft.UI.Xaml.Input.PointerEventHandler PressPressedHandler = OnInteractivePointerPressed;
     private static readonly Microsoft.UI.Xaml.Input.PointerEventHandler PressReleasedHandler = OnInteractivePointerReleased;
     private static readonly RoutedEventHandler PressUnloadedHandler = OnInteractiveUnloaded;
@@ -524,13 +522,12 @@ public static partial class Motion
     private static void AttachPressFeedback(UIElement element)
     {
         if (PressScaleTargets.TryGetValue(element, out _)) return;
-        PressScaleTargets.Add(element, new PressScaleState());
-        element.AddHandler(UIElement.PointerEnteredEvent, PressEnteredHandler, true);
-        element.AddHandler(UIElement.PointerExitedEvent, PressExitHandler, true);
+        PressScaleTargets.Add(element, new object());
         element.AddHandler(UIElement.PointerPressedEvent, PressPressedHandler, true);
         element.AddHandler(UIElement.PointerReleasedEvent, PressReleasedHandler, true);
         element.AddHandler(UIElement.PointerCanceledEvent, PressReleasedHandler, true);
         element.AddHandler(UIElement.PointerCaptureLostEvent, PressReleasedHandler, true);
+        element.AddHandler(UIElement.PointerExitedEvent, PressReleasedHandler, true);
         if (element is FrameworkElement fe) fe.Unloaded += PressUnloadedHandler;
         if (element is Control ctrl) ctrl.IsEnabledChanged += PressEnabledChangedHandler;
     }
@@ -538,12 +535,11 @@ public static partial class Motion
     private static void DetachPressFeedback(UIElement element)
     {
         if (!PressScaleTargets.Remove(element)) return;
-        element.RemoveHandler(UIElement.PointerEnteredEvent, PressEnteredHandler);
-        element.RemoveHandler(UIElement.PointerExitedEvent, PressExitHandler);
         element.RemoveHandler(UIElement.PointerPressedEvent, PressPressedHandler);
         element.RemoveHandler(UIElement.PointerReleasedEvent, PressReleasedHandler);
         element.RemoveHandler(UIElement.PointerCanceledEvent, PressReleasedHandler);
         element.RemoveHandler(UIElement.PointerCaptureLostEvent, PressReleasedHandler);
+        element.RemoveHandler(UIElement.PointerExitedEvent, PressReleasedHandler);
         if (element is FrameworkElement fe) fe.Unloaded -= PressUnloadedHandler;
         if (element is Control ctrl) ctrl.IsEnabledChanged -= PressEnabledChangedHandler;
         ResetPressScaleImmediate(element);
@@ -559,27 +555,8 @@ public static partial class Motion
         if (sender is UIElement el && e.NewValue is false) ResetPressScaleImmediate(el);
     }
 
-    private sealed class PressScaleState
-    {
-        public bool Hovered;
-        public bool Pressed;
-        public UIElement? VisualTarget;
-    }
-
     private static void ResetPressScaleImmediate(UIElement element)
     {
-        ResetPressScaleVisual(element);
-        if (PressScaleTargets.TryGetValue(element, out var state))
-        {
-            state.Hovered = false;
-            state.Pressed = false;
-            ResetPressScaleVisual(state.VisualTarget);
-        }
-    }
-
-    private static void ResetPressScaleVisual(UIElement? element)
-    {
-        if (element is null) return;
         try
         {
             var visual = ElementCompositionPreview.GetElementVisual(element);
@@ -589,106 +566,41 @@ public static partial class Motion
         catch { }
     }
 
-    /// <summary>视觉缩放目标是模板内的 PressVisual 层，按钮根布局与命中体积保持 100% 不变。</summary>
-    private static UIElement ResolvePressVisual(UIElement owner, PressScaleState state)
-    {
-        if (state.VisualTarget is FrameworkElement cached && cached.IsLoaded) return cached;
-        var found = FindDescendantByName(owner, "PressVisual") ?? owner;
-        state.VisualTarget = found;
-        return found;
-    }
-
-    private static void OnInteractivePointerEntered(object sender, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e)
-    {
-        if (sender is not UIElement element) return;
-        if (element is Control { IsEnabled: false }) return;
-        if (element is DependencyObject d && GetSemanticControl(d)) return;
-        if (!PressScaleTargets.TryGetValue(element, out var state)) return;
-        state.Hovered = true;
-        AnimatePressVisual(element, state, clicked: false);
-    }
-
-    private static void OnInteractivePointerExited(object sender, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e)
-    {
-        if (sender is not UIElement element) return;
-        if (!PressScaleTargets.TryGetValue(element, out var state)) return;
-        state.Hovered = false;
-        state.Pressed = false;
-        AnimatePressVisual(element, state, clicked: false);
-    }
-
     private static void OnInteractivePointerPressed(object sender, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e)
     {
         if (sender is Control { IsEnabled: false }) return;
         if (sender is DependencyObject d && GetSemanticControl(d)) return;
-        if (sender is UIElement el && PressScaleTargets.TryGetValue(el, out var state)) state.Pressed = true;
+        if (sender is UIElement el) AnimatePressScale(el, pressed: true);
     }
 
     private static void OnInteractivePointerReleased(object sender, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e)
     {
-        if (sender is not UIElement element) return;
-        if (element is DependencyObject d && GetSemanticControl(d)) return;
-        if (!PressScaleTargets.TryGetValue(element, out var state)) return;
-        var clicked = state.Pressed;
-        state.Pressed = false;
-        if (!clicked) return;
-        // 指针释放确认点击：先柔和过冲到 1.04，再按当前悬浮状态收敛回稳态
-        AnimatePressVisual(element, state, clicked: true);
+        if (sender is UIElement el) AnimatePressScale(el, pressed: false);
     }
 
-    /// <summary>
-    /// 三态速度曲线（全部合成层、可用 this.StartingValue 随时打断）：
-    /// 悬浮 0.90 / 160ms，移开 1.0 / 190ms，点击过冲 1.04 / 220ms 后收敛到 0.90 或 1.0。
-    /// </summary>
-    private static void AnimatePressVisual(UIElement owner, PressScaleState state, bool clicked)
+    private static void AnimatePressScale(UIElement element, bool pressed)
     {
         try
         {
-            var target = ResolvePressVisual(owner, state);
-            if (target is not FrameworkElement fe || !fe.IsLoaded) return;
-            var visual = ElementCompositionPreview.GetElementVisual(target);
-            if (!Enabled || QualityLevel == MotionQualityLevel.Off)
+            if (element is FrameworkElement { IsLoaded: false }) return;
+            var visual = ElementCompositionPreview.GetElementVisual(element);
+            var targetScale = pressed ? new Vector3(0.976f, 0.976f, 1f) : Vector3.One;
+            if (!Enabled)
             {
                 visual.StopAnimation("Scale");
                 visual.Scale = Vector3.One;
                 return;
             }
-
-            var width = fe.ActualWidth > 0 ? fe.ActualWidth : (owner as FrameworkElement)?.ActualWidth ?? 0;
-            var height = fe.ActualHeight > 0 ? fe.ActualHeight : (owner as FrameworkElement)?.ActualHeight ?? 0;
-            if (width > 0 && height > 0)
+            if (element is FrameworkElement fe && fe.ActualWidth > 0 && fe.ActualHeight > 0)
             {
-                visual.CenterPoint = new Vector3((float)(width * 0.5), (float)(height * 0.5), 0f);
+                visual.CenterPoint = new Vector3((float)(fe.ActualWidth * 0.5), (float)(fe.ActualHeight * 0.5), 0f);
             }
-
-            var rest = state.Hovered ? MotionProfile.ButtonHoverScale : 1.0f;
-            var compositor = visual.Compositor;
-
-            if (!clicked)
-            {
-                var hoverDuration = state.Hovered ? MotionProfile.ButtonHoverInDuration : MotionProfile.ButtonHoverOutDuration;
-                using var hover = compositor.CreateVector3KeyFrameAnimation();
-                hover.InsertExpressionKeyFrame(0f, "this.StartingValue");
-                hover.InsertKeyFrame(1f, new Vector3(rest, rest, 1f), CreateBezierEase(compositor, MotionProfile.PageHandoverEnterCurve));
-                hover.Duration = TimeSpan.FromMilliseconds(hoverDuration);
-                hover.StopBehavior = AnimationStopBehavior.SetToFinalValue;
-                visual.StartAnimation("Scale", hover);
-                return;
-            }
-
-            using var bounce = compositor.CreateVector3KeyFrameAnimation();
-            bounce.InsertExpressionKeyFrame(0f, "this.StartingValue");
-            bounce.InsertKeyFrame(
-                0.45f,
-                new Vector3(MotionProfile.ButtonClickPeakScale, MotionProfile.ButtonClickPeakScale, 1f),
-                CreateBezierEase(compositor, MotionProfile.MenuOpenCurve));
-            bounce.InsertKeyFrame(
-                1f,
-                new Vector3(rest, rest, 1f),
-                CreateBezierEase(compositor, MotionProfile.NaturalExitCurve));
-            bounce.Duration = TimeSpan.FromMilliseconds(MotionProfile.ButtonClickBounceDuration);
-            bounce.StopBehavior = AnimationStopBehavior.SetToFinalValue;
-            visual.StartAnimation("Scale", bounce);
+            using var anim = visual.Compositor.CreateVector3KeyFrameAnimation();
+            anim.InsertExpressionKeyFrame(0, "this.StartingValue");
+            anim.InsertKeyFrame(1, targetScale, Ease(visual.Compositor));
+            anim.Duration = TimeSpan.FromMilliseconds(pressed ? MotionProfile.Feedback : MotionProfile.PressRelease);
+            anim.StopBehavior = AnimationStopBehavior.SetToFinalValue;
+            visual.StartAnimation("Scale", anim);
         }
         catch { }
     }
@@ -2169,13 +2081,24 @@ public static partial class Motion
         limits.Popup.VerticalOffset = limits.VerticalOffset;
     }
 
-    private static DropdownOrigin PlacePopupOutsideAnchor(FrameworkElement surface, FrameworkElement? trigger)
+    private static DropdownOrigin PlacePopupOutsideAnchor(FrameworkElement surface, FrameworkElement? trigger, bool normalizeTranslation = true)
     {
         if (trigger?.IsLoaded != true || surface.XamlRoot is not { Content: { } rootVisual } root) return default;
         var popup = FindOwningPopup(surface);
         if (popup is null) return default;
         try
         {
+            if (normalizeTranslation)
+            {
+                // 合成位移不参与 XAML TransformToVisual，先归零再量测，保证偏移量不会被重复累加
+                try
+                {
+                    var visual = ElementCompositionPreview.GetElementVisual(surface);
+                    visual.StopAnimation("Translation");
+                    visual.Properties.InsertVector3("Translation", Vector3.Zero);
+                }
+                catch { }
+            }
             var anchor = trigger.TransformToVisual(rootVisual).TransformBounds(new Rect(0, 0, trigger.ActualWidth, trigger.ActualHeight));
             var current = surface.TransformToVisual(rootVisual).TransformPoint(new Point(0, 0));
             var viewport = PopupViewport(root);
@@ -2473,6 +2396,9 @@ public static partial class Motion
             private bool _placeholderHiddenByFallback;
             private bool _waitingSize;
             private int _layoutRetries;
+            private int _queuedNormalGen = -1;
+            private bool _overlapGuardAttached;
+            private bool _overlapGuardBusy;
             private Microsoft.UI.Dispatching.DispatcherQueueTimer? _visibilityWatchdog;
 
             private static bool Animated => Enabled && QualityLevel != MotionQualityLevel.Off;
@@ -2498,6 +2424,8 @@ public static partial class Motion
                 combo.SelectionChanged -= OnSelectionChanged;
                 combo.Unloaded -= OnUnloaded;
                 DetachPopupSizeWait();
+                DetachOverlapGuard();
+                _queuedNormalGen = -1;
                 _popupAux?.Settle();
                 _glyphAux?.Settle();
                 HideOpenSelectionFallback();
@@ -2510,6 +2438,8 @@ public static partial class Motion
                 _layoutRetries = 0;
                 StopWatchdog();
                 DetachPopupSizeWait();
+                DetachOverlapGuard();
+                _queuedNormalGen = -1;
                 _popupAux?.Settle();
                 _glyphAux?.Settle();
                 HideOpenSelectionFallback();
@@ -2632,7 +2562,27 @@ public static partial class Motion
                 if (!_waitingSize || !combo.IsDropDownOpen) return;
                 if (e.NewSize.Height < 1 || e.NewSize.Width < 1) return;
                 DetachPopupSizeWait();
-                PlayPopupOpen(_openGen);
+                // 首帧排版完成后再等一个 Normal 优先级 tick，确保原生 ComboBox 的 ArrangePopup 已经落位
+                QueueNormalPlacement(_openGen);
+            }
+
+            /// <summary>原生排版本就是异步的：拿到有效尺寸后再延后一个 Normal tick 定位，避免被原生重新摆回正中。</summary>
+            private void QueueNormalPlacement(int gen)
+            {
+                if (_queuedNormalGen == gen) return;
+                _queuedNormalGen = gen;
+                if (combo.DispatcherQueue?.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Normal, () =>
+                {
+                    if (_queuedNormalGen != gen) return;
+                    _queuedNormalGen = -1;
+                    if (!_attached || gen != _openGen || !combo.IsDropDownOpen) return;
+                    DetachPopupSizeWait();
+                    PlayPopupOpen(gen, arrangeSettled: true);
+                }) != true)
+                {
+                    _queuedNormalGen = -1;
+                    _popupAux?.Settle();
+                }
             }
 
             private void BeginPopupSizeWait(int gen)
@@ -2650,13 +2600,20 @@ public static partial class Motion
             /// 定位与揭示：一旦拿到有效尺寸就先 PlacePopupOutsideAnchor 摆到锚点外侧，再一次性启动展开动画。
             /// 全程不经过 DispatcherQueuePriority.Low 多帧排队，杜绝“先显影后瞬移”。
             /// </summary>
-            private void PlayPopupOpen(int gen)
+            private void PlayPopupOpen(int gen, bool arrangeSettled = false)
             {
                 if (gen != _openGen || _popupBorder is null || _popupAux is null) return;
                 if (!combo.IsDropDownOpen) { StopWatchdog(); _popupAux.Settle(); return; }
                 if (_popupBorder.ActualWidth < 1 || _popupBorder.ActualHeight < 1)
                 {
                     BeginPopupSizeWait(gen);
+                    return;
+                }
+                if (!arrangeSettled)
+                {
+                    // 弹窗仍处于 Opacity = 0，等原生 ArrangePopup 收尾后再一次性定位 + 揭示
+                    QueueNormalPlacement(gen);
+                    ArmVisibilityWatchdog(gen, PopupBlurPolicy.VisibilityWatchdogMs);
                     return;
                 }
                 WindowMaterialPalette.ApplyPopupSurface(_popupBorder, combo);
@@ -2667,6 +2624,7 @@ public static partial class Motion
                     BeginPopupSizeWait(gen);
                     return;
                 }
+                AttachOverlapGuard();
                 if (!Animated)
                 {
                     _popupAux.Settle();
@@ -2677,12 +2635,55 @@ public static partial class Motion
                 ArmVisibilityWatchdog(gen, revealDur + 180);
             }
 
+            /// <summary>
+            /// 原生 ComboBox 偶尔会在后续排版中把弹窗拉回锚点正中：展开期间持续监听 LayoutUpdated，
+            /// 一旦检测到与母选项重叠就立刻重新摆到外侧，绝不遮挡按钮本身。
+            /// </summary>
+            private void AttachOverlapGuard()
+            {
+                if (_popupBorder is null || _overlapGuardAttached) return;
+                _overlapGuardAttached = true;
+                _popupBorder.LayoutUpdated += OnPopupLayoutUpdated;
+            }
+
+            private void DetachOverlapGuard()
+            {
+                if (_popupBorder is null || !_overlapGuardAttached) return;
+                _overlapGuardAttached = false;
+                _popupBorder.LayoutUpdated -= OnPopupLayoutUpdated;
+            }
+
+            private void OnPopupLayoutUpdated(object? sender, object e)
+            {
+                if (_overlapGuardBusy || _popupBorder is null || !combo.IsDropDownOpen) return;
+                if (!PopupOverlapsAnchor(_popupBorder, combo)) return;
+                _overlapGuardBusy = true;
+                try { PlacePopupOutsideAnchor(_popupBorder, combo); }
+                catch { }
+                finally { _overlapGuardBusy = false; }
+            }
+
+            private static bool PopupOverlapsAnchor(FrameworkElement surface, FrameworkElement trigger)
+            {
+                try
+                {
+                    if (trigger.IsLoaded != true || surface.XamlRoot?.Content is not FrameworkElement root) return false;
+                    var anchor = trigger.TransformToVisual(root).TransformBounds(new Rect(0, 0, trigger.ActualWidth, trigger.ActualHeight));
+                    var popup = surface.TransformToVisual(root).TransformBounds(new Rect(0, 0, surface.ActualWidth, surface.ActualHeight));
+                    var overlap = RectHelper.Intersect(anchor, popup);
+                    return overlap.Width > 4 && overlap.Height > 4;
+                }
+                catch { return false; }
+            }
+
             private void OnDropDownClosed(object? sender, object e)
             {
                 _openGen++;
                 _layoutRetries = 0;
                 StopWatchdog();
                 DetachPopupSizeWait();
+                DetachOverlapGuard();
+                _queuedNormalGen = -1;
                 EnsureParts();
                 HideOpenSelectionFallback();
                 _popupAux?.Settle();

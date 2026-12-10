@@ -70,13 +70,19 @@ public static class MotionProfile
     public const int SplashEntry = 160;
     public const int SplashTravel = 280;
     public const int Startup = 220;
-    // Cold launch: actual window silhouette grows first; the major regions
-    // arrive during its last 100ms and settle without a logo hand-off.
-    public const int WindowEntranceDuration = 360;
-    public const int WindowEntranceRegionOverlap = 100;
-    public const int WindowEntranceRegionDuration = 220;
-    public const int WindowEntranceRegionDelay = WindowEntranceDuration - WindowEntranceRegionOverlap;
-    public const float WindowEntranceInitialScale = 0.72f;
+    // 开屏「通透玻璃 · 呼吸舒展」纯 GPU 编排（0-220 / 190-430 / 240-580ms 三段交叠）
+    public const int SplashIconInDuration = 220;
+    public const int SplashIconOutDelay = 190;
+    public const int SplashIconOutDuration = 200;
+    public const int SplashTitleDelay = 190;
+    public const int SplashTitleDuration = 300;
+    public const int SplashNavDelay = 190;
+    public const int SplashNavDuration = 350;
+    public const int SplashBodyDelay = 240;
+    public const int SplashBodyDuration = 340;
+    public const int SplashInterruptIconFadeMs = 90;
+    public const int SplashInterruptSettleMs = 130;
+    public const int SplashWatchdogMs = 1200;
     public const float EntryDistance = 12;
 
     /// <summary>材质和微状态的通用限幅；窗口与关联编排使用各自的时间预算。</summary>
@@ -117,10 +123,10 @@ public static class MotionProfile
     public const int HorizontalPillSlideDuration = 200;
 
     // === Living Motion 卡片可展开明细区参数（平滑布局高度 + 裁剪揭示 + 连续打断反向） ===
-    public const int CardExpandDuration = 220;
-    public const int CardExpandDurationLight = 140;
-    public const int CardCollapseDuration = 190;
-    public const int CardCollapseDurationLight = 130;
+    public const int CardExpandDuration = 260;
+    public const int CardExpandDurationLight = 180;
+    public const int CardCollapseDuration = 220;
+    public const int CardCollapseDurationLight = 150;
     public const float CardExpandShiftDip = 8.0f;
 
     // === Living Motion 工作区切页「景深压入 × 顺势接管」(Fluent Depth Handover) ===
@@ -170,6 +176,12 @@ public static class MotionProfile
     public const int InputDecorativeCaretDuration = 220;
     public const float InputHoverHaloRadiusDip = 68.0f; // 建议 48~72 DIP 之间取柔和无边界光学半径
     public const float InputCaretJumpOffsetDip = 10.0f;  // 从下方 8~12 DIP 处跃出
+
+    // 单卡删除：卡片正中心向下缩小消失 + 残存卡片错峰下落补位
+    public const int DeleteCardExitDuration = 260;
+    public const int DeleteCardExitDurationLight = 180;
+    public const int DeleteReflowDelay = 160;
+    public const int DeleteReflowDuration = 280;
 
     public const int DeleteHoverDuration = 220;
     public const float DeleteHoverLidAngle = 25.0f;

@@ -1,6 +1,7 @@
 using System.Numerics;
 using System.Runtime.CompilerServices;
 using Microsoft.UI.Composition;
+using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Hosting;
@@ -16,9 +17,9 @@ public static partial class Motion
 
     /// <summary>
     /// 可展开明细卡片区域驱动（FLIP + 全 GPU 合成）：
-    /// 展开时一次性完成布局（不再逐帧改 MaxHeight），随后由合成层裁剪揭示 + 透明度/位移接管，
-    /// 并同步让下方兄弟项从「已下移」位置平滑回到原位；收起时先保持布局高度，动画结束后才真正折叠。
-    /// 任意进度都可反向打断，裁剪/位移/透明度均以 this.StartingValue 从实时帧接续。
+    /// 展开时先让容器进入布局（不阻塞式 UpdateLayout），在 LayoutUpdated（渲染前）拿到真实高度后，
+    /// 用 GPU InsetClip 底边内缩 + Opacity + 轻位移一次性揭示；同时为下方卡片写入 -H 补偿并动画回 0，
+    /// 外层 ItemsRepeater 通过 FLIP 记录/回放可见卡片位置消除瞬移。任意进度可反向打断。
     /// </summary>
     internal static void AnimateExpandedContainer(UIElement element, bool expanded)
         => ExpandStates.GetValue(element, static el => new ExpandMotionState(el)).SetExpanded(expanded);
@@ -40,6 +41,7 @@ public static partial class Motion
     {
         private const int MaxShiftTargets = 64;
         private const int MaxShiftDepth = 6;
+        private const int FallbackStartTickMs = 48;
 
         private readonly UIElement _element;
         private readonly FrameworkElement? _fe;
@@ -47,12 +49,18 @@ public static partial class Motion
         private readonly List<UIElement> _shiftElements = new();
         private readonly List<Visual> _shiftVisuals = new();
 
-        private CompositionRoundedRectangleGeometry? _clipGeometry;
-        private CompositionGeometricClip? _clip;
+        private InsetClip? _clip;
         private CompositionScopedBatch? _batch;
         private TypedEventHandler<object, CompositionBatchCompletedEventArgs>? _completion;
+        private Dictionary<object, double> _beforeTopY = new(ReferenceEqualityComparer.Instance);
+        private ItemsRepeater? _outerRepeater;
+        private DispatcherQueueTimer? _fallbackTimer;
         private bool _targetExpanded;
         private bool _animating;
+        private bool _pendingStart;
+        private bool _pendingExpand;
+        private bool _pendingLight;
+        private bool _layoutHooked;
         private long _gen;
 
         public bool IsAnimating => _animating;
@@ -77,8 +85,9 @@ public static partial class Motion
 
             if (Targets.TryGetValue(_element, out var oldTarget)) oldTarget.SetImmediateVisibility(expanded);
 
-            if (expanded) BeginExpand(QualityLevel == MotionQualityLevel.Light);
-            else BeginCollapse(QualityLevel == MotionQualityLevel.Light);
+            var isLight = QualityLevel == MotionQualityLevel.Light;
+            if (expanded) BeginExpand(isLight);
+            else BeginCollapse(isLight);
         }
 
         public void SettleImmediate() => SetImmediate(_targetExpanded);
@@ -88,6 +97,7 @@ public static partial class Motion
             _targetExpanded = visible;
             _gen++;
             _animating = false;
+            CancelPending();
             CancelBatch();
             ResetShiftVisuals();
 
@@ -103,6 +113,7 @@ public static partial class Motion
                 _visual.StopAnimation("Opacity");
                 _visual.StopAnimation("Translation");
                 _visual.StopAnimation("Scale");
+                if (_clip is not null) { _clip.StopAnimation("BottomInset"); _clip.BottomInset = 0f; }
                 _visual.Clip = null;
                 _visual.Opacity = visible ? 1f : 0f;
                 _visual.Properties.InsertVector3("Translation", Vector3.Zero);
@@ -114,49 +125,28 @@ public static partial class Motion
         private void BeginExpand(bool isLight)
         {
             var wasVisible = _element.Visibility == Visibility.Visible;
-            if (!wasVisible && _animating) wasVisible = true;
             if (!_animating && wasVisible && _fe!.ActualHeight > 0.5)
             {
-                // 已处于完整展开态：只做可读态归位，不重新揭示
+                // 已处于完整展开态：只做可读态归位
                 _visual.Clip = null;
                 return;
             }
 
+            CancelPending();
+            _beforeTopY = CaptureOuterTopY();
+            _outerRepeater = FindOuterRepeater();
+
             _fe!.ClearValue(FrameworkElement.MaxHeightProperty);
             if (!wasVisible) _element.Visibility = Visibility.Visible;
-            // 唯一一次布局：此后高度完全由合成层裁剪/位移负责，不再逐帧触发 Measure/Arrange
-            try { _fe.UpdateLayout(); } catch { }
 
-            var height = _fe.ActualHeight;
-            if (height < 1)
-            {
-                SetImmediate(true);
-                return;
-            }
+            // 布局尚未落定前先完全裁掉并置透明，防止露出半排版的中间态
+            var height = _fe.ActualHeight > 0.5 ? _fe.ActualHeight : 0.0;
+            PrepareHiddenState(height);
 
-            var width = Math.Max(1.0, _fe.ActualWidth > 4 ? _fe.ActualWidth : ResolveAvailableWidth());
-            var geometry = EnsureClipGeometry();
-            if (!_animating)
-            {
-                // 规范起点（中途接管时保留实时值，由 this.StartingValue 接续）
-                try
-                {
-                    _visual.StopAnimation("Opacity");
-                    _visual.StopAnimation("Translation");
-                    _visual.StopAnimation("Scale");
-                }
-                catch { }
-                _visual.Opacity = 0f;
-                _visual.Scale = Vector3.One;
-                _visual.Properties.InsertVector3("Translation", new Vector3(0f, -MotionProfile.CardExpandShiftDip, 0f));
-                geometry.Size = new Vector2((float)width, 0f);
-            }
-
-            CollectShiftTargets();
-            ApplyExpandShiftCompensation(height);
-
-            var durationMs = isLight ? MotionProfile.CardExpandDurationLight : MotionProfile.CardExpandDuration;
-            StartAnimations(expand: true, durationMs, CreateBezierEase(_visual.Compositor, MotionProfile.EnterCurve), width, height);
+            _pendingStart = true;
+            _pendingExpand = true;
+            _pendingLight = isLight;
+            HookLayoutStart();
         }
 
         private void BeginCollapse(bool isLight)
@@ -167,6 +157,7 @@ public static partial class Motion
                 return;
             }
 
+            CancelPending();
             var height = _fe!.ActualHeight;
             if (height < 1)
             {
@@ -174,11 +165,12 @@ public static partial class Motion
                 return;
             }
 
-            var width = Math.Max(1.0, _fe.ActualWidth > 4 ? _fe.ActualWidth : ResolveAvailableWidth());
-            var geometry = EnsureClipGeometry();
+            var width = Math.Max(1.0, ResolveAvailableWidth());
+            var clip = EnsureClip();
+            _visual.Clip = clip;
+
             if (!_animating)
             {
-                // 从完整可读态开始收起
                 try
                 {
                     _visual.StopAnimation("Opacity");
@@ -189,27 +181,152 @@ public static partial class Motion
                 _visual.Opacity = 1f;
                 _visual.Scale = Vector3.One;
                 _visual.Properties.InsertVector3("Translation", Vector3.Zero);
-                geometry.Size = new Vector2((float)width, (float)height);
+                clip.BottomInset = 0f;
             }
 
+            _beforeTopY = CaptureOuterTopY();
+            _outerRepeater = FindOuterRepeater();
             CollectShiftTargets();
 
             var durationMs = isLight ? MotionProfile.CardCollapseDurationLight : MotionProfile.CardCollapseDuration;
             StartAnimations(expand: false, durationMs, CreateBezierEase(_visual.Compositor, MotionProfile.NaturalExitCurve), width, height);
         }
 
-        /// <summary>准备（并复用）圆角几何裁剪对象，返回几何体供 GPU 动画驱动 Size。</summary>
-        private CompositionRoundedRectangleGeometry EnsureClipGeometry()
+        /// <summary>展开前置：等待布局自然完成后（LayoutUpdated 或一次 Normal tick）再启动动画。</summary>
+        private void HookLayoutStart()
         {
-            if (_clipGeometry is null || _clip is null)
+            if (_layoutHooked || _fe is null) return;
+            _layoutHooked = true;
+            _fe.LayoutUpdated += OnPendingLayoutUpdated;
+
+            _fallbackTimer ??= _fe.DispatcherQueue?.CreateTimer();
+            if (_fallbackTimer is not null)
             {
-                var compositor = _visual.Compositor;
-                _clipGeometry = compositor.CreateRoundedRectangleGeometry();
-                _clipGeometry.CornerRadius = Vector2.Zero;
-                _clip = compositor.CreateGeometricClip(_clipGeometry);
+                _fallbackTimer.Stop();
+                _fallbackTimer.IsRepeating = false;
+                _fallbackTimer.Interval = TimeSpan.FromMilliseconds(FallbackStartTickMs);
+                _fallbackTimer.Tick -= OnFallbackTick;
+                _fallbackTimer.Tick += OnFallbackTick;
+                _fallbackTimer.Start();
             }
-            _visual.Clip = _clip;
-            return _clipGeometry;
+        }
+
+        private void OnPendingLayoutUpdated(object? sender, object e)
+        {
+            if (!_pendingStart) return;
+            if (_fe is null || _fe.ActualHeight < 1) return;
+            UnhookLayoutStart();
+            StartPendingExpand();
+        }
+
+        private void OnFallbackTick(DispatcherQueueTimer sender, object args)
+        {
+            sender.Stop();
+            if (!_pendingStart) return;
+            UnhookLayoutStart();
+            StartPendingExpand();
+        }
+
+        private void UnhookLayoutStart()
+        {
+            if (_layoutHooked && _fe is not null) _fe.LayoutUpdated -= OnPendingLayoutUpdated;
+            _layoutHooked = false;
+            try { _fallbackTimer?.Stop(); } catch { }
+        }
+
+        private void CancelPending()
+        {
+            _pendingStart = false;
+            UnhookLayoutStart();
+        }
+
+        private void StartPendingExpand()
+        {
+            if (!_pendingStart || !_pendingExpand || _fe is null) return;
+            _pendingStart = false;
+            if (_element.Visibility != Visibility.Visible) return;
+
+            var height = _fe.ActualHeight;
+            if (height < 1)
+            {
+                SetImmediate(true);
+                return;
+            }
+
+            var width = Math.Max(1.0, ResolveAvailableWidth());
+            var clip = EnsureClip();
+            _visual.Clip = clip;
+            // 布局已经把这批卡片推到位：渲染前补偿回去，再一次性动画舒展
+            CollectShiftTargets();
+            ApplyExpandShiftCompensation(height);
+            AnimateOuterReflow(_pendingLight ? MotionProfile.CardExpandDurationLight : MotionProfile.CardExpandDuration);
+
+            var durationMs = _pendingLight ? MotionProfile.CardExpandDurationLight : MotionProfile.CardExpandDuration;
+            StartAnimations(expand: true, durationMs, CreateBezierEase(_visual.Compositor, MotionProfile.EnterCurve), width, height);
+            _pendingExpand = false;
+        }
+
+        private void PrepareHiddenState(double height)
+        {
+            var clip = EnsureClip();
+            _visual.Clip = clip;
+            try
+            {
+                _visual.StopAnimation("Opacity");
+                _visual.StopAnimation("Translation");
+                _visual.StopAnimation("Scale");
+            }
+            catch { }
+            _visual.Opacity = 0f;
+            _visual.Scale = Vector3.One;
+            _visual.Properties.InsertVector3("Translation", new Vector3(0f, -MotionProfile.CardExpandShiftDip, 0f));
+            clip.StopAnimation("BottomInset");
+            clip.BottomInset = (float)Math.Max(1.0, height > 0.5 ? height : 4096.0);
+        }
+
+        private InsetClip EnsureClip()
+        {
+            if (_clip is not null) return _clip;
+            _clip = _visual.Compositor.CreateInsetClip();
+            _clip.LeftInset = 0f;
+            _clip.RightInset = 0f;
+            _clip.TopInset = 0f;
+            _clip.BottomInset = 0f;
+            return _clip;
+        }
+
+        private ItemsRepeater? FindOuterRepeater()
+        {
+            DependencyObject? node = _element;
+            for (var depth = 0; depth < 12 && node is not null; depth++)
+            {
+                if (node is ItemsRepeater repeater) return repeater;
+                DependencyObject? parent;
+                try { parent = VisualTreeHelper.GetParent(node); }
+                catch { parent = null; }
+                parent ??= (node as FrameworkElement)?.Parent;
+                node = parent;
+            }
+            return null;
+        }
+
+        private Dictionary<object, double> CaptureOuterTopY()
+        {
+            var repeater = _outerRepeater ?? FindOuterRepeater();
+            return repeater is null ? new Dictionary<object, double>(ReferenceEqualityComparer.Instance)
+                                    : LinkedMotionCoordinator.CaptureVisibleItemsTopY(repeater, repeater);
+        }
+
+        private void AnimateOuterReflow(int durationMs)
+        {
+            var repeater = _outerRepeater;
+            var before = _beforeTopY;
+            _beforeTopY = new Dictionary<object, double>(ReferenceEqualityComparer.Instance);
+            _outerRepeater = null;
+            if (repeater is not null && before.Count > 0)
+            {
+                LinkedMotionCoordinator.AnimateRepeaterReflow(repeater, repeater, before, 0, durationMs);
+            }
         }
 
         /// <summary>收集会被明细区高度变化推挤的所有可见兄弟项（卡内 + 列表中位于其后的卡片，逐层向上）。</summary>
@@ -255,7 +372,6 @@ public static partial class Motion
             }
         }
 
-        /// <summary>展开瞬间抵消布局一次性下移的距离：同帧写入基值，随后动画从 -H 回到 0，不会渲染出跳变。</summary>
         private void ApplyExpandShiftCompensation(double height)
         {
             var offset = new Vector3(0f, -(float)height, 0f);
@@ -273,7 +389,7 @@ public static partial class Motion
         private void StartAnimations(bool expand, int durationMs, CompositionEasingFunction ease, double width, double height)
         {
             var compositor = _visual.Compositor;
-            var geometry = _clipGeometry!;
+            var clip = _clip ?? EnsureClip();
             var duration = TimeSpan.FromMilliseconds(Math.Max(40, durationMs));
             var gen = ++_gen;
 
@@ -286,28 +402,27 @@ public static partial class Motion
             _animating = true;
             RegisterLivingParticipant(this);
 
-            // 1) 明细区圆角几何裁剪：GPU 逐帧驱动，UI 线程不再改布局
-            using (var size = compositor.CreateVector2KeyFrameAnimation())
+            // 1) GPU InsetClip：展开 height → 0，收起 0 → height（零离屏几何开销）
             {
-                size.InsertExpressionKeyFrame(0f, "this.StartingValue");
-                size.InsertKeyFrame(1f, new Vector2((float)width, expand ? (float)height : 0f), ease);
-                size.Duration = duration;
-                size.StopBehavior = AnimationStopBehavior.SetToFinalValue;
-                geometry.StartAnimation("Size", size);
+                using var inset = compositor.CreateScalarKeyFrameAnimation();
+                inset.InsertExpressionKeyFrame(0f, "this.StartingValue");
+                inset.InsertKeyFrame(1f, expand ? 0f : (float)height, ease);
+                inset.Duration = duration;
+                inset.StopBehavior = AnimationStopBehavior.SetToFinalValue;
+                clip.StartAnimation("BottomInset", inset);
             }
 
-            // 2) 明细区透明度与纵向位移
-            using (var opacity = compositor.CreateScalarKeyFrameAnimation())
+            // 2) 透明度与纵向位移
             {
+                using var opacity = compositor.CreateScalarKeyFrameAnimation();
                 opacity.InsertExpressionKeyFrame(0f, "this.StartingValue");
                 opacity.InsertKeyFrame(1f, expand ? 1f : 0f, ease);
                 opacity.Duration = duration;
                 opacity.StopBehavior = AnimationStopBehavior.SetToFinalValue;
                 _visual.StartAnimation("Opacity", opacity);
             }
-
-            using (var translation = compositor.CreateVector3KeyFrameAnimation())
             {
+                using var translation = compositor.CreateVector3KeyFrameAnimation();
                 translation.InsertExpressionKeyFrame(0f, "this.StartingValue");
                 translation.InsertKeyFrame(
                     1f,
@@ -318,7 +433,7 @@ public static partial class Motion
                 _visual.StartAnimation("Translation", translation);
             }
 
-            // 3) 下方兄弟项让位：展开 -H → 0（滑落归位），收起 0 → -H（同步上提）
+            // 3) 下方兄弟项让位
             var siblingTarget = new Vector3(0f, expand ? 0f : -(float)height, 0f);
             foreach (var visual in _shiftVisuals)
             {
@@ -353,8 +468,9 @@ public static partial class Motion
                 return;
             }
 
-            // 收起完成：布局折叠与位移归零在同一帧完成，视觉位置保持不变（FLIP）
+            // 收起完成：布局折叠与位移归零在同一帧完成（FLIP）
             _element.Visibility = Visibility.Collapsed;
+            var reflowBefore = _beforeTopY;
             try
             {
                 _visual.Clip = null;
@@ -367,6 +483,25 @@ public static partial class Motion
             }
             catch { }
             ResetShiftVisuals();
+            AnimateCollapseReflow(reflowBefore);
+        }
+
+        private void AnimateCollapseReflow(Dictionary<object, double> beforeTopY)
+        {
+            if (beforeTopY.Count == 0) return;
+            var repeater = _outerRepeater;
+            _outerRepeater = null;
+            _beforeTopY = new Dictionary<object, double>(ReferenceEqualityComparer.Instance);
+            if (repeater is null) return;
+            // 收起后卡片整体上移：用同一份快照回放 FLIP，避免瞬移
+            var after = LinkedMotionCoordinator.CaptureVisibleItemsTopY(repeater, repeater);
+            if (after.Count == 0) return;
+            LinkedMotionCoordinator.AnimateRepeaterReflow(
+                repeater,
+                repeater,
+                beforeTopY,
+                MotionProfile.DeleteListReflowDelay,
+                MotionProfile.CardCollapseDuration);
         }
 
         private void ResetShiftVisuals()

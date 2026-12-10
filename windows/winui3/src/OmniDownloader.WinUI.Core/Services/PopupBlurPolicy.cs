@@ -15,6 +15,12 @@ public sealed record PopupBlurSpec(
 
 public static class PopupBlurPolicy
 {
+    // 原生 AcrylicBrush 参数：在窗口内弹窗上采样真实背后内容，形成肉眼可见的磨砂高斯模糊
+    public const double AcrylicDarkTintOpacity = 0.60;
+    public const double AcrylicDarkLuminosityOpacity = 0.72;
+    public const double AcrylicLightTintOpacity = 0.64;
+    public const double AcrylicLightLuminosityOpacity = 0.76;
+
     public const int MaxLayoutRetries = 2;
     public const int VisibilityWatchdogMs = 240;
     public const int RevealDurationMs = 205;
