@@ -35,6 +35,17 @@
             locui:Localized.Header="接入入口或路径（可选）"
             locui:Localized.PlaceholderText="例如：http://127.0.0.1:6800 或 C:\tools\plugin.exe" />
 
+        <StackPanel Orientation="Horizontal" Spacing="8">
+            <Button x:Name="BrowseLocalBtn" locui:Localized.Content="浏览本地文件..." Click="BrowseLocalBtn_Click" />
+            <TextBlock
+                x:Name="PickedFileText"
+                VerticalAlignment="Center"
+                Style="{StaticResource CaptionTextBlockStyle}"
+                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                TextTrimming="CharacterEllipsis"
+                MaxWidth="320" />
+        </StackPanel>
+
         <InfoBar x:Name="ErrorBar" IsOpen="False" IsClosable="False" Severity="Error" />
     </StackPanel>
 </ContentDialog>

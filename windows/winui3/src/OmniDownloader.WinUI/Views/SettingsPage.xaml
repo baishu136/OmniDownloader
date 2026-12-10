@@ -788,7 +788,26 @@
                                         TextWrapping="WrapWholeWords" />
                                 </StackPanel>
                                 <controls:WrapPanel Grid.Column="1" HorizontalSpacing="8" VerticalSpacing="6" VerticalAlignment="Center">
-                                    <Button locui:Localized.Content="添加自定义组件" Command="{x:Bind Vm.RequestAddCustomComponentCommand}" />
+                                    <Button x:Name="AddComponentBtn">
+                                        <Button.Flyout>
+                                            <MenuFlyout ShouldConstrainToRootBounds="True" Placement="BottomEdgeAlignedRight">
+                                                <MenuFlyoutItem locui:Localized.Content="在线获取" Click="OpenMarketplace_Click">
+                                                    <MenuFlyoutItem.Icon>
+                                                        <FontIcon Glyph="&#xE719;" />
+                                                    </MenuFlyoutItem.Icon>
+                                                </MenuFlyoutItem>
+                                                <MenuFlyoutItem locui:Localized.Content="添加本地组件" Click="OpenAddLocalComponent_Click">
+                                                    <MenuFlyoutItem.Icon>
+                                                        <FontIcon Glyph="&#xE8B7;" />
+                                                    </MenuFlyoutItem.Icon>
+                                                </MenuFlyoutItem>
+                                            </MenuFlyout>
+                                        </Button.Flyout>
+                                        <StackPanel Orientation="Horizontal" Spacing="6">
+                                            <FontIcon Glyph="&#xE710;" FontSize="12" />
+                                            <TextBlock locui:Localized.Text="添加组件" />
+                                        </StackPanel>
+                                    </Button>
                                     <Button locui:Localized.Content="刷新探测" Command="{x:Bind Vm.CheckEngineDiagnosticsCommand}" />
                                 </controls:WrapPanel>
                             </Grid>

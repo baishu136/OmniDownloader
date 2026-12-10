@@ -1,0 +1,463 @@
+using System.Net;
+using System.Net.Http;
+using System.Security.Cryptography;
+using System.IO.Compression;
+using System.Text.Json;
+using OmniDownloader.WinUI.Core.Models;
+
+namespace OmniDownloader.WinUI.Core.Services;
+
+/// <summary>组件仓库地址规范化结果。</summary>
+public sealed record ComponentRepositoryUrl(string Url, string? FallbackUrl = null);
+
+/// <summary>组件下载进度。</summary>
+public readonly record struct ComponentDownloadProgress(long BytesReceived, long TotalBytes)
+{
+    public double Fraction => TotalBytes > 0 ? Math.Clamp((double)BytesReceived / TotalBytes, 0, 1) : 0;
+}
+
+/// <summary>
+/// 组件仓库服务：registry.json 地址规范化、拉取缓存、关键词搜索、SHA-256 校验安装与本地导入。
+/// 所有网络与文件系统操作均可注入（测试使用假 HttpMessageHandler 与临时目录）。
+/// </summary>
+public sealed class ComponentRegistryService
+{
+    private static readonly TimeSpan CacheTtl = TimeSpan.FromMinutes(10);
+
+    private readonly HttpClient _http;
+    private readonly string _componentsRoot;
+    private readonly Func<DateTimeOffset> _clock;
+    private readonly Dictionary<string, (DateTimeOffset At, ComponentRegistryDocument Doc)> _cache =
+        new(StringComparer.OrdinalIgnoreCase);
+
+    public ComponentRegistryService(HttpClient? httpClient = null, string? componentsRoot = null, Func<DateTimeOffset>? clock = null)
+    {
+        _http = httpClient ?? new HttpClient { Timeout = TimeSpan.FromSeconds(25) };
+        _componentsRoot = componentsRoot ?? Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            "OmniDownloader",
+            "components");
+        _clock = clock ?? (() => DateTimeOffset.UtcNow);
+    }
+
+    public string ComponentsRoot => _componentsRoot;
+
+    // ---------------- 地址规范化 ----------------
+
+    /// <summary>
+    /// 规范化用户输入的仓库地址：owner/repo、https://github.com/owner/repo、https://.../registry.json。
+    /// 仅允许 https（本地调试放行 http://localhost 与 http://127.0.0.1）。
+    /// </summary>
+    public static bool TryNormalizeRepositoryUrl(string? input, out ComponentRepositoryUrl result, out string? error)
+    {
+        result = new ComponentRepositoryUrl(string.Empty);
+        error = null;
+        var text = (input ?? string.Empty).Trim();
+        if (text.Length == 0)
+        {
+            error = "请输入仓库地址";
+            return false;
+        }
+
+        // 1) owner/repo
+        if (!text.Contains("://", StringComparison.Ordinal))
+        {
+            var parts = text.Trim('/').Split('/', StringSplitOptions.RemoveEmptyEntries);
+            if (parts.Length == 2 && IsSlug(parts[0]) && IsSlug(parts[1]))
+            {
+                result = GithubRawUrls(parts[0], parts[1]);
+                return true;
+            }
+            error = "无法识别，请输入 owner/repo 或完整的 registry.json 地址";
+            return false;
+        }
+
+        if (!Uri.TryCreate(text, UriKind.Absolute, out var uri))
+        {
+            error = "地址格式无效";
+            return false;
+        }
+
+        var host = uri.Host.ToLowerInvariant();
+        bool localOk = host is "localhost" or "127.0.0.1";
+        if (uri.Scheme != Uri.UriSchemeHttps && !(uri.Scheme == Uri.UriSchemeHttp && localOk))
+        {
+            error = "仅允许 https:// 地址（本地调试可用 http://localhost 或 http://127.0.0.1）";
+            return false;
+        }
+
+        // 2) https://github.com/owner/repo（可带 .git 或 /tree/branch）
+        if (host is "github.com" or "www.github.com")
+        {
+            var segments = uri.AbsolutePath.Trim('/').Split('/', StringSplitOptions.RemoveEmptyEntries);
+            if (segments.Length >= 2)
+            {
+                var owner = segments[0];
+                var repo = segments[1].EndsWith(".git", StringComparison.OrdinalIgnoreCase) ? segments[1][..^4] : segments[1];
+                if (IsSlug(owner) && IsSlug(repo))
+                {
+                    result = GithubRawUrls(owner, repo);
+                    return true;
+                }
+            }
+            error = "GitHub 仓库地址应形如 https://github.com/owner/repo";
+            return false;
+        }
+
+        // 3) 直接填写的 registry.json 完整地址
+        if (!uri.AbsolutePath.EndsWith("registry.json", StringComparison.OrdinalIgnoreCase))
+        {
+            // 允许仓库根地址：自动补 /registry.json
+            var normalized = uri.GetLeftPart(UriPartial.Path).TrimEnd('/') + "/registry.json";
+            result = new ComponentRepositoryUrl(normalized);
+            return true;
+        }
+
+        result = new ComponentRepositoryUrl(uri.AbsoluteUri);
+        return true;
+
+        static bool IsSlug(string value) =>
+            value.Length is > 0 and <= 64 && value.All(c => char.IsLetterOrDigit(c) || c is '-' or '_' or '.');
+    }
+
+    private static ComponentRepositoryUrl GithubRawUrls(string owner, string repo) => new(
+        $"https://raw.githubusercontent.com/{owner}/{repo}/main/registry.json",
+        $"https://raw.githubusercontent.com/{owner}/{repo}/master/registry.json");
+
+    // ---------------- 拉取与缓存 ----------------
+
+    public async Task<ComponentRegistryDocument> FetchRegistryAsync(
+        ComponentRepositoryEntry repository,
+        bool forceRefresh = false,
+        CancellationToken ct = default)
+    {
+        var key = repository.Url;
+        if (!forceRefresh && _cache.TryGetValue(key, out var cached) && _clock() - cached.At < CacheTtl)
+        {
+            return cached.Doc;
+        }
+
+        var doc = await FetchDocumentAsync(repository.Url, ct).ConfigureAwait(false);
+        _cache[key] = (_clock(), doc);
+        return doc;
+    }
+
+    private async Task<ComponentRegistryDocument> FetchDocumentAsync(string url, CancellationToken ct)
+    {
+        var (body, status) = await GetStringAsync(url, ct).ConfigureAwait(false);
+        if (status == HttpStatusCode.NotFound && url.Contains("/main/", StringComparison.OrdinalIgnoreCase))
+        {
+            var fallback = url.Replace("/main/", "/master/", StringComparison.OrdinalIgnoreCase);
+            (body, status) = await GetStringAsync(fallback, ct).ConfigureAwait(false);
+        }
+        if (status == HttpStatusCode.NotFound) throw new InvalidDataException("组件仓库清单不存在 (404)");
+        if (body is null) throw new InvalidDataException("组件仓库清单拉取失败");
+
+        ComponentRegistryDocument? doc;
+        try
+        {
+            doc = JsonSerializer.Deserialize<ComponentRegistryDocument>(body, JsonOptions);
+        }
+        catch (Exception ex)
+        {
+            throw new InvalidDataException("组件仓库清单不是合法 JSON：" + ex.Message, ex);
+        }
+        if (doc is null || doc.SchemaVersion != 1)
+        {
+            throw new InvalidDataException("组件仓库清单 schemaVersion 必须为 1");
+        }
+        doc.Components ??= new();
+        return doc;
+    }
+
+    private async Task<(string? Body, HttpStatusCode Status)> GetStringAsync(string url, CancellationToken ct)
+    {
+        using var response = await _http.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
+        if (response.StatusCode == HttpStatusCode.NotFound) return (null, HttpStatusCode.NotFound);
+        if (!response.IsSuccessStatusCode) return (null, response.StatusCode);
+        return (await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false), response.StatusCode);
+    }
+
+    public void InvalidateCache(string? url = null)
+    {
+        if (string.IsNullOrWhiteSpace(url)) _cache.Clear();
+        else _cache.Remove(url);
+    }
+
+    // ---------------- 搜索与状态 ----------------
+
+    /// <summary>按仓库与关键词过滤组件（关键词不区分大小写匹配 name/description/id/kind）。</summary>
+    public static IReadOnlyList<ComponentMarketplaceEntry> Search(
+        IEnumerable<(ComponentRepositoryEntry Repository, ComponentRegistryDocument Document)> sources,
+        string? repositoryId,
+        string? keyword,
+        IReadOnlyList<CustomComponentEntry> installed)
+    {
+        var filterRepo = string.IsNullOrWhiteSpace(repositoryId)
+            || string.Equals(repositoryId, "all", StringComparison.OrdinalIgnoreCase)
+            ? null
+            : repositoryId;
+        var term = (keyword ?? string.Empty).Trim();
+
+        var results = new List<ComponentMarketplaceEntry>();
+        foreach (var (repo, doc) in sources)
+        {
+            if (filterRepo is not null && !string.Equals(repo.Id, filterRepo, StringComparison.OrdinalIgnoreCase)) continue;
+            foreach (var item in doc.Components)
+            {
+                if (term.Length > 0 && !Matches(item, term)) continue;
+                var (state, version) = ResolveState(item, installed);
+                results.Add(new ComponentMarketplaceEntry
+                {
+                    Item = item,
+                    Repository = repo,
+                    State = state,
+                    InstalledVersion = version
+                });
+            }
+        }
+        return results
+            .OrderByDescending(e => e.IsOfficial)
+            .ThenBy(e => e.Name, StringComparer.CurrentCultureIgnoreCase)
+            .ToList();
+    }
+
+    private static bool Matches(ComponentRegistryItem item, string term) =>
+        item.Name.Contains(term, StringComparison.OrdinalIgnoreCase)
+        || item.Description.Contains(term, StringComparison.OrdinalIgnoreCase)
+        || item.Id.Contains(term, StringComparison.OrdinalIgnoreCase)
+        || item.Kind.Contains(term, StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>判定组件安装状态：未安装 / 已安装 / 可更新 / 不可获取（占位项）。</summary>
+    public static (ComponentInstallState State, string InstalledVersion) ResolveState(
+        ComponentRegistryItem item, IReadOnlyList<CustomComponentEntry> installed)
+    {
+        var existing = installed.FirstOrDefault(c =>
+            string.Equals(c.Id, item.Id, StringComparison.OrdinalIgnoreCase)
+            || string.Equals(c.PackageId, item.Id, StringComparison.OrdinalIgnoreCase));
+        if (existing is not null)
+        {
+            var installedVersion = existing.Version;
+            if (!string.IsNullOrWhiteSpace(installedVersion) && CompareVersions(item.Version, installedVersion) > 0)
+            {
+                return (ComponentInstallState.UpdateAvailable, installedVersion);
+            }
+            return (ComponentInstallState.Installed, installedVersion);
+        }
+        return item.IsDownloadable
+            ? (ComponentInstallState.NotInstalled, string.Empty)
+            : (ComponentInstallState.Unavailable, string.Empty);
+    }
+
+    /// <summary>版本比较：按点分隔的数字段逐段比较，非数字段退化为字符串比较。</summary>
+    public static int CompareVersions(string? left, string? right)
+    {
+        var a = SplitVersion(left);
+        var b = SplitVersion(right);
+        for (var i = 0; i < Math.Max(a.Count, b.Count); i++)
+        {
+            var av = i < a.Count ? a[i] : "0";
+            var bv = i < b.Count ? b[i] : "0";
+            if (long.TryParse(av, out var an) && long.TryParse(bv, out var bn))
+            {
+                if (an != bn) return an.CompareTo(bn);
+                continue;
+            }
+            var cmp = string.Compare(av, bv, StringComparison.OrdinalIgnoreCase);
+            if (cmp != 0) return cmp;
+        }
+        return 0;
+
+        static List<string> SplitVersion(string? value) =>
+            (value ?? string.Empty).Trim().TrimStart('v', 'V')
+                .Split(new[] { '.', '-', '+' }, StringSplitOptions.RemoveEmptyEntries).ToList();
+    }
+
+    // ---------------- 安装 ----------------
+
+    public string ResolveInstallRoot(string id, string version) =>
+        Path.Combine(_componentsRoot, SanitizeSegment(id), SanitizeSegment(version));
+
+    /// <summary>
+    /// 下载并安装组件：先落临时文件并强制校验 sha256，按 urls 顺序回退；校验失败立即删除并抛错。
+    /// .zip / .whl 自动解压，随后校验 entryPoint 是否存在。
+    /// </summary>
+    public async Task<string> DownloadAndInstallAsync(
+        ComponentRegistryItem item,
+        IProgress<ComponentDownloadProgress>? progress = null,
+        CancellationToken ct = default)
+    {
+        if (!item.IsDownloadable)
+        {
+            throw new InvalidOperationException("该组件当前不可下载（占位或缺少 sha256/urls）");
+        }
+
+        var targetRoot = ResolveInstallRoot(item.Id, item.Version);
+        Directory.CreateDirectory(targetRoot);
+        string? installedEntry = null;
+        Exception? lastError = null;
+
+        foreach (var url in item.Urls)
+        {
+            ct.ThrowIfCancellationRequested();
+            var temp = Path.Combine(targetRoot, ".download-" + Guid.NewGuid().ToString("N") + ".tmp");
+            try
+            {
+                await DownloadWithHashAsync(url, temp, item.Sha256, item.SizeBytes, progress, ct).ConfigureAwait(false);
+                installedEntry = await ExtractAsync(temp, url, item, targetRoot, ct).ConfigureAwait(false);
+                break;
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                lastError = ex;
+                TryDelete(temp);
+            }
+        }
+
+        if (installedEntry is null)
+        {
+            throw lastError is not null
+                ? new InvalidDataException("组件下载或校验失败：" + lastError.Message, lastError)
+                : new InvalidDataException($"组件包内未找到入口文件：{item.EntryPoint}");
+        }
+        return installedEntry;
+    }
+
+    private async Task DownloadWithHashAsync(
+        string url, string tempPath, string expectedSha256, long expectedSize,
+        IProgress<ComponentDownloadProgress>? progress, CancellationToken ct)
+    {
+        if (!Uri.TryCreate(url, UriKind.Absolute, out var uri) || uri.Scheme != Uri.UriSchemeHttps)
+        {
+            throw new InvalidDataException("仅允许 https:// 下载地址");
+        }
+        using var response = await _http.GetAsync(uri, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
+        response.EnsureSuccessStatusCode();
+        var total = response.Content.Headers.ContentLength ?? expectedSize;
+        using var sha = SHA256.Create();
+        await using var input = await response.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
+        await using (var output = File.Create(tempPath))
+        {
+            var buffer = new byte[81920];
+            long received = 0;
+            int read;
+            while ((read = await input.ReadAsync(buffer, ct).ConfigureAwait(false)) > 0)
+            {
+                await output.WriteAsync(buffer.AsMemory(0, read), ct).ConfigureAwait(false);
+                sha.TransformBlock(buffer, 0, read, null, 0);
+                received += read;
+                progress?.Report(new ComponentDownloadProgress(received, total));
+            }
+            sha.TransformFinalBlock(Array.Empty<byte>(), 0, 0);
+        }
+        var actual = Convert.ToHexString(sha.Hash ?? Array.Empty<byte>()).ToLowerInvariant();
+        if (!string.Equals(actual, expectedSha256.Trim().ToLowerInvariant(), StringComparison.Ordinal))
+        {
+            TryDelete(tempPath);
+            throw new InvalidDataException("SHA-256 校验失败，已拒绝安装");
+        }
+    }
+
+    private static async Task<string?> ExtractAsync(string tempPath, string url, ComponentRegistryItem item, string targetRoot, CancellationToken ct)
+    {
+        var extension = Path.GetExtension(new Uri(url).AbsolutePath).ToLowerInvariant();
+        if (extension is ".zip" or ".whl")
+        {
+            using var archive = System.IO.Compression.ZipFile.OpenRead(tempPath);
+            var targetFull = Path.GetFullPath(targetRoot) + Path.DirectorySeparatorChar;
+            foreach (var entry in archive.Entries)
+            {
+                ct.ThrowIfCancellationRequested();
+                var dest = Path.GetFullPath(Path.Combine(targetRoot, entry.FullName));
+                if (!dest.StartsWith(targetFull, StringComparison.OrdinalIgnoreCase))
+                {
+                    throw new InvalidDataException("压缩包包含越界路径：" + entry.FullName);
+                }
+                if (entry.FullName.EndsWith('/')) continue;
+                Directory.CreateDirectory(Path.GetDirectoryName(dest)!);
+                entry.ExtractToFile(dest, overwrite: true);
+            }
+            TryDelete(tempPath);
+        }
+        else
+        {
+            var fileName = string.IsNullOrWhiteSpace(item.EntryPoint)
+                ? Path.GetFileName(new Uri(url).AbsolutePath)
+                : item.EntryPoint.Replace('/', Path.DirectorySeparatorChar);
+            var dest = Path.Combine(targetRoot, fileName);
+            Directory.CreateDirectory(Path.GetDirectoryName(dest)!);
+            if (File.Exists(dest)) File.Delete(dest);
+            File.Move(tempPath, dest, overwrite: true);
+            if (string.IsNullOrWhiteSpace(item.EntryPoint)) return dest;
+        }
+
+        var entryPath = Path.Combine(targetRoot, (item.EntryPoint ?? string.Empty).Replace('/', Path.DirectorySeparatorChar));
+        return string.IsNullOrWhiteSpace(item.EntryPoint) || File.Exists(entryPath) ? entryPath : null;
+    }
+
+    /// <summary>本地导入：把 zip 解压到 components/local/&lt;id&gt; 或复制单文件，返回安装目录与入口路径。</summary>
+    public async Task<(string Directory, string EntryPoint)> ImportLocalPackageAsync(
+        string sourceFile, string id, CancellationToken ct = default)
+    {
+        var source = Path.GetFullPath(sourceFile);
+        if (!File.Exists(source)) throw new FileNotFoundException("找不到本地组件文件", source);
+        var target = Path.Combine(_componentsRoot, "local", SanitizeSegment(id));
+        Directory.CreateDirectory(target);
+
+        if (string.Equals(Path.GetExtension(source), ".zip", StringComparison.OrdinalIgnoreCase))
+        {
+            using var archive = System.IO.Compression.ZipFile.OpenRead(source);
+            var targetFull = Path.GetFullPath(target) + Path.DirectorySeparatorChar;
+            foreach (var entry in archive.Entries)
+            {
+                ct.ThrowIfCancellationRequested();
+                var dest = Path.GetFullPath(Path.Combine(target, entry.FullName));
+                if (!dest.StartsWith(targetFull, StringComparison.OrdinalIgnoreCase))
+                {
+                    throw new InvalidDataException("压缩包包含越界路径：" + entry.FullName);
+                }
+                if (entry.FullName.EndsWith('/')) continue;
+                Directory.CreateDirectory(Path.GetDirectoryName(dest)!);
+                entry.ExtractToFile(dest, overwrite: true);
+            }
+            await Task.CompletedTask.ConfigureAwait(false);
+            var first = Directory.EnumerateFiles(target, "*", SearchOption.AllDirectories).FirstOrDefault() ?? target;
+            return (target, first);
+        }
+
+        var destFile = Path.Combine(target, Path.GetFileName(source));
+        File.Copy(source, destFile, overwrite: true);
+        await Task.CompletedTask.ConfigureAwait(false);
+        return (target, destFile);
+    }
+
+    public async Task<byte[]?> TryLoadIconAsync(string iconUrl, CancellationToken ct = default)
+    {
+        if (!Uri.TryCreate(iconUrl, UriKind.Absolute, out var uri) || uri.Scheme != Uri.UriSchemeHttps) return null;
+        try
+        {
+            return await _http.GetByteArrayAsync(uri, ct).ConfigureAwait(false);
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    private static string SanitizeSegment(string value)
+    {
+        var invalid = Path.GetInvalidFileNameChars();
+        var clean = new string((value ?? string.Empty).Select(c => invalid.Contains(c) ? '_' : c).ToArray()).Trim();
+        return string.IsNullOrWhiteSpace(clean) ? "component" : clean;
+    }
+
+    private static void TryDelete(string path)
+    {
+        try { if (File.Exists(path)) File.Delete(path); } catch { }
+    }
+
+    private static readonly JsonSerializerOptions JsonOptions = new()
+    {
+        PropertyNameCaseInsensitive = true
+    };
+}

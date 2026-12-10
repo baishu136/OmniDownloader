@@ -1,4 +1,6 @@
+using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using OmniDownloader.WinUI.Core.Services;
 using OmniDownloader.WinUI.Services;
 
 namespace OmniDownloader.WinUI.Controls;
@@ -14,6 +16,46 @@ public sealed partial class AddCustomComponentDialog : ContentDialog
     {
         _services = services;
         InitializeComponent();
+    }
+
+    private string _pickedFilePath = string.Empty;
+
+    private async void BrowseLocalBtn_Click(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            var window = _services.MainWindow;
+            if (window is null) return;
+            var path = await Helpers.NativeShellHelper.PickComponentFileAsync(window);
+            if (string.IsNullOrWhiteSpace(path)) return;
+            _pickedFilePath = path;
+            PickedFileText.Text = System.IO.Path.GetFileName(path);
+
+            if (string.Equals(System.IO.Path.GetExtension(path), ".zip", StringComparison.OrdinalIgnoreCase))
+            {
+                // zip 包：复制并解压到本地组件目录，自动填充名称与入口路径
+                var id = "local-" + System.IO.Path.GetFileNameWithoutExtension(path).ToLowerInvariant().Replace(' ', '-');
+                var service = new ComponentRegistryService();
+                var (directory, entryPoint) = await service.ImportLocalPackageAsync(path, id);
+                EntryPointBox.Text = entryPoint;
+                if (string.IsNullOrWhiteSpace(NameBox.Text)) NameBox.Text = System.IO.Path.GetFileNameWithoutExtension(path);
+                if (string.IsNullOrWhiteSpace(DescriptionBox.Text))
+                {
+                    DescriptionBox.Text = _services.Loc.T("从本地压缩包导入，已解压至 %s", directory);
+                }
+            }
+            else
+            {
+                EntryPointBox.Text = path;
+                if (string.IsNullOrWhiteSpace(NameBox.Text)) NameBox.Text = System.IO.Path.GetFileNameWithoutExtension(path);
+            }
+            ErrorBar.IsOpen = false;
+        }
+        catch (Exception ex)
+        {
+            ErrorBar.Message = ex.Message;
+            ErrorBar.IsOpen = true;
+        }
     }
 
     private void AddCustomComponentDialog_PrimaryButtonClick(ContentDialog sender, ContentDialogButtonClickEventArgs args)

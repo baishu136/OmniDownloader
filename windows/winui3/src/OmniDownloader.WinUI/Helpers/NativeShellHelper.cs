@@ -1689,6 +1689,22 @@ public static partial class NativeShellHelper
         return folder?.Path;
     }
 
+    /// <summary>选择本地组件文件（可执行文件 / 脚本 / zip 包），返回绝对路径。</summary>
+    public static async Task<string?> PickComponentFileAsync(Window owner)
+    {
+        var picker = new FileOpenPicker
+        {
+            SuggestedStartLocation = PickerLocationId.Downloads
+        };
+        foreach (var ext in new[] { ".exe", ".py", ".zip", ".dll", ".7z", ".tar", ".gz" })
+        {
+            picker.FileTypeFilter.Add(ext);
+        }
+        InitializeWithWindow.Initialize(picker, WindowNative.GetWindowHandle(owner));
+        var file = await picker.PickSingleFileAsync();
+        return file?.Path;
+    }
+
     public static async Task<string?> PickTextFileContentAsync(Window owner, long maxBytes, params string[] extensions)
     {
         var picker = new FileOpenPicker

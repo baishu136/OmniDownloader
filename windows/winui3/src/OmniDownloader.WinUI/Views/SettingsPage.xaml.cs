@@ -641,6 +641,21 @@ public sealed partial class SettingsPage : Page, ICachedWorkspacePage
         }
     }
 
+    private async void OpenMarketplace_Click(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            await AppServices.Current.Dialogs.ShowCustomDialogAsync(new ComponentMarketplaceDialog(AppServices.Current));
+        }
+        catch (Exception ex)
+        {
+            AppServices.WriteCrashLog("SettingsPage.OpenMarketplace", ex);
+        }
+    }
+
+    private void OpenAddLocalComponent_Click(object sender, RoutedEventArgs e)
+        => Vm_AddCustomComponentDialogRequested(sender, EventArgs.Empty);
+
     private async void Vm_AddCustomComponentDialogRequested(object? sender, EventArgs e)
     {
         try

@@ -238,6 +238,157 @@ public sealed class CustomComponentEntry
 
     [JsonPropertyName("enabled")]
     public bool Enabled { get; set; } = true;
+
+    // === 组件市场扩展字段（旧 JSON 缺失时保持默认值，向后兼容） ===
+    [JsonPropertyName("version")]
+    public string Version { get; set; } = string.Empty;
+
+    [JsonPropertyName("sourceRepoId")]
+    public string SourceRepoId { get; set; } = string.Empty;
+
+    [JsonPropertyName("sourceRepoName")]
+    public string SourceRepoName { get; set; } = string.Empty;
+
+    [JsonPropertyName("packageId")]
+    public string PackageId { get; set; } = string.Empty;
+
+    [JsonPropertyName("glyph")]
+    public string Glyph { get; set; } = string.Empty;
+
+    [JsonPropertyName("installedPath")]
+    public string InstalledPath { get; set; } = string.Empty;
+
+    [JsonPropertyName("isFromMarketplace")]
+    public bool IsFromMarketplace { get; set; }
+}
+
+/// <summary>
+/// 组件仓库条目：官方仓库只读不可删除，自定义仓库可启用/停用或移除。
+/// </summary>
+public sealed class ComponentRepositoryEntry
+{
+    [JsonPropertyName("id")]
+    public string Id { get; set; } = string.Empty;
+
+    [JsonPropertyName("name")]
+    public string Name { get; set; } = string.Empty;
+
+    [JsonPropertyName("url")]
+    public string Url { get; set; } = string.Empty;
+
+    [JsonPropertyName("isOfficial")]
+    public bool IsOfficial { get; set; }
+
+    [JsonPropertyName("enabled")]
+    public bool Enabled { get; set; } = true;
+
+    [JsonPropertyName("addedAt")]
+    public string AddedAt { get; set; } = string.Empty;
+}
+
+/// <summary>registry.json v1 顶层结构</summary>
+public sealed class ComponentRegistryDocument
+{
+    [JsonPropertyName("schemaVersion")]
+    public int SchemaVersion { get; set; }
+
+    [JsonPropertyName("repoId")]
+    public string RepoId { get; set; } = string.Empty;
+
+    [JsonPropertyName("repoName")]
+    public string RepoName { get; set; } = string.Empty;
+
+    [JsonPropertyName("description")]
+    public string Description { get; set; } = string.Empty;
+
+    [JsonPropertyName("updatedAt")]
+    public string UpdatedAt { get; set; } = string.Empty;
+
+    [JsonPropertyName("components")]
+    public List<ComponentRegistryItem> Components { get; set; } = new();
+}
+
+/// <summary>registry.json 中的单个组件条目</summary>
+public sealed class ComponentRegistryItem
+{
+    [JsonPropertyName("id")]
+    public string Id { get; set; } = string.Empty;
+
+    [JsonPropertyName("name")]
+    public string Name { get; set; } = string.Empty;
+
+    [JsonPropertyName("description")]
+    public string Description { get; set; } = string.Empty;
+
+    [JsonPropertyName("kind")]
+    public string Kind { get; set; } = "extension";
+
+    [JsonPropertyName("version")]
+    public string Version { get; set; } = string.Empty;
+
+    [JsonPropertyName("minAppVersion")]
+    public string MinAppVersion { get; set; } = string.Empty;
+
+    [JsonPropertyName("arch")]
+    public string Arch { get; set; } = "any";
+
+    [JsonPropertyName("glyph")]
+    public string Glyph { get; set; } = string.Empty;
+
+    [JsonPropertyName("iconUrl")]
+    public string IconUrl { get; set; } = string.Empty;
+
+    [JsonPropertyName("entryPoint")]
+    public string EntryPoint { get; set; } = string.Empty;
+
+    [JsonPropertyName("sizeBytes")]
+    public long SizeBytes { get; set; }
+
+    [JsonPropertyName("sha256")]
+    public string Sha256 { get; set; } = string.Empty;
+
+    [JsonPropertyName("urls")]
+    public List<string> Urls { get; set; } = new();
+
+    /// <summary>available（可下载）/ unpublished（占位，不触发下载）</summary>
+    [JsonPropertyName("status")]
+    public string Status { get; set; } = "available";
+
+    [JsonPropertyName("statusNote")]
+    public string StatusNote { get; set; } = string.Empty;
+
+    public bool IsDownloadable =>
+        string.Equals(Status, "available", StringComparison.OrdinalIgnoreCase)
+        && Urls.Count > 0
+        && Sha256.Length == 64;
+}
+
+/// <summary>组件市场列表项状态</summary>
+public enum ComponentInstallState
+{
+    NotInstalled,
+    Installed,
+    UpdateAvailable,
+    Unavailable
+}
+
+/// <summary>组件市场列表项：registry 条目 + 来源仓库 + 本地安装状态</summary>
+public sealed class ComponentMarketplaceEntry
+{
+    public ComponentRegistryItem Item { get; init; } = new();
+    public ComponentRepositoryEntry Repository { get; init; } = new();
+    public ComponentInstallState State { get; init; } = ComponentInstallState.NotInstalled;
+    public string InstalledVersion { get; init; } = string.Empty;
+
+    public string Id => Item.Id;
+    public string Name => Item.Name;
+    public string Description => Item.Description;
+    public string Version => Item.Version;
+    public string Glyph => Item.Glyph;
+    public string IconUrl => Item.IconUrl;
+    public string RepoName => Repository.Name;
+    public bool IsOfficial => Repository.IsOfficial;
+    public long SizeBytes => Item.SizeBytes;
 }
 
 /// <summary>

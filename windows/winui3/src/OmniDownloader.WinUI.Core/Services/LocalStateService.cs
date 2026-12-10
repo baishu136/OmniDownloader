@@ -55,6 +55,9 @@ public sealed class LocalClientState
     public string GpuPreferredVendor { get; set; } = "auto"; // auto | nvidia | intel | amd | software
     public List<string> DisabledOptionalComponentIds { get; set; } = new();
     public List<CustomComponentEntry> CustomComponents { get; set; } = new();
+
+    /// <summary>组件仓库列表：默认预置官方仓库（只读、不可删除）。</summary>
+    public List<ComponentRepositoryEntry> ComponentRepositories { get; set; } = new();
     public string BatchRawInputDraft { get; set; } = string.Empty;
     public List<string> BatchDraftLinks { get; set; } = new();
     public bool AutoCheckAppUpdates { get; set; } = true;
@@ -94,12 +97,42 @@ public sealed class LocalStateService : IDisposable
                 "OmniDownloader");
         _stateFilePath = Path.Combine(baseDir, "winui_state.json");
         Current = LoadInternal();
+        EnsureOfficialComponentsRepositoryPresent(Current);
         var normalizedBackdrop = BackdropStyleLogic.NormalizeStyle(Current.BackdropStyle);
         if (!string.Equals(Current.BackdropStyle, normalizedBackdrop, StringComparison.Ordinal))
         {
             Current.BackdropStyle = normalizedBackdrop;
             SaveDeferred();
         }
+    }
+
+
+    /// <summary>官方组件仓库常量：客户端默认拉取入口。</summary>
+    public const string OfficialComponentsRepoId = "omni-official";
+    public const string OfficialComponentsRepoName = "官方组件仓库";
+    public const string OfficialComponentsRegistryUrl = "https://raw.githubusercontent.com/baishu136/OmniDownloader-Components/main/registry.json";
+
+    private static void EnsureOfficialComponentsRepositoryPresent(LocalClientState state)
+    {
+        state.ComponentRepositories ??= new();
+        var official = state.ComponentRepositories.FirstOrDefault(r => r.IsOfficial || string.Equals(r.Id, OfficialComponentsRepoId, StringComparison.OrdinalIgnoreCase));
+        if (official is null)
+        {
+            official = new ComponentRepositoryEntry
+            {
+                Id = OfficialComponentsRepoId,
+                Name = OfficialComponentsRepoName,
+                Url = OfficialComponentsRegistryUrl,
+                IsOfficial = true,
+                Enabled = true
+            };
+            state.ComponentRepositories.Insert(0, official);
+        }
+        official.IsOfficial = true;
+        official.Id = OfficialComponentsRepoId;
+        official.Enabled = true;
+        if (string.IsNullOrWhiteSpace(official.Url)) official.Url = OfficialComponentsRegistryUrl;
+        if (string.IsNullOrWhiteSpace(official.Name)) official.Name = OfficialComponentsRepoName;
     }
 
     private LocalClientState LoadInternal()
