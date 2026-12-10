@@ -416,7 +416,8 @@ public sealed partial class TasksPage : Page, ICachedWorkspacePage
             return;
         }
 
-        var pillWidth = Math.Max(18, selected.ActualWidth - 16);
+        // 精致短胶囊：宽度取项目宽度约 36%（16–28 DIP），水平严格居中于选中项
+        var pillWidth = Math.Clamp(selected.ActualWidth * 0.36, 16, 28);
         var pillX = originX + (selected.ActualWidth - pillWidth) / 2;
         Motion.SlideHorizontalPill(TaskFilterIndicatorPill, pillX, pillWidth, animate);
     }
@@ -443,10 +444,12 @@ public sealed partial class TasksPage : Page, ICachedWorkspacePage
             if (child is FrameworkElement fe && IsNativeSelectionVisual(fe))
             {
                 var indicator = fe;
-                if (indicator.Opacity > 0) indicator.Opacity = 0;
+                // 仅做合成/不透明度压制，不改 Visibility：切换可见性会触发布局并可能与
+                // SelectorBar 的可视状态互相拉扯，存在 LayoutCycle 风险
+                indicator.Opacity = 0;
+                indicator.IsHitTestVisible = false;
                 if (_hiddenNativeIndicators.Add(indicator))
                 {
-                    // SelectorBar 会在选中/悬浮状态里重新把原生指示条点亮，这里持续压回 0
                     indicator.RegisterPropertyChangedCallback(UIElement.OpacityProperty, (sender, _) =>
                     {
                         if (sender is UIElement element && element.Opacity > 0.01) element.Opacity = 0;
@@ -457,9 +460,27 @@ public sealed partial class TasksPage : Page, ICachedWorkspacePage
         }
     }
 
-    private static bool IsNativeSelectionVisual(FrameworkElement element) =>
-        element.Name.IndexOf("SelectionVisual", StringComparison.OrdinalIgnoreCase) >= 0 ||
-        element.Name.IndexOf("SelectionIndicator", StringComparison.OrdinalIgnoreCase) >= 0;
+    private static bool IsNativeSelectionVisual(FrameworkElement element)
+    {
+        var name = element.Name ?? string.Empty;
+        if (name.IndexOf("SelectionVisual", StringComparison.OrdinalIgnoreCase) >= 0 ||
+            name.IndexOf("SelectionIndicator", StringComparison.OrdinalIgnoreCase) >= 0 ||
+            name.IndexOf("SelectedPipe", StringComparison.OrdinalIgnoreCase) >= 0 ||
+            name.IndexOf("SelectionPipe", StringComparison.OrdinalIgnoreCase) >= 0)
+        {
+            return true;
+        }
+
+        // 兜底：SelectorBarItem 模板底部用于选中指示的细条（高度 <= 5 的 Rectangle / Border）
+        if (element is Microsoft.UI.Xaml.Shapes.Rectangle or Border &&
+            element.ActualHeight is > 0 and <= 5 &&
+            element.ActualWidth > 0 &&
+            element.VerticalAlignment is VerticalAlignment.Bottom or VerticalAlignment.Stretch)
+        {
+            return true;
+        }
+        return false;
+    }
 
 
 

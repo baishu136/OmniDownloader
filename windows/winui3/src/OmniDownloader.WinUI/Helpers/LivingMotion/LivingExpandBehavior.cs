@@ -189,7 +189,7 @@ public static partial class Motion
             CollectShiftTargets();
 
             var durationMs = isLight ? MotionProfile.CardCollapseDurationLight : MotionProfile.CardCollapseDuration;
-            StartAnimations(expand: false, durationMs, CreateBezierEase(_visual.Compositor, MotionProfile.NaturalExitCurve), width, height);
+            StartAnimations(expand: false, durationMs, CreateBezierEase(_visual.Compositor, MotionProfile.CardCollapseCurve), width, height);
         }
 
         /// <summary>展开前置：等待布局自然完成后（LayoutUpdated 或一次 Normal tick）再启动动画。</summary>
@@ -483,7 +483,8 @@ public static partial class Motion
             }
             catch { }
             ResetShiftVisuals();
-            AnimateCollapseReflow(reflowBefore);
+            // 收起期间下方卡片已与裁剪同帧同步上提：不再叠加第二次 FLIP，避免两段粘滞/回弹
+            if (_shiftVisuals.Count == 0) AnimateCollapseReflow(reflowBefore);
         }
 
         private void AnimateCollapseReflow(Dictionary<object, double> beforeTopY)

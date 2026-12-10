@@ -277,12 +277,12 @@ internal static class WindowMaterialPalette
 
                 if (palette.OwnedPopupBrushes.TryGetValue(slot, out var owned) && owned is AcrylicBrush acrylic)
                 {
-                    UpdatePopupAcrylic(acrylic, tintUi, solidUi, themeDark);
+                    UpdatePopupAcrylic(acrylic, tintUi, solidUi, themeDark, kind);
                     if (!dict.Keys.Contains(key) || !ReferenceEquals(dict[key], acrylic)) dict[key] = acrylic;
                     return;
                 }
 
-                var created = CreatePopupAcrylic(tintUi, solidUi, themeDark);
+                var created = CreatePopupAcrylic(tintUi, solidUi, themeDark, kind);
                 palette.OwnedPopupBrushes[slot] = created;
                 dict[key] = created;
             }
@@ -469,19 +469,21 @@ internal static class WindowMaterialPalette
     }
 
     /// <summary>按当前主题创建原生 AcrylicBrush：TintOpacity / TintLuminosityOpacity 取可感知磨砂区间。</summary>
-    private static AcrylicBrush CreatePopupAcrylic(Color tint, Color fallback, bool dark)
+    private static AcrylicBrush CreatePopupAcrylic(Color tint, Color fallback, bool dark, EffectiveBackdropKind kind)
     {
         var brush = new AcrylicBrush { FallbackColor = fallback };
-        UpdatePopupAcrylic(brush, tint, fallback, dark);
+        UpdatePopupAcrylic(brush, tint, fallback, dark, kind);
         return brush;
     }
 
-    private static void UpdatePopupAcrylic(AcrylicBrush brush, Color tint, Color fallback, bool dark)
+    private static void UpdatePopupAcrylic(AcrylicBrush brush, Color tint, Color fallback, bool dark, EffectiveBackdropKind kind)
     {
+        var (tintOpacity, luminosity) = PopupBlurPolicy.ResolveAcrylicOpacity(kind, dark);
         brush.TintColor = Color.FromArgb(255, tint.R, tint.G, tint.B);
-        brush.TintOpacity = dark ? PopupBlurPolicy.AcrylicDarkTintOpacity : PopupBlurPolicy.AcrylicLightTintOpacity;
-        brush.TintLuminosityOpacity = dark ? PopupBlurPolicy.AcrylicDarkLuminosityOpacity : PopupBlurPolicy.AcrylicLightLuminosityOpacity;
+        brush.TintOpacity = tintOpacity;
+        brush.TintLuminosityOpacity = luminosity;
         brush.FallbackColor = fallback;
+        brush.AlwaysUseFallback = false;
     }
 
     internal static bool TryGetBrushColor(object? brushObj, out Color color)

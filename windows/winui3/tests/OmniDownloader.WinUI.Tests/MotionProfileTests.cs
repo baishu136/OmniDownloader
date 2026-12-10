@@ -68,10 +68,11 @@ public sealed class MotionProfileTests
         Assert.True(MotionProfile.NavigationIndicatorMaxRetiringCount >= 1);
 
         // No hidden interval or long-distance travel before a cached page becomes readable.
-        Assert.InRange(MotionProfile.PageEnterDuration, 120, 220);
-        Assert.InRange(MotionProfile.PageEnterDistance, 0, 16);
-        Assert.Equal(0, MotionProfile.PageEnterDelay);
-        Assert.InRange(MotionProfile.PageTransitionTotalDuration, MotionProfile.PageEnterDuration, 220);
+        // 方案一「柔光顺流」：入场 340ms（40ms 延迟接棒）、退场 180ms，全程无缩放
+        Assert.InRange(MotionProfile.PageEnterDuration, 300, 380);
+        Assert.InRange(MotionProfile.PageEnterDistance, 10, 20);
+        Assert.InRange(MotionProfile.PageEnterDelayMs, 20, 60);
+        Assert.InRange(MotionProfile.PageExitDuration, 150, 210);
         Assert.Equal(MotionProfile.PageEnterDuration, MotionProfile.SemanticBounded(MotionProfile.PageEnterDuration));
         Assert.Equal(MotionProfile.PageTransitionTotalDuration, MotionProfile.SemanticBounded(MotionProfile.PageTransitionTotalDuration));
         // 开屏「通透玻璃 · 呼吸舒展」：三段交叠纯 GPU 编排（图标 220 / 壳层 190-540 / 主区 240-580）

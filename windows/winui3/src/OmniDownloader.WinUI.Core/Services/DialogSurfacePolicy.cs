@@ -19,10 +19,11 @@ public sealed record PlatformCatalogSurfaceSpec(
 /// </summary>
 public static class DialogSurfacePolicy
 {
-    public const byte DefaultDialogDarkSmokeAlpha = 58;
-    public const byte DefaultDialogLightSmokeAlpha = 36;
-    public const byte CatalogDialogDarkSmokeAlpha = 22;
-    public const byte CatalogDialogLightSmokeAlpha = 14;
+    // 深色模式一律使用近黑色低透明度暗化遮罩，绝不使用亮白/浅灰罩
+    public const byte DefaultDialogDarkSmokeAlpha = 96;
+    public const byte DefaultDialogLightSmokeAlpha = 54;
+    public const byte CatalogDialogDarkSmokeAlpha = 56;
+    public const byte CatalogDialogLightSmokeAlpha = 30;
 
     /// <summary>解析弹窗的背景遮罩透明度。</summary>
     public static byte ResolveDefaultSmokeAlpha(bool dark, bool highContrast, bool isLightDismissCatalog = false)

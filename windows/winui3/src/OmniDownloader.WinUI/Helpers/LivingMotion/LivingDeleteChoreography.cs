@@ -206,27 +206,29 @@ internal static class LivingDeleteChoreography
                 using (var translation = compositor.CreateVector3KeyFrameAnimation())
                 {
                     translation.InsertKeyFrame(0f, Vector3.Zero);
-                    translation.InsertKeyFrame(1f, new Vector3(0f, (float)(height * 0.5), 0f), ease);
+                    translation.InsertKeyFrame(0.35f, new Vector3(0f, (float)(height * 0.17), 0f), ease);
+                    translation.InsertKeyFrame(1f, new Vector3(0f, (float)(height * 0.48), 0f), ease);
                     translation.Duration = duration;
                     translation.StopBehavior = AnimationStopBehavior.SetToFinalValue;
                     visual.StartAnimation("Translation", translation);
                 }
 
-                // 从正中心缩小至极小
+                // 前 35% 柔和收束到 0.86，随后长尾缩至 0.04
                 using (var scale = compositor.CreateVector3KeyFrameAnimation())
                 {
                     scale.InsertKeyFrame(0f, Vector3.One);
-                    scale.InsertKeyFrame(1f, new Vector3(0.01f, 0.01f, 1f), ease);
+                    scale.InsertKeyFrame(0.35f, new Vector3(0.86f, 0.86f, 1f), ease);
+                    scale.InsertKeyFrame(1f, new Vector3(0.04f, 0.04f, 1f), ease);
                     scale.Duration = duration;
                     scale.StopBehavior = AnimationStopBehavior.SetToFinalValue;
                     visual.StartAnimation("Scale", scale);
                 }
 
-                // 前半程保持清晰、后半程顺滑淡出
+                // 前 35% 维持可见形态（0.85），后 65% 平滑消散
                 using (var opacity = compositor.CreateScalarKeyFrameAnimation())
                 {
                     opacity.InsertKeyFrame(0f, 1f);
-                    opacity.InsertKeyFrame(0.45f, 1f);
+                    opacity.InsertKeyFrame(0.35f, 0.85f);
                     opacity.InsertKeyFrame(1f, 0f, ease);
                     opacity.Duration = duration;
                     opacity.StopBehavior = AnimationStopBehavior.SetToFinalValue;

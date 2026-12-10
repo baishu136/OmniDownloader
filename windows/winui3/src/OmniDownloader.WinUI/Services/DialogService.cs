@@ -37,6 +37,36 @@ public sealed class DialogService : IDisposable
 
     private XamlRoot? TryGetXamlRoot() => _disposed ? null : _owner?.Content?.XamlRoot;
 
+
+    /// <summary>把当前主题的近黑色低透明度遮罩写入弹窗 / 根视觉树 / 应用资源，杜绝系统浅色白罩。</summary>
+    private static void ApplySmokeResources(ContentDialog dialog, FrameworkElement? root, bool dark)
+    {
+        try
+        {
+            var isCatalog = dialog is Controls.PlatformCatalogDialog;
+            var alpha = Core.Services.DialogSurfacePolicy.ResolveDefaultSmokeAlpha(
+                dark, GlassEnvironment.HighContrast, isLightDismissCatalog: isCatalog);
+            var smoke = new Microsoft.UI.Xaml.Media.SolidColorBrush(
+                Windows.UI.Color.FromArgb(alpha, 10, 12, 16));
+            ApplyTo(dialog.Resources, dark, smoke);
+            if (root is not null) ApplyTo(root.Resources, dark, smoke);
+            if (Application.Current?.Resources is { } appResources) ApplyTo(appResources, dark, smoke);
+        }
+        catch { }
+
+        static void ApplyTo(ResourceDictionary dictionary, bool dark, Microsoft.UI.Xaml.Media.Brush brush)
+        {
+            var themeKey = dark ? "Default" : "Light";
+            if (dictionary.ThemeDictionaries.TryGetValue(themeKey, out var themeValue) && themeValue is ResourceDictionary theme)
+            {
+                theme["ContentDialogSmokeFill"] = brush;
+                theme["SmokeFillColorDefaultBrush"] = brush;
+            }
+            dictionary["ContentDialogSmokeFill"] = brush;
+            dictionary["SmokeFillColorDefaultBrush"] = brush;
+        }
+    }
+
     private static void PrepareDialog(ContentDialog dialog, Window? owner, XamlRoot xamlRoot)
     {
         dialog.XamlRoot = xamlRoot;
@@ -44,10 +74,11 @@ public sealed class DialogService : IDisposable
         {
             dialog.CornerRadius = new CornerRadius(12);
         }
-        if (owner?.Content is FrameworkElement root)
-        {
-            dialog.RequestedTheme = root.ActualTheme;
-        }
+        FrameworkElement? root = owner?.Content as FrameworkElement;
+        var dark = root?.ActualTheme == ElementTheme.Dark;
+        // 必须在 ShowAsync 之前锁定主题，避免弹窗与 SmokeLayerBackground 以浅色默认主题渲染出白罩
+        dialog.RequestedTheme = dark ? ElementTheme.Dark : ElementTheme.Light;
+        ApplySmokeResources(dialog, root, dark);
         NativeShellHelper.ConfigureDialogSurface(dialog, owner);
     }
 

@@ -60,7 +60,8 @@ public static class PillMotionPolicy
             return Math.Clamp((int)MathF.Round(115f + MathF.Min(55f, absDist * 0.14f)), 110, 175);
         }
 
-        return Math.Clamp((int)MathF.Round(baseExpandDurationMs + MathF.Min(85f, absDist * 0.22f)), baseExpandDurationMs, 275);
+        // 时长放缓到 240–320ms 长尾缓出，让弹性形变清晰可读且仍可随时连点折返
+        return Math.Clamp((int)MathF.Round(baseExpandDurationMs + 60f + MathF.Min(110f, absDist * 0.28f)), 240, 320);
     }
 
     /// <summary>
@@ -84,9 +85,10 @@ public static class PillMotionPolicy
             return (MotionProfile.NavigationIndicatorPeakScaleX, MotionProfile.NavigationIndicatorPeakScaleY, 1.04f, 0.95f);
         }
 
+        // 强化橡皮筋：跨行纵向拉伸 1.55–2.80，横向收窄 0.86–0.76，到位蓄压 (1.12, 0.84) 后回弹
         var factor = Math.Clamp(absDist / 135f, 0.28f, 1.0f);
-        var peakScaleY = MathF.Round(1.38f + factor * 1.05f, 3);
-        var peakScaleX = MathF.Round(0.90f - factor * 0.06f, 3);
-        return (peakScaleX, peakScaleY, 1.08f, 0.88f);
+        var peakScaleY = MathF.Round(1.55f + factor * 1.25f, 3);
+        var peakScaleX = MathF.Round(0.86f - factor * 0.10f, 3);
+        return (peakScaleX, peakScaleY, 1.12f, 0.84f);
     }
 }

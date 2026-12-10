@@ -977,25 +977,23 @@ public static partial class Motion
 
         var isFull = QualityLevel == MotionQualityLevel.Full;
         var durMs = isFull ? MotionProfile.PageEnterDuration : MotionProfile.PageEnterDurationLight;
+        var delayMs = isFull ? MotionProfile.PageEnterDelayMs : 0;
         var shift = (isFull ? MotionProfile.PageEnterDistance : MotionProfile.PageEnterDistanceLight) * direction;
-        var startScale = isFull ? MotionProfile.PageEnterScale : MotionProfile.PageEnterScaleLight;
-        var startOpacity = MotionProfile.PageEnterStartOpacity;
-        var revealT = Math.Clamp((float)MotionProfile.PageEnterOpacityRevealMs / Math.Max(1, durMs), 0.02f, 1f);
+        const float revealT = 0.65f;
 
         try
         {
             var visual = state.Visual;
             var compositor = visual.Compositor;
-            ApplyPageTransitionCenter(page, visual);
             if (!wasMoving)
             {
-                // Idle / 已完全隐藏：从规范起点进入（位移 direction * shift、景深 startScale、不透明度 startOpacity）
+                // Idle / 已完全隐藏：从 direction * 16 DIP 与全透明起手，全程无缩放
                 visual.StopAnimation("Opacity");
                 visual.StopAnimation("Translation");
                 visual.StopAnimation("Scale");
-                visual.Opacity = startOpacity;
+                visual.Scale = Vector3.One;
+                visual.Opacity = 0f;
                 visual.Properties.InsertVector3("Translation", new Vector3(0f, shift, 0f));
-                visual.Scale = new Vector3(startScale, startScale, 1f);
             }
             // 中途接管（例如 A → B → A 折返）：不重置起点，第 0 帧取 this.StartingValue 平滑拉回目标态
 
@@ -1027,6 +1025,11 @@ public static partial class Motion
                 opacity.InsertKeyFrame(revealT, 1f, ease);
                 if (revealT < 0.999f) opacity.InsertKeyFrame(1f, 1f);
                 opacity.Duration = duration;
+                if (delayMs > 0)
+                {
+                    opacity.DelayTime = TimeSpan.FromMilliseconds(delayMs);
+                    opacity.DelayBehavior = AnimationDelayBehavior.SetInitialValueBeforeDelay;
+                }
                 opacity.StopBehavior = AnimationStopBehavior.SetToFinalValue;
                 visual.StartAnimation("Opacity", opacity);
             }
@@ -1036,17 +1039,13 @@ public static partial class Motion
                 translation.InsertExpressionKeyFrame(0f, "this.StartingValue");
                 translation.InsertKeyFrame(1f, Vector3.Zero, ease);
                 translation.Duration = duration;
+                if (delayMs > 0)
+                {
+                    translation.DelayTime = TimeSpan.FromMilliseconds(delayMs);
+                    translation.DelayBehavior = AnimationDelayBehavior.SetInitialValueBeforeDelay;
+                }
                 translation.StopBehavior = AnimationStopBehavior.SetToFinalValue;
                 visual.StartAnimation("Translation", translation);
-            }
-
-            using (var scale = compositor.CreateVector3KeyFrameAnimation())
-            {
-                scale.InsertExpressionKeyFrame(0f, "this.StartingValue");
-                scale.InsertKeyFrame(1f, Vector3.One, ease);
-                scale.Duration = duration;
-                scale.StopBehavior = AnimationStopBehavior.SetToFinalValue;
-                visual.StartAnimation("Scale", scale);
             }
 
             batch.End();
@@ -1069,13 +1068,12 @@ public static partial class Motion
         var isFull = QualityLevel == MotionQualityLevel.Full;
         var durMs = isFull ? MotionProfile.PageExitDuration : MotionProfile.PageExitDurationLight;
         var shift = -(isFull ? MotionProfile.PageExitDistance : MotionProfile.PageExitDistanceLight) * direction;
-        var endScale = isFull ? MotionProfile.PageExitScale : MotionProfile.PageExitScaleLight;
 
         try
         {
             var visual = state.Visual;
             var compositor = visual.Compositor;
-            ApplyPageTransitionCenter(page, visual);
+            try { visual.Scale = Vector3.One; } catch { }
 
             var batch = compositor.CreateScopedBatch(CompositionBatchTypes.Animation);
             state.Batch = batch;
@@ -1091,7 +1089,6 @@ public static partial class Motion
             var duration = TimeSpan.FromMilliseconds(durMs);
             var ease = CreateBezierEase(compositor, MotionProfile.PageHandoverExitCurve);
             var endOffset = new Vector3(0f, shift, 0f);
-            var endScaleVector = new Vector3(endScale, endScale, 1f);
 
             using (var opacity = compositor.CreateScalarKeyFrameAnimation())
             {
@@ -1109,15 +1106,6 @@ public static partial class Motion
                 translation.Duration = duration;
                 translation.StopBehavior = AnimationStopBehavior.SetToFinalValue;
                 visual.StartAnimation("Translation", translation);
-            }
-
-            using (var scale = compositor.CreateVector3KeyFrameAnimation())
-            {
-                scale.InsertExpressionKeyFrame(0f, "this.StartingValue");
-                scale.InsertKeyFrame(1f, endScaleVector, ease);
-                scale.Duration = duration;
-                scale.StopBehavior = AnimationStopBehavior.SetToFinalValue;
-                visual.StartAnimation("Scale", scale);
             }
 
             batch.End();

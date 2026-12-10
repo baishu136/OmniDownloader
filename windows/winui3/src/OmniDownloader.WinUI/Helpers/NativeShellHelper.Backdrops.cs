@@ -122,22 +122,25 @@ public static partial class NativeShellHelper
             var borderBrush = new Microsoft.UI.Xaml.Media.SolidColorBrush(WindowMaterialPalette.ToUiColor(spec.BorderColor));
             var dividerBrush = new Microsoft.UI.Xaml.Media.SolidColorBrush(dividerColor);
 
-            Microsoft.UI.Xaml.Media.Brush surfaceBrush = _surfaceBrush is OmniPopupBackdropBrush existingBlur
-                ? existingBlur
-                : new OmniPopupBackdropBrush(
-                    useBlur: spec.BlurEnabled,
-                    blurRadiusDip: spec.BlurRadiusDip,
-                    tintColor: WindowMaterialPalette.ToUiColor(spec.TintColor),
-                    solidColor: WindowMaterialPalette.ToUiColor(spec.SolidColor));
-
-            if (surfaceBrush is OmniPopupBackdropBrush popupBlur)
+            // PopupRoot 下 CreateBackdropBrush 采不到主窗内容：弹窗卡片改用原生 AcrylicBrush 才能真正透底模糊
+            var tintUi = WindowMaterialPalette.ToUiColor(spec.TintColor);
+            var solidUi = WindowMaterialPalette.ToUiColor(spec.SolidColor);
+            Microsoft.UI.Xaml.Media.Brush surfaceBrush;
+            if (spec.BlurEnabled)
             {
-                popupBlur.Update(
-                    spec.BlurEnabled,
-                    spec.BlurRadiusDip,
-                    WindowMaterialPalette.ToUiColor(spec.TintColor),
-                    WindowMaterialPalette.ToUiColor(spec.SolidColor),
-                    animate: false);
+                var acrylic = _surfaceBrush as Microsoft.UI.Xaml.Media.AcrylicBrush
+                    ?? new Microsoft.UI.Xaml.Media.AcrylicBrush();
+                var (tintOpacity, luminosity) = PopupBlurPolicy.ResolveDialogAcrylicOpacity(kind, dark);
+                acrylic.TintColor = Microsoft.UI.ColorHelper.FromArgb(255, tintUi.R, tintUi.G, tintUi.B);
+                acrylic.TintOpacity = tintOpacity;
+                acrylic.TintLuminosityOpacity = luminosity;
+                acrylic.FallbackColor = solidUi;
+                acrylic.AlwaysUseFallback = false;
+                surfaceBrush = acrylic;
+            }
+            else
+            {
+                surfaceBrush = new Microsoft.UI.Xaml.Media.SolidColorBrush(solidUi);
             }
 
             _smokeBrush = smokeBrush;
@@ -146,6 +149,7 @@ public static partial class NativeShellHelper
             _transparentBrush = transparentBrush;
 
             ApplyDialogResourceInAllThemes(_dialog.Resources, "ContentDialogSmokeFill", smokeBrush);
+            ApplyDialogResourceInAllThemes(_dialog.Resources, "SmokeFillColorDefaultBrush", smokeBrush);
             ApplyDialogResourceInAllThemes(_dialog.Resources, "ContentDialogTopOverlay", transparentBrush);
             ApplyDialogResourceInAllThemes(_dialog.Resources, "ContentDialogBackground", surfaceBrush);
             ApplyDialogResourceInAllThemes(_dialog.Resources, "ContentDialogBorderBrush", borderBrush);

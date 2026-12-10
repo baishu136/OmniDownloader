@@ -40,9 +40,10 @@ public sealed class P2P3CoreAndPolicyTests
         var smallStretch = PillMotionPolicy.ComputeElasticStretchScale(0f, MotionQualityLevel.Full);
         var rowStretch = PillMotionPolicy.ComputeElasticStretchScale(48f, MotionQualityLevel.Full);
         var farStretch = PillMotionPolicy.ComputeElasticStretchScale(280f, MotionQualityLevel.Full);
-        Assert.True(rowStretch.PeakScaleY > 1.3f);
+        Assert.True(rowStretch.PeakScaleY > 1.5f);
         Assert.True(farStretch.PeakScaleY > rowStretch.PeakScaleY);
-        Assert.True(farStretch.PeakScaleY <= 2.45f);
+        Assert.True(farStretch.PeakScaleY <= 2.80f);
+        Assert.InRange(farStretch.PeakScaleX, 0.74f, 0.88f);
         Assert.True(smallStretch.PeakScaleY < rowStretch.PeakScaleY);
         Assert.True(PillMotionPolicy.ComputeTravelDurationMs(280f, MotionQualityLevel.Full) > PillMotionPolicy.ComputeTravelDurationMs(0f, MotionQualityLevel.Full));
     }
@@ -176,7 +177,7 @@ public sealed class P2P3CoreAndPolicyTests
         var acrylicDark = DialogSurfacePolicy.ResolvePlatformCatalog(
             EffectiveBackdropKind.Acrylic, dark: true, pureBlackDark: false, unifiedSurface: false,
             highContrast: false, transparencyEnabled: true, motionEnabled: true);
-        Assert.True(acrylicDark.SmokeAlpha < defaultDarkSmoke / 2);
+        Assert.True(acrylicDark.SmokeAlpha < defaultDarkSmoke * 0.75);
         Assert.True(acrylicDark.BlurEnabled);
         Assert.Equal(28f, acrylicDark.BlurRadiusDip);
         Assert.InRange(acrylicDark.TintColor.A, (byte)110, (byte)160);
@@ -198,7 +199,7 @@ public sealed class P2P3CoreAndPolicyTests
         var aeroLight = DialogSurfacePolicy.ResolvePlatformCatalog(
             EffectiveBackdropKind.Aero, dark: false, pureBlackDark: false, unifiedSurface: true,
             highContrast: false, transparencyEnabled: true, motionEnabled: true);
-        Assert.True(aeroLight.SmokeAlpha < defaultLightSmoke / 2);
+        Assert.True(aeroLight.SmokeAlpha < defaultLightSmoke * 0.75);
         Assert.True(aeroLight.BlurEnabled);
         Assert.True(aeroLight.BlurRadiusDip < acrylicDark.BlurRadiusDip);
         Assert.True(aeroLight.TintColor.A < acrylicDark.TintColor.A);

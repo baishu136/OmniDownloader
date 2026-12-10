@@ -15,11 +15,35 @@ public sealed record PopupBlurSpec(
 
 public static class PopupBlurPolicy
 {
-    // 原生 AcrylicBrush 参数：在窗口内弹窗上采样真实背后内容，形成肉眼可见的磨砂高斯模糊
-    public const double AcrylicDarkTintOpacity = 0.60;
-    public const double AcrylicDarkLuminosityOpacity = 0.72;
-    public const double AcrylicLightTintOpacity = 0.64;
-    public const double AcrylicLightLuminosityOpacity = 0.76;
+    // 原生 AcrylicBrush 参数：按主窗口材质分层，透光率足够低才能看到真实的背后磨砂纹理
+    public const double AcrylicDarkTintOpacity = 0.34;
+    public const double AcrylicDarkLuminosityOpacity = 0.60;
+    public const double AcrylicLightTintOpacity = 0.38;
+    public const double AcrylicLightLuminosityOpacity = 0.66;
+
+    /// <summary>下拉菜单 / 菜单浮层的 Acrylic 参数：Aero 最通透，Acrylic 次之，云母最实。</summary>
+    public static (double TintOpacity, double LuminosityOpacity) ResolveAcrylicOpacity(EffectiveBackdropKind kind, bool dark) =>
+        (kind, dark) switch
+        {
+            (EffectiveBackdropKind.Aero, true) => (0.18, 0.42),
+            (EffectiveBackdropKind.Aero, false) => (0.22, 0.48),
+            (EffectiveBackdropKind.Acrylic, true) => (0.28, 0.54),
+            (EffectiveBackdropKind.Acrylic, false) => (0.32, 0.60),
+            (_, true) => (0.34, 0.60),
+            (_, false) => (0.38, 0.66)
+        };
+
+    /// <summary>ContentDialog 卡片用 Acrylic 参数：略实于菜单，保证长文本可读。</summary>
+    public static (double TintOpacity, double LuminosityOpacity) ResolveDialogAcrylicOpacity(EffectiveBackdropKind kind, bool dark) =>
+        (kind, dark) switch
+        {
+            (EffectiveBackdropKind.Aero, true) => (0.32, 0.58),
+            (EffectiveBackdropKind.Aero, false) => (0.36, 0.64),
+            (EffectiveBackdropKind.Acrylic, true) => (0.36, 0.62),
+            (EffectiveBackdropKind.Acrylic, false) => (0.40, 0.68),
+            (_, true) => (0.40, 0.66),
+            (_, false) => (0.44, 0.72)
+        };
 
     public const int MaxLayoutRetries = 2;
     public const int VisibilityWatchdogMs = 240;

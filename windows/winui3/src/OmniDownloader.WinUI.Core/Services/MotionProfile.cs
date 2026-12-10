@@ -125,7 +125,7 @@ public static class MotionProfile
     // === Living Motion 卡片可展开明细区参数（平滑布局高度 + 裁剪揭示 + 连续打断反向） ===
     public const int CardExpandDuration = 260;
     public const int CardExpandDurationLight = 180;
-    public const int CardCollapseDuration = 220;
+    public const int CardCollapseDuration = 210;
     public const int CardCollapseDurationLight = 150;
     public const float CardExpandShiftDip = 8.0f;
 
@@ -134,14 +134,16 @@ public static class MotionProfile
     // 向下切为 +1、向上切为 -1、同级或首次切入为 0。
     // 入场（新页顺势接管前景）：位移 direction * 14 → 0，景深 0.986 → 1.0，不透明度 0.15 → 1.0（前 100ms 到位）。
     // 退场（旧页压入背景退散）：位移 0 → -direction * 6，景深 1.0 → 0.975，不透明度 1.0 → 0；时长必须显著短于入场，避免新旧文字重影。
-    public const int PageEnterDuration = 200;      // Full
-    public const int PageEnterDurationLight = 120; // Light
-    public const int PageExitDuration = 95;        // Full
-    public const int PageExitDurationLight = 65;   // Light
-    public const float PageEnterDistance = 14.0f;  // Full：direction * 14 DIP → 0
-    public const float PageEnterDistanceLight = 8.0f;
-    public const float PageExitDistance = 6.0f;    // Full：0 → -direction * 6 DIP
-    public const float PageExitDistanceLight = 4.0f;
+    public const int PageEnterDuration = 340;      // Full：柔光顺流入场
+    public const int PageEnterDurationLight = 220; // Light
+    public const int PageExitDuration = 180;       // Full：退场
+    public const int PageExitDurationLight = 130;  // Light
+    public const float PageEnterDistance = 16.0f;  // Full：+direction * 16 DIP → 0
+    public const float PageEnterDistanceLight = 10.0f;
+    public const float PageExitDistance = 10.0f;   // Full：0 → -direction * 10 DIP
+    public const float PageExitDistanceLight = 6.0f;
+    public const int PageEnterDelayMs = 40;        // 入场延迟接棒
+    public const int PageStaleExitFadeMs = 110;    // 多余旧页柔和淡出
     public const float PageEnterScale = 0.986f;    // Full：CenterPoint 恒置于页面中心
     public const float PageEnterScaleLight = 0.992f;
     public const float PageExitScale = 0.975f;     // Full：1.0 → 0.975
@@ -178,10 +180,10 @@ public static class MotionProfile
     public const float InputCaretJumpOffsetDip = 10.0f;  // 从下方 8~12 DIP 处跃出
 
     // 单卡删除：卡片正中心向下缩小消失 + 残存卡片错峰下落补位
-    public const int DeleteCardExitDuration = 260;
-    public const int DeleteCardExitDurationLight = 180;
-    public const int DeleteReflowDelay = 160;
-    public const int DeleteReflowDuration = 280;
+    public const int DeleteCardExitDuration = 360;
+    public const int DeleteCardExitDurationLight = 240;
+    public const int DeleteReflowDelay = 220;
+    public const int DeleteReflowDuration = 340;
 
     public const int DeleteHoverDuration = 220;
     public const float DeleteHoverLidAngle = 25.0f;
@@ -211,9 +213,11 @@ public static class MotionProfile
     public static readonly MotionBezier EnterCurve = new(0.16f, 1.0f, 0.30f, 1.0f);
     public static readonly MotionBezier NaturalExitCurve = new(0.40f, 0.0f, 0.60f, 1.0f);
     public static readonly MotionBezier PageExitCurve = new(0.40f, 0.0f, 0.80f, 1.0f);
-    // 切页接管：入场快出慢入（起手迅速、尾段沉稳落位），退场加速退散
-    public static readonly MotionBezier PageHandoverEnterCurve = new(0.10f, 0.90f, 0.20f, 1.00f);
-    public static readonly MotionBezier PageHandoverExitCurve = new(0.40f, 0.00f, 1.00f, 1.00f);
+    // 切页接管：入场长尾缓出，退场柔顺淡出（方案一「柔光顺流」，全程无缩放）
+    public static readonly MotionBezier PageHandoverEnterCurve = new(0.16f, 1.00f, 0.30f, 1.00f);
+    public static readonly MotionBezier PageHandoverExitCurve = new(0.25f, 0.10f, 0.25f, 1.00f);
+    // 卡片收起：快启缓停，配合下方卡片同帧同步上提
+    public static readonly MotionBezier CardCollapseCurve = new(0.20f, 0.90f, 0.30f, 1.00f);
     public static readonly MotionBezier MenuOpenCurve = new(0.34f, 1.25f, 0.64f, 1.0f);
     public static readonly MotionBezier MenuCloseCurve = new(0.22f, 1.0f, 0.36f, 1.0f);
 
