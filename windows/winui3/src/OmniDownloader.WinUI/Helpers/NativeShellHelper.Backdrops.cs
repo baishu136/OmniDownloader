@@ -24,6 +24,26 @@ public static partial class NativeShellHelper
     private static readonly List<WeakReference<DialogMaterialBinding>> TrackedDialogs = new();
     private static readonly ConditionalWeakTable<FrameworkElement, Dictionary<string, OmniPopupBackdropBrush>> RootDialogBrushes = new();
 
+    /// <summary>
+    /// 录屏防闪烁是否当前生效（用户开关开启且检测到 OBS 等录屏进程）。
+    /// 仅影响运行时实际生效的材质，不回写 <c>LocalState.BackdropStyle</c>。
+    /// </summary>
+    internal static bool IsScreenCaptureGuardActive
+    {
+        get
+        {
+            try
+            {
+                return Services.AppServices.Current.LocalState.Current.ScreenCaptureAntiFlicker
+                    && ScreenCaptureMonitor.IsCaptureProcessRunning;
+            }
+            catch
+            {
+                return false;
+            }
+        }
+    }
+
     public static void ConfigureFlyout(Microsoft.UI.Xaml.Controls.Primitives.FlyoutBase flyout)
     {
         // WinUI 3 的 Flyout 默认托管为独立顶层弹窗宿主，Compositor.CreateBackdropBrush() 无法跨宿主采样主窗口内容，
@@ -95,7 +115,8 @@ public static partial class NativeShellHelper
                     dark,
                     pureBlack,
                     IsMicaSupportedSafe(),
-                    IsAcrylicSupportedSafe());
+                    IsAcrylicSupportedSafe(),
+                    screenCaptureActive: IsScreenCaptureGuardActive);
 
             ArgbColor? wallpaperTint = null;
             if (kind is EffectiveBackdropKind.WallpaperMica or EffectiveBackdropKind.WallpaperMicaAlt)
@@ -343,7 +364,8 @@ public static partial class NativeShellHelper
                 dark,
                 local.UsePureBlackDarkMode,
                 IsMicaSupportedSafe(),
-                IsAcrylicSupportedSafe());
+                IsAcrylicSupportedSafe(),
+                screenCaptureActive: IsScreenCaptureGuardActive);
 
             var targetType = _flyout is MenuFlyout ? typeof(MenuFlyoutPresenter) : typeof(FlyoutPresenter);
             var baseStyle = _original ?? (Application.Current?.Resources.TryGetValue(targetType, out var implicitObj) == true ? implicitObj as Style : null);
@@ -553,6 +575,11 @@ public static partial class NativeShellHelper
             state.RefreshAction?.Invoke();
         });
         DesktopWallpaperTintHelper.TintChanged += (_, _) => VisitBackdropStates(state => state.RefreshWallpaper());
+        // 录屏进程启停：经既有防抖与过渡管线刷新所有已跟踪窗口的材质，不直接重建原生目标。
+        ScreenCaptureMonitor.StateChanged += () => VisitBackdropStates(state =>
+        {
+            state.RefreshAction?.Invoke();
+        });
     }
 
     private static void VisitBackdropStates(Action<BackdropTransition> action)
@@ -579,13 +606,16 @@ public static partial class NativeShellHelper
             return value;
         });
         var style = BackdropStyleLogic.NormalizeStyle(backdropStyle ?? Services.AppServices.Current.LocalState.Current.BackdropStyle);
+        var captureGuard = IsScreenCaptureGuardActive;
+        ScreenCaptureMonitor.RegisterWindow(window, BackdropStyleLogic.RequiresScreenCaptureGuard(style));
         var dark = ThemeAppearanceLogic.ResolveEffectiveDark(themePreference, IsOsDarkTheme(),
             root.IsLoaded && root.RequestedTheme == ElementTheme.Default, root.ActualTheme == ElementTheme.Dark);
         var kind = BackdropStyleLogic.ResolveEffectiveKind(style, dark, pureBlackDark, IsMicaSupportedSafe(), IsAcrylicSupportedSafe(),
-            transparentSupported: style == BackdropStyleLogic.AeroKey ? GlassEnvironment.FallbackReason is null : null);
+            transparentSupported: style == BackdropStyleLogic.AeroKey ? GlassEnvironment.FallbackReason is null : null,
+            screenCaptureActive: captureGuard);
         var unifiedSurface = Services.AppServices.Current.LocalState.Current.UnifiedBackdropSurface;
         var motionBlur = Motion.Enabled && Motion.QualityLevel != MotionQualityLevel.Off;
-        var visualKey = $"{style}|{dark}|{pureBlackDark}|{enableBackdrop}";
+        var visualKey = $"{style}|{dark}|{pureBlackDark}|{enableBackdrop}|{captureGuard}";
         var key = $"{visualKey}|{accentColorHex}|{unifiedSurface}|{GlassEnvironment.HighContrast}|{GlassEnvironment.FallbackReason}|{motionBlur}";
         state.RefreshAction = () =>
         {
@@ -643,6 +673,7 @@ public static partial class NativeShellHelper
         private void OnClosed(object sender, WindowEventArgs args)
         {
             try { WindowMaterialTrace.UnregisterFrameMonitor(WinRT.Interop.WindowNative.GetWindowHandle(Window)); } catch { }
+            ScreenCaptureMonitor.UnregisterWindow(Window);
             Window.Closed -= OnClosed;
             Window.AppWindow.Changed -= OnWindowChanged;
             Window.Activated -= OnActivated;
@@ -661,6 +692,8 @@ public static partial class NativeShellHelper
             var visible = sender.IsVisible && sender.Presenter is not Microsoft.UI.Windowing.OverlappedPresenter { State: Microsoft.UI.Windowing.OverlappedPresenterState.Minimized };
             var visibilityChanged = _lastObservedVisible != visible;
             _lastObservedVisible = visible;
+            // 最小化/隐藏到托盘 / 恢复：录屏检测按需启停，避免不可见窗口持续轮询。
+            ScreenCaptureMonitor.ReevaluateScheduling();
             UpdateActivity();
             // 仅在真实可见性/最小化切换时重建或完成过渡，最大化/还原尺寸切换不应触发整套主题与材质重建
             if (!visibilityChanged && _runtime.Activity != WindowMaterialState.WindowActivity.Suspended) return;

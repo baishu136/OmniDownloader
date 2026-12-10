@@ -178,6 +178,7 @@ public partial class App : Application
         _mainWindow.Closed += (_, _) =>
         {
             _mainWindow = null;
+            Helpers.ScreenCaptureMonitor.Shutdown();
             AppServices.Current.Dispose();
             _singleInstanceGuard?.Dispose();
             _singleInstanceGuard = null;

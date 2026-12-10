@@ -149,6 +149,18 @@
                         </StackPanel>
                     </Border>
 
+                    <!-- 录屏防闪烁：检测到 OBS 等录屏软件时临时降级磨砂/玻璃，退出后自动恢复 -->
+                    <controls:OmniSettingsCard
+                        locui:Localized.Title="录屏时自动防闪烁"
+                        locui:Localized.Description="检测到 OBS 等录屏软件运行时，自动将磨砂/玻璃临时切换为云母材质，退出录屏后自动恢复"
+                        Glyph="&#xE7C4;">
+                        <ToggleSwitch
+                            x:Name="ScreenCaptureAntiFlickerToggle"
+                            locui:Localized.OffContent="关闭"
+                            locui:Localized.OnContent="开启"
+                            IsOn="{x:Bind Vm.ScreenCaptureAntiFlicker, Mode=TwoWay}" />
+                    </controls:OmniSettingsCard>
+
                     <!-- 自定义主题强调色卡片 -->
                     <Border Style="{StaticResource OmniCardBorderStyle}">
                         <StackPanel Spacing="12">

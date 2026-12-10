@@ -194,7 +194,8 @@ public static class BackdropStyleLogic
         bool pureBlackDark,
         bool micaSupported,
         bool acrylicSupported,
-        bool? transparentSupported = null)
+        bool? transparentSupported = null,
+        bool screenCaptureActive = false)
     {
         if (isDark && pureBlackDark)
         {
@@ -202,7 +203,7 @@ public static class BackdropStyleLogic
         }
 
         var norm = NormalizeStyle(requestedStyle);
-        return norm switch
+        var kind = norm switch
         {
             SolidKey => EffectiveBackdropKind.Solid,
             MonochromeHalftoneKey => EffectiveBackdropKind.MonochromeHalftone,
@@ -213,7 +214,29 @@ public static class BackdropStyleLogic
                 ? EffectiveBackdropKind.NativeOriginal
                 : EffectiveBackdropKind.WallpaperMica
         };
+
+        // 录屏（OBS 等）运行期间，实时采样桌面像素的材质会与采集器竞争合成，
+        // 改用不采样桌面的云母/壁纸基色降低掉帧与闪烁；仅影响运行时生效值。
+        return screenCaptureActive ? ResolveScreenCaptureFallback(kind, micaSupported) : kind;
     }
+
+    /// <summary>
+    /// 录屏防闪烁降级：磨砂/玻璃 → 原生云母（Win11）或壁纸基色云母（Win10）；其余材质保持原样。
+    /// 只返回运行时生效材质，不修改用户持久化的 <c>BackdropStyle</c>。
+    /// </summary>
+    public static EffectiveBackdropKind ResolveScreenCaptureFallback(EffectiveBackdropKind kind, bool micaSupported) =>
+        kind switch
+        {
+            EffectiveBackdropKind.Acrylic or EffectiveBackdropKind.Aero =>
+                micaSupported ? EffectiveBackdropKind.MicaAlt : EffectiveBackdropKind.WallpaperMica,
+            _ => kind
+        };
+
+    /// <summary>
+    /// 是否需要为录屏检测开启进程监视：仅磨砂（acrylic）与玻璃（aero）依赖窗口背后像素实时采样。
+    /// </summary>
+    public static bool RequiresScreenCaptureGuard(string? styleKey) =>
+        NormalizeStyle(styleKey) is AcrylicKey or AeroKey;
 }
 
 /// <summary>

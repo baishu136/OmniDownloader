@@ -166,6 +166,71 @@ public sealed class BackdropAndRulesTests
         Assert.Equal(acrylic ? EffectiveBackdropKind.Acrylic : EffectiveBackdropKind.Solid, BackdropStyleLogic.ResolveEffectiveKind("acrylic", false, false, mica, acrylic));
     }
 
+    [Theory]
+    // style, micaSupported, acrylicSupported, 无录屏, 录屏中
+    [InlineData("acrylic", true, true, EffectiveBackdropKind.Acrylic, EffectiveBackdropKind.MicaAlt)]
+    [InlineData("acrylic", false, true, EffectiveBackdropKind.Acrylic, EffectiveBackdropKind.WallpaperMica)]
+    [InlineData("aero", true, true, EffectiveBackdropKind.Aero, EffectiveBackdropKind.MicaAlt)]
+    [InlineData("aero", false, true, EffectiveBackdropKind.Aero, EffectiveBackdropKind.WallpaperMica)]
+    [InlineData("auto", true, true, EffectiveBackdropKind.NativeOriginal, EffectiveBackdropKind.NativeOriginal)]
+    [InlineData("auto", false, false, EffectiveBackdropKind.WallpaperMica, EffectiveBackdropKind.WallpaperMica)]
+    [InlineData("solid", true, true, EffectiveBackdropKind.Solid, EffectiveBackdropKind.Solid)]
+    [InlineData("halftone", true, true, EffectiveBackdropKind.MonochromeHalftone, EffectiveBackdropKind.MonochromeHalftone)]
+    public void ScreenCaptureGuardOnlyDowngradesLiveSamplingMaterials(
+        string style, bool micaSupported, bool acrylicSupported,
+        EffectiveBackdropKind expectedIdle, EffectiveBackdropKind expectedGuarded)
+    {
+        Assert.Equal(expectedIdle, BackdropStyleLogic.ResolveEffectiveKind(style, false, false, micaSupported, acrylicSupported));
+        Assert.Equal(expectedGuarded, BackdropStyleLogic.ResolveEffectiveKind(style, false, false, micaSupported, acrylicSupported, screenCaptureActive: true));
+        // 纯黑深色始终为纯色，不受录屏守卫影响
+        Assert.Equal(EffectiveBackdropKind.Solid, BackdropStyleLogic.ResolveEffectiveKind(style, true, true, micaSupported, acrylicSupported, screenCaptureActive: true));
+    }
+
+    [Theory]
+    [InlineData("acrylic", true)]
+    [InlineData(" ACRYLIC ", true)]
+    [InlineData("aero", true)]
+    [InlineData("glass", true)]
+    [InlineData("blur", true)]
+    [InlineData("auto", false)]
+    [InlineData("solid", false)]
+    [InlineData("halftone", false)]
+    [InlineData("mica", false)]
+    [InlineData("", false)]
+    [InlineData(null, false)]
+    public void RequiresScreenCaptureGuardOnlyForLiveSamplingStyles(string? style, bool expected)
+    {
+        Assert.Equal(expected, BackdropStyleLogic.RequiresScreenCaptureGuard(style));
+    }
+
+    [Fact]
+    public void ScreenCaptureAntiFlickerDefaultsToEnabledAndRoundTrips()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), "omni-capture-guard-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+        try
+        {
+            using (var state = new LocalStateService(directory))
+            {
+                Assert.True(state.Current.ScreenCaptureAntiFlicker);
+                state.Current.ScreenCaptureAntiFlicker = false;
+                state.Save();
+                state.Flush();
+            }
+            using (var restored = new LocalStateService(directory))
+            {
+                Assert.False(restored.Current.ScreenCaptureAntiFlicker);
+            }
+
+            // 旧版配置缺少该字段时必须默认开启
+            File.WriteAllText(Path.Combine(directory, "winui_state.json"), "{\"Theme\":\"dark\",\"BackdropStyle\":\"acrylic\"}");
+            using var legacy = new LocalStateService(directory);
+            Assert.True(legacy.Current.ScreenCaptureAntiFlicker);
+            Assert.Equal("acrylic", legacy.Current.BackdropStyle);
+        }
+        finally { Directory.Delete(directory, recursive: true); }
+    }
+
     [Fact]
     public void ThemeAppearanceLogic_HandlesLightDarkAndAutoTransitionsWithoutStaleState()
     {

@@ -634,7 +634,8 @@ public static partial class NativeShellHelper
             pureBlackDark,
             micaSupported,
             acrylicSupported,
-            transparentSupported: styleKey == BackdropStyleLogic.AeroKey ? GlassEnvironment.FallbackReason is null : null);
+            transparentSupported: styleKey == BackdropStyleLogic.AeroKey ? GlassEnvironment.FallbackReason is null : null,
+            screenCaptureActive: IsScreenCaptureGuardActive);
         if (GlassEnvironment.HighContrast || BackdropStyleLogic.IsCustom(kind) && !BackdropStyleLogic.IsHalftone(kind) && GlassEnvironment.FallbackReason is not null) kind = EffectiveBackdropKind.Solid;
 
         var surfaceBase = ResolveSurfaceColor(kind, isDark, pureBlackDark);

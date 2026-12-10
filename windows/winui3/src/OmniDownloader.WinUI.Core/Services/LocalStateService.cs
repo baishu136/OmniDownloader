@@ -31,6 +31,8 @@ public sealed class LocalClientState
     public string AccentColor { get; set; } = "system"; // system | #RRGGBB
     public bool UsePureBlackDarkMode { get; set; } = false;
     public bool UnifiedBackdropSurface { get; set; } = false;
+    /// <summary>录屏防闪烁：检测到 OBS 等录屏软件时把磨砂/玻璃临时降级为云母；不改写用户选择的 BackdropStyle。</summary>
+    public bool ScreenCaptureAntiFlicker { get; set; } = true;
     public bool ShowRecentTasksOnHome { get; set; } = true;
     public bool HasCompletedOnboarding { get; set; } = false;
     public bool FollowDefaultDownloadDir { get; set; } = true;

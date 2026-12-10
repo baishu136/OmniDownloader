@@ -2,6 +2,7 @@
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Microsoft.UI;
+using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
@@ -78,6 +79,8 @@ public sealed partial class SettingsViewModel : ObservableObject
     private string _selectedAccentColor;
     private bool _usePureBlackDark;
     private bool _unifiedBackdropSurface;
+    private bool _screenCaptureAntiFlicker = true;
+    private readonly DispatcherQueue? _uiDispatcher = DispatcherQueue.GetForCurrentThread();
     private string _downloadDir = string.Empty;
     private bool _followDefaultDownloadDir = true;
     private string _videoDownloadDir = string.Empty;
@@ -253,6 +256,32 @@ public sealed partial class SettingsViewModel : ObservableObject
         }
     }
 
+    /// <summary>录屏时自动防闪烁：检测到 OBS 等录屏软件时临时把磨砂/玻璃切换为云母，退出后自动恢复。</summary>
+    public bool ScreenCaptureAntiFlicker
+    {
+        get => _screenCaptureAntiFlicker;
+        set
+        {
+            if (!SetProperty(ref _screenCaptureAntiFlicker, value)) return;
+            _services.LocalState.Current.ScreenCaptureAntiFlicker = value;
+            _services.LocalState.Save();
+            Helpers.ScreenCaptureMonitor.ReevaluateScheduling();
+            OnPropertyChanged(nameof(BackdropStyleDescription));
+            _main.RaiseThemeChanged();
+        }
+    }
+
+    /// <summary>录屏防闪烁当前是否生效（开关开启且已检测到录屏进程）。</summary>
+    private bool IsCaptureGuardActive => _screenCaptureAntiFlicker && Helpers.ScreenCaptureMonitor.IsCaptureProcessRunning;
+
+    private void OnScreenCaptureStateChanged()
+    {
+        void Raise() => OnPropertyChanged(nameof(BackdropStyleDescription));
+        var dispatcher = _uiDispatcher;
+        if (dispatcher is null || dispatcher.HasThreadAccess) Raise();
+        else dispatcher.TryEnqueue(Raise);
+    }
+
     public string SelectedBackdropStyle
     {
         get => _selectedBackdropStyle;
@@ -293,6 +322,15 @@ public sealed partial class SettingsViewModel : ObservableObject
     {
         get
         {
+            var description = ResolveBackdropStyleDescription();
+            if (IsCaptureGuardActive && (SelectedBackdropStyle is "aero" or "acrylic"))
+                description += _services.Loc.T("（检测到录屏软件，已临时切换为云母防闪烁）");
+            return description;
+        }
+    }
+
+    private string ResolveBackdropStyleDescription()
+    {
             if (SelectedBackdropStyle == "halftone")
             {
                 if(Helpers.GlassEnvironment.HighContrast || UsePureBlackDark && Helpers.NativeShellHelper.PreferredThemeDark())
@@ -314,7 +352,6 @@ public sealed partial class SettingsViewModel : ObservableObject
             if (SelectedBackdropStyle == "aero")
                 return _services.Loc.T("玻璃（Aero）：双区域通透层级与原生系统模糊；不主动采集桌面内容");
             return _services.Loc.T("支持原生默认、纯色、磨砂与玻璃，双区域材质随主题统一联动");
-        }
     }
 
     public Visibility HalftoneCaptureVisibility => SelectedBackdropStyle == "halftone" ? Visibility.Visible : Visibility.Collapsed;
@@ -828,6 +865,7 @@ public sealed partial class SettingsViewModel : ObservableObject
         _services = services;
         Helpers.GlassEnvironment.Changed += () => OnPropertyChanged(nameof(BackdropStyleDescription));
         Helpers.GlassScene.SupportChanged += () => OnPropertyChanged(nameof(BackdropStyleDescription));
+        Helpers.ScreenCaptureMonitor.StateChanged += OnScreenCaptureStateChanged;
         _main = main;
         _selectedLanguage = services.LocalState.Current.Language;
         _selectedTheme = services.LocalState.Current.Theme;
@@ -840,6 +878,7 @@ public sealed partial class SettingsViewModel : ObservableObject
         _selectedMotionLevel = MotionProfile.SerializeQualityLevel(MotionProfile.NormalizeQualityLevel(services.LocalState.Current.MotionLevel));
         _usePureBlackDark = services.LocalState.Current.UsePureBlackDarkMode;
         _unifiedBackdropSurface = services.LocalState.Current.UnifiedBackdropSurface;
+        _screenCaptureAntiFlicker = services.LocalState.Current.ScreenCaptureAntiFlicker;
         _showRecentTasksOnHome = services.LocalState.Current.ShowRecentTasksOnHome;
         _followDefaultDownloadDir = services.LocalState.Current.FollowDefaultDownloadDir;
         _videoDownloadDir = services.LocalState.Current.VideoDownloadDir;
@@ -984,6 +1023,7 @@ public sealed partial class SettingsViewModel : ObservableObject
     public void Shutdown()
     {
         StopLoginStatusPolling();
+        Helpers.ScreenCaptureMonitor.StateChanged -= OnScreenCaptureStateChanged;
         try
         {
             _appDownloadCts?.Cancel();

@@ -159,7 +159,8 @@ public static partial class NativeShellHelper
         var styleKey = BackdropStyleLogic.NormalizeVisibleStyle(local.BackdropStyle);
         var kind = AppliedWindowBackdrops.TryGetValue(window, out var applied)
             ? applied.Kind
-            : BackdropStyleLogic.ResolveEffectiveKind(styleKey, dark, local.UsePureBlackDarkMode, IsMicaSupportedSafe(), IsAcrylicSupportedSafe());
+            : BackdropStyleLogic.ResolveEffectiveKind(styleKey, dark, local.UsePureBlackDarkMode, IsMicaSupportedSafe(), IsAcrylicSupportedSafe(),
+                screenCaptureActive: IsScreenCaptureGuardActive);
 
         var highContrast = GlassEnvironment.HighContrast;
         var overlayPaneColor = highContrast

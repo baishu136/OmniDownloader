@@ -27,6 +27,7 @@ public abstract class SafeSystemBackdropBase : SystemBackdrop
     private bool _targetAttached;
     private bool _hasConnected;
     private bool _configurationQueued;
+    private ConfigurationSnapshot? _appliedConfiguration;
     internal Exception? ConnectionFailure { get; private set; }
     internal ICompositionSupportsSystemBackdrop? ConnectedTarget => _connectedTarget;
 
@@ -46,6 +47,7 @@ public abstract class SafeSystemBackdropBase : SystemBackdrop
         {
             _configuration = ResolveSafeConfiguration(_connectedTarget, _connectedRoot, _configuration);
             _controller.SetSystemBackdropConfiguration(_configuration);
+            MarkConfigurationApplied(_configuration);
             _targetAttached = _controller.AddSystemBackdropTarget(_connectedTarget);
 #if PERFORMANCE_PROBE
             var path = Environment.GetEnvironmentVariable("OMNI_STARTUP_TRACE");
@@ -68,6 +70,7 @@ public abstract class SafeSystemBackdropBase : SystemBackdrop
             _targetAttached = false;
             _configuration = ResolveSafeConfiguration(_connectedTarget, _connectedRoot, _configuration);
             _controller.SetSystemBackdropConfiguration(_configuration);
+            MarkConfigurationApplied(_configuration);
             _targetAttached = _controller.AddSystemBackdropTarget(_connectedTarget);
             WindowMaterialTrace.Mark(_connectedHwnd, "backdrop-rebind-target", $"{GetType().Name}:attached={_targetAttached}:state={_controller.State}:hasBrush={_connectedTarget.SystemBackdrop is not null}");
             return _targetAttached && _connectedTarget.SystemBackdrop is not null;
@@ -108,6 +111,7 @@ public abstract class SafeSystemBackdropBase : SystemBackdrop
             controller.StateChanged += OnControllerStateChanged;
             OnControllerAttached(controller);
             controller.SetSystemBackdropConfiguration(_configuration);
+            MarkConfigurationApplied(_configuration);
             if (!_targetSuspended) _targetAttached = controller.AddSystemBackdropTarget(connectedTarget);
             WindowMaterialTrace.Mark(_connectedHwnd, "backdrop-controller-connected", $"{GetType().Name}:state={controller.State}:attached={_targetAttached}:suspended={_targetSuspended}");
         }
@@ -125,6 +129,7 @@ public abstract class SafeSystemBackdropBase : SystemBackdrop
         _connectedRoot = null;
         DetachCurrentController(disconnectedTarget);
         _configuration = null;
+        _appliedConfiguration = null;
         try
         {
             base.OnTargetDisconnected(disconnectedTarget);
@@ -141,34 +146,32 @@ public abstract class SafeSystemBackdropBase : SystemBackdrop
             return;
         }
 
-        // WinUI 3 在经历 GC 或前序自定义背景销毁后，可能以 null target 触发主题回调；回退至已连接的受管目标确保配置仍能正确切换
-        if (target is not null)
-        {
-            try
-            {
-                base.OnDefaultSystemBackdropConfigurationChanged(target, xamlRoot);
-            }
-            catch (ArgumentException)
-            {
-            }
-            catch
-            {
-            }
-        }
-
+        // 不再转发 base：WinUI 每次获得/失去焦点都会回调这里，转发会让其内部默认配置短暂切到
+        // IsInputActive = false 并排入一次冗余下发（录屏期间表现为 2–9 ms 配置下发 + 约 650 ms 的 32 FPS 掉帧）。
+        // 目标配置统一由 ResolveSafeConfiguration 计算，只有 4 个字段真正变化时才下发给控制器。
         if(_configurationQueued)return;
         _configurationQueued=true;
         if(_connectedRoot?.Content?.DispatcherQueue is not {} dispatcher||!dispatcher.TryEnqueue(()=>
         {
             _configurationQueued=false;
             if(_isDisposing||_controller is null||_connectedTarget is null)return;
+
+            var next=ResolveSafeConfiguration(_connectedTarget,_connectedRoot,_configuration);
+            if (MatchesAppliedConfiguration(next))
+            {
+                // 焦点切换、以及 WinUI 重复抛出的同值主题回调：不重推、不重建材质、不产生 slow-op。
+                WindowMaterialTrace.Mark(_connectedHwnd, "backdrop-config-unchanged", $"{GetType().Name}:state={_controller.State}:theme={next.Theme}:input={next.IsInputActive}");
+                return;
+            }
+
             var sw = Stopwatch.StartNew();
             try
             {
-                _configuration=ResolveSafeConfiguration(_connectedTarget,_connectedRoot,_configuration);
-                _controller.SetSystemBackdropConfiguration(_configuration);
+                _configuration=next;
+                _controller.SetSystemBackdropConfiguration(next);
+                MarkConfigurationApplied(next);
                 ConnectionFailure=null;
-                WindowMaterialTrace.Mark(_connectedHwnd, "backdrop-config-applied", $"{GetType().Name}:state={_controller.State}:theme={_configuration.Theme}:input={_configuration.IsInputActive}");
+                WindowMaterialTrace.Mark(_connectedHwnd, "backdrop-config-applied", $"{GetType().Name}:state={_controller.State}:theme={next.Theme}:input={next.IsInputActive}");
                 WindowMaterialTrace.RecordSlowOperation(_connectedHwnd, "backdrop-config-apply", sw.Elapsed.TotalMilliseconds);
             }
             catch(Exception error)
@@ -178,6 +181,27 @@ public abstract class SafeSystemBackdropBase : SystemBackdrop
             }
         }))_configurationQueued=false;
     }
+
+    /// <summary>最近一次真正下发给控制器的 4 字段快照（主题 / 输入激活 / 高对比度 / 高对比度背景色）。</summary>
+    private readonly record struct ConfigurationSnapshot(
+        SystemBackdropTheme Theme,
+        bool IsInputActive,
+        bool IsHighContrast,
+        Color? HighContrastBackgroundColor);
+
+    private void MarkConfigurationApplied(SystemBackdropConfiguration configuration) =>
+        _appliedConfiguration = new ConfigurationSnapshot(
+            configuration.Theme,
+            configuration.IsInputActive,
+            configuration.IsHighContrast,
+            configuration.HighContrastBackgroundColor);
+
+    private bool MatchesAppliedConfiguration(SystemBackdropConfiguration configuration) =>
+        _appliedConfiguration is { } applied
+        && applied.Theme == configuration.Theme
+        && applied.IsInputActive == configuration.IsInputActive
+        && applied.IsHighContrast == configuration.IsHighContrast
+        && applied.HighContrastBackgroundColor == configuration.HighContrastBackgroundColor;
 
     private SystemBackdropConfiguration ResolveSafeConfiguration(
         ICompositionSupportsSystemBackdrop? target,
@@ -219,7 +243,7 @@ public abstract class SafeSystemBackdropBase : SystemBackdrop
                 cfg.Theme = expected;
             }
         }
-        if (xamlRoot is not null)
+        if (xamlRoot is not null && !MatchesAppliedConfiguration(cfg))
             WindowMaterialTrace.Mark(Microsoft.UI.Win32Interop.GetWindowFromWindowId(xamlRoot.ContentIslandEnvironment.AppWindowId),
                 "system-configuration", $"{GetType().Name}:input={cfg.IsInputActive}:defaultInput={defaults?.IsInputActive}:owned={!ReferenceEquals(cfg, defaults)}:highContrast={cfg.IsHighContrast}:attached={_targetAttached}:brush={target?.SystemBackdrop is not null}");
         return cfg;
@@ -246,6 +270,7 @@ public abstract class SafeSystemBackdropBase : SystemBackdrop
         var controller = _controller;
         _controller = null;
         _targetAttached = false;
+        _appliedConfiguration = null;
         if (controller is null) return;
         try { controller.StateChanged -= OnControllerStateChanged; } catch { }
         if (target is not null)
