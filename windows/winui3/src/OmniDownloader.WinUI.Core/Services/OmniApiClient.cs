@@ -335,11 +335,17 @@ public sealed class OmniApiClient : IDisposable
         return GetJsonAsync<UpdateCheckResponse>($"/api/updates?{qs}", ct);
     }
 
-    public Task<EngineUpdateCheckResponse> GetEngineUpdatesAsync(bool force = false, CancellationToken ct = default) =>
-        GetJsonAsync<EngineUpdateCheckResponse>($"/api/engine/updates?force={(force ? "true" : "false")}", ct);
+    public Task<EngineUpdateCheckResponse> GetEngineUpdatesAsync(bool force = false, string? channel = null, CancellationToken ct = default) =>
+        GetJsonAsync<EngineUpdateCheckResponse>(
+            $"/api/engine/updates?force={(force ? "true" : "false")}{(string.IsNullOrWhiteSpace(channel) ? string.Empty : $"&channel={Uri.EscapeDataString(channel!)}")}",
+            ct);
 
-    public Task<EngineUpdateApplyResponse> ApplyEngineUpdateAsync(CancellationToken ct = default) =>
-        SendJsonAsync<EngineUpdateApplyResponse>(HttpMethod.Post, "/api/engine/updates/apply", null, ct);
+    public Task<EngineUpdateApplyResponse> ApplyEngineUpdateAsync(string? channel = null, CancellationToken ct = default) =>
+        SendJsonAsync<EngineUpdateApplyResponse>(
+            HttpMethod.Post,
+            $"/api/engine/updates/apply{(string.IsNullOrWhiteSpace(channel) ? string.Empty : $"?channel={Uri.EscapeDataString(channel!)}")}",
+            null,
+            ct);
 
     public Task<EngineUpdateApplyResponse> RollbackEngineUpdateAsync(CancellationToken ct = default) =>
         SendJsonAsync<EngineUpdateApplyResponse>(HttpMethod.Post, "/api/engine/updates/rollback", null, ct);

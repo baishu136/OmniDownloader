@@ -878,6 +878,12 @@ public sealed class AppSettings
     [JsonPropertyName("autoStart")]
     public bool AutoStart { get; set; }
 
+    [JsonPropertyName("engineUpdateChannel")]
+    public string EngineUpdateChannel { get; set; } = "stable";
+
+    [JsonPropertyName("primaryParser")]
+    public string PrimaryParser { get; set; } = "smart";
+
     [JsonPropertyName("version")]
     public string Version { get; set; } = string.Empty;
 }
@@ -939,6 +945,14 @@ public sealed class UpdateSettingsRequest
     [JsonPropertyName("autoStart")]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public bool? AutoStart { get; set; }
+
+    [JsonPropertyName("engineUpdateChannel")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? EngineUpdateChannel { get; set; }
+
+    [JsonPropertyName("primaryParser")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? PrimaryParser { get; set; }
 }
 
 /// <summary>
@@ -1231,6 +1245,18 @@ public sealed class EngineUpdateCheckResponse
     [JsonPropertyName("isUpdating")]
     public bool IsUpdating { get; set; }
 
+    [JsonPropertyName("channel")]
+    public string Channel { get; set; } = "stable";
+
+    [JsonPropertyName("currentChannel")]
+    public string CurrentChannel { get; set; } = "stable";
+
+    [JsonPropertyName("channelSwitched")]
+    public bool ChannelSwitched { get; set; }
+
+    [JsonPropertyName("blacklisted")]
+    public bool Blacklisted { get; set; }
+
     [JsonPropertyName("activeOverrideVersion")]
     public string ActiveOverrideVersion { get; set; } = string.Empty;
 
@@ -1275,6 +1301,9 @@ public sealed class EngineUpdateApplyResponse
 
     [JsonPropertyName("activeOverrideVersion")]
     public string ActiveOverrideVersion { get; set; } = string.Empty;
+
+    [JsonPropertyName("channel")]
+    public string Channel { get; set; } = "stable";
 }
 
 /// <summary>

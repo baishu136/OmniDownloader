@@ -100,6 +100,39 @@ def resolve_deno_path(base_dir: Optional[Path] = None, state_dir: Optional[Path]
     return bundled if bundled.is_file() else None
 
 
+BAD_VERSIONS_FILE = "bad_versions.json"
+
+
+def read_bad_versions(state_dir: Optional[Path] = None) -> dict:
+    data = read_override_manifest(state_dir, BAD_VERSIONS_FILE)
+    versions = data.get("versions")
+    return versions if isinstance(versions, dict) else {}
+
+
+def mark_bad_version(version: str, reason: str, state_dir: Optional[Path] = None) -> None:
+    clean = str(version or "").strip()
+    if not clean:
+        return
+    versions = read_bad_versions(state_dir)
+    versions[clean] = {"reason": str(reason or "")[:400]}
+    try:
+        write_override_manifest({"versions": versions}, state_dir, BAD_VERSIONS_FILE)
+    except Exception:
+        pass
+
+
+def _deactivate_override() -> None:
+    global _activated_dir
+    _remove_override_finders()
+    if _activated_dir:
+        while _activated_dir in sys.path:
+            sys.path.remove(_activated_dir)
+    for mod_name in list(sys.modules):
+        if mod_name == "yt_dlp" or mod_name.startswith("yt_dlp.") or mod_name == "yt_dlp_ejs" or mod_name.startswith("yt_dlp_ejs."):
+            sys.modules.pop(mod_name, None)
+    _activated_dir = None
+
+
 def _promote_staged_manifest(state_dir: Optional[Path] = None) -> None:
     root = get_override_root(state_dir)
     staged_file = root / "staged.json"
@@ -143,7 +176,93 @@ def activate_engine_override(state_dir: Optional[Path] = None, *, force_in_test:
     sys.meta_path.insert(0, _OverrideMetaPathFinder(resolved))
     importlib.invalidate_caches()
     _activated_dir = resolved
+
+    error = _validate_override_import(resolved)
+    if error is not None:
+        return _rollback_after_activation_failure(state_dir, manifest, error)
     return resolved
+
+
+def _validate_override_import(expected_dir: str) -> Optional[str]:
+    """激活后校验覆盖包可导入。
+
+    为避免反复卸载/重载正在运行的引擎（会破坏其内部对 urllib3/requests 的一次性补丁），
+    非冻结环境下始终用独立子进程验证；冻结环境且引擎已加载时推迟到下次启动生效。
+    """
+    if not getattr(sys, "frozen", False):
+        import subprocess
+        import tempfile
+
+        script = (
+            "import sys; sys.path.insert(0, sys.argv[1]); "
+            "import yt_dlp; assert hasattr(yt_dlp, 'YoutubeDL')"
+        )
+        try:
+            with tempfile.TemporaryDirectory() as workdir:
+                env = dict(os.environ)
+                env.pop("PYTHONPATH", None)
+                proc = subprocess.run(
+                    [sys.executable, "-c", script, str(expected_dir)],
+                    capture_output=True,
+                    text=True,
+                    timeout=8,
+                    cwd=workdir,
+                    env=env,
+                )
+            if proc.returncode != 0:
+                return (proc.stderr or proc.stdout or "覆盖包导入失败").strip()[:400]
+            return None
+        except Exception as exc:  # noqa: BLE001
+            return str(exc)[:400]
+
+    if "yt_dlp" in sys.modules:
+        # 冻结运行时且引擎已加载：无法安全重载，推迟到下次启动生效
+        return None
+    try:
+        import yt_dlp  # noqa: F401
+
+        if not hasattr(yt_dlp, "YoutubeDL"):
+            raise ImportError("yt_dlp.YoutubeDL unavailable in override")
+        return None
+    except Exception as exc:  # noqa: BLE001
+        return str(exc)
+
+
+def _rollback_after_activation_failure(state_dir: Optional[Path], manifest: dict, error: str, *, allow_previous: bool = True) -> Optional[str]:
+    """激活失败：拉黑坏版本，优先回滚到上一可用槽位，否则回退内置冻结版。"""
+    global _override_error, _activated_dir
+    _override_error = error
+    version = str(manifest.get("yt_dlp") or "")
+    _deactivate_override()
+    mark_bad_version(version, error, state_dir)
+
+    previous = read_override_manifest(state_dir, "previous.json")
+    previous_dir = Path(str(previous.get("packagesDir") or ""))
+    if (
+        allow_previous
+        and previous.get("status") == "active"
+        and previous_dir.is_dir()
+        and (previous_dir / "yt_dlp" / "__init__.py").is_file()
+    ):
+        try:
+            write_override_manifest(previous, state_dir, "active.json")
+        except Exception:
+            pass
+        restored = activate_engine_override(state_dir=state_dir, force_in_test=True)
+        if restored:
+            return restored
+        manifest = read_override_manifest(state_dir, "active.json")
+        return _rollback_after_activation_failure(state_dir, manifest, error, allow_previous=False)
+
+    failed = dict(manifest)
+    failed["status"] = "failed"
+    failed["lastError"] = error
+    try:
+        write_override_manifest(failed, state_dir, "active.json")
+    except Exception:
+        pass
+    _activated_dir = None
+    return None
 
 
 def verify_override_or_rollback(state_dir: Optional[Path] = None) -> Optional[str]:

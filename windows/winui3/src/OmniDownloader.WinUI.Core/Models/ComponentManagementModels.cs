@@ -251,6 +251,11 @@ public sealed class ManagedComponentItem
     public string Category { get; init; } = "core"; // core | optional | custom
     public string KindLabel { get; init; } = string.Empty;
     public string StatusBadge { get; init; } = string.Empty;
+
+    /// <summary>解析器角色徽章（主解析 / 备用），由设置页按当前 primary_parser 动态填充。</summary>
+    public string RoleBadge { get; set; } = string.Empty;
+
+    public bool HasRoleBadge => !string.IsNullOrWhiteSpace(RoleBadge);
     public string EntryPoint { get; init; } = string.Empty;
     public bool IsRequired { get; init; }
     public bool IsEnabled { get; set; }

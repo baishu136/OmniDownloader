@@ -699,6 +699,26 @@
                             IsOn="{x:Bind Vm.AutoUpdateEngine, Mode=TwoWay}" />
                     </controls:OmniSettingsCard>
 
+                    <controls:OmniSettingsCard
+                        locui:Localized.Title="下载引擎更新通道"
+                        locui:Localized.Description="稳定版跟随 PyPI 正式发布；每日构建直连 yt-dlp-nightly-builds 抢先修复解析问题"
+                        Glyph="&#xE895;">
+                        <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
+                            <TextBlock
+                                Text="{x:Bind Vm.EngineUpdateChannelLabel, Mode=OneWay}"
+                                Style="{StaticResource CaptionTextBlockStyle}"
+                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                VerticalAlignment="Center" />
+                            <ComboBox
+                                MinWidth="210"
+                                SelectedValuePath="Tag"
+                                SelectedValue="{x:Bind Vm.EngineUpdateChannel, Mode=TwoWay}">
+                                <ComboBoxItem locui:Localized.Content="稳定版 (Stable，推荐)" Tag="stable" />
+                                <ComboBoxItem locui:Localized.Content="每日构建 (Nightly，尝鲜/抢修)" Tag="nightly" />
+                            </ComboBox>
+                        </StackPanel>
+                    </controls:OmniSettingsCard>
+
                     <Border Style="{StaticResource OmniCardBorderStyle}">
                         <StackPanel Spacing="8">
                             <TextBlock locui:Localized.Text="核心引擎维护与版本更新" Style="{StaticResource BodyStrongTextBlockStyle}" />
@@ -773,6 +793,38 @@
                                 </controls:WrapPanel>
                             </Grid>
 
+                            <Border
+                                Padding="14,11"
+                                CornerRadius="6"
+                                Background="{ThemeResource OmniCardInnerSurfaceBrush}"
+                                BorderBrush="{ThemeResource OmniCardInnerBorderBrush}"
+                                BorderThickness="1">
+                                <Grid ColumnSpacing="12">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <StackPanel Grid.Column="0" Spacing="3" VerticalAlignment="Center">
+                                        <TextBlock locui:Localized.Text="主要解析器" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                                        <TextBlock
+                                            Text="{x:Bind Vm.PrimaryParserDescription, Mode=OneWay}"
+                                            Style="{StaticResource CaptionTextBlockStyle}"
+                                            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                            TextWrapping="WrapWholeWords" />
+                                    </StackPanel>
+                                    <ComboBox
+                                        Grid.Column="1"
+                                        MinWidth="200"
+                                        VerticalAlignment="Center"
+                                        SelectedValuePath="Tag"
+                                        SelectedValue="{x:Bind Vm.PrimaryParser, Mode=TwoWay}">
+                                        <ComboBoxItem locui:Localized.Content="智能分治 (推荐)" Tag="smart" />
+                                        <ComboBoxItem locui:Localized.Content="原生解析器优先" Tag="native" />
+                                        <ComboBoxItem locui:Localized.Content="yt-dlp 优先" Tag="ytdlp" />
+                                    </ComboBox>
+                                </Grid>
+                            </Border>
+
                             <ItemsRepeater ItemsSource="{x:Bind Vm.ManagedComponents, Mode=OneWay}" locui:Motion.ItemsMotion="True">
                                 <ItemsRepeater.Layout>
                                     <StackLayout Spacing="8" />
@@ -795,6 +847,13 @@
                                                         <TextBlock Text="{x:Bind DisplayName, Mode=OneWay}" Style="{StaticResource BodyStrongTextBlockStyle}" VerticalAlignment="Center" />
                                                         <Border Style="{StaticResource OmniTagBorderStyle}" Padding="6,2" VerticalAlignment="Center">
                                                             <TextBlock Text="{x:Bind StatusBadge, Mode=OneWay}" Style="{StaticResource CaptionTextBlockStyle}" />
+                                                        </Border>
+                                                        <Border
+                                                            Style="{StaticResource OmniTagBorderStyle}"
+                                                            Padding="6,2"
+                                                            VerticalAlignment="Center"
+                                                            Visibility="{x:Bind HasRoleBadge, Mode=OneWay, Converter={StaticResource BoolToVis}}">
+                                                            <TextBlock Text="{x:Bind RoleBadge, Mode=OneWay}" Style="{StaticResource CaptionTextBlockStyle}" />
                                                         </Border>
                                                         <Border
                                                             Style="{StaticResource OmniTagBorderStyle}"

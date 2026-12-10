@@ -25,7 +25,17 @@ from engine.engine_override import (
 )
 
 PYPI_PACKAGES = ("yt-dlp", "yt-dlp-ejs")
-_ALLOWED_DOWNLOAD_HOSTS = {"files.pythonhosted.org", "pypi.org"}
+_ALLOWED_DOWNLOAD_HOSTS = {
+    "files.pythonhosted.org",
+    "pypi.org",
+    "api.github.com",
+    "github.com",
+    "objects.githubusercontent.com",
+    "raw.githubusercontent.com",
+}
+NIGHTLY_RELEASE_API = "https://api.github.com/repos/yt-dlp/yt-dlp-nightly-builds/releases/latest"
+ENGINE_CHANNELS = ("stable", "nightly")
+BAD_VERSIONS_FILE = "bad_versions.json"
 _CACHE_TTL_SEC = 21600
 _cache_lock = threading.Lock()
 _update_lock = threading.Lock()
@@ -87,6 +97,199 @@ def _matches_python_spec(requires_python: Optional[str], py_version: Optional[tu
         if op == "!=" and current[:len(raw_ver.split("."))] == target[:len(raw_ver.split("."))]:
             return False
     return True
+
+
+def normalize_channel(channel: Optional[str]) -> str:
+    value = str(channel or "").strip().lower()
+    return value if value in ENGINE_CHANNELS else "stable"
+
+
+def read_bad_versions(state_dir: Optional[Path] = None) -> dict:
+    data = read_override_manifest(state_dir, BAD_VERSIONS_FILE)
+    versions = data.get("versions")
+    return versions if isinstance(versions, dict) else {}
+
+
+def mark_bad_version(version: str, reason: str, state_dir: Optional[Path] = None) -> None:
+    clean = str(version or "").strip()
+    if not clean:
+        return
+    versions = read_bad_versions(state_dir)
+    versions[clean] = {"reason": str(reason or "")[:400], "at": _utc_now_iso()}
+    try:
+        write_override_manifest({"versions": versions}, state_dir, BAD_VERSIONS_FILE)
+    except Exception:
+        pass
+
+
+def is_bad_version(version: str, state_dir: Optional[Path] = None) -> bool:
+    clean = str(version or "").strip()
+    return bool(clean) and clean in read_bad_versions(state_dir)
+
+
+def _fetch_nightly_release(proxy_url: str = "") -> dict:
+    resp = requests.get(
+        NIGHTLY_RELEASE_API,
+        headers={
+            "Accept": "application/vnd.github+json",
+            "User-Agent": "OmniDownloader-Updater",
+        },
+        proxies=_proxies(proxy_url),
+        timeout=12,
+    )
+    resp.raise_for_status()
+    payload = resp.json()
+    return payload if isinstance(payload, dict) else {}
+
+
+def _fetch_sha2_sums(url: str, proxy_url: str = "") -> dict[str, str]:
+    parsed = urlsplit(url)
+    if parsed.scheme != "https" or parsed.hostname not in _ALLOWED_DOWNLOAD_HOSTS:
+        raise ValueError("SHA2-256SUMS 下载地址不被允许")
+    resp = requests.get(
+        url,
+        headers={"User-Agent": "OmniDownloader-Updater"},
+        proxies=_proxies(proxy_url),
+        timeout=12,
+    )
+    resp.raise_for_status()
+    sums: dict[str, str] = {}
+    for line in resp.text.splitlines():
+        parts = line.strip().split(None, 1)
+        if len(parts) != 2:
+            continue
+        digest, name = parts[0].strip().lower(), parts[1].strip().lstrip("*")
+        if re.fullmatch(r"[0-9a-f]{64}", digest):
+            sums[name] = digest
+    return sums
+
+
+def _select_nightly_wheel(payload: dict, proxy_url: str = "") -> Optional[dict]:
+    """从 yt-dlp-nightly-builds 最新 Release 中选择可直接挂载的纯 Python 包并带回 SHA-256。"""
+    if not isinstance(payload, dict):
+        return None
+    tag = str(payload.get("tag_name") or "").strip()
+    version = tag[1:] if tag.lower().startswith("v") else tag
+    assets = payload.get("assets") or []
+    if not version or not isinstance(assets, list):
+        return None
+
+    def asset_url(item: dict) -> str:
+        return str(item.get("browser_download_url") or "")
+
+    def allowed(url: str) -> bool:
+        parsed = urlsplit(url)
+        return parsed.scheme == "https" and parsed.hostname in _ALLOWED_DOWNLOAD_HOSTS
+
+    wheel = next(
+        (a for a in assets if str(a.get("name") or "").endswith("-py3-none-any.whl") and allowed(asset_url(a))),
+        None,
+    )
+    if wheel is None:
+        wheel = next(
+            (a for a in assets if str(a.get("name") or "").endswith(".whl") and allowed(asset_url(a))),
+            None,
+        )
+    if wheel is None:
+        return None
+    sums_asset = next(
+        (a for a in assets if str(a.get("name") or "").upper().startswith("SHA2-256SUMS") and allowed(asset_url(a))),
+        None,
+    )
+    if sums_asset is None:
+        raise ValueError("Nightly Release 缺少 SHA2-256SUMS，拒绝下载")
+    sums = _fetch_sha2_sums(asset_url(sums_asset), proxy_url)
+    filename = str(wheel.get("name") or "")
+    sha256 = sums.get(filename, "").lower()
+    if not re.fullmatch(r"[0-9a-f]{64}", sha256):
+        raise ValueError(f"Nightly Release 未提供 {filename} 的 SHA2-256SUMS 校验值")
+    return {
+        "version": version,
+        "url": asset_url(wheel),
+        "filename": filename,
+        "sha256": sha256,
+        "size": int(wheel.get("size") or 0),
+        "channel": "nightly",
+    }
+
+
+def _smoke_test_staging(pkg_dir: Path, timeout: float = 8.0) -> tuple[bool, str]:
+    """在临时 staging 目录加载 yt_dlp / yt_dlp_ejs 并读取版本，失败则不污染当前引擎。"""
+    script = (
+        "import json, sys\n"
+        "sys.path.insert(0, sys.argv[1])\n"
+        "import yt_dlp, yt_dlp_ejs\n"
+        "print(json.dumps({'yt_dlp': getattr(getattr(yt_dlp, 'version', None), '__version__', ''),"
+        " 'ejs': getattr(yt_dlp_ejs, '__version__', '')}))\n"
+    )
+    if not getattr(sys, "frozen", False):
+        import subprocess
+        import tempfile
+
+        try:
+            with tempfile.TemporaryDirectory() as workdir:
+                env = dict(os.environ)
+                env.pop("PYTHONPATH", None)
+                proc = subprocess.run(
+                    [sys.executable, "-c", script, str(pkg_dir)],
+                    capture_output=True,
+                    text=True,
+                    timeout=max(2.0, timeout),
+                    cwd=workdir,
+                    env=env,
+                )
+            if proc.returncode != 0:
+                return False, (proc.stderr or proc.stdout or "自检进程返回非零").strip()[:400]
+            import json as _json
+            data = _json.loads(proc.stdout.strip().splitlines()[-1]) if proc.stdout.strip() else {}
+            return True, ""
+        except Exception as exc:  # noqa: BLE001 - 任何异常都视为自检失败
+            return False, str(exc)[:400]
+
+    # 冻结运行时无法执行 -c：用隔离导入校验并还原 sys.modules，避免污染当前引擎
+    saved_modules = {k: v for k, v in list(sys.modules.items()) if k == "yt_dlp" or k.startswith(("yt_dlp.", "yt_dlp_ejs"))}
+    inserted = False
+    try:
+        for name in saved_modules:
+            sys.modules.pop(name, None)
+        sys.path.insert(0, str(pkg_dir))
+        inserted = True
+        import importlib
+
+        importlib.invalidate_caches()
+        import yt_dlp  # noqa: F401
+        import yt_dlp_ejs  # noqa: F401
+
+        if not hasattr(yt_dlp, "YoutubeDL"):
+            return False, "staging 中的 yt_dlp 缺少 YoutubeDL"
+        if not str(getattr(getattr(yt_dlp, "version", None), "__version__", "") or "").strip():
+            return False, "staging 中的 yt_dlp 缺少版本信息"
+        return True, ""
+    except Exception as exc:  # noqa: BLE001
+        return False, str(exc)[:400]
+    finally:
+        for name in [k for k in list(sys.modules) if k == "yt_dlp" or k.startswith(("yt_dlp.", "yt_dlp_ejs"))]:
+            sys.modules.pop(name, None)
+        sys.modules.update(saved_modules)
+        if inserted:
+            try:
+                sys.path.remove(str(pkg_dir))
+            except ValueError:
+                pass
+
+
+def _active_engine_state(state_dir: Optional[Path] = None) -> tuple[str, str]:
+    """返回 (当前实际生效版本, 该版本来自的通道)。"""
+    for name in ("active.json", "staged.json"):
+        manifest = read_override_manifest(state_dir, name)
+        if name == "active.json" and manifest.get("status") != "active":
+            continue
+        if name == "staged.json" and manifest.get("status") != "staged":
+            continue
+        version = str(manifest.get("yt_dlp") or "").strip()
+        if version:
+            return version, normalize_channel(manifest.get("channel"))
+    return _installed_version("yt-dlp"), "stable"
 
 
 def _proxies(proxy_url: str) -> Optional[dict[str, str]]:
@@ -153,8 +356,11 @@ def check_engine_updates(
     force: bool = False,
     state_dir: Optional[Path] = None,
     has_active_tasks: bool = False,
+    channel: Optional[str] = None,
 ) -> dict:
-    cache_key = str(proxy_url or "").strip()
+    target_channel = normalize_channel(channel)
+    # 缓存按「代理 + 通道」隔离：切换通道后不会命中旧通道结果
+    cache_key = f"{str(proxy_url or '').strip()}|{target_channel}"
     if not force:
         with _cache_lock:
             cached = _check_cache.get(cache_key)
@@ -164,17 +370,25 @@ def check_engine_updates(
                 data.update(_runtime_override_fields(state_dir))
                 return data
 
-    current_ytdlp = _installed_version("yt-dlp")
+    current_ytdlp, current_channel = _active_engine_state(state_dir)
     current_ejs = _installed_version("yt-dlp-ejs")
-    ytdlp_wheel = _select_wheel_from_pypi(_fetch_pypi_metadata("yt-dlp", proxy_url))
+    ytdlp_wheel = None
+    if target_channel == "nightly":
+        ytdlp_wheel = _select_nightly_wheel(_fetch_nightly_release(proxy_url), proxy_url)
+    if ytdlp_wheel is None:
+        ytdlp_wheel = _select_wheel_from_pypi(_fetch_pypi_metadata("yt-dlp", proxy_url))
     ejs_wheel = _select_wheel_from_pypi(_fetch_pypi_metadata("yt-dlp-ejs", proxy_url))
 
     latest_ytdlp = ytdlp_wheel["version"] if ytdlp_wheel else current_ytdlp
     latest_ejs = ejs_wheel["version"] if ejs_wheel else current_ejs
-    ytdlp_newer = is_newer_version(current_ytdlp, latest_ytdlp)
+    blacklisted = is_bad_version(latest_ytdlp, state_dir)
+    # 显式切通道视为版本变更：允许 nightly → stable 的回落，不受仅递增限制
+    channel_switched = target_channel != current_channel and latest_ytdlp != current_ytdlp
+    ytdlp_newer = (is_newer_version(current_ytdlp, latest_ytdlp) or channel_switched) and not blacklisted
     ejs_newer = is_newer_version(current_ejs, latest_ejs)
 
     result = {
+        "channel": target_channel,
         "currentYtDlp": current_ytdlp,
         "latestYtDlp": latest_ytdlp,
         "currentEjs": current_ejs,
@@ -184,6 +398,9 @@ def check_engine_updates(
         "updateAvailable": ytdlp_newer or ejs_newer,
         "ytDlpWheel": ytdlp_wheel,
         "ejsWheel": ejs_wheel,
+        "currentChannel": current_channel,
+        "channelSwitched": channel_switched,
+        "blacklisted": blacklisted,
         "lastCheckedAt": _utc_now_iso(),
         "hasActiveTasks": bool(has_active_tasks),
         "isUpdating": _update_lock.locked(),
@@ -266,19 +483,28 @@ def apply_engine_update(
     proxy_url: str = "",
     check_active_fn: Optional[Callable[[], bool]] = None,
     state_dir: Optional[Path] = None,
+    channel: Optional[str] = None,
 ) -> dict:
     """下载、SHA-256 校验并准备或激活新版 yt-dlp / yt-dlp-ejs；活动下载期间仅暂存待重启。"""
+    target_channel = normalize_channel(channel)
     if not _update_lock.acquire(blocking=False):
         return {
             "status": "busy",
             "restartRequired": False,
             "hasActiveTasks": bool(check_active_fn and check_active_fn()),
+            "channel": target_channel,
             **_runtime_override_fields(state_dir),
         }
 
     try:
         has_active = bool(check_active_fn and check_active_fn())
-        info = check_engine_updates(proxy_url=proxy_url, force=True, state_dir=state_dir, has_active_tasks=has_active)
+        info = check_engine_updates(
+            proxy_url=proxy_url,
+            force=True,
+            state_dir=state_dir,
+            has_active_tasks=has_active,
+            channel=target_channel,
+        )
         if not info.get("updateAvailable"):
             staged = read_override_manifest(state_dir, "staged.json")
             if staged.get("status") == "staged" and Path(str(staged.get("packagesDir") or "")).is_dir():
@@ -329,6 +555,12 @@ def apply_engine_update(
             if not (staging_pkg / "yt_dlp" / "__init__.py").is_file():
                 raise ValueError("解压后的 yt_dlp 目录结构不完整")
 
+            # 双槽位 staging：原子替换 active.json 前先跑一次隔离冒烟自检
+            smoke_ok, smoke_detail = _smoke_test_staging(staging_pkg)
+            if not smoke_ok:
+                mark_bad_version(target_ytdlp, smoke_detail, state_dir)
+                raise ValueError(f"引擎自检失败，已保留当前运行版本: {smoke_detail}")
+
             if version_dir.exists():
                 shutil.rmtree(version_dir, ignore_errors=True)
             version_dir.parent.mkdir(parents=True, exist_ok=True)
@@ -342,6 +574,7 @@ def apply_engine_update(
             "yt_dlp_ejs": target_ejs,
             "packagesDir": str(pkg_dir.resolve()),
             "versionTag": version_tag,
+            "channel": target_channel,
             "updatedAt": _utc_now_iso(),
             "lastError": "",
         }
@@ -359,8 +592,15 @@ def apply_engine_update(
                 "stagedVersion": target_ytdlp,
                 "latestYtDlp": target_ytdlp,
                 "latestEjs": target_ejs,
+                "channel": target_channel,
             }
 
+        # 保留上一可用槽位，供启动激活失败时自动回滚
+        previous = read_override_manifest(state_dir, "active.json")
+        if previous.get("status") == "active" and str(previous.get("yt_dlp") or "") != target_ytdlp:
+            previous_dir = Path(str(previous.get("packagesDir") or ""))
+            if previous_dir.is_dir():
+                write_override_manifest(previous, state_dir, "previous.json")
         write_override_manifest(manifest, state_dir, "active.json")
         (override_root / "staged.json").unlink(missing_ok=True)
         _prune_old_versions(versions_root, {version_tag})
@@ -374,6 +614,7 @@ def apply_engine_update(
             "ejs": target_ejs,
             "activeOverrideVersion": target_ytdlp,
             "stagedVersion": "",
+            "channel": target_channel,
         }
     finally:
         _update_lock.release()

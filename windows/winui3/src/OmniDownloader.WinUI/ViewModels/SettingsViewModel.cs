@@ -113,6 +113,9 @@ public sealed partial class SettingsViewModel : ObservableObject
     private CancellationTokenSource? _appDownloadCts;
     private bool _autoCheckAppUpdates = true;
     private bool _autoUpdateEngine = true;
+    private string _primaryParser = "smart";
+    private string _engineUpdateChannel = "stable";
+    private DateTimeOffset _parserSettingsTouchedUtc;
     private string _engineUpdateStatusText = string.Empty;
     private bool _isUpdatingEngine;
     private bool _pendingEngineRestartWhenIdle;
@@ -679,6 +682,121 @@ public sealed partial class SettingsViewModel : ObservableObject
         }
     }
 
+    public string PrimaryParser
+    {
+        get => _primaryParser;
+        set
+        {
+            var normalized = NormalizeParserMode(value);
+            if (!SetProperty(ref _primaryParser, normalized)) return;
+            _parserSettingsTouchedUtc = DateTimeOffset.UtcNow;
+            OnPropertyChanged(nameof(PrimaryParserDescription));
+            ApplyParserRoleBadges();
+            _ = PersistParserModeAsync(normalized);
+        }
+    }
+
+    public string PrimaryParserDescription => _primaryParser switch
+    {
+        "native" => _services.Loc.T("支持的平台优先使用内置原生解析器，失败时回退至 yt-dlp"),
+        "ytdlp" => _services.Loc.T("优先使用 yt-dlp 解析，不支持或失败时回退至内置原生解析器"),
+        _ => _services.Loc.T("国内与图文平台优先原生解析，海外视频站优先 yt-dlp，异常时自动互相兜底")
+    };
+
+    public string EngineUpdateChannel
+    {
+        get => _engineUpdateChannel;
+        set
+        {
+            var normalized = NormalizeUpdateChannel(value);
+            if (!SetProperty(ref _engineUpdateChannel, normalized)) return;
+            _parserSettingsTouchedUtc = DateTimeOffset.UtcNow;
+            OnPropertyChanged(nameof(EngineUpdateChannelLabel));
+            _ = PersistUpdateChannelAsync(normalized);
+        }
+    }
+
+    public string EngineUpdateChannelLabel =>
+        string.Equals(_engineUpdateChannel, "nightly", StringComparison.OrdinalIgnoreCase)
+            ? _services.Loc.T("每日构建 (Nightly)")
+            : _services.Loc.T("稳定版 (Stable)");
+
+    private static string NormalizeParserMode(string? value) => (value ?? string.Empty).Trim().ToLowerInvariant() switch
+    {
+        "native" => "native",
+        "ytdlp" => "ytdlp",
+        _ => "smart"
+    };
+
+    private static string NormalizeUpdateChannel(string? value) =>
+        string.Equals((value ?? string.Empty).Trim(), "nightly", StringComparison.OrdinalIgnoreCase) ? "nightly" : "stable";
+
+    private async Task PersistParserModeAsync(string mode)
+    {
+        try
+        {
+            await _services.ApiClient.UpdateSettingsAsync(new UpdateSettingsRequest { PrimaryParser = mode });
+        }
+        catch (Exception ex)
+        {
+            _main.Notify("主要解析器切换失败：%s", InfoBarSeverity.Error, ex.Message);
+        }
+    }
+
+    private async Task PersistUpdateChannelAsync(string channel)
+    {
+        try
+        {
+            await _services.ApiClient.UpdateSettingsAsync(new UpdateSettingsRequest { EngineUpdateChannel = channel });
+            var label = string.Equals(channel, "nightly", StringComparison.OrdinalIgnoreCase)
+                ? _services.Loc.T("每日构建 (Nightly)")
+                : _services.Loc.T("稳定版 (Stable)");
+            EngineUpdateStatusText = _services.Loc.T("引擎更新通道已切换为 %s，可点击「更新下载引擎」立即拉取", label);
+        }
+        catch (Exception ex)
+        {
+            _main.Notify("引擎更新通道切换失败：%s", InfoBarSeverity.Error, ex.Message);
+        }
+    }
+
+    private void ApplyParserRoleBadges()
+    {
+        var ytdlpRole = _primaryParser switch
+        {
+            "native" => _services.Loc.T("备用"),
+            "ytdlp" => _services.Loc.T("主解析"),
+            _ => _services.Loc.T("智能分治")
+        };
+        foreach (var item in ManagedComponents)
+        {
+            var role = string.Equals(item.Id, "yt-dlp", StringComparison.OrdinalIgnoreCase) ? ytdlpRole : string.Empty;
+            if (!string.Equals(item.RoleBadge, role, StringComparison.Ordinal))
+            {
+                item.RoleBadge = role;
+            }
+        }
+    }
+
+    private void ApplyParserSettings(string? parserMode, string? channel)
+    {
+        // 后端设置快照可能早于用户刚做出的本地选择：5 秒内不覆盖，避免界面被旧值回滚
+        if (DateTimeOffset.UtcNow - _parserSettingsTouchedUtc < TimeSpan.FromSeconds(5)) return;
+        var normalizedMode = NormalizeParserMode(parserMode);
+        if (!string.Equals(_primaryParser, normalizedMode, StringComparison.Ordinal))
+        {
+            _primaryParser = normalizedMode;
+            OnPropertyChanged(nameof(PrimaryParser));
+            OnPropertyChanged(nameof(PrimaryParserDescription));
+        }
+        var normalizedChannel = NormalizeUpdateChannel(channel);
+        if (!string.Equals(_engineUpdateChannel, normalizedChannel, StringComparison.Ordinal))
+        {
+            _engineUpdateChannel = normalizedChannel;
+            OnPropertyChanged(nameof(EngineUpdateChannel));
+            OnPropertyChanged(nameof(EngineUpdateChannelLabel));
+        }
+    }
+
     public bool AutoUpdateEngine
     {
         get => _autoUpdateEngine;
@@ -853,7 +971,8 @@ public sealed partial class SettingsViewModel : ObservableObject
         OnPropertyChanged(nameof(HasEngineOverride));
         if (!string.IsNullOrWhiteSpace(d.EngineOverrideVersion) && string.IsNullOrWhiteSpace(EngineUpdateStatusText))
         {
-            EngineUpdateStatusText = _services.Loc.T("已加载独立更新引擎：yt-dlp %s", d.EngineOverrideVersion);
+            var channelLabel = string.Equals(EngineUpdateChannel, "nightly", StringComparison.OrdinalIgnoreCase) ? "Nightly" : "Stable";
+            EngineUpdateStatusText = _services.Loc.T("已加载独立更新引擎：yt-dlp %s (%s)", d.EngineOverrideVersion, channelLabel);
         }
         else if (!string.IsNullOrWhiteSpace(d.StagedEngineVersion))
         {
@@ -939,6 +1058,7 @@ public sealed partial class SettingsViewModel : ObservableObject
                         }
                     }
                     MaxConcurrentTasks = Math.Clamp(s.MaxConcurrentTasks, 1, 10);
+                    ApplyParserSettings(s.PrimaryParser, s.EngineUpdateChannel);
                     AutoStartWithWindows = NativeShellHelper.IsDesktopAutostartEnabled();
                     ProxyUrl = s.ProxyUrl;
                     HasBilibiliSession = s.HasBilibiliSession;
@@ -1667,6 +1787,7 @@ public sealed partial class SettingsViewModel : ObservableObject
         {
             ManagedComponents.Clear();
             foreach (var item in items) ManagedComponents.Add(item);
+            ApplyParserRoleBadges();
             OnPropertyChanged(nameof(ComponentSummaryText));
         }
 
@@ -1957,7 +2078,7 @@ public sealed partial class SettingsViewModel : ObservableObject
         EngineUpdateStatusText = _services.Loc.T("正在检查下载引擎最新版本...");
         try
         {
-            var res = await _services.ApiClient.ApplyEngineUpdateAsync();
+            var res = await _services.ApiClient.ApplyEngineUpdateAsync(EngineUpdateChannel);
             _services.LocalState.Current.LastEngineUpdateCheckUtc = DateTimeOffset.UtcNow.ToString("O");
             _services.LocalState.SaveDeferred();
             await HandleEngineApplyResultAsync(res, notifyUpToDate: true);
@@ -2010,12 +2131,12 @@ public sealed partial class SettingsViewModel : ObservableObject
         {
             try
             {
-                var check = await _services.ApiClient.GetEngineUpdatesAsync(force: false);
+                var check = await _services.ApiClient.GetEngineUpdatesAsync(force: false, channel: EngineUpdateChannel);
                 _services.LocalState.Current.LastEngineUpdateCheckUtc = now.ToString("O");
                 _services.LocalState.SaveDeferred();
                 if (check.UpdateAvailable)
                 {
-                    var res = await _services.ApiClient.ApplyEngineUpdateAsync();
+                    var res = await _services.ApiClient.ApplyEngineUpdateAsync(EngineUpdateChannel);
                     await _main.RunOnUiAsync(async () => await HandleEngineApplyResultAsync(res, notifyUpToDate: false));
                 }
             }
@@ -2067,9 +2188,12 @@ public sealed partial class SettingsViewModel : ObservableObject
 
     private async Task HandleEngineApplyResultAsync(EngineUpdateApplyResponse res, bool notifyUpToDate)
     {
+        var channelLabel = string.Equals(EngineUpdateChannel, "nightly", StringComparison.OrdinalIgnoreCase)
+            ? "Nightly"
+            : "Stable";
         if (string.Equals(res.Status, "up_to_date", StringComparison.OrdinalIgnoreCase))
         {
-            EngineUpdateStatusText = _services.Loc.T("当前下载引擎已是最新版 (yt-dlp %s)", res.YtDlp);
+            EngineUpdateStatusText = _services.Loc.T("当前下载引擎已是最新版 (yt-dlp %s · %s)", res.YtDlp, channelLabel);
             if (notifyUpToDate) _main.Notify("当前下载引擎已是最新版 (yt-dlp %s)", InfoBarSeverity.Informational, res.YtDlp);
             return;
         }
@@ -2086,7 +2210,7 @@ public sealed partial class SettingsViewModel : ObservableObject
             {
                 await _main.RestartManagedEngineAsync();
                 await CheckEngineDiagnosticsAsync();
-                EngineUpdateStatusText = _services.Loc.T("下载引擎已更新并生效：yt-dlp %s", res.YtDlp);
+                EngineUpdateStatusText = _services.Loc.T("下载引擎已更新并生效：yt-dlp %s (%s)", res.YtDlp, channelLabel);
                 _main.Notify("下载引擎已自动更新至 yt-dlp %s", InfoBarSeverity.Success, res.YtDlp);
             }
             else

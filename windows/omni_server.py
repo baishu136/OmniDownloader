@@ -139,6 +139,25 @@ class QuickDownloadRequest(BaseModel):
         populate_by_name = True
 
 
+_ENGINE_OUTDATED_PATTERNS = ("nsig", "sabr", "signature", "403", "extractor_changed", "sign in to confirm")
+_last_engine_update_hint: dict = {"reason": "", "at": ""}
+
+
+def _record_engine_update_hint(exc: BaseException) -> str:
+    """命中典型引擎过期特征时记录可透传的提示，供诊断接口与客户端按需触发更新检查。"""
+    from engine.media_errors import code as media_code
+    text = str(exc).lower()
+    reason = ""
+    if any(pattern in text for pattern in _ENGINE_OUTDATED_PATTERNS) or media_code(exc) in ("EXTRACTOR_CHANGED", "MEDIA_UNCONFIRMED"):
+        reason = "engine-may-be-outdated"
+    if reason:
+        _last_engine_update_hint["reason"] = reason
+        _last_engine_update_hint["at"] = __import__("datetime").datetime.now(
+            __import__("datetime").timezone.utc
+        ).strftime("%Y-%m-%dT%H:%M:%SZ")
+    return reason
+
+
 class UpdateSettingsRequest(BaseModel):
     download_dir: Optional[str] = Field(None, alias="downloadDir")
     follow_default_dir: Optional[bool] = Field(None, alias="followDefaultDir")
@@ -155,6 +174,8 @@ class UpdateSettingsRequest(BaseModel):
     theme: Optional[Literal["auto", "light", "dark"]] = None
     accent_color: Optional[str] = Field(None, alias="accentColor")
     auto_start: Optional[bool] = Field(None, alias="autoStart")
+    engine_update_channel: Optional[str] = Field(None, alias="engineUpdateChannel")
+    primary_parser: Optional[str] = Field(None, alias="primaryParser")
 
 class AddRelaySiteRequest(BaseModel):
     name: str
@@ -538,58 +559,24 @@ async def analyze_url(req: AnalyzeRequest):
 
     print(f"[OmniServer] 开始解析链接: site={site}, url={__import__("engine.media_errors", fromlist=["sanitize"]).sanitize(clean_url)}")
 
-    if site in ("抖音", "小红书", "快手", "小黑盒", "Pixiv"):
-        from engine.platforms import PlatformEngine
-        from engine.media_errors import sanitize
-        try:
-            meta = await PlatformEngine.extract(clean_url, site)
-        except Exception as exc:
-            raise HTTPException(status_code=400, detail=sanitize(exc))
-        if not str(getattr(meta, "url", "") or "").strip():
-            meta.url = clean_url
-        return meta
-
-    # 1. 哔哩哔哩原生解析
-    if site == "哔哩哔哩":
-        try:
-            meta = await BilibiliDirectExtractor.extract(clean_url)
-            if not str(getattr(meta, "url", "") or "").strip():
-                meta.url = clean_url
-            return meta
-        except Exception as e:
-            raise HTTPException(status_code=400, detail=f"B站解析异常: {str(e)}")
-
-    # 2. 国内平台（抖音、快手、小红书）原生极速直连
-    if DomesticDirectExtractor.is_supported(site):
-        try:
-            meta = await DomesticDirectExtractor.extract(clean_url, site)
-            if not str(getattr(meta, "url", "") or "").strip():
-                meta.url = clean_url
-            return meta
-        except Exception as e:
-            print(f"[OmniServer] {site} 原生解析失败，降级通用引擎: {e}")
-
-    # 3. TikTok 原生解析
-    if site == "TikTok" or TikTokDirectExtractor.is_supported(clean_url):
-        try:
-            meta = await TikTokDirectExtractor.extract(clean_url)
-            if not str(getattr(meta, "url", "") or "").strip():
-                meta.url = clean_url
-            return meta
-        except Exception as e:
-            from engine.media_errors import code, sanitize
-            if code(e) in ("NO_MEDIA", "AUTH_REQUIRED", "CHALLENGE_REQUIRED", "ACCESS_DENIED"):
-                raise HTTPException(status_code=400, detail=sanitize(e))
-            print(f"[OmniServer] TikTok 原生解析失败，降级通用引擎: {e}")
-
-    # 4. 通用与海外主流平台走 yt-dlp 引擎
+    # 按 config.primary_parser 执行可配置主/备解析路由（smart / native / ytdlp）：
+    # 不可回退错误（登录/验证/风控/限流/内容不存在/网络）直接透传，仅结构变化类错误才降级备用解析器。
+    from engine import parser_router
+    from engine.media_errors import code as media_code, sanitize as sanitize_media
     try:
-        meta = await YtDlpEngine.extract(clean_url, site)
-        if not str(getattr(meta, "url", "") or "").strip():
-            meta.url = clean_url
-        return meta
-    except Exception as e:
-        raise HTTPException(status_code=400, detail=f"解析媒体资源失败: {str(e)}")
+        meta, resolver_name = await parser_router.route(
+            clean_url, site, getattr(config, "primary_parser", "smart")
+        )
+    except Exception as exc:
+        hint = _record_engine_update_hint(exc)
+        message = sanitize_media(exc)
+        if media_code(exc) in parser_router.NON_FALLBACK_ERROR_CODES or isinstance(exc, parser_router.ParserRouteError):
+            raise HTTPException(status_code=400, detail=message)
+        raise HTTPException(status_code=400, detail=f"解析媒体资源失败: {message}")
+    print(f"[OmniServer] 解析成功: site={site} resolver={resolver_name} parser={getattr(config, 'primary_parser', 'smart')}")
+    if not str(getattr(meta, "url", "") or "").strip():
+        meta.url = clean_url
+    return meta
 
 
 class ProbeFormatSizeRequest(BaseModel):
@@ -1574,6 +1561,19 @@ async def update_settings(req: UpdateSettingsRequest, request: Request):
             await asyncio.to_thread(enable_autostart, req.auto_start)
         except Exception:
             raise HTTPException(400, "[STARTUP_FAILED] 无法保存网页服务开机启动，请检查权限及程序位置") from None
+    if req.engine_update_channel is not None:
+        channel = str(req.engine_update_channel).strip().lower()
+        if channel not in ("stable", "nightly"):
+            raise HTTPException(400, "引擎更新通道参数无效")
+        config.engine_update_channel = channel
+    if req.primary_parser is not None:
+        parser_mode = str(req.primary_parser).strip().lower()
+        if parser_mode not in ("smart", "native", "ytdlp"):
+            raise HTTPException(400, "主要解析器参数无效")
+        if parser_mode != getattr(config, "primary_parser", "smart"):
+            from engine import parser_router
+            parser_router.reset_breakers()
+        config.primary_parser = parser_mode
 
     config.save()
     updated = config.to_dict()
@@ -1920,32 +1920,43 @@ async def engine_diagnostics():
             "engineOverrideVersion": override["activeVersion"],
             "engineOverrideStatus": override["activeStatus"],
             "stagedEngineVersion": override["stagedVersion"],
+            "engineUpdateChannel": getattr(config, "engine_update_channel", "stable"),
+            "primaryParser": getattr(config, "primary_parser", "smart"),
+            "engineUpdateHint": dict(_last_engine_update_hint),
             "gpu": await asyncio.to_thread(get_gpu_status)}
 
 
 @app.get("/api/engine/updates")
-async def get_engine_updates(force: bool = False):
+async def get_engine_updates(force: bool = False, channel: Optional[str] = None):
     from engine.engine_updater import check_engine_updates
+    target_channel = (channel or config.engine_update_channel or "stable").strip().lower()
+    if target_channel not in ("stable", "nightly"):
+        raise HTTPException(400, "引擎更新通道参数无效")
     try:
         return await asyncio.to_thread(
             check_engine_updates,
             proxy_url=config.proxy_url,
             force=bool(force),
             has_active_tasks=_has_active_downloads_or_batches(),
+            channel=target_channel,
         )
     except Exception as exc:
         raise HTTPException(status_code=503, detail=f"暂时无法检查下载引擎更新: {exc}")
 
 
 @app.post("/api/engine/updates/apply")
-async def apply_engine_updates(request: Request):
+async def apply_engine_updates(request: Request, channel: Optional[str] = None):
     require_local_session_action(request)
     from engine.engine_updater import apply_engine_update
+    target_channel = (channel or config.engine_update_channel or "stable").strip().lower()
+    if target_channel not in ("stable", "nightly"):
+        raise HTTPException(400, "引擎更新通道参数无效")
     try:
         return await asyncio.to_thread(
             apply_engine_update,
             proxy_url=config.proxy_url,
             check_active_fn=_has_active_downloads_or_batches,
+            channel=target_channel,
         )
     except Exception as exc:
         raise HTTPException(status_code=500, detail=f"下载引擎更新失败: {exc}")
