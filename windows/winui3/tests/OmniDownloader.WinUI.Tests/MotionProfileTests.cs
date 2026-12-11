@@ -16,7 +16,7 @@ public sealed class MotionProfileTests
         Assert.Equal(MotionProfile.BackdropCover, cover);
         Assert.Equal(MotionProfile.BackdropSurface, surface);
         Assert.Equal(MotionProfile.Backdrop, cover + surface);
-        Assert.InRange(MotionProfile.Backdrop, 220, 320);
+        Assert.InRange(MotionProfile.Backdrop, 320, 380);
     }
 
     [Fact]
@@ -24,7 +24,7 @@ public sealed class MotionProfileTests
     {
         // Native controller handover should not turn into a prolonged hold or
         // consume the feedback budget needed for an interruptible reveal.
-        Assert.InRange(MotionProfile.BackdropCover, 1, MotionProfile.Feedback);
+        Assert.InRange(MotionProfile.BackdropCover, 90, 130);
         Assert.True(MotionProfile.BackdropSurface >= 2 * MotionProfile.BackdropCover);
         Assert.InRange(MotionProfile.BackdropSurface, 180, 280);
         Assert.True(MotionProfile.State < MotionProfile.BackdropSurface);

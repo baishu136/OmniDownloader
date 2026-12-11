@@ -63,9 +63,9 @@ public static class MotionProfile
     public const int PageExit = 135;
     public const int Layout = 200;
     public const int Dialog = 190;
-    public const int Backdrop = 260;
-    // 原生材质控制权先用短桥覆盖，其余跟随界面在统一预算内揭示。
-    public const int BackdropCover = 60;
+    // 背景材质切换：110ms 不透明桥接覆盖 + 240ms 自然缓出揭幕。
+    public const int Backdrop = 350;
+    public const int BackdropCover = 110;
     public const int BackdropSurface = Backdrop - BackdropCover;
     public const int SplashEntry = 160;
     public const int SplashTravel = 280;

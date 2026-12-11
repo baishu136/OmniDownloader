@@ -1,0 +1,75 @@
+namespace OmniDownloader.WinUI.Core.Services;
+
+/// <summary>
+/// 背景材质过渡的版本门控与遮罩生命周期。
+/// 每次新请求递增版本，旧的淡入/commit/揭幕回调随即失效；
+/// 遮罩只由最后一次请求负责释放，避免连点时旧回调提前摘掉桥接层。
+/// </summary>
+public sealed class BackdropTransitionGate
+{
+    private int _version;
+    private bool _maskActive;
+    private bool _closed;
+
+    public int Version => _version;
+
+    public bool MaskActive => _maskActive;
+
+    public bool IsClosed => _closed;
+
+    /// <summary>开始一次新请求，返回用于判断回调是否仍有效的版本号。</summary>
+    public int Request()
+    {
+        if (_closed) return _version;
+        return ++_version;
+    }
+
+    /// <summary>作废当前所有异步回调，并要求调用方同步释放遮罩。</summary>
+    public void Invalidate()
+    {
+        if (_closed) return;
+        _maskActive = false;
+        _version++;
+    }
+
+    public bool IsCurrent(int version) => !_closed && version == _version;
+
+    public void AcquireMask(int version)
+    {
+        if (IsCurrent(version)) _maskActive = true;
+    }
+
+    public void ReleaseMask() => _maskActive = false;
+
+    public void Close()
+    {
+        _closed = true;
+        _maskActive = false;
+        _version++;
+    }
+}
+
+/// <summary>
+/// 背景材质切换是否允许使用过渡遮罩。高对比度、关闭动效、
+/// 不可见/最小化、根节点未加载或主题明暗发生变化时直接瞬切。
+/// </summary>
+public static class BackdropTransitionPolicy
+{
+    public static bool ShouldAnimate(
+        bool motionEnabled,
+        bool qualityOff,
+        bool highContrast,
+        bool windowVisible,
+        bool minimized,
+        bool rootLoaded,
+        bool hasAppliedKey,
+        bool themeChanged)
+        => motionEnabled
+           && !qualityOff
+           && !highContrast
+           && windowVisible
+           && !minimized
+           && rootLoaded
+           && hasAppliedKey
+           && !themeChanged;
+}

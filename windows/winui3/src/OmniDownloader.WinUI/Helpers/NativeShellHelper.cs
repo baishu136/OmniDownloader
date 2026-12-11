@@ -59,6 +59,7 @@ public static partial class NativeShellHelper
     private const uint RdwUpdatenow = 0x0100;
     private const int GclpHbrBackground = -10;
     private const int NullBrush = 5;
+    private const int DwmwaCloak = 13;
     private const int DwmwaUseImmersiveDarkMode = 20;
     private const int DwmwaBorderColor = 34;
     private static readonly UIntPtr AntiFlickerSubclassId = new(0x4F4D4E49);
@@ -80,6 +81,127 @@ public static partial class NativeShellHelper
         {
             _ = PostMessage(hwnd, 0x0010, IntPtr.Zero, IntPtr.Zero);
         }
+    }
+
+    /// <summary>
+    /// 启动早期通过 DWMWA_CLOAK 隐藏窗口内容，待首帧背景与材质提交后再解除，避免黑窗/白边闪现。
+    /// </summary>
+    internal static void SetWindowCloaked(IntPtr hwnd, bool cloaked)
+    {
+        if (hwnd == IntPtr.Zero) return;
+        try
+        {
+            var value = cloaked ? 1 : 0;
+            _ = DwmSetWindowAttribute(hwnd, DwmwaCloak, ref value, sizeof(int));
+        }
+        catch
+        {
+        }
+    }
+
+    /// <summary>
+    /// 首帧显示前同步写入暗色标题栏、DWM 边框与顶部边缘色，避免默认白色非客户区先于 XAML 出现。
+    /// </summary>
+    internal static void ApplyEarlyWindowFrameTheme(
+        IntPtr hwnd,
+        bool dark,
+        bool pureBlackDark,
+        EffectiveBackdropKind kind)
+    {
+        if (hwnd == IntPtr.Zero) return;
+        try
+        {
+            var darkValue = dark ? 1 : 0;
+            _ = DwmSetWindowAttribute(hwnd, DwmwaUseImmersiveDarkMode, ref darkValue, sizeof(int));
+
+            var isSolid = kind is EffectiveBackdropKind.Solid or EffectiveBackdropKind.MonochromeHalftone;
+            uint topEdgeColorRef = (dark && pureBlackDark)
+                ? 0x00000000u
+                : dark
+                    ? (isSolid ? 0x00221D1Cu : 0x002C2C2Cu)
+                    : (isSolid ? 0x00F9F5F4u : 0x00F9F9F9u);
+            lock (SubclassLock)
+            {
+                TopEdgeColorRefs[hwnd] = topEdgeColorRef;
+            }
+
+            var borderColorRef = ResolveWindowBorderColorRef(kind, dark, pureBlackDark);
+            _ = DwmSetWindowAttribute(hwnd, DwmwaBorderColor, ref borderColorRef, sizeof(uint));
+            if (kind == EffectiveBackdropKind.Aero) UpdateGhostAeroBorder(hwnd);
+        }
+        catch
+        {
+        }
+    }
+
+    /// <summary>首帧暗色与目标材质解析；不依赖窗口已加载，供构造期 DWM 预置使用。</summary>
+    internal static (bool Dark, bool PureBlackDark, EffectiveBackdropKind Kind) ResolveEarlyWindowFrameTheme()
+    {
+        var state = AppServices.Current.LocalState.Current;
+        var dark = PreferredThemeDark();
+        if (GlassEnvironment.HighContrast)
+        {
+            var background = GlassEnvironment.Background;
+            dark = background.R + background.G + background.B < 384;
+        }
+        var pureBlack = dark && state.UsePureBlackDarkMode;
+        var kind = ResolveEffectiveKindForState(state.BackdropStyle, dark, pureBlack);
+        return (dark, pureBlack, kind);
+    }
+
+    /// <summary>
+    /// 唤醒/恢复可见时只同步刷新 DWM 边框与 Aero 活动态，不触碰 SystemBackdrop 与 XAML 色板。
+    /// </summary>
+    internal static EffectiveBackdropKind RefreshWindowFrameTheme(
+        Window window,
+        FrameworkElement root,
+        bool? aeroActive = null)
+    {
+        var state = AppServices.Current.LocalState.Current;
+        var dark = root.ActualTheme == ElementTheme.Dark;
+        if (GlassEnvironment.HighContrast)
+        {
+            var background = GlassEnvironment.Background;
+            dark = background.R + background.G + background.B < 384;
+        }
+        var pureBlack = dark && state.UsePureBlackDarkMode;
+        var kind = AppliedWindowBackdrops.TryGetValue(window, out var current)
+            ? current.Kind
+            : ResolveEffectiveKindForState(state.BackdropStyle, dark, pureBlack);
+        var hwnd = WindowNative.GetWindowHandle(window);
+        ApplyEarlyWindowFrameTheme(hwnd, dark, pureBlack, kind);
+        if (kind == EffectiveBackdropKind.Aero && aeroActive.HasValue)
+        {
+            UpdateGhostAeroBorder(hwnd, aeroActive);
+        }
+        return kind;
+    }
+
+    private static EffectiveBackdropKind ResolveEffectiveKindForState(string? style, bool dark, bool pureBlackDark)
+    {
+        var styleKey = BackdropStyleLogic.NormalizeStyle(style);
+        var kind = BackdropStyleLogic.ResolveEffectiveKind(
+            styleKey,
+            dark,
+            pureBlackDark,
+            IsMicaSupportedSafe(),
+            IsAcrylicSupportedSafe(),
+            transparentSupported: styleKey == BackdropStyleLogic.AeroKey ? GlassEnvironment.FallbackReason is null : null,
+            screenCaptureActive: IsScreenCaptureGuardActive);
+        if (GlassEnvironment.HighContrast ||
+            BackdropStyleLogic.IsCustom(kind) && !BackdropStyleLogic.IsHalftone(kind) && GlassEnvironment.FallbackReason is not null)
+        {
+            kind = EffectiveBackdropKind.Solid;
+        }
+        return kind;
+    }
+
+    private static uint ResolveWindowBorderColorRef(EffectiveBackdropKind kind, bool dark, bool pureBlackDark)
+    {
+        if (kind == EffectiveBackdropKind.Aero) return 0xFFFFFFFFu;
+        return dark
+            ? (pureBlackDark ? 0x00181818u : 0x0032343Cu)
+            : 0xFFFFFFFFu;
     }
 
     [DllImport("user32.dll")]
@@ -1404,9 +1526,7 @@ public static partial class NativeShellHelper
 
                 if (OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22000))
                 {
-                    uint borderColorRef = appliedKind == EffectiveBackdropKind.Aero ? 0xFFFFFFFFu : isDark
-                        ? (pureBlackDark ? 0x00181818u : appliedKind == EffectiveBackdropKind.Aero ? 0x00323232u : 0x0032343Cu)
-                        : 0xFFFFFFFFu;
+                    var borderColorRef = ResolveWindowBorderColorRef(appliedKind, isDark, pureBlackDark);
                     _ = DwmSetWindowAttribute(hwnd, DwmwaBorderColor, ref borderColorRef, sizeof(uint));
                     if (appliedKind == EffectiveBackdropKind.Aero) UpdateGhostAeroBorder(hwnd);
                 }

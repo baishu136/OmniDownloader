@@ -46,6 +46,10 @@ public sealed partial class MainWindow : Window
     private long _navPaneOpenToken;
     private XamlRoot? _attachedXamlRoot;
     private bool _startInTray;
+    private IntPtr _startupCloakHwnd;
+    private WindowCloakLease? _startupCloakLease;
+    private Microsoft.UI.Dispatching.DispatcherQueueTimer? _startupCloakTimer;
+    private bool _startupCloakReleaseStarted;
     private Microsoft.UI.Xaml.Media.RectangleGeometry? _contentStageClip;
     private bool _titleBarMetricsLoaded;
     private double _mCompactInset;
@@ -77,6 +81,7 @@ public sealed partial class MainWindow : Window
         _startInTray = startInTray;
         _startupPlayed = startInTray;
         InitializeComponent();
+        InitializeEarlyWindowFrame();
         UiHangWatchdog.SetCurrentPage(_committedNavKey);
         // 指示条显隐、坐标位移与拉伸缩放完全交由 Composition Visual 驱动，首次定位前先在合成层置透明
         Motion.HidePill(NavSelectionPill);
@@ -236,6 +241,8 @@ public sealed partial class MainWindow : Window
     public void RestoreFromTrayOrActivate()
     {
         if (_isClosed || _isExiting) return;
+        // 先同步刷新 DWM 边框与 Aero 活动态，再显示/前置窗口，避免 OnActivated 延后一帧才补边框。
+        try { NativeShellHelper.RefreshWindowFrameTheme(this, RootGrid, aeroActive: true); } catch { }
         _hiddenToTray = false;
         TrayIconManager.RestoreWindow(this);
         try { Activate(); } catch { }
@@ -244,6 +251,93 @@ public sealed partial class MainWindow : Window
             NativeShellHelper.SetAlwaysOnTop(this, true);
         }
         AppServices.Current.SetWindowVisibility(this, true);
+    }
+
+    private void InitializeEarlyWindowFrame()
+    {
+        try
+        {
+            var hwnd = WinRT.Interop.WindowNative.GetWindowHandle(this);
+            if (hwnd == IntPtr.Zero) return;
+            var theme = NativeShellHelper.ResolveEarlyWindowFrameTheme();
+            NativeShellHelper.ApplyEarlyWindowFrameTheme(hwnd, theme.Dark, theme.PureBlackDark, theme.Kind);
+            if (!_startInTray) BeginStartupCloak(hwnd);
+        }
+        catch (Exception ex)
+        {
+            AppServices.WriteCrashLog("MainWindow.EarlyWindowFrame", ex);
+        }
+    }
+
+    private void BeginStartupCloak(IntPtr hwnd)
+    {
+        _startupCloakHwnd = hwnd;
+        _startupCloakLease = new WindowCloakLease(TimeSpan.FromMilliseconds(350), Environment.TickCount64);
+        NativeShellHelper.SetWindowCloaked(hwnd, true);
+        var timer = DispatcherQueue.CreateTimer();
+        timer.Interval = TimeSpan.FromMilliseconds(350);
+        timer.IsRepeating = false;
+        timer.Tick += (_, _) =>
+        {
+            var lease = _startupCloakLease;
+            if (lease is null) return;
+            if (lease.TryReleaseOnTimeout(Environment.TickCount64))
+            {
+                ReleaseStartupCloakCore("timeout");
+                return;
+            }
+            // 定时器理论上不会早于到期；万一提前触发也直接解除，优先保证绝不永久隐身。
+            if (lease.TryRelease()) ReleaseStartupCloakCore("timeout-early");
+        };
+        timer.Start();
+        _startupCloakTimer = timer;
+    }
+
+    private async Task ReleaseStartupCloakAfterCommitAsync()
+    {
+        var lease = _startupCloakLease;
+        if (lease is null || _startupCloakReleaseStarted) return;
+        _startupCloakReleaseStarted = true;
+        try
+        {
+            // 首帧内容与初始背景至少提交一次；第二次确保 DWM 已拿到新的非客户区材质。
+            var compositor = Microsoft.UI.Xaml.Hosting.ElementCompositionPreview.GetElementVisual(RootGrid).Compositor;
+            for (var i = 0; i < 2 && !lease.IsReleased; i++)
+            {
+                try
+                {
+                    await compositor.RequestCommitAsync().AsTask().WaitAsync(TimeSpan.FromMilliseconds(180));
+                }
+                catch (TimeoutException)
+                {
+                    break;
+                }
+            }
+        }
+        catch
+        {
+        }
+        finally
+        {
+            ReleaseStartupCloak("first-frame");
+        }
+    }
+
+    private void ReleaseStartupCloak(string reason)
+    {
+        var lease = _startupCloakLease;
+        if (lease is null || !lease.TryRelease()) return;
+        ReleaseStartupCloakCore(reason);
+    }
+
+    private void ReleaseStartupCloakCore(string reason)
+    {
+        try { _startupCloakTimer?.Stop(); } catch { }
+        _startupCloakTimer = null;
+        var hwnd = _startupCloakHwnd;
+        _startupCloakHwnd = IntPtr.Zero;
+        if (hwnd != IntPtr.Zero) NativeShellHelper.SetWindowCloaked(hwnd, false);
+        try { WindowMaterialTrace.Mark(hwnd, "startup-cloak-released", reason); } catch { }
     }
 
     private void ReleaseInitialSurface()
@@ -439,6 +533,7 @@ public sealed partial class MainWindow : Window
 
     private void MainWindow_Closed(object sender, WindowEventArgs args)
     {
+        ReleaseStartupCloak("closed");
         Motion.ReleaseOutgoingTransitionHost(OutgoingPageHost);
         _isClosed = true;
         if (_attachedXamlRoot is not null)
@@ -543,6 +638,7 @@ public sealed partial class MainWindow : Window
     private void RootGrid_Loaded(object sender, RoutedEventArgs e)
     {
         if (_isClosed) return;
+        _ = ReleaseStartupCloakAfterCommitAsync();
         _attachedXamlRoot = RootGrid.XamlRoot;
         if (_attachedXamlRoot is not null)
         {
