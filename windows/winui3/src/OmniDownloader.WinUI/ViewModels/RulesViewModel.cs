@@ -285,6 +285,7 @@ public sealed partial class RulesViewModel : ObservableObject
 
     private readonly List<DownloadRuleDto> _catalogRules = new();
     private long _lastCatalogUtcTicks;
+    private RuleTestPreviewResponse? _lastTestPreview;
 
     public RulesViewModel(AppServices services, MainViewModel main)
     {
@@ -292,6 +293,14 @@ public sealed partial class RulesViewModel : ObservableObject
         _main = main;
         ResetEditorToNewRule();
         RebuildQuickChoices();
+        _services.Loc.LanguageChanged += (_, _) =>
+        {
+            // 缓存的状态文案与规则下拉展示名都必须随语言重建，否则切回中文会残留旧语言。
+            OnPropertyChanged(nameof(ClipboardStatusSummary));
+            OnPropertyChanged(nameof(ClipboardPauseButtonText));
+            RebuildQuickChoices();
+            if (HasTestResult && _lastTestPreview is not null) RenderTestPreview(_lastTestPreview);
+        };
     }
 
     public Task LoadOverviewIfStaleAsync(int staleMs = 2500)
@@ -982,65 +991,9 @@ public sealed partial class RulesViewModel : ObservableObject
         try
         {
             var res = await _services.ApiClient.TestRulePreviewAsync(url, TestTrigger, TestRuleId);
+            _lastTestPreview = res;
             HasTestResult = true;
-            if (!string.IsNullOrWhiteSpace(res.Error))
-            {
-                TestHeadline = _services.Loc.T("预览失败：%s", res.Error);
-            }
-            else if (!res.Matched)
-            {
-                TestHeadline = _services.Loc.T("未匹配启用规则（将沿用默认手动流程）：%s", res.Reason);
-            }
-            else
-            {
-                var rName = res.MatchedRule?.Name ?? "-";
-                TestHeadline = _services.Loc.T("命中规则「%s」 · 动作：%s · 计划 %d 项", rName, res.Action, res.PlannedTasks.Count);
-            }
-
-            var sb = new System.Text.StringBuilder();
-            if (!string.IsNullOrWhiteSpace(res.QualitySummary))
-            {
-                sb.AppendLine($"• 质量决策: {res.QualitySummary}");
-            }
-            foreach (var w in res.Warnings)
-            {
-                sb.AppendLine($"• 提示/回退: {w}");
-            }
-            if (res.PlannedTasks.Count > 0)
-            {
-                sb.AppendLine("• 预计输出队列:");
-                foreach (var pt in res.PlannedTasks.Take(10))
-                {
-                    sb.AppendLine($"  - [{pt.DownloadType}] {pt.Title} -> {pt.PlannedPath}");
-                }
-                if (res.PlannedTasks.Count > 10) sb.AppendLine($"  - ... 其余 {res.PlannedTasks.Count - 10} 项");
-            }
-            if (res.SkippedItems.Count > 0)
-            {
-                sb.AppendLine($"• 合集筛选跳过 ({res.SkippedItems.Count}):");
-                foreach (var sk in res.SkippedItems.Take(6))
-                {
-                    sb.AppendLine($"  - P{sk.Index} {sk.Title}: {sk.Reason}");
-                }
-            }
-            if (res.DedupSkipped.Count > 0)
-            {
-                sb.AppendLine($"• 去重跳过 ({res.DedupSkipped.Count}):");
-                foreach (var dp in res.DedupSkipped.Take(6))
-                {
-                    sb.AppendLine($"  - {dp.Title}: {dp.Reason}");
-                }
-            }
-            if (res.Evaluations.Count > 0)
-            {
-                sb.AppendLine("• 规则优先级评估详情:");
-                foreach (var ev in res.Evaluations)
-                {
-                    var state = !ev.PreMatched ? $"预筛跳过 ({ev.PreReason})" : (ev.PostMatched == true ? "完整匹配" : $"淘汰 ({string.Join("; ", ev.Reasons)})");
-                    sb.AppendLine($"  - [{ev.Priority}] {ev.RuleName}: {state}");
-                }
-            }
-            TestDetailsText = sb.ToString().Trim();
+            RenderTestPreview(res);
         }
         catch (Exception ex)
         {
@@ -1052,6 +1005,78 @@ public sealed partial class RulesViewModel : ObservableObject
         {
             IsTesting = false;
         }
+    }
+
+    /// <summary>
+    /// 渲染规则测试台结果：所有面向用户的文案都走 Loc.T，切换语言后可用同一份响应重新生成。
+    /// </summary>
+    private void RenderTestPreview(RuleTestPreviewResponse res)
+    {
+        if (!string.IsNullOrWhiteSpace(res.Error))
+        {
+            TestHeadline = _services.Loc.T("预览失败：%s", res.Error);
+        }
+        else if (!res.Matched)
+        {
+            TestHeadline = _services.Loc.T("未匹配启用规则（将沿用默认手动流程）：%s", res.Reason);
+        }
+        else
+        {
+            var rName = res.MatchedRule?.Name ?? "-";
+            TestHeadline = _services.Loc.T("命中规则「%s」 · 动作：%s · 计划 %d 项", rName, res.Action, res.PlannedTasks.Count);
+        }
+
+        var sb = new System.Text.StringBuilder();
+        if (!string.IsNullOrWhiteSpace(res.QualitySummary))
+        {
+            sb.AppendLine(_services.Loc.T("• 质量决策：%s", res.QualitySummary));
+        }
+        foreach (var w in res.Warnings)
+        {
+            sb.AppendLine(_services.Loc.T("• 提示/回退：%s", w));
+        }
+        if (res.PlannedTasks.Count > 0)
+        {
+            sb.AppendLine(_services.Loc.T("• 预计输出队列："));
+            foreach (var pt in res.PlannedTasks.Take(10))
+            {
+                sb.AppendLine($"  - [{pt.DownloadType}] {pt.Title} -> {pt.PlannedPath}");
+            }
+            if (res.PlannedTasks.Count > 10)
+            {
+                sb.AppendLine("  - " + _services.Loc.T("…… 其余 %d 项", res.PlannedTasks.Count - 10));
+            }
+        }
+        if (res.SkippedItems.Count > 0)
+        {
+            sb.AppendLine(_services.Loc.T("• 合集筛选跳过 (%d)：", res.SkippedItems.Count));
+            foreach (var sk in res.SkippedItems.Take(6))
+            {
+                sb.AppendLine($"  - P{sk.Index} {sk.Title}: {sk.Reason}");
+            }
+        }
+        if (res.DedupSkipped.Count > 0)
+        {
+            sb.AppendLine(_services.Loc.T("• 去重跳过 (%d)：", res.DedupSkipped.Count));
+            foreach (var dp in res.DedupSkipped.Take(6))
+            {
+                sb.AppendLine($"  - {dp.Title}: {dp.Reason}");
+            }
+        }
+        if (res.Evaluations.Count > 0)
+        {
+            sb.AppendLine(_services.Loc.T("• 规则优先级评估详情："));
+            foreach (var ev in res.Evaluations)
+            {
+                var state = !ev.PreMatched
+                    ? _services.Loc.T("预筛跳过 (%s)", ev.PreReason)
+                    : (ev.PostMatched == true
+                        ? _services.Loc.T("完整匹配")
+                        : _services.Loc.T("淘汰 (%s)", string.Join("; ", ev.Reasons)));
+                sb.AppendLine($"  - [{ev.Priority}] {ev.RuleName}: {state}");
+            }
+        }
+        TestDetailsText = sb.ToString().Trim();
     }
 
     public async Task ApproveConfirmationAsync(string confirmId)

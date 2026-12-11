@@ -96,7 +96,7 @@ public static partial class AppUpdatePlanner
     {
         if (string.IsNullOrWhiteSpace(zipPath) || !File.Exists(zipPath))
         {
-            return (false, "更新压缩包不存在");
+            return (false, LocalizationService.Instance.T("更新压缩包不存在"));
         }
 
         using var archive = ZipFile.OpenRead(zipPath);
@@ -107,7 +107,7 @@ public static partial class AppUpdatePlanner
             var normalized = entry.FullName.Replace('\\', '/');
             if (normalized.StartsWith('/') || normalized.Contains("..", StringComparison.Ordinal))
             {
-                return (false, $"更新包包含非法路径: {entry.FullName}");
+                return (false, LocalizationService.Instance.T("更新包包含非法路径：%s", entry.FullName));
             }
             if (string.Equals(normalized, "OmniDownloader/OmniDownloader_WinUI.exe", StringComparison.OrdinalIgnoreCase))
             {
@@ -120,7 +120,7 @@ public static partial class AppUpdatePlanner
         }
         if (!hasWinUi || !hasCore)
         {
-            return (false, "更新包缺少 OmniDownloader_WinUI.exe 或 OmniDownloader_Core.exe");
+            return (false, LocalizationService.Instance.T("更新包缺少 OmniDownloader_WinUI.exe 或 OmniDownloader_Core.exe"));
         }
         return (true, string.Empty);
     }
@@ -148,7 +148,7 @@ public static partial class AppUpdatePlanner
             var destPath = Path.GetFullPath(Path.Combine(fullRoot, normalized));
             if (!destPath.StartsWith(fullRoot + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
             {
-                throw new InvalidOperationException($"越界路径: {entry.FullName}");
+                throw new InvalidOperationException(LocalizationService.Instance.T("越界路径：%s", entry.FullName));
             }
             Directory.CreateDirectory(Path.GetDirectoryName(destPath)!);
             entry.ExtractToFile(destPath, overwrite: true);
@@ -157,7 +157,7 @@ public static partial class AppUpdatePlanner
         var stagedApp = Path.Combine(fullRoot, "OmniDownloader");
         if (!CanApplyInPlaceUpdate(stagedApp))
         {
-            throw new InvalidOperationException("解压后的目录缺少核心启动文件");
+            throw new InvalidOperationException(LocalizationService.Instance.T("解压后的目录缺少核心启动文件"));
         }
         return stagedApp;
     }

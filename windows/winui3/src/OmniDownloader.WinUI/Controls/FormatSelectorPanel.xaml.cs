@@ -1144,7 +1144,7 @@ public sealed partial class FormatSelectorPanel : UserControl
         var ruleId = choice?.RuleId ?? _selectedCollectionRuleId ?? string.Empty;
         if (ruleMode == "bypass")
         {
-            _services.MainVm.Notify("当前已选择“不使用规则”，请手动勾选分集后下载", InfoBarSeverity.Informational);
+            _services.MainVm.Notify(_services.Loc.T("当前已选择“不使用规则”，请手动勾选分集后下载"), InfoBarSeverity.Informational);
             return;
         }
         if (!_services.MainVm.RulesVm.TryValidateAndNormalizeRuleSelection(ref ruleMode, ref ruleId, out var ruleErr))
@@ -1167,7 +1167,7 @@ public sealed partial class FormatSelectorPanel : UserControl
                 clientSource: "winui_collection");
             if (!resp.Matched || resp.Results.Count == 0)
             {
-                _services.MainVm.Notify("当前合集未匹配到启用规则，可手动勾选分集或先在「下载规则」配置规则", InfoBarSeverity.Informational);
+                _services.MainVm.Notify(_services.Loc.T("当前合集未匹配到启用规则，可手动勾选分集或先在「下载规则」配置规则"), InfoBarSeverity.Informational);
                 return;
             }
             var item = resp.Results[0];
@@ -1178,12 +1178,12 @@ public sealed partial class FormatSelectorPanel : UserControl
             }
             if (item.Status == "queued")
             {
-                _services.MainVm.Notify("已按合集规则「%s」筛选入队 %d 个任务", InfoBarSeverity.Success, item.RuleName, item.PlannedCount);
+                _services.MainVm.Notify(_services.Loc.T("已按合集规则「%s」筛选入队 %d 个任务", item.RuleName, item.PlannedCount), InfoBarSeverity.Success);
                 await _services.MainVm.RefreshTasksAsync();
                 _services.MainVm.NavigateTo("tasks");
                 return;
             }
-            _services.MainVm.Notify("规则「%s」状态：%s", InfoBarSeverity.Informational, item.RuleName, item.Status);
+            _services.MainVm.Notify(_services.Loc.T("规则「%s」状态：%s", item.RuleName, item.Status), InfoBarSeverity.Informational);
         }
         catch (Exception ex)
         {

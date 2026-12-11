@@ -1,6 +1,7 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
+using OmniDownloader.WinUI.Core.Services;
 
 namespace OmniDownloader.WinUI.Core.Models;
 
@@ -157,7 +158,7 @@ public sealed class FormatOption
         {
             var dims = Width > 0 && Height > 0
                 ? $"{Width}×{Height}"
-                : (string.IsNullOrWhiteSpace(ResolutionLabel) ? "自动分辨率" : ResolutionLabel);
+                : (string.IsNullOrWhiteSpace(ResolutionLabel) ? LocalizationService.Instance.T("自动分辨率") : ResolutionLabel);
             var extText = string.IsNullOrWhiteSpace(Ext) ? "MP4" : Ext.ToUpperInvariant();
             var extra = new List<string>();
             if (Fps >= 50) extra.Add($"{Fps}fps");
@@ -177,7 +178,7 @@ public sealed class FormatOption
                         ? Note
                         : (VideoBitrateKbps >= 1000
                             ? $"{VideoBitrateKbps / 1000.0:0.0} Mbps"
-                            : (VideoBitrateKbps > 0 ? $"{VideoBitrateKbps:0} kbps" : "未知"))));
+                            : (VideoBitrateKbps > 0 ? $"{VideoBitrateKbps:0} kbps" : LocalizationService.Instance.T("未知")))));
 
             var extraText = extra.Count > 0 ? $" · {string.Join(" · ", extra)}" : string.Empty;
             return $"{dims} · {extText}{extraText} · {tail}";
@@ -190,7 +191,7 @@ public sealed class FormatOption
     [JsonIgnore]
     public string TileResolutionText => Width > 0 && Height > 0
         ? $"{Width}×{Height}"
-        : (string.IsNullOrWhiteSpace(ResolutionLabel) ? "自动分辨率" : ResolutionLabel);
+        : (string.IsNullOrWhiteSpace(ResolutionLabel) ? LocalizationService.Instance.T("自动分辨率") : ResolutionLabel);
 
     /// <summary>
     /// 方格卡片右上角简洁清晰度档位标签（如 4K / 1080p / 480p）
@@ -394,7 +395,7 @@ public sealed class FormatOption
             if (VideoBitrateKbps >= 1000) return $"{VideoBitrateKbps / 1000.0:0.0} Mbps";
             if (VideoBitrateKbps > 0) return $"{VideoBitrateKbps:0} kbps";
             if (!string.IsNullOrWhiteSpace(Note) && string.IsNullOrEmpty(FormatCodecTag(VCodec))) return Note;
-            return "未知";
+            return LocalizationService.Instance.T("未知");
         }
     }
 
@@ -413,8 +414,8 @@ public sealed class FormatOption
     public static string FormatByteSizeDisplay(long? bytes, string? source)
     {
         var (isApprox, body) = FormatByteSizeParts(bytes, source);
-        if (string.IsNullOrEmpty(body)) return "未知";
-        return isApprox ? $"约 {body}" : body;
+        if (string.IsNullOrEmpty(body)) return LocalizationService.Instance.T("未知");
+        return isApprox ? LocalizationService.Instance.T("约 %s", body) : body;
     }
 
     private static string FormatCodecTag(string? vcodec)

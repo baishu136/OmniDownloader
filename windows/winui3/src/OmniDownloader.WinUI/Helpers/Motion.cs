@@ -1144,6 +1144,16 @@ public static partial class Motion
     public static bool GetAnimatedSelectorBar(DependencyObject element) => (bool)element.GetValue(AnimatedSelectorBarProperty);
     public static void SetAnimatedSelectorBar(DependencyObject element, bool value) => element.SetValue(AnimatedSelectorBarProperty, value);
 
+    /// <summary>
+    /// 页面动态调整筛选项 MinWidth/Padding/字号或切换语言后调用：
+    /// 在下一个低优先级布局回合无动画地把胶囊对齐到当前选中项，避免与真实布局错位一帧。
+    /// </summary>
+    public static void RefreshAnimatedSelectorBar(SelectorBar? bar)
+    {
+        if (bar is null) return;
+        if (AnimatedSelectorBarStates.TryGetValue(bar, out var state)) state.QueueLayoutUpdate();
+    }
+
     private sealed class AnimatedSelectorBarState : ILivingMotionParticipant
     {
         private const float PillHeight = 3f;
@@ -1166,6 +1176,8 @@ public static partial class Motion
         private bool _positioned;
         private bool _attached;
         private bool _animating;
+        private bool _layoutUpdateQueued;
+        private bool _settleAfterAnimation;
 
         public AnimatedSelectorBarState(SelectorBar bar) => _bar = bar;
 
@@ -1211,6 +1223,7 @@ public static partial class Motion
             SuppressNativePipes();
             QueueDeferredSuppress();
             Update(animate: false);
+            QueueLayoutUpdate();
         }
 
         /// <summary>仅销毁合成对象；保留 <c>_bar.Loaded</c> 订阅，缓存页再次进入时自动重建滑块。</summary>
@@ -1231,13 +1244,44 @@ public static partial class Motion
             Update(animate: true);
         }
 
-        private void OnSizeChanged(object sender, SizeChangedEventArgs e) => Update(animate: false);
+        private void OnSizeChanged(object sender, SizeChangedEventArgs e) => QueueLayoutUpdate();
 
         private void OnItemSizeChanged(object sender, SizeChangedEventArgs e)
         {
-            // 文案宽度变化（如「全部 (25)」数量增减）时无动画重算居中，避免胶囊与文字错位。
-            if (!ReferenceEquals(_bar.SelectedItem, sender)) return;
-            Update(animate: false);
+            // 任意子项宽度变化（含左侧「全部 (25)」位数增减、MinWidth 预留生效、语言切换后文字变长）
+            // 都会移动选中项的 origin.X，因此不能再只处理选中项本身。
+            QueueLayoutUpdate();
+        }
+
+        /// <summary>
+        /// 合并同一布局回合内的多次 SizeChanged，等 Arrange 完成后再无动画对齐一次。
+        /// 低优先级回调保证此时 TransformToVisual 已拿到最终坐标。
+        /// </summary>
+        internal void QueueLayoutUpdate()
+        {
+            if (!_attached || _layoutUpdateQueued) return;
+            _layoutUpdateQueued = true;
+            var queue = _bar.DispatcherQueue;
+            if (queue is null)
+            {
+                _layoutUpdateQueued = false;
+                Update(animate: false);
+                return;
+            }
+            if (!queue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
+                {
+                    _layoutUpdateQueued = false;
+                    if (_animating)
+                    {
+                        // 滑动动画进行中直接 Settle 会让胶囊瞬移；等本批动画结束再校正。
+                        _settleAfterAnimation = true;
+                        return;
+                    }
+                    Update(animate: false);
+                }))
+            {
+                _layoutUpdateQueued = false;
+            }
         }
 
         private void OnActualThemeChanged(FrameworkElement sender, object args) => UpdateAccent();
@@ -1326,8 +1370,8 @@ public static partial class Motion
                 _visual.Size = new Vector2(Math.Max(1f, (float)_bar.ActualWidth), Math.Max(1f, (float)_bar.ActualHeight));
                 var origin = selected.TransformToVisual(_bar).TransformPoint(new Point(0, 0));
                 var width = (float)Math.Clamp(selected.ActualWidth * 0.36, 16, 28);
-                // 以选中项的可见渲染中心定位，内部内容面板的左右内边距不会造成偏移。
-                var centerX = origin.X + selected.ActualWidth * 0.5;
+                // 以选中项内部可见内容的渲染中心定位：MinWidth 预留与内边距不会把胶囊推离文字。
+                var centerX = ResolveContentCenterX(selected) ?? (origin.X + selected.ActualWidth * 0.5);
                 var height = Math.Max(1f, (float)_bar.ActualHeight);
                 var y = Math.Max(0f, height - PillBottomInset);
                 var targetOffset = new Vector3((float)Math.Max(0d, centerX - width * 0.5), y, 0f);
@@ -1394,6 +1438,60 @@ public static partial class Motion
             catch { }
         }
 
+        /// <summary>
+        /// 查找选中项内部的可见文字/内容节点并返回其相对 SelectorBar 的水平中心；
+        /// 找不到（模板尚未生成、全部隐藏）时返回 null 由调用方回退到整项中心。
+        /// </summary>
+        private double? ResolveContentCenterX(SelectorBarItem selected)
+        {
+            try
+            {
+                DependencyObject? textNode = null;
+                DependencyObject? presenterNode = null;
+                var queue = new Queue<DependencyObject>();
+                queue.Enqueue(selected);
+                var depth = 0;
+                while (queue.Count > 0 && depth++ < 96)
+                {
+                    var node = queue.Dequeue();
+                    if (node is TextBlock text && text.ActualWidth >= 1 && text.Opacity > 0.01)
+                    {
+                        textNode = text;
+                        break;
+                    }
+                    if (presenterNode is null && node is ContentPresenter presenter &&
+                        presenter.ActualWidth >= 1 && presenter.Opacity > 0.01)
+                    {
+                        presenterNode = presenter;
+                    }
+                    var count = VisualTreeHelper.GetChildrenCount(node);
+                    for (var i = 0; i < count; i++)
+                    {
+                        var child = VisualTreeHelper.GetChild(node, i);
+                        if (child is not null) queue.Enqueue(child);
+                    }
+                }
+
+                if ((textNode ?? presenterNode) is not FrameworkElement target) return null;
+                var origin = target.TransformToVisual(_bar).TransformPoint(new Point(0, 0));
+                var width = target.ActualWidth;
+                if (textNode is TextBlock tb && tb.TextAlignment != TextAlignment.Center &&
+                    tb.HorizontalAlignment == HorizontalAlignment.Stretch)
+                {
+                    // SelectorBarItem 默认模板里的 TextBlock 会横向拉伸且默认左对齐：
+                    // 只取 ActualWidth 的中心会把胶囊推到整项中心，而文字仍贴在左侧内边距上。
+                    // 等宽 MinWidth 生效后这个偏差最明显，这里改用文本自身 DesiredSize 的中心。
+                    var glyphWidth = tb.DesiredSize.Width;
+                    if (glyphWidth >= 1 && glyphWidth < width - 0.5) width = glyphWidth;
+                }
+                return origin.X + width * 0.5;
+            }
+            catch
+            {
+                return null;
+            }
+        }
+
         private void Settle(Vector3 offset, float width)
         {
             try
@@ -1417,6 +1515,7 @@ public static partial class Motion
             _targetWidth = width;
             _positioned = true;
             _animating = false;
+            _settleAfterAnimation = false;
         }
 
         private CompositionScopedBatch? TryStartBatch(Compositor compositor)
@@ -1429,6 +1528,11 @@ public static partial class Motion
                 {
                     _animating = false;
                     if (ReferenceEquals(_batch, batch)) _batch = null;
+                    if (_settleAfterAnimation)
+                    {
+                        _settleAfterAnimation = false;
+                        QueueLayoutUpdate();
+                    }
                 };
                 batch.Completed += _batchHandler;
                 return batch;

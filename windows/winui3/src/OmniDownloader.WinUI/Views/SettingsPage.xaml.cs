@@ -36,6 +36,7 @@ public sealed partial class SettingsPage : Page, ICachedWorkspacePage
     private string? _appliedLanguage;
     private bool _syncedOnInit;
     private readonly HashSet<string> _loadedPanels = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, string> _panelAppliedLanguage = new(StringComparer.Ordinal);
     private string _lastBreadcrumbKey = string.Empty;
 
     public SettingsPage()
@@ -155,10 +156,34 @@ public sealed partial class SettingsPage : Page, ICachedWorkspacePage
     private void Loc_LanguageChanged(object? sender, string e)
     {
         _appliedLanguage = AppServices.Current.Loc.CurrentLanguage;
+        _panelAppliedLanguage.Clear();
         SyncCombosFromVm(refreshLocalizedSelection: true);
+        RefreshPanelsForLanguage();
         _lastBreadcrumbKey = string.Empty;
         UpdateBreadcrumb();
         try { Bindings.Update(); } catch { }
+    }
+
+    /// <summary>
+    /// 懒加载/折叠子面板各自记录上次应用的语言：切回来时若与当前语言不一致就整面板补刷，
+    /// 避免只在加载首帧翻译一次、再次可见时残留旧语言。
+    /// </summary>
+    private void RefreshPanelsForLanguage()
+    {
+        var lang = AppServices.Current.Loc.CurrentLanguage;
+        foreach (var (key, getter) in SubPanelAccessors)
+        {
+            var panel = getter(this);
+            if (panel is null) continue;
+            if (_panelAppliedLanguage.TryGetValue(key, out var applied) &&
+                string.Equals(applied, lang, StringComparison.Ordinal))
+            {
+                continue;
+            }
+            Localized.RefreshTree(panel);
+            Localized.RefreshComboBoxes(panel);
+            _panelAppliedLanguage[key] = lang;
+        }
     }
 
     private void Page_SizeChanged(object sender, SizeChangedEventArgs e)
@@ -325,7 +350,9 @@ public sealed partial class SettingsPage : Page, ICachedWorkspacePage
         {
             _loadedPanels.Add(category);
             Localized.RefreshTree(panel);
+            Localized.RefreshComboBoxes(panel);
             SyncCombosFromVm(refreshLocalizedSelection: true);
+            _panelAppliedLanguage[category] = AppServices.Current.Loc.CurrentLanguage;
         }
         return panel;
     }
@@ -345,6 +372,7 @@ public sealed partial class SettingsPage : Page, ICachedWorkspacePage
     {
         var cat = Vm.CurrentCategory;
         var activeTarget = cat == "root" ? null : EnsurePanelLoaded(cat);
+        RefreshPanelsForLanguage();
 
         foreach (var (key, getter) in SubPanelAccessors)
         {

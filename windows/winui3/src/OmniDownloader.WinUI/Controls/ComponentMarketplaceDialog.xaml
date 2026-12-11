@@ -34,11 +34,11 @@
                 <TextBlock x:Name="ShopNameText" Grid.Column="0" Text="Components"
                            Style="{StaticResource SubtitleTextBlockStyle}" VerticalAlignment="Center" />
                 <Button Grid.Column="1" x:Name="RepoSwitchBtn" Style="{StaticResource OmniSubtleIconButtonStyle}"
-                        ToolTipService.ToolTip="显示其他仓库" Click="RepoSwitchBtn_Click">
+                        locui:Localized.ToolTip="显示其他仓库" Click="RepoSwitchBtn_Click">
                     <FontIcon Glyph="&#xE70D;" FontSize="12" />
                 </Button>
                 <Button Grid.Column="3" Style="{StaticResource OmniSubtleIconButtonStyle}"
-                        ToolTipService.ToolTip="关闭" Click="CloseBtn_Click">
+                        locui:Localized.ToolTip="关闭" Click="CloseBtn_Click">
                     <FontIcon Glyph="&#xE711;" FontSize="14" />
                 </Button>
             </Grid>
@@ -49,15 +49,15 @@
                          locui:Localized.PlaceholderText="搜索组件名称或功能..."
                          TextChanged="SearchBox_TextChanged" LostFocus="SearchBox_LostFocus" />
                 <Button x:Name="SearchToggleBtn" Style="{StaticResource OmniSubtleIconButtonStyle}"
-                        ToolTipService.ToolTip="搜索" Click="SearchToggleBtn_Click">
+                        locui:Localized.ToolTip="搜索" Click="SearchToggleBtn_Click">
                     <FontIcon Glyph="&#xE721;" FontSize="14" />
                 </Button>
                 <Button x:Name="CategoryBtn" Style="{StaticResource OmniSubtleIconButtonStyle}"
-                        ToolTipService.ToolTip="分类" Click="CategoryBtn_Click">
+                        locui:Localized.ToolTip="分类" Click="CategoryBtn_Click">
                     <FontIcon Glyph="&#xE71D;" FontSize="14" />
                 </Button>
                 <Button x:Name="MoreBtn" Style="{StaticResource OmniSubtleIconButtonStyle}"
-                        ToolTipService.ToolTip="更多" Click="MoreBtn_Click">
+                        locui:Localized.ToolTip="更多" Click="MoreBtn_Click">
                     <FontIcon Glyph="&#xE712;" FontSize="14" />
                 </Button>
             </StackPanel>

@@ -24,7 +24,8 @@ public sealed partial class CustomCookieBrowserWindow : Window
         _services = services;
         _target = new Uri(url);
         InitializeComponent();
-        Title = _services.Loc.T("登录并抓取 Cookie - %s", _target.Host);
+        ApplyLocalizedTitle();
+        _services.Loc.LanguageChanged += OnLanguageChanged;
         HostText.Text = _target.Host;
 
         try
@@ -36,8 +37,20 @@ public sealed partial class CustomCookieBrowserWindow : Window
         {
         }
 
-        Closed += (_, _) => Complete(null);
+        Closed += (_, _) =>
+        {
+            _services.Loc.LanguageChanged -= OnLanguageChanged;
+            Complete(null);
+        };
         Activated += OnFirstActivated;
+    }
+
+    private void OnLanguageChanged(object? sender, string language) => ApplyLocalizedTitle();
+
+    private void ApplyLocalizedTitle()
+    {
+        // 窗口没有 XAML 本地化附加属性可挂，标题统一在 code-behind 翻译并响应语言切换。
+        Title = _services.Loc.T("登录并抓取 Cookie - %s", _target.Host);
     }
 
     /// <summary>等待用户提取 Cookie；关闭窗口或取消时结果为 null。</summary>

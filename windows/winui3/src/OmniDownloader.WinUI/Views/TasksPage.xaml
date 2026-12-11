@@ -77,10 +77,10 @@
                                 <SolidColorBrush x:Key="SelectorBarSelectionIndicatorBackground" Color="Transparent" />
                                 <SolidColorBrush x:Key="SelectorBarItemSelectionIndicatorBackground" Color="Transparent" />
                             </SelectorBar.Resources>
-                            <SelectorBarItem x:Name="AllFilterItem" Text="{x:Bind Vm.AllTabText, Mode=OneWay}" Tag="all" IsSelected="True" />
-                            <SelectorBarItem x:Name="ActiveFilterItem" Text="{x:Bind Vm.ActiveTabText, Mode=OneWay}" Tag="active" />
-                            <SelectorBarItem x:Name="CompletedFilterItem" Text="{x:Bind Vm.CompletedTabText, Mode=OneWay}" Tag="completed" />
-                            <SelectorBarItem x:Name="FailedFilterItem" Text="{x:Bind Vm.FailedTabText, Mode=OneWay}" Tag="failed" />
+                            <SelectorBarItem x:Name="AllFilterItem" HorizontalContentAlignment="Center" Text="{x:Bind Vm.AllTabText, Mode=OneWay}" Tag="all" IsSelected="True" />
+                            <SelectorBarItem x:Name="ActiveFilterItem" HorizontalContentAlignment="Center" Text="{x:Bind Vm.ActiveTabText, Mode=OneWay}" Tag="active" />
+                            <SelectorBarItem x:Name="CompletedFilterItem" HorizontalContentAlignment="Center" Text="{x:Bind Vm.CompletedTabText, Mode=OneWay}" Tag="completed" />
+                            <SelectorBarItem x:Name="FailedFilterItem" HorizontalContentAlignment="Center" Text="{x:Bind Vm.FailedTabText, Mode=OneWay}" Tag="failed" />
                         </SelectorBar>
                     </Grid>
                 </ScrollViewer>

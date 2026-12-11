@@ -37,6 +37,7 @@ public sealed partial class TasksPage : Page, ICachedWorkspacePage
     private double _filterReserveFontSize;
     private bool _filterReserveQueued;
     private bool _headerLayoutQueued;
+    private bool _selectorRefreshQueued;
     private double _actionsNaturalWidth = double.NaN;
     private double _titleNaturalWidth = double.NaN;
     private bool _hasInitializedHeaderOnLoad;
@@ -173,6 +174,7 @@ public sealed partial class TasksPage : Page, ICachedWorkspacePage
         _filterMinWidth = 0;
         _lastFilterReserveSignature = string.Empty;
         InvalidateHeaderMeasurements();
+        RefreshFilterBarSelector();
         RequestHeaderLayout();
     }
 
@@ -243,6 +245,7 @@ public sealed partial class TasksPage : Page, ICachedWorkspacePage
             // 字号变化后筛选项的预留宽度需重新测量。
             _filterMinWidth = 0;
             _lastFilterReserveSignature = string.Empty;
+            RefreshFilterBarSelector();
         }
 
         // 自定义 WrapPanel 在有限约束下直接返回可用宽度，若不限制就会在 Auto 列里吃掉整行宽度，
@@ -308,6 +311,7 @@ public sealed partial class TasksPage : Page, ICachedWorkspacePage
         var sig = string.Concat(narrow ? "1|" : "0|", Vm?.AllTabText, "|", Vm?.ActiveTabText, "|", Vm?.CompletedTabText, "|", Vm?.FailedTabText);
         if (!allowShrink && _filterMinWidth > 0 && string.Equals(_lastFilterReserveSignature, sig, StringComparison.Ordinal))
         {
+            RefreshFilterBarSelector();
             return;
         }
         _lastFilterReserveSignature = sig;
@@ -324,10 +328,28 @@ public sealed partial class TasksPage : Page, ICachedWorkspacePage
         if (!allowShrink && required <= _filterMinWidth + 0.5)
         {
             foreach (var item in items) item.MinWidth = _filterMinWidth;
+            RefreshFilterBarSelector();
             return;
         }
         _filterMinWidth = required;
         foreach (var item in items) item.MinWidth = required;
+        // MinWidth 生效会整体改变各筛选项宽度（选中项 origin.X 随之位移），
+        // 下一布局回合必须无条件重算一次胶囊位置。
+        RefreshFilterBarSelector();
+    }
+
+    /// <summary>
+    /// 合并调度一次筛选栏胶囊对齐：确认本回合 MinWidth/Padding/字号/文字变化已真正 Arrange 完成。
+    /// </summary>
+    private void RefreshFilterBarSelector()
+    {
+        if (_selectorRefreshQueued) return;
+        _selectorRefreshQueued = true;
+        DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
+        {
+            _selectorRefreshQueued = false;
+            if (IsLoaded) Motion.RefreshAnimatedSelectorBar(TaskFilterBar);
+        });
     }
 
     private void RequestFilterReserveUpdate()

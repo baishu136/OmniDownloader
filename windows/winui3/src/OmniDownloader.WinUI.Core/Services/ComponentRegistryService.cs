@@ -64,7 +64,7 @@ public sealed class ComponentRegistryService
         var text = (input ?? string.Empty).Trim();
         if (text.Length == 0)
         {
-            error = "请输入仓库地址";
+            error = LocalizationService.Instance.T("请输入仓库地址");
             errorCode = OmniErrorCode.RepositoryUrlInvalid;
             return false;
         }
@@ -78,14 +78,14 @@ public sealed class ComponentRegistryService
                 result = GithubRawUrls(parts[0], parts[1]);
                 return true;
             }
-            error = "无法识别，请输入 owner/repo 或完整的 registry.json 地址";
+            error = LocalizationService.Instance.T("无法识别，请输入 owner/repo 或完整的 registry.json 地址");
             errorCode = OmniErrorCode.RepositoryUrlInvalid;
             return false;
         }
 
         if (!Uri.TryCreate(text, UriKind.Absolute, out var uri))
         {
-            error = "地址格式无效";
+            error = LocalizationService.Instance.T("地址格式无效");
             errorCode = OmniErrorCode.RepositoryUrlInvalid;
             return false;
         }
@@ -94,7 +94,7 @@ public sealed class ComponentRegistryService
         bool localOk = host is "localhost" or "127.0.0.1";
         if (uri.Scheme != Uri.UriSchemeHttps && !(uri.Scheme == Uri.UriSchemeHttp && localOk))
         {
-            error = "仅允许 https:// 地址（本地调试可用 http://localhost 或 http://127.0.0.1）";
+            error = LocalizationService.Instance.T("仅允许 https:// 地址（本地调试可用 http://localhost 或 http://127.0.0.1）");
             errorCode = OmniErrorCode.RepositoryUrlInvalid;
             return false;
         }
@@ -113,7 +113,7 @@ public sealed class ComponentRegistryService
                     return true;
                 }
             }
-            error = "GitHub 仓库地址应形如 https://github.com/owner/repo";
+            error = LocalizationService.Instance.T("GitHub 仓库地址应形如 https://github.com/owner/repo");
             errorCode = OmniErrorCode.RepositoryUrlInvalid;
             return false;
         }
@@ -166,11 +166,11 @@ public sealed class ComponentRegistryService
         }
         if (status == HttpStatusCode.NotFound)
         {
-            throw new OmniCodedException(OmniErrorCode.RepositoryManifestMissing, "组件仓库清单不存在 (404)");
+            throw new OmniCodedException(OmniErrorCode.RepositoryManifestMissing, LocalizationService.Instance.T("组件仓库清单不存在 (404)"));
         }
         if (body is null)
         {
-            throw new OmniCodedException(OmniErrorCode.RepositoryFetchFailed, "组件仓库清单拉取失败");
+            throw new OmniCodedException(OmniErrorCode.RepositoryFetchFailed, LocalizationService.Instance.T("组件仓库清单拉取失败"));
         }
 
         ComponentRegistryDocument? doc;
@@ -180,11 +180,11 @@ public sealed class ComponentRegistryService
         }
         catch (Exception ex)
         {
-            throw new OmniCodedException(OmniErrorCode.RepositoryManifestInvalid, "组件仓库清单不是合法 JSON：" + ex.Message, ex);
+            throw new OmniCodedException(OmniErrorCode.RepositoryManifestInvalid, LocalizationService.Instance.T("组件仓库清单不是合法 JSON：%s", ex.Message), ex);
         }
         if (doc is null || doc.SchemaVersion != 1)
         {
-            throw new OmniCodedException(OmniErrorCode.RepositoryManifestInvalid, "组件仓库清单 schemaVersion 必须为 1");
+            throw new OmniCodedException(OmniErrorCode.RepositoryManifestInvalid, LocalizationService.Instance.T("组件仓库清单 schemaVersion 必须为 1"));
         }
         doc.Components ??= new();
         return doc;
@@ -309,7 +309,7 @@ public sealed class ComponentRegistryService
     {
         if (!item.IsDownloadable)
         {
-            throw new OmniCodedException(OmniErrorCode.ComponentUnavailable, "该组件当前不可下载（占位或缺少 sha256/urls）");
+            throw new OmniCodedException(OmniErrorCode.ComponentUnavailable, LocalizationService.Instance.T("该组件当前不可下载（占位或缺少 sha256/urls）"));
         }
 
         var targetRoot = ResolveInstallRoot(item.Id, item.Version);
@@ -339,9 +339,9 @@ public sealed class ComponentRegistryService
             throw lastError is not null
                 ? new OmniCodedException(
                     lastError is OmniCodedException coded ? coded.NumericCode : OmniErrorCode.ComponentDownloadFailed,
-                    "组件下载或校验失败：" + lastError.Message,
+                    LocalizationService.Instance.T("组件下载或校验失败：%s", lastError.Message),
                     lastError)
-                : new OmniCodedException(OmniErrorCode.ComponentEntryMissing, $"组件包内未找到入口文件：{item.EntryPoint}");
+                : new OmniCodedException(OmniErrorCode.ComponentEntryMissing, LocalizationService.Instance.T("组件包内未找到入口文件：%s", item.EntryPoint));
         }
         return installedEntry;
     }
@@ -352,7 +352,7 @@ public sealed class ComponentRegistryService
     {
         if (!Uri.TryCreate(url, UriKind.Absolute, out var uri) || uri.Scheme != Uri.UriSchemeHttps)
         {
-            throw new OmniCodedException(OmniErrorCode.ComponentDownloadFailed, "仅允许 https:// 下载地址");
+            throw new OmniCodedException(OmniErrorCode.ComponentDownloadFailed, LocalizationService.Instance.T("仅允许 https:// 下载地址"));
         }
         using var response = await _http.GetAsync(uri, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
         response.EnsureSuccessStatusCode();
@@ -377,7 +377,7 @@ public sealed class ComponentRegistryService
         if (!string.Equals(actual, expectedSha256.Trim().ToLowerInvariant(), StringComparison.Ordinal))
         {
             TryDelete(tempPath);
-            throw new OmniCodedException(OmniErrorCode.ComponentHashMismatch, "SHA-256 校验失败，已拒绝安装");
+            throw new OmniCodedException(OmniErrorCode.ComponentHashMismatch, LocalizationService.Instance.T("SHA-256 校验失败，已拒绝安装"));
         }
     }
 
@@ -422,7 +422,7 @@ public sealed class ComponentRegistryService
         var source = Path.GetFullPath(sourceFile);
         if (!File.Exists(source))
         {
-            throw new OmniCodedException(OmniErrorCode.ComponentImportFailed, "找不到本地组件文件", new FileNotFoundException("找不到本地组件文件", source));
+            throw new OmniCodedException(OmniErrorCode.ComponentImportFailed, LocalizationService.Instance.T("找不到本地组件文件"), new FileNotFoundException(LocalizationService.Instance.T("找不到本地组件文件"), source));
         }
         var target = Path.Combine(_componentsRoot, "local", SanitizeSegment(id));
         Directory.CreateDirectory(target);
@@ -452,7 +452,7 @@ public sealed class ComponentRegistryService
             }
             catch (Exception ex)
             {
-                throw new OmniCodedException(OmniErrorCode.ComponentImportFailed, "本地组件包解压失败：" + ex.Message, ex);
+                throw new OmniCodedException(OmniErrorCode.ComponentImportFailed, LocalizationService.Instance.T("本地组件包解压失败：%s", ex.Message), ex);
             }
             await Task.CompletedTask.ConfigureAwait(false);
             var first = Directory.EnumerateFiles(target, "*", SearchOption.AllDirectories).FirstOrDefault() ?? target;
@@ -466,7 +466,7 @@ public sealed class ComponentRegistryService
         }
         catch (Exception ex)
         {
-            throw new OmniCodedException(OmniErrorCode.ComponentImportFailed, "本地组件文件复制失败：" + ex.Message, ex);
+            throw new OmniCodedException(OmniErrorCode.ComponentImportFailed, LocalizationService.Instance.T("本地组件文件复制失败：%s", ex.Message), ex);
         }
         await Task.CompletedTask.ConfigureAwait(false);
         return (target, destFile);
@@ -515,12 +515,12 @@ public sealed class ComponentRegistryService
         }
         catch (Exception error)
         {
-            throw new OmniCodedException(OmniErrorCode.ComponentPathEscape, "压缩包包含非法路径：" + relative, error);
+            throw new OmniCodedException(OmniErrorCode.ComponentPathEscape, LocalizationService.Instance.T("压缩包包含非法路径：%s", relative ?? string.Empty), error);
         }
 
         if (!full.StartsWith(root, StringComparison.OrdinalIgnoreCase))
         {
-            throw new OmniCodedException(OmniErrorCode.ComponentPathEscape, "压缩包包含越界路径：" + relative);
+            throw new OmniCodedException(OmniErrorCode.ComponentPathEscape, LocalizationService.Instance.T("压缩包包含越界路径：%s", relative ?? string.Empty));
         }
 
         return full;

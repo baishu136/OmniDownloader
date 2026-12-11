@@ -41,6 +41,14 @@ public sealed partial class BatchJobViewItem : ObservableObject
         ? AppServices.Current.Loc.T("收起明细 (%d)", Job.Items.Count)
         : AppServices.Current.Loc.T("展开明细 (%d)", Job.Items.Count);
 
+    /// <summary>语言切换后重算该批次所有缓存展示文案。</summary>
+    public void RefreshLocalizedText()
+    {
+        OnPropertyChanged(nameof(HeaderText));
+        OnPropertyChanged(nameof(StatusBadge));
+        OnPropertyChanged(nameof(ExpandToggleText));
+    }
+
     public IReadOnlyList<BatchJobRowViewItem> Rows { get; }
 
     public BatchJobViewItem(BatchJob job, bool expanded)
@@ -167,6 +175,8 @@ public sealed partial class BatchViewModel : ObservableObject
         _services.Loc.LanguageChanged += (_, _) =>
         {
             OnPropertyChanged(nameof(DraftHeader));
+            // 离线或尚未刷新时，列表项标题/状态徽章也要立即跟随语言，而不是等下一次后端轮询。
+            foreach (var job in Jobs) job.RefreshLocalizedText();
             if (_main.IsBackendConnected && Jobs.Count > 0)
             {
                 _ = RefreshBatchesAsync();

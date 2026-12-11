@@ -36,9 +36,9 @@
         <StackPanel Grid.Row="1" Spacing="8">
             <SelectorBar x:Name="ModeBar" locui:Motion.AnimatedSelectorBar="True"
                          SelectionChanged="ModeBar_SelectionChanged">
-                <SelectorBarItem Text="网页登录抓取" Tag="web" IsSelected="True" />
-                <SelectorBarItem Text="导入文件" Tag="file" />
-                <SelectorBarItem Text="手动粘贴" Tag="paste" />
+                <SelectorBarItem locui:Localized.Text="网页登录抓取" Tag="web" IsSelected="True" />
+                <SelectorBarItem locui:Localized.Text="导入文件" Tag="file" />
+                <SelectorBarItem locui:Localized.Text="手动粘贴" Tag="paste" />
             </SelectorBar>
             <StackPanel x:Name="WebRow" Orientation="Horizontal" Spacing="8">
                 <Button x:Name="OpenLoginBtn" locui:Localized.Content="打开网页登录" Click="OpenLoginBtn_Click" />
