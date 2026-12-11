@@ -70,9 +70,12 @@
 
 If you find this project helpful, feel free to buy the author a coffee! Your support is the greatest motivation to maintain and improve this project.
 
-| 微信支付 (WeChat Pay) | 支付宝 (Alipay) |
-| :---: | :---: |
-| <img src="docs/images/sponsor_wechat.jpg" width="240" alt="WeChat Pay" /> | <img src="docs/images/sponsor_alipay.jpg" width="240" alt="Alipay" /> |
+- **Afdian (爱发电)**: [https://afdian.com/a/BaiShu123987](https://afdian.com/a/BaiShu123987)
+- **Reward QR code** (scan to support):
+
+<p align="center">
+  <img src="docs/images/sponsor_reward.png" width="240" alt="Reward QR code" />
+</p>
 
 ---
 
