@@ -169,6 +169,8 @@ public partial class App : Application
         }
 
         _mainWindow = new MainWindow(startInTray);
+        Helpers.UiHangWatchdog.Start(_mainWindow, _mainWindow.DispatcherQueue);
+        Helpers.UiHangWatchdog.Record("app", "launched");
         _singleInstanceGuard.StartListening(() =>
         {
             var win = _mainWindow;
@@ -177,6 +179,8 @@ public partial class App : Application
 
         _mainWindow.Closed += (_, _) =>
         {
+            Helpers.UiHangWatchdog.Record("app", "closed");
+            Helpers.UiHangWatchdog.Stop();
             _mainWindow = null;
             Helpers.ScreenCaptureMonitor.Shutdown();
             AppServices.Current.Dispose();

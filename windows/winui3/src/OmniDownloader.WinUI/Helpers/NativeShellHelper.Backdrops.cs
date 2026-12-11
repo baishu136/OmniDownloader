@@ -756,6 +756,7 @@ public static partial class NativeShellHelper
         public void Request(string style, string visualKey, string key, Color surface, bool dark, bool opaqueIncoming, Action<bool> apply)
         {
             if(_closed)return;
+            UiHangWatchdog.Record("backdrop-request", style + ":" + key);
             var version=_runtime.Request(style);
             var hwnd = WinRT.Interop.WindowNative.GetWindowHandle(Window);
             WindowMaterialTrace.Mark(hwnd,"material-requested",$"{version}:{style}:{_runtime.Activity}");

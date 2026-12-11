@@ -259,6 +259,7 @@ public sealed class ClipboardWatcherService : IDisposable
             return;
         }
 
+        UiHangWatchdog.Record("clipboard", "read-enter");
         string text;
         try
         {
@@ -277,6 +278,7 @@ public sealed class ClipboardWatcherService : IDisposable
         finally
         {
             Interlocked.Exchange(ref _readingClipboard, 0);
+            UiHangWatchdog.Record("clipboard", "read-exit");
         }
 
         if (string.IsNullOrWhiteSpace(text) || text.Length > MaxCandidateTextLength)

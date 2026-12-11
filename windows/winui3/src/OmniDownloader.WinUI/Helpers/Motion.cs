@@ -650,6 +650,8 @@ public static partial class Motion
 
     internal static bool IsAnyWindowDragging => Coordinator.IsAnyWindowDragging;
 
+    internal static bool IsSuppressed => Coordinator.IsSuppressed;
+
     internal static void SettleTransientVisuals()
     {
         LinkedMotionCoordinator.SettleAll();
@@ -2800,6 +2802,9 @@ public static partial class Motion
             private int _queuedNormalGen = -1;
             private bool _overlapGuardAttached;
             private bool _overlapGuardBusy;
+            private int _overlapAdjustCount;
+            private double _overlapLastX = double.NaN;
+            private double _overlapLastY = double.NaN;
             private Microsoft.UI.Dispatching.DispatcherQueueTimer? _visibilityWatchdog;
 
             private static bool Animated => Enabled && QualityLevel != MotionQualityLevel.Off;
@@ -2942,6 +2947,7 @@ public static partial class Motion
                 if (!combo.IsDropDownOpen) return;
                 var gen = ++_openGen;
                 _layoutRetries = 0;
+                ResetOverlapBreaker();
                 StopWatchdog();
                 DetachPopupSizeWait();
                 EnsureParts();
@@ -3059,9 +3065,50 @@ public static partial class Motion
                 if (_overlapGuardBusy || _popupBorder is null || !combo.IsDropDownOpen) return;
                 if (!PopupOverlapsAnchor(_popupBorder, combo)) return;
                 _overlapGuardBusy = true;
-                try { PlacePopupOutsideAnchor(_popupBorder, combo); }
+                try
+                {
+                    var before = ReadPopupOffset(_popupBorder);
+                    PlacePopupOutsideAnchor(_popupBorder, combo);
+                    var after = ReadPopupOffset(_popupBorder);
+                    _overlapAdjustCount++;
+                    var moved = Math.Abs(after.X - before.X) + Math.Abs(after.Y - before.Y);
+                    if (_overlapAdjustCount > MaxOverlapAdjustments || moved < MinOverlapAdjustmentDip)
+                    {
+                        // 屏幕边缘物理空间不足以避开锚点时，每次布局通道都会重摆，进而再触发布局——
+                        // 这里一旦连续调整无实效就立即熔断，宁可保留轻微重叠也不能让 UI 线程烧在布局循环里。
+                        DetachOverlapGuard();
+                        UiHangWatchdog.Record("combo-overlap-breaker",
+                            $"count={_overlapAdjustCount} moved={moved:0.##}dip size={_popupBorder.ActualWidth:0.##}x{_popupBorder.ActualHeight:0.##}");
+                    }
+                }
                 catch { }
                 finally { _overlapGuardBusy = false; }
+            }
+
+            private const int MaxOverlapAdjustments = 3;
+            private const double MinOverlapAdjustmentDip = 1.0;
+
+            private void ResetOverlapBreaker()
+            {
+                _overlapAdjustCount = 0;
+                _overlapLastX = double.NaN;
+                _overlapLastY = double.NaN;
+            }
+
+            private (double X, double Y) ReadPopupOffset(FrameworkElement surface)
+            {
+                try
+                {
+                    if (surface.XamlRoot?.Content is FrameworkElement root)
+                    {
+                        var bounds = surface.TransformToVisual(root).TransformBounds(new Rect(0, 0, surface.ActualWidth, surface.ActualHeight));
+                        _overlapLastX = bounds.X;
+                        _overlapLastY = bounds.Y;
+                        return (bounds.X, bounds.Y);
+                    }
+                }
+                catch { }
+                return (double.IsNaN(_overlapLastX) ? 0 : _overlapLastX, double.IsNaN(_overlapLastY) ? 0 : _overlapLastY);
             }
 
             private static bool PopupOverlapsAnchor(FrameworkElement surface, FrameworkElement trigger)
@@ -3081,6 +3128,7 @@ public static partial class Motion
             {
                 _openGen++;
                 _layoutRetries = 0;
+                ResetOverlapBreaker();
                 StopWatchdog();
                 DetachPopupSizeWait();
                 DetachOverlapGuard();

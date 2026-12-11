@@ -820,6 +820,57 @@ public static partial class NativeShellHelper
     /// 为 WinUI 3 窗口挂载 Win32 防擦除闪烁与顶部白边抑制子类：
     /// 屏蔽 GDI 默认白底擦除、清除白底类画刷并在 Windows 10 下覆写扩展标题栏顶部 1px 非客户区白边。
     /// </summary>
+    private static int _systemEnvironmentRefreshQueued;
+    private static int _wallpaperRefreshQueued;
+
+    /// <summary>
+    /// 把系统主题/壁纸变更的玻璃层刷新合并去重后投递到 UI 队列：
+    /// WndProc 同步消息里只做一次内存交换，重活全部延后到消息循环空闲时执行。
+    /// </summary>
+    private static void QueueSystemEnvironmentRefresh(bool systemChanged, bool wallpaperChanged)
+    {
+        if (systemChanged && Interlocked.Exchange(ref _systemEnvironmentRefreshQueued, 1) == 0)
+        {
+            if (!TryEnqueueUi(static () =>
+                {
+                    Volatile.Write(ref _systemEnvironmentRefreshQueued, 0);
+                    try { GlassEnvironment.NotifySystemChanged(); } catch { }
+                }))
+            {
+                Volatile.Write(ref _systemEnvironmentRefreshQueued, 0);
+            }
+        }
+
+        if (wallpaperChanged && Interlocked.Exchange(ref _wallpaperRefreshQueued, 1) == 0)
+        {
+            if (!TryEnqueueUi(static () =>
+                {
+                    Volatile.Write(ref _wallpaperRefreshQueued, 0);
+                    try { GlassScene.NotifyWallpaperChanged(); } catch { }
+                }))
+            {
+                Volatile.Write(ref _wallpaperRefreshQueued, 0);
+            }
+        }
+    }
+
+    private static bool TryEnqueueUi(Action action)
+    {
+        try
+        {
+            var queue = Microsoft.UI.Dispatching.DispatcherQueue.GetForCurrentThread();
+            if (queue is null) return false;
+            return queue.TryEnqueue(() =>
+            {
+                try { action(); } catch { }
+            });
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
     public static void AttachAntiFlickerGuard(IntPtr hwnd, bool hasExtendedTitleBar = false)
     {
         if (hwnd == IntPtr.Zero) return;
@@ -854,13 +905,20 @@ public static partial class NativeShellHelper
                 }
                 if (uMsg == 0x001A || uMsg == 0x031A)
                 {
-                    GlassEnvironment.NotifySystemChanged();
+                    // 系统广播在同步窗口消息里：绝不直接触碰玻璃/合成层，
+                    // 统一合并去重后投递回 UI 队列，杜绝广播期间的重入死锁。
+                    UiHangWatchdog.Record("wndproc", "WM_SETTINGCHANGE");
+                    QueueSystemEnvironmentRefresh(systemChanged: true, wallpaperChanged: uMsg == 0x001A && wParam == new IntPtr(0x14));
                     Motion.RequestSystemPreferenceRefresh("wm_settingchange");
                 }
-                if (uMsg == 0x001A && wParam == new IntPtr(0x14)) GlassScene.NotifyWallpaperChanged();
-                if (uMsg is 0x031E or 0x007E) QueueTransparentCompositionRecovery(hWnd);
+                if (uMsg is 0x031E or 0x007E)
+                {
+                    UiHangWatchdog.Record("wndproc", uMsg == 0x007E ? "WM_DISPLAYCHANGE" : "WM_DWMCOMPOSITIONCHANGED");
+                    QueueTransparentCompositionRecovery(hWnd);
+                }
                 if (uMsg == 0x0218 && wParam.ToInt64() is 6 or 7 or 18)
                 {
+                    UiHangWatchdog.Record("wndproc", "WM_POWERBROADCAST");
                     QueueTransparentCompositionRecovery(hWnd);
                     Motion.RequestSystemPreferenceRefresh("wm_powerbroadcast");
                 }
@@ -1267,6 +1325,7 @@ public static partial class NativeShellHelper
         bool animateSurfaces = false)
     {
         if (window.Content is not FrameworkElement root) return;
+        UiHangWatchdog.Record("theme-apply", $"{themePreference}:{backdropStyle ?? "-"}:anim={animateSurfaces}");
         var coreSw = System.Diagnostics.Stopwatch.StartNew();
 
         var desiredTheme = themePreference switch
@@ -1502,6 +1561,7 @@ public static partial class NativeShellHelper
         }
         catch { }
 
+        UiHangWatchdog.Record("theme-applied", $"{appliedKind}:{coreSw.ElapsedMilliseconds}ms");
     }
 
     private static bool IsMicaSupportedSafe()
@@ -1680,82 +1740,107 @@ public static partial class NativeShellHelper
 
     public static async Task<string?> PickFolderAsync(Window owner)
     {
-        var picker = new FolderPicker
+        UiHangWatchdog.EnterNativePicker();
+        try
         {
-            SuggestedStartLocation = PickerLocationId.Downloads
-        };
-        picker.FileTypeFilter.Add("*");
-        InitializeWithWindow.Initialize(picker, WindowNative.GetWindowHandle(owner));
-        var folder = await picker.PickSingleFolderAsync();
-        return folder?.Path;
+            var picker = new FolderPicker
+            {
+                SuggestedStartLocation = PickerLocationId.Downloads
+            };
+            picker.FileTypeFilter.Add("*");
+            InitializeWithWindow.Initialize(picker, WindowNative.GetWindowHandle(owner));
+            var folder = await picker.PickSingleFolderAsync();
+            return folder?.Path;
+        }
+        finally { UiHangWatchdog.ExitNativePicker(); }
     }
 
     /// <summary>选择本地组件文件（可执行文件 / 脚本 / zip 包），返回绝对路径。</summary>
     public static async Task<string?> PickComponentFileAsync(Window owner)
     {
-        var picker = new FileOpenPicker
+        UiHangWatchdog.EnterNativePicker();
+        try
         {
-            SuggestedStartLocation = PickerLocationId.Downloads
-        };
-        foreach (var ext in new[] { ".exe", ".py", ".zip", ".dll", ".7z", ".tar", ".gz" })
-        {
-            picker.FileTypeFilter.Add(ext);
+            var picker = new FileOpenPicker
+            {
+                SuggestedStartLocation = PickerLocationId.Downloads
+            };
+            foreach (var ext in new[] { ".exe", ".py", ".zip", ".dll", ".7z", ".tar", ".gz" })
+            {
+                picker.FileTypeFilter.Add(ext);
+            }
+            InitializeWithWindow.Initialize(picker, WindowNative.GetWindowHandle(owner));
+            var file = await picker.PickSingleFileAsync();
+            return file?.Path;
         }
-        InitializeWithWindow.Initialize(picker, WindowNative.GetWindowHandle(owner));
-        var file = await picker.PickSingleFileAsync();
-        return file?.Path;
+        finally { UiHangWatchdog.ExitNativePicker(); }
     }
 
     /// <summary>选择 cookies.txt 文件（自定义 Cookie 导入）。</summary>
     public static async Task<string?> PickCookieFileAsync(Window owner)
     {
-        var picker = new FileOpenPicker
+        UiHangWatchdog.EnterNativePicker();
+        try
         {
-            SuggestedStartLocation = PickerLocationId.Downloads
-        };
-        picker.FileTypeFilter.Add(".txt");
-        picker.FileTypeFilter.Add("*");
-        InitializeWithWindow.Initialize(picker, WindowNative.GetWindowHandle(owner));
-        var file = await picker.PickSingleFileAsync();
-        return file?.Path;
+            var picker = new FileOpenPicker
+            {
+                SuggestedStartLocation = PickerLocationId.Downloads
+            };
+            picker.FileTypeFilter.Add(".txt");
+            picker.FileTypeFilter.Add("*");
+            InitializeWithWindow.Initialize(picker, WindowNative.GetWindowHandle(owner));
+            var file = await picker.PickSingleFileAsync();
+            return file?.Path;
+        }
+        finally { UiHangWatchdog.ExitNativePicker(); }
     }
 
     public static async Task<string?> PickTextFileContentAsync(Window owner, long maxBytes, params string[] extensions)
     {
-        var picker = new FileOpenPicker
+        UiHangWatchdog.EnterNativePicker();
+        try
         {
-            SuggestedStartLocation = PickerLocationId.DocumentsLibrary
-        };
-        foreach (var ext in extensions)
-        {
-            picker.FileTypeFilter.Add(ext.StartsWith('.') ? ext : "." + ext);
-        }
-        InitializeWithWindow.Initialize(picker, WindowNative.GetWindowHandle(owner));
-        var file = await picker.PickSingleFileAsync();
-        if (file is null) return null;
+            var picker = new FileOpenPicker
+            {
+                SuggestedStartLocation = PickerLocationId.DocumentsLibrary
+            };
+            foreach (var ext in extensions)
+            {
+                picker.FileTypeFilter.Add(ext.StartsWith('.') ? ext : "." + ext);
+            }
+            InitializeWithWindow.Initialize(picker, WindowNative.GetWindowHandle(owner));
+            var file = await picker.PickSingleFileAsync();
+            if (file is null) return null;
 
-        var props = await file.GetBasicPropertiesAsync();
-        if (props.Size > (ulong)maxBytes)
-        {
-            throw new InvalidOperationException(LocalizationService.Instance.T("所选文件大小超过限制 (%d KB)", maxBytes / 1024));
-        }
+            var props = await file.GetBasicPropertiesAsync();
+            if (props.Size > (ulong)maxBytes)
+            {
+                throw new InvalidOperationException(LocalizationService.Instance.T("所选文件大小超过限制 (%d KB)", maxBytes / 1024));
+            }
 
-        return await Windows.Storage.FileIO.ReadTextAsync(file);
+            return await Windows.Storage.FileIO.ReadTextAsync(file);
+        }
+        finally { UiHangWatchdog.ExitNativePicker(); }
     }
 
     public static async Task<bool> PickSaveTextFileAsync(Window owner, string suggestedFileName, string content)
     {
-        var picker = new FileSavePicker
+        UiHangWatchdog.EnterNativePicker();
+        try
         {
-            SuggestedStartLocation = PickerLocationId.DocumentsLibrary,
-            SuggestedFileName = suggestedFileName
-        };
-        picker.FileTypeChoices.Add("Omni Download Rules (.omnirule.json)", new List<string> { ".omnirule.json", ".json" });
-        InitializeWithWindow.Initialize(picker, WindowNative.GetWindowHandle(owner));
-        var file = await picker.PickSaveFileAsync();
-        if (file is null) return false;
-        await Windows.Storage.FileIO.WriteTextAsync(file, content ?? string.Empty);
-        return true;
+            var picker = new FileSavePicker
+            {
+                SuggestedStartLocation = PickerLocationId.DocumentsLibrary,
+                SuggestedFileName = suggestedFileName
+            };
+            picker.FileTypeChoices.Add("Omni Download Rules (.omnirule.json)", new List<string> { ".omnirule.json", ".json" });
+            InitializeWithWindow.Initialize(picker, WindowNative.GetWindowHandle(owner));
+            var file = await picker.PickSaveFileAsync();
+            if (file is null) return false;
+            await Windows.Storage.FileIO.WriteTextAsync(file, content ?? string.Empty);
+            return true;
+        }
+        finally { UiHangWatchdog.ExitNativePicker(); }
     }
 
     public static void OpenWithShell(string target)

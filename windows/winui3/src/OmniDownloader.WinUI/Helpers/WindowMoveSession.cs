@@ -47,8 +47,13 @@ internal sealed class WindowMoveSession : IDisposable
     private int? _maxDipWidth, _maxDipHeight;
     private bool _hasMinMaxLimits;
     private static readonly UIntPtr Id = new(0x4f4d4d53);
+    private static int _activeSessions;
+    private int _stateGeneration;
 
     internal bool Active { get; private set; }
+
+    /// <summary>任意窗口是否处于系统模态拖动/缩放会话（看门狗放宽阈值用，纯内存计数）。</summary>
+    internal static bool IsAnyActive => Volatile.Read(ref _activeSessions) != 0;
 
     internal void ConfigureMinMax(int minDipWidth, int minDipHeight, int? maxDipWidth = null, int? maxDipHeight = null)
     {
@@ -116,23 +121,58 @@ internal sealed class WindowMoveSession : IDisposable
         return DefSubclassProc(hwnd, message, w, l);
     }
 
+    /// <summary>
+    /// WM_ENTERSIZEMOVE：Active 在消息里同步置位（消息循环仍有窗口需要立即感知），
+    /// 但触碰 Composition / 动画协调器的调用一律投递回 UI 队列延后执行，
+    /// 保证 WndProc 本身零阻塞、零 WinRT 重入。
+    /// </summary>
     private void BeginSession()
     {
         if (_disposed || Active) return;
         Active = true;
-        Motion.SetWindowDragging(_window, true);
-        GlassScene.SetWindowDragging(_hwnd, true);
+        Interlocked.Increment(ref _activeSessions);
+        var generation = ++_stateGeneration;
+        UiHangWatchdog.Record("window-move", "enter");
+        DeferToUi(generation, static (window, hwnd) =>
+        {
+            Motion.SetWindowDragging(window, true);
+            GlassScene.SetWindowDragging(hwnd, true);
+        });
     }
 
     private void EndSession(bool invokeCompleted)
     {
         if (!Active) return;
         Active = false;
-        Motion.SetWindowDragging(_window, false);
-        GlassScene.SetWindowDragging(_hwnd, false);
-        if (invokeCompleted)
+        Interlocked.Decrement(ref _activeSessions);
+        var generation = ++_stateGeneration;
+        UiHangWatchdog.Record("window-move", "exit");
+        DeferToUi(generation, (window, hwnd) =>
         {
-            try { _completed?.Invoke(); } catch { }
+            Motion.SetWindowDragging(window, false);
+            GlassScene.SetWindowDragging(hwnd, false);
+            if (invokeCompleted)
+            {
+                try { _completed?.Invoke(); } catch { }
+            }
+        });
+    }
+
+    /// <summary>带状态代数的异步投递：只有最新一次会话状态才允许落地，避免进入/退出事件乱序翻转拖拽标志。</summary>
+    private void DeferToUi(int generation, Action<Microsoft.UI.Xaml.Window, IntPtr> action)
+    {
+        var queue = _window.DispatcherQueue;
+        if (queue is null) return;
+        try
+        {
+            _ = queue.TryEnqueue(() =>
+            {
+                if (Volatile.Read(ref _stateGeneration) != generation) return;
+                try { action(_window, _hwnd); } catch { }
+            });
+        }
+        catch
+        {
         }
     }
 
@@ -141,8 +181,9 @@ internal sealed class WindowMoveSession : IDisposable
         if (_disposed) return;
         EndSession(invokeCompleted: false);
         _disposed = true;
-        Motion.SetWindowDragging(_window, false);
-        GlassScene.SetWindowDragging(_hwnd, false);
+        // 关闭路径同步落地一次，避免窗口销毁后 Composition 仍认为处于拖拽态。
+        try { Motion.SetWindowDragging(_window, false); } catch { }
+        try { GlassScene.SetWindowDragging(_hwnd, false); } catch { }
         try { RemoveWindowSubclass(_hwnd, _procedure, Id); } catch { }
     }
 }

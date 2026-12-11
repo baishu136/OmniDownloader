@@ -77,6 +77,7 @@ public sealed partial class MainWindow : Window
         _startInTray = startInTray;
         _startupPlayed = startInTray;
         InitializeComponent();
+        UiHangWatchdog.SetCurrentPage(_committedNavKey);
         // 指示条显隐、坐标位移与拉伸缩放完全交由 Composition Visual 驱动，首次定位前先在合成层置透明
         Motion.HidePill(NavSelectionPill);
 #if PERFORMANCE_PROBE
@@ -299,6 +300,7 @@ public sealed partial class MainWindow : Window
 
     private async void AppWindow_Closing(AppWindow sender, AppWindowClosingEventArgs args)
     {
+        UiHangWatchdog.Record("close", "AppWindow_Closing");
         if (_allowRealClose) return;
         args.Cancel = true;
 
@@ -1038,6 +1040,8 @@ public sealed partial class MainWindow : Window
     private void RequestNavigation(string key, string? settingsCategory, string source)
     {
         if (_isClosed) return;
+        UiHangWatchdog.SetCurrentPage(key);
+        UiHangWatchdog.Record("nav", source + ":" + key + (settingsCategory is null ? "" : "/" + settingsCategory));
         if (!PageRoutes.ContainsKey(key))
         {
             SetNavSelectionItemWithoutEvent(ResolveNavItem(_committedNavKey));
@@ -1065,6 +1069,7 @@ public sealed partial class MainWindow : Window
             return;
         }
 
+        UiHangWatchdog.Record("nav-committed", key);
         var previousKey = _committedNavKey;
         var previousPage = _activePage;
         var navItem = ResolveNavItem(key);

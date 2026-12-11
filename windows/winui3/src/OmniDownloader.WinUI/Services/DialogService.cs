@@ -26,8 +26,23 @@ public sealed class DialogService : IDisposable
     private Window? _owner;
     private DispatcherQueue? _dispatcher;
     private volatile bool _disposed;
+    private int _gateWaiters;
 
     public Window? OwnerWindow => _owner;
+
+    /// <summary>看门狗取证用：当前活跃弹窗类型与信号量等待数（不触碰 UI 线程）。</summary>
+    internal string DescribeDiagnostics()
+    {
+        var active = "none";
+        try
+        {
+            if (_activeDialog is not null && _activeDialog.TryGetTarget(out var dialog)) active = dialog.GetType().Name;
+        }
+        catch
+        {
+        }
+        return $"active={active};gateWaiters={Volatile.Read(ref _gateWaiters)};held={(_dialogGate.CurrentCount == 0 ? 1 : 0)}";
+    }
 
     public void Attach(Window owner)
     {
@@ -82,11 +97,13 @@ public sealed class DialogService : IDisposable
         NativeShellHelper.ConfigureDialogSurface(dialog, owner);
     }
 
-    private async Task<ContentDialogResult> ShowSerialOnUiAsync(Func<ContentDialog> factory)
+    private async Task<ContentDialogResult> ShowSerialOnUiAsync(Func<ContentDialog> factory, [System.Runtime.CompilerServices.CallerMemberName] string caller = "")
     {
         if (_disposed || _dispatcher is null) return ContentDialogResult.None;
         var cancelToken = _disposeCts.Token;
 
+        Interlocked.Increment(ref _gateWaiters);
+        Helpers.UiHangWatchdog.Record("dialog", "wait " + caller);
         try
         {
             await _dialogGate.WaitAsync(cancelToken).ConfigureAwait(false);
@@ -95,6 +112,11 @@ public sealed class DialogService : IDisposable
         {
             return ContentDialogResult.None;
         }
+        finally
+        {
+            Interlocked.Decrement(ref _gateWaiters);
+        }
+        Helpers.UiHangWatchdog.Record("dialog", "acquired " + caller);
 
         try
         {
@@ -115,7 +137,9 @@ public sealed class DialogService : IDisposable
                     dialog = factory();
                     _activeDialog = new WeakReference<ContentDialog>(dialog);
                     PrepareDialog(dialog, _owner, xamlRoot);
+                    Helpers.UiHangWatchdog.Record("dialog", "show " + dialog.GetType().Name);
                     var res = await dialog.ShowAsync();
+                    Helpers.UiHangWatchdog.Record("dialog", "shown " + res);
                     tcs.TrySetResult(res);
                 }
                 catch
@@ -142,6 +166,7 @@ public sealed class DialogService : IDisposable
         finally
         {
             try { _dialogGate.Release(); } catch { }
+            Helpers.UiHangWatchdog.Record("dialog", "release " + caller);
         }
     }
 
@@ -302,6 +327,8 @@ public sealed class DialogService : IDisposable
         if (_disposed || dialog is null) return ContentDialogResult.None;
         var cancelToken = _disposeCts.Token;
 
+        Interlocked.Increment(ref _gateWaiters);
+        Helpers.UiHangWatchdog.Record("dialog", "wait custom");
         try
         {
             await _dialogGate.WaitAsync(cancelToken).ConfigureAwait(false);
@@ -310,6 +337,11 @@ public sealed class DialogService : IDisposable
         {
             return ContentDialogResult.None;
         }
+        finally
+        {
+            Interlocked.Decrement(ref _gateWaiters);
+        }
+        Helpers.UiHangWatchdog.Record("dialog", "acquired custom");
 
         try
         {
@@ -349,6 +381,7 @@ public sealed class DialogService : IDisposable
             if (xamlRoot is null) return ContentDialogResult.None;
             PrepareDialog(dialog, _owner, xamlRoot);
             _activeDialog = new WeakReference<ContentDialog>(dialog);
+            Helpers.UiHangWatchdog.Record("dialog", "show " + dialog.GetType().Name);
             try
             {
                 return await dialog.ShowAsync();
@@ -372,6 +405,7 @@ public sealed class DialogService : IDisposable
         finally
         {
             try { _dialogGate.Release(); } catch { }
+            Helpers.UiHangWatchdog.Record("dialog", "release custom");
         }
     }
 
