@@ -29,6 +29,9 @@ public sealed partial class SelectableImageItem : ObservableObject
             Resource.Width > 0 ? Resource.Width : "?",
             Resource.Height > 0 ? Resource.Height : "?");
 
+    /// <summary>语言切换后刷新图注（Caption 为计算属性，需要显式通知）。</summary>
+    public void RefreshLocalizedText() => OnPropertyChanged(nameof(Caption));
+
     public SelectableImageItem(ImageResource resource, int index, string absolutePreviewUrl)
     {
         Resource = resource;
@@ -101,10 +104,10 @@ public sealed partial class RecentTaskItem : ObservableObject
         ProgressValue = clamped;
         ProgressSummary = task.Status == "PROCESSING"
             ? AppServices.Current.Loc.T("正在合并")
-            : $"{clamped:0}%{(string.IsNullOrWhiteSpace(task.SpeedText) ? "" : " · " + task.SpeedText)}";
+            : $"{clamped:0}%{(string.IsNullOrWhiteSpace(task.SpeedText) ? "" : " · " + AppServices.Current.Loc.TranslateBackendText(task.SpeedText))}";
         EtaSummary = string.IsNullOrWhiteSpace(task.EtaText)
             ? string.Empty
-            : AppServices.Current.Loc.T("剩余 %s", task.EtaText);
+            : AppServices.Current.Loc.T("剩余 %s", AppServices.Current.Loc.TranslateBackendText(task.EtaText));
     }
 }
 
@@ -206,6 +209,10 @@ public sealed partial class HomeViewModel : ObservableObject
             foreach (var item in RecentTasks)
             {
                 item.UpdateFrom(item.Task);
+            }
+            foreach (var image in ImageItems)
+            {
+                image.RefreshLocalizedText();
             }
         };
         _main.OptionalComponentsChanged += (_, _) => _main.RunOnUi(SyncCopyFileComponentState);
@@ -465,7 +472,9 @@ public sealed partial class HomeViewModel : ObservableObject
 
             if (item.Status == "queued")
             {
-                var warn = item.Warnings.Count > 0 ? $" · {string.Join("；", item.Warnings)}" : string.Empty;
+                var warn = item.Warnings.Count > 0
+                    ? $" · {string.Join("；", item.Warnings.Select(w => _services.Loc.TranslateBackendText(w)))}"
+                    : string.Empty;
                 _main.Notify("规则「%s」已加入 %d 个任务%s", InfoBarSeverity.Success, item.RuleName, item.PlannedCount, warn);
                 await _main.RefreshTasksAsync();
                 _main.NavigateTo("tasks");
@@ -642,7 +651,7 @@ public sealed partial class HomeViewModel : ObservableObject
 
         await _services.Dialogs.ShowErrorDetailAsync(
             AnalyzeErrorTitle,
-            string.IsNullOrWhiteSpace(LastErrorRaw) ? AnalyzeErrorHint : LastErrorRaw,
+            string.IsNullOrWhiteSpace(LastErrorRaw) ? AnalyzeErrorHint : _services.Loc.TranslateBackendText(LastErrorRaw),
             btnText,
             () => _main.NavigateTo("settings", AnalyzeErrorAction == "accounts" ? "accounts" : "network"));
     }

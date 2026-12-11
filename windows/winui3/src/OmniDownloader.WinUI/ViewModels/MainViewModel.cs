@@ -265,7 +265,11 @@ public sealed partial class MainViewModel : ObservableObject
 
     public void Notify(string keyOrMessage, InfoBarSeverity severity = InfoBarSeverity.Success, params object[] args)
     {
-        var text = _services.Loc.T(keyOrMessage, args);
+        // 无参数：可能是界面词条，也可能是后端异常原文；两者都先走后端翻译器（精确词条同样命中）。
+        // 带参数：调用方传入的是本地位化模板（如“已按规则「%s」...”），保持原逻辑。
+        var text = args.Length == 0
+            ? _services.Loc.TranslateBackendText(keyOrMessage)
+            : _services.Loc.T(keyOrMessage, args);
         RunOnUi(() =>
         {
             NoticeMessage = text;

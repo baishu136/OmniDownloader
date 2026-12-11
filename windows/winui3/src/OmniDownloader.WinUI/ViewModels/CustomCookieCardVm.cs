@@ -125,7 +125,7 @@ public sealed class CustomCookieCardVm : INotifyPropertyChanged
         {
             var parts = new List<string>();
             var detail = string.IsNullOrWhiteSpace(Item.OnlineDetail) ? Item.ValidityDetail : Item.OnlineDetail;
-            if (!string.IsNullOrWhiteSpace(detail)) parts.Add(detail);
+            if (!string.IsNullOrWhiteSpace(detail)) parts.Add(Loc.TranslateBackendText(detail));
             var domainText = string.Join(", ", Item.Domains.Take(3));
             if (!string.IsNullOrWhiteSpace(domainText)) parts.Add(domainText);
             var checkedAt = FormatCheckedAt();

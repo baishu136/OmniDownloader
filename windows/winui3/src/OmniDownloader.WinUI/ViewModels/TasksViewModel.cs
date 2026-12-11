@@ -210,10 +210,10 @@ public sealed partial class TaskGroupViewModel : ObservableObject
             ProgressValue = clamped;
             ProgressSummary = task.Status == "PROCESSING"
                 ? AppServices.Current.Loc.T("正在合并音画轨...")
-                : $"{clamped:0}%{(string.IsNullOrWhiteSpace(task.SpeedText) ? "" : " · " + task.SpeedText)}";
+                : $"{clamped:0}%{(string.IsNullOrWhiteSpace(task.SpeedText) ? "" : " · " + AppServices.Current.Loc.TranslateBackendText(task.SpeedText))}";
             EtaSummary = string.IsNullOrWhiteSpace(task.EtaText)
                 ? string.Empty
-                : AppServices.Current.Loc.T("剩余 %s", AppServices.Current.Loc.T(task.EtaText));
+                : AppServices.Current.Loc.T("剩余 %s", AppServices.Current.Loc.TranslateBackendText(task.EtaText));
             FileSizeText = task.FileSizeText ?? string.Empty;
             ShowProgressBar = task.Status is "DOWNLOADING" or "PROCESSING";
             StatusBadge = AppServices.Current.Loc.T(OmniDomainLogic.StatusLabelKey(task.Status));
@@ -221,9 +221,12 @@ public sealed partial class TaskGroupViewModel : ObservableObject
             {
                 ThumbnailUrl = task.ThumbnailUrl ?? string.Empty;
             }
-            if (!string.Equals(ErrorText, string.IsNullOrWhiteSpace(task.ErrorMessage) ? string.Empty : AppServices.Current.Loc.T("错误: %s", task.ErrorMessage), StringComparison.Ordinal))
+            var localizedError = string.IsNullOrWhiteSpace(task.ErrorMessage)
+                ? string.Empty
+                : AppServices.Current.Loc.T("错误: %s", AppServices.Current.Loc.TranslateBackendText(task.ErrorMessage));
+            if (!string.Equals(ErrorText, localizedError, StringComparison.Ordinal))
             {
-                ErrorText = string.IsNullOrWhiteSpace(task.ErrorMessage) ? string.Empty : AppServices.Current.Loc.T("错误: %s", task.ErrorMessage);
+                ErrorText = localizedError;
                 HasError = !string.IsNullOrWhiteSpace(task.ErrorMessage);
             }
             return;
@@ -331,14 +334,14 @@ public sealed partial class TaskGroupViewModel : ObservableObject
         ProgressValue = clamped;
         ProgressSummary = p.Status == "PROCESSING"
             ? loc.T("正在合并音画轨...")
-            : $"{clamped:0}%{(string.IsNullOrWhiteSpace(p.SpeedText) ? "" : " · " + p.SpeedText)}";
+            : $"{clamped:0}%{(string.IsNullOrWhiteSpace(p.SpeedText) ? "" : " · " + loc.TranslateBackendText(p.SpeedText))}";
         EtaSummary = string.IsNullOrWhiteSpace(p.EtaText)
             ? string.Empty
-            : loc.T("剩余 %s", loc.T(p.EtaText));
+            : loc.T("剩余 %s", loc.TranslateBackendText(p.EtaText));
         FileSizeText = p.FileSizeText ?? string.Empty;
         ErrorText = string.IsNullOrWhiteSpace(p.ErrorMessage)
             ? string.Empty
-            : loc.T("错误: %s", p.ErrorMessage);
+            : loc.T("错误: %s", loc.TranslateBackendText(p.ErrorMessage));
         HasError = !string.IsNullOrWhiteSpace(p.ErrorMessage);
         ThumbnailUrl = p.ThumbnailUrl ?? string.Empty;
         PrimaryActionText = loc.T(OmniDomainLogic.TaskViewActionText(p));
@@ -489,10 +492,10 @@ public sealed partial class TaskEpisodeViewModel : ObservableObject
         OnPropertyChanged(nameof(CanShowEpisodeCopyActions));
         DetailLine = task.Status switch
         {
-            "DOWNLOADING" => $"{task.Progress:0}% {(string.IsNullOrWhiteSpace(task.SpeedText) ? "" : "· " + task.SpeedText)}",
+            "DOWNLOADING" => $"{task.Progress:0}% {(string.IsNullOrWhiteSpace(task.SpeedText) ? "" : "· " + AppServices.Current.Loc.TranslateBackendText(task.SpeedText))}",
             "PROCESSING" => AppServices.Current.Loc.T("正在合并"),
             "COMPLETED" => string.IsNullOrWhiteSpace(task.FileSizeText) ? AppServices.Current.Loc.T("已完成") : task.FileSizeText,
-            "FAILED" => string.IsNullOrWhiteSpace(task.ErrorMessage) ? AppServices.Current.Loc.T("失败") : task.ErrorMessage,
+            "FAILED" => string.IsNullOrWhiteSpace(task.ErrorMessage) ? AppServices.Current.Loc.T("失败") : AppServices.Current.Loc.TranslateBackendText(task.ErrorMessage),
             _ => badge
         };
         ActionText = AppServices.Current.Loc.T(OmniDomainLogic.TaskViewActionText(task));
@@ -1333,7 +1336,7 @@ public sealed partial class TasksViewModel : ObservableObject
         if (task is null) return;
         await _services.Dialogs.ShowErrorDetailAsync(
             _services.Loc.T("失败日志详情"),
-            task.ErrorMessage);
+            _services.Loc.TranslateBackendText(task.ErrorMessage));
     }
 
     [RelayCommand]

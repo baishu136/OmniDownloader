@@ -217,7 +217,7 @@ public sealed partial class BrowserAssistWindow : Window
             if (!_isClosed)
             {
                 AssistStatusBar.Severity = InfoBarSeverity.Error;
-                AssistStatusBar.Message = _services.Loc.T("初始化 WebView2 运行时失败，请确认本机已安装 Microsoft Edge WebView2：%s", ex.Message);
+                AssistStatusBar.Message = _services.Loc.T("初始化 WebView2 运行时失败，请确认本机已安装 Microsoft Edge WebView2：%s", _services.Loc.TranslateBackendText(ex.Message));
             }
         }
     }
@@ -312,7 +312,7 @@ public sealed partial class BrowserAssistWindow : Window
         catch (Exception ex)
         {
             AssistStatusBar.Severity = InfoBarSeverity.Error;
-            AssistStatusBar.Message = _services.Loc.T("读取已播放媒体失败: %s", ex.Message);
+            AssistStatusBar.Message = _services.Loc.T("读取已播放媒体失败: %s", _services.Loc.TranslateBackendText(ex.Message));
         }
     }
 
@@ -391,7 +391,7 @@ public sealed partial class BrowserAssistWindow : Window
         catch (Exception ex)
         {
             AssistStatusBar.Severity = InfoBarSeverity.Error;
-            AssistStatusBar.Message = _services.Loc.T("提取页面图文失败: %s", ex.Message);
+            AssistStatusBar.Message = _services.Loc.T("提取页面图文失败: %s", _services.Loc.TranslateBackendText(ex.Message));
         }
     }
 }

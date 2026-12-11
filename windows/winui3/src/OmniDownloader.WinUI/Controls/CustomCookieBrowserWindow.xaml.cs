@@ -78,7 +78,7 @@ public sealed partial class CustomCookieBrowserWindow : Window
         }
         catch (Exception ex)
         {
-            SetStatus(InfoBarSeverity.Error, ex.Message);
+            SetStatus(InfoBarSeverity.Error, _services.Loc.TranslateBackendText(ex.Message));
         }
     }
 
@@ -121,7 +121,7 @@ public sealed partial class CustomCookieBrowserWindow : Window
         }
         catch (Exception ex)
         {
-            SetStatus(InfoBarSeverity.Error, ex.Message);
+            SetStatus(InfoBarSeverity.Error, _services.Loc.TranslateBackendText(ex.Message));
         }
     }
 

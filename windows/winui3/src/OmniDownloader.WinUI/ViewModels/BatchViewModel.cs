@@ -47,6 +47,7 @@ public sealed partial class BatchJobViewItem : ObservableObject
         OnPropertyChanged(nameof(HeaderText));
         OnPropertyChanged(nameof(StatusBadge));
         OnPropertyChanged(nameof(ExpandToggleText));
+        foreach (var row in Rows) row.RefreshLocalizedText();
     }
 
     public IReadOnlyList<BatchJobRowViewItem> Rows { get; }
@@ -68,11 +69,13 @@ public sealed partial class BatchJobViewItem : ObservableObject
             .Distinct(StringComparer.Ordinal)!);
 }
 
-public sealed class BatchJobRowViewItem
+public sealed partial class BatchJobRowViewItem : ObservableObject
 {
     public BatchJobItem Row { get; }
     public string Url => Row.Url;
-    public string Note => string.IsNullOrWhiteSpace(Row.Note) ? StatusLabel : Row.Note;
+    public string Note => string.IsNullOrWhiteSpace(Row.Note)
+        ? StatusLabel
+        : AppServices.Current.Loc.TranslateBackendText(Row.Note);
     public bool CanSendToSingleAnalyze => Row.Status is "FAILED" or "CANCELLED";
     public bool HasUrl => !string.IsNullOrWhiteSpace(Row.Url);
 
@@ -89,6 +92,13 @@ public sealed class BatchJobRowViewItem
         "WAIT_CONFIRM" => AppServices.Current.Loc.T("待确认"),
         _ => Row.Status
     };
+
+    /// <summary>语言切换后重算状态与后端备注。</summary>
+    public void RefreshLocalizedText()
+    {
+        OnPropertyChanged(nameof(Note));
+        OnPropertyChanged(nameof(StatusLabel));
+    }
 
     public BatchJobRowViewItem(BatchJobItem row) => Row = row;
 }
@@ -340,7 +350,7 @@ public sealed partial class BatchViewModel : ObservableObject
         }
         catch (Exception ex)
         {
-            ValidationError = ex.Message;
+            ValidationError = _services.Loc.TranslateBackendText(ex.Message);
         }
         finally
         {

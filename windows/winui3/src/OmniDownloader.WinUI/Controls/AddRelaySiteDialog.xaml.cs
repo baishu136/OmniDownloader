@@ -75,7 +75,7 @@ public sealed partial class AddRelaySiteDialog : ContentDialog
         catch (Exception ex)
         {
             args.Cancel = true;
-            ErrorBar.Message = ex.Message;
+            ErrorBar.Message = OmniDownloader.WinUI.Core.Services.LocalizationService.Instance.TranslateBackendText(ex.Message);
             ErrorBar.IsOpen = true;
         }
         finally

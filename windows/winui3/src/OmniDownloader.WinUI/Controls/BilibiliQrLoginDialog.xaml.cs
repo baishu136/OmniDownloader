@@ -142,7 +142,7 @@ public sealed partial class BilibiliQrLoginDialog : ContentDialog
             if (!_closed)
             {
                 SetOverlay(true, _services.Loc.T("二维码获取失败"), showProgress: false, showRefresh: true);
-                SetStatus(InfoBarSeverity.Error, ex.Message);
+                SetStatus(InfoBarSeverity.Error, _services.Loc.TranslateBackendText(ex.Message));
             }
         }
         finally

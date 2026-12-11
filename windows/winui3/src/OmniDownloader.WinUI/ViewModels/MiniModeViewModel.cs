@@ -246,6 +246,21 @@ public sealed partial class MiniModeViewModel : ObservableObject
     public bool CanSubmit => !IsSubmitting;
     public string DownloadButtonText => IsSubmitting ? _services.Loc.T("提交中") : _services.Loc.T("立即下载");
 
+    private Func<string>? _statusFactory;
+
+    /// <summary>状态文案来源：模板参数或后端原文，语言切换时按同一来源重算。</summary>
+    private void SetStatus(Func<string> factory)
+    {
+        _statusFactory = factory;
+        StatusMessage = factory();
+    }
+
+    private void SetStatusLocalized(string key, params object[] args) =>
+        SetStatus(() => _services.Loc.T(key, args));
+
+    private void SetStatusBackend(string? raw) =>
+        SetStatus(() => _services.Loc.TranslateBackendText(raw));
+
     public string StatusMessage
     {
         get => _statusMessage;
@@ -339,6 +354,7 @@ public sealed partial class MiniModeViewModel : ObservableObject
             OnPropertyChanged(nameof(DisplayBottomLine));
             OnPropertyChanged(nameof(InlineActionToolTip));
             OnPropertyChanged(nameof(DownloadButtonText));
+            if (_statusFactory is not null) StatusMessage = _statusFactory();
         };
     }
 
@@ -410,7 +426,7 @@ public sealed partial class MiniModeViewModel : ObservableObject
             _syncingPrefs = false;
         }
         SavePreferencesIfReady();
-        StatusMessage = _services.Loc.T("已恢复默认下载参数");
+        SetStatusLocalized("已恢复默认下载参数");
         HasStatusError = false;
     }
 
@@ -426,12 +442,12 @@ public sealed partial class MiniModeViewModel : ObservableObject
         if (string.IsNullOrWhiteSpace(clip))
         {
             HasStatusError = true;
-            StatusMessage = _services.Loc.T("剪贴板为空");
+            SetStatusLocalized("剪贴板为空");
             return;
         }
         InputUrl = clip;
         HasStatusError = false;
-        StatusMessage = _services.Loc.T("已从剪贴板填入链接");
+        SetStatusLocalized("已从剪贴板填入链接");
     }
 
     [RelayCommand]
@@ -452,21 +468,21 @@ public sealed partial class MiniModeViewModel : ObservableObject
         if (string.IsNullOrWhiteSpace(target))
         {
             HasStatusError = true;
-            StatusMessage = _services.Loc.T("请输入视频或图文链接");
+            SetStatusLocalized("请输入视频或图文链接");
             return;
         }
 
         if (!_main.IsBackendConnected)
         {
             HasStatusError = true;
-            StatusMessage = _services.Loc.T("核心下载引擎正在准备中，请稍候重试");
+            SetStatusLocalized("核心下载引擎正在准备中，请稍候重试");
             return;
         }
 
         IsSubmitting = true;
         HasStatusError = false;
         IsTrackedTaskActive = false;
-        StatusMessage = _services.Loc.T("正在解析并按自定义参数入队...");
+        SetStatusLocalized("正在解析并按自定义参数入队...");
 
         try
         {
@@ -487,7 +503,7 @@ public sealed partial class MiniModeViewModel : ObservableObject
             if (resp.Status == "confirm_required")
             {
                 HasStatusError = false;
-                StatusMessage = _services.Loc.T("命中规则「%s」，请切换标准窗口确认", resp.RuleName);
+                SetStatusLocalized("命中规则「%s」，请切换标准窗口确认", resp.RuleName);
                 await _main.RulesVm.LoadOverviewAsync();
                 return;
             }
@@ -495,7 +511,9 @@ public sealed partial class MiniModeViewModel : ObservableObject
             if (resp.Status is "ignored" or "dedup_skipped" or "skipped" || resp.Count == 0)
             {
                 HasStatusError = false;
-                StatusMessage = resp.Warnings.FirstOrDefault() ?? _services.Loc.T("未创建新任务或已去重跳过");
+                var warning = resp.Warnings.FirstOrDefault();
+                if (string.IsNullOrWhiteSpace(warning)) SetStatusLocalized("未创建新任务或已去重跳过");
+                else SetStatusBackend(warning);
                 return;
             }
 
@@ -507,11 +525,14 @@ public sealed partial class MiniModeViewModel : ObservableObject
                 IsTrackedTaskActive = firstTask.IsActive;
             }
 
-            var warnSuffix = resp.Warnings.Count > 0 ? $" · {resp.Warnings[0]}" : string.Empty;
+            var warningText = resp.Warnings.Count > 0 ? _services.Loc.TranslateBackendText(resp.Warnings[0]) : string.Empty;
+            var warnSuffix = string.IsNullOrWhiteSpace(warningText) ? string.Empty : $" · {warningText}";
             var title = firstTask?.Title ?? _services.Loc.T("下载任务");
-            StatusMessage = resp.Count > 1
-                ? _services.Loc.T("已加入 %d 个任务：%s%s", resp.Count, title, warnSuffix)
-                : _services.Loc.T("已开始下载：%s%s", title, warnSuffix);
+            var count = resp.Count;
+            var isMulti = count > 1;
+            SetStatus(() => isMulti
+                ? _services.Loc.T("已加入 %d 个任务：%s%s", count, title, warnSuffix)
+                : _services.Loc.T("已开始下载：%s%s", title, warnSuffix));
             HasStatusError = false;
 
             await _main.RefreshTasksAsync();
@@ -519,7 +540,7 @@ public sealed partial class MiniModeViewModel : ObservableObject
         catch (Exception ex)
         {
             HasStatusError = true;
-            StatusMessage = ex.Message;
+            SetStatusBackend(ex.Message);
         }
         finally
         {
@@ -538,14 +559,18 @@ public sealed partial class MiniModeViewModel : ObservableObject
         IsTrackedTaskActive = task.IsActive;
         if (task.Status == "COMPLETED")
         {
-            StatusMessage = _services.Loc.T("下载完成：%s", task.Title);
+            SetStatusLocalized("下载完成：%s", task.Title);
             HasStatusError = false;
         }
         else if (task.Status == "FAILED")
         {
-            StatusMessage = string.IsNullOrWhiteSpace(task.ErrorMessage)
-                ? _services.Loc.T("下载失败：%s", task.Title)
-                : $"{task.Title} · {task.ErrorMessage}";
+            if (string.IsNullOrWhiteSpace(task.ErrorMessage)) SetStatusLocalized("下载失败：%s", task.Title);
+            else
+            {
+                var title = task.Title;
+                var error = task.ErrorMessage;
+                SetStatus(() => $"{title} · {_services.Loc.TranslateBackendText(error)}");
+            }
             HasStatusError = true;
         }
     }
@@ -570,7 +595,7 @@ public sealed partial class MiniModeViewModel : ObservableObject
         catch (Exception ex)
         {
             HasStatusError = true;
-            StatusMessage = ex.Message;
+            SetStatusBackend(ex.Message);
         }
     }
 

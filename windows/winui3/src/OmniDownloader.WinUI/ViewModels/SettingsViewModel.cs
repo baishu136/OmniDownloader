@@ -1631,7 +1631,7 @@ public sealed partial class SettingsViewModel : ObservableObject
         }
         catch (Exception ex)
         {
-            BrowserLoginStatusText = ex.Message;
+            BrowserLoginStatusText = _services.Loc.TranslateBackendText(ex.Message);
             _main.Notify(ex.Message, InfoBarSeverity.Error);
         }
         finally
@@ -1667,7 +1667,7 @@ public sealed partial class SettingsViewModel : ObservableObject
         }
         catch (Exception ex)
         {
-            BrowserLoginStatusText = ex.Message;
+            BrowserLoginStatusText = _services.Loc.TranslateBackendText(ex.Message);
             _main.Notify(ex.Message, InfoBarSeverity.Error);
         }
         finally
@@ -2166,7 +2166,7 @@ public sealed partial class SettingsViewModel : ObservableObject
                 {
                     return;
                 }
-                EngineStatusSummary = ex.Message;
+                EngineStatusSummary = _services.Loc.TranslateBackendText(ex.Message);
                 IsEngineReady = false;
                 EngineReadyBadge = _services.Loc.T("未就绪");
                 RebuildManagedComponents();

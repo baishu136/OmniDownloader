@@ -188,7 +188,7 @@ public sealed partial class BilibiliLoginWindow : Window
             {
                 SetStatus(
                     InfoBarSeverity.Error,
-                    _services.Loc.T("初始化 WebView2 运行时失败，请确认本机已安装 Microsoft Edge WebView2：%s", ex.Message));
+                    _services.Loc.T("初始化 WebView2 运行时失败，请确认本机已安装 Microsoft Edge WebView2：%s", _services.Loc.TranslateBackendText(ex.Message)));
             }
         }
     }
@@ -283,7 +283,7 @@ public sealed partial class BilibiliLoginWindow : Window
         {
             if (!_isClosed && explicitClick)
             {
-                SetStatus(InfoBarSeverity.Error, ex.Message);
+                SetStatus(InfoBarSeverity.Error, _services.Loc.TranslateBackendText(ex.Message));
             }
         }
         finally

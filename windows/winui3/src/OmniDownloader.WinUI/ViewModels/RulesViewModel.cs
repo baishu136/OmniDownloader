@@ -785,7 +785,9 @@ public sealed partial class RulesViewModel : ObservableObject
             if (res.Valid)
             {
                 JsonValidationError = false;
-                var warn = res.Warnings.Count > 0 ? $" ({string.Join("; ", res.Warnings)})" : string.Empty;
+                var warn = res.Warnings.Count > 0
+                    ? $" ({string.Join("; ", res.Warnings.Select(w => _services.Loc.TranslateBackendText(w)))})"
+                    : string.Empty;
                 JsonValidationMessage = _services.Loc.T("JSON 语法与安全校验通过，共 %d 条规则%s", res.Count, warn);
                 if (res.Rules.Count == 1)
                 {
@@ -801,7 +803,7 @@ public sealed partial class RulesViewModel : ObservableObject
         catch (Exception ex)
         {
             JsonValidationError = true;
-            JsonValidationMessage = ex.Message;
+            JsonValidationMessage = _services.Loc.TranslateBackendText(ex.Message);
         }
     }
 
@@ -948,7 +950,7 @@ public sealed partial class RulesViewModel : ObservableObject
             if (res.Rules.Count > 0) LoadRuleIntoEditor(res.Rules[0]);
             if (res.ImportedCount > 0) RulesImported?.Invoke();
             var msg = res.Warnings.Count > 0
-                ? _services.Loc.T("已导入 %d 条规则；%s", res.ImportedCount, string.Join("；", res.Warnings))
+                ? _services.Loc.T("已导入 %d 条规则；%s", res.ImportedCount, string.Join("；", res.Warnings.Select(w => _services.Loc.TranslateBackendText(w))))
                 : _services.Loc.T("已安全导入 %d 条规则", res.ImportedCount);
             _main.Notify(msg, res.Warnings.Count > 0 ? InfoBarSeverity.Warning : InfoBarSeverity.Success);
         }
@@ -998,7 +1000,7 @@ public sealed partial class RulesViewModel : ObservableObject
         catch (Exception ex)
         {
             HasTestResult = true;
-            TestHeadline = ex.Message;
+            TestHeadline = _services.Loc.TranslateBackendText(ex.Message);
             TestDetailsText = string.Empty;
         }
         finally
@@ -1029,11 +1031,11 @@ public sealed partial class RulesViewModel : ObservableObject
         var sb = new System.Text.StringBuilder();
         if (!string.IsNullOrWhiteSpace(res.QualitySummary))
         {
-            sb.AppendLine(_services.Loc.T("• 质量决策：%s", res.QualitySummary));
+            sb.AppendLine(_services.Loc.T("• 质量决策：%s", _services.Loc.TranslateBackendText(res.QualitySummary)));
         }
         foreach (var w in res.Warnings)
         {
-            sb.AppendLine(_services.Loc.T("• 提示/回退：%s", w));
+            sb.AppendLine(_services.Loc.T("• 提示/回退：%s", _services.Loc.TranslateBackendText(w)));
         }
         if (res.PlannedTasks.Count > 0)
         {

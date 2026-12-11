@@ -166,8 +166,11 @@ public static class OmniErrorCatalog
 
     public static string Format(int code, string message)
     {
-        var text = string.IsNullOrWhiteSpace(message) ? LocalizationService.Instance.T("未知错误") : message.Trim();
-        return LocalizationService.Instance.T(DisplayTemplate, code, text);
+        var loc = LocalizationService.Instance;
+        var text = string.IsNullOrWhiteSpace(message)
+            ? loc.T("未知错误")
+            : loc.TranslateBackendText(message);
+        return loc.T(DisplayTemplate, code, text);
     }
 
     public static string Format(string? rawErrorCode, string message) =>

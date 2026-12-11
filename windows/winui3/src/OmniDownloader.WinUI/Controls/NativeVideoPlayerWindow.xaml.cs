@@ -328,7 +328,7 @@ public sealed partial class NativeVideoPlayerWindow : Window
         }
         catch (Exception ex)
         {
-            openFailure = ex.Message;
+            openFailure = _services.Loc.TranslateBackendText(ex.Message);
         }
 
         if (_isClosed || gen != _loadGeneration)

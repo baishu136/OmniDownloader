@@ -92,6 +92,31 @@ public sealed partial class LocalizationService : ObservableObject
     }
 
     /// <summary>
+    /// 仅当给定键在当前语言字典中真实存在时返回译文；用于精确匹配后端文案，
+    /// 避免 <see cref="T"/> 在未命中时原样返回中文被误判为“已翻译”。
+    /// </summary>
+    public bool TryTranslate(string key, out string value)
+    {
+        if (!string.IsNullOrEmpty(key) &&
+            _dictionaries.TryGetValue(_currentLanguage, out var dict) &&
+            dict.TryGetValue(key, out var translated) &&
+            !string.IsNullOrEmpty(translated))
+        {
+            value = translated;
+            return true;
+        }
+
+        value = key;
+        return false;
+    }
+
+    /// <summary>
+    /// 翻译后端（Python core / engine）下发的动态文案：精确词条、[CODE] 前缀、
+    /// “前缀: 内容”包装、规则与进度计数模板。
+    /// </summary>
+    public string TranslateBackendText(string? raw) => BackendTextLocalizer.Translate(raw, this);
+
+    /// <summary>
     /// 索引器访问，便于后台代码或 Binding 简洁读取
     /// </summary>
     public string this[string key] => T(key);

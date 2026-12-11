@@ -102,7 +102,7 @@ public sealed partial class PlatformCatalogDialog : ContentDialog
         {
             if (_closed) return;
             LoadingRing.IsActive = false;
-            SummaryText.Text = ex.Message;
+            SummaryText.Text = _services.Loc.TranslateBackendText(ex.Message);
         }
     }
 

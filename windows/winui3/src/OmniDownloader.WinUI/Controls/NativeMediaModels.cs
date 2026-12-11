@@ -89,7 +89,7 @@ public static class MediaWindowCoordinator
         catch (Exception ex)
         {
             AppServices.WriteCrashLog("MediaWindowCoordinator", ex);
-            notify?.Invoke(services.Loc.T("无法打开原生媒体窗口: %s", ex.Message), InfoBarSeverity.Error);
+            notify?.Invoke(services.Loc.T("无法打开原生媒体窗口: %s", services.Loc.TranslateBackendText(ex.Message)), InfoBarSeverity.Error);
         }
     }
 
@@ -159,7 +159,7 @@ public static class MediaWindowCoordinator
             }
             catch (Exception ex)
             {
-                notify?.Invoke(services.Loc.T("读取图集压缩包失败: %s", ex.Message), InfoBarSeverity.Error);
+                notify?.Invoke(services.Loc.T("读取图集压缩包失败: %s", services.Loc.TranslateBackendText(ex.Message)), InfoBarSeverity.Error);
                 return;
             }
         }

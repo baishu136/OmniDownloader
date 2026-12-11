@@ -51,8 +51,8 @@
                         locui:Localized.Description="深色模式下使用纯黑底层以增强对比度"
                         Glyph="&#xE708;">
                         <ToggleSwitch
-                            locui:Localized.OffContent="关闭"
-                            locui:Localized.OnContent="开启"
+                            locui:Localized.OffContent="关"
+                            locui:Localized.OnContent="开"
                             IsOn="{x:Bind Vm.UsePureBlackDark, Mode=TwoWay}" />
                     </controls:OmniSettingsCard>
 
@@ -62,8 +62,8 @@
                         Glyph="&#xE81E;">
                         <ToggleSwitch
                             x:Name="UnifiedBackdropToggle"
-                            locui:Localized.OffContent="关闭"
-                            locui:Localized.OnContent="开启"
+                            locui:Localized.OffContent="关"
+                            locui:Localized.OnContent="开"
                             IsOn="{x:Bind Vm.UnifiedBackdropSurface, Mode=TwoWay}" />
                     </controls:OmniSettingsCard>
 
@@ -156,8 +156,8 @@
                         Glyph="&#xE7C4;">
                         <ToggleSwitch
                             x:Name="ScreenCaptureAntiFlickerToggle"
-                            locui:Localized.OffContent="关闭"
-                            locui:Localized.OnContent="开启"
+                            locui:Localized.OffContent="关"
+                            locui:Localized.OnContent="开"
                             IsOn="{x:Bind Vm.ScreenCaptureAntiFlicker, Mode=TwoWay}" />
                     </controls:OmniSettingsCard>
 
@@ -289,8 +289,8 @@
                         Glyph="&#xE7E8;">
                         <ToggleSwitch
                             x:Name="AutoStartToggle"
-                            locui:Localized.OffContent="关闭"
-                            locui:Localized.OnContent="开启"
+                            locui:Localized.OffContent="关"
+                            locui:Localized.OnContent="开"
                             IsOn="{x:Bind Vm.AutoStartWithWindows, Mode=OneWay}"
                             Toggled="AutoStartToggle_Toggled" />
                     </controls:OmniSettingsCard>
@@ -300,8 +300,8 @@
                         locui:Localized.Description="开启后将在首页底部显示最近或正在进行的下载任务（默认开启）"
                         Glyph="&#xE81C;">
                         <ToggleSwitch
-                            locui:Localized.OffContent="关闭"
-                            locui:Localized.OnContent="开启"
+                            locui:Localized.OffContent="关"
+                            locui:Localized.OnContent="开"
                             IsOn="{x:Bind Vm.ShowRecentTasksOnHome, Mode=TwoWay}" />
                     </controls:OmniSettingsCard>
 
@@ -758,8 +758,8 @@
                                 </StackPanel>
                                 <ToggleSwitch
                                     Grid.Column="2"
-                                    locui:Localized.OffContent="关闭"
-                                    locui:Localized.OnContent="开启"
+                                    locui:Localized.OffContent="关"
+                                    locui:Localized.OnContent="开"
                                     IsOn="{x:Bind Vm.GpuAccelerationEnabled, Mode=TwoWay}"
                                     VerticalAlignment="Center" />
                             </Grid>
@@ -788,8 +788,8 @@
                         Glyph="&#xE896;">
                         <ToggleSwitch
                             x:Name="AutoCheckUpdatesToggle"
-                            locui:Localized.OffContent="关闭"
-                            locui:Localized.OnContent="开启"
+                            locui:Localized.OffContent="关"
+                            locui:Localized.OnContent="开"
                             IsOn="{x:Bind Vm.AutoCheckAppUpdates, Mode=TwoWay}" />
                     </controls:OmniSettingsCard>
 
@@ -799,8 +799,8 @@
                         Glyph="&#xE777;">
                         <ToggleSwitch
                             x:Name="AutoUpdateEngineToggle"
-                            locui:Localized.OffContent="关闭"
-                            locui:Localized.OnContent="开启"
+                            locui:Localized.OffContent="关"
+                            locui:Localized.OnContent="开"
                             IsOn="{x:Bind Vm.AutoUpdateEngine, Mode=TwoWay}" />
                     </controls:OmniSettingsCard>
 
@@ -1178,8 +1178,8 @@
                         locui:Localized.Description="命中已启用规则时优先按规则下载，关闭时直接按上方参数下载"
                         Glyph="&#xE71C;">
                         <ToggleSwitch
-                            locui:Localized.OffContent="关闭"
-                            locui:Localized.OnContent="开启"
+                            locui:Localized.OffContent="关"
+                            locui:Localized.OnContent="开"
                             IsOn="{x:Bind Vm.MiniVm.UseRulesIfMatched, Mode=TwoWay}" />
                     </controls:OmniSettingsCard>
                 </StackPanel>
