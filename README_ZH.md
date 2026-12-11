@@ -88,9 +88,12 @@
 
 如果您觉得本项目对您有所帮助，欢迎赞助支持作者！您的支持是持续维护与迭代的最大动力。
 
-| 微信支付 (WeChat Pay) | 支付宝 (Alipay) |
-| :---: | :---: |
-| <img src="docs/images/sponsor_wechat.jpg" width="240" alt="微信支付" /> | <img src="docs/images/sponsor_alipay.jpg" width="240" alt="支付宝" /> |
+- **爱发电**：[https://afdian.com/a/BaiShu123987](https://afdian.com/a/BaiShu123987)
+- **赞赏码**（扫码赞赏）：
+
+<p align="center">
+  <img src="docs/images/sponsor_reward.png" width="240" alt="赞赏码" />
+</p>
 
 ---
 

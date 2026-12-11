@@ -69,9 +69,12 @@
 
 如果您覺得本專案對您有所幫助，歡迎贊助支持作者！您的支持是持續維護與更新的最大動力。
 
-| 微信支付 (WeChat Pay) | 支付寶 (Alipay) |
-| :---: | :---: |
-| <img src="docs/images/sponsor_wechat.jpg" width="240" alt="微信支付" /> | <img src="docs/images/sponsor_alipay.jpg" width="240" alt="支付寶" /> |
+- **愛發電**：[https://afdian.com/a/BaiShu123987](https://afdian.com/a/BaiShu123987)
+- **贊助碼**（掃碼贊助）：
+
+<p align="center">
+  <img src="docs/images/sponsor_reward.png" width="240" alt="贊助碼" />
+</p>
 
 ---
 
