@@ -1,6 +1,6 @@
 <div align="center">
 
-# OmniDownloader (全能音视频下载器)
+# OmniDownloader
 
 <p>
   <a href="README.md">English</a> •
@@ -16,71 +16,82 @@
 [![License](https://img.shields.io/badge/License-MIT-orange.svg)](LICENSE)
 
 <p align="center">
-  <img src="docs/images/screenshot.jpg" alt="OmniDownloader 软件截图" />
+  <img src="docs/images/screenshot.jpg" alt="OmniDownloader 主界面截图" />
 </p>
 
 <p align="center">
-  <img src="docs/images/screenshot-rules.jpg" alt="OmniDownloader Windows 桌面版下载规则" />
+  <img src="docs/images/screenshot-rules.jpg" alt="OmniDownloader Windows 下载规则界面" />
 </p>
 
-**OmniDownloader** 是一套现代化全平台多媒体音视频下载矩阵（涵盖 **Android 原生、Apple iOS 原生、Windows WinUI 3 原生桌面版、Web 网页配套后台版**）。支持 **哔哩哔哩 (4K/1080P60/DASH分离流/合集聚合)、抖音、快手、小红书、TikTok、YouTube、X (Twitter)、Instagram、Facebook、Pixiv** 等各大主流平台原画无水印音视频、图文及动图的高速提取与下载。
+**面向个人离线归档与素材整理的跨平台本地多媒体下载工具。**  
+覆盖 **Windows 原生桌面端（含本地 Web 服务）**、**Android 原生端** 与 **iOS 原生端**，全部解析、混流与转码均在本机完成，不依赖第三方云端解析服务器。
 
 </div>
 
 ---
 
-## 🌟 全平台产品形态一览
+## 软件定位
 
-| 平台形态 | 适用设备 | 核心技术栈 | 获取与安装方式 |
+OmniDownloader 并非简单的命令行套壳，而是围绕**本地直连、真实规格校验与多端原生体验**构建的个人影音归档工具：
+
+- **原生提取 + 通用兜底**：对常见国内外视频与图文平台编写原生解析适配器，Windows 与 Android 同时内置 `yt-dlp` 覆盖 1,600+ 站点，并辅以内置浏览器抓取应对动态加载页面。
+- **严格内容校验**：核对目标作品 ID（拒绝抓取推荐流替代原内容），在导出前通过媒体探测校验实际分辨率、音轨与文件完整性；不静默降低用户指定的画质或编码要求，导出失败时保留已验证缓存以便免重下重试。
+- **数据与凭据本地化**：各平台浏览器会话与 Cookie 独立隔离并采用系统级加密存储（Windows DPAPI / iOS 钥匙串 / Android 本地存储），接口不回传明文凭据。
+
+---
+
+## 平台形态与支持范围
+
+| 平台 | 运行环境 | 核心技术栈 | 特点与获取方式 |
 | :--- | :--- | :--- | :--- |
-| **🤖 Android 原生版** | Android 手机 / 平板 / 车机 / 电视 (Android 8.0+) | Kotlin + Jetpack Compose + yt-dlp + FFmpeg | [下载最新 APK](https://github.com/baishu136/OmniDownloader/releases/latest/download/OmniDownloader_LATEST.apk) · [Releases 页面](https://github.com/baishu136/OmniDownloader/releases) |
-| **🍎 iOS 原生版** | iPhone / iPad (iOS 15.0+) | Swift 5.9 + SwiftUI + 原生 FFmpeg + Photos 相簿 | [Releases 页面](https://github.com/baishu136/OmniDownloader/releases) · [iOS 编译与侧载指南](OmniDownloader-iOS/README_IOS.md) |
-| **💻 Windows 桌面整合版** | Windows 10 / 11 (64位) | .NET 8 WinUI 3 Fluent 原生客户端 + Python FastAPI + 内置 FFmpeg / Deno | 前往 [Latest Release](https://github.com/baishu136/OmniDownloader/releases/latest) 下载便携整合包，解压即用 |
-| **🌐 Web 网页配套后台版** | Windows 本机浏览器 | 轻量 Win32 系统托盘进程 + FastAPI Web 服务 + 内置 FFmpeg | 整合包内置或前往 [Latest Release](https://github.com/baishu136/OmniDownloader/releases/latest) 下载独立后台包 |
+| **Windows 桌面整合版** | Windows 10 / 11 (x64) | .NET 8 WinUI 3 + Python FastAPI + 内置 FFmpeg / Deno | 便携解压即用，内置下载规则引擎、迷你窗口、音视频/图片查看器及 WebView2 辅助捕获；可选开启本地 Web UI · [Latest Release](https://github.com/baishu136/OmniDownloader/releases/latest) · [Windows 说明](windows/README.md) |
+| **Windows 独立 Web 版** | Windows 本机浏览器 | 轻量 Win32 托盘进程 + FastAPI Web 服务 + 内置 FFmpeg | 默认监听 `127.0.0.1:58000`，与桌面客户端共用配置、队列与加密凭据，支持通过 [CLI 工具](agent-harness/OMNIDOWNLOADER.md) 调用本地 API · [Latest Release](https://github.com/baishu136/OmniDownloader/releases/latest) |
+| **Android 原生版** | Android 8.0+ | Kotlin + Jetpack Compose + 内置 Python / yt-dlp / FFmpeg | 原生前台下载服务、多线程分段下载、内置 WebView 抓取与中转站辅助 · [下载最新 APK](https://github.com/baishu136/OmniDownloader/releases/latest/download/OmniDownloader_LATEST.apk) |
+| **iOS 原生版** | iPhone / iPad (iOS 15.0+) | Swift 5.9 + SwiftUI + FFmpegKit (`libavformat`) | 原生支持 B 站、抖音、X、Pixiv、微博及 WebKit 提取与相册导出；不含 Python/yt-dlp 运行时，需自行签名安装 · [编译与侧载指南](OmniDownloader-iOS/README_IOS.md) |
 
 ---
 
-## 🚀 核心特性
+## 核心功能
 
-### 1. 🌐 主流音视频与图文平台原生全支持
-- **哔哩哔哩 (Bilibili)**：
-  - 支持单视频、多 P 分集与番剧/UGC 合集批量识别；
-  - 原生 DASH 双流解耦与自适应优选算法（支持 4K/1080P60 极清画质与 AVC/HEVC/AV1 编码筛选）；
-  - 支持内置浏览器及独立会话隔离登录，安全持久化 `SESSDATA` 凭证以获取对应会员/高画质权益。
-- **国内短视频与图文直连**：
-  - **抖音 (Douyin)**：支持分享口令与短链解析，自动提取原画无水印直链与图文合集；
-  - **快手 (Kuaishou)**：短视频与图文无水印提取；
-  - **小红书 (Xiaohongshu)**：无水印原图抓取、笔记打包与高清视频下载。
-- **国际主流媒体全覆盖**：
-  - **YouTube**：支持 4K/2K/1080P 超高清流与 Shorts 短视频；
-  - **TikTok**：无水印原画视频与图文抓取；
-  - **X (Twitter) / Instagram / Facebook / Pixiv**：支持多视频/高清图文、Ugoira 动图导出，并提供按平台隔离的浏览器会话及 Netscape Cookie 管理。
+### 1. 多平台音视频与图文解析
+- **国内平台**：
+  - **哔哩哔哩**：单视频、多 P 分集与合集识别，支持 4K / 1080P60 DASH 音画分离流及 AVC/HEVC/AV1 编码筛选，支持 WBI 签名与独立登录态。
+  - **抖音 / 快手 / 小红书 / 微博 / 小黑盒**：支持短链与分享口令规范化、无水印视频与原图笔记提取；抖音在接口受限时支持本机浏览器自动补全更高画质源。
+- **国际平台**：
+  - **YouTube / TikTok**：支持最高 4K 流、Shorts 与图文帖子提取。
+  - **X (Twitter) / Instagram / Facebook / Pixiv / Reddit / Pinterest**：支持多视频、高清原图批量预览与打包；支持 Pixiv Ugoira 原始帧（`ZIP` / `MP4` / `GIF`）及 X / Pixiv 创作者主页批量抓图。
+- **通用站点与辅助抓取**：Windows 与 Android 内置 `yt-dlp` 兜底；面对强交互或登录验证页面，可通过内置浏览器媒体嗅探或自定义中转站完成捕获。
 
-### 2. 🎨 WinUI 3 原生交互、首次引导与托盘生命周期控制
-- **自定义主题配色与网页视觉同步**：支持在设置内自由选择主题强调色与深浅外观，配套网页版采用清爽分区布局并实时跟随客户端主题色变化。
-- **首次使用引导与分类目录保存**：首次运行引导可便捷配置主题色、网页服务开关，以及「跟随默认目录 / 视频保存目录 / 图片保存目录（含 GIF）/ 音频保存目录」。
-- **关闭确认与系统托盘菜单**：关闭主窗口时支持弹窗确认（关闭退出 / 最小化到托盘 / 取消 + 始终保存选择）；Win32 系统托盘右键菜单提供「显示窗口」「拉起网页版（未开启网页服务时自动隐藏）」「退出程序」；未开启网页服务时退出软件将彻底结束全部分支后台与组件进程。
-- **组件管理与内置播放器**：提供简洁可扩展的组件管理界面（核心必需组件锁定防误删）；客户端内置原生视频播放器与图片查看器，支持 HDR 流金色轮廓标记与首页「最近任务」展示开关。
+### 2. 导出模式与本地转码
+- **视频导出**：音画合流（`MP4` 流复制无损混流）、仅纯视频画面（剥离音轨便于剪辑）、HDR 流标识。
+- **音频提取**：直接提取或转码为 `MP3`、`M4A`、`FLAC`、`OPUS`。
+- **动图与图文**：基于 FFmpeg 的 `GIF` ↔ `MP4` 双向调色板转换与格式校验；图文原图筛选、灯箱预览与 ZIP 打包；支持单独或伴随保存高清封面。
+- **硬件加速**：Windows 端支持可选 GPU 硬件编码加速。
 
-### 3. 🎬 丰富的导出与转码模式
-- **音画合流 (`MP4`)**：自由选择目标清晰度与封装容器，毫秒级无损合并音视频轨道。
-- **仅纯视频画面**：自动剥离音轨生成无声纯净视频，方便视频剪辑与二创。
-- **高保真音频提取**：支持提取或转码为 **`MP3`**、**`M4A`**、**`FLAC` 无损**、**`OPUS`**。
-- **动态图 (`GIF`) 与视频互转**：支持真实的 `GIF` ↔ `MP4` 双向 FFmpeg 调色板编码与文件格式完整性校验。
-- **保存高清封面**：支持单独保存原图封面或下载视频时伴随保存封面。
+### 3. 批量队列与自动化下载规则
+- **批量处理**：支持多链接/混合文本自动提取、TXT 文件导入、自动去重与合集分组进度卡。
+- **下载规则引擎（Windows）**：支持按平台、域名、URL 模式（包含 / 通配符 / 正则）、媒体类型、标题/作者关键词及时长条件匹配，自动触发「直接下载 / 仅解析 / 确认 / 忽略」，并按规则控制画质回退、重名处理（重命名 / 跳过 / 覆盖）以及视频、图片（含 GIF）、音频的分类保存目录。
 
-### 4. 📦 智能合集聚合、批量任务与四语种国际化
-- **批量解析与合集卡片**：支持多链接粘贴、TXT 导入及自动去重；下载多视频或合集时合并展示加权总进度条与平滑展开的分集抽屉，并内置网页媒体嗅探与中转解析能力。
-- **全链路 4 语种支持**：全平台界面及说明完整支持 **简体中文、繁體中文、English、日本語**。
+### 4. 会话隔离、网络代理与界面体验
+- **账号与代理**：支持按平台隔离的内置浏览器登录及 Netscape `cookies.txt` 导入；支持自定义 HTTP / HTTPS / SOCKS5 代理与连通性测试。
+- **桌面体验与本地化**：Windows 端支持自定义主题强调色与多种 Fluent 窗口材质（Default / Solid / Frosted Glass / Liquid Glass / Monochrome Halftone），并同步至配套 Web UI；全端内置 **简体中文、繁體中文、English、日本語** 四语界面。
 
 ---
 
-## 📲 快速下载安装
+## 快速获取与文档
 
 - **Android 最新安装包**：[`OmniDownloader_LATEST.apk`](https://github.com/baishu136/OmniDownloader/releases/latest/download/OmniDownloader_LATEST.apk)
-- **Windows 整合版 & 网页后台版**：前往 [GitHub Latest Release](https://github.com/baishu136/OmniDownloader/releases/latest) 下载对应压缩包与 `SHA256SUMS.txt` 校验文件（Windows 端使用说明见 [`windows/README.md`](windows/README.md) 与 [`windows/winui3/README.md`](windows/winui3/README.md)）
-- **iOS 原生工程与打包**：源码位于 [`OmniDownloader-iOS/`](OmniDownloader-iOS/)，安装与签名方法参见 [iOS 侧载安装指南](OmniDownloader-iOS/README_IOS.md)
-- **完整工程源码归档**：[`OmniDownloader_Source_LATEST.zip`](https://github.com/baishu136/OmniDownloader/releases/latest/download/OmniDownloader_Source_LATEST.zip)
+- **Windows 桌面整合版 / 独立 Web 版**：前往 [GitHub Latest Release](https://github.com/baishu136/OmniDownloader/releases/latest) 下载便携包与 `SHA256SUMS.txt`
+- **各端详细文档**：[Windows 端说明](windows/README.md) · [WinUI 3 工程文档](windows/winui3/README.md) · [iOS 编译与侧载指南](OmniDownloader-iOS/README_IOS.md) · [本地 CLI 说明](agent-harness/OMNIDOWNLOADER.md)
+- **完整源码归档**：[`OmniDownloader_Source_LATEST.zip`](https://github.com/baishu136/OmniDownloader/releases/latest/download/OmniDownloader_Source_LATEST.zip)
+
+---
+
+## 边界与限制
+
+- 最高可下载画质取决于目标作品当前会话实际可访问的媒体流，不等同于平台原始上传母片。
+- 本项目不绕过任何平台的会员、付费/充电权益、地区限制或 DRM 保护。
+- 涉及风控验证码或强交互登录的页面，仍需用户在内置浏览器或隔离登录窗口中手动完成验证。
 
 ---
 
@@ -88,11 +99,16 @@
 
 如果您觉得本项目对您有所帮助，欢迎赞助支持作者！您的支持是持续维护与迭代的最大动力。
 
-| 微信支付 (WeChat Pay) | 支付宝 (Alipay) |
-| :---: | :---: |
-| <img src="docs/images/sponsor_wechat.jpg" width="240" alt="微信支付" /> | <img src="docs/images/sponsor_alipay.jpg" width="240" alt="支付宝" /> |
+- **爱发电**：[https://afdian.com/a/BaiShu123987](https://afdian.com/a/BaiShu123987)
+- **赞赏码**（扫码赞赏）：
+
+<p align="center">
+  <img src="docs/images/sponsor_wechat.jpg" width="240" alt="微信赞赏码" />
+  <img src="docs/images/sponsor_alipay.jpg" width="240" alt="支付宝赞赏码" />
+</p>
 
 ---
 
-## 📄 授权与免责声明
-本项目仅供编程学习与个人影音离线归档使用，解析下载音视频之著作权归各平台及原作者所有。遵循 MIT 开源许可协议。
+## 📄 开源协议与免责声明
+
+本项目遵循 [MIT License](LICENSE) 开源协议，仅供编程学习与个人影音离线归档使用。所解析与下载内容的著作权归原平台及原作者所有，请遵守相关平台服务条款与当地法律法规。
