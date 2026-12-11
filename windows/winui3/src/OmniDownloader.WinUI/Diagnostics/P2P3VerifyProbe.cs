@@ -106,6 +106,9 @@ internal static class P2P3VerifyProbe
                     // 弹窗模糊现由 WinUI 原生 AcrylicBrush 承担（关闭模糊时回退纯色画刷）
                     var bgAcrylic = border?.Background as Microsoft.UI.Xaml.Media.AcrylicBrush;
                     var bgSolid = border?.Background as Microsoft.UI.Xaml.Media.SolidColorBrush;
+                    var popup = border is null ? null : OwnerPopup(border);
+                    var popupConstrained = popup?.IsConstrainedToRootBounds ?? true;
+                    var popupBackdrop = popup?.SystemBackdrop;
                     var focusFg = WindowMaterialPalette.TryGetBrushColor(WindowMaterialPalette.ResolveThemeBrush(root, "ComboBoxForegroundFocused"), out var fgC)
                         ? $"#{fgC.A:X2}{fgC.R:X2}{fgC.G:X2}{fgC.B:X2}" : null;
 
@@ -113,9 +116,12 @@ internal static class P2P3VerifyProbe
                         && popupVis is { Opacity: >= 0.99f }
                         && popupVis.Clip is null
                         && (contentVis is null || contentVis.Opacity >= 0.99f);
+                    // 树内走专属 AcrylicBrush；若系统仍托管为独立窗口，则必须走 DesktopAcrylicBackdrop + 半透明 Tint 面板。
                     checks[$"{label}-blur-state"] = expectBlur
-                        ? bgAcrylic is { TintOpacity: >= 0.5 and <= 0.7, TintLuminosityOpacity: >= 0.6 and <= 0.85 }
+                        ? (bgAcrylic is { TintOpacity: >= 0.18 and <= 0.44, TintLuminosityOpacity: >= 0.4 and <= 0.75 }
+                           || (popupConstrained == false && popupBackdrop is DesktopAcrylicBackdrop && bgSolid is { Color.A: > 0 and < 250 }))
                         : bgSolid is not null && bgSolid.Color.A >= 240;
+                    checks[$"{label}-not-pure-black"] = bgSolid is null || bgSolid.Color.A < 250 || bgSolid.Color.R + bgSolid.Color.G + bgSolid.Color.B > 30;
                     checks[$"{label}-focus-fg-valid"] = focusFg is not null;
 
                     if (label is "acrylic-dark" or "mica-dark")
@@ -143,10 +149,14 @@ internal static class P2P3VerifyProbe
                     var flyoutSolid = flyoutBorder?.Background as Microsoft.UI.Xaml.Media.SolidColorBrush
                         ?? presenter?.Background as Microsoft.UI.Xaml.Media.SolidColorBrush;
                     var flyoutVis = flyoutBorder is not null ? ElementCompositionPreview.GetElementVisual(flyoutBorder) : null;
+                    var flyoutPopup = presenter is null ? null : OwnerPopup(presenter);
+                    var flyoutConstrained = flyoutPopup?.IsConstrainedToRootBounds ?? true;
+                    var flyoutBackdrop = flyoutPopup?.SystemBackdrop;
                     checks[$"{label}-flyout-synced"] = presenter is not null
                         && presenter.SystemBackdrop is null
                         && (expectBlur
-                            ? flyoutAcrylic is { TintOpacity: >= 0.5 and <= 0.7 }
+                            ? (flyoutAcrylic is { TintOpacity: >= 0.18 and <= 0.44 }
+                               || (flyoutConstrained == false && flyoutBackdrop is DesktopAcrylicBackdrop && flyoutSolid is { Color.A: > 0 and < 250 }))
                             : flyoutSolid is not null && flyoutSolid.Color.A >= 240)
                         && flyoutVis is { Opacity: >= 0.99f, Clip: null };
                     if (label is "acrylic-dark" or "aero-dark")
@@ -167,6 +177,10 @@ internal static class P2P3VerifyProbe
                         tintLuminosity = bgAcrylic?.TintLuminosityOpacity,
                         solidAlpha = bgSolid?.Color.A,
                         flyoutBrushType = (flyoutBorder?.Background ?? presenter?.Background)?.GetType().Name,
+                        popupConstrained,
+                        popupBackdrop = popupBackdrop?.GetType().Name,
+                        flyoutConstrained,
+                        flyoutBackdrop = flyoutBackdrop?.GetType().Name,
                         focusFg
                     };
                 }
@@ -178,6 +192,45 @@ internal static class P2P3VerifyProbe
                 await VerifyComboAndFlyoutCase("solid-dark", "dark", "solid", null, expectBlur: false, expectedRadius: 0f);
                 await VerifyComboAndFlyoutCase("motion-off-acrylic", "dark", "acrylic", false, expectBlur: false, expectedRadius: 0f);
                 Motion.SetDiagnosticPreference(null);
+
+                // 2b. 强制窗口化 Popup 路径：验证不走 AcrylicBrush，而是 DesktopAcrylicBackdrop + 半透明 Tint 面板
+                {
+                    var st = AppServices.Current.LocalState.Current;
+                    st.Theme = "dark";
+                    st.BackdropStyle = "acrylic";
+                    typeof(MainWindow).GetMethod("ApplyCurrentTheme", Flags)!.Invoke(w, null);
+                    await Task.Delay(240);
+                    var host = (Grid)root.FindName("PageCacheHost");
+                    var border = new Border { Width = 220, Height = 88, Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent) };
+                    var forced = new Microsoft.UI.Xaml.Controls.Primitives.Popup
+                    {
+                        ShouldConstrainToRootBounds = false,
+                        Child = border
+                    };
+                    host.Children.Add(forced);
+                    forced.IsOpen = true;
+                    await Task.Delay(260);
+                    WindowMaterialPalette.ApplyPopupSurface(border, root);
+                    await Task.Delay(80);
+                    var constrained = forced.IsConstrainedToRootBounds;
+                    var backdrop = forced.SystemBackdrop;
+                    var surface = border.Background as SolidColorBrush;
+                    checks["windowed-popup-desktop-acrylic"] = constrained == false
+                        && backdrop is DesktopAcrylicBackdrop
+                        && surface is { Color.A: > 0 and < 250 };
+                    checks["windowed-popup-not-pure-black"] = surface is null || surface.Color.A < 250 || surface.Color.R + surface.Color.G + surface.Color.B > 30;
+                    details["windowedPopup"] = new
+                    {
+                        constrained,
+                        backdrop = backdrop?.GetType().Name,
+                        brushType = border.Background?.GetType().Name,
+                        alpha = surface?.Color.A,
+                        color = surface?.Color.ToString()
+                    };
+                    forced.IsOpen = false;
+                    host.Children.Remove(forced);
+                    await Task.Delay(120);
+                }
 
                 // 3. Task 3: 全客户端 ContentDialog（常规确认框 + 目录弹窗）同步背景材质与单层无叠色验证
                 async Task VerifyDialogCase(string caseName, string theme, string style, bool catalog, bool expectBlur, float expectedRadius)
@@ -197,20 +250,22 @@ internal static class P2P3VerifyProbe
                     var bgEl = FindDescendant<Border>(dlg, b => b.Name == "BackgroundElement");
                     var dlgSpace = FindDescendant<FrameworkElement>(dlg, f => f.Name == "DialogSpace");
                     var dlgSpaceBg = (dlgSpace as Panel)?.Background as SolidColorBrush ?? (dlgSpace as Border)?.Background as SolidColorBrush;
-                    var bgBrush = bgEl?.Background as OmniPopupBackdropBrush ?? dlg.Background as OmniPopupBackdropBrush;
+                    // ContentDialog 已统一改走原生 AcrylicBrush；纯色/关闭动效时回退不透明 SolidColorBrush。
+                    var dialogAcrylic = bgEl?.Background as AcrylicBrush ?? dlg.Background as AcrylicBrush;
+                    var dialogSolid = bgEl?.Background as SolidColorBrush ?? dlg.Background as SolidColorBrush;
 
                     checks[$"{caseName}-single-layer"] = bgEl is not null
-                        && bgBrush is not null
-                        && bgBrush.UseLocalBlur == expectBlur
-                        && (!expectBlur || (bgBrush.HasActiveEffectBrush && MathF.Abs(bgBrush.BlurRadiusDip - expectedRadius) < 0.5f))
+                        && (expectBlur
+                            ? dialogAcrylic is { TintOpacity: >= 0.30 and <= 0.46, TintLuminosityOpacity: >= 0.56 and <= 0.74 }
+                            : dialogSolid is { Color.A: >= 240 })
                         && (dlgSpaceBg is null || dlgSpaceBg.Color.A == 0);
 
                     details[caseName] = new
                     {
                         bgBrushType = bgEl?.Background?.GetType().Name,
-                        useBlur = bgBrush?.UseLocalBlur,
-                        blurRadius = bgBrush?.BlurRadiusDip,
-                        tintAlpha = bgBrush?.TintColor.A,
+                        tintOpacity = dialogAcrylic?.TintOpacity,
+                        tintLuminosity = dialogAcrylic?.TintLuminosityOpacity,
+                        solidAlpha = dialogSolid?.Color.A,
                         dialogSpaceAlpha = dlgSpaceBg?.Color.A
                     };
                     if (caseName is "dialog-confirm-acrylic-dark" or "dialog-confirm-mica-light" or "dialog-catalog-aero-dark")
@@ -302,6 +357,31 @@ internal static class P2P3VerifyProbe
         {
             await Task.Delay(20);
         }
+    }
+
+    private static Microsoft.UI.Xaml.Controls.Primitives.Popup? OwnerPopup(FrameworkElement element)
+    {
+        DependencyObject? node = element;
+        while (node is not null)
+        {
+            if (node is Microsoft.UI.Xaml.Controls.Primitives.Popup direct) return direct;
+            node = VisualTreeHelper.GetParent(node);
+        }
+        if (element.XamlRoot is null) return null;
+        foreach (var candidate in VisualTreeHelper.GetOpenPopupsForXamlRoot(element.XamlRoot))
+            if (candidate.Child is { } child && IsWithin(element, child)) return candidate;
+        return null;
+    }
+
+    private static bool IsWithin(DependencyObject element, DependencyObject root)
+    {
+        DependencyObject? node = element;
+        while (node is not null)
+        {
+            if (ReferenceEquals(node, root)) return true;
+            node = VisualTreeHelper.GetParent(node);
+        }
+        return false;
     }
 
     private static T? FindDescendant<T>(DependencyObject root, Func<T, bool> predicate) where T : DependencyObject

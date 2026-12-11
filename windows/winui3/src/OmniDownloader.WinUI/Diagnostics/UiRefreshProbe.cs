@@ -237,7 +237,14 @@ internal static class UiRefreshProbe
                 var brush = WindowMaterialPalette.ResolveThemeBrush(root, "ComboBoxDropDownBackground");
                 Checks["menu-no-trigger-overlap-" + i] = overlap < .5;
                 Checks["menu-within-root-and-workarea-" + i] = bounds.Left >= area.Left - .5 && bounds.Top >= area.Top - .5 && bounds.Right <= area.Right + .5 && bounds.Bottom <= area.Bottom + .5;
-                Checks["menu-owner-material-brush-" + i] = GlassEnvironment.HighContrast ? border.Background is SolidColorBrush b && b.Color == GlassEnvironment.Background : ReferenceEquals(border.Background, brush);
+                // 树内弹窗使用专属 AcrylicBrush（FallbackColor 与资源纯色一致），
+                // 窗口化弹窗使用半透明 Tint 面板叠加 DesktopAcrylicBackdrop，允许 alpha < 255。
+                var ownerColorMatches = WindowMaterialPalette.TryGetBrushColor(brush, out var ownerColor)
+                    && WindowMaterialPalette.TryGetBrushColor(border.Background, out var surfaceColor)
+                    && (surfaceColor == ownerColor || surfaceColor.A < 255);
+                Checks["menu-owner-material-brush-" + i] = GlassEnvironment.HighContrast
+                    ? border.Background is SolidColorBrush b && b.Color == GlassEnvironment.Background
+                    : ownerColorMatches;
                 Checks["menu-outline-" + i] = border.BorderThickness == new Thickness(1);
                 Samples.Add(new { phase = "popup", corner = i, anchor, bounds, area, overlap, sameBrush = ReferenceEquals(border.Background, brush), color = (border.Background as SolidColorBrush)?.Color.ToString() });
                 await Shot("popup-corner-" + i, _owner);

@@ -1024,6 +1024,8 @@
                 <Setter Property="Padding" Value="4" />
                 <Setter Property="MinWidth" Value="208" />
                 <Setter Property="MaxHeight" Value="480" />
+                <!-- 首帧即清空系统背景：避免 MenuFlyout 展开瞬间从系统 Acrylic 切到应用内画刷造成闪烁 -->
+                <Setter Property="SystemBackdrop" Value="{x:Null}" />
                 <Setter Property="Template">
                     <Setter.Value>
                         <ControlTemplate TargetType="MenuFlyoutPresenter">
@@ -1140,6 +1142,7 @@
             <Style TargetType="FlyoutPresenter" BasedOn="{StaticResource DefaultFlyoutPresenterStyle}">
                 <Setter Property="CornerRadius" Value="{StaticResource OmniOverlayCornerRadius}" />
                 <Setter Property="BorderThickness" Value="0" />
+                <!-- FlyoutPresenter 本身没有 SystemBackdrop 属性；FlyoutBase.SystemBackdrop 在 ConfigureFlyout 中首帧清空 -->
                 <Setter Property="Template">
                     <Setter.Value>
                         <ControlTemplate TargetType="FlyoutPresenter">

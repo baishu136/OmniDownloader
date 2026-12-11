@@ -137,7 +137,7 @@ internal static class MotionProbe
                 if(surface.Visibility!=Visibility.Visible)throw new Exception("Interrupted fade ended in wrong visibility");
                 var button=Descendant<Button>(_window.ActiveWorkspacePage!);
                 if(button is not null){foreach(var state in new[]{"PointerOver","Pressed","Normal"}){VisualStateManager.GoToState(button,state,true);await Task.Delay(90);}}
-                var flyout=new MenuFlyout();flyout.Items.Add(new MenuFlyoutItem{Text="Motion fixture"});if(button is not null){flyout.ShowAt(button);await Task.Delay(200);flyout.Hide();}
+                var flyout=new MenuFlyout();flyout.Items.Add(new MenuFlyoutItem{Text="Motion fixture"});NativeShellHelper.ConfigureFlyout(flyout);if(button is not null){flyout.ShowAt(button);await Task.Delay(200);flyout.Hide();}
                 root.Children.Remove(surface);
             });
         }

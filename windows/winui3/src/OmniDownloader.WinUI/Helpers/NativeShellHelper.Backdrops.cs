@@ -49,6 +49,7 @@ public static partial class NativeShellHelper
         // WinUI 3 的 Flyout 默认托管为独立顶层弹窗宿主，Compositor.CreateBackdropBrush() 无法跨宿主采样主窗口内容，
         // 模糊层只会退化成纯色面；约束到窗口 XAML 树内才能让 OmniPopupBackdropBrush 真实高斯模糊背后内容。
         try { flyout.ShouldConstrainToRootBounds = true; } catch { }
+        try { flyout.SystemBackdrop = null; } catch { }
         FlyoutBindings.GetValue(flyout, value => new FlyoutMaterialBinding(value)).Refresh(false);
     }
 
@@ -336,7 +337,6 @@ public static partial class NativeShellHelper
         private readonly Style? _original;
         private Style? _style;
         private Microsoft.UI.Xaml.Media.Brush? _currentBrush;
-        private AcrylicBrush? _fallbackAcrylicBrush;
         private Microsoft.UI.Xaml.Media.SolidColorBrush? _fallbackSolidBrush;
         public FlyoutMaterialBinding(Microsoft.UI.Xaml.Controls.Primitives.FlyoutBase flyout)
         {
@@ -347,6 +347,8 @@ public static partial class NativeShellHelper
         }
         public void Refresh(bool animate)
         {
+            // FlyoutBase 首帧即清空系统背景，避免展开瞬间系统亚克力被撤下时的闪烁。
+            try { _flyout.SystemBackdrop = null; } catch { }
             if (GlassEnvironment.HighContrast)
             {
                 if (_flyout is MenuFlyout nativeMenu) nativeMenu.MenuFlyoutPresenterStyle = _original;
@@ -401,27 +403,13 @@ public static partial class NativeShellHelper
                         : null,
                     unifiedSurface: local.UnifiedBackdropSurface,
                     wallpaperTint: wallpaperTint);
-                var tintUi = WindowMaterialPalette.ToUiColor(blurSpec.TintColor);
+                // 资源/样式层只提供不透明纯色兜底：弹窗可能被系统托管为独立顶层窗口，
+                // 这里若创建 AcrylicBrush 会采样到空黑；真实磨砂由 WindowMaterialPalette
+                // 按 Popup.IsConstrainedToRootBounds 为每个弹窗单独分配。
                 var solidUi = WindowMaterialPalette.ToUiColor(blurSpec.SolidFallbackColor);
-                if (blurSpec.BlurEnabled)
-                {
-                    // 窗口内弹窗用原生 AcrylicBrush 采样真实背后内容
-                    if (_fallbackAcrylicBrush is null)
-                    {
-                        _fallbackAcrylicBrush = new AcrylicBrush { FallbackColor = solidUi };
-                    }
-                    _fallbackAcrylicBrush.TintColor = Microsoft.UI.ColorHelper.FromArgb(255, tintUi.R, tintUi.G, tintUi.B);
-                    _fallbackAcrylicBrush.TintOpacity = dark ? PopupBlurPolicy.AcrylicDarkTintOpacity : PopupBlurPolicy.AcrylicLightTintOpacity;
-                    _fallbackAcrylicBrush.TintLuminosityOpacity = dark ? PopupBlurPolicy.AcrylicDarkLuminosityOpacity : PopupBlurPolicy.AcrylicLightLuminosityOpacity;
-                    _fallbackAcrylicBrush.FallbackColor = solidUi;
-                    targetBrush = _fallbackAcrylicBrush;
-                }
-                else
-                {
-                    if (_fallbackSolidBrush is null) _fallbackSolidBrush = new Microsoft.UI.Xaml.Media.SolidColorBrush(solidUi);
-                    else _fallbackSolidBrush.Color = solidUi;
-                    targetBrush = _fallbackSolidBrush;
-                }
+                if (_fallbackSolidBrush is null) _fallbackSolidBrush = new Microsoft.UI.Xaml.Media.SolidColorBrush(solidUi);
+                else _fallbackSolidBrush.Color = solidUi;
+                targetBrush = _fallbackSolidBrush;
             }
 
             if (_style is null || !ReferenceEquals(_currentBrush, targetBrush))

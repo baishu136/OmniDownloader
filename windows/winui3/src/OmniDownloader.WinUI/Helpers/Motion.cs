@@ -2917,10 +2917,12 @@ public static partial class Motion
             {
                 if (_attached) return;
                 _attached = true;
+                combo.Loaded += OnComboLoaded;
                 combo.DropDownOpened += OnDropDownOpened;
                 combo.DropDownClosed += OnDropDownClosed;
                 combo.SelectionChanged += OnSelectionChanged;
                 combo.Unloaded += OnUnloaded;
+                if (combo.IsLoaded) EnsureParts();
             }
 
             public void Detach()
@@ -2929,6 +2931,7 @@ public static partial class Motion
                 _attached = false;
                 _layoutRetries = 0;
                 StopWatchdog();
+                combo.Loaded -= OnComboLoaded;
                 combo.DropDownOpened -= OnDropDownOpened;
                 combo.DropDownClosed -= OnDropDownClosed;
                 combo.SelectionChanged -= OnSelectionChanged;
@@ -3027,13 +3030,17 @@ public static partial class Motion
                     _popupContent ??= (_popupBorder as Border)?.Child as FrameworkElement
                                      ?? FindDescendantByName(_popupBorder, "ScrollViewer");
                     _popupAux ??= new AuxTarget(_popupBorder, v => ResetDropdownSurface(v, _popupContent));
-                    ConstrainPopupHost();
                 }
+                // 模板就绪后、Popup.IsOpen 仍为 false 时提前约束宿主，确保首帧就在树内；
+                // 若系统仍强制窗口化，ApplyPopupSurface 的窗口分支会走 DesktopAcrylicBackdrop。
+                ConstrainPopupHost();
             }
+
+            private void OnComboLoaded(object sender, RoutedEventArgs e) => EnsureParts();
 
             /// <summary>
             /// WinUI 3 的 Popup 默认托管为独立顶层弹窗宿主，Compositor.CreateBackdropBrush() 无法跨宿主采样主窗口内容，
-            /// 模糊层会退化成纯色；约束进窗口 XAML 树后 OmniPopupBackdropBrush 才能真实高斯模糊背后的内容。
+            /// 模糊层会退化成纯色；约束进窗口 XAML 树后才能由专属 AcrylicBrush 真实高斯模糊背后的内容。
             /// </summary>
             private void ConstrainPopupHost()
             {
@@ -3127,7 +3134,6 @@ public static partial class Motion
                     ArmVisibilityWatchdog(gen, PopupBlurPolicy.VisibilityWatchdogMs);
                     return;
                 }
-                WindowMaterialPalette.ApplyPopupSurface(_popupBorder, combo);
                 var origin = PlacePopupOutsideAnchor(_popupBorder, combo);
                 if (origin.SizeChanged && PopupBlurPolicy.CanDeferPopupLayout(_layoutRetries))
                 {
@@ -3432,7 +3438,7 @@ public static partial class Motion
 
             /// <summary>
             /// MenuFlyout / Flyout 的 Popup 默认同样托管为独立顶层弹窗宿主，模糊画刷无法跨宿主采样；
-            /// 约束进窗口 XAML 树后弹窗与主窗口共享同一视觉树，OmniPopupBackdropBrush 才能真正模糊背后内容。
+            /// 约束进窗口 XAML 树后弹窗与主窗口共享同一视觉树，专属 AcrylicBrush 才能真正模糊背后内容。
             /// </summary>
             private void ConstrainPopupHost()
             {
@@ -3492,15 +3498,18 @@ public static partial class Motion
                 _layoutRetries = 0;
                 StopWatchdog();
                 StopSizeWait();
-                if (Microsoft.UI.Xaml.Media.VisualTreeHelper.GetParent(_surface) is MenuFlyoutPresenter presenter &&
-                    presenter.SystemBackdrop is not null)
-                {
-                    presenter.SystemBackdrop = null;
-                }
-                WindowMaterialPalette.ApplyPopupSurface(_surface, ResolveTrigger());
                 ConstrainPopupHost();
-                // 先隐形，等定位完成后一次性揭示；全程不以原生位置提前露脸，避免“闪现 → 瞬移 → 缩回重播”。
-                HideDropdownSurface(_aux.Visual, _content);
+                // 先行分流材质（树内 Acrylic / 窗口化 DesktopAcrylicBackdrop / 纯色），
+                // 后续同一次打开内的定位与动画不再重复重写主题资源。
+                WindowMaterialPalette.ApplyPopupSurface(_surface, ResolveTrigger());
+                // 已经完成测量并具备尺寸的菜单直接按最终位置揭示，避免先闪隐再重现；
+                // 只有尚未测量的表面才需要先隐形等待定位。
+                var parent = VisualTreeHelper.GetParent(_surface);
+                var isMenuSurface = parent is MenuFlyoutPresenter or FlyoutPresenter;
+                if (!isMenuSurface || _surface.ActualWidth < 1)
+                {
+                    HideDropdownSurface(_aux.Visual, _content);
+                }
                 PlayOpen(gen);
             }
 
@@ -3521,7 +3530,6 @@ public static partial class Motion
                     return;
                 }
                 var trigger = ResolveTrigger();
-                WindowMaterialPalette.ApplyPopupSurface(_surface, trigger);
                 var origin = PlacePopupOutsideAnchor(_surface, trigger);
                 if (origin.SizeChanged && PopupBlurPolicy.CanDeferPopupLayout(_layoutRetries))
                 {

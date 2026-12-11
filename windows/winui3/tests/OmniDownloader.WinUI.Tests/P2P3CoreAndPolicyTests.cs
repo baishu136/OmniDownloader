@@ -106,6 +106,61 @@ public sealed class P2P3CoreAndPolicyTests
     }
 
     [Fact]
+    public void PopupSurfacePlan_WindowedPopupUsesDesktopBackdropInsteadOfAcrylicBrush()
+    {
+        var spec = new PopupBlurSpec(true, 28f, new ArgbColor(120, 32, 33, 38), new ArgbColor(255, 48, 49, 54));
+        var plan = PopupBlurPolicy.ResolveSurfacePlan(spec, isConstrainedToRootBounds: false, acrylicSupported: true, screenCaptureActive: false);
+
+        Assert.Equal(PopupSurfaceMode.WindowedDesktopAcrylic, plan.Mode);
+        Assert.False(plan.UseAcrylicBrush);
+        Assert.True(plan.UseDesktopBackdrop);
+        Assert.Equal(spec.TintColor, plan.PlateColor);
+        Assert.Equal(spec.SolidFallbackColor, plan.SolidFallbackColor);
+    }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, true)]
+    public void PopupSurfacePlan_WindowedPopupFallsBackToCrispSolidWithoutAcrylic(bool acrylicSupported, bool screenCaptureActive)
+    {
+        var spec = new PopupBlurSpec(true, 28f, new ArgbColor(120, 32, 33, 38), new ArgbColor(255, 48, 49, 54));
+        var plan = PopupBlurPolicy.ResolveSurfacePlan(spec, isConstrainedToRootBounds: false, acrylicSupported, screenCaptureActive);
+
+        Assert.Equal(PopupSurfaceMode.WindowedSolid, plan.Mode);
+        Assert.False(plan.UseAcrylicBrush);
+        Assert.False(plan.UseDesktopBackdrop);
+        Assert.Equal(spec.SolidFallbackColor, plan.PlateColor);
+    }
+
+    [Fact]
+    public void PopupSurfacePlan_ConstrainedMenuKeepsInTreeAcrylicAndSolidFallback()
+    {
+        var spec = new PopupBlurSpec(true, 28f, new ArgbColor(120, 32, 33, 38), new ArgbColor(255, 48, 49, 54));
+        var acrylic = PopupBlurPolicy.ResolveSurfacePlan(spec, isConstrainedToRootBounds: true, acrylicSupported: true, screenCaptureActive: false);
+        Assert.Equal(PopupSurfaceMode.InTreeAcrylic, acrylic.Mode);
+        Assert.True(acrylic.UseAcrylicBrush);
+        Assert.False(acrylic.UseDesktopBackdrop);
+
+        var solidSpec = spec with { BlurEnabled = false };
+        var solid = PopupBlurPolicy.ResolveSurfacePlan(solidSpec, isConstrainedToRootBounds: true, acrylicSupported: true, screenCaptureActive: false);
+        Assert.Equal(PopupSurfaceMode.InTreeSolid, solid.Mode);
+        Assert.False(solid.UseAcrylicBrush);
+        Assert.False(solid.UseDesktopBackdrop);
+        Assert.Equal(spec.SolidFallbackColor, solid.PlateColor);
+    }
+
+    [Fact]
+    public void PopupSurfacePlan_WindowedCaptureGuardNeverRequestsDesktopBackdrop()
+    {
+        var spec = new PopupBlurSpec(true, 28f, new ArgbColor(120, 32, 33, 38), new ArgbColor(255, 48, 49, 54));
+        var plan = PopupBlurPolicy.ResolveSurfacePlan(spec, isConstrainedToRootBounds: false, acrylicSupported: true, screenCaptureActive: true);
+
+        Assert.False(plan.UseAcrylicBrush);
+        Assert.False(plan.UseDesktopBackdrop);
+        Assert.Equal(PopupSurfaceMode.WindowedSolid, plan.Mode);
+    }
+
+    [Fact]
     public void MiniWindowBoundsPolicy_PreservesManualHeightAndClampsMultiDpiWorkArea()
     {
         Assert.False(MiniWindowBoundsPolicy.HasValidSavedPosition(-32000, -32000));

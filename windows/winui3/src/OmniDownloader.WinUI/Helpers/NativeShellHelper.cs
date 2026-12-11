@@ -1569,7 +1569,7 @@ public static partial class NativeShellHelper
         try { return MicaController.IsSupported(); } catch { return false; }
     }
 
-    private static bool IsAcrylicSupportedSafe()
+    internal static bool IsAcrylicSupportedSafe()
     {
         try { return DesktopAcrylicController.IsSupported(); } catch { return false; }
     }
