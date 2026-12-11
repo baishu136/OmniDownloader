@@ -8,7 +8,8 @@ internal object BrowserIdentity {
     private val desktopHosts = setOf("xiaohongshu.com", "douyin.com", "iesdouyin.com", "kuaishou.com",
         "gifshow.com", "kwai.com", "ksapisrv.com",
         "bilibili.com", "x.com", "twitter.com", "pixiv.net", "xiaoheihe.cn", "heybox.cn", "pinterest.com",
-        "instagram.com", "facebook.com", "tiktok.com", "xhslink.cn", "xhslink.com", "b23.tv",
+        "instagram.com", "facebook.com", "tiktok.com", "xhslink.cn", "xhslink.com",
+        "b23.tv", "bili2233.cn", "b22.top", "bili22.cn", "bili23.cn", "bili33.cn", "acg.tv",
         "t.co", "pin.it", "fb.watch", "fb.me", "rednote.com", "chenzhongtech.com")
 
     fun prefersDesktop(platform: String) = platform != "YouTube" && platform != "Instagram"

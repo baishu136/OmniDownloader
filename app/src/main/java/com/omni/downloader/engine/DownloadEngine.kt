@@ -292,6 +292,19 @@ object DownloadEngine {
             }
             MetadataSnapshots.put(context, cleanUrl, site, proxyUrl, jsonObject)
 
+            // 4.1 短链兜底：通用引擎把分享短链还原到 bilibili.com 作品页，但平台识别没跟上时，
+            // 转交原生 B 站直连解析，避免落到通用路径后被判定为 [MEDIA_UNCONFIRMED]。
+            val redirectedPage = jsonObject.optString("webpage_url").ifBlank { jsonObject.optString("original_url") }
+            if (site != LinkNormalizer.PLATFORM_BILIBILI &&
+                LinkNormalizer.platformOf(redirectedPage) == LinkNormalizer.PLATFORM_BILIBILI &&
+                BilibiliDirectExtractor.extractBvid(redirectedPage) != null
+            ) {
+                BilibiliDirectExtractor.syncSession(context)
+                val biliDirect = BilibiliDirectExtractor.extract(context, redirectedPage)
+                if (biliDirect.isSuccess) return@withContext biliDirect
+                Log.w(TAG, "B站短链回退直连未命中: ${biliDirect.exceptionOrNull()?.message}")
+            }
+
             val metadata = parseMetadataFromJson(jsonObject, cleanUrl, site)
             Result.success(metadata)
         } catch (e: Exception) {

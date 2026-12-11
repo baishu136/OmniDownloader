@@ -19,10 +19,13 @@ from concurrent.futures import ThreadPoolExecutor
 import requests
 from urllib3.exceptions import HTTPError as Urllib3HttpError
 
+from core.platform_hosts import BILIBILI_SHORT_HOSTS, is_bilibili_short_host
+
 UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/132.0.0.0 Safari/537.36'
 DOMAINS = {'抖音': ('douyin.com', 'iesdouyin.com'), '小红书': ('xiaohongshu.com', 'xhslink.cn', 'xhslink.com'),
            'Pixiv': ('pixiv.net',), 'X (Twitter)': ('x.com', 'twitter.com'), 'Pinterest': ('pinterest.com', 'pin.it'),
-           '快手': ('kuaishou.com', 'chenzhongtech.com'), '哔哩哔哩': ('bilibili.com', 'b23.tv'),
+           '快手': ('kuaishou.com', 'chenzhongtech.com'),
+           '哔哩哔哩': ('bilibili.com', *sorted(BILIBILI_SHORT_HOSTS)),
            'Instagram': ('instagram.com', 'instagr.am'), 'Facebook': ('facebook.com', 'fb.watch', 'fb.me'),
            '微博': ('weibo.com', 'weibo.cn'), 'TikTok': ('tiktok.com',),
            'Reddit': ('reddit.com', 'redd.it', 'i.redd.it'), 'YouTube': ('youtube.com', 'youtu.be'),
@@ -647,7 +650,7 @@ def bilibili_dynamic_images(data, identifier, url):
 
 
 def resolve_bilibili_images(client, url):
-    response = page(client, url) if (urlsplit(url).hostname or '') == 'b23.tv' else None
+    response = page(client, url) if is_bilibili_short_host(urlsplit(url).hostname) else None
     canonical = response.url if response is not None else url
     identifier = content_id(canonical, '哔哩哔哩')
     if not identifier: raise MediaError('NO_MEDIA', '需要B站单条动态或opus图文链接')

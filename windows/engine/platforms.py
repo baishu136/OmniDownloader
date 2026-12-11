@@ -13,12 +13,13 @@ import requests
 from core.config import config
 from core.models import VideoMetadata, FormatOption, DownloadType, TaskStatus
 from core.session_store import sessions, DOMAINS
+from core.platform_hosts import BILIBILI_SHORT_HOSTS
 from core.custom_cookies import cookie_file_for
 from engine.ffmpeg_helper import FFmpegHelper
 from engine.media_verifier import verify
 from engine.quality import label
 
-HOSTS = {'微博': ('weibo.com', 'weibo.cn'), '哔哩哔哩': ('bilibili.com', 'b23.tv'), 'YouTube': ('youtube.com', 'youtu.be'),
+HOSTS = {'微博': ('weibo.com', 'weibo.cn'), '哔哩哔哩': ('bilibili.com', *sorted(BILIBILI_SHORT_HOSTS)), 'YouTube': ('youtube.com', 'youtu.be'),
          'X (Twitter)': ('x.com', 'twitter.com', 't.co'), '抖音': ('douyin.com', 'iesdouyin.com'),
          '小红书': ('xiaohongshu.com', 'xhslink.com', 'xhslink.cn', 'rednote.com'),
          '小黑盒': ('xiaoheihe.cn', 'heybox.cn'), 'Pixiv': ('pixiv.net',),

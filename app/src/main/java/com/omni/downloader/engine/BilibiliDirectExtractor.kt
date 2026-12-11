@@ -128,8 +128,8 @@ object BilibiliDirectExtractor {
             var resolvedUrl = UrlSniffer.sanitizeAndResolveUrl(rawUrl)
             var inputBvid = extractBvid(resolvedUrl)
 
-            // 若仍包含 b23.tv 且未提取出 inputBvid，进行直连页面重定向探测
-            if (inputBvid == null && resolvedUrl.contains("b23.tv")) {
+            // 仍是 B 站短链（b23.tv / bili2233.cn / b22.top 等）且未提取出 inputBvid 时，进行直连页面重定向探测
+            if (inputBvid == null && LinkNormalizer.isShortLink(resolvedUrl)) {
                 try {
                     val req = Request.Builder()
                         .url(resolvedUrl)

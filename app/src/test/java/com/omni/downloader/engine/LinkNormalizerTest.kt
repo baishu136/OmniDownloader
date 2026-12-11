@@ -4,6 +4,7 @@ import com.omni.downloader.data.model.QualityMode
 import com.omni.downloader.data.model.qualitySelectionFromResolution
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -86,6 +87,25 @@ class LinkNormalizerTest {
         assertTrue(LinkNormalizer.isShortLink("https://b23.tv/abc"))
         assertTrue(LinkNormalizer.isShortLink("https://xhslink.com/a/b"))
         assertFalse(LinkNormalizer.isShortLink("https://www.bilibili.com/video/BV1xx411c7mD"))
+    }
+
+    @Test
+    fun bilibiliOfficialShortDomainsAreRecognized() {
+        // 分享面板按渠道下发不同短链域名，任何一个都不能落入通用平台
+        LinkNormalizer.BILIBILI_SHORT_HOSTS.forEach { host ->
+            val url = "https://$host/daBzs5g"
+            assertEquals(host, LinkNormalizer.PLATFORM_BILIBILI, LinkNormalizer.platformOf(url))
+            assertTrue(host, LinkNormalizer.isShortLink(url))
+        }
+    }
+
+    @Test
+    fun bilibiliShareTextWithBili2233ShortLinkIsNotGeneric() {
+        val normalized = LinkNormalizer.normalize("【六七电影的排名刚刚已确定-哔哩哔哩】 https://bili2233.cn/daBzs5g")
+        assertEquals(LinkNormalizer.PLATFORM_BILIBILI, normalized.platform)
+        assertTrue(normalized.isShortLink)
+        assertEquals("https://bili2233.cn/daBzs5g", normalized.contentUrl)
+        assertNull(normalized.contentId)
     }
 
     @Test

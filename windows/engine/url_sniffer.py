@@ -49,6 +49,7 @@ class UrlSniffer:
         规范化并解析 URL（包含短链跟随重定向）
         """
         from engine.platforms import normalize, http, page, platform
+        from core.platform_hosts import BILIBILI_SHORT_HOSTS
         clean = normalize(raw_url.strip())
         from urllib.parse import urljoin, urlsplit
         parts = urlsplit(clean)
@@ -56,7 +57,7 @@ class UrlSniffer:
         site = platform(clean)
         reddit_share = host == 'redd.it' or (site == 'Reddit' and bool(re.search(r'^/(?:r|u|user)/[^/]+/s/[A-Za-z0-9_-]+', parts.path.lower())))
         photo_share = host in ('t.cn', 'vm.tiktok.com', 'vt.tiktok.com') or (site == 'TikTok' and parts.path.startswith('/t/')) or reddit_share
-        short = photo_share or host in ('b23.tv', 'v.douyin.com', 'v.kuaishou.com', 'xhslink.com', 'xhslink.cn', 't.co', 'pin.it', 'fb.watch', 'fb.me', 'instagr.am')
+        short = photo_share or host in BILIBILI_SHORT_HOSTS or host in ('v.douyin.com', 'v.kuaishou.com', 'xhslink.com', 'xhslink.cn', 't.co', 'pin.it', 'fb.watch', 'fb.me', 'instagr.am')
         if not short: return clean
         def resolve():
             session = http(site)
@@ -84,7 +85,7 @@ class UrlSniffer:
                             continue
                         cur_host = (urlsplit(current).hostname or '').lower()
                         if status >= 400:
-                            # 短链已成功跳离 b23.tv 并落到具体 bilibili.com 作品地址时，目标 HTML 页的 403/412 不应阻断后续 API 解析
+                            # 短链已成功跳离任意 B 站短链域并落到具体 bilibili.com 作品地址时，目标 HTML 页的 403/412 不应阻断后续 API 解析
                             if cur_host != host and platform(current) == '哔哩哔哩':
                                 return normalize(current)
                             if status == 412:

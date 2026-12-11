@@ -16,7 +16,7 @@ public class UrlSniffer {
         return nsString.substring(with: first.range)
     }
     
-    /// 解析短链（如 b23.tv, v.douyin.com, ksh.com 等）并获取最终重定向的目标真实地址
+    /// 解析短链（如 b23.tv / bili2233.cn / b22.top 等 B 站官方短链、v.douyin.com、ksh.com）并获取最终重定向的目标真实地址
     public static func resolveRedirects(for urlString: String) async -> String {
         guard let url = URL(string: urlString.trimmingCharacters(in: .whitespacesAndNewlines)) else {
             return urlString

@@ -32,6 +32,11 @@ final class MobileParityTests:XCTestCase {
         XCTAssertEqual(value.availableVideoFormats.first?.height,1080)
         XCTAssertThrowsError(try WeiboExtractor.parse(item,url:"https://m.weibo.cn/status/9999999999"))
         XCTAssertEqual(OmniPlatform.detect("https://weibo.com.evil.invalid/1/2"),"通用媒体")
+        for host in ["b23.tv","bili2233.cn","b22.top","bili22.cn","bili23.cn","bili33.cn","acg.tv"]{
+            XCTAssertEqual(OmniPlatform.detect("https://\(host)/daBzs5g"),"哔哩哔哩",host)
+            XCTAssertEqual(OmniPlatform.detect("https://www.\(host)/daBzs5g"),"哔哩哔哩",host)
+        }
+        XCTAssertEqual(OmniPlatform.detect("https://evilb23.tv/daBzs5g"),"通用媒体")
         var mixed=item
         mixed["mix_media_info"]=["items":[["type":"video","data":["media_info":["stream_url":"https://example.com/a.mp4"]]]]]
         XCTAssertEqual((try WeiboExtractor.parse(mixed,url:url)["media"] as? [[String:Any]])?.count,1)

@@ -40,6 +40,14 @@ object LinkNormalizer {
 
     private const val MAX_REDIRECT_HOPS = 5
 
+    /**
+     * B 站官方短链域名：分享面板会按渠道下发 b23.tv / bili2233.cn / bili22.cn 等不同域名，
+     * 统一在此登记，平台识别、短链跟随与浏览器身份判断都以此为准，避免遗漏后缀后落入通用引擎。
+     */
+    val BILIBILI_SHORT_HOSTS = setOf(
+        "b23.tv", "bili2233.cn", "b22.top", "bili22.cn", "bili23.cn", "bili33.cn", "acg.tv"
+    )
+
     private val URL_REGEX = Regex("""https?://[a-zA-Z0-9_\-.]+(?::[0-9]+)?(?:[/?#][^\s]*)?""", RegexOption.IGNORE_CASE)
     private val BV_REGEX = Regex("""[Bb][Vv][0-9A-Za-z]{8,}""")
     private val AV_REGEX = Regex("""(?i)(?<![A-Za-z0-9])av(\d+)""")
@@ -110,7 +118,7 @@ object LinkNormalizer {
                 PLATFORM_GENERIC
             }
         return when {
-            hostMatches(host, "bilibili.com") || hostMatches(host, "b23.tv") -> PLATFORM_BILIBILI
+            hostMatches(host, "bilibili.com") || BILIBILI_SHORT_HOSTS.any { hostMatches(host, it) } -> PLATFORM_BILIBILI
             hostMatches(host, "youtube.com") || hostMatches(host, "youtu.be") ||
                 hostMatches(host, "youtube-nocookie.com") -> PLATFORM_YOUTUBE
             hostMatches(host, "x.com") || hostMatches(host, "twitter.com") || host == "t.co" -> PLATFORM_X
@@ -133,7 +141,7 @@ object LinkNormalizer {
     fun isShortLink(url: String): Boolean {
         val host = hostOf(url) ?: return false
         return when {
-            hostMatches(host, "b23.tv") -> true
+            BILIBILI_SHORT_HOSTS.any { hostMatches(host, it) } -> true
             hostMatches(host, "v.douyin.com") -> true
             hostMatches(host, "v.kuaishou.com") -> true
             hostMatches(host, "xhslink.com") || hostMatches(host, "xhslink.cn") -> true

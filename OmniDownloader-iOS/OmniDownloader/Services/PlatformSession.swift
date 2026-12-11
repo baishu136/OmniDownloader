@@ -11,7 +11,7 @@ enum OmniPlatform {
     static let cookiePlatforms = all.filter { $0 != "Pinterest" }
     static let domains: [String: [String]] = [
         "微博":["weibo.com","weibo.cn","t.cn"], "西瓜视频":["ixigua.com"], "Reddit":["reddit.com","redd.it"], "Twitch":["twitch.tv"], "优酷":["youku.com"], "爱奇艺":["iqiyi.com"], "AcFun":["acfun.cn"], "虎牙":["huya.com"], "TED":["ted.com"], "Internet Archive":["archive.org"],
-        "哔哩哔哩": ["bilibili.com", "b23.tv"], "抖音": ["douyin.com", "iesdouyin.com"],
+        "哔哩哔哩": ["bilibili.com", "b23.tv", "bili2233.cn", "b22.top", "bili22.cn", "bili23.cn", "bili33.cn", "acg.tv"], "抖音": ["douyin.com", "iesdouyin.com"],
         "快手": ["kuaishou.com", "kwai.com", "gifshow.com", "chenzhongtech.com"],
         "小红书": ["xiaohongshu.com", "xhslink.com", "xhslink.cn", "rednote.com"],
         "YouTube": ["youtube.com", "youtu.be"], "TikTok": ["tiktok.com"], "X (Twitter)": ["x.com", "twitter.com", "t.co"],

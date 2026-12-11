@@ -31,6 +31,8 @@ class BrowserIdentityTest {
         assertTrue(BrowserIdentity.prefersDesktopUrl("https://www.douyin.com/"))
         assertTrue(BrowserIdentity.prefersDesktopUrl("https://xhslink.cn/o/fixture"))
         assertTrue(BrowserIdentity.prefersDesktopUrl("https://b23.tv/fixture"))
+        assertTrue(BrowserIdentity.prefersDesktopUrl("https://bili2233.cn/daBzs5g"))
+        assertTrue(BrowserIdentity.prefersDesktopUrl("https://b22.top/fixture"))
         assertFalse(BrowserIdentity.prefersDesktopUrl("https://xiaohongshu.com.evil.invalid/"))
         assertFalse(BrowserIdentity.prefersDesktopUrl("https://example.invalid/?next=https://douyin.com"))
         assertFalse(BrowserIdentity.prefersDesktopUrl("https://www.youtube.com/"))
