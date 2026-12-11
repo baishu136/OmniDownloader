@@ -159,6 +159,56 @@ public sealed class ComponentMetadataAndErrorCatalogTests
         Assert.True(explicitFlag.IsExternalSource);
     }
 
+    [Theory]
+    [InlineData("deno-runtime", "Deno", ComponentAttribution.DenoRepo, "MIT")]
+    [InlineData("ffmpeg-core", "FFmpeg 媒体处理核心", ComponentAttribution.FfmpegRepo, "LGPL / GPL")]
+    [InlineData("ffprobe", "FFprobe", ComponentAttribution.FfmpegRepo, "LGPL / GPL")]
+    [InlineData("yt-dlp-ejs", "yt-dlp EJS 扩展", ComponentAttribution.EjsRepo, "Unlicense")]
+    public void MarketplaceEntry_FallsBackToKnownAttribution(string id, string name, string expectedRepo, string expectedLicense)
+    {
+        var entry = new ComponentMarketplaceEntry
+        {
+            Item = new ComponentRegistryItem { Id = id, Name = name },
+            Repository = new ComponentRepositoryEntry { IsOfficial = true, Url = "https://example.com/registry.json" }
+        };
+
+        Assert.Equal(expectedRepo, entry.RepositoryUrl);
+        Assert.Equal(expectedLicense, entry.License);
+        Assert.True(entry.HasAuthor);
+        Assert.True(entry.HasExternalLinks);
+        Assert.True(entry.HasLicense);
+    }
+
+    [Fact]
+    public void MarketplaceEntry_KeepsRegistryMetadataWhenProvided()
+    {
+        var entry = new ComponentMarketplaceEntry
+        {
+            Item = new ComponentRegistryItem
+            {
+                Id = "deno-runtime",
+                Name = "Deno",
+                Author = "Custom Vendor",
+                RepositoryUrl = "https://example.com/custom/deno",
+                License = "BSD-3-Clause"
+            },
+            Repository = new ComponentRepositoryEntry { IsOfficial = true, Url = "https://example.com/registry.json" }
+        };
+
+        Assert.Equal("Custom Vendor", entry.Author);
+        Assert.Equal("https://example.com/custom/deno", entry.RepositoryUrl);
+        Assert.Equal("BSD-3-Clause", entry.License);
+    }
+
+    [Fact]
+    public void Attribution_Resolve_ReturnsEmptyForUnknownComponent()
+    {
+        var info = ComponentAttribution.Resolve("unknown-component", "Unknown Component");
+        Assert.Equal(string.Empty, info.Author);
+        Assert.Equal(string.Empty, info.Repository);
+        Assert.Equal(string.Empty, info.License);
+    }
+
     // ---------------- 外部链接安全策略 ----------------
 
     [Theory]

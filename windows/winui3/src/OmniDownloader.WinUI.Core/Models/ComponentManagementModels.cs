@@ -466,11 +466,14 @@ public sealed class ComponentMarketplaceEntry
     public bool IsOfficial => Repository.IsOfficial;
     public long SizeBytes => Item.SizeBytes;
 
-    public string Author => Item.Author;
-    public string AuthorUrl => Item.AuthorUrl;
-    public string RepositoryUrl => Item.RepositoryUrl;
-    public string HomepageUrl => Item.HomepageUrl;
-    public string License => Item.License;
+    /// <summary>远端仓库条目常只带名称/版本/校验值，缺归属时回退到内置已知开源元数据。</summary>
+    private ComponentAttributionInfo Attribution => ComponentAttribution.Resolve(Id, Name);
+
+    public string Author => !string.IsNullOrWhiteSpace(Item.Author) ? Item.Author : Attribution.Author;
+    public string AuthorUrl => !string.IsNullOrWhiteSpace(Item.AuthorUrl) ? Item.AuthorUrl : Attribution.Homepage;
+    public string RepositoryUrl => !string.IsNullOrWhiteSpace(Item.RepositoryUrl) ? Item.RepositoryUrl : Attribution.Repository;
+    public string HomepageUrl => !string.IsNullOrWhiteSpace(Item.HomepageUrl) ? Item.HomepageUrl : Attribution.Homepage;
+    public string License => !string.IsNullOrWhiteSpace(Item.License) ? Item.License : Attribution.License;
     public string SourceRepoUrl => Repository.Url;
     public string StatusNote => Item.StatusNote;
     public string DisplayAuthor => string.IsNullOrWhiteSpace(Author) ? string.Empty : Author.Trim();
@@ -486,6 +489,8 @@ public sealed class ComponentMarketplaceEntry
         !string.IsNullOrWhiteSpace(HomepageUrl) ||
         !string.IsNullOrWhiteSpace(AuthorUrl) ||
         (!IsOfficial && !string.IsNullOrWhiteSpace(SourceRepoUrl));
+
+    public bool HasLicense => !string.IsNullOrWhiteSpace(License);
 }
 
 /// <summary>
@@ -579,7 +584,33 @@ public static class ComponentAttribution
 
     public const string WebView2Author = "Microsoft";
     public const string WebView2Homepage = "https://developer.microsoft.com/microsoft-edge/webview2/";
+
+    /// <summary>
+    /// 按组件 id / 名称推断开源归属：远端仓库清单缺元数据时，详情页仍能展示作者、协议与仓库地址。
+    /// 只覆盖可确认的上游项目，未知组件返回空归属（界面按“未提供”处理）。
+    /// </summary>
+    public static ComponentAttributionInfo Resolve(string? id, string? name)
+    {
+        var key = (id ?? string.Empty).Trim().ToLowerInvariant();
+        var label = (name ?? string.Empty).ToLowerInvariant();
+        if (key.Contains("deno") || label.Contains("deno"))
+            return new(DenoAuthor, DenoRepo, DenoHomepage, DenoLicense);
+        if (key.Contains("ffprobe") || label.Contains("ffprobe"))
+            return new(FfmpegAuthor, FfmpegRepo, FfmpegHomepage, FfmpegLicense);
+        if (key.Contains("ffmpeg") || label.Contains("ffmpeg"))
+            return new(FfmpegAuthor, FfmpegRepo, FfmpegHomepage, FfmpegLicense);
+        if (key.Contains("ejs") || label.Contains("ejs"))
+            return new(YtDlpAuthor, EjsRepo, EjsRepo, YtDlpLicense);
+        if (key.Contains("yt-dlp") || key.Contains("ytdlp") || label.Contains("yt-dlp"))
+            return new(YtDlpAuthor, YtDlpRepo, YtDlpRepo, YtDlpLicense);
+        if (key.Contains("webview2") || label.Contains("webview2"))
+            return new(WebView2Author, WebView2Homepage, WebView2Homepage, string.Empty);
+        return new(string.Empty, string.Empty, string.Empty, string.Empty);
+    }
 }
+
+/// <summary>一次归属查询结果：作者/仓库/主页/协议，任意字段可能为空。</summary>
+public readonly record struct ComponentAttributionInfo(string Author, string Repository, string Homepage, string License);
 
 /// <summary>
 /// 组件目录构建器：将引擎探测状态与本地持久化偏好合成为可扩展的组件清单
