@@ -2055,7 +2055,8 @@ public static class OmniDomainLogic
     {
         if (isMultiSelectMode)
         {
-            return canCopyOrDrag ? TaskCardClickAction.ToggleMultiSelect : TaskCardClickAction.None;
+            // 多选与「复制文件」组件解耦：任何状态的任务（失败 / 取消 / 下载中）都应能勾选以便批量删除记录。
+            return TaskCardClickAction.ToggleMultiSelect;
         }
 
         return zone switch

@@ -124,7 +124,8 @@ public sealed partial class TaskGroupViewModel : ObservableObject
         }
     }
 
-    public bool IsMultiSelectCheckVisible => ShowMultiSelectCheck && CanCopyOrDrag;
+    /// <summary>多选勾选框可见性：与「复制文件」组件解耦，任何状态的任务都可被勾选。</summary>
+    public bool IsMultiSelectCheckVisible => ShowMultiSelectCheck;
 
     public IReadOnlyList<DownloadTask> GetCompletedLocalTasks() => IsSingle
         ? (Primary.Status == "COMPLETED" ? new[] { Primary } : Array.Empty<DownloadTask>())
@@ -574,6 +575,15 @@ public sealed partial class TasksViewModel : ObservableObject
     public bool HasCompletedTasks => CompletedCount > 0;
     public int SelectedGroupCount => VisibleEntries.Count(v => v.IsSelectedForCopy);
     public bool HasSelectedFiles => SelectedGroupCount > 0;
+
+    /// <summary>「复制所选文件 / 路径」只在选中项含已完成任务且复制文件组件启用时可用。</summary>
+    public bool CanCopySelectedFiles => TaskSelectionPolicy.CanCopySelected(
+        HasSelectedFiles,
+        IsCopyFileComponentEnabled,
+        VisibleEntries.Any(v => v.IsSelectedForCopy && v.CanCopyOrDrag));
+
+    /// <summary>「删除记录 / 删除记录和文件」只要求选中数大于 0，与复制文件组件无关。</summary>
+    public bool CanDeleteSelectedRecords => TaskSelectionPolicy.CanDeleteSelected(SelectedGroupCount);
     public string SelectedCountText => _services.Loc.T("已选 %d 项", SelectedGroupCount);
 
     private readonly BulkObservableCollection<TaskGroupViewModel> _visibleEntries = new();
@@ -617,16 +627,14 @@ public sealed partial class TasksViewModel : ObservableObject
     public void SyncCopyFileComponentState()
     {
         var enabled = IsCopyFileComponentEnabled;
-        if (!enabled && IsMultiSelectMode)
-        {
-            IsMultiSelectMode = false;
-        }
+        // 关闭复制文件组件不再强制退出多选：删除记录与复制文件是两条独立的能力。
 
         // New/reused cards get the live state in RebuildVisible; cached page reentry needs no replay.
         if (_lastSyncedCopyFileComponentEnabled == enabled) return;
         _lastSyncedCopyFileComponentEnabled = enabled;
 
         OnPropertyChanged(nameof(IsCopyFileComponentEnabled));
+        OnPropertyChanged(nameof(CanCopySelectedFiles));
         OnPropertyChanged(nameof(CanShowMultiSelectToggle));
         foreach (var entry in VisibleEntries)
         {
@@ -734,7 +742,7 @@ public sealed partial class TasksViewModel : ObservableObject
         var grouped = OmniDomainLogic.FilterAndGroupTasks(_rawTasks, FilterMode);
         // 组件开关与多选状态在整表遍历前只取一次，避免每张卡重复查询本地状态。
         var copyFileEnabled = IsCopyFileComponentEnabled;
-        var showChecks = IsMultiSelectMode && copyFileEnabled;
+        var showChecks = IsMultiSelectMode;
         var target = new List<TaskGroupViewModel>(grouped.Count);
         var reused = 0;
         for (var i = 0; i < grouped.Count; i++)
@@ -752,7 +760,7 @@ public sealed partial class TasksViewModel : ObservableObject
                 vm = new TaskGroupViewModel(entry, expanded, copyFileEnabled);
             }
             vm.ShowMultiSelectCheck = showChecks;
-            vm.IsSelectedForCopy = showChecks && vm.CanCopyOrDrag && _selectedGroupKeys.Contains(entry.Key);
+            vm.IsSelectedForCopy = showChecks && _selectedGroupKeys.Contains(entry.Key);
             target.Add(vm);
         }
 
@@ -828,13 +836,15 @@ public sealed partial class TasksViewModel : ObservableObject
     {
         OnPropertyChanged(nameof(SelectedGroupCount));
         OnPropertyChanged(nameof(HasSelectedFiles));
+        OnPropertyChanged(nameof(CanCopySelectedFiles));
+        OnPropertyChanged(nameof(CanDeleteSelectedRecords));
         OnPropertyChanged(nameof(SelectedCountText));
     }
 
     public void UpdateGroupSelection(TaskGroupViewModel? group, bool isSelected)
     {
         if (group is null) return;
-        group.IsSelectedForCopy = isSelected && group.CanCopyOrDrag;
+        group.IsSelectedForCopy = isSelected;
         if (group.IsSelectedForCopy) _selectedGroupKeys.Add(group.Entry.Key);
         else _selectedGroupKeys.Remove(group.Entry.Key);
         NotifyMultiSelectProperties();

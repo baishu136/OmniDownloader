@@ -9,6 +9,7 @@ using Microsoft.UI.Xaml.Hosting;
 using Microsoft.UI.Xaml.Media;
 using OmniDownloader.WinUI.Core.Models;
 using OmniDownloader.WinUI.Core.Services;
+using OmniDownloader.WinUI.Helpers;
 using OmniDownloader.WinUI.Services;
 
 namespace OmniDownloader.WinUI.Controls;
@@ -22,6 +23,11 @@ public sealed class MarketplaceItemVm : INotifyPropertyChanged
     public event PropertyChangedEventHandler? PropertyChanged;
 
     public ComponentMarketplaceEntry Entry { get; set; } = new();
+
+    /// <summary>文案翻译回调（由弹窗注入 <c>LocalizationService.T</c>），保证 4 语言下动作文字一致。</summary>
+    public Func<string, string>? Translator { get; set; }
+
+    private string T(string key) => Translator?.Invoke(key) ?? key;
     public string Name => Entry.Name;
     public string Description => Entry.Description;
     public string RepoName => Entry.RepoName;
@@ -32,12 +38,12 @@ public sealed class MarketplaceItemVm : INotifyPropertyChanged
         : string.Empty;
 
     public bool CanInstall => !_installing && Entry.State is ComponentInstallState.NotInstalled or ComponentInstallState.UpdateAvailable;
-    public string ActionText => _installing ? "下载中…" : Entry.State switch
+    public string ActionText => _installing ? T("下载中…") : Entry.State switch
     {
-        ComponentInstallState.Installed => "已安装",
-        ComponentInstallState.UpdateAvailable => "更新",
-        ComponentInstallState.Unavailable => "暂未发布",
-        _ => "获取"
+        ComponentInstallState.Installed => T("已安装"),
+        ComponentInstallState.UpdateAvailable => T("更新"),
+        ComponentInstallState.Unavailable => T("暂未发布"),
+        _ => T("获取")
     };
     public Style ActionStyle => Entry.State is ComponentInstallState.Installed or ComponentInstallState.Unavailable
         ? (Style)Application.Current.Resources["OmniSubtleTextButtonStyle"]
@@ -76,8 +82,13 @@ public sealed class MarketplaceItemVm : INotifyPropertyChanged
 public sealed partial class ComponentMarketplaceDialog : ContentDialog
 {
     private readonly AppServices _services;
-    private readonly ComponentRegistryService _registry = new();
+    private readonly ComponentRegistryService _registry;
     private readonly List<(ComponentRepositoryEntry Repository, ComponentRegistryDocument Document)> _sources = new();
+    private readonly object _loadGate = new();
+    private CancellationTokenSource? _loadCts;
+    private int _loadVersion;
+    private int _skeletonVersion;
+    private bool _skeletonVisible;
     private string _selectedRepoId = "all";
     private string _selectedCategory = "all";
     private string _keyword = string.Empty;
@@ -89,6 +100,8 @@ public sealed partial class ComponentMarketplaceDialog : ContentDialog
     public ComponentMarketplaceDialog(AppServices services)
     {
         _services = services;
+        // 复用应用级单例：10 分钟内存缓存跨次打开生效，且不会每次新建 HttpClient。
+        _registry = services.Components;
         InitializeComponent();
         Loaded += OnLoaded;
     }
@@ -114,6 +127,9 @@ public sealed partial class ComponentMarketplaceDialog : ContentDialog
     /// <summary>骨架屏显隐 + 真实卡片柔和交叉淡入（GPU Opacity，约 200ms）。</summary>
     private async void ShowSkeleton(bool show)
     {
+        // 版本号防止「显示→隐藏→显示」快速切换时，过期的延时回调把骨架屏误关。
+        var version = Interlocked.Increment(ref _skeletonVersion);
+        _skeletonVisible = show;
         try
         {
             SkeletonLayer.Visibility = Visibility.Visible;
@@ -150,7 +166,10 @@ public sealed partial class ComponentMarketplaceDialog : ContentDialog
             fadeIn.StopBehavior = AnimationStopBehavior.SetToFinalValue;
             list.StartAnimation("Opacity", fadeIn);
             await Task.Delay(210);
-            if (!show) SkeletonLayer.Visibility = Visibility.Collapsed;
+            if (version == Volatile.Read(ref _skeletonVersion) && !_skeletonVisible)
+            {
+                SkeletonLayer.Visibility = Visibility.Collapsed;
+            }
         }
         catch { SkeletonLayer.Visibility = show ? Visibility.Visible : Visibility.Collapsed; }
     }
@@ -160,22 +179,56 @@ public sealed partial class ComponentMarketplaceDialog : ContentDialog
     private IReadOnlyList<ComponentRepositoryEntry> EnabledRepositories =>
         _services.LocalState.Current.ComponentRepositories.Where(r => r.Enabled || r.IsOfficial).ToList();
 
+    /// <summary>
+    /// 拉取所有已启用仓库并整体替换数据源。新请求会取消旧请求，且只有最新版本可写回
+    /// <see cref="_sources"/> 并刷新 UI，避免快速切仓库时旧结果覆盖新结果。
+    /// </summary>
     private async Task ReloadAsync(bool forceRefresh)
     {
-        _sources.Clear();
-        foreach (var repo in EnabledRepositories)
+        var version = Interlocked.Increment(ref _loadVersion);
+        var cts = new CancellationTokenSource();
+        CancellationTokenSource? superseded;
+        lock (_loadGate)
         {
-            try
-            {
-                var doc = await _registry.FetchRegistryAsync(repo, forceRefresh);
-                _sources.Add((repo, doc));
-            }
-            catch
-            {
-                // 单个仓库不可用不影响其它仓库展示
-            }
+            superseded = _loadCts;
+            _loadCts = cts;
         }
-        ApplyFilter();
+        try { superseded?.Cancel(); } catch { }
+
+        var sources = new List<(ComponentRepositoryEntry Repository, ComponentRegistryDocument Document)>();
+        try
+        {
+            foreach (var repo in EnabledRepositories)
+            {
+                try
+                {
+                    var doc = await _registry.FetchRegistryAsync(repo, forceRefresh, cts.Token);
+                    sources.Add((repo, doc));
+                }
+                catch (OperationCanceledException)
+                {
+                    return;
+                }
+                catch
+                {
+                    // 单个仓库不可用不影响其它仓库展示
+                }
+                if (version != Volatile.Read(ref _loadVersion)) return;
+            }
+
+            if (version != Volatile.Read(ref _loadVersion)) return;
+            _sources.Clear();
+            _sources.AddRange(sources);
+            ApplyFilter();
+        }
+        finally
+        {
+            lock (_loadGate)
+            {
+                if (ReferenceEquals(_loadCts, cts)) _loadCts = null;
+            }
+            cts.Dispose();
+        }
     }
 
     private void ApplyFilter()
@@ -185,7 +238,7 @@ public sealed partial class ComponentMarketplaceDialog : ContentDialog
         foreach (var entry in results)
         {
             if (!MatchesCategory(entry.Item.Kind)) continue;
-            Items.Add(new MarketplaceItemVm { Entry = entry });
+            Items.Add(new MarketplaceItemVm { Entry = entry, Translator = key => _services.Loc.T(key) });
         }
         UpdateEmptyHint();
     }
@@ -217,6 +270,7 @@ public sealed partial class ComponentMarketplaceDialog : ContentDialog
     private void RepoSwitchBtn_Click(object sender, RoutedEventArgs e)
     {
         var flyout = new MenuFlyout { ShouldConstrainToRootBounds = true };
+        NativeShellHelper.ConfigureFlyout(flyout);
         var all = new MenuFlyoutItem { Text = _services.Loc.T("全部仓库"), IsEnabled = _selectedRepoId != "all" };
         all.Click += (_, _) => { _selectedRepoId = "all"; OnRepoChanged(); };
         flyout.Items.Add(all);
@@ -239,6 +293,12 @@ public sealed partial class ComponentMarketplaceDialog : ContentDialog
         var repo = EnabledRepositories.FirstOrDefault(r => string.Equals(r.Id, _selectedRepoId, StringComparison.OrdinalIgnoreCase));
         ShopNameText.Text = repo?.Name ?? "Components";
         RebuildRepoTabs();
+        // 已加载过全部仓库时只在内存中重筛，不再为每次切换重拉一遍网络。
+        if (_sources.Count > 0)
+        {
+            ApplyFilter();
+            return;
+        }
         _ = ReloadWithSkeletonAsync();
     }
 
@@ -293,6 +353,7 @@ public sealed partial class ComponentMarketplaceDialog : ContentDialog
     private void CategoryBtn_Click(object sender, RoutedEventArgs e)
     {
         var flyout = new MenuFlyout { ShouldConstrainToRootBounds = true };
+        NativeShellHelper.ConfigureFlyout(flyout);
         foreach (var (key, label) in new[]
         {
             ("all", _services.Loc.T("全部")),
@@ -312,9 +373,10 @@ public sealed partial class ComponentMarketplaceDialog : ContentDialog
         flyout.ShowAt(CategoryBtn);
     }
 
-    private async void MoreBtn_Click(object sender, RoutedEventArgs e)
+    private void MoreBtn_Click(object sender, RoutedEventArgs e)
     {
         var flyout = new MenuFlyout { ShouldConstrainToRootBounds = true };
+        NativeShellHelper.ConfigureFlyout(flyout);
         var manage = new MenuFlyoutItem { Text = _services.Loc.T("管理与添加组件仓库") };
         manage.Click += async (_, _) => { RebuildRepoList(); await SwitchViewAsync(toManage: true); };
         var refresh = new MenuFlyoutItem { Text = _services.Loc.T("刷新") };

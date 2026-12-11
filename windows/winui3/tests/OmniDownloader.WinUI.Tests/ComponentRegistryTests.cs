@@ -270,6 +270,163 @@ public sealed class ComponentRegistryTests
         Urls = { "https://example.com/component.zip" }
     };
 
+    // ---------------- 安装路径安全（P0：路径穿越 / ZIP 目录项） ----------------
+
+    [Fact]
+    public void ResolveContainedPath_RejectsParentTraversal()
+    {
+        var root = CreateTempDir();
+        try
+        {
+            Assert.Throws<InvalidDataException>(() => ComponentRegistryService.ResolveContainedPath(root, "../evil.exe"));
+            Assert.Throws<InvalidDataException>(() => ComponentRegistryService.ResolveContainedPath(root, @"..\..\evil.exe"));
+            Assert.Throws<InvalidDataException>(() => ComponentRegistryService.ResolveContainedPath(root, "sub/../../../evil.exe"));
+        }
+        finally
+        {
+            try { Directory.Delete(root, true); } catch { }
+        }
+    }
+
+    [Fact]
+    public void ResolveContainedPath_RejectsAbsolutePaths()
+    {
+        var root = CreateTempDir();
+        try
+        {
+            var outside = Path.Combine(Path.GetTempPath(), "omni-evil-" + Guid.NewGuid().ToString("N") + ".exe");
+            Assert.Throws<InvalidDataException>(() => ComponentRegistryService.ResolveContainedPath(root, outside));
+            Assert.Throws<InvalidDataException>(() => ComponentRegistryService.ResolveContainedPath(root, @"C:\Windows\System32\evil.exe"));
+            Assert.Throws<InvalidDataException>(() => ComponentRegistryService.ResolveContainedPath(root, "C:/Windows/System32/evil.exe"));
+        }
+        finally
+        {
+            try { Directory.Delete(root, true); } catch { }
+        }
+    }
+
+    [Fact]
+    public void ResolveContainedPath_AllowsNestedRelativePathsInsideRoot()
+    {
+        var root = CreateTempDir();
+        try
+        {
+            var resolved = ComponentRegistryService.ResolveContainedPath(root, "bin/tool.exe");
+            Assert.StartsWith(Path.GetFullPath(root), resolved, StringComparison.OrdinalIgnoreCase);
+            Assert.EndsWith("tool.exe", resolved, StringComparison.OrdinalIgnoreCase);
+            Assert.Equal(Path.Combine(Path.GetFullPath(root), "bin", "tool.exe"), resolved);
+        }
+        finally
+        {
+            try { Directory.Delete(root, true); } catch { }
+        }
+    }
+
+    [Theory]
+    [InlineData("..", true)]
+    [InlineData(".", true)]
+    [InlineData("a..b", true)]
+    [InlineData("1.0.0.", true)]
+    [InlineData("  ..  ", true)]
+    [InlineData("", true)]
+    [InlineData("   ", true)]
+    [InlineData("1.7.65", false)]
+    [InlineData("ffmpeg-core", false)]
+    public void IsUnsafeSegment_RejectsTraversalAndDottedNames(string segment, bool expectedUnsafe)
+        => Assert.Equal(expectedUnsafe, ComponentRegistryService.IsUnsafeSegment(segment));
+
+    [Fact]
+    public void ResolveInstallRoot_DoesNotEscapeComponentsRoot()
+    {
+        var root = CreateTempDir();
+        try
+        {
+            var service = new ComponentRegistryService(componentsRoot: root);
+            var resolved = Path.GetFullPath(service.ResolveInstallRoot("..", ".."));
+            var rootFull = Path.GetFullPath(root) + Path.DirectorySeparatorChar;
+            Assert.StartsWith(rootFull, resolved, StringComparison.OrdinalIgnoreCase);
+            Assert.Contains("component", resolved, StringComparison.OrdinalIgnoreCase);
+        }
+        finally
+        {
+            try { Directory.Delete(root, true); } catch { }
+        }
+    }
+
+    [Fact]
+    public void IsDirectoryEntry_TreatsBackslashEntriesAsDirectories()
+    {
+        using var buffer = new MemoryStream();
+        using (var archive = new ZipArchive(buffer, ZipArchiveMode.Create, leaveOpen: true))
+        {
+            archive.CreateEntry("sub/");
+            archive.CreateEntry("sub\\");
+            archive.CreateEntry("sub/tool.txt");
+            archive.CreateEntry(@"sub\tool.txt");
+        }
+
+        buffer.Position = 0;
+        using var reopened = new ZipArchive(buffer, ZipArchiveMode.Read);
+        var byName = reopened.Entries.ToDictionary(entry => entry.FullName, StringComparer.Ordinal);
+        Assert.True(ComponentRegistryService.IsDirectoryEntry(byName["sub/"]));
+        Assert.True(ComponentRegistryService.IsDirectoryEntry(byName["sub\\"]));
+        Assert.False(ComponentRegistryService.IsDirectoryEntry(byName["sub/tool.txt"]));
+        Assert.False(ComponentRegistryService.IsDirectoryEntry(byName[@"sub\tool.txt"]));
+    }
+
+    [Fact]
+    public async Task ImportLocalPackageAsync_ExtractsBackslashDirectoryEntriesWithoutError()
+    {
+        var root = CreateTempDir();
+        try
+        {
+            var source = Path.Combine(root, "pkg.zip");
+            using (var stream = File.Create(source))
+            using (var archive = new ZipArchive(stream, ZipArchiveMode.Create))
+            {
+                archive.CreateEntry("sub\\");
+                var file = archive.CreateEntry(@"sub\tool.txt");
+                using var writer = new StreamWriter(file.Open());
+                writer.Write("ok");
+            }
+
+            var service = new ComponentRegistryService(componentsRoot: Path.Combine(root, "components"));
+            var (dir, entry) = await service.ImportLocalPackageAsync(source, "demo");
+
+            Assert.True(File.Exists(Path.Combine(dir, "sub", "tool.txt")));
+            Assert.True(File.Exists(entry));
+        }
+        finally
+        {
+            try { Directory.Delete(root, true); } catch { }
+        }
+    }
+
+    [Fact]
+    public async Task ImportLocalPackageAsync_RejectsEscapingZipEntries()
+    {
+        var root = CreateTempDir();
+        try
+        {
+            var source = Path.Combine(root, "evil.zip");
+            using (var stream = File.Create(source))
+            using (var archive = new ZipArchive(stream, ZipArchiveMode.Create))
+            {
+                var file = archive.CreateEntry("../evil.txt");
+                using var writer = new StreamWriter(file.Open());
+                writer.Write("pwned");
+            }
+
+            var service = new ComponentRegistryService(componentsRoot: Path.Combine(root, "components"));
+            await Assert.ThrowsAsync<InvalidDataException>(() => service.ImportLocalPackageAsync(source, "demo"));
+            Assert.False(File.Exists(Path.Combine(root, "evil.txt")));
+        }
+        finally
+        {
+            try { Directory.Delete(root, true); } catch { }
+        }
+    }
+
     private static (byte[] Bytes, string Sha256) BuildZip(params (string Name, string Content)[] files)
     {
         using var buffer = new MemoryStream();

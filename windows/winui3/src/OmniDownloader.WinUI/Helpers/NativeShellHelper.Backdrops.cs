@@ -591,8 +591,21 @@ public static partial class NativeShellHelper
             states = BackdropTransitionStates.Select(w => w.TryGetTarget(out var state) ? state : null).OfType<BackdropTransition>().ToArray();
         }
         foreach (var state in states)
-            if (state.Window.DispatcherQueue.HasThreadAccess) action(state);
-            else state.Window.DispatcherQueue.TryEnqueue(() => action(state));
+        {
+            // 列表里可能存在已销毁的窗口：单个窗口的 COMException 不得中断其余窗口的材质刷新。
+            try
+            {
+                var queue = state.Window.DispatcherQueue;
+                if (queue.HasThreadAccess) action(state);
+                else queue.TryEnqueue(() =>
+                {
+                    try { action(state); } catch { }
+                });
+            }
+            catch
+            {
+            }
+        }
     }
 
     public static void ApplyThemeAndTitleBarColors(Window window, string themePreference, bool pureBlackDark,
@@ -693,7 +706,7 @@ public static partial class NativeShellHelper
             var visibilityChanged = _lastObservedVisible != visible;
             _lastObservedVisible = visible;
             // 最小化/隐藏到托盘 / 恢复：录屏检测按需启停，避免不可见窗口持续轮询。
-            ScreenCaptureMonitor.ReevaluateScheduling();
+            ScreenCaptureMonitor.UpdateVisibility(Window, visible);
             UpdateActivity();
             // 仅在真实可见性/最小化切换时重建或完成过渡，最大化/还原尺寸切换不应触发整套主题与材质重建
             if (!visibilityChanged && _runtime.Activity != WindowMaterialState.WindowActivity.Suspended) return;

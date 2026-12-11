@@ -361,19 +361,15 @@ public sealed class ComponentRegistryService
     private static async Task<string?> ExtractAsync(string tempPath, string url, ComponentRegistryItem item, string targetRoot, CancellationToken ct)
     {
         var extension = Path.GetExtension(new Uri(url).AbsolutePath).ToLowerInvariant();
+        var targetFull = EnsureTrailingSeparator(Path.GetFullPath(targetRoot));
         if (extension is ".zip" or ".whl")
         {
             using var archive = System.IO.Compression.ZipFile.OpenRead(tempPath);
-            var targetFull = Path.GetFullPath(targetRoot) + Path.DirectorySeparatorChar;
             foreach (var entry in archive.Entries)
             {
                 ct.ThrowIfCancellationRequested();
-                var dest = Path.GetFullPath(Path.Combine(targetRoot, entry.FullName));
-                if (!dest.StartsWith(targetFull, StringComparison.OrdinalIgnoreCase))
-                {
-                    throw new InvalidDataException("压缩包包含越界路径：" + entry.FullName);
-                }
-                if (entry.FullName.EndsWith('/')) continue;
+                if (IsDirectoryEntry(entry)) continue;
+                var dest = ResolveContainedPath(targetFull, entry.FullName);
                 Directory.CreateDirectory(Path.GetDirectoryName(dest)!);
                 entry.ExtractToFile(dest, overwrite: true);
             }
@@ -384,14 +380,15 @@ public sealed class ComponentRegistryService
             var fileName = string.IsNullOrWhiteSpace(item.EntryPoint)
                 ? Path.GetFileName(new Uri(url).AbsolutePath)
                 : item.EntryPoint.Replace('/', Path.DirectorySeparatorChar);
-            var dest = Path.Combine(targetRoot, fileName);
+            // registry.json 可能被投毒：entryPoint 为 "../../evil.exe" 或 "C:\\..." 时不得逃逸安装目录。
+            var dest = ResolveContainedPath(targetFull, fileName);
             Directory.CreateDirectory(Path.GetDirectoryName(dest)!);
             if (File.Exists(dest)) File.Delete(dest);
             File.Move(tempPath, dest, overwrite: true);
             if (string.IsNullOrWhiteSpace(item.EntryPoint)) return dest;
         }
 
-        var entryPath = Path.Combine(targetRoot, (item.EntryPoint ?? string.Empty).Replace('/', Path.DirectorySeparatorChar));
+        var entryPath = ResolveContainedPath(targetFull, item.EntryPoint ?? string.Empty);
         return string.IsNullOrWhiteSpace(item.EntryPoint) || File.Exists(entryPath) ? entryPath : null;
     }
 
@@ -407,16 +404,12 @@ public sealed class ComponentRegistryService
         if (string.Equals(Path.GetExtension(source), ".zip", StringComparison.OrdinalIgnoreCase))
         {
             using var archive = System.IO.Compression.ZipFile.OpenRead(source);
-            var targetFull = Path.GetFullPath(target) + Path.DirectorySeparatorChar;
+            var targetFull = EnsureTrailingSeparator(Path.GetFullPath(target));
             foreach (var entry in archive.Entries)
             {
                 ct.ThrowIfCancellationRequested();
-                var dest = Path.GetFullPath(Path.Combine(target, entry.FullName));
-                if (!dest.StartsWith(targetFull, StringComparison.OrdinalIgnoreCase))
-                {
-                    throw new InvalidDataException("压缩包包含越界路径：" + entry.FullName);
-                }
-                if (entry.FullName.EndsWith('/')) continue;
+                if (IsDirectoryEntry(entry)) continue;
+                var dest = ResolveContainedPath(targetFull, entry.FullName);
                 Directory.CreateDirectory(Path.GetDirectoryName(dest)!);
                 entry.ExtractToFile(dest, overwrite: true);
             }
@@ -448,8 +441,51 @@ public sealed class ComponentRegistryService
     {
         var invalid = Path.GetInvalidFileNameChars();
         var clean = new string((value ?? string.Empty).Select(c => invalid.Contains(c) ? '_' : c).ToArray()).Trim();
-        return string.IsNullOrWhiteSpace(clean) ? "component" : clean;
+        // "." / ".." / 含连续 ".." / 以 "." 结尾 的段名一律回退，避免 ResolveInstallRoot("..", "..") 逃逸组件根目录。
+        return IsUnsafeSegment(clean) ? "component" : clean;
     }
+
+    /// <summary>判断单个路径段是否可用于拼接目录（阻止相对回溯与以点结尾的异常段名）。</summary>
+    internal static bool IsUnsafeSegment(string? segment)
+    {
+        if (string.IsNullOrWhiteSpace(segment)) return true;
+        var value = segment.Trim();
+        if (value is "." or "..") return true;
+        if (value.Contains("..", StringComparison.Ordinal)) return true;
+        return value.EndsWith('.');
+    }
+
+    /// <summary>把包内相对路径解析为 rootFull 内的绝对路径，越界立即抛 InvalidDataException。</summary>
+    internal static string ResolveContainedPath(string rootFull, string? relative)
+    {
+        var root = EnsureTrailingSeparator(Path.GetFullPath(rootFull));
+        var candidate = (relative ?? string.Empty).Replace('\\', Path.DirectorySeparatorChar).Replace('/', Path.DirectorySeparatorChar);
+        string full;
+        try
+        {
+            full = Path.GetFullPath(Path.Combine(root, candidate));
+        }
+        catch (Exception error)
+        {
+            throw new InvalidDataException("压缩包包含非法路径：" + relative, error);
+        }
+
+        if (!full.StartsWith(root, StringComparison.OrdinalIgnoreCase))
+        {
+            throw new InvalidDataException("压缩包包含越界路径：" + relative);
+        }
+
+        return full;
+    }
+
+    /// <summary>ZIP 目录项判定：兼容 Windows 压缩工具生成的反斜杠结尾目录项。</summary>
+    internal static bool IsDirectoryEntry(System.IO.Compression.ZipArchiveEntry entry) =>
+        string.IsNullOrEmpty(entry.Name)
+        || entry.FullName.EndsWith('/')
+        || entry.FullName.EndsWith('\\');
+
+    private static string EnsureTrailingSeparator(string path) =>
+        path.EndsWith(Path.DirectorySeparatorChar) ? path : path + Path.DirectorySeparatorChar;
 
     private static void TryDelete(string path)
     {

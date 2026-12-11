@@ -7,7 +7,13 @@
     locui:Localized.CloseButtonText="关闭"
     DefaultButton="Close">
 
-    <Grid Width="720" Height="560">
+    <ContentDialog.Resources>
+        <!-- 双列卡片 + 顶部工具条需要更宽的对话框，否则关闭按钮与右侧卡片列会被裁切。 -->
+        <x:Double x:Key="ContentDialogMaxWidth">820</x:Double>
+        <x:Double x:Key="ContentDialogMaxHeight">680</x:Double>
+    </ContentDialog.Resources>
+
+    <Grid MinWidth="660" MaxWidth="760" Height="560" HorizontalAlignment="Stretch">
         <!-- 浏览视图 -->
         <Grid x:Name="BrowseView">
             <Grid.RowDefinitions>
@@ -80,11 +86,12 @@
                               Opacity="1">
                     <ItemsRepeater x:Name="ComponentList" ItemsSource="{x:Bind Items, Mode=OneWay}">
                         <ItemsRepeater.Layout>
-                            <UniformGridLayout MinItemWidth="300" MinColumnSpacing="10" MinRowSpacing="10" ItemsStretch="Fill" />
+                            <UniformGridLayout MinItemWidth="290" MinColumnSpacing="10" MinRowSpacing="10" ItemsStretch="Fill" />
                         </ItemsRepeater.Layout>
                         <ItemsRepeater.ItemTemplate>
                             <DataTemplate x:DataType="controls:MarketplaceItemVm">
-                                <Border Padding="14,12" CornerRadius="8"
+                                <!-- UniformGridLayout 以首张卡片高度统一定尺寸：固定最小高度避免 2 行描述卡片被裁切 -->
+                                <Border Padding="14,12" MinHeight="124" CornerRadius="8"
                                         Background="{ThemeResource OmniCardInnerSurfaceBrush}"
                                         BorderBrush="{ThemeResource OmniCardInnerBorderBrush}"
                                         BorderThickness="1">
@@ -114,7 +121,7 @@
                                                         <TextBlock Text="{x:Bind RepoName, Mode=OneWay}" Style="{StaticResource CaptionTextBlockStyle}" />
                                                     </Border>
                                                 </controls:WrapPanel>
-                                                <TextBlock Text="{x:Bind Description, Mode=OneWay}" MaxLines="2" TextTrimming="CharacterEllipsis"
+                                                <TextBlock Text="{x:Bind Description, Mode=OneWay}" MaxLines="2" MinHeight="34" TextTrimming="CharacterEllipsis"
                                                            Style="{StaticResource CaptionTextBlockStyle}"
                                                            Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                                             </StackPanel>
@@ -145,7 +152,7 @@
                 <Grid x:Name="SkeletonLayer" Visibility="Collapsed">
                     <ItemsRepeater x:Name="SkeletonList" IsHitTestVisible="False">
                         <ItemsRepeater.Layout>
-                            <UniformGridLayout MinItemWidth="300" MinColumnSpacing="10" MinRowSpacing="10" ItemsStretch="Fill" />
+                            <UniformGridLayout MinItemWidth="290" MinColumnSpacing="10" MinRowSpacing="10" ItemsStretch="Fill" />
                         </ItemsRepeater.Layout>
                         <ItemsRepeater.ItemTemplate>
                             <DataTemplate>

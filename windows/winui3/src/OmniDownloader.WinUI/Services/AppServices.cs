@@ -107,6 +107,8 @@ public sealed class AppServices : IDisposable
     }
 
     public LocalStateService LocalState { get; }
+    /// <summary>组件仓库服务单例：跨次打开商店复用 10 分钟内存缓存，且只持有一个 HttpClient。</summary>
+    public ComponentRegistryService Components { get; }
     public OmniApiClient ApiClient { get; }
     public BackendProcessManager BackendManager { get; }
     public DialogService Dialogs { get; }
@@ -118,6 +120,7 @@ public sealed class AppServices : IDisposable
     private AppServices()
     {
         LocalState = new LocalStateService();
+        Components = new ComponentRegistryService();
         Loc.SetLanguage(LocalState.Current.Language);
 
         var envBaseUrl = Environment.GetEnvironmentVariable("OMNI_API_BASE_URL");

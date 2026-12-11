@@ -44,25 +44,24 @@ public sealed partial class TasksPage : Page, ICachedWorkspacePage
     private string _lastFilterReserveSignature = string.Empty;
     private readonly Core.Services.PointerDragScopeGuard _dragScopeGuard = new();
 
+    // 多选模式与复制文件组件解耦：任何状态的任务卡片都可点击切换勾选，因此不再要求 canCopyOrDrag。
     public static bool CanFocusSingleHeader(bool isCompleted, bool showMultiSelectCheck, bool canCopyOrDrag) =>
-        isCompleted || (showMultiSelectCheck && canCopyOrDrag);
+        isCompleted || showMultiSelectCheck;
 
     public static bool CanFocusSingleCover(bool isCompleted, bool isFailedOrCancelled, bool showMultiSelectCheck, bool canCopyOrDrag) =>
-        isCompleted || isFailedOrCancelled || (showMultiSelectCheck && canCopyOrDrag);
+        isCompleted || isFailedOrCancelled || showMultiSelectCheck;
 
     public static Visibility BoolToInverseVis(bool value) => value ? Visibility.Collapsed : Visibility.Visible;
 
     public static string? SingleHeaderToolTip(bool isCompleted, bool showMultiSelectCheck, bool canCopyOrDrag)
     {
-        if (showMultiSelectCheck)
-            return canCopyOrDrag ? AppServices.Current.Loc.T("复制文件") : null;
+        if (showMultiSelectCheck) return AppServices.Current.Loc.T("点击勾选或取消勾选");
         return isCompleted ? AppServices.Current.Loc.T("点击打开或查看；右键显示操作菜单") : null;
     }
 
     public static string? SingleCoverToolTip(bool isCompleted, bool isFailedOrCancelled, bool showMultiSelectCheck, bool canCopyOrDrag)
     {
-        if (showMultiSelectCheck)
-            return canCopyOrDrag ? AppServices.Current.Loc.T("复制文件") : null;
+        if (showMultiSelectCheck) return AppServices.Current.Loc.T("点击勾选或取消勾选");
         if (isCompleted) return AppServices.Current.Loc.T("点击打开或查看；右键显示操作菜单");
         if (isFailedOrCancelled) return AppServices.Current.Loc.T("点击封面重试下载");
         return null;
@@ -70,15 +69,13 @@ public sealed partial class TasksPage : Page, ICachedWorkspacePage
 
     public static string? CollectionCoverToolTip(bool collectionHasCompleted, bool showMultiSelectCheck, bool canCopyOrDrag)
     {
-        if (showMultiSelectCheck)
-            return canCopyOrDrag ? AppServices.Current.Loc.T("复制文件") : null;
+        if (showMultiSelectCheck) return AppServices.Current.Loc.T("点击勾选或取消勾选");
         return AppServices.Current.Loc.T(collectionHasCompleted ? "点击播放首个已完成集" : "点击展开或收起分集明细");
     }
 
     public static string? CollectionSummaryToolTip(bool showMultiSelectCheck, bool canCopyOrDrag)
     {
-        if (showMultiSelectCheck)
-            return canCopyOrDrag ? AppServices.Current.Loc.T("复制文件") : null;
+        if (showMultiSelectCheck) return AppServices.Current.Loc.T("点击勾选或取消勾选");
         return AppServices.Current.Loc.T("点击展开或收起分集明细");
     }
 
@@ -357,7 +354,7 @@ public sealed partial class TasksPage : Page, ICachedWorkspacePage
 
     private void TaskFilterBar_SelectionChanged(SelectorBar sender, SelectorBarSelectionChangedEventArgs args)
     {
-        SyncTaskFilterIndicator(animate: true);
+        // 滑块由 Motion.AnimatedSelectorBar 统一驱动，这里只负责切换筛选与列表回流动画。
         if (Vm is not null && sender.SelectedItem is SelectorBarItem item && item.Tag is string mode)
         {
             var beforeY = LinkedMotionCoordinator.CaptureVisibleItemsTopY(TasksRepeater, TasksRepeater);
@@ -369,120 +366,6 @@ public sealed partial class TasksPage : Page, ICachedWorkspacePage
             }
         }
     }
-
-    private void TaskFilterHost_Loaded(object sender, RoutedEventArgs e)
-    {
-        if (TaskFilterBar is null) return;
-        foreach (var filterItem in TaskFilterBar.Items.OfType<SelectorBarItem>())
-        {
-            filterItem.SizeChanged -= TaskFilterItem_SizeChanged;
-            filterItem.SizeChanged += TaskFilterItem_SizeChanged;
-        }
-        HideNativeFilterIndicators();
-        SyncTaskFilterIndicator(animate: false);
-    }
-
-    private void TaskFilterItem_SizeChanged(object sender, SizeChangedEventArgs e)
-    {
-        // 仅窗口缩放或任务计数刷新导致的宽度微调：对齐不播放大幅动画
-        SyncTaskFilterIndicator(animate: false);
-    }
-
-    private void TaskFilterHost_SizeChanged(object sender, SizeChangedEventArgs e)
-    {
-        HideNativeFilterIndicators();
-        SyncTaskFilterIndicator(animate: false);
-    }
-
-    /// <summary>把自定义合成滑块对齐到当前选中分段项（宽度取项宽居中缩进，贴齐项底部）。</summary>
-    private void SyncTaskFilterIndicator(bool animate)
-    {
-        if (TaskFilterBar?.SelectedItem is not SelectorBarItem selected ||
-            TaskFilterIndicatorPill is null ||
-            TaskFilterIndicatorCanvas is null ||
-            selected.ActualWidth < 1)
-        {
-            return;
-        }
-
-        HideNativeFilterIndicators();
-        double originX;
-        try
-        {
-            originX = selected.TransformToVisual(TaskFilterIndicatorCanvas).TransformPoint(new Point(0, 0)).X;
-        }
-        catch
-        {
-            return;
-        }
-
-        // 精致短胶囊：宽度取项目宽度约 36%（16–28 DIP），水平严格居中于选中项
-        var pillWidth = Math.Clamp(selected.ActualWidth * 0.36, 16, 28);
-        var pillX = originX + (selected.ActualWidth - pillWidth) / 2;
-        Motion.SlideHorizontalPill(TaskFilterIndicatorPill, pillX, pillWidth, animate);
-    }
-
-    private readonly HashSet<FrameworkElement> _hiddenNativeIndicators = new();
-
-    /// <summary>把 SelectorBar 原生底部指示条（PART_SelectionVisual）隐去，避免与自定义滑块重叠成双条线。</summary>
-    private void HideNativeFilterIndicators()
-    {
-        if (TaskFilterBar is null) return;
-        foreach (var filterItem in TaskFilterBar.Items.OfType<SelectorBarItem>())
-        {
-            HideNativeIndicatorIn(filterItem, 0);
-        }
-    }
-
-    private void HideNativeIndicatorIn(DependencyObject root, int depth)
-    {
-        if (depth > 6) return;
-        var count = VisualTreeHelper.GetChildrenCount(root);
-        for (var i = 0; i < count; i++)
-        {
-            var child = VisualTreeHelper.GetChild(root, i);
-            if (child is FrameworkElement fe && IsNativeSelectionVisual(fe))
-            {
-                var indicator = fe;
-                // 仅做合成/不透明度压制，不改 Visibility：切换可见性会触发布局并可能与
-                // SelectorBar 的可视状态互相拉扯，存在 LayoutCycle 风险
-                indicator.Opacity = 0;
-                indicator.IsHitTestVisible = false;
-                if (_hiddenNativeIndicators.Add(indicator))
-                {
-                    indicator.RegisterPropertyChangedCallback(UIElement.OpacityProperty, (sender, _) =>
-                    {
-                        if (sender is UIElement element && element.Opacity > 0.01) element.Opacity = 0;
-                    });
-                }
-            }
-            HideNativeIndicatorIn(child, depth + 1);
-        }
-    }
-
-    private static bool IsNativeSelectionVisual(FrameworkElement element)
-    {
-        var name = element.Name ?? string.Empty;
-        if (name.IndexOf("SelectionVisual", StringComparison.OrdinalIgnoreCase) >= 0 ||
-            name.IndexOf("SelectionIndicator", StringComparison.OrdinalIgnoreCase) >= 0 ||
-            name.IndexOf("SelectedPipe", StringComparison.OrdinalIgnoreCase) >= 0 ||
-            name.IndexOf("SelectionPipe", StringComparison.OrdinalIgnoreCase) >= 0)
-        {
-            return true;
-        }
-
-        // 兜底：SelectorBarItem 模板底部用于选中指示的细条（高度 <= 5 的 Rectangle / Border）
-        if (element is Microsoft.UI.Xaml.Shapes.Rectangle or Border &&
-            element.ActualHeight is > 0 and <= 5 &&
-            element.ActualWidth > 0 &&
-            element.VerticalAlignment is VerticalAlignment.Bottom or VerticalAlignment.Stretch)
-        {
-            return true;
-        }
-        return false;
-    }
-
-
 
     private static object ResolveSurfaceSource(object sender, RoutedEventArgs e)
     {

@@ -86,8 +86,13 @@ public static class Localized
         return attached;
     }
 
-    private static DependencyProperty ResolveTextProperty(DependencyObject target) =>
-        target is SelectorBarItem ? SelectorBarItem.TextProperty : TextBlock.TextProperty;
+    private static DependencyProperty ResolveTextProperty(DependencyObject target) => target switch
+    {
+        SelectorBarItem => SelectorBarItem.TextProperty,
+        // MenuFlyoutItem 已自动覆盖子类 ToggleMenuFlyoutItem，避免下拉菜单项文字丢失。
+        MenuFlyoutItem => MenuFlyoutItem.TextProperty,
+        _ => TextBlock.TextProperty
+    };
 
     private static DependencyProperty ResolveHeaderProperty(DependencyObject target) => target switch
     {
@@ -340,6 +345,12 @@ public static class Localized
             {
                 if (string.Equals(sbi.Text, translated, StringComparison.Ordinal)) return false;
                 sbi.Text = translated;
+                return true;
+            }
+            if (target is MenuFlyoutItem mfi && Equals(property, MenuFlyoutItem.TextProperty))
+            {
+                if (string.Equals(mfi.Text, translated, StringComparison.Ordinal)) return false;
+                mfi.Text = translated;
                 return true;
             }
             if (target is OmniSettingsCard osc)

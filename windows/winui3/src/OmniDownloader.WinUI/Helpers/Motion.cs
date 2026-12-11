@@ -1147,12 +1147,21 @@ public static partial class Motion
         private const float PillHeight = 3f;
         private const float PillRadius = 1.5f;
         private const float PillBottomInset = 4f;
+        private const int MaxSuppressDepth = 14;
 
         private readonly SelectorBar _bar;
         private readonly HashSet<FrameworkElement> _hiddenNative = new();
+        private readonly List<(DependencyObject Target, long Token)> _nativeCallbacks = new();
+        private readonly HashSet<SelectorBarItem> _hookedItems = new();
         private ShapeVisual? _visual;
+        private ShapeVisual? _pill;
         private CompositionRoundedRectangleGeometry? _geometry;
         private CompositionSpriteShape? _shape;
+        private CompositionScopedBatch? _batch;
+        private TypedEventHandler<object, CompositionBatchCompletedEventArgs>? _batchHandler;
+        private Vector3 _targetOffset;
+        private float _targetWidth = 18f;
+        private bool _positioned;
         private bool _attached;
         private bool _animating;
 
@@ -1170,6 +1179,8 @@ public static partial class Motion
             _bar.Unloaded += OnUnloaded;
             _bar.SelectionChanged += OnSelectionChanged;
             _bar.SizeChanged += OnSizeChanged;
+            _bar.ActualThemeChanged += OnActualThemeChanged;
+            Motion.PreferencesChanged += OnPreferencesChanged;
             if (_bar.IsLoaded) OnLoaded(_bar, null!);
         }
 
@@ -1181,47 +1192,104 @@ public static partial class Motion
             _bar.Unloaded -= OnUnloaded;
             _bar.SelectionChanged -= OnSelectionChanged;
             _bar.SizeChanged -= OnSizeChanged;
-            try { ElementCompositionPreview.SetElementChildVisual(_bar, null); } catch { }
-            _visual = null;
-            _geometry = null;
-            _shape = null;
+            _bar.ActualThemeChanged -= OnActualThemeChanged;
+            Motion.PreferencesChanged -= OnPreferencesChanged;
+            foreach (var item in _hookedItems) item.SizeChanged -= OnItemSizeChanged;
+            _hookedItems.Clear();
+            DestroyVisual();
+            ClearNativeCallbacks();
+            _hiddenNative.Clear();
         }
 
         private void OnLoaded(object sender, RoutedEventArgs e)
         {
-            BuildVisual();
+            // 缓存页面二次进入时 _visual 已在 Unloaded 销毁，这里按需重建并重新压制原生滑块。
+            EnsureVisual();
+            HookItems();
             SuppressNativePipes();
+            QueueDeferredSuppress();
             Update(animate: false);
         }
 
-        private void OnUnloaded(object sender, RoutedEventArgs e) => Detach();
+        /// <summary>仅销毁合成对象；保留 <c>_bar.Loaded</c> 订阅，缓存页再次进入时自动重建滑块。</summary>
+        private void OnUnloaded(object sender, RoutedEventArgs e)
+        {
+            DestroyVisual();
+            ClearNativeCallbacks();
+            _hiddenNative.Clear();
+            _positioned = false;
+            _animating = false;
+        }
 
         private void OnSelectionChanged(SelectorBar sender, SelectorBarSelectionChangedEventArgs args)
         {
+            HookItems();
             SuppressNativePipes();
+            QueueDeferredSuppress();
             Update(animate: true);
         }
 
         private void OnSizeChanged(object sender, SizeChangedEventArgs e) => Update(animate: false);
 
-        private void BuildVisual()
+        private void OnItemSizeChanged(object sender, SizeChangedEventArgs e)
+        {
+            // 文案宽度变化（如「全部 (25)」数量增减）时无动画重算居中，避免胶囊与文字错位。
+            if (!ReferenceEquals(_bar.SelectedItem, sender)) return;
+            Update(animate: false);
+        }
+
+        private void OnActualThemeChanged(FrameworkElement sender, object args) => UpdateAccent();
+
+        private void OnPreferencesChanged()
+        {
+            if (_visual is null) return;
+            UpdateAccent();
+            if (!Enabled) SettleImmediate();
+        }
+
+        private void HookItems()
+        {
+            foreach (var item in _bar.Items.OfType<SelectorBarItem>())
+            {
+                if (_hookedItems.Add(item)) item.SizeChanged += OnItemSizeChanged;
+            }
+        }
+
+        private void EnsureVisual()
         {
             if (_visual is not null) return;
             try
             {
                 var host = ElementCompositionPreview.GetElementVisual(_bar);
                 var compositor = host.Compositor;
-                var accent = ResolveAccentColor();
                 _geometry = compositor.CreateRoundedRectangleGeometry();
                 _geometry.CornerRadius = new Vector2(PillRadius, PillRadius);
                 _geometry.Size = new Vector2(18f, PillHeight);
                 _shape = compositor.CreateSpriteShape(_geometry);
-                _shape.FillBrush = compositor.CreateColorBrush(accent);
+                _shape.FillBrush = compositor.CreateColorBrush(ResolveAccentColor());
+
+                _pill = compositor.CreateShapeVisual();
+                _pill.Size = new Vector2(18f, PillHeight);
+                _pill.CenterPoint = new Vector3(9f, PillHeight * 0.5f, 0f);
+                _pill.Shapes.Add(_shape);
+
                 _visual = compositor.CreateShapeVisual();
-                _visual.Shapes.Add(_shape);
+                _visual.Size = new Vector2(Math.Max(1f, (float)_bar.ActualWidth), Math.Max(1f, (float)_bar.ActualHeight));
+                _visual.Children.InsertAtTop(_pill);
                 ElementCompositionPreview.SetElementChildVisual(_bar, _visual);
             }
             catch { }
+        }
+
+        private void DestroyVisual()
+        {
+            CancelBatch();
+            try { ElementCompositionPreview.SetElementChildVisual(_bar, null); } catch { }
+            try { _visual?.Children.RemoveAll(); } catch { }
+            _pill = null;
+            _geometry = null;
+            _shape = null;
+            _visual = null;
         }
 
         private Color ResolveAccentColor()
@@ -1237,88 +1305,224 @@ public static partial class Motion
             return Color.FromArgb(255, 96, 205, 255);
         }
 
+        private void UpdateAccent()
+        {
+            try
+            {
+                if (_shape is null) return;
+                _shape.FillBrush = _shape.Compositor.CreateColorBrush(ResolveAccentColor());
+            }
+            catch { }
+        }
+
         private void Update(bool animate)
         {
-            if (_visual is null || _geometry is null || _shape is null) return;
+            if (_visual is null || _pill is null || _geometry is null || _shape is null) return;
             if (_bar.SelectedItem is not SelectorBarItem selected || selected.ActualWidth < 1) return;
             try
             {
+                _visual.Size = new Vector2(Math.Max(1f, (float)_bar.ActualWidth), Math.Max(1f, (float)_bar.ActualHeight));
                 var origin = selected.TransformToVisual(_bar).TransformPoint(new Point(0, 0));
-                var width = Math.Clamp(selected.ActualWidth * 0.36, 16, 28);
-                var x = origin.X + (selected.ActualWidth - width) / 2;
+                var width = (float)Math.Clamp(selected.ActualWidth * 0.36, 16, 28);
+                // 以选中项的可见渲染中心定位，内部内容面板的左右内边距不会造成偏移。
+                var centerX = origin.X + selected.ActualWidth * 0.5;
                 var height = Math.Max(1f, (float)_bar.ActualHeight);
                 var y = Math.Max(0f, height - PillBottomInset);
-                _visual.Size = new Vector2(Math.Max(1f, (float)_bar.ActualWidth), height);
+                var targetOffset = new Vector3((float)Math.Max(0d, centerX - width * 0.5), y, 0f);
 
-                var targetSize = new Vector2((float)width, PillHeight);
-                var targetOffset = new Vector2((float)x, y);
-                if (!animate || !Enabled || QualityLevel == MotionQualityLevel.Off)
+                _targetWidth = width;
+                _pill.Size = new Vector2(width, PillHeight);
+                _pill.CenterPoint = new Vector3(width * 0.5f, PillHeight * 0.5f, 0f);
+
+                var travel = _positioned ? MathF.Abs(targetOffset.X - _targetOffset.X) : 0f;
+                if (!animate || !Enabled || QualityLevel == MotionQualityLevel.Off || !_positioned || travel < 1f)
                 {
-                    _geometry.StopAnimation("Size");
-                    _geometry.StopAnimation("Offset");
-                    _geometry.Size = targetSize;
-                    _geometry.Offset = targetOffset;
-                    _animating = false;
+                    Settle(targetOffset, width);
                     return;
                 }
 
-                var compositor = _geometry.Compositor;
+                var compositor = _pill.Compositor;
                 var ease = CreateBezierEase(compositor, MotionProfile.EnterCurve);
-                var duration = TimeSpan.FromMilliseconds(MotionProfile.HorizontalPillSlideDuration);
+                var (peakScaleX, peakScaleY, squashX, squashY) = PillMotionPolicy.ComputeElasticStretchScale(travel, QualityLevel);
+                var duration = TimeSpan.FromMilliseconds(
+                    PillMotionPolicy.ComputeTravelDurationMs(travel, QualityLevel, MotionProfile.HorizontalPillSlideDuration));
+
+                CancelBatch();
+                var batch = TryStartBatch(compositor);
+                _pill.StopAnimation("Offset");
+                _pill.StopAnimation("Scale");
+                _geometry.StopAnimation("Size");
+
                 using (var size = compositor.CreateVector2KeyFrameAnimation())
                 {
                     size.InsertExpressionKeyFrame(0f, "this.StartingValue");
-                    size.InsertKeyFrame(1f, targetSize, ease);
+                    size.InsertKeyFrame(1f, new Vector2(width, PillHeight), ease);
                     size.Duration = duration;
                     size.StopBehavior = AnimationStopBehavior.SetToFinalValue;
                     _geometry.StartAnimation("Size", size);
                 }
-                using (var offset = compositor.CreateVector2KeyFrameAnimation())
+                using (var offset = compositor.CreateVector3KeyFrameAnimation())
                 {
+                    // 从当前合成帧衔接，连点折返不瞬移。
                     offset.InsertExpressionKeyFrame(0f, "this.StartingValue");
                     offset.InsertKeyFrame(1f, targetOffset, ease);
                     offset.Duration = duration;
                     offset.StopBehavior = AnimationStopBehavior.SetToFinalValue;
-                    _geometry.StartAnimation("Offset", offset);
+                    _pill.StartAnimation("Offset", offset);
                 }
+                using (var scale = compositor.CreateVector3KeyFrameAnimation())
+                {
+                    // 侧边栏纵向橡皮筋转置为水平：中途横向拉伸、纵向收窄，到位蓄压后回弹。
+                    var stretchEase = compositor.CreateCubicBezierEasingFunction(new Vector2(0.20f, 1f), new Vector2(0.36f, 1f));
+                    scale.InsertExpressionKeyFrame(0f, "this.StartingValue");
+                    scale.InsertKeyFrame(0.36f, new Vector3(peakScaleY, peakScaleX, 1f), stretchEase);
+                    scale.InsertKeyFrame(0.76f, new Vector3(squashY, squashX, 1f), ease);
+                    scale.InsertKeyFrame(1f, Vector3.One, NaturalExitEase(compositor));
+                    scale.Duration = duration;
+                    scale.StopBehavior = AnimationStopBehavior.SetToFinalValue;
+                    _pill.StartAnimation("Scale", scale);
+                }
+
+                TryEndBatch(batch);
+                _targetOffset = targetOffset;
+                _positioned = true;
                 _animating = true;
                 RegisterLivingParticipant(this);
             }
             catch { }
         }
 
+        private void Settle(Vector3 offset, float width)
+        {
+            try
+            {
+                CancelBatch();
+                if (_pill is not null)
+                {
+                    _pill.StopAnimation("Offset");
+                    _pill.StopAnimation("Scale");
+                    _pill.Scale = Vector3.One;
+                    _pill.Offset = offset;
+                }
+                if (_geometry is not null)
+                {
+                    _geometry.StopAnimation("Size");
+                    _geometry.Size = new Vector2(width, PillHeight);
+                }
+            }
+            catch { }
+            _targetOffset = offset;
+            _targetWidth = width;
+            _positioned = true;
+            _animating = false;
+        }
+
+        private CompositionScopedBatch? TryStartBatch(Compositor compositor)
+        {
+            try
+            {
+                var batch = compositor.CreateScopedBatch(CompositionBatchTypes.Animation);
+                _batch = batch;
+                _batchHandler = (_, _) =>
+                {
+                    _animating = false;
+                    if (ReferenceEquals(_batch, batch)) _batch = null;
+                };
+                batch.Completed += _batchHandler;
+                return batch;
+            }
+            catch
+            {
+                return null;
+            }
+        }
+
+        private void TryEndBatch(CompositionScopedBatch? batch)
+        {
+            try { batch?.End(); } catch { }
+        }
+
+        private void CancelBatch()
+        {
+            var batch = _batch;
+            var handler = _batchHandler;
+            _batch = null;
+            _batchHandler = null;
+            if (batch is null) return;
+            try { if (handler is not null) batch.Completed -= handler; } catch { }
+            try { batch.Dispose(); } catch { }
+        }
+
+        private void ClearNativeCallbacks()
+        {
+            foreach (var (target, token) in _nativeCallbacks)
+            {
+                try { target.UnregisterPropertyChangedCallback(UIElement.OpacityProperty, token); } catch { }
+            }
+            _nativeCallbacks.Clear();
+        }
+
+        /// <summary>延后一帧再压制一次，捕获延迟创建的模板节点。</summary>
+        private void QueueDeferredSuppress()
+        {
+            try
+            {
+                _bar.DispatcherQueue?.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
+                {
+                    try
+                    {
+                        if (_visual is null) return;
+                        SuppressNativePipes();
+                    }
+                    catch { }
+                });
+            }
+            catch { }
+        }
+
         private void SuppressNativePipes()
         {
-            foreach (var item in _bar.Items.OfType<SelectorBarItem>())
+            try
             {
-                SuppressIn(item, 0);
+                Walk(_bar, 0);
             }
+            catch { }
 
-            void SuppressIn(DependencyObject node, int depth)
+            void Walk(DependencyObject node, int depth)
             {
-                if (depth > 6) return;
+                if (depth > MaxSuppressDepth) return;
                 var count = VisualTreeHelper.GetChildrenCount(node);
                 for (var i = 0; i < count; i++)
                 {
                     var child = VisualTreeHelper.GetChild(node, i);
-                    if (child is FrameworkElement fe && IsNativePipe(fe))
-                    {
-                        fe.Opacity = 0;
-                        fe.IsHitTestVisible = false;
-                        if (_hiddenNative.Add(fe))
-                        {
-                            fe.RegisterPropertyChangedCallback(UIElement.OpacityProperty, (sender, _) =>
-                            {
-                                if (sender is UIElement element && element.Opacity > 0.01) element.Opacity = 0;
-                            });
-                        }
-                    }
-                    SuppressIn(child, depth + 1);
+                    if (child is FrameworkElement fe && IsNativePipe(fe)) Hide(fe);
+                    Walk(child, depth + 1);
                 }
+            }
+
+            void Hide(FrameworkElement element)
+            {
+                try
+                {
+                    element.Opacity = 0;
+                    element.IsHitTestVisible = false;
+                    // 合成层隐藏：WinUI 内部的选中胶囊合成动画无法再把旧滑块显出来，且不修改 Visibility，绝不触发 LayoutCycle。
+                    ElementCompositionPreview.GetElementVisual(element).IsVisible = false;
+                    if (_hiddenNative.Add(element))
+                    {
+                        var token = element.RegisterPropertyChangedCallback(UIElement.OpacityProperty, (sender, _) =>
+                        {
+                            if (sender is UIElement target && target.Opacity > 0.01) target.Opacity = 0;
+                        });
+                        _nativeCallbacks.Add((element, token));
+                    }
+                }
+                catch { }
             }
 
             static bool IsNativePipe(FrameworkElement element)
             {
+                if (element is SelectorBar or SelectorBarItem or ItemsView) return false;
                 var name = element.Name ?? string.Empty;
                 if (name.IndexOf("SelectedPipe", StringComparison.OrdinalIgnoreCase) >= 0 ||
                     name.IndexOf("SelectionPipe", StringComparison.OrdinalIgnoreCase) >= 0 ||

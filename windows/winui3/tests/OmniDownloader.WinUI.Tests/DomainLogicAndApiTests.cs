@@ -958,11 +958,15 @@ public sealed class DomainLogicAndApiTests
         Assert.Equal(TaskCardClickAction.None,
             OmniDomainLogic.ResolveTaskCardClickAction(TaskCardSurfaceZone.EpisodeRow, false, false, false, true));
 
-        // Multi-select mode never opens media and skips unsupported items.
+        // Multi-select mode never opens media，并与「复制文件」组件解耦：不可复制的任务也能勾选。
         Assert.Equal(TaskCardClickAction.ToggleMultiSelect,
             OmniDomainLogic.ResolveTaskCardClickAction(TaskCardSurfaceZone.SingleHeaderOrCover, true, true, true, false));
-        Assert.Equal(TaskCardClickAction.None,
+        Assert.Equal(TaskCardClickAction.ToggleMultiSelect,
             OmniDomainLogic.ResolveTaskCardClickAction(TaskCardSurfaceZone.SingleHeaderOrCover, true, false, false, false));
+        Assert.Equal(TaskCardClickAction.ToggleMultiSelect,
+            OmniDomainLogic.ResolveTaskCardClickAction(TaskCardSurfaceZone.SingleCover, true, false, false, false, isFailedOrCancelled: true));
+        Assert.Equal(TaskCardClickAction.ToggleMultiSelect,
+            OmniDomainLogic.ResolveTaskCardClickAction(TaskCardSurfaceZone.CollectionSummary, true, false, false, false));
         Assert.Equal(TaskCardClickAction.ToggleMultiSelect,
             OmniDomainLogic.ResolveTaskCardClickAction(TaskCardSurfaceZone.EpisodeRow, true, true, true, true));
     }
