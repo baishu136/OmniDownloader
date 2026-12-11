@@ -17,6 +17,7 @@ install_yt_dlp_no_window_guard()
 from core.models import VideoMetadata, FormatOption, DownloadType, TaskStatus
 from core.config import config
 from core.session_store import sessions, DOMAINS
+from core.custom_cookies import cookie_file_for, custom_cookie_generation
 from engine.ffmpeg_helper import get_ffmpeg_path, FFmpegHelper
 from engine.quality import choose, label, score, height_from_legacy
 from engine.media_errors import sanitize
@@ -118,7 +119,7 @@ class YtDlpEngine:
     @classmethod
     def _key(cls, raw, site):
         generation = sessions.status(site)['generation'] if site in DOMAINS else 0
-        return raw, site, generation, config.proxy_url
+        return raw, site, generation, config.proxy_url, custom_cookie_generation(raw)
 
     @classmethod
     def _resolve(cls, raw, site, ydl):
@@ -163,7 +164,7 @@ class YtDlpEngine:
         opts = cls._build_ydl_opts(config.proxy_url)
         opts['noplaylist'] = False
         if site_name == '网络视频': opts['playlistend'] = 100
-        with sessions.cookie_file(site_name) as cookie:
+        with cookie_file_for(site_name, raw_url) as cookie:
             if cookie: opts['cookiefile'] = cookie
             with yt_dlp.YoutubeDL(opts) as ydl:
                 info = cls._resolve(raw_url, site_name, ydl)
@@ -324,7 +325,7 @@ class YtDlpEngine:
             cover_url = task.thumbnail_url
             if not cover_url:
                 opts = cls._build_ydl_opts(config.proxy_url)
-                with sessions.cookie_file(site) as cookie:
+                with cookie_file_for(site, task.url) as cookie:
                     if cookie: opts['cookiefile'] = cookie
                     with yt_dlp.YoutubeDL(opts) as ydl:
                         info = cls._resolve(task.url, site, ydl)
@@ -351,7 +352,7 @@ class YtDlpEngine:
                 if data.get('status') == 'finished' and path: final_paths.append(Path(path))
             opts.update(progress_hooks=[hook], postprocessor_hooks=[post_hook])
             selected, expected_duration, require_audio = None, 0, False
-            with sessions.cookie_file(site) as cookie:
+            with cookie_file_for(site, task.url) as cookie:
                 if cookie: opts['cookiefile'] = cookie
                 with yt_dlp.YoutubeDL(opts) as ydl:
                     info = cls._resolve(task.url, site, ydl)

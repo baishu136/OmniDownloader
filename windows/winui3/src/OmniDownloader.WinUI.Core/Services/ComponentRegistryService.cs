@@ -50,12 +50,22 @@ public sealed class ComponentRegistryService
     /// </summary>
     public static bool TryNormalizeRepositoryUrl(string? input, out ComponentRepositoryUrl result, out string? error)
     {
+        return TryNormalizeRepositoryUrl(input, out result, out error, out _);
+    }
+
+    /// <summary>
+    /// 同上，并返回稳定数字错误码（3001 地址无效，0 表示成功）。
+    /// </summary>
+    public static bool TryNormalizeRepositoryUrl(string? input, out ComponentRepositoryUrl result, out string? error, out int errorCode)
+    {
         result = new ComponentRepositoryUrl(string.Empty);
         error = null;
+        errorCode = 0;
         var text = (input ?? string.Empty).Trim();
         if (text.Length == 0)
         {
             error = "请输入仓库地址";
+            errorCode = OmniErrorCode.RepositoryUrlInvalid;
             return false;
         }
 
@@ -69,12 +79,14 @@ public sealed class ComponentRegistryService
                 return true;
             }
             error = "无法识别，请输入 owner/repo 或完整的 registry.json 地址";
+            errorCode = OmniErrorCode.RepositoryUrlInvalid;
             return false;
         }
 
         if (!Uri.TryCreate(text, UriKind.Absolute, out var uri))
         {
             error = "地址格式无效";
+            errorCode = OmniErrorCode.RepositoryUrlInvalid;
             return false;
         }
 
@@ -83,6 +95,7 @@ public sealed class ComponentRegistryService
         if (uri.Scheme != Uri.UriSchemeHttps && !(uri.Scheme == Uri.UriSchemeHttp && localOk))
         {
             error = "仅允许 https:// 地址（本地调试可用 http://localhost 或 http://127.0.0.1）";
+            errorCode = OmniErrorCode.RepositoryUrlInvalid;
             return false;
         }
 
@@ -101,6 +114,7 @@ public sealed class ComponentRegistryService
                 }
             }
             error = "GitHub 仓库地址应形如 https://github.com/owner/repo";
+            errorCode = OmniErrorCode.RepositoryUrlInvalid;
             return false;
         }
 
@@ -150,8 +164,14 @@ public sealed class ComponentRegistryService
             var fallback = url.Replace("/main/", "/master/", StringComparison.OrdinalIgnoreCase);
             (body, status) = await GetStringAsync(fallback, ct).ConfigureAwait(false);
         }
-        if (status == HttpStatusCode.NotFound) throw new InvalidDataException("组件仓库清单不存在 (404)");
-        if (body is null) throw new InvalidDataException("组件仓库清单拉取失败");
+        if (status == HttpStatusCode.NotFound)
+        {
+            throw new OmniCodedException(OmniErrorCode.RepositoryManifestMissing, "组件仓库清单不存在 (404)");
+        }
+        if (body is null)
+        {
+            throw new OmniCodedException(OmniErrorCode.RepositoryFetchFailed, "组件仓库清单拉取失败");
+        }
 
         ComponentRegistryDocument? doc;
         try
@@ -160,11 +180,11 @@ public sealed class ComponentRegistryService
         }
         catch (Exception ex)
         {
-            throw new InvalidDataException("组件仓库清单不是合法 JSON：" + ex.Message, ex);
+            throw new OmniCodedException(OmniErrorCode.RepositoryManifestInvalid, "组件仓库清单不是合法 JSON：" + ex.Message, ex);
         }
         if (doc is null || doc.SchemaVersion != 1)
         {
-            throw new InvalidDataException("组件仓库清单 schemaVersion 必须为 1");
+            throw new OmniCodedException(OmniErrorCode.RepositoryManifestInvalid, "组件仓库清单 schemaVersion 必须为 1");
         }
         doc.Components ??= new();
         return doc;
@@ -289,7 +309,7 @@ public sealed class ComponentRegistryService
     {
         if (!item.IsDownloadable)
         {
-            throw new InvalidOperationException("该组件当前不可下载（占位或缺少 sha256/urls）");
+            throw new OmniCodedException(OmniErrorCode.ComponentUnavailable, "该组件当前不可下载（占位或缺少 sha256/urls）");
         }
 
         var targetRoot = ResolveInstallRoot(item.Id, item.Version);
@@ -317,8 +337,11 @@ public sealed class ComponentRegistryService
         if (installedEntry is null)
         {
             throw lastError is not null
-                ? new InvalidDataException("组件下载或校验失败：" + lastError.Message, lastError)
-                : new InvalidDataException($"组件包内未找到入口文件：{item.EntryPoint}");
+                ? new OmniCodedException(
+                    lastError is OmniCodedException coded ? coded.NumericCode : OmniErrorCode.ComponentDownloadFailed,
+                    "组件下载或校验失败：" + lastError.Message,
+                    lastError)
+                : new OmniCodedException(OmniErrorCode.ComponentEntryMissing, $"组件包内未找到入口文件：{item.EntryPoint}");
         }
         return installedEntry;
     }
@@ -329,7 +352,7 @@ public sealed class ComponentRegistryService
     {
         if (!Uri.TryCreate(url, UriKind.Absolute, out var uri) || uri.Scheme != Uri.UriSchemeHttps)
         {
-            throw new InvalidDataException("仅允许 https:// 下载地址");
+            throw new OmniCodedException(OmniErrorCode.ComponentDownloadFailed, "仅允许 https:// 下载地址");
         }
         using var response = await _http.GetAsync(uri, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
         response.EnsureSuccessStatusCode();
@@ -354,7 +377,7 @@ public sealed class ComponentRegistryService
         if (!string.Equals(actual, expectedSha256.Trim().ToLowerInvariant(), StringComparison.Ordinal))
         {
             TryDelete(tempPath);
-            throw new InvalidDataException("SHA-256 校验失败，已拒绝安装");
+            throw new OmniCodedException(OmniErrorCode.ComponentHashMismatch, "SHA-256 校验失败，已拒绝安装");
         }
     }
 
@@ -397,21 +420,39 @@ public sealed class ComponentRegistryService
         string sourceFile, string id, CancellationToken ct = default)
     {
         var source = Path.GetFullPath(sourceFile);
-        if (!File.Exists(source)) throw new FileNotFoundException("找不到本地组件文件", source);
+        if (!File.Exists(source))
+        {
+            throw new OmniCodedException(OmniErrorCode.ComponentImportFailed, "找不到本地组件文件", new FileNotFoundException("找不到本地组件文件", source));
+        }
         var target = Path.Combine(_componentsRoot, "local", SanitizeSegment(id));
         Directory.CreateDirectory(target);
 
         if (string.Equals(Path.GetExtension(source), ".zip", StringComparison.OrdinalIgnoreCase))
         {
-            using var archive = System.IO.Compression.ZipFile.OpenRead(source);
-            var targetFull = EnsureTrailingSeparator(Path.GetFullPath(target));
-            foreach (var entry in archive.Entries)
+            try
             {
-                ct.ThrowIfCancellationRequested();
-                if (IsDirectoryEntry(entry)) continue;
-                var dest = ResolveContainedPath(targetFull, entry.FullName);
-                Directory.CreateDirectory(Path.GetDirectoryName(dest)!);
-                entry.ExtractToFile(dest, overwrite: true);
+                using var archive = System.IO.Compression.ZipFile.OpenRead(source);
+                var targetFull = EnsureTrailingSeparator(Path.GetFullPath(target));
+                foreach (var entry in archive.Entries)
+                {
+                    ct.ThrowIfCancellationRequested();
+                    if (IsDirectoryEntry(entry)) continue;
+                    var dest = ResolveContainedPath(targetFull, entry.FullName);
+                    Directory.CreateDirectory(Path.GetDirectoryName(dest)!);
+                    entry.ExtractToFile(dest, overwrite: true);
+                }
+            }
+            catch (OperationCanceledException)
+            {
+                throw;
+            }
+            catch (OmniCodedException)
+            {
+                throw;
+            }
+            catch (Exception ex)
+            {
+                throw new OmniCodedException(OmniErrorCode.ComponentImportFailed, "本地组件包解压失败：" + ex.Message, ex);
             }
             await Task.CompletedTask.ConfigureAwait(false);
             var first = Directory.EnumerateFiles(target, "*", SearchOption.AllDirectories).FirstOrDefault() ?? target;
@@ -419,7 +460,14 @@ public sealed class ComponentRegistryService
         }
 
         var destFile = Path.Combine(target, Path.GetFileName(source));
-        File.Copy(source, destFile, overwrite: true);
+        try
+        {
+            File.Copy(source, destFile, overwrite: true);
+        }
+        catch (Exception ex)
+        {
+            throw new OmniCodedException(OmniErrorCode.ComponentImportFailed, "本地组件文件复制失败：" + ex.Message, ex);
+        }
         await Task.CompletedTask.ConfigureAwait(false);
         return (target, destFile);
     }
@@ -467,12 +515,12 @@ public sealed class ComponentRegistryService
         }
         catch (Exception error)
         {
-            throw new InvalidDataException("压缩包包含非法路径：" + relative, error);
+            throw new OmniCodedException(OmniErrorCode.ComponentPathEscape, "压缩包包含非法路径：" + relative, error);
         }
 
         if (!full.StartsWith(root, StringComparison.OrdinalIgnoreCase))
         {
-            throw new InvalidDataException("压缩包包含越界路径：" + relative);
+            throw new OmniCodedException(OmniErrorCode.ComponentPathEscape, "压缩包包含越界路径：" + relative);
         }
 
         return full;

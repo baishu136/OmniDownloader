@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Window
+    x:Class="OmniDownloader.WinUI.Controls.CustomCookieBrowserWindow"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:controls="using:OmniDownloader.WinUI.Controls"
+    xmlns:locui="using:OmniDownloader.WinUI.Helpers"
+    Title="登录并抓取 Cookie">
+
+    <Grid RowSpacing="0">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+
+        <Grid Grid.Row="0" Padding="12,10" ColumnSpacing="8" Background="{ThemeResource LayerFillColorDefaultBrush}">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+            <TextBlock Grid.Column="0" x:Name="HostText" Style="{StaticResource BodyStrongTextBlockStyle}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+            <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8">
+                <Button locui:Localized.Content="刷新" Click="Reload_Click" />
+                <Button locui:Localized.Content="提取 Cookie 并返回" Style="{StaticResource AccentButtonStyle}" Click="Capture_Click" />
+            </StackPanel>
+        </Grid>
+
+        <InfoBar Grid.Row="1" x:Name="StatusBar" IsOpen="True" IsClosable="False" Severity="Informational"
+                 locui:Localized.Title="请在弹出的网页中完成登录"
+                 locui:Localized.Message="登录成功后点击右上角「提取 Cookie 并返回」，应用会自动识别网站与可用条目。" />
+
+        <WebView2 Grid.Row="2" x:Name="Browser" />
+    </Grid>
+</Window>

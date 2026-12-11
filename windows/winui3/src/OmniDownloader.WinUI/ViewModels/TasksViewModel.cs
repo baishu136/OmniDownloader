@@ -917,7 +917,7 @@ public sealed partial class TasksViewModel : ObservableObject
         _main.Notify(
             failed.Count == 0
                 ? _services.Loc.T("已删除 %d 条任务记录", deletedIds.Count)
-                : _services.Loc.T("删除失败：%s", failed[0]),
+                : OmniErrorCatalog.Format(OmniErrorCode.DeleteTaskFailed, failed[0]),
             failed.Count == 0 ? InfoBarSeverity.Informational : InfoBarSeverity.Error);
     }
 
@@ -1008,7 +1008,7 @@ public sealed partial class TasksViewModel : ObservableObject
         }
         else
         {
-            _main.Notify("剪贴板当前正被其他应用占用，请稍后重试", InfoBarSeverity.Warning);
+            _main.Notify(OmniErrorCatalog.Format(OmniErrorCode.ClipboardBusy, _services.Loc.T("剪贴板当前正被其他应用占用，请稍后重试")), InfoBarSeverity.Warning);
         }
     }
 
@@ -1030,7 +1030,7 @@ public sealed partial class TasksViewModel : ObservableObject
         }
         catch (Exception ex)
         {
-            _main.Notify(ex.Message, InfoBarSeverity.Error);
+            _main.Notify(OmniErrorCatalog.Format(OmniErrorCatalog.ResolveCode(ex, null, OmniErrorCode.FileNotFound), ex.Message), InfoBarSeverity.Error);
         }
     }
 
@@ -1077,7 +1077,7 @@ public sealed partial class TasksViewModel : ObservableObject
         }
         catch (Exception ex)
         {
-            _main.Notify(ex.Message, InfoBarSeverity.Error);
+            _main.Notify(OmniErrorCatalog.Format(OmniErrorCatalog.ResolveCode(ex, null, OmniErrorCode.FileNotFound), ex.Message), InfoBarSeverity.Error);
         }
     }
 
@@ -1093,7 +1093,7 @@ public sealed partial class TasksViewModel : ObservableObject
         }
         catch (Exception ex)
         {
-            _main.Notify(ex.Message, InfoBarSeverity.Error);
+            _main.Notify(OmniErrorCatalog.Format(OmniErrorCatalog.ResolveCode(ex, null, OmniErrorCode.CreateTaskFailed), ex.Message), InfoBarSeverity.Error);
         }
     }
 
@@ -1109,7 +1109,7 @@ public sealed partial class TasksViewModel : ObservableObject
         }
         catch (Exception ex)
         {
-            _main.Notify(ex.Message, InfoBarSeverity.Error);
+            _main.Notify(OmniErrorCatalog.Format(OmniErrorCatalog.ResolveCode(ex, null, OmniErrorCode.Unclassified), ex.Message), InfoBarSeverity.Error);
         }
     }
 
@@ -1202,7 +1202,7 @@ public sealed partial class TasksViewModel : ObservableObject
         }
         catch (Exception ex)
         {
-            _main.Notify(ex.Message, InfoBarSeverity.Error);
+            _main.Notify(OmniErrorCatalog.Format(OmniErrorCatalog.ResolveCode(ex, null, OmniErrorCode.Unclassified), ex.Message), InfoBarSeverity.Error);
             return false;
         }
     }
@@ -1412,7 +1412,7 @@ public sealed partial class TasksViewModel : ObservableObject
         }
         catch (Exception ex)
         {
-            _main.Notify(ex.Message, InfoBarSeverity.Error);
+            _main.Notify(OmniErrorCatalog.Format(OmniErrorCatalog.ResolveCode(ex, null, OmniErrorCode.DeleteTaskFailed), ex.Message), InfoBarSeverity.Error);
         }
     }
 

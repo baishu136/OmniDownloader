@@ -51,6 +51,17 @@ DOMAINS = {'YouTube': ('youtube.com',), 'X (Twitter)': ('x.com', 'twitter.com'),
            'TikTok': ('tiktok.com',), '快手': ('kuaishou.com',), '微博': ('weibo.com', 'weibo.cn')}
 
 
+def atomic_write(path, data):
+    """同卷临时文件 + fsync + 原子替换，供会话与自定义 Cookie 共用。"""
+    path = Path(path)
+    temp = path.with_name(path.name + '.' + uuid.uuid4().hex + '.tmp')
+    try:
+        with temp.open('wb') as stream:
+            stream.write(data); stream.flush(); os.fsync(stream.fileno())
+        temp.replace(path)
+    finally: temp.unlink(missing_ok=True)
+
+
 class Blob(ctypes.Structure):
     _fields_ = [('length', ctypes.c_ulong), ('data', ctypes.POINTER(ctypes.c_ubyte))]
 
@@ -88,13 +99,7 @@ class SessionStore:
                 try: yield
                 finally: self._local.depth = 0
 
-    def _write(self, path, data):
-        temp = path.with_name(path.name + '.' + uuid.uuid4().hex + '.tmp')
-        try:
-            with temp.open('wb') as stream:
-                stream.write(data); stream.flush(); os.fsync(stream.fileno())
-            temp.replace(path)
-        finally: temp.unlink(missing_ok=True)
+    _write = staticmethod(atomic_write)
 
     def _content(self, platform):
         return protect(self._path(platform).read_bytes(), decrypt=True).decode('utf-8')

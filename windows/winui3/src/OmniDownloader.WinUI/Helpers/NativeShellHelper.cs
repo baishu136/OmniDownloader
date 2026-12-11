@@ -1706,6 +1706,20 @@ public static partial class NativeShellHelper
         return file?.Path;
     }
 
+    /// <summary>选择 cookies.txt 文件（自定义 Cookie 导入）。</summary>
+    public static async Task<string?> PickCookieFileAsync(Window owner)
+    {
+        var picker = new FileOpenPicker
+        {
+            SuggestedStartLocation = PickerLocationId.Downloads
+        };
+        picker.FileTypeFilter.Add(".txt");
+        picker.FileTypeFilter.Add("*");
+        InitializeWithWindow.Initialize(picker, WindowNative.GetWindowHandle(owner));
+        var file = await picker.PickSingleFileAsync();
+        return file?.Path;
+    }
+
     public static async Task<string?> PickTextFileContentAsync(Window owner, long maxBytes, params string[] extensions)
     {
         var picker = new FileOpenPicker

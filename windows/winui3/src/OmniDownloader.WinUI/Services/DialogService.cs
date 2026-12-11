@@ -275,6 +275,28 @@ public sealed class DialogService : IDisposable
         }
     }
 
+    /// <summary>组件详情弹窗（设置页与商店外部复用）：走统一互斥通道与高斯模糊背景。</summary>
+    public Task<ContentDialogResult> ShowComponentDetailAsync(OmniDownloader.WinUI.Core.Models.ManagedComponentItem item) =>
+        ShowCustomDialogAsync(new Controls.ComponentDetailDialog(item));
+
+    /// <summary>统一风格的二次确认弹窗（主题、烟罩、互斥通道与普通弹窗一致）。</summary>
+    public Task<ContentDialogResult> ShowConfirmAsync(string title, string content, string primaryText, string closeText, bool destructive = false)
+    {
+        var dialog = new ContentDialog
+        {
+            Title = title,
+            Content = new TextBlock { Text = content, TextWrapping = TextWrapping.WrapWholeWords },
+            PrimaryButtonText = primaryText,
+            CloseButtonText = closeText,
+            DefaultButton = ContentDialogButton.Close
+        };
+        if (destructive && Application.Current.Resources.TryGetValue("OmniDangerButtonStyle", out var style) && style is Style danger)
+        {
+            dialog.PrimaryButtonStyle = danger;
+        }
+        return ShowCustomDialogAsync(dialog);
+    }
+
     public async Task<ContentDialogResult> ShowCustomDialogAsync(ContentDialog dialog)
     {
         if (_disposed || dialog is null) return ContentDialogResult.None;

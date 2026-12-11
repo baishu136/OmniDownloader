@@ -9,12 +9,14 @@ import copy
 from core.config import config
 from core.models import TaskStatus, DownloadType
 from core.session_store import sessions, DOMAINS as SESSION_DOMAINS
+from core.custom_cookies import cookie_file_for, custom_cookie_generation
 from engine.media_resolver import resolve_images, download_images
 from engine.ytdlp_engine import YtDlpEngine, clean_media_title
 
 
-def _session_generation(platform_name):
-    return sessions.status(platform_name)['generation'] if platform_name in SESSION_DOMAINS else 'none:0'
+def _session_generation(platform_name, url=''):
+    base = sessions.status(platform_name)['generation'] if platform_name in SESSION_DOMAINS else 'none:0'
+    return f'{base}:{custom_cookie_generation(url)}'
 
 
 class ImageEngine:
@@ -23,12 +25,12 @@ class ImageEngine:
     @staticmethod
     def remember(post):
         if len(ImageEngine._posts) >= 32: ImageEngine._posts.clear()
-        ImageEngine._posts[(post['url'], post['platform'], _session_generation(post['platform']), config.proxy_url)] = (time.monotonic(), copy.deepcopy(post))
+        ImageEngine._posts[(post['url'], post['platform'], _session_generation(post['platform'], post.get('url', '')), config.proxy_url)] = (time.monotonic(), copy.deepcopy(post))
 
     @staticmethod
     async def extract(url, platform):
         def run():
-            with sessions.cookie_file(platform) as cookie:
+            with cookie_file_for(platform, url) as cookie:
                 post = resolve_images(url, platform, cookie, config.proxy_url)
                 ImageEngine.remember(post)
                 return post
@@ -44,8 +46,8 @@ class ImageEngine:
             record = json.loads(ready.read_text('utf-8')) if ready.is_file() else {}
             source = directory / Path(record.get('file', 'missing')).name
             if record.get('signature') != signature or not source.is_file():
-                with sessions.cookie_file(task.image_platform) as cookie:
-                    saved = ImageEngine._posts.get((task.url, task.image_platform, _session_generation(task.image_platform), config.proxy_url))
+                with cookie_file_for(task.image_platform, task.url) as cookie:
+                    saved = ImageEngine._posts.get((task.url, task.image_platform, _session_generation(task.image_platform, task.url), config.proxy_url))
                     post = copy.deepcopy(saved[1]) if saved and time.monotonic() - saved[0] < 600 else None
                     result = download_images(task.url, task.image_platform, task.selected_image_ids, directory,
                         task.download_type == DownloadType.IMAGE_ZIP, cookie, config.proxy_url, cancel,

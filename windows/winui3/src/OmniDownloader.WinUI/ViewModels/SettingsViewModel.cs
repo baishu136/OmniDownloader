@@ -178,7 +178,7 @@ public sealed partial class SettingsViewModel : ObservableObject
         _loadingAccounts = true;
         try
         {
-            await Task.WhenAll(LoadSelectedSessionPolicyAsync(), LoadBilibiliAccountAsync());
+            await Task.WhenAll(LoadSelectedSessionPolicyAsync(), LoadBilibiliAccountAsync(), LoadCustomCookiesAsync());
             if (_main.IsRouteCurrent(routeEpoch, "settings") && string.Equals(CurrentCategory, targetCategory, StringComparison.Ordinal))
             {
                 _lastAccountsLoadedPlatform = SelectedSessionPlatform;
@@ -1134,11 +1134,204 @@ public sealed partial class SettingsViewModel : ObservableObject
         }
     }
 
+    // ==================== 自定义 Cookie ====================
+
+    public ObservableCollection<CustomCookieCardVm> CustomCookies { get; } = new();
+
+    public bool HasCustomCookies => CustomCookies.Count > 0;
+
+    public Visibility CustomCookieEmptyVisibility => CustomCookies.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+
+    public string CustomCookieSummary
+    {
+        get
+        {
+            if (CustomCookies.Count == 0) return _services.Loc.T("尚未添加");
+            // 在线验活结论优先：接口判定失效的条目不再计入有效，避免「有效 1 · 失效 1」自相矛盾。
+            static bool OnlineFailed(CustomCookieItem item) =>
+                string.Equals(item.OnlineStatus, "ONLINE_EXPIRED", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(item.OnlineStatus, "CHALLENGE_REQUIRED", StringComparison.OrdinalIgnoreCase);
+            var valid = CustomCookies.Count(c => c.Item.Enabled
+                                                 && !OnlineFailed(c.Item)
+                                                 && string.Equals(c.Item.ValidityStatus, "VALID", StringComparison.OrdinalIgnoreCase));
+            var expired = CustomCookies.Count(c => string.Equals(c.Item.ValidityStatus, "EXPIRED", StringComparison.OrdinalIgnoreCase)
+                                                   || string.Equals(c.Item.OnlineStatus, "ONLINE_EXPIRED", StringComparison.OrdinalIgnoreCase));
+            var parts = new List<string> { _services.Loc.T("共 %d 条", CustomCookies.Count), _services.Loc.T("有效 %d", valid) };
+            if (expired > 0) parts.Add(_services.Loc.T("失效 %d", expired));
+            return string.Join(" · ", parts);
+        }
+    }
+
+    public event EventHandler? CustomCookieDialogRequested;
+
+    [RelayCommand]
+    private void AddCustomCookie() => CustomCookieDialogRequested?.Invoke(this, EventArgs.Empty);
+
+    public async Task LoadCustomCookiesAsync()
+    {
+        try
+        {
+            var list = await _services.ApiClient.GetCustomCookiesAsync().ConfigureAwait(false);
+            _main.RunOnUi(() =>
+            {
+                CustomCookies.Clear();
+                foreach (var item in list)
+                {
+                    CustomCookies.Add(new CustomCookieCardVm(item));
+                }
+                NotifyCustomCookieSummary();
+            });
+        }
+        catch
+        {
+            // 后端未连接或旧版本服务不支持自定义 Cookie 时保持空白，不打断设置页。
+        }
+    }
+
+    public void UpsertCustomCookie(CustomCookieItem item)
+    {
+        var existing = CustomCookies.FirstOrDefault(c => string.Equals(c.Id, item.Id, StringComparison.OrdinalIgnoreCase));
+        if (existing is null) CustomCookies.Add(new CustomCookieCardVm(item));
+        else existing.Update(item);
+        NotifyCustomCookieSummary();
+    }
+
+    public async Task DeleteCustomCookieAsync(CustomCookieCardVm? vm)
+    {
+        if (vm is null) return;
+        try
+        {
+            await _services.ApiClient.DeleteCustomCookieAsync(vm.Id).ConfigureAwait(false);
+            _main.RunOnUi(() =>
+            {
+                CustomCookies.Remove(vm);
+                NotifyCustomCookieSummary();
+                _main.Notify("已删除自定义 Cookie", InfoBarSeverity.Success);
+            });
+        }
+        catch (Exception ex)
+        {
+            var text = OmniErrorCatalog.Format(OmniErrorCatalog.ResolveCode(ex, null, OmniErrorCode.CookieFormatInvalid), ex.Message);
+            _main.RunOnUi(() => _main.Notify(text, InfoBarSeverity.Error));
+        }
+    }
+
+    public async Task SetCustomCookieEnabledAsync(CustomCookieCardVm? vm, bool enabled)
+    {
+        if (vm is null) return;
+        try
+        {
+            var resp = await _services.ApiClient
+                .UpdateCustomCookieAsync(vm.Id, new CustomCookiePatchRequest { Enabled = enabled })
+                .ConfigureAwait(false);
+            if (resp.Cookie is not null)
+            {
+                _main.RunOnUi(() => { vm.Update(resp.Cookie); NotifyCustomCookieSummary(); });
+            }
+        }
+        catch (Exception ex)
+        {
+            var text = OmniErrorCatalog.Format(OmniErrorCatalog.ResolveCode(ex, null, OmniErrorCode.CookieFormatInvalid), ex.Message);
+            _main.RunOnUi(() =>
+            {
+                vm.NotifyStatus();
+                _main.Notify(text, InfoBarSeverity.Error);
+            });
+        }
+    }
+
+    public async Task VerifyCustomCookieAsync(CustomCookieCardVm? vm)
+    {
+        if (vm is null || vm.IsVerifying) return;
+        _main.RunOnUi(() => vm.IsVerifying = true);
+        try
+        {
+            var resp = await _services.ApiClient.VerifyCustomCookieAsync(vm.Id).ConfigureAwait(false);
+            _main.RunOnUi(() =>
+            {
+                var updated = new CustomCookieItem
+                {
+                    Id = vm.Item.Id,
+                    Name = vm.Item.Name,
+                    Url = vm.Item.Url,
+                    Domains = vm.Item.Domains,
+                    DetectedPlatforms = vm.Item.DetectedPlatforms,
+                    Enabled = vm.Item.Enabled,
+                    CookieCount = vm.Item.CookieCount,
+                    ValidCookieCount = vm.Item.ValidCookieCount,
+                    ExpiredCookieCount = vm.Item.ExpiredCookieCount,
+                    EarliestExpiry = vm.Item.EarliestExpiry,
+                    HasAuthKeys = vm.Item.HasAuthKeys,
+                    ValidityStatus = vm.Item.ValidityStatus,
+                    ValidityDetail = vm.Item.ValidityDetail,
+                    OnlineStatus = resp.Ok ? resp.OnlineStatus : "NETWORK_ERROR",
+                    OnlineDetail = resp.Detail,
+                    CheckedAt = resp.CheckedAt,
+                    UpdatedAt = vm.Item.UpdatedAt
+                };
+                vm.Update(updated);
+                NotifyCustomCookieSummary();
+                if (resp.Ok)
+                {
+                    var severity = (resp.OnlineStatus ?? string.Empty).ToUpperInvariant() switch
+                    {
+                        "ONLINE_VALID" => InfoBarSeverity.Success,
+                        "ONLINE_EXPIRED" => InfoBarSeverity.Error,
+                        "CHALLENGE_REQUIRED" => InfoBarSeverity.Warning,
+                        _ => InfoBarSeverity.Warning
+                    };
+                    var detailText = string.IsNullOrWhiteSpace(resp.Detail) ? resp.OnlineStatus : resp.Detail;
+                    _main.Notify(_services.Loc.T("在线检测完成：%s", detailText ?? string.Empty), severity);
+                }
+                else
+                {
+                    var code = resp.NumericCode != 0
+                        ? resp.NumericCode
+                        : OmniErrorCatalog.ResolveCode(null, resp.ErrorCode, OmniErrorCode.CookieVerifyNetworkFailed);
+                    _main.Notify(OmniErrorCatalog.Format(code, string.IsNullOrWhiteSpace(resp.Detail) ? resp.Error : resp.Detail), InfoBarSeverity.Error);
+                }
+            });
+        }
+        catch (OmniApiException ex)
+        {
+            // 5014/5015/5016 以非 2xx 返回，但后端已写入判定结果：刷新列表以展示真实徽章。
+            var code = OmniErrorCatalog.ResolveCode(ex, ex.ErrorCode, OmniErrorCode.CookieVerifyNetworkFailed);
+            await LoadCustomCookiesAsync().ConfigureAwait(false);
+            _main.RunOnUi(() => _main.Notify(OmniErrorCatalog.Format(code, ex.Message), InfoBarSeverity.Error));
+        }
+        catch (Exception ex)
+        {
+            var code = OmniErrorCatalog.ResolveCode(ex, null, OmniErrorCode.CookieVerifyNetworkFailed);
+            _main.RunOnUi(() => _main.Notify(OmniErrorCatalog.Format(code, ex.Message), InfoBarSeverity.Error));
+        }
+        finally
+        {
+            _main.RunOnUi(() => vm.IsVerifying = false);
+        }
+    }
+
+    [RelayCommand]
+    private async Task VerifyAllCustomCookiesAsync()
+    {
+        foreach (var vm in CustomCookies.Where(c => c.Enabled).ToList())
+        {
+            await VerifyCustomCookieAsync(vm).ConfigureAwait(false);
+        }
+    }
+
+    private void NotifyCustomCookieSummary()
+    {
+        OnPropertyChanged(nameof(CustomCookieSummary));
+        OnPropertyChanged(nameof(HasCustomCookies));
+        OnPropertyChanged(nameof(CustomCookieEmptyVisibility));
+    }
+
     public async Task LoadAllAsync()
     {
         await LoadInitialAsync().ConfigureAwait(false);
         await LoadSelectedSessionPolicyAsync().ConfigureAwait(false);
         await LoadBilibiliAccountAsync().ConfigureAwait(false);
+        await LoadCustomCookiesAsync().ConfigureAwait(false);
         await CheckEngineDiagnosticsAsync().ConfigureAwait(false);
     }
 
@@ -1844,9 +2037,20 @@ public sealed partial class SettingsViewModel : ObservableObject
     [RelayCommand]
     private void RequestAddCustomComponent() => AddCustomComponentDialogRequested?.Invoke(this, EventArgs.Empty);
 
-    public void AddCustomComponent(string name, string description, string kind, string entryPoint)
+    public void AddCustomComponent(
+        string name,
+        string description,
+        string kind,
+        string entryPoint,
+        string author = "",
+        string authorUrl = "",
+        string repositoryUrl = "",
+        string homepageUrl = "",
+        string license = "")
     {
         var list = _services.LocalState.Current.CustomComponents ??= new List<CustomComponentEntry>();
+        var external = !string.IsNullOrWhiteSpace(author)
+            && !string.Equals(author.Trim(), ComponentAttribution.VendorName, StringComparison.OrdinalIgnoreCase);
         list.Add(new CustomComponentEntry
         {
             Id = "custom-" + Guid.NewGuid().ToString("N")[..8],
@@ -1854,7 +2058,13 @@ public sealed partial class SettingsViewModel : ObservableObject
             Description = description.Trim(),
             Kind = string.IsNullOrWhiteSpace(kind) ? "extractor" : kind,
             EntryPoint = entryPoint.Trim(),
-            Enabled = true
+            Enabled = true,
+            Author = author.Trim(),
+            AuthorUrl = PublicLinkPolicy.TryNormalize(authorUrl, out var safeAuthorUrl) ? safeAuthorUrl : string.Empty,
+            RepositoryUrl = PublicLinkPolicy.TryNormalize(repositoryUrl, out var safeRepoUrl) ? safeRepoUrl : string.Empty,
+            HomepageUrl = PublicLinkPolicy.TryNormalize(homepageUrl, out var safeHomeUrl) ? safeHomeUrl : string.Empty,
+            License = license.Trim(),
+            IsExternal = external
         });
         _services.LocalState.Save();
         RebuildManagedComponents();
@@ -2066,8 +2276,9 @@ public sealed partial class SettingsViewModel : ObservableObject
         {
             _main.RunOnUi(() =>
             {
-                UpdateStatusText = _services.Loc.T("更新包下载失败：%s", ex.Message);
-                if (!isAutomatic) _main.Notify("更新包下载失败：%s", InfoBarSeverity.Error, ex.Message);
+                var appError = OmniErrorCatalog.Format(OmniErrorCatalog.ResolveCode(ex, null, OmniErrorCode.AppUpdateFailed), ex.Message);
+                UpdateStatusText = appError;
+                if (!isAutomatic) _main.Notify(appError, InfoBarSeverity.Error);
             });
         }
         finally
@@ -2125,8 +2336,9 @@ public sealed partial class SettingsViewModel : ObservableObject
         }
         catch (Exception ex)
         {
-            EngineUpdateStatusText = _services.Loc.T("下载引擎更新失败：%s", ex.Message);
-            _main.Notify("下载引擎更新失败：%s", InfoBarSeverity.Error, ex.Message);
+            var engineError = OmniErrorCatalog.Format(OmniErrorCatalog.ResolveCode(ex, null, OmniErrorCode.EngineUpdateCheckFailed), ex.Message);
+            EngineUpdateStatusText = engineError;
+            _main.Notify(engineError, InfoBarSeverity.Error);
         }
         finally
         {
@@ -2152,7 +2364,7 @@ public sealed partial class SettingsViewModel : ObservableObject
         }
         catch (Exception ex)
         {
-            _main.Notify("恢复内置引擎失败：%s", InfoBarSeverity.Error, ex.Message);
+            _main.Notify(OmniErrorCatalog.Format(OmniErrorCatalog.ResolveCode(ex, null, OmniErrorCode.EngineRestoreFailed), ex.Message), InfoBarSeverity.Error);
         }
         finally
         {
@@ -2242,6 +2454,21 @@ public sealed partial class SettingsViewModel : ObservableObject
             _pendingEngineRestartWhenIdle = true;
             EngineUpdateStatusText = _services.Loc.T("新版引擎 yt-dlp %s 已暂存，任务空闲后自动重启生效", res.StagedVersion);
             _main.Notify("新版下载引擎已暂存，当前任务完成后自动应用", InfoBarSeverity.Informational);
+            return;
+        }
+        if (string.Equals(res.Status, "smoke_failed", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(res.Status, "rolled_back", StringComparison.OrdinalIgnoreCase))
+        {
+            var smoke = OmniErrorCatalog.Format(OmniErrorCode.EngineSmokeTestFailed, _services.Loc.T("新版引擎冒烟自检未通过，已自动回滚到原版本"));
+            EngineUpdateStatusText = smoke;
+            _main.Notify(smoke, InfoBarSeverity.Error);
+            return;
+        }
+        if (string.Equals(res.Status, "failed", StringComparison.OrdinalIgnoreCase))
+        {
+            var failed = OmniErrorCatalog.Format(OmniErrorCode.EngineUpdateDownloadFailed, _services.Loc.T("新版引擎下载或暂存失败"));
+            EngineUpdateStatusText = failed;
+            _main.Notify(failed, InfoBarSeverity.Error);
             return;
         }
         if (string.Equals(res.Status, "ready_to_restart", StringComparison.OrdinalIgnoreCase))

@@ -126,6 +126,7 @@ public sealed partial class HomeViewModel : ObservableObject
     private string _analyzeErrorHint = string.Empty;
     private string _analyzeErrorAction = "detail";
     private string _lastErrorRaw = string.Empty;
+    private int _lastErrorCode;
     private VideoMetadata? _currentVideoMetadata;
     private ImagePost? _currentImagePost;
 
@@ -141,6 +142,8 @@ public sealed partial class HomeViewModel : ObservableObject
     public string AnalyzeErrorHint { get => _analyzeErrorHint; set => SetProperty(ref _analyzeErrorHint, value); }
     public string AnalyzeErrorAction { get => _analyzeErrorAction; set => SetProperty(ref _analyzeErrorAction, value); }
     public string LastErrorRaw { get => _lastErrorRaw; set => SetProperty(ref _lastErrorRaw, value); }
+    /// <summary>最近一次解析失败的数字错误码，用于详情弹窗与日志对齐。</summary>
+    public int LastErrorCode { get => _lastErrorCode; set => SetProperty(ref _lastErrorCode, value); }
     public VideoMetadata? CurrentVideoMetadata
     {
         get => _currentVideoMetadata;
@@ -593,26 +596,34 @@ public sealed partial class HomeViewModel : ObservableObject
         var raw = ex.Message;
         LastErrorRaw = raw;
         var lower = raw.ToLowerInvariant();
+        var numericCode = OmniErrorCatalog.ResolveCode(ex, ex is OmniApiException api ? api.ErrorCode : null, OmniErrorCode.InvalidLink);
+        LastErrorCode = numericCode;
 
         if (lower.Contains("login") || lower.Contains("登录") || lower.Contains("cookie") ||
             lower.Contains("sessdata") || lower.Contains("auth") || lower.Contains("验证") ||
             lower.Contains("captcha") || lower.Contains("challenge"))
         {
             AnalyzeErrorTitle = _services.Loc.T("需要登录或 Cookie 已失效");
-            AnalyzeErrorHint = string.IsNullOrWhiteSpace(raw) ? _services.Loc.T("请在「设置 → 账号」中导入会话或 Cookie 后重试。") : raw;
+            AnalyzeErrorHint = string.IsNullOrWhiteSpace(raw)
+                ? _services.Loc.T("请在「设置 → 账号」中导入会话或 Cookie 后重试。")
+                : OmniErrorCatalog.Format(OmniErrorCode.BrowserAssistRequired, raw);
             AnalyzeErrorAction = "accounts";
         }
         else if (lower.Contains("network") || lower.Contains("timeout") || lower.Contains("connection") ||
                  lower.Contains("网络") || lower.Contains("连接") || lower.Contains("dns"))
         {
             AnalyzeErrorTitle = _services.Loc.T("网络连接失败");
-            AnalyzeErrorHint = string.IsNullOrWhiteSpace(raw) ? _services.Loc.T("请检查网络或代理设置后重试。") : raw;
+            AnalyzeErrorHint = string.IsNullOrWhiteSpace(raw)
+                ? _services.Loc.T("请检查网络或代理设置后重试。")
+                : OmniErrorCatalog.Format(numericCode, raw);
             AnalyzeErrorAction = "network";
         }
         else
         {
             AnalyzeErrorTitle = _services.Loc.T("解析未能成功");
-            AnalyzeErrorHint = string.IsNullOrWhiteSpace(raw) ? _services.Loc.T("请确认链接来自受支持的平台，或尝试复制完整的分享文本。") : raw;
+            AnalyzeErrorHint = string.IsNullOrWhiteSpace(raw)
+                ? _services.Loc.T("请确认链接来自受支持的平台，或尝试复制完整的分享文本。")
+                : OmniErrorCatalog.Format(numericCode, raw);
             AnalyzeErrorAction = "detail";
         }
 
@@ -722,7 +733,7 @@ public sealed partial class HomeViewModel : ObservableObject
         }
         catch (Exception ex)
         {
-            _main.Notify(ex.Message, InfoBarSeverity.Error);
+            _main.Notify(OmniErrorCatalog.Format(OmniErrorCatalog.ResolveCode(ex, null, OmniErrorCode.CreateTaskFailed), ex.Message), InfoBarSeverity.Error);
         }
     }
 
@@ -742,7 +753,7 @@ public sealed partial class HomeViewModel : ObservableObject
         }
         catch (Exception ex)
         {
-            _main.Notify(ex.Message, InfoBarSeverity.Error);
+            _main.Notify(OmniErrorCatalog.Format(OmniErrorCatalog.ResolveCode(ex, null, OmniErrorCode.BrowserAssistRequired), ex.Message), InfoBarSeverity.Error);
         }
     }
 
@@ -761,7 +772,7 @@ public sealed partial class HomeViewModel : ObservableObject
         }
         catch (Exception ex)
         {
-            _main.Notify(ex.Message, InfoBarSeverity.Error);
+            _main.Notify(OmniErrorCatalog.Format(OmniErrorCatalog.ResolveCode(ex, null, OmniErrorCode.CreateTaskFailed), ex.Message), InfoBarSeverity.Error);
         }
     }
 
@@ -800,7 +811,7 @@ public sealed partial class HomeViewModel : ObservableObject
             });
             if (!BrowserAssistPolicy.IsDownloadEnqueueConfirmed(resp, out _))
             {
-                _main.Notify("提交下载失败：引擎未确认创建任务", InfoBarSeverity.Error);
+                _main.Notify(OmniErrorCatalog.Format(OmniErrorCode.CreateTaskFailed, _services.Loc.T("引擎未确认创建任务")), InfoBarSeverity.Error);
                 return false;
             }
 
@@ -811,7 +822,7 @@ public sealed partial class HomeViewModel : ObservableObject
         }
         catch (Exception ex)
         {
-            _main.Notify(ex.Message, InfoBarSeverity.Error);
+            _main.Notify(OmniErrorCatalog.Format(OmniErrorCatalog.ResolveCode(ex, null, OmniErrorCode.CreateTaskFailed), ex.Message), InfoBarSeverity.Error);
             return false;
         }
     }
@@ -827,7 +838,7 @@ public sealed partial class HomeViewModel : ObservableObject
         }
         catch (Exception ex)
         {
-            _main.Notify(ex.Message, InfoBarSeverity.Error);
+            _main.Notify(OmniErrorCatalog.Format(OmniErrorCatalog.ResolveCode(ex, null, OmniErrorCode.Unclassified), ex.Message), InfoBarSeverity.Error);
         }
     }
 

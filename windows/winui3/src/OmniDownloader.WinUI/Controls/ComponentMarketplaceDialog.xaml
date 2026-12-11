@@ -91,10 +91,13 @@
                         <ItemsRepeater.ItemTemplate>
                             <DataTemplate x:DataType="controls:MarketplaceItemVm">
                                 <!-- UniformGridLayout 以首张卡片高度统一定尺寸：固定最小高度避免 2 行描述卡片被裁切 -->
-                                <Border Padding="14,12" MinHeight="124" CornerRadius="8"
+                                <Border Padding="14,12" MinHeight="146" CornerRadius="8"
                                         Background="{ThemeResource OmniCardInnerSurfaceBrush}"
                                         BorderBrush="{ThemeResource OmniCardInnerBorderBrush}"
-                                        BorderThickness="1">
+                                        BorderThickness="1"
+                                        Tag="{x:Bind}"
+                                        Tapped="ItemCard_Tapped"
+                                        locui:Localized.ToolTip="查看组件详情">
                                     <Grid ColumnSpacing="12">
                                         <Grid.ColumnDefinitions>
                                             <ColumnDefinition Width="Auto" />
@@ -124,6 +127,10 @@
                                                 <TextBlock Text="{x:Bind Description, Mode=OneWay}" MaxLines="2" MinHeight="34" TextTrimming="CharacterEllipsis"
                                                            Style="{StaticResource CaptionTextBlockStyle}"
                                                            Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                                <TextBlock Text="{x:Bind AuthorText, Mode=OneWay}" MaxLines="1" MinHeight="16" TextTrimming="CharacterEllipsis"
+                                                           Style="{StaticResource CaptionTextBlockStyle}"
+                                                           Foreground="{ThemeResource TextFillColorTertiaryBrush}"
+                                                           Visibility="{x:Bind HasAuthor, Mode=OneWay, Converter={StaticResource BoolToVis}}" />
                                             </StackPanel>
                                             <ProgressBar Grid.Row="1" Minimum="0" Maximum="1" Value="{x:Bind Progress, Mode=OneWay}"
                                                          Visibility="{x:Bind ProgressVisibility, Mode=OneWay}" />
@@ -223,6 +230,118 @@
             <ScrollViewer Grid.Row="3" Margin="0,10,0,0" VerticalScrollBarVisibility="Auto">
                 <StackPanel x:Name="RepoListPanel" Spacing="8" />
             </ScrollViewer>
+        </Grid>
+
+        <!-- 详情视图：在弹窗内部就地切换，绝不嵌套第二个 ContentDialog -->
+        <Grid x:Name="DetailView" Visibility="Collapsed" Opacity="0">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="*" />
+                <RowDefinition Height="Auto" />
+            </Grid.RowDefinitions>
+
+            <Grid Grid.Row="0" ColumnSpacing="8">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <Button Grid.Column="0" Style="{StaticResource OmniSubtleIconButtonStyle}" Click="BackToBrowse_Click"
+                        locui:Localized.ToolTip="返回">
+                    <FontIcon Glyph="&#xE72B;" FontSize="14" />
+                </Button>
+                <TextBlock Grid.Column="1" locui:Localized.Text="组件详情" Style="{StaticResource BodyStrongTextBlockStyle}" VerticalAlignment="Center" />
+                <Button Grid.Column="2" Style="{StaticResource OmniSubtleIconButtonStyle}" Click="CloseBtn_Click">
+                    <FontIcon Glyph="&#xE711;" FontSize="14" />
+                </Button>
+            </Grid>
+
+            <ScrollViewer Grid.Row="1" Margin="0,12,0,0" VerticalScrollBarVisibility="Auto"
+                          HorizontalScrollMode="Disabled" HorizontalScrollBarVisibility="Disabled">
+                <StackPanel Spacing="14">
+                    <Grid ColumnSpacing="12">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+                        <Border Grid.Column="0" Width="56" Height="56" CornerRadius="14"
+                                Background="{ThemeResource OmniTagSurfaceBrush}"
+                                BorderBrush="{ThemeResource OmniTagBorderBrush}" BorderThickness="1">
+                            <FontIcon x:Name="DetailIcon" Glyph="&#xE943;" FontSize="26" />
+                        </Border>
+                        <StackPanel Grid.Column="1" Spacing="4" VerticalAlignment="Center">
+                            <controls:WrapPanel HorizontalSpacing="6" VerticalSpacing="4">
+                                <TextBlock x:Name="DetailName" Style="{StaticResource SubtitleTextBlockStyle}" VerticalAlignment="Center" TextWrapping="Wrap" />
+                                <Border x:Name="DetailVersionBadge" Style="{StaticResource OmniTagBorderStyle}" Padding="6,2" VerticalAlignment="Center">
+                                    <TextBlock x:Name="DetailVersion" Style="{StaticResource CaptionTextBlockStyle}" />
+                                </Border>
+                                <Border x:Name="DetailExternalBadge" Style="{StaticResource OmniTagBorderStyle}" Padding="6,2" VerticalAlignment="Center" Visibility="Collapsed">
+                                    <TextBlock locui:Localized.Text="外部开源" Style="{StaticResource CaptionTextBlockStyle}" />
+                                </Border>
+                            </controls:WrapPanel>
+                            <TextBlock x:Name="DetailSubline" Style="{StaticResource CaptionTextBlockStyle}"
+                                       Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" />
+                        </StackPanel>
+                    </Grid>
+
+                    <TextBlock x:Name="DetailDescription" TextWrapping="WrapWholeWords" />
+
+                    <StackPanel x:Name="DetailMetaPanel" Spacing="6" />
+
+                    <Border x:Name="DetailExternalCard" Padding="14,12" CornerRadius="8" Visibility="Collapsed"
+                            Background="{ThemeResource OmniCardInnerSurfaceBrush}"
+                            BorderBrush="{ThemeResource OmniCardInnerBorderBrush}" BorderThickness="1">
+                        <StackPanel Spacing="8">
+                            <StackPanel Orientation="Horizontal" Spacing="8">
+                                <FontIcon Glyph="&#xE774;" FontSize="14" VerticalAlignment="Center" />
+                                <TextBlock x:Name="DetailExternalTitle" Style="{StaticResource BodyStrongTextBlockStyle}" VerticalAlignment="Center" />
+                            </StackPanel>
+                            <TextBlock x:Name="DetailExternalHint" Style="{StaticResource CaptionTextBlockStyle}"
+                                       Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="WrapWholeWords" />
+                            <StackPanel x:Name="DetailLinks" Spacing="2" />
+                        </StackPanel>
+                    </Border>
+
+                    <Border x:Name="DetailShaCard" Padding="12,8" CornerRadius="6" Visibility="Collapsed"
+                            Background="{ThemeResource OmniTagSurfaceBrush}">
+                        <StackPanel Spacing="2">
+                            <TextBlock locui:Localized.Text="SHA-256 校验摘要" Style="{StaticResource CaptionTextBlockStyle}"
+                                       Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                            <TextBlock x:Name="DetailSha" FontFamily="Consolas" IsTextSelectionEnabled="True"
+                                       Style="{StaticResource CaptionTextBlockStyle}" TextWrapping="Wrap" />
+                        </StackPanel>
+                    </Border>
+                </StackPanel>
+            </ScrollViewer>
+
+            <StackPanel Grid.Row="2" Margin="0,12,0,0" Spacing="8">
+                <Border x:Name="DetailConfirmBar" Padding="12,8" Visibility="Collapsed"
+                        Background="{ThemeResource OmniCardInnerSurfaceBrush}"
+                        BorderBrush="{ThemeResource OmniCardInnerBorderBrush}"
+                        BorderThickness="1" CornerRadius="6">
+                    <Grid ColumnSpacing="8">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <TextBlock x:Name="DetailConfirmText" Grid.Column="0" VerticalAlignment="Center" TextWrapping="Wrap" Style="{StaticResource CaptionTextBlockStyle}" />
+                        <Button Grid.Column="1" locui:Localized.Content="确认获取" Click="ConfirmDetailInstall_Click" />
+                        <Button Grid.Column="2" locui:Localized.Content="取消" Click="CancelDetailInstall_Click" />
+                    </Grid>
+                </Border>
+                <ProgressBar x:Name="DetailProgress" Minimum="0" Maximum="1" Visibility="Collapsed" />
+                <Grid ColumnSpacing="8">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <TextBlock x:Name="DetailHint" Grid.Column="0" VerticalAlignment="Center"
+                               Style="{StaticResource CaptionTextBlockStyle}"
+                               Foreground="{ThemeResource TextFillColorTertiaryBrush}" TextWrapping="Wrap" />
+                    <Button x:Name="DetailActionBtn" Grid.Column="1" Click="DetailActionBtn_Click" />
+                </Grid>
+            </StackPanel>
         </Grid>
     </Grid>
 </ContentDialog>

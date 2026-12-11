@@ -31,6 +31,16 @@
         </ComboBox>
 
         <TextBox
+            x:Name="AuthorBox"
+            locui:Localized.Header="作者（可选）"
+            locui:Localized.PlaceholderText="例如：yt-dlp Contributors" />
+
+        <TextBox
+            x:Name="LinkBox"
+            locui:Localized.Header="开源地址或项目链接（可选）"
+            locui:Localized.PlaceholderText="https://github.com/owner/repo" />
+
+        <TextBox
             x:Name="EntryPointBox"
             locui:Localized.Header="接入入口或路径（可选）"
             locui:Localized.PlaceholderText="例如：http://127.0.0.1:6800 或 C:\tools\plugin.exe" />

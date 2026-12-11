@@ -252,7 +252,9 @@ public sealed class AppServices : IDisposable
             {
                 File.WriteAllText(logPath, string.Empty);
             }
-            var entry = $"[{DateTimeOffset.Now:yyyy-MM-dd HH:mm:ss zzz}] [{source}] {ex}\n\n";
+            // 崩溃日志附带稳定数字错误码，便于用户报障时直接对号入座。
+            var numericCode = OmniDownloader.WinUI.Core.Services.OmniErrorCatalog.ResolveCode(ex);
+            var entry = $"[{DateTimeOffset.Now:yyyy-MM-dd HH:mm:ss zzz}] [{source}] [E{numericCode}] {ex}\n\n";
             File.AppendAllText(logPath, entry);
         }
         catch

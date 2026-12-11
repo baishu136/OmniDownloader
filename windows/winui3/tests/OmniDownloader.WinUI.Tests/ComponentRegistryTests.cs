@@ -84,7 +84,8 @@ public sealed class ComponentRegistryTests
         var service = new ComponentRegistryService(new HttpClient(handler), Path.GetTempPath());
         var repo = new ComponentRepositoryEntry { Id = "x", Url = "https://example.com/registry.json" };
 
-        await Assert.ThrowsAsync<InvalidDataException>(() => service.FetchRegistryAsync(repo));
+        var ex = await Assert.ThrowsAsync<OmniCodedException>(() => service.FetchRegistryAsync(repo));
+        Assert.Equal(OmniErrorCode.RepositoryManifestInvalid, ex.NumericCode);
     }
 
     [Fact]
@@ -143,7 +144,8 @@ public sealed class ComponentRegistryTests
         var service = new ComponentRegistryService(new HttpClient(handler), root);
         var item = DownloadableItem("bad", "1.0.0", new string('a', 64));
 
-        await Assert.ThrowsAsync<InvalidDataException>(() => service.DownloadAndInstallAsync(item));
+        var ex = await Assert.ThrowsAsync<OmniCodedException>(() => service.DownloadAndInstallAsync(item));
+        Assert.Equal(OmniErrorCode.ComponentHashMismatch, ex.NumericCode);
 
         var dir = Path.Combine(root, "bad", "1.0.0");
         Assert.False(File.Exists(Path.Combine(dir, "component.exe")));
@@ -272,15 +274,66 @@ public sealed class ComponentRegistryTests
 
     // ---------------- 安装路径安全（P0：路径穿越 / ZIP 目录项） ----------------
 
+    private static void AssertCoded(int expectedCode, Action action)
+    {
+        var ex = Assert.Throws<OmniCodedException>(action);
+        Assert.Equal(expectedCode, ex.NumericCode);
+    }
+
+    [Fact]
+    public async Task FetchRegistry_NotFound_Reports3002()
+    {
+        var handler = new FakeHandler(_ => new HttpResponseMessage(HttpStatusCode.NotFound));
+        var service = new ComponentRegistryService(new HttpClient(handler), CreateTempDir());
+        var repo = new ComponentRepositoryEntry { Id = "x", Url = "https://example.com/registry.json" };
+
+        var ex = await Assert.ThrowsAsync<OmniCodedException>(() => service.FetchRegistryAsync(repo));
+        Assert.Equal(OmniErrorCode.RepositoryManifestMissing, ex.NumericCode);
+    }
+
+    [Fact]
+    public void Normalize_InvalidUrl_Reports3001()
+    {
+        Assert.False(ComponentRegistryService.TryNormalizeRepositoryUrl("ftp://example.com/x", out _, out var error, out var code));
+        Assert.Equal(OmniErrorCode.RepositoryUrlInvalid, code);
+        Assert.False(string.IsNullOrWhiteSpace(error));
+
+        Assert.False(ComponentRegistryService.TryNormalizeRepositoryUrl("", out _, out _, out var emptyCode));
+        Assert.Equal(OmniErrorCode.RepositoryUrlInvalid, emptyCode);
+
+        Assert.True(ComponentRegistryService.TryNormalizeRepositoryUrl("owner/repo", out _, out _, out var okCode));
+        Assert.Equal(0, okCode);
+    }
+
+    [Fact]
+    public async Task DownloadAndInstall_UnavailableComponent_Reports3006()
+    {
+        var service = new ComponentRegistryService(new HttpClient(new FakeHandler(_ => new HttpResponseMessage(HttpStatusCode.OK))), CreateTempDir());
+        var item = new ComponentRegistryItem { Id = "placeholder", Version = "0.0.0", Status = "unpublished" };
+
+        var ex = await Assert.ThrowsAsync<OmniCodedException>(() => service.DownloadAndInstallAsync(item));
+        Assert.Equal(OmniErrorCode.ComponentUnavailable, ex.NumericCode);
+    }
+
+    [Fact]
+    public async Task ImportLocalPackage_MissingFile_Reports3011()
+    {
+        var service = new ComponentRegistryService(componentsRoot: CreateTempDir());
+        var missing = Path.Combine(Path.GetTempPath(), "omni-missing-" + Guid.NewGuid().ToString("N") + ".zip");
+
+        var ex = await Assert.ThrowsAsync<OmniCodedException>(() => service.ImportLocalPackageAsync(missing, "demo"));
+        Assert.Equal(OmniErrorCode.ComponentImportFailed, ex.NumericCode);
+    }
+
     [Fact]
     public void ResolveContainedPath_RejectsParentTraversal()
     {
         var root = CreateTempDir();
         try
         {
-            Assert.Throws<InvalidDataException>(() => ComponentRegistryService.ResolveContainedPath(root, "../evil.exe"));
-            Assert.Throws<InvalidDataException>(() => ComponentRegistryService.ResolveContainedPath(root, @"..\..\evil.exe"));
-            Assert.Throws<InvalidDataException>(() => ComponentRegistryService.ResolveContainedPath(root, "sub/../../../evil.exe"));
+            AssertCoded(OmniErrorCode.ComponentPathEscape, () => ComponentRegistryService.ResolveContainedPath(root, "../evil.exe"));
+            AssertCoded(OmniErrorCode.ComponentPathEscape, () => ComponentRegistryService.ResolveContainedPath(root, @"..\..\evil.exe"));
+            AssertCoded(OmniErrorCode.ComponentPathEscape, () => ComponentRegistryService.ResolveContainedPath(root, "sub/../../../evil.exe"));
         }
         finally
         {
@@ -295,9 +348,9 @@ public sealed class ComponentRegistryTests
         try
         {
             var outside = Path.Combine(Path.GetTempPath(), "omni-evil-" + Guid.NewGuid().ToString("N") + ".exe");
-            Assert.Throws<InvalidDataException>(() => ComponentRegistryService.ResolveContainedPath(root, outside));
-            Assert.Throws<InvalidDataException>(() => ComponentRegistryService.ResolveContainedPath(root, @"C:\Windows\System32\evil.exe"));
-            Assert.Throws<InvalidDataException>(() => ComponentRegistryService.ResolveContainedPath(root, "C:/Windows/System32/evil.exe"));
+            AssertCoded(OmniErrorCode.ComponentPathEscape, () => ComponentRegistryService.ResolveContainedPath(root, outside));
+            AssertCoded(OmniErrorCode.ComponentPathEscape, () => ComponentRegistryService.ResolveContainedPath(root, @"C:\Windows\System32\evil.exe"));
+            AssertCoded(OmniErrorCode.ComponentPathEscape, () => ComponentRegistryService.ResolveContainedPath(root, "C:/Windows/System32/evil.exe"));
         }
         finally
         {
@@ -418,7 +471,8 @@ public sealed class ComponentRegistryTests
             }
 
             var service = new ComponentRegistryService(componentsRoot: Path.Combine(root, "components"));
-            await Assert.ThrowsAsync<InvalidDataException>(() => service.ImportLocalPackageAsync(source, "demo"));
+            var ex = await Assert.ThrowsAsync<OmniCodedException>(() => service.ImportLocalPackageAsync(source, "demo"));
+            Assert.Equal(OmniErrorCode.ComponentPathEscape, ex.NumericCode);
             Assert.False(File.Exists(Path.Combine(root, "evil.txt")));
         }
         finally

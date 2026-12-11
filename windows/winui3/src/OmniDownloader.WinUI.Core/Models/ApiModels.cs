@@ -2212,3 +2212,184 @@ public sealed class ClearTasksResult
     [JsonPropertyName("detail")]
     public string Detail { get; set; } = string.Empty;
 }
+
+// ==================== 自定义 Cookie 管理 ====================
+
+/// <summary>自定义 Cookie 元数据（后端永不返回 Cookie 明文）。</summary>
+public sealed class CustomCookieItem
+{
+    [JsonPropertyName("id")]
+    public string Id { get; set; } = string.Empty;
+
+    [JsonPropertyName("name")]
+    public string Name { get; set; } = string.Empty;
+
+    [JsonPropertyName("url")]
+    public string Url { get; set; } = string.Empty;
+
+    [JsonPropertyName("domains")]
+    public List<string> Domains { get; set; } = new();
+
+    [JsonPropertyName("detected_platforms")]
+    public List<string> DetectedPlatforms { get; set; } = new();
+
+    [JsonPropertyName("enabled")]
+    public bool Enabled { get; set; } = true;
+
+    [JsonPropertyName("cookie_count")]
+    public int CookieCount { get; set; }
+
+    [JsonPropertyName("valid_cookie_count")]
+    public int ValidCookieCount { get; set; }
+
+    [JsonPropertyName("expired_cookie_count")]
+    public int ExpiredCookieCount { get; set; }
+
+    /// <summary>最近过期时间（Unix 秒），0 表示无可用过期信息。</summary>
+    [JsonPropertyName("earliest_expiry")]
+    public long EarliestExpiry { get; set; }
+
+    [JsonPropertyName("has_auth_keys")]
+    public bool HasAuthKeys { get; set; }
+
+    [JsonPropertyName("validity_status")]
+    public string ValidityStatus { get; set; } = string.Empty;
+
+    [JsonPropertyName("validity_detail")]
+    public string ValidityDetail { get; set; } = string.Empty;
+
+    [JsonPropertyName("online_status")]
+    public string OnlineStatus { get; set; } = string.Empty;
+
+    [JsonPropertyName("online_detail")]
+    public string OnlineDetail { get; set; } = string.Empty;
+
+    [JsonPropertyName("checked_at")]
+    public string CheckedAt { get; set; } = string.Empty;
+
+    [JsonPropertyName("updated_at")]
+    public string UpdatedAt { get; set; } = string.Empty;
+}
+
+public sealed class CustomCookieListResponse
+{
+    [JsonPropertyName("cookies")]
+    public List<CustomCookieItem> Cookies { get; set; } = new();
+}
+
+public sealed class CustomCookieInspectRequest
+{
+    [JsonPropertyName("content")]
+    public string Content { get; set; } = string.Empty;
+
+    [JsonPropertyName("url")]
+    public string Url { get; set; } = string.Empty;
+}
+
+public sealed class CustomCookieInspectResponse
+{
+    [JsonPropertyName("ok")]
+    public bool Ok { get; set; }
+
+    [JsonPropertyName("cookie_count")]
+    public int CookieCount { get; set; }
+
+    [JsonPropertyName("valid_cookie_count")]
+    public int ValidCookieCount { get; set; }
+
+    [JsonPropertyName("expired_cookie_count")]
+    public int ExpiredCookieCount { get; set; }
+
+    [JsonPropertyName("domains")]
+    public List<string> Domains { get; set; } = new();
+
+    [JsonPropertyName("detected_platforms")]
+    public List<string> DetectedPlatforms { get; set; } = new();
+
+    [JsonPropertyName("has_auth_keys")]
+    public bool HasAuthKeys { get; set; }
+
+    [JsonPropertyName("validity_status")]
+    public string ValidityStatus { get; set; } = string.Empty;
+
+    [JsonPropertyName("validity_detail")]
+    public string ValidityDetail { get; set; } = string.Empty;
+
+    [JsonPropertyName("error")]
+    public string Error { get; set; } = string.Empty;
+
+    [JsonPropertyName("errorCode")]
+    public string ErrorCode { get; set; } = string.Empty;
+
+    [JsonPropertyName("numericCode")]
+    public int NumericCode { get; set; }
+}
+
+public sealed class CustomCookieUpsertRequest
+{
+    [JsonPropertyName("name")]
+    public string Name { get; set; } = string.Empty;
+
+    [JsonPropertyName("url")]
+    public string Url { get; set; } = string.Empty;
+
+    [JsonPropertyName("content")]
+    public string Content { get; set; } = string.Empty;
+
+    [JsonPropertyName("enabled")]
+    public bool Enabled { get; set; } = true;
+}
+
+public sealed class CustomCookiePatchRequest
+{
+    [JsonPropertyName("name")]
+    public string? Name { get; set; }
+
+    [JsonPropertyName("url")]
+    public string? Url { get; set; }
+
+    [JsonPropertyName("content")]
+    public string? Content { get; set; }
+
+    [JsonPropertyName("enabled")]
+    public bool? Enabled { get; set; }
+}
+
+public sealed class CustomCookieResponse
+{
+    [JsonPropertyName("ok")]
+    public bool Ok { get; set; }
+
+    [JsonPropertyName("cookie")]
+    public CustomCookieItem? Cookie { get; set; }
+
+    [JsonPropertyName("error")]
+    public string Error { get; set; } = string.Empty;
+
+    [JsonPropertyName("numericCode")]
+    public int NumericCode { get; set; }
+}
+
+public sealed class CustomCookieVerifyResponse
+{
+    [JsonPropertyName("ok")]
+    public bool Ok { get; set; }
+
+    [JsonPropertyName("online_status")]
+    public string OnlineStatus { get; set; } = string.Empty;
+
+    [JsonPropertyName("detail")]
+    public string Detail { get; set; } = string.Empty;
+
+    [JsonPropertyName("checked_at")]
+    public string CheckedAt { get; set; } = string.Empty;
+
+    [JsonPropertyName("error")]
+    public string Error { get; set; } = string.Empty;
+
+    [JsonPropertyName("errorCode")]
+    public string ErrorCode { get; set; } = string.Empty;
+
+    [JsonPropertyName("numericCode")]
+    public int NumericCode { get; set; }
+}

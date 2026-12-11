@@ -580,6 +580,99 @@
                         </StackPanel>
                     </Border>
 
+                    <!-- 自定义 Cookie（任意站点，参考 Seal 的网页抓取体验） -->
+                    <TextBlock locui:Localized.Text="自定义 Cookie" Style="{StaticResource GroupHeaderTextStyle}" Margin="0,6,0,0" />
+                    <Border Style="{StaticResource OmniCardBorderStyle}">
+                        <StackPanel Spacing="10">
+                            <controls:WrapPanel HorizontalSpacing="8" VerticalSpacing="6">
+                                <TextBlock locui:Localized.Text="任意站点自定义 Cookie" Style="{StaticResource BodyStrongTextBlockStyle}" TextWrapping="WrapWholeWords" />
+                                <Border Style="{StaticResource OmniTagBorderStyle}">
+                                    <TextBlock Text="{x:Bind Vm.CustomCookieSummary, Mode=OneWay}" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                </Border>
+                            </controls:WrapPanel>
+
+                            <TextBlock
+                                locui:Localized.Text="支持内置网页登录抓取、导入 cookies.txt 与手动粘贴；内容经 Windows DPAPI 加密后仅保存在本机。"
+                                Style="{StaticResource CaptionTextBlockStyle}"
+                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                TextWrapping="WrapWholeWords" />
+
+                            <controls:WrapPanel HorizontalSpacing="8" VerticalSpacing="8">
+                                <Button locui:Localized.Content="+ 添加自定义 Cookie" Style="{StaticResource AccentButtonStyle}" locui:Motion.PressFeedback="True"
+                                        Command="{x:Bind Vm.AddCustomCookieCommand}" />
+                                <Button locui:Localized.Content="全部检测" Command="{x:Bind Vm.VerifyAllCustomCookiesCommand}" />
+                            </controls:WrapPanel>
+
+                            <ItemsRepeater ItemsSource="{x:Bind Vm.CustomCookies, Mode=OneWay}">
+                                <ItemsRepeater.Layout>
+                                    <StackLayout Spacing="8" />
+                                </ItemsRepeater.Layout>
+                                <ItemsRepeater.ItemTemplate>
+                                    <DataTemplate x:DataType="vm:CustomCookieCardVm">
+                                        <Border Padding="12,10" CornerRadius="6"
+                                                Background="{ThemeResource OmniCardInnerSurfaceBrush}"
+                                                BorderBrush="{ThemeResource OmniCardInnerBorderBrush}"
+                                                BorderThickness="1">
+                                            <Grid ColumnSpacing="10" RowSpacing="6">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="*" />
+                                                    <ColumnDefinition Width="Auto" />
+                                                </Grid.ColumnDefinitions>
+                                                <StackPanel Grid.Column="0" Spacing="4">
+                                                    <controls:WrapPanel HorizontalSpacing="6" VerticalSpacing="4">
+                                                        <TextBlock Text="{x:Bind Title, Mode=OneWay}" Style="{StaticResource BodyStrongTextBlockStyle}" VerticalAlignment="Center" TextWrapping="Wrap" />
+                                                        <ItemsRepeater ItemsSource="{x:Bind PlatformTags, Mode=OneWay}" VerticalAlignment="Center">
+                                                            <ItemsRepeater.Layout>
+                                                                <StackLayout Orientation="Horizontal" Spacing="4" />
+                                                            </ItemsRepeater.Layout>
+                                                            <ItemsRepeater.ItemTemplate>
+                                                                <DataTemplate x:DataType="x:String">
+                                                                    <Border Style="{StaticResource OmniTagBorderStyle}" Padding="6,2">
+                                                                        <TextBlock Text="{x:Bind}" Style="{StaticResource CaptionTextBlockStyle}" />
+                                                                    </Border>
+                                                                </DataTemplate>
+                                                            </ItemsRepeater.ItemTemplate>
+                                                        </ItemsRepeater>
+                                                        <Border Style="{StaticResource OmniTagBorderStyle}" Padding="6,2" VerticalAlignment="Center">
+                                                            <TextBlock Text="{x:Bind StatusText, Mode=OneWay}" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{x:Bind StatusBrush, Mode=OneWay}" />
+                                                        </Border>
+                                                    </controls:WrapPanel>
+                                                    <TextBlock
+                                                        Text="{x:Bind SubText, Mode=OneWay}"
+                                                        Style="{StaticResource CaptionTextBlockStyle}"
+                                                        Foreground="{ThemeResource TextFillColorTertiaryBrush}"
+                                                        TextWrapping="WrapWholeWords" />
+                                                </StackPanel>
+                                                <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                                                    <ProgressRing Width="16" Height="16" IsActive="{x:Bind IsVerifying, Mode=OneWay}"
+                                                                  Visibility="{x:Bind IsVerifying, Mode=OneWay, Converter={StaticResource BoolToVis}}" />
+                                                    <Button Content="⟳" Padding="8,2" locui:Localized.ToolTip="检测有效性"
+                                                            IsEnabled="{x:Bind CanVerify, Mode=OneWay}"
+                                                            Tag="{x:Bind}" Click="VerifyCustomCookieBtn_Click" />
+                                                    <Button Content="✎" Padding="8,2" locui:Localized.ToolTip="编辑"
+                                                            Tag="{x:Bind}" Click="EditCustomCookieBtn_Click" />
+                                                    <Button Style="{StaticResource OmniDangerSubtleButtonStyle}" Width="28" Height="28" Padding="0"
+                                                            locui:Localized.ToolTip="删除"
+                                                            Tag="{x:Bind}" Click="DeleteCustomCookieBtn_Click">
+                                                        <locui:SemanticTrashIcon IconSize="14" />
+                                                    </Button>
+                                                    <ToggleSwitch IsOn="{x:Bind Enabled, Mode=OneWay}" Tag="{x:Bind}" Toggled="CustomCookieToggle_Toggled" />
+                                                </StackPanel>
+                                            </Grid>
+                                        </Border>
+                                    </DataTemplate>
+                                </ItemsRepeater.ItemTemplate>
+                            </ItemsRepeater>
+
+                            <TextBlock
+                                locui:Localized.Text="尚未添加自定义 Cookie。可先用「内置网页登录抓取」直接读取浏览器 Cookie。"
+                                Style="{StaticResource CaptionTextBlockStyle}"
+                                Foreground="{ThemeResource TextFillColorTertiaryBrush}"
+                                TextWrapping="WrapWholeWords"
+                                Visibility="{x:Bind Vm.CustomCookieEmptyVisibility, Mode=OneWay}" />
+                        </StackPanel>
+                    </Border>
+
                     <!-- 哔哩哔哩账号登录与快速凭证区 -->
                     <TextBlock locui:Localized.Text="哔哩哔哩账号登录与高画质" Style="{StaticResource GroupHeaderTextStyle}" Margin="0,6,0,0" />
                     <Border Style="{StaticResource OmniCardBorderStyle}">
@@ -870,7 +963,10 @@
                                             CornerRadius="6"
                                             Background="{ThemeResource OmniCardInnerSurfaceBrush}"
                                             BorderBrush="{ThemeResource OmniCardInnerBorderBrush}"
-                                            BorderThickness="1">
+                                            BorderThickness="1"
+                                            Tag="{x:Bind Id, Mode=OneWay}"
+                                            Tapped="ComponentCard_Tapped"
+                                            locui:Localized.ToolTip="查看组件详情">
                                             <Grid ColumnSpacing="12">
                                                 <Grid.ColumnDefinitions>
                                                     <ColumnDefinition Width="*" />
@@ -902,6 +998,12 @@
                                                         Style="{StaticResource CaptionTextBlockStyle}"
                                                         Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                                                         TextWrapping="WrapWholeWords" />
+                                                    <TextBlock
+                                                        Text="{x:Bind AuthorLine, Mode=OneWay}"
+                                                        Style="{StaticResource CaptionTextBlockStyle}"
+                                                        Foreground="{ThemeResource TextFillColorTertiaryBrush}"
+                                                        TextWrapping="WrapWholeWords"
+                                                        Visibility="{x:Bind HasAuthor, Mode=OneWay, Converter={StaticResource BoolToVis}}" />
                                                 </StackPanel>
 
                                                 <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">

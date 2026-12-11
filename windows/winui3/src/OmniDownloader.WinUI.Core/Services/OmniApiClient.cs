@@ -14,11 +14,15 @@ public sealed class OmniApiException : Exception
     public int StatusCode { get; }
     public string ErrorCode { get; }
 
-    public OmniApiException(int statusCode, string message, string errorCode = "")
+    /// <summary>服务端返回的数字错误码（501x 等），未提供时为 0。</summary>
+    public int NumericCode { get; }
+
+    public OmniApiException(int statusCode, string message, string errorCode = "", int numericCode = 0)
         : base(message)
     {
         StatusCode = statusCode;
         ErrorCode = errorCode;
+        NumericCode = numericCode;
     }
 }
 
@@ -116,23 +120,34 @@ public sealed class OmniApiClient : IDisposable
         var raw = await resp.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
         var message = LocalizationService.Instance.T("请求失败 (%d)", (int)resp.StatusCode);
         var errorCode = string.Empty;
+        var numericCode = 0;
         try
         {
             using var doc = JsonDocument.Parse(raw);
-            if (doc.RootElement.TryGetProperty("detail", out var d))
+            var root = doc.RootElement;
+            if (root.TryGetProperty("detail", out var d))
             {
                 message = d.ValueKind == JsonValueKind.String ? d.GetString() ?? message : d.ToString();
             }
-            if (doc.RootElement.TryGetProperty("errorCode", out var ec) && ec.ValueKind == JsonValueKind.String)
+            else if (root.TryGetProperty("error", out var err))
+            {
+                // 自定义 Cookie 等新接口使用 error 字段携带可读文案
+                message = err.ValueKind == JsonValueKind.String ? err.GetString() ?? message : err.ToString();
+            }
+            if (root.TryGetProperty("errorCode", out var ec) && ec.ValueKind == JsonValueKind.String)
             {
                 errorCode = ec.GetString() ?? string.Empty;
+            }
+            if (root.TryGetProperty("numericCode", out var nc) && nc.ValueKind == JsonValueKind.Number && nc.TryGetInt32(out var code))
+            {
+                numericCode = code;
             }
         }
         catch
         {
             if (!string.IsNullOrWhiteSpace(raw)) message = raw.Trim();
         }
-        throw new OmniApiException((int)resp.StatusCode, message, errorCode);
+        throw new OmniApiException((int)resp.StatusCode, message, errorCode, numericCode);
     }
 
     private async Task<T> GetJsonAsync<T>(string path, CancellationToken ct = default)
@@ -298,6 +313,29 @@ public sealed class OmniApiClient : IDisposable
 
     public Task<SessionStatus> SetSessionEnabledAsync(string platform, bool enabled, CancellationToken ct = default) =>
         SendJsonAsync<SessionStatus>(new HttpMethod("PATCH"), $"/api/sessions/{Uri.EscapeDataString(platform)}", new { enabled }, ct);
+
+    // ==================== 自定义 Cookie ====================
+
+    public async Task<List<CustomCookieItem>> GetCustomCookiesAsync(CancellationToken ct = default)
+    {
+        var resp = await GetJsonAsync<CustomCookieListResponse>("/api/cookies/custom", ct).ConfigureAwait(false);
+        return resp.Cookies ?? new List<CustomCookieItem>();
+    }
+
+    public Task<CustomCookieInspectResponse> InspectCustomCookieAsync(string content, string url, CancellationToken ct = default) =>
+        SendJsonAsync<CustomCookieInspectResponse>(HttpMethod.Post, "/api/cookies/custom/inspect", new CustomCookieInspectRequest { Content = content, Url = url }, ct);
+
+    public Task<CustomCookieResponse> CreateCustomCookieAsync(CustomCookieUpsertRequest request, CancellationToken ct = default) =>
+        SendJsonAsync<CustomCookieResponse>(HttpMethod.Post, "/api/cookies/custom", request, ct);
+
+    public Task<CustomCookieResponse> UpdateCustomCookieAsync(string id, CustomCookiePatchRequest request, CancellationToken ct = default) =>
+        SendJsonAsync<CustomCookieResponse>(new HttpMethod("PATCH"), $"/api/cookies/custom/{Uri.EscapeDataString(id)}", request, ct);
+
+    public Task<CustomCookieResponse> DeleteCustomCookieAsync(string id, CancellationToken ct = default) =>
+        SendJsonAsync<CustomCookieResponse>(HttpMethod.Delete, $"/api/cookies/custom/{Uri.EscapeDataString(id)}", null, ct);
+
+    public Task<CustomCookieVerifyResponse> VerifyCustomCookieAsync(string id, CancellationToken ct = default) =>
+        SendJsonAsync<CustomCookieVerifyResponse>(HttpMethod.Post, $"/api/cookies/custom/{Uri.EscapeDataString(id)}/verify", null, ct);
 
     public Task<BilibiliAccountInfo> GetBilibiliAccountAsync(bool verify = true, CancellationToken ct = default) =>
         GetJsonAsync<BilibiliAccountInfo>($"/api/bilibili/account?verify={(verify ? "true" : "false")}", ct);

@@ -304,14 +304,14 @@ _image_previews = {}
 async def image_preview(token: str, index: int):
     import time
     from engine.media_resolver import session, check_response, image_extension
-    from core.session_store import sessions
+    from core.custom_cookies import cookie_file_for
     saved = _image_previews.get(token)
     if not saved or time.monotonic() - saved[0] > 900: raise HTTPException(410, '预览已过期，请重新解析')
     post = saved[1]
     if index < 0 or index >= len(post['resources']): raise HTTPException(404, '图片不存在')
     def fetch():
         item = post['resources'][index]
-        with sessions.cookie_file(post['platform']) as cookie:
+        with cookie_file_for(post['platform'], post.get('url', '')) as cookie:
             with session(cookie, config.proxy_url) as client:
                 with client.get(item['url'], headers=item['headers'], stream=True, timeout=(12, 25)) as response:
                     check_response(response); data = bytearray()
@@ -434,11 +434,11 @@ async def media_thumb_proxy(url: str = '', platform: str = '', task_id: str = ''
     def fetch_and_normalize():
         from contextlib import nullcontext
         from engine.media_resolver import session
-        from core.session_store import sessions
+        from core.custom_cookies import cookie_file_for
 
         if clean_url:
             plat_name, req_headers = _resolve_thumb_platform_and_headers(clean_url, platform)
-            ctx = sessions.cookie_file(plat_name) if plat_name else nullcontext(None)
+            ctx = cookie_file_for(plat_name, clean_url) if plat_name else nullcontext(None)
             candidates = [clean_url]
             if clean_url.startswith('http://'):
                 candidates.append('https://' + clean_url[len('http://'):])
@@ -1762,6 +1762,25 @@ class SessionCookiePolicyRequest(BaseModel):
     enabled: bool
 
 
+class CustomCookieInspectRequest(BaseModel):
+    content: Optional[str] = None
+    url: Optional[str] = None
+
+
+class CustomCookieCreateRequest(BaseModel):
+    name: Optional[str] = None
+    url: Optional[str] = None
+    content: Optional[str] = None
+    enabled: Optional[bool] = None
+
+
+class CustomCookiePatchRequest(BaseModel):
+    enabled: Optional[bool] = None
+    name: Optional[str] = None
+    content: Optional[str] = None
+    url: Optional[str] = None
+
+
 def require_local_session_action(request: Request):
     if not request.client or request.client.host not in ("127.0.0.1", "::1", "testclient"):
         raise HTTPException(403, "会话管理仅允许本机操作")
@@ -1830,6 +1849,125 @@ async def toggle_session_cookie(platform: str, req: SessionCookiePolicyRequest, 
     for key, (_, post) in list(_image_previews.items()):
         if post.get('platform') == platform: _image_previews.pop(key, None)
     return result
+
+
+# === 自定义 Cookie 管理 ===
+
+def _custom_cookie_error(error, status_code: Optional[int] = None, extra: Optional[dict] = None):
+    """统一错误体：error + errorCode（旧字符串码）+ numericCode（500x 数字码）。"""
+    from core.custom_cookies import CustomCookieError
+    numeric = getattr(error, 'numeric_code', 5010) if isinstance(error, CustomCookieError) else 5010
+    code = getattr(error, 'error_code', 'COOKIE_FORMAT_INVALID') if isinstance(error, CustomCookieError) else 'COOKIE_FORMAT_INVALID'
+    fallback = getattr(error, 'status_code', 400) if isinstance(error, CustomCookieError) else 400
+    message = str(error) if isinstance(error, CustomCookieError) else '自定义 Cookie 处理失败'
+    content = dict(extra or {})
+    content.update({'ok': False, 'error': message, 'errorCode': code, 'numericCode': numeric})
+    return JSONResponse(status_code=status_code or fallback, content=content)
+
+
+_VERIFY_ERRORS = ('ONLINE_EXPIRED', 'CHALLENGE_REQUIRED', 'NETWORK_ERROR')
+
+
+@app.get('/api/cookies/custom')
+async def list_custom_cookies(request: Request):
+    """列出自定义 Cookie 档案（仅元数据，不含任何 Cookie 键值）。"""
+    require_local_session_action(request)
+    from core.custom_cookies import custom_cookies
+    try:
+        return {'cookies': await asyncio.to_thread(custom_cookies.list)}
+    except OSError:
+        raise HTTPException(500, '读取自定义 Cookie 索引失败，请检查应用数据目录') from None
+
+
+@app.post('/api/cookies/custom/inspect')
+async def inspect_custom_cookie(req: CustomCookieInspectRequest, request: Request):
+    """预览解析结果与静态有效性，不落盘、不回传密钥。"""
+    require_local_session_action(request)
+    from core.custom_cookies import CustomCookieError, analyze_cookie_text
+    try:
+        info = await asyncio.to_thread(analyze_cookie_text, req.content or '', req.url or '')
+    except CustomCookieError as error:
+        return _custom_cookie_error(error)
+    return {'ok': True,
+            'cookie_count': info['cookie_count'],
+            'valid_cookie_count': info['valid_cookie_count'],
+            'expired_cookie_count': info['expired_cookie_count'],
+            'domains': info['domains'],
+            'detected_platforms': info['detected_platforms'],
+            'validity_status': info['validity_status'],
+            'validity_detail': info['validity_detail'],
+            'has_auth_keys': info['has_auth_keys']}
+
+
+@app.post('/api/cookies/custom')
+async def create_custom_cookie(req: CustomCookieCreateRequest, request: Request):
+    """保存一份 DPAPI 加密的自定义 Cookie 档案。"""
+    require_local_session_action(request)
+    from core.custom_cookies import CustomCookieError, custom_cookies
+    enabled = True if req.enabled is None else req.enabled
+    try:
+        entry = await asyncio.to_thread(custom_cookies.add, req.name or '', req.url or '',
+                                        req.content or '', enabled)
+    except CustomCookieError as error:
+        return _custom_cookie_error(error)
+    except OSError:
+        raise HTTPException(500, '保存自定义 Cookie 失败，请检查应用数据目录权限') from None
+    return {'ok': True, 'cookie': entry}
+
+
+@app.patch('/api/cookies/custom/{cookie_id}')
+async def update_custom_cookie(cookie_id: str, req: CustomCookiePatchRequest, request: Request):
+    """更新名称/目标地址/开关，或整份替换 Cookie 内容。"""
+    require_local_session_action(request)
+    from core.custom_cookies import CustomCookieError, custom_cookies
+    try:
+        entry = await asyncio.to_thread(custom_cookies.update, cookie_id, name=req.name,
+                                        url=req.url, content=req.content, enabled=req.enabled)
+    except CustomCookieError as error:
+        return _custom_cookie_error(error)
+    except OSError:
+        raise HTTPException(500, '更新自定义 Cookie 失败，请检查应用数据目录权限') from None
+    return {'ok': True, 'cookie': entry}
+
+
+@app.delete('/api/cookies/custom/{cookie_id}')
+async def delete_custom_cookie(cookie_id: str, request: Request):
+    """删除档案并安全移除对应的加密文件。"""
+    require_local_session_action(request)
+    from core.custom_cookies import CustomCookieError, custom_cookies
+    try:
+        await asyncio.to_thread(custom_cookies.remove, cookie_id)
+    except CustomCookieError as error:
+        return _custom_cookie_error(error)
+    except OSError:
+        raise HTTPException(500, '删除自定义 Cookie 失败，请检查应用数据目录权限') from None
+    return {'ok': True}
+
+
+@app.post('/api/cookies/custom/{cookie_id}/verify')
+async def verify_custom_cookie_endpoint(cookie_id: str, request: Request):
+    """按需在线验活；失败时返回 5014/5015/5016 数字码并保留已写入的判定结果。"""
+    require_local_session_action(request)
+    from core.custom_cookies import (
+        CustomCookieChallengeError, CustomCookieError, CustomCookieNetworkError,
+        CustomCookieOnlineInvalidError, verify_custom_cookie)
+    try:
+        result = await asyncio.to_thread(verify_custom_cookie, cookie_id, config.proxy_url)
+    except CustomCookieError as error:
+        return _custom_cookie_error(error)
+    except OSError:
+        raise HTTPException(500, '在线校验自定义 Cookie 失败，请检查应用数据目录权限') from None
+    status = result['online_status']
+    body = {'ok': status == 'ONLINE_VALID', 'online_status': status,
+            'detail': result['detail'], 'checked_at': result['checked_at']}
+    if status in _VERIFY_ERRORS:
+        error = {'ONLINE_EXPIRED': CustomCookieOnlineInvalidError,
+                 'CHALLENGE_REQUIRED': CustomCookieChallengeError,
+                 'NETWORK_ERROR': CustomCookieNetworkError}[status](result['detail'])
+        return _custom_cookie_error(error, extra={'online_status': status,
+                                                  'detail': result['detail'],
+                                                  'checked_at': result['checked_at']})
+    return body
 
 
 @app.get("/api/bilibili/account")

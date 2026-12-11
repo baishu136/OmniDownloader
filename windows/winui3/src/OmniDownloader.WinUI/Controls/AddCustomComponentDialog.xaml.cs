@@ -53,7 +53,7 @@ public sealed partial class AddCustomComponentDialog : ContentDialog
         }
         catch (Exception ex)
         {
-            ErrorBar.Message = ex.Message;
+            ErrorBar.Message = OmniErrorCatalog.Format(OmniErrorCatalog.ResolveCode(ex, null, OmniErrorCode.ComponentImportFailed), ex.Message);
             ErrorBar.IsOpen = true;
         }
     }
@@ -63,6 +63,8 @@ public sealed partial class AddCustomComponentDialog : ContentDialog
         var name = NameBox.Text.Trim();
         var desc = DescriptionBox.Text.Trim();
         var entry = EntryPointBox.Text.Trim();
+        var author = AuthorBox.Text.Trim();
+        var link = LinkBox.Text.Trim();
         var kind = (KindCombo.SelectedItem as ComboBoxItem)?.Tag as string ?? "extractor";
 
         if (string.IsNullOrWhiteSpace(name))
@@ -73,6 +75,14 @@ public sealed partial class AddCustomComponentDialog : ContentDialog
             return;
         }
 
-        _services.MainVm.SettingsVm.AddCustomComponent(name, desc, kind, entry);
+        if (link.Length > 0 && !PublicLinkPolicy.TryNormalize(link, out link))
+        {
+            args.Cancel = true;
+            ErrorBar.Message = OmniErrorCatalog.Format(OmniErrorCode.RepositoryUrlInvalid, _services.Loc.T("链接需为合法的 http:// 或 https:// 地址"));
+            ErrorBar.IsOpen = true;
+            return;
+        }
+
+        _services.MainVm.SettingsVm.AddCustomComponent(name, desc, kind, entry, author, authorUrl: string.Empty, repositoryUrl: link);
     }
 }

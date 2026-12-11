@@ -31,6 +31,8 @@ public sealed class MarketplaceItemVm : INotifyPropertyChanged
     public string Name => Entry.Name;
     public string Description => Entry.Description;
     public string RepoName => Entry.RepoName;
+    public bool HasAuthor => Entry.HasAuthor;
+    public string AuthorText => Entry.HasAuthor ? Core.Services.LocalizationService.Instance.T("作者：%s", Entry.DisplayAuthor) : string.Empty;
     public string VersionBadge => string.IsNullOrWhiteSpace(Entry.Version) ? "—" : "v" + Entry.Version;
     public string Glyph => string.IsNullOrWhiteSpace(Entry.Glyph) ? "\uE943" : Entry.Glyph;
     public string SizeText => Entry.SizeBytes > 0
@@ -196,6 +198,7 @@ public sealed partial class ComponentMarketplaceDialog : ContentDialog
         try { superseded?.Cancel(); } catch { }
 
         var sources = new List<(ComponentRepositoryEntry Repository, ComponentRegistryDocument Document)>();
+        Exception? firstError = null;
         try
         {
             foreach (var repo in EnabledRepositories)
@@ -209,9 +212,10 @@ public sealed partial class ComponentMarketplaceDialog : ContentDialog
                 {
                     return;
                 }
-                catch
+                catch (Exception ex)
                 {
-                    // 单个仓库不可用不影响其它仓库展示
+                    // 单个仓库不可用不影响其它仓库展示，但全部失败时需要用数字错误码明确告知。
+                    firstError ??= ex;
                 }
                 if (version != Volatile.Read(ref _loadVersion)) return;
             }
@@ -220,6 +224,18 @@ public sealed partial class ComponentMarketplaceDialog : ContentDialog
             _sources.Clear();
             _sources.AddRange(sources);
             ApplyFilter();
+
+            if (sources.Count == 0 && firstError is not null)
+            {
+                RepoError.Message = OmniErrorCatalog.Format(
+                    OmniErrorCatalog.ResolveCode(firstError, null, OmniErrorCode.RepositoryFetchFailed),
+                    firstError.Message);
+                RepoError.IsOpen = true;
+            }
+            else
+            {
+                RepoError.IsOpen = false;
+            }
         }
         finally
         {
@@ -378,7 +394,7 @@ public sealed partial class ComponentMarketplaceDialog : ContentDialog
         var flyout = new MenuFlyout { ShouldConstrainToRootBounds = true };
         NativeShellHelper.ConfigureFlyout(flyout);
         var manage = new MenuFlyoutItem { Text = _services.Loc.T("管理与添加组件仓库") };
-        manage.Click += async (_, _) => { RebuildRepoList(); await SwitchViewAsync(toManage: true); };
+        manage.Click += async (_, _) => { RebuildRepoList(); await SwitchViewAsync(MarketView.Manage); };
         var refresh = new MenuFlyoutItem { Text = _services.Loc.T("刷新") };
         refresh.Click += async (_, _) => { ShowSkeleton(true); await ReloadAsync(forceRefresh: true); RebuildRepoTabs(); ShowSkeleton(false); };
         flyout.Items.Add(manage);
@@ -443,13 +459,217 @@ public sealed partial class ComponentMarketplaceDialog : ContentDialog
         _pendingInstall = null;
     }
 
+    // ---------------- 详情视图 ----------------
+
+    private async void ItemCard_Tapped(object sender, Microsoft.UI.Xaml.Input.TappedRoutedEventArgs e)
+    {
+        if (sender is not FrameworkElement card || card.Tag is not MarketplaceItemVm vm) return;
+        if (IsInteractiveSource(e.OriginalSource as DependencyObject)) return;
+        e.Handled = true;
+        await ShowDetailAsync(vm);
+    }
+
+    /// <summary>点击命中按钮/链接等交互控件时不再触发卡片详情。</summary>
+    private static bool IsInteractiveSource(DependencyObject? node)
+    {
+        while (node is not null)
+        {
+            if (node is Microsoft.UI.Xaml.Controls.Primitives.ButtonBase or ToggleSwitch or CheckBox or HyperlinkButton) return true;
+            node = Microsoft.UI.Xaml.Media.VisualTreeHelper.GetParent(node);
+        }
+        return false;
+    }
+
+    private async Task ShowDetailAsync(MarketplaceItemVm vm)
+    {
+        _detailVm = vm;
+        DetailConfirmBar.Visibility = Visibility.Collapsed;
+
+        DetailIcon.Glyph = vm.Glyph;
+        DetailName.Text = vm.Name;
+        DetailVersion.Text = vm.VersionBadge;
+        DetailVersionBadge.Visibility = string.IsNullOrWhiteSpace(vm.Entry.Version) ? Visibility.Collapsed : Visibility.Visible;
+        DetailExternalBadge.Visibility = vm.Entry.IsExternalSource ? Visibility.Visible : Visibility.Collapsed;
+        DetailSubline.Text = string.Join(" · ", new[] { vm.RepoName, vm.SizeText }.Where(x => !string.IsNullOrWhiteSpace(x)));
+        DetailDescription.Text = vm.Description;
+
+        BuildDetailMeta(vm);
+        BuildDetailExternal(vm);
+
+        var sha = vm.Entry.Item.Sha256?.Trim() ?? string.Empty;
+        DetailSha.Text = sha;
+        DetailShaCard.Visibility = sha.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+
+        RefreshDetailAction(vm);
+        await SwitchViewAsync(MarketView.Detail);
+    }
+
+    private void BuildDetailMeta(MarketplaceItemVm vm)
+    {
+        DetailMetaPanel.Children.Clear();
+        var entry = vm.Entry;
+        if (entry.HasAuthor) AddDetailRow(_services.Loc.T("作者"), entry.DisplayAuthor, entry.AuthorUrl);
+        if (!string.IsNullOrWhiteSpace(entry.License)) AddDetailRow(_services.Loc.T("开源协议"), entry.License, null);
+        AddDetailRow(_services.Loc.T("来源组件仓库"), entry.RepoName, entry.SourceRepoUrl);
+        if (entry.State == ComponentInstallState.Installed && !string.IsNullOrWhiteSpace(entry.InstalledVersion))
+        {
+            AddDetailRow(_services.Loc.T("已安装版本"), entry.InstalledVersion, null);
+        }
+    }
+
+    private void AddDetailRow(string label, string value, string? link)
+    {
+        var grid = new Grid { ColumnSpacing = 12 };
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(96) });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+
+        var labelText = new TextBlock
+        {
+            Text = label,
+            Style = (Style)Application.Current.Resources["CaptionTextBlockStyle"],
+            Foreground = (Microsoft.UI.Xaml.Media.Brush)Application.Current.Resources["TextFillColorSecondaryBrush"],
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        Grid.SetColumn(labelText, 0);
+
+        FrameworkElement valueElement = new TextBlock { Text = value, TextWrapping = TextWrapping.WrapWholeWords, VerticalAlignment = VerticalAlignment.Center };
+        if (Core.Services.PublicLinkPolicy.ToLaunchUri(link) is { } uri)
+        {
+            var linkButton = new HyperlinkButton
+            {
+                Content = value,
+                Padding = new Thickness(0, 2, 0, 2),
+                HorizontalAlignment = HorizontalAlignment.Left
+            };
+            ToolTipService.SetToolTip(linkButton, uri.AbsoluteUri);
+            linkButton.Click += async (_, _) => await ComponentDetailDialog.OpenLinkAsync(linkButton, uri);
+            valueElement = linkButton;
+        }
+
+        Grid.SetColumn(valueElement, 1);
+        grid.Children.Add(labelText);
+        grid.Children.Add(valueElement);
+        DetailMetaPanel.Children.Add(grid);
+    }
+
+    private void BuildDetailExternal(MarketplaceItemVm vm)
+    {
+        var entry = vm.Entry;
+        var links = new List<(string Label, string Url)>();
+        if (Core.Services.PublicLinkPolicy.TryNormalize(entry.RepositoryUrl, out var repo)) links.Add((_services.Loc.T("开源仓库地址"), repo));
+        if (Core.Services.PublicLinkPolicy.TryNormalize(entry.HomepageUrl, out var home)) links.Add((_services.Loc.T("项目主页 / 文档"), home));
+        if (!string.IsNullOrWhiteSpace(entry.AuthorUrl) && Core.Services.PublicLinkPolicy.TryNormalize(entry.AuthorUrl, out var authorLink))
+        {
+            links.Add((_services.Loc.T("作者主页"), authorLink));
+        }
+        if (!entry.IsOfficial && Core.Services.PublicLinkPolicy.TryNormalize(entry.SourceRepoUrl, out var source))
+        {
+            links.Add((_services.Loc.T("来源组件仓库"), source));
+        }
+
+        DetailLinks.Children.Clear();
+        if (!entry.IsExternalSource && links.Count == 0)
+        {
+            DetailExternalCard.Visibility = Visibility.Collapsed;
+            return;
+        }
+
+        DetailExternalCard.Visibility = Visibility.Visible;
+        DetailExternalTitle.Text = entry.IsExternalSource ? _services.Loc.T("外部/第三方开源组件") : _services.Loc.T("项目链接");
+        DetailExternalHint.Text = entry.IsOfficial
+            ? _services.Loc.T("该组件由第三方开发或打包，请自行确认其来源与许可条款。链接将在系统默认浏览器中打开。")
+            : _services.Loc.T("该组件来自第三方组件仓库「%s」，安装包已强制校验 SHA-256；链接将在系统默认浏览器中打开。", entry.RepoName);
+
+        foreach (var (label, url) in links)
+        {
+            var uri = Core.Services.PublicLinkPolicy.ToLaunchUri(url);
+            if (uri is null) continue;
+            var panel = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
+            panel.Children.Add(new TextBlock { Text = label, VerticalAlignment = VerticalAlignment.Center });
+            panel.Children.Add(new TextBlock
+            {
+                Text = uri.Host,
+                Style = (Style)Application.Current.Resources["CaptionTextBlockStyle"],
+                Foreground = (Microsoft.UI.Xaml.Media.Brush)Application.Current.Resources["TextFillColorTertiaryBrush"],
+                VerticalAlignment = VerticalAlignment.Center
+            });
+            var button = new HyperlinkButton { Content = panel, Padding = new Thickness(0, 2, 0, 2), HorizontalAlignment = HorizontalAlignment.Left };
+            ToolTipService.SetToolTip(button, uri.AbsoluteUri);
+            button.Click += async (_, _) => await ComponentDetailDialog.OpenLinkAsync(button, uri);
+            DetailLinks.Children.Add(button);
+        }
+
+        if (DetailLinks.Children.Count == 0)
+        {
+            DetailLinks.Children.Add(new TextBlock
+            {
+                Text = _services.Loc.T("未提供公开链接"),
+                Style = (Style)Application.Current.Resources["CaptionTextBlockStyle"],
+                Foreground = (Microsoft.UI.Xaml.Media.Brush)Application.Current.Resources["TextFillColorTertiaryBrush"]
+            });
+        }
+    }
+
+    private void RefreshDetailAction(MarketplaceItemVm vm)
+    {
+        DetailActionBtn.Content = vm.ActionText;
+        DetailActionBtn.IsEnabled = vm.CanInstall;
+        DetailActionBtn.Style = vm.ActionStyle;
+        DetailActionBtn.Tag = vm;
+        DetailProgress.Visibility = vm.ProgressVisibility;
+        DetailProgress.Value = vm.Progress;
+        DetailHint.Text = vm.Entry.State switch
+        {
+            ComponentInstallState.Installed => _services.Loc.T("已安装，可随时在设置页停用或移除"),
+            ComponentInstallState.UpdateAvailable => _services.Loc.T("已安装 %s，可更新到 %s", vm.Entry.InstalledVersion, vm.Entry.Version),
+            ComponentInstallState.Unavailable => _services.Loc.T("该组件暂未发布，仓库仅保留占位信息"),
+            _ => _services.Loc.T("获取后安装到本地组件目录，安装包会强制校验 SHA-256")
+        };
+    }
+
+    private void DetailActionBtn_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is not Button button || button.Tag is not MarketplaceItemVm vm) return;
+        if (!vm.CanInstall) return;
+
+        if (!vm.Entry.IsOfficial)
+        {
+            _pendingInstall = vm;
+            DetailConfirmText.Text = _services.Loc.T("该组件来自第三方仓库「%s」，安装包将强制校验 SHA-256，确认获取？", vm.Entry.RepoName);
+            DetailConfirmBar.Visibility = Visibility.Visible;
+            return;
+        }
+        _ = InstallAsync(vm);
+    }
+
+    private void ConfirmDetailInstall_Click(object sender, RoutedEventArgs e)
+    {
+        DetailConfirmBar.Visibility = Visibility.Collapsed;
+        if (_pendingInstall is { } vm) _ = InstallAsync(vm);
+        _pendingInstall = null;
+    }
+
+    private void CancelDetailInstall_Click(object sender, RoutedEventArgs e)
+    {
+        DetailConfirmBar.Visibility = Visibility.Collapsed;
+        _pendingInstall = null;
+    }
+
     private async Task InstallAsync(MarketplaceItemVm vm)
     {
         if (vm.IsInstalling) return;
         vm.SetInstalling(true);
         try
         {
-            var progress = new Progress<ComponentDownloadProgress>(p => vm.SetProgress(p.Fraction));
+            var progress = new Progress<ComponentDownloadProgress>(p =>
+            {
+                vm.SetProgress(p.Fraction);
+                if (ReferenceEquals(_detailVm, vm))
+                {
+                    DetailProgress.Value = p.Fraction;
+                    DetailProgress.Visibility = Visibility.Visible;
+                }
+            });
             var installedEntry = await _registry.DownloadAndInstallAsync(vm.Entry.Item, progress);
 
             var state = _services.LocalState.Current;
@@ -471,6 +691,13 @@ public sealed partial class ComponentMarketplaceDialog : ContentDialog
             existing.EntryPoint = installedEntry;
             existing.IsFromMarketplace = true;
             existing.Enabled = true;
+            existing.Author = vm.Entry.Author;
+            existing.AuthorUrl = vm.Entry.AuthorUrl;
+            existing.RepositoryUrl = vm.Entry.RepositoryUrl;
+            existing.HomepageUrl = vm.Entry.HomepageUrl;
+            existing.License = vm.Entry.License;
+            existing.SourceRepoUrl = vm.Entry.SourceRepoUrl;
+            existing.IsExternal = vm.Entry.IsExternalSource;
             _services.LocalState.Save();
 
             _services.MainVm.SettingsVm.RebuildManagedComponents();
@@ -479,13 +706,18 @@ public sealed partial class ComponentMarketplaceDialog : ContentDialog
         }
         catch (Exception ex)
         {
-            RepoError.Message = _services.Loc.T("组件获取失败：%s", ex.Message);
+            RepoError.Message = OmniErrorCatalog.Format(OmniErrorCatalog.ResolveCode(ex, null, OmniErrorCode.ComponentDownloadFailed), ex.Message);
             RepoError.IsOpen = true;
         }
         finally
         {
             vm.SetInstalling(false);
             vm.RefreshState();
+            if (ReferenceEquals(_detailVm, vm))
+            {
+                DetailConfirmBar.Visibility = Visibility.Collapsed;
+                RefreshDetailAction(vm);
+            }
         }
     }
 
@@ -494,21 +726,44 @@ public sealed partial class ComponentMarketplaceDialog : ContentDialog
     private async void ManageReposBtn_Click(object sender, RoutedEventArgs e)
     {
         RebuildRepoList();
-        await SwitchViewAsync(toManage: true);
+        await SwitchViewAsync(MarketView.Manage);
     }
 
     private async void BackToBrowse_Click(object sender, RoutedEventArgs e)
     {
-        await SwitchViewAsync(toManage: false);
+        await SwitchViewAsync(MarketView.Browse);
         RebuildRepoTabs();
         ApplyFilter();
     }
 
-    /// <summary>两个子视图之间用全 GPU 的透明度 + 轻微横向位移过渡（约 200ms）。</summary>
-    private async Task SwitchViewAsync(bool toManage)
+    private enum MarketView
     {
-        var incoming = toManage ? ManageView : BrowseView;
-        var outgoing = toManage ? BrowseView : ManageView;
+        Browse = 0,
+        Manage = 1,
+        Detail = 2
+    }
+
+    private MarketView _currentView = MarketView.Browse;
+    private MarketplaceItemVm? _detailVm;
+
+    /// <summary>子视图之间用全 GPU 的透明度 + 轻微横向位移过渡（约 200ms），方向跟随视图顺序。</summary>
+    private async Task SwitchViewAsync(MarketView target)
+    {
+        if (_currentView == target) return;
+        var forward = (int)target > (int)_currentView;
+        var incoming = target switch
+        {
+            MarketView.Manage => ManageView,
+            MarketView.Detail => DetailView,
+            _ => BrowseView
+        };
+        var outgoing = _currentView switch
+        {
+            MarketView.Manage => ManageView,
+            MarketView.Detail => DetailView,
+            _ => BrowseView
+        };
+        _currentView = target;
         incoming.Visibility = Visibility.Visible;
         incoming.Opacity = 1;
 
@@ -521,8 +776,8 @@ public sealed partial class ComponentMarketplaceDialog : ContentDialog
         var ease = compositor.CreateCubicBezierEasingFunction(new Vector2(0.1f, 0.9f), new Vector2(0.2f, 1f));
         var duration = TimeSpan.FromMilliseconds(200);
 
-        Animate(inVisual, toManage ? 14f : -14f, 0f, 0f, 1f);
-        Animate(outVisual, 0f, toManage ? -14f : 14f, 1f, 0f);
+        Animate(inVisual, forward ? 14f : -14f, 0f, 0f, 1f);
+        Animate(outVisual, 0f, forward ? -14f : 14f, 1f, 0f);
         await Task.Delay(210);
         outgoing.Visibility = Visibility.Collapsed;
         outgoing.Opacity = 1;
@@ -610,9 +865,9 @@ public sealed partial class ComponentMarketplaceDialog : ContentDialog
     private async void AddRepoBtn_Click(object sender, RoutedEventArgs e)
     {
         RepoError.IsOpen = false;
-        if (!ComponentRegistryService.TryNormalizeRepositoryUrl(RepoUrlBox.Text, out var normalized, out var error))
+        if (!ComponentRegistryService.TryNormalizeRepositoryUrl(RepoUrlBox.Text, out var normalized, out var error, out var errorCode))
         {
-            RepoError.Message = error;
+            RepoError.Message = OmniErrorCatalog.Format(errorCode == 0 ? OmniErrorCode.RepositoryUrlInvalid : errorCode, error ?? string.Empty);
             RepoError.IsOpen = true;
             return;
         }
@@ -631,7 +886,7 @@ public sealed partial class ComponentMarketplaceDialog : ContentDialog
             var repoId = string.IsNullOrWhiteSpace(doc.RepoId) ? "custom-" + Guid.NewGuid().ToString("N")[..8] : doc.RepoId;
             if (state.ComponentRepositories.Any(r => string.Equals(r.Url, normalized.Url, StringComparison.OrdinalIgnoreCase)))
             {
-                RepoError.Message = _services.Loc.T("该仓库已存在");
+                RepoError.Message = OmniErrorCatalog.Format(OmniErrorCode.RepositoryDuplicate, _services.Loc.T("该仓库已存在"));
                 RepoError.IsOpen = true;
                 return;
             }
@@ -652,7 +907,7 @@ public sealed partial class ComponentMarketplaceDialog : ContentDialog
         }
         catch (Exception ex)
         {
-            RepoError.Message = _services.Loc.T("仓库验证失败：%s", ex.Message);
+            RepoError.Message = OmniErrorCatalog.Format(OmniErrorCatalog.ResolveCode(ex, null, OmniErrorCode.RepositoryFetchFailed), ex.Message);
             RepoError.IsOpen = true;
         }
         finally

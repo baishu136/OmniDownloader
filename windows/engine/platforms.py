@@ -13,6 +13,7 @@ import requests
 from core.config import config
 from core.models import VideoMetadata, FormatOption, DownloadType, TaskStatus
 from core.session_store import sessions, DOMAINS
+from core.custom_cookies import cookie_file_for
 from engine.ffmpeg_helper import FFmpegHelper
 from engine.media_verifier import verify
 from engine.quality import label
@@ -57,10 +58,12 @@ def normalize(url):
     return url
 
 
-def http(site):
+def http(site, url=''):
     from engine.media_resolver import session as request_session
+    from core.custom_cookies import cookie_jar_for_url
     session = request_session(proxy=config.proxy_url)
     if site in DOMAINS: session.cookies.update(sessions.jar(site))
+    if url: session.cookies.update(cookie_jar_for_url(url, session.cookies))
     if config.proxy_url: session.proxies.update({'http': config.proxy_url, 'https': config.proxy_url})
     return session
 
@@ -116,7 +119,7 @@ class PlatformEngine:
     @classmethod
     def _extract(cls, raw, site, cancelled=None):
         raw = normalize(raw)
-        session = http(site)
+        session = http(site, raw)
         frames = None
         if site == 'Pixiv':
             match = re.search(r'/artworks/(\d+)', raw)
@@ -137,7 +140,7 @@ class PlatformEngine:
         elif site == '抖音':
             from engine.media_resolver import resolve_site_video
             from engine.automatic_douyin import resolve
-            with sessions.cookie_file(site) as cookie:
+            with cookie_file_for(site, raw) as cookie:
                 result = resolve(raw, lambda: resolve_site_video(raw, site, cookie, config.proxy_url), cancelled)
             identifier, title = result['id'], result['title']
             author, thumbnail = result.get('uploader') or '', result.get('thumbnail') or ''
@@ -224,7 +227,7 @@ class PlatformEngine:
             await cls.extract(raw, site); snapshot = cls._sources[raw]
         work = YtDlpEngine.workspace(task)
         work.mkdir(parents=True, exist_ok=True)
-        session = http(site)
+        session = http(site, task.url)
         session.headers['Referer'] = raw
         fid = task.selected_video_format_id or task.selected_resolution
         chosen = next((f for f in snapshot['formats'] if f.format_id == fid), None)
@@ -244,7 +247,7 @@ class PlatformEngine:
             if '.m3u8' in selected['url']:
                 # Enumerate a master manifest instead of handing it to a segment downloader as a media playlist.
                 import yt_dlp
-                with sessions.cookie_file(site) as cookie:
+                with cookie_file_for(site, task.url) as cookie:
                     options = YtDlpEngine._build_ydl_opts(config.proxy_url, {'Referer': raw})
                     if cookie: options['cookiefile'] = cookie
                     with yt_dlp.YoutubeDL(options) as engine: info = await asyncio.to_thread(engine.extract_info, selected['url'], download=False)

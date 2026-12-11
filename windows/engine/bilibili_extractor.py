@@ -272,6 +272,12 @@ class BilibiliDirectExtractor:
                         if k.strip():
                             cookie_map[k.strip()] = v.strip()
 
+        # 自定义 Cookie 仅作为补充：内置会话/旧配置已存在的同名键保持优先。
+        from core.custom_cookies import cookie_jar_for_url
+        for item in cookie_jar_for_url("https://www.bilibili.com/"):
+            if item.name and item.value is not None and str(item.name) not in cookie_map:
+                cookie_map[str(item.name)] = str(item.value)
+
         return "; ".join(f"{k}={v}" for k, v in cookie_map.items() if k and v)
 
     @classmethod

@@ -1,0 +1,86 @@
+<ContentDialog
+    x:Class="OmniDownloader.WinUI.Controls.ComponentDetailDialog"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:controls="using:OmniDownloader.WinUI.Controls"
+    xmlns:locui="using:OmniDownloader.WinUI.Helpers"
+    locui:Localized.CloseButtonText="关闭"
+    DefaultButton="Close">
+
+    <ContentDialog.Resources>
+        <x:Double x:Key="ContentDialogMaxWidth">720</x:Double>
+        <x:Double x:Key="ContentDialogMaxHeight">640</x:Double>
+    </ContentDialog.Resources>
+
+    <Grid MinWidth="520" MaxWidth="640" RowSpacing="12">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+
+        <StackPanel Grid.Row="0" Spacing="6">
+            <controls:WrapPanel HorizontalSpacing="8" VerticalSpacing="6">
+                <TextBlock
+                    x:Name="NameText"
+                    Style="{StaticResource SubtitleTextBlockStyle}"
+                    VerticalAlignment="Center"
+                    TextWrapping="Wrap" />
+                <Border x:Name="StatusBadge" Style="{StaticResource OmniTagBorderStyle}" Padding="7,2" VerticalAlignment="Center">
+                    <TextBlock x:Name="StatusText" Style="{StaticResource CaptionTextBlockStyle}" />
+                </Border>
+                <Border x:Name="RoleBadge" Style="{StaticResource OmniTagBorderStyle}" Padding="7,2" VerticalAlignment="Center" Visibility="Collapsed">
+                    <TextBlock x:Name="RoleText" Style="{StaticResource CaptionTextBlockStyle}" />
+                </Border>
+                <Border x:Name="KindBadge" Style="{StaticResource OmniTagBorderStyle}" Padding="7,2" VerticalAlignment="Center" Visibility="Collapsed">
+                    <TextBlock x:Name="KindText" Style="{StaticResource CaptionTextBlockStyle}" />
+                </Border>
+            </controls:WrapPanel>
+            <TextBlock
+                x:Name="VersionText"
+                Style="{StaticResource CaptionTextBlockStyle}"
+                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                Visibility="Collapsed" />
+        </StackPanel>
+
+        <ScrollViewer
+            Grid.Row="1"
+            MaxHeight="470"
+            VerticalScrollBarVisibility="Auto"
+            HorizontalScrollMode="Disabled"
+            HorizontalScrollBarVisibility="Disabled">
+            <StackPanel Spacing="16">
+                <StackPanel Spacing="5">
+                    <TextBlock locui:Localized.Text="功能说明" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                    <TextBlock
+                        x:Name="DescriptionText"
+                        TextWrapping="WrapWholeWords"
+                        Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                </StackPanel>
+
+                <StackPanel x:Name="MetaPanel" Spacing="6" />
+
+                <Border
+                    x:Name="ExternalCard"
+                    Padding="14,12"
+                    CornerRadius="8"
+                    Visibility="Collapsed"
+                    Background="{ThemeResource OmniCardInnerSurfaceBrush}"
+                    BorderBrush="{ThemeResource OmniCardInnerBorderBrush}"
+                    BorderThickness="1">
+                    <StackPanel Spacing="8">
+                        <StackPanel Orientation="Horizontal" Spacing="8">
+                            <FontIcon Glyph="&#xE774;" FontSize="14" VerticalAlignment="Center" />
+                            <TextBlock x:Name="ExternalTitle" Style="{StaticResource BodyStrongTextBlockStyle}" VerticalAlignment="Center" />
+                        </StackPanel>
+                        <TextBlock
+                            x:Name="ExternalHint"
+                            Style="{StaticResource CaptionTextBlockStyle}"
+                            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                            TextWrapping="WrapWholeWords" />
+                        <StackPanel x:Name="ExternalLinks" Spacing="2" />
+                    </StackPanel>
+                </Border>
+            </StackPanel>
+        </ScrollViewer>
+    </Grid>
+</ContentDialog>

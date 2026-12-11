@@ -1,5 +1,6 @@
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Controls.Primitives;
 using OmniDownloader.WinUI.Controls;
 using OmniDownloader.WinUI.Core.Models;
 using OmniDownloader.WinUI.Core.Services;
@@ -129,6 +130,7 @@ public sealed partial class SettingsPage : Page, ICachedWorkspacePage
         Vm.BilibiliLoginWindowRequested += Vm_BilibiliLoginWindowRequested;
         Vm.PlatformCatalogDialogRequested += Vm_PlatformCatalogDialogRequested;
         Vm.AddCustomComponentDialogRequested += Vm_AddCustomComponentDialogRequested;
+        Vm.CustomCookieDialogRequested += Vm_CustomCookieDialogRequested;
         Vm.MiniVm.PropertyChanged += MiniVm_PropertyChanged;
         AppServices.Current.Loc.LanguageChanged += Loc_LanguageChanged;
     }
@@ -145,6 +147,7 @@ public sealed partial class SettingsPage : Page, ICachedWorkspacePage
         Vm.BilibiliLoginWindowRequested -= Vm_BilibiliLoginWindowRequested;
         Vm.PlatformCatalogDialogRequested -= Vm_PlatformCatalogDialogRequested;
         Vm.AddCustomComponentDialogRequested -= Vm_AddCustomComponentDialogRequested;
+        Vm.CustomCookieDialogRequested -= Vm_CustomCookieDialogRequested;
         Vm.MiniVm.PropertyChanged -= MiniVm_PropertyChanged;
         AppServices.Current.Loc.LanguageChanged -= Loc_LanguageChanged;
     }
@@ -669,6 +672,72 @@ public sealed partial class SettingsPage : Page, ICachedWorkspacePage
         }
     }
 
+    // ==================== 自定义 Cookie ====================
+
+    public void OpenAddCustomCookie_Click(object sender, RoutedEventArgs e)
+        => Vm_CustomCookieDialogRequested(sender, EventArgs.Empty);
+
+    private async void Vm_CustomCookieDialogRequested(object? sender, EventArgs e)
+    {
+        try
+        {
+            await ShowCustomCookieDialogAsync(null);
+        }
+        catch (Exception ex)
+        {
+            AppServices.WriteCrashLog("SettingsPage.CustomCookieDialog", ex);
+        }
+    }
+
+    private async Task ShowCustomCookieDialogAsync(CustomCookieItem? editing)
+    {
+        var dialog = new CustomCookieDialog(AppServices.Current, editing);
+        await AppServices.Current.Dialogs.ShowCustomDialogAsync(dialog);
+        if (dialog.Saved && dialog.SavedCookie is not null)
+        {
+            Vm.UpsertCustomCookie(dialog.SavedCookie);
+        }
+    }
+
+    private async void VerifyCustomCookieBtn_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is not Button { Tag: CustomCookieCardVm vm }) return;
+        await Vm.VerifyCustomCookieAsync(vm);
+    }
+
+    private async void EditCustomCookieBtn_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is not Button { Tag: CustomCookieCardVm vm }) return;
+        try
+        {
+            await ShowCustomCookieDialogAsync(vm.Item);
+        }
+        catch (Exception ex)
+        {
+            AppServices.WriteCrashLog("SettingsPage.EditCustomCookie", ex);
+        }
+    }
+
+    private async void DeleteCustomCookieBtn_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is not Button { Tag: CustomCookieCardVm vm }) return;
+        var result = await AppServices.Current.Dialogs.ShowConfirmAsync(
+            AppServices.Current.Loc.T("删除自定义 Cookie"),
+            AppServices.Current.Loc.T("确定删除「%s」吗？该操作会同时移除本机加密保存的 Cookie 内容。", vm.Title),
+            AppServices.Current.Loc.T("删除"),
+            AppServices.Current.Loc.T("取消"),
+            destructive: true);
+        if (result != ContentDialogResult.Primary) return;
+        await Vm.DeleteCustomCookieAsync(vm);
+    }
+
+    private async void CustomCookieToggle_Toggled(object sender, RoutedEventArgs e)
+    {
+        if (sender is not ToggleSwitch { Tag: CustomCookieCardVm vm } toggle) return;
+        if (toggle.IsOn == vm.Item.Enabled) return;
+        await Vm.SetCustomCookieEnabledAsync(vm, toggle.IsOn);
+    }
+
     private void AccentSwatchBtn_Click(object sender, RoutedEventArgs e)
     {
         if (sender is Button btn && btn.Tag is string key)
@@ -708,6 +777,31 @@ public sealed partial class SettingsPage : Page, ICachedWorkspacePage
         {
             Vm.RemoveCustomComponent(id);
         }
+    }
+
+    /// <summary>
+    /// 点击组件卡片主体打开详情；右侧启用开关与删除按钮自己处理点击，不触发详情。
+    /// </summary>
+    private async void ComponentCard_Tapped(object sender, Microsoft.UI.Xaml.Input.TappedRoutedEventArgs e)
+    {
+        if (sender is not FrameworkElement card || card.Tag is not string id) return;
+        if (IsInteractiveSource(e.OriginalSource as DependencyObject)) return;
+
+        var item = Vm.ManagedComponents.FirstOrDefault(c => string.Equals(c.Id, id, StringComparison.OrdinalIgnoreCase));
+        if (item is null) return;
+
+        e.Handled = true;
+        await AppServices.Current.Dialogs.ShowComponentDetailAsync(item);
+    }
+
+    private static bool IsInteractiveSource(DependencyObject? node)
+    {
+        while (node is not null)
+        {
+            if (node is ButtonBase or ToggleSwitch or CheckBox or HyperlinkButton) return true;
+            node = Microsoft.UI.Xaml.Media.VisualTreeHelper.GetParent(node);
+        }
+        return false;
     }
 
     private void AboutPlatformsCard_Clicked(object sender, RoutedEventArgs e) =>

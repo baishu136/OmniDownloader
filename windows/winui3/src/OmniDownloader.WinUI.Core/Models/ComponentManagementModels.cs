@@ -283,6 +283,39 @@ public sealed class CustomComponentEntry
 
     [JsonPropertyName("isFromMarketplace")]
     public bool IsFromMarketplace { get; set; }
+
+    // === 作者与外部开源归属（旧 JSON 缺失时保持默认值，向后兼容） ===
+    [JsonPropertyName("author")]
+    public string Author { get; set; } = string.Empty;
+
+    [JsonPropertyName("authorUrl")]
+    public string AuthorUrl { get; set; } = string.Empty;
+
+    [JsonPropertyName("repositoryUrl")]
+    public string RepositoryUrl { get; set; } = string.Empty;
+
+    [JsonPropertyName("homepageUrl")]
+    public string HomepageUrl { get; set; } = string.Empty;
+
+    [JsonPropertyName("license")]
+    public string License { get; set; } = string.Empty;
+
+    [JsonPropertyName("sourceRepoUrl")]
+    public string SourceRepoUrl { get; set; } = string.Empty;
+
+    [JsonPropertyName("isExternal")]
+    public bool IsExternal { get; set; }
+
+    public bool HasAuthor => !string.IsNullOrWhiteSpace(Author);
+
+    public bool HasExternalLinks =>
+        !string.IsNullOrWhiteSpace(RepositoryUrl) ||
+        !string.IsNullOrWhiteSpace(HomepageUrl) ||
+        !string.IsNullOrWhiteSpace(AuthorUrl) ||
+        !string.IsNullOrWhiteSpace(SourceRepoUrl);
+
+    /// <summary>列表/详情统一展示的作者文案，未填写时不占位。</summary>
+    public string DisplayAuthor => HasAuthor ? Author.Trim() : string.Empty;
 }
 
 /// <summary>
@@ -380,6 +413,26 @@ public sealed class ComponentRegistryItem
     [JsonPropertyName("statusNote")]
     public string StatusNote { get; set; } = string.Empty;
 
+    // === 作者与外部开源归属（schemaVersion 1 可选字段） ===
+    [JsonPropertyName("author")]
+    public string Author { get; set; } = string.Empty;
+
+    [JsonPropertyName("authorUrl")]
+    public string AuthorUrl { get; set; } = string.Empty;
+
+    [JsonPropertyName("repositoryUrl")]
+    public string RepositoryUrl { get; set; } = string.Empty;
+
+    [JsonPropertyName("homepageUrl")]
+    public string HomepageUrl { get; set; } = string.Empty;
+
+    [JsonPropertyName("license")]
+    public string License { get; set; } = string.Empty;
+
+    /// <summary>显式声明是否为外部/第三方组件；缺省时按仓库归属与作者推导。</summary>
+    [JsonPropertyName("isExternal")]
+    public bool? IsExternal { get; set; }
+
     public bool IsDownloadable =>
         string.Equals(Status, "available", StringComparison.OrdinalIgnoreCase)
         && Urls.Count > 0
@@ -412,6 +465,27 @@ public sealed class ComponentMarketplaceEntry
     public string RepoName => Repository.Name;
     public bool IsOfficial => Repository.IsOfficial;
     public long SizeBytes => Item.SizeBytes;
+
+    public string Author => Item.Author;
+    public string AuthorUrl => Item.AuthorUrl;
+    public string RepositoryUrl => Item.RepositoryUrl;
+    public string HomepageUrl => Item.HomepageUrl;
+    public string License => Item.License;
+    public string SourceRepoUrl => Repository.Url;
+    public string StatusNote => Item.StatusNote;
+    public string DisplayAuthor => string.IsNullOrWhiteSpace(Author) ? string.Empty : Author.Trim();
+    public bool HasAuthor => !string.IsNullOrWhiteSpace(Author);
+
+    /// <summary>官方仓库且作者为 OmniDownloader 才视为自有组件，其余一律按外部/第三方来源提示。</summary>
+    public bool IsExternalSource =>
+        Item.IsExternal ??
+        (!Repository.IsOfficial || !string.Equals(Item.Author, "OmniDownloader", StringComparison.OrdinalIgnoreCase));
+
+    public bool HasExternalLinks =>
+        !string.IsNullOrWhiteSpace(RepositoryUrl) ||
+        !string.IsNullOrWhiteSpace(HomepageUrl) ||
+        !string.IsNullOrWhiteSpace(AuthorUrl) ||
+        (!IsOfficial && !string.IsNullOrWhiteSpace(SourceRepoUrl));
 }
 
 /// <summary>
@@ -441,6 +515,70 @@ public sealed class ManagedComponentItem
     public bool CanToggle => !IsRequired;
 
     public bool HasEntryPoint => !string.IsNullOrWhiteSpace(EntryPoint);
+
+    // === 作者与外部开源归属 ===
+    public string Author { get; init; } = string.Empty;
+    public string AuthorUrl { get; init; } = string.Empty;
+    public string RepositoryUrl { get; init; } = string.Empty;
+    public string HomepageUrl { get; init; } = string.Empty;
+    public string License { get; init; } = string.Empty;
+    public string Version { get; init; } = string.Empty;
+    public string SourceRepoName { get; init; } = string.Empty;
+    public string SourceRepoUrl { get; init; } = string.Empty;
+    public bool IsExternal { get; init; }
+
+    /// <summary>完整功能说明（列表用简短描述，详情弹窗用完整说明）。</summary>
+    public string FullDescription { get; init; } = string.Empty;
+
+    public bool HasAuthor => !string.IsNullOrWhiteSpace(Author);
+
+    public string DisplayAuthor => HasAuthor ? Author.Trim() : string.Empty;
+
+    /// <summary>列表卡片副标题行的作者文案，未填写作者时为空不占位。</summary>
+    public string AuthorLine => HasAuthor ? LocalizationService.Instance.T("作者：%s", DisplayAuthor) : string.Empty;
+
+    public bool HasExternalLinks =>
+        !string.IsNullOrWhiteSpace(RepositoryUrl) ||
+        !string.IsNullOrWhiteSpace(HomepageUrl) ||
+        !string.IsNullOrWhiteSpace(AuthorUrl) ||
+        !string.IsNullOrWhiteSpace(SourceRepoUrl);
+
+    public bool HasLicense => !string.IsNullOrWhiteSpace(License);
+
+    public bool IsFromMarketplace { get; init; }
+}
+
+/// <summary>
+/// 内置组件的作者与开源归属信息：详情弹窗与列表统一引用，避免多处硬编码。
+/// </summary>
+public static class ComponentAttribution
+{
+    public const string ProjectUrl = "https://github.com/baishu136/OmniDownloader";
+    public const string VendorName = "OmniDownloader";
+
+    public const string PythonAuthor = "Python Software Foundation";
+    public const string PythonRepo = "https://github.com/python/cpython";
+    public const string PythonHomepage = "https://www.python.org/";
+    public const string PythonLicense = "PSF-2.0";
+
+    public const string YtDlpAuthor = "yt-dlp Contributors";
+    public const string YtDlpRepo = "https://github.com/yt-dlp/yt-dlp";
+    public const string YtDlpLicense = "Unlicense";
+
+    public const string FfmpegAuthor = "FFmpeg Team";
+    public const string FfmpegRepo = "https://github.com/FFmpeg/FFmpeg";
+    public const string FfmpegHomepage = "https://ffmpeg.org/";
+    public const string FfmpegLicense = "LGPL / GPL";
+
+    public const string EjsRepo = "https://github.com/yt-dlp/ejs";
+
+    public const string DenoAuthor = "Deno Land Inc.";
+    public const string DenoRepo = "https://github.com/denoland/deno";
+    public const string DenoHomepage = "https://deno.com/";
+    public const string DenoLicense = "MIT";
+
+    public const string WebView2Author = "Microsoft";
+    public const string WebView2Homepage = "https://developer.microsoft.com/microsoft-edge/webview2/";
 }
 
 /// <summary>
@@ -479,88 +617,135 @@ public static class ComponentCatalog
                 Id = "core-engine",
                 DisplayName = translate("OmniDownloader 核心引擎"),
                 DisplayDescription = translate("必要核心调度服务，负责任务队列、文件落盘与媒体流解析"),
+                FullDescription = translate("必要核心调度服务，负责任务队列、文件落盘与媒体流解析"),
                 Category = "core",
                 StatusBadge = translate(isBackendConnected ? "运行中" : "待连接"),
                 IsRequired = true,
                 IsEnabled = true,
-                IsCustom = false
+                IsCustom = false,
+                Author = ComponentAttribution.VendorName,
+                AuthorUrl = ComponentAttribution.ProjectUrl,
+                RepositoryUrl = ComponentAttribution.ProjectUrl,
+                License = "MIT",
+                IsExternal = false
             },
             new()
             {
                 Id = "python-runtime",
                 DisplayName = translate("Python 运行环境"),
                 DisplayDescription = translate("驱动内置核心服务及解析器生态的必要基础运行时"),
+                FullDescription = translate("驱动内置核心服务及解析器生态的必要基础运行时"),
                 Category = "core",
                 StatusBadge = diagnostics is { Python.Length: > 0 } ? $"v{diagnostics.Python}" : translate("必要"),
                 IsRequired = true,
                 IsEnabled = true,
-                IsCustom = false
+                IsCustom = false,
+                Version = diagnostics is { Python.Length: > 0 } ? $"v{diagnostics.Python}" : string.Empty,
+                Author = ComponentAttribution.PythonAuthor,
+                RepositoryUrl = ComponentAttribution.PythonRepo,
+                HomepageUrl = ComponentAttribution.PythonHomepage,
+                License = ComponentAttribution.PythonLicense,
+                IsExternal = true
             },
             new()
             {
                 Id = "yt-dlp",
                 DisplayName = translate("yt-dlp 核心解析器"),
                 DisplayDescription = translate("提供主流站点视频与音频流嗅探、清晰度识别及分段下载支持"),
+                FullDescription = translate("提供主流站点视频与音频流嗅探、清晰度识别及分段下载支持"),
                 Category = "core",
                 StatusBadge = diagnostics is { YtDlp.Length: > 0 } ? diagnostics.YtDlp : translate("必要"),
                 IsRequired = true,
                 IsEnabled = true,
-                IsCustom = false
+                IsCustom = false,
+                Version = diagnostics is { YtDlp.Length: > 0 } ? diagnostics.YtDlp : string.Empty,
+                Author = ComponentAttribution.YtDlpAuthor,
+                RepositoryUrl = ComponentAttribution.YtDlpRepo,
+                License = ComponentAttribution.YtDlpLicense,
+                IsExternal = true
             },
             new()
             {
                 Id = "ffmpeg",
                 DisplayName = translate("FFmpeg 音视频处理"),
                 DisplayDescription = translate("负责高清音视频无损封装、格式转码与高保真 GIF 导出"),
+                FullDescription = translate("负责高清音视频无损封装、格式转码与高保真 GIF 导出"),
                 Category = "core",
                 StatusBadge = diagnostics is null ? translate("必要") : translate(diagnostics.FfmpegAvailable ? "就绪" : "未就绪"),
                 IsRequired = true,
                 IsEnabled = true,
-                IsCustom = false
+                IsCustom = false,
+                Author = ComponentAttribution.FfmpegAuthor,
+                RepositoryUrl = ComponentAttribution.FfmpegRepo,
+                HomepageUrl = ComponentAttribution.FfmpegHomepage,
+                License = ComponentAttribution.FfmpegLicense,
+                IsExternal = true
             },
             new()
             {
                 Id = "yt-dlp-ejs",
                 DisplayName = translate("yt-dlp EJS 解算组件"),
                 DisplayDescription = translate("可选 JavaScript 签名解算模块，提升受保护视频链接解析成功率"),
+                FullDescription = translate("可选 JavaScript 签名解算模块，提升受保护视频链接解析成功率"),
                 Category = "optional",
                 StatusBadge = diagnostics is { Ejs.Length: > 0 } ? $"v{diagnostics.Ejs}" : translate("可选"),
                 IsRequired = false,
                 IsEnabled = !disabledSet.Contains("yt-dlp-ejs"),
-                IsCustom = false
+                IsCustom = false,
+                Version = diagnostics is { Ejs.Length: > 0 } ? $"v{diagnostics.Ejs}" : string.Empty,
+                Author = ComponentAttribution.YtDlpAuthor,
+                RepositoryUrl = ComponentAttribution.EjsRepo,
+                License = ComponentAttribution.YtDlpLicense,
+                IsExternal = true
             },
             new()
             {
                 Id = "deno-runtime",
                 DisplayName = translate("Deno JS 运行时"),
                 DisplayDescription = translate("可选独立脚本执行环境，为复杂网页算法和挑战校验提供沙箱支持"),
+                FullDescription = translate("可选独立脚本执行环境，为复杂网页算法和挑战校验提供沙箱支持"),
                 Category = "optional",
                 StatusBadge = diagnostics is null ? translate("可选") : translate(diagnostics.DenoAvailable ? "可用" : "缺失"),
                 IsRequired = false,
                 IsEnabled = !disabledSet.Contains("deno-runtime"),
-                IsCustom = false
+                IsCustom = false,
+                Author = ComponentAttribution.DenoAuthor,
+                RepositoryUrl = ComponentAttribution.DenoRepo,
+                HomepageUrl = ComponentAttribution.DenoHomepage,
+                License = ComponentAttribution.DenoLicense,
+                IsExternal = true
             },
             new()
             {
                 Id = "webview2-bridge",
                 DisplayName = translate("WebView2 内置浏览器引擎"),
                 DisplayDescription = translate("可选内置 Edge WebView2 沙箱组件，用于平台账号扫码登录与动态媒体捕获"),
+                FullDescription = translate("可选内置 Edge WebView2 沙箱组件，用于平台账号扫码登录与动态媒体捕获"),
                 Category = "optional",
                 StatusBadge = translate("可选"),
                 IsRequired = false,
                 IsEnabled = !disabledSet.Contains("webview2-bridge"),
-                IsCustom = false
+                IsCustom = false,
+                Author = ComponentAttribution.WebView2Author,
+                HomepageUrl = ComponentAttribution.WebView2Homepage,
+                IsExternal = true
             },
             new()
             {
                 Id = CopyFileComponentId,
                 DisplayName = translate("复制文件功能"),
                 DisplayDescription = translate("可选在首页最近任务与任务页提供「复制文件 / 复制路径」、多选批量复制与卡片文件拖拽传输入口"),
+                FullDescription = translate("可选在首页最近任务与任务页提供「复制文件 / 复制路径」、多选批量复制与卡片文件拖拽传输入口"),
                 Category = "optional",
                 StatusBadge = translate("可选"),
                 IsRequired = false,
                 IsEnabled = !disabledSet.Contains(CopyFileComponentId),
-                IsCustom = false
+                IsCustom = false,
+                Author = ComponentAttribution.VendorName,
+                AuthorUrl = ComponentAttribution.ProjectUrl,
+                RepositoryUrl = ComponentAttribution.ProjectUrl,
+                License = "MIT",
+                IsExternal = false
             }
         };
 
@@ -585,13 +770,24 @@ public static class ComponentCatalog
                 Id = custom.Id,
                 DisplayName = custom.Name,
                 DisplayDescription = desc,
+                FullDescription = string.IsNullOrWhiteSpace(custom.Description) ? kindText : custom.Description,
                 Category = "custom",
                 KindLabel = kindText,
                 StatusBadge = kindText,
                 EntryPoint = custom.EntryPoint,
                 IsRequired = false,
                 IsEnabled = custom.Enabled,
-                IsCustom = true
+                IsCustom = true,
+                Version = custom.Version,
+                Author = custom.Author,
+                AuthorUrl = custom.AuthorUrl,
+                RepositoryUrl = custom.RepositoryUrl,
+                HomepageUrl = custom.HomepageUrl,
+                License = custom.License,
+                SourceRepoName = custom.SourceRepoName,
+                SourceRepoUrl = custom.SourceRepoUrl,
+                IsExternal = custom.IsExternal,
+                IsFromMarketplace = custom.IsFromMarketplace
             });
         }
 
