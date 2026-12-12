@@ -25,13 +25,15 @@ LOGIN_URLS = {
     '哔哩哔哩': 'https://passport.bilibili.com/login',
     'Instagram': 'https://www.instagram.com/', 'Facebook': 'https://www.facebook.com/',
     'TikTok': 'https://www.tiktok.com/', '快手': 'https://www.kuaishou.com/',
-    '微博': 'https://weibo.com/'}
+    '微博': 'https://weibo.com/', 'Reddit': 'https://www.reddit.com/login/'}
 AUTH_NAMES = {
     'YouTube': {'SAPISID', '__Secure-1PAPISID', '__Secure-3PAPISID'},
     'X (Twitter)': {'auth_token'}, '小红书': {'web_session'}, 'Pixiv': {'PHPSESSID'},
     '抖音': {'sessionid', 'sessionid_ss'}, '哔哩哔哩': {'SESSDATA'},
     'Instagram': {'sessionid'}, 'Facebook': {'c_user'},
-    'TikTok': {'sessionid', 'sessionid_ss'}, '微博': {'SUB'}}
+    'TikTok': {'sessionid', 'sessionid_ss'}, '微博': {'SUB'},
+    '快手': {'kuaishou.server.web_st', 'kuaishou.server.webday7_st'},
+    '小黑盒': {'user_pkey', 'pkey'}, 'Reddit': {'reddit_session'}}
 
 
 def cookie_text(platform, cookies):
@@ -129,7 +131,7 @@ def edge_profile(profile, url='about:blank', proxy='', visible=True, *, _leased=
             port_file.unlink(missing_ok=True)
 
 
-def normal_edge_command(profile, url, proxy=''):
+def normal_edge_command(profile, url, proxy='', *, owner_bounds=None):
     """Interactive authentication must not advertise WebDriver or expose CDP."""
     from engine.automatic_douyin import edge_executable
     executable = edge_executable()
@@ -142,7 +144,15 @@ def normal_edge_command(profile, url, proxy=''):
         if parsed.scheme not in ('http', 'https', 'socks5', 'socks5h') or not parsed.hostname or not parsed.port or parsed.username or parsed.password:
             raise ValueError('[PROXY_UNSUPPORTED] 登录浏览器需要不含账号密码的 HTTP 或 SOCKS5 代理')
         command += ['--proxy-server=' + proxy.replace('socks5h://', 'socks5://')]
-    command.append(url)
+    if url in {LOGIN_URLS[p] for p in ('YouTube', 'X (Twitter)', 'TikTok', 'Instagram', 'Facebook')}:
+        command.append('--app=' + url)
+    else:
+        command.append(url)
+    if owner_bounds is not None:
+        x, y, width, height = (int(v) for v in owner_bounds)
+        popup_width, popup_height = min(920, max(400, width)), min(740, max(520, height))
+        command += [f'--window-position={x + (width-popup_width)//2},{y + (height-popup_height)//2}',
+                    f'--window-size={popup_width},{popup_height}']
     return command
 
 
@@ -530,10 +540,11 @@ def ensure_session_restore(profile, proxy=''):
 
 
 class NormalEdge:
-    def __init__(self, profile, url, proxy=''):
+    def __init__(self, profile, url, proxy='', *, owner_bounds=None):
         self.profile, self.url, self.proxy = Path(profile), url, proxy
         self.process = None
         self.pid = 0
+        self.owner_bounds = owner_bounds
 
     def reopen(self):
         if self.is_open():
@@ -560,7 +571,7 @@ class NormalEdge:
             return
         ensure_session_restore(self.profile, self.proxy)
         _wait_profile_released(self.profile, timeout=2.5)
-        self.process = subprocess.Popen(normal_edge_command(self.profile, self.url, self.proxy),
+        self.process = subprocess.Popen(normal_edge_command(self.profile, self.url, self.proxy, owner_bounds=self.owner_bounds),
                                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         self.pid = self.process.pid
         # 等待确认进程稳定驻留或完成接管，避免 compat relaunch 造成假阳性失败
@@ -568,7 +579,7 @@ class NormalEdge:
         while time.monotonic() < deadline:
             if self.process.poll() is None:
                 live = _find_profile_browser_pids(self.profile)
-                if _visible_profile_windows(live or [self.process.pid]) or (time.monotonic() + 2.3 <= deadline):
+                if _visible_profile_windows(live or [self.process.pid]) or (time.monotonic() + 2.3 >= deadline):
                     if live and self.process.pid not in live:
                         self.pid = live[0]
                     return
@@ -578,7 +589,7 @@ class NormalEdge:
                     self.pid = live[0]
                     _focus_profile_windows(live)
                     return
-                if time.monotonic() + 2.0 <= deadline:
+                if time.monotonic() + 2.0 >= deadline:
                     raise RuntimeError('[PROFILE_BUSY] 独立浏览器未启动，请关闭旧登录窗口后重试')
             time.sleep(.1)
         if not self.is_open():
@@ -633,10 +644,10 @@ class NormalEdge:
 
 
 @contextmanager
-def normal_edge(profile, url, proxy=''):
+def normal_edge(profile, url, proxy='', *, owner_bounds=None):
     profile = Path(profile); profile.mkdir(parents=True, exist_ok=True)
     with file_lock(profile.parent / (profile.name + '.lock'), timeout=.1):
-        browser = NormalEdge(profile, url, proxy)
+        browser = NormalEdge(profile, url, proxy, owner_bounds=owner_bounds)
         try:
             browser.reopen()
             yield browser
@@ -645,8 +656,9 @@ def normal_edge(profile, url, proxy=''):
 
 
 class LoginJob:
-    def __init__(self, manager, platform, proxy):
+    def __init__(self, manager, platform, proxy, owner_bounds=None):
         self.manager, self.platform, self.proxy = manager, platform, proxy
+        self.owner_bounds = owner_bounds
         self.generation = manager.store.status(platform)['generation']
         self.stop, self.capture, self.finished = threading.Event(), threading.Event(), threading.Event()
         self.startup_done = threading.Event()
@@ -656,6 +668,14 @@ class LoginJob:
         self.error = None
         self.thread = threading.Thread(target=self.run, daemon=True, name='OmniLogin')
 
+    @property
+    def error(self):
+        with self.lock: return self._error
+
+    @error.setter
+    def error(self, value):
+        with self.lock: self._error = value
+
     def status(self):
         with self.lock: return dict(self.result)
 
@@ -664,7 +684,8 @@ class LoginJob:
 
     def run(self):
         try:
-            with self.manager.browser(self.manager.profile(self.platform), LOGIN_URLS[self.platform], self.proxy) as browser:
+            with self.manager.browser(self.manager.profile(self.platform), LOGIN_URLS[self.platform], self.proxy,
+                                      **({"owner_bounds": self.owner_bounds} if self.owner_bounds is not None else {})) as browser:
                 self.update(phase='WAITING_LOGIN', errorCode='', errorMessage='')
                 self.startup_done.set()
                 fingerprint = ''
@@ -724,6 +745,7 @@ class BrowserLogin:
     def __init__(self, store=None, browser=normal_edge):
         self._store, self.browser = store, browser
         self.jobs, self.lock = {}, threading.RLock()
+        self._clearing = set()
 
     @property
     def store(self):
@@ -747,16 +769,17 @@ class BrowserLogin:
             job = self.jobs.get(platform)
             return job.status() if job else dict(platform=platform, phase='CLOSED', running=False, cookieCount=0, capturedAt=0)
 
-    def open(self, platform, proxy=''):
+    def open(self, platform, proxy='', owner_bounds=None):
         profile_path = self.profile(platform)
         existing_job = None
         with self.lock:
+            if platform in self._clearing: raise RuntimeError('[PROFILE_BUSY] 浏览器状态正在清理')
             if not self.store.is_enabled(platform): raise ValueError('[COOKIE_DISABLED] 请先启用该平台 Cookie')
             job = self.jobs.get(platform)
             if job and job.thread.is_alive():
                 existing_job = job
             else:
-                job = self.jobs[platform] = LoginJob(self, platform, proxy)
+                job = self.jobs[platform] = LoginJob(self, platform, proxy, owner_bounds)
                 job.thread.start()
         if existing_job is not None:
             _focus_profile_windows(_find_profile_browser_pids(profile_path))
@@ -770,24 +793,30 @@ class BrowserLogin:
             job = self.jobs.get(platform)
             if not job: raise ValueError('[BROWSER_CLOSED] 请先打开登录窗口')
             if not job.thread.is_alive():
-                if job.error: raise job.error
+                error = job.error
+                if error: raise error
                 state = self.store.status(platform)
                 if job.status()['capturedAt'] and state['generation'] == job.generation and state['state'] == 'IMPORTED':
                     return dict(job.status(), session=state, alreadySaved=True)
                 raise ValueError('[BROWSER_CLOSED] 请先打开登录窗口')
             job.error = None; job.finished.clear(); job.capture.set()
         if not job.finished.wait(45): raise RuntimeError('[CAPTURE_TIMEOUT] 保存尚未完成，请稍后检查状态')
-        if job.error: raise job.error
+        error = job.error
+        if error: raise error
         if not job.status()['capturedAt']: raise ValueError('[LOGIN_REQUIRED] 尚未取得有效的平台会话')
         return dict(job.status(), session=self.store.status(platform))
 
     def clear(self, platform):
+        path = self.profile(platform)
         with self.lock:
-            path = self.profile(platform)
-            self.store.clear(platform)  # Tombstone first: late captures cannot resurrect a login.
-            with self.lock: job = self.jobs.get(platform)
+            if platform in self._clearing: raise RuntimeError('[PROFILE_BUSY] 浏览器状态正在清理')
+            self.store.clear(platform)  # Tombstone prevents late captures.
+            self._clearing.add(platform)
+            job = self.jobs.pop(platform, None)
+            if job: job.stop.set()
+        try:
             if job and job.thread.is_alive():
-                job.stop.set(); job.thread.join(timeout=15)
+                job.thread.join(timeout=15)
                 if job.thread.is_alive(): raise RuntimeError('[PROFILE_BUSY] 凭据已清除，请关闭登录窗口后再次清理浏览器状态')
             root = self.root.resolve()
             if path.is_symlink() or path.resolve() != root / DOMAINS[platform][0] or root.parent != self.store.directory.parent.resolve():
@@ -795,8 +824,9 @@ class BrowserLogin:
             with file_lock(self.root / (path.name + '.lock'), timeout=.1):
                 _ensure_profile_unlocked(path, reject_visible=True)
                 if path.exists(): shutil.rmtree(path)
-            with self.lock: self.jobs.pop(platform, None)
             return self.store.status(platform)
+        finally:
+            with self.lock: self._clearing.discard(platform)
 
 
     def shutdown(self):

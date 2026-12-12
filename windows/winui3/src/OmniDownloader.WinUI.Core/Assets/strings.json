@@ -2907,7 +2907,8 @@
     "TikTok 未提供目标作品（状态 %s）": "TikTok 未提供目标作品（状态 %s）",
     "urlPatterns 正则语法错误: %s": "urlPatterns 正则语法错误: %s",
     "titleRegex 正则语法错误: %s": "titleRegex 正则语法错误: %s",
-    "%s（选定 %s）": "%s（选定 %s）"
+    "%s（选定 %s）": "%s（选定 %s）",
+    "请先在网页完成登录": "请先在网页完成登录"
   },
   "zh-TW": {
     "外观与语言": "外觀與語言",
@@ -5817,7 +5818,8 @@
     "TikTok 未提供目标作品（状态 %s）": "TikTok 未提供目標作品（狀態 %s）",
     "urlPatterns 正则语法错误: %s": "urlPatterns 正規表示式語法錯誤: %s",
     "titleRegex 正则语法错误: %s": "titleRegex 正規表示式語法錯誤: %s",
-    "%s（选定 %s）": "%s（選定 %s）"
+    "%s（选定 %s）": "%s（選定 %s）",
+    "请先在网页完成登录": "請先在網頁完成登入"
   },
   "en": {
     "外观与语言": "Appearance & language",
@@ -8727,7 +8729,8 @@
     "TikTok 未提供目标作品（状态 %s）": "TikTok did not provide the target post (state %s)",
     "urlPatterns 正则语法错误: %s": "urlPatterns regex syntax error: %s",
     "titleRegex 正则语法错误: %s": "titleRegex regex syntax error: %s",
-    "%s（选定 %s）": "%s (selected %s)"
+    "%s（选定 %s）": "%s (selected %s)",
+    "请先在网页完成登录": "Complete sign-in on the page first"
   },
   "ja": {
     "外观与语言": "外観と言語",
@@ -11637,6 +11640,7 @@
     "TikTok 未提供目标作品（状态 %s）": "TikTok が対象作品を提供しませんでした（状態 %s）",
     "urlPatterns 正则语法错误: %s": "urlPatterns 正規表現の構文エラー: %s",
     "titleRegex 正则语法错误: %s": "titleRegex 正規表現の構文エラー: %s",
-    "%s（选定 %s）": "%s（選択: %s）"
+    "%s（选定 %s）": "%s（選択: %s）",
+    "请先在网页完成登录": "先にページでログインしてください"
   }
 }

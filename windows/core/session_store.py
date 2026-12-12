@@ -51,6 +51,12 @@ DOMAINS = {'YouTube': ('youtube.com',), 'X (Twitter)': ('x.com', 'twitter.com'),
            'TikTok': ('tiktok.com',), '快手': ('kuaishou.com',), '微博': ('weibo.com', 'weibo.cn')}
 
 
+# Historical on-disk indices are immutable, even if DOMAINS is reordered.
+_LEGACY_PLATFORMS = ('YouTube', 'X (Twitter)', '小红书', '小黑盒', 'Pixiv', '抖音',
+                     '哔哩哔哩', 'Instagram', 'Facebook', 'TikTok', '快手', '微博')
+DOMAINS['Reddit'] = ('reddit.com', 'redd.it')
+
+
 def atomic_write(path, data):
     """同卷临时文件 + fsync + 原子替换，供会话与自定义 Cookie 共用。"""
     path = Path(path)
@@ -87,6 +93,29 @@ class SessionStore:
         self.directory.mkdir(parents=True, exist_ok=True)
         self.lock = threading.RLock()
         self._local = threading.local()
+        with self.transaction():
+            for leftover in self.directory.glob('omni_cookie_*.txt'):
+                try: leftover.unlink()
+                except OSError: pass  # Another client may still hold a live export.
+            for index, platform in enumerate(_LEGACY_PLATFORMS):
+                target = self._path(platform)
+                legacy = self.directory / f'{index}.bin'
+                # Copy metadata before retiring the old vault, so interrupted
+                # migrations can safely retry on the next startup.
+                if not legacy.exists() and not target.exists():
+                    # A disabled platform can have a policy without any saved cookies.
+                    old_policy = legacy.with_suffix('.policy.json')
+                    new_policy = target.with_suffix('.policy.json')
+                    if old_policy.exists() and not new_policy.exists():
+                        old_policy.replace(new_policy)
+                if legacy.exists() and not target.exists():
+                    for suffix in ('.policy.json', '.validation.bin'):
+                        old, new = legacy.with_suffix(suffix), target.with_suffix(suffix)
+                        if old.exists() and not new.exists(): self._write(new, old.read_bytes())
+                    if not target.exists(): self._write(target, legacy.read_bytes())
+                    legacy.unlink()
+                    for suffix in ('.policy.json', '.validation.bin'):
+                        legacy.with_suffix(suffix).unlink(missing_ok=True)
 
     @contextlib.contextmanager
     def transaction(self):
@@ -115,7 +144,7 @@ class SessionStore:
     def _path(self, platform):
         if platform not in DOMAINS:
             raise ValueError('不支持的会话平台')
-        return self.directory / f'{list(DOMAINS).index(platform)}.bin'
+        return self.directory / (DOMAINS[platform][0].replace('.', '_') + '.bin')
 
     def _policy(self, platform):
         path = self._path(platform).with_suffix('.policy.json')

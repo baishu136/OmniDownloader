@@ -1756,6 +1756,7 @@ def start_server(host: str = "127.0.0.1", port: int = 58000):
 class SessionImportRequest(BaseModel):
     platform: str
     cookies: str
+    expectedGeneration: Optional[str] = None
 
 
 class SessionCookiePolicyRequest(BaseModel):
@@ -1792,7 +1793,8 @@ def require_local_session_action(request: Request):
 
 
 @app.get("/api/sessions")
-async def session_status():
+async def session_status(request: Request):
+    require_local_session_action(request)
     from core.session_store import sessions, DOMAINS
     return [sessions.status(site) for site in DOMAINS]
 
@@ -1801,7 +1803,7 @@ async def session_status():
 async def import_session(req: SessionImportRequest, request: Request):
     require_local_session_action(request)
     from core.session_store import sessions
-    try: return sessions.import_text(req.platform, req.cookies)
+    try: return sessions.import_text(req.platform, req.cookies, expected_generation=req.expectedGeneration)
     except (ValueError, OSError) as exc: raise HTTPException(400, "会话导入失败，请检查文件格式及Windows用户环境") from exc
 
 
@@ -1826,7 +1828,16 @@ async def browser_login_status(platform: str, request: Request):
 async def open_browser_login(platform: str, request: Request):
     require_local_session_action(request)
     from core.browser_login import browser_login
-    try: return await asyncio.to_thread(browser_login.open, platform, config.proxy_url)
+    bounds = None
+    if request.headers.get('content-type', '').startswith('application/json'):
+        try:
+            payload = await request.json()
+            bounds = payload.get('ownerBounds') if isinstance(payload, dict) else None
+            if bounds is not None and (not isinstance(bounds, list) or len(bounds) != 4 or
+                    any(type(v) is not int or abs(v) > 100000 for v in bounds) or min(bounds[2:]) <= 0):
+                raise ValueError('Invalid ownerBounds')
+        except (ValueError, TypeError): raise HTTPException(400, '窗口位置参数无效') from None
+    try: return await asyncio.to_thread(browser_login.open, platform, config.proxy_url, bounds)
     except ValueError as exc: raise HTTPException(400, str(exc)) from None
 
 

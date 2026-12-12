@@ -646,8 +646,8 @@ public sealed partial class SettingsPage : Page, ICachedWorkspacePage
     {
         try
         {
-            var win = new BilibiliLoginWindow(AppServices.Current);
-            win.Activate();
+            var panel = new WorkspaceLoginPanel("哔哩哔哩");
+            if (!AppServices.Current.ShowWorkspace(panel)) panel.Dispose();
         }
         catch (Exception ex)
         {

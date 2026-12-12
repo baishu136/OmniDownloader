@@ -392,6 +392,21 @@ public sealed partial class MainWindow : Window
         });
     }
 
+    internal void ShowWorkspace(FrameworkElement content)
+    {
+        CloseWorkspace();
+        WorkspaceContentHost.Content = content;
+        Canvas.SetZIndex(WorkspaceContentHost, 10);
+        Motion.SetVisible(WorkspaceContentHost, true, MotionProfile.Panel, 4);
+    }
+
+    internal void CloseWorkspace()
+    {
+        if (WorkspaceContentHost.Content is IDisposable disposable) disposable.Dispose();
+        WorkspaceContentHost.Content = null;
+        WorkspaceContentHost.Visibility = Visibility.Collapsed;
+    }
+
     private async void AppWindow_Closing(AppWindow sender, AppWindowClosingEventArgs args)
     {
         try
@@ -1195,6 +1210,7 @@ public sealed partial class MainWindow : Window
             return;
         }
 
+        CloseWorkspace();
         _committedNavKey = key;
         if (string.Equals(key, "settings", StringComparison.Ordinal) && !string.IsNullOrWhiteSpace(settingsCategory))
         {

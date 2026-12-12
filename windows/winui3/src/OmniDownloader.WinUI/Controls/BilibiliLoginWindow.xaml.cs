@@ -182,7 +182,12 @@ public sealed partial class BilibiliLoginWindow : Window
     {
         try
         {
-            await WebViewEnvironmentHelper.EnsureInitializedAsync(LoginWebView, _services);
+            var environment = await CoreWebView2Environment.CreateWithOptionsAsync(null,
+                Path.Combine(Environment.GetEnvironmentVariable("OMNI_STATE_DIR") ?? Path.Combine(
+                    Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "OmniDownloader"),
+                    "WebView2", "Login", "bilibili_com"), null);
+            if (_isClosed) return;
+            await LoginWebView.EnsureCoreWebView2Async(environment);
             if (_isClosed || LoginWebView.CoreWebView2 is null) return;
 
             var core = LoginWebView.CoreWebView2;
@@ -227,7 +232,7 @@ public sealed partial class BilibiliLoginWindow : Window
         var manager = LoginWebView.CoreWebView2?.CookieManager;
         if (manager is null) return;
 
-        foreach (var target in new string?[] { null, MainSiteUrl, "https://passport.bilibili.com" })
+        foreach (var target in new string?[] { null })
         {
             var cookies = await manager.GetCookiesAsync(target);
             foreach (var c in cookies)
@@ -249,7 +254,7 @@ public sealed partial class BilibiliLoginWindow : Window
             var manager = LoginWebView.CoreWebView2.CookieManager;
             var merged = new Dictionary<(string Domain, string Path, string Name), CoreWebView2Cookie>();
 
-            foreach (var target in new string?[] { null, MainSiteUrl, "https://passport.bilibili.com" })
+            foreach (var target in new string?[] { null })
             {
                 var list = await manager.GetCookiesAsync(target);
                 foreach (var c in list)
@@ -261,9 +266,13 @@ public sealed partial class BilibiliLoginWindow : Window
 
             var hasSessData = merged.Values.Any(c =>
                 string.Equals(c.Name, "SESSDATA", StringComparison.Ordinal) &&
-                !string.IsNullOrWhiteSpace(c.Value));
+                !string.IsNullOrWhiteSpace(c.Value) &&
+                (c.IsSession || c.Expires > DateTimeOffset.UtcNow.ToUnixTimeSeconds()));
 
-            if (!hasSessData)
+            var hasAutoCredentials = new[] { "DedeUserID", "bili_jct" }.All(name => merged.Values.Any(c =>
+                c.Name == name && !string.IsNullOrWhiteSpace(c.Value) &&
+                (c.IsSession || c.Expires > DateTimeOffset.UtcNow.ToUnixTimeSeconds())));
+            if (!hasSessData || (!explicitClick && !hasAutoCredentials))
             {
                 if (explicitClick)
                 {

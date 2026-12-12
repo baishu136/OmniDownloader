@@ -246,6 +246,8 @@
                         VerticalContentAlignment="Stretch"
                         Visibility="Collapsed" />
                     <Grid x:Name="PageCacheHost" />
+                    <ContentControl x:Name="WorkspaceContentHost" Visibility="Collapsed"
+                        HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch" />
 
                     <!-- Content-only adaptive edge fade; positioned at the active scroll viewport. -->
                     <Border

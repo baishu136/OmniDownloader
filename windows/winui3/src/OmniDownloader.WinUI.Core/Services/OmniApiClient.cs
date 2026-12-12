@@ -293,8 +293,8 @@ public sealed class OmniApiClient : IDisposable
     public Task<BrowserLoginStatus> GetBrowserLoginStatusAsync(string platform, CancellationToken ct = default) =>
         GetJsonAsync<BrowserLoginStatus>($"/api/sessions/{Uri.EscapeDataString(platform)}/login", ct);
 
-    public Task<BrowserLoginStatus> OpenBrowserLoginAsync(string platform, CancellationToken ct = default) =>
-        SendJsonAsync<BrowserLoginStatus>(HttpMethod.Post, $"/api/sessions/{Uri.EscapeDataString(platform)}/login", null, ct);
+    public Task<BrowserLoginStatus> OpenBrowserLoginAsync(string platform, CancellationToken ct = default, int[]? ownerBounds = null) =>
+        SendJsonAsync<BrowserLoginStatus>(HttpMethod.Post, $"/api/sessions/{Uri.EscapeDataString(platform)}/login", new { ownerBounds }, ct);
 
     public Task<BrowserLoginStatus> SaveBrowserLoginAsync(string platform, CancellationToken ct = default) =>
         SendJsonAsync<BrowserLoginStatus>(HttpMethod.Post, $"/api/sessions/{Uri.EscapeDataString(platform)}/capture", null, ct);
@@ -305,8 +305,8 @@ public sealed class OmniApiClient : IDisposable
     public string BuildZipEntryViewUrl(string taskId, string entry) =>
         BuildAbsoluteUrl($"/api/tasks/{Uri.EscapeDataString(taskId)}/zip-entry?entry={Uri.EscapeDataString(entry)}");
 
-    public Task<SessionStatus> ImportSessionAsync(string platform, string cookiesText, CancellationToken ct = default) =>
-        SendJsonAsync<SessionStatus>(HttpMethod.Post, "/api/sessions", new { platform, cookies = cookiesText }, ct);
+    public Task<SessionStatus> ImportSessionAsync(string platform, string cookiesText, CancellationToken ct = default, string? expectedGeneration = null) =>
+        SendJsonAsync<SessionStatus>(HttpMethod.Post, "/api/sessions", new { platform, cookies = cookiesText, expectedGeneration }, ct);
 
     public Task<SessionStatus> ClearSessionAsync(string platform, CancellationToken ct = default) =>
         SendJsonAsync<SessionStatus>(HttpMethod.Delete, $"/api/sessions/{Uri.EscapeDataString(platform)}", null, ct);

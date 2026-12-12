@@ -11,10 +11,12 @@ from omni_server import app
 
 
 def test_new_platform_keeps_existing_credential_file_numbers():
-    from core.session_store import DOMAINS
+    from core.session_store import DOMAINS, _LEGACY_PLATFORMS
     assert list(DOMAINS)[:3] == ['YouTube', 'X (Twitter)', '小红书']
     assert list(DOMAINS)[6] == '哔哩哔哩'
-    assert list(DOMAINS)[-1] == '微博'
+    assert _LEGACY_PLATFORMS[-1] == '微博'
+    assert _LEGACY_PLATFORMS[6] == '哔哩哔哩'
+    assert DOMAINS['Reddit'] == ('reddit.com', 'redd.it')
 
 
 def test_catalog_uses_installed_extractors():

@@ -27,6 +27,18 @@ public sealed class AppServices : IDisposable
 
     internal bool IsMiniModeActive => _miniWindow is not null;
 
+    internal int[]? MainWindowBounds => _mainWindow is { } window
+        ? [window.AppWindow.Position.X, window.AppWindow.Position.Y, window.AppWindow.Size.Width, window.AppWindow.Size.Height] : null;
+
+    internal bool ShowWorkspace(FrameworkElement content)
+    {
+        if (_mainWindow is null || _isShuttingDown) return false;
+        _mainWindow.ShowWorkspace(content);
+        return true;
+    }
+
+    internal void CloseWorkspace() => _mainWindow?.CloseWorkspace();
+
     internal void AttachMainWindow(MainWindow window, bool visible)
     {
         _mainWindow = window;

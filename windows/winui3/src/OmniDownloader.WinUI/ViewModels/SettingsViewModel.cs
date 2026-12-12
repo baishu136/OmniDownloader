@@ -1602,11 +1602,17 @@ public sealed partial class SettingsViewModel : ObservableObject
     private async Task OpenBrowserLoginAsync()
     {
         if (string.IsNullOrWhiteSpace(SelectedSessionPlatform)) return;
+        if (OmniDownloader.WinUI.Controls.WorkspaceLoginPanel.Supports(SelectedSessionPlatform))
+        {
+            var panel = new OmniDownloader.WinUI.Controls.WorkspaceLoginPanel(SelectedSessionPlatform);
+            if (!_services.ShowWorkspace(panel)) panel.Dispose();
+            return;
+        }
         if (IsBrowserLoginBusy) return;
         IsBrowserLoginBusy = true;
         try
         {
-            var status = await _services.ApiClient.OpenBrowserLoginAsync(SelectedSessionPlatform);
+            var status = await _services.ApiClient.OpenBrowserLoginAsync(SelectedSessionPlatform, ownerBounds: _services.MainWindowBounds);
             UpdateBrowserLoginStatusText(status);
             if (status.Phase == "ERROR")
             {
