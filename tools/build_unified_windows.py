@@ -25,6 +25,9 @@ def main():
     run('dotnet','test',WINDOWS/'winui3/tests/OmniDownloader.WinUI.Tests/OmniDownloader.WinUI.Tests.csproj','-c','Release','-v','minimal')
     output=WINDOWS/'dist'/VERSION/'OmniDownloader'
     run('dotnet','publish',WINDOWS/'winui3/src/OmniDownloader.WinUI/OmniDownloader.WinUI.csproj','-c','Release','-r','win-x64','-p:Platform=x64','--self-contained','true','-p:WindowsAppSDKSelfContained=true','-o',output,'-v','minimal')
+    sys.path.insert(0,str(WINDOWS))
+    from build_release import validate_winui_media
+    validate_winui_media(output)
     legacy_web=output/'OmniDownloader_Web'
     if legacy_web.exists():
         shutil.rmtree(legacy_web,ignore_errors=True)

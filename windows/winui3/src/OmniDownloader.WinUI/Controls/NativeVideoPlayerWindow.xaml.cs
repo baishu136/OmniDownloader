@@ -138,6 +138,7 @@ public sealed partial class NativeVideoPlayerWindow : Window
     /// </summary>
     public static async Task ReleaseFileLocksAsync(IEnumerable<string?> filePaths, CancellationToken ct = default)
     {
+        await PlaybackView.ReleaseAsync(filePaths);
         var targets = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var raw in filePaths)
         {

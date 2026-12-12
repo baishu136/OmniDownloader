@@ -37,6 +37,8 @@ public sealed class AppServices : IDisposable
         return true;
     }
 
+    internal void SetMiniPlayback(FrameworkElement? bar) => _mainWindow?.SetMiniPlayback(bar);
+    internal void DetachPlayback(FrameworkElement view) => _mainWindow?.DetachPlayback(view);
     internal void CloseWorkspace() => _mainWindow?.CloseWorkspace();
 
     internal void AttachMainWindow(MainWindow window, bool visible)

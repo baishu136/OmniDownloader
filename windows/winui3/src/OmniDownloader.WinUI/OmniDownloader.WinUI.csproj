@@ -21,6 +21,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <LangVersion>12.0</LangVersion>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <MediaRuntime>$(MSBuildThisFileDirectory)..\..\..\build\media-x64</MediaRuntime>
     <NativeGraphicsOutput>$(MSBuildThisFileDirectory)obj\native\$(Platform)\$(Configuration)\OmniGraphics.dll</NativeGraphicsOutput>
   </PropertyGroup>
 
@@ -51,6 +52,12 @@
     <GlassShader Include="Assets\Shaders\*.hlsl" />
     <Content Include="$(NativeGraphicsOutput)" Link="OmniGraphics.dll" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
+  <ItemGroup>
+    <Content Include="$(MediaRuntime)\libmpv-2.dll;$(MediaRuntime)\LICENSE.LGPL" Link="%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
+  <Target Name="RestoreMedia" BeforeTargets="BeforeBuild;CompileNativeGraphics" Condition="!Exists('$(MediaRuntime)\libmpv-2.dll')">
+    <Exec Command="python &quot;$(MSBuildThisFileDirectory)..\..\..\..\tools\restore_media.py&quot;" />
+  </Target>
   <Target Name="CompileNativeGraphics" BeforeTargets="BeforeBuild" Inputs="Native\CompositionImage.cpp;Native\BackgroundDifference.cpp;$(MSBuildThisFileDirectory)..\..\..\..\tools\build_winui_graphics.ps1" Outputs="$(NativeGraphicsOutput)">
     <Exec Command="powershell.exe -NoProfile -File &quot;$(MSBuildThisFileDirectory)..\..\..\..\tools\build_winui_graphics.ps1&quot; -Root &quot;$(MSBuildThisFileDirectory)..\..\..\..&quot; -Output &quot;$(NativeGraphicsOutput)&quot; -Win2DInclude &quot;$(NuGetPackageRoot)microsoft.graphics.win2d\1.2.0\include&quot;" />
   </Target>

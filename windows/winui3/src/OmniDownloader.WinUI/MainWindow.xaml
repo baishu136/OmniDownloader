@@ -246,6 +246,7 @@
                         VerticalContentAlignment="Stretch"
                         Visibility="Collapsed" />
                     <Grid x:Name="PageCacheHost" />
+                    <ContentControl x:Name="MiniPlayback" HorizontalAlignment="Center" VerticalAlignment="Bottom" Margin="12" />
                     <ContentControl x:Name="WorkspaceContentHost" Visibility="Collapsed"
                         HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch" />
 

@@ -1915,7 +1915,7 @@ public static class OmniDomainLogic
 
     private static readonly HashSet<string> SupportedAudioExtensions = new(StringComparer.OrdinalIgnoreCase)
     {
-        ".mp3", ".m4a", ".flac", ".opus", ".ogg", ".wav", ".aac"
+        ".mp3", ".m4a", ".flac", ".opus", ".ogg", ".wav", ".aac", ".ape"
     };
 
     private static readonly HashSet<string> SupportedVideoExtensions = new(StringComparer.OrdinalIgnoreCase)

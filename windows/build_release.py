@@ -11,6 +11,12 @@ BASE = Path(__file__).resolve().parent
 VERSION = '1.7.65'
 
 
+def validate_winui_media(output):
+    for name in ('libmpv-2.dll', 'LICENSE.LGPL'):
+        if not (Path(output) / name).is_file():
+            raise FileNotFoundError(name)
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--mode', choices=['desktop', 'web', 'core', 'all'], default='all')

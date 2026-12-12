@@ -400,8 +400,21 @@ public sealed partial class MainWindow : Window
         Motion.SetVisible(WorkspaceContentHost, true, MotionProfile.Panel, 4);
     }
 
+    internal void SetMiniPlayback(FrameworkElement? bar) => MiniPlayback.Content = bar;
+    internal void DetachPlayback(FrameworkElement view)
+    {
+        if (!ReferenceEquals(WorkspaceContentHost.Content, view)) return;
+        WorkspaceContentHost.Content = null;
+        WorkspaceContentHost.Visibility = Visibility.Collapsed;
+    }
     internal void CloseWorkspace()
     {
+        if (WorkspaceContentHost.Content is Controls.PlaybackView { BackgroundAudio: true } audio)
+        {
+            DetachPlayback(audio);
+            SetMiniPlayback(audio.Mini());
+            return;
+        }
         if (WorkspaceContentHost.Content is IDisposable disposable) disposable.Dispose();
         WorkspaceContentHost.Content = null;
         WorkspaceContentHost.Visibility = Visibility.Collapsed;
@@ -555,6 +568,7 @@ public sealed partial class MainWindow : Window
 
     private void MainWindow_Closed(object sender, WindowEventArgs args)
     {
+        Controls.PlaybackView.Stop();
         ReleaseStartupCloak("closed");
         Motion.ReleaseOutgoingTransitionHost(OutgoingPageHost);
         _isClosed = true;
