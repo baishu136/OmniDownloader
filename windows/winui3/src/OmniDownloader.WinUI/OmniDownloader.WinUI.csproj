@@ -53,12 +53,12 @@
     <Content Include="$(NativeGraphicsOutput)" Link="OmniGraphics.dll" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
   <ItemGroup>
-    <Content Include="$(MediaRuntime)\libmpv-2.dll;$(MediaRuntime)\LICENSE.LGPL" Link="%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <Content Include="$(MediaRuntime)\libmpv-2.dll;$(MediaRuntime)\LICENSE.LGPL;$(MediaRuntime)\libEGL.dll;$(MediaRuntime)\libGLESv2.dll;$(MediaRuntime)\LICENSES.chromium.html;$(MediaRuntime)\LICENSE" Link="%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
-  <Target Name="RestoreMedia" BeforeTargets="BeforeBuild;CompileNativeGraphics" Condition="!Exists('$(MediaRuntime)\libmpv-2.dll')">
+  <Target Name="RestoreMedia" BeforeTargets="BeforeBuild;CompileNativeGraphics" Condition="!Exists('$(MediaRuntime)\libmpv-2.dll') Or !Exists('$(MediaRuntime)\libEGL.dll') Or !Exists('$(MediaRuntime)\libGLESv2.dll') Or !Exists('$(MediaRuntime)\include\mpv\render_gl.h')">
     <Exec Command="python &quot;$(MSBuildThisFileDirectory)..\..\..\..\tools\restore_media.py&quot;" />
   </Target>
-  <Target Name="CompileNativeGraphics" BeforeTargets="BeforeBuild" Inputs="Native\CompositionImage.cpp;Native\BackgroundDifference.cpp;$(MSBuildThisFileDirectory)..\..\..\..\tools\build_winui_graphics.ps1" Outputs="$(NativeGraphicsOutput)">
+  <Target Name="CompileNativeGraphics" BeforeTargets="BeforeBuild" Inputs="Native\MpvSwapChainHost.cpp;Native\CompositionImage.cpp;Native\BackgroundDifference.cpp;$(MSBuildThisFileDirectory)..\..\..\..\tools\build_winui_graphics.ps1" Outputs="$(NativeGraphicsOutput)">
     <Exec Command="powershell.exe -NoProfile -File &quot;$(MSBuildThisFileDirectory)..\..\..\..\tools\build_winui_graphics.ps1&quot; -Root &quot;$(MSBuildThisFileDirectory)..\..\..\..&quot; -Output &quot;$(NativeGraphicsOutput)&quot; -Win2DInclude &quot;$(NuGetPackageRoot)microsoft.graphics.win2d\1.2.0\include&quot;" />
   </Target>
   <Target Name="CompileGlassShaders" BeforeTargets="BeforeBuild" Inputs="@(GlassShader);$(MSBuildThisFileDirectory)..\..\..\..\tools\performance\compile_glass_shaders.ps1" Outputs="@(GlassShader->'$(MSBuildThisFileDirectory)Assets\Shaders\%(Filename).bin')">

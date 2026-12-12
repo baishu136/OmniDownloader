@@ -392,6 +392,23 @@ public sealed partial class MainWindow : Window
         });
     }
 
+    internal Action HideCinemaChrome()
+    {
+        var title = AppTitleBar.Visibility;
+        var indicator = NavIndicatorCanvas.Visibility;
+        var visible = MainNavView.IsPaneVisible;
+        var open = MainNavView.IsPaneOpen;
+        AppTitleBar.Visibility = NavIndicatorCanvas.Visibility = Visibility.Collapsed;
+        MainNavView.IsPaneVisible = false;
+        return () =>
+        {
+            MainNavView.IsPaneVisible = visible;
+            MainNavView.IsPaneOpen = open;
+            AppTitleBar.Visibility = title;
+            NavIndicatorCanvas.Visibility = indicator;
+        };
+    }
+
     internal void ShowWorkspace(FrameworkElement content)
     {
         CloseWorkspace();

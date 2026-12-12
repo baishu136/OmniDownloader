@@ -12,7 +12,7 @@ VERSION = '1.7.65'
 
 
 def validate_winui_media(output):
-    for name in ('libmpv-2.dll', 'LICENSE.LGPL'):
+    for name in ('libmpv-2.dll', 'LICENSE.LGPL', 'libEGL.dll', 'libGLESv2.dll', 'LICENSES.chromium.html', 'LICENSE', 'OmniGraphics.dll'):
         if not (Path(output) / name).is_file():
             raise FileNotFoundError(name)
 

@@ -892,7 +892,7 @@ public sealed partial class TasksViewModel : ObservableObject
         var deleteFiles = checkBox.IsChecked == true;
         if (deleteFiles)
         {
-            await NativeVideoPlayerWindow.ReleaseFileLocksAsync(targets.SelectMany(g => g.Entry.Items).Select(t => t.LocalFilePath));
+            await PlaybackView.ReleaseAsync(targets.SelectMany(g => g.Entry.Items).Select(t => t.LocalFilePath));
         }
 
         var deletedIds = new List<string>();
@@ -1172,7 +1172,7 @@ public sealed partial class TasksViewModel : ObservableObject
         {
             if (deleteFile)
             {
-                await NativeVideoPlayerWindow.ReleaseFileLocksAsync(new[] { task.LocalFilePath });
+                await PlaybackView.ReleaseAsync(new[] { task.LocalFilePath });
             }
             var resp = await _services.ApiClient.DeleteTaskAsync(task.Id, deleteFile);
             if (!resp.Deleted)
@@ -1229,7 +1229,7 @@ public sealed partial class TasksViewModel : ObservableObject
         var deleteFile = checkBox.IsChecked == true;
         if (deleteFile)
         {
-            await NativeVideoPlayerWindow.ReleaseFileLocksAsync(group.Entry.Items.Select(t => t.LocalFilePath));
+            await PlaybackView.ReleaseAsync(group.Entry.Items.Select(t => t.LocalFilePath));
         }
 
         var deletedIds = new List<string>(group.Entry.Items.Count);

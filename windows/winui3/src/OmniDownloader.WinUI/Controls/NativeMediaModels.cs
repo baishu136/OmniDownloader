@@ -83,13 +83,7 @@ public static class MediaWindowCoordinator
             }
 
             var mediaIndex = Math.Max(0, playable.FindIndex(t => t.Id == task.Id));
-            if (kind == MediaViewKind.Audio)
-            {
-                PlaybackView.Open(services, playable, mediaIndex);
-                return;
-            }
-            var window = new NativeVideoPlayerWindow(services, playable, mediaIndex);
-            window.Activate();
+            PlaybackView.Open(services, playable, mediaIndex);
         }
         catch (Exception ex)
         {

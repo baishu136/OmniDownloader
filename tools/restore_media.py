@@ -9,6 +9,9 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[1]
 DEST = ROOT / 'windows/build/media-x64'
 ARCHIVES = {
+    'angle': ('https://github.com/electron/electron/releases/download/v39.2.7/electron-v39.2.7-win32-x64.zip',
+              '3464537fa4be6b7b073f1c9b694ac2eb1f632d6ec36f6eeac9e00d8a279f188c',
+              ['libEGL.dll', 'libGLESv2.dll', 'LICENSES.chromium.html', 'LICENSE']),
     'mpv': ('https://github.com/mpv-player/mpv/releases/download/v0.42.0/libmpv-v0.42.0-x86_64-w64-mingw32-lgpl.zip',
             '8e5f77430efc53ef175804ba6618527e3af0448a0dcabf04d3cc72659d1a6fce',
             ['libmpv-2.dll', 'LICENSE.LGPL', 'include/mpv/client.h', 'include/mpv/render.h', 'include/mpv/render_gl.h']),
