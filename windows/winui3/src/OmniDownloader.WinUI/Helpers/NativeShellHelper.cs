@@ -839,7 +839,9 @@ public static partial class NativeShellHelper
 
                 case EffectiveBackdropKind.Acrylic:
                 {
-                    var (tint, tintOp, lumOp, fallback) = ResolveAcrylicParams(kind, styleKey, isDark);
+                    var (color, tintOp, lumOp, fallbackColor) = WindowAcrylicSpec.Resolve(isDark);
+                    var tint = WindowMaterialPalette.ToUiColor(color);
+                    var fallback = WindowMaterialPalette.ToUiColor(fallbackColor);
                     if (window.SystemBackdrop is ConfigurableAcrylicBackdrop acr && acr.EnsureCurrentBinding() && acr.TryUpdateCustomConfiguration(DesktopAcrylicKind.Thin, tint, tintOp, lumOp, fallback))
                     {
                         // Existing custom controller updated in place.
@@ -895,25 +897,6 @@ public static partial class NativeShellHelper
         }
 
         return (kind, styleKey, surfaceBase, replacedInstance);
-    }
-
-    private static (Color TintColor, float TintOpacity, float LuminosityOpacity, Color FallbackColor) ResolveAcrylicParams(
-        EffectiveBackdropKind kind,
-        string styleKey,
-        bool isDark)
-    {
-        if (kind == EffectiveBackdropKind.Acrylic)
-        {
-            // 磨砂玻璃（Frosted）：染色及亮度遮蔽降低 30%，保留柔和漫射与中性基底。
-            return isDark
-                ? (Color.FromArgb(255, 24, 25, 27), 0.168f, 0.476f, Color.FromArgb(255, 24, 25, 27))
-                : (Color.FromArgb(255, 248, 249, 251), 0.084f, 0.448f, Color.FromArgb(255, 245, 246, 248));
-        }
-
-        // 默认材质保持柔和中性透射，仅通过轻量亮度校准稳定前景色对比
-        return isDark
-            ? (Color.FromArgb(255, 26, 27, 30), 0.24f, 0.66f, Color.FromArgb(255, 26, 27, 30))
-            : (Color.FromArgb(255, 248, 249, 251), 0.24f, 0.52f, Color.FromArgb(255, 245, 246, 248));
     }
 
     internal static Color StartupSurface(Microsoft.UI.Xaml.FrameworkElement root)

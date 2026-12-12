@@ -152,6 +152,7 @@ internal sealed class OmniOptionMenu : ILivingMotionParticipant
         _popup.RequestedTheme = anchor.ActualTheme;
         State = OptionMenuState.Opening;
         _popup.IsOpen = true;
+        WindowMaterialPalette.ApplyPopupSurface(_panel, anchor);
 
         Motion.RegisterLivingParticipant(this);
         StartOpenReveal();
@@ -213,7 +214,6 @@ internal sealed class OmniOptionMenu : ILivingMotionParticipant
             Padding = new Thickness(MotionProfile.MenuInnerPadding),
             Child = _scrollViewer
         };
-        WindowMaterialPalette.ApplyPopupSurface(_panel, anchor);
 
         var canvas = new Canvas();
         canvas.Children.Add(_panel);

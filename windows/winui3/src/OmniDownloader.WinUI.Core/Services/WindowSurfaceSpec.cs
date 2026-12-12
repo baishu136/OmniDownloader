@@ -2,6 +2,15 @@ using OmniDownloader.WinUI.Core.Models;
 
 namespace OmniDownloader.WinUI.Core.Services;
 
+/// <summary>Native acrylic settings. Keep the workspace veil separate so it is applied only once.</summary>
+public readonly record struct WindowAcrylicSpec(
+    ArgbColor TintColor, float TintOpacity, float LuminosityOpacity, ArgbColor FallbackColor)
+{
+    public static WindowAcrylicSpec Resolve(bool dark) => dark
+        ? new(new(255, 24, 25, 27), .168f, .476f, new(255, 24, 25, 27))
+        : new(new(255, 248, 249, 251), .084f, .448f, new(255, 245, 246, 248));
+}
+
 /// <summary>
 /// Two UI veils over one existing window backdrop. WorkspaceOverlay is an
 /// additional source-over layer, not the desired final opacity of both layers.

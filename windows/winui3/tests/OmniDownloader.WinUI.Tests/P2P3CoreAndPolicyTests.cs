@@ -58,13 +58,10 @@ public sealed class P2P3CoreAndPolicyTests
     {
         var spec = PopupBlurPolicy.Resolve(kind, dark, pureBlackDark: false, highContrast: false, transparencyEnabled: true, motionEnabled: true);
         Assert.True(spec.BlurEnabled);
-        Assert.True(spec.BlurRadiusDip >= 16f);
-
+        Assert.InRange(spec.Acrylic.TintOpacity, 0.001f, 1f);
+        Assert.InRange(spec.Acrylic.LuminosityOpacity, 0.001f, 1f);
         var textInk = MaterialPaletteSpec.Resolve(kind, dark, false).TextPrimary;
-        var worstBg = dark ? new ArgbColor(255, 255, 255, 255) : new ArgbColor(255, 0, 0, 0);
-        var composited = MaterialPaletteSpec.CompositeOver(spec.TintColor, worstBg);
-        // 下拉底色已下调至深色 112–138 / 浅色 120–148，让背后真实高斯模糊纹理透出；纯白最坏背景下
-        // 深色半透明面按 WCAG 大字号/菜单项可读阈值 3:1 验收，浅色仍保持正文级 4.5:1。
+        var composited = spec.SolidFallbackColor;
         var minContrast = dark ? 3.0 : 4.5;
         Assert.True(MaterialPaletteSpec.ContrastRatio(textInk, composited) >= minContrast,
             $"Contrast {MaterialPaletteSpec.ContrastRatio(textInk, composited):F2} below {minContrast:F1} for {kind} dark={dark}");
@@ -85,7 +82,7 @@ public sealed class P2P3CoreAndPolicyTests
     {
         var spec = PopupBlurPolicy.Resolve(kind, dark: pureBlack, pureBlackDark: pureBlack, highContrast, transparencyEnabled, motionEnabled);
         Assert.False(spec.BlurEnabled);
-        Assert.Equal(0f, spec.BlurRadiusDip);
+        Assert.Equal(default, spec.Acrylic);
     }
 
     [Fact]
@@ -96,25 +93,38 @@ public sealed class P2P3CoreAndPolicyTests
         Assert.False(PopupBlurPolicy.CanDeferPopupLayout(PopupBlurPolicy.MaxLayoutRetries));
         Assert.InRange(PopupBlurPolicy.RevealStartOpacity, 0.2f, 0.55f);
         Assert.True(PopupBlurPolicy.VisibilityWatchdogMs >= PopupBlurPolicy.RevealDurationMs);
-        var acrylicDarkBlur = PopupBlurPolicy.Resolve(EffectiveBackdropKind.Acrylic, dark: true, pureBlackDark: false, highContrast: false, transparencyEnabled: true, motionEnabled: true);
-        var aeroDarkBlur = PopupBlurPolicy.Resolve(EffectiveBackdropKind.Aero, dark: true, pureBlackDark: false, highContrast: false, transparencyEnabled: true, motionEnabled: true);
-        var micaDarkBlur = PopupBlurPolicy.Resolve(EffectiveBackdropKind.MicaBase, dark: true, pureBlackDark: false, highContrast: false, transparencyEnabled: true, motionEnabled: true);
-        Assert.Equal(20f, aeroDarkBlur.BlurRadiusDip);
-        Assert.Equal(28f, acrylicDarkBlur.BlurRadiusDip);
-        Assert.Equal(32f, micaDarkBlur.BlurRadiusDip);
-        Assert.True(aeroDarkBlur.TintColor.A < 170 && acrylicDarkBlur.TintColor.A < 180);
+    }
+
+    [Theory]
+    [InlineData(true, true)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(false, false)]
+    public void PopupUsesWindowControllerParametersAndOnlyWindowedHostNeedsVeil(bool dark, bool unified)
+    {
+        var spec = PopupBlurPolicy.Resolve(EffectiveBackdropKind.Acrylic, dark, false, false, true, true,
+            unifiedSurface: unified);
+        var window = WindowAcrylicSpec.Resolve(dark);
+        var tree = PopupBlurPolicy.ResolveSurfacePlan(spec, true, true, false);
+        var detached = PopupBlurPolicy.ResolveSurfacePlan(spec, false, true, false);
+        Assert.Equal(window, tree.Acrylic);
+        Assert.Equal(window, detached.Acrylic);
+        Assert.Equal(window.FallbackColor, spec.SolidFallbackColor);
+        Assert.Equal(WindowSurfaceSpec.Resolve(EffectiveBackdropKind.Acrylic, dark, false, unified).WorkspaceCombinedVeil,
+            detached.PlateColor);
+        Assert.Equal(default, tree.PlateColor);
     }
 
     [Fact]
     public void PopupSurfacePlan_WindowedPopupUsesDesktopBackdropInsteadOfAcrylicBrush()
     {
-        var spec = new PopupBlurSpec(true, 28f, new ArgbColor(120, 32, 33, 38), new ArgbColor(255, 48, 49, 54));
+        var spec = new PopupBlurSpec(true, WindowAcrylicSpec.Resolve(true), new ArgbColor(120, 32, 33, 38), new ArgbColor(255, 48, 49, 54));
         var plan = PopupBlurPolicy.ResolveSurfacePlan(spec, isConstrainedToRootBounds: false, acrylicSupported: true, screenCaptureActive: false);
 
         Assert.Equal(PopupSurfaceMode.WindowedDesktopAcrylic, plan.Mode);
         Assert.False(plan.UseAcrylicBrush);
         Assert.True(plan.UseDesktopBackdrop);
-        Assert.Equal(spec.TintColor, plan.PlateColor);
+        Assert.Equal(spec.WindowedVeil, plan.PlateColor);
         Assert.Equal(spec.SolidFallbackColor, plan.SolidFallbackColor);
     }
 
@@ -123,7 +133,7 @@ public sealed class P2P3CoreAndPolicyTests
     [InlineData(true, true)]
     public void PopupSurfacePlan_WindowedPopupFallsBackToCrispSolidWithoutAcrylic(bool acrylicSupported, bool screenCaptureActive)
     {
-        var spec = new PopupBlurSpec(true, 28f, new ArgbColor(120, 32, 33, 38), new ArgbColor(255, 48, 49, 54));
+        var spec = new PopupBlurSpec(true, WindowAcrylicSpec.Resolve(true), new ArgbColor(120, 32, 33, 38), new ArgbColor(255, 48, 49, 54));
         var plan = PopupBlurPolicy.ResolveSurfacePlan(spec, isConstrainedToRootBounds: false, acrylicSupported, screenCaptureActive);
 
         Assert.Equal(PopupSurfaceMode.WindowedSolid, plan.Mode);
@@ -135,7 +145,7 @@ public sealed class P2P3CoreAndPolicyTests
     [Fact]
     public void PopupSurfacePlan_ConstrainedMenuKeepsInTreeAcrylicAndSolidFallback()
     {
-        var spec = new PopupBlurSpec(true, 28f, new ArgbColor(120, 32, 33, 38), new ArgbColor(255, 48, 49, 54));
+        var spec = new PopupBlurSpec(true, WindowAcrylicSpec.Resolve(true), new ArgbColor(120, 32, 33, 38), new ArgbColor(255, 48, 49, 54));
         var acrylic = PopupBlurPolicy.ResolveSurfacePlan(spec, isConstrainedToRootBounds: true, acrylicSupported: true, screenCaptureActive: false);
         Assert.Equal(PopupSurfaceMode.InTreeAcrylic, acrylic.Mode);
         Assert.True(acrylic.UseAcrylicBrush);
@@ -152,7 +162,7 @@ public sealed class P2P3CoreAndPolicyTests
     [Fact]
     public void PopupSurfacePlan_WindowedCaptureGuardNeverRequestsDesktopBackdrop()
     {
-        var spec = new PopupBlurSpec(true, 28f, new ArgbColor(120, 32, 33, 38), new ArgbColor(255, 48, 49, 54));
+        var spec = new PopupBlurSpec(true, WindowAcrylicSpec.Resolve(true), new ArgbColor(120, 32, 33, 38), new ArgbColor(255, 48, 49, 54));
         var plan = PopupBlurPolicy.ResolveSurfacePlan(spec, isConstrainedToRootBounds: false, acrylicSupported: true, screenCaptureActive: true);
 
         Assert.False(plan.UseAcrylicBrush);

@@ -1,5 +1,6 @@
 using System.Runtime.CompilerServices;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Composition.SystemBackdrops;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Media;
@@ -35,7 +36,7 @@ internal static class WindowMaterialPalette
         /// <summary>每次窗口材质重算递增，供弹窗表面短路去重。</summary>
         internal int Revision;
         /// <summary>当前活动主题解析出的弹窗模糊规格，避免每次弹窗回调重复计算。</summary>
-        internal PopupBlurSpec ActivePopupSpec = new(false, 0f, default, default);
+        internal PopupBlurSpec ActivePopupSpec = new(false, default, default, default);
     }
 
     private sealed class PopupBinding(FrameworkElement root)
@@ -47,19 +48,19 @@ internal static class WindowMaterialPalette
         internal SolidColorBrush? OwnedTintPlate;
         internal SolidColorBrush? OwnedSolid;
         /// <summary>窗口化弹窗专属桌面亚克力背景，复用同一实例，避免重复 new 触发闪烁。</summary>
-        internal DesktopAcrylicBackdrop? OwnedBackdrop;
+        internal ConfigurableAcrylicBackdrop? OwnedBackdrop;
         internal int LastPaletteRevision = -1;
         internal bool? LastConstrained;
         internal bool LastHighContrast;
         internal PopupSurfaceMode? LastMode;
-        internal int LastPlanHash;
+        internal PopupSurfacePlan? LastPlan;
 
         internal void ForgetSurface()
         {
             LastPaletteRevision = -1;
             LastConstrained = null;
             LastMode = null;
-            LastPlanHash = 0;
+            LastPlan = null;
         }
     }
 
@@ -287,7 +288,7 @@ internal static class WindowMaterialPalette
 
                 // 资源字典只保留不透明纯色兜底：Popup 可能被系统托管为独立顶层窗口，
                 // 树内 AcrylicBrush 在跨窗口时只能采样到空黑；真实模糊由 ApplyPopupSurface
-                // 按每个弹窗的 IsConstrainedToRootBounds 分配专属画刷或 DesktopAcrylicBackdrop。
+                // 按每个弹窗的 IsConstrainedToRootBounds 分配专属画刷或 ConfigurableAcrylicBackdrop。
                 if (palette.OwnedPopupBrushes.TryGetValue(slot, out var owned) && owned is SolidColorBrush existingSolid)
                 {
                     if (existingSolid.Color != solidUi) existingSolid.Color = solidUi;
@@ -394,7 +395,7 @@ internal static class WindowMaterialPalette
             binding.LastConstrained = isConstrained;
             binding.LastHighContrast = true;
             binding.LastMode = null;
-            binding.LastPlanHash = 0;
+            binding.LastPlan = null;
             return;
         }
 
@@ -433,15 +434,12 @@ internal static class WindowMaterialPalette
             acrylicSupported: NativeShellHelper.IsAcrylicSupportedSafe(),
             screenCaptureActive: NativeShellHelper.IsScreenCaptureGuardActive);
 
-        var planHash = HashCode.Combine(
-            plan.Mode,
-            plan.PlateColor.A, plan.PlateColor.R, plan.PlateColor.G, plan.PlateColor.B);
 
         if (binding.LastPaletteRevision == palette.Revision &&
             binding.LastConstrained == isConstrained &&
             !binding.LastHighContrast &&
             binding.LastMode == plan.Mode &&
-            binding.LastPlanHash == planHash &&
+            binding.LastPlan == plan &&
             SurfaceMatchesPlan(surface, popup, binding, plan))
         {
             return;
@@ -453,7 +451,7 @@ internal static class WindowMaterialPalette
         binding.LastConstrained = isConstrained;
         binding.LastHighContrast = false;
         binding.LastMode = plan.Mode;
-        binding.LastPlanHash = planHash;
+        binding.LastPlan = plan;
 
         void ApplyPlan(PopupSurfacePlan surfacePlan)
         {
@@ -461,10 +459,13 @@ internal static class WindowMaterialPalette
             {
                 case PopupSurfaceMode.InTreeAcrylic:
                 {
-                    var tint = ToUiColor(surfacePlan.TintColor);
-                    var solid = ToUiColor(surfacePlan.SolidFallbackColor);
-                    binding.OwnedAcrylic ??= CreatePopupAcrylic(tint, solid, palette.State.Dark, palette.State.Kind);
-                    UpdatePopupAcrylic(binding.OwnedAcrylic, tint, solid, palette.State.Dark, palette.State.Kind);
+                    var material = surfacePlan.Acrylic;
+                    var brush = binding.OwnedAcrylic ??= new AcrylicBrush();
+                    brush.TintColor = ToUiColor(material.TintColor);
+                    brush.TintOpacity = material.TintOpacity;
+                    brush.TintLuminosityOpacity = material.LuminosityOpacity;
+                    brush.FallbackColor = ToUiColor(material.FallbackColor);
+                    brush.AlwaysUseFallback = false;
                     SetPopupBackdrop(popup, null);
                     Assign(binding.OwnedAcrylic);
                     break;
@@ -474,14 +475,14 @@ internal static class WindowMaterialPalette
                     var plateColor = ToUiColor(surfacePlan.PlateColor);
                     binding.OwnedTintPlate ??= new SolidColorBrush(plateColor);
                     if (binding.OwnedTintPlate.Color != plateColor) binding.OwnedTintPlate.Color = plateColor;
-                    var backdrop = EnsureDesktopAcrylic(popup, binding);
-                    SetPopupBackdrop(popup, backdrop);
+                    if (!ApplyDesktopAcrylic(popup, binding, surfacePlan.Acrylic))
+                        goto default;
                     Assign(binding.OwnedTintPlate);
                     break;
                 }
                 default:
                 {
-                    var solidColor = ToUiColor(surfacePlan.PlateColor);
+                    var solidColor = ToUiColor(surfacePlan.SolidFallbackColor);
                     binding.OwnedSolid ??= new SolidColorBrush(solidColor);
                     if (binding.OwnedSolid.Color != solidColor) binding.OwnedSolid.Color = solidColor;
                     SetPopupBackdrop(popup, null);
@@ -530,23 +531,24 @@ internal static class WindowMaterialPalette
         catch { return false; }
     }
 
-    private static SystemBackdrop? EnsureDesktopAcrylic(Popup? popup, PopupBinding binding)
+    private static bool ApplyDesktopAcrylic(Popup? popup, PopupBinding binding, WindowAcrylicSpec spec)
     {
-        if (popup is null) return null;
+        if (popup is null) return false;
         try
         {
-            if (popup.SystemBackdrop is DesktopAcrylicBackdrop existing)
+            var tint = ToUiColor(spec.TintColor);
+            var fallback = ToUiColor(spec.FallbackColor);
+            var backdrop = binding.OwnedBackdrop;
+            if (backdrop is null || !backdrop.TryUpdateCustomConfiguration(DesktopAcrylicKind.Thin,
+                tint, spec.TintOpacity, spec.LuminosityOpacity, fallback))
             {
-                binding.OwnedBackdrop = existing;
-                return existing;
+                binding.OwnedBackdrop = backdrop = new ConfigurableAcrylicBackdrop(DesktopAcrylicKind.Thin,
+                    tint, spec.TintOpacity, spec.LuminosityOpacity, fallback);
             }
-            binding.OwnedBackdrop ??= new DesktopAcrylicBackdrop();
-            return binding.OwnedBackdrop;
+            if (!ReferenceEquals(popup.SystemBackdrop, backdrop)) popup.SystemBackdrop = backdrop;
+            return backdrop.ConnectionFailure is null;
         }
-        catch
-        {
-            return null;
-        }
+        catch { return false; }
     }
 
     private static void SetPopupBackdrop(Popup? popup, SystemBackdrop? backdrop)
@@ -646,24 +648,6 @@ internal static class WindowMaterialPalette
                 palette.OwnedPopupBrushes.Remove(slot);
             }
         }
-    }
-
-    /// <summary>按当前主题创建原生 AcrylicBrush：TintOpacity / TintLuminosityOpacity 取可感知磨砂区间。</summary>
-    private static AcrylicBrush CreatePopupAcrylic(Color tint, Color fallback, bool dark, EffectiveBackdropKind kind)
-    {
-        var brush = new AcrylicBrush { FallbackColor = fallback };
-        UpdatePopupAcrylic(brush, tint, fallback, dark, kind);
-        return brush;
-    }
-
-    private static void UpdatePopupAcrylic(AcrylicBrush brush, Color tint, Color fallback, bool dark, EffectiveBackdropKind kind)
-    {
-        var (tintOpacity, luminosity) = PopupBlurPolicy.ResolveAcrylicOpacity(kind, dark);
-        brush.TintColor = Color.FromArgb(255, tint.R, tint.G, tint.B);
-        brush.TintOpacity = tintOpacity;
-        brush.TintLuminosityOpacity = luminosity;
-        brush.FallbackColor = fallback;
-        brush.AlwaysUseFallback = false;
     }
 
     internal static bool TryGetBrushColor(object? brushObj, out Color color)

@@ -7,6 +7,7 @@ using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Hosting;
 using Microsoft.UI.Xaml.Media;
 using OmniDownloader.WinUI.Helpers;
+using OmniDownloader.WinUI.Core.Services;
 using OmniDownloader.WinUI.Services;
 
 namespace OmniDownloader.WinUI.Diagnostics;
@@ -64,7 +65,7 @@ internal static class P2P3VerifyProbe
                 details["navTraceTail"] = trace.Where(x => x.Contains("pill-anchored") || x.Contains("nav-")).TakeLast(12).ToArray();
 
                 // 2. Task 2 & P2-12: 真实 ComboBox 与 MenuFlyout 完整展开动效 + 对齐主窗口材质模糊参数
-                async Task VerifyComboAndFlyoutCase(string label, string theme, string style, bool? motionOverride, bool expectBlur, float expectedRadius)
+                async Task VerifyComboAndFlyoutCase(string label, string theme, string style, bool? motionOverride, bool expectBlur)
                 {
                     var st = AppServices.Current.LocalState.Current;
                     st.Theme = theme;
@@ -78,6 +79,11 @@ internal static class P2P3VerifyProbe
                     var combo = FindDescendant<ComboBox>(home, c => c.Name == "HomeRuleSelectorCombo")
                         ?? FindDescendant<ComboBox>(home, _ => true)!;
 
+                    var expected = WindowAcrylicSpec.Resolve(theme == "dark");
+                    bool Matches(AcrylicBrush? brush) => brush is not null && (style != "acrylic" ||
+                        (brush.TintColor == WindowMaterialPalette.ToUiColor(expected.TintColor) &&
+                         Math.Abs(brush.TintOpacity - expected.TintOpacity) < .0001 &&
+                         brush.TintLuminosityOpacity is double lum && Math.Abs(lum - expected.LuminosityOpacity) < .0001));
                     // 高频开合防闪烁后展开测试
                     for (var i = 0; i < 4; i++)
                     {
@@ -116,10 +122,10 @@ internal static class P2P3VerifyProbe
                         && popupVis is { Opacity: >= 0.99f }
                         && popupVis.Clip is null
                         && (contentVis is null || contentVis.Opacity >= 0.99f);
-                    // 树内走专属 AcrylicBrush；若系统仍托管为独立窗口，则必须走 DesktopAcrylicBackdrop + 半透明 Tint 面板。
+                    // 树内走专属 AcrylicBrush；若系统仍托管为独立窗口，则必须走 ConfigurableAcrylicBackdrop + 半透明 Tint 面板。
                     checks[$"{label}-blur-state"] = expectBlur
-                        ? (bgAcrylic is { TintOpacity: >= 0.18 and <= 0.44, TintLuminosityOpacity: >= 0.4 and <= 0.75 }
-                           || (popupConstrained == false && popupBackdrop is DesktopAcrylicBackdrop && bgSolid is { Color.A: > 0 and < 250 }))
+                        ? (Matches(bgAcrylic)
+                           || (popupConstrained == false && popupBackdrop is ConfigurableAcrylicBackdrop { IsConnected: true } && bgSolid is { Color.A: > 0 and < 250 }))
                         : bgSolid is not null && bgSolid.Color.A >= 240;
                     checks[$"{label}-not-pure-black"] = bgSolid is null || bgSolid.Color.A < 250 || bgSolid.Color.R + bgSolid.Color.G + bgSolid.Color.B > 30;
                     checks[$"{label}-focus-fg-valid"] = focusFg is not null;
@@ -155,8 +161,8 @@ internal static class P2P3VerifyProbe
                     checks[$"{label}-flyout-synced"] = presenter is not null
                         && presenter.SystemBackdrop is null
                         && (expectBlur
-                            ? (flyoutAcrylic is { TintOpacity: >= 0.18 and <= 0.44 }
-                               || (flyoutConstrained == false && flyoutBackdrop is DesktopAcrylicBackdrop && flyoutSolid is { Color.A: > 0 and < 250 }))
+                            ? (Matches(flyoutAcrylic)
+                               || (flyoutConstrained == false && flyoutBackdrop is ConfigurableAcrylicBackdrop { IsConnected: true } && flyoutSolid is { Color.A: > 0 and < 250 }))
                             : flyoutSolid is not null && flyoutSolid.Color.A >= 240)
                         && flyoutVis is { Opacity: >= 0.99f, Clip: null };
                     if (label is "acrylic-dark" or "aero-dark")
@@ -185,15 +191,18 @@ internal static class P2P3VerifyProbe
                     };
                 }
 
-                await VerifyComboAndFlyoutCase("acrylic-dark", "dark", "acrylic", null, expectBlur: true, expectedRadius: 28f);
-                await VerifyComboAndFlyoutCase("acrylic-light", "light", "acrylic", null, expectBlur: true, expectedRadius: 28f);
-                await VerifyComboAndFlyoutCase("aero-dark", "dark", "aero", null, expectBlur: true, expectedRadius: 20f);
-                await VerifyComboAndFlyoutCase("mica-dark", "dark", "auto", null, expectBlur: true, expectedRadius: 32f);
-                await VerifyComboAndFlyoutCase("solid-dark", "dark", "solid", null, expectBlur: false, expectedRadius: 0f);
-                await VerifyComboAndFlyoutCase("motion-off-acrylic", "dark", "acrylic", false, expectBlur: false, expectedRadius: 0f);
+                await VerifyComboAndFlyoutCase("acrylic-dark", "dark", "acrylic", null, expectBlur: true);
+                await VerifyComboAndFlyoutCase("acrylic-light", "light", "acrylic", null, expectBlur: true);
+                await VerifyComboAndFlyoutCase("aero-dark", "dark", "aero", null, expectBlur: true);
+                await VerifyComboAndFlyoutCase("mica-dark", "dark", "auto", null, expectBlur: true);
+                await VerifyComboAndFlyoutCase("solid-dark", "dark", "solid", null, expectBlur: false);
+                await VerifyComboAndFlyoutCase("motion-off-acrylic", "dark", "acrylic", false, expectBlur: false);
+                AppServices.Current.LocalState.Current.UsePureBlackDarkMode = true;
+                await VerifyComboAndFlyoutCase("pure-black", "dark", "acrylic", null, expectBlur: false);
+                AppServices.Current.LocalState.Current.UsePureBlackDarkMode = false;
                 Motion.SetDiagnosticPreference(null);
 
-                // 2b. 强制窗口化 Popup 路径：验证不走 AcrylicBrush，而是 DesktopAcrylicBackdrop + 半透明 Tint 面板
+                // 2b. 强制窗口化 Popup 路径：验证不走 AcrylicBrush，而是 ConfigurableAcrylicBackdrop + 半透明 Tint 面板
                 {
                     var st = AppServices.Current.LocalState.Current;
                     st.Theme = "dark";
@@ -216,7 +225,7 @@ internal static class P2P3VerifyProbe
                     var backdrop = forced.SystemBackdrop;
                     var surface = border.Background as SolidColorBrush;
                     checks["windowed-popup-desktop-acrylic"] = constrained == false
-                        && backdrop is DesktopAcrylicBackdrop
+                        && backdrop is ConfigurableAcrylicBackdrop { IsConnected: true }
                         && surface is { Color.A: > 0 and < 250 };
                     checks["windowed-popup-not-pure-black"] = surface is null || surface.Color.A < 250 || surface.Color.R + surface.Color.G + surface.Color.B > 30;
                     details["windowedPopup"] = new
@@ -227,6 +236,25 @@ internal static class P2P3VerifyProbe
                         alpha = surface?.Color.A,
                         color = surface?.Color.ToString()
                     };
+                    var originalUnified = st.UnifiedBackdropSurface;
+                    try
+                    {
+                        foreach (var unified in new[] { true, false })
+                        {
+                            st.UnifiedBackdropSurface = unified;
+                            st.Theme = unified ? "light" : "dark";
+                            typeof(MainWindow).GetMethod("ApplyCurrentTheme", Flags)!.Invoke(w, null);
+                            await Task.Delay(550);
+                            var expectedVeil = WindowSurfaceSpec.Resolve(Core.Models.EffectiveBackdropKind.Acrylic,
+                                dark: !unified, unifiedSurface: unified).WorkspaceCombinedVeil;
+                            checks[$"windowed-live-refresh-{unified}"] = forced.IsOpen &&
+                                ReferenceEquals(forced.SystemBackdrop, backdrop) &&
+                                backdrop is ConfigurableAcrylicBackdrop { IsConnected: true } &&
+                                border.Background is SolidColorBrush plate &&
+                                plate.Color == WindowMaterialPalette.ToUiColor(expectedVeil);
+                        }
+                    }
+                    finally { st.UnifiedBackdropSurface = originalUnified; }
                     forced.IsOpen = false;
                     host.Children.Remove(forced);
                     await Task.Delay(120);
