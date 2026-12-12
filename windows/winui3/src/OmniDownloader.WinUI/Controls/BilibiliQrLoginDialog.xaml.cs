@@ -220,14 +220,28 @@ public sealed partial class BilibiliQrLoginDialog : ContentDialog
 
     private async void RefreshQrBtn_Click(object sender, RoutedEventArgs e)
     {
-        await LoadNewQrCodeAsync();
+        try
+        {
+            await LoadNewQrCodeAsync();
+        }
+        catch (Exception ex)
+        {
+            AppServices.WriteCrashLog("RefreshQrBtn_Click", ex);
+        }
     }
 
     private async void OpenBrowserBtn_Click(object sender, RoutedEventArgs e)
     {
-        if (Uri.TryCreate(_loginUrl, UriKind.Absolute, out var uri))
+        try
         {
-            await Windows.System.Launcher.LaunchUriAsync(uri);
+            if (Uri.TryCreate(_loginUrl, UriKind.Absolute, out var uri))
+            {
+                await Windows.System.Launcher.LaunchUriAsync(uri);
+            }
+        }
+        catch (Exception ex)
+        {
+            AppServices.WriteCrashLog("OpenBrowserBtn_Click", ex);
         }
     }
 

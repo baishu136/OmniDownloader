@@ -258,26 +258,54 @@ public sealed partial class OnboardingDialog : ContentDialog
 
     private async void BrowseDefaultDir_Click(object sender, RoutedEventArgs e)
     {
-        var folder = await PickFolderSafelyAsync();
-        if (!string.IsNullOrWhiteSpace(folder)) DefaultDirBox.Text = folder;
+        try
+        {
+            var folder = await PickFolderSafelyAsync();
+            if (!string.IsNullOrWhiteSpace(folder)) DefaultDirBox.Text = folder;
+        }
+        catch (Exception ex)
+        {
+            AppServices.WriteCrashLog("BrowseDefaultDir_Click", ex);
+        }
     }
 
     private async void BrowseVideoDir_Click(object sender, RoutedEventArgs e)
     {
-        var folder = await PickFolderSafelyAsync();
-        if (!string.IsNullOrWhiteSpace(folder)) VideoDirBox.Text = folder;
+        try
+        {
+            var folder = await PickFolderSafelyAsync();
+            if (!string.IsNullOrWhiteSpace(folder)) VideoDirBox.Text = folder;
+        }
+        catch (Exception ex)
+        {
+            AppServices.WriteCrashLog("BrowseVideoDir_Click", ex);
+        }
     }
 
     private async void BrowseImageDir_Click(object sender, RoutedEventArgs e)
     {
-        var folder = await PickFolderSafelyAsync();
-        if (!string.IsNullOrWhiteSpace(folder)) ImageDirBox.Text = folder;
+        try
+        {
+            var folder = await PickFolderSafelyAsync();
+            if (!string.IsNullOrWhiteSpace(folder)) ImageDirBox.Text = folder;
+        }
+        catch (Exception ex)
+        {
+            AppServices.WriteCrashLog("BrowseImageDir_Click", ex);
+        }
     }
 
     private async void BrowseAudioDir_Click(object sender, RoutedEventArgs e)
     {
-        var folder = await PickFolderSafelyAsync();
-        if (!string.IsNullOrWhiteSpace(folder)) AudioDirBox.Text = folder;
+        try
+        {
+            var folder = await PickFolderSafelyAsync();
+            if (!string.IsNullOrWhiteSpace(folder)) AudioDirBox.Text = folder;
+        }
+        catch (Exception ex)
+        {
+            AppServices.WriteCrashLog("BrowseAudioDir_Click", ex);
+        }
     }
 
     private async Task<string?> PickFolderSafelyAsync()

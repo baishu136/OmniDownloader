@@ -146,22 +146,36 @@ public sealed partial class BilibiliLoginWindow : Window
 
     private async void LoginWebView_NavigationCompleted(WebView2 sender, CoreWebView2NavigationCompletedEventArgs args)
     {
-        if (_isClosed) return;
-        if (args.IsSuccess)
+        try
         {
-            SetStatus(InfoBarSeverity.Informational, _services.Loc.T("请完成哔哩哔哩登录，检测到 SESSDATA 后将自动保存凭据"));
-            await TryCaptureAndImportAsync(explicitClick: false);
+            if (_isClosed) return;
+            if (args.IsSuccess)
+            {
+                SetStatus(InfoBarSeverity.Informational, _services.Loc.T("请完成哔哩哔哩登录，检测到 SESSDATA 后将自动保存凭据"));
+                await TryCaptureAndImportAsync(explicitClick: false);
+            }
+            else
+            {
+                SetStatus(InfoBarSeverity.Warning, _services.Loc.T("页面加载未完成，可点击左侧刷新重试或检查网络代理"));
+            }
         }
-        else
+        catch (Exception ex)
         {
-            SetStatus(InfoBarSeverity.Warning, _services.Loc.T("页面加载未完成，可点击左侧刷新重试或检查网络代理"));
+            AppServices.WriteCrashLog("LoginWebView_NavigationCompleted", ex);
         }
     }
 
     private async void PollTimer_Tick(DispatcherQueueTimer sender, object args)
     {
-        if (_isClosed || _isImporting) return;
-        await TryCaptureAndImportAsync(explicitClick: false);
+        try
+        {
+            if (_isClosed || _isImporting) return;
+            await TryCaptureAndImportAsync(explicitClick: false);
+        }
+        catch (Exception ex)
+        {
+            AppServices.WriteCrashLog("PollTimer_Tick", ex);
+        }
     }
 
     private async Task InitWebViewAsync()
@@ -352,13 +366,27 @@ public sealed partial class BilibiliLoginWindow : Window
 
     private async void ResetSessionBtn_Click(object sender, RoutedEventArgs e)
     {
-        await ClearBilibiliWebViewCookiesAsync();
-        SetStatus(InfoBarSeverity.Informational, _services.Loc.T("已清空内置网页缓存，请重新登录哔哩哔哩账号"));
-        LoginWebView.CoreWebView2?.Navigate(LoginUrl);
+        try
+        {
+            await ClearBilibiliWebViewCookiesAsync();
+            SetStatus(InfoBarSeverity.Informational, _services.Loc.T("已清空内置网页缓存，请重新登录哔哩哔哩账号"));
+            LoginWebView.CoreWebView2?.Navigate(LoginUrl);
+        }
+        catch (Exception ex)
+        {
+            AppServices.WriteCrashLog("ResetSessionBtn_Click", ex);
+        }
     }
 
     private async void CaptureNowBtn_Click(object sender, RoutedEventArgs e)
     {
-        await TryCaptureAndImportAsync(explicitClick: true);
+        try
+        {
+            await TryCaptureAndImportAsync(explicitClick: true);
+        }
+        catch (Exception ex)
+        {
+            AppServices.WriteCrashLog("CaptureNowBtn_Click", ex);
+        }
     }
 }

@@ -165,7 +165,7 @@ def activate_engine_override(state_dir: Optional[Path] = None, *, force_in_test:
     if not pkg_dir:
         return None
     pkg_path = Path(pkg_dir)
-    if not pkg_path.is_dir() or not (pkg_path / "yt_dlp" / "__init__.py").is_file():
+    if not pkg_path.is_dir() or not any((pkg_path / name / "__init__.py").is_file() for name in _OVERRIDE_ROOT_PACKAGES):
         return None
     resolved = str(pkg_path.resolve())
     while resolved in sys.path:
@@ -242,7 +242,7 @@ def _rollback_after_activation_failure(state_dir: Optional[Path], manifest: dict
         allow_previous
         and previous.get("status") == "active"
         and previous_dir.is_dir()
-        and (previous_dir / "yt_dlp" / "__init__.py").is_file()
+        and any((previous_dir / name / "__init__.py").is_file() for name in _OVERRIDE_ROOT_PACKAGES)
     ):
         try:
             write_override_manifest(previous, state_dir, "active.json")

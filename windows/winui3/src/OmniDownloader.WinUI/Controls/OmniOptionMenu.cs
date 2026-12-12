@@ -42,6 +42,8 @@ public sealed record OmniOptionMenuItem(
 /// </summary>
 internal sealed class OmniOptionMenu : ILivingMotionParticipant
 {
+    private static readonly SolidColorBrush TransparentBrush = new(Microsoft.UI.Colors.Transparent);
+
     private readonly List<Button> _itemButtons = new();
     private Popup? _popup;
     private Grid? _dismissScrim;
@@ -218,7 +220,7 @@ internal sealed class OmniOptionMenu : ILivingMotionParticipant
 
         _dismissScrim = new Grid
         {
-            Background = new SolidColorBrush(Color.FromArgb(0, 0, 0, 0)),
+            Background = TransparentBrush,
             IsHitTestVisible = true
         };
         _dismissScrim.PointerPressed += OnScrimPointerPressed;
@@ -287,14 +289,14 @@ internal sealed class OmniOptionMenu : ILivingMotionParticipant
             rowGrid.Children.Add(checkBox);
         }
 
-        var clearBrush = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
+        var clearBrush = TransparentBrush;
         var hovered = false;
         var itemBorder = new Border
         {
             CornerRadius = new CornerRadius(MotionProfile.MenuItemCornerRadius),
             Padding = new Thickness(MotionProfile.MenuItemHorizontalPadding, 8, MotionProfile.MenuItemHorizontalPadding, 8),
             MinHeight = MotionProfile.MenuItemMinHeight,
-            Background = new SolidColorBrush(Color.FromArgb(0, 0, 0, 0)),
+            Background = TransparentBrush,
             Opacity = item.IsEnabled ? 1.0 : 0.4,
             Child = rowGrid
         };
@@ -308,7 +310,7 @@ internal sealed class OmniOptionMenu : ILivingMotionParticipant
             IsEnabled = item.IsEnabled,
             HorizontalAlignment = HorizontalAlignment.Stretch,
             HorizontalContentAlignment = HorizontalAlignment.Stretch,
-            Background = new SolidColorBrush(Color.FromArgb(0, 0, 0, 0)),
+            Background = TransparentBrush,
             BorderThickness = new Thickness(0),
             Padding = new Thickness(0),
             Margin = new Thickness(0),

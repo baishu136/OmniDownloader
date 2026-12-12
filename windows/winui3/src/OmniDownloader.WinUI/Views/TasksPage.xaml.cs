@@ -936,24 +936,38 @@ public sealed partial class TasksPage : Page, ICachedWorkspacePage
 
     private async void TaskCard_DragStarting(UIElement sender, DragStartingEventArgs args)
     {
-        if (sender is not FrameworkElement el || el.Tag is not TaskGroupViewModel group || !group.CanCopyOrDrag)
+        try
         {
-            args.Cancel = true;
-            return;
+            if (sender is not FrameworkElement el || el.Tag is not TaskGroupViewModel group || !group.CanCopyOrDrag)
+            {
+                args.Cancel = true;
+                return;
+            }
+            _dragScopeGuard.RecordDragStarting(group);
+            await FileTransferUiHelper.PrepareNativeDragFilesAsync(args, Vm.ResolveDragTasks(group), Vm.IsCopyFileComponentEnabled);
         }
-        _dragScopeGuard.RecordDragStarting(group);
-        await FileTransferUiHelper.PrepareNativeDragFilesAsync(args, Vm.ResolveDragTasks(group), Vm.IsCopyFileComponentEnabled);
+        catch (Exception ex)
+        {
+            AppServices.WriteCrashLog("TaskCard_DragStarting", ex);
+        }
     }
 
     private async void EpisodeRow_DragStarting(UIElement sender, DragStartingEventArgs args)
     {
-        if (sender is not FrameworkElement el || el.Tag is not DownloadTask task || task.Status != "COMPLETED")
+        try
         {
-            args.Cancel = true;
-            return;
+            if (sender is not FrameworkElement el || el.Tag is not DownloadTask task || task.Status != "COMPLETED")
+            {
+                args.Cancel = true;
+                return;
+            }
+            // 分集行交互容器的 Tag 是 TaskEpisodeViewModel（或底层 Task），按两级检查拦截同集误点即可
+            _dragScopeGuard.RecordDragStarting(task);
+            await FileTransferUiHelper.PrepareNativeDragFilesAsync(args, new[] { task }, Vm.IsCopyFileComponentEnabled);
         }
-        // 分集行交互容器的 Tag 是 TaskEpisodeViewModel（或底层 Task），按两级检查拦截同集误点即可
-        _dragScopeGuard.RecordDragStarting(task);
-        await FileTransferUiHelper.PrepareNativeDragFilesAsync(args, new[] { task }, Vm.IsCopyFileComponentEnabled);
+        catch (Exception ex)
+        {
+            AppServices.WriteCrashLog("EpisodeRow_DragStarting", ex);
+        }
     }
 }

@@ -34,7 +34,10 @@ public static partial class AppUpdatePlanner
         if (string.IsNullOrWhiteSpace(raw)) return false;
         var m = SemVerRegex.Match(raw.Trim());
         if (!m.Success) return false;
-        parsed = (int.Parse(m.Groups[1].Value), int.Parse(m.Groups[2].Value), int.Parse(m.Groups[3].Value));
+        if (!int.TryParse(m.Groups[1].Value, out var major)
+            || !int.TryParse(m.Groups[2].Value, out var minor)
+            || !int.TryParse(m.Groups[3].Value, out var patch)) return false;
+        parsed = (major, minor, patch);
         return true;
     }
 
@@ -212,18 +215,21 @@ try {
     }
 
     try {
-        Copy-Item -Path (Join-Path $staged '*') -Destination $target -Recurse -Force
+        Get-ChildItem -LiteralPath $staged -Force | ForEach-Object { Copy-Item -LiteralPath $_.FullName -Destination $target -Recurse -Force }
         Write-Log "Replaced $($stagedFiles.Count) files cleanly"
     } catch {
         Write-Log "Copy failed, rolling back: $_"
         if (Test-Path -LiteralPath $backup) {
-            Copy-Item -Path (Join-Path $backup '*') -Destination $target -Recurse -Force -ErrorAction SilentlyContinue
+            Get-ChildItem -LiteralPath $backup -Force | ForEach-Object { Copy-Item -LiteralPath $_.FullName -Destination $target -Recurse -Force -ErrorAction SilentlyContinue }
         }
         throw
     }
 
     Start-Process -FilePath (Join-Path $target "OmniDownloader_WinUI.exe") -WorkingDirectory $target | Out-Null
     Write-Log "Relaunched updated client successfully"
+    Get-ChildItem -LiteralPath (Split-Path -Parent $backup) -Directory -Filter 'backup-*' |
+        Sort-Object LastWriteTimeUtc -Descending | Select-Object -Skip 2 |
+        ForEach-Object { Remove-Item -LiteralPath $_.FullName -Recurse -Force -ErrorAction SilentlyContinue }
 } catch {
     Write-Log "Updater fatal error: $_"
     exit 1

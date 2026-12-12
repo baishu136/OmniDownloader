@@ -15,6 +15,7 @@ from typing import Callable, Optional
 from urllib.parse import urlsplit
 import zipfile
 import requests
+from packaging.version import InvalidVersion, Version
 
 from engine.engine_override import (
     get_installed_package_version,
@@ -51,15 +52,10 @@ def _installed_version(package_name: str) -> str:
 
 
 def _version_key(version_text: str) -> tuple:
-    cleaned = re.sub(r"[^0-9A-Za-z.+-]", "", str(version_text or ""))
-    tokens = re.findall(r"\d+|[A-Za-z]+", cleaned)
-    parts: list[tuple[int, object]] = []
-    for tok in tokens:
-        if tok.isdigit():
-            parts.append((1, int(tok)))
-        else:
-            parts.append((0, tok.lower()))
-    return tuple(parts)
+    try:
+        return (1, Version(str(version_text or "")))
+    except InvalidVersion:
+        return (0, str(version_text or ""))
 
 
 def is_newer_version(current: str, candidate: str) -> bool:
@@ -552,8 +548,22 @@ def apply_engine_update(
                 _download_verified_wheel(wheel, whl_path, proxy_url=proxy_url)
                 _safe_extract_wheel(whl_path, staging_pkg)
 
-            if not (staging_pkg / "yt_dlp" / "__init__.py").is_file():
+            if info.get("ytDlpWheel") and not (staging_pkg / "yt_dlp" / "__init__.py").is_file():
                 raise ValueError("解压后的 yt_dlp 目录结构不完整")
+            if info.get("ejsWheel") and not (staging_pkg / "yt_dlp_ejs" / "__init__.py").is_file():
+                raise ValueError("解压后的 yt_dlp_ejs 目录结构不完整")
+
+            # Retain the active override when only one wheel is available. The
+            # other package otherwise falls back to the bundled distribution.
+            active = read_override_manifest(state_dir, "active.json")
+            active_packages = Path(str(active.get("packagesDir") or ""))
+            if active.get("status") == "active" and active_packages.is_dir():
+                for name in ("yt_dlp", "yt_dlp_ejs"):
+                    source = active_packages / name
+                    if not (staging_pkg / name).exists() and source.is_dir():
+                        shutil.copytree(source, staging_pkg / name)
+                        for metadata in active_packages.glob(name + "-*.dist-info"):
+                            shutil.copytree(metadata, staging_pkg / metadata.name)
 
             # 双槽位 staging：原子替换 active.json 前先跑一次隔离冒烟自检
             smoke_ok, smoke_detail = _smoke_test_staging(staging_pkg)
@@ -563,7 +573,7 @@ def apply_engine_update(
 
             if version_dir.exists():
                 shutil.rmtree(version_dir, ignore_errors=True)
-            version_dir.parent.mkdir(parents=True, exist_ok=True)
+            version_dir.mkdir(parents=True, exist_ok=True)
             shutil.move(str(staging_pkg), str(pkg_dir))
         finally:
             shutil.rmtree(staging_dir, ignore_errors=True)

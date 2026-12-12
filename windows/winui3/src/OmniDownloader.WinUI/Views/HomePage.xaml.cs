@@ -359,12 +359,19 @@ public sealed partial class HomePage : Page, ICachedWorkspacePage
 
     private async void RecentTaskCard_DragStarting(UIElement sender, DragStartingEventArgs args)
     {
-        if (sender is not FrameworkElement el || el.Tag is not RecentTaskItem item || !item.CanShowCopyActions)
+        try
         {
-            args.Cancel = true;
-            return;
+            if (sender is not FrameworkElement el || el.Tag is not RecentTaskItem item || !item.CanShowCopyActions)
+            {
+                args.Cancel = true;
+                return;
+            }
+            _recentDragGuard.RecordDragStarting(item);
+            await FileTransferUiHelper.PrepareNativeDragFilesAsync(args, new[] { item.Task }, Vm.IsCopyFileComponentEnabled);
         }
-        _recentDragGuard.RecordDragStarting(item);
-        await FileTransferUiHelper.PrepareNativeDragFilesAsync(args, new[] { item.Task }, Vm.IsCopyFileComponentEnabled);
+        catch (Exception ex)
+        {
+            AppServices.WriteCrashLog("RecentTaskCard_DragStarting", ex);
+        }
     }
 }

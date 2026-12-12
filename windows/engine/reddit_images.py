@@ -178,7 +178,7 @@ def _single_image_resources(post, identifier, resource):
     if hint == 'image' or _is_direct_image_url(dest):
         chosen = dest if _is_direct_image_url(dest) else preview_url
         if chosen:
-            is_orig = bool(dest and chosen == dest and not preview_url) or ('i.redd.it' in chosen)
+            is_orig = bool(dest and chosen == dest and not preview_url) or urlsplit(chosen).hostname == 'i.redd.it'
             item = resource(chosen, identifier, 'Reddit', width, height, is_orig, identifier='p0')
             if item:
                 if not is_orig:
@@ -244,7 +244,10 @@ def resolve_reddit_images(client, url, *, page, resource, MediaError):
 
     post_id = parse_post_id(url)
     if not post_id and is_share_url(url):
-        redirect_resp = page(client, url)
+        try:
+            redirect_resp = page(client, url)
+        except requests.RequestException as error:
+            raise MediaError('NETWORK_ERROR', 'Reddit 分享链接请求失败，请检查网络或代理后重试') from error
         resolved_parts = _reddit_parts(redirect_resp.url)
         if resolved_parts is None:
             raise MediaError('MEDIA_ID_MISMATCH', 'Reddit 分享链接跳转到了外部站点')

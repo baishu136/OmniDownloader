@@ -394,53 +394,60 @@ public sealed partial class MainWindow : Window
 
     private async void AppWindow_Closing(AppWindow sender, AppWindowClosingEventArgs args)
     {
-        UiHangWatchdog.Record("close", "AppWindow_Closing");
-        if (_allowRealClose) return;
-        args.Cancel = true;
-
-        if (_isExiting || _isClosingPromptOpen) return;
-
-        var st = AppServices.Current.LocalState.Current;
-        if (st.AlwaysRememberCloseBehavior)
-        {
-            if (string.Equals(st.SavedCloseBehavior, "tray", StringComparison.OrdinalIgnoreCase))
-            {
-                MinimizeOrHideToTray();
-                return;
-            }
-            if (string.Equals(st.SavedCloseBehavior, "exit", StringComparison.OrdinalIgnoreCase))
-            {
-                await PerformFullExitAsync();
-                return;
-            }
-        }
-
-        _isClosingPromptOpen = true;
         try
         {
-            var result = await AppServices.Current.Dialogs.ShowCloseAppPromptAsync(k => AppServices.Current.Loc.T(k));
-            if (result.Decision == CloseAppDecision.Cancel) return;
+            UiHangWatchdog.Record("close", "AppWindow_Closing");
+            if (_allowRealClose) return;
+            args.Cancel = true;
 
-            if (result.RememberChoice)
+            if (_isExiting || _isClosingPromptOpen) return;
+
+            var st = AppServices.Current.LocalState.Current;
+            if (st.AlwaysRememberCloseBehavior)
             {
-                st.AlwaysRememberCloseBehavior = true;
-                st.SavedCloseBehavior = result.Decision == CloseAppDecision.Exit ? "exit" : "tray";
-                AppServices.Current.LocalState.Save();
-                Vm.SettingsVm.RefreshFromLocalState();
+                if (string.Equals(st.SavedCloseBehavior, "tray", StringComparison.OrdinalIgnoreCase))
+                {
+                    MinimizeOrHideToTray();
+                    return;
+                }
+                if (string.Equals(st.SavedCloseBehavior, "exit", StringComparison.OrdinalIgnoreCase))
+                {
+                    await PerformFullExitAsync();
+                    return;
+                }
             }
 
-            if (result.Decision == CloseAppDecision.MinimizeToTray)
+            _isClosingPromptOpen = true;
+            try
             {
-                MinimizeOrHideToTray();
+                var result = await AppServices.Current.Dialogs.ShowCloseAppPromptAsync(k => AppServices.Current.Loc.T(k));
+                if (result.Decision == CloseAppDecision.Cancel) return;
+
+                if (result.RememberChoice)
+                {
+                    st.AlwaysRememberCloseBehavior = true;
+                    st.SavedCloseBehavior = result.Decision == CloseAppDecision.Exit ? "exit" : "tray";
+                    AppServices.Current.LocalState.Save();
+                    Vm.SettingsVm.RefreshFromLocalState();
+                }
+
+                if (result.Decision == CloseAppDecision.MinimizeToTray)
+                {
+                    MinimizeOrHideToTray();
+                }
+                else if (result.Decision == CloseAppDecision.Exit)
+                {
+                    await PerformFullExitAsync();
+                }
             }
-            else if (result.Decision == CloseAppDecision.Exit)
+            finally
             {
-                await PerformFullExitAsync();
+                _isClosingPromptOpen = false;
             }
         }
-        finally
+        catch (Exception ex)
         {
-            _isClosingPromptOpen = false;
+            AppServices.WriteCrashLog("AppWindow_Closing", ex);
         }
     }
 

@@ -1253,40 +1253,48 @@ def resolve_weibo_images(client, url, cookie_file=None, proxy=''):
 
     # Reuse the pinned extractor's first-party guest/session handling. Only the
     # requested status is fetched; photo extraction validates its identity below.
-    with yt_dlp.YoutubeDL(ydl_options(cookie_file, proxy)) as engine:
-        extractor = engine.get_info_extractor('Weibo')
+    try:
+        with yt_dlp.YoutubeDL(ydl_options(cookie_file, proxy)) as engine:
+            extractor = engine.get_info_extractor('Weibo')
 
-        def fetch_status(identifier):
-            try:
+            def fetch_status(identifier):
                 return extractor._weibo_download_json(
                     'https://weibo.com/ajax/statuses/show', identifier, query={'id': identifier})
-            except Exception as error:
-                category = code(error)
-                status = getattr(getattr(error, 'cause', error), 'status', None)
-                http_error = re.search(r'\bHTTP(?: Error)?\s*:?\s*(401|403|429)\b', str(error), re.I)
-                status = int(http_error[1]) if http_error else status
-                if status in (401, 403): category = 'AUTH_REQUIRED'
-                elif status == 429: category = 'RATE_LIMITED'
-                raise MediaError(category, '微博图文解析失败：' + sanitize(error)) from error
 
-        return resolve_post(client, url, page=page, resource=resource, MediaError=MediaError,
-                            fetch_status=fetch_status)
+            return resolve_post(client, url, page=page, resource=resource, MediaError=MediaError,
+                                fetch_status=fetch_status)
+    except Exception as error:
+        # yt-dlp's private interface can change independently of the bundled
+        # resolver. Retry the same post through both first-party endpoints.
+        try:
+            return resolve_post(client, url, page=page, resource=resource, MediaError=MediaError)
+        except Exception:
+            category = code(error)
+            status = getattr(getattr(error, 'cause', error), 'status', None)
+            http_error = re.search(r'\bHTTP(?: Error)?\s*:?\s*(401|403|429)\b', str(error), re.I)
+            status = int(http_error[1]) if http_error else status
+            if status in (401, 403): category = 'AUTH_REQUIRED'
+            elif status == 429: category = 'RATE_LIMITED'
+            if category in ('AUTH_REQUIRED', 'RATE_LIMITED'):
+                raise MediaError(category, '微博图文解析失败：' + sanitize(error)) from error
+            raise
+
 
 
 def resolve_images(url, platform, cookie_file=None, proxy=''):
     if platform not in DOMAINS: raise MediaError('NO_MEDIA', '图文页支持抖音、快手、B站动态、Pixiv、小红书、X、Pinterest、Instagram、Facebook、微博、TikTok、Reddit、YouTube 社区与小黑盒')
     client = session(cookie_file, proxy)
-    route = 'native'
-    if platform == 'Pixiv': values = resolve_pixiv(client, url)
-    elif platform == '抖音': values = resolve_douyin(client, url)
-    elif platform == '小红书': values = resolve_xhs(client, url)
-    elif platform == 'Pinterest': values = resolve_pinterest(url, cookie_file, proxy)
-    elif platform == '快手': values = resolve_kuaishou_images(client, url)
-    elif platform == '哔哩哔哩': values = resolve_bilibili_images(client, url)
-    elif platform == 'Instagram': values = resolve_instagram_images(client, url)
-    elif platform == 'Facebook': values = resolve_facebook_images(client, url)
-    elif platform in ('微博', 'TikTok', 'Reddit', 'YouTube', '小黑盒'):
-        try:
+    try:
+        route = 'native'
+        if platform == 'Pixiv': values = resolve_pixiv(client, url)
+        elif platform == '抖音': values = resolve_douyin(client, url)
+        elif platform == '小红书': values = resolve_xhs(client, url)
+        elif platform == 'Pinterest': values = resolve_pinterest(url, cookie_file, proxy)
+        elif platform == '快手': values = resolve_kuaishou_images(client, url)
+        elif platform == '哔哩哔哩': values = resolve_bilibili_images(client, url)
+        elif platform == 'Instagram': values = resolve_instagram_images(client, url)
+        elif platform == 'Facebook': values = resolve_facebook_images(client, url)
+        elif platform in ('微博', 'TikTok', 'Reddit', 'YouTube', '小黑盒'):
             if platform == '微博':
                 values = resolve_weibo_images(client, url, cookie_file, proxy)
             elif platform == 'TikTok':
@@ -1301,19 +1309,19 @@ def resolve_images(url, platform, cookie_file=None, proxy=''):
             else:
                 from engine.heybox_images import resolve_heybox_images
                 values = resolve_heybox_images(client, url, page=page, resource=resource, MediaError=MediaError)
-        finally:
-            client.close()
-    else:
-        values = resolve_twitter_images(url, cookie_file, proxy)
-        route = values[-1]; values = values[:-1]
-    canonical, identifier, title, author, images = values
-    seen = set(); resources = []
-    for item in images:
-        if item and item['id'] not in seen: seen.add(item['id']); resources.append(item)
-    if not resources: raise MediaError('NO_MEDIA', '目标作品没有可确认的图片资源')
-    if len(resources) > MAX_IMAGES: raise MediaError('NO_MEDIA', '单作品图片数超过当前处理上限')
-    return {'platform': platform, 'url': canonical, 'contentId': identifier, 'contentKind': 'IMAGE_POST',
-            'title': title[:240], 'author': author, 'resources': resources, 'route': route, 'resolvedAt': int(time.time() * 1000)}
+        else:
+            values = resolve_twitter_images(url, cookie_file, proxy)
+            route = values[-1]; values = values[:-1]
+        canonical, identifier, title, author, images = values
+        seen = set(); resources = []
+        for item in images:
+            if item and item['id'] not in seen: seen.add(item['id']); resources.append(item)
+        if not resources: raise MediaError('NO_MEDIA', '目标作品没有可确认的图片资源')
+        if len(resources) > MAX_IMAGES: raise MediaError('NO_MEDIA', '单作品图片数超过当前处理上限')
+        return {'platform': platform, 'url': canonical, 'contentId': identifier, 'contentKind': 'IMAGE_POST',
+                'title': title[:240], 'author': author, 'resources': resources, 'route': route, 'resolvedAt': int(time.time() * 1000)}
+    finally:
+        client.close()
 
 
 def douyin_video_formats(item):
