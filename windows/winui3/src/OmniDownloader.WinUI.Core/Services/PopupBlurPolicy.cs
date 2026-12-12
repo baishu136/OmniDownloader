@@ -58,8 +58,8 @@ public static class PopupBlurPolicy
     public const float LocalBlurDip = 18f;
     public const int MaxLayoutRetries = 2;
     public const int VisibilityWatchdogMs = 240;
-    public const int RevealDurationMs = 110;
-    public const int LightRevealDurationMs = 75;
+    public const int RevealDurationMs = 175;
+    public const int LightRevealDurationMs = 115;
 
     /// <summary>
     /// 依据 Popup 的真实运行时约束态选择材质：

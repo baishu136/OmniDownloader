@@ -84,6 +84,10 @@ internal static class P2P3VerifyProbe
                         brush is { UseLocalBlur: true, HasActiveEffectBrush: true, LastBuildError: null } &&
                         brush.TintColor == WindowMaterialPalette.ToUiColor(expected) &&
                         brush.BlurRadiusDip == PopupBlurPolicy.LocalBlurDip;
+                    static bool IsRevealing(Border? plate) =>
+                        plate is not null && ElementCompositionPreview.GetElementVisual(plate).Clip is
+                            Microsoft.UI.Composition.CompositionGeometricClip clip &&
+                        clip.Geometry.TryGetAnimationController("Size") is not null;
                     // 高频开合防闪烁后展开测试
                     for (var i = 0; i < 4; i++)
                     {
@@ -97,7 +101,15 @@ internal static class P2P3VerifyProbe
                         await Task.Delay(15);
                     }
                     combo.IsDropDownOpen = true;
-                    await Task.Delay(340);
+                    await Task.Delay(60);
+                    var openingBorder = VisualTreeHelper.GetOpenPopupsForXamlRoot(root.XamlRoot)
+                        .Select(p => p.Child).Where(c => c is not null)
+                        .Select(c => c is Border { Name: "PopupBorder" } b ? b :
+                            FindDescendant<Border>(c!, el => el.Name == "PopupBorder"))
+                        .FirstOrDefault(b => b is not null);
+                    checks[$"{label}-combo-reveal"] = openingBorder is not null &&
+                        IsRevealing(openingBorder) == (motionOverride != false);
+                    await Task.Delay(280);
 
                     var border = FindDescendant<Border>(combo, b => b.Name == "PopupBorder")
                         ?? VisualTreeHelper.GetOpenPopupsForXamlRoot(root.XamlRoot)
@@ -150,6 +162,7 @@ internal static class P2P3VerifyProbe
                             .Select(c => FindDescendant<MenuFlyoutPresenter>(c!, _ => true))
                             .FirstOrDefault(p => p is not null);
                         var plate = earlyPresenter is null ? null : FindDescendant<Border>(earlyPresenter, _ => true);
+                        checks[$"{label}-flyout-reveal"] = IsRevealing(plate);
                         checks[$"{label}-early-flyout-blur"] = !flyout.AreOpenCloseAnimationsEnabled &&
                             plate is not null && Matches(plate.Background as OmniPopupBackdropBrush) &&
                             ElementCompositionPreview.GetElementVisual(plate).Opacity >= .99f;

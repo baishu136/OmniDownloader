@@ -93,8 +93,8 @@ public sealed class P2P3CoreAndPolicyTests
         Assert.True(PopupBlurPolicy.CanDeferPopupLayout(0));
         Assert.True(PopupBlurPolicy.CanDeferPopupLayout(1));
         Assert.False(PopupBlurPolicy.CanDeferPopupLayout(PopupBlurPolicy.MaxLayoutRetries));
-        Assert.InRange(PopupBlurPolicy.RevealDurationMs, 1, 120);
-        Assert.InRange(PopupBlurPolicy.LightRevealDurationMs, 1, PopupBlurPolicy.RevealDurationMs);
+        Assert.InRange(PopupBlurPolicy.RevealDurationMs, 150, 200);
+        Assert.InRange(PopupBlurPolicy.LightRevealDurationMs, 90, PopupBlurPolicy.RevealDurationMs - 1);
         Assert.True(PopupBlurPolicy.VisibilityWatchdogMs >= PopupBlurPolicy.RevealDurationMs);
     }
 

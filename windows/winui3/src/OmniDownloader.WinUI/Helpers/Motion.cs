@@ -2851,11 +2851,7 @@ public static partial class Motion
         private static void HideDropdownSurface(Visual containerVisual, FrameworkElement? contentElement) =>
             ApplyDropdownSurfaceState(containerVisual, contentElement, 0f);
 
-        /// <summary>
-        /// 所有正式桌面下拉菜单（ComboBox / MenuFlyout / Flyout）统一的高品质展开动效：
-        /// 单一缓动管线——沿触发边的轻量纵向缩放 + 方向性位移，两者共用同一条缓动曲线；
-        /// 不再叠加 GeometricClip、容器双轴 Scale 与子内容 Scale，避免多层变换互相拉扯造成抽搐与文字畸变。
-        /// </summary>
+        // Reveal from the trigger edge without scaling text or fading the frosted plate.
         private static void StartComboDropdownReveal(
             AuxTarget containerAux,
             FrameworkElement surface,
@@ -2868,40 +2864,37 @@ public static partial class Motion
                 return;
             }
 
-            var opensUp = origin.FromBottom;
             var width = Math.Max(1f, (float)surface.ActualWidth);
             var height = Math.Max(1f, (float)surface.ActualHeight);
-            var isLight = QualityLevel == MotionQualityLevel.Light;
-            var durMs = isLight ? PopupBlurPolicy.LightRevealDurationMs : PopupBlurPolicy.RevealDurationMs;
-
+            var light = QualityLevel == MotionQualityLevel.Light;
+            var durMs = light ? PopupBlurPolicy.LightRevealDurationMs : PopupBlurPolicy.RevealDurationMs;
+            var initialHeight = height * (light ? 0.65f : 0.28f);
+            var radius = surface is Border border ? (float)border.CornerRadius.TopLeft : 0f;
 
             containerAux.Start(durMs, (v, compositor) =>
             {
-                var ease = Ease(compositor);
-                var duration = TimeSpan.FromMilliseconds(durMs);
-                var startOffset = new Vector3(0f, opensUp ? (isLight ? 2f : 4f) : (isLight ? -2f : -4f), 0f);
-                var startScale = isLight ? Vector3.One : new Vector3(1f, 0.985f, 1f);
+                var geometry = compositor.CreateRoundedRectangleGeometry();
+                geometry.Size = new Vector2(width, initialHeight);
+                geometry.Offset = new Vector2(0, origin.FromBottom ? height - initialHeight : 0);
+                geometry.CornerRadius = new Vector2(radius);
+                v.Clip = compositor.CreateGeometricClip(geometry);
+                v.Opacity = 1f;
 
-                // 以触发边（向上展开时的底边 / 向下展开时的顶边）作为缩放轴心，展开轨迹从锚点向外舒展
-                v.CenterPoint = new Vector3(width * 0.5f, opensUp ? height : 0f, 0f);
-                v.Clip = null;
-                v.Opacity = 1f; // Never fade the blur together with its content.
-                v.Scale = startScale;
-                v.Properties.InsertVector3("Translation", startOffset);
-
-                using var translation = compositor.CreateVector3KeyFrameAnimation();
-                translation.InsertKeyFrame(0f, startOffset);
-                translation.InsertKeyFrame(1f, Vector3.Zero, ease);
-                translation.Duration = duration;
-                translation.StopBehavior = AnimationStopBehavior.SetToFinalValue;
-                v.StartAnimation("Translation", translation);
-
-                using var scale = compositor.CreateVector3KeyFrameAnimation();
-                scale.InsertKeyFrame(0f, startScale);
-                scale.InsertKeyFrame(1f, Vector3.One, ease);
-                scale.Duration = duration;
-                scale.StopBehavior = AnimationStopBehavior.SetToFinalValue;
-                v.StartAnimation("Scale", scale);
+                using var ease = compositor.CreateCubicBezierEasingFunction(
+                    new Vector2(0.22f, 0.08f), new Vector2(0.16f, 1f));
+                using var reveal = compositor.CreateVector2KeyFrameAnimation();
+                reveal.Duration = TimeSpan.FromMilliseconds(durMs);
+                reveal.StopBehavior = AnimationStopBehavior.SetToFinalValue;
+                reveal.InsertKeyFrame(0f, geometry.Size);
+                reveal.InsertKeyFrame(1f, new Vector2(width, height), ease);
+                geometry.StartAnimation("Size", reveal);
+                if (origin.FromBottom)
+                {
+                    // Both animations use the same batch and easing to keep the bottom edge fixed.
+                    reveal.InsertKeyFrame(0f, geometry.Offset);
+                    reveal.InsertKeyFrame(1f, Vector2.Zero, ease);
+                    geometry.StartAnimation("Offset", reveal);
+                }
             }, semantic: true);
         }
 
