@@ -2853,7 +2853,7 @@ public static partial class Motion
 
         /// <summary>
         /// 所有正式桌面下拉菜单（ComboBox / MenuFlyout / Flyout）统一的高品质展开动效：
-        /// 单一缓动管线——沿触发边的轻量纵向缩放 + 方向性位移 + 低起始不透明度揭示，三者共用同一条缓动曲线；
+        /// 单一缓动管线——沿触发边的轻量纵向缩放 + 方向性位移，两者共用同一条缓动曲线；
         /// 不再叠加 GeometricClip、容器双轴 Scale 与子内容 Scale，避免多层变换互相拉扯造成抽搐与文字畸变。
         /// </summary>
         private static void StartComboDropdownReveal(
@@ -2873,28 +2873,21 @@ public static partial class Motion
             var height = Math.Max(1f, (float)surface.ActualHeight);
             var isLight = QualityLevel == MotionQualityLevel.Light;
             var durMs = isLight ? PopupBlurPolicy.LightRevealDurationMs : PopupBlurPolicy.RevealDurationMs;
-            var startOpacity = PopupBlurPolicy.RevealStartOpacity;
+
 
             containerAux.Start(durMs, (v, compositor) =>
             {
                 var ease = Ease(compositor);
                 var duration = TimeSpan.FromMilliseconds(durMs);
-                var startOffset = new Vector3(0f, opensUp ? (isLight ? 6f : 10f) : (isLight ? -6f : -10f), 0f);
-                var startScale = isLight ? new Vector3(1f, 0.97f, 1f) : new Vector3(1f, 0.93f, 1f);
+                var startOffset = new Vector3(0f, opensUp ? (isLight ? 2f : 4f) : (isLight ? -2f : -4f), 0f);
+                var startScale = isLight ? Vector3.One : new Vector3(1f, 0.985f, 1f);
 
                 // 以触发边（向上展开时的底边 / 向下展开时的顶边）作为缩放轴心，展开轨迹从锚点向外舒展
                 v.CenterPoint = new Vector3(width * 0.5f, opensUp ? height : 0f, 0f);
                 v.Clip = null;
-                v.Opacity = startOpacity;
+                v.Opacity = 1f; // Never fade the blur together with its content.
                 v.Scale = startScale;
                 v.Properties.InsertVector3("Translation", startOffset);
-
-                using var opacity = compositor.CreateScalarKeyFrameAnimation();
-                opacity.InsertKeyFrame(0f, startOpacity);
-                opacity.InsertKeyFrame(1f, 1f, ease);
-                opacity.Duration = duration;
-                opacity.StopBehavior = AnimationStopBehavior.SetToFinalValue;
-                v.StartAnimation("Opacity", opacity);
 
                 using var translation = compositor.CreateVector3KeyFrameAnimation();
                 translation.InsertKeyFrame(0f, startOffset);

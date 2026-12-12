@@ -849,7 +849,7 @@
                                 <Button locui:Localized.Content="检查应用更新" Command="{x:Bind Vm.CheckUpdateCommand}" />
                                 <Button x:Name="MoreMaintenanceBtn" locui:Localized.Content="更多维护操作">
                                     <Button.Flyout>
-                                        <MenuFlyout ShouldConstrainToRootBounds="True" Placement="TopEdgeAlignedLeft">
+                                        <MenuFlyout locui:NativeShellHelper.FollowBackdrop="True" Placement="TopEdgeAlignedLeft">
                                             <MenuFlyoutItem locui:Localized.Text="探测引擎组件状态" Command="{x:Bind Vm.CheckEngineDiagnosticsCommand}" />
                                             <MenuFlyoutItem locui:Localized.Text="重新启动核心引擎" Command="{x:Bind Vm.ReconnectCoreEngineCommand}" />
                                             <MenuFlyoutItem locui:Localized.Text="恢复内置引擎" Command="{x:Bind Vm.RollbackEngineUpdateCommand}" />
@@ -898,7 +898,7 @@
                                 <controls:WrapPanel Grid.Column="1" HorizontalSpacing="8" VerticalSpacing="6" VerticalAlignment="Center">
                                     <Button x:Name="AddComponentBtn">
                                         <Button.Flyout>
-                                            <MenuFlyout ShouldConstrainToRootBounds="True" Placement="BottomEdgeAlignedRight">
+                                            <MenuFlyout locui:NativeShellHelper.FollowBackdrop="True" Placement="BottomEdgeAlignedRight">
                                                 <MenuFlyoutItem locui:Localized.Text="在线获取" Click="OpenMarketplace_Click">
                                                     <MenuFlyoutItem.Icon>
                                                         <FontIcon Glyph="&#xE719;" />

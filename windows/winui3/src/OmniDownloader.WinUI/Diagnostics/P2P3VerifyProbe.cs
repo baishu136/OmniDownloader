@@ -142,7 +142,19 @@ internal static class P2P3VerifyProbe
                     flyout.Items.Add(new MenuFlyoutItem { Text = "下拉同步检查 1" });
                     flyout.Items.Add(new MenuFlyoutItem { Text = "下拉同步检查 2" });
                     flyout.ShowAt(analyzeBtn);
-                    await Task.Delay(340);
+                    await Task.Delay(50);
+                    if (expectBlur)
+                    {
+                        var earlyPresenter = VisualTreeHelper.GetOpenPopupsForXamlRoot(root.XamlRoot)
+                            .Select(p => p.Child).Where(c => c is not null)
+                            .Select(c => FindDescendant<MenuFlyoutPresenter>(c!, _ => true))
+                            .FirstOrDefault(p => p is not null);
+                        var plate = earlyPresenter is null ? null : FindDescendant<Border>(earlyPresenter, _ => true);
+                        checks[$"{label}-early-flyout-blur"] = !flyout.AreOpenCloseAnimationsEnabled &&
+                            plate is not null && Matches(plate.Background as OmniPopupBackdropBrush) &&
+                            ElementCompositionPreview.GetElementVisual(plate).Opacity >= .99f;
+                    }
+                    await Task.Delay(290);
                     var presenter = VisualTreeHelper.GetOpenPopupsForXamlRoot(root.XamlRoot)
                         .Select(p => p.Child).Where(c => c is not null)
                         .Select(c => FindDescendant<MenuFlyoutPresenter>(c!, _ => true))

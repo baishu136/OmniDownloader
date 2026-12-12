@@ -88,12 +88,13 @@ public sealed class P2P3CoreAndPolicyTests
     }
 
     [Fact]
-    public void PopupBlurPolicy_CapsLayoutRetriesAndNeverStartsAtZeroOpacity()
+    public void PopupBlurPolicy_CapsLayoutRetriesAndRevealDuration()
     {
         Assert.True(PopupBlurPolicy.CanDeferPopupLayout(0));
         Assert.True(PopupBlurPolicy.CanDeferPopupLayout(1));
         Assert.False(PopupBlurPolicy.CanDeferPopupLayout(PopupBlurPolicy.MaxLayoutRetries));
-        Assert.InRange(PopupBlurPolicy.RevealStartOpacity, 0.2f, 0.55f);
+        Assert.InRange(PopupBlurPolicy.RevealDurationMs, 1, 120);
+        Assert.InRange(PopupBlurPolicy.LightRevealDurationMs, 1, PopupBlurPolicy.RevealDurationMs);
         Assert.True(PopupBlurPolicy.VisibilityWatchdogMs >= PopupBlurPolicy.RevealDurationMs);
     }
 

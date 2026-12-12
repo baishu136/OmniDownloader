@@ -114,6 +114,40 @@ internal sealed class OmniPopupBackdropBrush : XamlCompositionBrushBase
         ReleaseCompositionResources();
     }
 
+    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<Compositor, CompositionEffectFactory> MenuFactories = new();
+
+    private static CompositionEffectFactory CreateFactory(Compositor compositor, bool menu)
+    {
+        using var blur = new GaussianBlurEffect
+        {
+            Name = "Blur",
+            BlurAmount = 1f,
+            BorderMode = EffectBorderMode.Hard,
+            Optimization = EffectOptimization.Balanced,
+            Source = new CompositionEffectSourceParameter("Backdrop")
+        };
+        using var tint = new ColorSourceEffect
+        {
+            Name = "Tint",
+            Color = Microsoft.UI.Colors.Transparent
+        };
+        using var composite = new CompositeEffect
+        {
+            Mode = CanvasComposite.SourceOver
+        };
+        // The app's content layer has transparent pixels over the system backdrop.
+        // If the blurred result keeps that alpha, Windows draws the original sharp
+        // text through it a second time. Fill only the missing pixels under the blur.
+        using var underlay = menu ? new ColorSourceEffect { Name = "Base", Color = Microsoft.UI.Colors.Black } : null;
+        if (underlay is not null) composite.Sources.Add(underlay);
+        composite.Sources.Add(blur);
+        composite.Sources.Add(tint);
+
+        return compositor.CreateEffectFactory(composite, menu
+            ? new[] { "Blur.BlurAmount", "Tint.Color", "Base.Color" }
+            : new[] { "Blur.BlurAmount", "Tint.Color" });
+    }
+
     private void RebuildCompositionBrush()
     {
         ReleaseCompositionResources();
@@ -133,33 +167,11 @@ internal sealed class OmniPopupBackdropBrush : XamlCompositionBrushBase
             try
             {
                 var backdrop = compositor.CreateBackdropBrush();
-                using var blur = new GaussianBlurEffect
-                {
-                    Name = "Blur",
-                    BlurAmount = Math.Max(0.5f, _blurRadiusDip),
-                    BorderMode = EffectBorderMode.Hard,
-                    Optimization = EffectOptimization.Balanced,
-                    Source = new CompositionEffectSourceParameter("Backdrop")
-                };
-                using var tint = new ColorSourceEffect
-                {
-                    Name = "Tint",
-                    Color = _tintColor
-                };
-                using var composite = new CompositeEffect
-                {
-                    Mode = CanvasComposite.SourceOver
-                };
-                // The app's content layer has transparent pixels over the system backdrop.
-                // If the blurred result keeps that alpha, Windows draws the original sharp
-                // text through it a second time. Fill only the missing pixels under the blur.
-                using var underlay = _underlay is Color color ? new ColorSourceEffect { Color = color } : null;
-                if (underlay is not null) composite.Sources.Add(underlay);
-                composite.Sources.Add(blur);
-                composite.Sources.Add(tint);
-
-                using var factory = compositor.CreateEffectFactory(composite, new[] { "Blur.BlurAmount", "Tint.Color" });
+                // Only the immutable graph is shared. Each popup has its own source and colors.
+                using var transient = _underlay is null ? CreateFactory(compositor, false) : null;
+                var factory = transient ?? MenuFactories.GetValue(compositor, static c => CreateFactory(c, true));
                 var effectBrush = factory.CreateBrush();
+                if (_underlay is Color color) effectBrush.Properties.InsertColor("Base.Color", color);
                 effectBrush.Properties.InsertScalar("Blur.BlurAmount", Math.Max(0.5f, _blurRadiusDip));
                 effectBrush.Properties.InsertColor("Tint.Color", _tintColor);
                 effectBrush.SetSourceParameter("Backdrop", backdrop);

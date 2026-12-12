@@ -57,7 +57,6 @@ internal sealed class OmniOptionMenu : ILivingMotionParticipant
     private ExpressionAnimation? _clipSizeExpr;
     private ExpressionAnimation? _clipOffsetExpr;
     private ExpressionAnimation? _clipRadiusExpr;
-    private ExpressionAnimation? _containerOpExpr;
     private ExpressionAnimation? _contentOpExpr;
     private ExpressionAnimation? _contentTransExpr;
     private ExpressionAnimation? _contentScaleExpr;
@@ -507,9 +506,7 @@ internal sealed class OmniOptionMenu : ILivingMotionParticipant
         _clipRadiusExpr.SetReferenceParameter("ep", ps);
         geo.StartAnimation("CornerRadius", _clipRadiusExpr);
 
-        _containerOpExpr = compositor.CreateExpressionAnimation("Clamp(ep.P * 4.0, 0.0, 1.0)");
-        _containerOpExpr.SetReferenceParameter("ep", ps);
-        panelV.StartAnimation("Opacity", _containerOpExpr);
+        panelV.Opacity = 1f;
 
         contentV.CenterPoint = new Vector3((float)(_panelW * 0.5), _opensAbove ? (float)_panelH : 0f, 0f);
         _contentOpExpr = compositor.CreateExpressionAnimation("Clamp(ep.P, 0.0, 1.0)");
@@ -532,7 +529,7 @@ internal sealed class OmniOptionMenu : ILivingMotionParticipant
         if (_panel is not null)
         {
             var pv = ElementCompositionPreview.GetElementVisual(_panel);
-            pv.Opacity = Math.Clamp(p * 4f, 0f, 1f);
+            pv.Opacity = 1f;
             pv.Clip = null;
         }
         if (_scrollViewer is not null)
@@ -585,7 +582,6 @@ internal sealed class OmniOptionMenu : ILivingMotionParticipant
         _clipSizeExpr?.Dispose(); _clipSizeExpr = null;
         _clipOffsetExpr?.Dispose(); _clipOffsetExpr = null;
         _clipRadiusExpr?.Dispose(); _clipRadiusExpr = null;
-        _containerOpExpr?.Dispose(); _containerOpExpr = null;
         _contentOpExpr?.Dispose(); _contentOpExpr = null;
         _contentTransExpr?.Dispose(); _contentTransExpr = null;
         _contentScaleExpr?.Dispose(); _contentScaleExpr = null;

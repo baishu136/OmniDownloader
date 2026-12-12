@@ -49,6 +49,8 @@ public static partial class NativeShellHelper
         // Sample the application's content in the same composition tree.
         try { flyout.ShouldConstrainToRootBounds = true; } catch { }
         try { flyout.SystemBackdrop = null; } catch { }
+        // Motion owns the reveal. A second system fade exposes sharp content behind the blur.
+        if (flyout is MenuFlyout) flyout.AreOpenCloseAnimationsEnabled = false;
         FlyoutBindings.GetValue(flyout, value => new FlyoutMaterialBinding(value)).Refresh(false);
     }
 
