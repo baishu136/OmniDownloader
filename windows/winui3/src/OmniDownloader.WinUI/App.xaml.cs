@@ -25,7 +25,8 @@ public partial class App : Application
         UnhandledException += (_, e) =>
         {
             AppServices.WriteCrashLog("Application.UnhandledException", e.Exception);
-            if (e.Exception.GetType().FullName == "Microsoft.UI.Xaml.LayoutCycleException")
+            if (e.Exception.GetType().FullName == "Microsoft.UI.Xaml.LayoutCycleException"
+                || e.Exception.HResult == unchecked((int)0x80070490))
             {
                 // Adding a notification to the failing tree would schedule another layout cycle.
                 e.Handled = true;

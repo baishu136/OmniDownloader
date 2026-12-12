@@ -853,7 +853,12 @@ public static partial class Motion
             Element = element;
             ElementCompositionPreview.SetIsTranslationEnabled(element, true);
             Visual = ElementCompositionPreview.GetElementVisual(element);
-            if (element is FrameworkElement fe) fe.Unloaded += (_, _) => SettlePageTransition(fe, visible: false);
+            if (element is FrameworkElement fe) fe.Unloaded += (_, _) =>
+            {
+                // Unloaded can arrive after a cached page has already been reattached.
+                // Only the navigation owner may decide which page is visible.
+                if (!fe.IsLoaded) SettlePageTransition(fe, visible: null);
+            };
         }
 
         public void CancelBatch()
@@ -952,6 +957,25 @@ public static partial class Motion
             // 退场完成后统一落地页内子树动画，避免隐藏页继续占用合成器
             try { SettleSubtree(page); } catch { }
         }
+    }
+
+    // A compositor batch may never complete after an interrupted layout. The
+    // caller checks the navigation generation before reconciling cached pages.
+    internal static bool ReconcilePages(Panel host, UIElement active, bool force)
+    {
+        bool repaired = false;
+        foreach (var child in host.Children)
+        {
+            var selected = ReferenceEquals(child, active);
+            if (!force && child.Visibility == (selected ? Visibility.Visible : Visibility.Collapsed)
+                && child.IsHitTestVisible == selected
+                && (!PageTransitionStates.TryGetValue(child, out var state) || state.Phase == PageTransitionPhase.Idle))
+                continue;
+            SettlePageTransition(child, selected);
+            Canvas.SetZIndex(child, selected ? 1 : 0);
+            repaired = true;
+        }
+        return repaired;
     }
 
     private static void ApplyPageTransitionCenter(UIElement page, Visual visual)

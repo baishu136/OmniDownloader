@@ -155,6 +155,7 @@ public sealed class ImageDecodePipeline : IDisposable
         if (_timer is { } timer) { timer.Stop(); timer.Tick -= Advance; _timer = null; }
         var frames = _frames; _frames = null;
         if (frames is not null) _ = Task.Run(() => { lock (frames) frames.Dispose(); });
+        if (Source is BitmapImage { IsAnimatedBitmap: true } animation) animation.Stop();
         _bitmap = null; Source = null; _delays = [];
     }
 }

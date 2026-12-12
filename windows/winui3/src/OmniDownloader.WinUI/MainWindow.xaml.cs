@@ -370,6 +370,7 @@ public sealed partial class MainWindow : Window
             _splash?.Finish();
             Motion.SettleTransientVisuals();
             Motion.ReleaseOutgoingTransitionHost(OutgoingPageHost);
+            ReconcileNavigation(true);
             PageCacheHost.InvalidateMeasure();
             RootGrid.InvalidateArrange();
         })) _layoutRecoveryQueued = false;
@@ -432,9 +433,11 @@ public sealed partial class MainWindow : Window
             SetMiniPlayback(audio.Mini());
             return;
         }
-        if (WorkspaceContentHost.Content is IDisposable disposable) disposable.Dispose();
+        var disposable = WorkspaceContentHost.Content as IDisposable;
         WorkspaceContentHost.Content = null;
         WorkspaceContentHost.Visibility = Visibility.Collapsed;
+        try { disposable?.Dispose(); }
+        catch (Exception ex) { AppServices.WriteCrashLog("CloseWorkspace", ex); }
     }
 
     private async void AppWindow_Closing(AppWindow sender, AppWindowClosingEventArgs args)
@@ -618,6 +621,8 @@ public sealed partial class MainWindow : Window
         AppWindow.Changed -= AppWindow_Changed;
         _navSettleTimer?.Stop();
         _navSettleTimer = null;
+        _pageRecoveryTimer?.Stop();
+        _pageRecoveryTimer = null;
         _idlePrewarmTimer?.Stop();
         _idlePrewarmTimer = null;
         MainNavView.Loaded -= MainNavView_Loaded;
@@ -1094,6 +1099,8 @@ public sealed partial class MainWindow : Window
     private readonly HashSet<Page> _glassHookedPages = new();
     private Page? _activePage;
     private Microsoft.UI.Dispatching.DispatcherQueueTimer? _navSettleTimer;
+    private Microsoft.UI.Dispatching.DispatcherQueueTimer? _pageRecoveryTimer;
+    private long _pageRecoveryDue;
     private long _navSettleVersion;
     private string _intendedNavKey = "home";
     private string _committedNavKey = "home";
@@ -1325,6 +1332,14 @@ public sealed partial class MainWindow : Window
     private void ArmDeferredNavigationSettle(long intentVersion)
     {
         _navSettleVersion = intentVersion;
+        _pageRecoveryTimer ??= DispatcherQueue.CreateTimer();
+        _pageRecoveryTimer.Stop();
+        _pageRecoveryTimer.IsRepeating = false;
+        _pageRecoveryTimer.Interval = TimeSpan.FromMilliseconds(MotionProfile.PageTransitionTotalDuration + 160);
+        _pageRecoveryDue = Environment.TickCount64 + (long)_pageRecoveryTimer.Interval.TotalMilliseconds;
+        _pageRecoveryTimer.Tick -= CheckPageTransition;
+        _pageRecoveryTimer.Tick += CheckPageTransition;
+        _pageRecoveryTimer.Start();
         if (_navSettleTimer is null)
         {
             _navSettleTimer = DispatcherQueue.CreateTimer();
@@ -1334,6 +1349,25 @@ public sealed partial class MainWindow : Window
         }
         _navSettleTimer.Stop();
         _navSettleTimer.Start();
+    }
+
+    private void CheckPageTransition(Microsoft.UI.Dispatching.DispatcherQueueTimer sender, object args)
+    {
+        if (_isClosed || _navSettleVersion != _navIntentVersion || Environment.TickCount64 < _pageRecoveryDue - 10) return;
+        ReconcileNavigation(false);
+    }
+
+    private void ReconcileNavigation(bool force)
+    {
+        if (_isClosed || _activePage is not { } page) return;
+        try
+        {
+            if (!Motion.ReconcilePages(PageCacheHost, page, force)) return;
+            PageCacheHost.InvalidateMeasure();
+            RootGrid.InvalidateArrange();
+            UiHangWatchdog.Record("nav-repaired", _committedNavKey);
+        }
+        catch (Exception ex) { AppServices.WriteCrashLog("ReconcileNavigation", ex); }
     }
 
     private void OnNavigationSettleTick(Microsoft.UI.Dispatching.DispatcherQueueTimer sender, object args)
