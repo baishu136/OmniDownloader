@@ -87,7 +87,9 @@ internal static class P2P3VerifyProbe
                     static bool IsRevealing(Border? plate) =>
                         plate is not null && ElementCompositionPreview.GetElementVisual(plate).Clip is
                             Microsoft.UI.Composition.CompositionGeometricClip clip &&
-                        clip.Geometry.TryGetAnimationController("Size") is not null;
+                        clip.Geometry.TryGetAnimationController("Size") is not null &&
+                        plate.Child is UIElement child &&
+                        ElementCompositionPreview.GetElementVisual(child).TryGetAnimationController("Translation") is not null;
                     // 高频开合防闪烁后展开测试
                     for (var i = 0; i < 4; i++)
                     {
@@ -109,7 +111,7 @@ internal static class P2P3VerifyProbe
                         .FirstOrDefault(b => b is not null);
                     checks[$"{label}-combo-reveal"] = openingBorder is not null &&
                         IsRevealing(openingBorder) == (motionOverride != false);
-                    await Task.Delay(280);
+                    await Task.Delay(PopupBlurPolicy.VisibilityWatchdogMs);
 
                     var border = FindDescendant<Border>(combo, b => b.Name == "PopupBorder")
                         ?? VisualTreeHelper.GetOpenPopupsForXamlRoot(root.XamlRoot)
@@ -167,7 +169,7 @@ internal static class P2P3VerifyProbe
                             plate is not null && Matches(plate.Background as OmniPopupBackdropBrush) &&
                             ElementCompositionPreview.GetElementVisual(plate).Opacity >= .99f;
                     }
-                    await Task.Delay(290);
+                    await Task.Delay(PopupBlurPolicy.VisibilityWatchdogMs);
                     var presenter = VisualTreeHelper.GetOpenPopupsForXamlRoot(root.XamlRoot)
                         .Select(p => p.Child).Where(c => c is not null)
                         .Select(c => FindDescendant<MenuFlyoutPresenter>(c!, _ => true))

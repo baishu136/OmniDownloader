@@ -2868,9 +2868,9 @@ public static partial class Motion
             var height = Math.Max(1f, (float)surface.ActualHeight);
             var light = QualityLevel == MotionQualityLevel.Light;
             var durMs = light ? PopupBlurPolicy.LightRevealDurationMs : PopupBlurPolicy.RevealDurationMs;
-            var initialHeight = height * (light ? 0.65f : 0.28f);
             var radius = surface is Border border ? (float)border.CornerRadius.TopLeft : 0f;
 
+            var initialHeight = PopupBlurPolicy.InitialRevealHeight(height, radius, light);
             containerAux.Start(durMs, (v, compositor) =>
             {
                 var geometry = compositor.CreateRoundedRectangleGeometry();
@@ -2881,7 +2881,7 @@ public static partial class Motion
                 v.Opacity = 1f;
 
                 using var ease = compositor.CreateCubicBezierEasingFunction(
-                    new Vector2(0.22f, 0.08f), new Vector2(0.16f, 1f));
+                    new Vector2(0.14f, 0.92f), new Vector2(0.22f, 1f));
                 using var reveal = compositor.CreateVector2KeyFrameAnimation();
                 reveal.Duration = TimeSpan.FromMilliseconds(durMs);
                 reveal.StopBehavior = AnimationStopBehavior.SetToFinalValue;
@@ -2891,9 +2891,23 @@ public static partial class Motion
                 if (origin.FromBottom)
                 {
                     // Both animations use the same batch and easing to keep the bottom edge fixed.
-                    reveal.InsertKeyFrame(0f, geometry.Offset);
-                    reveal.InsertKeyFrame(1f, Vector2.Zero, ease);
-                    geometry.StartAnimation("Offset", reveal);
+                    using var offsetReveal = compositor.CreateVector2KeyFrameAnimation();
+                    offsetReveal.Duration = reveal.Duration;
+                    offsetReveal.StopBehavior = AnimationStopBehavior.SetToFinalValue;
+                    offsetReveal.InsertKeyFrame(0f, geometry.Offset);
+                    offsetReveal.InsertKeyFrame(1f, Vector2.Zero, ease);
+                    geometry.StartAnimation("Offset", offsetReveal);
+                }
+                if (content is not null)
+                {
+                    ElementCompositionPreview.SetIsTranslationEnabled(content, true);
+                    var child = ElementCompositionPreview.GetElementVisual(content);
+                    using var slide = compositor.CreateVector3KeyFrameAnimation();
+                    slide.Duration = reveal.Duration;
+                    slide.StopBehavior = AnimationStopBehavior.SetToFinalValue;
+                    slide.InsertKeyFrame(0f, new Vector3(0, origin.FromBottom ? 8f : -8f, 0));
+                    slide.InsertKeyFrame(1f, Vector3.Zero, ease);
+                    child.StartAnimation("Translation", slide);
                 }
             }, semantic: true);
         }
@@ -3389,7 +3403,7 @@ public static partial class Motion
         private sealed class PopupSurfaceMotionState
         {
             private readonly FrameworkElement _surface;
-            private readonly FrameworkElement? _content;
+            private FrameworkElement? _content => (_surface as Border)?.Child as FrameworkElement;
             private readonly AuxTarget _aux;
             private bool _attached;
             private bool _waitingSize;
@@ -3400,7 +3414,6 @@ public static partial class Motion
             public PopupSurfaceMotionState(FrameworkElement surface)
             {
                 _surface = surface;
-                _content = (surface as Border)?.Child as FrameworkElement;
                 _aux = new AuxTarget(surface, v => ResetDropdownSurface(v, _content));
             }
 

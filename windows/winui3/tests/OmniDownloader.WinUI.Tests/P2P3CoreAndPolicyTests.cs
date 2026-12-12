@@ -93,9 +93,19 @@ public sealed class P2P3CoreAndPolicyTests
         Assert.True(PopupBlurPolicy.CanDeferPopupLayout(0));
         Assert.True(PopupBlurPolicy.CanDeferPopupLayout(1));
         Assert.False(PopupBlurPolicy.CanDeferPopupLayout(PopupBlurPolicy.MaxLayoutRetries));
-        Assert.InRange(PopupBlurPolicy.RevealDurationMs, 150, 200);
-        Assert.InRange(PopupBlurPolicy.LightRevealDurationMs, 90, PopupBlurPolicy.RevealDurationMs - 1);
-        Assert.True(PopupBlurPolicy.VisibilityWatchdogMs >= PopupBlurPolicy.RevealDurationMs);
+        Assert.InRange(PopupBlurPolicy.RevealDurationMs, 220, 240);
+        Assert.InRange(PopupBlurPolicy.LightRevealDurationMs, 130, 150);
+        Assert.True(PopupBlurPolicy.VisibilityWatchdogMs >= PopupBlurPolicy.RevealDurationMs + 60);
+    }
+
+    [Theory]
+    [InlineData(400, false, 40)]
+    [InlineData(400, true, 140)]
+    [InlineData(80, false, 20)]
+    [InlineData(12, true, 12)]
+    public void RevealHeightRespectsRoundedCornersAndBounds(float height, bool light, float expected)
+    {
+        Assert.Equal(expected, PopupBlurPolicy.InitialRevealHeight(height, 10, light));
     }
 
     [Theory]
