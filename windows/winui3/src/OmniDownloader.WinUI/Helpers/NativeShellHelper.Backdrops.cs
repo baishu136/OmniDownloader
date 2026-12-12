@@ -46,9 +46,8 @@ public static partial class NativeShellHelper
 
     public static void ConfigureFlyout(Microsoft.UI.Xaml.Controls.Primitives.FlyoutBase flyout)
     {
-        // WinUI 3 的 Flyout 默认托管为独立顶层弹窗宿主，Compositor.CreateBackdropBrush() 无法跨宿主采样主窗口内容，
-        // 模糊层只会退化成纯色面；约束到窗口 XAML 树内才能让 OmniPopupBackdropBrush 真实高斯模糊背后内容。
-        try { flyout.ShouldConstrainToRootBounds = true; } catch { }
+        // Prefer a windowed host so menus can use the shell's desktop acrylic controller.
+        try { flyout.ShouldConstrainToRootBounds = false; } catch { }
         try { flyout.SystemBackdrop = null; } catch { }
         FlyoutBindings.GetValue(flyout, value => new FlyoutMaterialBinding(value)).Refresh(false);
     }
@@ -385,24 +384,13 @@ public static partial class NativeShellHelper
             else
             {
                 var pureBlack = local.UsePureBlackDarkMode;
-                ArgbColor? wallpaperTint = null;
-                if (kind is EffectiveBackdropKind.WallpaperMica or EffectiveBackdropKind.WallpaperMicaAlt)
-                {
-                    var win10Color = DesktopWallpaperTintHelper.ResolveMicaSurfaceColor(dark, kind == EffectiveBackdropKind.WallpaperMicaAlt);
-                    wallpaperTint = new ArgbColor(win10Color.A, win10Color.R, win10Color.G, win10Color.B);
-                }
                 var blurSpec = PopupBlurPolicy.Resolve(
                     kind,
                     dark: dark,
                     pureBlackDark: dark && pureBlack,
                     highContrast: false,
                     transparencyEnabled: GlassEnvironment.FallbackReason is null,
-                    motionEnabled: Motion.Enabled && Motion.QualityLevel != MotionQualityLevel.Off,
-                    adaptedSolidFallback: ownerPopupBrush is Microsoft.UI.Xaml.Media.SolidColorBrush sb
-                        ? new ArgbColor(sb.Color.A, sb.Color.R, sb.Color.G, sb.Color.B)
-                        : null,
-                    unifiedSurface: local.UnifiedBackdropSurface,
-                    wallpaperTint: wallpaperTint);
+                    motionEnabled: Motion.Enabled && Motion.QualityLevel != MotionQualityLevel.Off);
                 // 资源/样式层只提供不透明纯色兜底：弹窗可能被系统托管为独立顶层窗口，
                 // 这里若创建 AcrylicBrush 会采样到空黑；真实磨砂由 WindowMaterialPalette
                 // 按 Popup.IsConstrainedToRootBounds 为每个弹窗单独分配。

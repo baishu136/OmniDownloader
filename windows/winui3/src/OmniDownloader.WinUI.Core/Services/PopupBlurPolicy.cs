@@ -2,11 +2,11 @@ using OmniDownloader.WinUI.Core.Models;
 
 namespace OmniDownloader.WinUI.Core.Services;
 
-/// <summary>WinUI owns the native blur radius. Only windowed popups need a separate veil.</summary>
+/// <summary>WinUI owns the native blur radius. Both hosts use the same outer shell veil.</summary>
 public sealed record PopupBlurSpec(
     bool BlurEnabled,
     WindowAcrylicSpec Acrylic,
-    ArgbColor WindowedVeil,
+    ArgbColor ShellVeil,
     ArgbColor SolidFallbackColor);
 
 /// <summary>弹窗表面材质落点：树内 Acrylic、独立窗口桌面亚克力、树内纯色、窗口纯色。</summary>
@@ -53,7 +53,7 @@ public static class PopupBlurPolicy
     /// <summary>
     /// 依据 Popup 的真实运行时约束态选择材质：
     /// 1) 树内弹窗可用 AcrylicBrush 采样同一视觉树；
-    /// 2) 独立弹窗使用可配置的桌面亚克力控制器，再叠加窗口的工作区遮罩；
+    /// 2) 独立弹窗使用可配置的桌面亚克力控制器，再叠加与窗口外框相同的遮罩；
     /// 3) 关闭模糊、高对比度、系统不支持亚克力或录屏防闪烁激活时，一律回退清晰纯色。
     /// </summary>
     public static PopupSurfacePlan ResolveSurfacePlan(
@@ -67,14 +67,14 @@ public static class PopupBlurPolicy
         {
             return blur
                 ? new PopupSurfacePlan(PopupSurfaceMode.InTreeAcrylic, UseAcrylicBrush: true, UseDesktopBackdrop: false,
-                    default, spec.Acrylic, spec.SolidFallbackColor)
+                    spec.ShellVeil, spec.Acrylic, spec.SolidFallbackColor)
                 : new PopupSurfacePlan(PopupSurfaceMode.InTreeSolid, UseAcrylicBrush: false, UseDesktopBackdrop: false,
                     spec.SolidFallbackColor, spec.Acrylic, spec.SolidFallbackColor);
         }
 
         return blur && acrylicSupported
             ? new PopupSurfacePlan(PopupSurfaceMode.WindowedDesktopAcrylic, UseAcrylicBrush: false, UseDesktopBackdrop: true,
-                spec.WindowedVeil, spec.Acrylic, spec.SolidFallbackColor)
+                spec.ShellVeil, spec.Acrylic, spec.SolidFallbackColor)
             : new PopupSurfacePlan(PopupSurfaceMode.WindowedSolid, UseAcrylicBrush: false, UseDesktopBackdrop: false,
                 spec.SolidFallbackColor, spec.Acrylic, spec.SolidFallbackColor);
     }
@@ -86,9 +86,7 @@ public static class PopupBlurPolicy
         bool highContrast,
         bool transparencyEnabled,
         bool motionEnabled,
-        ArgbColor? adaptedSolidFallback = null,
-        bool unifiedSurface = false,
-        ArgbColor? wallpaperTint = null)
+        ArgbColor? adaptedSolidFallback = null)
     {
         var fallback = adaptedSolidFallback ?? MaterialPaletteSpec.Resolve(kind, dark, pureBlackDark).PopupSurface;
         var canBlur = !highContrast
@@ -100,21 +98,9 @@ public static class PopupBlurPolicy
         if (!canBlur)
             return new(false, default, default, fallback with { A = 255 });
 
-        var surface = WindowSurfaceSpec.Resolve(kind, dark, pureBlackDark, unifiedSurface);
-        if (kind == EffectiveBackdropKind.Acrylic)
-        {
-            var acrylic = WindowAcrylicSpec.Resolve(dark);
-            return new(true, acrylic, surface.WorkspaceCombinedVeil, acrylic.FallbackColor);
-        }
-
-        // Mica and Aero do not expose an acrylic controller. Use the owner's
-        // palette and current wallpaper sample for their local acrylic proxy.
-        var palette = MaterialPaletteSpec.Resolve(kind, dark, pureBlackDark);
-        var veil = palette.RootVeil;
-        var tint = wallpaperTint ?? (veil.A == 0 ? fallback : veil);
-        var proxy = new WindowAcrylicSpec(tint with { A = 255 }, (veil.A == 0 ? surface.CardSurface.A : veil.A) / 255f,
-            surface.OuterCardCombinedVeil.A / 255f, fallback with { A = 255 });
-        return new(true, proxy, surface.WorkspaceCombinedVeil, proxy.FallbackColor);
+        var acrylic = WindowAcrylicSpec.Resolve(dark);
+        var shell = WindowSurfaceSpec.Resolve(EffectiveBackdropKind.Acrylic, dark).ShellVeil;
+        return new(true, acrylic, shell, acrylic.FallbackColor);
     }
 
     public static bool CanDeferPopupLayout(int retryCount, int maxRetries = MaxLayoutRetries)

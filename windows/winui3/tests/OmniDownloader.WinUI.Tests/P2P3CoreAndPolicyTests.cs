@@ -58,6 +58,8 @@ public sealed class P2P3CoreAndPolicyTests
     {
         var spec = PopupBlurPolicy.Resolve(kind, dark, pureBlackDark: false, highContrast: false, transparencyEnabled: true, motionEnabled: true);
         Assert.True(spec.BlurEnabled);
+        Assert.Equal(WindowAcrylicSpec.Resolve(dark), spec.Acrylic);
+        Assert.Equal(WindowSurfaceSpec.Resolve(EffectiveBackdropKind.Acrylic, dark).ShellVeil, spec.ShellVeil);
         Assert.InRange(spec.Acrylic.TintOpacity, 0.001f, 1f);
         Assert.InRange(spec.Acrylic.LuminosityOpacity, 0.001f, 1f);
         var textInk = MaterialPaletteSpec.Resolve(kind, dark, false).TextPrimary;
@@ -100,19 +102,18 @@ public sealed class P2P3CoreAndPolicyTests
     [InlineData(false, true)]
     [InlineData(true, false)]
     [InlineData(false, false)]
-    public void PopupUsesWindowControllerParametersAndOnlyWindowedHostNeedsVeil(bool dark, bool unified)
+    public void PopupUsesFrostedShellEvenWhenWorkspaceIsNotUnified(bool dark, bool unified)
     {
-        var spec = PopupBlurPolicy.Resolve(EffectiveBackdropKind.Acrylic, dark, false, false, true, true,
-            unifiedSurface: unified);
+        var spec = PopupBlurPolicy.Resolve(EffectiveBackdropKind.Acrylic, dark, false, false, true, true);
         var window = WindowAcrylicSpec.Resolve(dark);
         var tree = PopupBlurPolicy.ResolveSurfacePlan(spec, true, true, false);
         var detached = PopupBlurPolicy.ResolveSurfacePlan(spec, false, true, false);
         Assert.Equal(window, tree.Acrylic);
         Assert.Equal(window, detached.Acrylic);
         Assert.Equal(window.FallbackColor, spec.SolidFallbackColor);
-        Assert.Equal(WindowSurfaceSpec.Resolve(EffectiveBackdropKind.Acrylic, dark, false, unified).WorkspaceCombinedVeil,
+        Assert.Equal(WindowSurfaceSpec.Resolve(EffectiveBackdropKind.Acrylic, dark, false, unified).ShellVeil,
             detached.PlateColor);
-        Assert.Equal(default, tree.PlateColor);
+        Assert.Equal(detached.PlateColor, tree.PlateColor);
     }
 
     [Fact]
@@ -124,7 +125,7 @@ public sealed class P2P3CoreAndPolicyTests
         Assert.Equal(PopupSurfaceMode.WindowedDesktopAcrylic, plan.Mode);
         Assert.False(plan.UseAcrylicBrush);
         Assert.True(plan.UseDesktopBackdrop);
-        Assert.Equal(spec.WindowedVeil, plan.PlateColor);
+        Assert.Equal(spec.ShellVeil, plan.PlateColor);
         Assert.Equal(spec.SolidFallbackColor, plan.SolidFallbackColor);
     }
 

@@ -80,10 +80,10 @@ internal static class P2P3VerifyProbe
                         ?? FindDescendant<ComboBox>(home, _ => true)!;
 
                     var expected = WindowAcrylicSpec.Resolve(theme == "dark");
-                    bool Matches(AcrylicBrush? brush) => brush is not null && (style != "acrylic" ||
+                    bool Matches(AcrylicBrush? brush) => brush is not null &&
                         (brush.TintColor == WindowMaterialPalette.ToUiColor(expected.TintColor) &&
                          Math.Abs(brush.TintOpacity - expected.TintOpacity) < .0001 &&
-                         brush.TintLuminosityOpacity is double lum && Math.Abs(lum - expected.LuminosityOpacity) < .0001));
+                         brush.TintLuminosityOpacity is double lum && Math.Abs(lum - expected.LuminosityOpacity) < .0001);
                     // 高频开合防闪烁后展开测试
                     for (var i = 0; i < 4; i++)
                     {
@@ -125,7 +125,7 @@ internal static class P2P3VerifyProbe
                     // 树内走专属 AcrylicBrush；若系统仍托管为独立窗口，则必须走 ConfigurableAcrylicBackdrop + 半透明 Tint 面板。
                     checks[$"{label}-blur-state"] = expectBlur
                         ? (Matches(bgAcrylic)
-                           || (popupConstrained == false && popupBackdrop is ConfigurableAcrylicBackdrop { IsConnected: true } && bgSolid is { Color.A: > 0 and < 250 }))
+                           || (popupConstrained == false && popupBackdrop is ConfigurableAcrylicBackdrop { IsConnected: true } && bgSolid is { Color.A: 26 }))
                         : bgSolid is not null && bgSolid.Color.A >= 240;
                     checks[$"{label}-not-pure-black"] = bgSolid is null || bgSolid.Color.A < 250 || bgSolid.Color.R + bgSolid.Color.G + bgSolid.Color.B > 30;
                     checks[$"{label}-focus-fg-valid"] = focusFg is not null;
@@ -162,7 +162,7 @@ internal static class P2P3VerifyProbe
                         && presenter.SystemBackdrop is null
                         && (expectBlur
                             ? (Matches(flyoutAcrylic)
-                               || (flyoutConstrained == false && flyoutBackdrop is ConfigurableAcrylicBackdrop { IsConnected: true } && flyoutSolid is { Color.A: > 0 and < 250 }))
+                               || (flyoutConstrained == false && flyoutBackdrop is ConfigurableAcrylicBackdrop { IsConnected: true } && flyoutSolid is { Color.A: 26 }))
                             : flyoutSolid is not null && flyoutSolid.Color.A >= 240)
                         && flyoutVis is { Opacity: >= 0.99f, Clip: null };
                     if (label is "acrylic-dark" or "aero-dark")
@@ -226,7 +226,7 @@ internal static class P2P3VerifyProbe
                     var surface = border.Background as SolidColorBrush;
                     checks["windowed-popup-desktop-acrylic"] = constrained == false
                         && backdrop is ConfigurableAcrylicBackdrop { IsConnected: true }
-                        && surface is { Color.A: > 0 and < 250 };
+                        && surface is { Color.A: 26 };
                     checks["windowed-popup-not-pure-black"] = surface is null || surface.Color.A < 250 || surface.Color.R + surface.Color.G + surface.Color.B > 30;
                     details["windowedPopup"] = new
                     {
@@ -246,7 +246,7 @@ internal static class P2P3VerifyProbe
                             typeof(MainWindow).GetMethod("ApplyCurrentTheme", Flags)!.Invoke(w, null);
                             await Task.Delay(550);
                             var expectedVeil = WindowSurfaceSpec.Resolve(Core.Models.EffectiveBackdropKind.Acrylic,
-                                dark: !unified, unifiedSurface: unified).WorkspaceCombinedVeil;
+                                dark: !unified, unifiedSurface: unified).ShellVeil;
                             checks[$"windowed-live-refresh-{unified}"] = forced.IsOpen &&
                                 ReferenceEquals(forced.SystemBackdrop, backdrop) &&
                                 backdrop is ConfigurableAcrylicBackdrop { IsConnected: true } &&

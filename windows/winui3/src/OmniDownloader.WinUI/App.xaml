@@ -862,7 +862,7 @@
                                 <Border x:Name="DropDownOverlay" Grid.Row="1" Grid.Column="1" Background="Transparent" Margin="4,4,4,4" Visibility="Collapsed" CornerRadius="{StaticResource ComboBoxDropDownButtonBackgroundCornerRadius}" Width="30" HorizontalAlignment="Right" x:Load="False" />
                                 <FontIcon x:Name="DropDownGlyph" MinHeight="{ThemeResource ComboBoxMinHeight}" Grid.Row="1" Grid.Column="1" IsHitTestVisible="False" Margin="0,0,14,0" Foreground="{ThemeResource ComboBoxDropDownGlyphForeground}" HorizontalAlignment="Right" VerticalAlignment="Center" AutomationProperties.AccessibilityView="Raw" FontFamily="{ThemeResource SymbolThemeFontFamily}" FontSize="11" Glyph="&#xE70D;" />
                                 <ContentPresenter x:Name="DescriptionPresenter" Grid.Row="2" Grid.Column="0" Grid.ColumnSpan="2" Foreground="{ThemeResource SystemControlDescriptionTextForegroundBrush}" Content="{TemplateBinding Description}" x:Load="False" />
-                                <Popup x:Name="Popup" ShouldConstrainToRootBounds="True">
+                                <Popup x:Name="Popup" ShouldConstrainToRootBounds="False">
                                     <Border x:Name="PopupBorder" Background="{ThemeResource ComboBoxDropDownBackground}" BorderBrush="{ThemeResource ComboBoxDropDownBorderBrush}" BackgroundSizing="InnerBorderEdge" BorderThickness="1" Padding="4" HorizontalAlignment="Stretch" CornerRadius="{StaticResource OmniMenuContainerCornerRadius}">
                                         <ScrollViewer x:Name="ScrollViewer"
                                             Foreground="{ThemeResource ComboBoxDropDownForeground}"

@@ -3055,24 +3055,19 @@ public static partial class Motion
                                      ?? FindDescendantByName(_popupBorder, "ScrollViewer");
                     _popupAux ??= new AuxTarget(_popupBorder, v => ResetDropdownSurface(v, _popupContent));
                 }
-                // 模板就绪后、Popup.IsOpen 仍为 false 时提前约束宿主，确保首帧就在树内；
-                // 若系统仍强制窗口化，ApplyPopupSurface 的窗口分支会走 DesktopAcrylicBackdrop。
-                ConstrainPopupHost();
+                PreferDesktopPopup();
             }
 
             private void OnComboLoaded(object sender, RoutedEventArgs e) => EnsureParts();
 
-            /// <summary>
-            /// WinUI 3 的 Popup 默认托管为独立顶层弹窗宿主，Compositor.CreateBackdropBrush() 无法跨宿主采样主窗口内容，
-            /// 模糊层会退化成纯色；约束进窗口 XAML 树后才能由专属 AcrylicBrush 真实高斯模糊背后的内容。
-            /// </summary>
-            private void ConstrainPopupHost()
+            // Allow a desktop backdrop while retaining in-window placement.
+            private void PreferDesktopPopup()
             {
                 try
                 {
                     var popup = (_popupBorder is not null ? FindOwningPopup(_popupBorder) : null)
                                 ?? FindDescendantByName(combo, "Popup") as Microsoft.UI.Xaml.Controls.Primitives.Popup;
-                    if (popup is not null && !popup.ShouldConstrainToRootBounds) popup.ShouldConstrainToRootBounds = true;
+                    if (popup is not null && popup.ShouldConstrainToRootBounds) popup.ShouldConstrainToRootBounds = false;
                 }
                 catch { }
             }
@@ -3429,7 +3424,7 @@ public static partial class Motion
             {
                 if (_attached) return;
                 _attached = true;
-                ConstrainPopupHost();
+                PreferDesktopPopup();
                 _surface.Loaded += OnLoaded;
                 _surface.Unloaded += OnUnloaded;
                 if (_surface.IsLoaded) PlayOrDefer();
@@ -3460,16 +3455,12 @@ public static partial class Motion
                 RestorePopupLimits(_surface);
             }
 
-            /// <summary>
-            /// MenuFlyout / Flyout 的 Popup 默认同样托管为独立顶层弹窗宿主，模糊画刷无法跨宿主采样；
-            /// 约束进窗口 XAML 树后弹窗与主窗口共享同一视觉树，专属 AcrylicBrush 才能真正模糊背后内容。
-            /// </summary>
-            private void ConstrainPopupHost()
+            private void PreferDesktopPopup()
             {
                 try
                 {
                     var popup = FindOwningPopup(_surface);
-                    if (popup is not null && !popup.ShouldConstrainToRootBounds) popup.ShouldConstrainToRootBounds = true;
+                    if (popup is not null && popup.ShouldConstrainToRootBounds) popup.ShouldConstrainToRootBounds = false;
                 }
                 catch { }
             }
@@ -3522,7 +3513,7 @@ public static partial class Motion
                 _layoutRetries = 0;
                 StopWatchdog();
                 StopSizeWait();
-                ConstrainPopupHost();
+                PreferDesktopPopup();
                 // 先行分流材质（树内 Acrylic / 窗口化 DesktopAcrylicBackdrop / 纯色），
                 // 后续同一次打开内的定位与动画不再重复重写主题资源。
                 WindowMaterialPalette.ApplyPopupSurface(_surface, ResolveTrigger());

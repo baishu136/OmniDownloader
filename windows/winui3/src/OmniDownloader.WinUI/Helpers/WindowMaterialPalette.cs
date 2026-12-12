@@ -253,13 +253,6 @@ internal static class WindowMaterialPalette
             Brush("ComboBoxDropDownGlyphForegroundFocusedPressed", spec.ButtonForegroundPressed);
             Brush("ComboBoxDropDownGlyphForegroundDisabled", spec.ButtonForegroundDisabled);
 
-            ArgbColor? themeWallpaperTint = null;
-            if (kind is EffectiveBackdropKind.WallpaperMica or EffectiveBackdropKind.WallpaperMicaAlt)
-            {
-                var win10Color = DesktopWallpaperTintHelper.ResolveMicaSurfaceColor(themeDark, kind == EffectiveBackdropKind.WallpaperMicaAlt);
-                themeWallpaperTint = new ArgbColor(win10Color.A, win10Color.R, win10Color.G, win10Color.B);
-            }
-
             var popupBlurSpec = PopupBlurPolicy.Resolve(
                 kind,
                 dark: themeDark,
@@ -267,9 +260,7 @@ internal static class WindowMaterialPalette
                 highContrast: GlassEnvironment.HighContrast,
                 transparencyEnabled: GlassEnvironment.FallbackReason is null,
                 motionEnabled: Motion.Enabled && Motion.QualityLevel != MotionQualityLevel.Off,
-                adaptedSolidFallback: spec.PopupSurface,
-                unifiedSurface: Services.AppServices.Current.LocalState.Current.UnifiedBackdropSurface,
-                wallpaperTint: themeWallpaperTint);
+                adaptedSolidFallback: spec.PopupSurface);
             if (string.Equals(theme, activeThemeKey, StringComparison.Ordinal))
             {
                 palette.ActivePopupSpec = popupBlurSpec;
@@ -465,7 +456,6 @@ internal static class WindowMaterialPalette
                     brush.TintOpacity = material.TintOpacity;
                     brush.TintLuminosityOpacity = material.LuminosityOpacity;
                     brush.FallbackColor = ToUiColor(material.FallbackColor);
-                    brush.AlwaysUseFallback = false;
                     SetPopupBackdrop(popup, null);
                     Assign(binding.OwnedAcrylic);
                     break;

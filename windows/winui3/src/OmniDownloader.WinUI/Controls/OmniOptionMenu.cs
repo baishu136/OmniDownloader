@@ -46,7 +46,6 @@ internal sealed class OmniOptionMenu : ILivingMotionParticipant
 
     private readonly List<Button> _itemButtons = new();
     private Popup? _popup;
-    private Grid? _dismissScrim;
     private Border? _panel;
     private ScrollViewer? _scrollViewer;
     private StackPanel? _itemsHost;
@@ -139,15 +138,8 @@ internal sealed class OmniOptionMenu : ILivingMotionParticipant
             MotionProfile.MenuTriggerGap);
 
         _opensAbove = pos.OpensAbove;
-        Canvas.SetLeft(_panel, pos.Left);
-        Canvas.SetTop(_panel, pos.Top);
-
-        if (_dismissScrim is not null)
-        {
-            _dismissScrim.Width = rootSize.Width;
-            _dismissScrim.Height = rootSize.Height;
-        }
-
+        _popup.HorizontalOffset = pos.Left;
+        _popup.VerticalOffset = pos.Top;
         _popup.XamlRoot = _xamlRoot;
         _popup.RequestedTheme = anchor.ActualTheme;
         State = OptionMenuState.Opening;
@@ -215,25 +207,16 @@ internal sealed class OmniOptionMenu : ILivingMotionParticipant
             Child = _scrollViewer
         };
 
-        var canvas = new Canvas();
-        canvas.Children.Add(_panel);
-
-        _dismissScrim = new Grid
-        {
-            Background = TransparentBrush,
-            IsHitTestVisible = true
-        };
-        _dismissScrim.PointerPressed += OnScrimPointerPressed;
-        _dismissScrim.Children.Add(canvas);
-        _dismissScrim.KeyDown += OnMenuKeyDown;
-
+        // Only the panel belongs to the frosted host. A root-sized scrim
+        // would apply the system backdrop to the entire workspace.
+        _panel.KeyDown += OnMenuKeyDown;
         _popup = new Popup
         {
-            IsLightDismissEnabled = false,
-            // 约束进窗口 XAML 树，锚定菜单底下的局部高斯模糊才能真采样主窗口内容
-            ShouldConstrainToRootBounds = true,
-            Child = _dismissScrim
+            IsLightDismissEnabled = true,
+            ShouldConstrainToRootBounds = false,
+            Child = _panel
         };
+        _popup.Closed += OnPopupClosed;
     }
 
     private Button CreateMenuItemButton(
@@ -471,20 +454,16 @@ internal sealed class OmniOptionMenu : ILivingMotionParticipant
         }
 
         DisposeExpressions();
-        if (_dismissScrim is not null)
-        {
-            _dismissScrim.PointerPressed -= OnScrimPointerPressed;
-            _dismissScrim.KeyDown -= OnMenuKeyDown;
-        }
+        if (_panel is not null) _panel.KeyDown -= OnMenuKeyDown;
         if (_popup is not null)
         {
+            _popup.Closed -= OnPopupClosed;
             try { _popup.IsOpen = false; _popup.Child = null; } catch { }
             _popup = null;
         }
         _panel = null;
         _scrollViewer = null;
         _itemsHost = null;
-        _dismissScrim = null;
         _itemButtons.Clear();
         State = OptionMenuState.Closed;
     }
@@ -614,15 +593,9 @@ internal sealed class OmniOptionMenu : ILivingMotionParticipant
         _propSet?.Dispose(); _propSet = null;
     }
 
-    private void OnScrimPointerPressed(object sender, PointerRoutedEventArgs e)
+    private void OnPopupClosed(object? sender, object args)
     {
-        if (_panel is null) { BeginClose(null, false); return; }
-        var pt = e.GetCurrentPoint(_panel).Position;
-        if (pt.X < 0 || pt.Y < 0 || pt.X > _panelW || pt.Y > _panelH)
-        {
-            e.Handled = true;
-            BeginClose(null, false);
-        }
+        if (ReferenceEquals(sender, _popup)) FinishClose();
     }
 
     private void OnMenuKeyDown(object sender, KeyRoutedEventArgs e)

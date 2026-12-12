@@ -68,6 +68,8 @@ internal sealed partial class PlaybackView : UserControl, IDisposable
     {
         this.services = services; this.items = items; index = start;
         audio = OmniDomainLogic.ResolveMediaViewKind(items[index]) == MediaViewKind.Audio;
+        NativeShellHelper.ConfigureFlyout(playlist);
+        NativeShellHelper.ConfigureFlyout(tracks);
         Content = root;
         root.Background = (Brush)Application.Current.Resources["ApplicationPageBackgroundThemeBrush"];
         var export = Btn(new SemanticExportIcon(), Popout);
