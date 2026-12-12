@@ -437,6 +437,85 @@ internal static class P2P3VerifyProbe
                 w.CloseWorkspace();
                 checks["workspace-restored"] = navigation.IsHitTestVisible &&
                     workspaceHost.Content is null && workspaceHost.Visibility == Visibility.Collapsed;
+                if (Environment.GetEnvironmentVariable("OMNI_MEDIA_FIXTURES") is { Length: > 0 } folder)
+                {
+                    var services = AppServices.Current;
+                    var state = services.LocalState.Current;
+                    var mini = (ContentControl)root.FindName("MiniPlayback");
+                    bool Covers(FrameworkElement view) =>
+                        ReferenceEquals(view, workspaceHost.Content) && view.IsLoaded &&
+                        Math.Abs(view.ActualWidth - navigation.ActualWidth) < 2 &&
+                        !navigation.IsHitTestVisible && titleBar.Visibility == Visibility.Visible;
+                    var entries = new[] { "still.webp", "motion.gif" }.Select(name =>
+                        new Controls.NativeImageEntry { Title = name, LocalFilePath = Path.Combine(folder, name) }).ToArray();
+                    var gallery = new Controls.NativeImageGalleryView(services, "QA", entries);
+                    services.ShowWorkspace(gallery);
+                    await Task.Delay(650);
+                    checks["image-covers-navigation"] = Covers(gallery);
+                    var picture = (Image)gallery.FindName("Picture");
+                    var firstImage = picture.Source;
+                    typeof(Controls.NativeImageGalleryView).GetMethod("Next_Click", Flags)!
+                        .Invoke(gallery, new object[] { gallery, new RoutedEventArgs() });
+                    await Task.Delay(550);
+                    checks["image-paging"] = firstImage is not null && picture.Source is not null &&
+                        picture.Source != firstImage && ((TextBlock)gallery.FindName("CounterText")).Text == "2/2";
+                    foreach (var (language, theme, pure) in new[] { ("en", "light", false),
+                        ("ja", "dark", true), ("zh-TW", "dark", false), ("zh-CN", "light", false) })
+                    {
+                        services.Loc.SetLanguage(language);
+                        state.Theme = theme;
+                        state.UsePureBlackDarkMode = pure;
+                        typeof(MainWindow).GetMethod("ApplyCurrentTheme", Flags)!.Invoke(w, null);
+                        await Task.Delay(220);
+                        var copy = (Button)gallery.FindName("GalleryCopy");
+                        checks["image-theme-" + language] = Covers(gallery) &&
+                            gallery.ActualTheme == (theme == "dark" ? ElementTheme.Dark : ElementTheme.Light) &&
+                            ToolTipService.GetToolTip(copy)?.ToString() == services.Loc.T("复制图片");
+                    }
+                    w.CloseWorkspace();
+                    checks["image-released"] = picture.Source is null;
+                    foreach (var name in new[] { "silent.flac", "clip.mp4" })
+                    {
+                        var file = new Core.Models.DownloadTask { Id = name, Title = name, LocalFilePath = Path.Combine(folder, name) };
+                        Controls.PlaybackView.Open(services, new[] { file }, 0);
+                        await Task.Delay(750);
+                        var player = workspaceHost.Content as Controls.PlaybackView
+                            ?? throw new InvalidOperationException("Playback workspace did not open");
+                        checks[name + "-covers-navigation"] = Covers(player);
+                        w.CloseWorkspace();
+                        if (name == "silent.flac")
+                        {
+                            checks["audio-mini"] = mini.Content is not null && navigation.IsHitTestVisible;
+                            typeof(Controls.PlaybackView).GetMethod("Return", Flags)!
+                                .Invoke(player, new object[] { player, new RoutedEventArgs() });
+                            await Task.Delay(300);
+                            checks["audio-return"] = Covers(player) && mini.Content is null;
+                            w.CloseWorkspace();
+                        }
+                        else
+                        {
+                            var pending = new List<Task> { player.Released };
+                            for (int n = 0; n < 3; ++n)
+                            {
+                                Controls.PlaybackView.Open(services, new[] { file }, 0);
+                                if (workspaceHost.Content is Controls.PlaybackView pendingView)
+                                    pending.Add(pendingView.Released);
+                                await Task.Delay(45);
+                                w.CloseWorkspace();
+                            }
+                            await Task.WhenAll(pending).WaitAsync(TimeSpan.FromSeconds(8));
+                            checks["video-release"] = pending.Count == 4 && pending.All(task => task.IsCompletedSuccessfully);
+                        }
+                    }
+                    var login = new Controls.WorkspaceLoginPanel("哔哩哔哩");
+                    services.ShowWorkspace(login);
+                    await Task.Delay(1800);
+                    checks["login-covers-navigation"] = Covers(login) &&
+                        FindDescendant<WebView2>(login, _ => true) is { ActualWidth: > 0 };
+                    w.CloseWorkspace();
+                    checks["login-released"] = login.Content is null && navigation.IsHitTestVisible;
+                }
+
             }
             catch (Exception ex)
             {

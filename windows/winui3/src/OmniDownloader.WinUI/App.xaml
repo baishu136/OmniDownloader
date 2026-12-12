@@ -166,6 +166,25 @@
             <CornerRadius x:Key="OmniInnerCardCornerRadius">6</CornerRadius>
             <CornerRadius x:Key="OmniControlCornerRadius">6</CornerRadius>
             <CornerRadius x:Key="OmniOverlayCornerRadius">8</CornerRadius>
+            <Style x:Key="MediaGlassPlate" TargetType="Border">
+                <Setter Property="CornerRadius" Value="11" />
+                <Setter Property="BorderThickness" Value="1" />
+                <Setter Property="BorderBrush" Value="{ThemeResource OmniCardBorderBrush}" />
+                <Setter Property="Background">
+                    <Setter.Value>
+                        <AcrylicBrush TintColor="{ThemeResource SystemAltHighColor}" TintOpacity="0.66"
+                                      FallbackColor="{ThemeResource SystemAltHighColor}" />
+                    </Setter.Value>
+                </Setter>
+            </Style>
+            <Style x:Key="MediaDetailsPlate" TargetType="Border" BasedOn="{StaticResource MediaGlassPlate}">
+                <Setter Property="Padding" Value="14,10" />
+                <Setter Property="Margin" Value="16,16,112,12" />
+                <Setter Property="MaxWidth" Value="360" />
+                <Setter Property="HorizontalAlignment" Value="Left" />
+                <Setter Property="VerticalAlignment" Value="Top" />
+                <Setter Property="IsHitTestVisible" Value="False" />
+            </Style>
             <CornerRadius x:Key="OmniMenuContainerCornerRadius">10</CornerRadius>
             <CornerRadius x:Key="OmniMenuItemCornerRadius">6</CornerRadius>
             <CornerRadius x:Key="OmniTagCornerRadius">4</CornerRadius>

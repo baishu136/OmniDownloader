@@ -1,3 +1,4 @@
+using Microsoft.UI.Xaml.Hosting;
 using System.Runtime.InteropServices;
 using Microsoft.UI.Dispatching;
 using Microsoft.UI.Windowing;
@@ -100,7 +101,58 @@ internal sealed partial class PlaybackView
         fullIcon!.IsFullscreen = previous != null;
         if (!disposed) Focus(FocusState.Programmatic);
     }
-    void BuildVideo(StackPanel top, Button toggle, Button prev, Button next, Button options, Slider volume, Button repeat)
+    private MpvEngine.VideoInfo? videoInfo;
+    private readonly TextBlock infoText = new() { TextWrapping = TextWrapping.Wrap, FontSize = 13 };
+    private bool showingInfo;
+
+    void MetadataChanged(MpvEngine.VideoInfo info)
+    {
+        if (disposed) return;
+        videoInfo = info;
+        UpdateDetails();
+    }
+
+    void VideoLanguageChanged(object? sender, string language) => UpdateDetails();
+
+    void UpdateDetails()
+    {
+        if (!showingInfo || disposed) return;
+        var item = items[index];
+        var m = videoInfo;
+        static double Number(string? text) => double.TryParse(text, System.Globalization.NumberStyles.Float,
+            System.Globalization.CultureInfo.InvariantCulture, out var value) && double.IsFinite(value) && value > 0 ? value : 0;
+        static string Known(string? text) => string.IsNullOrWhiteSpace(text) ? "—" : text;
+        string Line(string key, string? value) => $"{services.Loc.T(key)}   {Known(value)}";
+        var seconds = Number(m?.Duration);
+        var bytes = Number(m?.Bytes);
+        var fps = Number(m?.Fps);
+        var rate = Number(m?.Bitrate);
+        if (rate == 0 && seconds > 0) rate = bytes * 8 / seconds;
+        infoText.Text = string.Join("\n",
+            Line("分辨率", m is { Width.Length: > 0, Height.Length: > 0 } ? $"{m.Width} × {m.Height}" : null),
+            Line("帧率", fps > 0 ? $"{fps:0.##} fps" : null),
+            Line("视频编码", m?.Video), Line("音频编码", m?.Audio),
+            Line("码率", rate > 0 ? $"{rate / 1000:N0} kb/s" : null),
+            Line("时长", seconds > 0 ? Time(seconds) : null),
+            Line("文件大小", bytes > 0 ? $"{bytes / 1048576:N2} MiB" : item.FileSizeText));
+    }
+
+    static Border Plate(UIElement child, string style = "MediaGlassPlate") =>
+        new() { Style = (Style)Application.Current.Resources[style], Child = child };
+
+    static Border VideoButton(Microsoft.UI.Xaml.Controls.Primitives.ButtonBase button, string id, string key)
+    {
+        Identify(button, id);
+        Localized.SetToolTip(button, key);
+        Localized.SetName(button, key);
+        button.Width = button.Height = 38;
+        button.MinWidth = 0;
+        button.Padding = new Thickness(2);
+        button.CornerRadius = new CornerRadius(10);
+        return Plate(button);
+    }
+
+    void BuildVideo(Button close, Button toggle, Slider volume)
     {
         IsTabStop = true;
         root.Background = new SolidColorBrush(Microsoft.UI.Colors.Black);
@@ -110,96 +162,173 @@ internal sealed partial class PlaybackView
         surface.CompositionScaleChanged += (_, _) => ResizeVideo();
         surface.DoubleTapped += (_, _) => Fullscreen();
         surface.Tapped += (_, _) => Focus(FocusState.Pointer);
-        title.MaxWidth = 320; title.VerticalAlignment = VerticalAlignment.Center;
-        top.Children.Insert(0, title);
-        top.Background = Glass(); top.CornerRadius = new CornerRadius(12); top.Padding = new Thickness(10, 4, 4, 4);
-        fullIcon = new SemanticFullscreenIcon();
-        var full = Btn(fullIcon, Fullscreen); Identify(full, "MediaFullscreen");
-        bool fill = false;
-        var fit = Btn(new SemanticZoomIcon(), () => { fill = !fill; engine.Set("panscan", fill ? 1 : 0); });
-        var captions = Btn(new SemanticMoreIcon(), () => { }); captions.Flyout = tracks;
+        surface.ContextFlyout = tracks;
         engine.Tracks += SetTracks;
-        options.CornerRadius = new CornerRadius(16);
+        engine.Metadata += MetadataChanged;
+        services.Loc.LanguageChanged += VideoLanguageChanged;
+
+        fullIcon = new SemanticFullscreenIcon();
+        var top = Row(VideoButton(Btn(fullIcon, Fullscreen), "MediaFullscreen", "切换全屏"),
+            VideoButton(close, "MediaClose", "关闭"));
+        top.HorizontalAlignment = HorizontalAlignment.Right;
+        top.VerticalAlignment = VerticalAlignment.Top;
+        top.Margin = new Thickness(16);
+        root.Children.Add(top);
+
+        var lines = new StackPanel { Spacing = 6 };
+        lines.Children.Add(title);
+        lines.Children.Add(infoText);
+        var details = Plate(lines, "MediaDetailsPlate");
+        details.Visibility = Visibility.Collapsed;
+        Identify(details, "MediaDetailsHud");
+        root.Children.Add(details);
+        var info = new Microsoft.UI.Xaml.Controls.Primitives.ToggleButton { Content = new SemanticDetailsIcon() };
+        info.Click += (_, _) =>
+        {
+            showingInfo = info.IsChecked == true;
+            if (showingInfo) { UpdateDetails(); engine.RequestMetadata(); }
+            Motion.SetVisible(details, showingInfo, MotionProfile.Transient, -4);
+        };
+
         var sound = Btn(new SemanticVolumeIcon(), () => { });
-        sound.Flyout = new Flyout { Content = volume };
-        sound.PointerEntered += (_, _) => sound.Flyout.ShowAt(sound);
-        var actions = new Grid();
-        var left = Row(toggle, prev, next, clock); left.HorizontalAlignment = HorizontalAlignment.Left;
-        var right = Row(options, sound, captions, repeat, fit, full); right.HorizontalAlignment = HorizontalAlignment.Right;
-        actions.Children.Add(left); actions.Children.Add(right);
-        actions.SizeChanged += (_, e) => clock.Visibility = e.NewSize.Width < 530 ? Visibility.Collapsed : Visibility.Visible;
-        var content = new StackPanel();
-        content.Children.Add(seek); content.Children.Add(actions);
-        var island = new Border
+        Identify(volume, "MediaVolumeSlider");
+        Localized.SetName(volume, "音量");
+        var volumeFlyout = new Flyout { Content = volume };
+        NativeShellHelper.ConfigureFlyout(volumeFlyout);
+        sound.Flyout = volumeFlyout;
+        var speed = Btn("1×", () => { });
+        speed.FontSize = 12;
+        var rates = new MenuFlyout();
+        NativeShellHelper.ConfigureFlyout(rates);
+        foreach (var rate in new[] { .5, .75, 1, 1.25, 1.5, 2 })
         {
-            Background = Glass(),
-            MaxWidth = 640,
-            CornerRadius = new CornerRadius(14),
-            Padding = new Thickness(12, 0, 12, 8),
-            Margin = new Thickness(12, 0, 12, 16),
-            VerticalAlignment = VerticalAlignment.Bottom,
-            Child = content
-        };
-        root.Children.Add(island);
-        var preview = new TextBlock { FontFamily = clock.FontFamily };
-        var bubble = new Border
-        {
-            Child = preview,
-            Background = Glass(),
-            Padding = new Thickness(10, 4, 10, 4),
-            CornerRadius = new CornerRadius(14),
-            HorizontalAlignment = HorizontalAlignment.Left,
-            VerticalAlignment = VerticalAlignment.Bottom,
-            Margin = new Thickness(0, 0, 0, 100),
-            IsHitTestVisible = false,
-            Visibility = Visibility.Collapsed
-        };
-        root.Children.Add(bubble);
-        void TrackHeight(double height)
-        {
-            if (VisualTreeHelper.GetChildrenCount(seek) > 0 && VisualTreeHelper.GetChild(seek, 0) is FrameworkElement template)
-                foreach (var name in new[] { "HorizontalTrackRect", "HorizontalDecreaseRect" })
-                    if (template.FindName(name) is FrameworkElement line) line.Height = height;
+            var option = new ToggleMenuFlyoutItem { Text = $"{rate:0.##}×", IsChecked = rate == 1 };
+            option.Click += (_, _) =>
+            {
+                foreach (var candidate in rates.Items.OfType<ToggleMenuFlyoutItem>())
+                    candidate.IsChecked = candidate == option;
+                engine.Set("speed", rate);
+                speed.Content = option.Text;
+                speed.FontWeight = rate == 1 ? Microsoft.UI.Text.FontWeights.Normal : Microsoft.UI.Text.FontWeights.Bold;
+            };
+            rates.Items.Add(option);
         }
-        seek.Loaded += (_, _) => TrackHeight(3);
-        seek.PointerEntered += (_, _) => { TrackHeight(6); Motion.SetVisible(bubble, true); };
-        seek.PointerExited += (_, _) => { TrackHeight(3); Motion.SetVisible(bubble, false); };
+        speed.Flyout = rates;
+        var buttons = Row(VideoButton(sound, "MediaVolume", "音量"),
+            VideoButton(info, "MediaDetails", "显示视频详细信息"),
+            VideoButton(speed, "MediaSpeed", "播放速度"),
+            VideoButton(toggle, "MediaToggle", "播放/暂停"));
+        var bottom = new Grid { ColumnSpacing = 12, Margin = new Thickness(16), VerticalAlignment = VerticalAlignment.Bottom };
+        bottom.ColumnDefinitions.Add(new() { Width = new GridLength(1, GridUnitType.Star) });
+        bottom.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
+        bottom.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
+        seek.VerticalAlignment = VerticalAlignment.Center;
+        Identify(seek, "MediaSeek");
+        Localized.SetName(seek, "播放进度");
+        var clockPlate = Plate(clock);
+        clockPlate.Padding = new Thickness(8, 3, 8, 3);
+        clockPlate.VerticalAlignment = VerticalAlignment.Center;
+        Grid.SetColumn(clockPlate, 1);
+        Grid.SetColumn(buttons, 2);
+        bottom.Children.Add(seek);
+        bottom.Children.Add(clockPlate);
+        bottom.Children.Add(buttons);
+        bottom.SizeChanged += (_, e) => clockPlate.Visibility = e.NewSize.Width < 455 ? Visibility.Collapsed : Visibility.Visible;
+        root.Children.Add(bottom);
+
+        var preview = new TextBlock { FontFamily = clock.FontFamily };
+        var bubble = Plate(preview);
+        bubble.Padding = new Thickness(10, 4, 10, 4);
+        bubble.HorizontalAlignment = HorizontalAlignment.Left;
+        bubble.VerticalAlignment = VerticalAlignment.Bottom;
+        bubble.Margin = new Thickness(0, 0, 0, 64);
+        bubble.IsHitTestVisible = false;
+        bubble.Visibility = Visibility.Collapsed;
+        root.Children.Add(bubble);
+        ElementCompositionPreview.SetIsTranslationEnabled(bubble, true);
+        var rail = new List<FrameworkElement>();
+        seek.Loaded += (_, _) =>
+        {
+            rail.Clear();
+            if (VisualTreeHelper.GetChildrenCount(seek) == 0 ||
+                VisualTreeHelper.GetChild(seek, 0) is not FrameworkElement template) return;
+            foreach (var name in new[] { "HorizontalTrackRect", "HorizontalDecreaseRect" })
+                if (template.FindName(name) is FrameworkElement line)
+                {
+                    line.Height = 3;
+                    rail.Add(line);
+                }
+        };
+        void HoverTrack(bool over)
+        {
+            Motion.SetVisible(bubble, over);
+            foreach (var line in rail)
+            {
+                var visual = ElementCompositionPreview.GetElementVisual(line);
+                visual.CenterPoint = new(0, 1.5f, 0);
+                var scale = new System.Numerics.Vector3(1, over ? 2 : 1, 1);
+                if (!Motion.Enabled) { visual.Scale = scale; continue; }
+                using var animation = visual.Compositor.CreateVector3KeyFrameAnimation();
+                animation.InsertExpressionKeyFrame(0, "this.StartingValue");
+                animation.InsertKeyFrame(1, scale);
+                animation.Duration = TimeSpan.FromMilliseconds(125);
+                visual.StartAnimation("Scale", animation);
+            }
+        }
+        seek.PointerEntered += (_, _) => HoverTrack(true);
+        seek.PointerExited += (_, _) => HoverTrack(false);
         seek.PointerMoved += (_, e) =>
         {
             preview.Text = Time(duration * Math.Clamp(e.GetCurrentPoint(seek).Position.X / Math.Max(1, seek.ActualWidth), 0, 1));
-            bubble.Margin = new Thickness(Math.Clamp(e.GetCurrentPoint(root).Position.X - 32, 0, Math.Max(0, ActualWidth - 72)), 0, 0, 100);
+            var x = Math.Clamp(e.GetCurrentPoint(root).Position.X - 32, 0, Math.Max(0, ActualWidth - 80));
+            ElementCompositionPreview.GetElementVisual(bubble).Properties.InsertVector3("Translation", new((float)x, 0, 0));
         };
-        bool hover = false, visible = true;
-        idle = DispatcherQueue.CreateTimer(); idle.Interval = TimeSpan.FromSeconds(2.2); idle.IsRepeating = false;
+
+        bool hover = false, visible = true, menuOpen = false;
+        idle = DispatcherQueue.CreateTimer();
+        idle.Interval = TimeSpan.FromSeconds(2.2);
+        idle.IsRepeating = false;
         void Show(bool value)
         {
-            if (disposed) return;
+            if (disposed || idle is null) return;
             if (value) { idle.Stop(); idle.Start(); }
             if (value == visible) return;
+            if (!value && XamlRoot is not null &&
+                Microsoft.UI.Xaml.Input.FocusManager.GetFocusedElement(XamlRoot) is Control focused &&
+                focused != this && focused.FocusState == FocusState.Keyboard) return;
             visible = value;
-            Motion.SetVisible(island, value, MotionProfile.Transient, 8);
+            Motion.SetVisible(bottom, value, MotionProfile.Transient, 4);
             Motion.SetVisible(top, value, MotionProfile.Transient, -4);
         }
-        idle.Tick += (_, _) => { if (!hover) Show(false); };
-        foreach (var area in new FrameworkElement[] { top, island })
+        idle.Tick += (_, _) => { if (!hover && !menuOpen) Show(false); };
+        foreach (var area in new FrameworkElement[] { top, bottom })
         {
             area.PointerEntered += (_, _) => { hover = true; Show(true); };
             area.PointerExited += (_, _) => { hover = false; Show(true); };
         }
-        root.PointerMoved += (_, _) => Show(true);
+        foreach (var menu in new Microsoft.UI.Xaml.Controls.Primitives.FlyoutBase[] { volumeFlyout, rates, tracks })
+        {
+            menu.Opened += (_, _) => menuOpen = true;
+            menu.Closed += (_, _) => { menuOpen = false; Show(true); };
+        }
+        root.PointerWheelChanged += (_, e) =>
+        {
+            var delta = e.GetCurrentPoint(root).Properties.MouseWheelDelta;
+            volume.Value = Math.Clamp(volume.Value + Math.Sign(delta) * 5, 0, 150);
+            e.Handled = true;
+            Show(true);
+        };
+        root.AddHandler(PointerMovedEvent,
+            new Microsoft.UI.Xaml.Input.PointerEventHandler((_, _) => Show(true)), true);
         idle.Start();
         var label = new TextBlock { FontFamily = clock.FontFamily };
-        var hud = new Border
-        {
-            Child = label,
-            Background = Glass(),
-            CornerRadius = new CornerRadius(18),
-            Padding = new Thickness(16, 8, 16, 8),
-            HorizontalAlignment = HorizontalAlignment.Center,
-            VerticalAlignment = VerticalAlignment.Top,
-            Margin = new Thickness(0, 62, 0, 0),
-            Visibility = Visibility.Collapsed
-        };
+        var hud = Plate(label);
+        hud.Padding = new Thickness(16, 8, 16, 8);
+        hud.HorizontalAlignment = HorizontalAlignment.Center;
+        hud.VerticalAlignment = VerticalAlignment.Top;
+        hud.Margin = new Thickness(0, 62, 0, 0);
+        hud.IsHitTestVisible = false;
+        hud.Visibility = Visibility.Collapsed;
         root.Children.Add(hud);
         hudTimer = DispatcherQueue.CreateTimer(); hudTimer.Interval = TimeSpan.FromSeconds(1); hudTimer.IsRepeating = false;
         hudTimer.Tick += (_, _) => Motion.SetVisible(hud, false);
@@ -224,19 +353,22 @@ internal sealed partial class PlaybackView
             if (e.Key == VirtualKey.F) return;
             Motion.SetVisible(hud, true); hudTimer.Stop(); hudTimer.Start();
         };
-        AcrylicBrush Glass()
-        {
-            var brush = new AcrylicBrush { TintOpacity = .72 };
-            void Update(FrameworkElement sender, object args)
-            {
-                brush.TintColor = brush.FallbackColor = ActualTheme == ElementTheme.Light ? Microsoft.UI.Colors.White : Microsoft.UI.Colors.Black;
-            }
-            ActualThemeChanged += Update;
-            Update(this, EventArgs.Empty);
-            return brush;
-        }
     }
 }
+
+public sealed class SemanticDetailsIcon : SemanticIconBase
+{
+    protected override void OnSettleImmediate() { }
+    public SemanticDetailsIcon()
+    {
+        var circle = Enumerable.Range(0, 32).Select(i =>
+            (8 + 6.3 * Math.Cos(i * Math.PI / 16), 8 + 6.3 * Math.Sin(i * Math.PI / 16))).ToArray();
+        IconCanvas.Children.Add(CreateStrokePath(MakeGeometry(MakePolyline(true, false, circle),
+            MakePolyline(false, false, (8, 7.3), (8, 11.3)),
+            MakePolyline(false, false, (8, 4.7), (8, 5.0))), strokeThickness: 1.35));
+    }
+}
+
 internal sealed class SemanticVolumeIcon : SemanticIconBase
 {
     protected override void OnSettleImmediate() { }

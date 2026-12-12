@@ -23,6 +23,8 @@ public sealed class ImageDecodePipeline : IDisposable
     public BitmapSource? Source { get; private set; }
     public int Width => Source?.PixelWidth ?? 0;
     public int Height => Source?.PixelHeight ?? 0;
+    public bool HasAlpha { get; private set; }
+    public string Format { get; private set; } = "—";
     public long ByteLength { get; private set; }
 
     static ImageDecodePipeline()
@@ -52,6 +54,9 @@ public sealed class ImageDecodePipeline : IDisposable
                 await stream.WriteAsync(bytes.AsBuffer()).AsTask(ct);
                 stream.Seek(0);
                 var info = await Windows.Graphics.Imaging.BitmapDecoder.CreateAsync(stream).AsTask(ct);
+                var codec = info.DecoderInformation;
+                Format = codec.FileExtensions.FirstOrDefault()?.TrimStart('.').ToUpperInvariant() ?? "—";
+                HasAlpha = info.BitmapAlphaMode != Windows.Graphics.Imaging.BitmapAlphaMode.Ignore;
                 var scale = Math.Min(1.0, Math.Min(8192.0 / Math.Max(info.PixelWidth, info.PixelHeight),
                     Math.Sqrt(16_000_000.0 / ((double)info.PixelWidth * info.PixelHeight))));
                 if (decodeWidth > 0) scale = Math.Min(scale, (double)decodeWidth / info.PixelWidth);
@@ -95,6 +100,8 @@ public sealed class ImageDecodePipeline : IDisposable
             }, ct);
             ct.ThrowIfCancellationRequested();
             _frames = frames; frames = null;
+            HasAlpha = _frames[0].HasAlpha;
+            Format = apng ? "APNG" : _frames[0].Format.ToString().ToUpperInvariant();
             _delays = _frames.Select(f => Math.Max(20, (int)(f.AnimationDelay * 1000 / Math.Max(1U, f.AnimationTicksPerSecond)))).ToArray();
             _bitmap = new WriteableBitmap((int)_frames[0].Width, (int)_frames[0].Height);
             await UpdateFrameAsync(0, ct);

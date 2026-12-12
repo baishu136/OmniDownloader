@@ -27,6 +27,8 @@ internal sealed partial class PlaybackView : UserControl, IDisposable
     readonly MenuFlyout playlist = new();
     readonly MenuFlyout tracks = new();
     Window? popup;
+    Border? miniBar;
+    internal Task Released => engine.Completion;
     int index;
     bool paused, updating, loop, disposed;
     double position, duration;
@@ -72,27 +74,29 @@ internal sealed partial class PlaybackView : UserControl, IDisposable
         NativeShellHelper.ConfigureFlyout(tracks);
         Content = root;
         root.Background = (Brush)Application.Current.Resources["ApplicationPageBackgroundThemeBrush"];
-        var export = Btn(new SemanticExportIcon(), Popout);
         var close = Btn(new SemanticInlineInputActionIcon { HasInput = true }, Close);
-        Identify(export, "MediaPopout"); Identify(close, "MediaClose");
-        var top = Row(export, close);
-        top.HorizontalAlignment = HorizontalAlignment.Right; top.VerticalAlignment = VerticalAlignment.Top; top.Margin = new Thickness(8);
-        for (int i = 0; i < items.Count; i++) { int n = i; Menu(playlist, items[i].Title, () => Load(n)); }
-        playlist.Placement = Microsoft.UI.Xaml.Controls.Primitives.FlyoutPlacementMode.Top;
-        var list = Btn(new SemanticMoreIcon(), () => { }); list.Flyout = playlist;
         var volume = new Slider { Minimum = 0, Maximum = 150, Value = 100, Width = 150 };
-        var speed = new Slider { Minimum = .25, Maximum = 3, StepFrequency = .25, Value = 1, Width = 150 };
-        var options = Btn("1×", () => { });
-        var panel = new StackPanel(); if (audio) panel.Children.Add(volume); panel.Children.Add(speed);
-        options.Flyout = new Flyout { Content = panel };
         var toggle = Btn(play, Toggle); toggle.Width = toggle.Height = 44; toggle.CornerRadius = new CornerRadius(22);
-        var repeat = Btn(new SemanticRefreshIcon(), () => { loop = !loop; Repeat(); });
-        var prev = Btn(new SemanticSkipTrackIcon { IsNext = false }, () => Step(-1));
-        var next = Btn(new SemanticSkipTrackIcon(), () => Step(1));
-        Identify(toggle, "MediaToggle"); Identify(next, "MediaNext"); Identify(prev, "MediaPrevious");
+        Identify(toggle, "MediaToggle");
         engine = new MpvEngine(DispatcherQueue, audio);
         if (audio)
         {
+            var export = Btn(new SemanticExportIcon(), Popout);
+            Identify(export, "MediaPopout"); Identify(close, "MediaClose");
+            var top = Row(export, close);
+            top.HorizontalAlignment = HorizontalAlignment.Right; top.VerticalAlignment = VerticalAlignment.Top; top.Margin = new Thickness(8);
+            for (int i = 0; i < items.Count; i++) { int n = i; Menu(playlist, items[i].Title, () => Load(n)); }
+            playlist.Placement = Microsoft.UI.Xaml.Controls.Primitives.FlyoutPlacementMode.Top;
+            var list = Btn(new SemanticMoreIcon(), () => { }); list.Flyout = playlist;
+            var speed = new Slider { Minimum = .25, Maximum = 3, StepFrequency = .25, Value = 1, Width = 150 };
+            var options = Btn("1×", () => { });
+            var panel = new StackPanel(); panel.Children.Add(volume); panel.Children.Add(speed);
+            options.Flyout = new Flyout { Content = panel };
+            var repeat = Btn(new SemanticRefreshIcon(), () => { loop = !loop; Repeat(); });
+            var prev = Btn(new SemanticSkipTrackIcon { IsNext = false }, () => Step(-1));
+            var next = Btn(new SemanticSkipTrackIcon(), () => Step(1));
+            Identify(next, "MediaNext"); Identify(prev, "MediaPrevious");
+            speed.ValueChanged += (_, e) => { engine.Set("speed", e.NewValue); options.Content = $"{e.NewValue:0.##}×"; };
             var card = new StackPanel { Width = 332, Spacing = 8, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
             var art = new Grid { Width = 200, Height = 200, CornerRadius = new CornerRadius(22), Background = (Brush)Application.Current.Resources["CardBackgroundFillColorDefaultBrush"] };
             art.Children.Add(new SemanticMusicNoteIcon { IconSize = 56, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center }); art.Children.Add(cover);
@@ -100,13 +104,12 @@ internal sealed partial class PlaybackView : UserControl, IDisposable
             foreach (var control in new UIElement[] { art, title, artist, seek, clock, Row(repeat, prev, toggle, next, options), list }) card.Children.Add(control);
             list.HorizontalAlignment = HorizontalAlignment.Right;
             root.Children.Add(new Viewbox { Child = card, StretchDirection = StretchDirection.DownOnly, Margin = new Thickness(12, 48, 12, 8) });
+            root.Children.Add(top);
         }
-        else BuildVideo(top, toggle, prev, next, options, volume, repeat);
-        root.Children.Add(top);
+        else BuildVideo(close, toggle, volume);
         engine.Changed += Changed;
         seek.ValueChanged += (_, e) => { if (!updating) engine.Set("time-pos", e.NewValue); };
         volume.ValueChanged += (_, e) => engine.Set("volume", e.NewValue);
-        speed.ValueChanged += (_, e) => { engine.Set("speed", e.NewValue); options.Content = $"{e.NewValue:0.##}×"; };
         Loaded += FirstLoad;
     }
     void FirstLoad(object sender, RoutedEventArgs args) { Loaded -= FirstLoad; if (audio) Load(index); else StartVideo(); }
@@ -121,8 +124,10 @@ internal sealed partial class PlaybackView : UserControl, IDisposable
             index = n;
             if (!audio && videoHost == 0) return;
             var item = items[n];
+            videoInfo = null;
             title.Text = item.Title; artist.Text = item.Author; miniTitle.Content = item.Title;
             cover.Source = null; position = duration = 0;
+            if (!audio) UpdateDetails();
             engine.Command("loadfile", File.Exists(item.LocalFilePath) ? item.LocalFilePath! : services.ApiClient.BuildAbsoluteUrl($"/api/tasks/{Uri.EscapeDataString(item.Id)}/view"), "replace");
             engine.Command("set", "pause", "no");
             if (audio)
@@ -153,18 +158,14 @@ internal sealed partial class PlaybackView : UserControl, IDisposable
     }
     internal FrameworkElement Mini()
     {
+        if (miniBar is not null) return miniBar;
         var row = Row(miniTitle, Btn(miniPlay, Toggle), Btn(new SemanticSkipTrackIcon(), () => Step(1)), Btn(new SemanticInlineInputActionIcon { HasInput = true }, Close));
         miniTitle.Click += Return;
-        return new Border { Child = row, CornerRadius = new CornerRadius(16), Padding = new Thickness(8), Background = (Brush)Application.Current.Resources["ApplicationPageBackgroundThemeBrush"] };
+        return miniBar = new Border { Child = row, CornerRadius = new CornerRadius(16), Padding = new Thickness(8), Background = (Brush)Application.Current.Resources["ApplicationPageBackgroundThemeBrush"] };
     }
     void Return(object sender, RoutedEventArgs args)
     {
-        miniTitle.Click -= Return;
-        if (miniTitle.Parent is StackPanel row)
-        {
-            if (row.Children[1] is Button button) button.Content = null;
-            row.Children.Clear();
-        }
+        if (disposed) return;
         services.SetMiniPlayback(null); services.ShowWorkspace(this);
     }
     void Popout()
@@ -200,13 +201,17 @@ internal sealed partial class PlaybackView : UserControl, IDisposable
     {
         if (disposed) return;
         disposed = true;
+        Loaded -= FirstLoad;
+        miniTitle.Click -= Return;
+        miniBar = null;
         services.MainVm.ThemeAppearanceChanged -= ThemeChanged;
         idle?.Stop(); hudTimer?.Stop();
         idle = null; hudTimer = null;
         if (previous != null) Fullscreen();
         if (videoHost != 0) Bind(0);
         if (active == this) active = null;
-        engine.Tracks -= SetTracks; engine.Changed -= Changed; engine.Dispose();
+        services.Loc.LanguageChanged -= VideoLanguageChanged;
+        engine.Metadata -= MetadataChanged; engine.Tracks -= SetTracks; engine.Changed -= Changed; engine.Dispose();
         root.Children.Clear(); popup = null;
     }
 }

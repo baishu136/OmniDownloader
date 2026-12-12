@@ -25,6 +25,29 @@ internal sealed class MpvEngine : IDisposable
     volatile bool stopping;
     readonly object gate = new();
     internal event Action<string, double>? Changed;
+    internal sealed record VideoInfo(string Width, string Height, string Fps, string Video,
+        string Audio, string Bitrate, string Duration, string Bytes);
+    internal event Action<VideoInfo>? Metadata;
+    private int metadataRequested;
+    internal void RequestMetadata()
+    {
+        lock (gate)
+        {
+            if (stopping) return;
+            Interlocked.Exchange(ref metadataRequested, 1);
+            mpv_wakeup(Handle);
+        }
+    }
+
+    // Only the event worker calls synchronous libmpv getters. Never hold the UI lock here.
+    private void PublishMetadata()
+    {
+        string First(string key, string fallback) => Read(key) is { Length: > 0 } text ? text : Read(fallback);
+        var info = new VideoInfo(Read("width"), Read("height"),
+            First("container-fps", "estimated-vf-fps"), First("video-format", "video-codec"),
+            First("audio-codec-name", "audio-codec"), Read("video-bitrate"), Read("duration"), Read("file-size"));
+        queue.TryEnqueue(() => { if (!stopping) Metadata?.Invoke(info); });
+    }
     internal event Action<List<(string Kind, string Id, string Name)>>? Tracks;
     internal Task Completion => worker;
     internal Action? ReleaseRenderer { get; set; }
@@ -68,6 +91,7 @@ internal sealed class MpvEngine : IDisposable
     string Read(string key)
     {
         var p = mpv_get_property_string(Handle, key);
+        if (p == 0) return string.Empty;
         try { return Marshal.PtrToStringUTF8(p) ?? ""; }
         finally { mpv_free(p); }
     }
@@ -80,6 +104,8 @@ internal sealed class MpvEngine : IDisposable
             {
                 var e = Marshal.PtrToStructure<Event>(mpv_wait_event(Handle, -1));
                 if (stopping) break;
+                if ((Interlocked.Exchange(ref metadataRequested, 0) != 0 || e.Id == 8) && Metadata is not null)
+                    PublishMetadata();
                 if (e.Id == 8)
                 {
                     var tracks = new List<(string, string, string)>();
