@@ -423,6 +423,20 @@ internal static class P2P3VerifyProbe
                 checks["settings-collapse"] = panel.Visibility == Visibility.Collapsed &&
                     ElementCompositionPreview.GetElementVisual(panel).Clip is null;
                 Motion.SettleExpandedContainer(panel, original);
+
+                var workspaceHost = (ContentControl)root.FindName("WorkspaceContentHost");
+                var navigation = (Grid)root.FindName("MainNavigationHost");
+                var titleBar = (Grid)root.FindName("AppTitleBar");
+                var overlay = new Grid();
+                w.ShowWorkspace(overlay);
+                await Task.Delay(300);
+                checks["workspace-full-width"] = workspaceHost.Parent == navigation.Parent &&
+                    Math.Abs(workspaceHost.ActualWidth - navigation.ActualWidth) < 1 && workspaceHost.ActualWidth > 0 &&
+                    workspaceHost.ActualOffset.Y >= titleBar.ActualHeight - 1 && !navigation.IsHitTestVisible &&
+                    titleBar.Visibility == Visibility.Visible;
+                w.CloseWorkspace();
+                checks["workspace-restored"] = navigation.IsHitTestVisible &&
+                    workspaceHost.Content is null && workspaceHost.Visibility == Visibility.Collapsed;
             }
             catch (Exception ex)
             {

@@ -410,21 +410,46 @@ public sealed partial class MainWindow : Window
         };
     }
 
+    private WeakReference<Control>? _workspaceReturnFocus;
+
     internal void ShowWorkspace(FrameworkElement content)
     {
+        if (ReferenceEquals(WorkspaceContentHost.Content, content)) return;
         CloseWorkspace();
+        if (FocusManager.GetFocusedElement(ShellContent.XamlRoot) is Control focused)
+            _workspaceReturnFocus = new(focused);
+
+        // Keep navigation measured and cached. Block pointer and keyboard access behind the overlay.
+        MainNavigationHost.IsHitTestVisible = false;
+        MainNavView.IsEnabled = false;
         WorkspaceContentHost.Content = content;
-        Canvas.SetZIndex(WorkspaceContentHost, 10);
         Motion.SetVisible(WorkspaceContentHost, true, MotionProfile.Panel, 4);
+        DispatcherQueue.TryEnqueue(() =>
+        {
+            if (!ReferenceEquals(WorkspaceContentHost.Content, content) || !content.IsLoaded) return;
+            if (content is Control { IsTabStop: true } view) view.Focus(FocusState.Programmatic);
+            else if (FocusManager.FindFirstFocusableElement(content) is Control first)
+                first.Focus(FocusState.Programmatic);
+        });
     }
 
     internal void SetMiniPlayback(FrameworkElement? bar) => MiniPlayback.Content = bar;
     internal void DetachPlayback(FrameworkElement view)
     {
-        if (!ReferenceEquals(WorkspaceContentHost.Content, view)) return;
-        WorkspaceContentHost.Content = null;
-        WorkspaceContentHost.Visibility = Visibility.Collapsed;
+        if (ReferenceEquals(WorkspaceContentHost.Content, view)) ClearWorkspaceHost();
     }
+
+    private void ClearWorkspaceHost()
+    {
+        Motion.SetImmediateVisibility(WorkspaceContentHost, false);
+        WorkspaceContentHost.Content = null;
+        MainNavView.IsEnabled = true;
+        MainNavigationHost.IsHitTestVisible = true;
+        if (_workspaceReturnFocus?.TryGetTarget(out var target) == true && target.IsLoaded && target.IsEnabled)
+            target.Focus(FocusState.Programmatic);
+        _workspaceReturnFocus = null;
+    }
+
     internal void CloseWorkspace()
     {
         if (WorkspaceContentHost.Content is Controls.PlaybackView { BackgroundAudio: true } audio)
@@ -433,9 +458,9 @@ public sealed partial class MainWindow : Window
             SetMiniPlayback(audio.Mini());
             return;
         }
+        if (WorkspaceContentHost.Content is null) return;
         var disposable = WorkspaceContentHost.Content as IDisposable;
-        WorkspaceContentHost.Content = null;
-        WorkspaceContentHost.Visibility = Visibility.Collapsed;
+        ClearWorkspaceHost();
         try { disposable?.Dispose(); }
         catch (Exception ex) { AppServices.WriteCrashLog("CloseWorkspace", ex); }
     }

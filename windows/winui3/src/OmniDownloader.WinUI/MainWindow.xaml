@@ -247,9 +247,6 @@
                         Visibility="Collapsed" />
                     <Grid x:Name="PageCacheHost" />
                     <ContentControl x:Name="MiniPlayback" HorizontalAlignment="Center" VerticalAlignment="Bottom" Margin="12" />
-                    <ContentControl x:Name="WorkspaceContentHost" Visibility="Collapsed"
-                        HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch" />
-
                     <!-- Content-only adaptive edge fade; positioned at the active scroll viewport. -->
                     <Border
                         x:Name="WorkspaceTopFrostHost"
@@ -264,19 +261,6 @@
                         x:Name="ChoreographyOverlay"
                         IsHitTestVisible="False" />
 
-                    <!-- 底部自适应全局 InfoBar 通知 -->
-                    <InfoBar
-                        x:Name="GlobalNotice"
-                        locui:Motion.SuppressAutoMotion="True"
-                        HorizontalAlignment="Stretch"
-                        VerticalAlignment="Bottom"
-                        Margin="16,0,16,16"
-                        MaxWidth="540"
-                        IsOpen="False"
-                        Visibility="Collapsed"
-                        Closing="GlobalNotice_Closing"
-                        Severity="{x:Bind Vm.NoticeSeverity, Mode=OneWay}"
-                        Message="{x:Bind Vm.NoticeMessage, Mode=OneWay}" />
                 </Grid>
             </NavigationView>
 
@@ -291,6 +275,22 @@
             </Canvas>
         </Grid>
 
+        <ContentControl x:Name="WorkspaceContentHost" Grid.Row="1" Canvas.ZIndex="10"
+            Visibility="Collapsed" IsTabStop="False" Background="{ThemeResource ApplicationPageBackgroundThemeBrush}"
+            HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch" />
+        <!-- 底部自适应全局 InfoBar 通知 -->
+        <InfoBar Grid.Row="1" Canvas.ZIndex="20"
+            x:Name="GlobalNotice"
+            locui:Motion.SuppressAutoMotion="True"
+            HorizontalAlignment="Stretch"
+            VerticalAlignment="Bottom"
+            Margin="16,0,16,16"
+            MaxWidth="540"
+            IsOpen="False"
+            Visibility="Collapsed"
+            Closing="GlobalNotice_Closing"
+            Severity="{x:Bind Vm.NoticeSeverity, Mode=OneWay}"
+            Message="{x:Bind Vm.NoticeMessage, Mode=OneWay}" />
         </Grid>
 
         <!-- Windows 10 无边框模式八方向透明尺寸拖拽手柄 -->
