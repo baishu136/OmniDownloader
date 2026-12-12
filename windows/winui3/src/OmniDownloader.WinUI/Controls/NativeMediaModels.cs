@@ -183,7 +183,7 @@ public static class MediaWindowCoordinator
         IReadOnlyList<NativeImageEntry> entries,
         int startIndex)
     {
-        var window = new NativeImageViewerWindow(services, windowTitle, entries, startIndex);
-        window.Activate();
+        var gallery = new NativeImageGalleryView(services, windowTitle, entries, startIndex);
+        if (!services.ShowWorkspace(gallery)) gallery.Dispose();
     }
 }

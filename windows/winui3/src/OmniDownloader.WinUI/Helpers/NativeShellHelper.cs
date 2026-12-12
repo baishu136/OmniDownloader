@@ -366,7 +366,7 @@ public static partial class NativeShellHelper
     private static void CompleteVerifiedThumbnailReveal(Microsoft.UI.Xaml.Controls.Image img, ThumbLoadState state, long expectedGen, string expectedKey)
     {
         if (state.Generation != expectedGen || state.PendingRevealGen != expectedGen || !img.IsLoaded) return;
-        if (img.Source is not BitmapImage bmp || bmp.PixelWidth <= 0 || bmp.PixelHeight <= 0) return;
+        if (img.Source is not BitmapSource bmp || bmp.PixelWidth <= 0 || bmp.PixelHeight <= 0) return;
 
         var liveKey = $"{ResolveEffectiveBoundUrl(img)}##{GetBoundTaskId(img).Trim()}";
         if (!string.Equals(liveKey, expectedKey, StringComparison.Ordinal))
@@ -2047,7 +2047,7 @@ public static partial class NativeShellHelper
     /// 使用桌面 HTTP 客户端安全拉取远程或本地预览图片并解码为 BitmapImage：
     /// 内置并发去重、防盗链请求头、WebP/AVIF/代理失败自动回退本地服务端 /api/media/thumb 与有界 LRU 字节缓存。
     /// </summary>
-    public static async Task<BitmapImage?> LoadImageAsync(string? url, int decodePixelWidth = 0, CancellationToken ct = default, string? taskId = null)
+    public static async Task<BitmapSource?> LoadImageAsync(string? url, int decodePixelWidth = 0, CancellationToken ct = default, string? taskId = null)
     {
         var normalizedUrl = ResolveNormalizedImageUrl(url);
         var cleanTaskId = (taskId ?? string.Empty).Trim();
@@ -2151,7 +2151,7 @@ public static partial class NativeShellHelper
             else if (!ShouldPreferBackendThumbProxy(url))
             {
                 var direct = await FetchBytesFromUrlCoreAsync(url, applyPlatformReferer: true, ct).ConfigureAwait(false);
-                if (IsWicCompatibleHeader(direct))
+                if (direct is { Length: > 0 })
                 {
                     return direct;
                 }
@@ -2266,7 +2266,7 @@ public static partial class NativeShellHelper
     /// <summary>
     /// 无锁读取本地图片文件或图集 ZIP 条目并解码为 BitmapImage（支持 GIF 动图），避免锁定磁盘文件
     /// </summary>
-    public static async Task<BitmapImage?> LoadLocalOrZipImageAsync(string? localPath, string? zipPath = null, string? zipEntry = null, CancellationToken ct = default)
+    public static async Task<BitmapSource?> LoadLocalOrZipImageAsync(string? localPath, string? zipPath = null, string? zipEntry = null, CancellationToken ct = default)
     {
         try
         {
@@ -2298,29 +2298,21 @@ public static partial class NativeShellHelper
         }
     }
 
-    public static async Task<BitmapImage?> DecodeImageBytesAsync(byte[]? bytes, int decodePixelWidth = 0, CancellationToken ct = default)
+    public static async Task<BitmapSource?> DecodeImageBytesAsync(byte[]? bytes, int decodePixelWidth = 0, CancellationToken ct = default)
     {
         if (bytes is null || bytes.Length < 12 || ct.IsCancellationRequested) return null;
-        try
-        {
-            var bmp = new BitmapImage();
-            if (decodePixelWidth > 0)
-            {
-                bmp.DecodePixelType = DecodePixelType.Logical;
-                bmp.DecodePixelWidth = decodePixelWidth;
-            }
-            using var mem = new InMemoryRandomAccessStream();
-            await mem.WriteAsync(bytes.AsBuffer()).AsTask(ct);
-            await mem.FlushAsync().AsTask(ct);
-            if (ct.IsCancellationRequested) return null;
-            mem.Seek(0);
-            await bmp.SetSourceAsync(mem).AsTask(ct);
-            return bmp;
-        }
-        catch
-        {
-            return null;
-        }
+        using var decoder = new ImageDecodePipeline(Microsoft.UI.Dispatching.DispatcherQueue.GetForCurrentThread());
+        try { return await decoder.DecodeAsync(bytes, decodeWidth: decodePixelWidth, animate: false, cancellationToken: ct); }
+        catch (OperationCanceledException) { return null; }
+        catch { return null; }
+    }
+
+    public static async Task<byte[]?> FetchPreviewImageBytesAsync(string url, string? taskId, CancellationToken ct)
+    {
+        var normalized = ResolveNormalizedImageUrl(url);
+        var raw = await FetchBytesFromUrlCoreAsync(normalized, applyPlatformReferer: true, ct);
+        if (raw is { Length: > 0 }) return raw;
+        return await GetCachedOrFetchBytesAsync(normalized, taskId ?? "", normalized, ct);
     }
 
     private const string AutostartRunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";

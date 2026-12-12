@@ -1909,7 +1909,8 @@ public static class OmniDomainLogic
 
     private static readonly HashSet<string> SupportedImageExtensions = new(StringComparer.OrdinalIgnoreCase)
     {
-        ".jpg", ".jpeg", ".png", ".webp", ".gif", ".bmp", ".avif"
+        ".jpg", ".jpeg", ".png", ".webp", ".gif", ".bmp", ".avif",
+        ".heic", ".heif", ".jxl", ".psd", ".tga", ".tiff", ".tif", ".svg", ".ico", ".dds", ".apng"
     };
 
     private static readonly HashSet<string> SupportedAudioExtensions = new(StringComparer.OrdinalIgnoreCase)

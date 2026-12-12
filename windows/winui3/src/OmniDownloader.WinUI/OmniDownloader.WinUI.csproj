@@ -29,6 +29,7 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <PackageReference Include="Magick.NET-Q8-x64" Version="15.1.2" />
     <PackageReference Include="Microsoft.WindowsAppSDK" Version="1.6.250108002" />
     <PackageReference Include="Microsoft.Windows.SDK.BuildTools" Version="10.0.26100.4654" />
     <PackageReference Include="CommunityToolkit.Mvvm" Version="8.4.2" />
@@ -50,14 +51,10 @@
     <GlassShader Include="Assets\Shaders\*.hlsl" />
     <Content Include="$(NativeGraphicsOutput)" Link="OmniGraphics.dll" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
-  <Target Name="CompileNativeGraphics" BeforeTargets="BeforeBuild"
-          Inputs="Native\CompositionImage.cpp;Native\BackgroundDifference.cpp;$(MSBuildThisFileDirectory)..\..\..\..\tools\build_winui_graphics.ps1"
-          Outputs="$(NativeGraphicsOutput)">
+  <Target Name="CompileNativeGraphics" BeforeTargets="BeforeBuild" Inputs="Native\CompositionImage.cpp;Native\BackgroundDifference.cpp;$(MSBuildThisFileDirectory)..\..\..\..\tools\build_winui_graphics.ps1" Outputs="$(NativeGraphicsOutput)">
     <Exec Command="powershell.exe -NoProfile -File &quot;$(MSBuildThisFileDirectory)..\..\..\..\tools\build_winui_graphics.ps1&quot; -Root &quot;$(MSBuildThisFileDirectory)..\..\..\..&quot; -Output &quot;$(NativeGraphicsOutput)&quot; -Win2DInclude &quot;$(NuGetPackageRoot)microsoft.graphics.win2d\1.2.0\include&quot;" />
   </Target>
-  <Target Name="CompileGlassShaders" BeforeTargets="BeforeBuild"
-          Inputs="@(GlassShader);$(MSBuildThisFileDirectory)..\..\..\..\tools\performance\compile_glass_shaders.ps1"
-          Outputs="@(GlassShader->'$(MSBuildThisFileDirectory)Assets\Shaders\%(Filename).bin')">
+  <Target Name="CompileGlassShaders" BeforeTargets="BeforeBuild" Inputs="@(GlassShader);$(MSBuildThisFileDirectory)..\..\..\..\tools\performance\compile_glass_shaders.ps1" Outputs="@(GlassShader->'$(MSBuildThisFileDirectory)Assets\Shaders\%(Filename).bin')">
     <Exec Command="powershell.exe -NoProfile -File &quot;$(MSBuildThisFileDirectory)..\..\..\..\tools\performance\compile_glass_shaders.ps1&quot; -Root &quot;$(MSBuildThisFileDirectory)..\..\..\..&quot;" />
   </Target>
 </Project>
