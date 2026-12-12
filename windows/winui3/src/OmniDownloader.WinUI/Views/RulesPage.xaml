@@ -451,7 +451,7 @@
                                     BorderThickness="1"
                                     CornerRadius="6"
                                     Padding="12"
-                                    locui:Motion.Reveal="{x:Bind Vm.IsSchemaDocsOpen, Mode=OneWay}">
+                                    Visibility="Collapsed" locui:Motion.Expanded="{x:Bind Vm.IsSchemaDocsOpen, Mode=OneWay}">
                                     <StackPanel Spacing="6">
                                         <TextBlock locui:Localized.Text="Omni Download Rules JSON 字段协议参考" Style="{StaticResource BodyStrongTextBlockStyle}" />
                                         <ItemsRepeater ItemsSource="{x:Bind Vm.SchemaDocs, Mode=OneWay}">

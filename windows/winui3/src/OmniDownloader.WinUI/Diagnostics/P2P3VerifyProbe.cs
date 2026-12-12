@@ -375,6 +375,54 @@ internal static class P2P3VerifyProbe
                     && ring.Any(e => e.Contains("op=material-requested"))
                     && ring.Any(e => e.Contains("op=backdrop-config-applied"));
                 details["ringCount"] = ring.Length;
+
+                // Exercise a real collection row and its next realized sibling in the same frame.
+                Motion.SetDiagnosticPreference(true);
+                var tasks = w.Vm.TasksVm;
+                var fixtures = Enumerable.Range(1, 4).Select(n => new Core.Models.DownloadTask
+                {
+                    Id = $"test-{n}", Title = $"Episode {n}", Status = "COMPLETED",
+                    CollectionId = "expand-check", CollectionTitle = "Collection", EpisodeIndex = n
+                }).Append(new Core.Models.DownloadTask { Id = "after", Title = "Next", Status = "COMPLETED" }).ToArray();
+                tasks.UpdateFromTasks(fixtures);
+                await Task.Delay(300);
+                var group = tasks.VisibleEntries.First(x => x.IsCollection);
+                var list = FindDescendant<ItemsRepeater>(w.ActiveWorkspacePage!, x => x.Name == "TasksRepeater")!;
+                var row = (FrameworkElement)list.TryGetElement(tasks.VisibleEntries.ToList().IndexOf(group));
+                void Toggle() => tasks.ToggleCollectionExpandedCommand.Execute(group);
+                Toggle();
+                await Task.Delay(90);
+                var body = FindDescendant<Border>(row, b => Motion.GetExpanded(b))!;
+                var cardVisual = ElementCompositionPreview.GetElementVisual(row);
+                checks["collection-plate-clip"] = cardVisual.Clip is Microsoft.UI.Composition.InsetClip;
+                Toggle();
+                await Task.Delay(65);
+                var sibling = list.TryGetElement(1);
+                checks["collection-linked-shift"] = sibling is not null && sibling != row &&
+                    ElementCompositionPreview.GetElementVisual(sibling).TryGetAnimationController("Translation") is not null;
+                Toggle();
+                await Task.Delay(380);
+                checks["collection-reverse"] = group.IsExpanded && body.Visibility == Visibility.Visible &&
+                    cardVisual.Clip is null && ElementCompositionPreview.GetElementVisual(body).Clip is null;
+                Toggle();
+                await Task.Delay(350);
+                checks["collection-collapse"] = !group.IsExpanded && body.Visibility == Visibility.Collapsed &&
+                    cardVisual.Clip is null && ElementCompositionPreview.GetElementVisual(body).Opacity == 1f;
+                w.Vm.NavigateTo("settings");
+                await Task.Delay(320);
+                w.Vm.SettingsVm.CurrentCategory = "downloads";
+                await Task.Delay(300);
+                var panel = (FrameworkElement)w.ActiveWorkspacePage!.FindName("CustomMediaDirectories");
+                var original = Motion.GetExpanded(panel);
+                foreach (var target in new[] { true, false, true, false })
+                {
+                    Motion.AnimateExpandedContainer(panel, target);
+                    await Task.Delay(85);
+                }
+                await Task.Delay(300);
+                checks["settings-collapse"] = panel.Visibility == Visibility.Collapsed &&
+                    ElementCompositionPreview.GetElementVisual(panel).Clip is null;
+                Motion.SettleExpandedContainer(panel, original);
             }
             catch (Exception ex)
             {

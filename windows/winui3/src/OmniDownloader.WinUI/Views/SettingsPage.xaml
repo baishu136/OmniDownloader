@@ -401,7 +401,7 @@
 
                             <StackPanel
                                 Spacing="10"
-                                locui:Motion.Reveal="{x:Bind Vm.UseCustomMediaDirs, Mode=OneWay}">
+                                x:Name="CustomMediaDirectories" Visibility="Collapsed" locui:Motion.Expanded="{x:Bind Vm.UseCustomMediaDirs, Mode=OneWay}">
                                 <Grid ColumnSpacing="8">
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="*" />
@@ -768,7 +768,7 @@
                                 Margin="32,0,0,0"
                                 HorizontalSpacing="8"
                                 VerticalSpacing="6"
-                                locui:Motion.Reveal="{x:Bind Vm.GpuAccelerationEnabled, Mode=OneWay}">
+                                Visibility="Collapsed" locui:Motion.Expanded="{x:Bind Vm.GpuAccelerationEnabled, Mode=OneWay}">
                                 <ComboBox x:Name="GpuVendorCombo" MinWidth="168" SelectionChanged="GpuVendorCombo_SelectionChanged">
                                     <ComboBoxItem locui:Localized.Content="自动选择 (推荐)" Tag="auto" />
                                     <ComboBoxItem Content="NVIDIA NVENC" Tag="nvidia" />
