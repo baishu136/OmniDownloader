@@ -79,11 +79,11 @@ internal static class P2P3VerifyProbe
                     var combo = FindDescendant<ComboBox>(home, c => c.Name == "HomeRuleSelectorCombo")
                         ?? FindDescendant<ComboBox>(home, _ => true)!;
 
-                    var expected = WindowAcrylicSpec.Resolve(theme == "dark");
-                    bool Matches(AcrylicBrush? brush) => brush is not null &&
-                        (brush.TintColor == WindowMaterialPalette.ToUiColor(expected.TintColor) &&
-                         Math.Abs(brush.TintOpacity - expected.TintOpacity) < .0001 &&
-                         brush.TintLuminosityOpacity is double lum && Math.Abs(lum - expected.LuminosityOpacity) < .0001);
+                    var expected = WindowSurfaceSpec.Resolve(Core.Models.EffectiveBackdropKind.Acrylic, theme == "dark").ShellVeil;
+                    bool Matches(OmniPopupBackdropBrush? brush) =>
+                        brush is { UseLocalBlur: true, HasActiveEffectBrush: true, LastBuildError: null } &&
+                        brush.TintColor == WindowMaterialPalette.ToUiColor(expected) &&
+                        brush.BlurRadiusDip == PopupBlurPolicy.LocalBlurDip;
                     // 高频开合防闪烁后展开测试
                     for (var i = 0; i < 4; i++)
                     {
@@ -109,8 +109,7 @@ internal static class P2P3VerifyProbe
                     var popupVis = border is not null ? ElementCompositionPreview.GetElementVisual(border) : null;
                     var contentEl = (border as Border)?.Child as FrameworkElement;
                     var contentVis = contentEl is not null ? ElementCompositionPreview.GetElementVisual(contentEl) : null;
-                    // 弹窗模糊现由 WinUI 原生 AcrylicBrush 承担（关闭模糊时回退纯色画刷）
-                    var bgAcrylic = border?.Background as Microsoft.UI.Xaml.Media.AcrylicBrush;
+                    var bgBlur = border?.Background as OmniPopupBackdropBrush;
                     var bgSolid = border?.Background as Microsoft.UI.Xaml.Media.SolidColorBrush;
                     var popup = border is null ? null : OwnerPopup(border);
                     var popupConstrained = popup?.IsConstrainedToRootBounds ?? true;
@@ -122,10 +121,9 @@ internal static class P2P3VerifyProbe
                         && popupVis is { Opacity: >= 0.99f }
                         && popupVis.Clip is null
                         && (contentVis is null || contentVis.Opacity >= 0.99f);
-                    // 树内走专属 AcrylicBrush；若系统仍托管为独立窗口，则必须走 ConfigurableAcrylicBackdrop + 半透明 Tint 面板。
+                    // 菜单必须实际创建局部模糊效果，单独的透明色板不能通过。
                     checks[$"{label}-blur-state"] = expectBlur
-                        ? (Matches(bgAcrylic)
-                           || (popupConstrained == false && popupBackdrop is ConfigurableAcrylicBackdrop { IsConnected: true } && bgSolid is { Color.A: 26 }))
+                        ? Matches(bgBlur)
                         : bgSolid is not null && bgSolid.Color.A >= 240;
                     checks[$"{label}-not-pure-black"] = bgSolid is null || bgSolid.Color.A < 250 || bgSolid.Color.R + bgSolid.Color.G + bgSolid.Color.B > 30;
                     checks[$"{label}-focus-fg-valid"] = focusFg is not null;
@@ -150,8 +148,8 @@ internal static class P2P3VerifyProbe
                         .Select(c => FindDescendant<MenuFlyoutPresenter>(c!, _ => true))
                         .FirstOrDefault(p => p is not null);
                     var flyoutBorder = presenter is not null ? FindDescendant<Border>(presenter, _ => true) : null;
-                    var flyoutAcrylic = flyoutBorder?.Background as Microsoft.UI.Xaml.Media.AcrylicBrush
-                        ?? presenter?.Background as Microsoft.UI.Xaml.Media.AcrylicBrush;
+                    var flyoutBlur = flyoutBorder?.Background as OmniPopupBackdropBrush
+                        ?? presenter?.Background as OmniPopupBackdropBrush;
                     var flyoutSolid = flyoutBorder?.Background as Microsoft.UI.Xaml.Media.SolidColorBrush
                         ?? presenter?.Background as Microsoft.UI.Xaml.Media.SolidColorBrush;
                     var flyoutVis = flyoutBorder is not null ? ElementCompositionPreview.GetElementVisual(flyoutBorder) : null;
@@ -161,8 +159,7 @@ internal static class P2P3VerifyProbe
                     checks[$"{label}-flyout-synced"] = presenter is not null
                         && presenter.SystemBackdrop is null
                         && (expectBlur
-                            ? (Matches(flyoutAcrylic)
-                               || (flyoutConstrained == false && flyoutBackdrop is ConfigurableAcrylicBackdrop { IsConnected: true } && flyoutSolid is { Color.A: 26 }))
+                            ? Matches(flyoutBlur)
                             : flyoutSolid is not null && flyoutSolid.Color.A >= 240)
                         && flyoutVis is { Opacity: >= 0.99f, Clip: null };
                     if (label is "acrylic-dark" or "aero-dark")
@@ -179,8 +176,8 @@ internal static class P2P3VerifyProbe
                         popupOpacity = popupVis?.Opacity,
                         contentOpacity = contentVis?.Opacity,
                         brushType = border?.Background?.GetType().Name,
-                        tintOpacity = bgAcrylic?.TintOpacity,
-                        tintLuminosity = bgAcrylic?.TintLuminosityOpacity,
+                        blurDip = bgBlur?.BlurRadiusDip,
+                        blurError = bgBlur?.LastBuildError,
                         solidAlpha = bgSolid?.Color.A,
                         flyoutBrushType = (flyoutBorder?.Background ?? presenter?.Background)?.GetType().Name,
                         popupConstrained,

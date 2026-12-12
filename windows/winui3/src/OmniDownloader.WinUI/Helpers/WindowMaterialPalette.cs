@@ -44,7 +44,7 @@ internal static class WindowMaterialPalette
         internal readonly WeakReference<FrameworkElement> Owner = new(root);
         internal readonly Dictionary<string, (bool Exists, object? Value)> OriginalResources = new();
         /// <summary>本弹窗专属画刷，禁止与其他弹窗共享，避免 AcrylicBrush 状态机被并发连接/断开拖回 FallbackColor。</summary>
-        internal AcrylicBrush? OwnedAcrylic;
+        internal OmniPopupBackdropBrush? OwnedBlur;
         internal SolidColorBrush? OwnedTintPlate;
         internal SolidColorBrush? OwnedSolid;
         /// <summary>窗口化弹窗专属桌面亚克力背景，复用同一实例，避免重复 new 触发闪烁。</summary>
@@ -450,14 +450,15 @@ internal static class WindowMaterialPalette
             {
                 case PopupSurfaceMode.InTreeAcrylic:
                 {
-                    var material = surfacePlan.Acrylic;
-                    var brush = binding.OwnedAcrylic ??= new AcrylicBrush();
-                    brush.TintColor = ToUiColor(material.TintColor);
-                    brush.TintOpacity = material.TintOpacity;
-                    brush.TintLuminosityOpacity = material.LuminosityOpacity;
-                    brush.FallbackColor = ToUiColor(material.FallbackColor);
+                    var tint = ToUiColor(surfacePlan.PlateColor);
+                    var fallback = ToUiColor(surfacePlan.SolidFallbackColor);
+                    if (binding.OwnedBlur is null || binding.LastPlan?.Acrylic != surfacePlan.Acrylic)
+                        binding.OwnedBlur = new OmniPopupBackdropBrush(true, PopupBlurPolicy.LocalBlurDip, tint, fallback,
+                            ToUiColor(PopupBlurPolicy.LocalUnderlay(surfacePlan.Acrylic)));
+                    else
+                        binding.OwnedBlur.Update(true, PopupBlurPolicy.LocalBlurDip, tint, fallback, animate: false);
                     SetPopupBackdrop(popup, null);
-                    Assign(binding.OwnedAcrylic);
+                    Assign(binding.OwnedBlur);
                     break;
                 }
                 case PopupSurfaceMode.WindowedDesktopAcrylic:
@@ -505,7 +506,7 @@ internal static class WindowMaterialPalette
         return plan.Mode switch
         {
             PopupSurfaceMode.InTreeAcrylic =>
-                ReferenceEquals(background, binding.OwnedAcrylic) && PopupBackdropMatches(popup, null),
+                ReferenceEquals(background, binding.OwnedBlur) && PopupBackdropMatches(popup, null),
             PopupSurfaceMode.WindowedDesktopAcrylic =>
                 ReferenceEquals(background, binding.OwnedTintPlate) &&
                 binding.OwnedBackdrop is not null &&

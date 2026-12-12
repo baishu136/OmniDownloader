@@ -213,7 +213,7 @@ internal sealed class OmniOptionMenu : ILivingMotionParticipant
         _popup = new Popup
         {
             IsLightDismissEnabled = true,
-            ShouldConstrainToRootBounds = false,
+            ShouldConstrainToRootBounds = true,
             Child = _panel
         };
         _popup.Closed += OnPopupClosed;

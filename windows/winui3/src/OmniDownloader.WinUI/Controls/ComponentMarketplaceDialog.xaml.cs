@@ -285,7 +285,7 @@ public sealed partial class ComponentMarketplaceDialog : ContentDialog
 
     private void RepoSwitchBtn_Click(object sender, RoutedEventArgs e)
     {
-        var flyout = new MenuFlyout { ShouldConstrainToRootBounds = false };
+        var flyout = new MenuFlyout { ShouldConstrainToRootBounds = true };
         NativeShellHelper.ConfigureFlyout(flyout);
         var all = new MenuFlyoutItem { Text = _services.Loc.T("全部仓库"), IsEnabled = _selectedRepoId != "all" };
         all.Click += (_, _) => { _selectedRepoId = "all"; OnRepoChanged(); };
@@ -368,7 +368,7 @@ public sealed partial class ComponentMarketplaceDialog : ContentDialog
 
     private void CategoryBtn_Click(object sender, RoutedEventArgs e)
     {
-        var flyout = new MenuFlyout { ShouldConstrainToRootBounds = false };
+        var flyout = new MenuFlyout { ShouldConstrainToRootBounds = true };
         NativeShellHelper.ConfigureFlyout(flyout);
         foreach (var (key, label) in new[]
         {
@@ -391,7 +391,7 @@ public sealed partial class ComponentMarketplaceDialog : ContentDialog
 
     private void MoreBtn_Click(object sender, RoutedEventArgs e)
     {
-        var flyout = new MenuFlyout { ShouldConstrainToRootBounds = false };
+        var flyout = new MenuFlyout { ShouldConstrainToRootBounds = true };
         NativeShellHelper.ConfigureFlyout(flyout);
         var manage = new MenuFlyoutItem { Text = _services.Loc.T("管理与添加组件仓库") };
         manage.Click += async (_, _) => { RebuildRepoList(); await SwitchViewAsync(MarketView.Manage); };

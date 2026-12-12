@@ -17,6 +17,7 @@ namespace OmniDownloader.WinUI.Helpers;
 /// </summary>
 internal sealed class OmniPopupBackdropBrush : XamlCompositionBrushBase
 {
+    private readonly Color? _underlay;
     private bool _useBlur;
     private float _blurRadiusDip;
     private Color _tintColor;
@@ -25,8 +26,9 @@ internal sealed class OmniPopupBackdropBrush : XamlCompositionBrushBase
     private CompositionBackdropBrush? _backdropBrush;
     private CompositionBrush? _activeCompositionBrush;
 
-    public OmniPopupBackdropBrush(bool useBlur, float blurRadiusDip, Color tintColor, Color solidColor)
+    public OmniPopupBackdropBrush(bool useBlur, float blurRadiusDip, Color tintColor, Color solidColor, Color? underlay = null)
     {
+        _underlay = underlay;
         _useBlur = useBlur;
         _blurRadiusDip = blurRadiusDip;
         _tintColor = tintColor;
@@ -148,6 +150,11 @@ internal sealed class OmniPopupBackdropBrush : XamlCompositionBrushBase
                 {
                     Mode = CanvasComposite.SourceOver
                 };
+                // The app's content layer has transparent pixels over the system backdrop.
+                // If the blurred result keeps that alpha, Windows draws the original sharp
+                // text through it a second time. Fill only the missing pixels under the blur.
+                using var underlay = _underlay is Color color ? new ColorSourceEffect { Color = color } : null;
+                if (underlay is not null) composite.Sources.Add(underlay);
                 composite.Sources.Add(blur);
                 composite.Sources.Add(tint);
 

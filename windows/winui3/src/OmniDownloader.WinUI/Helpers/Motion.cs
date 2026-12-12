@@ -3055,19 +3055,19 @@ public static partial class Motion
                                      ?? FindDescendantByName(_popupBorder, "ScrollViewer");
                     _popupAux ??= new AuxTarget(_popupBorder, v => ResetDropdownSurface(v, _popupContent));
                 }
-                PreferDesktopPopup();
+                PreferLocalPopup();
             }
 
             private void OnComboLoaded(object sender, RoutedEventArgs e) => EnsureParts();
 
-            // Allow a desktop backdrop while retaining in-window placement.
-            private void PreferDesktopPopup()
+            // Keep the menu in the same composition tree as the content it blurs.
+            private void PreferLocalPopup()
             {
                 try
                 {
                     var popup = (_popupBorder is not null ? FindOwningPopup(_popupBorder) : null)
                                 ?? FindDescendantByName(combo, "Popup") as Microsoft.UI.Xaml.Controls.Primitives.Popup;
-                    if (popup is not null && popup.ShouldConstrainToRootBounds) popup.ShouldConstrainToRootBounds = false;
+                    if (popup is not null && !popup.ShouldConstrainToRootBounds) popup.ShouldConstrainToRootBounds = true;
                 }
                 catch { }
             }
@@ -3424,7 +3424,7 @@ public static partial class Motion
             {
                 if (_attached) return;
                 _attached = true;
-                PreferDesktopPopup();
+                PreferLocalPopup();
                 _surface.Loaded += OnLoaded;
                 _surface.Unloaded += OnUnloaded;
                 if (_surface.IsLoaded) PlayOrDefer();
@@ -3455,12 +3455,12 @@ public static partial class Motion
                 RestorePopupLimits(_surface);
             }
 
-            private void PreferDesktopPopup()
+            private void PreferLocalPopup()
             {
                 try
                 {
                     var popup = FindOwningPopup(_surface);
-                    if (popup is not null && popup.ShouldConstrainToRootBounds) popup.ShouldConstrainToRootBounds = false;
+                    if (popup is not null && !popup.ShouldConstrainToRootBounds) popup.ShouldConstrainToRootBounds = true;
                 }
                 catch { }
             }
@@ -3513,7 +3513,7 @@ public static partial class Motion
                 _layoutRetries = 0;
                 StopWatchdog();
                 StopSizeWait();
-                PreferDesktopPopup();
+                PreferLocalPopup();
                 // 先行分流材质（树内 Acrylic / 窗口化 DesktopAcrylicBackdrop / 纯色），
                 // 后续同一次打开内的定位与动画不再重复重写主题资源。
                 WindowMaterialPalette.ApplyPopupSurface(_surface, ResolveTrigger());

@@ -2,14 +2,14 @@ using OmniDownloader.WinUI.Core.Models;
 
 namespace OmniDownloader.WinUI.Core.Services;
 
-/// <summary>WinUI owns the native blur radius. Both hosts use the same outer shell veil.</summary>
+/// <summary>Both hosts use the same outer shell veil.</summary>
 public sealed record PopupBlurSpec(
     bool BlurEnabled,
     WindowAcrylicSpec Acrylic,
     ArgbColor ShellVeil,
     ArgbColor SolidFallbackColor);
 
-/// <summary>弹窗表面材质落点：树内 Acrylic、独立窗口桌面亚克力、树内纯色、窗口纯色。</summary>
+/// <summary>弹窗表面材质落点：树内高斯模糊、独立窗口桌面亚克力、树内纯色、窗口纯色。</summary>
 public enum PopupSurfaceMode
 {
     InTreeAcrylic,
@@ -44,6 +44,18 @@ public static class PopupBlurPolicy
             (_, false) => (0.44, 0.72)
         };
 
+    // The desktop itself is outside the app composition tree. Use a neutral
+    // luminance reference tinted with the shell parameters for uncovered pixels.
+    public static ArgbColor LocalUnderlay(WindowAcrylicSpec acrylic)
+    {
+        var opacity = acrylic.TintOpacity;
+        var neutral = 255f * (1f - acrylic.LuminosityOpacity);
+        byte Channel(byte value) => (byte)MathF.Round(neutral * (1f - opacity) + value * opacity);
+        var tint = acrylic.TintColor;
+        return new(255, Channel(tint.R), Channel(tint.G), Channel(tint.B));
+    }
+
+    public const float LocalBlurDip = 18f;
     public const int MaxLayoutRetries = 2;
     public const int VisibilityWatchdogMs = 240;
     public const int RevealDurationMs = 205;
@@ -52,7 +64,7 @@ public static class PopupBlurPolicy
 
     /// <summary>
     /// 依据 Popup 的真实运行时约束态选择材质：
-    /// 1) 树内弹窗可用 AcrylicBrush 采样同一视觉树；
+    /// 1) 树内弹窗用高斯模糊画刷 采样同一视觉树；
     /// 2) 独立弹窗使用可配置的桌面亚克力控制器，再叠加与窗口外框相同的遮罩；
     /// 3) 关闭模糊、高对比度、系统不支持亚克力或录屏防闪烁激活时，一律回退清晰纯色。
     /// </summary>

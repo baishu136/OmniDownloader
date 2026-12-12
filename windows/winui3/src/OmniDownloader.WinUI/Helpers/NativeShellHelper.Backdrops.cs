@@ -46,8 +46,8 @@ public static partial class NativeShellHelper
 
     public static void ConfigureFlyout(Microsoft.UI.Xaml.Controls.Primitives.FlyoutBase flyout)
     {
-        // Prefer a windowed host so menus can use the shell's desktop acrylic controller.
-        try { flyout.ShouldConstrainToRootBounds = false; } catch { }
+        // Sample the application's content in the same composition tree.
+        try { flyout.ShouldConstrainToRootBounds = true; } catch { }
         try { flyout.SystemBackdrop = null; } catch { }
         FlyoutBindings.GetValue(flyout, value => new FlyoutMaterialBinding(value)).Refresh(false);
     }

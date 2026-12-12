@@ -144,6 +144,17 @@ public sealed class P2P3CoreAndPolicyTests
     }
 
     [Fact]
+    public void PopupBlur_CompositesOverOpaqueThemeBaseToAvoidSharpBleedThrough()
+    {
+        var dark = PopupBlurPolicy.LocalUnderlay(WindowAcrylicSpec.Resolve(true));
+        var light = PopupBlurPolicy.LocalUnderlay(WindowAcrylicSpec.Resolve(false));
+        Assert.Equal(255, dark.A);
+        Assert.Equal(255, light.A);
+        Assert.True(dark.R < light.R);
+        Assert.InRange(PopupBlurPolicy.LocalBlurDip, 8f, 40f);
+    }
+
+    [Fact]
     public void PopupSurfacePlan_ConstrainedMenuKeepsInTreeAcrylicAndSolidFallback()
     {
         var spec = new PopupBlurSpec(true, WindowAcrylicSpec.Resolve(true), new ArgbColor(120, 32, 33, 38), new ArgbColor(255, 48, 49, 54));
