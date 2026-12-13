@@ -159,7 +159,7 @@ internal static class UiHangWatchdog
             }
             if (UiHangPolicy.CanWriteDump(now, Volatile.Read(ref _lastDumpTick), Volatile.Read(ref _dumpCount)))
             {
-                WriteEvidence(silentMs, modal);
+                CaptureEvidence(silentMs, modal);
             }
             return;
         }
@@ -178,10 +178,25 @@ internal static class UiHangWatchdog
         WindowMoveSession.IsAnyActive ||
         Motion.IsAnyWindowDragging;
 
+    private static int _captureBusy;
+    internal static void CaptureLayoutFault() => _ = Task.Run(() => CaptureEvidence(0, false));
+
+    private static void CaptureEvidence(long silentMs, bool modal)
+    {
+        if (Interlocked.Exchange(ref _captureBusy, 1) != 0) return;
+        try
+        {
+            if (UiHangPolicy.CanWriteDump(Environment.TickCount64, Volatile.Read(ref _lastDumpTick), DumpCount))
+                WriteEvidence(silentMs, modal);
+        }
+        catch (Exception ex) { Record("capture-error", ex.GetType().Name); }
+        finally { Volatile.Write(ref _captureBusy, 0); }
+    }
+
     private static void WriteEvidence(long silentMs, bool modal)
     {
         var stamp = DateTimeOffset.Now;
-        var name = $"ui-hang-{stamp:yyyyMMdd-HHmmss}";
+        var name = (silentMs == 0 ? "ui-hang-layout-" : "ui-hang-") + $"{stamp:yyyyMMdd-HHmmss}";
         var directory = ResolveLogDirectory();
         var logPath = Path.Combine(directory, name + ".log");
         var dumpPath = Path.Combine(directory, name + ".dmp");

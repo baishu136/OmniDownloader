@@ -357,27 +357,6 @@ public sealed partial class MainWindow : Window
         finally { ReleaseInitialSurface(); }
     }
 
-    internal void RecoverFromLayoutCycle()
-    {
-        var now = Environment.TickCount64;
-        if (_isClosed || _layoutRecoveryQueued || (_lastLayoutRecovery != 0 && now - _lastLayoutRecovery < 2000)) return;
-        _lastLayoutRecovery = now;
-        _layoutRecoveryQueued = true;
-        if (!DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
-        {
-            _layoutRecoveryQueued = false;
-            if (_isClosed) return;
-            if (WorkspaceContentHost.Content is FrameworkElement view) CheckWorkspaceFrame(view);
-            else RestoreNavigationInput();
-            _splash?.Finish();
-            Motion.SettleTransientVisuals();
-            Motion.ReleaseOutgoingTransitionHost(OutgoingPageHost);
-            ReconcileNavigation(true);
-            PageCacheHost.InvalidateMeasure();
-            RootGrid.InvalidateArrange();
-        })) _layoutRecoveryQueued = false;
-    }
-
     private void PlayInitialEntrance()
     {
 #if PERFORMANCE_PROBE
@@ -698,6 +677,7 @@ public sealed partial class MainWindow : Window
             _hiddenToTray = false;
             AppServices.Current.SetWindowVisibility(this, true);
         }
+        ResumeLayoutRecovery();
         Motion.RefreshSystemPreference("main-activated");
     }
 
@@ -728,6 +708,7 @@ public sealed partial class MainWindow : Window
         ReleaseStartupCloak("closed");
         Motion.ReleaseOutgoingTransitionHost(OutgoingPageHost);
         _isClosed = true;
+        StopLayoutCheck();
         if (_attachedXamlRoot is not null)
         {
             _attachedXamlRoot.Changed -= TitleBarXamlRootChanged;
@@ -1289,6 +1270,15 @@ public sealed partial class MainWindow : Window
             return existing;
         }
 
+        var created = CreateWorkspacePage(key);
+        PageCacheHost.Children.Add(created);
+        _cachedPages[key] = created;
+        isFirstActivation = true;
+        return created;
+    }
+
+    private static Page CreateWorkspacePage(string key)
+    {
         Page created = key switch
         {
             "batch" => new BatchPage(),
@@ -1299,9 +1289,7 @@ public sealed partial class MainWindow : Window
         };
         created.Visibility = Visibility.Collapsed;
         created.IsHitTestVisible = false;
-        _cachedPages[key] = created;
-        PageCacheHost.Children.Add(created);
-        isFirstActivation = true;
+
         return created;
     }
 

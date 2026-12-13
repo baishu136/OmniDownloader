@@ -281,6 +281,36 @@ internal static class TasksStabilityProbe
         for (var i = 0; i < 8; i++) { _window.Vm.NavigateTo("home"); await Task.Delay(25); _window.Vm.NavigateTo("tasks"); await Task.Delay(25); }
         await Shot("navigation-return");
         Checks["card-count-retained"] = _window.Vm.TasksVm.VisibleEntries.Count == 1000;
+        await Task.Delay(300);
+        var original = CurrentPage;
+        var filter = (SelectorBar)original.FindName("TaskFilterBar");
+        filter.SelectedItem = filter.Items.First(i => (string)i.Tag == "active");
+        await Task.Delay(150);
+        Checks["filter-before-fault"] = _window.Vm.TasksVm.FilterMode == "active";
+        var frames = _window.VerifiedLayoutFrames;
+        _window.SimulateMissingLayoutFrame = true;
+        _window.RecoverFromLayoutCycle();
+        for (var i = 0; i < 50 && CurrentPage == original; i++) await Task.Delay(50);
+        _window.SimulateMissingLayoutFrame = false;
+        CurrentPage.InvalidateMeasure();
+        await Task.Delay(350);
+        Checks["replaced-after-missing-frame"] = CurrentPage != original && !original.IsLoaded;
+        Checks["replacement-rendered"] = _window.VerifiedLayoutFrames > frames && CurrentPage.IsHitTestVisible;
+        Samples.Add(new { name = "after-rebuild", vm = _window.Vm.TasksVm.FilterMode,
+            selected = ((SelectorBar)CurrentPage.FindName("TaskFilterBar")).SelectedItem?.Tag as string });
+        Checks["filter-preserved"] = _window.Vm.TasksVm.FilterMode == "active" &&
+            ((SelectorBar)CurrentPage.FindName("TaskFilterBar")).SelectedItem?.Tag as string == "active";
+        Checks["single-visible-page"] = PageHost.Children.OfType<Page>().Count(p => p.Visibility == Visibility.Visible) == 1;
+        _window.ProbeResetChoice = true;
+        var replaced = CurrentPage;
+        _window.RecoverFromLayoutCycle();
+        await Task.Delay(500);
+        Checks["reset-home"] = _window.CommittedNavKey == "home" && CurrentPage.IsHitTestVisible && !replaced.IsLoaded;
+        _window.Vm.NavigateTo("tasks");
+        await Task.Delay(450);
+        Checks["reset-return"] = _window.CommittedNavKey == "tasks" && CurrentPage != replaced &&
+            _window.Vm.TasksVm.AllCount == 1000 && _window.Vm.TasksVm.FilterMode == "active";
+        Checks["native-layout-trace"] = Application.Current.DebugSettings.LayoutCycleTracingLevel == LayoutCycleTracingLevel.High;
     }
 }
 #endif

@@ -17,6 +17,12 @@ public partial class App : Application
 
     public App()
     {
+#if PERFORMANCE_PROBE
+        DebugSettings.LayoutCycleTracingLevel = LayoutCycleTracingLevel.High;
+#else
+        if (Environment.GetEnvironmentVariable("OMNI_TRACE_LAYOUT") == "1")
+            DebugSettings.LayoutCycleTracingLevel = LayoutCycleTracingLevel.High;
+#endif
         AppDomain.CurrentDomain.UnhandledException += (_, e) =>
         {
             AppServices.WriteCrashLog("AppDomain", e.ExceptionObject as Exception);
@@ -25,12 +31,14 @@ public partial class App : Application
         UnhandledException += (_, e) =>
         {
             AppServices.WriteCrashLog("Application.UnhandledException", e.Exception);
-            if (e.Exception.GetType().FullName == "Microsoft.UI.Xaml.LayoutCycleException"
+            if (e.Exception.HResult == unchecked((int)0x802B0014) || e.Exception.GetType().FullName == "Microsoft.UI.Xaml.LayoutCycleException"
                 || e.Exception.HResult == unchecked((int)0x80070490))
             {
                 // Adding a notification to the failing tree would schedule another layout cycle.
                 e.Handled = true;
                 UiHangWatchdog.RecordRenderFault($"XAML 0x{e.Exception.HResult:X8}");
+                if (e.Exception.HResult == unchecked((int)0x802B0014))
+                    UiHangWatchdog.CaptureLayoutFault();
                 _mainWindow?.RecoverFromLayoutCycle();
                 return;
             }
