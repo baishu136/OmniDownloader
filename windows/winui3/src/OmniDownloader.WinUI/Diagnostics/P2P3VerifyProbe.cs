@@ -507,6 +507,36 @@ internal static class P2P3VerifyProbe
                             checks["video-release"] = pending.Count == 4 && pending.All(task => task.IsCompletedSuccessfully);
                         }
                     }
+                    // A live dispatcher and valid automation nodes alone do not prove a frame was drawn.
+                    var rendered = 0;
+                    var restored = 0;
+                    for (var cycle = 0; cycle < 3; cycle++)
+                    {
+                        foreach (var name in new[] { "clip.mp4", "motion.gif", "still.webp", "silent.flac" })
+                        {
+                            var file = new Core.Models.DownloadTask
+                            {
+                                Id = name, Title = name, Status = "COMPLETED", LocalFilePath = Path.Combine(folder, name)
+                            };
+                            await Controls.MediaWindowCoordinator.OpenTaskMediaAsync(services, file);
+                            if (workspaceHost.Content is not FrameworkElement current) continue;
+                            if (cycle == 1) w.RecoverFromLayoutCycle();
+                            await Task.Delay(320);
+                            if (!w.WaitingForWorkspaceFrame && Covers(current) &&
+                                ElementCompositionPreview.GetElementVisual(workspaceHost).Opacity >= .99f) rendered++;
+                            if (current is Controls.PlaybackView playback)
+                            {
+                                typeof(Controls.PlaybackView).GetMethod("Close", Flags)!.Invoke(playback, null);
+                                await playback.Released.WaitAsync(TimeSpan.FromSeconds(8));
+                            }
+                            else w.CloseWorkspace();
+                            if (workspaceHost.Content is null && navigation.IsHitTestVisible &&
+                                ((NavigationView)root.FindName("MainNavView")).IsEnabled) restored++;
+                        }
+                    }
+                    details["mediaCycles"] = new { rendered, restored };
+                    checks["media-switch-frames"] = rendered == 12;
+                    checks["media-switch-input"] = restored == 12;
                     var login = new Controls.WorkspaceLoginPanel("哔哩哔哩");
                     services.ShowWorkspace(login);
                     await Task.Delay(1800);

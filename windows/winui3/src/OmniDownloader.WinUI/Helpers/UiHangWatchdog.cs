@@ -277,6 +277,16 @@ internal static class UiHangWatchdog
         }
     }
 
+    internal static void RecordRenderFault(string reason)
+    {
+        Record("render-fault", reason);
+        var recent = Breadcrumbs.Snapshot().TakeLast(16).Select(item =>
+            $"{item.TickMs} {item.Category} {item.Detail}");
+        var report = $"render-fault pid={Environment.ProcessId} page={_currentPage} {reason}\n" +
+            string.Join(Environment.NewLine, recent);
+        _ = Task.Run(() => AppendEventLine(report));
+    }
+
     private static void AppendEventLine(string line)
     {
         try

@@ -367,6 +367,8 @@ public sealed partial class MainWindow : Window
         {
             _layoutRecoveryQueued = false;
             if (_isClosed) return;
+            if (WorkspaceContentHost.Content is FrameworkElement view) CheckWorkspaceFrame(view);
+            else RestoreNavigationInput();
             _splash?.Finish();
             Motion.SettleTransientVisuals();
             Motion.ReleaseOutgoingTransitionHost(OutgoingPageHost);
@@ -419,18 +421,100 @@ public sealed partial class MainWindow : Window
         if (FocusManager.GetFocusedElement(ShellContent.XamlRoot) is Control focused)
             _workspaceReturnFocus = new(focused);
 
-        // Keep navigation measured and cached. Block pointer and keyboard access behind the overlay.
-        MainNavigationHost.IsHitTestVisible = false;
-        MainNavView.IsEnabled = false;
-        WorkspaceContentHost.Content = content;
-        Motion.SetVisible(WorkspaceContentHost, true, MotionProfile.Panel, 4);
-        DispatcherQueue.TryEnqueue(() =>
+        var kind = content is PlaybackView player ? player.MediaKind : content.GetType().Name;
+        UiHangWatchdog.Record("workspace-open", kind);
+        try
         {
-            if (!ReferenceEquals(WorkspaceContentHost.Content, content) || !content.IsLoaded) return;
-            if (content is Control { IsTabStop: true } view) view.Focus(FocusState.Programmatic);
-            else if (FocusManager.FindFirstFocusableElement(content) is Control first)
-                first.Focus(FocusState.Programmatic);
-        });
+            // A native swap chain or WebView must not inherit a pending zero-opacity transition.
+            WorkspaceContentHost.Content = content;
+            WorkspaceContentHost.Visibility = Visibility.Visible;
+            MainNavigationHost.IsHitTestVisible = false;
+            MainNavView.IsEnabled = false;
+            CheckWorkspaceFrame(content);
+            DispatcherQueue.TryEnqueue(() =>
+            {
+                if (!ReferenceEquals(WorkspaceContentHost.Content, content) || !content.IsLoaded) return;
+                try
+                {
+                    if (content is Control { IsTabStop: true } view) view.Focus(FocusState.Programmatic);
+                    else if (FocusManager.FindFirstFocusableElement(content) is Control first)
+                        first.Focus(FocusState.Programmatic);
+                }
+                catch (System.Runtime.InteropServices.COMException ex)
+                {
+                    UiHangWatchdog.RecordRenderFault($"focus 0x{ex.HResult:X8}");
+                }
+            });
+        }
+        catch
+        {
+            try { ClearWorkspaceHost(); }
+            finally { (content as IDisposable)?.Dispose(); }
+            throw;
+        }
+    }
+
+    private Microsoft.UI.Dispatching.DispatcherQueueTimer? _workspaceTimer;
+    private FrameworkElement? _awaitingWorkspaceFrame;
+    private bool _retriedWorkspaceFrame;
+    private bool _workspaceWindowActive;
+#if PERFORMANCE_PROBE
+    internal bool WaitingForWorkspaceFrame => _awaitingWorkspaceFrame is not null;
+#endif
+
+    private void CheckWorkspaceFrame(FrameworkElement view)
+    {
+        StopWorkspaceFrameCheck();
+        _awaitingWorkspaceFrame = view;
+        _retriedWorkspaceFrame = false;
+        _workspaceTimer ??= DispatcherQueue.CreateTimer();
+        _workspaceTimer.Interval = TimeSpan.FromMilliseconds(1500);
+        _workspaceTimer.IsRepeating = false;
+        _workspaceTimer.Tick += WorkspaceFrameTimeout;
+        Microsoft.UI.Xaml.Media.CompositionTarget.Rendered += WorkspaceRendered;
+        _workspaceTimer.Start();
+        WorkspaceContentHost.InvalidateArrange();
+    }
+
+    private void WorkspaceRendered(object? sender, Microsoft.UI.Xaml.Media.RenderedEventArgs args)
+    {
+        if (_awaitingWorkspaceFrame is not { IsLoaded: true, ActualWidth: > 0, ActualHeight: > 0 } view ||
+            !ReferenceEquals(WorkspaceContentHost.Content, view)) return;
+        UiHangWatchdog.Record("workspace-rendered", view.GetType().Name);
+        StopWorkspaceFrameCheck();
+    }
+
+    private void StopWorkspaceFrameCheck()
+    {
+        if (_awaitingWorkspaceFrame is null) return;
+        _awaitingWorkspaceFrame = null;
+        Microsoft.UI.Xaml.Media.CompositionTarget.Rendered -= WorkspaceRendered;
+        if (_workspaceTimer is null) return;
+        _workspaceTimer.Stop();
+        _workspaceTimer.Tick -= WorkspaceFrameTimeout;
+    }
+
+    private void WorkspaceFrameTimeout(Microsoft.UI.Dispatching.DispatcherQueueTimer sender, object args)
+    {
+        if (_isClosed || !_workspaceWindowActive || !AppWindow.IsVisible ||
+            AppWindow.Presenter is OverlappedPresenter { State: OverlappedPresenterState.Minimized } ||
+            _awaitingWorkspaceFrame is not { } view || !ReferenceEquals(WorkspaceContentHost.Content, view))
+        {
+            StopWorkspaceFrameCheck();
+            return;
+        }
+        UiHangWatchdog.RecordRenderFault($"no-frame {view.GetType().Name} retry={_retriedWorkspaceFrame}");
+        if (!_retriedWorkspaceFrame)
+        {
+            _retriedWorkspaceFrame = true;
+            sender.Start();
+            WorkspaceContentHost.InvalidateMeasure();
+            RootGrid.InvalidateArrange();
+            return;
+        }
+        StopWorkspaceFrameCheck();
+        CloseWorkspace();
+        ReconcileNavigation(true);
     }
 
     internal void SetMiniPlayback(FrameworkElement? bar) => MiniPlayback.Content = bar;
@@ -441,13 +525,35 @@ public sealed partial class MainWindow : Window
 
     private void ClearWorkspaceHost()
     {
-        Motion.SetImmediateVisibility(WorkspaceContentHost, false);
-        WorkspaceContentHost.Content = null;
-        MainNavView.IsEnabled = true;
+        StopWorkspaceFrameCheck();
+        var content = WorkspaceContentHost.Content;
+        UiHangWatchdog.Record("workspace-close", content?.GetType().Name ?? "empty");
+        try
+        {
+            if (content is PlaybackView player) player.BeforeWorkspaceDetach();
+            WorkspaceContentHost.Content = null;
+        }
+        finally
+        {
+            try { WorkspaceContentHost.Visibility = Visibility.Collapsed; }
+            finally { RestoreNavigationInput(); }
+        }
+    }
+
+    private void RestoreNavigationInput()
+    {
         MainNavigationHost.IsHitTestVisible = true;
-        if (_workspaceReturnFocus?.TryGetTarget(out var target) == true && target.IsLoaded && target.IsEnabled)
-            target.Focus(FocusState.Programmatic);
+        MainNavView.IsEnabled = true;
+        var previous = _workspaceReturnFocus;
         _workspaceReturnFocus = null;
+        if (previous?.TryGetTarget(out var target) == true && target.IsLoaded && target.IsEnabled)
+        {
+            try { target.Focus(FocusState.Programmatic); }
+            catch (System.Runtime.InteropServices.COMException ex)
+            {
+                UiHangWatchdog.RecordRenderFault($"restore-focus 0x{ex.HResult:X8}");
+            }
+        }
     }
 
     internal void CloseWorkspace()
@@ -460,9 +566,12 @@ public sealed partial class MainWindow : Window
         }
         if (WorkspaceContentHost.Content is null) return;
         var disposable = WorkspaceContentHost.Content as IDisposable;
-        ClearWorkspaceHost();
-        try { disposable?.Dispose(); }
-        catch (Exception ex) { AppServices.WriteCrashLog("CloseWorkspace", ex); }
+        try { ClearWorkspaceHost(); }
+        finally
+        {
+            try { disposable?.Dispose(); }
+            catch (Exception ex) { AppServices.WriteCrashLog("CloseWorkspace", ex); }
+        }
     }
 
     private async void AppWindow_Closing(AppWindow sender, AppWindowClosingEventArgs args)
@@ -576,7 +685,8 @@ public sealed partial class MainWindow : Window
     private void MainWindow_Activated(object sender, WindowActivatedEventArgs args)
     {
         if (_isClosed) return;
-        if (args.WindowActivationState == WindowActivationState.Deactivated)
+        _workspaceWindowActive = args.WindowActivationState != WindowActivationState.Deactivated;
+        if (!_workspaceWindowActive)
         {
             TitleBarInteraction.ResetControls(TitleThemeToggleBtn, TitlePinBtn, TitleMiniModeBtn);
             return;
@@ -613,6 +723,7 @@ public sealed partial class MainWindow : Window
 
     private void MainWindow_Closed(object sender, WindowEventArgs args)
     {
+        StopWorkspaceFrameCheck();
         Controls.PlaybackView.Stop();
         ReleaseStartupCloak("closed");
         Motion.ReleaseOutgoingTransitionHost(OutgoingPageHost);

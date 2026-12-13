@@ -32,6 +32,7 @@ internal sealed partial class PlaybackView : UserControl, IDisposable
     int index;
     bool paused, updating, loop, disposed;
     double position, duration;
+    internal string MediaKind => audio ? "audio" : "video";
     internal bool BackgroundAudio => audio && !disposed && popup == null;
     internal static void Open(AppServices services, IReadOnlyList<DownloadTask> items, int index)
     {
@@ -73,7 +74,7 @@ internal sealed partial class PlaybackView : UserControl, IDisposable
         NativeShellHelper.ConfigureFlyout(playlist);
         NativeShellHelper.ConfigureFlyout(tracks);
         Content = root;
-        root.Background = (Brush)Application.Current.Resources["ApplicationPageBackgroundThemeBrush"];
+        // Audio inherits the workspace ThemeResource or the detached window backdrop.
         var close = Btn(new SemanticInlineInputActionIcon { HasInput = true }, Close);
         var volume = new Slider { Minimum = 0, Maximum = 150, Value = 100, Width = 150 };
         var toggle = Btn(play, Toggle); toggle.Width = toggle.Height = 44; toggle.CornerRadius = new CornerRadius(22);
@@ -81,6 +82,14 @@ internal sealed partial class PlaybackView : UserControl, IDisposable
         engine = new MpvEngine(DispatcherQueue, audio);
         if (audio)
         {
+            IsTabStop = true;
+            Loaded += (_, _) => { if (!disposed && popup == null) Focus(FocusState.Programmatic); };
+            PreviewKeyDown += (_, e) =>
+            {
+                if (e.Key != Windows.System.VirtualKey.Escape) return;
+                e.Handled = true;
+                Close();
+            };
             var export = Btn(new SemanticExportIcon(), Popout);
             Identify(export, "MediaPopout"); Identify(close, "MediaClose");
             var top = Row(export, close);
@@ -177,7 +186,7 @@ internal sealed partial class PlaybackView : UserControl, IDisposable
         popup = new Window { Title = title.Text, SystemBackdrop = new MicaBackdrop() };
         services.RegisterSecondaryWindow(popup);
         services.DetachPlayback(this);
-        popup.Content = this; if (audio) root.Background = null;
+        popup.Content = this;
         popup.AppWindow.Resize(audio ? new SizeInt32((int)(400 * scale), (int)(520 * scale)) : new SizeInt32(1040, 680));
         ApplyPopupTheme();
         services.MainVm.ThemeAppearanceChanged += ThemeChanged;
@@ -194,9 +203,32 @@ internal sealed partial class PlaybackView : UserControl, IDisposable
     void Close()
     {
         if (disposed) return;
-        services.DetachPlayback(this); services.SetMiniPlayback(null);
-        popup?.Close(); Dispose();
+        try
+        {
+            services.DetachPlayback(this);
+            services.SetMiniPlayback(null);
+            popup?.Close();
+        }
+        finally { Dispose(); }
     }
+    // Disconnect the native swap chain while its XAML panel is still in the live tree.
+    internal void BeforeWorkspaceDetach()
+    {
+        if (audio) return;
+        if (previous != null)
+        {
+            try { Fullscreen(); }
+            catch (Exception ex) { AppServices.WriteCrashLog("Playback.ExitFullscreen", ex); }
+        }
+        if (videoHost == 0) return;
+        videoHost = 0;
+        try
+        {
+            if (Bind(0) == 0) UiHangWatchdog.Record("workspace", "swapchain-detach-failed");
+        }
+        catch (Exception ex) { AppServices.WriteCrashLog("Playback.Unbind", ex); }
+    }
+
     public void Dispose()
     {
         if (disposed) return;
@@ -207,12 +239,11 @@ internal sealed partial class PlaybackView : UserControl, IDisposable
         services.MainVm.ThemeAppearanceChanged -= ThemeChanged;
         idle?.Stop(); hudTimer?.Stop();
         idle = null; hudTimer = null;
-        if (previous != null) Fullscreen();
-        if (videoHost != 0) Bind(0);
+        BeforeWorkspaceDetach();
         if (active == this) active = null;
         services.Loc.LanguageChanged -= VideoLanguageChanged;
         engine.Metadata -= MetadataChanged; engine.Tracks -= SetTracks; engine.Changed -= Changed; engine.Dispose();
-        root.Children.Clear(); popup = null;
+        popup = null;
     }
 }
 

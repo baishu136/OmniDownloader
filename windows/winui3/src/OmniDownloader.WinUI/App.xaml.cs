@@ -30,6 +30,7 @@ public partial class App : Application
             {
                 // Adding a notification to the failing tree would schedule another layout cycle.
                 e.Handled = true;
+                UiHangWatchdog.RecordRenderFault($"XAML 0x{e.Exception.HResult:X8}");
                 _mainWindow?.RecoverFromLayoutCycle();
                 return;
             }
