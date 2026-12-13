@@ -57,6 +57,7 @@ public sealed partial class BatchPage : Page, ICachedWorkspacePage
 
     public void OnNavigationSettled()
     {
+        QueueResponsiveLayout();
         var lang = AppServices.Current.Loc.CurrentLanguage;
         if (!string.Equals(_appliedLanguage, lang, StringComparison.Ordinal))
         {
@@ -144,9 +145,25 @@ public sealed partial class BatchPage : Page, ICachedWorkspacePage
         }
     }
 
+    private bool _responsiveQueued;
     private void Page_SizeChanged(object sender, SizeChangedEventArgs e)
     {
-        var w = e.NewSize.Width;
+        if (Math.Abs(e.NewSize.Width - e.PreviousSize.Width) >= 0.5) QueueResponsiveLayout();
+    }
+
+    private void QueueResponsiveLayout()
+    {
+        if (_responsiveQueued) return;
+        _responsiveQueued = DispatcherQueue.TryEnqueue(() =>
+        {
+            _responsiveQueued = false;
+            if (IsLoaded && Visibility == Visibility.Visible && IsHitTestVisible && ActualWidth > 0)
+                ApplyResponsiveWidth(ActualWidth);
+        });
+    }
+
+    private void ApplyResponsiveWidth(double w)
+    {
         var narrow = _isNarrowLayout switch
         {
             null => w < 460,

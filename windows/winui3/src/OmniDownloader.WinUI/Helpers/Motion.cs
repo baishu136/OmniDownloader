@@ -981,11 +981,9 @@ public static partial class Motion
     private static void ApplyPageTransitionCenter(UIElement page, Visual visual)
     {
         if (page is not FrameworkElement fe) return;
-        if (fe.ActualWidth < 1 || fe.ActualHeight < 1)
-        {
-            // 首次激活的页面可能尚未排版；同步一次布局，保证景深缩放的轴心准确落在页面中心
-            try { fe.UpdateLayout(); } catch { }
-        }
+        // A new page has no arranged size yet. Use the stable host without forcing a layout pass.
+        if ((fe.ActualWidth < 1 || fe.ActualHeight < 1) && fe.Parent is FrameworkElement host)
+            fe = host;
         if (fe.ActualWidth > 0 && fe.ActualHeight > 0)
         {
             visual.CenterPoint = new Vector3((float)(fe.ActualWidth * 0.5), (float)(fe.ActualHeight * 0.5), 0f);

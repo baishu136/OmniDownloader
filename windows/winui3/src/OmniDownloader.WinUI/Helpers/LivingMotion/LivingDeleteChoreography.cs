@@ -130,13 +130,21 @@ internal static class LivingDeleteChoreography
         var isFull = Motion.QualityLevel == MotionQualityLevel.Full;
         if (capture.Repeater is not null && capture.BeforeTopY.Count > 0)
         {
-            try { capture.Repeater.UpdateLayout(); } catch { }
-            LinkedMotionCoordinator.AnimateRepeaterReflow(
-                capture.Repeater,
-                capture.ReferenceRoot,
-                capture.BeforeTopY,
-                delayMs: isFull ? MotionProfile.DeleteReflowDelay : 110,
-                durationMs: isFull ? MotionProfile.DeleteReflowDuration : 200);
+            var repeater = capture.Repeater;
+            void AfterLayout(object? sender, object args)
+            {
+                repeater.LayoutUpdated -= AfterLayout;
+                if (!repeater.IsLoaded || !capture.OverlayHost.IsLoaded) return;
+                LinkedMotionCoordinator.AnimateRepeaterReflow(
+                    repeater,
+                    capture.ReferenceRoot,
+                    capture.BeforeTopY,
+                    delayMs: isFull ? MotionProfile.DeleteReflowDelay : 110,
+                    durationMs: isFull ? MotionProfile.DeleteReflowDuration : 200);
+            }
+            repeater.LayoutUpdated += AfterLayout;
+            repeater.DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low,
+                () => repeater.LayoutUpdated -= AfterLayout);
         }
 
         var session = new DeleteCardSession(capture, logicalSource);

@@ -87,14 +87,23 @@ public sealed partial class TasksPage : Page, ICachedWorkspacePage
 
     private SelectorBarItem[] FilterItems => _filterItems ??= new[] { AllFilterItem, ActiveFilterItem, CompletedFilterItem, FailedFilterItem };
 
+    private bool _initializing = true;
     public TasksPage()
     {
         InitializeComponent();
+        // The SelectorBar template applies the XAML default during its first load.
+        // Hold off VM writes until that default has been reconciled with the cached filter.
+        AllFilterItem.IsSelected = Vm.FilterMode == "all";
         _appliedLanguage = AppServices.Current.Loc.CurrentLanguage;
         DataContext = Vm;
         Loaded += (_, _) =>
         {
             if (Motion.IsTransitionGhost(this)) return;
+            if (_initializing)
+            {
+                TaskFilterBar.SelectedItem = FilterItems.FirstOrDefault(i => i.Tag as string == Vm.FilterMode) ?? AllFilterItem;
+                _initializing = false;
+            }
             Vm.SyncCopyFileComponentState();
             AppServices.Current.Loc.LanguageChanged -= OnLanguageChanged;
             AppServices.Current.Loc.LanguageChanged += OnLanguageChanged;
@@ -135,6 +144,8 @@ public sealed partial class TasksPage : Page, ICachedWorkspacePage
 
     public void OnCacheActivated(bool isFirstActivation)
     {
+        RequestHeaderLayout();
+        RequestFilterReserveUpdate();
         if (isFirstActivation) return;
         Vm.SyncCopyFileComponentState();
     }
@@ -165,6 +176,7 @@ public sealed partial class TasksPage : Page, ICachedWorkspacePage
 
     private void OnLanguageChanged(object? sender, string e)
     {
+        if (!CanLayout) return;
         var lang = AppServices.Current.Loc.CurrentLanguage;
         if (string.Equals(_appliedLanguage, lang, StringComparison.Ordinal)) return;
         _appliedLanguage = lang;
@@ -180,6 +192,7 @@ public sealed partial class TasksPage : Page, ICachedWorkspacePage
 
     private void OnVmPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
+        if (!CanLayout) return;
         switch (e.PropertyName)
         {
             case nameof(TasksViewModel.CanShowMultiSelectToggle):
@@ -199,7 +212,7 @@ public sealed partial class TasksPage : Page, ICachedWorkspacePage
 
     private void Page_SizeChanged(object sender, SizeChangedEventArgs e)
     {
-        UpdateResponsiveLayout(e.NewSize.Width);
+        if (Math.Abs(e.NewSize.Width - e.PreviousSize.Width) >= 0.5) RequestHeaderLayout();
     }
 
     /// <summary>
@@ -208,7 +221,7 @@ public sealed partial class TasksPage : Page, ICachedWorkspacePage
     /// </summary>
     private void UpdateResponsiveLayout(double pageWidth)
     {
-        if (!IsLoaded || pageWidth <= 0) return;
+        if (!CanLayout || pageWidth <= 0) return;
         var actionsWidth = MeasureActionsNaturalWidth();
         var titleWidth = MeasureTitleNaturalWidth(WideTitleFontSize);
         var available = Math.Min(ContentContainer.MaxWidth, pageWidth - WideHorizontalMargin);
@@ -256,7 +269,7 @@ public sealed partial class TasksPage : Page, ICachedWorkspacePage
         // empty-state desired width. Give all filters the same bounded workspace width.
         var contentWidth = Math.Max(0, Math.Min(ContentContainer.MaxWidth,
             pageWidth - ContentContainer.Margin.Left - ContentContainer.Margin.Right));
-        if (double.IsNaN(ContentContainer.Width) || Math.Abs(ContentContainer.Width - contentWidth) > 0.1)
+        if (double.IsNaN(ContentContainer.Width) || Math.Abs(ContentContainer.Width - contentWidth) >= 0.5)
             ContentContainer.Width = contentWidth;
     }
 
@@ -266,6 +279,8 @@ public sealed partial class TasksPage : Page, ICachedWorkspacePage
         _titleNaturalWidth = double.NaN;
     }
 
+    private bool CanLayout => IsLoaded && Visibility == Visibility.Visible && IsHitTestVisible;
+
     private void RequestHeaderLayout()
     {
         if (_headerLayoutQueued) return;
@@ -273,7 +288,7 @@ public sealed partial class TasksPage : Page, ICachedWorkspacePage
         DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
         {
             _headerLayoutQueued = false;
-            if (IsLoaded) UpdateResponsiveLayout(ActualWidth);
+            if (CanLayout) UpdateResponsiveLayout(ActualWidth);
         });
     }
 
@@ -281,9 +296,24 @@ public sealed partial class TasksPage : Page, ICachedWorkspacePage
     private double MeasureActionsNaturalWidth()
     {
         if (!double.IsNaN(_actionsNaturalWidth)) return _actionsNaturalWidth;
-        HeaderActionsPanel.MaxWidth = double.PositiveInfinity;
-        HeaderActionsPanel.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
-        return _actionsNaturalWidth = HeaderActionsPanel.DesiredSize.Width;
+        // Only detached text is measured. Button chrome and icon slots come from the live style.
+        double width = 0;
+        foreach (var button in HeaderActionsPanel.Children.OfType<ButtonBase>())
+        {
+            if (button.Visibility != Visibility.Visible || button.Content is not StackPanel row) continue;
+            if (width > 0) width += HeaderActionsPanel.HorizontalSpacing;
+            var label = row.Children.OfType<TextBlock>().First();
+            var text = new TextBlock { Text = label.Text, FontSize = label.FontSize, FontFamily = label.FontFamily,
+                FontWeight = label.FontWeight, CharacterSpacing = label.CharacterSpacing };
+            text.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+            var padding = button.Padding;
+            var border = button.BorderThickness;
+            var icon = row.Children.OfType<FrameworkElement>().First();
+            var natural = Math.Ceiling(text.DesiredSize.Width) + Math.Max(16, icon.DesiredSize.Width) + row.Spacing
+                + padding.Left + padding.Right + border.Left + border.Right + 2;
+            width += Math.Max(button.MinWidth, natural);
+        }
+        return _actionsNaturalWidth = Math.Ceiling(width);
     }
 
     private double MeasureTitleNaturalWidth(double fontSize)
@@ -307,7 +337,7 @@ public sealed partial class TasksPage : Page, ICachedWorkspacePage
     /// </summary>
     private void UpdateFilterItemReserve(bool narrow, bool allowShrink)
     {
-        if (!IsLoaded) return;
+        if (!CanLayout) return;
         var sig = string.Concat(narrow ? "1|" : "0|", Vm?.AllTabText, "|", Vm?.ActiveTabText, "|", Vm?.CompletedTabText, "|", Vm?.FailedTabText);
         if (!allowShrink && _filterMinWidth > 0 && string.Equals(_lastFilterReserveSignature, sig, StringComparison.Ordinal))
         {
@@ -319,20 +349,17 @@ public sealed partial class TasksPage : Page, ICachedWorkspacePage
         var widest = 0.0;
         foreach (var item in items)
         {
-            // MinWidth 会掩盖真实文案宽度，测量前先临时清零。
-            if (item.MinWidth > 0) item.MinWidth = 0;
-            item.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
-            widest = Math.Max(widest, item.DesiredSize.Width);
+            var text = new TextBlock { Text = item.Text, FontSize = item.FontSize,
+                FontFamily = item.FontFamily, FontWeight = item.FontWeight };
+            text.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+            widest = Math.Max(widest, text.DesiredSize.Width + item.Padding.Left + item.Padding.Right
+                + item.BorderThickness.Left + item.BorderThickness.Right);
         }
         var required = Math.Ceiling(widest + MeasureDigitReserve(narrow ? 13.0 : 14.0));
-        if (!allowShrink && required <= _filterMinWidth + 0.5)
-        {
-            foreach (var item in items) item.MinWidth = _filterMinWidth;
-            RefreshFilterBarSelector();
-            return;
-        }
+        if (!allowShrink) required = Math.Max(required, _filterMinWidth);
         _filterMinWidth = required;
-        foreach (var item in items) item.MinWidth = required;
+        foreach (var item in items)
+            if (Math.Abs(item.MinWidth - required) >= 0.5) item.MinWidth = required;
         // MinWidth 生效会整体改变各筛选项宽度（选中项 origin.X 随之位移），
         // 下一布局回合必须无条件重算一次胶囊位置。
         RefreshFilterBarSelector();
@@ -348,7 +375,7 @@ public sealed partial class TasksPage : Page, ICachedWorkspacePage
         DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
         {
             _selectorRefreshQueued = false;
-            if (IsLoaded) Motion.RefreshAnimatedSelectorBar(TaskFilterBar);
+            if (CanLayout) Motion.RefreshAnimatedSelectorBar(TaskFilterBar);
         });
     }
 
@@ -359,7 +386,7 @@ public sealed partial class TasksPage : Page, ICachedWorkspacePage
         DispatcherQueue.TryEnqueue(() =>
         {
             _filterReserveQueued = false;
-            if (IsLoaded) UpdateFilterItemReserve(_isNarrowLayout == true, allowShrink: false);
+            if (CanLayout) UpdateFilterItemReserve(_isNarrowLayout == true, allowShrink: false);
         });
     }
 
@@ -377,7 +404,7 @@ public sealed partial class TasksPage : Page, ICachedWorkspacePage
     private void TaskFilterBar_SelectionChanged(SelectorBar sender, SelectorBarSelectionChangedEventArgs args)
     {
         // 滑块由 Motion.AnimatedSelectorBar 统一驱动，这里只负责切换筛选与列表回流动画。
-        if (Vm is not null && sender.SelectedItem is SelectorBarItem item && item.Tag is string mode)
+        if (!_initializing && IsLoaded && Vm is not null && sender.SelectedItem is SelectorBarItem item && item.Tag is string mode)
         {
             var beforeY = LinkedMotionCoordinator.CaptureVisibleItemsTopY(TasksRepeater, TasksRepeater);
             Vm.FilterMode = mode;
