@@ -283,10 +283,10 @@
                     <Grid Background="{TemplateBinding Background}">
                         <Border x:Name="MorphBasePlate" Visibility="Collapsed" IsHitTestVisible="False" />
                         <Border x:Name="MorphBackdrop" Visibility="Collapsed" IsHitTestVisible="False" />
-                        <Image x:Name="MorphCardSnapshot" Stretch="Fill" Visibility="Collapsed" IsHitTestVisible="False" />
+                        <Image x:Name="MorphCardSnapshot" Stretch="Fill" HorizontalAlignment="Left" VerticalAlignment="Top" Visibility="Collapsed" IsHitTestVisible="False" />
                         <ContentPresenter Content="{TemplateBinding Content}"
                             HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch" />
-                        <Border x:Name="MorphOutline" BorderThickness="1" Visibility="Collapsed" IsHitTestVisible="False" />
+                        <Border x:Name="MorphOutline" Visibility="Collapsed" IsHitTestVisible="False" />
                     </Grid>
                 </ControlTemplate>
             </ContentControl.Template>

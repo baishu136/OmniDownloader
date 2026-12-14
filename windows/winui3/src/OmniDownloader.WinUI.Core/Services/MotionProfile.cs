@@ -189,16 +189,18 @@ public static class MotionProfile
     public const int DeleteReflowDuration = 270;
     public const int DeleteReflowDurationLight = 190;
 
-    // 内置媒体播放器共享元素连续变形编排（进入 0→40%→80%→100%+0.2s / 退出 100%→80%→0%）
-    public const int MediaMorphEnterDuration = 520;
-    public const int MediaMorphEnterDurationLight = 340;
-    public const int MediaMorphEnterControlsTailDuration = 200;
-    public const int MediaMorphEnterControlsTailDurationLight = 120;
-    public const float MediaMorphEnterContentFadeRatio = 0.28f;
-    public const float MediaMorphEnterPlayRevealRatio = 0.56f;
-    public const int MediaMorphExitDuration = 500;
-    public const int MediaMorphExitDurationLight = 320;
-    public const float MediaMorphExitSlowRatio = 0.42f;
+    // 内置媒体播放器与图片查看器单段连续容器变形编排（快起长收 / 无两段换挡 / 全程可打断）
+    public const int MediaMorphEnterDuration = 400;
+    public const int MediaMorphEnterDurationLight = 260;
+    public const int MediaMorphEnterControlsTailDuration = 110;
+    public const int MediaMorphEnterControlsTailDurationLight = 80;
+    public const float MediaMorphEnterContentFadeRatio = 0.36f;
+    public const float MediaMorphEnterMediaRevealRatio = 0.38f;
+    public const float MediaMorphEnterPlayRevealRatio = 0.45f;
+    public const float MediaMorphOutlineEnterFadeRatio = 0.55f;
+    public const int MediaMorphExitDuration = 320;
+    public const int MediaMorphExitDurationLight = 220;
+    public const float MediaMorphExitSnapshotRevealStartRatio = 0.45f;
 
     public const int DeleteHoverDuration = 220;
     public const float DeleteHoverLidAngle = 25.0f;
@@ -234,6 +236,8 @@ public static class MotionProfile
     // 卡片收起：疾启缓停，配合下方卡片同帧同步上提；卡片展开：极快起动强响应
     public static readonly MotionBezier CardExpandCurve = new(0.14f, 1.00f, 0.24f, 1.00f);
     public static readonly MotionBezier CardCollapseCurve = new(0.18f, 0.94f, 0.26f, 1.00f);
+    public static readonly MotionBezier MediaMorphEnterCurve = new(0.16f, 1.00f, 0.30f, 1.00f);
+    public static readonly MotionBezier MediaMorphExitCurve = new(0.20f, 0.96f, 0.32f, 1.00f);
     public static readonly MotionBezier DeleteAccelerateCurve = new(0.55f, 0.00f, 0.90f, 0.45f);
     public static readonly MotionBezier MenuOpenCurve = new(0.34f, 1.25f, 0.64f, 1.0f);
     public static readonly MotionBezier MenuCloseCurve = new(0.22f, 1.0f, 0.36f, 1.0f);

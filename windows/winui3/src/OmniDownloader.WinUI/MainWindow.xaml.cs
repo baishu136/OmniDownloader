@@ -555,7 +555,7 @@ public sealed partial class MainWindow : Window
     internal void SetMiniPlayback(FrameworkElement? bar) => MiniPlayback.Content = bar;
     internal void DetachPlayback(FrameworkElement view)
     {
-        _workspaceMorph.ForceSettleImmediate(runPendingClose: false);
+        _workspaceMorph.ForceSettleImmediate(runPendingClose: true);
         if (ReferenceEquals(WorkspaceContentHost.Content, view)) ClearWorkspaceHost();
     }
 
@@ -574,7 +574,7 @@ public sealed partial class MainWindow : Window
 
     private void ClearWorkspaceHost()
     {
-        _workspaceMorph.ForceSettleImmediate(runPendingClose: false);
+        _workspaceMorph.ForceSettleImmediate(runPendingClose: true);
         StopWorkspaceFrameCheck();
         var content = WorkspaceContentHost.Content;
         UiHangWatchdog.Record("workspace-close", content?.GetType().Name ?? "empty");

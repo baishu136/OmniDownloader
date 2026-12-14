@@ -14,8 +14,8 @@ using Windows.UI;
 namespace OmniDownloader.WinUI.Helpers;
 
 /// <summary>
-/// 参与工作区共享卡片缩放变形动画（进入 / 退出内置播放器）的媒体视图契约。
-/// 将纯媒体画面层与叠加交互控件层分离，使不同比例扩展过程只裁剪清晰主体而绝不拉扯变形。
+/// 参与工作区共享卡片容器变形动画（进入 / 退出内置播放器与图片查看器）的媒体视图契约。
+/// 将纯媒体画面层与叠加交互控件层分离，使跨比例扩张过程中主体平滑跟随与渐变而绝不撕裂控件。
 /// </summary>
 internal interface IMediaTransitionView
 {
@@ -29,7 +29,7 @@ internal interface IMediaTransitionView
 }
 
 /// <summary>
-/// 点击卡片打开内置播放器时记录的源卡片几何与视觉快照信息。
+/// 点击卡片打开内置播放器或查看器时捕获的源卡片几何、边框样式与视觉快照。
 /// </summary>
 internal sealed class WorkspaceTransitionOrigin
 {
@@ -86,20 +86,26 @@ internal sealed class WorkspaceTransitionOrigin
                 return null;
             }
 
-            // 若卡片局部滚出工作区边界，安全钳制到工作区内合理起止矩形
             var bounds = new Rect(topLeft.X, topLeft.Y, sourceCard.ActualWidth, sourceCard.ActualHeight);
             if (bounds.Bottom < -40 || bounds.Top > hostArea.ActualHeight + 40)
             {
                 return null;
             }
 
+            // 限制截图宽度并设置 24ms 超时兜底，兼顾高分屏快照清晰度与首帧响应，超时时降级为无快照底板过渡
             ImageSource? snapshot = null;
             try
             {
                 var rtb = new RenderTargetBitmap();
-                var renderTask = rtb.RenderAsync(sourceCard).AsTask();
-                if (await Task.WhenAny(renderTask, Task.Delay(28)) == renderTask &&
-                    rtb.PixelWidth > 0 && rtb.PixelHeight > 0)
+                var scaledWidth = (int)Math.Clamp(Math.Round(sourceCard.ActualWidth), 64, 960);
+                var renderTask = rtb.RenderAsync(sourceCard, scaledWidth, 0).AsTask();
+                _ = renderTask.ContinueWith(
+                    static t => _ = t.Exception,
+                    CancellationToken.None,
+                    TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously,
+                    TaskScheduler.Default);
+                var won = await Task.WhenAny(renderTask, Task.Delay(24)) == renderTask;
+                if (won && rtb.PixelWidth > 0 && rtb.PixelHeight > 0)
                 {
                     snapshot = rtb;
                 }
@@ -135,37 +141,46 @@ internal sealed class WorkspaceTransitionOrigin
             try
             {
                 var pt = card.TransformToVisual(hostArea).TransformPoint(new Point(0, 0));
-                if (!double.IsNaN(pt.X) && !double.IsNaN(pt.Y) &&
-                    pt.Y + card.ActualHeight >= -60 && pt.Y <= hostArea.ActualHeight + 60)
+                if (!double.IsNaN(pt.X) && !double.IsNaN(pt.Y))
                 {
-                    return new Rect(pt.X, pt.Y, card.ActualWidth, card.ActualHeight);
+                    // 列表局部滚动或窗口缩放后仍可实时锁定最新位置；仅超出视野过多时安全钳制在可视区边缘内
+                    var clampedY = Math.Clamp(pt.Y, -card.ActualHeight * 0.6, Math.Max(0, hostArea.ActualHeight - card.ActualHeight * 0.4));
+                    var useY = (pt.Y + card.ActualHeight >= -60 && pt.Y <= hostArea.ActualHeight + 60) ? pt.Y : clampedY;
+                    return new Rect(pt.X, useY, card.ActualWidth, card.ActualHeight);
                 }
             }
             catch { }
         }
-        return CardBounds;
+        var maxX = Math.Max(0, hostArea.ActualWidth - CardBounds.Width);
+        var maxY = Math.Max(0, hostArea.ActualHeight - CardBounds.Height);
+        return new Rect(
+            Math.Clamp(CardBounds.X, 0, maxX),
+            Math.Clamp(CardBounds.Y, -CardBounds.Height * 0.5, Math.Max(0, maxY)),
+            Math.Max(16, CardBounds.Width),
+            Math.Max(16, CardBounds.Height));
     }
 
     public void SetSourceCardOpacity(float opacity)
     {
-        if (SourceCard.TryGetTarget(out var card) && card.IsLoaded)
+        if (!SourceCard.TryGetTarget(out var card)) return;
+        // 恢复不透明度时即使容器已被列表滚出或回收仍必须复位，避免复用容器遗留隐形状态
+        if (opacity < 0.99f && !card.IsLoaded) return;
+        try
         {
-            try
-            {
-                var v = ElementCompositionPreview.GetElementVisual(card);
-                v.StopAnimation("Opacity");
-                v.Opacity = opacity;
-            }
-            catch { }
+            var v = ElementCompositionPreview.GetElementVisual(card);
+            v.StopAnimation("Opacity");
+            v.Opacity = opacity;
         }
+        catch { }
     }
 }
 
 /// <summary>
-/// 主工作区内置媒体播放器共享元素连续变形编排器：
-/// - 进入：卡片放大 → 40% 卡片文字内容完全消失并展示居中裁切且清晰可见的首帧画面 → 80% 放大变缓且音视频开播/UI控件开始显现 → 覆满全窗后再过约 0.2s 控件完全显现；
-/// - 退出：先较慢缩放至约 80% 时控件彻底消失（仅保留视频画面/音频氛围背景/图片画面）→ 卡片加速缩小且媒体淡出、原卡片内容渐显归位至原卡片位置；
-/// - 全程使用单一 GPU CompositionGeometricClip + 居中 Translation 跟踪，零帧间布局重排，完全支持进退途中即时可打断反向过渡。
+/// 主工作区内置媒体播放器/图片查看器容器变形（Container Transform）编排器：
+/// - 单段“快起长收”非线性曲线：入场与退场均零起步迟滞、全程物理连续、无机械两段换挡；
+/// - 卡片快照按容器实时宽度做左上角锚定等比缩放，同源圆角矩形描边由 CompositionSpriteShape 实时贴合容器轮廓；
+/// - 媒体图层按源卡片相对全窗比例动态起缩（clamp 0.62~0.84），与底层主导航景深退让协同运行；
+/// - 支持任意进度按 Esc / 点击关闭瞬时从实时合成值无缝折返归位。
 /// </summary>
 internal sealed class WorkspaceMorphCoordinator
 {
@@ -179,7 +194,7 @@ internal sealed class WorkspaceMorphCoordinator
     }
 
     private readonly ContentControl _host;
-    private readonly FrameworkElement _referenceArea;
+    private readonly FrameworkElement _backgroundHost;
     private readonly Brush? _defaultHostBackground;
 
     private Border? _backdropProxy;
@@ -197,6 +212,10 @@ internal sealed class WorkspaceMorphCoordinator
 
     private CompositionRoundedRectangleGeometry? _clipGeometry;
     private CompositionGeometricClip? _geometricClip;
+    private ShapeVisual? _outlineShapeVisual;
+    private CompositionSpriteShape? _outlineShape;
+    private CompositionColorBrush? _outlineStrokeBrush;
+
     private CompositionScopedBatch? _activeBatch;
     private TypedEventHandler<object, CompositionBatchCompletedEventArgs>? _batchHandler;
     private DispatcherQueueTimer? _playbackTimer;
@@ -204,17 +223,42 @@ internal sealed class WorkspaceMorphCoordinator
     private EventHandler<object>? _layoutHandler;
     private RoutedEventHandler? _loadedHandler;
     private long _enterStartTickMs;
+    private double _activeFullW;
+    private double _activeFullH;
 
     public MorphPhase Phase => _phase;
     public bool HasActiveMorphOrigin => _origin is not null;
     public bool IsAnimatingOrWaiting => _phase is MorphPhase.EnteringWaitLayout or MorphPhase.Entering or MorphPhase.Exiting;
     public bool IsExiting => _phase == MorphPhase.Exiting;
 
-    public WorkspaceMorphCoordinator(ContentControl host, FrameworkElement referenceArea)
+    public WorkspaceMorphCoordinator(ContentControl host, FrameworkElement backgroundHost)
     {
         _host = host;
-        _referenceArea = referenceArea;
+        _backgroundHost = backgroundHost;
         _defaultHostBackground = host.Background;
+        _host.SizeChanged += Host_SizeChanged;
+    }
+
+    private void Host_SizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        if (_activeFullW <= 32 || _activeFullH <= 32) return;
+        if (Math.Abs(e.NewSize.Width - _activeFullW) <= 12 &&
+            Math.Abs(e.NewSize.Height - _activeFullH) <= 12)
+        {
+            return;
+        }
+
+        // 变形过程中若发生剧烈窗体缩放/最大化，立即安全收敛并解除旧裁剪与背景缩放，防止错位裁切
+        if (_phase is MorphPhase.EnteringWaitLayout or MorphPhase.Entering)
+        {
+            var tv = _activeContent as IMediaTransitionView;
+            ForceSettleImmediate(runPendingClose: false);
+            tv?.CompleteEnterTransition();
+        }
+        else if (_phase == MorphPhase.Exiting)
+        {
+            ForceSettleImmediate(runPendingClose: true);
+        }
     }
 
     private void EnsureTemplateParts()
@@ -244,7 +288,7 @@ internal sealed class WorkspaceMorphCoordinator
         return null;
     }
 
-    /// <summary>强制即时结束当前一切进出动画（用于切页、强制重开新播放器、布局恢复或窗口关闭）。</summary>
+    /// <summary>强制即时结束当前一切进出动画并 100% 复位宿主、前景与底层景深状态。</summary>
     public void ForceSettleImmediate(bool runPendingClose = true)
     {
         var pendingClose = _pendingFinalizeClose;
@@ -252,9 +296,7 @@ internal sealed class WorkspaceMorphCoordinator
         _onEnterCompleted = null;
         _generation++;
 
-        UnhookPendingLayout();
-        CancelBatch();
-        StopPlaybackTimer();
+        CancelAnimations(resetBackground: true);
 
         if (_origin is { } oldOrigin)
         {
@@ -313,7 +355,7 @@ internal sealed class WorkspaceMorphCoordinator
         _phase = MorphPhase.EnteringWaitLayout;
         var gen = ++_generation;
 
-        // 0ms 即时用源卡片位置裁切工作区，并隐藏底层真卡片、启用卡片底色与快照覆盖，确保零闪烁首帧
+        // 0ms 即时用源卡片位置裁切工作区，并隐藏底层真卡片、就位卡片快照与动态边框
         origin.SetSourceCardOpacity(0f);
         if (origin.PreviewImage is not null)
         {
@@ -321,11 +363,10 @@ internal sealed class WorkspaceMorphCoordinator
         }
         transitionView.PrepareForEnterTransition();
 
-        PrepareOverlayShell(origin, isEnter: true);
+        var refW = _host.ActualWidth > 32 ? _host.ActualWidth : _backgroundHost.ActualWidth;
+        var refH = _host.ActualHeight > 32 ? _host.ActualHeight : _backgroundHost.ActualHeight;
         ApplyClipGeometry(origin.CardBounds, (float)Math.Max(4.0, origin.CardRadius.TopLeft));
-
-        var refW = _host.ActualWidth > 32 ? _host.ActualWidth : _referenceArea.ActualWidth;
-        var refH = _host.ActualHeight > 32 ? _host.ActualHeight : _referenceArea.ActualHeight;
+        PrepareOverlayShell(origin, Math.Max(320, refW), Math.Max(240, refH), isEnter: true);
         if (refW > 32 && refH > 32)
         {
             InitializeEnterMediaVisuals(transitionView, origin, refW, refH);
@@ -334,8 +375,8 @@ internal sealed class WorkspaceMorphCoordinator
         void TryStart()
         {
             if (gen != _generation || _phase != MorphPhase.EnteringWaitLayout) return;
-            var fullW = _host.ActualWidth > 32 ? _host.ActualWidth : _referenceArea.ActualWidth;
-            var fullH = _host.ActualHeight > 32 ? _host.ActualHeight : _referenceArea.ActualHeight;
+            var fullW = _host.ActualWidth > 32 ? _host.ActualWidth : _backgroundHost.ActualWidth;
+            var fullH = _host.ActualHeight > 32 ? _host.ActualHeight : _backgroundHost.ActualHeight;
             if (fullW < 32 || fullH < 32) return;
 
             UnhookPendingLayout();
@@ -363,8 +404,8 @@ internal sealed class WorkspaceMorphCoordinator
                 {
                     if (gen != _generation || _phase != MorphPhase.EnteringWaitLayout) return;
                     UnhookPendingLayout();
-                    var fw = _host.ActualWidth > 16 ? _host.ActualWidth : Math.Max(320, _referenceArea.ActualWidth);
-                    var fh = _host.ActualHeight > 16 ? _host.ActualHeight : Math.Max(240, _referenceArea.ActualHeight);
+                    var fw = _host.ActualWidth > 16 ? _host.ActualWidth : Math.Max(320, _backgroundHost.ActualWidth);
+                    var fh = _host.ActualHeight > 16 ? _host.ActualHeight : Math.Max(240, _backgroundHost.ActualHeight);
                     LaunchEnterAnimations(gen, transitionView, origin, fw, fh);
                 };
                 _layoutFallbackTimer.Start();
@@ -383,7 +424,6 @@ internal sealed class WorkspaceMorphCoordinator
             return false;
         }
 
-        // 若还在等待进入排版就已经点击关闭：即时平滑结束即可
         if (_phase == MorphPhase.EnteringWaitLayout)
         {
             ForceSettleImmediate(runPendingClose: false);
@@ -400,8 +440,8 @@ internal sealed class WorkspaceMorphCoordinator
             return false;
         }
 
-        var fullW = _host.ActualWidth > 16 ? _host.ActualWidth : _referenceArea.ActualWidth;
-        var fullH = _host.ActualHeight > 16 ? _host.ActualHeight : _referenceArea.ActualHeight;
+        var fullW = _host.ActualWidth > 16 ? _host.ActualWidth : _backgroundHost.ActualWidth;
+        var fullH = _host.ActualHeight > 16 ? _host.ActualHeight : _backgroundHost.ActualHeight;
         if (fullW < 32 || fullH < 32)
         {
             return false;
@@ -410,9 +450,8 @@ internal sealed class WorkspaceMorphCoordinator
         var wasMidEnter = _phase == MorphPhase.Entering;
         var elapsedEnterMs = Environment.TickCount64 - _enterStartTickMs;
 
-        UnhookPendingLayout();
-        CancelBatch();
-        StopPlaybackTimer();
+        // 仅中断批处理与定时器，不直接强制重置背景宿主，保留实时合成值供退场曲线无缝折返
+        CancelAnimations(resetBackground: false);
 
         _onEnterCompleted = null;
         _pendingFinalizeClose = finalizeClose;
@@ -424,26 +463,65 @@ internal sealed class WorkspaceMorphCoordinator
         origin.SetSourceCardOpacity(0f);
         transitionView.PrepareForExitTransition();
 
-        // 确保裁剪与底板、内容快照、边线就位（从当前值接管，不闪烁）
         _host.IsHitTestVisible = false;
         if (_host.Background != null && !ReferenceEquals(_host.Background, TransparentBrush))
         {
             _host.Background = TransparentBrush;
         }
-        EnsureOverlayElementsForExit(origin, targetRect);
         var hostVisual = ElementCompositionPreview.GetElementVisual(_host);
         if (_geometricClip is null || !ReferenceEquals(hostVisual.Clip, _geometricClip))
         {
             ApplyClipGeometry(new Rect(0, 0, fullW, fullH), 0f);
         }
+        EnsureOverlayElementsForExit(origin, targetRect, fullW, fullH, wasMidEnter);
 
         LaunchExitAnimations(gen, transitionView, targetRect, fullW, fullH, wasMidEnter, elapsedEnterMs);
         return true;
     }
 
+    private void CancelAnimations(bool resetBackground)
+    {
+        UnhookPendingLayout();
+        CancelBatch();
+        StopPlaybackTimer();
+        if (resetBackground)
+        {
+            ResetBackgroundHostVisual();
+        }
+    }
+
+    private void ResetBackgroundHostVisual()
+    {
+        try
+        {
+            var bgVisual = ElementCompositionPreview.GetElementVisual(_backgroundHost);
+            bgVisual.StopAnimation("Scale");
+            bgVisual.StopAnimation("Opacity");
+            bgVisual.Scale = Vector3.One;
+            bgVisual.Opacity = 1f;
+        }
+        catch { }
+    }
+
+    private void ResetSnapshotVisual()
+    {
+        if (_snapshotImage is null) return;
+        try
+        {
+            var sv = ElementCompositionPreview.GetElementVisual(_snapshotImage);
+            sv.StopAnimation("Opacity");
+            sv.StopAnimation("Translation");
+            sv.StopAnimation("Scale");
+            sv.Opacity = 0f;
+            sv.Scale = Vector3.One;
+            sv.Properties.InsertVector3("Translation", Vector3.Zero);
+        }
+        catch { }
+    }
+
     private SolidColorBrush ResolveOpaquePlateBrush()
     {
-        var isDark = _host.ActualTheme == ElementTheme.Dark || _referenceArea.ActualTheme == ElementTheme.Dark;
+        var isDark = _host.ActualTheme == ElementTheme.Dark || _backgroundHost.ActualTheme == ElementTheme.Dark;
         if (!isDark)
         {
             try { isDark = string.Equals(Services.AppServices.Current.LocalState.Current.Theme, "dark", StringComparison.OrdinalIgnoreCase); }
@@ -461,11 +539,95 @@ internal sealed class WorkspaceMorphCoordinator
         return new SolidColorBrush(color);
     }
 
-    private void PrepareOverlayShell(WorkspaceTransitionOrigin origin, bool isEnter)
+    private Color ResolveBorderStrokeColor(Brush? candidate)
+    {
+        if (candidate is SolidColorBrush scb && scb.Color.A > 0)
+        {
+            return scb.Color;
+        }
+        if (WindowMaterialPalette.ResolveThemeBrush(_host, "OmniCardBorderBrush") is SolidColorBrush themeBorder &&
+            themeBorder.Color.A > 0)
+        {
+            return themeBorder.Color;
+        }
+        var isDark = _host.ActualTheme == ElementTheme.Dark || _backgroundHost.ActualTheme == ElementTheme.Dark;
+        return isDark ? Color.FromArgb(46, 255, 255, 255) : Color.FromArgb(32, 0, 0, 0);
+    }
+
+    private void EnsureOutlineShape(Compositor compositor, Brush? strokeBrush, double fullW, double fullH)
+    {
+        if (_outlineBorder is null || _clipGeometry is null) return;
+        var color = ResolveBorderStrokeColor(strokeBrush);
+        _outlineStrokeBrush ??= compositor.CreateColorBrush(color);
+        _outlineStrokeBrush.Color = color;
+
+        if (_outlineShapeVisual is null)
+        {
+            _outlineShapeVisual = compositor.CreateShapeVisual();
+            _outlineShape = compositor.CreateSpriteShape(_clipGeometry);
+            _outlineShape.FillBrush = null;
+            _outlineShape.StrokeThickness = 2.0f; // 外侧 1px 由同源裁剪遮罩裁齐，内侧保留清晰 1px 描边
+            _outlineShape.StrokeBrush = _outlineStrokeBrush;
+            _outlineShapeVisual.Shapes.Add(_outlineShape);
+        }
+        else if (_outlineShape is not null)
+        {
+            if (!ReferenceEquals(_outlineShape.Geometry, _clipGeometry))
+            {
+                _outlineShape.Geometry = _clipGeometry;
+            }
+            _outlineShape.StrokeBrush = _outlineStrokeBrush;
+        }
+
+        _outlineShapeVisual.Size = new Vector2((float)Math.Max(1.0, fullW), (float)Math.Max(1.0, fullH));
+        ElementCompositionPreview.SetElementChildVisual(_outlineBorder, _outlineShapeVisual);
+        _outlineBorder.Visibility = Visibility.Visible;
+    }
+
+    private void ConfigureSnapshotGeometry(
+        Rect snapshotBounds,
+        double fullW,
+        bool primeFromFull,
+        bool preserveLiveTransform)
+    {
+        if (_snapshotImage is null || _snapshotImage.Visibility != Visibility.Visible)
+        {
+            return;
+        }
+        _snapshotImage.Width = snapshotBounds.Width;
+        _snapshotImage.Height = snapshotBounds.Height;
+        _snapshotImage.Margin = new Thickness(0);
+        _snapshotImage.HorizontalAlignment = HorizontalAlignment.Left;
+        _snapshotImage.VerticalAlignment = VerticalAlignment.Top;
+
+        ElementCompositionPreview.SetIsTranslationEnabled(_snapshotImage, true);
+        var sv = ElementCompositionPreview.GetElementVisual(_snapshotImage);
+        sv.CenterPoint = Vector3.Zero;
+        if (preserveLiveTransform)
+        {
+            return;
+        }
+
+        sv.StopAnimation("Translation");
+        sv.StopAnimation("Scale");
+        if (primeFromFull)
+        {
+            var fullScale = (float)(Math.Max(1.0, fullW) / Math.Max(1.0, snapshotBounds.Width));
+            sv.Properties.InsertVector3("Translation", Vector3.Zero);
+            sv.Scale = new Vector3(fullScale, fullScale, 1f);
+        }
+        else
+        {
+            sv.Properties.InsertVector3("Translation", new Vector3((float)snapshotBounds.X, (float)snapshotBounds.Y, 0f));
+            sv.Scale = Vector3.One;
+        }
+    }
+
+    private void PrepareOverlayShell(WorkspaceTransitionOrigin origin, double fullW, double fullH, bool isEnter)
     {
         _host.Background = TransparentBrush;
         var bounds = origin.CardBounds;
-        var radius = new CornerRadius(Math.Max(4.0, origin.CardRadius.TopLeft));
+        var compositor = ElementCompositionPreview.GetElementVisual(_host).Compositor;
 
         if (_solidBasePlate is not null)
         {
@@ -489,31 +651,35 @@ internal sealed class WorkspaceMorphCoordinator
         if (_snapshotImage is not null)
         {
             _snapshotImage.Source = origin.CardSnapshot;
-            _snapshotImage.Width = bounds.Width;
-            _snapshotImage.Height = bounds.Height;
-            _snapshotImage.Margin = new Thickness(bounds.X, bounds.Y, 0, 0);
-            _snapshotImage.HorizontalAlignment = HorizontalAlignment.Left;
-            _snapshotImage.VerticalAlignment = VerticalAlignment.Top;
             _snapshotImage.Visibility = origin.CardSnapshot is not null ? Visibility.Visible : Visibility.Collapsed;
             var sv = ElementCompositionPreview.GetElementVisual(_snapshotImage);
             sv.StopAnimation("Opacity");
             sv.Opacity = isEnter ? 1f : 0f;
+            if (isEnter && _snapshotImage.Visibility == Visibility.Visible)
+            {
+                ConfigureSnapshotGeometry(bounds, fullW, primeFromFull: false, preserveLiveTransform: false);
+            }
         }
 
         if (_outlineBorder is not null)
         {
-            _outlineBorder.BorderBrush = origin.CardBorderBrush
-                ?? WindowMaterialPalette.ResolveThemeBrush(_host, "OmniCardBorderBrush");
-            _outlineBorder.CornerRadius = radius;
-            _outlineBorder.Visibility = Visibility.Visible;
-            var ov = ElementCompositionPreview.GetElementVisual(_outlineBorder);
-            ov.StopAnimation("Opacity");
-            ov.Opacity = isEnter ? 1f : 0f;
+            EnsureOutlineShape(compositor, origin.CardBorderBrush, fullW, fullH);
+            if (_outlineShapeVisual is not null)
+            {
+                _outlineShapeVisual.StopAnimation("Opacity");
+                _outlineShapeVisual.Opacity = isEnter ? 1f : 0f;
+            }
         }
     }
 
-    private void EnsureOverlayElementsForExit(WorkspaceTransitionOrigin origin, Rect targetRect)
+    private void EnsureOverlayElementsForExit(
+        WorkspaceTransitionOrigin origin,
+        Rect targetRect,
+        double fullW,
+        double fullH,
+        bool wasMidEnter)
     {
+        var compositor = ElementCompositionPreview.GetElementVisual(_host).Compositor;
         if (_solidBasePlate is not null)
         {
             _solidBasePlate.Background = ResolveOpaquePlateBrush();
@@ -528,19 +694,26 @@ internal sealed class WorkspaceMorphCoordinator
         if (_snapshotImage is not null)
         {
             _snapshotImage.Source ??= origin.CardSnapshot;
-            _snapshotImage.Width = targetRect.Width;
-            _snapshotImage.Height = targetRect.Height;
-            _snapshotImage.Margin = new Thickness(targetRect.X, targetRect.Y, 0, 0);
-            _snapshotImage.HorizontalAlignment = HorizontalAlignment.Left;
-            _snapshotImage.VerticalAlignment = VerticalAlignment.Top;
             _snapshotImage.Visibility = _snapshotImage.Source is not null ? Visibility.Visible : Visibility.Collapsed;
+            if (_snapshotImage.Visibility == Visibility.Visible)
+            {
+                if (!wasMidEnter)
+                {
+                    var sv = ElementCompositionPreview.GetElementVisual(_snapshotImage);
+                    sv.StopAnimation("Opacity");
+                    sv.Opacity = 0f;
+                }
+                ConfigureSnapshotGeometry(targetRect, fullW, primeFromFull: !wasMidEnter, preserveLiveTransform: wasMidEnter);
+            }
         }
         if (_outlineBorder is not null)
         {
-            _outlineBorder.BorderBrush ??= origin.CardBorderBrush
-                ?? WindowMaterialPalette.ResolveThemeBrush(_host, "OmniCardBorderBrush");
-            _outlineBorder.CornerRadius = new CornerRadius(Math.Max(4.0, origin.CardRadius.TopLeft));
-            _outlineBorder.Visibility = Visibility.Visible;
+            EnsureOutlineShape(compositor, origin.CardBorderBrush, fullW, fullH);
+            if (!wasMidEnter && _outlineShapeVisual is not null)
+            {
+                _outlineShapeVisual.StopAnimation("Opacity");
+                _outlineShapeVisual.Opacity = 0f;
+            }
         }
     }
 
@@ -560,6 +733,13 @@ internal sealed class WorkspaceMorphCoordinator
         hostVisual.Clip = _geometricClip;
     }
 
+    private static float ComputeStartMediaScale(Rect bounds, double fullW, double fullH)
+    {
+        var ratioX = bounds.Width / Math.Max(1.0, fullW);
+        var ratioY = bounds.Height / Math.Max(1.0, fullH);
+        return Math.Clamp((float)Math.Max(ratioX, ratioY), 0.62f, 0.84f);
+    }
+
     private static void InitializeEnterMediaVisuals(
         IMediaTransitionView transitionView,
         WorkspaceTransitionOrigin origin,
@@ -569,13 +749,14 @@ internal sealed class WorkspaceMorphCoordinator
         var bounds = origin.CardBounds;
         var deltaX = (float)((bounds.X + bounds.Width * 0.5) - (fullW * 0.5));
         var deltaY = (float)((bounds.Y + bounds.Height * 0.5) - (fullH * 0.5));
+        var startScale = ComputeStartMediaScale(bounds, fullW, fullH);
 
         var mediaLayer = transitionView.TransitionMediaLayer;
         ElementCompositionPreview.SetIsTranslationEnabled(mediaLayer, true);
         var mediaVisual = ElementCompositionPreview.GetElementVisual(mediaLayer);
         mediaVisual.CenterPoint = new Vector3((float)(fullW * 0.5), (float)(fullH * 0.5), 0f);
         mediaVisual.Opacity = 0f;
-        mediaVisual.Scale = new Vector3(0.90f, 0.90f, 1f);
+        mediaVisual.Scale = new Vector3(startScale, startScale, 1f);
         mediaVisual.Properties.InsertVector3("Translation", new Vector3(deltaX, deltaY, 0f));
 
         foreach (var chrome in transitionView.TransitionChromeElements)
@@ -598,6 +779,8 @@ internal sealed class WorkspaceMorphCoordinator
     {
         _phase = MorphPhase.Entering;
         _enterStartTickMs = Environment.TickCount64;
+        _activeFullW = fullW;
+        _activeFullH = fullH;
 
         var isLight = Motion.QualityLevel == MotionQualityLevel.Light;
         var morphMs = isLight ? MotionProfile.MediaMorphEnterDurationLight : MotionProfile.MediaMorphEnterDuration;
@@ -611,16 +794,22 @@ internal sealed class WorkspaceMorphCoordinator
         var hostVisual = ElementCompositionPreview.GetElementVisual(_host);
         var compositor = hostVisual.Compositor;
         var clipGeo = _clipGeometry!;
+        EnsureOutlineShape(compositor, origin.CardBorderBrush, fullW, fullH);
+        if (_snapshotImage is not null && _snapshotImage.Visibility == Visibility.Visible)
+        {
+            ConfigureSnapshotGeometry(bounds, fullW, primeFromFull: false, preserveLiveTransform: false);
+        }
 
         var deltaX = (float)((bounds.X + bounds.Width * 0.5) - (fullW * 0.5));
         var deltaY = (float)((bounds.Y + bounds.Height * 0.5) - (fullH * 0.5));
+        var startScale = ComputeStartMediaScale(bounds, fullW, fullH);
 
         var mediaLayer = transitionView.TransitionMediaLayer;
         ElementCompositionPreview.SetIsTranslationEnabled(mediaLayer, true);
         var mediaVisual = ElementCompositionPreview.GetElementVisual(mediaLayer);
         mediaVisual.CenterPoint = new Vector3((float)(fullW * 0.5), (float)(fullH * 0.5), 0f);
         mediaVisual.Opacity = 0f;
-        mediaVisual.Scale = new Vector3(0.90f, 0.90f, 1f);
+        mediaVisual.Scale = new Vector3(startScale, startScale, 1f);
         mediaVisual.Properties.InsertVector3("Translation", new Vector3(deltaX, deltaY, 0f));
 
         foreach (var chrome in transitionView.TransitionChromeElements)
@@ -633,7 +822,13 @@ internal sealed class WorkspaceMorphCoordinator
             cv.Properties.InsertVector3("Translation", new Vector3(0f, 8f, 0f));
         }
 
-        // 第 80% 节点触发音视频正式开始播放
+        ElementCompositionPreview.SetIsTranslationEnabled(_backgroundHost, true);
+        var bgVisual = ElementCompositionPreview.GetElementVisual(_backgroundHost);
+        bgVisual.CenterPoint = new Vector3((float)(fullW * 0.5), (float)(fullH * 0.5), 0f);
+        bgVisual.StopAnimation("Scale");
+        bgVisual.StopAnimation("Opacity");
+
+        // 在入场进度 ~45% 节点触发音视频开播或图集渐隐交接，控件从此处自然上浮显影
         var playThresholdMs = Math.Max(40, (int)Math.Round(morphMs * MotionProfile.MediaMorphEnterPlayRevealRatio));
         _playbackTimer = _host.DispatcherQueue?.CreateTimer();
         if (_playbackTimer is not null)
@@ -662,29 +857,22 @@ internal sealed class WorkspaceMorphCoordinator
         };
         batch.Completed += _batchHandler;
 
-        // C1 切线匹配双段样条：前 56% 平滑起速穿越 40%（无中途停顿），在 80% 节点处切线连续接管并显著减速收尾至 100%
-        using var enterMainCurve = Motion.CreateBezierEase(compositor, new MotionBezier(0.26f, 0.18f, 0.65f, 0.75f));
-        using var enterTailDecel = Motion.CreateBezierEase(compositor, new MotionBezier(0.15f, 0.34f, 0.34f, 1.00f));
-        using var fadeEase = Motion.CreateBezierEase(compositor, new MotionBezier(0.32f, 0.00f, 0.58f, 1.00f));
+        using var enterCurve = Motion.CreateBezierEase(compositor, MotionProfile.MediaMorphEnterCurve);
+        using var fadeOutEase = Motion.CreateBezierEase(compositor, MotionProfile.PageHandoverExitCurve);
         using var chromeRevealEase = Motion.CreateBezierEase(compositor, MotionProfile.PageHandoverEnterCurve);
         using var linear = compositor.CreateLinearEasingFunction();
 
-        var k40 = MotionProfile.MediaMorphEnterContentFadeRatio; // ~0.28 -> 卡片内容在此彻底消失，画面首帧完全显现
-        var k80 = MotionProfile.MediaMorphEnterPlayRevealRatio;  // ~0.56 -> 80% 节点，速度连续接棒并开始减速
-
-        static Vector2 LerpVec(Vector2 a, Vector2 b, float t) => Vector2.Lerp(a, b, t);
         var startOff = new Vector2((float)bounds.X, (float)bounds.Y);
         var endOff = Vector2.Zero;
         var startSize = new Vector2((float)Math.Max(1.0, bounds.Width), (float)Math.Max(1.0, bounds.Height));
         var endSize = new Vector2((float)fullW, (float)fullH);
         var startR = new Vector2((float)Math.Max(4.0, origin.CardRadius.TopLeft), (float)Math.Max(4.0, origin.CardRadius.TopLeft));
 
-        // 1) 容器外框几何：C1 连续变形 0% → ~40%(顺滑掠过) → 80% → 100%（80% 后显著柔和减速）
+        // 1) 容器外框几何：单段强减速“快起长收”，零机械换挡
         using (var offAnim = compositor.CreateVector2KeyFrameAnimation())
         {
             offAnim.InsertKeyFrame(0f, startOff);
-            offAnim.InsertKeyFrame(k80, LerpVec(startOff, endOff, 0.80f), enterMainCurve);
-            offAnim.InsertKeyFrame(1f, endOff, enterTailDecel);
+            offAnim.InsertKeyFrame(1f, endOff, enterCurve);
             offAnim.Duration = morphDur;
             offAnim.StopBehavior = AnimationStopBehavior.SetToFinalValue;
             clipGeo.StartAnimation("Offset", offAnim);
@@ -692,8 +880,7 @@ internal sealed class WorkspaceMorphCoordinator
         using (var sizeAnim = compositor.CreateVector2KeyFrameAnimation())
         {
             sizeAnim.InsertKeyFrame(0f, startSize);
-            sizeAnim.InsertKeyFrame(k80, LerpVec(startSize, endSize, 0.80f), enterMainCurve);
-            sizeAnim.InsertKeyFrame(1f, endSize, enterTailDecel);
+            sizeAnim.InsertKeyFrame(1f, endSize, enterCurve);
             sizeAnim.Duration = morphDur;
             sizeAnim.StopBehavior = AnimationStopBehavior.SetToFinalValue;
             clipGeo.StartAnimation("Size", sizeAnim);
@@ -701,79 +888,111 @@ internal sealed class WorkspaceMorphCoordinator
         using (var radAnim = compositor.CreateVector2KeyFrameAnimation())
         {
             radAnim.InsertKeyFrame(0f, startR);
-            radAnim.InsertKeyFrame(k80, startR * 0.25f, enterMainCurve);
-            radAnim.InsertKeyFrame(1f, Vector2.Zero, enterTailDecel);
+            radAnim.InsertKeyFrame(1f, Vector2.Zero, enterCurve);
             radAnim.Duration = morphDur;
             radAnim.StopBehavior = AnimationStopBehavior.SetToFinalValue;
             clipGeo.StartAnimation("CornerRadius", radAnim);
         }
 
-        // 2) 卡片内容在放大到约 40% 时平滑彻底淡出
+        // 2) 卡片内容快照（使用同源单段曲线等比缩放与左上角位移，并于前 0.36 丝滑淡出）
         if (_snapshotImage is not null && _snapshotImage.Visibility == Visibility.Visible)
         {
             var sv = ElementCompositionPreview.GetElementVisual(_snapshotImage);
-            using var snapOp = compositor.CreateScalarKeyFrameAnimation();
-            snapOp.InsertKeyFrame(0f, 1f);
-            snapOp.InsertKeyFrame(0.60f, 0.36f, fadeEase);
-            snapOp.InsertKeyFrame(1f, 0f, fadeEase);
-            snapOp.Duration = TimeSpan.FromMilliseconds((int)Math.Round(morphMs * k40));
-            snapOp.StopBehavior = AnimationStopBehavior.SetToFinalValue;
-            sv.StartAnimation("Opacity", snapOp);
+            var snapStartOff = new Vector3((float)bounds.X, (float)bounds.Y, 0f);
+            var snapEndScale = (float)(Math.Max(1.0, fullW) / Math.Max(1.0, bounds.Width));
+            using (var snapTrans = compositor.CreateVector3KeyFrameAnimation())
+            {
+                snapTrans.InsertKeyFrame(0f, snapStartOff);
+                snapTrans.InsertKeyFrame(1f, Vector3.Zero, enterCurve);
+                snapTrans.Duration = morphDur;
+                snapTrans.StopBehavior = AnimationStopBehavior.SetToFinalValue;
+                sv.StartAnimation("Translation", snapTrans);
+            }
+            using (var snapScale = compositor.CreateVector3KeyFrameAnimation())
+            {
+                snapScale.InsertKeyFrame(0f, Vector3.One);
+                snapScale.InsertKeyFrame(1f, new Vector3(snapEndScale, snapEndScale, 1f), enterCurve);
+                snapScale.Duration = morphDur;
+                snapScale.StopBehavior = AnimationStopBehavior.SetToFinalValue;
+                sv.StartAnimation("Scale", snapScale);
+            }
+            using (var snapOp = compositor.CreateScalarKeyFrameAnimation())
+            {
+                snapOp.InsertKeyFrame(0f, 1f);
+                snapOp.InsertKeyFrame(MotionProfile.MediaMorphEnterContentFadeRatio, 0f, fadeOutEase);
+                snapOp.InsertKeyFrame(1f, 0f);
+                snapOp.Duration = morphDur;
+                snapOp.StopBehavior = AnimationStopBehavior.SetToFinalValue;
+                sv.StartAnimation("Opacity", snapOp);
+            }
         }
 
-        // 卡片边框轮廓柔和消隐
-        if (_outlineBorder is not null)
+        // 3) 同源圆角矩形动态描边：前 55% 期间实时贴合容器外廓并柔和消隐
+        if (_outlineShapeVisual is not null)
         {
-            var ov = ElementCompositionPreview.GetElementVisual(_outlineBorder);
             using var outOp = compositor.CreateScalarKeyFrameAnimation();
             outOp.InsertKeyFrame(0f, 1f);
-            outOp.InsertKeyFrame(0.55f, 0.42f, fadeEase);
-            outOp.InsertKeyFrame(1f, 0f, linear);
-            outOp.Duration = TimeSpan.FromMilliseconds((int)Math.Round(morphMs * 0.62));
+            outOp.InsertKeyFrame(MotionProfile.MediaMorphOutlineEnterFadeRatio, 0f, fadeOutEase);
+            outOp.InsertKeyFrame(1f, 0f);
+            outOp.Duration = morphDur;
             outOp.StopBehavior = AnimationStopBehavior.SetToFinalValue;
-            ov.StartAnimation("Opacity", outOp);
+            _outlineShapeVisual.StartAnimation("Opacity", outOp);
         }
 
-        // 3) 媒体画面（视频首帧 / 音频背景 / 图片）：与裁剪框共享同一条 C1 曲线，中心严格零漂移跟踪！
+        // 4) 媒体画布层：与容器共享同一单段曲线自动态 startScale 丝滑放大归位，前 0.38 完成交叉溶解
         using (var mediaOp = compositor.CreateScalarKeyFrameAnimation())
         {
             mediaOp.InsertKeyFrame(0f, 0f);
-            mediaOp.InsertKeyFrame(0.45f, 0.56f, fadeEase);
-            mediaOp.InsertKeyFrame(1f, 1f, chromeRevealEase);
-            mediaOp.Duration = TimeSpan.FromMilliseconds(Math.Max(90, (int)Math.Round(morphMs * k40 * 1.05)));
+            mediaOp.InsertKeyFrame(MotionProfile.MediaMorphEnterMediaRevealRatio, 1f, chromeRevealEase);
+            mediaOp.InsertKeyFrame(1f, 1f);
+            mediaOp.Duration = morphDur;
             mediaOp.StopBehavior = AnimationStopBehavior.SetToFinalValue;
             mediaVisual.StartAnimation("Opacity", mediaOp);
         }
         using (var mediaTrans = compositor.CreateVector3KeyFrameAnimation())
         {
             mediaTrans.InsertKeyFrame(0f, new Vector3(deltaX, deltaY, 0f));
-            mediaTrans.InsertKeyFrame(k80, new Vector3(deltaX * 0.20f, deltaY * 0.20f, 0f), enterMainCurve);
-            mediaTrans.InsertKeyFrame(1f, Vector3.Zero, enterTailDecel);
+            mediaTrans.InsertKeyFrame(1f, Vector3.Zero, enterCurve);
             mediaTrans.Duration = morphDur;
             mediaTrans.StopBehavior = AnimationStopBehavior.SetToFinalValue;
             mediaVisual.StartAnimation("Translation", mediaTrans);
         }
         using (var mediaScale = compositor.CreateVector3KeyFrameAnimation())
         {
-            mediaScale.InsertKeyFrame(0f, new Vector3(0.90f, 0.90f, 1f));
-            mediaScale.InsertKeyFrame(k80, new Vector3(0.98f, 0.98f, 1f), enterMainCurve);
-            mediaScale.InsertKeyFrame(1f, Vector3.One, enterTailDecel);
+            mediaScale.InsertKeyFrame(0f, new Vector3(startScale, startScale, 1f));
+            mediaScale.InsertKeyFrame(1f, Vector3.One, enterCurve);
             mediaScale.Duration = morphDur;
             mediaScale.StopBehavior = AnimationStopBehavior.SetToFinalValue;
             mediaVisual.StartAnimation("Scale", mediaScale);
         }
 
-        // 4) UI 控件层：~80% 开始显现，100% 覆盖全窗后再过约 0.2s 完全显现！
-        var t80Total = (float)(playThresholdMs / (double)totalMs);
-        var t100Total = (float)(morphMs / (double)totalMs);
+        // 5) 底层主界面极轻柔 GPU 景深退让（全屏遮挡结束后在 Complete 及时复位）
+        using (var bgScale = compositor.CreateVector3KeyFrameAnimation())
+        {
+            bgScale.InsertExpressionKeyFrame(0f, "this.StartingValue");
+            bgScale.InsertKeyFrame(1f, new Vector3(0.985f, 0.985f, 1f), enterCurve);
+            bgScale.Duration = morphDur;
+            bgScale.StopBehavior = AnimationStopBehavior.SetToFinalValue;
+            bgVisual.StartAnimation("Scale", bgScale);
+        }
+        using (var bgOp = compositor.CreateScalarKeyFrameAnimation())
+        {
+            bgOp.InsertExpressionKeyFrame(0f, "this.StartingValue");
+            bgOp.InsertKeyFrame(1f, 0.86f, enterCurve);
+            bgOp.Duration = morphDur;
+            bgOp.StopBehavior = AnimationStopBehavior.SetToFinalValue;
+            bgVisual.StartAnimation("Opacity", bgOp);
+        }
+
+        // 6) UI 控件层：从约 0.45 进度起自然淡入并轻微上浮至尾段结束（totalMs = 510ms / Light 340ms）
+        var tStartTotal = (float)(playThresholdMs / (double)totalMs);
         foreach (var chrome in transitionView.TransitionChromeElements)
         {
             var cv = ElementCompositionPreview.GetElementVisual(chrome);
             using (var cop = compositor.CreateScalarKeyFrameAnimation())
             {
                 cop.InsertKeyFrame(0f, 0f);
-                cop.InsertKeyFrame(t80Total, 0f, linear);
-                cop.InsertKeyFrame(t100Total, 0.56f, chromeRevealEase);
+                cop.InsertKeyFrame(tStartTotal, 0f, linear);
                 cop.InsertKeyFrame(1f, 1f, chromeRevealEase);
                 cop.Duration = totalDur;
                 cop.StopBehavior = AnimationStopBehavior.SetToFinalValue;
@@ -782,8 +1001,7 @@ internal sealed class WorkspaceMorphCoordinator
             using (var ctrans = compositor.CreateVector3KeyFrameAnimation())
             {
                 ctrans.InsertKeyFrame(0f, new Vector3(0f, 8f, 0f));
-                ctrans.InsertKeyFrame(t80Total, new Vector3(0f, 8f, 0f), linear);
-                ctrans.InsertKeyFrame(t100Total, new Vector3(0f, 1.5f, 0f), chromeRevealEase);
+                ctrans.InsertKeyFrame(tStartTotal, new Vector3(0f, 8f, 0f), linear);
                 ctrans.InsertKeyFrame(1f, Vector3.Zero, chromeRevealEase);
                 ctrans.Duration = totalDur;
                 ctrans.StopBehavior = AnimationStopBehavior.SetToFinalValue;
@@ -803,13 +1021,18 @@ internal sealed class WorkspaceMorphCoordinator
         bool wasMidEnter,
         long elapsedEnterMs)
     {
+        _activeFullW = fullW;
+        _activeFullH = fullH;
+
         var isLight = Motion.QualityLevel == MotionQualityLevel.Light;
+        var fullEnterMs = isLight ? MotionProfile.MediaMorphEnterDurationLight : MotionProfile.MediaMorphEnterDuration;
         var fullExitMs = isLight ? MotionProfile.MediaMorphExitDurationLight : MotionProfile.MediaMorphExitDuration;
-        // 如果在进入尚未到一半就被用户按 Esc 打断：按剩余进度按比例收紧时长，迅速无缝缩回卡片
-        var enterScaleHint = wasMidEnter
-            ? Math.Clamp(elapsedEnterMs / (double)(isLight ? MotionProfile.MediaMorphEnterDurationLight : MotionProfile.MediaMorphEnterDuration), 0.25, 1.0)
+        var enterProgress = wasMidEnter
+            ? Math.Clamp(elapsedEnterMs / (double)fullEnterMs, 0.12, 1.0)
             : 1.0;
-        var exitMs = wasMidEnter ? Math.Max(200, (int)Math.Round(fullExitMs * Math.Min(1.0, enterScaleHint + 0.15))) : fullExitMs;
+        var exitMs = wasMidEnter
+            ? Math.Max(160, (int)Math.Round(fullExitMs * Math.Clamp(enterProgress + 0.25, 0.50, 1.0)))
+            : fullExitMs;
         var exitDur = TimeSpan.FromMilliseconds(exitMs);
 
         var hostVisual = ElementCompositionPreview.GetElementVisual(_host);
@@ -818,11 +1041,24 @@ internal sealed class WorkspaceMorphCoordinator
 
         var deltaX = (float)((targetRect.X + targetRect.Width * 0.5) - (fullW * 0.5));
         var deltaY = (float)((targetRect.Y + targetRect.Height * 0.5) - (fullH * 0.5));
+        var exitStartScale = ComputeStartMediaScale(targetRect, fullW, fullH);
 
         var mediaLayer = transitionView.TransitionMediaLayer;
         ElementCompositionPreview.SetIsTranslationEnabled(mediaLayer, true);
         var mediaVisual = ElementCompositionPreview.GetElementVisual(mediaLayer);
         mediaVisual.CenterPoint = new Vector3((float)(fullW * 0.5), (float)(fullH * 0.5), 0f);
+
+        ElementCompositionPreview.SetIsTranslationEnabled(_backgroundHost, true);
+        var bgVisual = ElementCompositionPreview.GetElementVisual(_backgroundHost);
+        bgVisual.CenterPoint = new Vector3((float)(fullW * 0.5), (float)(fullH * 0.5), 0f);
+        if (!wasMidEnter)
+        {
+            // 稳态退出前将前景全遮挡下的底层置回退让起手值，再从 this.StartingValue 丝滑弹回 1.0
+            bgVisual.StopAnimation("Scale");
+            bgVisual.StopAnimation("Opacity");
+            bgVisual.Scale = new Vector3(0.985f, 0.985f, 1f);
+            bgVisual.Opacity = 0.86f;
+        }
 
         var batch = compositor.CreateScopedBatch(CompositionBatchTypes.Animation);
         _activeBatch = batch;
@@ -841,31 +1077,19 @@ internal sealed class WorkspaceMorphCoordinator
         };
         batch.Completed += _batchHandler;
 
-        // C1 切线匹配双段样条：前 42%（100%→80%）温柔收拢同时控件完全归零，在 80% 节点以相等切线斜率接力并显著加速回弹至原卡片
-        using var slowStart = Motion.CreateBezierEase(compositor, new MotionBezier(0.28f, 0.08f, 0.68f, 0.52f));
-        using var swiftShrink = Motion.CreateBezierEase(compositor, new MotionBezier(0.38f, 0.20f, 0.44f, 1.00f));
-        using var chromeExitEase = Motion.CreateBezierEase(compositor, new MotionBezier(0.22f, 0.14f, 0.42f, 1.00f));
-        using var cardRevealEase = Motion.CreateBezierEase(compositor, MotionProfile.CardExpandCurve);
+        using var exitCurve = Motion.CreateBezierEase(compositor, MotionProfile.MediaMorphExitCurve);
+        using var chromeExitEase = Motion.CreateBezierEase(compositor, MotionProfile.PageHandoverExitCurve);
         using var linear = compositor.CreateLinearEasingFunction();
 
-        var slowRatio = MotionProfile.MediaMorphExitSlowRatio; // 0.42: 前 42% 慢速缩至 80% 大小，控件恰好在此完全消失
-
-        static Vector2 LerpVec(Vector2 a, Vector2 b, float t) => Vector2.Lerp(a, b, t);
-        var fullOff = Vector2.Zero;
         var cardOff = new Vector2((float)targetRect.X, (float)targetRect.Y);
-        var fullSize = new Vector2((float)fullW, (float)fullH);
         var cardSize = new Vector2((float)Math.Max(1.0, targetRect.Width), (float)Math.Max(1.0, targetRect.Height));
         var cardR = new Vector2((float)Math.Max(4.0, _origin!.CardRadius.TopLeft), (float)Math.Max(4.0, _origin.CardRadius.TopLeft));
 
-        // 1) 几何外形：0 → 80%(缓慢收缩) → 0%(缩小速度加快直抵原卡片位置与小圆角)
+        // 1) 容器几何：单段强减速立即收缩归位，全程从 this.StartingValue 起手保证中途打断零跳变
         using (var offAnim = compositor.CreateVector2KeyFrameAnimation())
         {
             offAnim.InsertExpressionKeyFrame(0f, "this.StartingValue");
-            if (!wasMidEnter || enterScaleHint > 0.78)
-            {
-                offAnim.InsertKeyFrame(slowRatio, LerpVec(fullOff, cardOff, 0.20f), slowStart);
-            }
-            offAnim.InsertKeyFrame(1f, cardOff, swiftShrink);
+            offAnim.InsertKeyFrame(1f, cardOff, exitCurve);
             offAnim.Duration = exitDur;
             offAnim.StopBehavior = AnimationStopBehavior.SetToFinalValue;
             clipGeo.StartAnimation("Offset", offAnim);
@@ -873,11 +1097,7 @@ internal sealed class WorkspaceMorphCoordinator
         using (var sizeAnim = compositor.CreateVector2KeyFrameAnimation())
         {
             sizeAnim.InsertExpressionKeyFrame(0f, "this.StartingValue");
-            if (!wasMidEnter || enterScaleHint > 0.78)
-            {
-                sizeAnim.InsertKeyFrame(slowRatio, LerpVec(fullSize, cardSize, 0.20f), slowStart);
-            }
-            sizeAnim.InsertKeyFrame(1f, cardSize, swiftShrink);
+            sizeAnim.InsertKeyFrame(1f, cardSize, exitCurve);
             sizeAnim.Duration = exitDur;
             sizeAnim.StopBehavior = AnimationStopBehavior.SetToFinalValue;
             clipGeo.StartAnimation("Size", sizeAnim);
@@ -885,36 +1105,42 @@ internal sealed class WorkspaceMorphCoordinator
         using (var radAnim = compositor.CreateVector2KeyFrameAnimation())
         {
             radAnim.InsertExpressionKeyFrame(0f, "this.StartingValue");
-            if (!wasMidEnter || enterScaleHint > 0.78)
-            {
-                radAnim.InsertKeyFrame(slowRatio, cardR * 0.55f, slowStart);
-            }
-            radAnim.InsertKeyFrame(1f, cardR, swiftShrink);
+            radAnim.InsertKeyFrame(1f, cardR, exitCurve);
             radAnim.Duration = exitDur;
             radAnim.StopBehavior = AnimationStopBehavior.SetToFinalValue;
             clipGeo.StartAnimation("CornerRadius", radAnim);
         }
 
-        // 2) UI 控件层：缩小到界面 80%（0..slowRatio）时彻底降为 0 完全消失！
-        var chromeExitDur = TimeSpan.FromMilliseconds(Math.Max(60, (int)Math.Round(exitMs * slowRatio)));
+        // 2) UI 控件层：在前 ~38% 时段迅速清场淡出并轻柔下沉，避免缩放中视觉杂乱
+        var chromeExitDur = TimeSpan.FromMilliseconds(Math.Max(55, (int)Math.Round(exitMs * 0.38)));
         foreach (var chrome in transitionView.TransitionChromeElements)
         {
             var cv = ElementCompositionPreview.GetElementVisual(chrome);
-            using var cop = compositor.CreateScalarKeyFrameAnimation();
-            cop.InsertExpressionKeyFrame(0f, "this.StartingValue");
-            cop.InsertKeyFrame(1f, 0f, chromeExitEase);
-            cop.Duration = chromeExitDur;
-            cop.StopBehavior = AnimationStopBehavior.SetToFinalValue;
-            cv.StartAnimation("Opacity", cop);
+            using (var cop = compositor.CreateScalarKeyFrameAnimation())
+            {
+                cop.InsertExpressionKeyFrame(0f, "this.StartingValue");
+                cop.InsertKeyFrame(1f, 0f, chromeExitEase);
+                cop.Duration = chromeExitDur;
+                cop.StopBehavior = AnimationStopBehavior.SetToFinalValue;
+                cv.StartAnimation("Opacity", cop);
+            }
+            using (var ctrans = compositor.CreateVector3KeyFrameAnimation())
+            {
+                ctrans.InsertExpressionKeyFrame(0f, "this.StartingValue");
+                ctrans.InsertKeyFrame(1f, new Vector3(0f, 6f, 0f), chromeExitEase);
+                ctrans.Duration = chromeExitDur;
+                ctrans.StopBehavior = AnimationStopBehavior.SetToFinalValue;
+                cv.StartAnimation("Translation", ctrans);
+            }
         }
 
-        // 3) 卡片真实底色与边框先稳妥浮现托住过渡
+        // 3) 卡片底色与实体兜底垫板先柔和就位，承接媒体淡出
         if (_solidBasePlate is not null)
         {
             var bv = ElementCompositionPreview.GetElementVisual(_solidBasePlate);
             using var bop = compositor.CreateScalarKeyFrameAnimation();
             bop.InsertExpressionKeyFrame(0f, "this.StartingValue");
-            bop.InsertKeyFrame(0.30f, 1f, linear);
+            bop.InsertKeyFrame(0.28f, 1f, linear);
             bop.InsertKeyFrame(1f, 1f);
             bop.Duration = exitDur;
             bop.StopBehavior = AnimationStopBehavior.SetToFinalValue;
@@ -925,34 +1151,41 @@ internal sealed class WorkspaceMorphCoordinator
             var pv = ElementCompositionPreview.GetElementVisual(_backdropProxy);
             using var pop = compositor.CreateScalarKeyFrameAnimation();
             pop.InsertExpressionKeyFrame(0f, "this.StartingValue");
-            pop.InsertKeyFrame(0.45f, 1f, cardRevealEase);
+            pop.InsertKeyFrame(0.38f, 1f, exitCurve);
             pop.InsertKeyFrame(1f, 1f);
             pop.Duration = exitDur;
             pop.StopBehavior = AnimationStopBehavior.SetToFinalValue;
             pv.StartAnimation("Opacity", pop);
         }
-        if (_outlineBorder is not null)
+
+        // 4) 同源动态描边：退场后半段柔和浮现贴合原卡片边框（若入场前段被打断则直接平滑升至 1）
+        if (_outlineShapeVisual is not null)
         {
-            var ov = ElementCompositionPreview.GetElementVisual(_outlineBorder);
             using var oop = compositor.CreateScalarKeyFrameAnimation();
             oop.InsertExpressionKeyFrame(0f, "this.StartingValue");
-            oop.InsertKeyFrame(slowRatio, 0.35f, linear);
-            oop.InsertKeyFrame(1f, 1f, swiftShrink);
+            if (!wasMidEnter || enterProgress >= 0.45)
+            {
+                oop.InsertKeyFrame(MotionProfile.MediaMorphExitSnapshotRevealStartRatio, 0.12f, linear);
+            }
+            oop.InsertKeyFrame(1f, 1f, exitCurve);
             oop.Duration = exitDur;
             oop.StopBehavior = AnimationStopBehavior.SetToFinalValue;
-            ov.StartAnimation("Opacity", oop);
+            _outlineShapeVisual.StartAnimation("Opacity", oop);
         }
 
-        // 4) 媒体画面（视频画面 / 音频氛围背景 / 图片画面）：
-        // 前 slowRatio(80%) 保持 1.0 清晰可见，之后随加速收缩平滑消隐，中心与裁剪框共享同一条 C1 曲线！
+        // 5) 媒体层同步缩回动态 startScale 并移向卡片中心，后半段自然淡出交棒给回显卡片快照
         using (var mediaOp = compositor.CreateScalarKeyFrameAnimation())
         {
             mediaOp.InsertExpressionKeyFrame(0f, "this.StartingValue");
-            if (!wasMidEnter || enterScaleHint > 0.78)
+            if (!wasMidEnter || enterProgress >= 0.50)
             {
-                mediaOp.InsertKeyFrame(slowRatio, 1f, linear);
+                mediaOp.InsertKeyFrame(0.36f, 1f, linear);
+                mediaOp.InsertKeyFrame(0.90f, 0f, exitCurve);
             }
-            mediaOp.InsertKeyFrame(0.88f, 0f, swiftShrink);
+            else
+            {
+                mediaOp.InsertKeyFrame(0.75f, 0f, exitCurve);
+            }
             mediaOp.InsertKeyFrame(1f, 0f);
             mediaOp.Duration = exitDur;
             mediaOp.StopBehavior = AnimationStopBehavior.SetToFinalValue;
@@ -961,11 +1194,7 @@ internal sealed class WorkspaceMorphCoordinator
         using (var mediaTrans = compositor.CreateVector3KeyFrameAnimation())
         {
             mediaTrans.InsertExpressionKeyFrame(0f, "this.StartingValue");
-            if (!wasMidEnter || enterScaleHint > 0.78)
-            {
-                mediaTrans.InsertKeyFrame(slowRatio, new Vector3(deltaX * 0.20f, deltaY * 0.20f, 0f), slowStart);
-            }
-            mediaTrans.InsertKeyFrame(1f, new Vector3(deltaX, deltaY, 0f), swiftShrink);
+            mediaTrans.InsertKeyFrame(1f, new Vector3(deltaX, deltaY, 0f), exitCurve);
             mediaTrans.Duration = exitDur;
             mediaTrans.StopBehavior = AnimationStopBehavior.SetToFinalValue;
             mediaVisual.StartAnimation("Translation", mediaTrans);
@@ -973,31 +1202,64 @@ internal sealed class WorkspaceMorphCoordinator
         using (var mediaScale = compositor.CreateVector3KeyFrameAnimation())
         {
             mediaScale.InsertExpressionKeyFrame(0f, "this.StartingValue");
-            if (!wasMidEnter || enterScaleHint > 0.78)
-            {
-                mediaScale.InsertKeyFrame(slowRatio, new Vector3(0.98f, 0.98f, 1f), slowStart);
-            }
-            mediaScale.InsertKeyFrame(1f, new Vector3(0.90f, 0.90f, 1f), swiftShrink);
+            mediaScale.InsertKeyFrame(1f, new Vector3(exitStartScale, exitStartScale, 1f), exitCurve);
             mediaScale.Duration = exitDur;
             mediaScale.StopBehavior = AnimationStopBehavior.SetToFinalValue;
             mediaVisual.StartAnimation("Scale", mediaScale);
         }
 
-        // 5) 原卡片内容：画面渐隐的同时渐渐显现，直至回到原卡片大小完好接管
+        // 6) 原卡片内容快照（以同源单段曲线从当前值等比缩回目标卡片位）：在 0.45→1.0 平滑接管，早段打断则直接平滑回显
         if (_snapshotImage is not null && _snapshotImage.Visibility == Visibility.Visible)
         {
             var sv = ElementCompositionPreview.GetElementVisual(_snapshotImage);
-            using var snapOp = compositor.CreateScalarKeyFrameAnimation();
-            snapOp.InsertExpressionKeyFrame(0f, "this.StartingValue");
-            if (!wasMidEnter || enterScaleHint > 0.78)
+            var targetOff3 = new Vector3((float)targetRect.X, (float)targetRect.Y, 0f);
+            using (var snapTrans = compositor.CreateVector3KeyFrameAnimation())
             {
-                snapOp.InsertKeyFrame(slowRatio, 0f, linear);
+                snapTrans.InsertExpressionKeyFrame(0f, "this.StartingValue");
+                snapTrans.InsertKeyFrame(1f, targetOff3, exitCurve);
+                snapTrans.Duration = exitDur;
+                snapTrans.StopBehavior = AnimationStopBehavior.SetToFinalValue;
+                sv.StartAnimation("Translation", snapTrans);
             }
-            snapOp.InsertKeyFrame(0.96f, 1f, cardRevealEase);
-            snapOp.InsertKeyFrame(1f, 1f);
-            snapOp.Duration = exitDur;
-            snapOp.StopBehavior = AnimationStopBehavior.SetToFinalValue;
-            sv.StartAnimation("Opacity", snapOp);
+            using (var snapScale = compositor.CreateVector3KeyFrameAnimation())
+            {
+                snapScale.InsertExpressionKeyFrame(0f, "this.StartingValue");
+                snapScale.InsertKeyFrame(1f, Vector3.One, exitCurve);
+                snapScale.Duration = exitDur;
+                snapScale.StopBehavior = AnimationStopBehavior.SetToFinalValue;
+                sv.StartAnimation("Scale", snapScale);
+            }
+            using (var snapOp = compositor.CreateScalarKeyFrameAnimation())
+            {
+                snapOp.InsertExpressionKeyFrame(0f, "this.StartingValue");
+                if (!wasMidEnter || enterProgress >= 0.45)
+                {
+                    snapOp.InsertKeyFrame(MotionProfile.MediaMorphExitSnapshotRevealStartRatio, 0f, linear);
+                }
+                snapOp.InsertKeyFrame(0.96f, 1f, exitCurve);
+                snapOp.InsertKeyFrame(1f, 1f);
+                snapOp.Duration = exitDur;
+                snapOp.StopBehavior = AnimationStopBehavior.SetToFinalValue;
+                sv.StartAnimation("Opacity", snapOp);
+            }
+        }
+
+        // 7) 底层主界面景深从当前值平滑回弹到 1.0
+        using (var bgScale = compositor.CreateVector3KeyFrameAnimation())
+        {
+            bgScale.InsertExpressionKeyFrame(0f, "this.StartingValue");
+            bgScale.InsertKeyFrame(1f, Vector3.One, exitCurve);
+            bgScale.Duration = exitDur;
+            bgScale.StopBehavior = AnimationStopBehavior.SetToFinalValue;
+            bgVisual.StartAnimation("Scale", bgScale);
+        }
+        using (var bgOp = compositor.CreateScalarKeyFrameAnimation())
+        {
+            bgOp.InsertExpressionKeyFrame(0f, "this.StartingValue");
+            bgOp.InsertKeyFrame(1f, 1f, exitCurve);
+            bgOp.Duration = exitDur;
+            bgOp.StopBehavior = AnimationStopBehavior.SetToFinalValue;
+            bgVisual.StartAnimation("Opacity", bgOp);
         }
 
         batch.End();
@@ -1005,14 +1267,29 @@ internal sealed class WorkspaceMorphCoordinator
 
     private void ClearClipAndOverlays(bool keepTransparent = false)
     {
+        _activeFullW = 0;
+        _activeFullH = 0;
+
         if (_solidBasePlate is not null) _solidBasePlate.Visibility = Visibility.Collapsed;
         if (_backdropProxy is not null) _backdropProxy.Visibility = Visibility.Collapsed;
+        ResetSnapshotVisual();
         if (_snapshotImage is not null)
         {
             _snapshotImage.Visibility = Visibility.Collapsed;
             _snapshotImage.Source = null;
         }
+        if (_outlineShapeVisual is not null)
+        {
+            try
+            {
+                _outlineShapeVisual.StopAnimation("Opacity");
+                _outlineShapeVisual.Opacity = 0f;
+            }
+            catch { }
+        }
         if (_outlineBorder is not null) _outlineBorder.Visibility = Visibility.Collapsed;
+
+        ResetBackgroundHostVisual();
 
         _host.IsHitTestVisible = true;
         _host.Background = keepTransparent ? TransparentBrush : _defaultHostBackground;
