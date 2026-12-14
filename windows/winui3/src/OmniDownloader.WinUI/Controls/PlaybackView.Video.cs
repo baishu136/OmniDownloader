@@ -25,6 +25,7 @@ internal sealed partial class PlaybackView
 
     nint videoHost;
     SwapChainPanel? surface;
+    Grid? videoStageLayer;
     Image? videoPosterImage;
     bool hasFirstVideoFrame;
     int _videoPosterRequestedGen = -1;
@@ -214,6 +215,12 @@ internal sealed partial class PlaybackView
             VerticalAlignment = VerticalAlignment.Stretch,
             Background = new SolidColorBrush(Colors.Black)
         };
+        videoStageLayer = new Grid
+        {
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            VerticalAlignment = VerticalAlignment.Stretch,
+            Background = new SolidColorBrush(Colors.Transparent)
+        };
         videoPosterImage = new Image
         {
             Stretch = Stretch.Uniform,
@@ -228,8 +235,9 @@ internal sealed partial class PlaybackView
             VerticalAlignment = VerticalAlignment.Stretch,
             UseLayoutRounding = false
         };
-        videoMediaLayer.Children.Add(videoPosterImage);
-        videoMediaLayer.Children.Add(surface);
+        videoStageLayer.Children.Add(videoPosterImage);
+        videoStageLayer.Children.Add(surface);
+        videoMediaLayer.Children.Add(videoStageLayer);
         root.Children.Add(videoMediaLayer);
         transitionMediaLayer = videoMediaLayer;
 

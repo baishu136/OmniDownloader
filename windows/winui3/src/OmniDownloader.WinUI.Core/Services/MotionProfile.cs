@@ -189,18 +189,22 @@ public static class MotionProfile
     public const int DeleteReflowDuration = 270;
     public const int DeleteReflowDurationLight = 190;
 
-    // 内置媒体播放器与图片查看器单段连续容器变形编排（快起长收 / 无两段换挡 / 全程可打断）
-    public const int MediaMorphEnterDuration = 400;
-    public const int MediaMorphEnterDurationLight = 260;
-    public const int MediaMorphEnterControlsTailDuration = 110;
-    public const int MediaMorphEnterControlsTailDurationLight = 80;
-    public const float MediaMorphEnterContentFadeRatio = 0.36f;
-    public const float MediaMorphEnterMediaRevealRatio = 0.38f;
-    public const float MediaMorphEnterPlayRevealRatio = 0.45f;
+    // 内置媒体播放器与图片查看器单段连续容器变形 + Hero 缩略图飞行编排（快起长收 / 无两段换挡 / 全程可打断）
+    public const int MediaMorphEnterDuration = 380;
+    public const int MediaMorphEnterDurationLight = 250;
+    public const int MediaMorphEnterControlsTailDuration = 100;
+    public const int MediaMorphEnterControlsTailDurationLight = 70;
+    public const int MediaMorphEnterSourceCardFadeMs = 80;
+    public const float MediaMorphEnterBackdropFadeRatio = 0.25f;
+    public const float MediaMorphEnterPlayRevealRatio = 0.42f;
     public const float MediaMorphOutlineEnterFadeRatio = 0.55f;
-    public const int MediaMorphExitDuration = 320;
-    public const int MediaMorphExitDurationLight = 220;
-    public const float MediaMorphExitSnapshotRevealStartRatio = 0.45f;
+    public const float MediaMorphEnterHeroCrossfadeStartRatio = 0.78f;
+    public const float MediaMorphEnterHeroCrossfadeEndRatio = 0.98f;
+    public const int MediaMorphExitDuration = 300;
+    public const int MediaMorphExitDurationLight = 210;
+    public const float MediaMorphExitChromeFadeRatio = 0.35f;
+    public const float MediaMorphExitBackdropRevealStartRatio = 0.72f;
+    public const float MediaMorphExitSourceCardFadeStartRatio = 0.80f;
 
     public const int DeleteHoverDuration = 220;
     public const float DeleteHoverLidAngle = 25.0f;

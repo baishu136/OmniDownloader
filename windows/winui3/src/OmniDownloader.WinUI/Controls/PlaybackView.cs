@@ -51,6 +51,7 @@ internal sealed partial class PlaybackView : UserControl, IDisposable, IMediaTra
     double position, duration, volumeBeforeMute = 100;
     FrameworkElement? transitionMediaLayer;
     readonly List<FrameworkElement> transitionChromeElements = new();
+    ImageSource? transitionCoverPoster;
 
     internal Task Released => engine.Completion;
     internal string MediaKind => audio ? "audio" : "video";
@@ -58,6 +59,86 @@ internal sealed partial class PlaybackView : UserControl, IDisposable, IMediaTra
 
     public FrameworkElement TransitionMediaLayer => transitionMediaLayer ?? root;
     public IReadOnlyList<FrameworkElement> TransitionChromeElements => transitionChromeElements;
+    public CornerRadius HeroTargetCornerRadius => audio ? (audioArtCard?.CornerRadius ?? new CornerRadius(8)) : new CornerRadius(0);
+    public FrameworkElement? TransitionHeroRealElement => audio ? audioArtCard : videoStageLayer;
+
+    public ImageSource? ResolveExitHeroImageSource() =>
+        audio ? (cover.Source ?? transitionCoverPoster) : (videoPosterImage?.Source ?? transitionCoverPoster);
+
+    public Windows.Foundation.Rect? ResolveHeroTargetRect(FrameworkElement hostArea, Windows.Foundation.Size hostSize)
+    {
+        if (audio)
+        {
+            if (audioArtCard is not null && audioArtCard.IsLoaded && hostArea.IsLoaded &&
+                audioArtCard.ActualWidth >= 16 && audioArtCard.ActualHeight >= 16)
+            {
+                try
+                {
+                    var xf = audioArtCard.TransformToVisual(hostArea);
+                    var tl = xf.TransformPoint(new Windows.Foundation.Point(0, 0));
+                    var br = xf.TransformPoint(new Windows.Foundation.Point(audioArtCard.ActualWidth, audioArtCard.ActualHeight));
+                    if (!double.IsNaN(tl.X) && !double.IsNaN(tl.Y) && br.X > tl.X + 8 && br.Y > tl.Y + 8)
+                    {
+                        return new Windows.Foundation.Rect(tl.X, tl.Y, br.X - tl.X, br.Y - tl.Y);
+                    }
+                }
+                catch { }
+            }
+
+            var w = Math.Max(120.0, hostSize.Width);
+            var h = Math.Max(120.0, hostSize.Height);
+            var side = Math.Min(212.0, Math.Max(96.0, Math.Min(w - 64.0, h - 220.0)));
+            var estX = (w - side) * 0.5;
+            var estY = Math.Max(46.0, (h - 404.0) * 0.5);
+            return new Windows.Foundation.Rect(estX, estY, side, side);
+        }
+
+        var stage = new Windows.Foundation.Rect(0, 0, Math.Max(32.0, hostSize.Width), Math.Max(32.0, hostSize.Height));
+        if (transitionMediaLayer is { IsLoaded: true, ActualWidth: >= 32, ActualHeight: >= 32 } mediaEl && hostArea.IsLoaded)
+        {
+            try
+            {
+                var pt = mediaEl.TransformToVisual(hostArea).TransformPoint(new Windows.Foundation.Point(0, 0));
+                if (!double.IsNaN(pt.X) && !double.IsNaN(pt.Y))
+                {
+                    stage = new Windows.Foundation.Rect(pt.X, pt.Y, mediaEl.ActualWidth, mediaEl.ActualHeight);
+                }
+            }
+            catch { }
+        }
+
+        double aspect = 16.0 / 9.0;
+        if (videoInfo is { Width.Length: > 0, Height.Length: > 0 } m &&
+            double.TryParse(m.Width, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var vw) &&
+            double.TryParse(m.Height, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var vh) &&
+            vw > 0 && vh > 0)
+        {
+            aspect = vw / vh;
+        }
+        else if ((videoPosterImage?.Source ?? transitionCoverPoster) is Microsoft.UI.Xaml.Media.Imaging.BitmapSource bmp &&
+                 bmp.PixelWidth > 0 && bmp.PixelHeight > 0)
+        {
+            aspect = bmp.PixelWidth / (double)bmp.PixelHeight;
+        }
+
+        var stageRatio = stage.Width / Math.Max(1.0, stage.Height);
+        double fitW, fitH;
+        if (aspect >= stageRatio)
+        {
+            fitW = stage.Width;
+            fitH = stage.Width / aspect;
+        }
+        else
+        {
+            fitH = stage.Height;
+            fitW = stage.Height * aspect;
+        }
+        return new Windows.Foundation.Rect(
+            stage.X + (stage.Width - fitW) * 0.5,
+            stage.Y + (stage.Height - fitH) * 0.5,
+            Math.Max(16.0, fitW),
+            Math.Max(16.0, fitH));
+    }
 
     internal static void Open(AppServices services, IReadOnlyList<DownloadTask> items, int index, WorkspaceTransitionOrigin? transitionOrigin = null)
     {
@@ -261,9 +342,21 @@ internal sealed partial class PlaybackView : UserControl, IDisposable, IMediaTra
         {
             chrome.IsHitTestVisible = false;
         }
-        // 退场期间保留当前画面帧但停止音画继续播放发声
+        // 退场期间保留当前画面帧但停止音画继续播放发声；若存在海报/首帧则切回安全静态层防 SwapChain 透明穿透
         engine.Set("volume", 0);
         engine.Command("set", "pause", "yes");
+        if (!audio && (videoPosterImage?.Source ?? transitionCoverPoster) is { } exitPoster)
+        {
+            if (videoPosterImage is not null)
+            {
+                videoPosterImage.Source ??= exitPoster;
+                videoPosterImage.Visibility = Visibility.Visible;
+            }
+            if (surface is not null)
+            {
+                surface.Opacity = 0;
+            }
+        }
     }
 
     internal bool HandleWindowEscape()
@@ -276,7 +369,18 @@ internal sealed partial class PlaybackView : UserControl, IDisposable, IMediaTra
 
     public void SetTransitionCoverPoster(ImageSource? source)
     {
-        if (!audio && videoPosterImage is not null && source is not null)
+        transitionCoverPoster = source;
+        if (source is null) return;
+        if (audio)
+        {
+            if (cover.Source is null)
+            {
+                cover.Source = source;
+                UpdateAudioCoverVisibility(true);
+            }
+            return;
+        }
+        if (videoPosterImage is not null)
         {
             videoPosterImage.Source = source;
             videoPosterImage.Visibility = Visibility.Visible;
@@ -689,6 +793,7 @@ internal sealed partial class PlaybackView : UserControl, IDisposable, IMediaTra
         engine.Changed -= Changed;
         engine.Dispose();
         popup = null;
+        transitionCoverPoster = null;
     }
 }
 

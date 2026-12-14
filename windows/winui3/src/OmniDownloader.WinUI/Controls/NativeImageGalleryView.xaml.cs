@@ -50,11 +50,114 @@ public sealed partial class NativeImageGalleryView : UserControl, IDisposable, I
     private bool _inTransition;
     private bool _transitionChromeRevealed;
     private bool _transitionClosing;
+    private ImageSource? _transitionHeroFallbackSource;
     private GalleryCanvasBackdropMode _backdropMode = GalleryCanvasBackdropMode.AutoCheckerboard;
 
     public FrameworkElement TitleBar => DragRegion;
     public FrameworkElement TransitionMediaLayer => TransitionBackdropLayer;
-    public IReadOnlyList<FrameworkElement> TransitionChromeElements => [HeaderToolbar, WorkspaceBodyGrid];
+    public IReadOnlyList<FrameworkElement> TransitionChromeElements => [HeaderToolbar, InspectorSidebar, FilmstripHost, GridOverviewHost];
+    public CornerRadius HeroTargetCornerRadius => new(0);
+    public FrameworkElement? TransitionHeroRealElement => CanvasRoot;
+
+    public ImageSource? ResolveExitHeroImageSource() =>
+        Picture.Source ?? _transitionHeroFallbackSource ?? TransitionCenterImage.Source;
+
+    public Windows.Foundation.Rect? ResolveHeroTargetRect(FrameworkElement hostArea, Windows.Foundation.Size hostSize)
+    {
+        var viewport = ResolveSingleViewportRect(hostArea, hostSize);
+
+        // 若正处于正常未旋转且可见的退场过程，优先对齐 Picture 实际在视口内呈现的可见矩形
+        if (_transitionClosing && !_isGridMode && (_rotationDegrees % 180) == 0 && !_mirrored &&
+            Picture.Source is not null && Picture.IsLoaded && CanvasRoot.IsLoaded && hostArea.IsLoaded &&
+            Picture.ActualWidth >= 8 && Picture.ActualHeight >= 8)
+        {
+            try
+            {
+                var xf = Picture.TransformToVisual(hostArea);
+                var tl = xf.TransformPoint(new Windows.Foundation.Point(0, 0));
+                var br = xf.TransformPoint(new Windows.Foundation.Point(Picture.ActualWidth, Picture.ActualHeight));
+                var picRect = new Windows.Foundation.Rect(
+                    Math.Min(tl.X, br.X),
+                    Math.Min(tl.Y, br.Y),
+                    Math.Abs(br.X - tl.X),
+                    Math.Abs(br.Y - tl.Y));
+                var left = Math.Max(viewport.Left, picRect.Left);
+                var top = Math.Max(viewport.Top, picRect.Top);
+                var right = Math.Min(viewport.Right, picRect.Right);
+                var bottom = Math.Min(viewport.Bottom, picRect.Bottom);
+                if (right - left >= 24 && bottom - top >= 24)
+                {
+                    return new Windows.Foundation.Rect(left, top, right - left, bottom - top);
+                }
+            }
+            catch { }
+        }
+
+        double imgW = 0, imgH = 0;
+        if (_decoder is { Width: > 0, Height: > 0 })
+        {
+            var quarterTurn = (_rotationDegrees % 180) != 0;
+            imgW = quarterTurn ? _decoder.Height : _decoder.Width;
+            imgH = quarterTurn ? _decoder.Width : _decoder.Height;
+        }
+        else if (Picture.Source is BitmapSource picBmp && picBmp.PixelWidth > 0 && picBmp.PixelHeight > 0)
+        {
+            imgW = picBmp.PixelWidth;
+            imgH = picBmp.PixelHeight;
+        }
+        else if (_transitionHeroFallbackSource is BitmapSource fallbackBmp && fallbackBmp.PixelWidth > 0 && fallbackBmp.PixelHeight > 0)
+        {
+            imgW = fallbackBmp.PixelWidth;
+            imgH = fallbackBmp.PixelHeight;
+        }
+
+        var availW = Math.Max(32.0, viewport.Width > 40 ? viewport.Width - 20 : viewport.Width);
+        var availH = Math.Max(32.0, viewport.Height > 40 ? viewport.Height - 20 : viewport.Height);
+        if (imgW > 0 && imgH > 0)
+        {
+            var scale = Math.Min(1.0, Math.Min(availW / imgW, availH / imgH));
+            var fitW = Math.Max(24.0, imgW * scale);
+            var fitH = Math.Max(24.0, imgH * scale);
+            return new Windows.Foundation.Rect(
+                viewport.X + (viewport.Width - fitW) * 0.5,
+                viewport.Y + (viewport.Height - fitH) * 0.5,
+                fitW,
+                fitH);
+        }
+
+        var estW = Math.Clamp(availW * 0.82, 48.0, availW);
+        var estH = Math.Clamp(estW * 0.625, 48.0, availH);
+        return new Windows.Foundation.Rect(
+            viewport.X + (viewport.Width - estW) * 0.5,
+            viewport.Y + (viewport.Height - estH) * 0.5,
+            estW,
+            estH);
+    }
+
+    private Windows.Foundation.Rect ResolveSingleViewportRect(FrameworkElement hostArea, Windows.Foundation.Size hostSize)
+    {
+        if (!_isGridMode && CanvasRoot.IsLoaded && hostArea.IsLoaded &&
+            CanvasRoot.ActualWidth >= 32 && CanvasRoot.ActualHeight >= 32)
+        {
+            try
+            {
+                var pt = CanvasRoot.TransformToVisual(hostArea).TransformPoint(new Windows.Foundation.Point(0, 0));
+                if (!double.IsNaN(pt.X) && !double.IsNaN(pt.Y))
+                {
+                    return new Windows.Foundation.Rect(pt.X, pt.Y, CanvasRoot.ActualWidth, CanvasRoot.ActualHeight);
+                }
+            }
+            catch { }
+        }
+
+        var topOffset = WindowTitleRow.Visibility == Visibility.Visible ? 34.0 : 0.0;
+        var toolbarH = HeaderToolbar.ActualHeight > 24 ? HeaderToolbar.ActualHeight : 48.0;
+        var sidebarW = _isSidebarOpen && !_isGridMode ? 278.0 : 0.0;
+        var filmstripH = _entries.Count > 1 && !_isSidebarOpen && !_isGridMode ? 64.0 : 0.0;
+        var vw = Math.Max(64.0, hostSize.Width - sidebarW);
+        var vh = Math.Max(64.0, hostSize.Height - topOffset - toolbarH - filmstripH);
+        return new Windows.Foundation.Rect(0, topOffset + toolbarH, vw, vh);
+    }
 
     public NativeImageGalleryView(
         AppServices services,
@@ -147,14 +250,8 @@ public sealed partial class NativeImageGalleryView : UserControl, IDisposable, I
         _transitionChromeRevealed = false;
         HeaderToolbar.IsHitTestVisible = false;
         WorkspaceBodyGrid.IsHitTestVisible = false;
-        try
-        {
-            var tv = ElementCompositionPreview.GetElementVisual(TransitionCenterImage);
-            tv.StopAnimation("Opacity");
-            tv.Opacity = 1f;
-        }
-        catch { }
-        TransitionCenterImage.Visibility = TransitionCenterImage.Source is not null ? Visibility.Visible : Visibility.Collapsed;
+        // 已有独立 Hero 飞行层时隐藏 TransitionCenterImage，避免右侧栏导致的全窗居中与 CanvasRoot 视口错位双影
+        TransitionCenterImage.Visibility = Visibility.Collapsed;
     }
 
     private void FadeOutTransitionCenterImage()
@@ -181,7 +278,6 @@ public sealed partial class NativeImageGalleryView : UserControl, IDisposable, I
         _transitionChromeRevealed = true;
         HeaderToolbar.IsHitTestVisible = true;
         WorkspaceBodyGrid.IsHitTestVisible = true;
-        // 控件与主视口从 80% 开始显影时，同步将全幅过渡预览图柔顺淡出，避免透过半透明侧栏玻璃底色出现重影
         if (Picture.Source is not null)
         {
             FadeOutTransitionCenterImage();
@@ -213,30 +309,14 @@ public sealed partial class NativeImageGalleryView : UserControl, IDisposable, I
         _inTransition = false;
         HeaderToolbar.IsHitTestVisible = false;
         WorkspaceBodyGrid.IsHitTestVisible = false;
-        try
-        {
-            var tv = ElementCompositionPreview.GetElementVisual(TransitionCenterImage);
-            tv.StopAnimation("Opacity");
-            tv.Opacity = 1f;
-        }
-        catch { }
-        if (Picture.Source is not null)
-        {
-            TransitionCenterImage.Source = Picture.Source;
-            TransitionCenterTransform.Rotation = _rotationDegrees;
-            TransitionCenterTransform.ScaleX = _mirrored ? -1 : 1;
-            TransitionCenterImage.Visibility = Visibility.Visible;
-        }
+        TransitionCenterImage.Visibility = Visibility.Collapsed;
     }
 
     public void SetTransitionCoverPoster(ImageSource? source)
     {
-        if (source is not null && TransitionCenterImage.Source is null)
+        if (source is not null)
         {
-            TransitionCenterTransform.Rotation = 0;
-            TransitionCenterTransform.ScaleX = 1;
-            TransitionCenterImage.Source = source;
-            TransitionCenterImage.Visibility = Visibility.Visible;
+            _transitionHeroFallbackSource ??= source;
         }
     }
 
@@ -309,6 +389,7 @@ public sealed partial class NativeImageGalleryView : UserControl, IDisposable, I
         _decoder?.Dispose();
         Picture.Source = null;
         TransitionCenterImage.Source = null;
+        _transitionHeroFallbackSource = null;
 
         var cts = _load = new CancellationTokenSource();
         var gen = ++_generation;
@@ -367,19 +448,10 @@ public sealed partial class NativeImageGalleryView : UserControl, IDisposable, I
             Picture.Source = source;
             Picture.Width = decoder.Width;
             Picture.Height = decoder.Height;
-            if (_inTransition && !_transitionClosing && source is not null)
+            _transitionHeroFallbackSource = source;
+            if (_inTransition && !_transitionClosing && source is not null && _transitionChromeRevealed)
             {
-                if (_transitionChromeRevealed)
-                {
-                    FadeOutTransitionCenterImage();
-                }
-                else
-                {
-                    TransitionCenterTransform.Rotation = 0;
-                    TransitionCenterTransform.ScaleX = 1;
-                    TransitionCenterImage.Source = source;
-                    TransitionCenterImage.Visibility = Visibility.Visible;
-                }
+                FadeOutTransitionCenterImage();
             }
             ApplyImageTransformGeometry();
 
@@ -1100,6 +1172,7 @@ public sealed partial class NativeImageGalleryView : UserControl, IDisposable, I
         _decoder = null;
         Picture.Source = null;
         TransitionCenterImage.Source = null;
+        _transitionHeroFallbackSource = null;
         foreach (var item in _thumbItems) item.Thumbnail = null;
         Loaded -= OnLoaded;
         Unloaded -= OnUnloaded;

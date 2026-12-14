@@ -84,7 +84,6 @@ internal sealed partial class PlaybackView
         };
         root.Children.Add(audioChromeLayer);
         transitionChromeElements.Clear();
-        transitionChromeElements.Add(audioChromeLayer);
 
         // 右上角无框悬浮操作区（弹出独立窗 + 关闭）
         popoutBtn = OverlayBtn(new SemanticExportIcon { IconSize = 15 }, Popout, "MediaPopout", "弹出独立窗口");
@@ -147,6 +146,17 @@ internal sealed partial class PlaybackView
         var transport = Row(20, audioPrevBtn, toggleBtn, audioNextBtn);
         transport.Margin = new Thickness(0, 6, 0, 0);
 
+        var audioControlsStack = new StackPanel
+        {
+            Spacing = 6,
+            HorizontalAlignment = HorizontalAlignment.Stretch
+        };
+        audioControlsStack.Children.Add(title);
+        audioControlsStack.Children.Add(artist);
+        audioControlsStack.Children.Add(seek);
+        audioControlsStack.Children.Add(timeRow);
+        audioControlsStack.Children.Add(transport);
+
         var centerPoster = new StackPanel
         {
             Width = 328,
@@ -155,11 +165,7 @@ internal sealed partial class PlaybackView
             VerticalAlignment = VerticalAlignment.Center
         };
         centerPoster.Children.Add(audioArtCard);
-        centerPoster.Children.Add(title);
-        centerPoster.Children.Add(artist);
-        centerPoster.Children.Add(seek);
-        centerPoster.Children.Add(timeRow);
-        centerPoster.Children.Add(transport);
+        centerPoster.Children.Add(audioControlsStack);
 
         audioChromeLayer.Children.Add(new Viewbox
         {
@@ -235,6 +241,10 @@ internal sealed partial class PlaybackView
 
         audioChromeLayer.Children.Add(bottomCornerBar);
         audioChromeLayer.Children.Add(topBar);
+        // 封面卡片作为独立 Hero 实景目标原位交叉溶解，不随其余控件做延迟淡入与垂直位移
+        transitionChromeElements.Add(topBar);
+        transitionChromeElements.Add(bottomCornerBar);
+        transitionChromeElements.Add(audioControlsStack);
 
         RefreshAudioThemePalette();
     }
