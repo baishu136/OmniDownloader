@@ -127,7 +127,7 @@ public static partial class NativeShellHelper
                 wallpaperTint = new ArgbColor(win10Color.A, win10Color.R, win10Color.G, win10Color.B);
             }
 
-            var motionBlur = Motion.Enabled && Motion.QualityLevel != MotionQualityLevel.Off;
+            var motionBlur = Motion.PreferenceEnabled;
             var isCatalog = _dialog is Controls.PlatformCatalogDialog;
             var spec = DialogSurfacePolicy.ResolveDialogSurface(
                 kind,
@@ -428,7 +428,7 @@ public static partial class NativeShellHelper
         var activeThemeKey = isDark ? "Default" : "Light";
         var rootDialogBrushes = RootDialogBrushes.GetValue(root, _ => new Dictionary<string, OmniPopupBackdropBrush>(StringComparer.Ordinal));
         var unifiedSurface = Services.AppServices.Current.LocalState.Current.UnifiedBackdropSurface;
-        var motionBlur = Motion.Enabled && Motion.QualityLevel != MotionQualityLevel.Off;
+        var motionBlur = Motion.PreferenceEnabled;
 
         foreach (var theme in new[] { "Light", "Default" })
         {
@@ -549,8 +549,12 @@ public static partial class NativeShellHelper
         GlassEnvironment.Changed += () => VisitBackdropStates(state => state.RefreshAction?.Invoke());
         Motion.PreferencesChanged += () => VisitBackdropStates(state =>
         {
-            if (!Motion.Enabled) state.CompleteImmediately();
+            if (!Motion.PreferenceEnabled) state.CompleteImmediately();
             state.RefreshAction?.Invoke();
+        });
+        Motion.VisibilitySuppressed += () => VisitBackdropStates(state =>
+        {
+            state.CompleteImmediately();
         });
         DesktopWallpaperTintHelper.TintChanged += (_, _) => VisitBackdropStates(state => state.RefreshWallpaper());
         // 录屏进程启停：经既有防抖与过渡管线刷新所有已跟踪窗口的材质，不直接重建原生目标。
@@ -605,9 +609,18 @@ public static partial class NativeShellHelper
             transparentSupported: style == BackdropStyleLogic.AeroKey ? GlassEnvironment.FallbackReason is null : null,
             screenCaptureActive: captureGuard);
         var unifiedSurface = Services.AppServices.Current.LocalState.Current.UnifiedBackdropSurface;
-        var motionBlur = Motion.Enabled && Motion.QualityLevel != MotionQualityLevel.Off;
-        var visualKey = $"{style}|{dark}|{pureBlackDark}|{enableBackdrop}|{captureGuard}";
-        var key = $"{visualKey}|{accentColorHex}|{unifiedSurface}|{GlassEnvironment.HighContrast}|{GlassEnvironment.FallbackReason}|{motionBlur}";
+        var motionBlur = Motion.PreferenceEnabled;
+        var (visualKey, key) = BackdropTransitionPolicy.BuildBackdropStateKey(
+            $"{style}",
+            dark,
+            pureBlackDark,
+            enableBackdrop,
+            captureGuard,
+            accentColorHex,
+            unifiedSurface,
+            GlassEnvironment.HighContrast,
+            $"{GlassEnvironment.FallbackReason}",
+            motionBlur);
         state.RefreshAction = () =>
         {
             var latest=Services.AppServices.Current.LocalState.Current;

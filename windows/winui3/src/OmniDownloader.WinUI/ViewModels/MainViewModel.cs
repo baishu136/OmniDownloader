@@ -22,6 +22,7 @@ public sealed partial class MainViewModel : ObservableObject
     private CancellationTokenSource? _sseCts;
     private CancellationTokenSource? _toastTimerCts;
     private CancellationTokenSource? _tasksDebounceCts;
+    private CancellationTokenSource? _restoreRefreshCts;
     private volatile bool _isShuttingDown;
     private readonly TaskUpdateBuffer _taskUpdates = new();
     private readonly CancellationTokenSource _visualFlushCts = new();
@@ -41,12 +42,16 @@ public sealed partial class MainViewModel : ObservableObject
     {
         if (_isMainWindowVisible == visible) return;
         _isMainWindowVisible = visible;
-        if (visible && _pendingMainRestoreSync && _isWindowActiveOrVisible)
+        if (!visible)
+        {
+            CancelDeferredRestoreRefresh();
+            return;
+        }
+        if (_pendingMainRestoreSync && _isWindowActiveOrVisible)
         {
             _pendingMainRestoreSync = false;
             ScheduleVisualFlush(immediate: true);
-            _ = RefreshTasksAsync();
-            _ = BatchVm.RefreshBatchesIfVisibleAsync();
+            ScheduleDeferredRestoreRefresh();
         }
     }
 
@@ -55,14 +60,63 @@ public sealed partial class MainViewModel : ObservableObject
         if (_isWindowActiveOrVisible == visible) return;
         _isWindowActiveOrVisible = visible;
         Helpers.NativeShellHelper.SuppressNonEssentialAnimations = !visible;
-        if (visible && (_pendingRestoreSync || (_isMainWindowVisible && _pendingMainRestoreSync)))
+        if (!visible)
+        {
+            CancelDeferredRestoreRefresh();
+            return;
+        }
+        if (_pendingRestoreSync || (_isMainWindowVisible && _pendingMainRestoreSync))
         {
             _pendingRestoreSync = false;
             if (_isMainWindowVisible) _pendingMainRestoreSync = false;
             ScheduleVisualFlush(immediate: true);
+            ScheduleDeferredRestoreRefresh();
+        }
+    }
+
+    private void CancelDeferredRestoreRefresh()
+    {
+        var cts = System.Threading.Interlocked.Exchange(ref _restoreRefreshCts, null);
+        if (cts is null) return;
+        try { cts.Cancel(); } catch { }
+        try { cts.Dispose(); } catch { }
+    }
+
+    /// <summary>
+    /// 后台唤醒后立即刷新关键视觉绑定，再错峰约 150ms 回补列表/批量任务，
+    /// 并合并防抖连续唤醒信号，避免唤醒瞬间抢占首帧交互渲染。
+    /// </summary>
+    private void ScheduleDeferredRestoreRefresh(int delayMs = 150)
+    {
+        if (_isShuttingDown) return;
+        var cts = new CancellationTokenSource();
+        var prev = System.Threading.Interlocked.Exchange(ref _restoreRefreshCts, cts);
+        if (prev is not null)
+        {
+            try { prev.Cancel(); } catch { }
+            try { prev.Dispose(); } catch { }
+        }
+        _ = RunDeferredRestoreRefreshAsync(cts, delayMs);
+    }
+
+    private async Task RunDeferredRestoreRefreshAsync(CancellationTokenSource cts, int delayMs)
+    {
+        try
+        {
+            await Task.Delay(delayMs, cts.Token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+            return;
+        }
+
+        if (_isShuttingDown || cts.IsCancellationRequested) return;
+        RunOnUi(() =>
+        {
+            if (_isShuttingDown || cts.IsCancellationRequested || !CanUpdateMainUi) return;
             _ = RefreshTasksAsync();
             _ = BatchVm.RefreshBatchesIfVisibleAsync();
-        }
+        });
     }
 
     private string _selectedNavKey = "home";
@@ -193,6 +247,8 @@ public sealed partial class MainViewModel : ObservableObject
             _tasksDebounceCts = null;
         }
         catch { }
+
+        CancelDeferredRestoreRefresh();
     }
 
     public void RunOnUi(Action action)

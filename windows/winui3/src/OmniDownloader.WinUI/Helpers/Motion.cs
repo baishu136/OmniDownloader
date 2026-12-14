@@ -57,6 +57,7 @@ public static partial class Motion
     private static int _livingAddsSincePrune;
 
     internal static event Action? PreferencesChanged;
+    internal static event Action? VisibilitySuppressed;
 
     /// <summary>当前生效的交互动效等级（Full / Light / Off；系统关闭动画时自动退化为 Off）</summary>
     public static MotionQualityLevel QualityLevel
@@ -181,6 +182,11 @@ public static partial class Motion
             return Coordinator.OsAnimationsEnabled;
         }
     }
+
+    /// <summary>
+    /// 持久动效偏好状态（仅反映系统动画设置、诊断覆盖与用户动效等级，不随窗口最小化或隐藏而翻转）。
+    /// </summary>
+    internal static bool PreferenceEnabled => IsSystemAnimationsEnabled && Coordinator.UserQualityLevel != MotionQualityLevel.Off;
 
     internal static void Initialize(Microsoft.UI.Dispatching.DispatcherQueue? dispatcher = null)
     {
@@ -316,6 +322,34 @@ public static partial class Motion
         DispatchUiRefresh(invokePreferencesChanged: true);
     }
 
+    /// <summary>
+    /// 处理仅因窗口显隐或后台抑制触发的状态切换：隐藏或抑制时只结算在途动画与背景渐变，
+    /// 不修改 <c>_everAppliedDisabledFeedback</c>、不重写控件视觉反馈，也不触发 <see cref="PreferencesChanged"/>。
+    /// </summary>
+    private static void NotifyVisibilitySuppressionChange(bool suppressedChanged, bool effectiveChanged, bool suppressed)
+    {
+        if (MotionCoordinator.ResolveVisibilitySuppressionNotification(suppressedChanged, effectiveChanged, suppressed)
+            != MotionNotificationKind.VisibilitySuppressionOnly)
+        {
+            return;
+        }
+        var dispatcher = _resourceDispatcher ?? Microsoft.UI.Dispatching.DispatcherQueue.GetForCurrentThread();
+        void Run()
+        {
+            SettleActive();
+            try { VisibilitySuppressed?.Invoke(); }
+            catch (Exception ex) { WindowMaterialTrace.MarkMotion("suppress-event-error", Coordinator.OsAnimationsEnabled, Coordinator.IsSuppressed, true, ex.Message); }
+        }
+        if (dispatcher is null || dispatcher.HasThreadAccess)
+        {
+            Run();
+        }
+        else
+        {
+            dispatcher.TryEnqueue(Run);
+        }
+    }
+
     private static void DispatchUiRefresh(bool invokePreferencesChanged)
     {
         void Run()
@@ -373,7 +407,7 @@ public static partial class Motion
 
     private static void ApplyFeedback(FrameworkElement surface)
     {
-        var enabled = Enabled;
+        var enabled = PreferenceEnabled;
         if (!enabled) _everAppliedDisabledFeedback = true;
         try
         {
@@ -607,35 +641,35 @@ public static partial class Motion
 
     public static void Suppress(bool value)
     {
-        var (suppressedChanged, effectiveChanged, effective) = Coordinator.SetExplicitSuppress(value);
+        var (suppressedChanged, effectiveChanged, _) = Coordinator.SetExplicitSuppress(value);
         if (suppressedChanged || effectiveChanged)
         {
             WindowMaterialTrace.MarkMotion("explicit-suppress", Coordinator.OsAnimationsEnabled, Coordinator.IsSuppressed, Coordinator.OsAnimationsEnabled, $"value={value}");
-            NotifyPreferenceTransition(effective);
+            NotifyVisibilitySuppressionChange(suppressedChanged, effectiveChanged, Coordinator.IsSuppressed);
         }
     }
 
     internal static void SetWindowVisibility(object window, bool visible)
     {
-        var (suppressedChanged, effectiveChanged, effective) = Coordinator.SetWindowVisibility(window, visible);
-        if (visible)
-        {
-            RefreshSystemPreference("window-visible");
-        }
+        var (suppressedChanged, effectiveChanged, _) = Coordinator.SetWindowVisibility(window, visible);
         if (suppressedChanged || effectiveChanged)
         {
             WindowMaterialTrace.MarkMotion("window-visibility", Coordinator.OsAnimationsEnabled, Coordinator.IsSuppressed, Coordinator.OsAnimationsEnabled, $"visible={visible}:count={Coordinator.VisibleWindowCount}");
-            NotifyPreferenceTransition(effective);
+            NotifyVisibilitySuppressionChange(suppressedChanged, effectiveChanged, Coordinator.IsSuppressed);
+        }
+        if (visible)
+        {
+            RefreshSystemPreference("window-visible");
         }
     }
 
     internal static void RemoveWindow(object window)
     {
-        var (suppressedChanged, effectiveChanged, effective) = Coordinator.RemoveWindow(window);
+        var (suppressedChanged, effectiveChanged, _) = Coordinator.RemoveWindow(window);
         if (suppressedChanged || effectiveChanged)
         {
             WindowMaterialTrace.MarkMotion("window-removed", Coordinator.OsAnimationsEnabled, Coordinator.IsSuppressed, Coordinator.OsAnimationsEnabled, $"count={Coordinator.VisibleWindowCount}");
-            NotifyPreferenceTransition(effective);
+            NotifyVisibilitySuppressionChange(suppressedChanged, effectiveChanged, Coordinator.IsSuppressed);
         }
     }
 
@@ -877,6 +911,57 @@ public static partial class Motion
         }
     }
 
+    /// <summary>当前是否允许播放侧栏切页过渡动画。</summary>
+    internal static bool CanAnimatePageTransition => Enabled && QualityLevel != MotionQualityLevel.Off && !IsAnyWindowDragging;
+
+    /// <summary>
+    /// 判断首次激活（或尚无有效布局尺寸）的目标页是否应拆分为“先布局、后起动画”两阶段入场，
+    /// 避免首帧冷 Measure/Arrange/模板实例化开销吞掉入场动画前段。
+    /// </summary>
+    internal static bool ShouldDeferFirstPageTransition(UIElement? page, int direction, bool isFirstActivation)
+    {
+        if (page is null || !CanAnimatePageTransition) return false;
+        if (direction == 0 && isFirstActivation) return false;
+        return page is FrameworkElement fe && (isFirstActivation || fe.ActualWidth < 1 || fe.ActualHeight < 1);
+    }
+
+    /// <summary>
+    /// 为“先布局、后起动画”的冷启动页面准备合成层入场起点（全透明 + 方向偏移），
+    /// 同时结算除 <paramref name="outgoingPage"/> 与 <paramref name="incomingPage"/> 之外的过期页面，但不隐藏 <paramref name="outgoingPage"/>。
+    /// </summary>
+    internal static void PreparePageEnterFrame(UIElement? incomingPage, UIElement? outgoingPage, FrameworkElement? layoutContainer, int direction)
+    {
+        if (incomingPage is null) return;
+        layoutContainer ??= PageContainerOf(incomingPage) ?? PageContainerOf(outgoingPage);
+        CollapseStalePages(layoutContainer, incomingPage, outgoingPage);
+
+        var state = PageTransitionStates.GetValue(incomingPage, static el => new PageTransitionState(el));
+        ++state.Generation;
+        state.Phase = PageTransitionPhase.Entering;
+        state.CancelBatch();
+
+        var isFull = QualityLevel == MotionQualityLevel.Full;
+        var shift = (isFull ? MotionProfile.PageEnterDistance : MotionProfile.PageEnterDistanceLight) * direction;
+        try
+        {
+            ElementCompositionPreview.SetIsTranslationEnabled(incomingPage, true);
+            var visual = state.Visual;
+            visual.StopAnimation("Opacity");
+            visual.StopAnimation("Translation");
+            visual.StopAnimation("Scale");
+            visual.Scale = Vector3.One;
+            visual.Opacity = 0f;
+            visual.Properties.InsertVector3("Translation", new Vector3(0f, shift, 0f));
+        }
+        catch { }
+    }
+
+    /// <summary>取消等待布局的冷启动入场页：立即结算并折叠隐藏，避免连点切走时遗留隐身节点。</summary>
+    internal static void CollapseDeferredColdPage(UIElement? page)
+    {
+        if (page is not null) SettlePageTransition(page, visible: false);
+    }
+
     private static void PlayPageHandover(
         UIElement? incomingPage,
         UIElement? outgoingPage,
@@ -895,7 +980,7 @@ public static partial class Motion
         // 同屏上限 1 个退场页 + 1 个入场页：本次以外的任何可见页（例如 100ms 内连点遗留的最早退场页）立即结算隐藏
         CollapseStalePages(layoutContainer, incomingPage, outgoingPage);
 
-        var animate = Enabled && QualityLevel != MotionQualityLevel.Off && !IsAnyWindowDragging;
+        var animate = CanAnimatePageTransition;
         // direction == 0 且首次启动（页面刚创建、尚无稳定布局）时直接同步落位，不做无意义的景深位移
         var skip = !animate || (direction == 0 && isFirstActivation);
 

@@ -72,4 +72,25 @@ public static class BackdropTransitionPolicy
            && rootLoaded
            && hasAppliedKey
            && !themeChanged;
+
+    /// <summary>
+    /// 构造窗口背景材质与外观缓存键；仅纳入持久视觉配置与持久动效偏好，
+    /// 不随窗口隐藏到托盘或后台抑制状态翻转，保证唤醒时直接命中既有缓存键。
+    /// </summary>
+    public static (string VisualKey, string FullKey) BuildBackdropStateKey(
+        string styleKey,
+        bool dark,
+        bool pureBlackDark,
+        bool enableBackdrop,
+        bool captureGuard,
+        string? accentColorHex,
+        bool unifiedSurface,
+        bool highContrast,
+        string? fallbackReason,
+        bool preferenceMotionBlur)
+    {
+        var visualKey = $"{styleKey}|{dark}|{pureBlackDark}|{enableBackdrop}|{captureGuard}";
+        var key = $"{visualKey}|{accentColorHex}|{unifiedSurface}|{highContrast}|{fallbackReason}|{preferenceMotionBlur}";
+        return (visualKey, key);
+    }
 }

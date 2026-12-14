@@ -93,4 +93,46 @@ public sealed class BackdropTransitionPolicyTests
         Assert.True(lease.IsReleased);
         Assert.Equal(150, lease.RemainingMs(5_200));
     }
+
+    [Fact]
+    public void BackdropStateKeyRemainsInvariantAcrossTrayHideAndRestore()
+    {
+        var coordinator = new MotionCoordinator();
+        var main = new object();
+        coordinator.UpdateOsPreference(true);
+        coordinator.SetUserQualityLevel(MotionQualityLevel.Full);
+        coordinator.SetWindowVisibility(main, true);
+
+        var (visualVisible, keyVisible) = BackdropTransitionPolicy.BuildBackdropStateKey(
+            "Acrylic", true, false, true, false, "#38BDF8", true, false, "None", coordinator.PreferenceEnabled);
+
+        // 隐藏到托盘：EffectiveEnabled 会变为 false，但材质键使用 PreferenceEnabled，隐藏前后完全一致
+        coordinator.SetWindowVisibility(main, false);
+        Assert.False(coordinator.EffectiveEnabled);
+        var (visualHidden, keyHidden) = BackdropTransitionPolicy.BuildBackdropStateKey(
+            "Acrylic", true, false, true, false, "#38BDF8", true, false, "None", coordinator.PreferenceEnabled);
+
+        // 从托盘唤醒：命中同一缓存键，避免重刷材质与视觉反馈
+        coordinator.SetWindowVisibility(main, true);
+        Assert.True(coordinator.EffectiveEnabled);
+        var (visualRestored, keyRestored) = BackdropTransitionPolicy.BuildBackdropStateKey(
+            "Acrylic", true, false, true, false, "#38BDF8", true, false, "None", coordinator.PreferenceEnabled);
+
+        Assert.Equal(visualVisible, visualHidden);
+        Assert.Equal(visualVisible, visualRestored);
+        Assert.Equal(keyVisible, keyHidden);
+        Assert.Equal(keyVisible, keyRestored);
+
+        // 唯有持久偏好（系统开关或用户关闭动效）变更时，材质键才会合法刷新
+        coordinator.SetUserQualityLevel(MotionQualityLevel.Off);
+        var (_, keyQualityOff) = BackdropTransitionPolicy.BuildBackdropStateKey(
+            "Acrylic", true, false, true, false, "#38BDF8", true, false, "None", coordinator.PreferenceEnabled);
+        Assert.NotEqual(keyVisible, keyQualityOff);
+
+        coordinator.SetUserQualityLevel(MotionQualityLevel.Full);
+        coordinator.UpdateOsPreference(false);
+        var (_, keyOsOff) = BackdropTransitionPolicy.BuildBackdropStateKey(
+            "Acrylic", true, false, true, false, "#38BDF8", true, false, "None", coordinator.PreferenceEnabled);
+        Assert.NotEqual(keyVisible, keyOsOff);
+    }
 }

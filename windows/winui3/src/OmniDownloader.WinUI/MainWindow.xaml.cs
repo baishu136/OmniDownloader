@@ -246,16 +246,17 @@ public sealed partial class MainWindow : Window
     public void RestoreFromTrayOrActivate()
     {
         if (_isClosed || _isExiting) return;
-        // 先同步刷新 DWM 边框与 Aero 活动态，再显示/前置窗口，避免 OnActivated 延后一帧才补边框。
+        // 先同步刷新 DWM 边框与 Aero 活动态，并提前恢复窗口动效可见态，再显示与激活窗口，
+        // 确保窗口显示/激活首帧 Motion.Enabled 已为 true。
         try { NativeShellHelper.RefreshWindowFrameTheme(this, RootGrid, aeroActive: true); } catch { }
         _hiddenToTray = false;
+        AppServices.Current.SetWindowVisibility(this, true);
         TrayIconManager.RestoreWindow(this);
         try { Activate(); } catch { }
         if (_isAlwaysOnTop)
         {
             NativeShellHelper.SetAlwaysOnTop(this, true);
         }
-        AppServices.Current.SetWindowVisibility(this, true);
     }
 
     private void InitializeEarlyWindowFrame()
@@ -992,6 +993,7 @@ public sealed partial class MainWindow : Window
     private Microsoft.UI.Dispatching.DispatcherQueueTimer? _idlePrewarmTimer;
     private int _idlePrewarmIndex;
     private bool _idlePrewarmStarted;
+    private long _idlePrewarmDeferredUntilMs;
 
     private void ScheduleIdlePagePrewarm()
     {
@@ -1004,11 +1006,31 @@ public sealed partial class MainWindow : Window
         _idlePrewarmTimer.Start();
     }
 
+    /// <summary>用户主动切换侧栏时让出 UI 线程，推迟尚未完成的空闲预热，避免与切页首帧撞车。</summary>
+    private void DeferIdlePagePrewarm(int delayMs = 600)
+    {
+        if (_isClosed || _idlePrewarmIndex >= IdlePrewarmOrder.Length) return;
+        _idlePrewarmDeferredUntilMs = Environment.TickCount64 + delayMs;
+        if (_idlePrewarmTimer is { } timer && _idlePrewarmStarted)
+        {
+            timer.Stop();
+            timer.Interval = TimeSpan.FromMilliseconds(delayMs);
+            timer.Start();
+        }
+    }
+
     private void OnIdlePrewarmTick(Microsoft.UI.Dispatching.DispatcherQueueTimer sender, object args)
     {
         if (_isClosed)
         {
             sender.Stop();
+            return;
+        }
+        var remaining = _idlePrewarmDeferredUntilMs - Environment.TickCount64;
+        if (remaining > 0)
+        {
+            sender.Interval = TimeSpan.FromMilliseconds(Math.Max(50, (int)remaining));
+            sender.Start();
             return;
         }
         while (_idlePrewarmIndex < IdlePrewarmOrder.Length)
@@ -1019,6 +1041,15 @@ public sealed partial class MainWindow : Window
             DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
             {
                 if (_isClosed || _cachedPages.ContainsKey(route)) return;
+                if (Environment.TickCount64 < _idlePrewarmDeferredUntilMs)
+                {
+                    var retryIndex = Array.IndexOf(IdlePrewarmOrder, route);
+                    if (retryIndex >= 0 && retryIndex < _idlePrewarmIndex)
+                    {
+                        _idlePrewarmIndex = retryIndex;
+                    }
+                    return;
+                }
                 try { GetOrCreateCachedPage(route, out _); } catch { }
             });
             break;
@@ -1356,6 +1387,11 @@ public sealed partial class MainWindow : Window
     private readonly Dictionary<string, Page> _cachedPages = new(StringComparer.Ordinal);
     private readonly HashSet<Page> _glassHookedPages = new();
     private Page? _activePage;
+    private Page? _deferredColdBackdropPage;
+    private Page? _deferredColdTargetPage;
+    private EventHandler<object>? _deferredColdLayoutHandler;
+    private Microsoft.UI.Dispatching.DispatcherQueueTimer? _deferredColdTimer;
+    private long _deferredColdIntentVersion;
     private Microsoft.UI.Dispatching.DispatcherQueueTimer? _navSettleTimer;
     private Microsoft.UI.Dispatching.DispatcherQueueTimer? _pageRecoveryTimer;
     private long _pageRecoveryDue;
@@ -1470,6 +1506,11 @@ public sealed partial class MainWindow : Window
             return;
         }
 
+        if (source is "invoked" or "sidebar")
+        {
+            DeferIdlePagePrewarm(600);
+        }
+
         var version = ++_navIntentVersion;
         Vm.AdvanceRouteEpoch();
         _intendedNavKey = key;
@@ -1506,6 +1547,16 @@ public sealed partial class MainWindow : Window
                 Vm.SettingsVm.OpenCategory(settingsCategory);
                 if (previousPage is ICachedWorkspacePage activeCached) activeCached.OnCacheActivated(false);
             }
+            if (ReferenceEquals(previousPage, _deferredColdTargetPage))
+            {
+                // 若上次冷页面仍在等待首帧布局完成，则续期版本让第二阶段入场动画按原计划接续，避免再次被同键点击取消
+                _deferredColdIntentVersion = intentVersion;
+                Vm.CommitNavigatedRoute(key, settingsCategory);
+                TriggerImmediateNavPillUpdate(key, animate: false);
+                RecordNavTimeline("committed-cold-same", key, intentVersion);
+                ArmDeferredNavigationSettle(intentVersion);
+                return;
+            }
             Vm.CommitNavigatedRoute(key, settingsCategory);
             TriggerImmediateNavPillUpdate(key, animate: false);
             RecordNavTimeline("committed-same", key, intentVersion);
@@ -1527,6 +1578,7 @@ public sealed partial class MainWindow : Window
         try
         {
             nextPage = GetOrCreateCachedPage(key, out isFirstActivation);
+            CancelDeferredColdTransition(nextPage, ref previousPage);
             if (previousPage is not null && !ReferenceEquals(previousPage, nextPage))
             {
                 // 允许新旧两页短时并存：旧页保持可见由合成退场动画接管，仅立即让出命中与层级，
@@ -1583,15 +1635,127 @@ public sealed partial class MainWindow : Window
         // 仅做零分配合成器入场 + 轻量表单同步；耗时树扫描/系统配置查询/延迟请求均防抖后在停稳帧执行
         // 方向严格跟随侧边栏顺序：向下切 +1（新页自下向上接管）、向上切 -1（完全反向）、同级或首次切入 0。
         var direction = Math.Sign(NavOrder(key) - NavOrder(previousKey));
-        PageTransitionCoordinator.PlayTransition(nextPage, previousPage, OutgoingPageHost, 0, PageCacheHost, direction, isFirstActivation);
+        var deferColdEntry = !ReferenceEquals(nextPage, previousPage)
+            && Motion.ShouldDeferFirstPageTransition(nextPage, direction, isFirstActivation);
+        if (deferColdEntry)
+        {
+            Motion.PreparePageEnterFrame(nextPage, previousPage, PageCacheHost, direction);
+            LaunchDeferredColdPageTransition(nextPage, previousPage, intentVersion, direction, isFirstActivation);
+        }
+        else
+        {
+            PageTransitionCoordinator.PlayTransition(nextPage, previousPage, OutgoingPageHost, 0, PageCacheHost, direction, isFirstActivation);
+        }
         if (nextPage is ICachedWorkspacePage cachedPage)
         {
             cachedPage.OnCacheActivated(isFirstActivation);
         }
         NativeShellHelper.PrepareWorkspaceTopFrostForPageSwitch(this, nextPage);
         Vm.CommitNavigatedRoute(key, settingsCategory);
-        RecordNavTimeline("committed", key, intentVersion);
+        RecordNavTimeline(deferColdEntry ? "committed-cold-stage1" : "committed", key, intentVersion);
         ArmDeferredNavigationSettle(intentVersion);
+    }
+
+    private void DetachDeferredColdHooks()
+    {
+        if (_deferredColdTargetPage is { } target && _deferredColdLayoutHandler is { } handler)
+        {
+            try { target.LayoutUpdated -= handler; } catch { }
+        }
+        _deferredColdLayoutHandler = null;
+        _deferredColdTimer?.Stop();
+    }
+
+    private void CancelDeferredColdTransition(Page? nextPage, ref Page? previousPage)
+    {
+        DetachDeferredColdHooks();
+        var pendingTarget = _deferredColdTargetPage;
+        var pendingBackdrop = _deferredColdBackdropPage;
+        _deferredColdTargetPage = null;
+        _deferredColdBackdropPage = null;
+        _deferredColdIntentVersion = 0;
+
+        if (pendingTarget is not null && !ReferenceEquals(pendingTarget, nextPage))
+        {
+            // 上一冷页面尚未开始入场即被连点打断：立即结算折叠，防止残留在 Opacity = 0
+            Motion.CollapseDeferredColdPage(pendingTarget);
+        }
+        if (pendingBackdrop is not null && ReferenceEquals(previousPage, pendingTarget))
+        {
+            previousPage = pendingBackdrop;
+        }
+    }
+
+    private void LaunchDeferredColdPageTransition(
+        Page nextPage,
+        Page? previousPage,
+        long intentVersion,
+        int direction,
+        bool isFirstActivation)
+    {
+        DetachDeferredColdHooks();
+        _deferredColdIntentVersion = intentVersion;
+        _deferredColdTargetPage = nextPage;
+        _deferredColdBackdropPage = previousPage is not null && !ReferenceEquals(previousPage, nextPage)
+            ? previousPage
+            : null;
+
+        var scheduled = false;
+        void TriggerStage2(string reason)
+        {
+            if (scheduled || _isClosed || _deferredColdIntentVersion != _navIntentVersion || !ReferenceEquals(_deferredColdTargetPage, nextPage))
+            {
+                return;
+            }
+            scheduled = true;
+            DetachDeferredColdHooks();
+            // 等首帧冷布局与模板实例化结束后再投递到 Normal 队列起播合成动画，避免布局开销吃掉动画前段
+            DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Normal, () =>
+            {
+                if (_isClosed || _deferredColdIntentVersion != _navIntentVersion || !ReferenceEquals(_deferredColdTargetPage, nextPage))
+                {
+                    return;
+                }
+                var stage2Intent = _deferredColdIntentVersion;
+                var stage2Prev = _deferredColdBackdropPage;
+                _deferredColdTargetPage = null;
+                _deferredColdBackdropPage = null;
+                _deferredColdIntentVersion = 0;
+                if (!ReferenceEquals(_activePage, nextPage)) return;
+
+                PageTransitionCoordinator.PlayTransition(nextPage, stage2Prev, OutgoingPageHost, 0, PageCacheHost, direction, isFirstActivation);
+                RecordNavTimeline("committed-cold-stage2", _committedNavKey, stage2Intent, reason);
+                ArmDeferredNavigationSettle(stage2Intent);
+            });
+        }
+
+        _deferredColdLayoutHandler = (_, _) =>
+        {
+            if (nextPage.ActualWidth >= 1 && nextPage.ActualHeight >= 1)
+            {
+                TriggerStage2("layout");
+            }
+        };
+        nextPage.LayoutUpdated += _deferredColdLayoutHandler;
+
+        _deferredColdTimer ??= DispatcherQueue.CreateTimer();
+        _deferredColdTimer.Stop();
+        _deferredColdTimer.IsRepeating = false;
+        _deferredColdTimer.Interval = TimeSpan.FromMilliseconds(95);
+        _deferredColdTimer.Tick -= OnDeferredColdFallbackTick;
+        _deferredColdTimer.Tick += OnDeferredColdFallbackTick;
+        _deferredColdTimerAction = () => TriggerStage2("timeout");
+        _deferredColdTimer.Start();
+    }
+
+    private Action? _deferredColdTimerAction;
+
+    private void OnDeferredColdFallbackTick(Microsoft.UI.Dispatching.DispatcherQueueTimer sender, object args)
+    {
+        sender.Stop();
+        var action = _deferredColdTimerAction;
+        _deferredColdTimerAction = null;
+        action?.Invoke();
     }
 
     private void ArmDeferredNavigationSettle(long intentVersion)

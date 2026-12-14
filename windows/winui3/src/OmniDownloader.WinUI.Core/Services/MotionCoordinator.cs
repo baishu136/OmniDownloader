@@ -64,6 +64,15 @@ public sealed class MotionCoordinator
         }
     }
 
+    /// <summary>持久动效偏好启用状态（仅反映系统动画设置与用户动效等级，不受窗口显隐抑制影响）</summary>
+    public bool PreferenceEnabled
+    {
+        get
+        {
+            lock (_lock) return ComputePreferenceEnabledLocked();
+        }
+    }
+
     /// <summary>当前有效动画启用状态（综合诊断覆盖、系统偏好、用户动效等级与窗口可见性）</summary>
     public bool EffectiveEnabled
     {
@@ -231,11 +240,39 @@ public sealed class MotionCoordinator
         return _overrideSuppressed ?? false;
     }
 
-    private bool ComputeEffectiveLocked()
+    private bool ComputePreferenceEnabledLocked()
     {
         var sys = _diagnosticPreference ?? _osEnabled;
-        if (!sys) return false;
-        if (_userQualityLevel == MotionQualityLevel.Off) return false;
-        return !ComputeSuppressedLocked();
+        return sys && _userQualityLevel != MotionQualityLevel.Off;
     }
+
+    private bool ComputeEffectiveLocked()
+    {
+        return ComputePreferenceEnabledLocked() && !ComputeSuppressedLocked();
+    }
+
+    /// <summary>
+    /// 判定由窗口显隐或后台抑制状态变化触发的最小化响应级别：
+    /// 仅在进入抑制态时结算在途动画与背景渐变；恢复可见时不重建视觉反馈也不翻转材质键。
+    /// </summary>
+    public static MotionNotificationKind ResolveVisibilitySuppressionNotification(
+        bool suppressedChanged,
+        bool effectiveChanged,
+        bool isSuppressed)
+    {
+        if (!suppressedChanged && !effectiveChanged) return MotionNotificationKind.None;
+        return isSuppressed
+            ? MotionNotificationKind.VisibilitySuppressionOnly
+            : MotionNotificationKind.None;
+    }
+}
+
+/// <summary>动效状态变化时的通知与刷新级别。</summary>
+public enum MotionNotificationKind
+{
+    None,
+    /// <summary>仅结算在途动画与背景渐变，不重写控件反馈或触发 PreferencesChanged。</summary>
+    VisibilitySuppressionOnly,
+    /// <summary>持久偏好实质变更，需更新控件视觉反馈并触发 PreferencesChanged。</summary>
+    FullPreferenceRefresh
 }
