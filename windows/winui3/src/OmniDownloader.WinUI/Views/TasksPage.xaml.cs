@@ -492,18 +492,26 @@ public sealed partial class TasksPage : Page, ICachedWorkspacePage
                 Vm.UpdateGroupSelection(group, !group.IsSelectedForCopy);
                 break;
             case TaskCardClickAction.OpenMedia:
+            {
+                var cardRoot = FindTaskCardRoot(sourceVisual);
+                var preview = Controls.MediaWindowCoordinator.ExtractLoadedCardThumbnail(cardRoot);
                 if (zone == TaskCardSurfaceZone.EpisodeRow && episodeTask is not null)
-                    _ = Vm.PlayTaskCommand.ExecuteAsync(episodeTask);
+                    _ = Vm.OpenTaskMediaWithCardAsync(episodeTask, cardRoot, preview);
                 else
-                    _ = Vm.PlayTaskCommand.ExecuteAsync(group.Primary);
+                    _ = Vm.OpenTaskMediaWithCardAsync(group.Primary, cardRoot, preview);
                 break;
+            }
             case TaskCardClickAction.RetryTask:
                 SemanticIconBase.FindDescendant<SemanticRefreshIcon>(sourceVisual)?.TriggerRefreshTurn();
                 _ = Vm.RetryTaskCommand.ExecuteAsync(group.Primary);
                 break;
             case TaskCardClickAction.OpenCollectionFirstPlayable:
-                Vm.PlayFirstInCollectionCommand.Execute(group);
+            {
+                var cardRoot = FindTaskCardRoot(sourceVisual);
+                var preview = Controls.MediaWindowCoordinator.ExtractLoadedCardThumbnail(cardRoot);
+                Vm.OpenCollectionFirstWithCard(group, cardRoot, preview);
                 break;
+            }
             case TaskCardClickAction.ToggleCollectionExpand:
                 Vm.ToggleCollectionExpandedCommand.Execute(group);
                 break;
@@ -547,7 +555,7 @@ public sealed partial class TasksPage : Page, ICachedWorkspacePage
         if (sender is not FrameworkElement el || el.Tag is not TaskGroupViewModel group) return;
         if (!IsSafeDirectClick(sender, e, e.GetPosition(el))) return;
         e.Handled = true;
-        ExecuteSurfaceAction(group, TaskCardSurfaceZone.SingleHeaderOrCover);
+        ExecuteSurfaceAction(group, TaskCardSurfaceZone.SingleHeaderOrCover, sourceVisual: el);
     }
 
     private void SingleCardHeader_KeyDown(object sender, KeyRoutedEventArgs e)
@@ -555,7 +563,7 @@ public sealed partial class TasksPage : Page, ICachedWorkspacePage
         if (e.Key is not (VirtualKey.Enter or VirtualKey.Space)) return;
         if (sender is not FrameworkElement el || el.Tag is not TaskGroupViewModel group) return;
         e.Handled = true;
-        ExecuteSurfaceAction(group, TaskCardSurfaceZone.SingleHeaderOrCover);
+        ExecuteSurfaceAction(group, TaskCardSurfaceZone.SingleHeaderOrCover, sourceVisual: el);
     }
 
     private void CollectionCover_Tapped(object sender, TappedRoutedEventArgs e)
@@ -563,7 +571,7 @@ public sealed partial class TasksPage : Page, ICachedWorkspacePage
         if (sender is not FrameworkElement el || el.Tag is not TaskGroupViewModel group) return;
         if (!IsSafeDirectClick(sender, e, e.GetPosition(el))) return;
         e.Handled = true;
-        ExecuteSurfaceAction(group, TaskCardSurfaceZone.CollectionCover);
+        ExecuteSurfaceAction(group, TaskCardSurfaceZone.CollectionCover, sourceVisual: el);
     }
 
     private void CollectionCover_KeyDown(object sender, KeyRoutedEventArgs e)
@@ -571,7 +579,7 @@ public sealed partial class TasksPage : Page, ICachedWorkspacePage
         if (e.Key is not (VirtualKey.Enter or VirtualKey.Space)) return;
         if (sender is not FrameworkElement el || el.Tag is not TaskGroupViewModel group) return;
         e.Handled = true;
-        ExecuteSurfaceAction(group, TaskCardSurfaceZone.CollectionCover);
+        ExecuteSurfaceAction(group, TaskCardSurfaceZone.CollectionCover, sourceVisual: el);
     }
 
     private void CollectionSummary_Tapped(object sender, TappedRoutedEventArgs e)
@@ -597,7 +605,7 @@ public sealed partial class TasksPage : Page, ICachedWorkspacePage
         var parentGroup = FindAncestorGroup(el);
         if (parentGroup is null) return;
         e.Handled = true;
-        ExecuteSurfaceAction(parentGroup, TaskCardSurfaceZone.EpisodeRow, ep.Task);
+        ExecuteSurfaceAction(parentGroup, TaskCardSurfaceZone.EpisodeRow, ep.Task, sourceVisual: el);
     }
 
     private void EpisodeRow_KeyDown(object sender, KeyRoutedEventArgs e)
@@ -607,7 +615,7 @@ public sealed partial class TasksPage : Page, ICachedWorkspacePage
         var parentGroup = FindAncestorGroup(el);
         if (parentGroup is null) return;
         e.Handled = true;
-        ExecuteSurfaceAction(parentGroup, TaskCardSurfaceZone.EpisodeRow, ep.Task);
+        ExecuteSurfaceAction(parentGroup, TaskCardSurfaceZone.EpisodeRow, ep.Task, sourceVisual: el);
     }
 
     private static MenuFlyoutItem CreateMenuItem(string text, string glyph, Action onClick)
@@ -652,7 +660,9 @@ public sealed partial class TasksPage : Page, ICachedWorkspacePage
         var loc = AppServices.Current.Loc;
         if (group.IsCompleted)
         {
-            flyout.Items.Add(CreateMenuItem(group.PrimaryActionText, group.PrimaryActionGlyph, () => _ = Vm.PlayTaskCommand.ExecuteAsync(group.Primary)));
+            var cardRoot = FindTaskCardRoot(anchor);
+            var preview = Controls.MediaWindowCoordinator.ExtractLoadedCardThumbnail(cardRoot);
+            flyout.Items.Add(CreateMenuItem(group.PrimaryActionText, group.PrimaryActionGlyph, () => _ = Vm.OpenTaskMediaWithCardAsync(group.Primary, cardRoot, preview)));
             flyout.Items.Add(CreateMenuItem(loc.T("在电脑中定位"), "\uE8B7", () => _ = Vm.LocateFileCommand.ExecuteAsync(group.Primary)));
         }
         if (group.IsFailedOrCancelled)
@@ -708,7 +718,9 @@ public sealed partial class TasksPage : Page, ICachedWorkspacePage
         var loc = AppServices.Current.Loc;
         if (group.CollectionHasCompleted)
         {
-            flyout.Items.Add(CreateMenuItem(group.CollectionPlayText, group.PrimaryActionGlyph, () => Vm.PlayFirstInCollectionCommand.Execute(group)));
+            var cardRoot = FindTaskCardRoot(anchor);
+            var preview = Controls.MediaWindowCoordinator.ExtractLoadedCardThumbnail(cardRoot);
+            flyout.Items.Add(CreateMenuItem(group.CollectionPlayText, group.PrimaryActionGlyph, () => Vm.OpenCollectionFirstWithCard(group, cardRoot, preview)));
         }
         flyout.Items.Add(CreateMenuItem(group.CollectionExpandText, ExpandChevron(group.IsExpanded), () => Vm.ToggleCollectionExpandedCommand.Execute(group)));
         if (group.CollectionHasFailed)
@@ -760,7 +772,9 @@ public sealed partial class TasksPage : Page, ICachedWorkspacePage
         var loc = AppServices.Current.Loc;
         if (ep.IsCompleted)
         {
-            flyout.Items.Add(CreateMenuItem(ep.ActionText, OmniDomainLogic.TaskViewActionGlyph(ep.Task), () => _ = Vm.PlayTaskCommand.ExecuteAsync(ep.Task)));
+            var cardRoot = FindTaskCardRoot(anchor);
+            var preview = Controls.MediaWindowCoordinator.ExtractLoadedCardThumbnail(cardRoot);
+            flyout.Items.Add(CreateMenuItem(ep.ActionText, OmniDomainLogic.TaskViewActionGlyph(ep.Task), () => _ = Vm.OpenTaskMediaWithCardAsync(ep.Task, cardRoot, preview)));
             flyout.Items.Add(CreateMenuItem(loc.T("在电脑中定位"), "\uE8B7", () => _ = Vm.LocateFileCommand.ExecuteAsync(ep.Task)));
         }
         if (ep.IsFailedOrCancelled)
@@ -829,7 +843,12 @@ public sealed partial class TasksPage : Page, ICachedWorkspacePage
 
     private void PlayFirstCollectionBtn_Click(object sender, RoutedEventArgs e)
     {
-        if (sender is Button btn && btn.Tag is TaskGroupViewModel g) Vm.PlayFirstInCollectionCommand.Execute(g);
+        if (sender is Button btn && btn.Tag is TaskGroupViewModel g)
+        {
+            var cardRoot = FindTaskCardRoot(btn);
+            var preview = Controls.MediaWindowCoordinator.ExtractLoadedCardThumbnail(cardRoot);
+            Vm.OpenCollectionFirstWithCard(g, cardRoot, preview);
+        }
     }
 
     private void CancelCollectionBtn_Click(object sender, RoutedEventArgs e)

@@ -122,12 +122,12 @@ public static class MotionProfile
     // 通用水平指示滑块（如任务页分段筛选器）：GPU 位移 + 左缘锚定宽度形变
     public const int HorizontalPillSlideDuration = 200;
 
-    // === Living Motion 卡片可展开明细区参数（平滑布局高度 + 裁剪揭示 + 连续打断反向） ===
-    public const int CardExpandDuration = 260;
-    public const int CardExpandDurationLight = 180;
-    public const int CardCollapseDuration = 210;
-    public const int CardCollapseDurationLight = 150;
-    public const float CardExpandShiftDip = 8.0f;
+    // === Living Motion 卡片可展开明细区参数（疾速起动 + 高响应收放 + 全阶段连续打断反向） ===
+    public const int CardExpandDuration = 220;
+    public const int CardExpandDurationLight = 145;
+    public const int CardCollapseDuration = 180;
+    public const int CardCollapseDurationLight = 125;
+    public const float CardExpandShiftDip = 6.0f;
 
     // === Living Motion 工作区切页「景深压入 × 顺势接管」(Fluent Depth Handover) ===
     // 方向严格跟随侧边栏顺序：direction = Math.Sign(NavOrder(target) - NavOrder(previous))，
@@ -179,11 +179,26 @@ public static class MotionProfile
     public const float InputHoverHaloRadiusDip = 68.0f; // 建议 48~72 DIP 之间取柔和无边界光学半径
     public const float InputCaretJumpOffsetDip = 10.0f;  // 从下方 8~12 DIP 处跃出
 
-    // 单卡删除：卡片正中心向下缩小消失 + 残存卡片错峰下落补位
-    public const int DeleteCardExitDuration = 360;
-    public const int DeleteCardExitDurationLight = 240;
+    // 单卡删除：由慢到快缩小 + 内容快速淡出至 40% 彻底清空 + 同刻触发残存卡片平滑补位
+    public const int DeleteCardExitDuration = 300;
+    public const int DeleteCardExitDurationLight = 210;
+    public const int DeleteCardContentFadeDuration = 220;
+    public const int DeleteCardContentFadeDurationLight = 150;
     public const int DeleteReflowDelay = 220;
-    public const int DeleteReflowDuration = 340;
+    public const int DeleteReflowDelayLight = 150;
+    public const int DeleteReflowDuration = 270;
+    public const int DeleteReflowDurationLight = 190;
+
+    // 内置媒体播放器共享元素连续变形编排（进入 0→40%→80%→100%+0.2s / 退出 100%→80%→0%）
+    public const int MediaMorphEnterDuration = 520;
+    public const int MediaMorphEnterDurationLight = 340;
+    public const int MediaMorphEnterControlsTailDuration = 200;
+    public const int MediaMorphEnterControlsTailDurationLight = 120;
+    public const float MediaMorphEnterContentFadeRatio = 0.28f;
+    public const float MediaMorphEnterPlayRevealRatio = 0.56f;
+    public const int MediaMorphExitDuration = 500;
+    public const int MediaMorphExitDurationLight = 320;
+    public const float MediaMorphExitSlowRatio = 0.42f;
 
     public const int DeleteHoverDuration = 220;
     public const float DeleteHoverLidAngle = 25.0f;
@@ -216,8 +231,10 @@ public static class MotionProfile
     // 切页接管：入场长尾缓出，退场柔顺淡出（方案一「柔光顺流」，全程无缩放）
     public static readonly MotionBezier PageHandoverEnterCurve = new(0.16f, 1.00f, 0.30f, 1.00f);
     public static readonly MotionBezier PageHandoverExitCurve = new(0.25f, 0.10f, 0.25f, 1.00f);
-    // 卡片收起：快启缓停，配合下方卡片同帧同步上提
-    public static readonly MotionBezier CardCollapseCurve = new(0.20f, 0.90f, 0.30f, 1.00f);
+    // 卡片收起：疾启缓停，配合下方卡片同帧同步上提；卡片展开：极快起动强响应
+    public static readonly MotionBezier CardExpandCurve = new(0.14f, 1.00f, 0.24f, 1.00f);
+    public static readonly MotionBezier CardCollapseCurve = new(0.18f, 0.94f, 0.26f, 1.00f);
+    public static readonly MotionBezier DeleteAccelerateCurve = new(0.55f, 0.00f, 0.90f, 0.45f);
     public static readonly MotionBezier MenuOpenCurve = new(0.34f, 1.25f, 0.64f, 1.0f);
     public static readonly MotionBezier MenuCloseCurve = new(0.22f, 1.0f, 0.36f, 1.0f);
 

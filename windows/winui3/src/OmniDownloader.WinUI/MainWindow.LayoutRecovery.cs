@@ -46,6 +46,19 @@ public sealed partial class MainWindow
                     return;
                 }
                 _resumeRecovery = false;
+                if (WorkspaceContentHost.Content is FrameworkElement view)
+                {
+                    // 全屏覆盖工作区处于前台时，仅恢复并校验前台覆盖层帧，不重建被遮挡的底层页面也不触发模态重置
+                    _resumeRecovery = ReferenceEquals(_failedPage, page);
+                    _splash?.Finish();
+                    Motion.SettleTransientVisuals();
+                    Motion.ReleaseOutgoingTransitionHost(OutgoingPageHost);
+                    CheckWorkspaceFrame(view);
+                    view.InvalidateMeasure();
+                    RootGrid.InvalidateArrange();
+                    ReconcileNavigation(true);
+                    return;
+                }
                 UiHangWatchdog.Record("layout-recovery", $"{_committedNavKey} attempt={++_layoutAttempts}");
                 if (_layoutAttempts >= 3)
                 {
@@ -55,8 +68,7 @@ public sealed partial class MainWindow
                 _splash?.Finish();
                 Motion.SettleTransientVisuals();
                 Motion.ReleaseOutgoingTransitionHost(OutgoingPageHost);
-                if (WorkspaceContentHost.Content is FrameworkElement view) CheckWorkspaceFrame(view);
-                else RestoreNavigationInput();
+                RestoreNavigationInput();
                 if (_layoutAttempts == 2)
                     _failedPage = ReplacePage(page);
                 ReconcileNavigation(true);
@@ -78,6 +90,7 @@ public sealed partial class MainWindow
 
     private void BeginLayoutCheck(Page page)
     {
+        StopLayoutCheck();
         _checkingPage = page;
         _layoutTimeout ??= DispatcherQueue.CreateTimer();
         _layoutTimeout.Interval = TimeSpan.FromMilliseconds(1500);
@@ -121,6 +134,11 @@ public sealed partial class MainWindow
         var page = _checkingPage;
         StopLayoutCheck();
         if (_isClosed || page is null || !ReferenceEquals(page, _activePage)) return;
+        if (WorkspaceContentHost.Content is not null)
+        {
+            _resumeRecovery = ReferenceEquals(_failedPage, page);
+            return;
+        }
         if (!_workspaceWindowActive
 #if PERFORMANCE_PROBE
             && !SimulateMissingLayoutFrame
@@ -181,9 +199,6 @@ public sealed partial class MainWindow
         return fresh;
     }
 
-    [System.Runtime.InteropServices.DllImport("user32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
-    private static extern int MessageBoxW(nint owner, string text, string caption, uint flags);
-
     private void OfferWorkspaceReset()
     {
         if (!_workspaceWindowActive
@@ -195,23 +210,25 @@ public sealed partial class MainWindow
         _lastRecoveryPrompt = Environment.TickCount64;
         UiHangWatchdog.RecordRenderFault("layout-recovery-exhausted");
         UiHangWatchdog.CaptureLayoutFault();
-        var message = AppServices.Current.Loc.CurrentLanguage switch
+        var notice = AppServices.Current.Loc.CurrentLanguage switch
         {
-            "en" => "The page failed to render. Reload the interface and return home? Downloads will continue. Unsaved page edits may be lost.",
-            "ja" => "ページを表示できません。画面を再読み込みしてホームに戻りますか？ダウンロードは継続します。未保存の編集内容は失われる場合があります。",
-            "zh-TW" => "頁面無法顯示。要重新載入介面並返回首頁嗎？下載會繼續，未儲存的頁面編輯可能遺失。",
-            _ => "页面无法显示。重新加载界面并返回首页吗？下载会继续，未保存的页面编辑可能丢失。"
+            "en" => "The page layout hit an anomaly and has been automatically reset to Home. Downloads continue normally.",
+            "ja" => "画面レイアウトに異常が発生したため、自動的にホームへリセットしました。ダウンロードは継続しています。",
+            "zh-TW" => "頁面排版發生異常，已自動重載並返回首頁，下載任務仍會繼續進行。",
+            _ => "页面排版出现异常，已自动重载并返回首页，下载任务仍会继续进行。"
         };
         _promptingRecovery = true;
         try
         {
+            // 不再弹出同步阻塞 Win32 MessageBoxW，直接无阻塞自愈回首页并通过 InfoBar 通知用户，避免弹窗导致界面卡死
             bool confirmed =
 #if PERFORMANCE_PROBE
-                ProbeResetChoice ??
+                ProbeResetChoice ?? true;
+#else
+                true;
 #endif
-                (MessageBoxW(WinRT.Interop.WindowNative.GetWindowHandle(this), message, "OmniDownloader", 0x134) == 6);
             if (!confirmed || _isClosed || _isExiting || _activePage is not { } current || !ReferenceEquals(current, _failedPage)) return;
-            CloseWorkspace();
+            CloseWorkspace(allowExitAnimation: false);
             foreach (var pair in _cachedPages.ToArray())
                 if (!ReferenceEquals(current, pair.Value)) EvictPage(pair.Key, pair.Value);
             if (_committedNavKey == "home") ReplacePage(current);
@@ -229,6 +246,13 @@ public sealed partial class MainWindow
             _failedPage = null;
             _layoutAttempts = 0;
             ReconcileNavigation(true);
+            DispatcherQueue.TryEnqueue(DispatcherQueuePriority.Low, () =>
+            {
+                if (!_isClosed && !_isExiting)
+                {
+                    Vm.Notify(notice, InfoBarSeverity.Warning);
+                }
+            });
         }
         finally { _promptingRecovery = false; }
     }

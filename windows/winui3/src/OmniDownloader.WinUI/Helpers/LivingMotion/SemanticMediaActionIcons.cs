@@ -17,10 +17,10 @@ public sealed class SemanticDownloadIcon : SemanticIconBase
     {
         var arrow = CreateStrokePath(MakeGeometry(
             MakeLine(8.0, 2.3, 8.0, 10.2),
-            MakePolyline(false, false, (4.7, 7.0), (8.0, 10.4), (11.3, 7.0))), strokeThickness: 1.5);
+            MakePolyline(false, false, (4.7, 7.0), (8.0, 10.4), (11.3, 7.0))));
 
         var tray = CreateStrokePath(MakeGeometry(MakePolyline(false, false,
-            (2.5, 10.7), (2.5, 12.8), (3.3, 13.6), (12.7, 13.6), (13.5, 12.8), (13.5, 10.7))), strokeThickness: 1.5);
+            (2.5, 10.7), (2.5, 12.8), (3.3, 13.6), (12.7, 13.6), (13.5, 12.8), (13.5, 10.7))));
 
         IconCanvas.Children.Add(tray);
         IconCanvas.Children.Add(arrow);
@@ -220,11 +220,11 @@ public sealed class SemanticRefreshIcon : SemanticIconBase
         var rotor = new Canvas { Width = 16, Height = 16 };
         var upperArc = CreateStrokePath(MakeGeometry(
             MakeArcFigure(3.2, 6.4, 12.8, 6.4, 5.1, 5.1, Microsoft.UI.Xaml.Media.SweepDirection.Clockwise),
-            MakePolyline(false, false, (10.5, 6.5), (12.9, 6.6), (13.1, 4.2))), strokeThickness: 1.5);
+            MakePolyline(false, false, (10.5, 6.5), (12.9, 6.6), (13.1, 4.2))));
 
         var lowerArc = CreateStrokePath(MakeGeometry(
             MakeArcFigure(12.8, 9.6, 3.2, 9.6, 5.1, 5.1, Microsoft.UI.Xaml.Media.SweepDirection.Clockwise),
-            MakePolyline(false, false, (5.5, 9.5), (3.1, 9.4), (2.9, 11.8))), strokeThickness: 1.5);
+            MakePolyline(false, false, (5.5, 9.5), (3.1, 9.4), (2.9, 11.8))));
 
         rotor.Children.Add(upperArc);
         rotor.Children.Add(lowerArc);
@@ -317,7 +317,7 @@ public sealed class SemanticAnalyzeIcon : SemanticIconBase
             MakeArcFigure(11.3, 6.9, 2.5, 6.9, 4.4, 4.4)));
 
         var glint = CreateStrokePath(MakeGeometry(
-            MakeArcFigure(4.5, 6.0, 7.6, 4.3, 2.5, 2.5)), strokeThickness: 1.15);
+            MakeArcFigure(4.5, 6.0, 7.6, 4.3, 2.5, 2.5)), strokeThickness: 0.95);
 
         var handle = CreateStrokePath(MakeGeometry(MakeLine(10.1, 10.1, 13.7, 13.7)));
 

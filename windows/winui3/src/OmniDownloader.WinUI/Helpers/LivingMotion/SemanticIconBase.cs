@@ -35,7 +35,7 @@ public abstract class SemanticIconBase : Grid, ILivingMotionParticipant
         nameof(StrokeThickness),
         typeof(double),
         typeof(SemanticIconBase),
-        new PropertyMetadata(1.35, (d, _) => ((SemanticIconBase)d).UpdateStrokeThickness()));
+        new PropertyMetadata(DefaultStrokeWeight, (d, _) => ((SemanticIconBase)d).UpdateStrokeThickness()));
 
     public double StrokeThickness
     {
@@ -59,7 +59,8 @@ public abstract class SemanticIconBase : Grid, ILivingMotionParticipant
     private protected readonly SemanticMotionController Controller;
 
     private const double DesignViewportSize = 16.0;
-    private const double DefaultStrokeWeight = 1.35;
+    // 对齐左侧边栏 16px Segoe Fluent Icons 视觉线宽（约 1.05 DIP 精密细线）
+    private const double DefaultStrokeWeight = 1.05;
     private readonly List<(XamlPath Path, bool HasStroke, bool HasFill)> _themedShapes = new();
     private readonly Dictionary<XamlPath, double> _strokeRatios = new();
     private readonly PointerEventHandler _enteredHandler;
@@ -122,14 +123,14 @@ public abstract class SemanticIconBase : Grid, ILivingMotionParticipant
 
     private void UpdateStrokeThickness()
     {
-        // Viewbox scales geometry and ink together. Compensate only its layout
-        // scale, so 14/15/20-DIP instances retain the same apparent line weight.
-        // Keep each path's intentionally finer detail in proportion as well.
-        var size = IconSize > 0 ? IconSize : 15.0;
+        // Viewbox 会等比缩放几何与线宽，需反向补偿布局缩放，使 12~24 DIP 的常规按键图标保持约 1.05 DIP 的一致视觉线宽；
+        // 对超大型居中展示图标（如 56 DIP 音符封面）则温和放宽有效尺寸，避免高放大倍数下线条过细。
+        var rawSize = IconSize > 0 ? IconSize : 15.0;
+        var effectiveSize = rawSize <= 24.0 ? rawSize : 24.0 + (rawSize - 24.0) * 0.35;
         var weight = StrokeThickness > 0 ? StrokeThickness : DefaultStrokeWeight;
         foreach (var (path, ratio) in _strokeRatios)
         {
-            path.StrokeThickness = weight * ratio * DesignViewportSize / size;
+            path.StrokeThickness = weight * ratio * DesignViewportSize / effectiveSize;
         }
     }
 

@@ -12,9 +12,9 @@ namespace OmniDownloader.WinUI.Helpers;
 
 /// <summary>
 /// 单卡删除动效（批次处理 / 下载管理统一）：
-/// 阶段 1（约 260ms，Light 180ms）：在 OverlayHost 原位放置卡片代理，以卡片正中心为轴心
-///   沿正下方直线缩小至极小并淡出，不再使用垃圾桶代理或纸团抛物线；
-/// 阶段 2（延迟 160ms，约 280ms）：真实移除数据项后对位置变化的可见卡片做纯 GPU Translation FLIP 补位，
+/// 阶段 1（总约 300ms，Light 210ms）：在 OverlayHost 原位放置卡片外框代理，以卡片正中心为轴心由慢到快加速缩小；
+///   内文字与其余卡片内容快速淡出，当缩小至原大小约 40%（约 220ms，Light 150ms）时卡片内容彻底消失；
+/// 阶段 2（恰好在 40% 内容完全消失的同刻触发，约 270ms）：真实移除数据项后对残存卡片做纯 GPU Translation FLIP 平滑补位，
 ///   支持连续删除时以 this.StartingValue 平滑打断叠加。
 /// 仅在真实删除成功后触发；取消、失败、切页、降级模式均即时安全清理。
 /// </summary>
@@ -131,20 +131,44 @@ internal static class LivingDeleteChoreography
         if (capture.Repeater is not null && capture.BeforeTopY.Count > 0)
         {
             var repeater = capture.Repeater;
-            void AfterLayout(object? sender, object args)
+            var attempts = 0;
+            Microsoft.UI.Dispatching.DispatcherQueueTimer? safetyTimer = null;
+            void Unhook()
             {
                 repeater.LayoutUpdated -= AfterLayout;
-                if (!repeater.IsLoaded || !capture.OverlayHost.IsLoaded) return;
-                LinkedMotionCoordinator.AnimateRepeaterReflow(
+                if (safetyTimer is not null)
+                {
+                    try { safetyTimer.Stop(); } catch { }
+                    safetyTimer = null;
+                }
+            }
+            void AfterLayout(object? sender, object args)
+            {
+                if (!repeater.IsLoaded || !capture.OverlayHost.IsLoaded)
+                {
+                    Unhook();
+                    return;
+                }
+                var moved = LinkedMotionCoordinator.AnimateRepeaterReflow(
                     repeater,
                     capture.ReferenceRoot,
                     capture.BeforeTopY,
-                    delayMs: isFull ? MotionProfile.DeleteReflowDelay : 110,
-                    durationMs: isFull ? MotionProfile.DeleteReflowDuration : 200);
+                    delayMs: isFull ? MotionProfile.DeleteReflowDelay : MotionProfile.DeleteReflowDelayLight,
+                    durationMs: isFull ? MotionProfile.DeleteReflowDuration : MotionProfile.DeleteReflowDurationLight);
+                if (moved > 0 || ++attempts >= 6)
+                {
+                    Unhook();
+                }
             }
             repeater.LayoutUpdated += AfterLayout;
-            repeater.DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low,
-                () => repeater.LayoutUpdated -= AfterLayout);
+            safetyTimer = repeater.DispatcherQueue?.CreateTimer();
+            if (safetyTimer is not null)
+            {
+                safetyTimer.IsRepeating = false;
+                safetyTimer.Interval = TimeSpan.FromMilliseconds(140);
+                safetyTimer.Tick += (_, _) => Unhook();
+                safetyTimer.Start();
+            }
         }
 
         var session = new DeleteCardSession(capture, logicalSource);
@@ -155,6 +179,7 @@ internal static class LivingDeleteChoreography
     private sealed class DeleteCardSession(DeleteVisualCapture cap, object source) : ILinkedChoreographySession
     {
         private Border? _cardProxy;
+        private Image? _contentImage;
         private CompositionScopedBatch? _batch;
         private TypedEventHandler<object, CompositionBatchCompletedEventArgs>? _completed;
         private bool _settled;
@@ -188,7 +213,8 @@ internal static class LivingDeleteChoreography
                 };
                 if (cap.CardSnapshot is not null)
                 {
-                    _cardProxy.Child = new Image { Source = cap.CardSnapshot, Stretch = Stretch.Fill, IsHitTestVisible = false };
+                    _contentImage = new Image { Source = cap.CardSnapshot, Stretch = Stretch.Fill, IsHitTestVisible = false };
+                    _cardProxy.Child = _contentImage;
                 }
                 Canvas.SetLeft(_cardProxy, cap.CardBounds.X);
                 Canvas.SetTop(_cardProxy, cap.CardBounds.Y);
@@ -208,39 +234,46 @@ internal static class LivingDeleteChoreography
                 var isLight = Motion.QualityLevel == MotionQualityLevel.Light;
                 var durationMs = isLight ? MotionProfile.DeleteCardExitDurationLight : MotionProfile.DeleteCardExitDuration;
                 var duration = TimeSpan.FromMilliseconds(durationMs);
-                var ease = Motion.Ease(compositor);
+                var linear = compositor.CreateLinearEasingFunction();
+                using var linearHolder = linear;
+                // C1 切线连续双段加速：从静止平滑蓄力加速（0ms=1.0 → 220ms=0.40 → 300ms=0.02），无分段停顿
+                using var accelPre40 = Motion.CreateBezierEase(compositor, new MotionBezier(0.48f, 0.00f, 0.68f, 0.44f));
+                using var accelPost40 = Motion.CreateBezierEase(compositor, new MotionBezier(0.36f, 0.36f, 0.78f, 0.66f));
+                using var fadeEase = Motion.CreateBezierEase(compositor, new MotionBezier(0.28f, 0.00f, 0.56f, 1.00f));
 
-                // 沿正下方直线下沉：Translation 只改 Y，X 恒为 0
-                using (var translation = compositor.CreateVector3KeyFrameAnimation())
-                {
-                    translation.InsertKeyFrame(0f, Vector3.Zero);
-                    translation.InsertKeyFrame(0.35f, new Vector3(0f, (float)(height * 0.17), 0f), ease);
-                    translation.InsertKeyFrame(1f, new Vector3(0f, (float)(height * 0.48), 0f), ease);
-                    translation.Duration = duration;
-                    translation.StopBehavior = AnimationStopBehavior.SetToFinalValue;
-                    visual.StartAnimation("Translation", translation);
-                }
-
-                // 前 35% 柔和收束到 0.86，随后长尾缩至 0.04
                 using (var scale = compositor.CreateVector3KeyFrameAnimation())
                 {
                     scale.InsertKeyFrame(0f, Vector3.One);
-                    scale.InsertKeyFrame(0.35f, new Vector3(0.86f, 0.86f, 1f), ease);
-                    scale.InsertKeyFrame(1f, new Vector3(0.04f, 0.04f, 1f), ease);
+                    scale.InsertKeyFrame(0.733f, new Vector3(0.40f, 0.40f, 1f), accelPre40);
+                    scale.InsertKeyFrame(1f, new Vector3(0.02f, 0.02f, 1f), accelPost40);
                     scale.Duration = duration;
                     scale.StopBehavior = AnimationStopBehavior.SetToFinalValue;
                     visual.StartAnimation("Scale", scale);
                 }
 
-                // 前 35% 维持可见形态（0.85），后 65% 平滑消散
-                using (var opacity = compositor.CreateScalarKeyFrameAnimation())
+                // 卡片外框底板：40% 之前维持清晰边框轮廓（1.0→0.85），随后加速冲刺消隐（0.85→0）
+                using (var boxOpacity = compositor.CreateScalarKeyFrameAnimation())
                 {
-                    opacity.InsertKeyFrame(0f, 1f);
-                    opacity.InsertKeyFrame(0.35f, 0.85f);
-                    opacity.InsertKeyFrame(1f, 0f, ease);
-                    opacity.Duration = duration;
-                    opacity.StopBehavior = AnimationStopBehavior.SetToFinalValue;
-                    visual.StartAnimation("Opacity", opacity);
+                    boxOpacity.InsertKeyFrame(0f, 1f);
+                    boxOpacity.InsertKeyFrame(0.733f, 0.85f, fadeEase);
+                    boxOpacity.InsertKeyFrame(1f, 0f, accelPost40);
+                    boxOpacity.Duration = duration;
+                    boxOpacity.StopBehavior = AnimationStopBehavior.SetToFinalValue;
+                    visual.StartAnimation("Opacity", boxOpacity);
+                }
+
+                // 卡片内部文字/按钮内容层：快速淡出，且在缩小至原大小约 40%（t=0.733）时彻底消失为 0
+                if (_contentImage is not null)
+                {
+                    var contentVisual = ElementCompositionPreview.GetElementVisual(_contentImage);
+                    using var contentOpacity = compositor.CreateScalarKeyFrameAnimation();
+                    contentOpacity.InsertKeyFrame(0f, 1f);
+                    contentOpacity.InsertKeyFrame(0.36f, 0.24f, fadeEase);
+                    contentOpacity.InsertKeyFrame(0.733f, 0f, fadeEase);
+                    contentOpacity.InsertKeyFrame(1f, 0f);
+                    contentOpacity.Duration = duration;
+                    contentOpacity.StopBehavior = AnimationStopBehavior.SetToFinalValue;
+                    contentVisual.StartAnimation("Opacity", contentOpacity);
                 }
 
                 batch.End();
@@ -272,6 +305,7 @@ internal static class LivingDeleteChoreography
                 catch { }
             }
 
+            _contentImage = null;
             if (_cardProxy is not null)
             {
                 try { cap.OverlayHost.Children.Remove(_cardProxy); } catch { }

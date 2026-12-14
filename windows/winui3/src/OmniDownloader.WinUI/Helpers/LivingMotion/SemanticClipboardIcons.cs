@@ -43,11 +43,11 @@ public sealed class SemanticClipboardPasteIcon : SemanticIconBase
         var paperPath = CreateStrokePath(MakeGeometry(
             MakePolyline(false, false, (5.6, 6.2), (10.4, 6.2), (10.4, 11.7), (5.6, 11.7), (5.6, 6.2)),
             MakeLine(6.8, 8.2, 9.2, 8.2),
-            MakeLine(6.8, 10.0, 8.6, 10.0)), strokeThickness: 1.25);
+            MakeLine(6.8, 10.0, 8.6, 10.0)), strokeThickness: 0.95);
 
         _downloadArrowPath = CreateStrokePath(MakeGeometry(
             MakeLine(11.6, 9.2, 11.6, 13.4),
-            MakePolyline(false, false, (10.1, 11.9), (11.6, 13.5), (13.1, 11.9))), strokeThickness: 1.30);
+            MakePolyline(false, false, (10.1, 11.9), (11.6, 13.5), (13.1, 11.9))), strokeThickness: 0.98);
         _downloadArrowPath.Visibility = Visibility.Collapsed;
 
         IconCanvas.Children.Add(boardPath);
@@ -176,7 +176,7 @@ public sealed class SemanticInlineInputActionIcon : SemanticIconBase
             MakeArcFigure(6.8, 2.5, 9.2, 2.5, 1.2, 1.1)));
         var paper = CreateStrokePath(MakeGeometry(
             MakePolyline(false, false, (5.7, 6.3), (10.3, 6.3), (10.3, 11.7), (5.7, 11.7), (5.7, 6.3)),
-            MakeLine(6.9, 8.3, 9.1, 8.3)), strokeThickness: 1.25);
+            MakeLine(6.9, 8.3, 9.1, 8.3)), strokeThickness: 0.95);
 
         pasteLayer.Children.Add(board);
         pasteLayer.Children.Add(paper);
@@ -318,18 +318,18 @@ public sealed class SemanticCopyIcon : SemanticIconBase
     public SemanticCopyIcon()
     {
         var backSheet = CreateStrokePath(MakeGeometry(MakePolyline(false, false,
-            (5.6, 4.3), (5.6, 3.1), (6.3, 2.3), (12.5, 2.3), (13.3, 3.1), (13.3, 10.2), (12.5, 11.0), (11.1, 11.0))), strokeThickness: 1.5);
+            (5.6, 4.3), (5.6, 3.1), (6.3, 2.3), (12.5, 2.3), (13.3, 3.1), (13.3, 10.2), (12.5, 11.0), (11.1, 11.0))));
 
         var frontSheet = CreateStrokePath(MakeGeometry(MakePolyline(true, false,
-            (2.7, 5.8), (3.5, 5.0), (9.9, 5.0), (10.7, 5.8), (10.7, 12.9), (9.9, 13.7), (3.5, 13.7), (2.7, 12.9))), strokeThickness: 1.5);
+            (2.7, 5.8), (3.5, 5.0), (9.9, 5.0), (10.7, 5.8), (10.7, 12.9), (9.9, 13.7), (3.5, 13.7), (2.7, 12.9))));
 
         var frontLines = CreateStrokePath(MakeGeometry(
             MakeLine(4.5, 8.2, 8.9, 8.2),
-            MakeLine(4.5, 10.6, 7.9, 10.6)), strokeThickness: 1.25);
+            MakeLine(4.5, 10.6, 7.9, 10.6)), strokeThickness: 0.95);
 
         var checkGroup = new Canvas { Width = 16, Height = 16 };
         var checkPath = CreateStrokePath(MakeGeometry(MakePolyline(false, false,
-            (4.3, 9.5), (6.0, 11.2), (9.3, 7.6))), strokeThickness: 1.45);
+            (4.3, 9.5), (6.0, 11.2), (9.3, 7.6))));
         checkGroup.Children.Add(checkPath);
 
         IconCanvas.Children.Add(backSheet);
@@ -469,15 +469,15 @@ public sealed class SemanticSaveIcon : SemanticIconBase
 
         var shutter = CreateStrokePath(MakeGeometry(
             MakePolyline(false, false, (4.9, 2.5), (4.9, 5.6), (10.1, 5.6), (10.1, 2.5)),
-            MakeLine(8.3, 3.4, 8.3, 4.7)), strokeThickness: 1.30);
+            MakeLine(8.3, 3.4, 8.3, 4.7)), strokeThickness: 0.98);
 
         var dataBlock = CreateStrokePath(MakeGeometry(
             MakeLine(5.9, 10.4, 10.1, 10.4),
-            MakeLine(5.9, 12.0, 8.9, 12.0)), strokeThickness: 1.25);
+            MakeLine(5.9, 12.0, 8.9, 12.0)), strokeThickness: 0.95);
 
         var checkGroup = new Canvas { Width = 16, Height = 16 };
         var check = CreateStrokePath(MakeGeometry(MakePolyline(false, false,
-            (5.7, 11.1), (7.1, 12.4), (10.3, 9.6))), strokeThickness: 1.35);
+            (5.7, 11.1), (7.1, 12.4), (10.3, 9.6))));
         checkGroup.Children.Add(check);
 
         IconCanvas.Children.Add(body);
@@ -587,7 +587,7 @@ public sealed class SemanticSaveIcon : SemanticIconBase
 }
 
 /// <summary>
-/// 复制文件路径矢量图标（16 DIP 画框 / 1.5 DIP 描边）：文档边框内嵌路径斜杠与光标底线，真实复制成功时呈现克制对勾。
+/// 复制文件路径矢量图标（16 DIP 画框 / 1.05 DIP 细线描边）：文档边框内嵌路径斜杠与光标底线，真实复制成功时呈现克制对勾。
 /// </summary>
 public sealed class SemanticCopyPathIcon : SemanticIconBase
 {
@@ -601,15 +601,15 @@ public sealed class SemanticCopyPathIcon : SemanticIconBase
     {
         var frame = CreateStrokePath(MakeGeometry(MakePolyline(true, false,
             (3.0, 3.0), (3.8, 2.2), (10.6, 2.2), (13.0, 4.6),
-            (13.0, 13.0), (12.2, 13.8), (3.8, 13.8), (3.0, 13.0))), strokeThickness: 1.5);
+            (13.0, 13.0), (12.2, 13.8), (3.8, 13.8), (3.0, 13.0))));
 
         var pathGlyph = CreateStrokePath(MakeGeometry(
             MakeLine(5.4, 10.6, 8.2, 5.8),
-            MakeLine(8.3, 10.6, 11.0, 10.6)), strokeThickness: 1.45);
+            MakeLine(8.3, 10.6, 11.0, 10.6)), strokeThickness: 0.98);
 
         var checkGroup = new Canvas { Width = 16, Height = 16 };
         var checkPath = CreateStrokePath(MakeGeometry(MakePolyline(false, false,
-            (5.0, 8.8), (7.1, 10.9), (11.2, 6.4))), strokeThickness: 1.5);
+            (5.0, 8.8), (7.1, 10.9), (11.2, 6.4))));
         checkGroup.Children.Add(checkPath);
 
         IconCanvas.Children.Add(frame);

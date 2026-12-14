@@ -151,6 +151,8 @@
             </ResourceDictionary.ThemeDictionaries>
 
             <!-- 全局 Design Tokens（置于 ThemeDictionaries 之后，符合 WinUI ResourceDictionary XAML 语法） -->
+            <CornerRadius x:Key="ControlCornerRadius">5</CornerRadius>
+            <CornerRadius x:Key="OverlayCornerRadius">6</CornerRadius>
             <CornerRadius x:Key="OmniWorkspaceCornerRadius">8,0,0,0</CornerRadius>
             <Thickness x:Key="OmniWorkspaceBorderThickness">1,1,0,0</Thickness>
             <x:Double x:Key="OmniPageMaxWidth">960</x:Double>
@@ -161,13 +163,13 @@
             <Thickness x:Key="OmniCompactCardPadding">12,10</Thickness>
             <Thickness x:Key="OmniInnerCardPadding">12,8</Thickness>
             <Thickness x:Key="OmniTagPadding">7,2</Thickness>
-            <CornerRadius x:Key="OmniCoreCardCornerRadius">10</CornerRadius>
-            <CornerRadius x:Key="OmniCardCornerRadius">8</CornerRadius>
-            <CornerRadius x:Key="OmniInnerCardCornerRadius">6</CornerRadius>
-            <CornerRadius x:Key="OmniControlCornerRadius">6</CornerRadius>
-            <CornerRadius x:Key="OmniOverlayCornerRadius">8</CornerRadius>
+            <CornerRadius x:Key="OmniCoreCardCornerRadius">8</CornerRadius>
+            <CornerRadius x:Key="OmniCardCornerRadius">6</CornerRadius>
+            <CornerRadius x:Key="OmniInnerCardCornerRadius">5</CornerRadius>
+            <CornerRadius x:Key="OmniControlCornerRadius">5</CornerRadius>
+            <CornerRadius x:Key="OmniOverlayCornerRadius">6</CornerRadius>
             <Style x:Key="MediaGlassPlate" TargetType="Border">
-                <Setter Property="CornerRadius" Value="11" />
+                <Setter Property="CornerRadius" Value="6" />
                 <Setter Property="BorderThickness" Value="1" />
                 <Setter Property="BorderBrush" Value="{ThemeResource OmniCardBorderBrush}" />
                 <Setter Property="Background">
@@ -185,8 +187,147 @@
                 <Setter Property="VerticalAlignment" Value="Top" />
                 <Setter Property="IsHitTestVisible" Value="False" />
             </Style>
-            <CornerRadius x:Key="OmniMenuContainerCornerRadius">10</CornerRadius>
-            <CornerRadius x:Key="OmniMenuItemCornerRadius">6</CornerRadius>
+            <!-- 极简无界音视频播放器叠加层透明按钮：无论系统浅深色，均保持在暗色画布或渐变幕布上的清晰纯白极简质感 -->
+            <Style x:Key="OmniMediaOverlayButtonStyle" TargetType="Button">
+                <Setter Property="Background" Value="Transparent" />
+                <Setter Property="Foreground" Value="#F0FFFFFF" />
+                <Setter Property="BorderBrush" Value="Transparent" />
+                <Setter Property="BorderThickness" Value="0" />
+                <Setter Property="CornerRadius" Value="6" />
+                <Setter Property="MinWidth" Value="32" />
+                <Setter Property="MinHeight" Value="32" />
+                <Setter Property="Padding" Value="7" />
+                <Setter Property="VerticalAlignment" Value="Center" />
+                <Setter Property="HorizontalContentAlignment" Value="Center" />
+                <Setter Property="VerticalContentAlignment" Value="Center" />
+                <Setter Property="helpers:Motion.PressFeedback" Value="True" />
+                <Setter Property="Template">
+                    <Setter.Value>
+                        <ControlTemplate TargetType="Button">
+                            <Border
+                                x:Name="RootBorder"
+                                helpers:Motion.Feedback="True"
+                                Background="{TemplateBinding Background}"
+                                BorderBrush="{TemplateBinding BorderBrush}"
+                                BorderThickness="{TemplateBinding BorderThickness}"
+                                CornerRadius="{TemplateBinding CornerRadius}"
+                                Padding="{TemplateBinding Padding}">
+                                <Border.BackgroundTransition>
+                                    <BrushTransition Duration="0:0:0.12" />
+                                </Border.BackgroundTransition>
+                                <VisualStateManager.VisualStateGroups>
+                                    <VisualStateGroup x:Name="CommonStates">
+                                        <VisualState x:Name="Normal" />
+                                        <VisualState x:Name="PointerOver">
+                                            <VisualState.Setters>
+                                                <Setter Target="RootBorder.Background" Value="#26FFFFFF" />
+                                                <Setter Target="ContentPresenter.Foreground" Value="#FFFFFFFF" />
+                                            </VisualState.Setters>
+                                        </VisualState>
+                                        <VisualState x:Name="Pressed">
+                                            <VisualState.Setters>
+                                                <Setter Target="RootBorder.Background" Value="#3DFFFFFF" />
+                                                <Setter Target="ContentPresenter.Foreground" Value="#FFFFFFFF" />
+                                            </VisualState.Setters>
+                                        </VisualState>
+                                        <VisualState x:Name="Disabled">
+                                            <VisualState.Setters>
+                                                <Setter Target="ContentPresenter.Foreground" Value="#66FFFFFF" />
+                                            </VisualState.Setters>
+                                        </VisualState>
+                                    </VisualStateGroup>
+                                </VisualStateManager.VisualStateGroups>
+                                <ContentPresenter
+                                    x:Name="ContentPresenter"
+                                    Content="{TemplateBinding Content}"
+                                    ContentTemplate="{TemplateBinding ContentTemplate}"
+                                    Foreground="{TemplateBinding Foreground}"
+                                    HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                    VerticalAlignment="{TemplateBinding VerticalContentAlignment}" />
+                            </Border>
+                        </ControlTemplate>
+                    </Setter.Value>
+                </Setter>
+            </Style>
+            <Style x:Key="OmniMediaOverlayToggleStyle" TargetType="ToggleButton">
+                <Setter Property="Background" Value="Transparent" />
+                <Setter Property="Foreground" Value="#F0FFFFFF" />
+                <Setter Property="BorderBrush" Value="Transparent" />
+                <Setter Property="BorderThickness" Value="1" />
+                <Setter Property="CornerRadius" Value="6" />
+                <Setter Property="MinWidth" Value="32" />
+                <Setter Property="MinHeight" Value="32" />
+                <Setter Property="Padding" Value="7" />
+                <Setter Property="VerticalAlignment" Value="Center" />
+                <Setter Property="HorizontalContentAlignment" Value="Center" />
+                <Setter Property="VerticalContentAlignment" Value="Center" />
+                <Setter Property="helpers:Motion.PressFeedback" Value="True" />
+                <Setter Property="Template">
+                    <Setter.Value>
+                        <ControlTemplate TargetType="ToggleButton">
+                            <Border
+                                x:Name="RootBorder"
+                                helpers:Motion.Feedback="True"
+                                Background="{TemplateBinding Background}"
+                                BorderBrush="{TemplateBinding BorderBrush}"
+                                BorderThickness="{TemplateBinding BorderThickness}"
+                                CornerRadius="{TemplateBinding CornerRadius}"
+                                Padding="{TemplateBinding Padding}">
+                                <Border.BackgroundTransition>
+                                    <BrushTransition Duration="0:0:0.12" />
+                                </Border.BackgroundTransition>
+                                <VisualStateManager.VisualStateGroups>
+                                    <VisualStateGroup x:Name="CommonStates">
+                                        <VisualState x:Name="Normal" />
+                                        <VisualState x:Name="PointerOver">
+                                            <VisualState.Setters>
+                                                <Setter Target="RootBorder.Background" Value="#26FFFFFF" />
+                                                <Setter Target="ContentPresenter.Foreground" Value="#FFFFFFFF" />
+                                            </VisualState.Setters>
+                                        </VisualState>
+                                        <VisualState x:Name="Pressed">
+                                            <VisualState.Setters>
+                                                <Setter Target="RootBorder.Background" Value="#3DFFFFFF" />
+                                                <Setter Target="ContentPresenter.Foreground" Value="#FFFFFFFF" />
+                                            </VisualState.Setters>
+                                        </VisualState>
+                                        <VisualState x:Name="Checked">
+                                            <VisualState.Setters>
+                                                <Setter Target="RootBorder.Background" Value="#2EFFFFFF" />
+                                                <Setter Target="RootBorder.BorderBrush" Value="#48FFFFFF" />
+                                                <Setter Target="ContentPresenter.Foreground" Value="{ThemeResource AccentFillColorDefaultBrush}" />
+                                            </VisualState.Setters>
+                                        </VisualState>
+                                        <VisualState x:Name="CheckedPointerOver">
+                                            <VisualState.Setters>
+                                                <Setter Target="RootBorder.Background" Value="#3EFFFFFF" />
+                                                <Setter Target="RootBorder.BorderBrush" Value="#60FFFFFF" />
+                                                <Setter Target="ContentPresenter.Foreground" Value="{ThemeResource AccentFillColorDefaultBrush}" />
+                                            </VisualState.Setters>
+                                        </VisualState>
+                                        <VisualState x:Name="CheckedPressed">
+                                            <VisualState.Setters>
+                                                <Setter Target="RootBorder.Background" Value="#4EFFFFFF" />
+                                                <Setter Target="RootBorder.BorderBrush" Value="#60FFFFFF" />
+                                                <Setter Target="ContentPresenter.Foreground" Value="{ThemeResource AccentFillColorDefaultBrush}" />
+                                            </VisualState.Setters>
+                                        </VisualState>
+                                    </VisualStateGroup>
+                                </VisualStateManager.VisualStateGroups>
+                                <ContentPresenter
+                                    x:Name="ContentPresenter"
+                                    Content="{TemplateBinding Content}"
+                                    ContentTemplate="{TemplateBinding ContentTemplate}"
+                                    Foreground="{TemplateBinding Foreground}"
+                                    HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                    VerticalAlignment="{TemplateBinding VerticalContentAlignment}" />
+                            </Border>
+                        </ControlTemplate>
+                    </Setter.Value>
+                </Setter>
+            </Style>
+            <CornerRadius x:Key="OmniMenuContainerCornerRadius">6</CornerRadius>
+            <CornerRadius x:Key="OmniMenuItemCornerRadius">4</CornerRadius>
             <CornerRadius x:Key="OmniTagCornerRadius">4</CornerRadius>
             <x:Double x:Key="OmniControlMinHeight">32</x:Double>
             <x:Double x:Key="OmniPrimaryButtonMinHeight">36</x:Double>
@@ -215,7 +356,7 @@
                 <Setter Property="Background" Value="{ThemeResource OmniCardSurfaceBrush}" />
                 <Setter Property="BorderBrush" Value="{ThemeResource OmniCardBorderBrush}" />
                 <Setter Property="BorderThickness" Value="1" />
-                <Setter Property="CornerRadius" Value="8" />
+                <Setter Property="CornerRadius" Value="6" />
                 <Setter Property="Padding" Value="14,12" />
             </Style>
 
@@ -229,7 +370,7 @@
                 <Setter Property="Background" Value="{ThemeResource OmniCardInnerSurfaceBrush}" />
                 <Setter Property="BorderBrush" Value="{ThemeResource OmniCardInnerBorderBrush}" />
                 <Setter Property="BorderThickness" Value="1" />
-                <Setter Property="CornerRadius" Value="6" />
+                <Setter Property="CornerRadius" Value="5" />
                 <Setter Property="Padding" Value="12,8" />
             </Style>
 
@@ -248,7 +389,7 @@
                 <Setter Property="Foreground" Value="{ThemeResource TextFillColorPrimaryBrush}" />
                 <Setter Property="BorderBrush" Value="Transparent" />
                 <Setter Property="BorderThickness" Value="0" />
-                <Setter Property="CornerRadius" Value="6" />
+                <Setter Property="CornerRadius" Value="5" />
                 <Setter Property="VerticalAlignment" Value="Center" />
                 <Setter Property="HorizontalContentAlignment" Value="Center" />
                 <Setter Property="VerticalContentAlignment" Value="Center" />
@@ -1520,7 +1661,7 @@
             </Style>
 
             <Style TargetType="ContentDialog" BasedOn="{StaticResource DefaultContentDialogStyle}">
-                <Setter Property="CornerRadius" Value="12" />
+                <Setter Property="CornerRadius" Value="8" />
             </Style>
         </ResourceDictionary>
     </Application.Resources>

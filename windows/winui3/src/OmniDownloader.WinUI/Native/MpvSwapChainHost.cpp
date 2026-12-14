@@ -83,8 +83,24 @@ struct Host {
     HANDLE ready=CreateEventW(nullptr,TRUE,FALSE,nullptr);
     std::thread thread;
     std::atomic<bool> stop{false};
-    std::atomic<unsigned> size{0};
+    std::atomic<int> reqW{0};
+    std::atomic<int> reqH{0};
+    std::atomic<bool> sizeDirty{false};
+    std::atomic<float> scaleX{1.0f};
+    std::atomic<float> scaleY{1.0f};
+    std::atomic<bool> scaleDirty{true};
     int mode=0;
+    void applyMatrixScale(float sx,float sy) noexcept {
+        if(sx<=0.0f) sx=1.0f;
+        if(sy<=0.0f) sy=1.0f;
+        ComPtr<IDXGISwapChain2> chain2;
+        if(chain && SUCCEEDED(chain.As(&chain2))) {
+            DXGI_MATRIX_3X2_F matrix{};
+            matrix._11=1.0f/sx;
+            matrix._22=1.0f/sy;
+            chain2->SetMatrixTransform(&matrix);
+        }
+    }
     ~Host() {
         stop=true;
         SetEvent(wake);
@@ -108,7 +124,9 @@ struct Host {
         desc.SampleDesc.Count=1; desc.BufferUsage=DXGI_USAGE_RENDER_TARGET_OUTPUT;
         desc.BufferCount=2; desc.SwapEffect=DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL;
         desc.AlphaMode=DXGI_ALPHA_MODE_IGNORE;
-        return SUCCEEDED(factory->CreateSwapChainForComposition(device.Get(),&desc,nullptr,&chain));
+        if(FAILED(factory->CreateSwapChainForComposition(device.Get(),&desc,nullptr,&chain))) return false;
+        applyMatrixScale(scaleX.load(std::memory_order_relaxed),scaleY.load(std::memory_order_relaxed));
+        return true;
     }
     static void notify(void* p) { SetEvent(static_cast<Host*>(p)->wake); }
     void run(mpv_handle* mpv,int w,int h) noexcept {
@@ -139,17 +157,23 @@ struct Host {
             SetEvent(ready);
             std::vector<unsigned> pixels;
             while(WaitForSingleObject(wake,INFINITE)==WAIT_OBJECT_0 && !stop) {
-                unsigned requested=size.exchange(0);
-                bool resize=requested && (w!=LOWORD(requested) || h!=HIWORD(requested));
-                if(!(render_context_update(renderer)&MPV_RENDER_UPDATE_FRAME) && !resize) continue;
-                if(resize) {
-                    w=LOWORD(requested); h=HIWORD(requested);
+                bool resize=sizeDirty.exchange(false);
+                int nw=reqW.load(std::memory_order_relaxed);
+                int nh=reqH.load(std::memory_order_relaxed);
+                bool dimsChanged=resize && nw>=2 && nh>=2 && (w!=nw || h!=nh);
+                bool scaleChanged=scaleDirty.exchange(false);
+                if(!(render_context_update(renderer)&MPV_RENDER_UPDATE_FRAME) && !dimsChanged && !scaleChanged) continue;
+                if(dimsChanged) {
+                    w=nw; h=nh;
                     angle.unbind();
                     buffer.Reset();
                     target.Reset();
                     immediate->Flush();
                     if(FAILED(chain->ResizeBuffers(0,w,h,DXGI_FORMAT_UNKNOWN,0)) ||
                         FAILED(chain->GetBuffer(0,IID_PPV_ARGS(&buffer))) || (gpu && !bindTarget())) break;
+                }
+                if(dimsChanged || scaleChanged) {
+                    applyMatrixScale(scaleX.load(std::memory_order_relaxed),scaleY.load(std::memory_order_relaxed));
                 }
                 if(gpu) {
                     mpv_opengl_fbo fbo{0,w,h,0};
@@ -190,10 +214,20 @@ extern "C" __declspec(dllexport) int OmniBindVideo(Host* host,IUnknown* panel) {
     ComPtr<PanelNative> target;
     if(!panel || FAILED(panel->QueryInterface(IID_PPV_ARGS(&target))) ||
         FAILED(target->SetSwapChain(host ? host->chain.Get() : nullptr))) return 0;
+    if(host) {
+        host->scaleDirty.store(true,std::memory_order_relaxed);
+        SetEvent(host->wake);
+    }
     return host ? host->mode : 1;
 }
-extern "C" __declspec(dllexport) void OmniResizeVideo(Host* host,int w,int h) {
-    host->size=MAKELONG(w,h);
+extern "C" __declspec(dllexport) void OmniResizeVideo(Host* host,int w,int h,float sx,float sy) {
+    if(!host) return;
+    host->reqW.store(w,std::memory_order_relaxed);
+    host->reqH.store(h,std::memory_order_relaxed);
+    host->sizeDirty.store(true,std::memory_order_relaxed);
+    host->scaleX.store(sx>0.0f?sx:1.0f,std::memory_order_relaxed);
+    host->scaleY.store(sy>0.0f?sy:1.0f,std::memory_order_relaxed);
+    host->scaleDirty.store(true,std::memory_order_relaxed);
     SetEvent(host->wake);
 }
 extern "C" __declspec(dllexport) void OmniDestroyVideo(Host* host) { delete host; }

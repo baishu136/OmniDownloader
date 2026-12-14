@@ -873,13 +873,17 @@ public sealed partial class HomeViewModel : ObservableObject
         NativeShellHelper.OpenWithShell(site.Url);
     }
 
-    public async Task OpenRecentTaskAsync(RecentTaskItem item)
+    public async Task OpenRecentTaskAsync(
+        RecentTaskItem item,
+        Microsoft.UI.Xaml.FrameworkElement? sourceCard = null,
+        Microsoft.UI.Xaml.Media.ImageSource? previewImage = null)
     {
         var task = item.Task;
         if (task.Status == "COMPLETED")
         {
             var siblings = _main.TasksVm.GetCompletedSiblings(task);
-            await MediaWindowCoordinator.OpenTaskMediaAsync(_services, task, siblings, (msg, sev) => _main.Notify(msg, sev));
+            await MediaWindowCoordinator.OpenTaskMediaAsync(
+                _services, task, siblings, (msg, sev) => _main.Notify(msg, sev), sourceCard, previewImage);
         }
         else
         {

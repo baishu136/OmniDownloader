@@ -143,8 +143,8 @@ public static class LivingStatefulControlBehavior
         private readonly PointerEventHandler _exitedHandler;
         private readonly PointerEventHandler _movedHandler;
         private const float HoverKnobScale = 1.14f;
-        private const int HoverInDurationMs = 160;
-        private const int HoverOutDurationMs = 180;
+        private const int HoverInDurationMs = 115;
+        private const int HoverOutDurationMs = 135;
 
         private FrameworkElement? _knob;
         private FrameworkElement? _trackOuter;
@@ -492,7 +492,7 @@ public static class LivingStatefulControlBehavior
             {
                 Data = checkGeo,
                 Stroke = _inkBrush,
-                StrokeThickness = 1.65,
+                StrokeThickness = 1.35,
                 StrokeStartLineCap = PenLineCap.Round,
                 StrokeEndLineCap = PenLineCap.Round,
                 StrokeLineJoin = PenLineJoin.Round,
@@ -507,7 +507,7 @@ public static class LivingStatefulControlBehavior
             {
                 Data = indetGeo,
                 Stroke = _inkBrush,
-                StrokeThickness = 1.65,
+                StrokeThickness = 1.35,
                 StrokeStartLineCap = PenLineCap.Round,
                 StrokeEndLineCap = PenLineCap.Round,
                 IsHitTestVisible = false,

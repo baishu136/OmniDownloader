@@ -30,12 +30,17 @@ public sealed class AppServices : IDisposable
     internal int[]? MainWindowBounds => _mainWindow is { } window
         ? [window.AppWindow.Position.X, window.AppWindow.Position.Y, window.AppWindow.Size.Width, window.AppWindow.Size.Height] : null;
 
-    internal bool ShowWorkspace(FrameworkElement content)
+    internal FrameworkElement? MainWorkspaceHostArea => _mainWindow?.WorkspaceHostArea;
+
+    internal bool ShowWorkspace(FrameworkElement content, Helpers.WorkspaceTransitionOrigin? origin = null)
     {
         if (_mainWindow is null || _isShuttingDown) return false;
-        _mainWindow.ShowWorkspace(content);
+        _mainWindow.ShowWorkspace(content, origin);
         return true;
     }
+
+    internal bool RequestAnimatedCloseWorkspace(FrameworkElement view, Action finalizeClose) =>
+        _mainWindow is not null && !_isShuttingDown && _mainWindow.RequestAnimatedCloseWorkspace(view, finalizeClose);
 
     internal void SetMiniPlayback(FrameworkElement? bar) => _mainWindow?.SetMiniPlayback(bar);
     internal void DetachPlayback(FrameworkElement view) => _mainWindow?.DetachPlayback(view);

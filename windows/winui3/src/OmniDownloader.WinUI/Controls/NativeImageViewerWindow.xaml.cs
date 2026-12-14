@@ -15,7 +15,7 @@ public sealed partial class NativeImageViewerWindow : Window
         _services=services; InitializeComponent(); Title=title;
         _gallery=new NativeImageGalleryView(services,title,entries,startIndex,this,Close);
         ViewerHost.Children.Add(_gallery); services.RegisterSecondaryWindow(this);
-        _chrome=NativeShellHelper.ConfigureWindowChrome(this,_gallery.TitleBar,980,720,Win10ResizeLayer);
+        _chrome=NativeShellHelper.ConfigureWindowChrome(this,_gallery.TitleBar,1120,760,Win10ResizeLayer);
         ApplyTheme(); services.MainVm.ThemeAppearanceChanged+=ThemeChanged;
         Closed+=OnClosed;
     }

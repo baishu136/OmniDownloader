@@ -71,7 +71,7 @@
                                 <TextBlock locui:Localized.Text="主题颜色" Style="{StaticResource BodyStrongTextBlockStyle}" VerticalAlignment="Center" />
                                 <Border
                                     Grid.Column="1"
-                                    CornerRadius="999"
+                                    CornerRadius="5"
                                     Padding="10,4"
                                     Background="{ThemeResource OmniTagSurfaceBrush}"
                                     BorderBrush="{ThemeResource OmniTagBorderBrush}"
@@ -81,7 +81,7 @@
                                             x:Name="AccentPreviewDot"
                                             Width="12"
                                             Height="12"
-                                            CornerRadius="6"
+                                            CornerRadius="3"
                                             VerticalAlignment="Center" />
                                         <TextBlock x:Name="AccentPreviewLabel" Style="{StaticResource CaptionTextBlockStyle}" VerticalAlignment="Center" />
                                     </StackPanel>
@@ -102,7 +102,7 @@
                                                 Width="24"
                                                 Height="24"
                                                 Padding="0"
-                                                CornerRadius="12"
+                                                CornerRadius="5"
                                                 Background="{x:Bind SwatchBrush}"
                                                 BorderBrush="{ThemeResource ControlStrokeColorDefaultBrush}"
                                                 BorderThickness="1"

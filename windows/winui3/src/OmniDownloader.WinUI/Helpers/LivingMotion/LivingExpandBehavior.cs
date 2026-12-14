@@ -41,7 +41,7 @@ public static partial class Motion
     {
         private const int MaxShiftTargets = 64;
         private const int MaxShiftDepth = 14;
-        private const int FallbackStartTickMs = 48;
+        private const int FallbackStartTickMs = 22;
 
         private readonly UIElement _element;
         private readonly FrameworkElement? _fe;
@@ -57,12 +57,16 @@ public static partial class Motion
         private bool _awaitingLayout;
         private float _travel;
         private DispatcherQueueTimer? _fallbackTimer;
+        private TypedEventHandler<DispatcherQueueTimer, object>? _fallbackTickHandler;
+        private DispatcherQueueTimer? _collapseTimer;
+        private TypedEventHandler<DispatcherQueueTimer, object>? _collapseTickHandler;
         private bool _targetExpanded;
         private bool _animating;
         private bool _pendingStart;
         private bool _pendingExpand;
         private bool _pendingLight;
         private bool _layoutHooked;
+        private bool _collapseHooked;
         private long _gen;
 
         public bool IsAnimating => _animating;
@@ -86,18 +90,57 @@ public static partial class Motion
                 return;
             }
 
-            if (_awaitingLayout) CompleteLayout();
+            var isLight = QualityLevel == MotionQualityLevel.Light;
+
+            // 若正处于“收起末尾等待列表真正塌缩”窗口期被用户立刻打断为展开：
+            if (_awaitingLayout)
+            {
+                if (expanded && _fe.ActualHeight > 0.5 && _shiftVisuals.Count > 0)
+                {
+                    // 布局尚未回收卡片高度：原地恢复可见并用当前残留补偿直接反向撑开，零顿挫。
+                    CancelCollapseLayoutWait();
+                    _element.Visibility = Visibility.Visible;
+                    var clip = EnsureClip();
+                    _visual.Clip = clip;
+                    if (_plate is not null && _plateClip is null)
+                    {
+                        _plateClip = _plate.Compositor.CreateInsetClip();
+                        _plateClip.BottomInset = _travel;
+                        _plate.Clip = _plateClip;
+                    }
+                    StartAnimations(true, isLight, _fe.ActualHeight);
+                    return;
+                }
+                CompleteLayout();
+            }
+
+            // 若正处于动画进行中（展开中被打断收起 / 收起中被打断展开）：
+            // 直接基于 Compositor 当前 live 属性值（this.StartingValue）反向接管，彻底消除跳变。
             if (_animating)
             {
-                // Replacing animations on the same properties preserves their live StartingValue.
                 CancelBatch();
-                StartAnimations(expanded, QualityLevel == MotionQualityLevel.Light, _fe.ActualHeight);
+                var liveHeight = _fe.ActualHeight > 0.5 ? _fe.ActualHeight : Math.Max(1.0, _travel);
+                StartAnimations(expanded, isLight, liveHeight);
                 return;
             }
-            if (_pendingStart && !expanded) { SetImmediate(false); return; }
 
+            // 若展开首帧正在等待布局测量时被立即点回收起：
+            if (_pendingStart && !expanded)
+            {
+                CancelPending();
+                _pendingExpand = false;
+                if (_fe.ActualHeight > 1.0)
+                {
+                    CollectShiftTargets();
+                    StartAnimations(false, isLight, _fe.ActualHeight);
+                }
+                else
+                {
+                    SetImmediate(false);
+                }
+                return;
+            }
 
-            var isLight = QualityLevel == MotionQualityLevel.Light;
             if (expanded) BeginExpand(isLight);
             else BeginCollapse(isLight);
         }
@@ -199,21 +242,31 @@ public static partial class Motion
             StartAnimations(false, isLight, height);
         }
 
-        /// <summary>展开前置：等待布局自然完成后（LayoutUpdated 或一次 Normal tick）再启动动画。</summary>
+        /// <summary>展开前置：高优先级调度配合 LayoutUpdated 零冗余延迟启动动画。</summary>
         private void HookLayoutStart()
         {
             if (_layoutHooked || _fe is null) return;
             _layoutHooked = true;
             _fe.LayoutUpdated += OnPendingLayoutUpdated;
 
-            _fallbackTimer ??= _fe.DispatcherQueue?.CreateTimer();
+            _fe.DispatcherQueue?.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.High, () =>
+            {
+                if (!_pendingStart || _fe is null || _fe.ActualHeight < 1) return;
+                UnhookLayoutStart();
+                StartPendingExpand();
+            });
+
+            if (_fallbackTimer is null && _fe.DispatcherQueue is { } queue)
+            {
+                _fallbackTimer = queue.CreateTimer();
+                _fallbackTimer.IsRepeating = false;
+                _fallbackTickHandler = OnFallbackTick;
+                _fallbackTimer.Tick += _fallbackTickHandler;
+            }
             if (_fallbackTimer is not null)
             {
                 _fallbackTimer.Stop();
-                _fallbackTimer.IsRepeating = false;
                 _fallbackTimer.Interval = TimeSpan.FromMilliseconds(FallbackStartTickMs);
-                _fallbackTimer.Tick -= OnFallbackTick;
-                _fallbackTimer.Tick += OnFallbackTick;
                 _fallbackTimer.Start();
             }
         }
@@ -378,7 +431,7 @@ public static partial class Motion
                 ? (light ? MotionProfile.CardExpandDurationLight : MotionProfile.CardExpandDuration)
                 : (light ? MotionProfile.CardCollapseDurationLight : MotionProfile.CardCollapseDuration);
             using var ease = CreateBezierEase(_visual.Compositor,
-                expand ? MotionProfile.EnterCurve : MotionProfile.CardCollapseCurve);
+                expand ? MotionProfile.CardExpandCurve : MotionProfile.CardCollapseCurve);
             var compositor = _visual.Compositor;
             var clip = _clip ?? EnsureClip();
             var duration = TimeSpan.FromMilliseconds(Math.Max(40, durationMs));
@@ -471,28 +524,45 @@ public static partial class Motion
 
             // Retain the final compensation until XAML has moved the rows.
             _awaitingLayout = true;
-            _fe!.LayoutUpdated += OnCollapsedLayout;
-            _fallbackTimer ??= _fe.DispatcherQueue.CreateTimer();
-            _fallbackTimer.Interval = TimeSpan.FromMilliseconds(FallbackStartTickMs);
-            _fallbackTimer.IsRepeating = false;
-            _fallbackTimer.Tick += OnCollapsedTimeout;
-            _fallbackTimer.Start();
+            if (!_collapseHooked && _fe is not null)
+            {
+                _collapseHooked = true;
+                _fe.LayoutUpdated += OnCollapsedLayout;
+            }
+            if (_collapseTimer is null && _fe?.DispatcherQueue is { } queue)
+            {
+                _collapseTimer = queue.CreateTimer();
+                _collapseTimer.IsRepeating = false;
+                _collapseTickHandler = OnCollapsedTimeout;
+                _collapseTimer.Tick += _collapseTickHandler;
+            }
+            if (_collapseTimer is not null)
+            {
+                _collapseTimer.Stop();
+                _collapseTimer.Interval = TimeSpan.FromMilliseconds(FallbackStartTickMs);
+                _collapseTimer.Start();
+            }
             _element.Visibility = Visibility.Collapsed;
         }
 
         private void OnCollapsedLayout(object? sender, object args) => CompleteLayout();
         private void OnCollapsedTimeout(DispatcherQueueTimer sender, object args) => CompleteLayout();
 
+        private void CancelCollapseLayoutWait()
+        {
+            _awaitingLayout = false;
+            if (_collapseHooked && _fe is not null)
+            {
+                _fe.LayoutUpdated -= OnCollapsedLayout;
+                _collapseHooked = false;
+            }
+            try { _collapseTimer?.Stop(); } catch { }
+        }
+
         private void CompleteLayout()
         {
-            if (!_awaitingLayout) return;
-            _awaitingLayout = false;
-            _fe!.LayoutUpdated -= OnCollapsedLayout;
-            if (_fallbackTimer is not null)
-            {
-                _fallbackTimer.Stop();
-                _fallbackTimer.Tick -= OnCollapsedTimeout;
-            }
+            if (!_awaitingLayout && !_collapseHooked) return;
+            CancelCollapseLayoutWait();
             _visual.Clip = null;
             _visual.Opacity = 1f;
             _visual.Properties.InsertVector3("Translation", Vector3.Zero);

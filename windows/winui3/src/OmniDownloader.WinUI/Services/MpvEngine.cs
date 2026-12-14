@@ -19,9 +19,12 @@ internal sealed class MpvEngine : IDisposable
     [DllImport(Lib)] static extern void mpv_free(nint data);
     [StructLayout(LayoutKind.Sequential)] struct Event { public int Id, Error; public ulong Key; public nint Data; }
     [StructLayout(LayoutKind.Sequential)] struct Property { public nint Name; public int Format; public nint Data; }
-    internal readonly nint Handle;
+    internal nint Handle { get; private set; }
     readonly DispatcherQueue queue;
     readonly Task worker;
+    readonly TaskCompletionSource<nint> _initTcs = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    readonly List<Action> _pendingActions = new();
+    volatile bool _initialized;
     volatile bool stopping;
     readonly object gate = new();
     internal event Action<string, double>? Changed;
@@ -29,13 +32,14 @@ internal sealed class MpvEngine : IDisposable
         string Audio, string Bitrate, string Duration, string Bytes);
     internal event Action<VideoInfo>? Metadata;
     private int metadataRequested;
+    internal Task<nint> ReadyHandleAsync => _initTcs.Task;
     internal void RequestMetadata()
     {
         lock (gate)
         {
             if (stopping) return;
             Interlocked.Exchange(ref metadataRequested, 1);
-            mpv_wakeup(Handle);
+            if (_initialized && Handle != 0) mpv_wakeup(Handle);
         }
     }
 
@@ -55,39 +59,125 @@ internal sealed class MpvEngine : IDisposable
     internal MpvEngine(DispatcherQueue dispatcher, bool audio)
     {
         queue = dispatcher;
-        Handle = mpv_create();
-        if (Handle == 0) throw new InvalidOperationException("mpv_create");
+        // 将高耗时的 libmpv.dll 加载与上下文初始化异步移出 UI 线程，确保点击卡片后第 1 帧即可无缝展开
+        worker = Task.Factory.StartNew(() => InitializeAndRun(audio), TaskCreationOptions.LongRunning);
+    }
+
+    void InitializeAndRun(bool audio)
+    {
+        nint handle = 0;
         try
         {
+            if (stopping)
+            {
+                _initTcs.TrySetResult(0);
+                return;
+            }
+            handle = mpv_create();
+            if (handle == 0) throw new InvalidOperationException("mpv_create");
             foreach (var pair in new[] { "config=no", "hwdec=auto-safe", "keep-open=yes", "ytdl=no", "audio-display=no", "sub-auto=fuzzy", "volume-max=150", audio ? "vid=no" : "vo=libmpv" })
             {
                 var parts = pair.Split('=');
-                if (mpv_set_option_string(Handle, parts[0], parts[1]) < 0) throw new InvalidOperationException(pair);
+                if (mpv_set_option_string(handle, parts[0], parts[1]) < 0) throw new InvalidOperationException(pair);
             }
-            if (mpv_initialize(Handle) < 0) throw new InvalidOperationException("mpv_initialize");
-            for (int i = 0; i < Keys.Length; i++) mpv_observe_property(Handle, (ulong)i, Keys[i], i is 2 or 3 ? 3 : 5);
-            worker = Task.Factory.StartNew(Run, TaskCreationOptions.LongRunning);
+            if (mpv_initialize(handle) < 0) throw new InvalidOperationException("mpv_initialize");
+            for (int i = 0; i < Keys.Length; i++) mpv_observe_property(handle, (ulong)i, Keys[i], i is 2 or 3 ? 3 : 5);
+
+            List<Action>? deferred = null;
+            lock (gate)
+            {
+                Handle = handle;
+                if (stopping)
+                {
+                    _pendingActions.Clear();
+                    _initTcs.TrySetResult(0);
+                    return;
+                }
+                _initialized = true;
+                if (_pendingActions.Count > 0)
+                {
+                    deferred = new List<Action>(_pendingActions);
+                    _pendingActions.Clear();
+                }
+            }
+            if (deferred is not null)
+            {
+                foreach (var act in deferred) act();
+            }
+            _initTcs.TrySetResult(handle);
+            RunLoop(handle);
         }
-        catch { mpv_terminate_destroy(Handle); throw; }
+        catch
+        {
+            _initTcs.TrySetResult(0);
+            if (!stopping)
+            {
+                queue.TryEnqueue(() => { if (!stopping) Changed?.Invoke("error", 1); });
+            }
+        }
+        finally
+        {
+            lock (gate)
+            {
+                stopping = true;
+                _pendingActions.Clear();
+            }
+            _initTcs.TrySetResult(0);
+            try { ReleaseRenderer?.Invoke(); }
+            finally
+            {
+                if (handle != 0) mpv_terminate_destroy(handle);
+            }
+        }
     }
+
     internal void Command(params string[] args)
+    {
+        var copy = (string[])args.Clone();
+        lock (gate)
+        {
+            if (stopping) return;
+            if (!_initialized)
+            {
+                _pendingActions.Add(() => CommandUnsafe(copy));
+                return;
+            }
+            CommandUnsafe(copy);
+        }
+    }
+
+    void CommandUnsafe(string[] args)
+    {
+        if (Handle == 0 || stopping) return;
+        var pointers = new nint[args.Length + 1];
+        try
+        {
+            for (int i = 0; i < args.Length; i++) pointers[i] = Marshal.StringToCoTaskMemUTF8(args[i]);
+            mpv_command_async(Handle, 0, pointers);
+        }
+        finally { foreach (var p in pointers) Marshal.FreeCoTaskMem(p); }
+    }
+
+    internal void Set(string key, double value)
     {
         lock (gate)
         {
             if (stopping) return;
-            var pointers = new nint[args.Length + 1];
-            try
+            if (!_initialized)
             {
-                for (int i = 0; i < args.Length; i++) pointers[i] = Marshal.StringToCoTaskMemUTF8(args[i]);
-                mpv_command_async(Handle, 0, pointers);
+                _pendingActions.Add(() => SetUnsafe(key, value));
+                return;
             }
-            finally { foreach (var p in pointers) Marshal.FreeCoTaskMem(p); }
+            SetUnsafe(key, value);
         }
     }
-    internal void Set(string key, double value)
+
+    void SetUnsafe(string key, double value)
     {
-        lock (gate) if (!stopping) mpv_set_property_async(Handle, 0, key, 5, ref value);
+        if (Handle == 0 || stopping) return;
+        mpv_set_property_async(Handle, 0, key, 5, ref value);
     }
+
     string Read(string key)
     {
         var p = mpv_get_property_string(Handle, key);
@@ -95,54 +185,48 @@ internal sealed class MpvEngine : IDisposable
         try { return Marshal.PtrToStringUTF8(p) ?? ""; }
         finally { mpv_free(p); }
     }
-    void Run()
+
+    void RunLoop(nint handle)
     {
         long last = 0;
-        try
+        while (!stopping)
         {
-            while (!stopping)
+            var e = Marshal.PtrToStructure<Event>(mpv_wait_event(handle, -1));
+            if (stopping) break;
+            if ((Interlocked.Exchange(ref metadataRequested, 0) != 0 || e.Id == 8) && Metadata is not null)
+                PublishMetadata();
+            if (e.Id == 8)
             {
-                var e = Marshal.PtrToStructure<Event>(mpv_wait_event(Handle, -1));
-                if (stopping) break;
-                if ((Interlocked.Exchange(ref metadataRequested, 0) != 0 || e.Id == 8) && Metadata is not null)
-                    PublishMetadata();
-                if (e.Id == 8)
-                {
-                    var tracks = new List<(string, string, string)>();
-                    if (int.TryParse(Read("track-list/count"), out var count))
-                        for (int i = 0; i < count; i++)
-                        {
-                            string prefix = $"track-list/{i}/";
-                            tracks.Add((Read(prefix + "type"), Read(prefix + "id"), Read(prefix + "lang") + " " + Read(prefix + "title")));
-                        }
-                    queue.TryEnqueue(() => { if (!stopping) Tracks?.Invoke(tracks); });
-                }
-                if (e.Id == 7 && e.Data != 0 && Marshal.ReadInt32(e.Data) == 4)
-                    queue.TryEnqueue(() => { if (!stopping) Changed?.Invoke("error", 1); });
-                if (e.Id != 22 || e.Data == 0 || e.Key >= (ulong)Keys.Length) continue;
-                var prop = Marshal.PtrToStructure<Property>(e.Data);
-                if (prop.Data == 0 || prop.Format is not (3 or 5)) continue;
-                if (e.Key == 0 && Environment.TickCount64 - last < 100) continue;
-                if (e.Key == 0) last = Environment.TickCount64;
-                var value = prop.Format == 3 ? Marshal.ReadInt32(prop.Data) : Marshal.PtrToStructure<double>(prop.Data);
-                var key = Keys[e.Key];
-                queue.TryEnqueue(() => { if (!stopping) Changed?.Invoke(key, value); });
+                var tracks = new List<(string, string, string)>();
+                if (int.TryParse(Read("track-list/count"), out var count))
+                    for (int i = 0; i < count; i++)
+                    {
+                        string prefix = $"track-list/{i}/";
+                        tracks.Add((Read(prefix + "type"), Read(prefix + "id"), Read(prefix + "lang") + " " + Read(prefix + "title")));
+                    }
+                queue.TryEnqueue(() => { if (!stopping) Tracks?.Invoke(tracks); });
             }
-        }
-        finally
-        {
-            lock (gate) stopping = true;
-            try { ReleaseRenderer?.Invoke(); }
-            finally { mpv_terminate_destroy(Handle); }
+            if (e.Id == 7 && e.Data != 0 && Marshal.ReadInt32(e.Data) == 4)
+                queue.TryEnqueue(() => { if (!stopping) Changed?.Invoke("error", 1); });
+            if (e.Id != 22 || e.Data == 0 || e.Key >= (ulong)Keys.Length) continue;
+            var prop = Marshal.PtrToStructure<Property>(e.Data);
+            if (prop.Data == 0 || prop.Format is not (3 or 5)) continue;
+            if (e.Key == 0 && Environment.TickCount64 - last < 100) continue;
+            if (e.Key == 0) last = Environment.TickCount64;
+            var value = prop.Format == 3 ? Marshal.ReadInt32(prop.Data) : Marshal.PtrToStructure<double>(prop.Data);
+            var key = Keys[e.Key];
+            queue.TryEnqueue(() => { if (!stopping) Changed?.Invoke(key, value); });
         }
     }
+
     public void Dispose()
     {
         lock (gate)
         {
             if (stopping) return;
             stopping = true;
-            mpv_wakeup(Handle);
+            _pendingActions.Clear();
+            if (_initialized && Handle != 0) mpv_wakeup(Handle);
         }
     }
 }

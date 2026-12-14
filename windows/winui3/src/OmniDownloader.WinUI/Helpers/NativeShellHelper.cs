@@ -2030,20 +2030,28 @@ public static partial class NativeShellHelper
     /// 使用桌面 HTTP 客户端安全拉取远程或本地预览图片并解码为 BitmapImage：
     /// 内置并发去重、防盗链请求头、WebP/AVIF/代理失败自动回退本地服务端 /api/media/thumb 与有界 LRU 字节缓存。
     /// </summary>
-    public static async Task<BitmapSource?> LoadImageAsync(string? url, int decodePixelWidth = 0, CancellationToken ct = default, string? taskId = null)
+    public static async Task<BitmapSource?> LoadImageAsync(string? url, int decodePixelWidth = 0, CancellationToken ct = default, string? taskId = null) =>
+        (await LoadImageWithBytesAsync(url, decodePixelWidth, ct, taskId)).Bitmap;
+
+    /// <summary>同步返回解码后的位图与原始缓存字节，供音频播放器提取封面主色调使用，避免二次拉取。</summary>
+    public static async Task<(BitmapSource? Bitmap, byte[]? Bytes)> LoadImageWithBytesAsync(
+        string? url,
+        int decodePixelWidth = 0,
+        CancellationToken ct = default,
+        string? taskId = null)
     {
         var normalizedUrl = ResolveNormalizedImageUrl(url);
         var cleanTaskId = (taskId ?? string.Empty).Trim();
-        if (string.IsNullOrWhiteSpace(normalizedUrl) && string.IsNullOrWhiteSpace(cleanTaskId)) return null;
+        if (string.IsNullOrWhiteSpace(normalizedUrl) && string.IsNullOrWhiteSpace(cleanTaskId)) return (null, null);
 
         try
         {
             var cacheKey = string.IsNullOrWhiteSpace(normalizedUrl) ? $"task://{cleanTaskId}" : normalizedUrl;
             var bytes = await GetCachedOrFetchBytesAsync(normalizedUrl, cleanTaskId, cacheKey, ct);
-            if (bytes is null || bytes.Length == 0 || ct.IsCancellationRequested) return null;
+            if (bytes is null || bytes.Length == 0 || ct.IsCancellationRequested) return (null, null);
 
             var bmp = await DecodeImageBytesAsync(bytes, decodePixelWidth, ct);
-            if (bmp is not null) return bmp;
+            if (bmp is not null) return (bmp, bytes);
 
             // 若直接解码（例如系统缺少 WebP/AVIF 扩展）失败，清除该 URL 直链缓存并通过后端代理转码再试一次
             if (!ct.IsCancellationRequested && !IsLocalLoopbackUrl(normalizedUrl))
@@ -2057,19 +2065,19 @@ public static partial class NativeShellHelper
                     if (fallbackBmp is not null)
                     {
                         PutCachedImageBytes(cacheKey, compatBytes);
-                        return fallbackBmp;
+                        return (fallbackBmp, compatBytes);
                     }
                 }
             }
-            return null;
+            return (null, null);
         }
         catch (OperationCanceledException)
         {
-            return null;
+            return (null, null);
         }
         catch
         {
-            return null;
+            return (null, null);
         }
     }
 

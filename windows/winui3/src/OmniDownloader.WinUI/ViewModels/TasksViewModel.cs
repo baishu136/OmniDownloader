@@ -1052,21 +1052,35 @@ public sealed partial class TasksViewModel : ObservableObject
     }
 
     [RelayCommand]
-    private async Task PlayTaskAsync(DownloadTask? task)
+    private async Task PlayTaskAsync(DownloadTask? task) =>
+        await OpenTaskMediaWithCardAsync(task, null, null);
+
+    internal async Task OpenTaskMediaWithCardAsync(
+        DownloadTask? task,
+        Microsoft.UI.Xaml.FrameworkElement? sourceCard,
+        Microsoft.UI.Xaml.Media.ImageSource? previewImage = null)
     {
         if (task is null) return;
         var siblings = GetCompletedSiblings(task);
-        await MediaWindowCoordinator.OpenTaskMediaAsync(_services, task, siblings, (msg, sev) => _main.Notify(msg, sev));
+        await MediaWindowCoordinator.OpenTaskMediaAsync(
+            _services, task, siblings, (msg, sev) => _main.Notify(msg, sev), sourceCard, previewImage);
     }
 
     [RelayCommand]
-    private void PlayFirstInCollection(TaskGroupViewModel? group)
+    private void PlayFirstInCollection(TaskGroupViewModel? group) =>
+        OpenCollectionFirstWithCard(group, null, null);
+
+    internal void OpenCollectionFirstWithCard(
+        TaskGroupViewModel? group,
+        Microsoft.UI.Xaml.FrameworkElement? sourceCard,
+        Microsoft.UI.Xaml.Media.ImageSource? previewImage = null)
     {
         var firstDone = group?.Entry.Items.FirstOrDefault(t => t.Status == "COMPLETED");
         if (firstDone is not null)
         {
             var siblings = group!.Entry.Items.Where(t => t.Status == "COMPLETED").ToList();
-            _ = MediaWindowCoordinator.OpenTaskMediaAsync(_services, firstDone, siblings, (msg, sev) => _main.Notify(msg, sev));
+            _ = MediaWindowCoordinator.OpenTaskMediaAsync(
+                _services, firstDone, siblings, (msg, sev) => _main.Notify(msg, sev), sourceCard, previewImage);
         }
     }
 

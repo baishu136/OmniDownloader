@@ -100,10 +100,18 @@ public sealed class MotionProfileTests
         Assert.InRange(MotionProfile.DeleteActionLidAngle, 38.0f, 45.0f);
         Assert.InRange(MotionProfile.CardExpandDuration, 220, 300);
         Assert.InRange(MotionProfile.CardCollapseDuration, 180, 260);
+        Assert.True(MotionProfile.CardExpandDurationLight < MotionProfile.CardExpandDuration);
+        Assert.True(MotionProfile.CardCollapseDurationLight < MotionProfile.CardCollapseDuration);
         Assert.Equal(240, MotionProfile.ToggleSwitchDuration);
         Assert.Equal(240, MotionProfile.CheckBoxDuration);
         Assert.Equal(420, MotionProfile.RefreshIconDuration);
+        Assert.Equal(300, MotionProfile.DeleteCardExitDuration);
+        Assert.Equal(MotionProfile.DeleteCardContentFadeDuration, MotionProfile.DeleteReflowDelay);
+        Assert.Equal(520, MotionProfile.MediaMorphEnterDuration);
+        Assert.Equal(200, MotionProfile.MediaMorphEnterControlsTailDuration);
+        Assert.Equal(500, MotionProfile.MediaMorphExitDuration);
         Assert.InRange(MotionProfile.CardRemovalChoreographyDuration, 350, 650);
+        Assert.True(MotionProfile.EvaluateCubicBezier(MotionProfile.DeleteAccelerateCurve, 0.25) < 0.20);
         Assert.True(MotionProfile.NavigationIndicatorStartScaleX < 1.0f);
         Assert.InRange(MotionProfile.NavigationIndicatorPeakScaleX, 1.01f, 1.25f);
         Assert.InRange(MotionProfile.NavigationIndicatorPeakScaleY, 1.01f, 1.15f);

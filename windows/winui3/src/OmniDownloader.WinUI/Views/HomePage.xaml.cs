@@ -314,7 +314,16 @@ public sealed partial class HomePage : Page, ICachedWorkspacePage
 
     private void Vm_ImageViewerRequested(object? sender, (ImagePost Post, int StartIndex) args)
     {
-        MediaWindowCoordinator.OpenImagePost(AppServices.Current, args.Post, args.StartIndex);
+        var sourceCard = _lastImagePreviewCard is not null && _lastImagePreviewCard.TryGetTarget(out var card) && card.IsLoaded
+            ? card
+            : null;
+        _lastImagePreviewCard = null;
+        _ = MediaWindowCoordinator.OpenImagePostAsync(
+            AppServices.Current,
+            args.Post,
+            args.StartIndex,
+            sourceCard,
+            MediaWindowCoordinator.ExtractLoadedCardThumbnail(sourceCard));
     }
 
     private void GoRelaySettings_Click(object sender, RoutedEventArgs e) =>
@@ -337,10 +346,13 @@ public sealed partial class HomePage : Page, ICachedWorkspacePage
     private void SaveSelectedImages_Click(object sender, RoutedEventArgs e) =>
         _ = Vm.DownloadSelectedImagesCommand.ExecuteAsync("image");
 
+    private WeakReference<FrameworkElement>? _lastImagePreviewCard;
+
     private void ImagePreviewCard_Click(object sender, RoutedEventArgs e)
     {
         if (sender is Button btn && btn.Tag is int idx)
         {
+            _lastImagePreviewCard = new WeakReference<FrameworkElement>(btn);
             Vm.RequestImageViewer(idx);
         }
     }
@@ -352,8 +364,24 @@ public sealed partial class HomePage : Page, ICachedWorkspacePage
         if (sender is FrameworkElement el && el.Tag is RecentTaskItem item)
         {
             if (!_recentDragGuard.CanTriggerDirectClick(item)) return;
-            _ = Vm.OpenRecentTaskAsync(item);
+            var cardRoot = FindRecentCardRoot(el);
+            var preview = MediaWindowCoordinator.ExtractLoadedCardThumbnail(cardRoot);
+            _ = Vm.OpenRecentTaskAsync(item, cardRoot, preview);
         }
+    }
+
+    private Border? FindRecentCardRoot(DependencyObject? origin)
+    {
+        var cur = origin;
+        while (cur is not null)
+        {
+            if (cur is Border border && ReferenceEquals(VisualTreeHelper.GetParent(border), RecentTasksRepeater))
+            {
+                return border;
+            }
+            cur = VisualTreeHelper.GetParent(cur);
+        }
+        return null;
     }
 
     private void CopyRecentTaskFileBtn_Click(object sender, RoutedEventArgs e)

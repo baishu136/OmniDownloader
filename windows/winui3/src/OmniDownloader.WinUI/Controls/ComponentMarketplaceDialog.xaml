@@ -103,7 +103,7 @@
                                             <ColumnDefinition Width="Auto" />
                                             <ColumnDefinition Width="*" />
                                         </Grid.ColumnDefinitions>
-                                        <Border Grid.Column="0" Width="48" Height="48" CornerRadius="12"
+                                        <Border Grid.Column="0" Width="48" Height="48" CornerRadius="6"
                                                 Background="{ThemeResource OmniTagSurfaceBrush}"
                                                 BorderBrush="{ThemeResource OmniTagBorderBrush}" BorderThickness="1">
                                             <FontIcon Glyph="{x:Bind Glyph, Mode=OneWay}" FontSize="22" />
@@ -172,7 +172,7 @@
                                             <ColumnDefinition Width="Auto" />
                                             <ColumnDefinition Width="*" />
                                         </Grid.ColumnDefinitions>
-                                        <Border Grid.Column="0" Width="48" Height="48" CornerRadius="12"
+                                        <Border Grid.Column="0" Width="48" Height="48" CornerRadius="6"
                                                 Background="{ThemeResource OmniTagSurfaceBrush}" Opacity="0.6" />
                                         <StackPanel Grid.Column="1" Spacing="8" VerticalAlignment="Center">
                                             <Border Height="12" Width="150" CornerRadius="4" HorizontalAlignment="Left"
@@ -264,7 +264,7 @@
                             <ColumnDefinition Width="Auto" />
                             <ColumnDefinition Width="*" />
                         </Grid.ColumnDefinitions>
-                        <Border Grid.Column="0" Width="56" Height="56" CornerRadius="14"
+                        <Border Grid.Column="0" Width="56" Height="56" CornerRadius="8"
                                 Background="{ThemeResource OmniTagSurfaceBrush}"
                                 BorderBrush="{ThemeResource OmniTagBorderBrush}" BorderThickness="1">
                             <FontIcon x:Name="DetailIcon" Glyph="&#xE943;" FontSize="26" />

@@ -183,16 +183,16 @@ internal static class LinkedMotionCoordinator
     /// 在数据更新与一次布局后，对新位置发生实际变化的可见卡片注入瞬时合成偏移并平顺过渡至 0 DIP。
     /// 保持卡片原始大小、清晰度与虚拟化状态。
     /// </summary>
-    public static void AnimateRepeaterReflow(
+    public static int AnimateRepeaterReflow(
         ItemsRepeater? repeater,
         UIElement? referenceRoot,
         IReadOnlyDictionary<object, double> beforeYMap,
         int delayMs,
         int durationMs)
     {
-        if (repeater is null || !repeater.IsLoaded || beforeYMap.Count == 0 || !Motion.Enabled) return;
-        if (Motion.QualityLevel == MotionQualityLevel.Off) return;
-        if (repeater.ItemsSource is not System.Collections.IList itemsSource) return;
+        if (repeater is null || !repeater.IsLoaded || beforeYMap.Count == 0 || !Motion.Enabled) return 0;
+        if (Motion.QualityLevel == MotionQualityLevel.Off) return 0;
+        if (repeater.ItemsSource is not System.Collections.IList itemsSource) return 0;
 
         var childrenCount = VisualTreeHelper.GetChildrenCount(repeater);
         var moved = 0;
@@ -213,20 +213,30 @@ internal static class LinkedMotionCoordinator
                 ElementCompositionPreview.SetIsTranslationEnabled(child, true);
                 var v = ElementCompositionPreview.GetElementVisual(child);
                 v.StopAnimation("Translation");
-                v.Properties.InsertVector3("Translation", new Vector3(0f, deltaY, 0f));
+                var baseY = v.Properties.TryGetVector3("Translation", out var existing) == Microsoft.UI.Composition.CompositionGetValueStatus.Succeeded
+                    ? existing.Y
+                    : 0f;
+                var startY = baseY + deltaY;
+                v.Properties.InsertVector3("Translation", new Vector3(0f, startY, 0f));
 
                 var compositor = v.Compositor;
+                using var reflowEase = Motion.CreateBezierEase(compositor, new MotionBezier(0.22f, 0.86f, 0.30f, 1.00f));
                 using var anim = compositor.CreateVector3KeyFrameAnimation();
-                anim.InsertExpressionKeyFrame(0f, "this.StartingValue");
-                anim.InsertKeyFrame(1f, Vector3.Zero, Motion.Ease(compositor));
+                anim.InsertKeyFrame(0f, new Vector3(0f, startY, 0f));
+                anim.InsertKeyFrame(1f, Vector3.Zero, reflowEase);
                 anim.Duration = TimeSpan.FromMilliseconds(MotionProfile.SemanticBounded(durationMs));
-                if (delayMs > 0) anim.DelayTime = TimeSpan.FromMilliseconds(delayMs);
+                if (delayMs > 0)
+                {
+                    anim.DelayTime = TimeSpan.FromMilliseconds(delayMs);
+                    anim.DelayBehavior = Microsoft.UI.Composition.AnimationDelayBehavior.SetInitialValueBeforeDelay;
+                }
                 anim.StopBehavior = AnimationStopBehavior.SetToFinalValue;
                 v.StartAnimation("Translation", anim);
                 moved++;
             }
             catch { }
         }
+        return moved;
     }
 
     /// <summary>向目标控件触发局部柔和到达高亮（用于粘贴 → 输入框、导入 → 列表区等关联提示）</summary>

@@ -146,7 +146,7 @@
                 <!-- 任务与合集分组列表 -->
                 <ItemsRepeater x:Name="TasksRepeater" ItemsSource="{x:Bind Vm.VisibleEntries, Mode=OneWay}" locui:Motion.ItemsMotion="True">
                     <ItemsRepeater.Layout>
-                        <StackLayout Spacing="6" />
+                        <controls:StableStackLayout Spacing="6" />
                     </ItemsRepeater.Layout>
                     <ItemsRepeater.ItemTemplate>
                         <DataTemplate x:DataType="vm:TaskGroupViewModel">
@@ -202,7 +202,7 @@
                                                         <Image Opacity="0" locui:NativeShellHelper.BoundThumbnailUrl="{x:Bind ThumbnailUrl, Mode=OneWay}" locui:NativeShellHelper.BoundTaskId="{x:Bind Primary.Id, Mode=OneWay}" locui:NativeShellHelper.ThumbnailDecodeWidth="200" Stretch="UniformToFill" />
                                                         <Grid Visibility="{x:Bind IsFailedOrCancelled, Mode=OneWay, Converter={StaticResource BoolToVis}}">
                                                             <Border Background="{ThemeResource OmniCardInnerSurfaceBrush}" Opacity="0.72" />
-                                                            <locui:SemanticRefreshIcon IconSize="20" StrokeThickness="1.65" Foreground="{ThemeResource OmniDangerBtnFg}" />
+                                                            <locui:SemanticRefreshIcon IconSize="20" Foreground="{ThemeResource OmniDangerBtnFg}" />
                                                         </Grid>
                                                     </Grid>
                                                 </Border>

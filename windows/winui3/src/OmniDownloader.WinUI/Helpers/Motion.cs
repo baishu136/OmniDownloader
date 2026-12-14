@@ -2702,9 +2702,18 @@ public static partial class Motion
                 return;
             }
             ApplyCenterOrigin(el, visual, 0.5f, 0.5f);
-            aux.Start(MotionProfile.Micro, (v, compositor) =>
+            var isLight = QualityLevel == MotionQualityLevel.Light;
+            var durMs = expanded
+                ? (isLight ? MotionProfile.CardExpandDurationLight : MotionProfile.CardExpandDuration)
+                : (isLight ? MotionProfile.CardCollapseDurationLight : MotionProfile.CardCollapseDuration);
+            var curve = expanded ? MotionProfile.CardExpandCurve : MotionProfile.CardCollapseCurve;
+            aux.Start(durMs, (v, compositor) =>
             {
-                using var anim = ScalarTransition(v, targetAngle, MotionProfile.Micro);
+                using var ease = CreateBezierEase(compositor, curve);
+                using var anim = compositor.CreateScalarKeyFrameAnimation();
+                anim.InsertExpressionKeyFrame(0f, "this.StartingValue");
+                anim.InsertKeyFrame(1f, targetAngle, ease);
+                anim.Duration = TimeSpan.FromMilliseconds(durMs);
                 anim.StopBehavior = AnimationStopBehavior.SetToFinalValue;
                 v.StartAnimation("RotationAngleInDegrees", anim);
             });

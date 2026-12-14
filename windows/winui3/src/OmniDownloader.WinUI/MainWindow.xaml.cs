@@ -133,6 +133,10 @@ public sealed partial class MainWindow : Window
 
         var localState = AppServices.Current.LocalState.Current;
         Motion.Initialize(DispatcherQueue);
+        _workspaceMorph = new WorkspaceMorphCoordinator(WorkspaceContentHost, MainNavigationHost);
+        MainNavigationHost.AddHandler(UIElement.GettingFocusEvent,
+            new Windows.Foundation.TypedEventHandler<UIElement, Microsoft.UI.Xaml.Input.GettingFocusEventArgs>(MainNavigationHost_GettingFocus),
+            true);
         AppServices.Current.AttachMainWindow(this, !startInTray);
         AppServices.Current.MiniModeStateChanged += OnMiniModeStateChanged;
         Activated += MainWindow_Activated;
@@ -167,6 +171,7 @@ public sealed partial class MainWindow : Window
         }
 
         RootGrid.ActualThemeChanged += RootGrid_ActualThemeChanged;
+        RootGrid.PreviewKeyDown += RootGrid_PreviewKeyDown;
         Vm.ThemeAppearanceChanged += Vm_ThemeAppearanceChanged;
         Vm.NavigationRequested += Vm_NavigationRequested;
         Vm.OnboardingRequested += Vm_OnboardingRequested;
@@ -392,11 +397,56 @@ public sealed partial class MainWindow : Window
     }
 
     private WeakReference<Control>? _workspaceReturnFocus;
+    private readonly WorkspaceMorphCoordinator _workspaceMorph;
 
-    internal void ShowWorkspace(FrameworkElement content)
+    internal FrameworkElement WorkspaceHostArea => MainNavigationHost;
+
+    private void MainNavigationHost_GettingFocus(UIElement sender, Microsoft.UI.Xaml.Input.GettingFocusEventArgs args)
+    {
+        if (_isClosed || WorkspaceContentHost.Visibility != Visibility.Visible || WorkspaceContentHost.Content is null) return;
+        if (_workspaceMorph.IsExiting) return;
+        args.TryCancel();
+    }
+
+    private void RootGrid_PreviewKeyDown(object sender, KeyRoutedEventArgs e)
+    {
+        if (e.Key != Windows.System.VirtualKey.Escape || _isClosed || _isExiting) return;
+        if (WorkspaceContentHost.Visibility != Visibility.Visible || WorkspaceContentHost.Content is not FrameworkElement active) return;
+        if (RootGrid.XamlRoot is { } xamlRoot &&
+            Microsoft.UI.Xaml.Media.VisualTreeHelper.GetOpenPopupsForXamlRoot(xamlRoot).Count > 0)
+        {
+            return;
+        }
+
+        if (active is Controls.PlaybackView player)
+        {
+            if (player.HandleWindowEscape()) e.Handled = true;
+            return;
+        }
+        if (active is Controls.NativeImageGalleryView gallery)
+        {
+            if (gallery.HandleWindowEscape()) e.Handled = true;
+            return;
+        }
+        if (_workspaceMorph.IsAnimatingOrWaiting)
+        {
+            CloseWorkspace();
+            e.Handled = true;
+        }
+    }
+
+    internal void ShowWorkspace(FrameworkElement content, WorkspaceTransitionOrigin? transitionOrigin = null)
     {
         if (ReferenceEquals(WorkspaceContentHost.Content, content)) return;
+        // 新打开全屏工作区前，强制结算并释放仍在退场中的旧工作区实例，保证音视频句柄单一安全
+        _workspaceMorph.ForceSettleImmediate(runPendingClose: true);
         CloseWorkspace();
+        // 全屏工作区遮盖底层页面期间暂停后台页面超时检测，防止遮挡页恢复重建与音频/视频抢占界面线程
+        StopLayoutCheck();
+        if (_failedPage is not null && ReferenceEquals(_failedPage, _activePage))
+        {
+            _resumeRecovery = true;
+        }
         if (FocusManager.GetFocusedElement(ShellContent.XamlRoot) is Control focused)
             _workspaceReturnFocus = new(focused);
 
@@ -408,11 +458,12 @@ public sealed partial class MainWindow : Window
             WorkspaceContentHost.Content = content;
             WorkspaceContentHost.Visibility = Visibility.Visible;
             MainNavigationHost.IsHitTestVisible = false;
-            MainNavView.IsEnabled = false;
+            var hasMorph = _workspaceMorph.TryBeginEnter(content, transitionOrigin);
             CheckWorkspaceFrame(content);
             DispatcherQueue.TryEnqueue(() =>
             {
-                if (!ReferenceEquals(WorkspaceContentHost.Content, content) || !content.IsLoaded) return;
+                if (!ReferenceEquals(WorkspaceContentHost.Content, content) || !content.IsLoaded || content.Visibility != Visibility.Visible) return;
+                if (hasMorph && _workspaceMorph.IsAnimatingOrWaiting) return;
                 try
                 {
                     if (content is Control { IsTabStop: true } view) view.Focus(FocusState.Programmatic);
@@ -423,10 +474,15 @@ public sealed partial class MainWindow : Window
                 {
                     UiHangWatchdog.RecordRenderFault($"focus 0x{ex.HResult:X8}");
                 }
+                catch (Exception ex)
+                {
+                    UiHangWatchdog.RecordRenderFault($"focus {ex.GetType().Name}");
+                }
             });
         }
         catch
         {
+            _workspaceMorph.ForceSettleImmediate(runPendingClose: false);
             try { ClearWorkspaceHost(); }
             finally { (content as IDisposable)?.Dispose(); }
             throw;
@@ -499,11 +555,26 @@ public sealed partial class MainWindow : Window
     internal void SetMiniPlayback(FrameworkElement? bar) => MiniPlayback.Content = bar;
     internal void DetachPlayback(FrameworkElement view)
     {
+        _workspaceMorph.ForceSettleImmediate(runPendingClose: false);
         if (ReferenceEquals(WorkspaceContentHost.Content, view)) ClearWorkspaceHost();
+    }
+
+    internal bool RequestAnimatedCloseWorkspace(FrameworkElement view, Action finalizeClose)
+    {
+        if (!ReferenceEquals(WorkspaceContentHost.Content, view)) return false;
+        return _workspaceMorph.TryBeginExit(view, () =>
+        {
+            if (ReferenceEquals(WorkspaceContentHost.Content, view))
+            {
+                ClearWorkspaceHost();
+            }
+            finalizeClose();
+        });
     }
 
     private void ClearWorkspaceHost()
     {
+        _workspaceMorph.ForceSettleImmediate(runPendingClose: false);
         StopWorkspaceFrameCheck();
         var content = WorkspaceContentHost.Content;
         UiHangWatchdog.Record("workspace-close", content?.GetType().Name ?? "empty");
@@ -517,34 +588,102 @@ public sealed partial class MainWindow : Window
             try { WorkspaceContentHost.Visibility = Visibility.Collapsed; }
             finally { RestoreNavigationInput(); }
         }
+        if (_resumeRecovery && !_isClosed && WorkspaceContentHost.Content is null)
+        {
+            DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, ResumeLayoutRecovery);
+        }
     }
 
     private void RestoreNavigationInput()
     {
         MainNavigationHost.IsHitTestVisible = true;
-        MainNavView.IsEnabled = true;
         var previous = _workspaceReturnFocus;
         _workspaceReturnFocus = null;
-        if (previous?.TryGetTarget(out var target) == true && target.IsLoaded && target.IsEnabled)
+        if (previous?.TryGetTarget(out var target) == true)
         {
-            try { target.Focus(FocusState.Programmatic); }
-            catch (System.Runtime.InteropServices.COMException ex)
+            // 延后到导航恢复启用且退场布局稳定后再归还焦点，避免卸载瞬间的同步 Focus 触发元素失效、列表回滚或布局重入
+            DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
             {
-                UiHangWatchdog.RecordRenderFault($"restore-focus 0x{ex.HResult:X8}");
-            }
+                if (_isClosed || WorkspaceContentHost.Content is not null) return;
+                if (!target.IsLoaded || !target.IsEnabled || target.Visibility != Visibility.Visible) return;
+                if (target.XamlRoot is not { } root) return;
+                if (FocusManager.GetFocusedElement(root) is DependencyObject current && !ReferenceEquals(current, target))
+                {
+                    return;
+                }
+                if (!IsElementVisibleInAncestorScroller(target))
+                {
+                    return;
+                }
+                try { target.Focus(FocusState.Programmatic); }
+                catch (System.Runtime.InteropServices.COMException ex)
+                {
+                    UiHangWatchdog.RecordRenderFault($"restore-focus 0x{ex.HResult:X8}");
+                }
+                catch (Exception ex)
+                {
+                    UiHangWatchdog.RecordRenderFault($"restore-focus {ex.GetType().Name}");
+                }
+            });
         }
     }
 
-    internal void CloseWorkspace()
+    private static bool IsElementVisibleInAncestorScroller(FrameworkElement element)
     {
+        if (element.ActualWidth <= 0 || element.ActualHeight <= 0) return false;
+        DependencyObject? cur = Microsoft.UI.Xaml.Media.VisualTreeHelper.GetParent(element);
+        while (cur is not null)
+        {
+            if (cur is ScrollViewer scroller && scroller.ViewportHeight > 0)
+            {
+                try
+                {
+                    var bounds = element.TransformToVisual(scroller)
+                        .TransformBounds(new Windows.Foundation.Rect(0, 0, element.ActualWidth, element.ActualHeight));
+                    return bounds.Bottom >= 0 && bounds.Top <= scroller.ViewportHeight;
+                }
+                catch
+                {
+                    return false;
+                }
+            }
+            cur = Microsoft.UI.Xaml.Media.VisualTreeHelper.GetParent(cur);
+        }
+        return true;
+    }
+
+    internal void CloseWorkspace() => CloseWorkspace(allowExitAnimation: true);
+
+    internal void CloseWorkspace(bool allowExitAnimation)
+    {
+        if (_workspaceMorph.IsExiting)
+        {
+            _workspaceMorph.ForceSettleImmediate(runPendingClose: true);
+            return;
+        }
         if (WorkspaceContentHost.Content is Controls.PlaybackView { BackgroundAudio: true } audio)
         {
             DetachPlayback(audio);
             SetMiniPlayback(audio.Mini());
             return;
         }
-        if (WorkspaceContentHost.Content is null) return;
-        var disposable = WorkspaceContentHost.Content as IDisposable;
+        if (WorkspaceContentHost.Content is not FrameworkElement active) return;
+        var disposable = active as IDisposable;
+        if (allowExitAnimation && _workspaceMorph.HasActiveMorphOrigin && _workspaceMorph.TryBeginExit(active, () =>
+            {
+                try
+                {
+                    if (ReferenceEquals(WorkspaceContentHost.Content, active)) ClearWorkspaceHost();
+                }
+                finally
+                {
+                    try { disposable?.Dispose(); }
+                    catch (Exception ex) { AppServices.WriteCrashLog("CloseWorkspace", ex); }
+                }
+            }))
+        {
+            return;
+        }
         try { ClearWorkspaceHost(); }
         finally
         {
@@ -637,6 +776,7 @@ public sealed partial class MainWindow : Window
         if (_isExiting) return;
         _isExiting = true;
         _allowRealClose = true;
+        _workspaceMorph.ForceSettleImmediate(runPendingClose: true);
 
         try
         {
@@ -725,6 +865,7 @@ public sealed partial class MainWindow : Window
         _splash?.Dispose();
         AppServices.Current.RemoveWindowVisibility(this);
         RootGrid.ActualThemeChanged -= RootGrid_ActualThemeChanged;
+        RootGrid.PreviewKeyDown -= RootGrid_PreviewKeyDown;
         RootGrid.Loaded -= RootGrid_Loaded;
         Vm.ThemeAppearanceChanged -= Vm_ThemeAppearanceChanged;
         Vm.NavigationRequested -= Vm_NavigationRequested;
@@ -1372,7 +1513,7 @@ public sealed partial class MainWindow : Window
             return;
         }
 
-        CloseWorkspace();
+        CloseWorkspace(allowExitAnimation: false);
         _committedNavKey = key;
         if (string.Equals(key, "settings", StringComparison.Ordinal) && !string.IsNullOrWhiteSpace(settingsCategory))
         {
