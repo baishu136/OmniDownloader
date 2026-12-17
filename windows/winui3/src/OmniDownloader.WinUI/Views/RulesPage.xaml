@@ -140,6 +140,8 @@
                     <SelectorBarItem x:Name="SectionLogsItem" locui:Localized.Text="执行记录与去重" Tag="logs" />
                 </SelectorBar>
 
+                <!-- === 子视图重叠宿主：无跳高非对称 GPU 交接 === -->
+                <Grid x:Name="SectionHost">
                 <!-- === 视图 A：规则管理列表 + 编辑器 === -->
                 <StackPanel x:Name="PanelRules" Spacing="14">
                     <!-- 规则队列与优先级排序卡 -->
@@ -156,23 +158,32 @@
                                 TextWrapping="WrapWholeWords"
                                 Visibility="{x:Bind Vm.HasRules, Mode=OneWay, Converter={StaticResource BoolToVis}, ConverterParameter=Invert}" />
 
-                            <ItemsRepeater x:Name="RulesListRepeater" ItemsSource="{x:Bind Vm.Rules, Mode=OneWay}" locui:Motion.ItemsMotion="True">
+                            <ItemsRepeater x:Name="RulesListRepeater" ItemsSource="{x:Bind Vm.Rules, Mode=OneWay}" locui:Motion.ItemsMotion="True" ElementPrepared="RulesListRepeater_ElementPrepared" ElementClearing="RulesListRepeater_ElementClearing">
                                 <ItemsRepeater.Layout>
                                     <StackLayout Spacing="8" />
                                 </ItemsRepeater.Layout>
                                 <ItemsRepeater.ItemTemplate>
                                     <DataTemplate x:DataType="vm:RuleListItemVm">
                                         <Border Background="{ThemeResource OmniCardInnerSurfaceBrush}" BorderBrush="{ThemeResource OmniCardInnerBorderBrush}" BorderThickness="1" CornerRadius="8" Padding="12,9">
-                                            <Grid ColumnSpacing="10" RowSpacing="6">
-                                                <Grid.ColumnDefinitions>
-                                                    <ColumnDefinition Width="Auto" />
-                                                    <ColumnDefinition Width="*" />
-                                                    <ColumnDefinition Width="Auto" />
-                                                </Grid.ColumnDefinitions>
+                                            <Grid>
+                                                <Border Tag="ActiveEditBar"
+                                                        Width="2"
+                                                        CornerRadius="1"
+                                                        Background="{ThemeResource TextFillColorPrimaryBrush}"
+                                                        HorizontalAlignment="Left"
+                                                        Margin="-8,-2,0,-2"
+                                                        Opacity="0"
+                                                        IsHitTestVisible="False" />
+                                                <Grid ColumnSpacing="10" RowSpacing="6">
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="Auto" />
+                                                        <ColumnDefinition Width="*" />
+                                                        <ColumnDefinition Width="Auto" />
+                                                    </Grid.ColumnDefinitions>
 
-                                                <ToggleSwitch Grid.Column="0" MinWidth="0" OnContent="" OffContent="" IsOn="{x:Bind IsEnabled, Mode=OneWay}" Tag="{x:Bind}" Toggled="RuleEnabledSwitch_Toggled" VerticalAlignment="Center" />
+                                                    <ToggleSwitch Grid.Column="0" MinWidth="0" OnContent="" OffContent="" IsOn="{x:Bind IsEnabled, Mode=OneWay}" Tag="{x:Bind}" Toggled="RuleEnabledSwitch_Toggled" VerticalAlignment="Center" />
 
-                                                <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center">
+                                                    <StackPanel Grid.Column="1" Tag="RuleContentHost" Spacing="2" VerticalAlignment="Center">
                                                     <controls:WrapPanel HorizontalSpacing="6" VerticalSpacing="4">
                                                         <TextBlock Text="{x:Bind Name}" Style="{StaticResource BodyStrongTextBlockStyle}" TextTrimming="CharacterEllipsis" />
                                                         <Border Style="{StaticResource OmniTagBorderStyle}" Visibility="{x:Bind IsImportedUntrusted, Converter={StaticResource BoolToVis}}">
@@ -199,6 +210,7 @@
                                                     </Button>
                                                 </controls:WrapPanel>
                                             </Grid>
+                                            </Grid>
                                         </Border>
                                     </DataTemplate>
                                 </ItemsRepeater.ItemTemplate>
@@ -223,8 +235,10 @@
                                 </ToggleButton>
                             </Grid>
 
+                            <!-- 可视化规则编辑器 ↔ 高级 JSON 编辑器（重叠 Grid 交叉切换） -->
+                            <Grid x:Name="EditorModeHost">
                             <!-- 可视化规则编辑器 -->
-                            <StackPanel Spacing="12" locui:Motion.HideWhen="{x:Bind Vm.IsJsonMode, Mode=OneWay}">
+                            <StackPanel x:Name="VisualEditorPanel" Spacing="12">
                                 <Grid ColumnSpacing="10" RowSpacing="10">
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="2*" />
@@ -292,7 +306,7 @@
                                     <TextBox Grid.Row="3" Grid.Column="1" locui:Localized.Header="标题排除关键词" Text="{x:Bind Vm.EditTitleExcludeText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
                                 </Grid>
 
-                                <StackPanel x:Name="AdvancedRuleFieldsPanel" Spacing="10" Visibility="Collapsed">
+                                <StackPanel x:Name="AdvancedRuleFieldsPanel" Spacing="10" Visibility="Collapsed" locui:Motion.Expanded="False">
                                 <Grid ColumnSpacing="10">
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="2*" />
@@ -421,7 +435,7 @@
                             </StackPanel>
 
                             <!-- 高级 JSON 编辑器 + Schema 字段说明 -->
-                            <StackPanel Spacing="10" locui:Motion.Reveal="{x:Bind Vm.IsJsonMode, Mode=OneWay}">
+                            <StackPanel x:Name="JsonEditorPanel" Spacing="10" Visibility="Collapsed">
                                 <controls:WrapPanel HorizontalSpacing="8" VerticalSpacing="8">
                                     <Button locui:Localized.Content="从表单重新生成 JSON" Click="SyncFormToJsonBtn_Click" />
                                     <Button locui:Localized.Content="校验 JSON 与安全性" Command="{x:Bind Vm.ValidateEditorJsonCommand}" />
@@ -476,6 +490,7 @@
                                     </StackPanel>
                                 </Border>
                             </StackPanel>
+                            </Grid>
 
                             <controls:WrapPanel HorizontalSpacing="10" VerticalSpacing="8">
                                 <Button Style="{StaticResource OmniPrimaryButtonStyle}" IsEnabled="{x:Bind NotBusy(Vm.IsBusy), Mode=OneWay}" Command="{x:Bind Vm.SaveRuleCommand}">
@@ -586,6 +601,7 @@
                         </StackPanel>
                     </Border>
                 </StackPanel>
+                </Grid>
             </StackPanel>
         </Grid>
     </ScrollViewer>

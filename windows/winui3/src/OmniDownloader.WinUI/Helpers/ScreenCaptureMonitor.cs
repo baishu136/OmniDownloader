@@ -5,9 +5,10 @@ using Microsoft.UI.Xaml;
 namespace OmniDownloader.WinUI.Helpers;
 
 /// <summary>
-/// 录屏进程监视器（零 GC 扫描）：仅当用户开启「录屏时自动防闪烁」且存在可见的磨砂/玻璃窗口时按需轮询。
+/// 录屏进程监视器（零 GC 扫描）：当存在可见的磨砂/玻璃窗口时按需轮询，检测到录屏工具运行时
+/// 通知 <see cref="NativeShellHelper"/> 将磨砂自动切换为磨砂（玻璃）（玻璃回退云母），退出录屏后自动恢复。
 /// 通过 Toolhelp32 快照直接比对进程名（不创建 <see cref="System.Diagnostics.Process"/> 对象、不分配字符串），
-/// 状态翻转时通知 <see cref="NativeShellHelper"/> 经既有过渡管线平滑切换材质。
+/// 状态翻转时经既有过渡管线平滑切换材质。
 /// 非托管快照缓冲由每次轮询循环独占并在其 finally 中释放；窗口可见性由 UI 线程写入缓存，
 /// 后台线程只读取布尔值，避免跨线程访问 <c>window.AppWindow</c> 与退出期 Use-After-Free。
 /// </summary>
@@ -110,19 +111,11 @@ internal static class ScreenCaptureMonitor
     }
 
     /// <summary>
-    /// 重新评估是否需要轮询：仅在开关开启且存在「可见 + 需要守卫」的窗口时运行，否则立即停止后台消耗。
+    /// 重新评估是否需要轮询：仅在存在「可见 + 需要守卫」的磨砂/玻璃窗口时运行，否则立即停止后台消耗。
     /// </summary>
     internal static void ReevaluateScheduling()
     {
-        bool wanted;
-        try
-        {
-            wanted = Services.AppServices.Current.LocalState.Current.ScreenCaptureAntiFlicker && HasVisibleGuardWindow();
-        }
-        catch
-        {
-            wanted = false;
-        }
+        var wanted = HasVisibleGuardWindow();
 
         bool stopped;
         lock (Gate)
@@ -221,7 +214,7 @@ internal static class ScreenCaptureMonitor
     {
         var desired = active ? 1 : 0;
         if (Interlocked.Exchange(ref _captureRunning, desired) == desired) return;
-        WindowMaterialTrace.Mark(_lastWindow, "screen-capture-guard", $"active={active}:target={(active ? "mica" : "native")}");
+        WindowMaterialTrace.Mark(_lastWindow, "screen-capture-guard", $"active={active}:target={(active ? "frosted-glass/mica" : "native")}");
         try { StateChanged?.Invoke(); } catch { }
     }
 

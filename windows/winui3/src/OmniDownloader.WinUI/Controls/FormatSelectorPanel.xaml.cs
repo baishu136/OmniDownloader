@@ -51,6 +51,7 @@ public sealed partial class FormatSelectorPanel : UserControl
 
     private bool _submitting;
     private bool _canSubmit = true;
+    private int _modeSwapGen;
     private bool IsPrimaryButtonEnabled { set { _canSubmit = value; PrimaryAction.IsEnabled = value && !_submitting; } }
     private string PrimaryButtonText { set => PrimaryActionLabel.Text = value; }
     private string SecondaryButtonText
@@ -362,8 +363,11 @@ public sealed partial class FormatSelectorPanel : UserControl
         _thumbCts?.Dispose();
         _thumbCts = null;
 
-        Motion.Settle(ThumbImage);
+        var imgVis = Microsoft.UI.Xaml.Hosting.ElementCompositionPreview.GetElementVisual(ThumbImage);
+        imgVis.StopAnimation("Opacity");
         ThumbImage.Opacity = 0;
+        var phVis = Microsoft.UI.Xaml.Hosting.ElementCompositionPreview.GetElementVisual(ThumbPlaceholderIcon);
+        phVis.StopAnimation("Opacity");
         ThumbPlaceholderIcon.Opacity = 1;
 
         if (_isClosed || string.IsNullOrWhiteSpace(thumbUrl))
@@ -381,8 +385,7 @@ public sealed partial class FormatSelectorPanel : UserControl
             if (!_isClosed && !cts.IsCancellationRequested && bmp is { PixelWidth: > 0, PixelHeight: > 0 })
             {
                 ThumbImage.Source = bmp;
-                ThumbPlaceholderIcon.Opacity = 0;
-                NativeShellHelper.PlayFadeIn(ThumbImage, durationMs: MotionProfile.Transient);
+                NativeShellHelper.CrossfadeRevealedThumbnail(ThumbImage, ThumbPlaceholderIcon, animate: true);
             }
         }
         catch
@@ -611,7 +614,6 @@ public sealed partial class FormatSelectorPanel : UserControl
             Style = checkBadgeStyle,
             IsHitTestVisible = false,
             Opacity = isSelected ? 1 : 0,
-            OpacityTransition = Motion.Enabled ? new ScalarTransition { Duration = TimeSpan.FromMilliseconds(120) } : null,
             Child = new FontIcon
             {
                 Style = Resources["TileCheckIconStyle"] as Style
@@ -673,18 +675,20 @@ public sealed partial class FormatSelectorPanel : UserControl
         stack.Children.Add(formatRow);
         stack.Children.Add(sizeText);
 
-        var styleKey = isSelected ? "FormatTileSelectedStyle" : "FormatTileNormalStyle";
         var button = new Button
         {
             Tag = fmt.FormatId,
             Width = _currentTileWidth,
-            Style = Resources[styleKey] as Style,
+            Style = Resources["FormatTileStyle"] as Style,
             Content = stack
         };
+        var initialSelected = isSelected;
+        button.Loaded += (_, _) => ApplyTileSelectionVisual(button, button.Tag as string == _selectedFormatId, animate: false);
         var extraSpecs = premiumBadges.Where(label => !fmt.DisplaySummary.Contains(label, StringComparison.OrdinalIgnoreCase)).ToArray();
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(button,
             extraSpecs.Length == 0 ? fmt.DisplaySummary : fmt.DisplaySummary + " · " + string.Join(" · ", extraSpecs));
         button.Click += FormatTile_Click;
+        _ = initialSelected;
 
         return button;
     }
@@ -701,24 +705,78 @@ public sealed partial class FormatSelectorPanel : UserControl
 
     private void UpdateFormatTileSelectionVisuals()
     {
-        var normalStyle = Resources["FormatTileNormalStyle"] as Style;
-        var selectedStyle = Resources["FormatTileSelectedStyle"] as Style;
-
         foreach (var child in VideoFormatGrid.Children)
         {
             if (child is not Button btn || btn.Tag is not string fid) continue;
-            var selected = fid == _selectedFormatId;
-            btn.Style = selected ? selectedStyle : normalStyle;
-            if (btn.Content is StackPanel sp && sp.Children.FirstOrDefault() is Grid topRow)
+            ApplyTileSelectionVisual(btn, fid == _selectedFormatId, animate: IsLoaded && Motion.Enabled && Motion.QualityLevel != MotionQualityLevel.Off);
+        }
+    }
+
+    private static void ApplyTileSelectionVisual(Button btn, bool selected, bool animate)
+    {
+        var selectionBorder = FindDescendantBorder(btn, "SelectionBorder");
+        var selectedTint = FindDescendantBorder(btn, "SelectedTint");
+        foreach (var layer in new[] { selectionBorder, selectedTint })
+        {
+            if (layer is null) continue;
+            var lv = Microsoft.UI.Xaml.Hosting.ElementCompositionPreview.GetElementVisual(layer);
+            if (!animate || !layer.IsLoaded)
             {
-                var badge = topRow.Children.OfType<Border>().FirstOrDefault(b => Equals(b.Tag, "SelectionCheckBadge"));
-                if (badge is not null)
+                lv.StopAnimation("Opacity");
+                lv.Opacity = selected ? 1f : 0f;
+            }
+            else
+            {
+                CompositionVectorHelper.AnimateScalar(lv, "Opacity", selected ? 1f : 0f, 160,
+                    selected ? MotionProfile.EnterCurve : MotionProfile.NaturalExitCurve);
+            }
+        }
+
+        if (btn.Content is StackPanel sp && sp.Children.FirstOrDefault() is Grid topRow)
+        {
+            var badge = topRow.Children.OfType<Border>().FirstOrDefault(b => Equals(b.Tag, "SelectionCheckBadge"));
+            if (badge is not null)
+            {
+                var bv = Microsoft.UI.Xaml.Hosting.ElementCompositionPreview.GetElementVisual(badge);
+                var bw = badge.ActualWidth > 0 ? (float)badge.ActualWidth : 18f;
+                var bh = badge.ActualHeight > 0 ? (float)badge.ActualHeight : 18f;
+                bv.CenterPoint = new System.Numerics.Vector3(bw * 0.5f, bh * 0.5f, 0f);
+                if (!animate || !badge.IsLoaded)
                 {
-                    badge.OpacityTransition = Motion.Enabled ? new ScalarTransition { Duration = TimeSpan.FromMilliseconds(120) } : null;
-                    badge.Opacity = selected ? 1 : 0;
+                    bv.StopAnimation("Opacity");
+                    bv.StopAnimation("Scale");
+                    bv.Opacity = selected ? 1f : 0f;
+                    bv.Scale = selected ? System.Numerics.Vector3.One : new System.Numerics.Vector3(0.72f, 0.72f, 1f);
+                }
+                else if (selected)
+                {
+                    if (bv.Opacity < 0.05f) bv.Scale = new System.Numerics.Vector3(0.72f, 0.72f, 1f);
+                    CompositionVectorHelper.AnimateScalar(bv, "Opacity", 1f, 140, MotionProfile.EnterCurve);
+                    using var spring = bv.Compositor.CreateSpringVector3Animation();
+                    spring.DampingRatio = 0.76f;
+                    spring.Period = TimeSpan.FromMilliseconds(44);
+                    spring.FinalValue = System.Numerics.Vector3.One;
+                    spring.StopBehavior = Microsoft.UI.Composition.AnimationStopBehavior.SetToFinalValue;
+                    bv.StartAnimation("Scale", spring);
+                }
+                else
+                {
+                    CompositionVectorHelper.AnimateScalar(bv, "Opacity", 0f, 110, MotionProfile.FadeOutCurve);
+                    CompositionVectorHelper.AnimateVector3(bv, "Scale", new System.Numerics.Vector3(0.72f, 0.72f, 1f), 110, MotionProfile.FadeOutCurve);
                 }
             }
         }
+    }
+
+    private static Border? FindDescendantBorder(DependencyObject root, string name)
+    {
+        if (root is Border b && b.Name == name) return b;
+        var count = VisualTreeHelper.GetChildrenCount(root);
+        for (var i = 0; i < count; i++)
+        {
+            if (FindDescendantBorder(VisualTreeHelper.GetChild(root, i), name) is { } found) return found;
+        }
+        return null;
     }
 
     private void UpdateDownloadTypeUi()
@@ -1100,16 +1158,18 @@ public sealed partial class FormatSelectorPanel : UserControl
 
     private void UpdateCollectionPanels()
     {
-        if (IsLoaded)
-        {
-            Motion.SetVisible(SinglePartsPanel, !_isCollectionMode, MotionProfile.Panel, 4);
-            Motion.SetVisible(CollectionChecklistPanel, _isCollectionMode, MotionProfile.Panel, 4);
-        }
-        else
-        {
-            Motion.SetImmediateVisibility(SinglePartsPanel, !_isCollectionMode);
-            Motion.SetImmediateVisibility(CollectionChecklistPanel, _isCollectionMode);
-        }
+        var incoming = _isCollectionMode ? (FrameworkElement)CollectionChecklistPanel : SinglePartsPanel;
+        var gen = ++_modeSwapGen;
+        PanelTransitionHelper.SwapViewsDirectional(
+            gen,
+            () => _modeSwapGen,
+            incoming,
+            new FrameworkElement[] { SinglePartsPanel, CollectionChecklistPanel },
+            forward: _isCollectionMode,
+            shiftX: 12f,
+            outMs: 130,
+            inMs: 220,
+            immediate: !IsLoaded);
     }
 
     private void SelectAllEpisodes_Click(object sender, RoutedEventArgs e)

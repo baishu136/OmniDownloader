@@ -48,7 +48,7 @@
             VerticalScrollBarVisibility="Auto"
             HorizontalScrollMode="Disabled"
             HorizontalScrollBarVisibility="Disabled">
-            <StackPanel Spacing="16">
+            <StackPanel x:Name="DetailBlocksPanel" Spacing="16">
                 <StackPanel Spacing="5">
                     <TextBlock locui:Localized.Text="功能说明" Style="{StaticResource BodyStrongTextBlockStyle}" />
                     <TextBlock

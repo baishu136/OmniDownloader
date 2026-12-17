@@ -2,7 +2,6 @@
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Microsoft.UI;
-using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
@@ -51,6 +50,50 @@ public sealed class SessionPlatformOption
 }
 
 /// <summary>
+/// 设置页全平台 Cookie 状态列表单项（展示「平台 · 状态」与红/绿/橙/灰指示圆点，支持原地复用刷新）
+/// </summary>
+public sealed partial class PlatformCookieStatusItem : ObservableObject
+{
+    private string _platformDisplayName = string.Empty;
+    private string _statusText = string.Empty;
+    private string _displayLine = string.Empty;
+    private string _detailTooltip = string.Empty;
+    private Brush? _dotBrush;
+
+    public string Key { get; init; } = string.Empty;
+
+    public string PlatformDisplayName
+    {
+        get => _platformDisplayName;
+        set => SetProperty(ref _platformDisplayName, value);
+    }
+
+    public string StatusText
+    {
+        get => _statusText;
+        set => SetProperty(ref _statusText, value);
+    }
+
+    public string DisplayLine
+    {
+        get => _displayLine;
+        set => SetProperty(ref _displayLine, value);
+    }
+
+    public string DetailTooltip
+    {
+        get => _detailTooltip;
+        set => SetProperty(ref _detailTooltip, value);
+    }
+
+    public Brush? DotBrush
+    {
+        get => _dotBrush;
+        set => SetProperty(ref _dotBrush, value);
+    }
+}
+
+/// <summary>
 /// 设置页面 ViewModel：管理外观、语言、自定义主题色、连接配置、下载存储、网络代理、中转站、12 平台 Cookie 会话、组件管理与平台目录
 /// </summary>
 public sealed partial class SettingsViewModel : ObservableObject
@@ -69,18 +112,16 @@ public sealed partial class SettingsViewModel : ObservableObject
 
     public IReadOnlyList<string> SessionPlatforms => SupportedSessionPlatforms;
     public ObservableCollection<SessionPlatformOption> SessionPlatformOptions { get; } = new();
+    public ObservableCollection<PlatformCookieStatusItem> PlatformCookieStatuses { get; } = new();
 
     private string _currentCategory = "root";
     private string _selectedLanguage;
     private string _selectedTheme;
     private bool _localThemeEdited;
     private string _selectedBackdropStyle;
-    private string _selectedMotionLevel = "full";
     private string _selectedAccentColor;
     private bool _usePureBlackDark;
     private bool _unifiedBackdropSurface;
-    private bool _screenCaptureAntiFlicker = true;
-    private readonly DispatcherQueue? _uiDispatcher = DispatcherQueue.GetForCurrentThread();
     private string _downloadDir = string.Empty;
     private bool _followDefaultDownloadDir = true;
     private string _videoDownloadDir = string.Empty;
@@ -97,6 +138,10 @@ public sealed partial class SettingsViewModel : ObservableObject
     private string _browserLoginStatusText = "使用独立 Edge 窗口登录。Google 登录后请返回目标平台，再点击「保存会话并关闭」；已保存不等于账号已验证。";
     private bool _isBrowserLoginBusy;
     private CancellationTokenSource? _loginPollCts;
+    private bool _isRefreshingCookieStatuses;
+    private string _cookieStatusSummaryText = string.Empty;
+    private IReadOnlyList<SessionStatus> _lastSessionsSnapshot = Array.Empty<SessionStatus>();
+    private Brush? _cookieDotMissingBrush, _cookieDotImportedBrush, _cookieDotDisabledBrush, _cookieDotWarningBrush;
     private string _bilibiliCookieInput = string.Empty;
     private bool _hasBilibiliSession;
     private bool _isBilibiliLoggedIn;
@@ -256,32 +301,6 @@ public sealed partial class SettingsViewModel : ObservableObject
         }
     }
 
-    /// <summary>录屏时自动防闪烁：检测到 OBS 等录屏软件时临时把磨砂/玻璃切换为云母，退出后自动恢复。</summary>
-    public bool ScreenCaptureAntiFlicker
-    {
-        get => _screenCaptureAntiFlicker;
-        set
-        {
-            if (!SetProperty(ref _screenCaptureAntiFlicker, value)) return;
-            _services.LocalState.Current.ScreenCaptureAntiFlicker = value;
-            _services.LocalState.Save();
-            Helpers.ScreenCaptureMonitor.ReevaluateScheduling();
-            OnPropertyChanged(nameof(BackdropStyleDescription));
-            _main.RaiseThemeChanged();
-        }
-    }
-
-    /// <summary>录屏防闪烁当前是否生效（开关开启且已检测到录屏进程）。</summary>
-    private bool IsCaptureGuardActive => _screenCaptureAntiFlicker && Helpers.ScreenCaptureMonitor.IsCaptureProcessRunning;
-
-    private void OnScreenCaptureStateChanged()
-    {
-        void Raise() => OnPropertyChanged(nameof(BackdropStyleDescription));
-        var dispatcher = _uiDispatcher;
-        if (dispatcher is null || dispatcher.HasThreadAccess) Raise();
-        else dispatcher.TryEnqueue(Raise);
-    }
-
     public string SelectedBackdropStyle
     {
         get => _selectedBackdropStyle;
@@ -303,31 +322,7 @@ public sealed partial class SettingsViewModel : ObservableObject
         }
     }
 
-    public string SelectedMotionLevel
-    {
-        get => _selectedMotionLevel;
-        set
-        {
-            var norm = MotionProfile.SerializeQualityLevel(MotionProfile.NormalizeQualityLevel(value));
-            if (SetProperty(ref _selectedMotionLevel, norm))
-            {
-                _services.LocalState.Current.MotionLevel = norm;
-                _services.LocalState.SaveDeferred();
-                Helpers.Motion.SetUserQualityLevel(MotionProfile.NormalizeQualityLevel(norm));
-            }
-        }
-    }
-
-    public string BackdropStyleDescription
-    {
-        get
-        {
-            var description = ResolveBackdropStyleDescription();
-            if (IsCaptureGuardActive && (SelectedBackdropStyle is "aero" or "acrylic"))
-                description += _services.Loc.T("（检测到录屏软件，已临时切换为云母防闪烁）");
-            return description;
-        }
-    }
+    public string BackdropStyleDescription => ResolveBackdropStyleDescription();
 
     private string ResolveBackdropStyleDescription()
     {
@@ -343,15 +338,18 @@ public sealed partial class SettingsViewModel : ObservableObject
             }
             if (SelectedBackdropStyle is "aero" or "acrylic" && Helpers.GlassEnvironment.FallbackReason is not null)
                 return _services.Loc.T("透明玻璃不可用，当前已回退为纯色背景");
+            // 磨砂在检测到录屏工具时自动切换为磨砂（玻璃）原生玻璃通道防闪烁；录屏结束后自动恢复默认磨砂。
+            if (SelectedBackdropStyle == "acrylic" && Helpers.ScreenCaptureMonitor.IsCaptureProcessRunning && Helpers.GlassEnvironment.FallbackReason is null)
+                return _services.Loc.T("磨砂：检测到录屏工具，已自动切换为磨砂（玻璃）防闪烁");
             if (UnifiedBackdropSurface)
             {
-                return SelectedBackdropStyle == "aero"
-                    ? _services.Loc.T("玻璃（Aero）：背景融合已开启，已移除分隔线并将框架材质同步到整个窗口")
-                    : _services.Loc.T("背景融合已开启：已移除侧边栏、标题栏与工作区分隔线，并将框架材质同步到整个窗口");
+                if (SelectedBackdropStyle == "aero")
+                    return _services.Loc.T("玻璃（Aero）：背景融合已开启，已移除分隔线并将框架材质同步到整个窗口");
+                return _services.Loc.T("背景融合已开启：已移除侧边栏、标题栏与工作区分隔线，并将框架材质同步到整个窗口");
             }
             if (SelectedBackdropStyle == "aero")
                 return _services.Loc.T("玻璃（Aero）：双区域通透层级与原生系统模糊；不主动采集桌面内容");
-            return _services.Loc.T("支持原生默认、纯色、磨砂与玻璃，双区域材质随主题统一联动");
+            return _services.Loc.T("支持原生默认、纯色、磨砂与玻璃；检测到录屏工具时，磨砂会自动切换为磨砂（玻璃）防闪烁");
     }
 
     public Visibility HalftoneCaptureVisibility => SelectedBackdropStyle == "halftone" ? Visibility.Visible : Visibility.Collapsed;
@@ -618,6 +616,8 @@ public sealed partial class SettingsViewModel : ObservableObject
     public string SessionPolicySummary { get => _sessionPolicySummary; set => SetProperty(ref _sessionPolicySummary, value); }
     public string BrowserLoginStatusText { get => _browserLoginStatusText; set => SetProperty(ref _browserLoginStatusText, value); }
     public bool IsBrowserLoginBusy { get => _isBrowserLoginBusy; set => SetProperty(ref _isBrowserLoginBusy, value); }
+    public bool IsRefreshingCookieStatuses { get => _isRefreshingCookieStatuses; set => SetProperty(ref _isRefreshingCookieStatuses, value); }
+    public string CookieStatusSummaryText { get => _cookieStatusSummaryText; set => SetProperty(ref _cookieStatusSummaryText, value); }
     public string BilibiliCookieInput { get => _bilibiliCookieInput; set => SetProperty(ref _bilibiliCookieInput, value); }
     public bool HasBilibiliSession { get => _hasBilibiliSession; set => SetProperty(ref _hasBilibiliSession, value); }
     public bool IsBilibiliLoggedIn { get => _isBilibiliLoggedIn; set => SetProperty(ref _isBilibiliLoggedIn, value); }
@@ -865,8 +865,9 @@ public sealed partial class SettingsViewModel : ObservableObject
         _services = services;
         Helpers.GlassEnvironment.Changed += () => OnPropertyChanged(nameof(BackdropStyleDescription));
         Helpers.GlassScene.SupportChanged += () => OnPropertyChanged(nameof(BackdropStyleDescription));
-        Helpers.ScreenCaptureMonitor.StateChanged += OnScreenCaptureStateChanged;
         _main = main;
+        // 录屏工具启停：刷新材料说明（磨砂自动切换/恢复磨砂（玻璃）提示）
+        Helpers.ScreenCaptureMonitor.StateChanged += () => _main?.RunOnUi(() => OnPropertyChanged(nameof(BackdropStyleDescription)));
         _selectedLanguage = services.LocalState.Current.Language;
         _selectedTheme = services.LocalState.Current.Theme;
 #if PERFORMANCE_PROBE
@@ -875,10 +876,8 @@ public sealed partial class SettingsViewModel : ObservableObject
         _selectedBackdropStyle = BackdropStyleLogic.NormalizeVisibleStyle(services.LocalState.Current.BackdropStyle);
 #endif
         _selectedAccentColor = ThemeAccentHelper.NormalizeSetting(services.LocalState.Current.AccentColor);
-        _selectedMotionLevel = MotionProfile.SerializeQualityLevel(MotionProfile.NormalizeQualityLevel(services.LocalState.Current.MotionLevel));
         _usePureBlackDark = services.LocalState.Current.UsePureBlackDarkMode;
         _unifiedBackdropSurface = services.LocalState.Current.UnifiedBackdropSurface;
-        _screenCaptureAntiFlicker = services.LocalState.Current.ScreenCaptureAntiFlicker;
         _showRecentTasksOnHome = services.LocalState.Current.ShowRecentTasksOnHome;
         _followDefaultDownloadDir = services.LocalState.Current.FollowDefaultDownloadDir;
         _videoDownloadDir = services.LocalState.Current.VideoDownloadDir;
@@ -897,6 +896,7 @@ public sealed partial class SettingsViewModel : ObservableObject
         ApplyGpuStatusTexts(null);
         RebuildAccentPresets();
         RebuildSessionPlatformOptions();
+        ApplyAllPlatformCookieStatuses(Array.Empty<SessionStatus>());
         RebuildManagedComponents(direct: true);
 
         _services.Loc.LanguageChanged += (_, _) =>
@@ -904,6 +904,7 @@ public sealed partial class SettingsViewModel : ObservableObject
             OnPropertyChanged(nameof(RelaySectionTitle));
             OnPropertyChanged(nameof(BackdropStyleDescription));
             RebuildSessionPlatformOptions();
+            ApplyAllPlatformCookieStatuses(_lastSessionsSnapshot);
             RefreshAccentProperties(forceRebuildPresets: true);
             RebuildManagedComponents();
             if (!_isBrowserLoginBusy)
@@ -1023,7 +1024,6 @@ public sealed partial class SettingsViewModel : ObservableObject
     public void Shutdown()
     {
         StopLoginStatusPolling();
-        Helpers.ScreenCaptureMonitor.StateChanged -= OnScreenCaptureStateChanged;
         try
         {
             _appDownloadCts?.Cancel();
@@ -1454,7 +1454,6 @@ public sealed partial class SettingsViewModel : ObservableObject
         {
             SelectedLanguage = _services.LocalState.Current.Language;
             SelectedTheme = _services.LocalState.Current.Theme;
-            SelectedMotionLevel = _services.LocalState.Current.MotionLevel;
             SelectedAccentColor = _services.LocalState.Current.AccentColor;
             UsePureBlackDark = _services.LocalState.Current.UsePureBlackDarkMode;
             UnifiedBackdropSurface = _services.LocalState.Current.UnifiedBackdropSurface;
@@ -1754,6 +1753,94 @@ public sealed partial class SettingsViewModel : ObservableObject
         BrowserLoginStatusText = baseText;
     }
 
+    [RelayCommand]
+    private async Task RefreshPlatformCookieStatusesAsync()
+    {
+        if (IsRefreshingCookieStatuses) return;
+        IsRefreshingCookieStatuses = true;
+        try
+        {
+            if (!_main.IsBackendConnected)
+            {
+                ApplyAllPlatformCookieStatuses(_lastSessionsSnapshot);
+                _main.Notify("后台核心未连接，暂无法拉取最新 Cookie 状态", InfoBarSeverity.Warning);
+                return;
+            }
+            await LoadSelectedSessionPolicyAsync();
+            _main.Notify("各平台 Cookie 状态已刷新", InfoBarSeverity.Informational);
+        }
+        finally
+        {
+            IsRefreshingCookieStatuses = false;
+        }
+    }
+
+    private Brush? ResolveCookieDotBrush(PlatformCookieDotKind kind)
+    {
+        if (Application.Current is null) return null;
+        return kind switch
+        {
+            PlatformCookieDotKind.Imported => _cookieDotImportedBrush ??= new SolidColorBrush(Color.FromArgb(255, 34, 197, 94)),
+            PlatformCookieDotKind.Disabled => _cookieDotDisabledBrush ??= new SolidColorBrush(Color.FromArgb(255, 148, 163, 184)),
+            PlatformCookieDotKind.Warning => _cookieDotWarningBrush ??= new SolidColorBrush(Color.FromArgb(255, 245, 158, 11)),
+            _ => _cookieDotMissingBrush ??= new SolidColorBrush(Color.FromArgb(255, 239, 68, 68))
+        };
+    }
+
+    private void ApplyAllPlatformCookieStatuses(IReadOnlyList<SessionStatus> all)
+    {
+        _lastSessionsSnapshot = all.ToList();
+        var snapshots = PlatformCookieStatusLogic.BuildSnapshots(SupportedSessionPlatforms, all);
+        var importedCount = snapshots.Count(s => s.DotKind == PlatformCookieDotKind.Imported);
+        CookieStatusSummaryText = _services.Loc.T("已导入 %d / %d", importedCount, snapshots.Count);
+
+        var sameLayout = PlatformCookieStatuses.Count == snapshots.Count &&
+                         !snapshots.Where((s, idx) => !string.Equals(PlatformCookieStatuses[idx].Key, s.Key, StringComparison.Ordinal)).Any();
+
+        for (var i = 0; i < snapshots.Count; i++)
+        {
+            var snap = snapshots[i];
+            var displayName = _services.Loc.T(snap.Key);
+            var statusText = _services.Loc.T(snap.StatusKey);
+            var displayLine = $"{displayName} · {statusText}";
+            var detail = snap.DotKind switch
+            {
+                PlatformCookieDotKind.Imported => snap.CookieCount > 0
+                    ? _services.Loc.T("%s：已导入（%d 项 Cookie）", displayName, snap.CookieCount)
+                    : _services.Loc.T("%s：已导入", displayName),
+                PlatformCookieDotKind.Disabled => snap.CookieCount > 0
+                    ? _services.Loc.T("%s：已停用（保留 %d 项原凭证）", displayName, snap.CookieCount)
+                    : _services.Loc.T("%s：已停用", displayName),
+                PlatformCookieDotKind.Warning => _services.Loc.T("%s：%s", displayName, statusText),
+                _ => _services.Loc.T("%s：未导入", displayName)
+            };
+            var brush = ResolveCookieDotBrush(snap.DotKind);
+
+            if (sameLayout)
+            {
+                var item = PlatformCookieStatuses[i];
+                item.PlatformDisplayName = displayName;
+                item.StatusText = statusText;
+                item.DisplayLine = displayLine;
+                item.DetailTooltip = detail;
+                item.DotBrush = brush;
+            }
+            else
+            {
+                if (i == 0) PlatformCookieStatuses.Clear();
+                PlatformCookieStatuses.Add(new PlatformCookieStatusItem
+                {
+                    Key = snap.Key,
+                    PlatformDisplayName = displayName,
+                    StatusText = statusText,
+                    DisplayLine = displayLine,
+                    DetailTooltip = detail,
+                    DotBrush = brush
+                });
+            }
+        }
+    }
+
     public async Task LoadSelectedSessionPolicyAsync()
     {
         if (!_main.IsBackendConnected) return;
@@ -1768,6 +1855,7 @@ public sealed partial class SettingsViewModel : ObservableObject
 
             _main.RunOnUi(() =>
             {
+                ApplyAllPlatformCookieStatuses(all);
                 if (_main.RouteEpoch != routeEpoch && !string.Equals(_main.SelectedNavKey, "settings", StringComparison.Ordinal))
                 {
                     return;
@@ -1949,6 +2037,7 @@ public sealed partial class SettingsViewModel : ObservableObject
         {
             _main.Notify("哔哩哔哩登录凭据已失效，请重新扫码登录", InfoBarSeverity.Warning);
         }
+        await LoadSelectedSessionPolicyAsync();
     }
 
     [RelayCommand]

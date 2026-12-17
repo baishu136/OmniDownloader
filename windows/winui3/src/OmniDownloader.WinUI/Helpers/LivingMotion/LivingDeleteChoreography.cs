@@ -234,44 +234,44 @@ internal static class LivingDeleteChoreography
                 var isLight = Motion.QualityLevel == MotionQualityLevel.Light;
                 var durationMs = isLight ? MotionProfile.DeleteCardExitDurationLight : MotionProfile.DeleteCardExitDuration;
                 var duration = TimeSpan.FromMilliseconds(durationMs);
-                var linear = compositor.CreateLinearEasingFunction();
-                using var linearHolder = linear;
-                // C1 切线连续双段加速：从静止平滑蓄力加速（0ms=1.0 → 220ms=0.40 → 300ms=0.02），无分段停顿
-                using var accelPre40 = Motion.CreateBezierEase(compositor, new MotionBezier(0.48f, 0.00f, 0.68f, 0.44f));
-                using var accelPost40 = Motion.CreateBezierEase(compositor, new MotionBezier(0.36f, 0.36f, 0.78f, 0.66f));
-                using var fadeEase = Motion.CreateBezierEase(compositor, new MotionBezier(0.28f, 0.00f, 0.56f, 1.00f));
+                using var exitEase = Motion.CreateBezierEase(compositor, MotionProfile.FadeOutCurve);
 
+                // 删卡：Scale 1.0 → 0.94 + Translation.Y 0 → -6 + Opacity 1 → 0（180ms）
                 using (var scale = compositor.CreateVector3KeyFrameAnimation())
                 {
                     scale.InsertKeyFrame(0f, Vector3.One);
-                    scale.InsertKeyFrame(0.733f, new Vector3(0.40f, 0.40f, 1f), accelPre40);
-                    scale.InsertKeyFrame(1f, new Vector3(0.02f, 0.02f, 1f), accelPost40);
+                    scale.InsertKeyFrame(1f, new Vector3(0.94f, 0.94f, 1f), exitEase);
                     scale.Duration = duration;
                     scale.StopBehavior = AnimationStopBehavior.SetToFinalValue;
                     visual.StartAnimation("Scale", scale);
                 }
 
-                // 卡片外框底板：40% 之前维持清晰边框轮廓（1.0→0.85），随后加速冲刺消隐（0.85→0）
+                using (var shift = compositor.CreateVector3KeyFrameAnimation())
+                {
+                    shift.InsertKeyFrame(0f, Vector3.Zero);
+                    shift.InsertKeyFrame(1f, new Vector3(0f, -6f, 0f), exitEase);
+                    shift.Duration = duration;
+                    shift.StopBehavior = AnimationStopBehavior.SetToFinalValue;
+                    visual.StartAnimation("Translation", shift);
+                }
+
                 using (var boxOpacity = compositor.CreateScalarKeyFrameAnimation())
                 {
                     boxOpacity.InsertKeyFrame(0f, 1f);
-                    boxOpacity.InsertKeyFrame(0.733f, 0.85f, fadeEase);
-                    boxOpacity.InsertKeyFrame(1f, 0f, accelPost40);
+                    boxOpacity.InsertKeyFrame(1f, 0f, exitEase);
                     boxOpacity.Duration = duration;
                     boxOpacity.StopBehavior = AnimationStopBehavior.SetToFinalValue;
                     visual.StartAnimation("Opacity", boxOpacity);
                 }
 
-                // 卡片内部文字/按钮内容层：快速淡出，且在缩小至原大小约 40%（t=0.733）时彻底消失为 0
+                // 内容层提前 140ms 清场淡出，避免边缘与文字叠影
                 if (_contentImage is not null)
                 {
                     var contentVisual = ElementCompositionPreview.GetElementVisual(_contentImage);
                     using var contentOpacity = compositor.CreateScalarKeyFrameAnimation();
                     contentOpacity.InsertKeyFrame(0f, 1f);
-                    contentOpacity.InsertKeyFrame(0.36f, 0.24f, fadeEase);
-                    contentOpacity.InsertKeyFrame(0.733f, 0f, fadeEase);
-                    contentOpacity.InsertKeyFrame(1f, 0f);
-                    contentOpacity.Duration = duration;
+                    contentOpacity.InsertKeyFrame(1f, 0f, exitEase);
+                    contentOpacity.Duration = TimeSpan.FromMilliseconds(isLight ? MotionProfile.DeleteCardContentFadeDurationLight : MotionProfile.DeleteCardContentFadeDuration);
                     contentOpacity.StopBehavior = AnimationStopBehavior.SetToFinalValue;
                     contentVisual.StartAnimation("Opacity", contentOpacity);
                 }

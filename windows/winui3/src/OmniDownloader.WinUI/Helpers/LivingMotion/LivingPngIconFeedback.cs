@@ -74,6 +74,10 @@ public static class LivingPngIconFeedback
         private readonly PointerEventHandler _exitedHandler;
         private readonly RoutedEventHandler _clickHandler;
         private Visual? _iconVisual;
+        private BitmapIcon? _iconElement;
+        private CompositionScopedBatch? _retryBatch;
+        private Windows.Foundation.TypedEventHandler<object, CompositionBatchCompletedEventArgs>? _retryBatchCompleted;
+        private int _retrySeq;
         private float _retryDegrees;
         private bool _hovered;
 
@@ -106,6 +110,8 @@ public static class LivingPngIconFeedback
             _button.Click -= _clickHandler;
             _button.Unloaded -= OnUnloaded;
             _button.IsEnabledChanged -= OnEnabledChanged;
+            _retrySeq++;
+            CancelRetryBatch();
             SettleImmediate();
         }
 
@@ -126,16 +132,21 @@ public static class LivingPngIconFeedback
 
         private Visual? EnsureIconVisual()
         {
-            if (_iconVisual is not null) return _iconVisual;
-            var iconEl = FindBitmapIcon(_button);
-            if (iconEl is null) return null;
-            ElementCompositionPreview.SetIsTranslationEnabled(iconEl, true);
-            var v = ElementCompositionPreview.GetElementVisual(iconEl);
+            var iconEl = _iconElement;
+            if (iconEl is null || !iconEl.IsLoaded)
+            {
+                iconEl = FindBitmapIcon(_button);
+                if (iconEl is null) return null;
+                _iconElement = iconEl;
+                ElementCompositionPreview.SetIsTranslationEnabled(iconEl, true);
+                _iconVisual = ElementCompositionPreview.GetElementVisual(iconEl);
+            }
+
+            if (_iconVisual is null) return null;
             var w = iconEl.ActualWidth > 0 ? iconEl.ActualWidth : (iconEl.Width > 0 ? iconEl.Width : 14);
             var h = iconEl.ActualHeight > 0 ? iconEl.ActualHeight : (iconEl.Height > 0 ? iconEl.Height : 14);
-            v.CenterPoint = new Vector3((float)(w * 0.5), (float)(h * 0.5), 0f);
-            _iconVisual = v;
-            return v;
+            _iconVisual.CenterPoint = new Vector3((float)(w * 0.5), (float)(h * 0.5), 0f);
+            return _iconVisual;
         }
 
         private void HandleHover(bool hovered)
@@ -149,23 +160,25 @@ public static class LivingPngIconFeedback
             var v = EnsureIconVisual();
             if (v is null) return;
 
+            var duration = hovered ? MotionProfile.SemanticHoverInDuration : MotionProfile.SemanticHoverOutDuration;
+            var curve = hovered ? MotionProfile.EnterCurve : MotionProfile.NaturalExitCurve;
             switch (_role)
             {
                 case PngSemanticRole.Retry:
-                    _retryDegrees = hovered ? 38f : 0f;
-                    CompositionVectorHelper.AnimateScalar(v, "RotationAngleInDegrees", _retryDegrees, 200, MotionProfile.EnterCurve);
+                    _retryDegrees = MathF.Floor(_retryDegrees / 360f) * 360f + (hovered ? 38f : 0f);
+                    CompositionVectorHelper.AnimateScalar(v, "RotationAngleInDegrees", _retryDegrees, duration, curve);
                     break;
                 case PngSemanticRole.LocateFolder:
-                    CompositionVectorHelper.AnimateVector3(v, "Translation", hovered ? new Vector3(0f, -0.85f, 0f) : Vector3.Zero, 180, MotionProfile.EnterCurve);
+                    CompositionVectorHelper.AnimateVector3(v, "Translation", hovered ? new Vector3(0f, -0.85f, 0f) : Vector3.Zero, duration, curve);
                     break;
                 case PngSemanticRole.CopyUrl:
-                    CompositionVectorHelper.AnimateVector3(v, "Translation", hovered ? new Vector3(0.65f, -0.65f, 0f) : Vector3.Zero, 180, MotionProfile.EnterCurve);
+                    CompositionVectorHelper.AnimateVector3(v, "Translation", hovered ? new Vector3(0.65f, -0.65f, 0f) : Vector3.Zero, duration, curve);
                     break;
                 case PngSemanticRole.CopyPath:
-                    CompositionVectorHelper.AnimateVector3(v, "Translation", hovered ? new Vector3(-0.55f, 0.55f, 0f) : Vector3.Zero, 180, MotionProfile.EnterCurve);
+                    CompositionVectorHelper.AnimateVector3(v, "Translation", hovered ? new Vector3(-0.55f, 0.55f, 0f) : Vector3.Zero, duration, curve);
                     break;
                 case PngSemanticRole.MediaPlay:
-                    CompositionVectorHelper.AnimateVector3(v, "Translation", hovered ? new Vector3(1.1f, 0f, 0f) : Vector3.Zero, 180, MotionProfile.EnterCurve);
+                    CompositionVectorHelper.AnimateVector3(v, "Translation", hovered ? new Vector3(1.1f, 0f, 0f) : Vector3.Zero, duration, curve);
                     break;
             }
         }
@@ -179,30 +192,62 @@ public static class LivingPngIconFeedback
             switch (_role)
             {
                 case PngSemanticRole.Retry:
-                    _retryDegrees = (_hovered ? 38f : 0f) + 360f;
+                    CancelRetryBatch();
+                    var seq = ++_retrySeq;
+                    var baseTurn = MathF.Floor(_retryDegrees / 360f) * 360f + 360f;
+                    _retryDegrees = baseTurn + (_hovered ? 38f : 0f);
+                    var batch = v.Compositor.CreateScopedBatch(CompositionBatchTypes.Animation);
+                    _retryBatch = batch;
+                    _retryBatchCompleted = (_, _) =>
+                    {
+                        if (seq != _retrySeq || !ReferenceEquals(_retryBatch, batch)) return;
+                        CancelRetryBatch();
+                        try
+                        {
+                            v.StopAnimation("RotationAngleInDegrees");
+                            _retryDegrees %= 360f;
+                            v.RotationAngleInDegrees = _retryDegrees;
+                        }
+                        catch { }
+                    };
+                    batch.Completed += _retryBatchCompleted;
                     CompositionVectorHelper.AnimateScalar(v, "RotationAngleInDegrees", _retryDegrees, MotionProfile.RefreshIconDuration, MotionProfile.EnterCurve);
+                    batch.End();
                     break;
                 case PngSemanticRole.LocateFolder:
-                    CompositionVectorHelper.AnimateVector3(v, "Translation", new Vector3(0f, 0.45f, 0f), 100, MotionProfile.EnterCurve);
-                    CompositionVectorHelper.AnimateVector3(v, "Translation", _hovered ? new Vector3(0f, -0.85f, 0f) : Vector3.Zero, 140, MotionProfile.NaturalExitCurve, delayMs: 100);
+                    CompositionVectorHelper.AnimateVector3Pulse(v, "Translation", new Vector3(0f, 0.45f, 0f), _hovered ? new Vector3(0f, -0.85f, 0f) : Vector3.Zero, 95, 125, MotionProfile.EnterCurve, MotionProfile.NaturalExitCurve);
                     break;
                 case PngSemanticRole.CopyUrl:
-                    CompositionVectorHelper.AnimateVector3(v, "Translation", new Vector3(1.1f, -1.1f, 0f), 100, MotionProfile.EnterCurve);
-                    CompositionVectorHelper.AnimateVector3(v, "Translation", _hovered ? new Vector3(0.65f, -0.65f, 0f) : Vector3.Zero, 140, MotionProfile.NaturalExitCurve, delayMs: 100);
+                    CompositionVectorHelper.AnimateVector3Pulse(v, "Translation", new Vector3(1.1f, -1.1f, 0f), _hovered ? new Vector3(0.65f, -0.65f, 0f) : Vector3.Zero, 95, 125, MotionProfile.EnterCurve, MotionProfile.NaturalExitCurve);
                     break;
                 case PngSemanticRole.CopyPath:
-                    CompositionVectorHelper.AnimateVector3(v, "Translation", new Vector3(-0.95f, 0.95f, 0f), 100, MotionProfile.EnterCurve);
-                    CompositionVectorHelper.AnimateVector3(v, "Translation", _hovered ? new Vector3(-0.55f, 0.55f, 0f) : Vector3.Zero, 140, MotionProfile.NaturalExitCurve, delayMs: 100);
+                    CompositionVectorHelper.AnimateVector3Pulse(v, "Translation", new Vector3(-0.95f, 0.95f, 0f), _hovered ? new Vector3(-0.55f, 0.55f, 0f) : Vector3.Zero, 95, 125, MotionProfile.EnterCurve, MotionProfile.NaturalExitCurve);
                     break;
                 case PngSemanticRole.MediaPlay:
-                    CompositionVectorHelper.AnimateVector3(v, "Translation", new Vector3(1.75f, 0f, 0f), 100, MotionProfile.EnterCurve);
-                    CompositionVectorHelper.AnimateVector3(v, "Translation", _hovered ? new Vector3(1.1f, 0f, 0f) : Vector3.Zero, 140, MotionProfile.NaturalExitCurve, delayMs: 100);
+                    CompositionVectorHelper.AnimateVector3Pulse(v, "Translation", new Vector3(1.75f, 0f, 0f), _hovered ? new Vector3(1.1f, 0f, 0f) : Vector3.Zero, 95, 125, MotionProfile.EnterCurve, MotionProfile.NaturalExitCurve);
                     break;
             }
         }
 
+        private void CancelRetryBatch()
+        {
+            var batch = _retryBatch;
+            var completed = _retryBatchCompleted;
+            _retryBatch = null;
+            _retryBatchCompleted = null;
+            if (batch is null) return;
+            try
+            {
+                if (completed is not null) batch.Completed -= completed;
+                batch.Dispose();
+            }
+            catch { }
+        }
+
         private void SettleImmediate()
         {
+            _retrySeq++;
+            CancelRetryBatch();
             _retryDegrees = 0f;
             if (_iconVisual is null) return;
             try

@@ -17,6 +17,7 @@ public sealed partial class BatchPage : Page, ICachedWorkspacePage
     private bool? _isNarrowLayout;
     private bool _langHooked;
     private string? _appliedLanguage;
+    private readonly Dictionary<string, bool> _wasRunningByJobId = new(StringComparer.Ordinal);
 
     public BatchPage()
     {
@@ -82,6 +83,32 @@ public sealed partial class BatchPage : Page, ICachedWorkspacePage
             AppServices.Current.MainVm.RulesVm.RulesCatalogUpdated -= RulesVm_RulesCatalogUpdated;
             Vm.InputPastedFromClipboard -= OnInputPasted;
             Vm.DraftLinksImported -= OnDraftLinksImported;
+        }
+        _wasRunningByJobId.Clear();
+    }
+
+    private void BatchJobsRepeater_ElementPrepared(ItemsRepeater sender, ItemsRepeaterElementPreparedEventArgs args)
+    {
+        if (args.Element is not Border card || card.DataContext is not BatchJobViewItem item) return;
+        var id = item.Job.Id;
+        var running = item.IsRunning;
+        var hadPrev = _wasRunningByJobId.TryGetValue(id, out var wasRunning);
+        _wasRunningByJobId[id] = running;
+
+        if (hadPrev && wasRunning && !running && !item.HasRetryable && card.IsLoaded)
+        {
+            DispatcherQueue?.TryEnqueue(() =>
+            {
+                if (!card.IsLoaded || card.DataContext is not BatchJobViewItem live || !string.Equals(live.Job.Id, id, StringComparison.Ordinal) || live.IsRunning)
+                {
+                    return;
+                }
+                Motion.TriggerTopHairlineSweep(card, durationMs: 320, monochrome: true);
+                if (PanelTransitionHelper.FindDescendantByTag(card, "BatchStatusBadge") is { } badge)
+                {
+                    PanelTransitionHelper.PlayCompactMicroSpringBounce(badge, 0.84f);
+                }
+            });
         }
     }
 

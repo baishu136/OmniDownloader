@@ -108,4 +108,21 @@ public class UiHangDiagnosticsTests
         Assert.False(UiHangPolicy.IsExpired(now, now.AddDays(-6)));
         Assert.True(UiHangPolicy.IsExpired(now, now.AddDays(-8)));
     }
+
+    [Theory]
+    [InlineData(749, false, true, -1, false)]
+    [InlineData(750, false, true, -1, true)]
+    [InlineData(1200, true, true, -1, false)]
+    [InlineData(1200, false, false, -1, false)]
+    [InlineData(1200, false, true, 599, false)]
+    [InlineData(1200, false, true, 600, true)]
+    public void DispatcherNudgePolicyRequiresResponsiveWin32LoopAndCooldown(
+        long silentMs,
+        bool modal,
+        bool win32Alive,
+        long lastNudgeAgeMs,
+        bool expected)
+    {
+        Assert.Equal(expected, UiHangPolicy.ShouldAttemptDispatcherNudge(silentMs, modal, win32Alive, lastNudgeAgeMs));
+    }
 }

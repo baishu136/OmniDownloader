@@ -1,3 +1,5 @@
+using OmniDownloader.WinUI.Core.Models;
+
 namespace OmniDownloader.WinUI.Core.Services;
 
 /// <summary>
@@ -72,6 +74,16 @@ public static class BackdropTransitionPolicy
            && rootLoaded
            && hasAppliedKey
            && !themeChanged;
+
+    /// <summary>
+    /// 磨砂（Acrylic）与磨砂（玻璃）（FrostedGlass）共享同一套调色板与表层遮罩，
+    /// 最终画面与底层原生玻璃观感高度一致，可在同一 UI 帧内原子换场，
+    /// 不叠加任何会改变背景明暗的过渡罩层。
+    /// </summary>
+    public static bool IsFrostedGlassPair(EffectiveBackdropKind? from, EffectiveBackdropKind to)
+        => from is { } previous
+           && ((previous == EffectiveBackdropKind.Acrylic && to == EffectiveBackdropKind.FrostedGlass)
+               || (previous == EffectiveBackdropKind.FrostedGlass && to == EffectiveBackdropKind.Acrylic));
 
     /// <summary>
     /// 构造窗口背景材质与外观缓存键；仅纳入持久视觉配置与持久动效偏好，

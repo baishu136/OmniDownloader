@@ -29,7 +29,7 @@ internal sealed class MpvEngine : IDisposable
     readonly object gate = new();
     internal event Action<string, double>? Changed;
     internal sealed record VideoInfo(string Width, string Height, string Fps, string Video,
-        string Audio, string Bitrate, string Duration, string Bytes);
+        string Audio, string Bitrate, string Duration, string Bytes, string SampleRate = "");
     internal event Action<VideoInfo>? Metadata;
     private int metadataRequested;
     internal Task<nint> ReadyHandleAsync => _initTcs.Task;
@@ -49,13 +49,14 @@ internal sealed class MpvEngine : IDisposable
         string First(string key, string fallback) => Read(key) is { Length: > 0 } text ? text : Read(fallback);
         var info = new VideoInfo(Read("width"), Read("height"),
             First("container-fps", "estimated-vf-fps"), First("video-format", "video-codec"),
-            First("audio-codec-name", "audio-codec"), Read("video-bitrate"), Read("duration"), Read("file-size"));
+            First("audio-codec-name", "audio-codec"), Read("video-bitrate"), Read("duration"), Read("file-size"),
+            Read("audio-params/samplerate"));
         queue.TryEnqueue(() => { if (!stopping) Metadata?.Invoke(info); });
     }
     internal event Action<List<(string Kind, string Id, string Name)>>? Tracks;
     internal Task Completion => worker;
     internal Action? ReleaseRenderer { get; set; }
-    static readonly string[] Keys = ["time-pos", "duration", "pause", "eof-reached", "volume", "speed"];
+    static readonly string[] Keys = ["time-pos", "duration", "pause", "eof-reached", "volume", "speed", "demuxer-cache-duration"];
     internal MpvEngine(DispatcherQueue dispatcher, bool audio)
     {
         queue = dispatcher;

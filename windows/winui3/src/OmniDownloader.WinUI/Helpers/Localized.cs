@@ -5,6 +5,7 @@ using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Media;
 using OmniDownloader.WinUI.Controls;
+using OmniDownloader.WinUI.Controls.Settings;
 using OmniDownloader.WinUI.Core.Services;
 using System.Runtime.CompilerServices;
 
@@ -107,7 +108,18 @@ public static class Localized
     {
         ContentDialog => ContentDialog.TitleProperty,
         OmniSettingsCard => OmniSettingsCard.TitleProperty,
+        SettingsGroup => SettingsGroup.TitleProperty,
+        SettingsRow => SettingsRow.TitleProperty,
+        SettingsExpander => SettingsExpander.TitleProperty,
         _ => InfoBar.TitleProperty
+    };
+
+    private static DependencyProperty ResolveDescriptionProperty(DependencyObject target) => target switch
+    {
+        SettingsGroup => SettingsGroup.DescriptionProperty,
+        SettingsRow => SettingsRow.DescriptionProperty,
+        SettingsExpander => SettingsExpander.DescriptionProperty,
+        _ => OmniSettingsCard.DescriptionProperty
     };
 
     /// <summary>
@@ -219,15 +231,21 @@ public static class Localized
                     }
                 }
 
-                var childCount = VisualTreeHelper.GetChildrenCount(node);
-                for (var i = 0; i < childCount; i++)
+                try
                 {
-                    var child = VisualTreeHelper.GetChild(node, i);
-                    if (child is not null)
+                    var childCount = VisualTreeHelper.GetChildrenCount(node);
+                    for (var i = 0; i < childCount; i++)
                     {
-                        if (ownerCombo is not null) comboAncestors[child] = ownerCombo;
-                        queue.Enqueue(child);
+                        var child = VisualTreeHelper.GetChild(node, i);
+                        if (child is not null)
+                        {
+                            if (ownerCombo is not null) comboAncestors[child] = ownerCombo;
+                            queue.Enqueue(child);
+                        }
                     }
+                }
+                catch
+                {
                 }
 
                 if (node is ItemsControl itemsCtrl)
@@ -485,6 +503,51 @@ public static class Localized
                     return true;
                 }
             }
+            if (target is SettingsGroup sgroup)
+            {
+                if (Equals(property, SettingsGroup.TitleProperty))
+                {
+                    if (string.Equals(sgroup.Title, translated, StringComparison.Ordinal)) return false;
+                    sgroup.Title = translated;
+                    return true;
+                }
+                if (Equals(property, SettingsGroup.DescriptionProperty))
+                {
+                    if (string.Equals(sgroup.Description, translated, StringComparison.Ordinal)) return false;
+                    sgroup.Description = translated;
+                    return true;
+                }
+            }
+            if (target is SettingsRow srow)
+            {
+                if (Equals(property, SettingsRow.TitleProperty))
+                {
+                    if (string.Equals(srow.Title, translated, StringComparison.Ordinal)) return false;
+                    srow.Title = translated;
+                    return true;
+                }
+                if (Equals(property, SettingsRow.DescriptionProperty))
+                {
+                    if (string.Equals(srow.Description, translated, StringComparison.Ordinal)) return false;
+                    srow.Description = translated;
+                    return true;
+                }
+            }
+            if (target is SettingsExpander sexp)
+            {
+                if (Equals(property, SettingsExpander.TitleProperty))
+                {
+                    if (string.Equals(sexp.Title, translated, StringComparison.Ordinal)) return false;
+                    sexp.Title = translated;
+                    return true;
+                }
+                if (Equals(property, SettingsExpander.DescriptionProperty))
+                {
+                    if (string.Equals(sexp.Description, translated, StringComparison.Ordinal)) return false;
+                    sexp.Description = translated;
+                    return true;
+                }
+            }
             if (target is ContentControl cc && Equals(property, ContentControl.ContentProperty))
             {
                 if (string.Equals(cc.Content as string, translated, StringComparison.Ordinal)) return false;
@@ -703,7 +766,7 @@ public static class Localized
     public static readonly DependencyProperty SecondaryButtonTextProperty = Register("SecondaryButtonText", ContentDialog.SecondaryButtonTextProperty);
     public static string GetSecondaryButtonText(DependencyObject target) => (string)target.GetValue(SecondaryButtonTextProperty);
     public static void SetSecondaryButtonText(DependencyObject target, string value) => target.SetValue(SecondaryButtonTextProperty, value);
-    public static readonly DependencyProperty DescriptionProperty = Register("Description", OmniSettingsCard.DescriptionProperty);
+    public static readonly DependencyProperty DescriptionProperty = Register("Description", OmniSettingsCard.DescriptionProperty, ResolveDescriptionProperty);
     public static string GetDescription(DependencyObject target) => (string)target.GetValue(DescriptionProperty);
     public static void SetDescription(DependencyObject target, string value) => target.SetValue(DescriptionProperty, value);
     public static readonly DependencyProperty TextProperty = Register("Text", TextBlock.TextProperty, ResolveTextProperty);

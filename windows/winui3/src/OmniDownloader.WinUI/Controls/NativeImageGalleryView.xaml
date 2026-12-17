@@ -8,77 +8,173 @@
  PreviewKeyDown="Canvas_KeyDown">
 
  <UserControl.Resources>
-  <!-- 胶片带微缩图模板 -->
-  <DataTemplate x:Key="FilmstripItemTemplate" x:DataType="local:GalleryThumbItem">
-   <Button Padding="0" Width="64" Height="46" CornerRadius="4" BorderThickness="0" Background="Transparent"
-           Tag="{x:Bind}" Click="FilmstripThumb_Click" ToolTipService.ToolTip="{x:Bind Label}">
-    <Grid Width="64" Height="46" CornerRadius="4" Background="{ThemeResource OmniCardInnerSurfaceBrush}">
-     <Image Source="{x:Bind Thumbnail, Mode=OneWay}" Stretch="UniformToFill"/>
-     <FontIcon Glyph="&#xEB9F;" FontSize="14" HorizontalAlignment="Center" VerticalAlignment="Center"
-               Foreground="{ThemeResource TextFillColorTertiaryBrush}"
-               Visibility="{x:Bind PlaceholderVisibility, Mode=OneWay}"/>
-     <Border CornerRadius="4" BorderThickness="1" BorderBrush="{ThemeResource OmniCardInnerBorderBrush}" IsHitTestVisible="False"/>
-     <Border CornerRadius="4" BorderThickness="2" BorderBrush="{ThemeResource AccentFillColorDefaultBrush}"
-             Visibility="{x:Bind SelectedBadgeVisibility, Mode=OneWay}" IsHitTestVisible="False"/>
-    </Grid>
-   </Button>
-  </DataTemplate>
+  <ResourceDictionary>
+   <ResourceDictionary.ThemeDictionaries>
+    <ResourceDictionary x:Key="Light">
+     <SolidColorBrush x:Key="GalleryMonoBtnBg" Color="#181B22"/>
+     <SolidColorBrush x:Key="GalleryMonoBtnBgHover" Color="#2B303B"/>
+     <SolidColorBrush x:Key="GalleryMonoBtnBgPressed" Color="#0E1015"/>
+     <SolidColorBrush x:Key="GalleryMonoBtnBgDisabled" Color="#C8CDD6"/>
+     <SolidColorBrush x:Key="GalleryMonoBtnBorder" Color="#1F000000"/>
+     <SolidColorBrush x:Key="GalleryMonoBtnFg" Color="#FFFFFF"/>
+     <SolidColorBrush x:Key="GalleryMonoBtnFgDisabled" Color="#6B7280"/>
+     <SolidColorBrush x:Key="GalleryCanvasHudBg" Color="#EAFFFFFF"/>
+     <SolidColorBrush x:Key="GalleryCanvasHudBorder" Color="#26121417"/>
+     <SolidColorBrush x:Key="GalleryCanvasHudFg" Color="#FF14161A"/>
+    </ResourceDictionary>
+    <ResourceDictionary x:Key="Default">
+     <SolidColorBrush x:Key="GalleryMonoBtnBg" Color="#F2F4F8"/>
+     <SolidColorBrush x:Key="GalleryMonoBtnBgHover" Color="#FFFFFF"/>
+     <SolidColorBrush x:Key="GalleryMonoBtnBgPressed" Color="#DCE1EA"/>
+     <SolidColorBrush x:Key="GalleryMonoBtnBgDisabled" Color="#343842"/>
+     <SolidColorBrush x:Key="GalleryMonoBtnBorder" Color="#33FFFFFF"/>
+     <SolidColorBrush x:Key="GalleryMonoBtnFg" Color="#121418"/>
+     <SolidColorBrush x:Key="GalleryMonoBtnFgDisabled" Color="#8C93A0"/>
+     <SolidColorBrush x:Key="GalleryCanvasHudBg" Color="#CC14161B"/>
+     <SolidColorBrush x:Key="GalleryCanvasHudBorder" Color="#38FFFFFF"/>
+     <SolidColorBrush x:Key="GalleryCanvasHudFg" Color="#F2FFFFFF"/>
+    </ResourceDictionary>
+   </ResourceDictionary.ThemeDictionaries>
 
-  <!-- 右侧边栏双列图集卡片模板 -->
-  <DataTemplate x:Key="SidebarThumbTemplate" x:DataType="local:GalleryThumbItem">
-   <Button Padding="0" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch"
-           Background="Transparent" BorderThickness="0" CornerRadius="5"
-           Tag="{x:Bind}" Click="FilmstripThumb_Click" ToolTipService.ToolTip="{x:Bind Label}">
-    <StackPanel Spacing="4">
-     <Grid Height="78" CornerRadius="5" Background="{ThemeResource OmniCardInnerSurfaceBrush}">
+   <!-- 高对比单色主按钮样式 -->
+   <Style x:Key="GalleryMonoPrimaryButtonStyle" TargetType="Button">
+    <Setter Property="Background" Value="{ThemeResource GalleryMonoBtnBg}"/>
+    <Setter Property="Foreground" Value="{ThemeResource GalleryMonoBtnFg}"/>
+    <Setter Property="BorderBrush" Value="{ThemeResource GalleryMonoBtnBorder}"/>
+    <Setter Property="BorderThickness" Value="1"/>
+    <Setter Property="CornerRadius" Value="6"/>
+    <Setter Property="Padding" Value="12,5"/>
+    <Setter Property="Height" Value="30"/>
+    <Setter Property="MinHeight" Value="30"/>
+    <Setter Property="VerticalAlignment" Value="Center"/>
+    <Setter Property="HorizontalContentAlignment" Value="Center"/>
+    <Setter Property="VerticalContentAlignment" Value="Center"/>
+    <Setter Property="h:Motion.PressFeedback" Value="True"/>
+    <Setter Property="Template">
+     <Setter.Value>
+      <ControlTemplate TargetType="Button">
+       <Border x:Name="RootBorder"
+               h:Motion.Feedback="True"
+               Background="{TemplateBinding Background}"
+               BorderBrush="{TemplateBinding BorderBrush}"
+               BorderThickness="{TemplateBinding BorderThickness}"
+               CornerRadius="{TemplateBinding CornerRadius}"
+               Padding="{TemplateBinding Padding}">
+        <Border.BackgroundTransition>
+         <BrushTransition Duration="0:0:0.12"/>
+        </Border.BackgroundTransition>
+        <VisualStateManager.VisualStateGroups>
+         <VisualStateGroup x:Name="CommonStates">
+          <VisualState x:Name="Normal"/>
+          <VisualState x:Name="PointerOver">
+           <VisualState.Setters>
+            <Setter Target="RootBorder.Background" Value="{ThemeResource GalleryMonoBtnBgHover}"/>
+           </VisualState.Setters>
+          </VisualState>
+          <VisualState x:Name="Pressed">
+           <VisualState.Setters>
+            <Setter Target="RootBorder.Background" Value="{ThemeResource GalleryMonoBtnBgPressed}"/>
+           </VisualState.Setters>
+          </VisualState>
+          <VisualState x:Name="Disabled">
+           <VisualState.Setters>
+            <Setter Target="RootBorder.Background" Value="{ThemeResource GalleryMonoBtnBgDisabled}"/>
+            <Setter Target="ContentPresenter.Foreground" Value="{ThemeResource GalleryMonoBtnFgDisabled}"/>
+           </VisualState.Setters>
+          </VisualState>
+         </VisualStateGroup>
+        </VisualStateManager.VisualStateGroups>
+        <ContentPresenter x:Name="ContentPresenter"
+                          Content="{TemplateBinding Content}"
+                          ContentTemplate="{TemplateBinding ContentTemplate}"
+                          Foreground="{TemplateBinding Foreground}"
+                          HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
+                          VerticalAlignment="{TemplateBinding VerticalContentAlignment}"/>
+       </Border>
+      </ControlTemplate>
+     </Setter.Value>
+    </Setter>
+   </Style>
+
+   <!-- 胶片带微缩图模板 -->
+   <DataTemplate x:Key="FilmstripItemTemplate" x:DataType="local:GalleryThumbItem">
+    <Button Padding="0" Width="64" Height="46" CornerRadius="4" BorderThickness="0" Background="Transparent"
+            Tag="{x:Bind}" Click="FilmstripThumb_Click" ToolTipService.ToolTip="{x:Bind Label}">
+     <Grid Width="64" Height="46" CornerRadius="4" Background="{ThemeResource OmniCardInnerSurfaceBrush}">
       <Image Source="{x:Bind Thumbnail, Mode=OneWay}" Stretch="UniformToFill"/>
-      <FontIcon Glyph="&#xEB9F;" FontSize="18" HorizontalAlignment="Center" VerticalAlignment="Center"
+      <FontIcon Glyph="&#xEB9F;" FontSize="14" HorizontalAlignment="Center" VerticalAlignment="Center"
                 Foreground="{ThemeResource TextFillColorTertiaryBrush}"
                 Visibility="{x:Bind PlaceholderVisibility, Mode=OneWay}"/>
-      <Border CornerRadius="5" BorderThickness="1" BorderBrush="{ThemeResource OmniCardInnerBorderBrush}" IsHitTestVisible="False"/>
-      <Border CornerRadius="5" BorderThickness="2" BorderBrush="{ThemeResource AccentFillColorDefaultBrush}"
+      <Border CornerRadius="4" BorderThickness="1" BorderBrush="{ThemeResource OmniCardInnerBorderBrush}" IsHitTestVisible="False"/>
+      <Border Margin="1.5" CornerRadius="2.5" BorderThickness="1" BorderBrush="{ThemeResource ApplicationPageBackgroundThemeBrush}"
+              Opacity="0.45" Visibility="{x:Bind SelectedBadgeVisibility, Mode=OneWay}" IsHitTestVisible="False"/>
+      <Border CornerRadius="4" BorderThickness="1.5" BorderBrush="{ThemeResource TextFillColorPrimaryBrush}"
               Visibility="{x:Bind SelectedBadgeVisibility, Mode=OneWay}" IsHitTestVisible="False"/>
      </Grid>
-     <TextBlock Text="{x:Bind Label}" FontSize="11.5" HorizontalAlignment="Center"
-                TextAlignment="Center" TextTrimming="CharacterEllipsis" MaxLines="1"
-                Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
-    </StackPanel>
-   </Button>
-  </DataTemplate>
+    </Button>
+   </DataTemplate>
 
-  <!-- 主视口网格概览大卡片模板 -->
-  <DataTemplate x:Key="GridOverviewTemplate" x:DataType="local:GalleryThumbItem">
-   <Button Padding="0" HorizontalAlignment="Stretch" VerticalAlignment="Stretch"
-           HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch"
-           Background="Transparent" BorderThickness="0" CornerRadius="6"
-           Tag="{x:Bind}" Click="GridOverviewItem_Click" ToolTipService.ToolTip="{x:Bind Label}">
-    <Grid CornerRadius="6" Background="{ThemeResource OmniCardSurfaceBrush}">
-     <Grid.RowDefinitions>
-      <RowDefinition Height="*"/>
-      <RowDefinition Height="Auto"/>
-     </Grid.RowDefinitions>
-     <Grid Grid.Row="0" Margin="6,6,6,0" CornerRadius="4" Background="{ThemeResource OmniCardInnerSurfaceBrush}">
-      <Image Source="{x:Bind Thumbnail, Mode=OneWay}" Stretch="UniformToFill"/>
-      <FontIcon Glyph="&#xEB9F;" FontSize="24" HorizontalAlignment="Center" VerticalAlignment="Center"
-                Foreground="{ThemeResource TextFillColorTertiaryBrush}"
-                Visibility="{x:Bind PlaceholderVisibility, Mode=OneWay}"/>
-      <Border HorizontalAlignment="Left" VerticalAlignment="Top" Margin="6" CornerRadius="3" Padding="5,1"
-              Background="#A8121418">
-       <TextBlock Text="{x:Bind DisplayNumber}" FontSize="11" FontFamily="Consolas" Foreground="#F2FFFFFF"/>
-      </Border>
+   <!-- 右侧边栏双列图集卡片模板 -->
+   <DataTemplate x:Key="SidebarThumbTemplate" x:DataType="local:GalleryThumbItem">
+    <Button Padding="0" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch"
+            Background="Transparent" BorderThickness="0" CornerRadius="5"
+            Tag="{x:Bind}" Click="FilmstripThumb_Click" ToolTipService.ToolTip="{x:Bind Label}">
+     <StackPanel Spacing="4">
+      <Grid Height="78" CornerRadius="5" Background="{ThemeResource OmniCardInnerSurfaceBrush}">
+       <Image Source="{x:Bind Thumbnail, Mode=OneWay}" Stretch="UniformToFill"/>
+       <FontIcon Glyph="&#xEB9F;" FontSize="18" HorizontalAlignment="Center" VerticalAlignment="Center"
+                 Foreground="{ThemeResource TextFillColorTertiaryBrush}"
+                 Visibility="{x:Bind PlaceholderVisibility, Mode=OneWay}"/>
+       <Border CornerRadius="5" BorderThickness="1" BorderBrush="{ThemeResource OmniCardInnerBorderBrush}" IsHitTestVisible="False"/>
+       <Border Margin="1.5" CornerRadius="3.5" BorderThickness="1" BorderBrush="{ThemeResource ApplicationPageBackgroundThemeBrush}"
+               Opacity="0.45" Visibility="{x:Bind SelectedBadgeVisibility, Mode=OneWay}" IsHitTestVisible="False"/>
+       <Border CornerRadius="5" BorderThickness="1.5" BorderBrush="{ThemeResource TextFillColorPrimaryBrush}"
+               Visibility="{x:Bind SelectedBadgeVisibility, Mode=OneWay}" IsHitTestVisible="False"/>
+      </Grid>
+      <TextBlock Text="{x:Bind Label}" FontSize="11.5" HorizontalAlignment="Center"
+                 TextAlignment="Center" TextTrimming="CharacterEllipsis" MaxLines="1"
+                 Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+     </StackPanel>
+    </Button>
+   </DataTemplate>
+
+   <!-- 主视口网格概览大卡片模板 -->
+   <DataTemplate x:Key="GridOverviewTemplate" x:DataType="local:GalleryThumbItem">
+    <Button Padding="0" HorizontalAlignment="Stretch" VerticalAlignment="Stretch"
+            HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch"
+            Background="Transparent" BorderThickness="0" CornerRadius="6"
+            Tag="{x:Bind}" Click="GridOverviewItem_Click" ToolTipService.ToolTip="{x:Bind Label}">
+     <Grid CornerRadius="6" Background="{ThemeResource OmniCardSurfaceBrush}">
+      <Grid.RowDefinitions>
+       <RowDefinition Height="*"/>
+       <RowDefinition Height="Auto"/>
+      </Grid.RowDefinitions>
+      <Grid Grid.Row="0" Margin="6,6,6,0" CornerRadius="4" Background="{ThemeResource OmniCardInnerSurfaceBrush}">
+       <Image Tag="GridCoverImage" Source="{x:Bind Thumbnail, Mode=OneWay}" Stretch="UniformToFill"/>
+       <FontIcon Glyph="&#xEB9F;" FontSize="24" HorizontalAlignment="Center" VerticalAlignment="Center"
+                 Foreground="{ThemeResource TextFillColorTertiaryBrush}"
+                 Visibility="{x:Bind PlaceholderVisibility, Mode=OneWay}"/>
+       <Border HorizontalAlignment="Left" VerticalAlignment="Top" Margin="6" CornerRadius="3" Padding="5,1"
+               Background="#A8121418">
+        <TextBlock Text="{x:Bind DisplayNumber}" FontSize="11" FontFamily="Consolas" Foreground="#F2FFFFFF"/>
+       </Border>
+      </Grid>
+      <TextBlock Grid.Row="1" Text="{x:Bind Label}" FontSize="12" Margin="8,6,8,8"
+                 HorizontalAlignment="Center" TextAlignment="Center"
+                 TextTrimming="CharacterEllipsis" MaxLines="1"
+                 Foreground="{ThemeResource TextFillColorPrimaryBrush}"/>
+      <Border Grid.RowSpan="2" CornerRadius="6" BorderThickness="1"
+              BorderBrush="{ThemeResource OmniCardBorderBrush}" IsHitTestVisible="False"/>
+      <Border Grid.RowSpan="2" Margin="1.5" CornerRadius="4.5" BorderThickness="1"
+              BorderBrush="{ThemeResource ApplicationPageBackgroundThemeBrush}" Opacity="0.45"
+              Visibility="{x:Bind SelectedBadgeVisibility, Mode=OneWay}" IsHitTestVisible="False"/>
+      <Border Grid.RowSpan="2" CornerRadius="6" BorderThickness="1.5"
+              BorderBrush="{ThemeResource TextFillColorPrimaryBrush}"
+              Visibility="{x:Bind SelectedBadgeVisibility, Mode=OneWay}" IsHitTestVisible="False"/>
      </Grid>
-     <TextBlock Grid.Row="1" Text="{x:Bind Label}" FontSize="12" Margin="8,6,8,8"
-                HorizontalAlignment="Center" TextAlignment="Center"
-                TextTrimming="CharacterEllipsis" MaxLines="1"
-                Foreground="{ThemeResource TextFillColorPrimaryBrush}"/>
-     <Border Grid.RowSpan="2" CornerRadius="6" BorderThickness="1"
-             BorderBrush="{ThemeResource OmniCardBorderBrush}" IsHitTestVisible="False"/>
-     <Border Grid.RowSpan="2" CornerRadius="6" BorderThickness="2"
-             BorderBrush="{ThemeResource AccentFillColorDefaultBrush}"
-             Visibility="{x:Bind SelectedBadgeVisibility, Mode=OneWay}" IsHitTestVisible="False"/>
-    </Grid>
-   </Button>
-  </DataTemplate>
+    </Button>
+   </DataTemplate>
+  </ResourceDictionary>
  </UserControl.Resources>
 
  <Grid Background="Transparent">
@@ -92,14 +188,6 @@
   <Grid x:Name="TransitionBackdropLayer" Grid.RowSpan="3"
         Background="{ThemeResource ApplicationPageBackgroundThemeBrush}"
         IsHitTestVisible="False">
-   <Image x:Name="TransitionCenterImage" Stretch="Uniform"
-          HorizontalAlignment="Center" VerticalAlignment="Center"
-          RenderTransformOrigin="0.5,0.5"
-          Visibility="Collapsed">
-    <Image.RenderTransform>
-     <CompositeTransform x:Name="TransitionCenterTransform"/>
-    </Image.RenderTransform>
-   </Image>
   </Grid>
 
   <!-- 0. 独立弹窗模式专用标题栏行（内嵌主工作区时自动隐藏） -->
@@ -126,87 +214,107 @@
 
    <!-- 左区：单图 / 网格 分段切换 + 紧凑翻页页码 -->
    <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
-    <Border CornerRadius="6" Padding="3" Background="{ThemeResource OmniCardInnerSurfaceBrush}"
+    <Border x:Name="ModeSegmentHost" CornerRadius="6" Padding="3" Background="{ThemeResource OmniCardInnerSurfaceBrush}"
             BorderBrush="{ThemeResource OmniCardInnerBorderBrush}" BorderThickness="1">
-     <StackPanel Orientation="Horizontal" Spacing="2">
-      <Button x:Name="SingleModeBtn" Click="SingleMode_Click" Padding="9,4" MinWidth="0" CornerRadius="4"
-              BorderThickness="0" h:Localized.ToolTip="单图">
-       <StackPanel Orientation="Horizontal" Spacing="5">
-        <h:SemanticSingleViewIcon IconSize="14"/>
-        <TextBlock h:Localized.Text="单图" FontSize="12.5" FontWeight="SemiBold"/>
-       </StackPanel>
-      </Button>
-      <Button x:Name="GridModeBtn" Click="GridMode_Click" Padding="9,4" MinWidth="0" CornerRadius="4"
-              BorderThickness="0" h:Localized.ToolTip="网格">
-       <StackPanel Orientation="Horizontal" Spacing="5">
-        <h:SemanticGridViewIcon IconSize="14"/>
-        <TextBlock h:Localized.Text="网格" FontSize="12.5" FontWeight="SemiBold"/>
-       </StackPanel>
-      </Button>
-     </StackPanel>
+     <Grid>
+      <Border x:Name="ModeSegmentPill" CornerRadius="4" HorizontalAlignment="Left" VerticalAlignment="Stretch"
+              IsHitTestVisible="False"/>
+      <StackPanel x:Name="ModeSegmentButtons" Orientation="Horizontal" Spacing="2" SizeChanged="ModeSegmentButtons_SizeChanged">
+       <Button x:Name="SingleModeBtn" Click="SingleMode_Click" Padding="9,4" MinWidth="0" CornerRadius="4"
+               BorderThickness="0" Background="Transparent" UseSystemFocusVisuals="False" h:Localized.ToolTip="单图">
+        <StackPanel Orientation="Horizontal" Spacing="5">
+         <h:SemanticSingleViewIcon x:Name="SingleModeIcon" IconSize="14"/>
+         <TextBlock x:Name="SingleModeText" h:Localized.Text="单图" FontSize="12.5" FontWeight="SemiBold"/>
+        </StackPanel>
+       </Button>
+       <Button x:Name="GridModeBtn" Click="GridMode_Click" Padding="9,4" MinWidth="0" CornerRadius="4"
+               BorderThickness="0" Background="Transparent" UseSystemFocusVisuals="False" h:Localized.ToolTip="网格">
+        <StackPanel Orientation="Horizontal" Spacing="5">
+         <h:SemanticGridViewIcon x:Name="GridModeIcon" IconSize="14"/>
+         <TextBlock x:Name="GridModeText" h:Localized.Text="网格" FontSize="12.5" FontWeight="SemiBold"/>
+        </StackPanel>
+       </Button>
+      </StackPanel>
+     </Grid>
     </Border>
 
     <StackPanel x:Name="Paging" Orientation="Horizontal" Spacing="2" VerticalAlignment="Center">
      <Button x:Name="GalleryPrevious" Style="{StaticResource OmniSubtleIconButtonStyle}" Width="28" Height="28" Padding="0"
-             Click="Previous_Click" h:Localized.ToolTip="上一张">
+             UseSystemFocusVisuals="False" Click="Previous_Click" h:Localized.ToolTip="上一张">
       <h:SemanticChevronIcon Direction="Left" IconSize="13"/>
      </Button>
      <TextBlock x:Name="CounterText" VerticalAlignment="Center" FontFamily="Consolas" FontSize="12.5"
                 Margin="4,0" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
      <Button x:Name="GalleryNext" Style="{StaticResource OmniSubtleIconButtonStyle}" Width="28" Height="28" Padding="0"
-             Click="Next_Click" h:Localized.ToolTip="下一张">
+             UseSystemFocusVisuals="False" Click="Next_Click" h:Localized.ToolTip="下一张">
       <h:SemanticChevronIcon Direction="Right" IconSize="13"/>
      </Button>
     </StackPanel>
    </StackPanel>
 
-   <!-- 中区：缩放控制 + 旋转 / 水平镜像 / 背景切换（窄窗下自动缩放防挤压） -->
-   <Viewbox Grid.Column="1" StretchDirection="DownOnly" HorizontalAlignment="Center" VerticalAlignment="Center">
-    <StackPanel Orientation="Horizontal" Spacing="8">
-     <Border CornerRadius="6" Padding="3,2" Background="{ThemeResource OmniCardInnerSurfaceBrush}"
+   <!-- 中区：缩放控制（带预设菜单）+ 1:1 / 旋转 / 水平镜像 / 背景切换（1:1 原生尺寸，网格模式自动隐藏，窄窗自动收纳） -->
+   <Grid x:Name="MiddleToolsContainer" Grid.Column="1" HorizontalAlignment="Center" VerticalAlignment="Center">
+    <StackPanel x:Name="SingleTransformToolbar" Orientation="Horizontal" Spacing="8">
+     <Border x:Name="ZoomToolPill" CornerRadius="6" Padding="3,2" Background="{ThemeResource OmniCardInnerSurfaceBrush}"
              BorderBrush="{ThemeResource OmniCardInnerBorderBrush}" BorderThickness="1">
       <StackPanel Orientation="Horizontal" Spacing="2">
        <Button x:Name="GalleryZoomOut" Style="{StaticResource OmniSubtleIconButtonStyle}" Width="28" Height="28" Padding="0"
-               Click="ZoomOut_Click" h:Localized.ToolTip="缩小">
+               UseSystemFocusVisuals="False" Click="ZoomOut_Click" h:Localized.ToolTip="缩小">
         <h:SemanticZoomIcon IsZoomIn="False" IconSize="14"/>
        </Button>
-       <Button x:Name="ZoomButton" Style="{StaticResource OmniSubtleTextButtonStyle}" MinWidth="54" Height="28" Padding="6,0"
-               BorderThickness="0" Content="100%" FontFamily="Consolas" FontSize="12"
-               Click="Fit_Click" h:Localized.ToolTip="适应窗口"/>
+       <Button x:Name="ZoomButton" Style="{StaticResource OmniSubtleTextButtonStyle}" MinWidth="64" Height="28" Padding="7,0"
+               BorderThickness="0" FontFamily="Consolas" FontSize="12" UseSystemFocusVisuals="False"
+               h:Localized.ToolTip="适应窗口">
+        <StackPanel Orientation="Horizontal" Spacing="4">
+         <TextBlock x:Name="ZoomButtonLabel" Text="100%" FontFamily="Consolas" FontSize="12" VerticalAlignment="Center"/>
+         <FontIcon Glyph="&#xE70D;" FontSize="9" Opacity="0.72" VerticalAlignment="Center"/>
+        </StackPanel>
+        <Button.Flyout>
+         <MenuFlyout h:NativeShellHelper.FollowBackdrop="True" Placement="Bottom">
+          <MenuFlyoutItem Click="ZoomPresetFit_Click" h:Localized.Text="适应窗口"/>
+          <MenuFlyoutSeparator/>
+          <MenuFlyoutItem Tag="0.5" Text="50%" Click="ZoomPreset_Click"/>
+          <MenuFlyoutItem Tag="1.0" Text="100%" Click="ZoomPreset_Click"/>
+          <MenuFlyoutItem Tag="2.0" Text="200%" Click="ZoomPreset_Click"/>
+          <MenuFlyoutItem Tag="4.0" Text="400%" Click="ZoomPreset_Click"/>
+         </MenuFlyout>
+        </Button.Flyout>
+       </Button>
        <Button x:Name="GalleryZoomIn" Style="{StaticResource OmniSubtleIconButtonStyle}" Width="28" Height="28" Padding="0"
-               Click="ZoomIn_Click" h:Localized.ToolTip="放大">
+               UseSystemFocusVisuals="False" Click="ZoomIn_Click" h:Localized.ToolTip="放大">
         <h:SemanticZoomIcon IsZoomIn="True" IconSize="14"/>
        </Button>
       </StackPanel>
      </Border>
 
-     <Border CornerRadius="6" Padding="3,2" Background="{ThemeResource OmniCardInnerSurfaceBrush}"
+     <Border x:Name="TransformToolPill" CornerRadius="6" Padding="3,2" Background="{ThemeResource OmniCardInnerSurfaceBrush}"
              BorderBrush="{ThemeResource OmniCardInnerBorderBrush}" BorderThickness="1">
       <StackPanel Orientation="Horizontal" Spacing="2">
        <Button x:Name="ActualButton" Style="{StaticResource OmniSubtleTextButtonStyle}" MinWidth="36" Height="28" Padding="6,0"
-               BorderThickness="0" Content="1:1" FontFamily="Consolas" FontSize="12"
+               BorderThickness="0" Content="1:1" FontFamily="Consolas" FontSize="12" UseSystemFocusVisuals="False"
                Click="Actual_Click" h:Localized.ToolTip="原始大小"/>
        <Button x:Name="RotateBtn" Style="{StaticResource OmniSubtleIconButtonStyle}" Width="28" Height="28" Padding="0"
-               Click="Rotate_Click" h:Localized.ToolTip="顺时针旋转">
+               UseSystemFocusVisuals="False" Click="Rotate_Click" h:Localized.ToolTip="顺时针旋转">
         <h:SemanticRotateRightIcon IconSize="14"/>
        </Button>
        <ToggleButton x:Name="MirrorBtn" Width="28" Height="28" Padding="0" MinWidth="0" BorderThickness="0"
-                     CornerRadius="4" Background="Transparent" Checked="Mirror_Changed" Unchecked="Mirror_Changed" h:Localized.ToolTip="水平镜像">
+                     CornerRadius="4" Background="Transparent" UseSystemFocusVisuals="False"
+                     Checked="Mirror_Changed" Unchecked="Mirror_Changed" h:Localized.ToolTip="水平镜像">
         <h:SemanticFlipHorizontalIcon IconSize="14"/>
        </ToggleButton>
        <Button x:Name="BgModeBtn" Style="{StaticResource OmniSubtleIconButtonStyle}" Width="28" Height="28" Padding="0"
-               Click="BgMode_Click" h:Localized.ToolTip="切换画布背景">
+               UseSystemFocusVisuals="False" Click="BgMode_Click" h:Localized.ToolTip="切换画布背景">
         <h:SemanticCheckerboardIcon IconSize="14"/>
        </Button>
       </StackPanel>
      </Border>
     </StackPanel>
-   </Viewbox>
+   </Grid>
 
-   <!-- 右区：保存主按钮 + 复制 + 侧栏折叠 + 更多操作 + 窗口操作 -->
+   <!-- 右区：单色高对比保存主按钮 + 复制 + 侧栏折叠 + 更多操作 + 窗口操作 -->
    <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
-    <Button x:Name="SaveButton" Style="{StaticResource AccentButtonStyle}" CornerRadius="6"
-            Padding="12,5" Height="30" MinHeight="30" Click="Save_Click" h:Localized.ToolTip="保存原图">
+    <Button x:Name="SaveButton" Style="{StaticResource GalleryMonoPrimaryButtonStyle}"
+            Click="Save_Click" h:Localized.ToolTip="保存原图">
      <StackPanel Orientation="Horizontal" Spacing="5">
       <h:SemanticDownloadIcon IconSize="14"/>
       <TextBlock h:Localized.Text="保存" FontSize="12.5" FontWeight="SemiBold"/>
@@ -222,17 +330,22 @@
     </Button>
 
     <ToggleButton x:Name="SidebarToggleBtn" Width="32" Height="32" Padding="0" MinWidth="0"
-                  CornerRadius="5" BorderThickness="0" Background="Transparent"
+                  CornerRadius="5" BorderThickness="0" Background="Transparent" UseSystemFocusVisuals="False"
                   Checked="SidebarToggle_Changed" Unchecked="SidebarToggle_Changed" h:Localized.ToolTip="收起侧栏">
-     <h:SemanticSidebarIcon IconSize="15"/>
+     <h:SemanticSidebarIcon x:Name="SidebarIcon" IsOpen="True" IconSize="15"/>
     </ToggleButton>
 
-    <Button Style="{StaticResource OmniSubtleIconButtonStyle}" Width="32" Height="32" Padding="0" h:Localized.ToolTip="更多操作">
+    <Button Style="{StaticResource OmniSubtleIconButtonStyle}" Width="32" Height="32" Padding="0"
+            UseSystemFocusVisuals="False" h:Localized.ToolTip="更多操作">
      <Button.Content><h:SemanticMoreIcon IconSize="15"/></Button.Content>
      <Button.Flyout>
       <MenuFlyout h:NativeShellHelper.FollowBackdrop="True" Placement="Bottom">
        <MenuFlyoutItem x:Name="MenuSaveOriginal" Click="Save_Click" h:Localized.Text="保存原图"/>
-       <MenuFlyoutItem Click="ResetTransform_Click" h:Localized.Text="重置视图与旋转"/>
+       <MenuFlyoutItem x:Name="MenuResetTransform" Click="ResetTransform_Click" h:Localized.Text="重置视图与旋转"/>
+       <MenuFlyoutSeparator x:Name="MenuOverflowSeparator" Visibility="Collapsed"/>
+       <MenuFlyoutItem x:Name="MenuRotateRight" Click="Rotate_Click" h:Localized.Text="顺时针旋转" Visibility="Collapsed"/>
+       <ToggleMenuFlyoutItem x:Name="MenuToggleMirror" Click="MenuMirror_Click" h:Localized.Text="水平镜像" Visibility="Collapsed"/>
+       <MenuFlyoutItem x:Name="MenuCycleBgMode" Click="BgMode_Click" h:Localized.Text="切换画布背景" Visibility="Collapsed"/>
        <MenuFlyoutSeparator/>
        <MenuFlyoutItem Click="Locate_Click" h:Localized.Text="在电脑中定位文件"/>
        <MenuFlyoutItem Click="External_Click" h:Localized.Text="用系统默认看图程序打开"/>
@@ -241,18 +354,18 @@
     </Button>
 
     <ToggleButton x:Name="PinButton" Width="32" Height="32" Padding="0" MinWidth="0"
-                  CornerRadius="5" BorderThickness="0" Background="Transparent"
+                  CornerRadius="5" BorderThickness="0" Background="Transparent" UseSystemFocusVisuals="False"
                   Checked="Pin_Changed" Unchecked="Pin_Changed" h:Localized.ToolTip="窗口置顶">
-     <h:SemanticPinIcon IconSize="14"/>
+     <h:SemanticPinIcon x:Name="PinIcon" IconSize="14"/>
     </ToggleButton>
 
     <Button x:Name="PopoutButton" Style="{StaticResource OmniSubtleIconButtonStyle}" Width="32" Height="32" Padding="0"
-            Click="Popout_Click" h:Localized.ToolTip="弹出独立窗口">
+            UseSystemFocusVisuals="False" Click="Popout_Click" h:Localized.ToolTip="弹出独立窗口">
      <h:SemanticExportIcon IconSize="14"/>
     </Button>
 
     <Button x:Name="GalleryClose" Style="{StaticResource OmniSubtleIconButtonStyle}" Width="32" Height="32" Padding="0"
-            Click="Close_Click" h:Localized.ToolTip="关闭">
+            UseSystemFocusVisuals="False" Click="Close_Click" h:Localized.ToolTip="关闭">
      <h:SemanticInlineInputActionIcon HasInput="True" IconSize="14"/>
     </Button>
    </StackPanel>
@@ -268,64 +381,90 @@
    <!-- 2A. 左侧主视口：单图灯箱视图 + 网格概览视图 -->
    <Grid Grid.Column="0">
     <!-- 单图灯箱视图 -->
-    <Grid x:Name="SingleViewportGrid">
-     <Grid.RowDefinitions>
-      <RowDefinition Height="*"/>
-      <RowDefinition Height="Auto"/>
-     </Grid.RowDefinitions>
-
-     <Grid x:Name="CanvasRoot" Grid.Row="0" PointerMoved="Canvas_PointerMoved" PointerExited="Canvas_PointerExited">
-      <c:CanvasControl x:Name="Checkerboard" Draw="Checkerboard_Draw" IsHitTestVisible="False"/>
-      <ScrollViewer x:Name="Scroller" ZoomMode="Enabled" MinZoomFactor="0.1" MaxZoomFactor="10"
-                    HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto"
-                    HorizontalContentAlignment="Center" VerticalContentAlignment="Center"
-                    SizeChanged="Scroller_SizeChanged" ViewChanged="Scroller_ViewChanged"
-                    DoubleTapped="Scroller_DoubleTapped">
-       <Grid x:Name="PictureStage" Background="Transparent"
-             PointerPressed="Picture_Pressed" PointerMoved="Picture_Moved"
-             PointerReleased="Picture_Released" PointerCaptureLost="Picture_Released">
-        <Canvas x:Name="PictureCanvas">
-         <Image x:Name="Picture" Stretch="Uniform" RenderTransformOrigin="0.5,0.5">
-          <Image.RenderTransform>
-           <CompositeTransform x:Name="PictureTransform"/>
-          </Image.RenderTransform>
-         </Image>
-        </Canvas>
+     <Grid x:Name="SingleViewportGrid">
+      <Grid x:Name="CanvasRoot" PointerMoved="Canvas_PointerMoved" PointerExited="Canvas_PointerExited">
+       <c:CanvasControl x:Name="Checkerboard" Draw="Checkerboard_Draw" IsHitTestVisible="False"/>
+       <Border x:Name="CheckerboardFadeOverlay" IsHitTestVisible="False" Visibility="Collapsed"/>
+       <Grid x:Name="GalleryHeroStage">
+        <ScrollViewer x:Name="Scroller" ZoomMode="Enabled" MinZoomFactor="0.1" MaxZoomFactor="10"
+                      HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto"
+                      HorizontalContentAlignment="Center" VerticalContentAlignment="Center"
+                      SizeChanged="Scroller_SizeChanged" ViewChanged="Scroller_ViewChanged"
+                      DoubleTapped="Scroller_DoubleTapped">
+         <local:GalleryCursorStageGrid x:Name="PictureStage" Background="Transparent"
+                                       PointerEntered="PictureStage_PointerEntered"
+                                       PointerExited="PictureStage_PointerExited"
+                                       PointerPressed="Picture_Pressed" PointerMoved="Picture_Moved"
+                                       PointerReleased="Picture_Released" PointerCaptureLost="Picture_Released">
+          <Canvas x:Name="PictureCanvas">
+           <Image x:Name="Picture" Stretch="Uniform" RenderTransformOrigin="0.5,0.5">
+            <Image.RenderTransform>
+             <CompositeTransform x:Name="PictureTransform"/>
+            </Image.RenderTransform>
+           </Image>
+          </Canvas>
+         </local:GalleryCursorStageGrid>
+        </ScrollViewer>
+        <Image x:Name="TransitionCenterImage" Stretch="Uniform" Margin="10"
+               IsHitTestVisible="False" Visibility="Collapsed"/>
        </Grid>
-      </ScrollViewer>
-      <TextBlock x:Name="StatusText" HorizontalAlignment="Center" VerticalAlignment="Center"
-                 TextWrapping="Wrap" MaxWidth="420" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
-      <Button x:Name="LeftEdge" Width="36" Height="46" Padding="0" CornerRadius="6"
-              Background="{ThemeResource OmniCardSurfaceBrush}" BorderBrush="{ThemeResource OmniCardBorderBrush}" BorderThickness="1"
-              HorizontalAlignment="Left" VerticalAlignment="Center" Margin="14"
-              Click="Previous_Click" Visibility="Collapsed" h:Localized.ToolTip="上一张">
-       <h:SemanticChevronIcon Direction="Left" IconSize="16"/>
-      </Button>
-      <Button x:Name="RightEdge" Width="36" Height="46" Padding="0" CornerRadius="6"
-              Background="{ThemeResource OmniCardSurfaceBrush}" BorderBrush="{ThemeResource OmniCardBorderBrush}" BorderThickness="1"
-              HorizontalAlignment="Right" VerticalAlignment="Center" Margin="14"
-              Click="Next_Click" Visibility="Collapsed" h:Localized.ToolTip="下一张">
-       <h:SemanticChevronIcon Direction="Right" IconSize="16"/>
-      </Button>
-     </Grid>
+       <TextBlock x:Name="StatusText" HorizontalAlignment="Center" VerticalAlignment="Center"
+                  TextWrapping="Wrap" MaxWidth="420" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+       <!-- 底部 HUD 层：统一承载左下角微标签与底部提示胶囊，以便随底部胶片带升起平滑同步让位 -->
+       <Grid x:Name="BottomHudLayer" VerticalAlignment="Bottom" IsHitTestVisible="False">
+        <Border x:Name="CollapsedMetaBadge" HorizontalAlignment="Left" VerticalAlignment="Bottom"
+                Margin="14,0,0,14" Padding="9,4" CornerRadius="5" BorderThickness="1"
+                Background="{ThemeResource GalleryCanvasHudBg}" BorderBrush="{ThemeResource GalleryCanvasHudBorder}"
+                IsHitTestVisible="False" Visibility="Collapsed">
+         <TextBlock x:Name="CollapsedMetaText" FontFamily="Consolas" FontSize="11.5"
+                    Foreground="{ThemeResource GalleryCanvasHudFg}"/>
+        </Border>
+        <Border x:Name="BottomHudToast" HorizontalAlignment="Center" VerticalAlignment="Bottom"
+                Margin="0,0,0,18" Padding="12,5" CornerRadius="14" BorderThickness="1"
+                Background="{ThemeResource GalleryCanvasHudBg}" BorderBrush="{ThemeResource GalleryCanvasHudBorder}"
+                IsHitTestVisible="False" Visibility="Collapsed">
+         <TextBlock x:Name="BottomHudText" FontSize="12" FontWeight="SemiBold"
+                    Foreground="{ThemeResource GalleryCanvasHudFg}"/>
+        </Border>
+       </Grid>
+       <Button x:Name="LeftEdge" Width="36" Height="46" Padding="0" CornerRadius="6"
+               Background="{ThemeResource OmniCardSurfaceBrush}" BorderBrush="{ThemeResource OmniCardBorderBrush}" BorderThickness="1"
+               HorizontalAlignment="Left" VerticalAlignment="Center" Margin="14"
+               Click="Previous_Click" Visibility="Collapsed" h:Localized.ToolTip="上一张">
+        <h:SemanticChevronIcon Direction="Left" IconSize="16"/>
+       </Button>
+       <Button x:Name="RightEdge" Width="36" Height="46" Padding="0" CornerRadius="6"
+               Background="{ThemeResource OmniCardSurfaceBrush}" BorderBrush="{ThemeResource OmniCardBorderBrush}" BorderThickness="1"
+               HorizontalAlignment="Right" VerticalAlignment="Center" Margin="14"
+               Click="Next_Click" Visibility="Collapsed" h:Localized.ToolTip="下一张">
+        <h:SemanticChevronIcon Direction="Right" IconSize="16"/>
+       </Button>
+      </Grid>
 
-     <!-- 底部缩略图胶片带（多图或图集且侧边栏收起时显示，启用侧边栏时隐藏） -->
-     <Border x:Name="FilmstripHost" Grid.Row="1" Visibility="Collapsed"
-             Padding="12,8" BorderThickness="0,1,0,0"
-             BorderBrush="{ThemeResource OmniCardBorderBrush}"
-             Background="{ThemeResource OmniCardSurfaceBrush}">
-      <ScrollViewer x:Name="FilmstripScroller" HorizontalScrollMode="Enabled"
-                    HorizontalScrollBarVisibility="Auto" VerticalScrollMode="Disabled"
-                    VerticalScrollBarVisibility="Disabled" HorizontalAlignment="Center">
-       <ItemsRepeater x:Name="FilmstripRepeater" ItemTemplate="{StaticResource FilmstripItemTemplate}"
-                      ElementPrepared="ThumbRepeater_ElementPrepared">
-        <ItemsRepeater.Layout>
-         <StackLayout Orientation="Horizontal" Spacing="8"/>
-        </ItemsRepeater.Layout>
-       </ItemsRepeater>
-      </ScrollViewer>
-     </Border>
-    </Grid>
+      <!-- 底部缩略图胶片带（叠加停靠底边，内嵌 Auto 行约束高度，消除 Row 高度突变与全高拉伸） -->
+      <Border x:Name="FilmstripHost" VerticalAlignment="Bottom" MaxHeight="84" Visibility="Collapsed"
+              Padding="12,8" BorderThickness="0,1,0,0"
+              BorderBrush="{ThemeResource OmniCardBorderBrush}"
+              Background="{ThemeResource OmniCardSurfaceBrush}">
+       <Grid>
+        <Grid.RowDefinitions>
+         <RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
+        <ScrollViewer x:Name="FilmstripScroller" HorizontalScrollMode="Enabled"
+                      HorizontalScrollBarVisibility="Auto" VerticalScrollMode="Disabled"
+                      VerticalScrollBarVisibility="Disabled" HorizontalAlignment="Center"
+                      VerticalAlignment="Center">
+         <ItemsRepeater x:Name="FilmstripRepeater" VerticalAlignment="Top"
+                        ItemTemplate="{StaticResource FilmstripItemTemplate}"
+                        ElementPrepared="ThumbRepeater_ElementPrepared">
+          <ItemsRepeater.Layout>
+           <StackLayout Orientation="Horizontal" Spacing="8"/>
+          </ItemsRepeater.Layout>
+         </ItemsRepeater>
+        </ScrollViewer>
+       </Grid>
+      </Border>
+     </Grid>
 
     <!-- 图集网格概览视图（点击「网格」后展示） -->
     <Grid x:Name="GridOverviewHost" Visibility="Collapsed" Padding="18">
@@ -350,28 +489,29 @@
      <RowDefinition Height="*"/>
     </Grid.RowDefinitions>
 
-    <!-- 选项卡头部：图集 | 信息 -->
-    <Grid Grid.Row="0" BorderBrush="{ThemeResource OmniCardBorderBrush}" BorderThickness="0,0,0,1">
+    <!-- 选项卡头部：图集 | 信息（悬停柔亮 + 弹性滑动指示条） -->
+    <Grid x:Name="SidebarTabHeaderGrid" Grid.Row="0" BorderBrush="{ThemeResource OmniCardBorderBrush}" BorderThickness="0,0,0,1"
+          SizeChanged="SidebarTabHeader_SizeChanged">
      <Grid.ColumnDefinitions>
       <ColumnDefinition Width="*"/>
       <ColumnDefinition Width="*"/>
      </Grid.ColumnDefinitions>
+     <Border x:Name="GalleryTabHoverBg" Grid.Column="0" Margin="8,5" CornerRadius="5" IsHitTestVisible="False"/>
+     <Border x:Name="InfoTabHoverBg" Grid.Column="1" Margin="8,5" CornerRadius="5" IsHitTestVisible="False"/>
      <Button x:Name="GalleryTabBtn" Grid.Column="0" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"
-             Background="Transparent" BorderThickness="0" CornerRadius="0" Padding="0,10"
-             Click="GalleryTab_Click">
+             Background="Transparent" BorderThickness="0" CornerRadius="0" Padding="0,10" UseSystemFocusVisuals="False"
+             PointerEntered="GalleryTab_PointerEntered" PointerExited="GalleryTab_PointerExited" Click="GalleryTab_Click">
       <TextBlock x:Name="GalleryTabText" h:Localized.Text="图集" FontSize="13" FontWeight="SemiBold"/>
      </Button>
-     <Border x:Name="GalleryTabUnderline" Grid.Column="0" Height="2" VerticalAlignment="Bottom"
-             Margin="16,0" CornerRadius="1" Background="{ThemeResource AccentFillColorDefaultBrush}"/>
 
      <Button x:Name="InfoTabBtn" Grid.Column="1" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"
-             Background="Transparent" BorderThickness="0" CornerRadius="0" Padding="0,10"
-             Click="InfoTab_Click">
+             Background="Transparent" BorderThickness="0" CornerRadius="0" Padding="0,10" UseSystemFocusVisuals="False"
+             PointerEntered="InfoTab_PointerEntered" PointerExited="InfoTab_PointerExited" Click="InfoTab_Click">
       <TextBlock x:Name="InfoTabText" h:Localized.Text="信息" FontSize="13" FontWeight="SemiBold"/>
      </Button>
-     <Border x:Name="InfoTabUnderline" Grid.Column="1" Height="2" VerticalAlignment="Bottom"
-             Margin="16,0" CornerRadius="1" Background="{ThemeResource AccentFillColorDefaultBrush}"
-             Visibility="Collapsed"/>
+     <Border x:Name="SidebarTabIndicator" Grid.Column="0" Grid.ColumnSpan="2" Height="2.5" VerticalAlignment="Bottom"
+             HorizontalAlignment="Left" Margin="16,0,0,0" CornerRadius="1.25" IsHitTestVisible="False"
+             Background="{ThemeResource AccentFillColorDefaultBrush}"/>
     </Grid>
 
     <!-- 页签 1：图集双列网格 + 底部参数摘要条 -->
@@ -413,9 +553,8 @@
        </StackPanel>
       </Border>
 
-      <Border Style="{StaticResource OmniCardInnerBorderStyle}">
-       <TextBlock x:Name="MetadataText" FontSize="12.5" LineHeight="22" TextWrapping="Wrap"
-                  IsTextSelectionEnabled="True" Foreground="{ThemeResource TextFillColorPrimaryBrush}"/>
+      <Border Style="{StaticResource OmniCardInnerBorderStyle}" Padding="6">
+       <StackPanel x:Name="InfoMetadataRowsHost" Spacing="2"/>
       </Border>
 
       <StackPanel Spacing="8">

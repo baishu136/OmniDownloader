@@ -67,12 +67,15 @@ struct Angle {
         if(egl) FreeLibrary(egl);
     }
 };
+using FramePresented = void (__cdecl*)();
 struct Host {
+    FramePresented firstFrame = nullptr;
     HMODULE lib=GetModuleHandleW(L"libmpv-2.dll");
 #define MPV(name) decltype(&mpv_##name) name=reinterpret_cast<decltype(&mpv_##name)>(GetProcAddress(lib,"mpv_" #name))
     MPV(render_context_create);
     MPV(render_context_set_update_callback);
     MPV(render_context_update);
+    MPV(render_context_get_info);
     MPV(render_context_render);
     MPV(render_context_free);
 #undef MPV
@@ -175,6 +178,12 @@ struct Host {
                 if(dimsChanged || scaleChanged) {
                     applyMatrixScale(scaleX.load(std::memory_order_relaxed),scaleY.load(std::memory_order_relaxed));
                 }
+                // Resize, scale and redraw requests can present an empty buffer before playback.
+                mpv_render_frame_info info{};
+                bool newFrame = firstFrame && render_context_get_info &&
+                    render_context_get_info(renderer,{MPV_RENDER_PARAM_NEXT_FRAME_INFO,&info}) >= 0 &&
+                    (info.flags & MPV_RENDER_FRAME_INFO_PRESENT) &&
+                    !(info.flags & (MPV_RENDER_FRAME_INFO_REDRAW | MPV_RENDER_FRAME_INFO_REPEAT));
                 if(gpu) {
                     mpv_opengl_fbo fbo{0,w,h,0};
                     int flip=0;
@@ -192,6 +201,10 @@ struct Host {
                     immediate->UpdateSubresource(buffer.Get(),0,nullptr,pixels.data(),UINT(stride),0);
                 }
                 if(FAILED(chain->Present(1,0))) break;
+                if(newFrame) {
+                    firstFrame();
+                    firstFrame = nullptr;
+                }
             }
         } catch(...) { SetEvent(ready); }
         if(renderer) {
@@ -201,10 +214,11 @@ struct Host {
     }
 };
 }
-extern "C" __declspec(dllexport) Host* OmniCreateVideo(mpv_handle* mpv,int w,int h) noexcept {
+extern "C" __declspec(dllexport) Host* OmniCreateVideoWithSignal(mpv_handle* mpv,int w,int h,FramePresented presented) noexcept {
     try {
         auto host=std::make_unique<Host>();
         if(!host->setup(w,h)) return nullptr;
+        host->firstFrame=presented;
         host->thread=std::thread(&Host::run,host.get(),mpv,w,h);
         WaitForSingleObject(host->ready,INFINITE);
         return host->mode ? host.release() : nullptr;

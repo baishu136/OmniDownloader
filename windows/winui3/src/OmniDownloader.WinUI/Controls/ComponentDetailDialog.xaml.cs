@@ -1,3 +1,4 @@
+using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
@@ -14,11 +15,51 @@ namespace OmniDownloader.WinUI.Controls;
 public sealed partial class ComponentDetailDialog : ContentDialog
 {
     private static LocalizationService Loc => LocalizationService.Instance;
+    private DispatcherQueueTimer? _copyResetTimer;
+    private Button? _activeCopyBtn;
 
     public ComponentDetailDialog(ManagedComponentItem item)
     {
         InitializeComponent();
+        Loaded += Dialog_Loaded;
+        Closed += Dialog_Closed;
         Populate(item);
+    }
+
+    private void Dialog_Loaded(object sender, RoutedEventArgs e)
+    {
+        Loaded -= Dialog_Loaded;
+        if (!Motion.Enabled) return;
+        var idx = 0;
+        foreach (var child in DetailBlocksPanel.Children)
+        {
+            if (child is FrameworkElement block && block.Visibility == Visibility.Visible)
+            {
+                Motion.AnimateStaggeredItemEntrance(block, idx++, shiftY: 8f, durationMs: 220, stepDelayMs: 35);
+            }
+        }
+    }
+
+    private void Dialog_Closed(ContentDialog sender, ContentDialogClosedEventArgs args)
+    {
+        Loaded -= Dialog_Loaded;
+        Closed -= Dialog_Closed;
+        if (_copyResetTimer is { } timer)
+        {
+            timer.Stop();
+            timer.Tick -= CopyResetTimer_Tick;
+            _copyResetTimer = null;
+        }
+        _activeCopyBtn = null;
+    }
+
+    private void CopyResetTimer_Tick(DispatcherQueueTimer sender, object args)
+    {
+        sender.Stop();
+        if (_activeCopyBtn is { } btn)
+        {
+            btn.Content = Loc.T("复制");
+        }
     }
 
     private void Populate(ManagedComponentItem item)
@@ -100,6 +141,7 @@ public sealed partial class ComponentDetailDialog : ContentDialog
                 Padding = new Thickness(10, 2, 10, 2),
                 VerticalAlignment = VerticalAlignment.Center
             };
+            Motion.SetPressFeedback(copyBtn, true);
             copyBtn.Click += (_, _) =>
             {
                 if (!NativeShellHelper.TryCopyText(item.EntryPoint))
@@ -108,6 +150,17 @@ public sealed partial class ComponentDetailDialog : ContentDialog
                     return;
                 }
                 copyBtn.Content = Loc.T("已复制");
+                PanelTransitionHelper.PlayCompactMicroSpringBounce(copyBtn, 0.90f);
+                _activeCopyBtn = copyBtn;
+                if (_copyResetTimer is null)
+                {
+                    _copyResetTimer = DispatcherQueue.CreateTimer();
+                    _copyResetTimer.Interval = TimeSpan.FromMilliseconds(1600);
+                    _copyResetTimer.IsRepeating = false;
+                    _copyResetTimer.Tick += CopyResetTimer_Tick;
+                }
+                _copyResetTimer.Stop();
+                _copyResetTimer.Start();
             };
             Grid.SetColumn(copyBtn, 1);
             row.Children.Add(pathText);

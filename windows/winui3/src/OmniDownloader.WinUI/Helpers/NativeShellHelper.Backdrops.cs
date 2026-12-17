@@ -25,7 +25,7 @@ public static partial class NativeShellHelper
     private static readonly ConditionalWeakTable<FrameworkElement, Dictionary<string, OmniPopupBackdropBrush>> RootDialogBrushes = new();
 
     /// <summary>
-    /// 录屏防闪烁是否当前生效（用户开关开启且检测到 OBS 等录屏进程）。
+    /// 录屏防闪烁是否当前生效：检测到 OBS 等录屏进程时，磨砂自动切换为磨砂（玻璃）、玻璃回退云母。
     /// 仅影响运行时实际生效的材质，不回写 <c>LocalState.BackdropStyle</c>。
     /// </summary>
     internal static bool IsScreenCaptureGuardActive
@@ -34,8 +34,7 @@ public static partial class NativeShellHelper
         {
             try
             {
-                return Services.AppServices.Current.LocalState.Current.ScreenCaptureAntiFlicker
-                    && ScreenCaptureMonitor.IsCaptureProcessRunning;
+                return ScreenCaptureMonitor.IsCaptureProcessRunning;
             }
             catch
             {
@@ -110,14 +109,16 @@ public static partial class NativeShellHelper
             var dividerInk = dark ? (byte)255 : (byte)0;
             var dividerColor = Color.FromArgb(dark ? (byte)18 : (byte)16, dividerInk, dividerInk, dividerInk);
 
+            var localStyleKey = BackdropStyleLogic.NormalizeVisibleStyle(local.BackdropStyle);
             var kind = AppliedWindowBackdrops.TryGetValue(owner, out var state)
                 ? state.Kind
                 : BackdropStyleLogic.ResolveEffectiveKind(
-                    BackdropStyleLogic.NormalizeVisibleStyle(local.BackdropStyle),
+                    localStyleKey,
                     dark,
                     pureBlack,
                     IsMicaSupportedSafe(),
                     IsAcrylicSupportedSafe(),
+                    transparentSupported: localStyleKey is BackdropStyleLogic.AeroKey or BackdropStyleLogic.AcrylicKey ? GlassEnvironment.FallbackReason is null : null,
                     screenCaptureActive: IsScreenCaptureGuardActive);
 
             ArgbColor? wallpaperTint = null;
@@ -185,10 +186,130 @@ public static partial class NativeShellHelper
         }
 
         private void OnLoaded(object sender, RoutedEventArgs e) => SyncTemplateSurfaces();
-        private void OnOpened(ContentDialog sender, ContentDialogOpenedEventArgs args) => SyncTemplateSurfaces();
+        private void OnOpened(ContentDialog sender, ContentDialogOpenedEventArgs args)
+        {
+            SyncTemplateSurfaces();
+            PlayDialogOpenMotion();
+        }
+
+        private void PlayDialogOpenMotion()
+        {
+            try
+            {
+                var bgBorder = FindTemplateElement<Border>(_dialog, "BackgroundElement");
+                var smokeEl = FindSmokeLayerElement(bgBorder);
+
+                if (!Motion.Enabled || Motion.QualityLevel == MotionQualityLevel.Off)
+                {
+                    ResetDialogMotionVisuals(bgBorder, smokeEl);
+                    return;
+                }
+
+                if (bgBorder is not null)
+                {
+                    ElementCompositionPreview.SetIsTranslationEnabled(bgBorder, true);
+                    var v = ElementCompositionPreview.GetElementVisual(bgBorder);
+                    var c = v.Compositor;
+                    var w = bgBorder.ActualWidth > 0 ? (float)bgBorder.ActualWidth : 420f;
+                    var h = bgBorder.ActualHeight > 0 ? (float)bgBorder.ActualHeight : 280f;
+                    v.CenterPoint = new System.Numerics.Vector3(w * 0.5f, h * 0.5f, 0f);
+                    v.StopAnimation("Scale");
+                    v.StopAnimation("Translation");
+                    v.StopAnimation("Opacity");
+                    v.Scale = new System.Numerics.Vector3(0.965f, 0.965f, 1f);
+                    v.Properties.InsertVector3("Translation", new System.Numerics.Vector3(0f, 10f, 0f));
+                    v.Opacity = 0f;
+
+                    using var ease = c.CreateCubicBezierEasingFunction(new(0.16f, 1.0f), new(0.30f, 1.0f));
+                    var dur = TimeSpan.FromMilliseconds(240);
+                    using (var sc = c.CreateVector3KeyFrameAnimation())
+                    {
+                        sc.InsertExpressionKeyFrame(0f, "this.StartingValue");
+                        sc.InsertKeyFrame(1f, System.Numerics.Vector3.One, ease);
+                        sc.Duration = dur;
+                        sc.StopBehavior = Microsoft.UI.Composition.AnimationStopBehavior.SetToFinalValue;
+                        v.StartAnimation("Scale", sc);
+                    }
+                    using (var tr = c.CreateVector3KeyFrameAnimation())
+                    {
+                        tr.InsertExpressionKeyFrame(0f, "this.StartingValue");
+                        tr.InsertKeyFrame(1f, System.Numerics.Vector3.Zero, ease);
+                        tr.Duration = dur;
+                        tr.StopBehavior = Microsoft.UI.Composition.AnimationStopBehavior.SetToFinalValue;
+                        v.StartAnimation("Translation", tr);
+                    }
+                    using (var op = c.CreateScalarKeyFrameAnimation())
+                    {
+                        op.InsertExpressionKeyFrame(0f, "this.StartingValue");
+                        op.InsertKeyFrame(1f, 1f, ease);
+                        op.Duration = TimeSpan.FromMilliseconds(180);
+                        op.StopBehavior = Microsoft.UI.Composition.AnimationStopBehavior.SetToFinalValue;
+                        v.StartAnimation("Opacity", op);
+                    }
+                }
+
+                if (smokeEl is not null)
+                {
+                    var sv = ElementCompositionPreview.GetElementVisual(smokeEl);
+                    var sc = sv.Compositor;
+                    sv.StopAnimation("Opacity");
+                    sv.Opacity = 0f;
+                    using var smokeEase = sc.CreateCubicBezierEasingFunction(new(0.16f, 1.0f), new(0.30f, 1.0f));
+                    using var sop = sc.CreateScalarKeyFrameAnimation();
+                    sop.InsertExpressionKeyFrame(0f, "this.StartingValue");
+                    sop.InsertKeyFrame(1f, 1f, smokeEase);
+                    sop.Duration = TimeSpan.FromMilliseconds(200);
+                    sop.StopBehavior = Microsoft.UI.Composition.AnimationStopBehavior.SetToFinalValue;
+                    sv.StartAnimation("Opacity", sop);
+                }
+            }
+            catch { }
+        }
+
+        private FrameworkElement? FindSmokeLayerElement(Border? bgBorder)
+        {
+            // 仅对独立的 SmokeLayerBackground 做透明度淡入；绝不对包含 BackgroundElement 的 LayoutRoot 整树置 0 透明度，
+            // 避免动画被打断时弹窗主体与遮罩一并隐身但仍拦截全部输入造成假卡死。
+            if (FindTemplateElement<FrameworkElement>(_dialog, "SmokeLayerBackground") is { } smoke && !ReferenceEquals(smoke, bgBorder))
+            {
+                return smoke;
+            }
+            return null;
+        }
+
+        private static void ResetDialogMotionVisuals(Border? bgBorder, FrameworkElement? smokeEl)
+        {
+            if (bgBorder is not null)
+            {
+                try
+                {
+                    var v = ElementCompositionPreview.GetElementVisual(bgBorder);
+                    v.StopAnimation("Scale");
+                    v.StopAnimation("Translation");
+                    v.StopAnimation("Opacity");
+                    v.Scale = System.Numerics.Vector3.One;
+                    v.Properties.InsertVector3("Translation", System.Numerics.Vector3.Zero);
+                    v.Opacity = 1f;
+                }
+                catch { }
+            }
+            if (smokeEl is not null)
+            {
+                try
+                {
+                    var sv = ElementCompositionPreview.GetElementVisual(smokeEl);
+                    sv.StopAnimation("Opacity");
+                    sv.Opacity = 1f;
+                }
+                catch { }
+            }
+        }
 
         private void OnClosed(ContentDialog sender, ContentDialogClosedEventArgs args)
         {
+            var bgBorder = FindTemplateElement<Border>(_dialog, "BackgroundElement");
+            var smokeEl = FindSmokeLayerElement(bgBorder);
+            ResetDialogMotionVisuals(bgBorder, smokeEl);
             _dialog.Loaded -= OnLoaded;
             _dialog.Opened -= OnOpened;
             _dialog.Closed -= OnClosed;
@@ -293,6 +414,8 @@ public static partial class NativeShellHelper
                 {
                     return match;
                 }
+                // ContentDialog 模板壳层元件全部位于 ContentPresenter 之外，停止向业务内容子树深搜以免弹窗含大量列表项时反复全树遍历。
+                if (child is ContentPresenter) continue;
                 if (FindTemplateElement<T>(child, targetName) is { } nested) return nested;
             }
             return null;
@@ -362,12 +485,14 @@ public static partial class NativeShellHelper
             var owner = WindowMaterialPalette.Get(root);
             var dark = owner?.Dark ?? (root?.ActualTheme == ElementTheme.Dark);
             var local = Services.AppServices.Current.LocalState.Current;
+            var localStyleKey = BackdropStyleLogic.NormalizeVisibleStyle(local.BackdropStyle);
             var kind = owner?.Kind ?? BackdropStyleLogic.ResolveEffectiveKind(
-                BackdropStyleLogic.NormalizeVisibleStyle(local.BackdropStyle),
+                localStyleKey,
                 dark,
                 local.UsePureBlackDarkMode,
                 IsMicaSupportedSafe(),
                 IsAcrylicSupportedSafe(),
+                transparentSupported: localStyleKey is BackdropStyleLogic.AeroKey or BackdropStyleLogic.AcrylicKey ? GlassEnvironment.FallbackReason is null : null,
                 screenCaptureActive: IsScreenCaptureGuardActive);
 
             var targetType = _flyout is MenuFlyout ? typeof(MenuFlyoutPresenter) : typeof(FlyoutPresenter);
@@ -606,7 +731,7 @@ public static partial class NativeShellHelper
         var dark = ThemeAppearanceLogic.ResolveEffectiveDark(themePreference, IsOsDarkTheme(),
             root.IsLoaded && root.RequestedTheme == ElementTheme.Default, root.ActualTheme == ElementTheme.Dark);
         var kind = BackdropStyleLogic.ResolveEffectiveKind(style, dark, pureBlackDark, IsMicaSupportedSafe(), IsAcrylicSupportedSafe(),
-            transparentSupported: style == BackdropStyleLogic.AeroKey ? GlassEnvironment.FallbackReason is null : null,
+            transparentSupported: style is BackdropStyleLogic.AeroKey or BackdropStyleLogic.AcrylicKey ? GlassEnvironment.FallbackReason is null : null,
             screenCaptureActive: captureGuard);
         var unifiedSurface = Services.AppServices.Current.LocalState.Current.UnifiedBackdropSurface;
         var motionBlur = Motion.PreferenceEnabled;
@@ -626,7 +751,7 @@ public static partial class NativeShellHelper
             var latest=Services.AppServices.Current.LocalState.Current;
             ApplyThemeAndTitleBarColors(window,latest.Theme,latest.UsePureBlackDarkMode,latest.AccentColor,latest.BackdropStyle,enableBackdrop,navView);
         };
-        state.Request(style, visualKey, key, ResolveSurfaceColor(kind, dark, pureBlackDark), dark, style == BackdropStyleLogic.MonochromeHalftoneKey, animate =>
+        state.Request(style, kind, visualKey, key, ResolveSurfaceColor(kind, dark, pureBlackDark), dark, style == BackdropStyleLogic.MonochromeHalftoneKey, animate =>
             ApplyThemeAndTitleBarColorsCore(window, themePreference, pureBlackDark, accentColorHex, style, enableBackdrop, navView, animate));
     }
 
@@ -650,6 +775,8 @@ public static partial class NativeShellHelper
         private string? _requestedKey;
         private string? _appliedVisualKey;
         private string? _requestedVisualKey;
+        private EffectiveBackdropKind? _appliedKind;
+        private EffectiveBackdropKind _requestedKind;
         private bool? _appliedDark;
         private bool _requestedDark;
         private readonly BackdropTransitionGate _gate = new();
@@ -770,7 +897,7 @@ public static partial class NativeShellHelper
                 RefreshAction?.Invoke();
         }
 
-        public void Request(string style, string visualKey, string key, Color surface, bool dark, bool opaqueIncoming, Action<bool> apply)
+        public void Request(string style, EffectiveBackdropKind kind, string visualKey, string key, Color surface, bool dark, bool opaqueIncoming, Action<bool> apply)
         {
             if(_closed)return;
             UiHangWatchdog.Record("backdrop-request", style + ":" + key);
@@ -795,7 +922,7 @@ public static partial class NativeShellHelper
             // its current animation completion. Invalidating that completion
             // without rearming it would strand a bridge after a duplicate.
             if(_requestedKey!=key){_gate.Invalidate();_pending=null;}
-            _latestRequest=()=>RequestCore(visualKey,key,surface,dark,opaqueIncoming,animate=>
+            _latestRequest=()=>RequestCore(visualKey,key,kind,surface,dark,opaqueIncoming,animate=>
             {
                 WindowMaterialTrace.Mark(WinRT.Interop.WindowNative.GetWindowHandle(Window),"material-apply-begin",$"{version}:{style}");
                 apply(animate);
@@ -816,11 +943,12 @@ public static partial class NativeShellHelper
                 if(!_closed)latest?.Invoke();
             }))_requestQueued=false;
         }
-        private void RequestCore(string visualKey, string key, Color surface, bool dark, bool opaqueIncoming, Action<bool> apply)
+        private void RequestCore(string visualKey, string key, EffectiveBackdropKind kind, Color surface, bool dark, bool opaqueIncoming, Action<bool> apply)
         {
             if (_closed) return;
             _requestedDark = dark;
             _requestedVisualKey = visualKey;
+            _requestedKind = kind;
             // Native theme changes atomically update foreground and background.
             // Keep that behavior instead of fading old foreground over a new theme.
             var isMinimized = Window.AppWindow.Presenter is Microsoft.UI.Windowing.OverlappedPresenter { State: Microsoft.UI.Windowing.OverlappedPresenterState.Minimized };
@@ -839,6 +967,7 @@ public static partial class NativeShellHelper
             {
                 _pending = null; _gate.Invalidate(); ReleaseMask();
                 apply(false); _requestedKey = _appliedKey = key; _appliedVisualKey = visualKey; _appliedDark = dark;
+                _appliedKind = ResolveAppliedKind(kind);
                 return;
             }
             // 仅切换背景融合（UnifiedBackdropSurface）或主题强调色时不更换系统材质控制器，
@@ -847,6 +976,7 @@ public static partial class NativeShellHelper
             {
                 _pending = null; _gate.Invalidate();
                 apply(true); _requestedKey = _appliedKey = key; _appliedVisualKey = visualKey; _appliedDark = dark;
+                _appliedKind = ResolveAppliedKind(kind);
                 return;
             }
             if (opaqueIncoming)
@@ -855,6 +985,19 @@ public static partial class NativeShellHelper
                 // 这条路径不保留旧桌面图像或过渡遮罩。
                 _pending = null; _gate.Invalidate(); ReleaseMask();
                 apply(true); _requestedKey = _appliedKey = key; _appliedVisualKey = visualKey; _appliedDark = dark;
+                _appliedKind = ResolveAppliedKind(kind);
+                return;
+            }
+            if (_mask is not null && _appliedKey == key)
+            {
+                // 连点回到当前生效材质：取消尚未应用的目标，直接平滑撤回现有罩层。
+                _pending = null;
+                _gate.Request();
+                _requestedKey = key;
+                _requestedVisualKey = visualKey;
+                _requestedDark = dark;
+                _requestedKind = kind;
+                Animate(0, MotionProfile.BackdropSurface, ReleaseMask, naturalReveal: true);
                 return;
             }
             if (_mask is not null && _requestedKey == key)
@@ -863,35 +1006,63 @@ public static partial class NativeShellHelper
                 if (_pending is not null) _pending = apply;
                 return;
             }
+            // 磨砂与磨砂（玻璃）共用同一调色板与表层结构，原生合成后的观感几乎一致：
+            // 不创建任何过渡遮罩，直接在同一个 UI 帧内完成 SystemBackdrop 原子换场，
+            // 避免罩层或跨帧拆装造成背景明暗波动与闪烁。
+            if (BackdropTransitionPolicy.IsFrostedGlassPair(_appliedKind, kind))
+            {
+                _pending = null;
+                _gate.Invalidate();
+                ReleaseMask();
+                apply(false);
+                _requestedKey = _appliedKey = key;
+                _appliedVisualKey = visualKey;
+                _appliedDark = dark;
+                _appliedKind = ResolveAppliedKind(kind);
+                WindowMaterialTrace.Mark(WinRT.Interop.WindowNative.GetWindowHandle(Window), "glass-atomic-swap", $"{_appliedKind}:{key}");
+                return;
+            }
             var version = _gate.Request();
             _requestedKey = key; _pending = apply;
             _gate.AcquireMask(version);
+            var bridgeColor = OpaqueBridgeSurface(surface);
             if (_mask is null)
             {
                 _root = root;
                 _mask = new Border
                 {
-                    Background = new Microsoft.UI.Xaml.Media.SolidColorBrush(OpaqueBridgeSurface(surface)),
+                    Background = new Microsoft.UI.Xaml.Media.SolidColorBrush(bridgeColor),
                     IsHitTestVisible = false
                 };
                 Grid.SetRowSpan(_mask, Math.Max(1, root!.RowDefinitions.Count));
                 Grid.SetColumnSpan(_mask, Math.Max(1, root.ColumnDefinitions.Count));
                 root.Children.Insert(0, _mask);
                 _visual = ElementCompositionPreview.GetElementVisual(_mask); _visual.Opacity = 0;
-                WindowMaterialTrace.Mark(WinRT.Interop.WindowNative.GetWindowHandle(Window),"bridge-created");
+                WindowMaterialTrace.Mark(WinRT.Interop.WindowNative.GetWindowHandle(Window), "bridge-created");
             }
             else if (_mask.Background is Microsoft.UI.Xaml.Media.SolidColorBrush brush)
             {
                 // 连点切换时复用桥接层，只把底色插值到新目标，不重建任何图层。
-                Motion.AnimateColor(brush, OpaqueBridgeSurface(surface), true, MotionProfile.BackdropCover);
+                Motion.AnimateColor(brush, bridgeColor, true, MotionProfile.BackdropCover);
             }
-            // 先把底层背景完全盖住，再在不可见处拆装 SystemBackdrop；
+            // 先把底层背景盖住，再在遮蔽处拆装 SystemBackdrop；
             // 前景导航、页面与卡片始终位于遮罩之上，全程保持清晰。
             Animate(1f, MotionProfile.BackdropCover, () =>
             {
                 if (_visual is not null && _gate.IsCurrent(version)) _visual.Opacity = 1f;
                 _ = ApplyCoveredAsync(version);
             });
+        }
+
+        private EffectiveBackdropKind ResolveAppliedKind(EffectiveBackdropKind fallback)
+            => AppliedWindowBackdrops.TryGetValue(Window, out var state) ? state.Kind : fallback;
+
+        private void MarkApplied()
+        {
+            _appliedKey = _requestedKey;
+            _appliedVisualKey = _requestedVisualKey;
+            _appliedDark = _requestedDark;
+            _appliedKind = ResolveAppliedKind(_requestedKind);
         }
 
         private static Color OpaqueBridgeSurface(Color surface)
@@ -910,9 +1081,7 @@ public static partial class NativeShellHelper
                 apply?.Invoke(true);
                 if (apply is not null)
                 {
-                    _appliedKey = _requestedKey;
-                    _appliedVisualKey = _requestedVisualKey;
-                    _appliedDark = _requestedDark;
+                    MarkApplied();
                 }
                 if (!_gate.IsCurrent(version)) return;
                 // 两次 commit 确保 DWM 已经合成新的 Mica/Acrylic/Aero 目标后再揭幕。
@@ -1004,7 +1173,7 @@ public static partial class NativeShellHelper
             if (_closed) return;
             _gate.Invalidate();
             var pending = _pending; _pending = null;
-            try { pending?.Invoke(false); if (pending is not null) { _appliedKey = _requestedKey; _appliedVisualKey = _requestedVisualKey; _appliedDark = _requestedDark; } }
+            try { pending?.Invoke(false); if (pending is not null) { MarkApplied(); } }
             finally { ReleaseMask(); }
         }
 

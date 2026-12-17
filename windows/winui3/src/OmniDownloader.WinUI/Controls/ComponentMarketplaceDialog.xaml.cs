@@ -6,6 +6,7 @@ using Microsoft.UI.Composition;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Hosting;
+using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using OmniDownloader.WinUI.Core.Models;
 using OmniDownloader.WinUI.Core.Services;
@@ -91,6 +92,9 @@ public sealed partial class ComponentMarketplaceDialog : ContentDialog
     private int _loadVersion;
     private int _skeletonVersion;
     private bool _skeletonVisible;
+    private int _viewTransitionGen;
+    private int _searchGen;
+    private bool _closed;
     private string _selectedRepoId = "all";
     private string _selectedCategory = "all";
     private string _keyword = string.Empty;
@@ -106,13 +110,29 @@ public sealed partial class ComponentMarketplaceDialog : ContentDialog
         _registry = services.Components;
         InitializeComponent();
         Loaded += OnLoaded;
+        Closed += OnClosed;
+    }
+
+    private void OnClosed(ContentDialog sender, ContentDialogClosedEventArgs args)
+    {
+        _closed = true;
+        Loaded -= OnLoaded;
+        Closed -= OnClosed;
+        Interlocked.Increment(ref _skeletonVersion);
+        _viewTransitionGen++;
+        _searchGen++;
+        try { _loadCts?.Cancel(); } catch { }
+        try { _loadCts?.Dispose(); } catch { }
+        _loadCts = null;
     }
 
     private async void OnLoaded(object sender, RoutedEventArgs e)
     {
+        Loaded -= OnLoaded;
         BuildSkeleton();
         ShowSkeleton(true);
         await ReloadAsync(forceRefresh: false);
+        if (_closed) return;
         RebuildRepoTabs();
         UpdateEmptyHint();
         ShowSkeleton(false);
@@ -126,52 +146,77 @@ public sealed partial class ComponentMarketplaceDialog : ContentDialog
         SkeletonList.ItemsSource = placeholders;
     }
 
-    /// <summary>骨架屏显隐 + 真实卡片柔和交叉淡入（GPU Opacity，约 200ms）。</summary>
-    private async void ShowSkeleton(bool show)
+    /// <summary>骨架屏显隐 + 真实卡片非对称 GPU 交接（对称呼吸曲线 0.42/0/0.58/1.0 + ScopedBatch）。</summary>
+    private void ShowSkeleton(bool show)
     {
-        // 版本号防止「显示→隐藏→显示」快速切换时，过期的延时回调把骨架屏误关。
+        if (_closed) return;
         var version = Interlocked.Increment(ref _skeletonVersion);
         _skeletonVisible = show;
         try
         {
-            SkeletonLayer.Visibility = Visibility.Visible;
+            ElementCompositionPreview.SetIsTranslationEnabled(ListScroller, true);
             var skeleton = ElementCompositionPreview.GetElementVisual(SkeletonLayer);
             var list = ElementCompositionPreview.GetElementVisual(ListScroller);
             var compositor = skeleton.Compositor;
-            var duration = TimeSpan.FromMilliseconds(200);
-            skeleton.StopAnimation("Opacity");
-            list.StopAnimation("Opacity");
-            if (show)
+
+            if (!Motion.Enabled)
             {
-                skeleton.Opacity = 1;
-                list.Opacity = 0;
-                using var breathe = compositor.CreateScalarKeyFrameAnimation();
-                breathe.InsertKeyFrame(0f, 0.35f);
-                breathe.InsertKeyFrame(0.5f, 0.72f);
-                breathe.InsertKeyFrame(1f, 0.35f);
-                breathe.Duration = TimeSpan.FromMilliseconds(1400);
-                breathe.IterationBehavior = AnimationIterationBehavior.Forever;
-                skeleton.StartAnimation("Opacity", breathe);
+                skeleton.SafeStopAnimation("Opacity");
+                list.SafeStopAnimation("Opacity");
+                list.SafeStopAnimation("Translation");
+                list.Properties.InsertVector3("Translation", Vector3.Zero);
+                if (show)
+                {
+                    SkeletonLayer.Visibility = Visibility.Visible;
+                    skeleton.Opacity = 0.72f;
+                    list.Opacity = 0f;
+                }
+                else
+                {
+                    SkeletonLayer.Visibility = Visibility.Collapsed;
+                    skeleton.Opacity = 1f;
+                    list.Opacity = 1f;
+                }
                 return;
             }
 
-            using var fadeOut = compositor.CreateScalarKeyFrameAnimation();
-            fadeOut.InsertKeyFrame(0f, skeleton.Opacity);
-            fadeOut.InsertKeyFrame(1f, 0f);
-            fadeOut.Duration = duration;
-            fadeOut.StopBehavior = AnimationStopBehavior.SetToFinalValue;
-            skeleton.StartAnimation("Opacity", fadeOut);
-            using var fadeIn = compositor.CreateScalarKeyFrameAnimation();
-            fadeIn.InsertKeyFrame(0f, 0f);
-            fadeIn.InsertKeyFrame(1f, 1f);
-            fadeIn.Duration = duration;
-            fadeIn.StopBehavior = AnimationStopBehavior.SetToFinalValue;
-            list.StartAnimation("Opacity", fadeIn);
-            await Task.Delay(210);
-            if (version == Volatile.Read(ref _skeletonVersion) && !_skeletonVisible)
+            if (show)
             {
-                SkeletonLayer.Visibility = Visibility.Collapsed;
+                SkeletonLayer.Visibility = Visibility.Visible;
+                skeleton.StopAnimation("Opacity");
+                using var breathEase = Motion.CreateBezierEase(compositor, new MotionBezier(0.42f, 0f, 0.58f, 1.0f));
+                using var breathe = compositor.CreateScalarKeyFrameAnimation();
+                breathe.InsertKeyFrame(0f, 0.35f);
+                breathe.InsertKeyFrame(0.5f, 0.72f, breathEase);
+                breathe.InsertKeyFrame(1f, 0.35f, breathEase);
+                breathe.Duration = TimeSpan.FromMilliseconds(1400);
+                breathe.IterationBehavior = AnimationIterationBehavior.Forever;
+                skeleton.StartAnimation("Opacity", breathe);
+
+                CompositionVectorHelper.AnimateScalar(list, "Opacity", 0f, Motion.ScaledDuration(120), MotionProfile.FadeOutCurve);
+                return;
             }
+
+            ElementCompositionPreview.SetIsTranslationEnabled(ListScroller, true);
+            if (list.Opacity < 0.05f)
+            {
+                list.Properties.InsertVector3("Translation", new Vector3(0f, 6f, 0f));
+            }
+
+            var batch = compositor.CreateScopedBatch(CompositionBatchTypes.Animation);
+            batch.Completed += (_, _) =>
+            {
+                batch.Dispose();
+                if (_closed || version != Volatile.Read(ref _skeletonVersion) || _skeletonVisible) return;
+                SkeletonLayer.Visibility = Visibility.Collapsed;
+                skeleton.StopAnimation("Opacity");
+                skeleton.Opacity = 1f;
+            };
+
+            CompositionVectorHelper.AnimateScalar(skeleton, "Opacity", 0f, Motion.ScaledDuration(140), MotionProfile.FadeOutCurve);
+            CompositionVectorHelper.AnimateScalar(list, "Opacity", 1f, Motion.ScaledDuration(220), MotionProfile.EnterCurve, delayMs: Motion.ScaledDuration(30));
+            CompositionVectorHelper.AnimateVector3(list, "Translation", Vector3.Zero, Motion.ScaledDuration(240), MotionProfile.EnterCurve, delayMs: Motion.ScaledDuration(30));
+            batch.End();
         }
         catch { SkeletonLayer.Visibility = show ? Visibility.Visible : Visibility.Collapsed; }
     }
@@ -325,45 +370,41 @@ public sealed partial class ComponentMarketplaceDialog : ContentDialog
         ShowSkeleton(false);
     }
 
-    private async void SearchToggleBtn_Click(object sender, RoutedEventArgs e)
+    private void SearchToggleBtn_Click(object sender, RoutedEventArgs e)
+        => SetSearchExpanded(!_searchExpanded);
+
+    private void SetSearchExpanded(bool expand)
     {
-        _searchExpanded = !_searchExpanded;
-        try
-        {
-            var visual = ElementCompositionPreview.GetElementVisual(SearchBox);
-            var compositor = visual.Compositor;
-            SearchBox.MinWidth = _searchExpanded ? 220 : 0;
-            SearchBox.IsHitTestVisible = _searchExpanded;
-            SearchBox.Width = _searchExpanded ? 220 : 0;
-            using var opacity = compositor.CreateScalarKeyFrameAnimation();
-            opacity.InsertKeyFrame(0f, _searchExpanded ? 0f : 1f);
-            opacity.InsertKeyFrame(1f, _searchExpanded ? 1f : 0f);
-            opacity.Duration = TimeSpan.FromMilliseconds(200);
-            opacity.StopBehavior = AnimationStopBehavior.SetToFinalValue;
-            visual.StartAnimation("Opacity", opacity);
-            await Task.Delay(210);
-            if (!_searchExpanded)
+        if (_closed) return;
+        _searchExpanded = expand;
+        var gen = ++_searchGen;
+        PanelTransitionHelper.SetEdgeClipVisible(
+            SearchBox,
+            expand,
+            edge: EdgeAnchor.Right,
+            cornerRadius: 6f,
+            slideDistance: 12f,
+            openMs: 220,
+            closeMs: 170,
+            onCollapsed: () =>
             {
+                if (_closed || gen != _searchGen || _searchExpanded) return;
                 SearchBox.Text = string.Empty;
-                SearchBox.Opacity = 0;
-            }
-            else
-            {
-                SearchBox.Opacity = 1;
-                SearchBox.Focus(FocusState.Programmatic);
-            }
+            });
+        if (expand)
+        {
+            SearchBox.Focus(FocusState.Programmatic);
         }
-        catch { }
     }
 
     private void SearchBox_LostFocus(object sender, RoutedEventArgs e)
     {
         if (!string.IsNullOrWhiteSpace(SearchBox.Text) || !_searchExpanded) return;
-        _searchExpanded = false;
-        SearchBox.Width = 0;
-        SearchBox.MinWidth = 0;
-        SearchBox.IsHitTestVisible = false;
-        SearchBox.Opacity = 0;
+        if (SearchBox.XamlRoot is { } root && ReferenceEquals(FocusManager.GetFocusedElement(root), SearchToggleBtn))
+        {
+            return;
+        }
+        SetSearchExpanded(false);
     }
 
     private void CategoryBtn_Click(object sender, RoutedEventArgs e)
@@ -440,7 +481,7 @@ public sealed partial class ComponentMarketplaceDialog : ContentDialog
             // 第三方仓库：内联确认，不再嵌套第二个 ContentDialog
             _pendingInstall = vm;
             ConfirmText.Text = _services.Loc.T("该组件来自第三方仓库「%s」，安装包将强制校验 SHA-256，确认获取？", vm.Entry.RepoName);
-            ConfirmBar.Visibility = Visibility.Visible;
+            PanelTransitionHelper.SetEdgeClipVisible(ConfirmBar, true, edge: EdgeAnchor.Top, cornerRadius: 6f, slideDistance: 8f);
             return;
         }
         _ = InstallAsync(vm);
@@ -448,15 +489,56 @@ public sealed partial class ComponentMarketplaceDialog : ContentDialog
 
     private void ConfirmInstall_Click(object sender, RoutedEventArgs e)
     {
-        ConfirmBar.Visibility = Visibility.Collapsed;
+        PanelTransitionHelper.SetEdgeClipVisible(ConfirmBar, false, edge: EdgeAnchor.Top, cornerRadius: 6f, slideDistance: 8f);
         if (_pendingInstall is { } vm) _ = InstallAsync(vm);
         _pendingInstall = null;
     }
 
     private void CancelInstall_Click(object sender, RoutedEventArgs e)
     {
-        ConfirmBar.Visibility = Visibility.Collapsed;
+        PanelTransitionHelper.SetEdgeClipVisible(ConfirmBar, false, edge: EdgeAnchor.Top, cornerRadius: 6f, slideDistance: 8f);
         _pendingInstall = null;
+    }
+
+    private void ItemCard_PointerEntered(object sender, PointerRoutedEventArgs e)
+    {
+        if (sender is Grid card && card.Children.Count >= 2 && card.Children[1] is FrameworkElement overlay)
+        {
+            PanelTransitionHelper.SetOverlayFade(overlay, true);
+        }
+    }
+
+    private void ItemCard_PointerExited(object sender, PointerRoutedEventArgs e)
+    {
+        if (sender is not Grid card) return;
+        if (card.Children.Count >= 2 && card.Children[1] is FrameworkElement overlay)
+        {
+            PanelTransitionHelper.SetOverlayFade(overlay, false);
+        }
+        PanelTransitionHelper.AnimateContainerPress(card, false, 0.988f);
+    }
+
+    private void ItemCard_PointerPressed(object sender, PointerRoutedEventArgs e)
+    {
+        if (sender is not Grid card || IsInteractiveSource(e.OriginalSource as DependencyObject)) return;
+        PanelTransitionHelper.AnimateContainerPress(card, true, 0.988f);
+    }
+
+    private void ItemCard_PointerReleased(object sender, PointerRoutedEventArgs e)
+    {
+        if (sender is Grid card) PanelTransitionHelper.AnimateContainerPress(card, false, 0.988f);
+    }
+
+    private void ItemCard_PointerCanceled(object sender, PointerRoutedEventArgs e)
+    {
+        if (sender is Grid card)
+        {
+            if (card.Children.Count >= 2 && card.Children[1] is FrameworkElement overlay)
+            {
+                PanelTransitionHelper.SetOverlayFade(overlay, false);
+            }
+            PanelTransitionHelper.AnimateContainerPress(card, false, 0.988f);
+        }
     }
 
     // ---------------- 详情视图 ----------------
@@ -483,7 +565,7 @@ public sealed partial class ComponentMarketplaceDialog : ContentDialog
     private async Task ShowDetailAsync(MarketplaceItemVm vm)
     {
         _detailVm = vm;
-        DetailConfirmBar.Visibility = Visibility.Collapsed;
+        PanelTransitionHelper.SetEdgeClipVisible(DetailConfirmBar, false, immediate: true);
 
         DetailIcon.Glyph = vm.Glyph;
         DetailName.Text = vm.Name;
@@ -502,6 +584,21 @@ public sealed partial class ComponentMarketplaceDialog : ContentDialog
 
         RefreshDetailAction(vm);
         await SwitchViewAsync(MarketView.Detail);
+        if (Motion.Enabled)
+        {
+            var idx = 0;
+            foreach (var child in DetailBlocksPanel.Children)
+            {
+                if (child is FrameworkElement block && block.Visibility == Visibility.Visible)
+                {
+                    if (idx > 0)
+                    {
+                        Motion.AnimateStaggeredItemEntrance(block, idx - 1, shiftY: 8f, durationMs: 220, stepDelayMs: 35);
+                    }
+                    idx++;
+                }
+            }
+        }
     }
 
     private void BuildDetailMeta(MarketplaceItemVm vm)
@@ -636,7 +733,7 @@ public sealed partial class ComponentMarketplaceDialog : ContentDialog
         {
             _pendingInstall = vm;
             DetailConfirmText.Text = _services.Loc.T("该组件来自第三方仓库「%s」，安装包将强制校验 SHA-256，确认获取？", vm.Entry.RepoName);
-            DetailConfirmBar.Visibility = Visibility.Visible;
+            PanelTransitionHelper.SetEdgeClipVisible(DetailConfirmBar, true, edge: EdgeAnchor.Bottom, cornerRadius: 6f, slideDistance: 8f);
             return;
         }
         _ = InstallAsync(vm);
@@ -644,14 +741,14 @@ public sealed partial class ComponentMarketplaceDialog : ContentDialog
 
     private void ConfirmDetailInstall_Click(object sender, RoutedEventArgs e)
     {
-        DetailConfirmBar.Visibility = Visibility.Collapsed;
+        PanelTransitionHelper.SetEdgeClipVisible(DetailConfirmBar, false, edge: EdgeAnchor.Bottom, cornerRadius: 6f, slideDistance: 8f);
         if (_pendingInstall is { } vm) _ = InstallAsync(vm);
         _pendingInstall = null;
     }
 
     private void CancelDetailInstall_Click(object sender, RoutedEventArgs e)
     {
-        DetailConfirmBar.Visibility = Visibility.Collapsed;
+        PanelTransitionHelper.SetEdgeClipVisible(DetailConfirmBar, false, edge: EdgeAnchor.Bottom, cornerRadius: 6f, slideDistance: 8f);
         _pendingInstall = null;
     }
 
@@ -715,7 +812,7 @@ public sealed partial class ComponentMarketplaceDialog : ContentDialog
             vm.RefreshState();
             if (ReferenceEquals(_detailVm, vm))
             {
-                DetailConfirmBar.Visibility = Visibility.Collapsed;
+                PanelTransitionHelper.SetEdgeClipVisible(DetailConfirmBar, false, edge: EdgeAnchor.Bottom, cornerRadius: 6f, slideDistance: 8f);
                 RefreshDetailAction(vm);
             }
         }
@@ -731,9 +828,9 @@ public sealed partial class ComponentMarketplaceDialog : ContentDialog
 
     private async void BackToBrowse_Click(object sender, RoutedEventArgs e)
     {
-        await SwitchViewAsync(MarketView.Browse);
         RebuildRepoTabs();
         ApplyFilter();
+        await SwitchViewAsync(MarketView.Browse);
     }
 
     private enum MarketView
@@ -746,10 +843,10 @@ public sealed partial class ComponentMarketplaceDialog : ContentDialog
     private MarketView _currentView = MarketView.Browse;
     private MarketplaceItemVm? _detailVm;
 
-    /// <summary>子视图之间用全 GPU 的透明度 + 轻微横向位移过渡（约 200ms），方向跟随视图顺序。</summary>
-    private async Task SwitchViewAsync(MarketView target)
+    /// <summary>子视图之间用非对称 GPU 交接与 _viewTransitionGen 代次锁防连点闪现。</summary>
+    private Task SwitchViewAsync(MarketView target)
     {
-        if (_currentView == target) return;
+        if (_closed || _currentView == target) return Task.CompletedTask;
         var forward = (int)target > (int)_currentView;
         var incoming = target switch
         {
@@ -757,50 +854,18 @@ public sealed partial class ComponentMarketplaceDialog : ContentDialog
             MarketView.Detail => DetailView,
             _ => BrowseView
         };
-        var outgoing = _currentView switch
-        {
-            MarketView.Manage => ManageView,
-            MarketView.Detail => DetailView,
-            _ => BrowseView
-        };
         _currentView = target;
-        incoming.Visibility = Visibility.Visible;
-        incoming.Opacity = 1;
-
-        var inVisual = ElementCompositionPreview.GetElementVisual(incoming);
-        var outVisual = ElementCompositionPreview.GetElementVisual(outgoing);
-        ElementCompositionPreview.SetIsTranslationEnabled(incoming, true);
-        ElementCompositionPreview.SetIsTranslationEnabled(outgoing, true);
-
-        var compositor = inVisual.Compositor;
-        var ease = compositor.CreateCubicBezierEasingFunction(new Vector2(0.1f, 0.9f), new Vector2(0.2f, 1f));
-        var duration = TimeSpan.FromMilliseconds(200);
-
-        Animate(inVisual, forward ? 14f : -14f, 0f, 0f, 1f);
-        Animate(outVisual, 0f, forward ? -14f : 14f, 1f, 0f);
-        await Task.Delay(210);
-        outgoing.Visibility = Visibility.Collapsed;
-        outgoing.Opacity = 1;
-
-        void Animate(Visual visual, float fromX, float toX, float fromOpacity, float toOpacity)
-        {
-            visual.StopAnimation("Translation");
-            visual.StopAnimation("Opacity");
-            visual.Properties.InsertVector3("Translation", new Vector3(fromX, 0, 0));
-            visual.Opacity = fromOpacity;
-            using var translation = compositor.CreateVector3KeyFrameAnimation();
-            translation.InsertKeyFrame(0f, new Vector3(fromX, 0, 0));
-            translation.InsertKeyFrame(1f, new Vector3(toX, 0, 0), ease);
-            translation.Duration = duration;
-            translation.StopBehavior = AnimationStopBehavior.SetToFinalValue;
-            visual.StartAnimation("Translation", translation);
-            using var opacity = compositor.CreateScalarKeyFrameAnimation();
-            opacity.InsertKeyFrame(0f, fromOpacity);
-            opacity.InsertKeyFrame(1f, toOpacity, ease);
-            opacity.Duration = duration;
-            opacity.StopBehavior = AnimationStopBehavior.SetToFinalValue;
-            visual.StartAnimation("Opacity", opacity);
-        }
+        var gen = ++_viewTransitionGen;
+        PanelTransitionHelper.SwapViewsDirectional(
+            gen,
+            () => _viewTransitionGen,
+            incoming,
+            new FrameworkElement[] { BrowseView, ManageView, DetailView },
+            forward,
+            shiftX: 16f,
+            outMs: 135,
+            inMs: 230);
+        return Task.CompletedTask;
     }
 
     private void RebuildRepoList()

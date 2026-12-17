@@ -49,20 +49,10 @@ public static class MediaWindowCoordinator
         {
             var kind = OmniDomainLogic.ResolveMediaViewKind(task);
             var hasLocalFile = !string.IsNullOrWhiteSpace(task.LocalFilePath) && File.Exists(task.LocalFilePath);
-            var videoFirstFrameTask = kind == MediaViewKind.Video && hasLocalFile
-                ? TryResolveVideoFirstFrameAsync(task.LocalFilePath!)
-                : null;
             var zipEntriesTask = kind == MediaViewKind.ImageArchive && hasLocalFile
                 ? Task.Run(() => OmniDomainLogic.ListZipImageEntries(task.LocalFilePath!))
                 : null;
             var transitionOrigin = CaptureTransitionOrigin(services, sourceCard, sourcePreviewImage);
-            if (transitionOrigin is not null && videoFirstFrameTask is not null &&
-                videoFirstFrameTask.IsCompletedSuccessfully &&
-                videoFirstFrameTask.Result is { } cachedFirstFrame)
-            {
-                transitionOrigin = transitionOrigin.WithPreviewImage(cachedFirstFrame);
-            }
-
             if (kind == MediaViewKind.ImageArchive)
             {
                 await OpenImageZipTaskAsync(services, task, notify, transitionOrigin, zipEntriesTask);
@@ -174,38 +164,6 @@ public static class MediaWindowCoordinator
         return WorkspaceTransitionOrigin.TryCapture(sourceCard, hostArea, previewImage);
     }
 
-    private static readonly Dictionary<string, Microsoft.UI.Xaml.Media.Imaging.BitmapImage> s_videoFirstFrameCache = new(StringComparer.OrdinalIgnoreCase);
-
-    internal static async Task<ImageSource?> TryResolveVideoFirstFrameAsync(string path)
-    {
-        if (s_videoFirstFrameCache.TryGetValue(path, out var cached))
-        {
-            return cached;
-        }
-        try
-        {
-            var file = await Windows.Storage.StorageFile.GetFileFromPathAsync(path);
-            using var thumb = await file.GetThumbnailAsync(
-                Windows.Storage.FileProperties.ThumbnailMode.SingleItem,
-                640,
-                Windows.Storage.FileProperties.ThumbnailOptions.UseCurrentScale);
-            if (thumb is null || thumb.Size == 0) return null;
-
-            var bmp = new Microsoft.UI.Xaml.Media.Imaging.BitmapImage();
-            await bmp.SetSourceAsync(thumb);
-            if (s_videoFirstFrameCache.Count >= 16)
-            {
-                s_videoFirstFrameCache.Clear();
-            }
-            s_videoFirstFrameCache[path] = bmp;
-            return bmp;
-        }
-        catch
-        {
-            return null;
-        }
-    }
-
     private static Image? FindLoadedThumbnailImage(DependencyObject? root, int maxDepth = 24)
     {
         if (root is null || maxDepth <= 0) return null;
@@ -256,8 +214,17 @@ public static class MediaWindowCoordinator
                 border.ActualHeight >= 16 &&
                 border.ActualWidth <= sourceCard.ActualWidth * 0.72)
             {
-                target = border;
-                corner = border.CornerRadius;
+                // 使用图片视口的实际尺寸，保留卡片原有的描边，避免落位时跳动一圈像素。
+                if (border.Child is Grid { IsLoaded: true, ActualWidth: >= 12, ActualHeight: >= 12 } viewport)
+                {
+                    target = viewport;
+                    corner = new CornerRadius(Math.Max(0, border.CornerRadius.TopLeft - border.BorderThickness.Left));
+                }
+                else
+                {
+                    target = border;
+                    corner = border.CornerRadius;
+                }
                 break;
             }
             cursor = VisualTreeHelper.GetParent(cursor);

@@ -29,7 +29,7 @@
                 Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                 TextWrapping="WrapWholeWords" />
 
-            <ScrollViewer MaxHeight="138" VerticalScrollBarVisibility="Auto">
+            <ScrollViewer MaxHeight="138" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
                 <ItemsControl x:Name="FeaturedPlatformsControl">
                     <ItemsControl.ItemsPanel>
                         <ItemsPanelTemplate>
@@ -53,9 +53,8 @@
                     </ItemsControl.ItemTemplate>
                 </ItemsControl>
             </ScrollViewer>
+            <Border Height="1" Margin="0,4,0,0" Background="{ThemeResource DividerStrokeColorDefaultBrush}" />
         </StackPanel>
-
-        <Border Height="1" Background="{ThemeResource DividerStrokeColorDefaultBrush}" />
 
         <StackPanel Spacing="6">
             <TextBlock locui:Localized.Text="yt-dlp 完整解析器引擎" Style="{StaticResource BodyStrongTextBlockStyle}" />
@@ -67,7 +66,7 @@
 
             <Grid Height="210">
                 <ProgressRing x:Name="LoadingRing" IsActive="True" HorizontalAlignment="Center" VerticalAlignment="Center" />
-                <ListView x:Name="ExtractorsListView" SelectionMode="None" />
+                <ListView x:Name="ExtractorsListView" SelectionMode="None" Visibility="Collapsed" />
             </Grid>
         </StackPanel>
     </StackPanel>

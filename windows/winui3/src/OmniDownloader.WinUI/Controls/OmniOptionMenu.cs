@@ -51,6 +51,8 @@ internal sealed class OmniOptionMenu : ILivingMotionParticipant
     private StackPanel? _itemsHost;
     private FrameworkElement? _anchor;
     private XamlRoot? _xamlRoot;
+    private UIElement? _outsideInputRoot;
+    private PointerEventHandler? _outsidePointerHandler;
 
     private CompositionPropertySet? _propSet;
     private CompositionRoundedRectangleGeometry? _clipGeo;
@@ -146,6 +148,7 @@ internal sealed class OmniOptionMenu : ILivingMotionParticipant
         WindowMaterialPalette.ApplyPopupSurface(_panel, anchor);
 
         Motion.RegisterLivingParticipant(this);
+        HookOutsidePointerDismiss();
         StartOpenReveal();
 
         // 首项自动接收键盘焦点，保证键盘无障碍可用
@@ -195,23 +198,27 @@ internal sealed class OmniOptionMenu : ILivingMotionParticipant
             ZoomMode = ZoomMode.Disabled
         };
 
+        var borderBrush = GlassEnvironment.HighContrast
+            ? new SolidColorBrush(GlassEnvironment.Foreground)
+            : (WindowMaterialPalette.ResolveThemeBrush(anchor, "OmniCardBorderBrush")
+                ?? new SolidColorBrush(isDark ? Color.FromArgb(24, 255, 255, 255) : Color.FromArgb(20, 0, 0, 0)));
+
         _panel = new Border
         {
             Background = WindowMaterialPalette.ResolveThemeBrush(anchor, "ComboBoxDropDownBackground")
                 ?? new SolidColorBrush(WindowMaterialPalette.ToUiColor(MaterialPaletteSpec.Resolve(EffectiveBackdropKind.Solid, isDark, false).PopupSurface)),
-            BorderBrush = GlassEnvironment.HighContrast ? new SolidColorBrush(GlassEnvironment.Foreground) : null,
-            BorderThickness = new Thickness(GlassEnvironment.HighContrast ? 1 : 0),
+            BorderBrush = borderBrush,
+            BorderThickness = new Thickness(1),
             CornerRadius = new CornerRadius(MotionProfile.MenuContainerCornerRadius),
             Padding = new Thickness(MotionProfile.MenuInnerPadding),
             Child = _scrollViewer
         };
 
-        // Only the panel belongs to the frosted host. A root-sized scrim
-        // would apply the system backdrop to the entire workspace.
+        // 通过根层指针拦截处理外部点击，使关闭走 200ms 柔顺 BeginClose() 而不是 IsLightDismiss 硬切闪隐
         _panel.KeyDown += OnMenuKeyDown;
         _popup = new Popup
         {
-            IsLightDismissEnabled = true,
+            IsLightDismissEnabled = false,
             ShouldConstrainToRootBounds = true,
             Child = _panel
         };
@@ -279,6 +286,7 @@ internal sealed class OmniOptionMenu : ILivingMotionParticipant
             Padding = new Thickness(MotionProfile.MenuItemHorizontalPadding, 8, MotionProfile.MenuItemHorizontalPadding, 8),
             MinHeight = MotionProfile.MenuItemMinHeight,
             Background = TransparentBrush,
+            BackgroundTransition = new BrushTransition { Duration = TimeSpan.FromMilliseconds(110) },
             Opacity = item.IsEnabled ? 1.0 : 0.4,
             Child = rowGrid
         };
@@ -301,19 +309,42 @@ internal sealed class OmniOptionMenu : ILivingMotionParticipant
         };
         Motion.SetPressFeedback(btn, false);
 
+        void AnimateItemPress(bool pressed)
+        {
+            if (!Motion.Enabled || Motion.QualityLevel == MotionQualityLevel.Off || !itemBorder.IsLoaded) return;
+            try
+            {
+                var iv = ElementCompositionPreview.GetElementVisual(itemBorder);
+                var iw = itemBorder.ActualWidth > 0 ? (float)itemBorder.ActualWidth : 180f;
+                var ih = itemBorder.ActualHeight > 0 ? (float)itemBorder.ActualHeight : MotionProfile.MenuItemMinHeight;
+                iv.CenterPoint = new Vector3(iw * 0.5f, ih * 0.5f, 0f);
+                CompositionVectorHelper.AnimateVector3(
+                    iv,
+                    "Scale",
+                    pressed ? new Vector3(0.985f, 0.985f, 1f) : Vector3.One,
+                    pressed ? 70 : 110,
+                    MotionProfile.EnterCurve);
+            }
+            catch { }
+        }
+
         btn.PointerEntered += (_, _) =>
         {
             hovered = true;
             if (!_isClosingStarted && btn.IsEnabled) itemBorder.Background = hoverBrush;
         };
-        btn.PointerExited += (_, _) => { hovered = false; itemBorder.Background = clearBrush; };
+        btn.PointerExited += (_, _) => { hovered = false; itemBorder.Background = clearBrush; AnimateItemPress(false); };
         btn.PointerPressed += (_, _) =>
         {
-            if (!_isClosingStarted && btn.IsEnabled) itemBorder.Background = pressedBrush;
+            if (!_isClosingStarted && btn.IsEnabled)
+            {
+                itemBorder.Background = pressedBrush;
+                AnimateItemPress(true);
+            }
         };
-        btn.PointerReleased += (_, _) => itemBorder.Background = hovered ? hoverBrush : clearBrush;
-        btn.PointerCaptureLost += (_, _) => itemBorder.Background = hovered ? hoverBrush : clearBrush;
-        btn.PointerCanceled += (_, _) => { hovered = false; itemBorder.Background = clearBrush; };
+        btn.PointerReleased += (_, _) => { itemBorder.Background = hovered ? hoverBrush : clearBrush; AnimateItemPress(false); };
+        btn.PointerCaptureLost += (_, _) => { itemBorder.Background = hovered ? hoverBrush : clearBrush; AnimateItemPress(false); };
+        btn.PointerCanceled += (_, _) => { hovered = false; itemBorder.Background = clearBrush; AnimateItemPress(false); };
         btn.Click += (_, _) =>
         {
             if (_isClosingStarted || State is OptionMenuState.Closing or OptionMenuState.Closed || !item.IsEnabled) return;
@@ -338,11 +369,12 @@ internal sealed class OmniOptionMenu : ILivingMotionParticipant
         var gen = ++_lifecycleGen;
         var isFull = Motion.QualityLevel == MotionQualityLevel.Full;
         var durMs = isFull ? MotionProfile.MenuOpenDuration : 165;
+        using var openEase = isFull ? Motion.DropdownOvershootEase(_propSet.Compositor) : Motion.Ease(_propSet.Compositor);
         StartProgressAnimation(
             fromValue: 0f,
             toValue: 1f,
             durationMs: durMs,
-            ease: isFull ? Motion.DropdownOvershootEase(_propSet.Compositor) : Motion.Ease(_propSet.Compositor),
+            ease: openEase,
             onDone: () =>
             {
                 if (gen == _lifecycleGen && State == OptionMenuState.Opening)
@@ -357,6 +389,7 @@ internal sealed class OmniOptionMenu : ILivingMotionParticipant
         if (_isClosingStarted || State == OptionMenuState.Closed) return;
         _isClosingStarted = true;
         State = OptionMenuState.Closing;
+        UnhookOutsidePointerDismiss();
 
         // 关闭期立即禁止再次触发菜单项选择
         foreach (var btn in _itemButtons) btn.IsHitTestVisible = false;
@@ -384,11 +417,12 @@ internal sealed class OmniOptionMenu : ILivingMotionParticipant
         var gen = ++_lifecycleGen;
         var isFull = Motion.QualityLevel == MotionQualityLevel.Full;
         var durMs = isFull ? MotionProfile.MenuCloseDuration : 130;
+        using var closeEase = Motion.RevealEase(_propSet.Compositor);
         StartProgressAnimation(
             fromValue: null,
             toValue: 0f,
             durationMs: durMs,
-            ease: Motion.RevealEase(_propSet.Compositor),
+            ease: closeEase,
             onDone: () =>
             {
                 if (gen == _lifecycleGen)
@@ -417,6 +451,7 @@ internal sealed class OmniOptionMenu : ILivingMotionParticipant
     {
         _lifecycleGen++;
         _isClosingStarted = false;
+        UnhookOutsidePointerDismiss();
         CancelActiveBatch();
 
         if (_anchor is not null)
@@ -481,6 +516,7 @@ internal sealed class OmniOptionMenu : ILivingMotionParticipant
         ps.InsertScalar("H", (float)_panelH);
         ps.InsertScalar("R", MotionProfile.MenuContainerCornerRadius);
         ps.InsertScalar("Above", _opensAbove ? 1f : 0f);
+        ps.InsertScalar("DirY", _opensAbove ? MotionProfile.MenuContentTravel : -MotionProfile.MenuContentTravel);
         _propSet = ps;
 
         var geo = compositor.CreateRoundedRectangleGeometry();
@@ -488,11 +524,11 @@ internal sealed class OmniOptionMenu : ILivingMotionParticipant
         panelV.Clip = compositor.CreateGeometricClip(geo);
 
         var seed = MotionProfile.MenuInitialRevealSize;
-        var slide = MotionProfile.MenuContentTravel;
         var baseScale = MotionProfile.MenuContentInitialScale;
 
+        // Clip 锁定完整宽度 ep.W，仅沿触发方向垂直展开高度，消除斜向拉伸变形
         _clipSizeExpr = compositor.CreateExpressionAnimation(
-            $"Vector2(Clamp({seed:0.##} + (ep.W - {seed:0.##}) * ep.P, {seed:0.##}, ep.W), Clamp({seed:0.##} + (ep.H - {seed:0.##}) * ep.P, {seed:0.##}, ep.H))");
+            $"Vector2(ep.W, Clamp({seed:0.##} + (ep.H - {seed:0.##}) * ep.P, {seed:0.##}, ep.H))");
         _clipSizeExpr.SetReferenceParameter("ep", ps);
         geo.StartAnimation("Size", _clipSizeExpr);
 
@@ -502,7 +538,7 @@ internal sealed class OmniOptionMenu : ILivingMotionParticipant
         geo.StartAnimation("Offset", _clipOffsetExpr);
 
         _clipRadiusExpr = compositor.CreateExpressionAnimation(
-            $"Vector2(Min(ep.R, Min(Clamp({seed:0.##} + (ep.W - {seed:0.##}) * ep.P, {seed:0.##}, ep.W), Clamp({seed:0.##} + (ep.H - {seed:0.##}) * ep.P, {seed:0.##}, ep.H)) * 0.5), Min(ep.R, Min(Clamp({seed:0.##} + (ep.W - {seed:0.##}) * ep.P, {seed:0.##}, ep.W), Clamp({seed:0.##} + (ep.H - {seed:0.##}) * ep.P, {seed:0.##}, ep.H)) * 0.5))");
+            $"Vector2(Min(ep.R, Min(ep.W, Clamp({seed:0.##} + (ep.H - {seed:0.##}) * ep.P, {seed:0.##}, ep.H)) * 0.5), Min(ep.R, Min(ep.W, Clamp({seed:0.##} + (ep.H - {seed:0.##}) * ep.P, {seed:0.##}, ep.H)) * 0.5))");
         _clipRadiusExpr.SetReferenceParameter("ep", ps);
         geo.StartAnimation("CornerRadius", _clipRadiusExpr);
 
@@ -513,7 +549,8 @@ internal sealed class OmniOptionMenu : ILivingMotionParticipant
         _contentOpExpr.SetReferenceParameter("ep", ps);
         contentV.StartAnimation("Opacity", _contentOpExpr);
 
-        _contentTransExpr = compositor.CreateExpressionAnimation($"Vector3({slide:0.##} * (1.0 - ep.P), 0.0, 0.0)");
+        // 内容采用同轴 Y 向 ±10 DIP 温和进入，替代横向飘入
+        _contentTransExpr = compositor.CreateExpressionAnimation("Vector3(0.0, ep.DirY * (1.0 - ep.P), 0.0)");
         _contentTransExpr.SetReferenceParameter("ep", ps);
         contentV.StartAnimation("Translation", _contentTransExpr);
 
@@ -618,6 +655,40 @@ internal sealed class OmniOptionMenu : ILivingMotionParticipant
             enabled[next].Focus(FocusState.Keyboard);
             e.Handled = true;
         }
+    }
+
+    private void HookOutsidePointerDismiss()
+    {
+        UnhookOutsidePointerDismiss();
+        if (_xamlRoot?.Content is not UIElement root) return;
+        _outsideInputRoot = root;
+        _outsidePointerHandler = OnRootPointerPressed;
+        root.AddHandler(UIElement.PointerPressedEvent, _outsidePointerHandler, true);
+    }
+
+    private void UnhookOutsidePointerDismiss()
+    {
+        if (_outsideInputRoot is not null && _outsidePointerHandler is not null)
+        {
+            try { _outsideInputRoot.RemoveHandler(UIElement.PointerPressedEvent, _outsidePointerHandler); } catch { }
+        }
+        _outsideInputRoot = null;
+        _outsidePointerHandler = null;
+    }
+
+    private void OnRootPointerPressed(object sender, PointerRoutedEventArgs e)
+    {
+        if (_isClosingStarted || State is OptionMenuState.Closed or OptionMenuState.Closing || _panel is null) return;
+        try
+        {
+            var pt = e.GetCurrentPoint(_panel).Position;
+            if (pt.X >= 0 && pt.Y >= 0 && pt.X <= _panel.ActualWidth && pt.Y <= _panel.ActualHeight)
+            {
+                return;
+            }
+        }
+        catch { }
+        BeginClose(null, deferActionUntilClosed: false);
     }
 
     private void OnAnchorUnloaded(object sender, RoutedEventArgs e) => ForceImmediateClose();

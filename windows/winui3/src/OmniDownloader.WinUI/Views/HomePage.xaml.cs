@@ -1,6 +1,8 @@
+using System.Numerics;
 using Microsoft.UI;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Hosting;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Shapes;
@@ -23,6 +25,7 @@ public sealed partial class HomePage : Page, ICachedWorkspacePage
     public HomeViewModel Vm => AppServices.Current.MainVm.HomeVm;
 
     private BrowserAssistWindow? _assistWindow;
+    private long _formatVisibilityCallbackToken;
     private bool _vmEventsHooked;
     private bool? _isNarrowLayout;
     private string? _appliedLanguage;
@@ -76,12 +79,24 @@ public sealed partial class HomePage : Page, ICachedWorkspacePage
         if (Vm.CurrentVideoMetadata is not null) ShowVideoOptions(Vm.CurrentVideoMetadata);
     }
 
-    private void HomePage_Unloaded(object sender, RoutedEventArgs e) => DetachVmEvents();
+    private void HomePage_Unloaded(object sender, RoutedEventArgs e)
+    {
+        DetachVmEvents();
+        if (_formatVisibilityCallbackToken != 0 && FormatOptionsCard is not null)
+        {
+            FormatOptionsCard.UnregisterPropertyChangedCallback(UIElement.VisibilityProperty, _formatVisibilityCallbackToken);
+            _formatVisibilityCallbackToken = 0;
+        }
+    }
 
     private void AttachVmEvents()
     {
         if (_vmEventsHooked) return;
         _vmEventsHooked = true;
+        if (_formatVisibilityCallbackToken == 0 && FormatOptionsCard is not null)
+        {
+            _formatVisibilityCallbackToken = FormatOptionsCard.RegisterPropertyChangedCallback(UIElement.VisibilityProperty, OnFormatOptionsCardVisibilityChanged);
+        }
         Vm.VideoAnalyzedOptionsRequested += Vm_VideoAnalyzedOptionsRequested;
         Vm.PropertyChanged += Vm_PropertyChanged;
         Vm.BuiltInBrowserAssistRequested += Vm_BuiltInBrowserAssistRequested;
@@ -256,6 +271,17 @@ public sealed partial class HomePage : Page, ICachedWorkspacePage
             {
                 oldPanel.SubmitRequested -= SubmitVideoTasks;
             }
+            if (FormatOptionsCard.Visibility == Visibility.Collapsed || !Motion.Enabled)
+            {
+                FormatOptionsHost.Content = null;
+            }
+        }
+    }
+
+    private void OnFormatOptionsCardVisibilityChanged(DependencyObject sender, DependencyProperty dp)
+    {
+        if (FormatOptionsCard.Visibility == Visibility.Collapsed && Vm.CurrentVideoMetadata is null)
+        {
             FormatOptionsHost.Content = null;
         }
     }
@@ -272,7 +298,86 @@ public sealed partial class HomePage : Page, ICachedWorkspacePage
         var panel = new FormatSelectorPanel(AppServices.Current, metadata);
         panel.SubmitRequested += SubmitVideoTasks;
         FormatOptionsHost.Content = panel;
-        LinkedMotionCoordinator.RevealLinkedResult(AnalyzeActionBtn, FormatOptionsHost);
+    }
+
+    private void ImageItemsRepeater_ElementPrepared(ItemsRepeater sender, ItemsRepeaterElementPreparedEventArgs args)
+    {
+        if (args.Element is Grid cardRoot && cardRoot.DataContext is SelectableImageItem item)
+        {
+            ApplyImageCardSelectionVisual(cardRoot, item.IsSelected, animate: false);
+        }
+    }
+
+    private void ImageItemCheckBox_Changed(object sender, RoutedEventArgs e)
+    {
+        if (sender is not CheckBox cb) return;
+        DependencyObject? node = cb;
+        while (node is not null && node is not Grid { Tag: "ImageCardRoot" })
+        {
+            node = VisualTreeHelper.GetParent(node);
+        }
+        if (node is Grid cardRoot)
+        {
+            ApplyImageCardSelectionVisual(cardRoot, cb.IsChecked == true, animate: cardRoot.IsLoaded);
+        }
+    }
+
+    private static void ApplyImageCardSelectionVisual(Grid cardRoot, bool selected, bool animate)
+    {
+        var borderOverlay = cardRoot.Children.Count >= 2 ? cardRoot.Children[1] as Border : null;
+        FrameworkElement? thumbInner = null;
+        if (cardRoot.Children.Count >= 1
+            && cardRoot.Children[0] is Border innerCard
+            && innerCard.Child is Grid itemGrid
+            && itemGrid.Children.Count >= 1
+            && itemGrid.Children[0] is Button btn
+            && btn.Content is Grid previewGrid)
+        {
+            thumbInner = previewGrid;
+        }
+
+        if (borderOverlay is not null)
+        {
+            var bv = ElementCompositionPreview.GetElementVisual(borderOverlay);
+            var targetOpacity = selected ? 0.65f : 0f;
+            if (animate && Motion.Enabled)
+            {
+                CompositionVectorHelper.AnimateScalar(
+                    bv,
+                    "Opacity",
+                    targetOpacity,
+                    Motion.ScaledDuration(selected ? 160 : 120),
+                    selected ? MotionProfile.EnterCurve : MotionProfile.FadeOutCurve);
+            }
+            else
+            {
+                bv.StopAnimation("Opacity");
+                bv.Opacity = targetOpacity;
+            }
+        }
+
+        if (thumbInner is not null)
+        {
+            var tv = ElementCompositionPreview.GetElementVisual(thumbInner);
+            var w = thumbInner.ActualWidth > 1 ? (float)thumbInner.ActualWidth : 120f;
+            var h = thumbInner.ActualHeight > 1 ? (float)thumbInner.ActualHeight : 142f;
+            tv.CenterPoint = new Vector3(w * 0.5f, h * 0.5f, 0f);
+            var targetScale = selected ? new Vector3(0.975f, 0.975f, 1f) : Vector3.One;
+            if (animate && Motion.Enabled)
+            {
+                CompositionVectorHelper.AnimateVector3(
+                    tv,
+                    "Scale",
+                    targetScale,
+                    Motion.ScaledDuration(180),
+                    MotionProfile.EnterCurve);
+            }
+            else
+            {
+                tv.StopAnimation("Scale");
+                tv.Scale = targetScale;
+            }
+        }
     }
 
     private async void SubmitVideoTasks(FormatSelectorPanel panel, IReadOnlyList<CreateTaskItem> tasks)

@@ -19,6 +19,7 @@
 
         <!-- 二维码白底高对比卡片，确保深浅主题下手机相机均能秒识别 -->
         <Grid
+            x:Name="QrCard"
             Width="228"
             Height="228"
             HorizontalAlignment="Center"

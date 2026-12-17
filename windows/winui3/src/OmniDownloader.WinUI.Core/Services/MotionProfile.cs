@@ -51,12 +51,15 @@ public static class MotionProfile
     public const int State = 100;
     public const int Micro = 120;
     public const int NavIndicator = 140;
-    public const int NavHoverEnter = 140;
-    public const int NavHoverExit = 110;
     public const int DropdownClose = 100;
     public const int DropdownOpen = 145;
     public const int TooltipIn = 120;
+    public const int TooltipEnterDuration = 160;
     public const int TooltipOut = 100;
+    public const int NoticeEnterDuration = 240;
+    public const int NoticeExitDuration = 160;
+    public const int MiniPlaybackEnterDuration = 240;
+    public const int MiniPlaybackExitDuration = 150;
     public const int Transient = 140;
     public const int Panel = 190;
     public const int Page = 180;
@@ -74,6 +77,7 @@ public static class MotionProfile
     public const int SplashIconInDuration = 220;
     public const int SplashIconOutDelay = 190;
     public const int SplashIconOutDuration = 200;
+    public const int SplashIconTimelineDuration = 390;
     public const int SplashTitleDelay = 190;
     public const int SplashTitleDuration = 300;
     public const int SplashNavDelay = 190;
@@ -123,10 +127,10 @@ public static class MotionProfile
     public const int HorizontalPillSlideDuration = 200;
 
     // === Living Motion 卡片可展开明细区参数（疾速起动 + 高响应收放 + 全阶段连续打断反向） ===
-    public const int CardExpandDuration = 220;
-    public const int CardExpandDurationLight = 145;
-    public const int CardCollapseDuration = 180;
-    public const int CardCollapseDurationLight = 125;
+    public const int CardExpandDuration = 260;
+    public const int CardExpandDurationLight = 165;
+    public const int CardCollapseDuration = 210;
+    public const int CardCollapseDurationLight = 140;
     public const float CardExpandShiftDip = 6.0f;
 
     // === Living Motion 工作区切页「景深压入 × 顺势接管」(Fluent Depth Handover) ===
@@ -155,10 +159,10 @@ public static class MotionProfile
     public const int PageTransitionOverlap = 0;
 
     // === Living Motion Android OmniOptionMenu 移植参数（第 09 / 17 节确认参数） ===
-    public const int MenuOpenDuration = 350;
-    public const int MenuCloseDuration = 250;
+    public const int MenuOpenDuration = 260;
+    public const int MenuCloseDuration = 200;
     public const float MenuInitialRevealSize = 32.0f;
-    public const float MenuContentTravel = 40.0f;
+    public const float MenuContentTravel = 10.0f;
     public const float MenuContentInitialScale = 0.97f;
     public const float MenuDefaultWidth = 208.0f;
     public const float MenuMaxHeight = 480.0f;
@@ -180,31 +184,70 @@ public static class MotionProfile
     public const float InputCaretJumpOffsetDip = 10.0f;  // 从下方 8~12 DIP 处跃出
 
     // 单卡删除：由慢到快缩小 + 内容快速淡出至 40% 彻底清空 + 同刻触发残存卡片平滑补位
-    public const int DeleteCardExitDuration = 300;
-    public const int DeleteCardExitDurationLight = 210;
-    public const int DeleteCardContentFadeDuration = 220;
-    public const int DeleteCardContentFadeDurationLight = 150;
-    public const int DeleteReflowDelay = 220;
-    public const int DeleteReflowDelayLight = 150;
-    public const int DeleteReflowDuration = 270;
-    public const int DeleteReflowDurationLight = 190;
+    public const int DeleteCardExitDuration = 180;
+    public const int DeleteCardExitDurationLight = 130;
+    public const int DeleteCardContentFadeDuration = 140;
+    public const int DeleteCardContentFadeDurationLight = 100;
+    public const int DeleteReflowDelay = 80;
+    public const int DeleteReflowDelayLight = 55;
+    public const int DeleteReflowDuration = 280;
+    public const int DeleteReflowDurationLight = 195;
 
-    // 内置媒体播放器与图片查看器单段连续容器变形 + Hero 缩略图飞行编排（快起长收 / 无两段换挡 / 全程可打断）
-    public const int MediaMorphEnterDuration = 380;
-    public const int MediaMorphEnterDurationLight = 250;
-    public const int MediaMorphEnterControlsTailDuration = 100;
-    public const int MediaMorphEnterControlsTailDurationLight = 70;
-    public const int MediaMorphEnterSourceCardFadeMs = 80;
-    public const float MediaMorphEnterBackdropFadeRatio = 0.25f;
-    public const float MediaMorphEnterPlayRevealRatio = 0.42f;
-    public const float MediaMorphOutlineEnterFadeRatio = 0.55f;
-    public const float MediaMorphEnterHeroCrossfadeStartRatio = 0.78f;
-    public const float MediaMorphEnterHeroCrossfadeEndRatio = 0.98f;
-    public const int MediaMorphExitDuration = 300;
+    // 内置媒体播放器与图片查看器「三层异步容器变形（Three-Phase Container Transform）」参数
+    // 保留完整封面，由合成层按每一时刻的窗口比例裁切，避免先裁成方形再回到横向卡片。
+    public static (double Width, double Height) MediaCoverExtent(double width, double height, int pixelsX, int pixelsY)
+    {
+        if (pixelsX <= 0 || pixelsY <= 0) return (width, height);
+        var fit = Math.Min(width / pixelsX, height / pixelsY);
+        return (Math.Max(1, pixelsX * fit), Math.Max(1, pixelsY * fit));
+    }
+
+    /// <summary>
+    /// 计算音频大封面在舞台最大包围框内的自然等比尺寸，允许横图、竖图、窄幅等不规则比例完整呈现而不强制裁切为正方形。
+    /// </summary>
+    public static (double Width, double Height) MediaAudioCoverSize(
+        int pixelsX,
+        int pixelsY,
+        double maxStageWidth = 260.0,
+        double maxStageHeight = 216.0,
+        double fallbackSquare = 212.0)
+    {
+        if (maxStageWidth <= 0 || maxStageHeight <= 0)
+        {
+            var side = Math.Max(48.0, fallbackSquare);
+            return (side, side);
+        }
+        if (pixelsX <= 0 || pixelsY <= 0)
+        {
+            var side = Math.Clamp(fallbackSquare, 48.0, Math.Min(maxStageWidth, maxStageHeight));
+            return (side, side);
+        }
+
+        var fit = Math.Min(maxStageWidth / pixelsX, maxStageHeight / pixelsY);
+        var w = Math.Clamp(pixelsX * fit, Math.Min(48.0, maxStageWidth), maxStageWidth);
+        var h = Math.Clamp(pixelsY * fit, Math.Min(48.0, maxStageHeight), maxStageHeight);
+        return (w, h);
+    }
+
+    public const int MediaMorphEnterDuration = 350;
+    public const int MediaMorphEnterDurationLight = 240;
+    public const int MediaMorphEnterControlsTailDuration = 0;
+    public const int MediaMorphEnterControlsTailDurationLight = 0;
+    public const float MediaMorphEnterMediaRevealEndRatio = 0.34f;
+    public const float MediaMorphEnterPlayRevealRatio = 0.34f;
+    public const float MediaMorphEnterPlaybackTriggerRatio = 0.32f;
+    public const float MediaMorphOutlineEnterFadeRatio = 0.45f;
+    public const float MediaMorphEnterHeroCrossfadeStartRatio = 0.60f;
+    public const float MediaMorphEnterHeroCrossfadeEndRatio = 0.89f;
+    public const float MediaMorphExitLandingRatio = 0.84f;
+    public const int MediaMorphExitDuration = 310;
     public const int MediaMorphExitDurationLight = 210;
-    public const float MediaMorphExitChromeFadeRatio = 0.35f;
-    public const float MediaMorphExitBackdropRevealStartRatio = 0.72f;
-    public const float MediaMorphExitSourceCardFadeStartRatio = 0.80f;
+    public const float MediaMorphExitChromeFadeRatio = 0.30f;
+    public const float MediaMorphExitMediaFadeEndRatio = 0.84f;
+    public const float MediaMorphExitBackdropRevealStartRatio = 0.20f;
+    public const float MediaMorphExitBackdropRevealEndRatio = 0.78f;
+    public const float MediaMorphExitBackgroundFadeStartRatio = 0.40f;
+    public const float MediaMorphBackgroundScrimOpacity = 0.18f;
 
     public const int DeleteHoverDuration = 220;
     public const float DeleteHoverLidAngle = 25.0f;
@@ -219,7 +262,7 @@ public static class MotionProfile
     public const int DeleteLidCloseDuration = 110;        // 240~350ms
     public const int DeleteListReflowDelay = 155;
     public const int DeleteListReflowDuration = 255;      // 155~410ms（与卡片收敛自然衔接，无僵持等待）
-    public const int CardRemovalChoreographyDuration = 420;
+    public const int CardRemovalChoreographyDuration = 360;
 
     public const int ToggleSwitchDuration = 240;
     public const int CheckBoxDuration = 240;
@@ -229,9 +272,14 @@ public static class MotionProfile
     public const int RefreshIconDuration = 420;
     public const int ActionIconHoverDuration = 200;
     public const int ActionIconExecuteDuration = 300;
+    public const int SemanticHoverInDuration = 180;
+    public const int SemanticHoverOutDuration = 145;
 
     // === 第 16 节核心非线性运动曲线 ===
     public static readonly MotionBezier EnterCurve = new(0.16f, 1.0f, 0.30f, 1.0f);
+    public static readonly MotionBezier TogglePreStretchCurve = new(0.14f, 0.88f, 0.28f, 1.0f);
+    public static readonly MotionBezier FadeOutCurve = new(0.35f, 0.0f, 0.85f, 1.0f);
+    public static readonly MotionBezier SmoothProgressCurve = new(0.20f, 0.85f, 0.35f, 1.0f);
     public static readonly MotionBezier NaturalExitCurve = new(0.40f, 0.0f, 0.60f, 1.0f);
     public static readonly MotionBezier PageExitCurve = new(0.40f, 0.0f, 0.80f, 1.0f);
     // 切页接管：入场长尾缓出，退场柔顺淡出（方案一「柔光顺流」，全程无缩放）
@@ -240,10 +288,10 @@ public static class MotionProfile
     // 卡片收起：疾启缓停，配合下方卡片同帧同步上提；卡片展开：极快起动强响应
     public static readonly MotionBezier CardExpandCurve = new(0.14f, 1.00f, 0.24f, 1.00f);
     public static readonly MotionBezier CardCollapseCurve = new(0.18f, 0.94f, 0.26f, 1.00f);
-    public static readonly MotionBezier MediaMorphEnterCurve = new(0.16f, 1.00f, 0.30f, 1.00f);
-    public static readonly MotionBezier MediaMorphExitCurve = new(0.20f, 0.96f, 0.32f, 1.00f);
+    public static readonly MotionBezier MediaMorphEnterCurve = new(0.24f, 0.54f, 0.24f, 1.00f);
+    public static readonly MotionBezier MediaMorphExitCurve = new(0.32f, 0.20f, 0.20f, 1.00f);
     public static readonly MotionBezier DeleteAccelerateCurve = new(0.55f, 0.00f, 0.90f, 0.45f);
-    public static readonly MotionBezier MenuOpenCurve = new(0.34f, 1.25f, 0.64f, 1.0f);
+    public static readonly MotionBezier MenuOpenCurve = new(0.16f, 1.0f, 0.30f, 1.0f);
     public static readonly MotionBezier MenuCloseCurve = new(0.22f, 1.0f, 0.36f, 1.0f);
 
     /// <summary>语义动效安全上限：保留 L4/L5 完整时长（如 430ms 入场、470ms 总过渡、610ms 删卡编排），仅拦截明显异常超长动画</summary>

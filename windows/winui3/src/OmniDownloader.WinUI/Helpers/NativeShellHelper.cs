@@ -186,7 +186,7 @@ public static partial class NativeShellHelper
             pureBlackDark,
             IsMicaSupportedSafe(),
             IsAcrylicSupportedSafe(),
-            transparentSupported: styleKey == BackdropStyleLogic.AeroKey ? GlassEnvironment.FallbackReason is null : null,
+            transparentSupported: styleKey is BackdropStyleLogic.AeroKey or BackdropStyleLogic.AcrylicKey ? GlassEnvironment.FallbackReason is null : null,
             screenCaptureActive: IsScreenCaptureGuardActive);
         if (GlassEnvironment.HighContrast ||
             BackdropStyleLogic.IsCustom(kind) && !BackdropStyleLogic.IsHalftone(kind) && GlassEnvironment.FallbackReason is not null)
@@ -378,19 +378,45 @@ public static partial class NativeShellHelper
         if (state.IsRevealed) return;
         state.IsRevealed = true;
         MarkThumbRevealed(expectedKey);
+        CrossfadeRevealedThumbnail(img, FindThumbnailPlaceholder(img), animate: state.PendingFadeIn && img.XamlRoot is not null);
+    }
 
-        if (state.PendingFadeIn && Motion.Enabled && img.XamlRoot is not null)
+    /// <summary>
+    /// 图片就绪与占位图标的 GPU 交叉融合揭示：图片 200ms 淡入，占位图标延迟 40ms 后 140ms 淡出，消除暗闪。
+    /// </summary>
+    public static void CrossfadeRevealedThumbnail(Microsoft.UI.Xaml.Controls.Image? img, UIElement? placeholder, bool animate)
+    {
+        if (img is null) return;
+        if (animate && Motion.Enabled)
         {
-            Motion.Arrive(img, MotionProfile.Transient, y: 0, initialOpacity: 0f);
-        }
-        else
-        {
-            Motion.Settle(img);
+            var imgVisual = Microsoft.UI.Xaml.Hosting.ElementCompositionPreview.GetElementVisual(img);
+            if (imgVisual.Opacity < 0.05f || img.Opacity < 0.05)
+            {
+                imgVisual.Opacity = 0f;
+            }
             img.Opacity = 1;
+            CompositionVectorHelper.AnimateScalar(imgVisual, "Opacity", 1f, Motion.ScaledDuration(200), MotionProfile.EnterCurve);
+
+            if (placeholder is not null)
+            {
+                var phVisual = Microsoft.UI.Xaml.Hosting.ElementCompositionPreview.GetElementVisual(placeholder);
+                phVisual.Opacity = (float)placeholder.Opacity;
+                CompositionVectorHelper.AnimateScalar(
+                    phVisual,
+                    "Opacity",
+                    0f,
+                    Motion.ScaledDuration(140),
+                    MotionProfile.FadeOutCurve,
+                    delayMs: Motion.ScaledDuration(40));
+            }
+            return;
         }
 
-        if (FindThumbnailPlaceholder(img) is { } placeholder)
+        Motion.Settle(img);
+        img.Opacity = 1;
+        if (placeholder is not null)
         {
+            Motion.Settle(placeholder);
             placeholder.Opacity = 0;
         }
     }
@@ -623,12 +649,16 @@ public static partial class NativeShellHelper
 
     private static bool BackdropBindingValid(Window window, EffectiveBackdropKind kind)
     {
+        var hwnd = WindowNative.GetWindowHandle(window);
         if (kind is EffectiveBackdropKind.Solid or EffectiveBackdropKind.MonochromeHalftone)
-            return window.SystemBackdrop is null && !HasPendingNativeBackdropCleanup(WindowNative.GetWindowHandle(window));
+            return window.SystemBackdrop is null && !HasPendingNativeBackdropCleanup(hwnd);
+        // 磨砂（玻璃）期间控制器目标被挂起、由原生玻璃通道接管，属于有效绑定。
+        if (kind == EffectiveBackdropKind.FrostedGlass && IsSuspendedGlassWindow(hwnd))
+            return window.SystemBackdrop is SafeSystemBackdropBase { IsTargetSuspended: true };
         return window.SystemBackdrop switch
         {
             SafeSystemBackdropBase system => system.EnsureCurrentBinding(),
-            TransparentGlassBackdrop glass => glass.EnsureCurrentBinding(),
+            TransparentGlassBackdrop glass => kind is EffectiveBackdropKind.Aero or EffectiveBackdropKind.FrostedGlass && glass.EnsureCurrentBinding(),
             _ => kind == EffectiveBackdropKind.NativeOriginal && !IsMicaSupportedSafe() && !IsAcrylicSupportedSafe()
         };
     }
@@ -641,6 +671,7 @@ public static partial class NativeShellHelper
                 ResetNativeBackdropState(WindowNative.GetWindowHandle(window));
             return;
         }
+        SetSuspendedGlassWindow(WindowNative.GetWindowHandle(window), false);
         if(WindowMaterialTrace.Log.IsEnabled())WindowMaterialTrace.Mark(WindowNative.GetWindowHandle(window),"controller-replaced",$"{(window.SystemBackdrop is {} old?System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(old):0)}:{(next is not null?System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(next):0)}");
         // Disconnect the previous target/controller before connecting another
         // owner to the same WinUI backdrop link or changing the HWND policy.
@@ -756,7 +787,7 @@ public static partial class NativeShellHelper
             pureBlackDark,
             micaSupported,
             acrylicSupported,
-            transparentSupported: styleKey == BackdropStyleLogic.AeroKey ? GlassEnvironment.FallbackReason is null : null,
+            transparentSupported: styleKey is BackdropStyleLogic.AeroKey or BackdropStyleLogic.AcrylicKey ? GlassEnvironment.FallbackReason is null : null,
             screenCaptureActive: IsScreenCaptureGuardActive);
         if (GlassEnvironment.HighContrast || BackdropStyleLogic.IsCustom(kind) && !BackdropStyleLogic.IsHalftone(kind) && GlassEnvironment.FallbackReason is not null) kind = EffectiveBackdropKind.Solid;
 
@@ -819,16 +850,39 @@ public static partial class NativeShellHelper
                     break;
 
                 case EffectiveBackdropKind.Aero:
-                    if (window.SystemBackdrop is not TransparentGlassBackdrop glass || !glass.EnsureCurrentBinding())
+                case EffectiveBackdropKind.FrostedGlass:
+                {
+                    var spec = kind == EffectiveBackdropKind.FrostedGlass
+                        ? GhostAccentSpec.FrostedGlass(isDark)
+                        : GhostAccentSpec.Aero;
+                    var hwnd = WindowNative.GetWindowHandle(window);
+                    // 磨砂 → 磨砂（玻璃）：保留现有亚克力控制器对象，只挂起它的背景目标并改由原生玻璃通道接管，
+                    // 不更换 window.SystemBackdrop，因此不会出现拆装背景对象造成的中间帧；磨砂本身的实现与参数不变。
+                    if (kind == EffectiveBackdropKind.FrostedGlass &&
+                        window.SystemBackdrop is ConfigurableAcrylicBackdrop acrylicForGlass &&
+                        GlassEnvironment.FallbackReason is null)
+                    {
+                        // 先让原生玻璃通道（accent 与逐像素透明）就绪，再摘除控制器目标并换透明画刷，
+                        // 使切换帧始终有已着色的玻璃背景，不露出未着色的桌面或空背景。
+                        SetGhostAccent(hwnd, EffectiveGhostAccent(hwnd, spec));
+                        SetTransparentComposition(hwnd, true);
+                        acrylicForGlass.SuspendTargetForNativeGlass();
+                        SetSuspendedGlassWindow(hwnd, true);
+                        SetGhostAccent(hwnd, EffectiveGhostAccent(hwnd, spec));
+                        break;
+                    }
+                    if (window.SystemBackdrop is not TransparentGlassBackdrop glass || !glass.UpdateAccent(spec))
                     {
                         replacedInstance = true;
-                        ReplaceWindowBackdrop(window, new TransparentGlassBackdrop());
+                        SetSuspendedGlassWindow(hwnd, false);
+                        ReplaceWindowBackdrop(window, new TransparentGlassBackdrop(spec));
                         // WinUI enables HostBackdrop after OnTargetConnected.
-                        // Apply Aero after that setter, inside the same guarded
+                        // Apply the native accent after that setter, inside the same guarded
                         // handover so a native failure commits the safe fallback.
-                        SetGhostAero(WindowNative.GetWindowHandle(window), true);
+                        SetGhostAccent(hwnd, EffectiveGhostAccent(hwnd, spec));
                     }
                     break;
+                }
 
                 case EffectiveBackdropKind.MonochromeHalftone:
                     // Paper is a fully opaque XAML/Composition output, not a
@@ -839,10 +893,20 @@ public static partial class NativeShellHelper
 
                 case EffectiveBackdropKind.Acrylic:
                 {
+                    // Use a controller-owned surface with an opaque fallback. A successful
+                    // HWND accent call does not guarantee that DWM rendered the blur.
                     var (color, tintOp, lumOp, fallbackColor) = WindowAcrylicSpec.Resolve(isDark);
                     var tint = WindowMaterialPalette.ToUiColor(color);
                     var fallback = WindowMaterialPalette.ToUiColor(fallbackColor);
-                    if (window.SystemBackdrop is ConfigurableAcrylicBackdrop acr && acr.EnsureCurrentBinding() && acr.TryUpdateCustomConfiguration(DesktopAcrylicKind.Thin, tint, tintOp, lumOp, fallback))
+                    var acrylicHwnd = WindowNative.GetWindowHandle(window);
+                    if (window.SystemBackdrop is ConfigurableAcrylicBackdrop acr && IsSuspendedGlassWindow(acrylicHwnd))
+                    {
+                        // 从“挂起控制器 + 原生玻璃”回到磨砂：先恢复控制器目标，全程不更换 window.SystemBackdrop。
+                        // 原生玻璃 accent/透明通道由 ResumeTarget 在控制器画刷提交后延迟撤销，避免中间暗帧。
+                        acr.ResumeTarget();
+                        SetSuspendedGlassWindow(acrylicHwnd, false);
+                    }
+                    if (window.SystemBackdrop is ConfigurableAcrylicBackdrop acrylic && acrylic.EnsureCurrentBinding() && acrylic.TryUpdateCustomConfiguration(DesktopAcrylicKind.Thin, tint, tintOp, lumOp, fallback))
                     {
                         // Existing custom controller updated in place.
                     }
@@ -1032,7 +1096,10 @@ public static partial class NativeShellHelper
                     !OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22000))
                 {
                     var res = DefSubclassProc(hWnd, uMsg, wParam, lParam);
-                    if (TransparentWindows.Contains(hWnd)) RestoreTransparentClientAlpha(hWnd);
+                    if (TransparentWindows.Contains(hWnd))
+                    {
+                        RestoreTransparentClientAlpha(hWnd);
+                    }
                     else PaintWindows10TopBorder(hWnd);
                     return res;
                 }
@@ -1050,11 +1117,12 @@ public static partial class NativeShellHelper
                         TopEdgeColorRefs.Remove(hWnd);
                         TransparentWindows.Remove(hWnd);
                         PendingTransparentCleanups.Remove(hWnd);
-                        GhostAeroWindows.Remove(hWnd);
+                        GhostAccents.Remove(hWnd);
                         PendingGhostAeroCleanups.Remove(hWnd);
                         PendingNativeRecoveries.Remove(hWnd);
                         ExtendedTitleWindows.Remove(hWnd);
                     }
+                    UnregisterManagedGlassWindow(hWnd);
                     if (removed is not null)
                     {
                         try { RemoveWindowSubclass(hWnd, removed, uId); } catch { }
@@ -1507,22 +1575,24 @@ public static partial class NativeShellHelper
                     TopEdgeColorRefs[hwnd] = topColorRef;
                 }
 
+                RegisterManagedGlassWindow(window, hwnd, appliedKind, isDark);
                 if (OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22000))
                 {
                     var borderColorRef = ResolveWindowBorderColorRef(appliedKind, isDark, pureBlackDark);
                     _ = DwmSetWindowAttribute(hwnd, DwmwaBorderColor, ref borderColorRef, sizeof(uint));
-                    if (appliedKind == EffectiveBackdropKind.Aero) UpdateGhostAeroBorder(hwnd);
+                    if (appliedKind is EffectiveBackdropKind.Aero or EffectiveBackdropKind.FrostedGlass) UpdateGhostAeroBorder(hwnd);
                 }
                 else if (enableBackdrop)
                 {
                     // Native Aero must not extend the NC theme plane over its
                     // transparent client. Other backdrop paths keep their frame.
-                    var margins = appliedKind == EffectiveBackdropKind.Aero
+                    var margins = window.SystemBackdrop is TransparentGlassBackdrop || IsSuspendedGlassWindow(hwnd)
                         ? TransparentFrameMargins()
                         : window.SystemBackdrop is not null
                         ? new DwmMargins { Left = -1, Right = -1, Top = -1, Bottom = -1 }
                         : new DwmMargins { Left = 0, Right = 0, Top = 0, Bottom = 1 };
                     _ = DwmExtendFrameIntoClientArea(hwnd, ref margins);
+                    ReapplyGhostAccentAfterDwm(window, hwnd, appliedKind, isDark);
                 }
                 else if (hasExtendedChrome)
                 {
@@ -1600,7 +1670,7 @@ public static partial class NativeShellHelper
                         ? isDark
                             ? (_aeroDarkBgBrush ??= new SolidColorBrush(veilColor))
                             : (_aeroLightBgBrush ??= new SolidColorBrush(veilColor))
-                        : appliedKind == EffectiveBackdropKind.Acrylic
+                        : appliedKind is EffectiveBackdropKind.Acrylic or EffectiveBackdropKind.FrostedGlass
                             ? new SolidColorBrush(veilColor)
                             : (_transparentBrush ??= new SolidColorBrush(veilColor));
                 }
@@ -2219,6 +2289,28 @@ public static partial class NativeShellHelper
                 ImageLruList.Remove(node);
                 ImageLruList.AddFirst(node);
                 bytes = node.Value.Bytes;
+                return true;
+            }
+        }
+        bytes = Array.Empty<byte>();
+        return false;
+    }
+
+    /// <summary>同步查询内存图像缓存字节，供音视频播放器及图片查看器零等待启动模糊背景与首图解码。</summary>
+    internal static bool TryGetCachedMediaBytes(string? url, string? taskId, out byte[] bytes)
+    {
+        var normalizedUrl = ResolveNormalizedImageUrl(url);
+        var cleanTaskId = (taskId ?? string.Empty).Trim();
+        var cacheKey = string.IsNullOrWhiteSpace(normalizedUrl) ? $"task://{cleanTaskId}" : normalizedUrl;
+        if (!string.IsNullOrWhiteSpace(cacheKey) && TryGetCachedImageBytes(cacheKey, out bytes) && bytes.Length > 0)
+        {
+            return true;
+        }
+        if (!string.IsNullOrWhiteSpace(normalizedUrl))
+        {
+            var proxyUrl = BuildBackendThumbUrl(normalizedUrl, cleanTaskId);
+            if (TryGetCachedImageBytes(proxyUrl, out bytes) && bytes.Length > 0)
+            {
                 return true;
             }
         }

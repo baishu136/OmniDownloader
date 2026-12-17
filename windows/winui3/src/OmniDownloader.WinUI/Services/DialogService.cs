@@ -30,6 +30,9 @@ public sealed class DialogService : IDisposable
 
     public Window? OwnerWindow => _owner;
 
+    /// <summary>当前是否有模态弹窗正占用串行门控（防止双击设置卡片反复排队弹框）。</summary>
+    internal bool IsAnyDialogOpen => _dialogGate.CurrentCount == 0;
+
     /// <summary>看门狗取证用：当前活跃弹窗类型与信号量等待数（不触碰 UI 线程）。</summary>
     internal string DescribeDiagnostics()
     {
@@ -85,16 +88,30 @@ public sealed class DialogService : IDisposable
     private static void PrepareDialog(ContentDialog dialog, Window? owner, XamlRoot xamlRoot)
     {
         dialog.XamlRoot = xamlRoot;
-        if (dialog.CornerRadius == default)
-        {
-            dialog.CornerRadius = new CornerRadius(12);
-        }
+        dialog.CornerRadius = new CornerRadius(8);
         FrameworkElement? root = owner?.Content as FrameworkElement;
         var dark = root?.ActualTheme == ElementTheme.Dark;
         // 必须在 ShowAsync 之前锁定主题，避免弹窗与 SmokeLayerBackground 以浅色默认主题渲染出白罩
         dialog.RequestedTheme = dark ? ElementTheme.Dark : ElementTheme.Light;
         ApplySmokeResources(dialog, root, dark);
         NativeShellHelper.ConfigureDialogSurface(dialog, owner);
+
+        if (root is not null)
+        {
+            void OnOwnerThemeChanged(FrameworkElement s, object args)
+            {
+                var nextDark = s.ActualTheme == ElementTheme.Dark;
+                dialog.RequestedTheme = nextDark ? ElementTheme.Dark : ElementTheme.Light;
+                ApplySmokeResources(dialog, s, nextDark);
+            }
+            void OnDialogClosed(ContentDialog s, ContentDialogClosedEventArgs args)
+            {
+                s.Closed -= OnDialogClosed;
+                root.ActualThemeChanged -= OnOwnerThemeChanged;
+            }
+            root.ActualThemeChanged += OnOwnerThemeChanged;
+            dialog.Closed += OnDialogClosed;
+        }
     }
 
     private async Task<ContentDialogResult> ShowSerialOnUiAsync(Func<ContentDialog> factory, [System.Runtime.CompilerServices.CallerMemberName] string caller = "")

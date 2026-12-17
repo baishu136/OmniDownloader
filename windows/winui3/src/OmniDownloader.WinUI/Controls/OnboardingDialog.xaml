@@ -30,7 +30,7 @@
         </SelectorBar>
 
         <ScrollViewer MaxHeight="380" VerticalScrollBarVisibility="Auto">
-            <StackPanel Spacing="12" Padding="0,2,4,2">
+            <Grid Padding="0,2,4,2">
                 <!-- 第 1 步：语言与主题颜色 -->
                 <StackPanel x:Name="StepAppearancePanel" Spacing="12">
                     <Grid ColumnSpacing="10">
@@ -207,7 +207,7 @@
                         </StackPanel>
                     </Border>
                 </StackPanel>
-            </StackPanel>
+            </Grid>
         </ScrollViewer>
     </StackPanel>
 </ContentDialog>

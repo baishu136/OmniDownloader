@@ -228,7 +228,7 @@ internal sealed class SplashTransition : IDisposable
     {
         var gen = _gen;
         var compositor = _bodyVisual.Compositor;
-        var ease = Motion.Ease(compositor);
+        using var ease = Motion.Ease(compositor);
 
         var batch = compositor.CreateScopedBatch(CompositionBatchTypes.Animation);
         _batch = batch;
@@ -238,14 +238,37 @@ internal sealed class SplashTransition : IDisposable
             SettleImmediate();
         };
 
-        // 0–220ms：图标浮现
-        Scalar(_iconVisual, "Opacity", 1f, MotionProfile.SplashIconInDuration, 0, ease, from: 0f);
-        Vector(_iconVisual, "Scale", Vector3.One, MotionProfile.SplashIconInDuration, 0, ease, from: new Vector3(IconStartScale, IconStartScale, 1f));
+        using var iconExitEase = Motion.CreateBezierEase(compositor, MotionProfile.PageExitCurve);
 
-        // 190–390ms：图标退隐（从实时值接管，不硬设起点）
-        Scalar(_iconVisual, "Opacity", 0f, MotionProfile.SplashIconOutDuration, MotionProfile.SplashIconOutDelay, ease);
-        Vector(_iconVisual, "Scale", new Vector3(IconExitScale, IconExitScale, 1f), MotionProfile.SplashIconOutDuration, MotionProfile.SplashIconOutDelay, ease);
-        Vector(_iconVisual, "Translation", new Vector3(0f, IconExitShiftY, 0f), MotionProfile.SplashIconOutDuration, MotionProfile.SplashIconOutDelay, ease);
+        // 单条 390ms 多关键帧时间线统一驱动开屏图标入场与退隐，避免双 StartAnimation 互相覆盖
+        var iconDuration = TimeSpan.FromMilliseconds(MotionProfile.SplashIconTimelineDuration);
+        using (var iconOpacity = compositor.CreateScalarKeyFrameAnimation())
+        {
+            iconOpacity.InsertKeyFrame(0f, 0f);
+            iconOpacity.InsertKeyFrame(0.50f, 1f, ease);
+            iconOpacity.InsertKeyFrame(1f, 0f, iconExitEase);
+            iconOpacity.Duration = iconDuration;
+            iconOpacity.StopBehavior = AnimationStopBehavior.SetToFinalValue;
+            _iconVisual.StartAnimation("Opacity", iconOpacity);
+        }
+        using (var iconScale = compositor.CreateVector3KeyFrameAnimation())
+        {
+            iconScale.InsertKeyFrame(0f, new Vector3(IconStartScale, IconStartScale, 1f));
+            iconScale.InsertKeyFrame(0.50f, Vector3.One, ease);
+            iconScale.InsertKeyFrame(1f, new Vector3(IconExitScale, IconExitScale, 1f), iconExitEase);
+            iconScale.Duration = iconDuration;
+            iconScale.StopBehavior = AnimationStopBehavior.SetToFinalValue;
+            _iconVisual.StartAnimation("Scale", iconScale);
+        }
+        using (var iconShift = compositor.CreateVector3KeyFrameAnimation())
+        {
+            iconShift.InsertKeyFrame(0f, Vector3.Zero);
+            iconShift.InsertKeyFrame(0.50f, Vector3.Zero);
+            iconShift.InsertKeyFrame(1f, new Vector3(0f, IconExitShiftY, 0f), iconExitEase);
+            iconShift.Duration = iconDuration;
+            iconShift.StopBehavior = AnimationStopBehavior.SetToFinalValue;
+            _iconVisual.StartAnimation("Translation", iconShift);
+        }
 
         // 190–490ms：标题栏
         Vector(_titleVisual, "Translation", Vector3.Zero, MotionProfile.SplashTitleDuration, MotionProfile.SplashTitleDelay, ease);
@@ -262,7 +285,7 @@ internal sealed class SplashTransition : IDisposable
 
         batch.End();
 
-        ScheduleStage(MotionProfile.SplashIconOutDelay + MotionProfile.SplashIconOutDuration + 20, CollapseOverlay);
+        ScheduleStage(MotionProfile.SplashIconTimelineDuration + 20, CollapseOverlay);
     }
 
     /// <summary>柔顺打断：取消后续延迟阶段，所有未到位元素以 this.StartingValue 加速收敛，绝不硬设跳变。</summary>
@@ -274,7 +297,7 @@ internal sealed class SplashTransition : IDisposable
         CancelBatch();
         StopStage();
         var compositor = _bodyVisual.Compositor;
-        var ease = Motion.Ease(compositor);
+        using var ease = Motion.Ease(compositor);
 
         // 图标：90ms 从当前值淡出后收起开屏层
         Scalar(_iconVisual, "Opacity", 0f, MotionProfile.SplashInterruptIconFadeMs, 0, ease);

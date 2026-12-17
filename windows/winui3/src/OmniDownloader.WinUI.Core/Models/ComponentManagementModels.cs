@@ -144,6 +144,7 @@ public enum EffectiveBackdropKind
     WallpaperMica,
     WallpaperMicaAlt,
     Acrylic,
+    FrostedGlass,
     Aero,
     MonochromeHalftone
 }
@@ -157,17 +158,20 @@ public static class BackdropStyleLogic
     public const string MicaKey = "mica";
     public const string MicaAltKey = "mica_alt";
     public const string AcrylicKey = "acrylic";
+    public const string FrostedGlassKey = "frosted_glass";
     public const string AeroKey = "aero";
     public const string SolidKey = "solid";
     public const string MonochromeHalftoneKey = "halftone";
     public static bool IsHalftone(EffectiveBackdropKind kind) => kind == EffectiveBackdropKind.MonochromeHalftone;
-    public static bool IsCustom(EffectiveBackdropKind kind) => kind is EffectiveBackdropKind.Acrylic or EffectiveBackdropKind.Aero or EffectiveBackdropKind.MonochromeHalftone;
+    public static bool IsCustom(EffectiveBackdropKind kind) => kind is EffectiveBackdropKind.Acrylic or EffectiveBackdropKind.FrostedGlass or EffectiveBackdropKind.Aero or EffectiveBackdropKind.MonochromeHalftone;
 
     public static string NormalizeStyle(string? style) =>
         (style ?? string.Empty).Trim().ToLowerInvariant() switch
         {
             MicaKey or MicaAltKey or "micaalt" or "mica-alt" => AutoKey,
             AcrylicKey => AcrylicKey,
+            // 磨砂（玻璃）已合并进磨砂：常规状态下按默认磨砂（亚克力）呈现，旧偏好直接迁移为磨砂。
+            FrostedGlassKey or "frostedglass" or "frosted-glass" or "acrylic_glass" or "acrylic-glass" => AcrylicKey,
             AeroKey or "glass" or "blur" => AeroKey,
             SolidKey or "none" or "pure" => SolidKey,
             MonochromeHalftoneKey or "monochrome_halftone" => MonochromeHalftoneKey,
@@ -177,7 +181,7 @@ public static class BackdropStyleLogic
         };
 
     /// <summary>
-    /// 规范化设置界面当前公开可见的背景风格（隐藏黑白半调入口时回退到原生默认，保留玻璃、磨砂与纯色选项）。
+    /// 规范化设置界面当前公开可见的背景风格（隐藏黑白半调入口时回退到原生默认，保留磨砂、玻璃与纯色选项）。
     /// </summary>
     public static string NormalizeVisibleStyle(string? style) =>
         NormalizeStyle(style) switch
@@ -203,11 +207,13 @@ public static class BackdropStyleLogic
         }
 
         var norm = NormalizeStyle(requestedStyle);
+        var glassSupported = transparentSupported ?? acrylicSupported;
         var kind = norm switch
         {
             SolidKey => EffectiveBackdropKind.Solid,
             MonochromeHalftoneKey => EffectiveBackdropKind.MonochromeHalftone,
-            AeroKey => (transparentSupported ?? acrylicSupported) ? EffectiveBackdropKind.Aero : EffectiveBackdropKind.Solid,
+            FrostedGlassKey => glassSupported ? EffectiveBackdropKind.FrostedGlass : EffectiveBackdropKind.Solid,
+            AeroKey => glassSupported ? EffectiveBackdropKind.Aero : EffectiveBackdropKind.Solid,
             AcrylicKey => acrylicSupported ? EffectiveBackdropKind.Acrylic : EffectiveBackdropKind.Solid,
             // 默认材质（auto）：完整回归添加 Ghost 背景前的原版原生参数（Win11 原生 Mica Base / Win10 原生 DesktopAcrylic）
             _ => (micaSupported || acrylicSupported)
@@ -215,25 +221,29 @@ public static class BackdropStyleLogic
                 : EffectiveBackdropKind.WallpaperMica
         };
 
-        // 录屏（OBS 等）运行期间，实时采样桌面像素的材质会与采集器竞争合成，
-        // 改用不采样桌面的云母/壁纸基色降低掉帧与闪烁；仅影响运行时生效值。
-        return screenCaptureActive ? ResolveScreenCaptureFallback(kind, micaSupported) : kind;
+        // 录屏（OBS 等）运行期间：磨砂自动切换为磨砂（玻璃）（经原生玻璃通道渲染，不占用桌面采样合成），
+        // 玻璃（Aero）沿用云母回退降低掉帧与闪烁；仅影响运行时生效值，不改写用户持久化的 BackdropStyle。
+        return screenCaptureActive ? ResolveScreenCaptureFallback(kind, micaSupported, glassSupported) : kind;
     }
 
     /// <summary>
-    /// 录屏防闪烁降级：磨砂/玻璃 → 原生云母（Win11）或壁纸基色云母（Win10）；其余材质保持原样。
+    /// 录屏时自动防闪烁：磨砂自动切换为磨砂（玻璃）（玻璃通道不可用时退回云母），玻璃切换为原生云母（Win11）或壁纸基色云母（Win10）；其余材质保持原样。
     /// 只返回运行时生效材质，不修改用户持久化的 <c>BackdropStyle</c>。
     /// </summary>
-    public static EffectiveBackdropKind ResolveScreenCaptureFallback(EffectiveBackdropKind kind, bool micaSupported) =>
+    public static EffectiveBackdropKind ResolveScreenCaptureFallback(EffectiveBackdropKind kind, bool micaSupported, bool frostedGlassSupported = true) =>
         kind switch
         {
-            EffectiveBackdropKind.Acrylic or EffectiveBackdropKind.Aero =>
+            EffectiveBackdropKind.Acrylic or EffectiveBackdropKind.FrostedGlass =>
+                frostedGlassSupported
+                    ? EffectiveBackdropKind.FrostedGlass
+                    : (micaSupported ? EffectiveBackdropKind.MicaAlt : EffectiveBackdropKind.WallpaperMica),
+            EffectiveBackdropKind.Aero =>
                 micaSupported ? EffectiveBackdropKind.MicaAlt : EffectiveBackdropKind.WallpaperMica,
             _ => kind
         };
 
     /// <summary>
-    /// 是否需要为录屏检测开启进程监视：仅磨砂（acrylic）与玻璃（aero）依赖窗口背后像素实时采样。
+    /// 是否需要为录屏检测开启进程监视：磨砂（acrylic，录屏时自动切换为磨砂（玻璃））与玻璃（aero）需要检测录屏工具。
     /// </summary>
     public static bool RequiresScreenCaptureGuard(string? styleKey) =>
         NormalizeStyle(styleKey) is AcrylicKey or AeroKey;
@@ -823,5 +833,96 @@ public static class ComponentCatalog
         }
 
         return items;
+    }
+}
+
+/// <summary>
+/// 各平台 Cookie 状态指示点分类
+/// </summary>
+public enum PlatformCookieDotKind
+{
+    Missing,
+    Imported,
+    Disabled,
+    Warning
+}
+
+/// <summary>
+/// 单平台 Cookie 状态快照（供设置页实时状态矩阵使用与单元测试）
+/// </summary>
+public sealed record PlatformCookieStatusSnapshot(
+    string Key,
+    string State,
+    int CookieCount,
+    bool Enabled,
+    PlatformCookieDotKind DotKind,
+    string StatusKey);
+
+/// <summary>
+/// 汇总并评估全部支持平台的 Cookie 会话状态
+/// </summary>
+public static class PlatformCookieStatusLogic
+{
+    public static (PlatformCookieDotKind DotKind, string StatusKey) Evaluate(SessionStatus? info)
+    {
+        if (info is null)
+        {
+            return (PlatformCookieDotKind.Missing, "未导入");
+        }
+
+        if (!info.Enabled)
+        {
+            return (PlatformCookieDotKind.Disabled, "已停用");
+        }
+
+        return (info.State ?? string.Empty).Trim().ToUpperInvariant() switch
+        {
+            "IMPORTED" => (PlatformCookieDotKind.Imported, "已导入"),
+            "EXPIRED" => (PlatformCookieDotKind.Warning, "已过期"),
+            "CORRUPT" => (PlatformCookieDotKind.Warning, "已损坏"),
+            "NEEDS_AUTH" => (PlatformCookieDotKind.Warning, "需验证"),
+            _ => (PlatformCookieDotKind.Missing, "未导入")
+        };
+    }
+
+    public static IReadOnlyList<PlatformCookieStatusSnapshot> BuildSnapshots(
+        IReadOnlyList<string> preferredOrder,
+        IReadOnlyList<SessionStatus>? sessions)
+    {
+        var byPlatform = new Dictionary<string, SessionStatus>(StringComparer.OrdinalIgnoreCase);
+        var orderedKeys = new List<string>(preferredOrder.Count + 4);
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        foreach (var key in preferredOrder)
+        {
+            if (string.IsNullOrWhiteSpace(key)) continue;
+            if (seen.Add(key)) orderedKeys.Add(key);
+        }
+
+        if (sessions is not null)
+        {
+            foreach (var session in sessions)
+            {
+                if (session is null || string.IsNullOrWhiteSpace(session.Platform)) continue;
+                byPlatform[session.Platform] = session;
+                if (seen.Add(session.Platform)) orderedKeys.Add(session.Platform);
+            }
+        }
+
+        var result = new List<PlatformCookieStatusSnapshot>(orderedKeys.Count);
+        foreach (var key in orderedKeys)
+        {
+            byPlatform.TryGetValue(key, out var info);
+            var (dotKind, statusKey) = Evaluate(info);
+            result.Add(new PlatformCookieStatusSnapshot(
+                Key: key,
+                State: info?.State ?? "MISSING",
+                CookieCount: info?.CookieCount ?? 0,
+                Enabled: info is null || info.Enabled,
+                DotKind: dotKind,
+                StatusKey: statusKey));
+        }
+
+        return result;
     }
 }

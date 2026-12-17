@@ -1,9 +1,13 @@
+using System.Numerics;
 using System.Runtime.InteropServices.WindowsRuntime;
+using Microsoft.UI.Composition;
 using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Hosting;
 using Microsoft.UI.Xaml.Media.Imaging;
 using OmniDownloader.WinUI.Core.Models;
+using OmniDownloader.WinUI.Core.Services;
 using OmniDownloader.WinUI.Helpers;
 using OmniDownloader.WinUI.Services;
 using QRCoder;
@@ -164,7 +168,28 @@ public sealed partial class BilibiliQrLoginDialog : ContentDialog
 
         var bmp = new BitmapImage();
         await bmp.SetSourceAsync(stream);
-        QrImage.Source = bmp;
+        if (_closed) return;
+
+        var qrVisual = ElementCompositionPreview.GetElementVisual(QrImage);
+        if (Motion.Enabled)
+        {
+            var cx = QrImage.ActualWidth > 1 ? (float)QrImage.ActualWidth * 0.5f : 102f;
+            var cy = QrImage.ActualHeight > 1 ? (float)QrImage.ActualHeight * 0.5f : 102f;
+            qrVisual.CenterPoint = new Vector3(cx, cy, 0f);
+            qrVisual.Opacity = 0f;
+            qrVisual.Scale = new Vector3(0.94f, 0.94f, 1f);
+            QrImage.Source = bmp;
+            CompositionVectorHelper.AnimateVector3(qrVisual, "Scale", Vector3.One, Motion.ScaledDuration(220), MotionProfile.EnterCurve);
+            CompositionVectorHelper.AnimateScalar(qrVisual, "Opacity", 1f, Motion.ScaledDuration(180), MotionProfile.EnterCurve);
+        }
+        else
+        {
+            qrVisual.StopAnimation("Scale");
+            qrVisual.StopAnimation("Opacity");
+            qrVisual.Scale = Vector3.One;
+            qrVisual.Opacity = 1f;
+            QrImage.Source = bmp;
+        }
     }
 
     private async Task PollOnceAsync()
@@ -198,7 +223,7 @@ public sealed partial class BilibiliQrLoginDialog : ContentDialog
                     LoggedInAccount = poll.Account;
                     SetOverlay(false);
                     SetStatus(InfoBarSeverity.Success, _services.Loc.T("登录成功，正在同步账号信息..."));
-                    Hide();
+                    PlayConfirmedPulseAndHide();
                     break;
                 default:
                     SetStatus(InfoBarSeverity.Warning, string.IsNullOrWhiteSpace(poll.Message) ? _services.Loc.T("扫码状态异常，请刷新二维码") : poll.Message);
@@ -249,5 +274,42 @@ public sealed partial class BilibiliQrLoginDialog : ContentDialog
     {
         OpenWebViewFallback = true;
         Hide();
+    }
+
+    private void PlayConfirmedPulseAndHide()
+    {
+        if (_closed) return;
+        if (!Motion.Enabled)
+        {
+            Hide();
+            return;
+        }
+        try
+        {
+            var visual = ElementCompositionPreview.GetElementVisual(QrCard);
+            var w = QrCard.ActualWidth > 1 ? (float)QrCard.ActualWidth : 228f;
+            var h = QrCard.ActualHeight > 1 ? (float)QrCard.ActualHeight : 228f;
+            visual.CenterPoint = new Vector3(w * 0.5f, h * 0.5f, 0f);
+            var batch = visual.Compositor.CreateScopedBatch(CompositionBatchTypes.Animation);
+            batch.Completed += (_, _) =>
+            {
+                batch.Dispose();
+                if (!_closed) Hide();
+            };
+            CompositionVectorHelper.AnimateVector3Pulse(
+                visual,
+                "Scale",
+                new Vector3(1.035f, 1.035f, 1f),
+                Vector3.One,
+                Motion.ScaledDuration(80),
+                Motion.ScaledDuration(100),
+                MotionProfile.EnterCurve,
+                MotionProfile.EnterCurve);
+            batch.End();
+        }
+        catch
+        {
+            if (!_closed) Hide();
+        }
     }
 }

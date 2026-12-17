@@ -45,7 +45,7 @@
 
             <!-- 第 2 行：右对齐工具条（展开式搜索 / 分类 / 更多） -->
             <StackPanel Grid.Row="1" Orientation="Horizontal" Spacing="6" HorizontalAlignment="Right" Margin="0,10,0,0">
-                <TextBox x:Name="SearchBox" Width="0" Opacity="0" MinWidth="0" IsHitTestVisible="False"
+                <TextBox x:Name="SearchBox" Width="220" MinWidth="220" Visibility="Collapsed" IsHitTestVisible="False"
                          locui:Localized.PlaceholderText="搜索组件名称或功能..."
                          TextChanged="SearchBox_TextChanged" LostFocus="SearchBox_LostFocus" />
                 <Button x:Name="SearchToggleBtn" Style="{StaticResource OmniSubtleIconButtonStyle}"
@@ -91,14 +91,27 @@
                         <ItemsRepeater.ItemTemplate>
                             <DataTemplate x:DataType="controls:MarketplaceItemVm">
                                 <!-- UniformGridLayout 以首张卡片高度统一定尺寸：固定最小高度避免 2 行描述卡片被裁切 -->
-                                <Border Padding="14,12" MinHeight="146" CornerRadius="8"
-                                        Background="{ThemeResource OmniCardInnerSurfaceBrush}"
-                                        BorderBrush="{ThemeResource OmniCardInnerBorderBrush}"
-                                        BorderThickness="1"
-                                        Tag="{x:Bind}"
-                                        Tapped="ItemCard_Tapped"
-                                        locui:Localized.ToolTip="查看组件详情">
-                                    <Grid ColumnSpacing="12">
+                                <Grid MinHeight="146"
+                                      Tag="{x:Bind}"
+                                      Tapped="ItemCard_Tapped"
+                                      PointerEntered="ItemCard_PointerEntered"
+                                      PointerExited="ItemCard_PointerExited"
+                                      PointerPressed="ItemCard_PointerPressed"
+                                      PointerReleased="ItemCard_PointerReleased"
+                                      PointerCanceled="ItemCard_PointerCanceled"
+                                      PointerCaptureLost="ItemCard_PointerCanceled"
+                                      locui:Localized.ToolTip="查看组件详情">
+                                    <Border CornerRadius="8"
+                                            Background="{ThemeResource OmniCardInnerSurfaceBrush}"
+                                            BorderBrush="{ThemeResource OmniCardInnerBorderBrush}"
+                                            BorderThickness="1" />
+                                    <Border CornerRadius="8"
+                                            Background="{ThemeResource OmniCardHoverBrush}"
+                                            BorderBrush="{ThemeResource OmniCardHoverBorderBrush}"
+                                            BorderThickness="1"
+                                            Opacity="0"
+                                            IsHitTestVisible="False" />
+                                    <Grid Padding="14,12" ColumnSpacing="12">
                                         <Grid.ColumnDefinitions>
                                             <ColumnDefinition Width="Auto" />
                                             <ColumnDefinition Width="*" />
@@ -149,7 +162,7 @@
                                             </Grid>
                                         </Grid>
                                     </Grid>
-                                </Border>
+                                </Grid>
                             </DataTemplate>
                         </ItemsRepeater.ItemTemplate>
                     </ItemsRepeater>
@@ -258,7 +271,7 @@
 
             <ScrollViewer Grid.Row="1" Margin="0,12,0,0" VerticalScrollBarVisibility="Auto"
                           HorizontalScrollMode="Disabled" HorizontalScrollBarVisibility="Disabled">
-                <StackPanel Spacing="14">
+                <StackPanel x:Name="DetailBlocksPanel" Spacing="14">
                     <Grid ColumnSpacing="12">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="Auto" />

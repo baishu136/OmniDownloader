@@ -14,7 +14,15 @@ namespace OmniDownloader.WinUI.Helpers;
 /// </summary>
 internal static class UiHangWatchdog
 {
-    private const int PollIntervalMs = 2000;
+    private const int PollIntervalMs = 450;
+
+    /// <summary>CoreMessagingXP DcppUserAdapter 丢失 SendMessageCallbackW 后的内部唤醒消息号。</summary>
+    private const uint WmCoreDispatchNotify = 0x0060;
+    private const uint WmTimer = 0x0113;
+    private const uint WmNull = 0x0000;
+    private const uint SmtoBlock = 0x0001;
+    private const uint SmtoAbortIfHung = 0x0002;
+    private static readonly IntPtr HwndMessage = new(-3);
 
     /// <summary>启动后宽限期：首帧与初始化期间允许较长的单次阻塞，避免开机误报。</summary>
     private const int StartupGraceMs = 10000;
@@ -31,10 +39,12 @@ internal static class UiHangWatchdog
     private static Thread? _thread;
     private static DispatcherQueue? _dispatcher;
     private static IntPtr _windowHandle;
+    private static IntPtr _adapterWindowHandle;
     private static uint _uiThreadId;
     private static long _lastHeartbeatTick;
     private static long _hangStartedTick = -1;
     private static long _lastDumpTick = -1;
+    private static long _lastNudgeTick = -1;
     private static long _startedTick;
     private static int _dumpCount;
     private static int _pickerDepth;
@@ -61,6 +71,8 @@ internal static class UiHangWatchdog
         Volatile.Write(ref _lastHeartbeatTick, _startedTick);
         _hangStartedTick = -1;
         _lastDumpTick = -1;
+        Volatile.Write(ref _lastNudgeTick, -1);
+        _adapterWindowHandle = IntPtr.Zero;
         Volatile.Write(ref _dumpCount, 0);
         Shutdown.Reset();
 
@@ -90,6 +102,7 @@ internal static class UiHangWatchdog
             try { thread.Join(500); } catch { }
         }
         _dispatcher = null;
+        _adapterWindowHandle = IntPtr.Zero;
         _uiThreadId = 0;
     }
 
@@ -151,6 +164,13 @@ internal static class UiHangWatchdog
         var silentMs = now - Volatile.Read(ref _lastHeartbeatTick);
         var modal = IsModalInteraction();
 
+        if (!modal && silentMs >= UiHangPolicy.DispatcherNudgeThresholdMs &&
+            TryRecoverStalledDispatcher(now, modal))
+        {
+            now = Environment.TickCount64;
+            silentMs = now - Volatile.Read(ref _lastHeartbeatTick);
+        }
+
         if (UiHangPolicy.ShouldCapture(silentMs, modal))
         {
             if (Interlocked.CompareExchange(ref _hangStartedTick, Volatile.Read(ref _lastHeartbeatTick), -1) == -1)
@@ -170,6 +190,11 @@ internal static class UiHangWatchdog
             var durationMs = Math.Max(0, now - started);
             Record("ui-hang-recovered", $"{durationMs}ms");
             AppendEventLine($"ui-hang-recovered durationMs={durationMs} silentMs={silentMs} modal={modal}");
+        }
+        else if (silentMs >= 1200)
+        {
+            Record("sync-stall-recovered", $"{silentMs}ms");
+            AppendEventLine($"sync-stall-recovered silentMs={silentMs} modal={modal}");
         }
     }
 
@@ -331,11 +356,124 @@ internal static class UiHangWatchdog
         return directory;
     }
 
+    private static bool TryRecoverStalledDispatcher(long now, bool modal)
+    {
+        var lastNudge = Volatile.Read(ref _lastNudgeTick);
+        var lastNudgeAgeMs = lastNudge < 0 ? -1 : now - lastNudge;
+        if (lastNudgeAgeMs >= 0 && lastNudgeAgeMs < UiHangPolicy.DispatcherNudgeCooldownMs) return false;
+
+        // 仅当 Win32 消息循环本身仍在 GetMessage/DispatchMessage 中运转时，才说明问题是 CoreMessaging 调度锁死而非同步卡死
+        var win32Alive = IsWindowMessageLoopAlive();
+        if (!win32Alive) return false;
+
+        // Poll 刚调用过 TryEnqueue(HeartbeatHandler)，若 UI 只是休眠唤醒抖动，给极短缓冲让心跳先落地
+        if (Shutdown.Wait(25)) return false;
+
+        var afterProbeNow = Environment.TickCount64;
+        var recheckSilentMs = afterProbeNow - Volatile.Read(ref _lastHeartbeatTick);
+        if (recheckSilentMs < UiHangPolicy.DispatcherNudgeThresholdMs) return true;
+
+        lastNudge = Volatile.Read(ref _lastNudgeTick);
+        lastNudgeAgeMs = lastNudge < 0 ? -1 : afterProbeNow - lastNudge;
+        if (!UiHangPolicy.ShouldAttemptDispatcherNudge(recheckSilentMs, modal, win32Alive, lastNudgeAgeMs)) return false;
+
+        var adapterHwnd = ResolveDispatcherAdapterWindow();
+        if (adapterHwnd == IntPtr.Zero) return false;
+
+        Volatile.Write(ref _lastNudgeTick, afterProbeNow);
+        if (!PostMessageW(adapterHwnd, WmCoreDispatchNotify, (IntPtr)5, (IntPtr)5)) return false;
+
+        if (WaitForHeartbeatAdvance(65))
+        {
+            Record("dispatcher-nudge", $"ok stage=5 before={recheckSilentMs}ms");
+            AppendEventLine($"dispatcher-nudge pid={Environment.ProcessId} stage=5 recovered=True silentBeforeMs={recheckSilentMs} adapter=0x{adapterHwnd.ToInt64():X}");
+            return true;
+        }
+
+        // 若位 4 / 位 3 同步滞留，或更高优先级阻塞需要强行触发 UserDispatch / 输入调度，补发唤醒信号
+        _ = PostMessageW(adapterHwnd, WmCoreDispatchNotify, (IntPtr)5, (IntPtr)4);
+        _ = PostMessageW(adapterHwnd, WmCoreDispatchNotify, (IntPtr)5, (IntPtr)3);
+        _ = PostMessageW(adapterHwnd, WmCoreDispatchNotify, (IntPtr)1, IntPtr.Zero);
+        _ = PostMessageW(adapterHwnd, WmCoreDispatchNotify, (IntPtr)7, IntPtr.Zero);
+        _ = PostMessageW(adapterHwnd, WmTimer, IntPtr.Zero, IntPtr.Zero);
+        var recovered = WaitForHeartbeatAdvance(75);
+        Record("dispatcher-nudge", $"stage=5,4,3,1,7 recovered={recovered} before={recheckSilentMs}ms");
+        AppendEventLine($"dispatcher-nudge pid={Environment.ProcessId} stage=5,4,3,1,7 recovered={recovered} silentBeforeMs={recheckSilentMs} adapter=0x{adapterHwnd.ToInt64():X}");
+        return recovered;
+    }
+
+    private static bool WaitForHeartbeatAdvance(int waitMs)
+    {
+        if (Shutdown.Wait(waitMs)) return false;
+        return Environment.TickCount64 - Volatile.Read(ref _lastHeartbeatTick) < UiHangPolicy.DispatcherNudgeThresholdMs;
+    }
+
+    private static bool IsWindowMessageLoopAlive()
+    {
+        var hwnd = _windowHandle;
+        if (hwnd == IntPtr.Zero || !IsWindow(hwnd)) return false;
+        return SendMessageTimeoutW(hwnd, WmNull, IntPtr.Zero, IntPtr.Zero, SmtoBlock | SmtoAbortIfHung, 150, out _) != IntPtr.Zero;
+    }
+
+    private static IntPtr ResolveDispatcherAdapterWindow()
+    {
+        var uiTid = _uiThreadId;
+        if (uiTid == 0) return IntPtr.Zero;
+        var currentPid = (uint)Environment.ProcessId;
+
+        var cached = _adapterWindowHandle;
+        if (cached != IntPtr.Zero && IsWindow(cached) &&
+            GetWindowThreadProcessId(cached, out var cachedPid) == uiTid &&
+            cachedPid == currentPid)
+        {
+            return cached;
+        }
+
+        var cursor = IntPtr.Zero;
+        while (true)
+        {
+            cursor = FindWindowExW(HwndMessage, cursor, "DcppUserAdapterWindowClass", null);
+            if (cursor == IntPtr.Zero) break;
+            if (GetWindowThreadProcessId(cursor, out var pid) == uiTid && pid == currentPid)
+            {
+                _adapterWindowHandle = cursor;
+                return cursor;
+            }
+        }
+        return IntPtr.Zero;
+    }
+
     [DllImport("kernel32.dll")]
     private static extern IntPtr GetCurrentProcess();
 
     [DllImport("kernel32.dll")]
     private static extern uint GetCurrentThreadId();
+
+    [DllImport("user32.dll")]
+    private static extern bool IsWindow(IntPtr hWnd);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern IntPtr SendMessageTimeoutW(
+        IntPtr hWnd,
+        uint msg,
+        IntPtr wParam,
+        IntPtr lParam,
+        uint fuFlags,
+        uint uTimeout,
+        out IntPtr lpdwResult);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern IntPtr FindWindowExW(
+        IntPtr hWndParent,
+        IntPtr hWndChildAfter,
+        string? lpszClass,
+        string? lpszWindow);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern bool PostMessageW(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam);
+
+    [DllImport("user32.dll")]
+    private static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId);
 
     [DllImport("dbghelp.dll", SetLastError = true)]
     private static extern bool MiniDumpWriteDump(

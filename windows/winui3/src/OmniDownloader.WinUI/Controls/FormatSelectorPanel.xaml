@@ -49,8 +49,8 @@
                 </ResourceDictionary>
             </ResourceDictionary.ThemeDictionaries>
 
-        <!-- 未选中规格方格样式：悬停仅作用于 TileSurface，外层 SelectionBorder 独立承载持久高对比选中描边，键盘焦点使用独立系统框 -->
-        <Style x:Key="FormatTileNormalStyle" TargetType="Button">
+        <!-- 统一规格方格样式：GPU 驱动选中底色/描边渐显，不重建控件样式零闪烁 -->
+        <Style x:Key="FormatTileStyle" TargetType="Button">
             <Setter Property="Background" Value="{ThemeResource OmniCardInnerSurfaceBrush}" />
             <Setter Property="BorderBrush" Value="Transparent" />
             <Setter Property="BorderThickness" Value="0" />
@@ -106,29 +106,29 @@
                                         </VisualState>
                                     </VisualStateGroup>
                                 </VisualStateManager.VisualStateGroups>
-                                <ContentPresenter
-                                    Content="{TemplateBinding Content}"
-                                    ContentTemplate="{TemplateBinding ContentTemplate}"
-                                    Margin="{TemplateBinding Padding}" />
                             </Border>
+                            <Border
+                                x:Name="SelectedTint"
+                                IsHitTestVisible="False"
+                                Background="{ThemeResource OmniFormatSelectedBgBrush}"
+                                CornerRadius="{TemplateBinding CornerRadius}"
+                                Opacity="0" />
+                            <ContentPresenter
+                                Content="{TemplateBinding Content}"
+                                ContentTemplate="{TemplateBinding ContentTemplate}"
+                                Margin="{TemplateBinding Padding}"
+                                IsHitTestVisible="False" />
                             <Border
                                 x:Name="SelectionBorder"
                                 IsHitTestVisible="False"
-                                BorderBrush="{TemplateBinding BorderBrush}"
-                                BorderThickness="{TemplateBinding BorderThickness}"
-                                CornerRadius="{TemplateBinding CornerRadius}" />
+                                BorderBrush="{ThemeResource OmniFormatSelectedBorderBrush}"
+                                BorderThickness="2"
+                                CornerRadius="{TemplateBinding CornerRadius}"
+                                Opacity="0" />
                         </Grid>
                     </ControlTemplate>
                 </Setter.Value>
             </Setter>
-        </Style>
-
-        <!-- 已选中规格方格样式：高对比中性 2px 描边与温和底色提亮，悬停不覆盖选中态且尺寸零位移 -->
-        <Style x:Key="FormatTileSelectedStyle" TargetType="Button" BasedOn="{StaticResource FormatTileNormalStyle}">
-            <Setter Property="Background" Value="{ThemeResource OmniFormatSelectedBgBrush}" />
-            <Setter Property="BorderBrush" Value="{ThemeResource OmniFormatSelectedBorderBrush}" />
-            <Setter Property="BorderThickness" Value="2" />
-            <Setter Property="Padding" Value="11,9" />
         </Style>
 
         <!-- 克制纯色高规格标识标签样式（零金属渐变或立体斜角高光） -->
@@ -295,41 +295,42 @@
                 <SelectorBarItem x:Name="CollectionModeItem" locui:Localized.Text="下载合集" Tag="collection" />
             </SelectorBar>
 
-            <!-- 单集分P快速切换条 -->
-            <StackPanel x:Name="SinglePartsPanel" Spacing="6">
-                <TextBlock x:Name="SinglePartsPrompt" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="WrapWholeWords" />
-                <ScrollViewer HorizontalScrollMode="Enabled" HorizontalScrollBarVisibility="Auto" VerticalScrollMode="Disabled">
-                    <StackPanel x:Name="SinglePartsChipsPanel" Orientation="Horizontal" Spacing="6" Padding="0,2" />
-                </ScrollViewer>
-            </StackPanel>
-
-            <!-- 合集多选面板 -->
-            <StackPanel x:Name="CollectionChecklistPanel" Spacing="8" Visibility="Collapsed">
-                <Grid ColumnSpacing="8">
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="*" />
-                        <ColumnDefinition Width="Auto" />
-                    </Grid.ColumnDefinitions>
-                    <controls:WrapPanel Grid.Column="0" HorizontalSpacing="6" VerticalSpacing="6">
-                        <Button Style="{StaticResource OmniSubtleTextButtonStyle}" Padding="8,4" locui:Localized.Content="全选" Click="SelectAllEpisodes_Click" />
-                        <Button Style="{StaticResource OmniSubtleTextButtonStyle}" Padding="8,4" locui:Localized.Content="反选" Click="InvertEpisodes_Click" />
-                        <Button Style="{StaticResource OmniSubtleTextButtonStyle}" Padding="8,4" locui:Localized.Content="全不选" Click="SelectNoneEpisodes_Click" />
-                        <ComboBox
-                            x:Name="CollectionRuleCombo"
-                            MinWidth="170"
-                            DisplayMemberPath="DisplayName"
-                            SelectedIndex="0"
-                            SelectionChanged="CollectionRuleCombo_SelectionChanged" />
-                        <Button locui:Localized.Content="按规则筛选下载" Click="ApplyCollectionRule_Click" />
-                    </controls:WrapPanel>
-                    <TextBlock x:Name="EpisodesCountText" Grid.Column="1" VerticalAlignment="Center" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" />
-                </Grid>
-                <Border Style="{StaticResource OmniCardInnerBorderStyle}" Padding="8">
-                    <ScrollViewer MaxHeight="168">
-                        <StackPanel x:Name="EpisodesCheckListPanel" Spacing="4" />
+            <!-- 单集与合集面板叠置同格实现无高度翻倍的交叉淡变 -->
+            <Grid>
+                <StackPanel x:Name="SinglePartsPanel" Spacing="6">
+                    <TextBlock x:Name="SinglePartsPrompt" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="WrapWholeWords" />
+                    <ScrollViewer HorizontalScrollMode="Enabled" HorizontalScrollBarVisibility="Auto" VerticalScrollMode="Disabled">
+                        <StackPanel x:Name="SinglePartsChipsPanel" Orientation="Horizontal" Spacing="6" Padding="0,2" />
                     </ScrollViewer>
-                </Border>
-            </StackPanel>
+                </StackPanel>
+
+                <StackPanel x:Name="CollectionChecklistPanel" Spacing="8" Visibility="Collapsed">
+                    <Grid ColumnSpacing="8">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <controls:WrapPanel Grid.Column="0" HorizontalSpacing="6" VerticalSpacing="6">
+                            <Button Style="{StaticResource OmniSubtleTextButtonStyle}" Padding="8,4" locui:Localized.Content="全选" Click="SelectAllEpisodes_Click" />
+                            <Button Style="{StaticResource OmniSubtleTextButtonStyle}" Padding="8,4" locui:Localized.Content="反选" Click="InvertEpisodes_Click" />
+                            <Button Style="{StaticResource OmniSubtleTextButtonStyle}" Padding="8,4" locui:Localized.Content="全不选" Click="SelectNoneEpisodes_Click" />
+                            <ComboBox
+                                x:Name="CollectionRuleCombo"
+                                MinWidth="170"
+                                DisplayMemberPath="DisplayName"
+                                SelectedIndex="0"
+                                SelectionChanged="CollectionRuleCombo_SelectionChanged" />
+                            <Button locui:Localized.Content="按规则筛选下载" Click="ApplyCollectionRule_Click" />
+                        </controls:WrapPanel>
+                        <TextBlock x:Name="EpisodesCountText" Grid.Column="1" VerticalAlignment="Center" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" />
+                    </Grid>
+                    <Border Style="{StaticResource OmniCardInnerBorderStyle}" Padding="8">
+                        <ScrollViewer MaxHeight="168">
+                            <StackPanel x:Name="EpisodesCheckListPanel" Spacing="4" />
+                        </ScrollViewer>
+                    </Border>
+                </StackPanel>
+            </Grid>
         </StackPanel>
 
         <!-- 3. 下载模式 / 封装容器 双栏并排下拉行（最省高度，窄窗自动分行） -->

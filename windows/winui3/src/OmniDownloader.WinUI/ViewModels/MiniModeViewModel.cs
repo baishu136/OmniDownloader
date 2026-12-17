@@ -137,6 +137,8 @@ public sealed partial class MiniModeViewModel : ObservableObject
             {
                 OnPropertyChanged(nameof(ShowVideoQualityOptions));
                 OnPropertyChanged(nameof(ShowAudioFormatOptions));
+                OnPropertyChanged(nameof(HasVideoQualityOptions));
+                OnPropertyChanged(nameof(HasAudioFormatOptions));
                 SavePreferencesIfReady();
             }
         }
@@ -337,6 +339,10 @@ public sealed partial class MiniModeViewModel : ObservableObject
 
     public Visibility ShowAudioFormatOptions =>
         DownloadType == "AUDIO_ONLY" ? Visibility.Visible : Visibility.Collapsed;
+
+    public bool HasVideoQualityOptions => DownloadType is "VIDEO_WITH_AUDIO" or "VIDEO_ONLY";
+
+    public bool HasAudioFormatOptions => DownloadType == "AUDIO_ONLY";
 
     public MiniModeViewModel(AppServices services, MainViewModel main)
     {

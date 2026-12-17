@@ -78,26 +78,26 @@ public sealed class SemanticClipboardPasteIcon : SemanticIconBase
 
         if (hovered)
         {
-            Controller.AdvanceGeneration(SemanticMotionPhase.Anticipation, 210);
-            AnimateVisualTranslation(_clipVisual, new Vector3(0f, -0.90f, 0f), 190, MotionProfile.EnterCurve);
-            AnimateVisualRotation(_clipVisual, -3.5f, 190, MotionProfile.EnterCurve);
-            AnimateVisualTranslation(_paperVisual, new Vector3(0f, -0.75f, 0f), 210, MotionProfile.EnterCurve);
+            Controller.AdvanceGeneration(SemanticMotionPhase.Anticipation, MotionProfile.SemanticHoverInDuration);
+            AnimateVisualTranslation(_clipVisual, new Vector3(0f, -0.90f, 0f), MotionProfile.SemanticHoverInDuration, MotionProfile.EnterCurve);
+            AnimateVisualRotation(_clipVisual, -3.5f, MotionProfile.SemanticHoverInDuration, MotionProfile.EnterCurve);
+            AnimateVisualTranslation(_paperVisual, new Vector3(0f, -0.75f, 0f), MotionProfile.SemanticHoverInDuration, MotionProfile.EnterCurve);
             if (IsDownloadVariant)
             {
-                AnimateVisualTranslation(_downloadArrowVisual, new Vector3(0f, 0.70f, 0f), 190, MotionProfile.EnterCurve);
+                AnimateVisualTranslation(_downloadArrowVisual, new Vector3(0f, 0.70f, 0f), MotionProfile.SemanticHoverInDuration, MotionProfile.EnterCurve);
             }
         }
         else
         {
-            var gen = Controller.AdvanceGeneration(SemanticMotionPhase.Settlement, 190);
-            AnimateVisualTranslation(_clipVisual, Vector3.Zero, 170, MotionProfile.NaturalExitCurve);
-            AnimateVisualRotation(_clipVisual, 0f, 170, MotionProfile.NaturalExitCurve);
-            AnimateVisualTranslation(_paperVisual, Vector3.Zero, 180, MotionProfile.NaturalExitCurve);
+            var gen = Controller.AdvanceGeneration(SemanticMotionPhase.Settlement, MotionProfile.SemanticHoverOutDuration);
+            AnimateVisualTranslation(_clipVisual, Vector3.Zero, MotionProfile.SemanticHoverOutDuration, MotionProfile.NaturalExitCurve);
+            AnimateVisualRotation(_clipVisual, 0f, MotionProfile.SemanticHoverOutDuration, MotionProfile.NaturalExitCurve);
+            AnimateVisualTranslation(_paperVisual, Vector3.Zero, MotionProfile.SemanticHoverOutDuration, MotionProfile.NaturalExitCurve);
             if (IsDownloadVariant)
             {
-                AnimateVisualTranslation(_downloadArrowVisual, Vector3.Zero, 170, MotionProfile.NaturalExitCurve);
+                AnimateVisualTranslation(_downloadArrowVisual, Vector3.Zero, MotionProfile.SemanticHoverOutDuration, MotionProfile.NaturalExitCurve);
             }
-            ScheduleSettlementMark(gen, 190);
+            ScheduleSettlementMark(gen, MotionProfile.SemanticHoverOutDuration);
         }
     }
 
@@ -117,14 +117,28 @@ public sealed class SemanticClipboardPasteIcon : SemanticIconBase
         }
 
         var gen = Controller.AdvanceGeneration(SemanticMotionPhase.Action, 300);
-        AnimateVisualTranslation(_paperVisual, new Vector3(0f, 0.95f, 0f), 115, MotionProfile.EnterCurve);
-        AnimateVisualTranslation(_paperVisual, new Vector3(0f, IsHostHovered ? -0.50f : 0f, 0f), 175, MotionProfile.EnterCurve, delayMs: 115);
+        CompositionVectorHelper.AnimateVector3Pulse(
+            _paperVisual,
+            "Translation",
+            new Vector3(0f, 0.95f, 0f),
+            new Vector3(0f, IsHostHovered ? -0.50f : 0f, 0f),
+            115,
+            175,
+            MotionProfile.EnterCurve,
+            MotionProfile.NaturalExitCurve);
         AnimateVisualTranslation(_clipVisual, new Vector3(0f, IsHostHovered ? -0.55f : 0f, 0f), 160, MotionProfile.NaturalExitCurve);
         AnimateVisualRotation(_clipVisual, 0f, 160, MotionProfile.NaturalExitCurve);
         if (IsDownloadVariant)
         {
-            AnimateVisualTranslation(_downloadArrowVisual, new Vector3(0f, 1.35f, 0f), 120, MotionProfile.EnterCurve);
-            AnimateVisualTranslation(_downloadArrowVisual, Vector3.Zero, 170, MotionProfile.NaturalExitCurve, delayMs: 120);
+            CompositionVectorHelper.AnimateVector3Pulse(
+                _downloadArrowVisual,
+                "Translation",
+                new Vector3(0f, 1.35f, 0f),
+                Vector3.Zero,
+                120,
+                170,
+                MotionProfile.EnterCurve,
+                MotionProfile.NaturalExitCurve);
         }
         ScheduleSettlementMark(gen, 300);
     }
@@ -246,52 +260,66 @@ public sealed class SemanticInlineInputActionIcon : SemanticIconBase
         {
             if (hovered)
             {
-                Controller.AdvanceGeneration(SemanticMotionPhase.Anticipation, 200);
-                AnimateVisualTranslation(_clipVisual, new Vector3(0f, -0.85f, 0f), 180, MotionProfile.EnterCurve);
-                AnimateVisualTranslation(_paperVisual, new Vector3(0f, -0.65f, 0f), 200, MotionProfile.EnterCurve);
+                Controller.AdvanceGeneration(SemanticMotionPhase.Anticipation, MotionProfile.SemanticHoverInDuration);
+                AnimateVisualTranslation(_clipVisual, new Vector3(0f, -0.85f, 0f), MotionProfile.SemanticHoverInDuration, MotionProfile.EnterCurve);
+                AnimateVisualTranslation(_paperVisual, new Vector3(0f, -0.65f, 0f), MotionProfile.SemanticHoverInDuration, MotionProfile.EnterCurve);
             }
             else
             {
-                var gen = Controller.AdvanceGeneration(SemanticMotionPhase.Settlement, 170);
-                AnimateVisualTranslation(_clipVisual, Vector3.Zero, 160, MotionProfile.NaturalExitCurve);
-                AnimateVisualTranslation(_paperVisual, Vector3.Zero, 170, MotionProfile.NaturalExitCurve);
-                ScheduleSettlementMark(gen, 170);
+                var gen = Controller.AdvanceGeneration(SemanticMotionPhase.Settlement, MotionProfile.SemanticHoverOutDuration);
+                AnimateVisualTranslation(_clipVisual, Vector3.Zero, MotionProfile.SemanticHoverOutDuration, MotionProfile.NaturalExitCurve);
+                AnimateVisualTranslation(_paperVisual, Vector3.Zero, MotionProfile.SemanticHoverOutDuration, MotionProfile.NaturalExitCurve);
+                ScheduleSettlementMark(gen, MotionProfile.SemanticHoverOutDuration);
             }
             return;
         }
 
         if (hovered)
         {
-            Controller.AdvanceGeneration(SemanticMotionPhase.Anticipation, 180);
-            AnimateVisualRotation(_slashAVisual, 6f, 180, MotionProfile.EnterCurve);
-            AnimateVisualRotation(_slashBVisual, -6f, 180, MotionProfile.EnterCurve);
-            AnimateVisualScale(_clearLayerVisual, new Vector3(0.91f, 0.91f, 1f), 180, MotionProfile.EnterCurve);
+            Controller.AdvanceGeneration(SemanticMotionPhase.Anticipation, MotionProfile.SemanticHoverInDuration);
+            AnimateVisualRotation(_slashAVisual, 6f, MotionProfile.SemanticHoverInDuration, MotionProfile.EnterCurve);
+            AnimateVisualRotation(_slashBVisual, -6f, MotionProfile.SemanticHoverInDuration, MotionProfile.EnterCurve);
+            AnimateVisualScale(_clearLayerVisual, new Vector3(0.91f, 0.91f, 1f), MotionProfile.SemanticHoverInDuration, MotionProfile.EnterCurve);
         }
         else
         {
-            var gen = Controller.AdvanceGeneration(SemanticMotionPhase.Settlement, 170);
-            AnimateVisualRotation(_slashAVisual, 0f, 160, MotionProfile.NaturalExitCurve);
-            AnimateVisualRotation(_slashBVisual, 0f, 160, MotionProfile.NaturalExitCurve);
-            AnimateVisualScale(_clearLayerVisual, Vector3.One, 170, MotionProfile.NaturalExitCurve);
-            ScheduleSettlementMark(gen, 170);
+            var gen = Controller.AdvanceGeneration(SemanticMotionPhase.Settlement, MotionProfile.SemanticHoverOutDuration);
+            AnimateVisualRotation(_slashAVisual, 0f, MotionProfile.SemanticHoverOutDuration, MotionProfile.NaturalExitCurve);
+            AnimateVisualRotation(_slashBVisual, 0f, MotionProfile.SemanticHoverOutDuration, MotionProfile.NaturalExitCurve);
+            AnimateVisualScale(_clearLayerVisual, Vector3.One, MotionProfile.SemanticHoverOutDuration, MotionProfile.NaturalExitCurve);
+            ScheduleSettlementMark(gen, MotionProfile.SemanticHoverOutDuration);
         }
     }
 
     protected override void OnHostPressed()
     {
         if (!ShouldAnimateSemantic) return;
-        var gen = Controller.AdvanceGeneration(SemanticMotionPhase.Action, 220);
+        var gen = Controller.AdvanceGeneration(SemanticMotionPhase.Action, 250);
         if (!HasInput)
         {
-            AnimateVisualTranslation(_paperVisual, new Vector3(0f, 0.85f, 0f), 100, MotionProfile.EnterCurve);
-            AnimateVisualTranslation(_paperVisual, Vector3.Zero, 140, MotionProfile.NaturalExitCurve, delayMs: 100);
+            CompositionVectorHelper.AnimateVector3Pulse(
+                _paperVisual,
+                "Translation",
+                new Vector3(0f, 0.85f, 0f),
+                Vector3.Zero,
+                100,
+                140,
+                MotionProfile.EnterCurve,
+                MotionProfile.NaturalExitCurve);
         }
         else
         {
-            AnimateVisualScale(_clearLayerVisual, new Vector3(0.76f, 0.76f, 1f), 110, MotionProfile.EnterCurve);
-            AnimateVisualScale(_clearLayerVisual, Vector3.One, 140, MotionProfile.NaturalExitCurve, delayMs: 110);
+            CompositionVectorHelper.AnimateVector3Pulse(
+                _clearLayerVisual,
+                "Scale",
+                new Vector3(0.76f, 0.76f, 1f),
+                Vector3.One,
+                110,
+                140,
+                MotionProfile.EnterCurve,
+                MotionProfile.NaturalExitCurve);
         }
-        ScheduleSettlementMark(gen, 240);
+        ScheduleSettlementMark(gen, 250);
     }
 
     protected override void OnSettleImmediate()
@@ -361,18 +389,18 @@ public sealed class SemanticCopyIcon : SemanticIconBase
 
         if (hovered)
         {
-            Controller.AdvanceGeneration(SemanticMotionPhase.Anticipation, 200);
-            AnimateVisualTranslation(_backSheetVisual, new Vector3(0.68f, -0.68f, 0f), 190, MotionProfile.EnterCurve);
-            AnimateVisualTranslation(_frontSheetVisual, new Vector3(-0.55f, 0.55f, 0f), 190, MotionProfile.EnterCurve);
-            AnimateVisualTranslation(_frontLinesVisual, new Vector3(-0.55f, 0.55f, 0f), 190, MotionProfile.EnterCurve);
+            Controller.AdvanceGeneration(SemanticMotionPhase.Anticipation, MotionProfile.SemanticHoverInDuration);
+            AnimateVisualTranslation(_backSheetVisual, new Vector3(0.68f, -0.68f, 0f), MotionProfile.SemanticHoverInDuration, MotionProfile.EnterCurve);
+            AnimateVisualTranslation(_frontSheetVisual, new Vector3(-0.55f, 0.55f, 0f), MotionProfile.SemanticHoverInDuration, MotionProfile.EnterCurve);
+            AnimateVisualTranslation(_frontLinesVisual, new Vector3(-0.55f, 0.55f, 0f), MotionProfile.SemanticHoverInDuration, MotionProfile.EnterCurve);
         }
         else
         {
-            var gen = Controller.AdvanceGeneration(SemanticMotionPhase.Settlement, 190);
-            AnimateVisualTranslation(_backSheetVisual, Vector3.Zero, 180, MotionProfile.NaturalExitCurve);
-            AnimateVisualTranslation(_frontSheetVisual, Vector3.Zero, 180, MotionProfile.NaturalExitCurve);
-            AnimateVisualTranslation(_frontLinesVisual, Vector3.Zero, 180, MotionProfile.NaturalExitCurve);
-            ScheduleSettlementMark(gen, 190);
+            var gen = Controller.AdvanceGeneration(SemanticMotionPhase.Settlement, MotionProfile.SemanticHoverOutDuration);
+            AnimateVisualTranslation(_backSheetVisual, Vector3.Zero, MotionProfile.SemanticHoverOutDuration, MotionProfile.NaturalExitCurve);
+            AnimateVisualTranslation(_frontSheetVisual, Vector3.Zero, MotionProfile.SemanticHoverOutDuration, MotionProfile.NaturalExitCurve);
+            AnimateVisualTranslation(_frontLinesVisual, Vector3.Zero, MotionProfile.SemanticHoverOutDuration, MotionProfile.NaturalExitCurve);
+            ScheduleSettlementMark(gen, MotionProfile.SemanticHoverOutDuration);
         }
     }
 
@@ -380,11 +408,9 @@ public sealed class SemanticCopyIcon : SemanticIconBase
     {
         if (!ShouldAnimateSemantic) return;
         var gen = Controller.AdvanceGeneration(SemanticMotionPhase.Action, 280);
-        AnimateVisualTranslation(_frontSheetVisual, new Vector3(-1.05f, 1.05f, 0f), 110, MotionProfile.EnterCurve);
-        AnimateVisualTranslation(_frontLinesVisual, new Vector3(-1.05f, 1.05f, 0f), 110, MotionProfile.EnterCurve);
         var rest = IsHostHovered ? new Vector3(-0.55f, 0.55f, 0f) : Vector3.Zero;
-        AnimateVisualTranslation(_frontSheetVisual, rest, 170, MotionProfile.NaturalExitCurve, delayMs: 110);
-        AnimateVisualTranslation(_frontLinesVisual, rest, 170, MotionProfile.NaturalExitCurve, delayMs: 110);
+        CompositionVectorHelper.AnimateVector3Pulse(_frontSheetVisual, "Translation", new Vector3(-1.05f, 1.05f, 0f), rest, 110, 170, MotionProfile.EnterCurve, MotionProfile.NaturalExitCurve);
+        CompositionVectorHelper.AnimateVector3Pulse(_frontLinesVisual, "Translation", new Vector3(-1.05f, 1.05f, 0f), rest, 110, 170, MotionProfile.EnterCurve, MotionProfile.NaturalExitCurve);
         ScheduleSettlementMark(gen, 290);
     }
 
@@ -508,16 +534,16 @@ public sealed class SemanticSaveIcon : SemanticIconBase
 
         if (hovered)
         {
-            Controller.AdvanceGeneration(SemanticMotionPhase.Anticipation, 200);
-            AnimateVisualTranslation(_shutterVisual, new Vector3(0.55f, 0f, 0f), 190, MotionProfile.EnterCurve);
-            AnimateVisualTranslation(_dataBlockVisual, new Vector3(0f, -0.65f, 0f), 200, MotionProfile.EnterCurve);
+            Controller.AdvanceGeneration(SemanticMotionPhase.Anticipation, MotionProfile.SemanticHoverInDuration);
+            AnimateVisualTranslation(_shutterVisual, new Vector3(0.55f, 0f, 0f), MotionProfile.SemanticHoverInDuration, MotionProfile.EnterCurve);
+            AnimateVisualTranslation(_dataBlockVisual, new Vector3(0f, -0.65f, 0f), MotionProfile.SemanticHoverInDuration, MotionProfile.EnterCurve);
         }
         else
         {
-            var gen = Controller.AdvanceGeneration(SemanticMotionPhase.Settlement, 180);
-            AnimateVisualTranslation(_shutterVisual, Vector3.Zero, 170, MotionProfile.NaturalExitCurve);
-            AnimateVisualTranslation(_dataBlockVisual, Vector3.Zero, 170, MotionProfile.NaturalExitCurve);
-            ScheduleSettlementMark(gen, 180);
+            var gen = Controller.AdvanceGeneration(SemanticMotionPhase.Settlement, MotionProfile.SemanticHoverOutDuration);
+            AnimateVisualTranslation(_shutterVisual, Vector3.Zero, MotionProfile.SemanticHoverOutDuration, MotionProfile.NaturalExitCurve);
+            AnimateVisualTranslation(_dataBlockVisual, Vector3.Zero, MotionProfile.SemanticHoverOutDuration, MotionProfile.NaturalExitCurve);
+            ScheduleSettlementMark(gen, MotionProfile.SemanticHoverOutDuration);
         }
     }
 
@@ -525,8 +551,15 @@ public sealed class SemanticSaveIcon : SemanticIconBase
     {
         if (!ShouldAnimateSemantic) return;
         var gen = Controller.AdvanceGeneration(SemanticMotionPhase.Action, 260);
-        AnimateVisualTranslation(_dataBlockVisual, new Vector3(0f, 0.50f, 0f), 110, MotionProfile.EnterCurve);
-        AnimateVisualTranslation(_dataBlockVisual, new Vector3(0f, IsHostHovered ? -0.45f : 0f, 0f), 150, MotionProfile.NaturalExitCurve, delayMs: 110);
+        CompositionVectorHelper.AnimateVector3Pulse(
+            _dataBlockVisual,
+            "Translation",
+            new Vector3(0f, 0.50f, 0f),
+            new Vector3(0f, IsHostHovered ? -0.45f : 0f, 0f),
+            110,
+            150,
+            MotionProfile.EnterCurve,
+            MotionProfile.NaturalExitCurve);
         AnimateVisualTranslation(_shutterVisual, Vector3.Zero, 150, MotionProfile.NaturalExitCurve);
         ScheduleSettlementMark(gen, 260);
     }
@@ -632,17 +665,18 @@ public sealed class SemanticCopyPathIcon : SemanticIconBase
     protected override void OnHostHoverChanged(bool hovered)
     {
         if (!ShouldAnimateSemantic) { OnSettleImmediate(); return; }
-        var gen = Controller.AdvanceGeneration(hovered ? SemanticMotionPhase.Anticipation : SemanticMotionPhase.Settlement, 190);
-        AnimateVisualTranslation(_pathGlyphVisual, hovered ? new Vector3(0.45f, -0.35f, 0f) : Vector3.Zero, 180, hovered ? MotionProfile.EnterCurve : MotionProfile.NaturalExitCurve);
-        if (!hovered) ScheduleSettlementMark(gen, 190);
+        var duration = hovered ? MotionProfile.SemanticHoverInDuration : MotionProfile.SemanticHoverOutDuration;
+        var curve = hovered ? MotionProfile.EnterCurve : MotionProfile.NaturalExitCurve;
+        var gen = Controller.AdvanceGeneration(hovered ? SemanticMotionPhase.Anticipation : SemanticMotionPhase.Settlement, duration);
+        AnimateVisualTranslation(_pathGlyphVisual, hovered ? new Vector3(0.45f, -0.35f, 0f) : Vector3.Zero, duration, curve);
+        if (!hovered) ScheduleSettlementMark(gen, duration);
     }
 
     protected override void OnHostPressed()
     {
         if (!ShouldAnimateSemantic) return;
         var gen = Controller.AdvanceGeneration(SemanticMotionPhase.Action, 240);
-        AnimateVisualTranslation(_frameVisual, new Vector3(0f, 0.45f, 0f), 100, MotionProfile.EnterCurve);
-        AnimateVisualTranslation(_frameVisual, Vector3.Zero, 140, MotionProfile.NaturalExitCurve, delayMs: 100);
+        CompositionVectorHelper.AnimateVector3Pulse(_frameVisual, "Translation", new Vector3(0f, 0.45f, 0f), Vector3.Zero, 100, 140, MotionProfile.EnterCurve, MotionProfile.NaturalExitCurve);
         ScheduleSettlementMark(gen, 240);
     }
 

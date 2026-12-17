@@ -38,8 +38,8 @@ public static class PopupBlurPolicy
         {
             (EffectiveBackdropKind.Aero, true) => (0.32, 0.58),
             (EffectiveBackdropKind.Aero, false) => (0.36, 0.64),
-            (EffectiveBackdropKind.Acrylic, true) => (0.36, 0.62),
-            (EffectiveBackdropKind.Acrylic, false) => (0.40, 0.68),
+            (EffectiveBackdropKind.Acrylic or EffectiveBackdropKind.FrostedGlass, true) => (0.36, 0.62),
+            (EffectiveBackdropKind.Acrylic or EffectiveBackdropKind.FrostedGlass, false) => (0.40, 0.68),
             (_, true) => (0.40, 0.66),
             (_, false) => (0.44, 0.72)
         };

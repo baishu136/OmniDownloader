@@ -60,11 +60,11 @@
     <Thickness x:Key="OmniTitleBarBrandIconMargin">0,0,8,0</Thickness>
     <Thickness x:Key="OmniTitleBarDividerMargin">0</Thickness>
     <Thickness x:Key="OmniTitleBarFocusVisualMargin">4</Thickness>
-    <Duration x:Key="OmniTitleBarHoverEnterDuration">0:0:0.12</Duration>
-    <Duration x:Key="OmniTitleBarHoverExitDuration">0:0:0.10</Duration>
-    <Duration x:Key="OmniTitleBarHoverDuration">0:0:0.12</Duration>
-    <Duration x:Key="OmniTitleBarPressDuration">0:0:0.08</Duration>
-    <Duration x:Key="OmniTitleBarPressExitDuration">0:0:0.10</Duration>
+    <Duration x:Key="OmniTitleBarHoverEnterDuration">0:0:0.11</Duration>
+    <Duration x:Key="OmniTitleBarHoverExitDuration">0:0:0.14</Duration>
+    <Duration x:Key="OmniTitleBarHoverDuration">0:0:0.11</Duration>
+    <Duration x:Key="OmniTitleBarPressDuration">0:0:0.075</Duration>
+    <Duration x:Key="OmniTitleBarPressExitDuration">0:0:0.14</Duration>
     <Duration x:Key="OmniTitleBarGlyphSwitchDuration">0:0:0.15</Duration>
 
     <Style x:Key="OmniTitleBarButtonBaseStyle" TargetType="primitives:ButtonBase">

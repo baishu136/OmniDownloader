@@ -141,16 +141,14 @@ public static class LivingStatefulControlBehavior
         private readonly ToggleSwitch _ts;
         private readonly PointerEventHandler _enteredHandler;
         private readonly PointerEventHandler _exitedHandler;
-        private readonly PointerEventHandler _movedHandler;
-        private const float HoverKnobScale = 1.14f;
+        private const float HoverKnobScale = 1.08f;
         private const int HoverInDurationMs = 115;
         private const int HoverOutDurationMs = 135;
 
         private FrameworkElement? _knob;
-        private FrameworkElement? _trackOuter;
-        private Border? _glowHost;
-        private SpriteVisual? _glowVisual;
-        private CompositionRadialGradientBrush? _glowBrush;
+        private CompositionScopedBatch? _toggleBatch;
+        private Windows.Foundation.TypedEventHandler<object, CompositionBatchCompletedEventArgs>? _toggleCompleted;
+        private int _toggleGen;
         private bool _hovered;
         private long _animUntilMs;
 
@@ -161,7 +159,6 @@ public static class LivingStatefulControlBehavior
             _ts = ts;
             _enteredHandler = (_, _) => HandleHover(true);
             _exitedHandler = (_, _) => HandleHover(false);
-            _movedHandler = (_, e) => UpdateGlowCenter(e);
         }
 
         public void Attach()
@@ -170,11 +167,9 @@ public static class LivingStatefulControlBehavior
             _ts.Unloaded += OnUnloaded;
             _ts.Toggled += OnToggled;
             _ts.IsEnabledChanged += OnEnabledChanged;
-            _ts.ActualThemeChanged += OnThemeChanged;
             _ts.AddHandler(UIElement.PointerEnteredEvent, _enteredHandler, true);
             _ts.AddHandler(UIElement.PointerExitedEvent, _exitedHandler, true);
             _ts.AddHandler(UIElement.PointerCanceledEvent, _exitedHandler, true);
-            _ts.AddHandler(UIElement.PointerMovedEvent, _movedHandler, true);
             if (_ts.IsLoaded) EnsureParts();
         }
 
@@ -184,75 +179,19 @@ public static class LivingStatefulControlBehavior
             _ts.Unloaded -= OnUnloaded;
             _ts.Toggled -= OnToggled;
             _ts.IsEnabledChanged -= OnEnabledChanged;
-            _ts.ActualThemeChanged -= OnThemeChanged;
             _ts.RemoveHandler(UIElement.PointerEnteredEvent, _enteredHandler);
             _ts.RemoveHandler(UIElement.PointerExitedEvent, _exitedHandler);
             _ts.RemoveHandler(UIElement.PointerCanceledEvent, _exitedHandler);
-            _ts.RemoveHandler(UIElement.PointerMovedEvent, _movedHandler);
             SettleImmediate();
         }
 
         private void OnLoaded(object s, RoutedEventArgs e) => EnsureParts();
         private void OnUnloaded(object s, RoutedEventArgs e) { _hovered = false; SettleImmediate(); }
         private void OnEnabledChanged(object s, DependencyPropertyChangedEventArgs e) { if (e.NewValue is false) { _hovered = false; SettleImmediate(); } }
-        private void OnThemeChanged(FrameworkElement s, object a) => UpdateGlowPalette();
 
         private void EnsureParts()
         {
             _knob ??= FindPart<FrameworkElement>(_ts, "SwitchKnob");
-            _trackOuter ??= FindPart<FrameworkElement>(_ts, "OuterBorder");
-            if (_trackOuter is null) return;
-            var parent = VisualTreeHelper.GetParent(_trackOuter) as Grid;
-            if (parent is not null && _glowHost is null)
-            {
-                _glowHost = new Border
-                {
-                    Width = 40,
-                    Height = 20,
-                    CornerRadius = new CornerRadius(10),
-                    IsHitTestVisible = false,
-                    HorizontalAlignment = _trackOuter.HorizontalAlignment,
-                    VerticalAlignment = _trackOuter.VerticalAlignment,
-                    Margin = _trackOuter.Margin
-                };
-                Grid.SetRow(_glowHost, Grid.GetRow(_trackOuter));
-                Grid.SetColumn(_glowHost, Grid.GetColumn(_trackOuter));
-                var outerIdx = parent.Children.IndexOf(_trackOuter);
-                parent.Children.Insert(Math.Clamp(outerIdx + 1, 0, parent.Children.Count), _glowHost);
-
-                var hostVis = ElementCompositionPreview.GetElementVisual(_glowHost);
-                var c = hostVis.Compositor;
-                _glowBrush = c.CreateRadialGradientBrush();
-                _glowBrush.MappingMode = CompositionMappingMode.Absolute;
-                _glowBrush.EllipseCenter = new Vector2(20f, 10f);
-                _glowBrush.EllipseRadius = new Vector2(22f, 18f);
-                UpdateGlowPalette();
-
-                var geo = c.CreateRoundedRectangleGeometry();
-                geo.Size = new Vector2(40f, 20f);
-                geo.CornerRadius = new Vector2(10f, 10f);
-
-                _glowVisual = c.CreateSpriteVisual();
-                _glowVisual.Size = new Vector2(40f, 20f);
-                _glowVisual.Brush = _glowBrush;
-                _glowVisual.Opacity = 0f;
-                _glowVisual.Clip = c.CreateGeometricClip(geo);
-                ElementCompositionPreview.SetElementChildVisual(_glowHost, _glowVisual);
-            }
-        }
-
-        private void UpdateGlowPalette()
-        {
-            if (_glowBrush is null) return;
-            var accent = ResolveAccentColor(_ts);
-            var isDark = _ts.ActualTheme == ElementTheme.Dark;
-            var c = _glowBrush.Compositor;
-            _glowBrush.ColorStops.Clear();
-            var peakAlpha = (byte)(_ts.IsOn ? (isDark ? 22 : 18) : (isDark ? 16 : 18));
-            var tint = _ts.IsOn ? accent : (isDark ? Color.FromArgb(255, 225, 232, 244) : Color.FromArgb(255, 65, 85, 115));
-            _glowBrush.ColorStops.Add(c.CreateColorGradientStop(0.0f, Color.FromArgb(peakAlpha, tint.R, tint.G, tint.B)));
-            _glowBrush.ColorStops.Add(c.CreateColorGradientStop(0.6f, Color.FromArgb((byte)(peakAlpha / 3), tint.R, tint.G, tint.B)));
-            _glowBrush.ColorStops.Add(c.CreateColorGradientStop(1.0f, Color.FromArgb(0, tint.R, tint.G, tint.B)));
         }
 
         /// <summary>
@@ -266,19 +205,6 @@ public static class LivingStatefulControlBehavior
             if (Math.Abs(scale.ScaleY - 1f) > 0.001f) scale.ScaleY = 1f;
         }
 
-        private void UpdateGlowCenter(PointerRoutedEventArgs e)
-        {
-            if (!_hovered || _glowHost is null || _glowBrush is null || !Motion.IsFullMotion) return;
-            try
-            {
-                var pt = e.GetCurrentPoint(_glowHost).Position;
-                var cx = (float)Math.Clamp(pt.X, 6.0, 34.0);
-                var cy = (float)Math.Clamp(pt.Y, 4.0, 16.0);
-                _glowBrush.EllipseCenter = new Vector2(cx, cy);
-            }
-            catch { }
-        }
-
         private void HandleHover(bool hovered)
         {
             _hovered = hovered;
@@ -288,6 +214,8 @@ public static class LivingStatefulControlBehavior
                 SettleImmediate();
                 return;
             }
+            CancelToggleBatch();
+            _toggleGen++;
             MarkActive(hovered ? HoverInDurationMs : HoverOutDurationMs);
             if (_knob is not null)
             {
@@ -302,37 +230,73 @@ public static class LivingStatefulControlBehavior
                     "Scale",
                     new Vector3(target, target, 1f),
                     hovered ? HoverInDurationMs : HoverOutDurationMs,
-                    MotionProfile.PageHandoverEnterCurve);
-            }
-            if (_glowVisual is not null && Motion.IsFullMotion)
-            {
-                CompositionVectorHelper.AnimateScalar(_glowVisual, "Opacity", hovered ? 1f : 0f, 180, MotionProfile.EnterCurve);
+                    hovered ? MotionProfile.EnterCurve : MotionProfile.NaturalExitCurve);
             }
         }
 
         private void OnToggled(object sender, RoutedEventArgs e)
         {
             EnsureParts();
-            UpdateGlowPalette();
             if (!CanAnimate(_ts) || _knob is null) { SettleImmediate(); return; }
 
+            CancelToggleBatch();
             var dur = MotionProfile.ToggleSwitchDuration;
+            var stretchMs = Math.Max(48, (int)Math.Round(dur * 0.30));
             MarkActive(dur);
+            var gen = ++_toggleGen;
             var v = ElementCompositionPreview.GetElementVisual(_knob);
+            var compositor = v.Compositor;
             var w = _knob.ActualWidth > 0 ? (float)_knob.ActualWidth : 12f;
             var h = _knob.ActualHeight > 0 ? (float)_knob.ActualHeight : 12f;
             v.CenterPoint = new Vector3(w * 0.5f, h * 0.5f, 0f);
-            var rest = _hovered ? HoverKnobScale : 1.0f;
+            NeutralizeNativeKnobScale();
 
-            // One writer and one animation: a second delayed StartAnimation on
-            // Scale cancels the first segment before it is ever presented.
-            using var animation = v.Compositor.CreateVector3KeyFrameAnimation();
-            animation.InsertExpressionKeyFrame(0, "this.StartingValue");
-            animation.InsertKeyFrame(Math.Clamp(95f / dur, .1f, .9f), new Vector3(1.18f, .94f, 1), Motion.Ease(v.Compositor));
-            animation.InsertKeyFrame(1, new Vector3(rest, rest, 1), Motion.Ease(v.Compositor));
-            animation.Duration = TimeSpan.FromMilliseconds(dur);
-            animation.StopBehavior = AnimationStopBehavior.SetToFinalValue;
-            v.StartAnimation("Scale", animation);
+            var batch = compositor.CreateScopedBatch(CompositionBatchTypes.Animation);
+            _toggleBatch = batch;
+            _toggleCompleted = (_, _) =>
+            {
+                if (gen != _toggleGen || !ReferenceEquals(_toggleBatch, batch)) return;
+                CancelToggleBatch();
+                if (!CanAnimate(_ts) || _knob is null) { SettleImmediate(); return; }
+                try
+                {
+                    var rest = _hovered ? HoverKnobScale : 1.0f;
+                    var kv = ElementCompositionPreview.GetElementVisual(_knob);
+                    using var spring = kv.Compositor.CreateSpringVector3Animation();
+                    spring.DampingRatio = 0.78f;
+                    spring.Period = TimeSpan.FromMilliseconds(46);
+                    spring.FinalValue = new Vector3(rest, rest, 1f);
+                    spring.StopBehavior = AnimationStopBehavior.SetToFinalValue;
+                    kv.StartAnimation("Scale", spring);
+                }
+                catch { SettleImmediate(); }
+            };
+            batch.Completed += _toggleCompleted;
+
+            using var stretch = compositor.CreateVector3KeyFrameAnimation();
+            using var preEase = Motion.CreateBezierEase(compositor, MotionProfile.TogglePreStretchCurve);
+            stretch.InsertExpressionKeyFrame(0f, "this.StartingValue");
+            stretch.InsertKeyFrame(1f, new Vector3(1.15f, 0.94f, 1f), preEase);
+            stretch.Duration = TimeSpan.FromMilliseconds(stretchMs);
+            stretch.StopBehavior = AnimationStopBehavior.SetToFinalValue;
+            v.StartAnimation("Scale", stretch);
+
+            batch.End();
+        }
+
+        private void CancelToggleBatch()
+        {
+            var batch = _toggleBatch;
+            var completed = _toggleCompleted;
+            _toggleBatch = null;
+            _toggleCompleted = null;
+            if (batch is null) return;
+            try
+            {
+                if (completed is not null) batch.Completed -= completed;
+                batch.Dispose();
+            }
+            catch { }
         }
 
         private void MarkActive(int ms)
@@ -345,6 +309,8 @@ public static class LivingStatefulControlBehavior
 
         public void SettleImmediate()
         {
+            _toggleGen++;
+            CancelToggleBatch();
             Volatile.Write(ref _animUntilMs, 0);
             if (_knob is not null)
             {
@@ -357,20 +323,11 @@ public static class LivingStatefulControlBehavior
                 }
                 catch { }
             }
-            if (_glowVisual is not null)
-            {
-                try
-                {
-                    _glowVisual.StopAnimation("Opacity");
-                    _glowVisual.Opacity = 0f;
-                }
-                catch { }
-            }
         }
     }
 
     // ------------------------------------------------------------------
-    // 2. CheckBox（第 13.2 节）：94% 边框微收 + 中心填充展开 + GPU 逐段勾线绘制/擦除 + Indeterminate 支持
+    // 2. CheckBox（第 13.2 节）：ShapeVisual + CompositionPathGeometry TrimEnd 勾线绘制/擦除 + 外框微弹簧
     // ------------------------------------------------------------------
     private sealed class CheckBoxMotionAdapter : IStatefulMotionAdapter
     {
@@ -379,14 +336,15 @@ public static class LivingStatefulControlBehavior
         private readonly PointerEventHandler _exitedHandler;
         private Rectangle? _boxRect;
         private UIElement? _nativeGlyph;
-        private Border? _fillBurst;
         private Canvas? _vectorHost;
-        private Canvas? _checkClipHost;
-        private Microsoft.UI.Xaml.Shapes.Path? _checkPath;
-        private Microsoft.UI.Xaml.Shapes.Path? _indetPath;
-        private InsetClip? _checkClip;
-        private SolidColorBrush? _inkBrush;
-        private SolidColorBrush? _accentFillBrush;
+        private ShapeVisual? _shapeVisual;
+        private CompositionSpriteShape? _checkShape;
+        private CompositionPathGeometry? _checkGeo;
+        private CompositionSpriteShape? _indetShape;
+        private CompositionPathGeometry? _indetGeo;
+        private CompositionColorBrush? _inkBrush;
+        private CompositionScopedBatch? _eraseBatch;
+        private Windows.Foundation.TypedEventHandler<object, CompositionBatchCompletedEventArgs>? _eraseCompleted;
         private bool _hovered;
         private long _seq;
         private long _animUntilMs;
@@ -450,20 +408,7 @@ public static class LivingStatefulControlBehavior
             if (VisualTreeHelper.GetParent(_boxRect) is not Grid boxCell) return;
 
             var accent = ResolveAccentColor(_cb, forCheckedFill: true);
-            _accentFillBrush = new SolidColorBrush(accent);
-            _inkBrush = new SolidColorBrush(ResolveOnAccentInkColor(_cb, accent));
-
-            _fillBurst = new Border
-            {
-                Width = 18,
-                Height = 18,
-                CornerRadius = new CornerRadius(3.5),
-                Background = _accentFillBrush,
-                IsHitTestVisible = false,
-                HorizontalAlignment = HorizontalAlignment.Center,
-                VerticalAlignment = VerticalAlignment.Center,
-                Opacity = 0
-            };
+            var inkColor = ResolveOnAccentInkColor(_cb, accent);
 
             _vectorHost = new Canvas
             {
@@ -474,80 +419,77 @@ public static class LivingStatefulControlBehavior
                 VerticalAlignment = VerticalAlignment.Center
             };
 
-            _checkClipHost = new Canvas
+            var hostVis = ElementCompositionPreview.GetElementVisual(_vectorHost);
+            var compositor = hostVis.Compositor;
+            _inkBrush = compositor.CreateColorBrush(inkColor);
+
+            using (var checkBuilder = new Microsoft.Graphics.Canvas.Geometry.CanvasPathBuilder(null))
             {
-                Width = 16,
-                Height = 16,
-                IsHitTestVisible = false
-            };
+                checkBuilder.BeginFigure(3.3f, 8.2f);
+                checkBuilder.AddLine(6.6f, 11.4f);
+                checkBuilder.AddLine(12.8f, 4.7f);
+                checkBuilder.EndFigure(Microsoft.Graphics.Canvas.Geometry.CanvasFigureLoop.Open);
+                using var checkCanvasGeo = Microsoft.Graphics.Canvas.Geometry.CanvasGeometry.CreatePath(checkBuilder);
+                _checkShape = CompositionVectorHelper.CreateStrokePathShape(compositor, checkCanvasGeo, _inkBrush, 1.35f);
+                _checkGeo = _checkShape.Geometry as CompositionPathGeometry;
+                if (_checkGeo is not null) _checkGeo.TrimEnd = 0f;
+            }
 
-            var checkGeo = new PathGeometry();
-            var checkFig = new PathFigure { StartPoint = new Point(3.3, 8.2), IsClosed = false };
-            var seg = new PolyLineSegment();
-            seg.Points.Add(new Point(6.6, 11.4));
-            seg.Points.Add(new Point(12.8, 4.7));
-            checkFig.Segments.Add(seg);
-            checkGeo.Figures.Add(checkFig);
-            _checkPath = new Microsoft.UI.Xaml.Shapes.Path
+            using (var indetBuilder = new Microsoft.Graphics.Canvas.Geometry.CanvasPathBuilder(null))
             {
-                Data = checkGeo,
-                Stroke = _inkBrush,
-                StrokeThickness = 1.35,
-                StrokeStartLineCap = PenLineCap.Round,
-                StrokeEndLineCap = PenLineCap.Round,
-                StrokeLineJoin = PenLineJoin.Round,
-                IsHitTestVisible = false
-            };
+                indetBuilder.BeginFigure(4.2f, 8.0f);
+                indetBuilder.AddLine(11.8f, 8.0f);
+                indetBuilder.EndFigure(Microsoft.Graphics.Canvas.Geometry.CanvasFigureLoop.Open);
+                using var indetCanvasGeo = Microsoft.Graphics.Canvas.Geometry.CanvasGeometry.CreatePath(indetBuilder);
+                _indetShape = CompositionVectorHelper.CreateStrokePathShape(compositor, indetCanvasGeo, _inkBrush, 1.35f);
+                _indetGeo = _indetShape.Geometry as CompositionPathGeometry;
+                if (_indetGeo is not null) _indetGeo.TrimEnd = 0f;
+            }
 
-            var indetGeo = new PathGeometry();
-            var indetFig = new PathFigure { StartPoint = new Point(4.2, 8.0), IsClosed = false };
-            indetFig.Segments.Add(new LineSegment { Point = new Point(11.8, 8.0) });
-            indetGeo.Figures.Add(indetFig);
-            _indetPath = new Microsoft.UI.Xaml.Shapes.Path
-            {
-                Data = indetGeo,
-                Stroke = _inkBrush,
-                StrokeThickness = 1.35,
-                StrokeStartLineCap = PenLineCap.Round,
-                StrokeEndLineCap = PenLineCap.Round,
-                IsHitTestVisible = false,
-                Visibility = Visibility.Collapsed
-            };
-
-            _checkClipHost.Children.Add(_checkPath);
-            _vectorHost.Children.Add(_checkClipHost);
-            _vectorHost.Children.Add(_indetPath);
-
-            var rectVis = ElementCompositionPreview.GetElementVisual(_checkClipHost);
-            _checkClip = rectVis.Compositor.CreateInsetClip(0f, 0f, 16f, 0f);
-            rectVis.Clip = _checkClip;
+            _shapeVisual = compositor.CreateShapeVisual();
+            _shapeVisual.Size = new Vector2(16f, 16f);
+            _shapeVisual.Shapes.Add(_checkShape);
+            _shapeVisual.Shapes.Add(_indetShape);
+            ElementCompositionPreview.SetElementChildVisual(_vectorHost, _shapeVisual);
 
             var row = Grid.GetRow(_boxRect);
             var col = Grid.GetColumn(_boxRect);
-            Grid.SetRow(_fillBurst, row);
-            Grid.SetColumn(_fillBurst, col);
             Grid.SetRow(_vectorHost, row);
             Grid.SetColumn(_vectorHost, col);
-            boxCell.Children.Add(_fillBurst);
             boxCell.Children.Add(_vectorHost);
         }
 
         private void SyncBrushes()
         {
+            if (_inkBrush is null) return;
             var bg = ResolveAccentColor(_cb, forCheckedFill: true);
-            if (_accentFillBrush is not null) _accentFillBrush.Color = bg;
-            if (_inkBrush is not null) _inkBrush.Color = ResolveOnAccentInkColor(_cb, bg);
+            _inkBrush.Color = ResolveOnAccentInkColor(_cb, bg);
+        }
+
+        private void CancelEraseBatch()
+        {
+            var batch = _eraseBatch;
+            var completed = _eraseCompleted;
+            _eraseBatch = null;
+            _eraseCompleted = null;
+            if (batch is null) return;
+            try
+            {
+                if (completed is not null) batch.Completed -= completed;
+                batch.Dispose();
+            }
+            catch { }
         }
 
         private void RestoreNativeGlyph()
         {
             if (_nativeGlyph is not null) _nativeGlyph.Opacity = 1;
             if (_vectorHost is not null) _vectorHost.Visibility = Visibility.Collapsed;
-            if (_fillBurst is not null) _fillBurst.Opacity = 0;
         }
 
         private void SyncVisualImmediate()
         {
+            CancelEraseBatch();
             EnsureParts();
             SyncBrushes();
             if (!_cb.IsEnabled || !Motion.Enabled || Motion.QualityLevel == MotionQualityLevel.Off)
@@ -558,32 +500,33 @@ public static class LivingStatefulControlBehavior
             }
 
             if (_nativeGlyph is not null) _nativeGlyph.Opacity = 0;
-            if (_vectorHost is not null) _vectorHost.Visibility = Visibility.Visible;
-            if (_fillBurst is not null) _fillBurst.Opacity = 0;
-
-            if (_checkPath is not null && _checkClip is not null && _indetPath is not null)
+            if (_checkShape is not null && _checkGeo is not null && _indetShape is not null && _indetGeo is not null && _vectorHost is not null)
             {
+                _checkGeo.StopAnimation("TrimEnd");
+                _indetGeo.StopAnimation("TrimEnd");
                 if (_cb.IsChecked == true)
                 {
-                    _checkPath.Visibility = Visibility.Visible;
-                    _indetPath.Visibility = Visibility.Collapsed;
-                    _checkClip.StopAnimation("RightInset");
-                    _checkClip.RightInset = 0f;
+                    _vectorHost.Visibility = Visibility.Visible;
+                    _checkShape.StrokeThickness = 1.35f;
+                    _checkGeo.TrimEnd = 1f;
+                    _indetShape.StrokeThickness = 0f;
+                    _indetGeo.TrimEnd = 0f;
                 }
                 else if (_cb.IsChecked is null)
                 {
-                    _checkPath.Visibility = Visibility.Collapsed;
-                    _indetPath.Visibility = Visibility.Visible;
-                    var iv = ElementCompositionPreview.GetElementVisual(_indetPath);
-                    iv.StopAnimation("Scale");
-                    iv.Scale = Vector3.One;
+                    _vectorHost.Visibility = Visibility.Visible;
+                    _checkShape.StrokeThickness = 0f;
+                    _checkGeo.TrimEnd = 0f;
+                    _indetShape.StrokeThickness = 1.35f;
+                    _indetGeo.TrimEnd = 1f;
                 }
                 else
                 {
-                    _checkPath.Visibility = Visibility.Collapsed;
-                    _indetPath.Visibility = Visibility.Collapsed;
-                    _checkClip.StopAnimation("RightInset");
-                    _checkClip.RightInset = 16f;
+                    _checkShape.StrokeThickness = 0f;
+                    _checkGeo.TrimEnd = 0f;
+                    _indetShape.StrokeThickness = 0f;
+                    _indetGeo.TrimEnd = 0f;
+                    _vectorHost.Visibility = Visibility.Collapsed;
                 }
             }
             SettleBoxScaleImmediate();
@@ -616,11 +559,17 @@ public static class LivingStatefulControlBehavior
             var w = _boxRect.ActualWidth > 0 ? (float)_boxRect.ActualWidth : 18f;
             var h = _boxRect.ActualHeight > 0 ? (float)_boxRect.ActualHeight : 18f;
             v.CenterPoint = new Vector3(w * 0.5f, h * 0.5f, 0f);
-            CompositionVectorHelper.AnimateVector3(v, "Scale", hovered ? new Vector3(0.94f, 0.94f, 1f) : Vector3.One, 170, MotionProfile.EnterCurve);
+            CompositionVectorHelper.AnimateVector3(
+                v,
+                "Scale",
+                hovered ? new Vector3(0.94f, 0.94f, 1f) : Vector3.One,
+                hovered ? MotionProfile.SemanticHoverInDuration : MotionProfile.SemanticHoverOutDuration,
+                hovered ? MotionProfile.EnterCurve : MotionProfile.NaturalExitCurve);
         }
 
         private void OnCheckedChanged(object sender, RoutedEventArgs e)
         {
+            CancelEraseBatch();
             EnsureParts();
             SyncBrushes();
             var seq = Interlocked.Increment(ref _seq);
@@ -633,8 +582,9 @@ public static class LivingStatefulControlBehavior
             if (_nativeGlyph is not null) _nativeGlyph.Opacity = 0;
             if (_vectorHost is not null) _vectorHost.Visibility = Visibility.Visible;
 
-            var dur = MotionProfile.CheckBoxDuration;
-            MarkActive(dur);
+            const int checkDrawMs = 210;
+            const int eraseMs = 135;
+            MarkActive(checkDrawMs);
 
             if (_boxRect is not null)
             {
@@ -642,65 +592,65 @@ public static class LivingStatefulControlBehavior
                 var w = _boxRect.ActualWidth > 0 ? (float)_boxRect.ActualWidth : 18f;
                 var h = _boxRect.ActualHeight > 0 ? (float)_boxRect.ActualHeight : 18f;
                 bv.CenterPoint = new Vector3(w * 0.5f, h * 0.5f, 0f);
-                CompositionVectorHelper.AnimateVector3(bv, "Scale", _hovered ? new Vector3(0.96f, 0.96f, 1f) : Vector3.One, dur, MotionProfile.EnterCurve);
+                bv.StopAnimation("Scale");
+                bv.Scale = new Vector3(0.94f, 0.94f, 1f);
+                using var spring = bv.Compositor.CreateSpringVector3Animation();
+                spring.DampingRatio = 0.78f;
+                spring.Period = TimeSpan.FromMilliseconds(44);
+                spring.FinalValue = _hovered ? new Vector3(0.96f, 0.96f, 1f) : Vector3.One;
+                spring.StopBehavior = AnimationStopBehavior.SetToFinalValue;
+                bv.StartAnimation("Scale", spring);
             }
 
-            if (_cb.IsChecked == true && _checkPath is not null && _checkClip is not null)
+            if (_cb.IsChecked == true && _checkShape is not null && _checkGeo is not null && _indetShape is not null && _indetGeo is not null)
             {
-                _checkPath.Visibility = Visibility.Visible;
-                if (_indetPath is not null) _indetPath.Visibility = Visibility.Collapsed;
+                _indetGeo.StopAnimation("TrimEnd");
+                _indetGeo.TrimEnd = 0f;
+                _indetShape.StrokeThickness = 0f;
 
-                if (_fillBurst is not null && Motion.IsFullMotion)
+                _checkShape.StrokeThickness = 1.35f;
+                CompositionVectorHelper.AnimateScalar(_checkGeo, "TrimEnd", 1f, checkDrawMs, MotionProfile.EnterCurve);
+            }
+            else if (_cb.IsChecked is null && _indetShape is not null && _indetGeo is not null && _checkShape is not null && _checkGeo is not null)
+            {
+                _checkGeo.StopAnimation("TrimEnd");
+                _checkGeo.TrimEnd = 0f;
+                _checkShape.StrokeThickness = 0f;
+
+                _indetShape.StrokeThickness = 1.35f;
+                CompositionVectorHelper.AnimateScalar(_indetGeo, "TrimEnd", 1f, 190, MotionProfile.EnterCurve);
+            }
+            else if (_checkShape is not null && _checkGeo is not null && _indetShape is not null && _indetGeo is not null)
+            {
+                var compositor = _checkShape.Compositor;
+                var batch = compositor.CreateScopedBatch(CompositionBatchTypes.Animation);
+                _eraseBatch = batch;
+                _eraseCompleted = (_, _) =>
                 {
-                    _fillBurst.Opacity = 1;
-                    var fv = ElementCompositionPreview.GetElementVisual(_fillBurst);
-                    fv.CenterPoint = new Vector3(9f, 9f, 0f);
-                    fv.StopAnimation("Scale");
-                    fv.StopAnimation("Opacity");
-                    fv.Scale = new Vector3(0.28f, 0.28f, 1f);
-                    fv.Opacity = 0.92f;
-                    CompositionVectorHelper.AnimateVector3(fv, "Scale", Vector3.One, 190, MotionProfile.EnterCurve);
-                    CompositionVectorHelper.AnimateScalar(fv, "Opacity", 0f, 140, MotionProfile.NaturalExitCurve, delayMs: 120);
+                    if (seq != Volatile.Read(ref _seq) || !ReferenceEquals(_eraseBatch, batch)) return;
+                    CancelEraseBatch();
+                    try
+                    {
+                        if (_cb.IsChecked == false)
+                        {
+                            _checkShape.StrokeThickness = 0f;
+                            _indetShape.StrokeThickness = 0f;
+                            if (_vectorHost is not null) _vectorHost.Visibility = Visibility.Collapsed;
+                        }
+                    }
+                    catch { }
+                };
+                batch.Completed += _eraseCompleted;
+                if (_indetShape.StrokeThickness > 0.1f)
+                {
+                    CompositionVectorHelper.AnimateScalar(_indetGeo, "TrimEnd", 0f, eraseMs, MotionProfile.NaturalExitCurve);
                 }
-
-                _checkClip.StopAnimation("RightInset");
-                _checkClip.RightInset = 14.2f;
-                CompositionVectorHelper.AnimateScalar(_checkClip, "RightInset", 0f, dur, MotionProfile.EnterCurve, delayMs: 25);
-            }
-            else if (_cb.IsChecked is null && _indetPath is not null)
-            {
-                if (_checkPath is not null) _checkPath.Visibility = Visibility.Collapsed;
-                _indetPath.Visibility = Visibility.Visible;
-                var iv = ElementCompositionPreview.GetElementVisual(_indetPath);
-                iv.CenterPoint = new Vector3(8f, 8f, 0f);
-                iv.StopAnimation("Scale");
-                iv.Scale = new Vector3(0.20f, 1f, 1f);
-                CompositionVectorHelper.AnimateVector3(iv, "Scale", Vector3.One, 190, MotionProfile.EnterCurve);
-            }
-            else if (_checkPath is not null && _checkClip is not null)
-            {
-                // 取消选中：从终点向起点反向擦除勾选路径，完毕后再隐藏矢量节点
-                _checkPath.Visibility = Visibility.Visible;
-                if (_indetPath is not null) _indetPath.Visibility = Visibility.Collapsed;
-                _checkClip.StopAnimation("RightInset");
-                CompositionVectorHelper.AnimateScalar(_checkClip, "RightInset", 14.5f, 180, MotionProfile.NaturalExitCurve);
-                _ = HideCheckAfterEraseAsync(seq);
-            }
-        }
-
-        private async Task HideCheckAfterEraseAsync(long seq)
-        {
-            try
-            {
-                await Task.Delay(195);
-                if (seq != Volatile.Read(ref _seq)) return;
-                _cb.DispatcherQueue?.TryEnqueue(() =>
+                else
                 {
-                    if (seq != Volatile.Read(ref _seq)) return;
-                    if (_cb.IsChecked == false && _checkPath is not null) _checkPath.Visibility = Visibility.Collapsed;
-                });
+                    CompositionVectorHelper.AnimateScalar(_checkGeo, "TrimEnd", 0f, eraseMs, MotionProfile.NaturalExitCurve);
+                }
+                batch.End();
             }
-            catch { }
         }
 
         private void MarkActive(int ms)
@@ -714,6 +664,7 @@ public static class LivingStatefulControlBehavior
         public void SettleImmediate()
         {
             Interlocked.Increment(ref _seq);
+            CancelEraseBatch();
             Volatile.Write(ref _animUntilMs, 0);
             SyncVisualImmediate();
         }
@@ -870,15 +821,13 @@ public static class LivingStatefulControlBehavior
         private readonly PointerEventHandler _exitedHandler;
         private readonly PointerEventHandler _pressedHandler;
         private readonly PointerEventHandler _releasedHandler;
+        private readonly PointerEventHandler _canceledHandler;
         private Thumb? _thumb;
-        private Grid? _sliderContainer;
-        private Border? _thumbGlowHost;
-        private SpriteVisual? _thumbGlowVisual;
-        private CompositionRadialGradientBrush? _thumbGlowBrush;
         private FrameworkElement? _trackBar;
         private FrameworkElement? _decreaseBar;
         private bool _hovered;
         private bool _dragging;
+        private double _lastValue = double.NaN;
         private long _animUntilMs;
 
         public bool IsMediaProgress { get; set; }
@@ -888,9 +837,10 @@ public static class LivingStatefulControlBehavior
         {
             _slider = slider;
             _enteredHandler = (_, _) => HandleHover(true);
-            _exitedHandler = (_, _) => { _dragging = false; HandleHover(false); };
+            _exitedHandler = (_, _) => HandleHover(false);
             _pressedHandler = (_, _) => HandleDrag(true);
             _releasedHandler = (_, _) => HandleDrag(false);
+            _canceledHandler = (_, _) => { _hovered = false; HandleDrag(false); };
         }
 
         public void Attach()
@@ -899,10 +849,9 @@ public static class LivingStatefulControlBehavior
             _slider.Unloaded += OnUnloaded;
             _slider.ValueChanged += OnValueChanged;
             _slider.IsEnabledChanged += OnEnabledChanged;
-            _slider.ActualThemeChanged += OnThemeChanged;
             _slider.AddHandler(UIElement.PointerEnteredEvent, _enteredHandler, true);
             _slider.AddHandler(UIElement.PointerExitedEvent, _exitedHandler, true);
-            _slider.AddHandler(UIElement.PointerCanceledEvent, _exitedHandler, true);
+            _slider.AddHandler(UIElement.PointerCanceledEvent, _canceledHandler, true);
             _slider.AddHandler(UIElement.PointerPressedEvent, _pressedHandler, true);
             _slider.AddHandler(UIElement.PointerReleasedEvent, _releasedHandler, true);
             _slider.AddHandler(UIElement.PointerCaptureLostEvent, _releasedHandler, true);
@@ -915,10 +864,9 @@ public static class LivingStatefulControlBehavior
             _slider.Unloaded -= OnUnloaded;
             _slider.ValueChanged -= OnValueChanged;
             _slider.IsEnabledChanged -= OnEnabledChanged;
-            _slider.ActualThemeChanged -= OnThemeChanged;
             _slider.RemoveHandler(UIElement.PointerEnteredEvent, _enteredHandler);
             _slider.RemoveHandler(UIElement.PointerExitedEvent, _exitedHandler);
-            _slider.RemoveHandler(UIElement.PointerCanceledEvent, _exitedHandler);
+            _slider.RemoveHandler(UIElement.PointerCanceledEvent, _canceledHandler);
             _slider.RemoveHandler(UIElement.PointerPressedEvent, _pressedHandler);
             _slider.RemoveHandler(UIElement.PointerReleasedEvent, _releasedHandler);
             _slider.RemoveHandler(UIElement.PointerCaptureLostEvent, _releasedHandler);
@@ -928,64 +876,44 @@ public static class LivingStatefulControlBehavior
         private void OnLoaded(object s, RoutedEventArgs e) => EnsureParts();
         private void OnUnloaded(object s, RoutedEventArgs e) { _hovered = false; _dragging = false; SettleImmediate(); }
         private void OnEnabledChanged(object s, DependencyPropertyChangedEventArgs e) { if (e.NewValue is false) { _hovered = false; _dragging = false; SettleImmediate(); } }
-        private void OnThemeChanged(FrameworkElement s, object a) => UpdateGlowPalette();
-        private void OnValueChanged(object s, RangeBaseValueChangedEventArgs e) => SyncGlowPosition();
+        private void OnValueChanged(object s, RangeBaseValueChangedEventArgs e)
+        {
+            var prev = _lastValue;
+            _lastValue = e.NewValue;
+            if (double.IsNaN(prev) || _dragging || !CanAnimate(_slider)) return;
+            var span = Math.Max(1e-6, _slider.Maximum - _slider.Minimum);
+            if (Math.Abs(e.NewValue - prev) / span >= 0.015)
+            {
+                PulseDiscreteStep();
+            }
+        }
+
+        private void PulseDiscreteStep()
+        {
+            EnsureParts();
+            if (_thumb is null) return;
+            MarkActive(210);
+            var v = ElementCompositionPreview.GetElementVisual(_thumb);
+            var w = _thumb.ActualWidth > 0 ? (float)_thumb.ActualWidth : 20f;
+            var h = _thumb.ActualHeight > 0 ? (float)_thumb.ActualHeight : 20f;
+            v.CenterPoint = new Vector3(w * 0.5f, h * 0.5f, 0f);
+            var rest = _hovered ? 1.06f : 1.0f;
+            CompositionVectorHelper.AnimateVector3Pulse(
+                v,
+                "Scale",
+                new Vector3(1.14f, 1.14f, 1f),
+                new Vector3(rest, rest, 1f),
+                80,
+                120,
+                MotionProfile.CardExpandCurve,
+                MotionProfile.EnterCurve);
+        }
 
         private void EnsureParts()
         {
             _thumb ??= FindPart<Thumb>(_slider, "HorizontalThumb") ?? FindPart<Thumb>(_slider, "VerticalThumb");
-            _sliderContainer ??= FindPart<Grid>(_slider, "SliderContainer");
             _trackBar ??= FindPart<FrameworkElement>(_slider, "HorizontalTrackRect");
             _decreaseBar ??= FindPart<FrameworkElement>(_slider, "HorizontalDecreaseRect");
-            if (_thumb is not null && _thumbGlowHost is null && VisualTreeHelper.GetParent(_thumb) is Grid thumbCell)
-            {
-                _thumbGlowHost = new Border
-                {
-                    Width = 34,
-                    Height = 34,
-                    IsHitTestVisible = false,
-                    HorizontalAlignment = HorizontalAlignment.Center,
-                    VerticalAlignment = VerticalAlignment.Center
-                };
-                Grid.SetColumn(_thumbGlowHost, Grid.GetColumn(_thumb));
-                Grid.SetRow(_thumbGlowHost, Grid.GetRow(_thumb));
-                Grid.SetRowSpan(_thumbGlowHost, Grid.GetRowSpan(_thumb));
-                var thumbIndex = thumbCell.Children.IndexOf(_thumb);
-                thumbCell.Children.Insert(Math.Clamp(thumbIndex, 0, thumbCell.Children.Count), _thumbGlowHost);
-
-                var hv = ElementCompositionPreview.GetElementVisual(_thumbGlowHost);
-                var c = hv.Compositor;
-                _thumbGlowBrush = c.CreateRadialGradientBrush();
-                _thumbGlowBrush.MappingMode = CompositionMappingMode.Absolute;
-                _thumbGlowBrush.EllipseCenter = new Vector2(17f, 17f);
-                _thumbGlowBrush.EllipseRadius = new Vector2(16f, 16f);
-                UpdateGlowPalette();
-
-                _thumbGlowVisual = c.CreateSpriteVisual();
-                _thumbGlowVisual.Size = new Vector2(34f, 34f);
-                _thumbGlowVisual.Brush = _thumbGlowBrush;
-                _thumbGlowVisual.Opacity = 0f;
-                ElementCompositionPreview.SetElementChildVisual(_thumbGlowHost, _thumbGlowVisual);
-            }
-        }
-
-        private void UpdateGlowPalette()
-        {
-            if (_thumbGlowBrush is null) return;
-            var accent = ResolveAccentColor(_slider);
-            var c = _thumbGlowBrush.Compositor;
-            var isDark = _slider.ActualTheme == ElementTheme.Dark;
-            var peak = (byte)(isDark ? 26 : 20);
-            _thumbGlowBrush.ColorStops.Clear();
-            _thumbGlowBrush.ColorStops.Add(c.CreateColorGradientStop(0f, Color.FromArgb(peak, accent.R, accent.G, accent.B)));
-            _thumbGlowBrush.ColorStops.Add(c.CreateColorGradientStop(0.55f, Color.FromArgb((byte)(peak / 3), accent.R, accent.G, accent.B)));
-            _thumbGlowBrush.ColorStops.Add(c.CreateColorGradientStop(1f, Color.FromArgb(0, accent.R, accent.G, accent.B)));
-        }
-
-        private void SyncGlowPosition()
-        {
-            if (!_hovered || _thumbGlowBrush is null) return;
-            _thumbGlowBrush.EllipseCenter = new Vector2(17f, 17f);
         }
 
         private void HandleHover(bool hovered)
@@ -1018,26 +946,35 @@ public static class LivingStatefulControlBehavior
                 var h = _thumb.ActualHeight > 0 ? (float)_thumb.ActualHeight : 20f;
                 v.CenterPoint = new Vector3(w * 0.5f, h * 0.5f, 0f);
                 var targetScale = _dragging ? 1.12f : (_hovered ? 1.06f : 1.0f);
-                CompositionVectorHelper.AnimateVector3(v, "Scale", new Vector3(targetScale, targetScale, 1f), 130, MotionProfile.EnterCurve);
-            }
-
-            if (IsMediaProgress)
-            {
-                var trackScaleY = active ? 1.38f : 1.0f;
-                foreach (var bar in new[] { _trackBar, _decreaseBar })
+                if (!_dragging)
                 {
-                    if (bar is null) continue;
-                    var bv = ElementCompositionPreview.GetElementVisual(bar);
-                    var bw = bar.ActualWidth > 0 ? (float)bar.ActualWidth : 100f;
-                    var bh = bar.ActualHeight > 0 ? (float)bar.ActualHeight : 4f;
-                    bv.CenterPoint = new Vector3(bw * 0.5f, bh * 0.5f, 0f);
-                    CompositionVectorHelper.AnimateVector3(bv, "Scale", new Vector3(1f, trackScaleY, 1f), 150, MotionProfile.EnterCurve);
+                    using var spring = v.Compositor.CreateSpringVector3Animation();
+                    spring.DampingRatio = 0.80f;
+                    spring.Period = TimeSpan.FromMilliseconds(44);
+                    spring.FinalValue = new Vector3(targetScale, targetScale, 1f);
+                    spring.StopBehavior = AnimationStopBehavior.SetToFinalValue;
+                    v.StartAnimation("Scale", spring);
+                }
+                else
+                {
+                    CompositionVectorHelper.AnimateVector3(v, "Scale", new Vector3(targetScale, targetScale, 1f), 130, MotionProfile.EnterCurve);
                 }
             }
 
-            if (_thumbGlowVisual is not null && Motion.IsFullMotion)
+            var trackScaleY = active ? (IsMediaProgress ? 1.42f : 1.32f) : 1.0f;
+            foreach (var bar in new[] { _trackBar, _decreaseBar })
             {
-                CompositionVectorHelper.AnimateScalar(_thumbGlowVisual, "Opacity", _dragging ? 1.0f : (_hovered ? 0.78f : 0f), 150, MotionProfile.EnterCurve);
+                if (bar is null) continue;
+                var bv = ElementCompositionPreview.GetElementVisual(bar);
+                var bw = bar.ActualWidth > 0 ? (float)bar.ActualWidth : 100f;
+                var bh = bar.ActualHeight > 0 ? (float)bar.ActualHeight : 4f;
+                bv.CenterPoint = new Vector3(bw * 0.5f, bh * 0.5f, 0f);
+                CompositionVectorHelper.AnimateVector3(
+                    bv,
+                    "Scale",
+                    new Vector3(1f, trackScaleY, 1f),
+                    active ? 150 : 140,
+                    active ? MotionProfile.EnterCurve : MotionProfile.NaturalExitCurve);
             }
         }
 
@@ -1070,15 +1007,6 @@ public static class LivingStatefulControlBehavior
                     var bv = ElementCompositionPreview.GetElementVisual(bar);
                     bv.StopAnimation("Scale");
                     bv.Scale = Vector3.One;
-                }
-                catch { }
-            }
-            if (_thumbGlowVisual is not null)
-            {
-                try
-                {
-                    _thumbGlowVisual.StopAnimation("Opacity");
-                    _thumbGlowVisual.Opacity = 0f;
                 }
                 catch { }
             }

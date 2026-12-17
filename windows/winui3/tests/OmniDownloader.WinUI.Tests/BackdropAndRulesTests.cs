@@ -167,9 +167,11 @@ public sealed class BackdropAndRulesTests
     }
 
     [Theory]
-    // style, micaSupported, acrylicSupported, 无录屏, 录屏中
-    [InlineData("acrylic", true, true, EffectiveBackdropKind.Acrylic, EffectiveBackdropKind.MicaAlt)]
-    [InlineData("acrylic", false, true, EffectiveBackdropKind.Acrylic, EffectiveBackdropKind.WallpaperMica)]
+    // style, micaSupported, acrylicSupported, 无录屏, 录屏中（磨砂自动切换为磨砂（玻璃），玻璃回退云母）
+    [InlineData("acrylic", true, true, EffectiveBackdropKind.Acrylic, EffectiveBackdropKind.FrostedGlass)]
+    [InlineData("acrylic", false, true, EffectiveBackdropKind.Acrylic, EffectiveBackdropKind.FrostedGlass)]
+    [InlineData("frosted_glass", true, true, EffectiveBackdropKind.Acrylic, EffectiveBackdropKind.FrostedGlass)]
+    [InlineData("frosted_glass", false, true, EffectiveBackdropKind.Acrylic, EffectiveBackdropKind.FrostedGlass)]
     [InlineData("aero", true, true, EffectiveBackdropKind.Aero, EffectiveBackdropKind.MicaAlt)]
     [InlineData("aero", false, true, EffectiveBackdropKind.Aero, EffectiveBackdropKind.WallpaperMica)]
     [InlineData("auto", true, true, EffectiveBackdropKind.NativeOriginal, EffectiveBackdropKind.NativeOriginal)]
@@ -187,8 +189,46 @@ public sealed class BackdropAndRulesTests
     }
 
     [Theory]
+    [InlineData(true, EffectiveBackdropKind.MicaAlt)]
+    [InlineData(false, EffectiveBackdropKind.WallpaperMica)]
+    public void AcrylicCaptureSwitchFallsBackToMicaWhenGlassChannelUnavailable(bool micaSupported, EffectiveBackdropKind expected)
+    {
+        Assert.Equal(expected, BackdropStyleLogic.ResolveEffectiveKind(
+            "acrylic", false, false, micaSupported, acrylicSupported: true, transparentSupported: false, screenCaptureActive: true));
+        // 玻璃通道可用时磨砂在录屏中切换为磨砂（玻璃）
+        Assert.Equal(EffectiveBackdropKind.FrostedGlass, BackdropStyleLogic.ResolveEffectiveKind(
+            "acrylic", false, false, micaSupported, acrylicSupported: true, transparentSupported: true, screenCaptureActive: true));
+        // 纯黑深色与高对比度覆盖仍优先为纯色
+        Assert.Equal(EffectiveBackdropKind.Solid, BackdropStyleLogic.ResolveEffectiveKind(
+            "acrylic", true, true, micaSupported, acrylicSupported: true, transparentSupported: true, screenCaptureActive: true));
+    }
+
+    [Fact]
+    public void LegacyFrostedGlassPreferenceMigratesToAcrylicAndStillNeedsCaptureGuard()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), "omni-backdrop-frosted-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+        try
+        {
+            var file = Path.Combine(directory, "winui_state.json");
+            File.WriteAllText(file, JsonSerializer.Serialize(new LocalClientState { BackdropStyle = "frosted_glass", Theme = "dark" }));
+            using (var state = new LocalStateService(directory))
+            {
+                Assert.Equal(BackdropStyleLogic.AcrylicKey, state.Current.BackdropStyle);
+                Assert.Equal("dark", state.Current.Theme);
+                state.Flush();
+            }
+            Assert.Equal(BackdropStyleLogic.AcrylicKey, JsonSerializer.Deserialize<LocalClientState>(File.ReadAllText(file))!.BackdropStyle);
+            Assert.True(BackdropStyleLogic.RequiresScreenCaptureGuard("frosted_glass"));
+        }
+        finally { Assert.StartsWith(Path.GetFullPath(Path.GetTempPath()), Path.GetFullPath(directory)); Directory.Delete(directory, recursive: true); }
+    }
+
+    [Theory]
     [InlineData("acrylic", true)]
     [InlineData(" ACRYLIC ", true)]
+    [InlineData("frosted_glass", true)]
+    [InlineData(" FROSTED-GLASS ", true)]
     [InlineData("aero", true)]
     [InlineData("glass", true)]
     [InlineData("blur", true)]
@@ -315,18 +355,34 @@ public sealed class BackdropAndRulesTests
         Assert.Equal(BackdropStyleLogic.AutoKey, BackdropStyleLogic.NormalizeVisibleStyle("auto"));
         Assert.Equal(BackdropStyleLogic.SolidKey, BackdropStyleLogic.NormalizeVisibleStyle("solid"));
         Assert.Equal(BackdropStyleLogic.AcrylicKey, BackdropStyleLogic.NormalizeVisibleStyle("acrylic"));
+        // 磨砂（玻璃）已合并进磨砂：旧偏好在设置界面统一归入磨砂
+        Assert.Equal(BackdropStyleLogic.AcrylicKey, BackdropStyleLogic.NormalizeVisibleStyle("frosted_glass"));
+        Assert.Equal(BackdropStyleLogic.AcrylicKey, BackdropStyleLogic.NormalizeStyle("frosted_glass"));
         Assert.Equal(BackdropStyleLogic.AeroKey, BackdropStyleLogic.NormalizeVisibleStyle("aero"));
         Assert.Equal(BackdropStyleLogic.AutoKey, BackdropStyleLogic.NormalizeVisibleStyle("halftone"));
         Assert.Equal(BackdropStyleLogic.AutoKey, BackdropStyleLogic.NormalizeVisibleStyle("halftone_color"));
         Assert.Equal(BackdropStyleLogic.AutoKey, BackdropStyleLogic.NormalizeVisibleStyle("monochrome_halftone"));
 
         // 普通设置页应隐藏半调网点入口、保留玻璃与磨砂并更新名称，同时暴露背景融合开关。
-        var xamlPath = Path.GetFullPath(Path.Combine(
-            AppContext.BaseDirectory,
-            "..", "..", "..", "..", "..",
-            "src", "OmniDownloader.WinUI", "Views", "SettingsPage.xaml"));
-        var xaml = File.ReadAllText(xamlPath);
+        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        string? xamlPath = null;
+        while (dir is not null)
+        {
+            var candidate = Path.Combine(dir.FullName, "src", "OmniDownloader.WinUI", "Views", "SettingsPage.xaml");
+            if (File.Exists(candidate))
+            {
+                xamlPath = candidate;
+                break;
+            }
+            dir = dir.Parent;
+        }
+        Assert.NotNull(xamlPath);
+        var xaml = File.ReadAllText(xamlPath!);
         Assert.Contains("Tag=\"aero\"", xaml);
+        // 磨砂（玻璃）已合并进磨砂，设置页不再提供独立磁贴
+        Assert.DoesNotContain("Tag=\"frosted_glass\"", xaml);
+        Assert.DoesNotContain("PreviewTileFrostedGlass", xaml);
+        Assert.DoesNotContain("BackdropBtnFrostedGlass", xaml);
         Assert.Contains("\"磨砂\"", xaml);
         Assert.Contains("\"玻璃\"", xaml);
         Assert.Contains("UnifiedBackdropToggle", xaml);
@@ -335,5 +391,49 @@ public sealed class BackdropAndRulesTests
         Assert.DoesNotContain("HalftoneCaptureAuthorized", xaml);
         Assert.DoesNotContain("磨砂玻璃", xaml);
         Assert.DoesNotContain("液态玻璃", xaml);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void FrostedGlass_MatchesAcrylicPaletteSurfacesAndUsesAcrylicAccentState(bool dark)
+    {
+        // 默认磨砂使用亚克力控制器；录屏工具运行时磨砂自动切换为磨砂（玻璃）原生玻璃通道
+        Assert.Equal(EffectiveBackdropKind.Acrylic,
+            BackdropStyleLogic.ResolveEffectiveKind("acrylic", dark, false, micaSupported: true, acrylicSupported: true, transparentSupported: true));
+        var kind = BackdropStyleLogic.ResolveEffectiveKind("acrylic", dark, false, micaSupported: true, acrylicSupported: true, transparentSupported: true, screenCaptureActive: true);
+        Assert.Equal(EffectiveBackdropKind.FrostedGlass, kind);
+
+        var accent = GhostAccentSpec.FrostedGlass(dark);
+        Assert.Equal(4, accent.State);
+        Assert.NotEqual(0u, accent.GradientColor & 0xFF000000u);
+
+        Assert.Equal(MaterialPaletteSpec.Resolve(EffectiveBackdropKind.Acrylic, dark), MaterialPaletteSpec.Resolve(EffectiveBackdropKind.FrostedGlass, dark));
+        Assert.Equal(WindowSurfaceSpec.Resolve(EffectiveBackdropKind.Acrylic, dark), WindowSurfaceSpec.Resolve(EffectiveBackdropKind.FrostedGlass, dark));
+        Assert.Equal(DialogSurfacePolicy.ResolveDialogSurface(EffectiveBackdropKind.Acrylic, dark, false, false, false, true, true),
+            DialogSurfacePolicy.ResolveDialogSurface(EffectiveBackdropKind.FrostedGlass, dark, false, false, false, true, true));
+        Assert.Equal(PopupBlurPolicy.ResolveDialogAcrylicOpacity(EffectiveBackdropKind.Acrylic, dark),
+            PopupBlurPolicy.ResolveDialogAcrylicOpacity(EffectiveBackdropKind.FrostedGlass, dark));
+    }
+
+    [Fact]
+    public void PlatformCookieStatusLogic_EvaluatesAndOrdersAllPlatforms()
+    {
+        var preferred = new[] { "YouTube", "哔哩哔哩", "快手" };
+        var sessions = new[]
+        {
+            new SessionStatus { Platform = "快手", State = "IMPORTED", CookieCount = 8, Enabled = true },
+            new SessionStatus { Platform = "哔哩哔哩", State = "MISSING", CookieCount = 0, Enabled = true },
+            new SessionStatus { Platform = "Reddit", State = "EXPIRED", CookieCount = 3, Enabled = true },
+            new SessionStatus { Platform = "抖音", State = "IMPORTED", CookieCount = 5, Enabled = false }
+        };
+
+        var entries = PlatformCookieStatusLogic.BuildSnapshots(preferred, sessions);
+        Assert.Equal(5, entries.Count);
+        Assert.Equal(("YouTube", PlatformCookieDotKind.Missing, "未导入"), (entries[0].Key, entries[0].DotKind, entries[0].StatusKey));
+        Assert.Equal(("哔哩哔哩", PlatformCookieDotKind.Missing, "未导入"), (entries[1].Key, entries[1].DotKind, entries[1].StatusKey));
+        Assert.Equal(("快手", PlatformCookieDotKind.Imported, "已导入"), (entries[2].Key, entries[2].DotKind, entries[2].StatusKey));
+        Assert.Equal(("Reddit", PlatformCookieDotKind.Warning, "已过期"), (entries[3].Key, entries[3].DotKind, entries[3].StatusKey));
+        Assert.Equal(("抖音", PlatformCookieDotKind.Disabled, "已停用"), (entries[4].Key, entries[4].DotKind, entries[4].StatusKey));
     }
 }

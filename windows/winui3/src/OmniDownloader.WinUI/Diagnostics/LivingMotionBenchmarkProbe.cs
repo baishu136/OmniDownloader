@@ -673,21 +673,24 @@ internal static class LivingMotionBenchmarkProbe
 
             var homePage = _window.ActiveWorkspacePage as HomePage;
             var pasteBtn = homePage is not null ? FindDescendant<Button>(homePage, b => b.Name == "InlinePasteClearBtn") : null;
-            var pasteIcon = pasteBtn is not null ? FindDescendant<SemanticInlineInputActionIcon>(pasteBtn) : null;
+            var pasteIcon = pasteBtn is not null ? FindDescendant<FontIcon>(pasteBtn) : null;
             var analyzeBtn = homePage is not null ? FindDescendant<Button>(homePage, b => b.Name == "AnalyzeActionBtn") : null;
-            var analyzeIcon = analyzeBtn is not null ? FindDescendant<SemanticAnalyzeIcon>(analyzeBtn) : null;
+            var analyzeIcon = analyzeBtn is not null ? FindDescendant<FontIcon>(analyzeBtn) : null;
 
-            Checks[$"s5-home-icons-present-{theme}"] = pasteIcon is not null && analyzeIcon is not null;
+            Checks[$"s5-home-icons-present-{theme}"] =
+                pasteIcon is not null && pasteIcon.Glyph is "\uE77F" or "\uE711" &&
+                analyzeIcon is not null && analyzeIcon.Glyph == "\uE945";
             CaptureHwndToBuffer(frames, $"s5_{theme}_01_home_resting");
 
-            // 验证剪贴板/清空复合图标、漏斗/解析与多部件图标交互后可正常收敛回 0
-            if (pasteBtn is not null && pasteIcon is not null)
+            // 验证主页粘贴/清除旧字形状态切换（剪贴板 <-> 清除）与布局稳定
+            if (homePage is not null && pasteIcon is not null)
             {
-                pasteIcon.HasInput = true;
-                await Task.Delay(260);
+                var prevInput = homePage.Vm.InputText;
+                homePage.Vm.InputText = "https://example.com/probe";
+                await Task.Delay(220);
                 CaptureHwndToBuffer(frames, $"s5_{theme}_02_home_clear_mode");
-                pasteIcon.HasInput = false;
-                await Task.Delay(260);
+                homePage.Vm.InputText = prevInput;
+                await Task.Delay(220);
             }
 
             // 验证任务页与功能语义按钮（复制对勾 + 保留的用户 PNG 按钮语义反馈 + 垃圾桶/多选/打开文件夹）

@@ -9,7 +9,9 @@
     SizeChanged="Page_SizeChanged"
     NavigationCacheMode="Required">
 
-    <ScrollViewer VerticalScrollBarVisibility="Auto">
+    <ScrollViewer x:Name="HomeScrollViewer"
+                  VerticalScrollBarVisibility="Auto"
+                  locui:Motion.AutoHideScrollBar="True">
         <Grid x:Name="ContentContainer" MaxWidth="960" Margin="24,18,24,24">
             <StackPanel Spacing="14">
                 <!-- 1. Hero 头部（版本信息统一收口至「设置 → 关于」） -->
@@ -56,7 +58,7 @@
                                 VerticalAlignment="Top"
                                 locui:Localized.ToolTip="粘贴或清除"
                                 Command="{x:Bind Vm.InlinePasteOrClearCommand}">
-                                <locui:SemanticInlineInputActionIcon HasInput="{x:Bind Vm.HasInput, Mode=OneWay}" IconSize="16" />
+                                <FontIcon Glyph="{x:Bind InlineIconGlyph(Vm.HasInput), Mode=OneWay}" FontSize="15" />
                             </Button>
                         </Grid>
 
@@ -107,8 +109,9 @@
                                         Height="16"
                                         IsActive="{x:Bind Vm.IsAnalyzing, Mode=OneWay}"
                                         locui:Motion.Reveal="{x:Bind Vm.IsAnalyzing, Mode=OneWay}" />
-                                    <locui:SemanticAnalyzeIcon
-                                        IconSize="16"
+                                    <FontIcon
+                                        Glyph="&#xE945;"
+                                        FontSize="15"
                                         locui:Motion.HideWhen="{x:Bind Vm.IsAnalyzing, Mode=OneWay}" />
                                     <TextBlock Text="{x:Bind AnalyzeButtonText(Vm.IsAnalyzing), Mode=OneWay}" />
                                 </StackPanel>
@@ -147,7 +150,7 @@
                 </Border>
 
                 <!-- 页内下载选项，与链接输入区保持同一滚动页面 -->
-                <Border Style="{StaticResource OmniCardBorderStyle}" locui:Motion.Reveal="{x:Bind Vm.HasVideoMetadata, Mode=OneWay}">
+                <Border x:Name="FormatOptionsCard" Style="{StaticResource OmniCardBorderStyle}" Visibility="Collapsed" locui:Motion.Expanded="{x:Bind Vm.HasVideoMetadata, Mode=OneWay}">
                     <ContentControl x:Name="FormatOptionsHost" HorizontalContentAlignment="Stretch" />
                 </Border>
 
@@ -201,46 +204,56 @@
                                 Click="SaveSelectedImages_Click" />
                         </controls:WrapPanel>
 
-                        <ItemsRepeater ItemsSource="{x:Bind Vm.ImageItems, Mode=OneWay}" locui:Motion.ItemsMotion="True">
+                        <ItemsRepeater x:Name="ImageItemsRepeater" ItemsSource="{x:Bind Vm.ImageItems, Mode=OneWay}" locui:Motion.ItemsMotion="True" ElementPrepared="ImageItemsRepeater_ElementPrepared">
                             <ItemsRepeater.Layout>
                                 <UniformGridLayout MinItemWidth="136" MinItemHeight="196" MinColumnSpacing="10" MinRowSpacing="10" ItemsStretch="Fill" />
                             </ItemsRepeater.Layout>
                             <ItemsRepeater.ItemTemplate>
                                 <DataTemplate x:DataType="vm:SelectableImageItem">
-                                    <Border
-                                        Background="{ThemeResource OmniCardInnerSurfaceBrush}"
-                                        BorderBrush="{ThemeResource OmniCardInnerBorderBrush}"
-                                        BorderThickness="1"
-                                        CornerRadius="6"
-                                        Padding="6">
-                                        <Grid RowSpacing="6">
-                                            <Grid.RowDefinitions>
-                                                <RowDefinition Height="142" />
-                                                <RowDefinition Height="Auto" />
-                                            </Grid.RowDefinitions>
+                                    <Grid Tag="ImageCardRoot" CornerRadius="6">
+                                        <Border
+                                            Background="{ThemeResource OmniCardInnerSurfaceBrush}"
+                                            BorderBrush="{ThemeResource OmniCardInnerBorderBrush}"
+                                            BorderThickness="1"
+                                            CornerRadius="6"
+                                            Padding="6">
+                                            <Grid RowSpacing="6">
+                                                <Grid.RowDefinitions>
+                                                    <RowDefinition Height="142" />
+                                                    <RowDefinition Height="Auto" />
+                                                </Grid.RowDefinitions>
 
-                                            <Button
-                                                Grid.Row="0"
-                                                Padding="0"
-                                                HorizontalAlignment="Stretch"
-                                                VerticalAlignment="Stretch"
-                                                HorizontalContentAlignment="Stretch"
-                                                VerticalContentAlignment="Stretch"
-                                                Tag="{x:Bind Index}"
-                                                Click="ImagePreviewCard_Click">
-                                                <Grid>
-                                                    <FontIcon Glyph="&#xEB9F;" FontSize="22" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                                                    <Image Opacity="0" locui:NativeShellHelper.BoundThumbnailUrl="{x:Bind AbsolutePreviewUrl, Mode=OneWay}" locui:NativeShellHelper.ThumbnailDecodeWidth="320" Stretch="UniformToFill" />
-                                                </Grid>
-                                            </Button>
+                                                <Button
+                                                    Grid.Row="0"
+                                                    Padding="0"
+                                                    HorizontalAlignment="Stretch"
+                                                    VerticalAlignment="Stretch"
+                                                    HorizontalContentAlignment="Stretch"
+                                                    VerticalContentAlignment="Stretch"
+                                                    Tag="{x:Bind Index}"
+                                                    Click="ImagePreviewCard_Click">
+                                                    <Grid>
+                                                        <FontIcon Glyph="&#xEB9F;" FontSize="22" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                                        <Image Opacity="0" locui:NativeShellHelper.BoundThumbnailUrl="{x:Bind AbsolutePreviewUrl, Mode=OneWay}" locui:NativeShellHelper.ThumbnailDecodeWidth="320" Stretch="UniformToFill" />
+                                                    </Grid>
+                                                </Button>
 
-                                            <CheckBox
-                                                Grid.Row="1"
-                                                MinWidth="0"
-                                                IsChecked="{x:Bind IsSelected, Mode=TwoWay}"
-                                                Content="{x:Bind Caption}" />
-                                        </Grid>
-                                    </Border>
+                                                <CheckBox
+                                                    Grid.Row="1"
+                                                    MinWidth="0"
+                                                    IsChecked="{x:Bind IsSelected, Mode=TwoWay}"
+                                                    Checked="ImageItemCheckBox_Changed"
+                                                    Unchecked="ImageItemCheckBox_Changed"
+                                                    Content="{x:Bind Caption}" />
+                                            </Grid>
+                                        </Border>
+                                        <Border
+                                            BorderBrush="{ThemeResource TextFillColorPrimaryBrush}"
+                                            BorderThickness="1"
+                                            CornerRadius="6"
+                                            Opacity="0"
+                                            IsHitTestVisible="False" />
+                                    </Grid>
                                 </DataTemplate>
                             </ItemsRepeater.ItemTemplate>
                         </ItemsRepeater>

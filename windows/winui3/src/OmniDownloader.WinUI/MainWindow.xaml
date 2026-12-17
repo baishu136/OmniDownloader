@@ -208,8 +208,8 @@
                         </NavigationViewItem.Icon>
                         <NavigationViewItem.InfoBadge>
                             <InfoBadge
-                                Value="{x:Bind Vm.ActiveTasksCount, Mode=OneWay}"
-                                Visibility="{x:Bind Vm.ActiveTasksBadgeVisibility, Mode=OneWay}" />
+                                locui:Motion.BadgeMotion="True"
+                                Value="{x:Bind Vm.ActiveTasksCount, Mode=OneWay}" />
                         </NavigationViewItem.InfoBadge>
                     </NavigationViewItem>
                     <NavigationViewItem x:Name="NavRules" Content="{x:Bind Vm.Loc.NavRules, Mode=OneWay}" Tag="rules" locui:Motion.NavHoverSpread="True">
@@ -218,8 +218,8 @@
                         </NavigationViewItem.Icon>
                         <NavigationViewItem.InfoBadge>
                             <InfoBadge
-                                Value="{x:Bind Vm.RulesVm.PendingConfirmCount, Mode=OneWay}"
-                                Visibility="{x:Bind Vm.RulesVm.PendingConfirmBadgeVisibility, Mode=OneWay}" />
+                                locui:Motion.BadgeMotion="True"
+                                Value="{x:Bind Vm.RulesVm.PendingConfirmCount, Mode=OneWay}" />
                         </NavigationViewItem.InfoBadge>
                     </NavigationViewItem>
                 </NavigationView.MenuItems>
@@ -246,7 +246,7 @@
                         VerticalContentAlignment="Stretch"
                         Visibility="Collapsed" />
                     <Grid x:Name="PageCacheHost" />
-                    <ContentControl x:Name="MiniPlayback" HorizontalAlignment="Center" VerticalAlignment="Bottom" Margin="12" />
+                    <ContentControl x:Name="MiniPlayback" HorizontalAlignment="Center" VerticalAlignment="Bottom" Margin="12" Visibility="Collapsed" />
                     <!-- Content-only adaptive edge fade; positioned at the active scroll viewport. -->
                     <Border
                         x:Name="WorkspaceTopFrostHost"
@@ -275,14 +275,16 @@
             </Canvas>
         </Grid>
 
+        <!-- 轻量列表暗色遮罩：仅于容器变形期压暗底层列表边缘对比，替代整体缩放避免落位抽搐 -->
+        <Border x:Name="MorphBackgroundScrim" Grid.Row="1" Canvas.ZIndex="9"
+            Background="#000000" Visibility="Collapsed" IsHitTestVisible="False" />
+
         <ContentControl x:Name="WorkspaceContentHost" Grid.Row="1" Canvas.ZIndex="10"
             Visibility="Collapsed" IsTabStop="False" Background="{ThemeResource ApplicationPageBackgroundThemeBrush}"
             HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch">
             <ContentControl.Template>
                 <ControlTemplate TargetType="ContentControl">
                     <Grid Background="{TemplateBinding Background}">
-                        <Border x:Name="MorphBasePlate" Visibility="Collapsed" IsHitTestVisible="False" />
-                        <Border x:Name="MorphBackdrop" Visibility="Collapsed" IsHitTestVisible="False" />
                         <ContentPresenter Content="{TemplateBinding Content}"
                             HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch" />
                         <Border x:Name="MorphHeroHost"
@@ -290,7 +292,10 @@
                                 VerticalAlignment="Top"
                                 Visibility="Collapsed"
                                 IsHitTestVisible="False">
-                            <Image x:Name="MorphHeroImage" Stretch="UniformToFill" />
+                            <Image x:Name="MorphHeroImage"
+                                   Stretch="UniformToFill"
+                                   HorizontalAlignment="Stretch"
+                                   VerticalAlignment="Stretch" />
                         </Border>
                         <Border x:Name="MorphOutline"
                                 HorizontalAlignment="Stretch"

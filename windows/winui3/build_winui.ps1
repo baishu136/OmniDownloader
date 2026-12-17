@@ -41,7 +41,7 @@ dotnet publish "$WinUiRoot\src\OmniDownloader.WinUI\OmniDownloader.WinUI.csproj"
 if ($LASTEXITCODE -ne 0) { throw "WinUI 3 发布打包失败" }
 
 @'
-OmniDownloader WinUI 3 原生桌面客户端 (v1.7.60)
+OmniDownloader WinUI 3 原生桌面客户端 (v1.7.71)
 ==================================================
 
 1. 启动方式

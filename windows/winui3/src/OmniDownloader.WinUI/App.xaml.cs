@@ -79,7 +79,8 @@ public partial class App : Application
     protected override void OnLaunched(LaunchActivatedEventArgs args)
     {
         Motion.Initialize(Microsoft.UI.Dispatching.DispatcherQueue.GetForCurrentThread());
-        Motion.SetUserQualityLevel(Core.Services.MotionProfile.NormalizeQualityLevel(AppServices.Current.LocalState.Current.MotionLevel));
+        // 设置已移除手调动效档位，常规运行时默认完整动效并由系统动画偏好统一控制
+        Motion.SetUserQualityLevel(Core.Services.MotionQualityLevel.Full);
 #if PERFORMANCE_PROBE
         var p2p3Output = Environment.GetEnvironmentVariable("OMNI_P2_P3_PROBE_OUTPUT");
         if (!string.IsNullOrWhiteSpace(p2p3Output))

@@ -144,14 +144,15 @@
                 </Border>
 
                 <!-- 任务与合集分组列表 -->
-                <ItemsRepeater x:Name="TasksRepeater" ItemsSource="{x:Bind Vm.VisibleEntries, Mode=OneWay}" locui:Motion.ItemsMotion="True">
+                <ItemsRepeater x:Name="TasksRepeater" ItemsSource="{x:Bind Vm.VisibleEntries, Mode=OneWay}" locui:Motion.ItemsMotion="True" ElementPrepared="TasksRepeater_ElementPrepared" ElementClearing="TasksRepeater_ElementClearing">
                     <ItemsRepeater.Layout>
                         <controls:StableStackLayout Spacing="6" />
                     </ItemsRepeater.Layout>
                     <ItemsRepeater.ItemTemplate>
                         <DataTemplate x:DataType="vm:TaskGroupViewModel">
                             <Border Style="{StaticResource OmniCompactCardBorderStyle}" Padding="12,10">
-                                <StackPanel Spacing="6">
+                                <Grid>
+                                    <StackPanel Spacing="6">
                                     <!-- A. 单任务卡片内容（已完成封面/标题/摘要直开媒体；低频次要操作收入「更多」与右键菜单） -->
                                     <StackPanel
                                         Spacing="6"
@@ -159,7 +160,8 @@
                                         Visibility="{x:Bind IsSingle, Mode=OneWay, Converter={StaticResource BoolToVis}}"
                                         Tag="{x:Bind}"
                                         CanDrag="{x:Bind CanCopyOrDrag, Mode=OneWay}"
-                                        DragStarting="TaskCard_DragStarting">
+                                        DragStarting="TaskCard_DragStarting"
+                                        DropCompleted="TaskCard_DropCompleted">
                                         <StackPanel.ContextFlyout>
                                             <MenuFlyout locui:NativeShellHelper.FollowBackdrop="True" Opening="SingleCardFlyout_Opening" />
                                         </StackPanel.ContextFlyout>
@@ -200,7 +202,7 @@
                                                             Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                                                             Visibility="{x:Bind views:TasksPage.BoolToInverseVis(IsFailedOrCancelled), Mode=OneWay}" />
                                                         <Image Opacity="0" locui:NativeShellHelper.BoundThumbnailUrl="{x:Bind ThumbnailUrl, Mode=OneWay}" locui:NativeShellHelper.BoundTaskId="{x:Bind Primary.Id, Mode=OneWay}" locui:NativeShellHelper.ThumbnailDecodeWidth="200" Stretch="UniformToFill" />
-                                                        <Grid Visibility="{x:Bind IsFailedOrCancelled, Mode=OneWay, Converter={StaticResource BoolToVis}}">
+                                                        <Grid Tag="RetryMask" Opacity="0" Visibility="Collapsed">
                                                             <Border Background="{ThemeResource OmniCardInnerSurfaceBrush}" Opacity="0.72" />
                                                             <locui:SemanticRefreshIcon IconSize="20" Foreground="{ThemeResource OmniDangerBtnFg}" />
                                                         </Grid>
@@ -227,7 +229,7 @@
                                                         <Border Style="{StaticResource OmniTagBorderStyle}">
                                                             <TextBlock Text="{x:Bind TypeBadge, Mode=OneWay}" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" />
                                                         </Border>
-                                                        <Border Style="{StaticResource OmniTagBorderStyle}">
+                                                        <Border Tag="SingleStatusBadge" Style="{StaticResource OmniTagBorderStyle}">
                                                             <TextBlock Text="{x:Bind StatusBadge, Mode=OneWay}" Style="{StaticResource CaptionTextBlockStyle}" />
                                                         </Border>
                                                         <TextBlock Text="{x:Bind FileSizeText, Mode=OneWay}" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" VerticalAlignment="Center" />
@@ -236,7 +238,7 @@
                                             </ContentControl>
                                         </Grid>
 
-                                        <StackPanel Spacing="3" Visibility="{x:Bind ShowProgressBar, Mode=OneWay, Converter={StaticResource BoolToVis}}">
+                                        <StackPanel Spacing="3" Visibility="Collapsed" locui:Motion.Expanded="{x:Bind ShowProgressBar, Mode=OneWay}">
                                             <ProgressBar Value="{x:Bind ProgressValue, Mode=OneWay}" Maximum="100" />
                                             <Grid ColumnSpacing="8">
                                                 <Grid.ColumnDefinitions>
@@ -249,7 +251,6 @@
                                         </StackPanel>
 
                                         <InfoBar
-                                            Visibility="{x:Bind HasError, Mode=OneWay, Converter={StaticResource BoolToVis}}"
                                             IsOpen="{x:Bind HasError, Mode=OneWay}"
                                             IsClosable="False"
                                             Severity="Error"
@@ -329,7 +330,8 @@
                                         Visibility="{x:Bind IsCollection, Mode=OneWay, Converter={StaticResource BoolToVis}}"
                                         Tag="{x:Bind}"
                                         CanDrag="{x:Bind CanCopyOrDrag, Mode=OneWay}"
-                                        DragStarting="TaskCard_DragStarting">
+                                        DragStarting="TaskCard_DragStarting"
+                                        DropCompleted="TaskCard_DropCompleted">
                                         <StackPanel.ContextFlyout>
                                             <MenuFlyout locui:NativeShellHelper.FollowBackdrop="True" Opening="CollectionCardFlyout_Opening" />
                                         </StackPanel.ContextFlyout>
@@ -357,6 +359,8 @@
                                                 AutomationProperties.Name="{x:Bind CollectionPlayText, Mode=OneWay}"
                                                 ToolTipService.ToolTip="{x:Bind views:TasksPage.CollectionCoverToolTip(CollectionHasCompleted, ShowMultiSelectCheck, CanCopyOrDrag), Mode=OneWay}"
                                                 Tag="{x:Bind}"
+                                                PointerEntered="CollectionCover_PointerEntered"
+                                                PointerExited="CollectionCover_PointerExited"
                                                 PointerPressed="InteractiveSurface_PointerPressed"
                                                 Tapped="CollectionCover_Tapped"
                                                 KeyDown="CollectionCover_KeyDown">
@@ -487,7 +491,8 @@
                                                             Background="Transparent"
                                                             Tag="{x:Bind Task, Mode=OneWay}"
                                                             CanDrag="{x:Bind CanShowEpisodeCopyActions, Mode=OneWay}"
-                                                            DragStarting="EpisodeRow_DragStarting">
+                                                            DragStarting="EpisodeRow_DragStarting"
+                                                            DropCompleted="EpisodeRow_DropCompleted">
                                                             <StackPanel.ContextFlyout>
                                                                 <MenuFlyout locui:NativeShellHelper.FollowBackdrop="True" Opening="EpisodeFlyout_Opening" />
                                                             </StackPanel.ContextFlyout>
@@ -582,7 +587,9 @@
                                             </ItemsRepeater>
                                         </Border>
                                     </StackPanel>
-                                </StackPanel>
+                                    </StackPanel>
+                                    <Border Tag="CardSelectOutline" Margin="-12,-10" CornerRadius="6" BorderBrush="{ThemeResource TextFillColorPrimaryBrush}" BorderThickness="1" Opacity="0" IsHitTestVisible="False" />
+                                </Grid>
                             </Border>
                         </DataTemplate>
                     </ItemsRepeater.ItemTemplate>

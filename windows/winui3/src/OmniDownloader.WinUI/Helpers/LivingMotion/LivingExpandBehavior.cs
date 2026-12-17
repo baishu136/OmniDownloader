@@ -68,6 +68,8 @@ public static partial class Motion
         private bool _layoutHooked;
         private bool _collapseHooked;
         private long _gen;
+        private long _animStartTimestamp;
+        private int _animTotalDurationMs;
 
         public bool IsAnimating => _animating;
 
@@ -120,7 +122,7 @@ public static partial class Motion
             {
                 CancelBatch();
                 var liveHeight = _fe.ActualHeight > 0.5 ? _fe.ActualHeight : Math.Max(1.0, _travel);
-                StartAnimations(expanded, isLight, liveHeight);
+                StartAnimations(expanded, isLight, liveHeight, wasAnimating: true);
                 return;
             }
 
@@ -249,7 +251,7 @@ public static partial class Motion
             _layoutHooked = true;
             _fe.LayoutUpdated += OnPendingLayoutUpdated;
 
-            _fe.DispatcherQueue?.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.High, () =>
+            _fe.DispatcherQueue?.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Normal, () =>
             {
                 if (!_pendingStart || _fe is null || _fe.ActualHeight < 1) return;
                 UnhookLayoutStart();
@@ -425,13 +427,26 @@ public static partial class Motion
             }
         }
 
-        private void StartAnimations(bool expand, bool light, double height)
+        private void StartAnimations(bool expand, bool light, double height, bool wasAnimating = false)
         {
-            var durationMs = expand
+            var baseDurationMs = expand
                 ? (light ? MotionProfile.CardExpandDurationLight : MotionProfile.CardExpandDuration)
                 : (light ? MotionProfile.CardCollapseDurationLight : MotionProfile.CardCollapseDuration);
+            var durationMs = baseDurationMs;
+            if (wasAnimating && _animTotalDurationMs > 0)
+            {
+                var elapsedFraction = Math.Clamp(
+                    System.Diagnostics.Stopwatch.GetElapsedTime(_animStartTimestamp).TotalMilliseconds / _animTotalDurationMs,
+                    0.0,
+                    1.0);
+                durationMs = Math.Max(40, (int)Math.Round(baseDurationMs * Math.Clamp(elapsedFraction, 0.45, 1.0)));
+            }
+            _animStartTimestamp = System.Diagnostics.Stopwatch.GetTimestamp();
+            _animTotalDurationMs = durationMs;
+
             using var ease = CreateBezierEase(_visual.Compositor,
                 expand ? MotionProfile.CardExpandCurve : MotionProfile.CardCollapseCurve);
+            using var fadeOutEase = CreateBezierEase(_visual.Compositor, MotionProfile.FadeOutCurve);
             var compositor = _visual.Compositor;
             var clip = _clip ?? EnsureClip();
             var duration = TimeSpan.FromMilliseconds(Math.Max(40, durationMs));
@@ -446,7 +461,7 @@ public static partial class Motion
             _animating = true;
             RegisterLivingParticipant(this);
 
-            // 1) GPU InsetClip：展开 height → 0，收起 0 → height（零离屏几何开销）
+            // 1) GPU InsetClip：展开 height → 0（260ms），收起 0 → height（210ms），零离屏几何开销
             {
                 using var inset = compositor.CreateScalarKeyFrameAnimation();
                 inset.InsertExpressionKeyFrame(0f, "this.StartingValue");
@@ -466,12 +481,22 @@ public static partial class Motion
                 _plateClip.StartAnimation("BottomInset", plate);
             }
 
-            // 2) 透明度与纵向位移
+            // 2) 解耦透明度：展开延迟 30ms 后在 120ms 满显；收起前 95ms 快速清空，避免裁剪露半行残字
             {
+                var scaleRatio = Math.Clamp(durationMs / (double)Math.Max(1, baseDurationMs), 0.45, 1.0);
+                var opDelayMs = expand && !wasAnimating ? (light ? 20 : 30) : 0;
+                var opDurMs = expand
+                    ? Math.Max(40, Math.Min(durationMs - opDelayMs, (int)Math.Round((light ? 90 : 120) * scaleRatio)))
+                    : Math.Max(40, Math.Min(durationMs, (int)Math.Round((light ? 70 : 95) * scaleRatio)));
                 using var opacity = compositor.CreateScalarKeyFrameAnimation();
                 opacity.InsertExpressionKeyFrame(0f, "this.StartingValue");
-                opacity.InsertKeyFrame(1f, expand ? 1f : 0f, ease);
-                opacity.Duration = duration;
+                opacity.InsertKeyFrame(1f, expand ? 1f : 0f, expand ? ease : fadeOutEase);
+                opacity.Duration = TimeSpan.FromMilliseconds(opDurMs);
+                if (opDelayMs > 0)
+                {
+                    opacity.DelayTime = TimeSpan.FromMilliseconds(opDelayMs);
+                    opacity.DelayBehavior = AnimationDelayBehavior.SetInitialValueBeforeDelay;
+                }
                 opacity.StopBehavior = AnimationStopBehavior.SetToFinalValue;
                 _visual.StartAnimation("Opacity", opacity);
             }

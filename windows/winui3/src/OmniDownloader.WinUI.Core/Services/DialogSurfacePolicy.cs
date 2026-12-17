@@ -94,7 +94,7 @@ public static class DialogSurfacePolicy
         var blurRadius = kind switch
         {
             EffectiveBackdropKind.Aero => 18f,
-            EffectiveBackdropKind.Acrylic => 28f,
+            EffectiveBackdropKind.Acrylic or EffectiveBackdropKind.FrostedGlass => 28f,
             _ => 32f
         };
 
@@ -103,7 +103,7 @@ public static class DialogSurfacePolicy
             ? kind switch
             {
                 EffectiveBackdropKind.Aero => (byte)(dark ? 112 : 118),
-                EffectiveBackdropKind.Acrylic => (byte)(dark
+                EffectiveBackdropKind.Acrylic or EffectiveBackdropKind.FrostedGlass => (byte)(dark
                     ? (unifiedSurface ? 124 : 132)
                     : (unifiedSurface ? 126 : 136)),
                 _ => (byte)(dark
@@ -115,7 +115,7 @@ public static class DialogSurfacePolicy
                 EffectiveBackdropKind.Aero => (byte)(dark
                     ? (unifiedSurface ? 140 : 148)
                     : (unifiedSurface ? 136 : 144)),
-                EffectiveBackdropKind.Acrylic => (byte)(dark
+                EffectiveBackdropKind.Acrylic or EffectiveBackdropKind.FrostedGlass => (byte)(dark
                     ? (unifiedSurface ? 150 : 158)
                     : (unifiedSurface ? 146 : 154)),
                 _ => (byte)(dark

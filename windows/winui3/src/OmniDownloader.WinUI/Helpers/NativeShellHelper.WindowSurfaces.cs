@@ -92,7 +92,7 @@ public static partial class NativeShellHelper
                 SetRootColor(highContrast ? GlassEnvironment.Background : Microsoft.UI.Colors.Black);
             }
             else if (kind is EffectiveBackdropKind.NativeOriginal or EffectiveBackdropKind.MicaBase or
-                     EffectiveBackdropKind.MicaAlt or EffectiveBackdropKind.Acrylic or EffectiveBackdropKind.Aero or EffectiveBackdropKind.Solid)
+                     EffectiveBackdropKind.MicaAlt or EffectiveBackdropKind.Acrylic or EffectiveBackdropKind.FrostedGlass or EffectiveBackdropKind.Aero or EffectiveBackdropKind.Solid)
             {
                 SetRootColor(Microsoft.UI.Colors.Transparent);
             }
@@ -160,6 +160,7 @@ public static partial class NativeShellHelper
         var kind = AppliedWindowBackdrops.TryGetValue(window, out var applied)
             ? applied.Kind
             : BackdropStyleLogic.ResolveEffectiveKind(styleKey, dark, local.UsePureBlackDarkMode, IsMicaSupportedSafe(), IsAcrylicSupportedSafe(),
+                transparentSupported: styleKey is BackdropStyleLogic.AeroKey or BackdropStyleLogic.AcrylicKey ? GlassEnvironment.FallbackReason is null : null,
                 screenCaptureActive: IsScreenCaptureGuardActive);
 
         var highContrast = GlassEnvironment.HighContrast;
@@ -323,11 +324,15 @@ public static partial class NativeShellHelper
     {
         if (hostOrPage is Frame frame && frame.Content is Page framePage)
         {
-            return framePage.Content as ScrollViewer ?? FindVisualChild<ScrollViewer>(framePage);
+            return FindMarkedWorkspaceScrollViewer(framePage)
+                ?? framePage.Content as ScrollViewer
+                ?? FindVisualChild<ScrollViewer>(framePage);
         }
         if (hostOrPage is Page directPage)
         {
-            return directPage.Content as ScrollViewer ?? FindVisualChild<ScrollViewer>(directPage);
+            return FindMarkedWorkspaceScrollViewer(directPage)
+                ?? directPage.Content as ScrollViewer
+                ?? FindVisualChild<ScrollViewer>(directPage);
         }
         if (hostOrPage is Panel cacheHost)
         {

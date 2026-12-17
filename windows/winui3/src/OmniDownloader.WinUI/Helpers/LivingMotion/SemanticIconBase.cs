@@ -188,6 +188,7 @@ public abstract class SemanticIconBase : Grid, ILivingMotionParticipant
     {
         _hovered = false;
         _pressed = false;
+        StopSettlementTimer();
         Controller.Detach();
         DetachFromHostAncestors();
         OnSettleImmediate();
@@ -339,20 +340,40 @@ public abstract class SemanticIconBase : Grid, ILivingMotionParticipant
     protected virtual void OnHostReleased() { }
     protected abstract void OnSettleImmediate();
 
+    private Microsoft.UI.Dispatching.DispatcherQueueTimer? _settlementTimer;
+    private long _settlementGen;
+
     protected void ScheduleSettlementMark(long generation, int delayMs)
     {
         if (DispatcherQueue is not { } dq) return;
-        _ = CompleteMarkAsync(dq, generation, delayMs);
+        _settlementGen = generation;
+        if (_settlementTimer is null)
+        {
+            _settlementTimer = dq.CreateTimer();
+            _settlementTimer.IsRepeating = false;
+            _settlementTimer.Tick += OnSettlementTimerTick;
+        }
+        _settlementTimer.Stop();
+        _settlementTimer.Interval = TimeSpan.FromMilliseconds(Math.Max(1, delayMs + 20));
+        _settlementTimer.Start();
     }
 
-    private async Task CompleteMarkAsync(Microsoft.UI.Dispatching.DispatcherQueue dq, long generation, int delayMs)
+    private void OnSettlementTimerTick(Microsoft.UI.Dispatching.DispatcherQueueTimer sender, object args)
     {
+        sender.Stop();
+        Controller.MarkSettled(_settlementGen);
+    }
+
+    private void StopSettlementTimer()
+    {
+        if (_settlementTimer is null) return;
         try
         {
-            await Task.Delay(delayMs + 20);
-            dq.TryEnqueue(() => Controller.MarkSettled(generation));
+            _settlementTimer.Stop();
+            _settlementTimer.Tick -= OnSettlementTimerTick;
         }
         catch { }
+        _settlementTimer = null;
     }
 
     protected static PathGeometry MakeGeometry(params PathFigure[] figures)

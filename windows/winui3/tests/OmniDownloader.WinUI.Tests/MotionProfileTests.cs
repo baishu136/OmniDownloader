@@ -5,6 +5,63 @@ namespace OmniDownloader.WinUI.Tests;
 
 public sealed class MotionProfileTests
 {
+    [Theory]
+    [InlineData(1600, 900, 200, 112.5)]
+    [InlineData(900, 1600, 112.5, 200)]
+    [InlineData(600, 600, 200, 200)]
+    [InlineData(0, 0, 200, 200)]
+    public void MediaCoverPreservesTheFullImageBeforeAnimatedCropping(int x, int y, double w, double h)
+    {
+        Assert.Equal((w, h), MotionProfile.MediaCoverExtent(200, 200, x, y));
+    }
+
+    [Fact]
+    public void AudioCoverSupportsIrregularAspectRatiosAndIrregularAlphaDetection()
+    {
+        Assert.Equal((260.0, 146.25), MotionProfile.MediaAudioCoverSize(1920, 1080));
+        Assert.Equal((144.0, 216.0), MotionProfile.MediaAudioCoverSize(800, 1200));
+        Assert.Equal((216.0, 216.0), MotionProfile.MediaAudioCoverSize(600, 600));
+        Assert.Equal((212.0, 212.0), MotionProfile.MediaAudioCoverSize(0, 0));
+
+        // 纯不透明矩形图：非不规则透明轮廓
+        const int size = 32;
+        var opaque = new byte[size * size * 4];
+        for (var i = 0; i < opaque.Length; i += 4)
+        {
+            opaque[i] = 200;
+            opaque[i + 1] = 160;
+            opaque[i + 2] = 120;
+            opaque[i + 3] = 255;
+        }
+        var opaqueMetrics = MediaCoverAnalysis.AnalyzePixels(opaque, size, size);
+        Assert.False(opaqueMetrics.HasIrregularAlpha);
+        Assert.InRange(opaqueMetrics.MeanLuminance, 0.55, 0.75);
+
+        // 圆形/不规则透明外圈封面：识别为不规则透明轮廓
+        var disc = new byte[size * size * 4];
+        for (var y = 0; y < size; y++)
+        {
+            for (var x = 0; x < size; x++)
+            {
+                var dx = x - 15.5;
+                var dy = y - 15.5;
+                var inside = (dx * dx + dy * dy) <= 13.0 * 13.0;
+                var idx = (y * size + x) * 4;
+                disc[idx] = 240;
+                disc[idx + 1] = 240;
+                disc[idx + 2] = 240;
+                disc[idx + 3] = inside ? (byte)255 : (byte)0;
+            }
+        }
+        var discMetrics = MediaCoverAnalysis.AnalyzePixels(disc, size, size);
+        Assert.True(discMetrics.HasIrregularAlpha);
+        Assert.InRange(discMetrics.MeanLuminance, 0.90, 1.0);
+
+        // 全透明损坏图不应错误识别为有效异形封面
+        var blank = new byte[size * size * 4];
+        Assert.False(MediaCoverAnalysis.AnalyzePixels(blank, size, size).HasIrregularAlpha);
+    }
+
     [Fact]
     public void MaterialSurfaceAndNativeRevealFinishWithinTheSameSwitchBudget()
     {
@@ -86,10 +143,10 @@ public sealed class MotionProfileTests
         Assert.InRange(MotionProfile.SplashInterruptSettleMs, 90, 200);
 
         // Android OmniOptionMenu 与标杆控件确认参数
-        Assert.Equal(350, MotionProfile.MenuOpenDuration);
-        Assert.Equal(250, MotionProfile.MenuCloseDuration);
+        Assert.Equal(260, MotionProfile.MenuOpenDuration);
+        Assert.Equal(200, MotionProfile.MenuCloseDuration);
         Assert.Equal(32.0f, MotionProfile.MenuInitialRevealSize);
-        Assert.Equal(40.0f, MotionProfile.MenuContentTravel);
+        Assert.Equal(10.0f, MotionProfile.MenuContentTravel);
         Assert.Equal(0.97f, MotionProfile.MenuContentInitialScale);
         Assert.Equal(180, MotionProfile.InputHoverDuration);
         Assert.Equal(100, MotionProfile.InputFocusBorderDuration);
@@ -105,17 +162,31 @@ public sealed class MotionProfileTests
         Assert.Equal(240, MotionProfile.ToggleSwitchDuration);
         Assert.Equal(240, MotionProfile.CheckBoxDuration);
         Assert.Equal(420, MotionProfile.RefreshIconDuration);
-        Assert.Equal(300, MotionProfile.DeleteCardExitDuration);
-        Assert.Equal(MotionProfile.DeleteCardContentFadeDuration, MotionProfile.DeleteReflowDelay);
-        Assert.Equal(380, MotionProfile.MediaMorphEnterDuration);
-        Assert.Equal(250, MotionProfile.MediaMorphEnterDurationLight);
-        Assert.Equal(100, MotionProfile.MediaMorphEnterControlsTailDuration);
-        Assert.Equal(70, MotionProfile.MediaMorphEnterControlsTailDurationLight);
-        Assert.Equal(300, MotionProfile.MediaMorphExitDuration);
+        Assert.Equal(180, MotionProfile.DeleteCardExitDuration);
+        Assert.InRange(MotionProfile.DeleteReflowDelay, 75, 80);
+        Assert.True(MotionProfile.MediaMorphEnterPlaybackTriggerRatio < MotionProfile.MediaMorphEnterHeroCrossfadeStartRatio);
+        Assert.True(MotionProfile.MediaMorphExitChromeFadeRatio < MotionProfile.MediaMorphExitBackgroundFadeStartRatio);
+        Assert.True(MotionProfile.EvaluateCubicBezier(MotionProfile.MediaMorphExitCurve, 0.25) < 0.5);
+        Assert.Equal(350, MotionProfile.MediaMorphEnterDuration);
+        Assert.Equal(240, MotionProfile.MediaMorphEnterDurationLight);
+        Assert.Equal(0, MotionProfile.MediaMorphEnterControlsTailDuration);
+        Assert.Equal(0, MotionProfile.MediaMorphEnterControlsTailDurationLight);
+        Assert.Equal(0.34f, MotionProfile.MediaMorphEnterMediaRevealEndRatio);
+        Assert.Equal(0.60f, MotionProfile.MediaMorphEnterHeroCrossfadeStartRatio);
+        Assert.Equal(0.89f, MotionProfile.MediaMorphEnterHeroCrossfadeEndRatio);
+        Assert.InRange(MotionProfile.MediaMorphExitLandingRatio, 0.75f, 0.9f);
+        Assert.True(MotionProfile.MediaMorphExitMediaFadeEndRatio <= MotionProfile.MediaMorphExitLandingRatio);
+        Assert.True(MotionProfile.MediaMorphEnterMediaRevealEndRatio < MotionProfile.MediaMorphEnterHeroCrossfadeStartRatio);
+        Assert.Equal(310, MotionProfile.MediaMorphExitDuration);
         Assert.Equal(210, MotionProfile.MediaMorphExitDurationLight);
-        Assert.Equal(0.72f, MotionProfile.MediaMorphExitBackdropRevealStartRatio);
-        Assert.True(MotionProfile.EvaluateCubicBezier(MotionProfile.MediaMorphEnterCurve, 0.25) > 0.60);
-        Assert.True(MotionProfile.EvaluateCubicBezier(MotionProfile.MediaMorphExitCurve, 0.25) > 0.55);
+        Assert.Equal(0.30f, MotionProfile.MediaMorphExitChromeFadeRatio);
+        Assert.Equal(0.84f, MotionProfile.MediaMorphExitMediaFadeEndRatio);
+        Assert.Equal(0.20f, MotionProfile.MediaMorphExitBackdropRevealStartRatio);
+        Assert.Equal(0.78f, MotionProfile.MediaMorphExitBackdropRevealEndRatio);
+        Assert.Equal(0.40f, MotionProfile.MediaMorphExitBackgroundFadeStartRatio);
+        Assert.Equal(new MotionBezier(0.24f, 0.54f, 0.24f, 1.00f), MotionProfile.MediaMorphEnterCurve);
+        Assert.Equal(new MotionBezier(0.32f, 0.20f, 0.20f, 1.00f), MotionProfile.MediaMorphExitCurve);
+        Assert.True(MotionProfile.EvaluateCubicBezier(MotionProfile.MediaMorphEnterCurve, 0.25) > 0.50);
         Assert.InRange(MotionProfile.CardRemovalChoreographyDuration, 350, 650);
         Assert.True(MotionProfile.EvaluateCubicBezier(MotionProfile.DeleteAccelerateCurve, 0.25) < 0.20);
         Assert.True(MotionProfile.NavigationIndicatorStartScaleX < 1.0f);
@@ -131,11 +202,11 @@ public sealed class MotionProfileTests
         Assert.Equal(1.0, MotionProfile.EvaluateCubicBezier(MotionProfile.EnterCurve, 1.0), 5);
         Assert.True(MotionProfile.EvaluateCubicBezier(MotionProfile.EnterCurve, 0.25) > 0.55);
 
-        // Android OmniOptionMenu 展开曲线在后半段保留克制过冲，结束时精准回落至 1.0
-        var peak = Enumerable.Range(1, 99)
+        // 菜单展开曲线采用零过冲快起长收曲线，全过程单调无回弹
+        var samples = Enumerable.Range(1, 99)
             .Select(i => MotionProfile.EvaluateCubicBezier(MotionProfile.MenuOpenCurve, i / 100.0))
-            .Max();
-        Assert.InRange(peak, 1.01, 1.12);
+            .ToArray();
+        Assert.All(samples, v => Assert.InRange(v, 0.0, 1.0001));
         Assert.Equal(1.0, MotionProfile.EvaluateCubicBezier(MotionProfile.MenuOpenCurve, 1.0), 5);
     }
 }

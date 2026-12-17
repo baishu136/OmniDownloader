@@ -1,10 +1,14 @@
 using System.ComponentModel;
+using System.Numerics;
+using Microsoft.UI.Composition;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
+using Microsoft.UI.Xaml.Hosting;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using OmniDownloader.WinUI.Core.Models;
+using OmniDownloader.WinUI.Core.Services;
 using OmniDownloader.WinUI.Helpers;
 using OmniDownloader.WinUI.Services;
 using OmniDownloader.WinUI.ViewModels;
@@ -33,6 +37,7 @@ public sealed partial class TasksPage : Page, ICachedWorkspacePage
     private string? _appliedLanguage;
     private SelectorBarItem[]? _filterItems;
     private double _filterMinWidth;
+    private readonly Dictionary<Border, (TaskGroupViewModel Group, PropertyChangedEventHandler Handler)> _cardWatchers = new();
     private double _filterReserve;
     private double _filterReserveFontSize;
     private bool _filterReserveQueued;
@@ -139,6 +144,11 @@ public sealed partial class TasksPage : Page, ICachedWorkspacePage
         {
             AppServices.Current.Loc.LanguageChanged -= OnLanguageChanged;
             Vm.PropertyChanged -= OnVmPropertyChanged;
+            foreach (var entry in _cardWatchers.Values)
+            {
+                entry.Group.PropertyChanged -= entry.Handler;
+            }
+            _cardWatchers.Clear();
         };
     }
 
@@ -207,7 +217,164 @@ public sealed partial class TasksPage : Page, ICachedWorkspacePage
             case nameof(TasksViewModel.FailedTabText):
                 RequestFilterReserveUpdate();
                 break;
+            case nameof(TasksViewModel.IsMultiSelectMode):
+                AnimateMultiSelectColumnsFlip(Vm.IsMultiSelectMode);
+                break;
         }
+    }
+
+    private void TasksRepeater_ElementPrepared(ItemsRepeater sender, ItemsRepeaterElementPreparedEventArgs args)
+    {
+        if (args.Element is not Border cardRoot || cardRoot.DataContext is not TaskGroupViewModel group) return;
+        DetachCardWatcher(cardRoot);
+        var prevCompleted = group.IsCompleted;
+        var prevFailed = group.IsFailedOrCancelled;
+
+        SyncCardSelectionOutline(cardRoot, group.IsSelectedForCopy, animate: false);
+        SyncCardRetryMask(cardRoot, prevFailed, animate: false);
+
+        PropertyChangedEventHandler handler = (_, e) =>
+        {
+            if (e.PropertyName == nameof(TaskGroupViewModel.IsSelectedForCopy))
+            {
+                SyncCardSelectionOutline(cardRoot, group.IsSelectedForCopy, animate: cardRoot.IsLoaded);
+            }
+            else if (e.PropertyName == nameof(TaskGroupViewModel.IsCompleted))
+            {
+                var nowCompleted = group.IsCompleted;
+                if (!prevCompleted && nowCompleted && cardRoot.IsLoaded)
+                {
+                    Motion.TriggerTopHairlineSweep(cardRoot, durationMs: 320, monochrome: true);
+                    if (PanelTransitionHelper.FindDescendantByTag(cardRoot, "SingleStatusBadge") is { } badge)
+                    {
+                        PanelTransitionHelper.PlayCompactMicroSpringBounce(badge, 0.84f);
+                    }
+                }
+                prevCompleted = nowCompleted;
+            }
+            else if (e.PropertyName == nameof(TaskGroupViewModel.IsFailedOrCancelled))
+            {
+                var nowFailed = group.IsFailedOrCancelled;
+                if (nowFailed != prevFailed)
+                {
+                    SyncCardRetryMask(cardRoot, nowFailed, animate: cardRoot.IsLoaded);
+                    prevFailed = nowFailed;
+                }
+            }
+        };
+        group.PropertyChanged += handler;
+        _cardWatchers[cardRoot] = (group, handler);
+    }
+
+    private void TasksRepeater_ElementClearing(ItemsRepeater sender, ItemsRepeaterElementClearingEventArgs args)
+    {
+        if (args.Element is Border cardRoot)
+        {
+            DetachCardWatcher(cardRoot);
+        }
+    }
+
+    private void DetachCardWatcher(Border cardRoot)
+    {
+        if (_cardWatchers.Remove(cardRoot, out var entry))
+        {
+            entry.Group.PropertyChanged -= entry.Handler;
+        }
+    }
+
+    private static void SyncCardSelectionOutline(Border cardRoot, bool selected, bool animate)
+    {
+        if (PanelTransitionHelper.FindDescendantByTag(cardRoot, "CardSelectOutline") is not { } outline) return;
+        var bv = ElementCompositionPreview.GetElementVisual(outline);
+        var target = selected ? 0.65f : 0f;
+        if (animate && Motion.Enabled)
+        {
+            CompositionVectorHelper.AnimateScalar(
+                bv,
+                "Opacity",
+                target,
+                Motion.ScaledDuration(selected ? 160 : 120),
+                selected ? MotionProfile.EnterCurve : MotionProfile.FadeOutCurve);
+        }
+        else
+        {
+            bv.StopAnimation("Opacity");
+            bv.Opacity = target;
+        }
+    }
+
+    private static void SyncCardRetryMask(Border cardRoot, bool visible, bool animate)
+    {
+        if (PanelTransitionHelper.FindDescendantByTag(cardRoot, "RetryMask") is not { } mask) return;
+        var visual = ElementCompositionPreview.GetElementVisual(mask);
+        if (!animate || !Motion.Enabled)
+        {
+            visual.StopAnimation("Opacity");
+            visual.Opacity = visible ? 1f : 0f;
+            mask.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
+            return;
+        }
+        if (visible)
+        {
+            var wasCollapsed = mask.Visibility == Visibility.Collapsed;
+            mask.Visibility = Visibility.Visible;
+            if (wasCollapsed) visual.Opacity = 0f;
+            CompositionVectorHelper.AnimateScalar(visual, "Opacity", 1f, Motion.ScaledDuration(180), MotionProfile.EnterCurve);
+        }
+        else if (mask.Visibility == Visibility.Visible)
+        {
+            var batch = visual.Compositor.CreateScopedBatch(CompositionBatchTypes.Animation);
+            batch.Completed += (_, _) =>
+            {
+                batch.Dispose();
+                if (cardRoot.DataContext is TaskGroupViewModel { IsFailedOrCancelled: false })
+                {
+                    mask.Visibility = Visibility.Collapsed;
+                    visual.Opacity = 0f;
+                }
+            };
+            CompositionVectorHelper.AnimateScalar(visual, "Opacity", 0f, Motion.ScaledDuration(130), MotionProfile.FadeOutCurve);
+            batch.End();
+        }
+    }
+
+    /// <summary>多选模式切换时为可见卡片封面与标题列注入水平 FLIP（-28 → 0, 220ms）。</summary>
+    private void AnimateMultiSelectColumnsFlip(bool enteringMultiSelect)
+    {
+        if (!Motion.Enabled || TasksRepeater is null || Vm.VisibleEntries.Count == 0) return;
+        DispatcherQueue?.TryEnqueue(() =>
+        {
+            if (!CanLayout || TasksRepeater is null) return;
+            var shiftX = enteringMultiSelect ? -28f : 24f;
+            var dur = Motion.ScaledDuration(220);
+            for (var i = 0; i < Vm.VisibleEntries.Count; i++)
+            {
+                if (TasksRepeater.TryGetElement(i) is not Border cardRoot) continue;
+                var outerGrid = cardRoot.Child as Grid;
+                if (outerGrid?.Children.FirstOrDefault() is not StackPanel mainStack) continue;
+                var activeSection = mainStack.Children.FirstOrDefault(c => c is StackPanel sp && sp.Visibility == Visibility.Visible) as StackPanel;
+                if (activeSection?.Children.FirstOrDefault() is not Grid rowGrid || rowGrid.Children.Count < 3) continue;
+
+                if (enteringMultiSelect && rowGrid.Children[0] is FrameworkElement checkEl && checkEl.Visibility == Visibility.Visible)
+                {
+                    var cv = ElementCompositionPreview.GetElementVisual(checkEl);
+                    cv.CenterPoint = new Vector3(10f, 10f, 0f);
+                    cv.Opacity = 0f;
+                    cv.Scale = new Vector3(0.84f, 0.84f, 1f);
+                    CompositionVectorHelper.AnimateScalar(cv, "Opacity", 1f, Motion.ScaledDuration(160), MotionProfile.EnterCurve);
+                    CompositionVectorHelper.AnimateVector3(cv, "Scale", Vector3.One, Motion.ScaledDuration(180), MotionProfile.EnterCurve);
+                }
+
+                for (var col = 1; col <= 2; col++)
+                {
+                    if (rowGrid.Children[col] is not FrameworkElement cell) continue;
+                    ElementCompositionPreview.SetIsTranslationEnabled(cell, true);
+                    var visual = ElementCompositionPreview.GetElementVisual(cell);
+                    visual.Properties.InsertVector3("Translation", new Vector3(shiftX, 0f, 0f));
+                    CompositionVectorHelper.AnimateVector3(visual, "Translation", Vector3.Zero, dur, MotionProfile.EnterCurve);
+                }
+            }
+        });
     }
 
     private void Page_SizeChanged(object sender, SizeChangedEventArgs e)
@@ -520,9 +687,14 @@ public sealed partial class TasksPage : Page, ICachedWorkspacePage
 
     private void SingleCover_PointerEntered(object sender, PointerRoutedEventArgs e)
     {
-        if (sender is FrameworkElement el && el.Tag is TaskGroupViewModel { IsFailedOrCancelled: true } && !Vm.IsMultiSelectMode)
+        if (sender is not FrameworkElement el || el.Tag is not TaskGroupViewModel group) return;
+        if (group.IsFailedOrCancelled && !Vm.IsMultiSelectMode)
         {
             SemanticIconBase.FindDescendant<SemanticRefreshIcon>(el)?.SetExternalHover(true);
+        }
+        else if (group.IsCompleted && !Vm.IsMultiSelectMode)
+        {
+            PanelTransitionHelper.AnimateInnerCoverHoverZoom(el, true, hoverScale: 1.045f);
         }
     }
 
@@ -531,6 +703,23 @@ public sealed partial class TasksPage : Page, ICachedWorkspacePage
         if (sender is FrameworkElement el)
         {
             SemanticIconBase.FindDescendant<SemanticRefreshIcon>(el)?.SetExternalHover(false);
+            PanelTransitionHelper.AnimateInnerCoverHoverZoom(el, false, hoverScale: 1.045f);
+        }
+    }
+
+    private void CollectionCover_PointerEntered(object sender, PointerRoutedEventArgs e)
+    {
+        if (sender is FrameworkElement el && el.Tag is TaskGroupViewModel group && group.CollectionHasCompleted && !Vm.IsMultiSelectMode)
+        {
+            PanelTransitionHelper.AnimateInnerCoverHoverZoom(el, true, hoverScale: 1.045f);
+        }
+    }
+
+    private void CollectionCover_PointerExited(object sender, PointerRoutedEventArgs e)
+    {
+        if (sender is FrameworkElement el)
+        {
+            PanelTransitionHelper.AnimateInnerCoverHoverZoom(el, false, hoverScale: 1.045f);
         }
     }
 
@@ -990,11 +1179,20 @@ public sealed partial class TasksPage : Page, ICachedWorkspacePage
                 return;
             }
             _dragScopeGuard.RecordDragStarting(group);
+            if (FindTaskCardRoot(el) is { } cardRoot) PanelTransitionHelper.AnimateDragLift(cardRoot, true);
             await FileTransferUiHelper.PrepareNativeDragFilesAsync(args, Vm.ResolveDragTasks(group), Vm.IsCopyFileComponentEnabled);
         }
         catch (Exception ex)
         {
             AppServices.WriteCrashLog("TaskCard_DragStarting", ex);
+        }
+    }
+
+    private void TaskCard_DropCompleted(UIElement sender, DropCompletedEventArgs args)
+    {
+        if (sender is FrameworkElement el && FindTaskCardRoot(el) is { } cardRoot)
+        {
+            PanelTransitionHelper.AnimateDragLift(cardRoot, false);
         }
     }
 
@@ -1009,11 +1207,17 @@ public sealed partial class TasksPage : Page, ICachedWorkspacePage
             }
             // 分集行交互容器的 Tag 是 TaskEpisodeViewModel（或底层 Task），按两级检查拦截同集误点即可
             _dragScopeGuard.RecordDragStarting(task);
+            PanelTransitionHelper.AnimateDragLift(el, true);
             await FileTransferUiHelper.PrepareNativeDragFilesAsync(args, new[] { task }, Vm.IsCopyFileComponentEnabled);
         }
         catch (Exception ex)
         {
             AppServices.WriteCrashLog("EpisodeRow_DragStarting", ex);
         }
+    }
+
+    private void EpisodeRow_DropCompleted(UIElement sender, DropCompletedEventArgs args)
+    {
+        if (sender is FrameworkElement el) PanelTransitionHelper.AnimateDragLift(el, false);
     }
 }

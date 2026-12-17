@@ -1,6 +1,9 @@
+using System.Numerics;
+using Microsoft.UI.Composition;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Hosting;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media.Animation;
 using OmniDownloader.WinUI.Controls;
@@ -10,6 +13,7 @@ using OmniDownloader.WinUI.Helpers;
 using OmniDownloader.WinUI.Services;
 using OmniDownloader.WinUI.ViewModels;
 using OmniDownloader.WinUI.Views;
+using Windows.Foundation;
 
 namespace OmniDownloader.WinUI;
 
@@ -398,6 +402,7 @@ public sealed partial class MainWindow : Window
     }
 
     private WeakReference<Control>? _workspaceReturnFocus;
+    private bool _workspaceReturnFocusWasKeyboard;
     private readonly WorkspaceMorphCoordinator _workspaceMorph;
 
     internal FrameworkElement WorkspaceHostArea => MainNavigationHost;
@@ -414,7 +419,7 @@ public sealed partial class MainWindow : Window
         if (e.Key != Windows.System.VirtualKey.Escape || _isClosed || _isExiting) return;
         if (WorkspaceContentHost.Visibility != Visibility.Visible || WorkspaceContentHost.Content is not FrameworkElement active) return;
         if (RootGrid.XamlRoot is { } xamlRoot &&
-            Microsoft.UI.Xaml.Media.VisualTreeHelper.GetOpenPopupsForXamlRoot(xamlRoot).Count > 0)
+            Microsoft.UI.Xaml.Media.VisualTreeHelper.GetOpenPopupsForXamlRoot(xamlRoot).Any(p => p.Child is not ToolTip))
         {
             return;
         }
@@ -439,6 +444,14 @@ public sealed partial class MainWindow : Window
     internal void ShowWorkspace(FrameworkElement content, WorkspaceTransitionOrigin? transitionOrigin = null)
     {
         if (ReferenceEquals(WorkspaceContentHost.Content, content)) return;
+        // 系统可能在点击后才弹出卡片提示。初次挂载与交接时均检查，不关闭菜单或对话框。
+        void DismissCardTips()
+        {
+            if (transitionOrigin is null || RootGrid.XamlRoot is not { } root) return;
+            foreach (var popup in Microsoft.UI.Xaml.Media.VisualTreeHelper.GetOpenPopupsForXamlRoot(root).ToArray())
+                if (popup.Child is ToolTip tip) tip.IsOpen = false;
+        }
+        DismissCardTips();
         // 新打开全屏工作区前，强制结算并释放仍在退场中的旧工作区实例，保证音视频句柄单一安全
         _workspaceMorph.ForceSettleImmediate(runPendingClose: true);
         CloseWorkspace();
@@ -449,17 +462,24 @@ public sealed partial class MainWindow : Window
             _resumeRecovery = true;
         }
         if (FocusManager.GetFocusedElement(ShellContent.XamlRoot) is Control focused)
+        {
             _workspaceReturnFocus = new(focused);
+            _workspaceReturnFocusWasKeyboard = focused.FocusState == FocusState.Keyboard;
+        }
+        else
+        {
+            _workspaceReturnFocusWasKeyboard = false;
+        }
 
         var kind = content is PlaybackView player ? player.MediaKind : content.GetType().Name;
         UiHangWatchdog.Record("workspace-open", kind);
         try
         {
-            // A native swap chain or WebView must not inherit a pending zero-opacity transition.
+            if (transitionOrigin is not null && content is IMediaTransitionView) _workspaceMorph.StageEnter();
             WorkspaceContentHost.Content = content;
             WorkspaceContentHost.Visibility = Visibility.Visible;
             MainNavigationHost.IsHitTestVisible = false;
-            var hasMorph = _workspaceMorph.TryBeginEnter(content, transitionOrigin);
+            var hasMorph = _workspaceMorph.TryBeginEnter(content, transitionOrigin, DismissCardTips);
             CheckWorkspaceFrame(content);
             DispatcherQueue.TryEnqueue(() =>
             {
@@ -553,7 +573,160 @@ public sealed partial class MainWindow : Window
         ReconcileNavigation(true);
     }
 
-    internal void SetMiniPlayback(FrameworkElement? bar) => MiniPlayback.Content = bar;
+    private int _miniPlaybackAnimGen;
+    private CompositionScopedBatch? _miniPlaybackBatch;
+    private TypedEventHandler<object, CompositionBatchCompletedEventArgs>? _miniPlaybackCompleted;
+
+    internal void SetMiniPlayback(FrameworkElement? bar)
+    {
+        if (_isClosed || MiniPlayback is null) return;
+        CancelMiniPlaybackBatch();
+        var gen = ++_miniPlaybackAnimGen;
+        ElementCompositionPreview.SetIsTranslationEnabled(MiniPlayback, true);
+
+        if (bar is not null)
+        {
+            var fromHidden = MiniPlayback.Visibility != Visibility.Visible || MiniPlayback.Content is null;
+            MiniPlayback.Content = bar;
+            MiniPlayback.Visibility = Visibility.Visible;
+            try
+            {
+                var v = ElementCompositionPreview.GetElementVisual(MiniPlayback);
+                if (!Motion.Enabled || Motion.QualityLevel == MotionQualityLevel.Off)
+                {
+                    v.SafeStopAnimation("Opacity");
+                    v.SafeStopAnimation("Translation");
+                    v.SafeStopAnimation("Scale");
+                    v.Opacity = 1f;
+                    v.Scale = Vector3.One;
+                    v.Properties.InsertVector3("Translation", Vector3.Zero);
+                    return;
+                }
+                var w = MiniPlayback.ActualWidth > 0 ? (float)MiniPlayback.ActualWidth : 340f;
+                var h = MiniPlayback.ActualHeight > 0 ? (float)MiniPlayback.ActualHeight : 56f;
+                v.CenterPoint = new Vector3(w * 0.5f, h, 0f);
+                if (fromHidden)
+                {
+                    v.SafeStopAnimation("Opacity");
+                    v.SafeStopAnimation("Translation");
+                    v.SafeStopAnimation("Scale");
+                    v.Opacity = 0f;
+                    v.Properties.InsertVector3("Translation", new Vector3(0f, 20f, 0f));
+                    v.Scale = new Vector3(0.96f, 0.96f, 1f);
+                }
+
+                var c = v.Compositor;
+                using var ease = Motion.Ease(c);
+                var dur = TimeSpan.FromMilliseconds(MotionProfile.MiniPlaybackEnterDuration);
+
+                using var tr = c.CreateVector3KeyFrameAnimation();
+                tr.InsertExpressionKeyFrame(0f, "this.StartingValue");
+                tr.InsertKeyFrame(1f, Vector3.Zero, ease);
+                tr.Duration = dur;
+                tr.StopBehavior = AnimationStopBehavior.SetToFinalValue;
+                v.StartAnimation("Translation", tr);
+
+                using var sc = c.CreateVector3KeyFrameAnimation();
+                sc.InsertExpressionKeyFrame(0f, "this.StartingValue");
+                sc.InsertKeyFrame(1f, Vector3.One, ease);
+                sc.Duration = dur;
+                sc.StopBehavior = AnimationStopBehavior.SetToFinalValue;
+                v.StartAnimation("Scale", sc);
+
+                using var op = c.CreateScalarKeyFrameAnimation();
+                op.InsertExpressionKeyFrame(0f, "this.StartingValue");
+                op.InsertKeyFrame(1f, 1f, ease);
+                op.Duration = TimeSpan.FromMilliseconds(150);
+                op.StopBehavior = AnimationStopBehavior.SetToFinalValue;
+                v.StartAnimation("Opacity", op);
+            }
+            catch { }
+            return;
+        }
+
+        if (MiniPlayback.Content is null)
+        {
+            MiniPlayback.Visibility = Visibility.Collapsed;
+            return;
+        }
+        if (!Motion.Enabled || Motion.QualityLevel == MotionQualityLevel.Off || !MiniPlayback.IsLoaded)
+        {
+            MiniPlayback.Content = null;
+            MiniPlayback.Visibility = Visibility.Collapsed;
+            return;
+        }
+        try
+        {
+            var v = ElementCompositionPreview.GetElementVisual(MiniPlayback);
+            var c = v.Compositor;
+            var w = MiniPlayback.ActualWidth > 0 ? (float)MiniPlayback.ActualWidth : 340f;
+            var h = MiniPlayback.ActualHeight > 0 ? (float)MiniPlayback.ActualHeight : 56f;
+            v.CenterPoint = new Vector3(w * 0.5f, h, 0f);
+
+            var batch = c.CreateScopedBatch(CompositionBatchTypes.Animation);
+            _miniPlaybackBatch = batch;
+            _miniPlaybackCompleted = (_, _) =>
+            {
+                if (gen != _miniPlaybackAnimGen || !ReferenceEquals(_miniPlaybackBatch, batch)) return;
+                CancelMiniPlaybackBatch();
+                try
+                {
+                    if (!_isClosed)
+                    {
+                        MiniPlayback.Content = null;
+                        MiniPlayback.Visibility = Visibility.Collapsed;
+                        v.StopAnimation("Opacity");
+                        v.StopAnimation("Translation");
+                        v.StopAnimation("Scale");
+                        v.Opacity = 1f;
+                        v.Scale = Vector3.One;
+                        v.Properties.InsertVector3("Translation", Vector3.Zero);
+                    }
+                }
+                catch { }
+            };
+            batch.Completed += _miniPlaybackCompleted;
+
+            using var ease = Motion.CreateBezierEase(c, MotionProfile.FadeOutCurve);
+            var dur = TimeSpan.FromMilliseconds(MotionProfile.MiniPlaybackExitDuration);
+
+            using var tr = c.CreateVector3KeyFrameAnimation();
+            tr.InsertExpressionKeyFrame(0f, "this.StartingValue");
+            tr.InsertKeyFrame(1f, new Vector3(0f, 12f, 0f), ease);
+            tr.Duration = dur;
+            tr.StopBehavior = AnimationStopBehavior.SetToFinalValue;
+            v.StartAnimation("Translation", tr);
+
+            using var op = c.CreateScalarKeyFrameAnimation();
+            op.InsertExpressionKeyFrame(0f, "this.StartingValue");
+            op.InsertKeyFrame(1f, 0f, ease);
+            op.Duration = dur;
+            op.StopBehavior = AnimationStopBehavior.SetToFinalValue;
+            v.StartAnimation("Opacity", op);
+
+            batch.End();
+        }
+        catch
+        {
+            MiniPlayback.Content = null;
+            MiniPlayback.Visibility = Visibility.Collapsed;
+        }
+    }
+
+    private void CancelMiniPlaybackBatch()
+    {
+        var batch = _miniPlaybackBatch;
+        var completed = _miniPlaybackCompleted;
+        _miniPlaybackBatch = null;
+        _miniPlaybackCompleted = null;
+        if (batch is null) return;
+        try
+        {
+            if (completed is not null) batch.Completed -= completed;
+            batch.Dispose();
+        }
+        catch { }
+    }
     internal void DetachPlayback(FrameworkElement view)
     {
         _workspaceMorph.ForceSettleImmediate(runPendingClose: true);
@@ -599,8 +772,10 @@ public sealed partial class MainWindow : Window
     {
         MainNavigationHost.IsHitTestVisible = true;
         var previous = _workspaceReturnFocus;
+        var wasKeyboardFocus = _workspaceReturnFocusWasKeyboard;
         _workspaceReturnFocus = null;
-        if (previous?.TryGetTarget(out var target) == true)
+        _workspaceReturnFocusWasKeyboard = false;
+        if (wasKeyboardFocus && previous?.TryGetTarget(out var target) == true)
         {
             // 延后到导航恢复启用且退场布局稳定后再归还焦点，避免卸载瞬间的同步 Focus 触发元素失效、列表回滚或布局重入
             DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
@@ -873,6 +1048,10 @@ public sealed partial class MainWindow : Window
         Vm.OnboardingRequested -= Vm_OnboardingRequested;
         Vm.ExpandMainTasksRequested -= Vm_ExpandMainTasksRequested;
         Vm.ApplicationRestartRequested -= Vm_ApplicationRestartRequested;
+        _miniPlaybackAnimGen++;
+        CancelMiniPlaybackBatch();
+        _noticeAnimGen++;
+        CancelNoticeBatch();
         Vm.PropertyChanged -= NoticeStateChanged;
         GlobalNotice.UnregisterPropertyChangedCallback(UIElement.VisibilityProperty, _noticeVisibilityToken);
         MainNavView.UnregisterPropertyChangedCallback(NavigationView.IsPaneOpenProperty, _navPaneOpenToken);
@@ -1663,6 +1842,7 @@ public sealed partial class MainWindow : Window
             try { target.LayoutUpdated -= handler; } catch { }
         }
         _deferredColdLayoutHandler = null;
+        _deferredColdTimerAction = null;
         _deferredColdTimer?.Stop();
     }
 
@@ -1828,15 +2008,159 @@ public sealed partial class MainWindow : Window
 
     private bool _hasPositionedNavPill;
 
+    private int _noticeAnimGen;
+    private CompositionScopedBatch? _noticeBatch;
+    private TypedEventHandler<object, CompositionBatchCompletedEventArgs>? _noticeCompleted;
+
     private void NoticeStateChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs args)
     {
         if (args.PropertyName != nameof(Vm.IsNoticeOpen) || _isClosed) return;
+        CancelNoticeBatch();
+        var gen = ++_noticeAnimGen;
+        ElementCompositionPreview.SetIsTranslationEnabled(GlobalNotice, true);
+
         if (Vm.IsNoticeOpen)
         {
-            Motion.SetVisible(GlobalNotice, true, MotionProfile.Transient, 4);
+            var fromHidden = GlobalNotice.Visibility != Visibility.Visible;
+            GlobalNotice.Visibility = Visibility.Visible;
+            GlobalNotice.IsHitTestVisible = true;
             GlobalNotice.IsOpen = true;
+            try
+            {
+                var v = ElementCompositionPreview.GetElementVisual(GlobalNotice);
+                if (!Motion.Enabled || Motion.QualityLevel == MotionQualityLevel.Off || !GlobalNotice.IsLoaded)
+                {
+                    v.SafeStopAnimation("Opacity");
+                    v.SafeStopAnimation("Translation");
+                    v.SafeStopAnimation("Scale");
+                    v.Opacity = 1f;
+                    v.Scale = Vector3.One;
+                    v.Properties.InsertVector3("Translation", Vector3.Zero);
+                    return;
+                }
+
+                var w = GlobalNotice.ActualWidth > 0 ? (float)GlobalNotice.ActualWidth : 460f;
+                var h = GlobalNotice.ActualHeight > 0 ? (float)GlobalNotice.ActualHeight : 48f;
+                v.CenterPoint = new Vector3(w * 0.5f, h, 0f);
+                if (fromHidden)
+                {
+                    v.SafeStopAnimation("Opacity");
+                    v.SafeStopAnimation("Translation");
+                    v.SafeStopAnimation("Scale");
+                    v.Opacity = 0f;
+                    v.Properties.InsertVector3("Translation", new Vector3(0f, 14f, 0f));
+                    v.Scale = new Vector3(0.985f, 0.985f, 1f);
+                }
+
+                var c = v.Compositor;
+                using var ease = Motion.Ease(c);
+                var dur = TimeSpan.FromMilliseconds(MotionProfile.NoticeEnterDuration);
+
+                using var tr = c.CreateVector3KeyFrameAnimation();
+                tr.InsertExpressionKeyFrame(0f, "this.StartingValue");
+                tr.InsertKeyFrame(1f, Vector3.Zero, ease);
+                tr.Duration = dur;
+                tr.StopBehavior = AnimationStopBehavior.SetToFinalValue;
+                v.StartAnimation("Translation", tr);
+
+                using var sc = c.CreateVector3KeyFrameAnimation();
+                sc.InsertExpressionKeyFrame(0f, "this.StartingValue");
+                sc.InsertKeyFrame(1f, Vector3.One, ease);
+                sc.Duration = dur;
+                sc.StopBehavior = AnimationStopBehavior.SetToFinalValue;
+                v.StartAnimation("Scale", sc);
+
+                using var op = c.CreateScalarKeyFrameAnimation();
+                op.InsertExpressionKeyFrame(0f, "this.StartingValue");
+                op.InsertKeyFrame(1f, 1f, ease);
+                op.Duration = TimeSpan.FromMilliseconds(140);
+                op.StopBehavior = AnimationStopBehavior.SetToFinalValue;
+                v.StartAnimation("Opacity", op);
+            }
+            catch { }
         }
-        else Motion.SetVisible(GlobalNotice, false, MotionProfile.Transient);
+        else
+        {
+            if (GlobalNotice.Visibility != Visibility.Visible)
+            {
+                GlobalNotice.IsOpen = false;
+                return;
+            }
+            GlobalNotice.IsHitTestVisible = false;
+            if (!Motion.Enabled || Motion.QualityLevel == MotionQualityLevel.Off || !GlobalNotice.IsLoaded)
+            {
+                GlobalNotice.Visibility = Visibility.Collapsed;
+                GlobalNotice.IsOpen = false;
+                return;
+            }
+            try
+            {
+                var v = ElementCompositionPreview.GetElementVisual(GlobalNotice);
+                var c = v.Compositor;
+                var batch = c.CreateScopedBatch(CompositionBatchTypes.Animation);
+                _noticeBatch = batch;
+                _noticeCompleted = (_, _) =>
+                {
+                    if (gen != _noticeAnimGen || !ReferenceEquals(_noticeBatch, batch)) return;
+                    CancelNoticeBatch();
+                    try
+                    {
+                        if (!_isClosed && !Vm.IsNoticeOpen)
+                        {
+                            GlobalNotice.Visibility = Visibility.Collapsed;
+                            GlobalNotice.IsOpen = false;
+                            v.SafeStopAnimation("Opacity");
+                            v.SafeStopAnimation("Translation");
+                            v.SafeStopAnimation("Scale");
+                            v.Opacity = 1f;
+                            v.Scale = Vector3.One;
+                            v.Properties.InsertVector3("Translation", Vector3.Zero);
+                        }
+                    }
+                    catch { }
+                };
+                batch.Completed += _noticeCompleted;
+
+                using var ease = Motion.CreateBezierEase(c, MotionProfile.FadeOutCurve);
+                var dur = TimeSpan.FromMilliseconds(MotionProfile.NoticeExitDuration);
+
+                using var tr = c.CreateVector3KeyFrameAnimation();
+                tr.InsertExpressionKeyFrame(0f, "this.StartingValue");
+                tr.InsertKeyFrame(1f, new Vector3(0f, 8f, 0f), ease);
+                tr.Duration = dur;
+                tr.StopBehavior = AnimationStopBehavior.SetToFinalValue;
+                v.StartAnimation("Translation", tr);
+
+                using var op = c.CreateScalarKeyFrameAnimation();
+                op.InsertExpressionKeyFrame(0f, "this.StartingValue");
+                op.InsertKeyFrame(1f, 0f, ease);
+                op.Duration = dur;
+                op.StopBehavior = AnimationStopBehavior.SetToFinalValue;
+                v.StartAnimation("Opacity", op);
+
+                batch.End();
+            }
+            catch
+            {
+                GlobalNotice.Visibility = Visibility.Collapsed;
+                GlobalNotice.IsOpen = false;
+            }
+        }
+    }
+
+    private void CancelNoticeBatch()
+    {
+        var batch = _noticeBatch;
+        var completed = _noticeCompleted;
+        _noticeBatch = null;
+        _noticeCompleted = null;
+        if (batch is null) return;
+        try
+        {
+            if (completed is not null) batch.Completed -= completed;
+            batch.Dispose();
+        }
+        catch { }
     }
 
     private void GlobalNotice_Closing(InfoBar sender, InfoBarClosingEventArgs args)

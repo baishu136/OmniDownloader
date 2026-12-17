@@ -133,6 +133,7 @@ internal sealed class WindowMoveSession : IDisposable
         Interlocked.Increment(ref _activeSessions);
         var generation = ++_stateGeneration;
         UiHangWatchdog.Record("window-move", "enter");
+        NativeShellHelper.SetWindowDraggingFrostedGlass(_window, _hwnd, true);
         DeferToUi(generation, static (window, hwnd) =>
         {
             Motion.SetWindowDragging(window, true);
@@ -147,13 +148,15 @@ internal sealed class WindowMoveSession : IDisposable
         Interlocked.Decrement(ref _activeSessions);
         var generation = ++_stateGeneration;
         UiHangWatchdog.Record("window-move", "exit");
+        NativeShellHelper.SetWindowDraggingFrostedGlass(_window, _hwnd, false);
         DeferToUi(generation, (window, hwnd) =>
         {
             Motion.SetWindowDragging(window, false);
             GlassScene.SetWindowDragging(hwnd, false);
             if (invokeCompleted)
             {
-                try { _completed?.Invoke(); } catch { }
+                try { _completed?.Invoke(); }
+                catch (Exception error) { Services.AppServices.WriteCrashLog("WindowMoveSession.Completed", error); }
             }
         });
     }
@@ -168,11 +171,13 @@ internal sealed class WindowMoveSession : IDisposable
             _ = queue.TryEnqueue(() =>
             {
                 if (Volatile.Read(ref _stateGeneration) != generation) return;
-                try { action(_window, _hwnd); } catch { }
+                try { action(_window, _hwnd); }
+                catch (Exception error) { Services.AppServices.WriteCrashLog("WindowMoveSession.DeferredUi", error); }
             });
         }
-        catch
+        catch (Exception error)
         {
+            Services.AppServices.WriteCrashLog("WindowMoveSession.DeferToUi", error);
         }
     }
 
@@ -182,6 +187,8 @@ internal sealed class WindowMoveSession : IDisposable
         EndSession(invokeCompleted: false);
         _disposed = true;
         // 关闭路径同步落地一次，避免窗口销毁后 Composition 仍认为处于拖拽态。
+        try { NativeShellHelper.SetWindowDraggingFrostedGlass(_window, _hwnd, false); }
+        catch (Exception error) { Services.AppServices.WriteCrashLog("WindowMoveSession.Dispose", error); }
         try { Motion.SetWindowDragging(_window, false); } catch { }
         try { GlassScene.SetWindowDragging(_hwnd, false); } catch { }
         try { RemoveWindowSubclass(_hwnd, _procedure, Id); } catch { }

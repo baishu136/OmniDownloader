@@ -39,16 +39,16 @@ public sealed class SemanticDownloadIcon : SemanticIconBase
 
         if (hovered)
         {
-            Controller.AdvanceGeneration(SemanticMotionPhase.Anticipation, 200);
-            AnimateVisualTranslation(_arrowVisual, new Vector3(0f, 0.90f, 0f), 190, MotionProfile.EnterCurve);
-            AnimateVisualScale(_trayVisual, new Vector3(1.05f, 1.0f, 1f), 200, MotionProfile.EnterCurve);
+            Controller.AdvanceGeneration(SemanticMotionPhase.Anticipation, MotionProfile.SemanticHoverInDuration);
+            AnimateVisualTranslation(_arrowVisual, new Vector3(0f, 0.90f, 0f), MotionProfile.SemanticHoverInDuration, MotionProfile.EnterCurve);
+            AnimateVisualScale(_trayVisual, new Vector3(1.05f, 1.0f, 1f), MotionProfile.SemanticHoverInDuration, MotionProfile.EnterCurve);
         }
         else
         {
-            var gen = Controller.AdvanceGeneration(SemanticMotionPhase.Settlement, 180);
-            AnimateVisualTranslation(_arrowVisual, Vector3.Zero, 170, MotionProfile.NaturalExitCurve);
-            AnimateVisualScale(_trayVisual, Vector3.One, 180, MotionProfile.NaturalExitCurve);
-            ScheduleSettlementMark(gen, 180);
+            var gen = Controller.AdvanceGeneration(SemanticMotionPhase.Settlement, MotionProfile.SemanticHoverOutDuration);
+            AnimateVisualTranslation(_arrowVisual, Vector3.Zero, MotionProfile.SemanticHoverOutDuration, MotionProfile.NaturalExitCurve);
+            AnimateVisualScale(_trayVisual, Vector3.One, MotionProfile.SemanticHoverOutDuration, MotionProfile.NaturalExitCurve);
+            ScheduleSettlementMark(gen, MotionProfile.SemanticHoverOutDuration);
         }
     }
 
@@ -56,10 +56,25 @@ public sealed class SemanticDownloadIcon : SemanticIconBase
     {
         if (!ShouldAnimateSemantic) return;
         var gen = Controller.AdvanceGeneration(SemanticMotionPhase.Action, 310);
-        AnimateVisualTranslation(_arrowVisual, new Vector3(0f, 2.05f, 0f), 130, MotionProfile.EnterCurve);
-        AnimateVisualTranslation(_arrowVisual, new Vector3(0f, IsHostHovered ? 0.90f : 0f, 0f), 180, MotionProfile.NaturalExitCurve, delayMs: 130);
-        AnimateVisualTranslation(_trayVisual, new Vector3(0f, 0.55f, 0f), 120, MotionProfile.EnterCurve, delayMs: 60);
-        AnimateVisualTranslation(_trayVisual, Vector3.Zero, 150, MotionProfile.NaturalExitCurve, delayMs: 180);
+        CompositionVectorHelper.AnimateVector3Pulse(
+            _arrowVisual,
+            "Translation",
+            new Vector3(0f, 2.05f, 0f),
+            new Vector3(0f, IsHostHovered ? 0.90f : 0f, 0f),
+            130,
+            180,
+            MotionProfile.EnterCurve,
+            MotionProfile.NaturalExitCurve);
+        CompositionVectorHelper.AnimateVector3Pulse(
+            _trayVisual,
+            "Translation",
+            new Vector3(0f, 0.55f, 0f),
+            Vector3.Zero,
+            120,
+            150,
+            MotionProfile.EnterCurve,
+            MotionProfile.NaturalExitCurve,
+            delayMs: 60);
         ScheduleSettlementMark(gen, 330);
     }
 
@@ -115,11 +130,11 @@ public sealed class SemanticPlayPauseIcon : SemanticIconBase
         }
     }
 
-    private void ApplyStateImmediate() => ApplyTargetValues(hovered: false, animated: false);
+    private void ApplyStateImmediate() => ApplyTargetValues(hovered: false, animated: false, isMorph: true);
 
-    private void ApplyState(bool animated) => ApplyTargetValues(hovered: IsHostHovered, animated: animated);
+    private void ApplyState(bool animated) => ApplyTargetValues(hovered: IsHostHovered, animated: animated, isMorph: true);
 
-    private void ApplyTargetValues(bool hovered, bool animated)
+    private void ApplyTargetValues(bool hovered, bool animated, bool isMorph = false)
     {
         var playing = IsPlaying;
         Vector3 leftPos, upperPos, lowerPos, legScale;
@@ -166,8 +181,10 @@ public sealed class SemanticPlayPauseIcon : SemanticIconBase
             return;
         }
 
-        const int duration = 260;
-        var curve = MotionProfile.EnterCurve;
+        var duration = isMorph
+            ? 260
+            : (hovered ? MotionProfile.SemanticHoverInDuration : MotionProfile.SemanticHoverOutDuration);
+        var curve = (isMorph || hovered) ? MotionProfile.EnterCurve : MotionProfile.NaturalExitCurve;
         var gen = Controller.AdvanceGeneration(SemanticMotionPhase.Action, duration);
         AnimateVisualTranslation(_leftBarVisual, leftPos, duration, curve);
         AnimateVisualTranslation(_upperLegVisual, upperPos, duration, curve);
@@ -183,22 +200,29 @@ public sealed class SemanticPlayPauseIcon : SemanticIconBase
     {
         if (!ShouldAnimateSemantic)
         {
-            ApplyTargetValues(false, false);
+            ApplyTargetValues(false, false, isMorph: false);
             return;
         }
-        ApplyTargetValues(hovered, animated: true);
+        ApplyTargetValues(hovered, animated: true, isMorph: false);
     }
 
     protected override void OnHostPressed()
     {
         if (!ShouldAnimateSemantic) return;
-        var gen = Controller.AdvanceGeneration(SemanticMotionPhase.Action, 160);
-        AnimateVisualScale(_leftBarVisual, new Vector3(1f, 0.94f, 1f), 90, MotionProfile.EnterCurve);
-        AnimateVisualScale(_leftBarVisual, Vector3.One, 110, MotionProfile.NaturalExitCurve, delayMs: 90);
+        var gen = Controller.AdvanceGeneration(SemanticMotionPhase.Action, 200);
+        CompositionVectorHelper.AnimateVector3Pulse(
+            _leftBarVisual,
+            "Scale",
+            new Vector3(1f, 0.94f, 1f),
+            Vector3.One,
+            90,
+            110,
+            MotionProfile.EnterCurve,
+            MotionProfile.NaturalExitCurve);
         ScheduleSettlementMark(gen, 200);
     }
 
-    protected override void OnSettleImmediate() => ApplyTargetValues(false, false);
+    protected override void OnSettleImmediate() => ApplyTargetValues(false, false, isMorph: true);
 
 #if PERFORMANCE_PROBE
     internal void ProbeSetHover(bool hovered) => OnHostHoverChanged(hovered);
@@ -213,7 +237,10 @@ public sealed class SemanticRefreshIcon : SemanticIconBase
     private readonly Visual _rotorVisual;
     private readonly Visual _upperArcVisual;
     private readonly Visual _lowerArcVisual;
-    private float _logicalDegrees;
+    private float _baseDegrees;
+    private CompositionScopedBatch? _turnBatch;
+    private Windows.Foundation.TypedEventHandler<object, CompositionBatchCompletedEventArgs>? _turnCompleted;
+    private long _turnGen;
 
     public SemanticRefreshIcon()
     {
@@ -245,20 +272,18 @@ public sealed class SemanticRefreshIcon : SemanticIconBase
 
         if (hovered)
         {
-            Controller.AdvanceGeneration(SemanticMotionPhase.Anticipation, 210);
-            _logicalDegrees = 38f;
-            AnimateVisualRotation(_rotorVisual, _logicalDegrees, 210, MotionProfile.EnterCurve);
-            AnimateVisualTranslation(_upperArcVisual, new Vector3(0f, -0.35f, 0f), 190, MotionProfile.EnterCurve);
-            AnimateVisualTranslation(_lowerArcVisual, new Vector3(0f, 0.35f, 0f), 190, MotionProfile.EnterCurve);
+            Controller.AdvanceGeneration(SemanticMotionPhase.Anticipation, MotionProfile.SemanticHoverInDuration);
+            AnimateVisualRotation(_rotorVisual, _baseDegrees + 38f, MotionProfile.SemanticHoverInDuration, MotionProfile.EnterCurve);
+            AnimateVisualTranslation(_upperArcVisual, new Vector3(0f, -0.35f, 0f), MotionProfile.SemanticHoverInDuration, MotionProfile.EnterCurve);
+            AnimateVisualTranslation(_lowerArcVisual, new Vector3(0f, 0.35f, 0f), MotionProfile.SemanticHoverInDuration, MotionProfile.EnterCurve);
         }
         else
         {
-            var gen = Controller.AdvanceGeneration(SemanticMotionPhase.Settlement, 200);
-            _logicalDegrees = 0f;
-            AnimateVisualRotation(_rotorVisual, 0f, 190, MotionProfile.NaturalExitCurve);
-            AnimateVisualTranslation(_upperArcVisual, Vector3.Zero, 180, MotionProfile.NaturalExitCurve);
-            AnimateVisualTranslation(_lowerArcVisual, Vector3.Zero, 180, MotionProfile.NaturalExitCurve);
-            ScheduleSettlementMark(gen, 200);
+            var gen = Controller.AdvanceGeneration(SemanticMotionPhase.Settlement, MotionProfile.SemanticHoverOutDuration);
+            AnimateVisualRotation(_rotorVisual, _baseDegrees, MotionProfile.SemanticHoverOutDuration, MotionProfile.NaturalExitCurve);
+            AnimateVisualTranslation(_upperArcVisual, Vector3.Zero, MotionProfile.SemanticHoverOutDuration, MotionProfile.NaturalExitCurve);
+            AnimateVisualTranslation(_lowerArcVisual, Vector3.Zero, MotionProfile.SemanticHoverOutDuration, MotionProfile.NaturalExitCurve);
+            ScheduleSettlementMark(gen, MotionProfile.SemanticHoverOutDuration);
         }
     }
 
@@ -276,21 +301,54 @@ public sealed class SemanticRefreshIcon : SemanticIconBase
             return;
         }
 
+        CancelTurnBatch();
         var dur = MotionProfile.RefreshIconDuration;
         var gen = Controller.AdvanceGeneration(SemanticMotionPhase.Action, dur);
-        var restTarget = IsHostHovered ? 38f : 0f;
-        _logicalDegrees = restTarget + 360f;
-        AnimateVisualRotation(_rotorVisual, _logicalDegrees, dur, MotionProfile.EnterCurve);
-        AnimateVisualTranslation(_upperArcVisual, new Vector3(0f, -0.45f, 0f), 140, MotionProfile.EnterCurve);
-        AnimateVisualTranslation(_lowerArcVisual, new Vector3(0f, 0.45f, 0f), 140, MotionProfile.EnterCurve);
-        AnimateVisualTranslation(_upperArcVisual, Vector3.Zero, 220, MotionProfile.NaturalExitCurve, delayMs: 140);
-        AnimateVisualTranslation(_lowerArcVisual, Vector3.Zero, 220, MotionProfile.NaturalExitCurve, delayMs: 140);
+        _turnGen = gen;
+        _baseDegrees += 360f;
+        var targetDegrees = _baseDegrees + (IsHostHovered ? 38f : 0f);
+        var batch = _rotorVisual.Compositor.CreateScopedBatch(CompositionBatchTypes.Animation);
+        _turnBatch = batch;
+        _turnCompleted = (_, _) =>
+        {
+            if (_turnGen != gen || !ReferenceEquals(_turnBatch, batch)) return;
+            CancelTurnBatch();
+            try
+            {
+                _rotorVisual.StopAnimation("RotationAngleInDegrees");
+                _baseDegrees %= 360f;
+                _rotorVisual.RotationAngleInDegrees = _baseDegrees + (IsHostHovered ? 38f : 0f);
+            }
+            catch { }
+        };
+        batch.Completed += _turnCompleted;
+        AnimateVisualRotation(_rotorVisual, targetDegrees, dur, MotionProfile.EnterCurve);
+        CompositionVectorHelper.AnimateVector3Pulse(_upperArcVisual, "Translation", new Vector3(0f, -0.45f, 0f), Vector3.Zero, 140, 220, MotionProfile.EnterCurve, MotionProfile.NaturalExitCurve);
+        CompositionVectorHelper.AnimateVector3Pulse(_lowerArcVisual, "Translation", new Vector3(0f, 0.45f, 0f), Vector3.Zero, 140, 220, MotionProfile.EnterCurve, MotionProfile.NaturalExitCurve);
+        batch.End();
         ScheduleSettlementMark(gen, dur + 20);
+    }
+
+    private void CancelTurnBatch()
+    {
+        var batch = _turnBatch;
+        var completed = _turnCompleted;
+        _turnBatch = null;
+        _turnCompleted = null;
+        if (batch is null) return;
+        try
+        {
+            if (completed is not null) batch.Completed -= completed;
+            batch.Dispose();
+        }
+        catch { }
     }
 
     protected override void OnSettleImmediate()
     {
-        _logicalDegrees = 0f;
+        _turnGen++;
+        CancelTurnBatch();
+        _baseDegrees = 0f;
         ResetMotionVisual(_rotorVisual);
         ResetMotionVisual(_upperArcVisual);
         ResetMotionVisual(_lowerArcVisual);
@@ -341,28 +399,32 @@ public sealed class SemanticAnalyzeIcon : SemanticIconBase
 
         if (hovered)
         {
-            Controller.AdvanceGeneration(SemanticMotionPhase.Anticipation, 200);
-            AnimateVisualScale(_lensVisual, new Vector3(1.07f, 1.07f, 1f), 200, MotionProfile.EnterCurve);
-            AnimateVisualOpacity(_glintVisual, 0.85f, 180, MotionProfile.EnterCurve);
-            AnimateVisualTranslation(_handleVisual, new Vector3(0.32f, 0.32f, 0f), 190, MotionProfile.EnterCurve);
+            Controller.AdvanceGeneration(SemanticMotionPhase.Anticipation, MotionProfile.SemanticHoverInDuration);
+            AnimateVisualScale(_lensVisual, new Vector3(1.07f, 1.07f, 1f), MotionProfile.SemanticHoverInDuration, MotionProfile.EnterCurve);
+            AnimateVisualOpacity(_glintVisual, 0.85f, MotionProfile.SemanticHoverInDuration, MotionProfile.EnterCurve);
+            AnimateVisualTranslation(_handleVisual, new Vector3(0.32f, 0.32f, 0f), MotionProfile.SemanticHoverInDuration, MotionProfile.EnterCurve);
         }
         else
         {
-            var gen = Controller.AdvanceGeneration(SemanticMotionPhase.Settlement, 180);
-            AnimateVisualScale(_lensVisual, Vector3.One, 180, MotionProfile.NaturalExitCurve);
-            AnimateVisualOpacity(_glintVisual, 0.28f, 170, MotionProfile.NaturalExitCurve);
-            AnimateVisualTranslation(_handleVisual, Vector3.Zero, 170, MotionProfile.NaturalExitCurve);
-            ScheduleSettlementMark(gen, 180);
+            var gen = Controller.AdvanceGeneration(SemanticMotionPhase.Settlement, MotionProfile.SemanticHoverOutDuration);
+            AnimateVisualScale(_lensVisual, Vector3.One, MotionProfile.SemanticHoverOutDuration, MotionProfile.NaturalExitCurve);
+            AnimateVisualOpacity(_glintVisual, 0.28f, MotionProfile.SemanticHoverOutDuration, MotionProfile.NaturalExitCurve);
+            AnimateVisualTranslation(_handleVisual, Vector3.Zero, MotionProfile.SemanticHoverOutDuration, MotionProfile.NaturalExitCurve);
+            ScheduleSettlementMark(gen, MotionProfile.SemanticHoverOutDuration);
         }
     }
 
     protected override void OnHostPressed()
     {
         if (!ShouldAnimateSemantic) return;
-        var gen = Controller.AdvanceGeneration(SemanticMotionPhase.Action, 260);
-        AnimateVisualTranslation(_lensVisual, new Vector3(-0.65f, -0.45f, 0f), 100, MotionProfile.EnterCurve);
-        AnimateVisualTranslation(_lensVisual, new Vector3(0.55f, 0.15f, 0f), 85, MotionProfile.EnterCurve, delayMs: 100);
-        AnimateVisualTranslation(_lensVisual, Vector3.Zero, 95, MotionProfile.NaturalExitCurve, delayMs: 185);
+        var gen = Controller.AdvanceGeneration(SemanticMotionPhase.Action, 280);
+        CompositionVectorHelper.AnimateVector3Pulse(
+            _lensVisual,
+            "Translation",
+            0,
+            new CompositionVectorHelper.Vector3KeyframeStep(new Vector3(-0.65f, -0.45f, 0f), 100, MotionProfile.EnterCurve),
+            new CompositionVectorHelper.Vector3KeyframeStep(new Vector3(0.55f, 0.15f, 0f), 85, MotionProfile.EnterCurve),
+            new CompositionVectorHelper.Vector3KeyframeStep(Vector3.Zero, 95, MotionProfile.NaturalExitCurve));
         ScheduleSettlementMark(gen, 280);
     }
 
@@ -372,4 +434,139 @@ public sealed class SemanticAnalyzeIcon : SemanticIconBase
         ResetMotionVisual(_glintVisual, opacity: 0.28f);
         ResetMotionVisual(_handleVisual);
     }
+}
+
+/// <summary>
+/// 循环播放独立语义图标：
+/// 激活时围绕中心旋转 180° 并用高阻尼微弹簧弹出中心“1”单曲循环微标，关闭时平滑复位并收起微标。
+/// </summary>
+public sealed class SemanticRepeatIcon : SemanticIconBase
+{
+    public static readonly DependencyProperty IsActiveProperty = DependencyProperty.Register(
+        nameof(IsActive),
+        typeof(bool),
+        typeof(SemanticRepeatIcon),
+        new PropertyMetadata(false, OnIsActiveChanged));
+
+    public bool IsActive
+    {
+        get => (bool)GetValue(IsActiveProperty);
+        set => SetValue(IsActiveProperty, value);
+    }
+
+    private readonly Visual _rotorVisual;
+    private readonly Visual _badgeVisual;
+    private float _baseDegrees;
+
+    public SemanticRepeatIcon()
+    {
+        var rotor = new Canvas { Width = 16, Height = 16 };
+        var upper = CreateStrokePath(MakeGeometry(
+            MakePolyline(false, false, (3.2, 6.2), (3.2, 4.3), (12.8, 4.3)),
+            MakePolyline(false, false, (10.7, 2.5), (12.9, 4.3), (10.7, 6.1))));
+        var lower = CreateStrokePath(MakeGeometry(
+            MakePolyline(false, false, (12.8, 9.8), (12.8, 11.7), (3.2, 11.7)),
+            MakePolyline(false, false, (5.3, 9.9), (3.1, 11.7), (5.3, 13.5))));
+        rotor.Children.Add(upper);
+        rotor.Children.Add(lower);
+
+        var badge = CreateStrokePath(MakeGeometry(
+            MakePolyline(false, false, (7.3, 7.0), (8.1, 6.0), (8.1, 10.0)),
+            MakeLine(7.2, 10.0, 9.0, 10.0)), strokeThickness: 1.2);
+
+        IconCanvas.Children.Add(rotor);
+        IconCanvas.Children.Add(badge);
+
+        _rotorVisual = PrepareMotionVisual(rotor, 8.0, 8.0);
+        _badgeVisual = PrepareMotionVisual(badge, 8.0, 8.0);
+        _badgeVisual.Opacity = 0f;
+        _badgeVisual.Scale = new Vector3(0.45f, 0.45f, 1f);
+    }
+
+    private static void OnIsActiveChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
+    {
+        if (d is SemanticRepeatIcon icon && e.OldValue is bool oldVal && e.NewValue is bool newVal && oldVal != newVal)
+        {
+            icon.UpdateActiveState(animated: true);
+        }
+    }
+
+    private void UpdateActiveState(bool animated)
+    {
+        var active = IsActive;
+        _baseDegrees = active ? 180f : 0f;
+        var targetRot = _baseDegrees + (IsHostHovered ? 24f : 0f);
+        var badgeScale = active ? Vector3.One : new Vector3(0.45f, 0.45f, 1f);
+        var badgeOpacity = active ? 1f : 0f;
+
+        if (!animated || !ShouldAnimateSemantic)
+        {
+            _rotorVisual.StopAnimation("RotationAngleInDegrees");
+            _rotorVisual.RotationAngleInDegrees = targetRot;
+            _badgeVisual.StopAnimation("Scale");
+            _badgeVisual.StopAnimation("Opacity");
+            _badgeVisual.Scale = badgeScale;
+            _badgeVisual.Opacity = badgeOpacity;
+            return;
+        }
+
+        var rotDur = Motion.ScaledDuration(240);
+        var gen = Controller.AdvanceGeneration(SemanticMotionPhase.Action, Math.Max(rotDur, 220));
+        AnimateVisualRotation(_rotorVisual, targetRot, rotDur, MotionProfile.EnterCurve);
+
+        if (active)
+        {
+            _badgeVisual.StopAnimation("Scale");
+            _badgeVisual.Scale = new Vector3(0.45f, 0.45f, 1f);
+            using var spring = _badgeVisual.Compositor.CreateSpringVector3Animation();
+            spring.InitialValue = new Vector3(0.45f, 0.45f, 1f);
+            spring.FinalValue = Vector3.One;
+            spring.DampingRatio = 0.76f;
+            spring.Period = TimeSpan.FromMilliseconds(44);
+            _badgeVisual.StartAnimation("Scale", spring);
+            AnimateVisualOpacity(_badgeVisual, 1f, 130, MotionProfile.EnterCurve);
+        }
+        else
+        {
+            AnimateVisualScale(_badgeVisual, badgeScale, 120, MotionProfile.FadeOutCurve);
+            AnimateVisualOpacity(_badgeVisual, 0f, 110, MotionProfile.FadeOutCurve);
+        }
+        ScheduleSettlementMark(gen, Math.Max(rotDur, 220));
+    }
+
+    protected override void OnHostHoverChanged(bool hovered)
+    {
+        if (!ShouldAnimateSemantic)
+        {
+            OnSettleImmediate();
+            return;
+        }
+
+        var targetRot = _baseDegrees + (hovered ? 24f : 0f);
+        if (hovered)
+        {
+            Controller.AdvanceGeneration(SemanticMotionPhase.Anticipation, MotionProfile.SemanticHoverInDuration);
+            AnimateVisualRotation(_rotorVisual, targetRot, MotionProfile.SemanticHoverInDuration, MotionProfile.EnterCurve);
+            if (!IsActive)
+            {
+                AnimateVisualScale(_rotorVisual, new Vector3(1.05f, 1.05f, 1f), MotionProfile.SemanticHoverInDuration, MotionProfile.EnterCurve);
+            }
+        }
+        else
+        {
+            var gen = Controller.AdvanceGeneration(SemanticMotionPhase.Settlement, MotionProfile.SemanticHoverOutDuration);
+            AnimateVisualRotation(_rotorVisual, targetRot, MotionProfile.SemanticHoverOutDuration, MotionProfile.NaturalExitCurve);
+            AnimateVisualScale(_rotorVisual, Vector3.One, MotionProfile.SemanticHoverOutDuration, MotionProfile.NaturalExitCurve);
+            ScheduleSettlementMark(gen, MotionProfile.SemanticHoverOutDuration);
+        }
+    }
+
+    protected override void OnHostPressed()
+    {
+        if (!ShouldAnimateSemantic) return;
+        Controller.AdvanceGeneration(SemanticMotionPhase.Action, 160);
+        CompositionVectorHelper.AnimateVector3Pulse(_rotorVisual, "Scale", new Vector3(0.90f, 0.90f, 1f), Vector3.One, 65, 115, MotionProfile.EnterCurve, MotionProfile.NaturalExitCurve);
+    }
+
+    protected override void OnSettleImmediate() => UpdateActiveState(animated: false);
 }

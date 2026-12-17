@@ -1,12 +1,16 @@
+using System.Numerics;
 using Microsoft.UI;
+using Microsoft.UI.Composition;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Hosting;
 using Microsoft.UI.Xaml.Media;
 using OmniDownloader.WinUI.Core.Models;
 using OmniDownloader.WinUI.Core.Services;
 using OmniDownloader.WinUI.Helpers;
 using OmniDownloader.WinUI.Services;
 using OmniDownloader.WinUI.ViewModels;
+using Windows.Foundation;
 using Windows.UI;
 
 namespace OmniDownloader.WinUI.Controls;
@@ -26,6 +30,9 @@ public sealed partial class OnboardingDialog : ContentDialog
     private readonly string _initialLanguage;
     private readonly string _initialTheme;
     private readonly string _initialAccentColor;
+    private int _stepGen;
+    private CompositionScopedBatch? _stepOutBatch;
+    private TypedEventHandler<object, CompositionBatchCompletedEventArgs>? _stepOutCompleted;
 
     public OnboardingDialog(AppServices services)
     {
@@ -108,15 +115,94 @@ public sealed partial class OnboardingDialog : ContentDialog
         var changed = _initialized && IsLoaded && _stepIndex != clamped;
         var forward = clamped > _stepIndex;
         _stepIndex = clamped;
-        StepAppearancePanel.Visibility = _stepIndex == 0 ? Visibility.Visible : Visibility.Collapsed;
-        StepDirsPanel.Visibility = _stepIndex == 1 ? Visibility.Visible : Visibility.Collapsed;
-        if (changed)
+
+        CancelStepOutBatch();
+        var gen = ++_stepGen;
+        var incoming = _stepIndex == 0 ? (FrameworkElement)StepAppearancePanel : StepDirsPanel;
+        var outgoing = _stepIndex == 0 ? (FrameworkElement)StepDirsPanel : StepAppearancePanel;
+
+        if (!changed || !Motion.Enabled || Motion.QualityLevel == MotionQualityLevel.Off)
         {
-            var target = _stepIndex == 0 ? (UIElement)StepAppearancePanel : StepDirsPanel;
-            NativeShellHelper.PlayFadeIn(
-                target,
-                durationMs: MotionProfile.Transient,
-                fromOffsetX: forward ? MotionProfile.EntryDistance : -MotionProfile.EntryDistance);
+            SetPanelSettled(incoming, visible: true);
+            SetPanelSettled(outgoing, visible: false);
+        }
+        else
+        {
+            try
+            {
+                var shift = MotionProfile.EntryDistance;
+                ElementCompositionPreview.SetIsTranslationEnabled(incoming, true);
+                ElementCompositionPreview.SetIsTranslationEnabled(outgoing, true);
+                incoming.Visibility = Visibility.Visible;
+                incoming.IsHitTestVisible = true;
+                outgoing.Visibility = Visibility.Visible;
+                outgoing.IsHitTestVisible = false;
+
+                var inV = ElementCompositionPreview.GetElementVisual(incoming);
+                var outV = ElementCompositionPreview.GetElementVisual(outgoing);
+                var c = inV.Compositor;
+
+                var batch = c.CreateScopedBatch(CompositionBatchTypes.Animation);
+                _stepOutBatch = batch;
+                _stepOutCompleted = (_, _) =>
+                {
+                    if (gen != _stepGen || !ReferenceEquals(_stepOutBatch, batch)) return;
+                    CancelStepOutBatch();
+                    try
+                    {
+                        SetPanelSettled(outgoing, visible: false);
+                    }
+                    catch { }
+                };
+                batch.Completed += _stepOutCompleted;
+
+                using var exitEase = c.CreateCubicBezierEasingFunction(new(0.40f, 0.0f), new(0.80f, 1.0f));
+                using (var outOp = c.CreateScalarKeyFrameAnimation())
+                {
+                    outOp.InsertExpressionKeyFrame(0f, "this.StartingValue");
+                    outOp.InsertKeyFrame(1f, 0f, exitEase);
+                    outOp.Duration = TimeSpan.FromMilliseconds(140);
+                    outOp.StopBehavior = AnimationStopBehavior.SetToFinalValue;
+                    outV.StartAnimation("Opacity", outOp);
+                }
+                using (var outTr = c.CreateVector3KeyFrameAnimation())
+                {
+                    outTr.InsertExpressionKeyFrame(0f, "this.StartingValue");
+                    outTr.InsertKeyFrame(1f, new Vector3(forward ? -shift : shift, 0f, 0f), exitEase);
+                    outTr.Duration = TimeSpan.FromMilliseconds(140);
+                    outTr.StopBehavior = AnimationStopBehavior.SetToFinalValue;
+                    outV.StartAnimation("Translation", outTr);
+                }
+                batch.End();
+
+                inV.StopAnimation("Opacity");
+                inV.StopAnimation("Translation");
+                inV.Opacity = 0f;
+                inV.Properties.InsertVector3("Translation", new Vector3(forward ? shift : -shift, 0f, 0f));
+
+                using var enterEase = Motion.Ease(c);
+                using (var inOp = c.CreateScalarKeyFrameAnimation())
+                {
+                    inOp.InsertExpressionKeyFrame(0f, "this.StartingValue");
+                    inOp.InsertKeyFrame(1f, 1f, enterEase);
+                    inOp.Duration = TimeSpan.FromMilliseconds(200);
+                    inOp.StopBehavior = AnimationStopBehavior.SetToFinalValue;
+                    inV.StartAnimation("Opacity", inOp);
+                }
+                using (var inTr = c.CreateVector3KeyFrameAnimation())
+                {
+                    inTr.InsertExpressionKeyFrame(0f, "this.StartingValue");
+                    inTr.InsertKeyFrame(1f, Vector3.Zero, enterEase);
+                    inTr.Duration = TimeSpan.FromMilliseconds(260);
+                    inTr.StopBehavior = AnimationStopBehavior.SetToFinalValue;
+                    inV.StartAnimation("Translation", inTr);
+                }
+            }
+            catch
+            {
+                SetPanelSettled(incoming, visible: true);
+                SetPanelSettled(outgoing, visible: false);
+            }
         }
 
         _syncing = true;
@@ -130,6 +216,37 @@ public sealed partial class OnboardingDialog : ContentDialog
         }
 
         UpdateNavButtonsText();
+    }
+
+    private void CancelStepOutBatch()
+    {
+        var batch = _stepOutBatch;
+        var completed = _stepOutCompleted;
+        _stepOutBatch = null;
+        _stepOutCompleted = null;
+        if (batch is null) return;
+        try
+        {
+            if (completed is not null) batch.Completed -= completed;
+            batch.Dispose();
+        }
+        catch { }
+    }
+
+    private static void SetPanelSettled(FrameworkElement panel, bool visible)
+    {
+        panel.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
+        panel.IsHitTestVisible = visible;
+        try
+        {
+            ElementCompositionPreview.SetIsTranslationEnabled(panel, true);
+            var v = ElementCompositionPreview.GetElementVisual(panel);
+            v.StopAnimation("Opacity");
+            v.StopAnimation("Translation");
+            v.Opacity = visible ? 1f : 0f;
+            v.Properties.InsertVector3("Translation", Vector3.Zero);
+        }
+        catch { }
     }
 
     private void UpdateNavButtonsText()

@@ -6,68 +6,130 @@ using OmniDownloader.WinUI.Core.Services;
 
 namespace OmniDownloader.WinUI.Helpers;
 
-/// <summary>
-/// 音轨与字幕开关图标（[CC] 轮廓框，用于极简无界视频播放器快捷切换音轨/字幕）。
-/// </summary>
+/// <summary>音轨与字幕开关图标（[CC] 轮廓框与字母分层响应悬停/点按，用于极简无界视频播放器快捷切换音轨/字幕）。</summary>
 public sealed class SemanticTracksIcon : SemanticIconBase
 {
     private readonly Visual _frameVisual;
+    private readonly Visual _ccVisual;
 
     public SemanticTracksIcon()
     {
         var frame = CreateStrokePath(MakeRoundedRectGeometry(1.7, 3.3, 12.6, 9.4, 2.0));
+        var ccHost = new Canvas { Width = 16, Height = 16 };
         var leftC = CreateStrokePath(MakeGeometry(
             MakeArcFigure(7.05, 6.25, 7.05, 9.75, 2.1, 1.85, Microsoft.UI.Xaml.Media.SweepDirection.Counterclockwise)), strokeThickness: 0.95);
         var rightC = CreateStrokePath(MakeGeometry(
             MakeArcFigure(11.65, 6.25, 11.65, 9.75, 2.1, 1.85, Microsoft.UI.Xaml.Media.SweepDirection.Counterclockwise)), strokeThickness: 0.95);
+        ccHost.Children.Add(leftC);
+        ccHost.Children.Add(rightC);
 
         IconCanvas.Children.Add(frame);
-        IconCanvas.Children.Add(leftC);
-        IconCanvas.Children.Add(rightC);
+        IconCanvas.Children.Add(ccHost);
         _frameVisual = PrepareMotionVisual(frame, 8.0, 8.0);
+        _ccVisual = PrepareMotionVisual(ccHost, 8.0, 8.0);
     }
 
     protected override void OnHostHoverChanged(bool hovered)
     {
         if (!ShouldAnimateSemantic) { OnSettleImmediate(); return; }
-        var gen = Controller.AdvanceGeneration(SemanticMotionPhase.Anticipation, 190);
-        AnimateVisualScale(_frameVisual, hovered ? new Vector3(1.06f, 1.06f, 1f) : Vector3.One, 190, MotionProfile.EnterCurve);
-        ScheduleSettlementMark(gen, 190);
+        var duration = hovered ? MotionProfile.SemanticHoverInDuration : MotionProfile.SemanticHoverOutDuration;
+        var curve = hovered ? MotionProfile.EnterCurve : MotionProfile.NaturalExitCurve;
+        var gen = Controller.AdvanceGeneration(hovered ? SemanticMotionPhase.Anticipation : SemanticMotionPhase.Settlement, duration);
+        AnimateVisualScale(_frameVisual, hovered ? new Vector3(1.06f, 1.06f, 1f) : Vector3.One, duration, curve);
+        AnimateVisualTranslation(_ccVisual, hovered ? new Vector3(0f, -0.35f, 0f) : Vector3.Zero, duration, curve);
+        ScheduleSettlementMark(gen, duration);
     }
 
-    protected override void OnSettleImmediate() => ResetMotionVisual(_frameVisual);
+    protected override void OnHostPressed()
+    {
+        if (!ShouldAnimateSemantic) return;
+        var gen = Controller.AdvanceGeneration(SemanticMotionPhase.Action, 200);
+        var restFrame = IsHostHovered ? new Vector3(1.06f, 1.06f, 1f) : Vector3.One;
+        SemanticPulseHelper.PulseVector3(_frameVisual, "Scale", new Vector3(0.91f, 0.91f, 1f), restFrame, 190);
+        SemanticPulseHelper.PulseVector3(_ccVisual, "Scale", new Vector3(1.09f, 1.09f, 1f), Vector3.One, 200);
+        ScheduleSettlementMark(gen, 200);
+    }
+
+    protected override void OnSettleImmediate()
+    {
+        ResetMotionVisual(_frameVisual);
+        ResetMotionVisual(_ccVisual);
+    }
 }
 
-/// <summary>
-/// 播放队列列表图标（3 行条状清单，用于极简无界音频播放器左下角队列入口）。
-/// </summary>
+/// <summary>播放队列列表图标（三行条状清单错峰波浪悬停/点按动效，用于极简无界音频播放器左下角队列入口）。</summary>
 public sealed class SemanticQueueListIcon : SemanticIconBase
 {
-    private readonly Visual _rowsVisual;
+    private readonly Visual[] _rowVisuals = new Visual[3];
 
     public SemanticQueueListIcon()
     {
-        var host = new Canvas { Width = 16, Height = 16 };
-        foreach (var y in new[] { 4.3, 8.0, 11.7 })
+        var ys = new[] { 4.3, 8.0, 11.7 };
+        for (int i = 0; i < ys.Length; i++)
         {
-            host.Children.Add(CreateStrokePath(MakeGeometry(
+            var y = ys[i];
+            var line = CreateStrokePath(MakeGeometry(
                 MakeLine(2.6, y, 3.05, y),
-                MakeLine(5.4, y, 13.4, y))));
+                MakeLine(5.4, y, 13.4, y)));
+            IconCanvas.Children.Add(line);
+            _rowVisuals[i] = PrepareMotionVisual(line, 8.0, y);
         }
-
-        IconCanvas.Children.Add(host);
-        _rowsVisual = PrepareMotionVisual(host, 8.0, 8.0);
     }
 
     protected override void OnHostHoverChanged(bool hovered)
     {
         if (!ShouldAnimateSemantic) { OnSettleImmediate(); return; }
-        var gen = Controller.AdvanceGeneration(SemanticMotionPhase.Anticipation, 190);
-        AnimateVisualTranslation(_rowsVisual, hovered ? new Vector3(0.55f, 0f, 0f) : Vector3.Zero, 190, MotionProfile.EnterCurve);
-        ScheduleSettlementMark(gen, 190);
+        var duration = hovered ? MotionProfile.SemanticHoverInDuration : MotionProfile.SemanticHoverOutDuration;
+        var curve = hovered ? MotionProfile.EnterCurve : MotionProfile.NaturalExitCurve;
+        var gen = Controller.AdvanceGeneration(hovered ? SemanticMotionPhase.Anticipation : SemanticMotionPhase.Settlement, duration);
+        var offsets = new[] { 0.45f, 0.75f, 1.05f };
+        for (int i = 0; i < _rowVisuals.Length; i++)
+        {
+            var rowMs = hovered ? 155 + i * 20 : 125 + i * 15;
+            AnimateVisualTranslation(_rowVisuals[i], hovered ? new Vector3(offsets[i], 0f, 0f) : Vector3.Zero,
+                rowMs, curve);
+        }
+        ScheduleSettlementMark(gen, hovered ? 195 : 155);
     }
 
-    protected override void OnSettleImmediate() => ResetMotionVisual(_rowsVisual);
+    protected override void OnHostPressed()
+    {
+        if (!ShouldAnimateSemantic) return;
+        var gen = Controller.AdvanceGeneration(SemanticMotionPhase.Action, 230);
+        var durations = new[] { 170, 200, 230 };
+        var scales = new[] { 0.90f, 0.92f, 0.94f };
+        for (int i = 0; i < _rowVisuals.Length; i++)
+        {
+            SemanticPulseHelper.PulseVector3(_rowVisuals[i], "Scale", new Vector3(scales[i], scales[i], 1f), Vector3.One, durations[i]);
+        }
+        ScheduleSettlementMark(gen, 230);
+    }
+
+    protected override void OnSettleImmediate()
+    {
+        foreach (var v in _rowVisuals) ResetMotionVisual(v);
+    }
+}
+
+/// <summary>媒体语义图标共用的 GPU 脉冲自回弹动画辅助工具。</summary>
+internal static class SemanticPulseHelper
+{
+    /// <summary>对任意合成层 Vector3 属性执行一次先冲击峰值再平滑回落至稳态的零计时器自回弹单动画。</summary>
+    internal static void PulseVector3(Visual visual, string propertyName, Vector3 peak, Vector3 rest, int durationMs = 200)
+    {
+        var bounded = MotionProfile.SemanticBounded(durationMs);
+        var toPeakMs = Math.Max(40, (int)Math.Round(bounded * 0.38));
+        var toRestMs = Math.Max(40, bounded - toPeakMs);
+        CompositionVectorHelper.AnimateVector3Pulse(
+            visual,
+            propertyName,
+            peak,
+            rest,
+            toPeakMs,
+            toRestMs,
+            MotionProfile.CardExpandCurve,
+            MotionProfile.EnterCurve);
+    }
 }
 
 /// <summary>
@@ -91,9 +153,11 @@ public sealed class SemanticSingleViewIcon : SemanticIconBase
     protected override void OnHostHoverChanged(bool hovered)
     {
         if (!ShouldAnimateSemantic) { OnSettleImmediate(); return; }
-        var gen = Controller.AdvanceGeneration(SemanticMotionPhase.Anticipation, 190);
-        AnimateVisualTranslation(_innerVisual, hovered ? new Vector3(0f, -0.4f, 0f) : Vector3.Zero, 190, MotionProfile.EnterCurve);
-        ScheduleSettlementMark(gen, 190);
+        var duration = hovered ? MotionProfile.SemanticHoverInDuration : MotionProfile.SemanticHoverOutDuration;
+        var curve = hovered ? MotionProfile.EnterCurve : MotionProfile.NaturalExitCurve;
+        var gen = Controller.AdvanceGeneration(hovered ? SemanticMotionPhase.Anticipation : SemanticMotionPhase.Settlement, duration);
+        AnimateVisualTranslation(_innerVisual, hovered ? new Vector3(0f, -0.4f, 0f) : Vector3.Zero, duration, curve);
+        ScheduleSettlementMark(gen, duration);
     }
 
     protected override void OnSettleImmediate() => ResetMotionVisual(_innerVisual);
@@ -121,9 +185,11 @@ public sealed class SemanticGridViewIcon : SemanticIconBase
     protected override void OnHostHoverChanged(bool hovered)
     {
         if (!ShouldAnimateSemantic) { OnSettleImmediate(); return; }
-        var gen = Controller.AdvanceGeneration(SemanticMotionPhase.Anticipation, 190);
-        AnimateVisualScale(_gridVisual, hovered ? new Vector3(1.06f, 1.06f, 1f) : Vector3.One, 190, MotionProfile.EnterCurve);
-        ScheduleSettlementMark(gen, 190);
+        var duration = hovered ? MotionProfile.SemanticHoverInDuration : MotionProfile.SemanticHoverOutDuration;
+        var curve = hovered ? MotionProfile.EnterCurve : MotionProfile.NaturalExitCurve;
+        var gen = Controller.AdvanceGeneration(hovered ? SemanticMotionPhase.Anticipation : SemanticMotionPhase.Settlement, duration);
+        AnimateVisualScale(_gridVisual, hovered ? new Vector3(1.06f, 1.06f, 1f) : Vector3.One, duration, curve);
+        ScheduleSettlementMark(gen, duration);
     }
 
     protected override void OnSettleImmediate() => ResetMotionVisual(_gridVisual);
@@ -135,7 +201,10 @@ public sealed class SemanticGridViewIcon : SemanticIconBase
 public sealed class SemanticRotateRightIcon : SemanticIconBase
 {
     private readonly Visual _rotorVisual;
-    private float _angle;
+    private float _baseDegrees;
+    private CompositionScopedBatch? _turnBatch;
+    private Windows.Foundation.TypedEventHandler<object, CompositionBatchCompletedEventArgs>? _turnCompleted;
+    private long _turnGen;
 
     public SemanticRotateRightIcon()
     {
@@ -152,24 +221,60 @@ public sealed class SemanticRotateRightIcon : SemanticIconBase
     protected override void OnHostHoverChanged(bool hovered)
     {
         if (!ShouldAnimateSemantic) { OnSettleImmediate(); return; }
-        var gen = Controller.AdvanceGeneration(SemanticMotionPhase.Anticipation, 190);
-        _angle = hovered ? 18f : 0f;
-        AnimateVisualRotation(_rotorVisual, _angle, 190, MotionProfile.EnterCurve);
-        ScheduleSettlementMark(gen, 190);
+        var duration = hovered ? MotionProfile.SemanticHoverInDuration : MotionProfile.SemanticHoverOutDuration;
+        var curve = hovered ? MotionProfile.EnterCurve : MotionProfile.NaturalExitCurve;
+        var gen = Controller.AdvanceGeneration(hovered ? SemanticMotionPhase.Anticipation : SemanticMotionPhase.Settlement, duration);
+        AnimateVisualRotation(_rotorVisual, _baseDegrees + (hovered ? 18f : 0f), duration, curve);
+        ScheduleSettlementMark(gen, duration);
     }
 
     protected override void OnHostPressed()
     {
         if (!ShouldAnimateSemantic) return;
+        CancelTurnBatch();
         var gen = Controller.AdvanceGeneration(SemanticMotionPhase.Action, 260);
-        _angle += 90f;
-        AnimateVisualRotation(_rotorVisual, _angle, 240, MotionProfile.EnterCurve);
+        _turnGen = gen;
+        _baseDegrees += 90f;
+        var batch = _rotorVisual.Compositor.CreateScopedBatch(CompositionBatchTypes.Animation);
+        _turnBatch = batch;
+        _turnCompleted = (_, _) =>
+        {
+            if (_turnGen != gen || !ReferenceEquals(_turnBatch, batch)) return;
+            CancelTurnBatch();
+            try
+            {
+                _rotorVisual.StopAnimation("RotationAngleInDegrees");
+                _baseDegrees %= 360f;
+                _rotorVisual.RotationAngleInDegrees = _baseDegrees + (IsHostHovered ? 18f : 0f);
+            }
+            catch { }
+        };
+        batch.Completed += _turnCompleted;
+        AnimateVisualRotation(_rotorVisual, _baseDegrees + (IsHostHovered ? 18f : 0f), 240, MotionProfile.EnterCurve);
+        batch.End();
         ScheduleSettlementMark(gen, 260);
+    }
+
+    private void CancelTurnBatch()
+    {
+        var batch = _turnBatch;
+        var completed = _turnCompleted;
+        _turnBatch = null;
+        _turnCompleted = null;
+        if (batch is null) return;
+        try
+        {
+            if (completed is not null) batch.Completed -= completed;
+            batch.Dispose();
+        }
+        catch { }
     }
 
     protected override void OnSettleImmediate()
     {
-        _angle = 0f;
+        _turnGen++;
+        CancelTurnBatch();
+        _baseDegrees = 0f;
         ResetMotionVisual(_rotorVisual);
     }
 }
@@ -202,9 +307,11 @@ public sealed class SemanticFlipHorizontalIcon : SemanticIconBase
     protected override void OnHostHoverChanged(bool hovered)
     {
         if (!ShouldAnimateSemantic) { OnSettleImmediate(); return; }
-        var gen = Controller.AdvanceGeneration(SemanticMotionPhase.Anticipation, 190);
-        AnimateVisualScale(_wingsVisual, hovered ? new Vector3(1.07f, 1.0f, 1f) : Vector3.One, 190, MotionProfile.EnterCurve);
-        ScheduleSettlementMark(gen, 190);
+        var duration = hovered ? MotionProfile.SemanticHoverInDuration : MotionProfile.SemanticHoverOutDuration;
+        var curve = hovered ? MotionProfile.EnterCurve : MotionProfile.NaturalExitCurve;
+        var gen = Controller.AdvanceGeneration(hovered ? SemanticMotionPhase.Anticipation : SemanticMotionPhase.Settlement, duration);
+        AnimateVisualScale(_wingsVisual, hovered ? new Vector3(1.07f, 1.0f, 1f) : Vector3.One, duration, curve);
+        ScheduleSettlementMark(gen, duration);
     }
 
     protected override void OnSettleImmediate() => ResetMotionVisual(_wingsVisual);
@@ -241,41 +348,112 @@ public sealed class SemanticCheckerboardIcon : SemanticIconBase
     protected override void OnHostHoverChanged(bool hovered)
     {
         if (!ShouldAnimateSemantic) { OnSettleImmediate(); return; }
-        var gen = Controller.AdvanceGeneration(SemanticMotionPhase.Anticipation, 190);
-        AnimateVisualOpacity(_tilesVisual, hovered ? 0.8f : 1f, 190, MotionProfile.EnterCurve);
-        ScheduleSettlementMark(gen, 190);
+        var duration = hovered ? MotionProfile.SemanticHoverInDuration : MotionProfile.SemanticHoverOutDuration;
+        var curve = hovered ? MotionProfile.EnterCurve : MotionProfile.NaturalExitCurve;
+        var gen = Controller.AdvanceGeneration(hovered ? SemanticMotionPhase.Anticipation : SemanticMotionPhase.Settlement, duration);
+        AnimateVisualOpacity(_tilesVisual, hovered ? 0.8f : 1f, duration, curve);
+        ScheduleSettlementMark(gen, duration);
     }
 
     protected override void OnSettleImmediate() => ResetMotionVisual(_tilesVisual);
 }
 
 /// <summary>
-/// 协同边栏折叠/展开图标：矩形容器配右侧分隔线。
+/// 协同边栏折叠/展开图标：矩形容器配右侧分隔线，支持 IsOpen 状态驱动分隔线收放编码。
 /// </summary>
 public sealed class SemanticSidebarIcon : SemanticIconBase
 {
+    public static readonly DependencyProperty IsOpenProperty = DependencyProperty.Register(
+        nameof(IsOpen),
+        typeof(bool),
+        typeof(SemanticSidebarIcon),
+        new PropertyMetadata(true, OnIsOpenChanged));
+
+    public bool IsOpen
+    {
+        get => (bool)GetValue(IsOpenProperty);
+        set => SetValue(IsOpenProperty, value);
+    }
+
     private readonly Visual _dividerVisual;
+    private readonly Visual _linesVisual;
 
     public SemanticSidebarIcon()
     {
         var frame = CreateStrokePath(MakeRoundedRectGeometry(2.0, 3.0, 12.0, 10.0, 1.7));
-        var divider = CreateStrokePath(MakeGeometry(
-            MakeLine(10.1, 3.1, 10.1, 12.9),
-            MakeLine(11.2, 6.0, 12.5, 6.0),
-            MakeLine(11.2, 8.2, 12.5, 8.2)), strokeThickness: 0.95);
+        var divider = CreateStrokePath(MakeGeometry(MakeLine(10.1, 3.1, 10.1, 12.9)), strokeThickness: 0.95);
+        var lines = CreateStrokePath(MakeGeometry(
+            MakeLine(11.3, 6.0, 12.5, 6.0),
+            MakeLine(11.3, 8.2, 12.5, 8.2)), strokeThickness: 0.95);
 
         IconCanvas.Children.Add(frame);
         IconCanvas.Children.Add(divider);
-        _dividerVisual = PrepareMotionVisual(divider, 10.5, 8.0);
+        IconCanvas.Children.Add(lines);
+        _dividerVisual = PrepareMotionVisual(divider, 10.1, 8.0);
+        _linesVisual = PrepareMotionVisual(lines, 11.9, 7.1);
+        ApplyOpenState(animated: false);
+    }
+
+    private static void OnIsOpenChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
+    {
+        if (d is SemanticSidebarIcon icon && e.OldValue is bool oldVal && e.NewValue is bool newVal && oldVal != newVal)
+        {
+            icon.ApplyOpenState(animated: true);
+        }
+    }
+
+    private void ApplyOpenState(bool animated)
+    {
+        var open = IsOpen;
+        var hovered = IsHostHovered;
+        var divX = open ? (hovered ? -0.45f : 0f) : (hovered ? 1.85f : 2.35f);
+        var divOpacity = open ? 1f : 0.62f;
+        var linesOpacity = open ? 1f : 0f;
+        var linesScale = open ? Vector3.One : new Vector3(0.35f, 1f, 1f);
+        var linesShift = open ? new Vector3(hovered ? -0.35f : 0f, 0f, 0f) : new Vector3(1.5f, 0f, 0f);
+
+        if (!animated || !ShouldAnimateSemantic)
+        {
+            _dividerVisual.StopAnimation("Translation");
+            _dividerVisual.StopAnimation("Opacity");
+            _dividerVisual.Properties.InsertVector3("Translation", new Vector3(divX, 0f, 0f));
+            _dividerVisual.Opacity = divOpacity;
+
+            _linesVisual.StopAnimation("Opacity");
+            _linesVisual.StopAnimation("Scale");
+            _linesVisual.StopAnimation("Translation");
+            _linesVisual.Opacity = linesOpacity;
+            _linesVisual.Scale = linesScale;
+            _linesVisual.Properties.InsertVector3("Translation", linesShift);
+            return;
+        }
+
+        var duration = open ? Motion.ScaledDuration(200) : Motion.ScaledDuration(150);
+        var curve = open ? MotionProfile.EnterCurve : MotionProfile.FadeOutCurve;
+        var gen = Controller.AdvanceGeneration(SemanticMotionPhase.Action, duration);
+        AnimateVisualTranslation(_dividerVisual, new Vector3(divX, 0f, 0f), duration, curve);
+        AnimateVisualOpacity(_dividerVisual, divOpacity, duration, curve);
+        AnimateVisualOpacity(_linesVisual, linesOpacity, open ? duration : Math.Max(90, duration - 30), curve);
+        AnimateVisualScale(_linesVisual, linesScale, duration, curve);
+        AnimateVisualTranslation(_linesVisual, linesShift, duration, curve);
+        ScheduleSettlementMark(gen, duration);
     }
 
     protected override void OnHostHoverChanged(bool hovered)
     {
         if (!ShouldAnimateSemantic) { OnSettleImmediate(); return; }
-        var gen = Controller.AdvanceGeneration(SemanticMotionPhase.Anticipation, 190);
-        AnimateVisualTranslation(_dividerVisual, hovered ? new Vector3(-0.45f, 0f, 0f) : Vector3.Zero, 190, MotionProfile.EnterCurve);
-        ScheduleSettlementMark(gen, 190);
+        var duration = hovered ? MotionProfile.SemanticHoverInDuration : MotionProfile.SemanticHoverOutDuration;
+        var curve = hovered ? MotionProfile.EnterCurve : MotionProfile.NaturalExitCurve;
+        var gen = Controller.AdvanceGeneration(hovered ? SemanticMotionPhase.Anticipation : SemanticMotionPhase.Settlement, duration);
+        var open = IsOpen;
+        var divX = open ? (hovered ? -0.45f : 0f) : (hovered ? 1.85f : 2.35f);
+        AnimateVisualTranslation(_dividerVisual, new Vector3(divX, 0f, 0f), duration, curve);
+        if (open)
+        {
+            AnimateVisualTranslation(_linesVisual, hovered ? new Vector3(-0.35f, 0f, 0f) : Vector3.Zero, duration, curve);
+        }
+        ScheduleSettlementMark(gen, duration);
     }
 
-    protected override void OnSettleImmediate() => ResetMotionVisual(_dividerVisual);
+    protected override void OnSettleImmediate() => ApplyOpenState(animated: false);
 }

@@ -1,3 +1,4 @@
+using OmniDownloader.WinUI.Core.Models;
 using OmniDownloader.WinUI.Core.Services;
 using Xunit;
 
@@ -55,6 +56,27 @@ public sealed class BackdropTransitionPolicyTests
         Assert.False(BackdropTransitionPolicy.ShouldAnimate(true, false, false, true, false, false, true, false));
         Assert.False(BackdropTransitionPolicy.ShouldAnimate(true, false, false, true, false, true, false, false));
         Assert.False(BackdropTransitionPolicy.ShouldAnimate(true, false, false, true, false, true, true, true));
+    }
+
+    [Fact]
+    public void FrostedGlassPairOnlyMatchesAcrylicAndFrostedGlassBothDirections()
+    {
+        Assert.True(BackdropTransitionPolicy.IsFrostedGlassPair(
+            EffectiveBackdropKind.Acrylic, EffectiveBackdropKind.FrostedGlass));
+        Assert.True(BackdropTransitionPolicy.IsFrostedGlassPair(
+            EffectiveBackdropKind.FrostedGlass, EffectiveBackdropKind.Acrylic));
+
+        Assert.False(BackdropTransitionPolicy.IsFrostedGlassPair(null, EffectiveBackdropKind.FrostedGlass));
+        Assert.False(BackdropTransitionPolicy.IsFrostedGlassPair(
+            EffectiveBackdropKind.Acrylic, EffectiveBackdropKind.Acrylic));
+        Assert.False(BackdropTransitionPolicy.IsFrostedGlassPair(
+            EffectiveBackdropKind.FrostedGlass, EffectiveBackdropKind.FrostedGlass));
+        Assert.False(BackdropTransitionPolicy.IsFrostedGlassPair(
+            EffectiveBackdropKind.Acrylic, EffectiveBackdropKind.Aero));
+        Assert.False(BackdropTransitionPolicy.IsFrostedGlassPair(
+            EffectiveBackdropKind.FrostedGlass, EffectiveBackdropKind.Solid));
+        Assert.False(BackdropTransitionPolicy.IsFrostedGlassPair(
+            EffectiveBackdropKind.Aero, EffectiveBackdropKind.FrostedGlass));
     }
 
     [Fact]

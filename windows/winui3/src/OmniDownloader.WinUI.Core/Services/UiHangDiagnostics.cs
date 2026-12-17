@@ -68,6 +68,12 @@ public static class UiHangPolicy
     /// <summary>常规判定阈值：连续 4.5 秒没有 UI 心跳即视为卡死。</summary>
     public const int NormalThresholdMs = 4500;
 
+    /// <summary>CoreMessaging 消息队列唤醒阈值：Win32 消息泵仍存活时，超过该静默时长即触发调度自愈。</summary>
+    public const int DispatcherNudgeThresholdMs = 750;
+
+    /// <summary>连续两次调度自愈之间的最小冷却时长。</summary>
+    public const int DispatcherNudgeCooldownMs = 600;
+
     /// <summary>模态交互（拖动/缩放窗口、原生文件选择器）期间放宽到 15 秒，避免停顿误报。</summary>
     public const int ModalThresholdMs = 15000;
 
@@ -85,6 +91,22 @@ public static class UiHangPolicy
 
     public static bool ShouldCapture(long silentMs, bool modalInteraction) =>
         silentMs >= ResolveThresholdMs(modalInteraction);
+
+    /// <summary>
+    /// 判断是否应尝试唤醒假死的 CoreMessaging 调度队列：
+    /// 仅在非模态交互、Win32 窗口消息循环仍响应、静默达到阈值且超出冷却期时允许执行。
+    /// </summary>
+    public static bool ShouldAttemptDispatcherNudge(
+        long silentMs,
+        bool modalInteraction,
+        bool win32MessageLoopAlive,
+        long lastNudgeAgeMs)
+    {
+        if (modalInteraction || !win32MessageLoopAlive) return false;
+        if (silentMs < DispatcherNudgeThresholdMs) return false;
+        if (lastNudgeAgeMs < 0) return true;
+        return lastNudgeAgeMs >= DispatcherNudgeCooldownMs;
+    }
 
     /// <summary>限流：未超出份数上限，且距上次落盘已超过冷却时间（首次落盘 <paramref name="lastDumpTickMs"/> 传 -1）。</summary>
     public static bool CanWriteDump(long nowTickMs, long lastDumpTickMs, int dumpsWritten)

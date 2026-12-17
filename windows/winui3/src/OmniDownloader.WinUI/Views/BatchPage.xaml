@@ -201,7 +201,7 @@
                         </Button>
                     </Grid>
 
-                    <ItemsRepeater x:Name="BatchJobsRepeater" ItemsSource="{x:Bind Vm.Jobs, Mode=OneWay}" locui:Motion.ItemsMotion="True">
+                    <ItemsRepeater x:Name="BatchJobsRepeater" ItemsSource="{x:Bind Vm.Jobs, Mode=OneWay}" locui:Motion.ItemsMotion="True" ElementPrepared="BatchJobsRepeater_ElementPrepared">
                         <ItemsRepeater.Layout>
                             <StackLayout Spacing="8" />
                         </ItemsRepeater.Layout>
@@ -244,7 +244,7 @@
                                                 Click="CopyBatchLinksBtn_Click">
                                                 <locui:SemanticCopyIcon IconSize="15" />
                                             </Button>
-                                            <Border Grid.Column="3" Style="{StaticResource OmniTagBorderStyle}" VerticalAlignment="Center">
+                                            <Border Grid.Column="3" Tag="BatchStatusBadge" Style="{StaticResource OmniTagBorderStyle}" VerticalAlignment="Center">
                                                 <TextBlock Text="{x:Bind StatusBadge, Mode=OneWay}" Style="{StaticResource CaptionTextBlockStyle}" />
                                             </Border>
                                         </Grid>
@@ -252,7 +252,8 @@
                                         <ProgressBar
                                             Value="{x:Bind ProgressPercent}"
                                             Maximum="100"
-                                            Visibility="{x:Bind IsRunning, Converter={StaticResource BoolToVis}}" />
+                                            Visibility="Collapsed"
+                                            locui:Motion.Expanded="{x:Bind IsRunning, Mode=OneWay}" />
 
                                         <controls:WrapPanel HorizontalSpacing="10" VerticalSpacing="6" VerticalAlignment="Center">
                                             <HyperlinkButton
