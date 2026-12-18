@@ -93,10 +93,14 @@ public sealed partial class NativeImageGalleryView : UserControl, IDisposable, I
     private Windows.Foundation.Point _offset;
     private ImageDecodePipeline? _decodingPipeline;
     private CancellationTokenSource? _load;
-    private int _index, _generation, _pendingPictureRevealGen, _pendingPageDirection;
+    private int _index, _generation, _pendingPictureRevealGen, _pendingPageDirection, _pendingOverlayFadeGen;
+    private Microsoft.UI.Dispatching.DispatcherQueueTimer? _overlayFadeFallbackTimer;
     private int _currentImgWidth, _currentImgHeight;
     private int _sidebarAnimGen, _filmstripAnimGen, _modeSwapGen, _tabSwapGen, _hudToastGen, _backdropFadeGen;
     private long _preferAnimatedFitUntilTick;
+    private long _lastPageTick;
+    private bool _rapidPaging, _showingPagePreview;
+    private int _selectedThumbIndex;
     private float _measuredFilmstripHeight = 70f;
     private float _lastAppliedGalleryStageOffsetY;
     private int _rotationDegrees;
@@ -157,7 +161,7 @@ public sealed partial class NativeImageGalleryView : UserControl, IDisposable, I
     ];
     public CornerRadius HeroTargetCornerRadius => new(0);
     public Stretch HeroImageStretch => Stretch.UniformToFill;
-    public FrameworkElement? TransitionHeroRealElement => GalleryHeroStage;
+    public FrameworkElement? TransitionHeroRealElement => GalleryFlightLayer;
     // 画布舞台 Grid 含边距与滚动视口内衬，退场时交由独立 MorphHeroImage 贴合 Picture 实测边界平滑收缩
     public bool CanTakeOverHeroOnExit => false;
 
@@ -165,7 +169,7 @@ public sealed partial class NativeImageGalleryView : UserControl, IDisposable, I
     {
         try
         {
-            var gv = ElementCompositionPreview.GetElementVisual(GalleryHeroStage);
+            var gv = ElementCompositionPreview.GetElementVisual(GalleryFlightLayer);
             gv.StopAnimation("Opacity");
             gv.Opacity = exitMode ? 0f : 1f;
         }
@@ -291,7 +295,7 @@ public sealed partial class NativeImageGalleryView : UserControl, IDisposable, I
         _services = services;
         _title = title;
         _entries = entries;
-        _index = Math.Clamp(index, 0, Math.Max(0, entries.Count - 1));
+        _selectedThumbIndex = _index = Math.Clamp(index, 0, Math.Max(0, entries.Count - 1));
         _owner = owner;
         _close = close ?? services.CloseWorkspace;
 
@@ -407,11 +411,68 @@ public sealed partial class NativeImageGalleryView : UserControl, IDisposable, I
         PrepareHeroElementForTakeover(exitMode: false);
         // 首段入场交由外层 MorphHeroHost 承载；仅当交接阈值前主图仍未落位时再显示中心占位图
         TransitionCenterImage.Visibility = Visibility.Collapsed;
+        ResetTransitionCenterImageGeometry();
+    }
+
+    private void ResetTransitionCenterImageGeometry()
+    {
+        try
+        {
+            TransitionCenterImage.HorizontalAlignment = HorizontalAlignment.Stretch;
+            TransitionCenterImage.VerticalAlignment = VerticalAlignment.Stretch;
+            TransitionCenterImage.Width = double.NaN;
+            TransitionCenterImage.Height = double.NaN;
+            TransitionCenterImage.Margin = new Thickness(10);
+            TransitionCenterImage.Clip = null;
+        }
+        catch { }
+    }
+
+    private void PositionTransitionCenterImageOverPicture()
+    {
+        try
+        {
+            if (Picture.Source is null || Picture.ActualWidth < 1 || Picture.ActualHeight < 1 ||
+                GalleryHeroStage.ActualWidth < 1 || GalleryHeroStage.ActualHeight < 1)
+                return;
+            var bounds = Picture.TransformToVisual(GalleryHeroStage)
+                .TransformBounds(new Windows.Foundation.Rect(0, 0, Picture.ActualWidth, Picture.ActualHeight));
+            if (double.IsNaN(bounds.X) || double.IsNaN(bounds.Y) ||
+                !(bounds.Width > 0.5) || !(bounds.Height > 0.5))
+                return;
+            TransitionCenterImage.HorizontalAlignment = HorizontalAlignment.Left;
+            TransitionCenterImage.VerticalAlignment = VerticalAlignment.Top;
+            TransitionCenterImage.Width = bounds.Width;
+            TransitionCenterImage.Height = bounds.Height;
+            TransitionCenterImage.Margin = new Thickness(bounds.X, bounds.Y, 0, 0);
+            if (Scroller.ActualWidth > 1 && Scroller.ActualHeight > 1)
+            {
+                var vp = Scroller.TransformToVisual(GalleryHeroStage)
+                    .TransformBounds(new Windows.Foundation.Rect(0, 0, Scroller.ActualWidth, Scroller.ActualHeight));
+                var left = Math.Max(bounds.X, vp.X);
+                var top = Math.Max(bounds.Y, vp.Y);
+                var right = Math.Min(bounds.X + bounds.Width, vp.X + vp.Width);
+                var bottom = Math.Min(bounds.Y + bounds.Height, vp.Y + vp.Height);
+                if (right > left + 0.5 && bottom > top + 0.5)
+                {
+                    TransitionCenterImage.Clip = new RectangleGeometry
+                    {
+                        Rect = new Windows.Foundation.Rect(left - bounds.X, top - bounds.Y, right - left, bottom - top)
+                    };
+                }
+            }
+        }
+        catch { }
     }
 
     private void FadeOutTransitionCenterImage()
     {
         if (TransitionCenterImage.Visibility != Visibility.Visible) return;
+        if (!Motion.Enabled || Motion.QualityLevel == MotionQualityLevel.Off)
+        {
+            ClearPreviousPicture();
+            return;
+        }
         try
         {
             var tv = ElementCompositionPreview.GetElementVisual(TransitionCenterImage);
@@ -422,20 +483,56 @@ public sealed partial class NativeImageGalleryView : UserControl, IDisposable, I
             fadeOut.InsertExpressionKeyFrame(0f, "this.StartingValue");
             using var ease = Motion.CreateBezierEase(compositor, MotionProfile.PageHandoverEnterCurve);
             fadeOut.InsertKeyFrame(1f, 0f, ease);
-            fadeOut.Duration = TimeSpan.FromMilliseconds(Motion.QualityLevel == MotionQualityLevel.Light ? 110 : 160);
+            fadeOut.Duration = TimeSpan.FromMilliseconds(gen > 1 ? 70 :
+                Motion.QualityLevel == MotionQualityLevel.Light ? 110 : 160);
             fadeOut.StopBehavior = AnimationStopBehavior.SetToFinalValue;
             tv.StartAnimation("Opacity", fadeOut);
             batch.Completed += (_, _) =>
             {
                 batch.Dispose();
-                if (_disposed || gen != _generation || Picture.Source is null || _pendingPictureRevealGen != 0) return;
-                TransitionCenterImage.Visibility = Visibility.Collapsed;
-                TransitionCenterImage.Source = null;
+                if (_disposed || _transitionClosing || gen != _generation || Picture.Source is null || _pendingPictureRevealGen != 0) return;
+                ClearPreviousPicture();
             };
             batch.End();
             _transitionChromeRevealed = false;
         }
-        catch { TransitionCenterImage.Visibility = Visibility.Collapsed; }
+        catch
+        {
+            ClearPreviousPicture();
+        }
+    }
+
+    private void ShowPageOverlay(ImageSource source, bool preview)
+    {
+        _showingPagePreview = preview;
+        if (preview) StatusText.Text = "";
+        TransitionCenterImage.Source = source;
+        ResetTransitionCenterImageGeometry();
+        if (!preview) PositionTransitionCenterImageOverPicture();
+        else
+        {
+            // 透明预览下不能透出上一张图片。
+            var picture = ElementCompositionPreview.GetElementVisual(Picture);
+            picture.StopAnimation("Opacity");
+            picture.Opacity = 0f;
+            if (_entries.Count > 1 && !_isSidebarOpen && !_isGridMode)
+            {
+                var margin = 10 + GetFilmstripClearanceHeight() * 0.5;
+                TransitionCenterImage.Margin = new Thickness(10, margin, 10, margin);
+            }
+        }
+        var overlay = ElementCompositionPreview.GetElementVisual(TransitionCenterImage);
+        overlay.StopAnimation("Opacity");
+        overlay.Opacity = 1f;
+        TransitionCenterImage.Visibility = Visibility.Visible;
+    }
+
+    private void ClearPreviousPicture()
+    {
+        _showingPagePreview = false;
+        TransitionCenterImage.Visibility = Visibility.Collapsed;
+        TransitionCenterImage.Source = null;
+        ResetTransitionCenterImageGeometry();
     }
 
     public void OnEnterPlaybackThresholdReached()
@@ -450,6 +547,7 @@ public sealed partial class NativeImageGalleryView : UserControl, IDisposable, I
         }
         else if (_transitionHeroFallbackSource is not null)
         {
+            ResetTransitionCenterImageGeometry();
             TransitionCenterImage.Source = _transitionHeroFallbackSource;
             try { ElementCompositionPreview.GetElementVisual(TransitionCenterImage).Opacity = 1f; } catch { }
             TransitionCenterImage.Visibility = Visibility.Visible;
@@ -481,12 +579,14 @@ public sealed partial class NativeImageGalleryView : UserControl, IDisposable, I
         _hudToastGen++;
         _backdropFadeGen++;
         _hudToastTimer?.Stop();
+        _overlayFadeFallbackTimer?.Stop();
+        _pendingOverlayFadeGen = 0;
         _dragStart = null;
         try { PictureStage?.ReleasePointerCaptures(); } catch { }
         ForceStopRenderLoop();
         HeaderToolbar.IsHitTestVisible = false;
         WorkspaceBodyGrid.IsHitTestVisible = false;
-        TransitionCenterImage.Visibility = Visibility.Collapsed;
+        // 新图可能仍在等待布局。保留当前可见的衬图，随整个实景层一起退场。
         LeftEdge.Visibility = Visibility.Collapsed;
         RightEdge.Visibility = Visibility.Collapsed;
         _edgeLeftShown = _edgeRightShown = false;
@@ -494,7 +594,9 @@ public sealed partial class NativeImageGalleryView : UserControl, IDisposable, I
         CollapsedMetaBadge.Visibility = Visibility.Collapsed;
         _collapsedMetaShown = false;
         StatusText.Visibility = Visibility.Collapsed;
-        PrepareHeroElementForTakeover(exitMode: true);
+        // Keep the actual picture visible until the coordinator crossfades the
+        // return cover. Hiding it here creates a blank frame at the start of exit.
+        _load?.Cancel();
     }
 
     public void SetTransitionCoverPoster(ImageSource? source)
@@ -599,51 +701,65 @@ public sealed partial class NativeImageGalleryView : UserControl, IDisposable, I
 
     private async Task LoadCurrentAsync()
     {
-        if (_disposed || _entries.Count == 0) return;
+        if (_disposed || _transitionClosing || _entries.Count == 0) return;
+        var gen = ++_generation;
+        var now = Environment.TickCount64;
+        var wasPending = _pendingPictureRevealGen != 0;
+        _rapidPaging = gen > 1 && (wasPending || now - _lastPageTick < 300);
+        _lastPageTick = now;
+        _pendingPictureRevealGen = 0;
         _load?.Cancel();
         _load?.Dispose();
         _decodingPipeline?.Dispose();
         _decodingPipeline = null;
 
-        if (_generation == 0 && _inTransition)
+        if (gen == 1 && _inTransition)
         {
             // 保持过渡预览图平滑承接
         }
-        else if (_generation == 0)
+        else if (gen == 1)
         {
             TransitionCenterImage.Visibility = Visibility.Collapsed;
             TransitionCenterImage.Source = null;
             _transitionHeroFallbackSource = null;
         }
 
+        _pendingOverlayFadeGen = 0;
+        _overlayFadeFallbackTimer?.Stop();
         var cts = _load = new CancellationTokenSource();
-        var gen = ++_generation;
         var direction = _pendingPageDirection;
         _pendingPageDirection = 0;
         var token = cts.Token;
         var entry = _entries[_index];
         var currentIndex = _index;
 
-        // 切图阶段保留旧画面作为平滑交叉溶解衬底，避免整块画布突然黑闪
-        if (!_inTransition && Picture.Source is { } outgoing && (_rotationDegrees % 360) == 0 && !_mirrored)
+        CachedDecodedPage? cachedHit;
+        lock (_prefetchLock) _decodedPageCache.TryGetValue(currentIndex, out cachedHit);
+        // 已适配的同尺寸缓存页可以直接交换图源，无需重排、二次缩放或等待旧图淡出。
+        var direct = cachedHit is not null && !wasPending && !_inTransition && _fit &&
+            _rotationDegrees == 0 && !_mirrored && Picture.Source is not null &&
+            cachedHit.Width == _currentImgWidth && cachedHit.Height == _currentImgHeight &&
+            Picture.ActualWidth == cachedHit.Width && Picture.ActualHeight == cachedHit.Height &&
+            Math.Abs(Scroller.ZoomFactor - _lastFitZoomFactor) < 0.0035f;
+        if (direct)
         {
-            TransitionCenterImage.Source = outgoing;
-            try
-            {
-                var tv = ElementCompositionPreview.GetElementVisual(TransitionCenterImage);
-                tv.StopAnimation("Opacity");
-                tv.Opacity = 1f;
-            }
-            catch { }
-            TransitionCenterImage.Visibility = Visibility.Visible;
+            if (TransitionCenterImage.Visibility == Visibility.Visible) ClearPreviousPicture();
+        }
+        else if (!wasPending && !_showingPagePreview && !_inTransition &&
+                 Picture.Source is { } outgoing && (_rotationDegrees % 360) == 0 && !_mirrored)
+        {
+            ShowPageOverlay(outgoing, preview: false);
         }
 
         StopPanInertia();
-        _bytes = null;
-        GalleryCopy.IsEnabled = false;
-        InfoMetadataRowsHost.Children.Clear();
-        SidebarSummaryText.Text = "";
-        UpdateCollapsedMetaBadge(animate: true);
+        if (cachedHit is null)
+        {
+            _bytes = null;
+            GalleryCopy.IsEnabled = false;
+            SidebarSummaryText.Text = "";
+            UpdateCollapsedMetaBadge(animate: false);
+        }
+        if (InfoMetadataRowsHost.Children.Count > 0) InfoMetadataRowsHost.Children.Clear();
         TitleText.Text = string.IsNullOrWhiteSpace(entry.Title)
             ? Path.GetFileName(string.IsNullOrEmpty(entry.LocalFilePath) ? entry.ZipEntryName : entry.LocalFilePath)
             : entry.Title;
@@ -655,12 +771,6 @@ public sealed partial class NativeImageGalleryView : UserControl, IDisposable, I
         StatusText.Text = "";
         UpdateSelectionStates();
 
-        // 若已预解码命中缓存，实现亚毫秒级瞬切并触发丝滑方向淡入与交叉溶解
-        CachedDecodedPage? cachedHit = null;
-        lock (_prefetchLock)
-        {
-            _decodedPageCache.TryGetValue(currentIndex, out cachedHit);
-        }
         if (cachedHit is not null)
         {
             ApplyDecodedPageResult(
@@ -672,14 +782,14 @@ public sealed partial class NativeImageGalleryView : UserControl, IDisposable, I
                 cachedHit.Bytes,
                 currentIndex,
                 gen,
-                direction);
-            PreloadAdjacentDecodedPages(currentIndex);
+                direct);
+            PreloadAdjacentDecodedPages(currentIndex, direction);
             return;
         }
 
         var decoder = _decodingPipeline = new ImageDecodePipeline(DispatcherQueue);
 
-        // 若没有过渡图/上一张图承接且异步加载超过 180ms，才淡入提示正在加载，避免预览期间文字压在图片中心
+        // 优先呈现当前页预览，无可用预览且等待超过 180ms 时显示加载提示。
         _ = ShowDelayedLoadingHintAsync(gen, token);
 
         try
@@ -724,7 +834,7 @@ public sealed partial class NativeImageGalleryView : UserControl, IDisposable, I
             }
 
             var source = await decoder.DecodeAsync(bytes, name, cancellationToken: token);
-            if (_disposed || gen != _generation)
+            if (_disposed || _transitionClosing || gen != _generation || currentIndex != _index)
             {
                 decoder.Dispose();
                 return;
@@ -742,8 +852,8 @@ public sealed partial class NativeImageGalleryView : UserControl, IDisposable, I
                 StoreDecodedPageCache(currentIndex, new CachedDecodedPage(source, w, h, alpha, fmt, bytes));
             }
 
-            ApplyDecodedPageResult(source, w, h, alpha, fmt, bytes, currentIndex, gen, direction);
-            PreloadAdjacentDecodedPages(currentIndex);
+            ApplyDecodedPageResult(source, w, h, alpha, fmt, bytes, currentIndex, gen, direct: false);
+            PreloadAdjacentDecodedPages(currentIndex, direction);
         }
         catch (OperationCanceledException)
         {
@@ -754,13 +864,13 @@ public sealed partial class NativeImageGalleryView : UserControl, IDisposable, I
         {
             if (ReferenceEquals(_decodingPipeline, decoder)) _decodingPipeline = null;
             decoder.Dispose();
-            if (!_disposed && gen == _generation)
-            {
-                _pendingPictureRevealGen = 0;
-                Picture.Source = null;
-                TransitionCenterImage.Visibility = Visibility.Collapsed;
-                StatusText.Text = _services.Loc.TranslateBackendText(ex.Message);
-            }
+            if (_disposed || _transitionClosing || gen != _generation || currentIndex != _index) return;
+            _pendingPictureRevealGen = 0;
+            _pendingOverlayFadeGen = 0;
+            _overlayFadeFallbackTimer?.Stop();
+            Picture.Source = null;
+            ClearPreviousPicture();
+            StatusText.Text = _services.Loc.TranslateBackendText(ex.Message);
             AppServices.WriteCrashLog("Gallery.Decode", ex);
         }
     }
@@ -774,83 +884,102 @@ public sealed partial class NativeImageGalleryView : UserControl, IDisposable, I
         byte[] bytes,
         int currentIndex,
         int gen,
-        int direction)
+        bool direct)
     {
+        if (_disposed || _transitionClosing || gen != _generation || currentIndex != _index) return;
         _currentImgWidth = width;
         _currentImgHeight = height;
-        _transparent = hasAlpha;
-        Checkerboard.Invalidate();
-
-        _rotationDegrees = 0;
-        _mirrored = false;
-        _suppressMirrorEvent = true;
-        MirrorBtn.IsChecked = false;
-        MenuToggleMirror.IsChecked = false;
-        _suppressMirrorEvent = false;
-
-        // 先锁定 Picture 透明状态直到 Fit 与布局完成，杜绝设置 Source 后 100% 原始尺寸一帧左上角闪跳
-        try
+        if (_transparent != hasAlpha)
         {
-            ElementCompositionPreview.SetIsTranslationEnabled(Picture, true);
-            var pv = ElementCompositionPreview.GetElementVisual(Picture);
-            pv.StopAnimation("Opacity");
-            pv.StopAnimation("Translation");
-            pv.Opacity = 0f;
-            pv.Properties.InsertVector3("Translation",
-                direction != 0 && !_inTransition ? new Vector3(direction * 18f, 0f, 0f) : Vector3.Zero);
+            _transparent = hasAlpha;
+            Checkerboard.Invalidate();
         }
-        catch { }
 
-        Picture.Source = source;
-        Picture.Width = width;
-        Picture.Height = height;
-        _transitionHeroFallbackSource = source;
-        ApplyImageTransformGeometry();
+        if (direct)
+        {
+            Picture.Source = source;
+            _transitionHeroFallbackSource = source;
+            var visual = ElementCompositionPreview.GetElementVisual(Picture);
+            visual.StopAnimation("Opacity");
+            visual.Opacity = 1f;
+        }
+        else
+        {
+            _rotationDegrees = 0;
+            _mirrored = false;
+            _suppressMirrorEvent = true;
+            MirrorBtn.IsChecked = false;
+            MenuToggleMirror.IsChecked = false;
+            _suppressMirrorEvent = false;
+
+            // 先锁定 Picture 透明状态直到 Fit 与布局完成，杜绝设置 Source 后 100% 原始尺寸一帧左上角闪跳
+            try
+            {
+                ElementCompositionPreview.SetIsTranslationEnabled(Picture, true);
+                var pv = ElementCompositionPreview.GetElementVisual(Picture);
+                pv.StopAnimation("Opacity");
+                pv.StopAnimation("Translation");
+                pv.Opacity = 0f;
+                pv.Properties.InsertVector3("Translation", Vector3.Zero);
+            }
+            catch { }
+
+            if (source is null) ClearPreviousPicture();
+            Picture.Source = source;
+            Picture.Width = width;
+            Picture.Height = height;
+            _transitionHeroFallbackSource = source;
+            ApplyImageTransformGeometry();
+        }
 
         _bytes = bytes;
         _format = format;
         GalleryCopy.IsEnabled = source is not null;
         UpdateDetails();
         StatusText.Text = source is null ? _services.Loc.T("图片加载失败") : "";
+        if (direct) return;
         _fit = true;
         _pendingPictureRevealGen = source is not null ? gen : 0;
 
-        if (IsLoaded && Scroller.ActualWidth > 1 && Scroller.ActualHeight > 1)
+        if (!IsLoaded || Scroller.ActualWidth <= 1 || Scroller.ActualHeight <= 1 || source is null) return;
+        // 一次输入突发内只为最后一张异尺寸图强制布局。之前的回调不能改写当前缩放。
+        void FitPage()
         {
+            if (_disposed || _transitionClosing || gen != _generation || _pendingPictureRevealGen != gen) return;
+            try { Scroller.UpdateLayout(); } catch { }
+            if (gen != _generation || _disposed || _transitionClosing) return;
             Fit(animate: false);
-            DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Normal, () => RevealFittedPicture(gen));
+            DispatcherQueue.TryEnqueue(() => RevealFittedPicture(gen));
         }
-
-        PreloadAdjacentEntryBytes(currentIndex);
+        if (!_rapidPaging || !DispatcherQueue.TryEnqueue(FitPage)) FitPage();
     }
 
     private void RevealFittedPicture(int expectedGen)
     {
-        if (_disposed || expectedGen != _generation || expectedGen != _pendingPictureRevealGen || Picture.Source is null) return;
+        if (_disposed || _transitionClosing || expectedGen != _generation || expectedGen != _pendingPictureRevealGen || Picture.Source is null) return;
         if (Scroller.ActualWidth <= 1 || Scroller.ActualHeight <= 1) return;
         _pendingPictureRevealGen = 0;
-        if (_fit) Fit(animate: false);
+        var crossDissolveWithOverlay = !_inTransition &&
+            TransitionCenterImage.Visibility == Visibility.Visible && TransitionCenterImage.Source is not null;
         try
         {
             ElementCompositionPreview.SetIsTranslationEnabled(Picture, true);
             var pv = ElementCompositionPreview.GetElementVisual(Picture);
-            if (_inTransition)
+            pv.StopAnimation("Translation");
+            pv.Properties.InsertVector3("Translation", Vector3.Zero);
+            if (_inTransition || _rapidPaging || crossDissolveWithOverlay)
             {
-                // 打开入场过渡期由外部 WorkspaceMorphCoordinator 统一控制 GalleryHeroStage 交叉淡入，内部主图即刻满透以避免二次叠暗闪烁
+                // 入场过渡由外部协调器控制；切图交叉溶解时旧画面衬底仍覆盖在最上层，新图直接满透定位等待衬底淡出，杜绝位移重影与边缘抖动
                 pv.StopAnimation("Opacity");
-                pv.StopAnimation("Translation");
-                pv.Properties.InsertVector3("Translation", Vector3.Zero);
                 pv.Opacity = 1f;
             }
             else if (Motion.Enabled && Motion.QualityLevel != MotionQualityLevel.Off)
             {
                 var dur = Motion.QualityLevel == MotionQualityLevel.Light ? 155 : 220;
                 CompositionVectorHelper.AnimateScalar(pv, "Opacity", 1f, dur, MotionProfile.EnterCurve);
-                CompositionVectorHelper.AnimateVector3(pv, "Translation", Vector3.Zero, dur, MotionProfile.EnterCurve);
             }
             else
             {
-                pv.Properties.InsertVector3("Translation", Vector3.Zero);
                 pv.Opacity = 1f;
             }
         }
@@ -861,6 +990,12 @@ public sealed partial class NativeImageGalleryView : UserControl, IDisposable, I
             {
                 TransitionCenterImage.Visibility = Visibility.Collapsed;
                 TransitionCenterImage.Source = null;
+                ResetTransitionCenterImageGeometry();
+            }
+            else if (crossDissolveWithOverlay)
+            {
+                if (_rapidPaging || _showingPagePreview) ClearPreviousPicture();
+                else BeginOverlayFade(expectedGen);
             }
             else if (!_inTransition || _transitionChromeRevealed)
             {
@@ -869,13 +1004,50 @@ public sealed partial class NativeImageGalleryView : UserControl, IDisposable, I
         }
     }
 
+    private void BeginOverlayFade(int expectedGen)
+    {
+        if (_disposed || expectedGen != _generation || _transitionClosing) return;
+        if (TransitionCenterImage.Visibility != Visibility.Visible || TransitionCenterImage.Source is null) return;
+        // 旧画面衬底保持满透直到新图适配缩放真正生效，避免过渡首帧露出沿用旧缩放的新图造成重影抖动
+        // ChangeView may complete synchronously or produce no event for equal-size
+        // pages. Both paths must retire the previous picture for this generation.
+        _pendingOverlayFadeGen = expectedGen;
+        if (Math.Abs(Scroller.ZoomFactor - _lastFitZoomFactor) < 0.0035f)
+        {
+            CompletePendingOverlayFade();
+            return;
+        }
+        if (_overlayFadeFallbackTimer is null)
+        {
+            _overlayFadeFallbackTimer = DispatcherQueue.CreateTimer();
+            _overlayFadeFallbackTimer.IsRepeating = false;
+            _overlayFadeFallbackTimer.Tick += (_, _) => CompletePendingOverlayFade();
+        }
+        _overlayFadeFallbackTimer.Stop();
+        _overlayFadeFallbackTimer.Interval = TimeSpan.FromMilliseconds(120);
+        _overlayFadeFallbackTimer.Start();
+    }
+
+    private void CompletePendingOverlayFade()
+    {
+        _overlayFadeFallbackTimer?.Stop();
+        var gen = _pendingOverlayFadeGen;
+        _pendingOverlayFadeGen = 0;
+        if (_disposed || gen == 0 || gen != _generation || _transitionClosing) return;
+        FadeOutTransitionCenterImage();
+    }
+
     private void StoreDecodedPageCache(int index, CachedDecodedPage page)
     {
         lock (_prefetchLock)
         {
             if (!_decodedPageCache.ContainsKey(index) && _decodedPageCache.Count >= 5)
             {
-                var furthest = _decodedPageCache.Keys.OrderByDescending(k => Math.Abs(k - _index)).First();
+                var furthest = _decodedPageCache.Keys.MaxBy(k =>
+                {
+                    var distance = Math.Abs(k - _index);
+                    return Math.Min(distance, _entries.Count - distance);
+                });
                 _decodedPageCache.Remove(furthest);
             }
             _decodedPageCache[index] = page;
@@ -890,16 +1062,17 @@ public sealed partial class NativeImageGalleryView : UserControl, IDisposable, I
         try
         {
             var thumb = await DecodeThumbnailAsync(bytes, fileName, _lifetime.Token);
-            if (!_disposed && thumb is not null) item.Thumbnail = thumb;
+            if (!_disposed && thumb is not null) SetThumbnail(item, thumb);
         }
         catch { }
     }
 
-    private void PreloadAdjacentDecodedPages(int center)
+    private void PreloadAdjacentDecodedPages(int center, int direction)
     {
         if (_disposed || _entries.Count < 2) return;
-        var targets = new[] { (center + 1) % _entries.Count, (center + _entries.Count - 1) % _entries.Count };
-        var ct = _lifetime.Token;
+        var step = direction < 0 ? -1 : 1;
+        var targets = new[] { (center + step + _entries.Count) % _entries.Count, (center - step + _entries.Count) % _entries.Count };
+        var ct = _load?.Token ?? _lifetime.Token;
         DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, async () =>
         {
             foreach (var idx in targets)
@@ -923,6 +1096,16 @@ public sealed partial class NativeImageGalleryView : UserControl, IDisposable, I
                         else if (NativeShellHelper.TryGetCachedMediaBytes(item.RemoteUrl, item.TaskId, out var cBytes)) data = cBytes;
                     }
                     if (data is not { Length: > 0 and <= 16 * 1024 * 1024 } || _disposed || ct.IsCancellationRequested) continue;
+                    // 预读和预解码共用同一份字节，避免同时读两次文件或重复解压。
+                    lock (_prefetchLock)
+                    {
+                        if (_prefetchedBytes.Count >= 4 && !_prefetchedBytes.ContainsKey(idx))
+                        {
+                            var furthest = _prefetchedBytes.Keys.MaxBy(k => Math.Abs(k - center));
+                            _prefetchedBytes.Remove(furthest);
+                        }
+                        _prefetchedBytes[idx] = data;
+                    }
                     using var dec = new ImageDecodePipeline(DispatcherQueue);
                     var src = await dec.DecodeAsync(data, name, cancellationToken: ct);
                     if (src is not null && dec.Width > 0 && dec.Height > 0 && !_disposed && !ct.IsCancellationRequested)
@@ -939,9 +1122,16 @@ public sealed partial class NativeImageGalleryView : UserControl, IDisposable, I
     {
         try
         {
-            await Task.Delay(180, token);
-            if (_disposed || token.IsCancellationRequested || expectedGen != _generation) return;
-            if (Picture.Source is null && TransitionCenterImage.Visibility != Visibility.Visible)
+            // 连翻时立即显示已选缩略图。单次切图给快速解码留两帧，避免短暂降清晰度。
+            if (!_rapidPaging) await Task.Delay(32, token);
+            if (_disposed || _transitionClosing || token.IsCancellationRequested ||
+                expectedGen != _generation || _bytes is not null || _decodingPipeline is null) return;
+            if (!_inTransition && expectedGen > 1 && _thumbItems[_index].Thumbnail is { } preview)
+                ShowPageOverlay(preview, preview: true);
+            await Task.Delay(_rapidPaging ? 180 : 148, token);
+            if (_disposed || token.IsCancellationRequested || expectedGen != _generation || _decodingPipeline is null) return;
+            if (!_inTransition && (!_showingPagePreview ||
+                !ReferenceEquals(TransitionCenterImage.Source, _thumbItems[_index].Thumbnail)))
             {
                 StatusText.Text = _services.Loc.T("正在加载...");
             }
@@ -963,54 +1153,6 @@ public sealed partial class NativeImageGalleryView : UserControl, IDisposable, I
         return false;
     }
 
-    private void PreloadAdjacentEntryBytes(int center)
-    {
-        if (_disposed || _entries.Count < 2) return;
-        var neighbors = new[]
-        {
-            (center + 1) % _entries.Count,
-            (center + _entries.Count - 1) % _entries.Count
-        };
-        var ct = _lifetime.Token;
-        _ = Task.Run(async () =>
-        {
-            foreach (var idx in neighbors)
-            {
-                if (_disposed || ct.IsCancellationRequested) return;
-                lock (_prefetchLock)
-                {
-                    if (_prefetchedBytes.ContainsKey(idx)) continue;
-                }
-                try
-                {
-                    var item = _entries[idx];
-                    byte[]? data = null;
-                    if (File.Exists(item.LocalFilePath))
-                    {
-                        data = await File.ReadAllBytesAsync(item.LocalFilePath, ct);
-                    }
-                    else if (!string.IsNullOrEmpty(item.ZipArchivePath))
-                    {
-                        data = ReadZipEntryBytes(item.ZipArchivePath, item.ZipEntryName);
-                    }
-                    if (data is { Length: > 0 and <= 16 * 1024 * 1024 } && !_disposed && !ct.IsCancellationRequested)
-                    {
-                        lock (_prefetchLock)
-                        {
-                            if (_prefetchedBytes.Count >= 4)
-                            {
-                                var furthest = _prefetchedBytes.Keys.OrderByDescending(k => Math.Abs(k - center)).First();
-                                _prefetchedBytes.Remove(furthest);
-                            }
-                            _prefetchedBytes[idx] = data;
-                        }
-                    }
-                }
-                catch { }
-            }
-        }, ct);
-    }
-
     private byte[] ReadZipEntryBytes(string zipPath, string entryName)
     {
         lock (_zipLock)
@@ -1026,13 +1168,20 @@ public sealed partial class NativeImageGalleryView : UserControl, IDisposable, I
 
     private void UpdateSelectionStates()
     {
-        for (int i = 0; i < _thumbItems.Count; i++)
+        if (_thumbItems.Count == 0) return;
+        if (_selectedThumbIndex != _index)
         {
-            _thumbItems[i].IsSelected = i == _index;
+            _thumbItems[_selectedThumbIndex].IsSelected = false;
+            _thumbItems[_index].IsSelected = true;
+            _selectedThumbIndex = _index;
         }
-        ScrollFilmstripToCurrent();
-        PulseSelectedThumbnails();
-        PreloadNearbyThumbnails(_index);
+        ScrollFilmstripToCurrent(instant: _rapidPaging);
+        if (!_rapidPaging) PulseSelectedThumbnails();
+        var gen = _generation;
+        DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
+        {
+            if (!_disposed && !_transitionClosing && gen == _generation) PreloadNearbyThumbnails(_index);
+        });
     }
 
     private void PulseSelectedThumbnails()
@@ -1058,9 +1207,10 @@ public sealed partial class NativeImageGalleryView : UserControl, IDisposable, I
     private void ScrollFilmstripToCurrent(bool instant = false)
     {
         if (_entries.Count < 2 || _isGridMode || _isSidebarOpen) return;
+        var gen = _generation;
         DispatcherQueue.TryEnqueue(() =>
         {
-            if (_disposed || _index < 0 || _index >= _thumbItems.Count) return;
+            if (_disposed || gen != _generation || _index < 0 || _index >= _thumbItems.Count) return;
             ScrollFilmstripToCurrentImmediate(instant || !Motion.Enabled);
         });
     }
@@ -1174,6 +1324,14 @@ public sealed partial class NativeImageGalleryView : UserControl, IDisposable, I
         }
     }
 
+    private void SetThumbnail(GalleryThumbItem item, ImageSource thumb)
+    {
+        item.Thumbnail = thumb;
+        if (item.Index == _index && _generation > 1 && _bytes is null &&
+            _decodingPipeline is not null && !_inTransition && !_transitionClosing)
+            ShowPageOverlay(thumb, preview: true);
+    }
+
     private async void EnsureThumbnailAsync(GalleryThumbItem item)
     {
         if (_disposed || item.Thumbnail is not null || !_thumbRequested.Add(item.Index)) return;
@@ -1210,7 +1368,7 @@ public sealed partial class NativeImageGalleryView : UserControl, IDisposable, I
 
                 if (!_disposed && !ct.IsCancellationRequested && thumb is not null)
                 {
-                    item.Thumbnail = thumb;
+                    SetThumbnail(item, thumb);
                 }
             }
             finally
@@ -1451,6 +1609,7 @@ public sealed partial class NativeImageGalleryView : UserControl, IDisposable, I
             _targetZoomFactor = Scroller.ZoomFactor;
             _hasActiveTargetZoom = true;
             _hasActiveTargetView = false;
+            if (_pendingOverlayFadeGen != 0) CompletePendingOverlayFade();
         }
         if (_dragStart is null && !_inertiaActive)
         {
@@ -1657,6 +1816,7 @@ public sealed partial class NativeImageGalleryView : UserControl, IDisposable, I
     private void ApplyViewAndSidebarVisuals(bool animate = true, bool swapSidebarTabs = false, bool toInfoTab = false)
     {
         if (_tabActiveFgBrush is null) RefreshThemeBrushes();
+        if (_isSidebarOpen && _isInfoTab && InfoMetadataRowsHost.Children.Count == 0) UpdateDetails();
 
         // 单图 / 网格切换：滑块胶囊横向移动，直接设定图标与文本前景，绕开 Button VSM 默认白色覆盖以防选区文字与浅色胶囊同色隐身
         var singleFg = !_isGridMode ? _segActiveFgBrush : _segInactiveFgBrush;
@@ -2838,6 +2998,7 @@ public sealed partial class NativeImageGalleryView : UserControl, IDisposable, I
         SidebarSummaryText.Text = summary;
         CollapsedMetaText.Text = summary;
         UpdateCollapsedMetaBadge(animate: false);
+        if (!_isSidebarOpen || !_isInfoTab) return;
 
         var rows = new List<(string Label, string Value, bool Monospace)>
         {
@@ -3044,6 +3205,9 @@ public sealed partial class NativeImageGalleryView : UserControl, IDisposable, I
         _backdropFadeGen++;
         _hudToastTimer?.Stop();
         _hudToastTimer = null;
+        _overlayFadeFallbackTimer?.Stop();
+        _overlayFadeFallbackTimer = null;
+        _pendingOverlayFadeGen = 0;
         ForceStopRenderLoop();
         PictureStage?.DisposeCursors();
         _lifetime.Cancel();

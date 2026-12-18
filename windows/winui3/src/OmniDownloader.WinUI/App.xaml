@@ -45,6 +45,7 @@
                     <SolidColorBrush x:Key="TextFillColorDisabledBrush" Color="#5C616A" />
                     <SolidColorBrush x:Key="DividerStrokeColorDefaultBrush" Color="#0E121417" />
                     <SolidColorBrush x:Key="AccentFillColorDefaultBrush" Color="#005FB8" />
+                    <SolidColorBrush x:Key="OmniNavigationIndicatorBrush" Color="#005FB8" />
                     <SolidColorBrush x:Key="AccentFillColorSecondaryBrush" Color="#E6005FB8" />
                     <SolidColorBrush x:Key="AccentFillColorTertiaryBrush" Color="#CC005FB8" />
                     <SolidColorBrush x:Key="AccentFillColorDisabledBrush" Color="#DEC8D6E6" />
@@ -113,6 +114,7 @@
                     <SolidColorBrush x:Key="TextFillColorDisabledBrush" Color="#8E9096" />
                     <SolidColorBrush x:Key="DividerStrokeColorDefaultBrush" Color="#10FFFFFF" />
                     <SolidColorBrush x:Key="AccentFillColorDefaultBrush" Color="#60CDFF" />
+                    <SolidColorBrush x:Key="OmniNavigationIndicatorBrush" Color="#60CDFF" />
                     <SolidColorBrush x:Key="AccentFillColorSecondaryBrush" Color="#E660CDFF" />
                     <SolidColorBrush x:Key="AccentFillColorTertiaryBrush" Color="#CC60CDFF" />
                     <SolidColorBrush x:Key="AccentFillColorDisabledBrush" Color="#D62E4352" />

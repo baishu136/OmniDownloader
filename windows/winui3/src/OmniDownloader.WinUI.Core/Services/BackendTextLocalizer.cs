@@ -35,6 +35,13 @@ public static class BackendTextLocalizer
         (new Regex(@"^没有权限或文件受保护，无法删除：(.+)$", RegexOptions.Compiled | RegexOptions.Singleline), "没有权限或文件受保护，无法删除：%s"),
         (new Regex(@"^删除本地文件失败（(.+)）：(.+)$", RegexOptions.Compiled | RegexOptions.Singleline), "删除本地文件失败（%s）：%s"),
 
+        // 主页与画师解析
+        (new Regex(@"^已加载 (\d+) 张图片，正在继续…$", RegexOptions.Compiled), "已加载 %d 张图片，正在继续…"),
+        (new Regex(@"^已解析部分主页（(\d+) 张图片），可继续解析$", RegexOptions.Compiled), "已解析部分主页（%d 张图片），可继续解析"),
+        (new Regex(@"^已索引 (\d+) 个作品，正在解析图片页…$", RegexOptions.Compiled), "已索引 %d 个作品，正在解析图片页…"),
+        (new Regex(@"^已解析 (\d+) / (\d+) 个作品$", RegexOptions.Compiled), "已解析 %d / %d 个作品"),
+        (new Regex(@"^已解析 (\d+) / (\d+) 个作品，可继续解析$", RegexOptions.Compiled), "已解析 %d / %d 个作品，可继续解析"),
+
         // Cookie 在线验活
         (new Regex(@"^全部\s*(\d+)\s*个 Cookie 已过期$", RegexOptions.Compiled), "全部 %d 个 Cookie 已过期"),
         (new Regex(@"^未找到已知登录键（共\s*(\d+)\s*个 Cookie）$", RegexOptions.Compiled), "未找到已知登录键（共 %d 个 Cookie）"),

@@ -16,6 +16,7 @@ using OmniDownloader.WinUI.Core.Services;
 using OmniDownloader.WinUI.Helpers;
 using OmniDownloader.WinUI.Services;
 using OmniDownloader.WinUI.ViewModels;
+using Windows.ApplicationModel.DataTransfer;
 using Windows.System;
 using Windows.UI;
 
@@ -34,9 +35,10 @@ public sealed partial class SettingsPage : Page
     [
         new("general", "常规", "界面语言、开机自启动、关闭窗口行为与主页显示偏好"),
         new("appearance", "外观", "深浅色主题预览、四套窗口背景材质、背景融合与主题强调色"),
-        new("downloads", "下载与输出", "默认与按媒体分类保存目录、并发队列与极简小窗默认参数"),
+        new("downloads", "下载与输出", "默认与按媒体分类保存目录、并发队列"),
+        new("gif", "视频转 GIF", "批量将本地视频转换为 GIF 动图，支持拖放与粘贴文件"),
         new("network", "网络与代理", "HTTP / SOCKS5 代理配置与第三方备用解析中转站点"),
-        new("accounts", "平台与登录", "各平台 Cookie 实时状态、多平台会话仓库、自定义档案与 B 站登录"),
+        new("accounts", "平台与登录", "Cookie 状态、多平台会话仓库、自定义档案与 B 站登录"),
         new("engine", "组件与更新", "核心解析策略、GPU 硬件转码加速、版本更新与扩展组件管理"),
         new("about", "关于", "应用版本、支持平台名录与首次使用引导")
     ];
@@ -54,15 +56,17 @@ public sealed partial class SettingsPage : Page
     private double _lastPageWidth = -1;
     private string _activeCategory = "general";
     private int _catAnimGen;
-    private int _indicatorAnimGen;
     private int _backdropCols = 4;
     private int _themeCols = 3;
     private string? _pendingHighlightTarget;
     private string? _pendingAutoExpandName;
+    private Brush? _gifDropDefaultBorderBrush;
 
     public SettingsPage()
     {
         InitializeComponent();
+        Motion.HidePill(CategoryNavIndicator);
+        AddHandler(UIElement.KeyDownEvent, new KeyEventHandler(SettingsPage_KeyDown), true);
         Loaded += SettingsPage_Loaded;
         Unloaded += SettingsPage_Unloaded;
         ActualThemeChanged += OnPageActualThemeChanged;
@@ -97,7 +101,7 @@ public sealed partial class SettingsPage : Page
         SyncCombosFromVm(refreshLocalizedSelection: true);
         SyncMiniCombosFromVm(refreshLocalizedSelection: true);
         RefreshSidebarThemeVisuals();
-        InitializeNavForegroundBrushes();
+        UpdateCategorySidebarSelection(animate: false);
         UpdateAppearanceSelectionAndContext(animate: false);
 
         if (ActualWidth > 0) ApplyResponsiveWidth(ActualWidth);
@@ -158,7 +162,6 @@ public sealed partial class SettingsPage : Page
     {
         DispatcherQueue?.TryEnqueue(() =>
         {
-            Helpers.Localized.RefreshTree(this);
             UpdateCategoryHeader();
             SyncCombosFromVm(refreshLocalizedSelection: true);
             SyncMiniCombosFromVm(refreshLocalizedSelection: true);
@@ -208,6 +211,7 @@ public sealed partial class SettingsPage : Page
     {
         "appearance" => "appearance",
         "downloads" or "mini" => "downloads",
+        "gif" or "video2gif" or "video-to-gif" => "gif",
         "network" or "relay" => "network",
         "accounts" => "accounts",
         "engine" => "engine",
@@ -223,6 +227,7 @@ public sealed partial class SettingsPage : Page
         "general" => PanelGeneral,
         "appearance" => _loadedPanels.Contains("appearance") ? FindName(nameof(PanelAppearance)) as FrameworkElement : null,
         "downloads" => _loadedPanels.Contains("downloads") ? FindName(nameof(PanelDownloads)) as FrameworkElement : null,
+        "gif" => _loadedPanels.Contains("gif") ? FindName(nameof(PanelGif)) as FrameworkElement : null,
         "network" => _loadedPanels.Contains("network") ? FindName(nameof(PanelNetwork)) as FrameworkElement : null,
         "accounts" => _loadedPanels.Contains("accounts") ? FindName(nameof(PanelAccounts)) as FrameworkElement : null,
         "engine" => _loadedPanels.Contains("engine") ? FindName(nameof(PanelEngine)) as FrameworkElement : null,
@@ -237,6 +242,7 @@ public sealed partial class SettingsPage : Page
         {
             "appearance" => nameof(PanelAppearance),
             "downloads" => nameof(PanelDownloads),
+            "gif" => nameof(PanelGif),
             "network" => nameof(PanelNetwork),
             "accounts" => nameof(PanelAccounts),
             "engine" => nameof(PanelEngine),
@@ -255,6 +261,9 @@ public sealed partial class SettingsPage : Page
             }
             else if (key == "downloads")
             {
+                // x:Load 创建子树时，XAML 的初始 Collapsed 可能覆盖已应用的 Expanded 绑定。
+                // 首次显示前按当前偏好就位，后续开关变化仍由 Motion.Expanded 动画处理。
+                Motion.SetImmediateVisibility(CustomMediaDirectories, Vm.UseCustomMediaDirs);
                 SyncMiniCombosFromVm(refreshLocalizedSelection: true);
             }
             else if (key == "engine")
@@ -415,13 +424,7 @@ public sealed partial class SettingsPage : Page
 
     private void HandleSpecialCategoryRouteIntent(string? rawRoute)
     {
-        if (string.Equals(rawRoute, "mini", StringComparison.OrdinalIgnoreCase))
-        {
-            _pendingAutoExpandName = "MiniPresetsExpander";
-            _pendingHighlightTarget = "MiniPresetsExpander";
-            RestoreOrExecutePendingScroll("downloads");
-        }
-        else if (string.Equals(rawRoute, "relay", StringComparison.OrdinalIgnoreCase))
+        if (string.Equals(rawRoute, "relay", StringComparison.OrdinalIgnoreCase))
         {
             _pendingHighlightTarget = "RelaySitesGroup";
             RestoreOrExecutePendingScroll("network");
@@ -500,56 +503,23 @@ public sealed partial class SettingsPage : Page
         ("general", NavBtnGeneral),
         ("appearance", NavBtnAppearance),
         ("downloads", NavBtnDownloads),
+        ("gif", NavBtnGif),
         ("network", NavBtnNetwork),
         ("accounts", NavBtnAccounts),
         ("engine", NavBtnEngine),
         ("about", NavBtnAbout)
     ];
 
-    private static Color ResolveResourceColor(string key, Color fallback) =>
-        Application.Current.Resources.TryGetValue(key, out var value) && value is SolidColorBrush brush ? brush.Color : fallback;
-
-    private void InitializeNavForegroundBrushes()
-    {
-        var idle = ResolveResourceColor("TextFillColorSecondaryBrush", Color.FromArgb(255, 214, 216, 222));
-        foreach (var (_, btn) in GetCategoryNavButtons())
-        {
-            if (btn is null) continue;
-            btn.Foreground = new SolidColorBrush(idle);
-        }
-    }
-
     private void UpdateCategorySidebarSelection(bool animate)
     {
-        // 选中反馈：强调色淡底滑块 + 左侧指示条随选中项平滑滑动；选中项图标与文字转为强调色并加粗，未选中项保持次级文字色。
-        var accentColor = (CategoryNavIndicator?.Background as SolidColorBrush)?.Color
-            ?? ResolveResourceColor("SystemControlForegroundAccentBrush", Colors.DodgerBlue);
-        var idleColor = ResolveResourceColor("TextFillColorSecondaryBrush", Color.FromArgb(255, 214, 216, 222));
-        var motion = animate && Motion.Enabled;
-
-        if (CategoryNavPill is not null)
-        {
-            var pillBgColor = Color.FromArgb(38, accentColor.R, accentColor.G, accentColor.B);
-            var pillBorderColor = Color.FromArgb(92, accentColor.R, accentColor.G, accentColor.B);
-            var pillBg = CategoryNavPill.Background as SolidColorBrush ?? new SolidColorBrush(pillBgColor);
-            var pillBorder = CategoryNavPill.BorderBrush as SolidColorBrush ?? new SolidColorBrush(pillBorderColor);
-            CategoryNavPill.Background = pillBg;
-            CategoryNavPill.BorderBrush = pillBorder;
-            if (CategoryNavPill.BorderThickness.Left < 1 || CategoryNavPill.BorderThickness.Right < 1)
-                CategoryNavPill.BorderThickness = new Thickness(1);
-            Motion.AnimateColor(pillBg, pillBgColor, motion, 180);
-            Motion.AnimateColor(pillBorder, pillBorderColor, motion, 180);
-        }
-
+        // 与外栏一致：选中底色交由 NavHoverSpread 扩散动效承载，独立强调色指示条由 Motion.MovePillTracked 弹性滑移；
+        // 文字前景色保持 XAML ThemeResource 绑定，随深/浅色主题自动切换为浅色/深色。
         Button? activeBtn = null;
         foreach (var (key, btn) in GetCategoryNavButtons())
         {
             if (btn is null) continue;
             var isSel = string.Equals(key, _activeCategory, StringComparison.Ordinal);
-            btn.FontWeight = isSel ? Microsoft.UI.Text.FontWeights.SemiBold : Microsoft.UI.Text.FontWeights.Normal;
-            var fg = btn.Foreground as SolidColorBrush ?? new SolidColorBrush(idleColor);
-            btn.Foreground = fg;
-            Motion.AnimateColor(fg, isSel ? accentColor : idleColor, motion, 160);
+            Motion.SetNavSelected(btn, isSel);
             if (isSel) activeBtn = btn;
         }
 
@@ -557,52 +527,23 @@ public sealed partial class SettingsPage : Page
         {
             PositionCategoryIndicator(activeBtn, animate);
         }
-        else if (CategoryNavPill is not null)
+        else
         {
-            CategoryNavPill.Opacity = 0;
+            Motion.HidePill(CategoryNavIndicator);
         }
     }
 
     private void PositionCategoryIndicator(Button targetBtn, bool animate)
     {
-        if (CategoryNavPill is null || SettingsNavStack is null || targetBtn.ActualHeight <= 0) return;
+        if (CategoryNavIndicator is null || CategoryIndicatorCanvas is null || targetBtn.ActualHeight <= 0) return;
         try
         {
-            var pt = targetBtn.TransformToVisual(SettingsNavStack).TransformPoint(new Windows.Foundation.Point(0, 0));
-            var targetY = (float)pt.Y;
-            if (Math.Abs(CategoryNavPill.Height - targetBtn.ActualHeight) > 0.5)
-                CategoryNavPill.Height = targetBtn.ActualHeight;
-            var visual = ElementCompositionPreview.GetElementVisual(CategoryNavPill);
-            ElementCompositionPreview.SetIsTranslationEnabled(CategoryNavPill, true);
-            CategoryNavPill.Opacity = 1;
-
-            var gen = ++_indicatorAnimGen;
-            if (!animate || !Motion.Enabled)
-            {
-                visual.StopAnimation("Translation");
-                visual.Properties.InsertVector3("Translation", new Vector3(0f, targetY, 0f));
-                return;
-            }
-
-            var compositor = visual.Compositor;
-            using var ease = compositor.CreateCubicBezierEasingFunction(new Vector2(0.16f, 1f), new Vector2(0.30f, 1f));
-            using var anim = compositor.CreateVector3KeyFrameAnimation();
-            anim.InsertExpressionKeyFrame(0f, "this.StartingValue");
-            anim.InsertKeyFrame(1f, new Vector3(0f, targetY, 0f), ease);
-            anim.Duration = TimeSpan.FromMilliseconds(Motion.ScaledDuration(195));
-            anim.StopBehavior = AnimationStopBehavior.SetToFinalValue;
-
-            var batch = compositor.CreateScopedBatch(CompositionBatchTypes.Animation);
-            visual.StartAnimation("Translation", anim);
-            batch.End();
-            batch.Completed += (_, _) =>
-            {
-                batch.Dispose();
-                if (gen == _indicatorAnimGen)
-                {
-                    visual.Properties.InsertVector3("Translation", new Vector3(0f, targetY, 0f));
-                }
-            };
+            var pt = targetBtn.TransformToVisual(CategoryIndicatorCanvas).TransformPoint(new Windows.Foundation.Point(0, 0));
+            if (double.IsNaN(pt.X) || double.IsNaN(pt.Y)) return;
+            var pillHeight = CategoryNavIndicator.ActualHeight > 0 ? CategoryNavIndicator.ActualHeight : CategoryNavIndicator.Height;
+            var targetX = Math.Round(pt.X + 4.0);
+            var targetY = pt.Y + Math.Max(0, (targetBtn.ActualHeight - pillHeight) * 0.5);
+            Motion.MovePillTracked(CategoryNavIndicator, new Vector3((float)targetX, (float)targetY, 0), animate);
         }
         catch
         {
@@ -1118,6 +1059,160 @@ public sealed partial class SettingsPage : Page
             Vm.SelectedSessionPlatform = key;
             SyncCombosFromVm(refreshLocalizedSelection: false);
         }
+    }
+
+    private void PlatformCookieMenuBtn_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is not Button { Tag: PlatformCookieStatusItem item } btn) return;
+        var loc = AppServices.Current.Loc;
+        var platform = item.Key;
+        var flyout = new MenuFlyout
+        {
+            ShouldConstrainToRootBounds = true,
+            Placement = FlyoutPlacementMode.BottomEdgeAlignedRight
+        };
+        NativeShellHelper.ConfigureFlyout(flyout);
+
+        var importItem = new MenuFlyoutItem
+        {
+            Text = loc.T("导入 Cookie 文件（本地）"),
+            Icon = new FontIcon { Glyph = "\uE8E5" }
+        };
+        importItem.Click += (_, _) => _ = Vm.ImportPlatformCookieFileAsync(platform);
+
+        var toggleItem = new MenuFlyoutItem
+        {
+            Text = loc.T(item.IsCookieDisabled ? "启用" : "禁用"),
+            Icon = new FontIcon { Glyph = item.IsCookieDisabled ? "\uE768" : "\uE769" }
+        };
+        toggleItem.Click += (_, _) => _ = Vm.SetPlatformCookieDisabledAsync(platform, !item.IsCookieDisabled);
+
+        var clearItem = new MenuFlyoutItem
+        {
+            Text = loc.T("清除 Cookie"),
+            Icon = new FontIcon { Glyph = "\uE74D" }
+        };
+        clearItem.Click += (_, _) => _ = Vm.ClearPlatformCookieAsync(platform);
+
+        flyout.Items.Add(importItem);
+        flyout.Items.Add(toggleItem);
+        flyout.Items.Add(clearItem);
+        flyout.ShowAt(btn);
+    }
+
+    // ==================== 本地视频转 GIF 页面 ====================
+
+    private void SettingsPage_KeyDown(object sender, KeyRoutedEventArgs e)
+    {
+        if (e.Key != VirtualKey.V || !string.Equals(_activeCategory, "gif", StringComparison.Ordinal)) return;
+        var ctrl = Microsoft.UI.Input.InputKeyboardSource
+            .GetKeyStateForCurrentThread(VirtualKey.Control)
+            .HasFlag(Windows.UI.Core.CoreVirtualKeyStates.Down);
+        if (!ctrl) return;
+        if (XamlRoot is null) return;
+        if (VisualTreeHelper.GetOpenPopupsForXamlRoot(XamlRoot).Any(p => p.Child is not ToolTip)) return;
+        if (FocusManager.GetFocusedElement(XamlRoot) is TextBox or PasswordBox or RichEditBox or AutoSuggestBox) return;
+        e.Handled = true;
+        _ = PasteGifFilesFromClipboardAsync();
+    }
+
+    private async Task PickGifFilesAsync()
+    {
+        var owner = AppServices.Current.Dialogs.OwnerWindow;
+        if (owner is null) return;
+        try
+        {
+            var paths = await NativeShellHelper.PickVideoFilesAsync(owner);
+            if (paths.Count > 0) Vm.GifVm.AddFiles(paths);
+        }
+        catch (Exception ex)
+        {
+            AppServices.WriteCrashLog("SettingsPage.GifPicker", ex);
+            AppServices.Current.MainVm.Notify(ex.Message, InfoBarSeverity.Error);
+        }
+    }
+
+    private async void GifPickFilesBtn_Click(object sender, RoutedEventArgs e) => await PickGifFilesAsync();
+    private async void GifDropZone_Tapped(object sender, TappedRoutedEventArgs e) => await PickGifFilesAsync();
+
+    private async Task PasteGifFilesFromClipboardAsync()
+    {
+        var paths = await NativeShellHelper.ReadClipboardFilePathsAsync();
+        if (paths.Count == 0)
+        {
+            AppServices.Current.MainVm.Notify("剪贴板中没有可转换的视频文件", InfoBarSeverity.Warning);
+            return;
+        }
+        Vm.GifVm.AddFiles(paths);
+    }
+
+    private async void GifPasteBtn_Click(object sender, RoutedEventArgs e) => await PasteGifFilesFromClipboardAsync();
+
+    private void GifStartBtn_Click(object sender, RoutedEventArgs e) => _ = Vm.GifVm.StartAsync();
+    private void GifCancelBtn_Click(object sender, RoutedEventArgs e) => Vm.GifVm.Cancel();
+    private void GifClearBtn_Click(object sender, RoutedEventArgs e) => Vm.GifVm.Clear();
+
+    private void GifDropZone_DragOver(object sender, DragEventArgs e)
+    {
+        if (sender is not Border zone) return;
+        var hasFiles = e.DataView.Contains(StandardDataFormats.StorageItems) || e.DataView.Contains(StandardDataFormats.Text);
+        e.AcceptedOperation = hasFiles ? DataPackageOperation.Copy : DataPackageOperation.None;
+        if (!hasFiles) return;
+        try
+        {
+            if (e.DragUIOverride is not null)
+            {
+                e.DragUIOverride.Caption = AppServices.Current.Loc.T("拖放到此处转换为 GIF");
+                e.DragUIOverride.IsCaptionVisible = true;
+            }
+        }
+        catch
+        {
+        }
+        if (_gifDropDefaultBorderBrush is null) _gifDropDefaultBorderBrush = zone.BorderBrush;
+        if (Application.Current.Resources.TryGetValue("AccentFillColorDefaultBrush", out var brushObj) && brushObj is Brush accent)
+        {
+            zone.BorderBrush = accent;
+        }
+        zone.BorderThickness = new Thickness(2);
+    }
+
+    private void GifDropZone_DragLeave(object sender, DragEventArgs e)
+    {
+        if (sender is Border zone) ResetGifDropVisual(zone);
+    }
+
+    private async void GifDropZone_Drop(object sender, DragEventArgs e)
+    {
+        if (sender is Border zone) ResetGifDropVisual(zone);
+        var paths = await NativeShellHelper.ReadFilePathsFromDataPackageViewAsync(e.DataView);
+        if (paths.Count == 0)
+        {
+            AppServices.Current.MainVm.Notify("未在拖放内容中找到可转换的视频文件", InfoBarSeverity.Warning);
+            return;
+        }
+        Vm.GifVm.AddFiles(paths);
+    }
+
+    private void ResetGifDropVisual(Border zone)
+    {
+        if (_gifDropDefaultBorderBrush is not null) zone.BorderBrush = _gifDropDefaultBorderBrush;
+        zone.BorderThickness = new Thickness(1);
+    }
+
+    private void GifItemRevealBtn_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is Button { Tag: GifQueueItem item }) Vm.GifVm.Reveal(item);
+    }
+
+    private void GifItemRetryBtn_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is Button { Tag: GifQueueItem item }) _ = Vm.GifVm.RetryAsync(item);
+    }
+
+    private void GifItemRemoveBtn_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is Button { Tag: GifQueueItem item }) Vm.GifVm.Remove(item);
     }
 
     private void ConcurrentNumberBox_ValueChanged(NumberBox sender, NumberBoxValueChangedEventArgs args)

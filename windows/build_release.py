@@ -8,7 +8,7 @@ import zipfile
 from tools.prepare_runtime import prepare
 
 BASE = Path(__file__).resolve().parent
-VERSION = '1.7.65'
+VERSION = '1.0.0'
 
 
 def validate_winui_media(output):
@@ -48,7 +48,12 @@ def main():
                    '--hidden-import', 'uvicorn.protocols.http.auto', '--hidden-import', 'uvicorn.protocols.websockets.auto',
                    '--hidden-import', 'engine.weibo_images', '--hidden-import', 'engine.tiktok_images',
                    '--hidden-import', 'engine.reddit_images', '--hidden-import', 'engine.youtube_images',
-                   '--hidden-import', 'engine.heybox_images', '--hidden-import', 'engine.subprocess_util']
+                   '--hidden-import', 'engine.heybox_images', '--hidden-import', 'engine.subprocess_util',
+                   '--hidden-import', 'engine.profile_service', '--hidden-import', 'engine.profile_adapters',
+                   '--hidden-import', 'engine.profile_inputs', '--hidden-import', 'engine.request_guard',
+                   '--hidden-import', 'engine.proxy_test', '--hidden-import', 'engine.local_gif',
+                   '--hidden-import', 'engine.image_verifier', '--hidden-import', 'engine.http_range',
+                   '--hidden-import', 'engine.batch_preparation', '--collect-all', 'gallery_dl']
         if kind != 'core':
             command += ['--add-data', f'{BASE / "web"};web']
         else:

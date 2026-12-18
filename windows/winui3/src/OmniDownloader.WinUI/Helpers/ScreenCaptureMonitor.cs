@@ -18,8 +18,10 @@ internal static class ScreenCaptureMonitor
     private const int MaxExeNameChars = 260;
 
     private static readonly IntPtr InvalidHandleValue = new(-1);
-    private static readonly TimeSpan PollInterval = TimeSpan.FromSeconds(3.5);
-    private static readonly TimeSpan DebounceDelay = TimeSpan.FromMilliseconds(350);
+    private static readonly TimeSpan PollInterval = TimeSpan.FromMilliseconds(450);
+#if PERFORMANCE_PROBE
+    internal static volatile bool SimulateCapture;
+#endif
 
     // ProcessEntry32W 的布局常量（不可变，可在循环间共享）。
     private static readonly int EntrySize;
@@ -32,10 +34,10 @@ internal static class ScreenCaptureMonitor
     {
         "obs64.exe", "obs32.exe", "obs.exe",
         "Streamlabs OBS.exe", "Streamlabs Desktop.exe",
-        "bdcam.exe",
+        "bdcam.exe", "Bandicam.exe", "Captura.exe",
         "XSplit.Core.exe", "XSplit.Broadcaster.exe",
         "Action.exe", "Action_x64.exe",
-        "CamtasiaRecorder.exe",
+        "CamtasiaRecorder.exe", "CamRecorder.exe",
         "ScreenToGif.exe",
         "ShareX.exe",
         "oCam.exe",
@@ -115,43 +117,25 @@ internal static class ScreenCaptureMonitor
     /// </summary>
     internal static void ReevaluateScheduling()
     {
-        var wanted = HasVisibleGuardWindow();
-
-        bool stopped;
         lock (Gate)
         {
-            if (wanted) StartLoopLocked();
-            stopped = !wanted && StopLoopLocked();
+            Registrations.RemoveAll(registration => !registration.HasWindow);
+            // 暂停扫描不代表录屏结束。保留上次材质，恢复可见后立即重新采样。
+            if (Registrations.Exists(static r => r.RequiresGuard && r.IsVisible)) StartLoopLocked();
+            else StopLoopLocked();
         }
-        // 停止轮询时只有「确实已判定为录屏中」才发布一次状态回落，避免最小化窗口触发无意义的材质刷新。
-        if (stopped) Publish(false);
     }
 
     /// <summary>应用退出时停止轮询；非托管缓冲由各自循环在 finally 中释放，这里不再触碰。</summary>
     internal static void Shutdown()
     {
-        bool stopped;
         lock (Gate)
         {
             _disposed = true;
-            stopped = StopLoopLocked();
+            StopLoopLocked();
             Registrations.Clear();
+            Volatile.Write(ref _captureRunning, 0);
         }
-        if (stopped) Publish(false);
-    }
-
-    private static bool HasVisibleGuardWindow()
-    {
-        lock (Gate)
-        {
-            Registrations.RemoveAll(registration => !registration.HasWindow);
-            foreach (var registration in Registrations)
-            {
-                if (!registration.RequiresGuard) continue;
-                if (registration.IsVisible) return true;
-            }
-        }
-        return false;
     }
 
     private static void StartLoopLocked()
@@ -162,15 +146,14 @@ internal static class ScreenCaptureMonitor
         _loop = Task.Run(() => LoopAsync(cts));
     }
 
-    private static bool StopLoopLocked()
+    private static void StopLoopLocked()
     {
         var cts = _cts;
-        if (cts is null) return false;
+        if (cts is null) return;
         _cts = null;
         _loop = null;
         // 由后台循环在 finally 中释放，避免取消与注册竞争引发 ObjectDisposedException
         try { cts.Cancel(); } catch { }
-        return true;
     }
 
     private static async Task LoopAsync(CancellationTokenSource cts)
@@ -182,16 +165,14 @@ internal static class ScreenCaptureMonitor
         try
         {
             if (!scan.IsReady) return;
-            while (true)
+            var missing = false;
+            while (!token.IsCancellationRequested)
             {
+                // 命中立即切换。连续两次完整快照均未命中才恢复，快照失败不能视为退出。
                 var detected = scan.ScanForCaptureProcess();
-                if (detected != IsCaptureProcessRunning)
-                {
-                    // 单次防抖确认：避免进程瞬时拉起/退出导致材质来回闪切。
-                    await Task.Delay(DebounceDelay, token).ConfigureAwait(false);
-                    detected = scan.ScanForCaptureProcess();
-                    if (detected != IsCaptureProcessRunning) Publish(detected);
-                }
+                if (detected == true || (detected == false && missing))
+                    Publish(cts, detected.Value);
+                missing = detected == false;
 
                 if (!await timer.WaitForNextTickAsync(token).ConfigureAwait(false)) break;
             }
@@ -205,15 +186,22 @@ internal static class ScreenCaptureMonitor
         }
         finally
         {
-            try { cts.Dispose(); } catch { }
+            lock (Gate)
+            {
+                if (ReferenceEquals(_cts, cts)) { _cts = null; _loop = null; }
+            }
+            cts.Dispose();
         }
     }
 
     /// <summary>状态翻转时才写缓存并通知订阅方；同值发布直接丢弃，避免多余的材质重算。</summary>
-    private static void Publish(bool active)
+    private static void Publish(CancellationTokenSource owner, bool active)
     {
-        var desired = active ? 1 : 0;
-        if (Interlocked.Exchange(ref _captureRunning, desired) == desired) return;
+        lock (Gate)
+        {
+            if (!ReferenceEquals(owner, _cts) || active == IsCaptureProcessRunning) return;
+            Volatile.Write(ref _captureRunning, active ? 1 : 0);
+        }
         WindowMaterialTrace.Mark(_lastWindow, "screen-capture-guard", $"active={active}:target={(active ? "frosted-glass/mica" : "native")}");
         try { StateChanged?.Invoke(); } catch { }
     }
@@ -297,26 +285,27 @@ internal static class ScreenCaptureMonitor
         }
 
         /// <summary>一键扫描：遍历 Toolhelp32 进程快照并直接比对 UTF-16 进程名，全程零托管分配。</summary>
-        public bool ScanForCaptureProcess()
+        public bool? ScanForCaptureProcess()
         {
-            if (!IsReady) return false;
+            if (!IsReady) return null;
             var snapshot = CreateToolhelp32Snapshot(Th32csSnapProcess, 0);
-            if (snapshot == InvalidHandleValue || snapshot == IntPtr.Zero) return false;
+            if (snapshot == InvalidHandleValue || snapshot == IntPtr.Zero) return null;
             try
             {
                 Marshal.WriteInt32(_entryBuffer, EntrySize);
-                if (!Process32FirstW(snapshot, _entryBuffer)) return false;
+                if (!Process32FirstW(snapshot, _entryBuffer)) return null;
                 do
                 {
                     if (MatchesCaptureProcess(ReadProcessName())) return true;
                     Marshal.WriteInt32(_entryBuffer, EntrySize);
                 }
                 while (Process32NextW(snapshot, _entryBuffer));
-                return false;
+                const int ErrorNoMoreFiles = 18;
+                return Marshal.GetLastWin32Error() == ErrorNoMoreFiles ? false : null;
             }
             catch
             {
-                return false;
+                return null;
             }
             finally
             {
@@ -336,6 +325,9 @@ internal static class ScreenCaptureMonitor
         private static bool MatchesCaptureProcess(ReadOnlySpan<char> name)
         {
             if (name.IsEmpty) return false;
+#if PERFORMANCE_PROBE
+            if (SimulateCapture && name.Equals("OmniDownloader_WinUI.exe", StringComparison.OrdinalIgnoreCase)) return true;
+#endif
             foreach (var candidate in CaptureProcessNames)
             {
                 if (name.Equals(candidate.AsSpan(), StringComparison.OrdinalIgnoreCase)) return true;

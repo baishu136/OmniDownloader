@@ -64,10 +64,10 @@ public sealed partial class MainWindow : Window
     private double _mWin10W;
     private double _mWin10H;
     private double _mDivHeight;
-    private string? _lastTitleBarLayoutKey;
+    private (bool Compact, bool HideName, double Left, double Right, double Width, double Height)? _lastTitleBarLayoutKey;
     private bool _titleBarRegionRefreshQueued;
     private bool _startupPlayed;
-    private bool _miniLaunchRestored;
+    private OnboardingOverlay? _onboardingOverlay;
     private SplashTransition? _splash;
     private InitialWindowSurface? _initialSurface;
     private InitialBackdropCover? _initialBackdrop;
@@ -122,7 +122,7 @@ public sealed partial class MainWindow : Window
         else if (OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22000))
         {
             _titleBarNativeRegions = new TitleBarNativeRegions(this, AppTitleBar,
-                new FrameworkElement[] { TitleThemeToggleBtn, TitlePinBtn, TitleMiniModeBtn });
+                new FrameworkElement[] { TitleThemeToggleBtn, TitlePinBtn });
         }
         UpdateTitleBarLayout();
         TitleBarInteraction.SetPressTarget(TitleThemeToggleBtn, TitleThemeIcon);
@@ -152,8 +152,7 @@ public sealed partial class MainWindow : Window
             _trayIcon = new TrayIconManager(
                 () => DispatcherQueue.TryEnqueue(RestoreFromTrayOrActivate),
                 () => DispatcherQueue.TryEnqueue(() => _ = PerformFullExitAsync()),
-                () => AppServices.Current.MiniWindow is not null,
-                () => DispatcherQueue.TryEnqueue(() => AppServices.Current.ShowMiniWindow()),
+                null, null,
                 () => (Vm.RulesVm.RulesSystemEnabled && Vm.RulesVm.ClipboardWatchEnabled, Vm.RulesVm.ClipboardPaused),
                 () => DispatcherQueue.TryEnqueue(() => _ = Vm.RulesVm.ToggleClipboardPauseAsync()));
         }
@@ -168,6 +167,9 @@ public sealed partial class MainWindow : Window
             NativeShellHelper.ClipboardTextCopied += OnAppCopiedClipboardText;
             Vm.RulesVm.ClipboardPolicyChanged += OnClipboardPolicyChanged;
             Vm.TrayBalloonRequested += OnTrayBalloonRequested;
+            AppServices.Current.Notifications.FallbackNotice = (title, message, isWarning) =>
+                DispatcherQueue.TryEnqueue(() => _trayIcon?.ShowBalloonNotice(title, message, isWarning));
+            AppServices.Current.Notifications.TaskActivated += OnNotificationTaskActivated;
         }
         catch (Exception ex)
         {
@@ -176,6 +178,8 @@ public sealed partial class MainWindow : Window
 
         RootGrid.ActualThemeChanged += RootGrid_ActualThemeChanged;
         RootGrid.PreviewKeyDown += RootGrid_PreviewKeyDown;
+        RootGrid.AddHandler(UIElement.PointerPressedEvent, new PointerEventHandler(OnPrewarmInput), true);
+        RootGrid.AddHandler(UIElement.PointerWheelChangedEvent, new PointerEventHandler(OnPrewarmInput), true);
         Vm.ThemeAppearanceChanged += Vm_ThemeAppearanceChanged;
         Vm.NavigationRequested += Vm_NavigationRequested;
         Vm.OnboardingRequested += Vm_OnboardingRequested;
@@ -202,11 +206,12 @@ public sealed partial class MainWindow : Window
         else
         {
             StartupIcon.Source = TitleAppIcon.Source;
+            var deferSplashForOnboarding = !localState.HasCompletedOnboarding;
             try { _initialBackdrop = new InitialBackdropCover(this, NativeShellHelper.StartupSurface(RootGrid), icon: false); }
             catch (System.Runtime.InteropServices.COMException) { _initialBackdrop = null; }
             try { _initialSurface = new InitialWindowSurface(this, NativeShellHelper.StartupSurface(RootGrid), icon: false, suppressSystemTransition: Motion.Enabled); }
             catch (System.ComponentModel.Win32Exception) { _initialSurface = null; }
-            if (Motion.Enabled) _splash = new SplashTransition(this, RootGrid, ShellContent, StartupSplash, StartupIcon,
+            if (Motion.Enabled && !deferSplashForOnboarding) _splash = new SplashTransition(this, RootGrid, ShellContent, StartupSplash, StartupIcon,
                 TitleAppIcon, AppTitleBar, MainNavigationHost, PageCacheHost, ReleaseInitialSurface);
         }
 #if PERFORMANCE_PROBE
@@ -414,8 +419,17 @@ public sealed partial class MainWindow : Window
         args.TryCancel();
     }
 
+    private void OnPrewarmInput(object sender, PointerRoutedEventArgs e) => MarkRecentInput();
+
+    private void MarkRecentInput()
+    {
+        if (_idlePrewarmIndex < IdlePrewarmOrder.Length)
+            _idlePrewarmDeferredUntilMs = Math.Max(_idlePrewarmDeferredUntilMs, Environment.TickCount64 + 450);
+    }
+
     private void RootGrid_PreviewKeyDown(object sender, KeyRoutedEventArgs e)
     {
+        MarkRecentInput();
         if (e.Key != Windows.System.VirtualKey.Escape || _isClosed || _isExiting) return;
         if (WorkspaceContentHost.Visibility != Visibility.Visible || WorkspaceContentHost.Content is not FrameworkElement active) return;
         if (RootGrid.XamlRoot is { } xamlRoot &&
@@ -927,24 +941,62 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    private async Task ShowInitialOnboardingAsync()
-    {
-        if (_splash is { } splash) await splash.Completion;
-        if (!_isClosed && AppWindow.IsVisible && AppWindow.Presenter is not OverlappedPresenter { State: OverlappedPresenterState.Minimized }) await ShowOnboardingDialogAsync();
-    }
-
-    private async Task ShowOnboardingDialogAsync()
+    private void ShowOnboardingOverlay(bool fadeSurface)
     {
         if (_isClosed || _isExiting) return;
+        if (_onboardingOverlay is { } existing)
+        {
+            existing.PlayEntrance(fadeSurface);
+            return;
+        }
         try
         {
-            var dialog = new OnboardingDialog(AppServices.Current);
-            await AppServices.Current.Dialogs.ShowCustomDialogAsync(dialog);
+            var overlay = new OnboardingOverlay(AppServices.Current);
+            overlay.Dismissed += OnboardingOverlay_Dismissed;
+            Grid.SetRow(overlay, 0);
+            Grid.SetRowSpan(overlay, 2);
+            Canvas.SetZIndex(overlay, 40);
+            _onboardingOverlay = overlay;
+            var insertIndex = RootGrid.Children.IndexOf(Win10ResizeLayer);
+            if (insertIndex >= 0) RootGrid.Children.Insert(insertIndex, overlay);
+            else RootGrid.Children.Add(overlay);
+            UpdateOnboardingOverlayInset();
+            overlay.PlayEntrance(fadeSurface);
+            UiHangWatchdog.Record("onboarding", fadeSurface ? "open-replay" : "open-initial");
         }
         catch (Exception ex)
         {
+            if (_onboardingOverlay is { } failed)
+            {
+                failed.Dismissed -= OnboardingOverlay_Dismissed;
+                RootGrid.Children.Remove(failed);
+                failed.Dispose();
+                _onboardingOverlay = null;
+            }
             AppServices.WriteCrashLog("MainWindow.Onboarding", ex);
         }
+    }
+
+    private void OnboardingOverlay_Dismissed(object? sender, EventArgs e)
+    {
+        if (sender is not OnboardingOverlay overlay) return;
+        overlay.Dismissed -= OnboardingOverlay_Dismissed;
+        if (ReferenceEquals(_onboardingOverlay, overlay)) _onboardingOverlay = null;
+        RootGrid.Children.Remove(overlay);
+        overlay.Dispose();
+        DeferIdlePagePrewarm(700);
+        UiHangWatchdog.Record("onboarding", "dismissed");
+    }
+
+    /// <summary>引导层铺满标题栏以下全部内容区，保留标题栏拖拽、窗口键与系统按钮热区。</summary>
+    private void UpdateOnboardingOverlayInset()
+    {
+        if (_onboardingOverlay is not { } overlay || _isClosed) return;
+        EnsureTitleBarMetricsLoaded();
+        var top = AppTitleBar is not null && AppTitleBar.ActualHeight > 0 ? AppTitleBar.ActualHeight : _mBarHeight;
+        if (top <= 0) top = 48;
+        var inset = new Thickness(0, top, 0, 0);
+        if (overlay.Margin != inset) overlay.Margin = inset;
     }
 
     private async Task PerformFullExitAsync()
@@ -981,6 +1033,7 @@ public sealed partial class MainWindow : Window
     {
         if (_isClosed) return;
         _workspaceWindowActive = args.WindowActivationState != WindowActivationState.Deactivated;
+        AppServices.Current.MainVm.SetWindowForeground(_workspaceWindowActive);
         if (!_workspaceWindowActive)
         {
             TitleBarInteraction.ResetControls(TitleThemeToggleBtn, TitlePinBtn, TitleMiniModeBtn);
@@ -1000,7 +1053,7 @@ public sealed partial class MainWindow : Window
     private void AppWindow_Changed(Microsoft.UI.Windowing.AppWindow sender, Microsoft.UI.Windowing.AppWindowChangedEventArgs args)
     {
         if (_isClosed) return;
-        if (args.DidPresenterChange || args.DidSizeChange) UpdateTitleBarLayout();
+        if (args.DidPresenterChange) UpdateTitleBarLayout(); // Size changes are handled by RootGrid after layout.
         if (args.DidPresenterChange || args.DidVisibilityChange)
         {
             var isMinimized = sender.Presenter is Microsoft.UI.Windowing.OverlappedPresenter op
@@ -1025,6 +1078,13 @@ public sealed partial class MainWindow : Window
         Motion.ReleaseOutgoingTransitionHost(OutgoingPageHost);
         _isClosed = true;
         StopLayoutCheck();
+        if (_onboardingOverlay is { } onboarding)
+        {
+            onboarding.Dismissed -= OnboardingOverlay_Dismissed;
+            RootGrid.Children.Remove(onboarding);
+            onboarding.Dispose();
+            _onboardingOverlay = null;
+        }
         if (_attachedXamlRoot is not null)
         {
             _attachedXamlRoot.Changed -= TitleBarXamlRootChanged;
@@ -1042,6 +1102,8 @@ public sealed partial class MainWindow : Window
         AppServices.Current.RemoveWindowVisibility(this);
         RootGrid.ActualThemeChanged -= RootGrid_ActualThemeChanged;
         RootGrid.PreviewKeyDown -= RootGrid_PreviewKeyDown;
+        RootGrid.RemoveHandler(UIElement.PointerPressedEvent, new PointerEventHandler(OnPrewarmInput));
+        RootGrid.RemoveHandler(UIElement.PointerWheelChangedEvent, new PointerEventHandler(OnPrewarmInput));
         RootGrid.Loaded -= RootGrid_Loaded;
         Vm.ThemeAppearanceChanged -= Vm_ThemeAppearanceChanged;
         Vm.NavigationRequested -= Vm_NavigationRequested;
@@ -1102,7 +1164,7 @@ public sealed partial class MainWindow : Window
 
     private void Vm_OnboardingRequested(object? sender, EventArgs e)
     {
-        if (!_isClosed) _ = ShowOnboardingDialogAsync();
+        if (!_isClosed) ShowOnboardingOverlay(fadeSurface: true);
     }
 
     private void Vm_ExpandMainTasksRequested(object? sender, EventArgs e)
@@ -1125,6 +1187,7 @@ public sealed partial class MainWindow : Window
 
     private void MainNavView_PaneOpenChanged(DependencyObject sender, DependencyProperty dp)
     {
+        DispatcherQueue.TryEnqueue(RefreshNavigationToggleLabel);
         if (!_isClosed)
         {
             NativeShellHelper.RefreshMainWindowNavigationSurfaces(this, MainNavView);
@@ -1151,21 +1214,16 @@ public sealed partial class MainWindow : Window
             NativeShellHelper.SyncWorkspaceTopFrostScrollObserver(this, activePage);
         }
         UpdateTitleBarControlVisuals();
-        PlayInitialEntrance();
-        if (_splash is null) _ = ReleaseInitialSurfaceAsync();
-        if (!_miniLaunchRestored)
-        {
-            _miniLaunchRestored = true;
-            if (AppServices.Current.LocalState.Current.IsMiniMode) AppServices.Current.ShowMiniWindow();
-        }
         if (!_onboardingAutoChecked)
         {
             _onboardingAutoChecked = true;
             if (!_startInTray && !AppServices.Current.LocalState.Current.HasCompletedOnboarding)
             {
-                _ = ShowInitialOnboardingAsync();
+                ShowOnboardingOverlay(fadeSurface: false);
             }
         }
+        PlayInitialEntrance();
+        if (_splash is null) _ = ReleaseInitialSurfaceAsync();
     }
 
     private static readonly string[] IdlePrewarmOrder = ["tasks", "batch", "settings", "rules"];
@@ -1205,6 +1263,13 @@ public sealed partial class MainWindow : Window
             sender.Stop();
             return;
         }
+        if (_onboardingOverlay is not null) return; // Dismissal restarts the one-shot timer.
+        if (!Vm.IsMainWindowVisible || !Vm.IsWindowActiveOrVisible || WindowMoveSession.IsAnyActive ||
+            Motion.IsAnyWindowDragging || _isClosingPromptOpen || WorkspaceContentHost.Content is not null)
+        {
+            DeferIdlePagePrewarm(900);
+            return;
+        }
         var remaining = _idlePrewarmDeferredUntilMs - Environment.TickCount64;
         if (remaining > 0)
         {
@@ -1214,21 +1279,26 @@ public sealed partial class MainWindow : Window
         }
         while (_idlePrewarmIndex < IdlePrewarmOrder.Length)
         {
+            var queuedAt = Environment.TickCount64;
             var route = IdlePrewarmOrder[_idlePrewarmIndex++];
             if (_cachedPages.ContainsKey(route)) continue;
             // 在空闲优先级下静默预构建尚未访问的缓存页（保持 Collapsed），消除首次点击时的 XAML 解析卡顿
             DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
             {
                 if (_isClosed || _cachedPages.ContainsKey(route)) return;
-                if (Environment.TickCount64 < _idlePrewarmDeferredUntilMs)
+                if (Environment.TickCount64 < _idlePrewarmDeferredUntilMs || _onboardingOverlay is not null ||
+                    Environment.TickCount64 - queuedAt > 24 || WindowMoveSession.IsAnyActive ||
+                    !Vm.IsMainWindowVisible || !Vm.IsWindowActiveOrVisible)
                 {
                     var retryIndex = Array.IndexOf(IdlePrewarmOrder, route);
                     if (retryIndex >= 0 && retryIndex < _idlePrewarmIndex)
                     {
                         _idlePrewarmIndex = retryIndex;
+                        if (_onboardingOverlay is null) DeferIdlePagePrewarm(600);
                     }
                     return;
                 }
+                using var timing = new UiHangWatchdog.WorkSample(route);
                 try { GetOrCreateCachedPage(route, out _); } catch { }
             });
             break;
@@ -1248,8 +1318,51 @@ public sealed partial class MainWindow : Window
     {
         MainNavView.Loaded -= MainNavView_Loaded;
         AttachNavigationButtonHoverEffects();
+        AttachNavPaneAutoHideScrollBar();
         ScheduleNavPillUpdate(animate: false);
         if (_splash is null) ScheduleIdlePagePrewarm();
+    }
+
+    private void AttachNavPaneAutoHideScrollBar()
+    {
+        if (MainNavView is null) return;
+        var paneScroller = FindNavPaneScrollViewer(MainNavView);
+        if (paneScroller is null)
+        {
+            // 导航模板尚未展开时延迟一帧重试一次
+            DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
+            {
+                if (_isClosed || MainNavView is null) return;
+                var retry = FindNavPaneScrollViewer(MainNavView);
+                if (retry is not null && !Motion.GetAutoHideScrollBar(retry))
+                {
+                    Motion.SetAutoHideScrollBarOnLeft(retry, true);
+                    Motion.SetAutoHideScrollBar(retry, true);
+                }
+            });
+            return;
+        }
+        if (Motion.GetAutoHideScrollBar(paneScroller)) return;
+        Motion.SetAutoHideScrollBarOnLeft(paneScroller, true);
+        Motion.SetAutoHideScrollBar(paneScroller, true);
+    }
+
+    private ScrollViewer? FindNavPaneScrollViewer(DependencyObject node)
+    {
+        var count = Microsoft.UI.Xaml.Media.VisualTreeHelper.GetChildrenCount(node);
+        for (var i = 0; i < count; i++)
+        {
+            var child = Microsoft.UI.Xaml.Media.VisualTreeHelper.GetChild(node, i);
+            if (ReferenceEquals(child, ContentStageGrid) || ReferenceEquals(child, PageCacheHost)) continue;
+            if (child is ScrollViewer viewer &&
+                (string.Equals(viewer.Name, "ScrollViewer", StringComparison.Ordinal) ||
+                 viewer.VerticalScrollBarVisibility != ScrollBarVisibility.Disabled))
+            {
+                return viewer;
+            }
+            if (FindNavPaneScrollViewer(child) is { } nested) return nested;
+        }
+        return null;
     }
 
     private void OnAppCopiedClipboardText(string text) => _clipboardWatcher?.SuppressEcho(text);
@@ -1257,6 +1370,27 @@ public sealed partial class MainWindow : Window
     private void OnTrayBalloonRequested(object? sender, (string Title, string Message, bool IsWarning) e)
     {
         DispatcherQueue.TryEnqueue(() => _trayIcon?.ShowBalloonNotice(e.Title, e.Message, e.IsWarning));
+    }
+
+    private void OnNotificationTaskActivated(string taskId)
+    {
+        DispatcherQueue.TryEnqueue(async () =>
+        {
+            try
+            {
+                AppServices.Current.ShowMainWindow();
+                Vm.NavigateTo("tasks");
+                await Vm.RefreshTasksAsync();
+                if (!string.IsNullOrWhiteSpace(taskId))
+                {
+                    try { await AppServices.Current.ApiClient.OpenTaskFileAsync(taskId); } catch { }
+                }
+            }
+            catch (Exception ex)
+            {
+                AppServices.WriteCrashLog("NotificationActivate", ex);
+            }
+        });
     }
 
     private void OnClipboardPolicyChanged(object? sender, RuleSettingsDto policy)
@@ -1322,7 +1456,7 @@ public sealed partial class MainWindow : Window
         {
             if (!_isClosed)
             {
-                Localized.RefreshTree(RootGrid);
+                RefreshNavigationToggleLabel();
                 UpdateTitleBarControlVisuals();
             }
         });
@@ -1350,7 +1484,9 @@ public sealed partial class MainWindow : Window
 
     private void RootGrid_SizeChanged(object sender, SizeChangedEventArgs e)
     {
+        MarkRecentInput();
         UpdateTitleBarLayout();
+        UpdateOnboardingOverlayInset();
         ScheduleNavPillUpdate(animate: false);
     }
 
@@ -1412,18 +1548,15 @@ public sealed partial class MainWindow : Window
         {
             var scale = RootGrid.XamlRoot?.RasterizationScale ?? 1.0;
             // 按实际系统标题栏度量与 DPI 动态对齐应用功能键尺寸与高度，避免错位或强改系统按钮
-            rightInset = AppWindow.TitleBar.RightInset > 0 && scale > 0
-                ? Math.Ceiling(AppWindow.TitleBar.RightInset / scale)
-                : _mFallbackInset;
-            if (AppWindow.TitleBar.RightInset > 0 && scale > 0)
-            {
-                btnWidth = Math.Clamp(Math.Round((AppWindow.TitleBar.RightInset / scale) / 3.0, 2), 36, 56);
-            }
-            if (AppWindow.TitleBar.Height > 0 && scale > 0)
-            {
-                btnHeight = Math.Clamp(Math.Round(AppWindow.TitleBar.Height / scale, 2), 30, 56);
-            }
-            leftInset += scale > 0 ? Math.Ceiling(AppWindow.TitleBar.LeftInset / scale) : 0;
+            var bar = AppWindow.TitleBar;
+            var right = bar.RightInset;
+            var height = bar.Height;
+            rightInset = right > 0 && scale > 0 ? Math.Ceiling(right / scale) : _mFallbackInset;
+            if (right > 0 && scale > 0)
+                btnWidth = Math.Clamp(Math.Round(right / scale / 3.0, 2), 36, 56);
+            if (height > 0 && scale > 0)
+                btnHeight = Math.Clamp(Math.Round(height / scale, 2), 30, 56);
+            leftInset += scale > 0 ? Math.Ceiling(bar.LeftInset / scale) : 0;
         }
         else if (_win10ChromeHelper is not null)
         {
@@ -1434,8 +1567,8 @@ public sealed partial class MainWindow : Window
             ApplyButtonSize(Win10CloseBtn, btnWidth, btnHeight);
         }
 
-        var layoutKey = FormattableString.Invariant($"{compact}|{hideAppName}|{leftInset:F1}|{rightInset:F1}|{btnWidth:F2}|{btnHeight:F2}");
-        if (!string.Equals(_lastTitleBarLayoutKey, layoutKey, StringComparison.Ordinal))
+        var layoutKey = (compact, hideAppName, leftInset, rightInset, btnWidth, btnHeight);
+        if (_lastTitleBarLayoutKey != layoutKey)
         {
             _lastTitleBarLayoutKey = layoutKey;
             ApplyButtonSize(TitleThemeToggleBtn, btnWidth, btnHeight);
@@ -1473,6 +1606,18 @@ public sealed partial class MainWindow : Window
         if (FindDescendantControlByName(MainNavView, "TogglePaneButton") is { } toggleBtn)
         {
             Motion.SetNavHoverSpread(toggleBtn, true);
+            RefreshNavigationToggleLabel();
+        }
+    }
+
+    private void RefreshNavigationToggleLabel()
+    {
+        if (!_isClosed && FindDescendantControlByName(MainNavView, "TogglePaneButton") is { } button)
+        {
+            var loc = AppServices.Current.Loc;
+            var label = MainNavView.IsPaneOpen ? loc.T("关闭导航") : loc.T("打开导航");
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(button, label);
+            ToolTipService.SetToolTip(button, label);
         }
     }
 
@@ -2259,7 +2404,7 @@ public sealed partial class MainWindow : Window
             foreach (var line in new[]
             {
                 "1. 在首页粘贴主流视频或图文分享文本，按回车或点击「立即解析」，即可选择 4K/8K 清晰度、纯音频或无水印图文；",
-                "2. 可随时点击标题栏右侧的小窗按钮进入极简悬浮小窗，搭配「窗口置顶」直接在桌面边缘自定义参数一键下载；",
+                "2. 点击标题栏右侧的「窗口置顶」可让下载器保持在其他窗口上方；",
                 "3. 如需登录解锁高画质或受限内容，可前往「设置 → 账号与 Cookie」完成内置浏览器登录或导入 Cookie；",
                 "4. 批量下载支持粘贴最多 100 条去重链接或导入 TXT 文件，应用数据与凭据加密存储于 %LOCALAPPDATA%\\OmniDownloader。"
             })

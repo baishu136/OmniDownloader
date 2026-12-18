@@ -24,8 +24,12 @@ public static partial class NativeShellHelper
     private static readonly List<WeakReference<DialogMaterialBinding>> TrackedDialogs = new();
     private static readonly ConditionalWeakTable<FrameworkElement, Dictionary<string, OmniPopupBackdropBrush>> RootDialogBrushes = new();
 
+    /// <summary>当前是否检测到 OBS 等录屏工具进程（仅表示进程在运行，不区分材质）。</summary>
+    internal static bool IsRecordingToolRunning => ScreenCaptureMonitor.IsCaptureProcessRunning;
+
     /// <summary>
-    /// 录屏防闪烁是否当前生效：检测到 OBS 等录屏进程时，磨砂自动切换为磨砂（玻璃）、玻璃回退云母。
+    /// 旧版录屏防闪烁守卫是否生效（用户开关开启且检测到 OBS 等录屏进程）：用于玻璃回退云母及弹窗等旧行为；
+    /// 磨砂 → 磨砂（玻璃）的自动切换不依赖该开关，直接使用 <see cref="IsRecordingToolRunning"/>。
     /// 仅影响运行时实际生效的材质，不回写 <c>LocalState.BackdropStyle</c>。
     /// </summary>
     internal static bool IsScreenCaptureGuardActive
@@ -34,7 +38,8 @@ public static partial class NativeShellHelper
         {
             try
             {
-                return ScreenCaptureMonitor.IsCaptureProcessRunning;
+                return Services.AppServices.Current.LocalState.Current.ScreenCaptureAntiFlicker
+                    && ScreenCaptureMonitor.IsCaptureProcessRunning;
             }
             catch
             {
@@ -119,7 +124,8 @@ public static partial class NativeShellHelper
                     IsMicaSupportedSafe(),
                     IsAcrylicSupportedSafe(),
                     transparentSupported: localStyleKey is BackdropStyleLogic.AeroKey or BackdropStyleLogic.AcrylicKey ? GlassEnvironment.FallbackReason is null : null,
-                    screenCaptureActive: IsScreenCaptureGuardActive);
+                    screenCaptureActive: IsRecordingToolRunning,
+                    aeroCaptureFallbackEnabled: IsScreenCaptureGuardActive);
 
             ArgbColor? wallpaperTint = null;
             if (kind is EffectiveBackdropKind.WallpaperMica or EffectiveBackdropKind.WallpaperMicaAlt)
@@ -186,130 +192,12 @@ public static partial class NativeShellHelper
         }
 
         private void OnLoaded(object sender, RoutedEventArgs e) => SyncTemplateSurfaces();
-        private void OnOpened(ContentDialog sender, ContentDialogOpenedEventArgs args)
-        {
-            SyncTemplateSurfaces();
-            PlayDialogOpenMotion();
-        }
-
-        private void PlayDialogOpenMotion()
-        {
-            try
-            {
-                var bgBorder = FindTemplateElement<Border>(_dialog, "BackgroundElement");
-                var smokeEl = FindSmokeLayerElement(bgBorder);
-
-                if (!Motion.Enabled || Motion.QualityLevel == MotionQualityLevel.Off)
-                {
-                    ResetDialogMotionVisuals(bgBorder, smokeEl);
-                    return;
-                }
-
-                if (bgBorder is not null)
-                {
-                    ElementCompositionPreview.SetIsTranslationEnabled(bgBorder, true);
-                    var v = ElementCompositionPreview.GetElementVisual(bgBorder);
-                    var c = v.Compositor;
-                    var w = bgBorder.ActualWidth > 0 ? (float)bgBorder.ActualWidth : 420f;
-                    var h = bgBorder.ActualHeight > 0 ? (float)bgBorder.ActualHeight : 280f;
-                    v.CenterPoint = new System.Numerics.Vector3(w * 0.5f, h * 0.5f, 0f);
-                    v.StopAnimation("Scale");
-                    v.StopAnimation("Translation");
-                    v.StopAnimation("Opacity");
-                    v.Scale = new System.Numerics.Vector3(0.965f, 0.965f, 1f);
-                    v.Properties.InsertVector3("Translation", new System.Numerics.Vector3(0f, 10f, 0f));
-                    v.Opacity = 0f;
-
-                    using var ease = c.CreateCubicBezierEasingFunction(new(0.16f, 1.0f), new(0.30f, 1.0f));
-                    var dur = TimeSpan.FromMilliseconds(240);
-                    using (var sc = c.CreateVector3KeyFrameAnimation())
-                    {
-                        sc.InsertExpressionKeyFrame(0f, "this.StartingValue");
-                        sc.InsertKeyFrame(1f, System.Numerics.Vector3.One, ease);
-                        sc.Duration = dur;
-                        sc.StopBehavior = Microsoft.UI.Composition.AnimationStopBehavior.SetToFinalValue;
-                        v.StartAnimation("Scale", sc);
-                    }
-                    using (var tr = c.CreateVector3KeyFrameAnimation())
-                    {
-                        tr.InsertExpressionKeyFrame(0f, "this.StartingValue");
-                        tr.InsertKeyFrame(1f, System.Numerics.Vector3.Zero, ease);
-                        tr.Duration = dur;
-                        tr.StopBehavior = Microsoft.UI.Composition.AnimationStopBehavior.SetToFinalValue;
-                        v.StartAnimation("Translation", tr);
-                    }
-                    using (var op = c.CreateScalarKeyFrameAnimation())
-                    {
-                        op.InsertExpressionKeyFrame(0f, "this.StartingValue");
-                        op.InsertKeyFrame(1f, 1f, ease);
-                        op.Duration = TimeSpan.FromMilliseconds(180);
-                        op.StopBehavior = Microsoft.UI.Composition.AnimationStopBehavior.SetToFinalValue;
-                        v.StartAnimation("Opacity", op);
-                    }
-                }
-
-                if (smokeEl is not null)
-                {
-                    var sv = ElementCompositionPreview.GetElementVisual(smokeEl);
-                    var sc = sv.Compositor;
-                    sv.StopAnimation("Opacity");
-                    sv.Opacity = 0f;
-                    using var smokeEase = sc.CreateCubicBezierEasingFunction(new(0.16f, 1.0f), new(0.30f, 1.0f));
-                    using var sop = sc.CreateScalarKeyFrameAnimation();
-                    sop.InsertExpressionKeyFrame(0f, "this.StartingValue");
-                    sop.InsertKeyFrame(1f, 1f, smokeEase);
-                    sop.Duration = TimeSpan.FromMilliseconds(200);
-                    sop.StopBehavior = Microsoft.UI.Composition.AnimationStopBehavior.SetToFinalValue;
-                    sv.StartAnimation("Opacity", sop);
-                }
-            }
-            catch { }
-        }
-
-        private FrameworkElement? FindSmokeLayerElement(Border? bgBorder)
-        {
-            // 仅对独立的 SmokeLayerBackground 做透明度淡入；绝不对包含 BackgroundElement 的 LayoutRoot 整树置 0 透明度，
-            // 避免动画被打断时弹窗主体与遮罩一并隐身但仍拦截全部输入造成假卡死。
-            if (FindTemplateElement<FrameworkElement>(_dialog, "SmokeLayerBackground") is { } smoke && !ReferenceEquals(smoke, bgBorder))
-            {
-                return smoke;
-            }
-            return null;
-        }
-
-        private static void ResetDialogMotionVisuals(Border? bgBorder, FrameworkElement? smokeEl)
-        {
-            if (bgBorder is not null)
-            {
-                try
-                {
-                    var v = ElementCompositionPreview.GetElementVisual(bgBorder);
-                    v.StopAnimation("Scale");
-                    v.StopAnimation("Translation");
-                    v.StopAnimation("Opacity");
-                    v.Scale = System.Numerics.Vector3.One;
-                    v.Properties.InsertVector3("Translation", System.Numerics.Vector3.Zero);
-                    v.Opacity = 1f;
-                }
-                catch { }
-            }
-            if (smokeEl is not null)
-            {
-                try
-                {
-                    var sv = ElementCompositionPreview.GetElementVisual(smokeEl);
-                    sv.StopAnimation("Opacity");
-                    sv.Opacity = 1f;
-                }
-                catch { }
-            }
-        }
+        // The native template already animates the dialog. Never hand off the centered
+        // BackgroundElement to Composition: WinUI can double its offset during hit testing.
+        private void OnOpened(ContentDialog sender, ContentDialogOpenedEventArgs args) => SyncTemplateSurfaces();
 
         private void OnClosed(ContentDialog sender, ContentDialogClosedEventArgs args)
         {
-            var bgBorder = FindTemplateElement<Border>(_dialog, "BackgroundElement");
-            var smokeEl = FindSmokeLayerElement(bgBorder);
-            ResetDialogMotionVisuals(bgBorder, smokeEl);
             _dialog.Loaded -= OnLoaded;
             _dialog.Opened -= OnOpened;
             _dialog.Closed -= OnClosed;
@@ -356,6 +244,8 @@ public static partial class NativeShellHelper
 
                 if (FindTemplateElement<FrameworkElement>(_dialog, "ContentDialogTopOverlay") is { } topOverlay)
                 {
+                    // 顶部高光/描边层仅作装饰，禁止拦截点击，避免弹窗命令按钮被透明覆盖层挡住。
+                    topOverlay.IsHitTestVisible = false;
                     switch (topOverlay)
                     {
                         case Border b: b.Background = _transparentBrush; break;
@@ -493,7 +383,8 @@ public static partial class NativeShellHelper
                 IsMicaSupportedSafe(),
                 IsAcrylicSupportedSafe(),
                 transparentSupported: localStyleKey is BackdropStyleLogic.AeroKey or BackdropStyleLogic.AcrylicKey ? GlassEnvironment.FallbackReason is null : null,
-                screenCaptureActive: IsScreenCaptureGuardActive);
+                screenCaptureActive: IsRecordingToolRunning,
+                aeroCaptureFallbackEnabled: IsScreenCaptureGuardActive);
 
             var targetType = _flyout is MenuFlyout ? typeof(MenuFlyoutPresenter) : typeof(FlyoutPresenter);
             var baseStyle = _original ?? (Application.Current?.Resources.TryGetValue(targetType, out var implicitObj) == true ? implicitObj as Style : null);
@@ -702,7 +593,7 @@ public static partial class NativeShellHelper
             // 列表里可能存在已销毁的窗口：单个窗口的 COMException 不得中断其余窗口的材质刷新。
             try
             {
-                var queue = state.Window.DispatcherQueue;
+                var queue = state.Dispatcher;
                 if (queue.HasThreadAccess) action(state);
                 else queue.TryEnqueue(() =>
                 {
@@ -726,21 +617,29 @@ public static partial class NativeShellHelper
             return value;
         });
         var style = BackdropStyleLogic.NormalizeStyle(backdropStyle ?? Services.AppServices.Current.LocalState.Current.BackdropStyle);
+        var captureRunning = IsRecordingToolRunning;
         var captureGuard = IsScreenCaptureGuardActive;
         ScreenCaptureMonitor.RegisterWindow(window, BackdropStyleLogic.RequiresScreenCaptureGuard(style));
         var dark = ThemeAppearanceLogic.ResolveEffectiveDark(themePreference, IsOsDarkTheme(),
             root.IsLoaded && root.RequestedTheme == ElementTheme.Default, root.ActualTheme == ElementTheme.Dark);
+        // 强调色不依赖材质过渡，主窗口的两条导航指示器应在点击这一帧同步。
+        // 复用原有调色板缓存，后续材质提交不会再次构造相同色板。
+        if (window is MainWindow && accentColorHex is not null && _lastAccentKey != accentColorHex)
+            ApplyAccentResources(accentColorHex, dark: dark);
         var kind = BackdropStyleLogic.ResolveEffectiveKind(style, dark, pureBlackDark, IsMicaSupportedSafe(), IsAcrylicSupportedSafe(),
             transparentSupported: style is BackdropStyleLogic.AeroKey or BackdropStyleLogic.AcrylicKey ? GlassEnvironment.FallbackReason is null : null,
-            screenCaptureActive: captureGuard);
+            screenCaptureActive: captureRunning,
+            aeroCaptureFallbackEnabled: captureGuard);
         var unifiedSurface = Services.AppServices.Current.LocalState.Current.UnifiedBackdropSurface;
         var motionBlur = Motion.PreferenceEnabled;
+        // 磨砂随录屏进程启停自动换材质；其余样式沿用旧版开关守卫，避免玻璃在录屏开关关闭时被无谓重刷。
+        var captureStateForMaterial = style == BackdropStyleLogic.AcrylicKey ? captureRunning : captureGuard;
         var (visualKey, key) = BackdropTransitionPolicy.BuildBackdropStateKey(
             $"{style}",
             dark,
             pureBlackDark,
             enableBackdrop,
-            captureGuard,
+            captureStateForMaterial,
             accentColorHex,
             unifiedSurface,
             GlassEnvironment.HighContrast,
@@ -756,6 +655,8 @@ public static partial class NativeShellHelper
     }
 
 #if PERFORMANCE_PROBE
+    internal static string? AppliedMaterial(Window window) =>
+        AppliedWindowBackdrops.TryGetValue(window, out var state) ? state.Kind.ToString() : null;
     internal static int ActiveBackdropTransitionCount { get { lock (BackdropTransitionGate) return BackdropTransitionStates.Count(w => w.TryGetTarget(out var s) && s.IsActive); } }
 #endif
 
@@ -763,6 +664,7 @@ public static partial class NativeShellHelper
     private sealed class BackdropTransition
     {
         public Window Window { get; }
+        public Microsoft.UI.Dispatching.DispatcherQueue Dispatcher { get; }
         public Action? RefreshAction { get; set; }
         public bool IsActive => _mask is not null;
         private Grid? _root;
@@ -790,6 +692,7 @@ public static partial class NativeShellHelper
         public BackdropTransition(Window window)
         {
             Window = window;
+            Dispatcher = window.DispatcherQueue;
             _lastObservedVisible = window.AppWindow.IsVisible && window.AppWindow.Presenter is not Microsoft.UI.Windowing.OverlappedPresenter { State: Microsoft.UI.Windowing.OverlappedPresenterState.Minimized };
             window.AppWindow.Changed += OnWindowChanged;
             window.Closed += OnClosed;
@@ -866,6 +769,9 @@ public static partial class NativeShellHelper
         private void OnActivated(object sender,WindowActivatedEventArgs args)
         {
             _active=args.WindowActivationState!=WindowActivationState.Deactivated;
+            if (_active && !_closed)
+                ScreenCaptureMonitor.UpdateVisibility(Window, Window.AppWindow.IsVisible
+                    && Window.AppWindow.Presenter is not Microsoft.UI.Windowing.OverlappedPresenter { State: Microsoft.UI.Windowing.OverlappedPresenterState.Minimized });
             UpdateActivity();
             var hwnd = WinRT.Interop.WindowNative.GetWindowHandle(Window);
             WindowMaterialTrace.Mark(hwnd,"window-activated",$"state={args.WindowActivationState}:active={_active}:kind={_runtime.ActualKind}:style={_runtime.DesiredStyle}");

@@ -339,7 +339,7 @@ public sealed partial class ComponentMarketplaceDialog : ContentDialog
         {
             var item = new MenuFlyoutItem
             {
-                Text = repo.Name,
+                Text = repo.DisplayName,
                 IsEnabled = !string.Equals(_selectedRepoId, repo.Id, StringComparison.OrdinalIgnoreCase)
             };
             var id = repo.Id;
@@ -352,7 +352,7 @@ public sealed partial class ComponentMarketplaceDialog : ContentDialog
     private void OnRepoChanged()
     {
         var repo = EnabledRepositories.FirstOrDefault(r => string.Equals(r.Id, _selectedRepoId, StringComparison.OrdinalIgnoreCase));
-        ShopNameText.Text = repo?.Name ?? "Components";
+        ShopNameText.Text = repo?.DisplayName ?? "Components";
         RebuildRepoTabs();
         // 已加载过全部仓库时只在内存中重筛，不再为每次切换重拉一遍网络。
         if (_sources.Count > 0)
@@ -447,7 +447,7 @@ public sealed partial class ComponentMarketplaceDialog : ContentDialog
     private void RebuildRepoTabs()
     {
         var repo = EnabledRepositories.FirstOrDefault(r => string.Equals(r.Id, _selectedRepoId, StringComparison.OrdinalIgnoreCase));
-        ShopNameText.Text = repo?.Name ?? "Components";
+        ShopNameText.Text = repo?.DisplayName ?? "Components";
     }
 
     private void SearchBox_TextChanged(object sender, TextChangedEventArgs e)
@@ -880,7 +880,7 @@ public sealed partial class ComponentMarketplaceDialog : ContentDialog
 
             var info = new StackPanel { Spacing = 2, VerticalAlignment = VerticalAlignment.Center };
             var title = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
-            title.Children.Add(new TextBlock { Text = repo.Name, Style = (Style)Application.Current.Resources["BodyStrongTextBlockStyle"] });
+            title.Children.Add(new TextBlock { Text = repo.DisplayName, Style = (Style)Application.Current.Resources["BodyStrongTextBlockStyle"] });
             if (repo.IsOfficial)
             {
                 title.Children.Add(new Border

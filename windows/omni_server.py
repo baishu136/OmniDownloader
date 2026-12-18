@@ -41,6 +41,7 @@ activate_engine_override()
 verify_override_or_rollback()
 
 from core.models import VideoMetadata, DownloadTask, DownloadType, AudioFormat, TaskStatus, QualitySelection
+from core.profile_models import ProfileParseRequest, ProfileDownloadRequest
 from core.config import config
 from core.task_manager import task_manager
 from engine.url_sniffer import UrlSniffer
@@ -67,7 +68,7 @@ async def lifespan(application):
         await asyncio.to_thread(browser_login.shutdown)
 
 
-app = FastAPI(title="OmniDownloader API", description="全能多媒体下载器 Windows 后端接口", version="1.7.65", lifespan=lifespan)
+app = FastAPI(title="OmniDownloader API", description="全能多媒体下载器 Windows 后端接口", version="1.0.0", lifespan=lifespan)
 
 # 允许跨域以便调试
 app.add_middleware(
@@ -88,6 +89,8 @@ async def safe_http_error(request: Request, exc: HTTPException):
 # === 请求数据模型 ===
 class AnalyzeRequest(BaseModel):
     url: str
+    account_id: str = Field("", alias="accountId")
+    model_config = {"populate_by_name": True}
 
 
 class CreateTaskItem(BaseModel):
@@ -176,6 +179,7 @@ class UpdateSettingsRequest(BaseModel):
     auto_start: Optional[bool] = Field(None, alias="autoStart")
     engine_update_channel: Optional[str] = Field(None, alias="engineUpdateChannel")
     primary_parser: Optional[str] = Field(None, alias="primaryParser")
+    notifications_enabled: Optional[bool] = Field(None, alias="notificationsEnabled")
 
 class AddRelaySiteRequest(BaseModel):
     name: str
@@ -755,6 +759,11 @@ async def probe_selected_format_size(req: ProbeFormatSizeRequest):
 
 
 @app.post("/api/download")
+async def submit_download_tasks(req: BatchCreateTaskRequest):
+    # Internal callers still consume the dictionary directly.
+    return JSONResponse(await create_download_tasks(req))
+
+
 async def create_download_tasks(req: BatchCreateTaskRequest):
     """批量提交下载任务（支持单集与合集多选）"""
     created_tasks = []
@@ -779,7 +788,7 @@ async def create_download_tasks(req: BatchCreateTaskRequest):
             duplicate_policy=item.duplicate_policy,
             rule_snapshot=item.rule_snapshot,
         )
-        created_tasks.append(task.model_dump(by_alias=True))
+        created_tasks.append(task.model_dump(mode="json", by_alias=True))
     return {"status": "success", "count": len(created_tasks), "tasks": created_tasks}
 
 
@@ -791,6 +800,15 @@ async def analyze_media(req: AnalyzeRequest):
     from engine.youtube_images import parse_post_id as youtube_post_id
     from urllib.parse import urlsplit
     raw = UrlSniffer.extract_url(req.url) or req.url
+    from engine.profile_inputs import detect_profile
+    if detect_profile(raw):
+        from engine.profile_service import profile_service
+        from core.profile_models import ProfileParseRequest, ProfileError
+        try:
+            job = await profile_service.create_job(ProfileParseRequest(url=raw, accountId=req.account_id or "", clientSource="winui"))
+        except ProfileError as error:
+            raise HTTPException(400, str(error)) from None
+        return {'kind': 'profile', 'data': job}
     site = platform(raw)
     bilibili_kind = None
     host = (urlsplit(raw).hostname or '').lower()
@@ -1187,6 +1205,25 @@ async def enqueue_batch_row(row, options):
         pre_parsed = plan.get('parsed')
 
     parsed = pre_parsed if pre_parsed is not None else await analyze_media(AnalyzeRequest(url=row['url']))
+    if parsed['kind'] == 'profile':
+        from engine.profile_service import profile_service
+        from core.profile_models import ProfileDownloadRequest, ProfileError
+        job_data = parsed.get('data') or {}
+        job_id = str(job_data.get('id') or '')
+        try:
+            final_job = await profile_service.wait_for_job(job_id, timeout=120)
+        except ProfileError as error:
+            raise HTTPException(400, str(error)) from None
+        if final_job.get('status') != 'completed':
+            detail = final_job.get('stateDetail') or final_job.get('errorMessage') or '主页尚未解析完成，请稍后继续'
+            raise HTTPException(400, f"[MEDIA_UNCONFIRMED] {detail}")
+        ids = [resource['id'] for resource in final_job.get('resources', []) if resource.get('id')]
+        if not ids:
+            raise HTTPException(400, '[NO_MEDIA] 该主页没有可下载的图片或作品')
+        result = await profile_service.create_download_tasks(job_id, ProfileDownloadRequest(
+            selectedIds=ids, archive=True, animationFormat='ugoira_gif',
+            clientSource=str(options.get('clientSource') or '')))
+        return [str(item) for item in result.get('taskIds', [])]
     if parsed['kind'] == 'images':
         data = parsed['data']
         ids = [resource['id'] for resource in data['resources']]
@@ -1300,7 +1337,7 @@ async def retry_download_task(task_id: str):
 async def get_tasks():
     """获取全部下载任务列表"""
     tasks = task_manager.get_all_tasks()
-    return [t.model_dump(by_alias=True) for t in tasks]
+    return JSONResponse([t.model_dump(mode="json", by_alias=True) for t in tasks])
 
 
 @app.post("/api/tasks/{task_id}/cancel")
@@ -1574,6 +1611,8 @@ async def update_settings(req: UpdateSettingsRequest, request: Request):
             from engine import parser_router
             parser_router.reset_breakers()
         config.primary_parser = parser_mode
+    if req.notifications_enabled is not None:
+        config.notifications_enabled = bool(req.notifications_enabled)
 
     config.save()
     updated = config.to_dict()
@@ -1591,7 +1630,7 @@ async def update_settings(req: UpdateSettingsRequest, request: Request):
 @app.get("/api/events")
 async def sse_events(request: Request):
     """SSE 实时任务推流，推送下载进度与状态变动"""
-    queue = await task_manager.register_listener()
+    queue = await task_manager.register_listener(pack_pending=True)
 
     async def event_generator():
         try:
@@ -1602,7 +1641,8 @@ async def sse_events(request: Request):
                     break
                 try:
                     payload = await asyncio.wait_for(queue.get(), timeout=20.0)
-                    yield f"data: {json.dumps(payload)}\n\n"
+                    events = payload if isinstance(payload, list) else (payload,)
+                    yield "".join(f"data: {json.dumps(event)}\n\n" for event in events)
                 except asyncio.TimeoutError:
                     # 心跳保活
                     yield f": keepalive\n\n"
@@ -2599,9 +2639,172 @@ async def assist_images(request: Request):
     except Exception as exc: raise HTTPException(400, sanitize(exc))
 
 
+class ProxyTestRequest(BaseModel):
+    proxyUrl: Optional[str] = Field(None, alias="proxyUrl")
+    model_config = {"populate_by_name": True}
+
+
+class LocalGifRequest(BaseModel):
+    sourcePath: str = Field(..., alias="sourcePath")
+    outputDir: str = Field("", alias="outputDir")
+    maxDuration: int = Field(15, ge=1, le=120, alias="maxDuration")
+    model_config = {"populate_by_name": True}
+
+
+@app.post('/api/network/proxy-test')
+async def proxy_connectivity_test(req: ProxyTestRequest, request: Request):
+    """One-shot proxy reachability test. Never modifies saved settings or sends cookies."""
+    require_local_session_action(request)
+    from engine.proxy_test import test_proxy, ProxyConfigError
+    target = config.proxy_url if req.proxyUrl is None else req.proxyUrl
+    try:
+        return await test_proxy(target)
+    except ProxyConfigError as error:
+        raise HTTPException(400, f'[PROXY_INVALID] {error}') from None
+
+
+@app.post('/api/local/video-to-gif')
+async def local_video_to_gif(req: LocalGifRequest, request: Request):
+    require_local_session_action(request)
+    from engine.local_gif import convert_local_video_to_gif, LocalGifError
+    cancel_event = asyncio.Event()
+
+    async def watch_disconnect():
+        try:
+            while not cancel_event.is_set():
+                if await request.is_disconnected():
+                    cancel_event.set()
+                    return
+                await asyncio.sleep(0.25)
+        except Exception:
+            pass
+
+    watcher = asyncio.create_task(watch_disconnect())
+    try:
+        return await convert_local_video_to_gif(
+            req.sourcePath, output_dir=req.outputDir, max_duration=req.maxDuration,
+            cancel_event=cancel_event)
+    except LocalGifError as error:
+        raise HTTPException(400, str(error)) from None
+    finally:
+        cancel_event.set()
+        watcher.cancel()
+        try:
+            await watcher
+        except (asyncio.CancelledError, Exception):
+            pass
+
+
+class ProfileGuardAckRequest(BaseModel):
+    warningId: str = ""
+
+
+@app.post('/api/profiles/parse')
+async def profile_parse(req: ProfileParseRequest, request: Request):
+    require_local_session_action(request)
+    from engine.profile_service import profile_service
+    from core.profile_models import ProfileError
+    try:
+        return await profile_service.create_job(req)
+    except ProfileError as error:
+        raise HTTPException(400, str(error)) from None
+
+
+@app.get('/api/profiles/jobs')
+async def profile_jobs():
+    from engine.profile_service import profile_service
+    return profile_service.list_jobs()
+
+
+@app.get('/api/profiles/jobs/{job_id}')
+async def profile_job(job_id: str):
+    from engine.profile_service import profile_service
+    job = profile_service.get_job(job_id)
+    if job is None:
+        raise HTTPException(404, '解析任务不存在')
+    return job
+
+
+@app.post('/api/profiles/jobs/{job_id}/cancel')
+async def profile_cancel(job_id: str, request: Request):
+    require_local_session_action(request)
+    from engine.profile_service import profile_service
+    try:
+        return await profile_service.cancel_job(job_id)
+    except KeyError:
+        raise HTTPException(404, '解析任务不存在') from None
+
+
+@app.post('/api/profiles/jobs/{job_id}/resume')
+async def profile_resume(job_id: str, request: Request):
+    require_local_session_action(request)
+    from engine.profile_service import profile_service
+    try:
+        return await profile_service.resume_job(job_id)
+    except KeyError:
+        raise HTTPException(404, '解析任务不存在') from None
+
+
+@app.delete('/api/profiles/jobs/{job_id}')
+async def profile_delete(job_id: str, request: Request):
+    require_local_session_action(request)
+    from engine.profile_service import profile_service
+    if not await profile_service.delete_job(job_id):
+        raise HTTPException(404, '解析任务不存在')
+    return {'status': 'success', 'deleted': True, 'id': job_id}
+
+
+@app.post('/api/profiles/jobs/clear')
+async def profile_clear(request: Request):
+    require_local_session_action(request)
+    from engine.profile_service import profile_service
+    return {'status': 'success', 'cleared': await profile_service.clear_jobs()}
+
+
+@app.post('/api/profiles/jobs/{job_id}/tasks')
+async def profile_tasks(job_id: str, req: ProfileDownloadRequest, request: Request):
+    require_local_session_action(request)
+    from engine.profile_service import profile_service
+    from core.profile_models import ProfileError
+    try:
+        return await profile_service.create_download_tasks(job_id, req)
+    except KeyError:
+        raise HTTPException(404, '解析任务不存在') from None
+    except ProfileError as error:
+        raise HTTPException(400, str(error)) from None
+
+
+@app.get('/api/profiles/guards')
+async def profile_guards():
+    from engine.profile_service import profile_service
+    return profile_service.guard_statuses()
+
+
+@app.post('/api/profiles/guards/{platform}/acknowledge')
+async def profile_guard_ack(platform: str, req: ProfileGuardAckRequest, request: Request):
+    require_local_session_action(request)
+    from engine.profile_service import profile_service
+    result = profile_service.acknowledge_guard(platform, req.warningId)
+    try:
+        await task_manager.broadcast_event({'type': 'profile_guard', 'guard': result})
+    except Exception:
+        pass
+    return result
+
+
 async def drain_persistence():
     """Stop producers before draining their serialized persistence writers."""
     from core.rules.store import rule_store
+    try:
+        from engine.profile_service import profile_service
+        await profile_service.shutdown()
+    except Exception:
+        pass
+    try:
+        from engine.local_gif import cancel_all_local_gif
+        cancel_all_local_gif()
+    except Exception:
+        pass
     await batch_manager.shutdown()
     await task_manager.shutdown()
     await rule_store.flush()

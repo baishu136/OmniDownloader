@@ -685,11 +685,11 @@ internal static class LivingMotionBenchmarkProbe
             // 验证主页粘贴/清除旧字形状态切换（剪贴板 <-> 清除）与布局稳定
             if (homePage is not null && pasteIcon is not null)
             {
-                var prevInput = homePage.Vm.InputText;
-                homePage.Vm.InputText = "https://example.com/probe";
+                var prevInput = homePage.Vm.InputUrl;
+                homePage.Vm.InputUrl = "https://example.com/probe";
                 await Task.Delay(220);
                 CaptureHwndToBuffer(frames, $"s5_{theme}_02_home_clear_mode");
-                homePage.Vm.InputText = prevInput;
+                homePage.Vm.InputUrl = prevInput;
                 await Task.Delay(220);
             }
 

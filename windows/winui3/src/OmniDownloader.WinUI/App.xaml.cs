@@ -82,6 +82,11 @@ public partial class App : Application
         // 设置已移除手调动效档位，常规运行时默认完整动效并由系统动画偏好统一控制
         Motion.SetUserQualityLevel(Core.Services.MotionQualityLevel.Full);
 #if PERFORMANCE_PROBE
+        if (Environment.GetEnvironmentVariable("OMNI_VIEWER_QA_OUTPUT") is { Length: > 0 } viewerOutput)
+        {
+            Diagnostics.ViewerRegressionProbe.Start(viewerOutput);
+            return;
+        }
         var p2p3Output = Environment.GetEnvironmentVariable("OMNI_P2_P3_PROBE_OUTPUT");
         if (!string.IsNullOrWhiteSpace(p2p3Output))
         {

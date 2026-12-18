@@ -326,8 +326,10 @@ internal sealed class SplashTransition : IDisposable
 
     private void CollapseOverlay()
     {
-        if (_done) return;
+        // Settlement marks the timeline done before cleanup, including on interruption.
+        // Keep the icon hidden even if a late composition commit restores its opacity.
         try { _overlay.Visibility = Visibility.Collapsed; } catch (System.Runtime.InteropServices.COMException) { }
+        try { _icon.Source = null; } catch (System.Runtime.InteropServices.COMException) { }
     }
 
     private void ScheduleStage(int delayMs, Action action)
@@ -450,6 +452,7 @@ internal sealed class SplashTransition : IDisposable
         if (_done) return;
         _done = true;
         _gen++;
+        CollapseOverlay();
         try { _watchdog.Stop(); _watchdog.Tick -= Watchdog; } catch { }
         StopStage();
         CancelBatch();
@@ -472,11 +475,10 @@ internal sealed class SplashTransition : IDisposable
         catch (System.Runtime.InteropServices.COMException) { }
         _xamlRoot = null;
 
-        SettleVisual(_iconVisual, Vector3.One, Vector3.Zero, 1f);
+        SettleVisual(_iconVisual, Vector3.One, Vector3.Zero, 0f);
         SettleVisual(_titleVisual, Vector3.One, Vector3.Zero, 1f);
         SettleVisual(_navigationVisual, Vector3.One, Vector3.Zero, 1f);
         SettleVisual(_bodyVisual, Vector3.One, Vector3.Zero, 1f);
-        CollapseOverlay();
 
         try { ReleaseInitialSurface(); }
         finally { _finished.TrySetResult(); }

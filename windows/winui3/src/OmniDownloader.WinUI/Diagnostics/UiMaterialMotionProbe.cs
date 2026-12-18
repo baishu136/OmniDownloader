@@ -63,7 +63,8 @@ internal static class UiMaterialMotionProbe
             try
             {
                 await Task.Delay(500);
-                if (Environment.GetEnvironmentVariable("OMNI_EDGE_QA") == "1") await RunEdgeAsync(outputPrefix);
+                if (Environment.GetEnvironmentVariable("OMNI_ACCENT_QA") == "1") await RunAccentAsync();
+                else if (Environment.GetEnvironmentVariable("OMNI_EDGE_QA") == "1") await RunEdgeAsync(outputPrefix);
                 else await RunFullMatrixAsync(outputPrefix);
                 var ui = new UISettings();
                 File.WriteAllText(outputPrefix + ".json", JsonSerializer.Serialize(new
@@ -91,6 +92,42 @@ internal static class UiMaterialMotionProbe
                 Environment.Exit(1);
             }
         });
+    }
+
+    private static async Task RunAccentAsync()
+    {
+        if (string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("OMNI_STATE_DIR")))
+            throw new InvalidOperationException("Isolated profile required");
+        await _window.SplashCompletion.WaitAsync(TimeSpan.FromSeconds(6));
+        _window.Vm.NavigateTo("settings");
+        await Task.Delay(500);
+        var vm = _window.Vm.SettingsVm;
+        vm.CurrentCategory = "appearance";
+        await Task.Delay(450);
+        var main = (Border)((FrameworkElement)_window.Content).FindName("NavSelectionPill");
+        var category = (Border)_window.ActiveWorkspacePage!.FindName("CategoryNavIndicator");
+        static Color Read(Border pill) => ((SolidColorBrush)pill.Background).Color;
+        foreach (var theme in new[] { "dark", "light" })
+        {
+            vm.SelectedTheme = theme;
+            await Task.Delay(500);
+            foreach (var hex in new[] { "#059669", "#E11D48", "#4671C9" })
+            {
+                vm.SelectedAccentColor = hex;
+                ThemeAccentHelper.TryParseHexRgb(hex, out var rgb);
+                var palette = ThemeAccentHelper.ComputePalette(rgb);
+                var expected = theme == "dark" ? palette.Light1 : palette.Dark1;
+                var color = Color.FromArgb(255, expected.R, expected.G, expected.B);
+                Phases.Add(new { theme, hex, target = ColorText(color), main = ColorText(Read(main)), category = ColorText(Read(category)) });
+                Checks[theme + hex] = Read(main) == color && Read(category) == color;
+            }
+            await Task.Delay(350);
+            var previous = Read(main);
+            vm.SelectedAccentColor = ThemeAccentHelper.SystemKey;
+            var system = Read(main);
+            await Task.Delay(350);
+            Checks[theme + "-reset"] = system != previous && Read(main) == system && Read(category) == system;
+        }
     }
 
     private static async Task RunEdgeAsync(string output)

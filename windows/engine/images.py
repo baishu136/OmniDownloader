@@ -49,10 +49,26 @@ class ImageEngine:
                 with cookie_file_for(task.image_platform, task.url) as cookie:
                     saved = ImageEngine._posts.get((task.url, task.image_platform, _session_generation(task.image_platform, task.url), config.proxy_url))
                     post = copy.deepcopy(saved[1]) if saved and time.monotonic() - saved[0] < 600 else None
-                    result = download_images(task.url, task.image_platform, task.selected_image_ids, directory,
-                        task.download_type == DownloadType.IMAGE_ZIP, cookie, config.proxy_url, cancel,
-                        lambda value: progress(value, '', '正在保存原图', TaskStatus.DOWNLOADING), post=post)
+                    used_saved = post is not None
+                    try:
+                        result = download_images(task.url, task.image_platform, task.selected_image_ids, directory,
+                            task.download_type == DownloadType.IMAGE_ZIP, cookie, config.proxy_url, cancel,
+                            lambda value: progress(value, '', '正在保存原图', TaskStatus.DOWNLOADING), post=post)
+                    except Exception as error:
+                        from engine.media_errors import code as image_error_code
+                        # A short-lived media URL in a cached snapshot may have expired.
+                        # Refresh the same post through the authenticated resolver once;
+                        # login/access failures are never retried anonymously.
+                        if not used_saved or image_error_code(error) not in ('CONTENT_UNAVAILABLE', 'AUTH_REQUIRED', 'ACCESS_DENIED'):
+                            raise
+                        progress(0.0, '', '原图地址已变化，正在刷新', TaskStatus.DOWNLOADING)
+                        result = download_images(task.url, task.image_platform, task.selected_image_ids, directory,
+                            task.download_type == DownloadType.IMAGE_ZIP, cookie, config.proxy_url, cancel,
+                            lambda value: progress(value, '', '正在保存原图', TaskStatus.DOWNLOADING), post=None)
                 source = Path(result['path'])
+                if task.download_type != DownloadType.IMAGE_ZIP:
+                    from engine.image_verifier import verify_image_file
+                    verify_image_file(source)
                 ready.write_text(json.dumps({'signature': signature, 'file': source.name}), encoding='utf-8')
             from engine.ffmpeg_helper import is_current_attempt_active, task_partial_suffix
             if cancel.is_set() or not is_current_attempt_active(): raise RuntimeError('[CANCELLED] 用户取消')

@@ -206,13 +206,13 @@ public sealed class WindowSurfaceSpecTests
         {
             using (var s1 = new LocalStateService(dir))
             {
-                Assert.False(s1.Current.UnifiedBackdropSurface);
-                s1.Current.UnifiedBackdropSurface = true;
+                Assert.True(s1.Current.UnifiedBackdropSurface);
+                s1.Current.UnifiedBackdropSurface = false;
                 s1.Save();
                 s1.Flush();
             }
             using var s2 = new LocalStateService(dir);
-            Assert.True(s2.Current.UnifiedBackdropSurface);
+            Assert.False(s2.Current.UnifiedBackdropSurface);
         }
         finally
         {

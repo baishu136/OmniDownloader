@@ -8,7 +8,7 @@
     SizeChanged="Page_SizeChanged"
     NavigationCacheMode="Required">
 
-    <ScrollViewer VerticalScrollBarVisibility="Auto">
+    <ScrollViewer VerticalScrollBarVisibility="Auto" locui:Motion.AutoHideScrollBar="True">
         <Grid x:Name="ContentContainer" MaxWidth="960" Margin="24,18,24,24">
             <StackPanel Spacing="14">
                 <!-- 头部 -->

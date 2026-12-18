@@ -24,7 +24,7 @@
                 <RowDefinition Height="Auto" />
                 <RowDefinition Height="*" />
             </Grid.RowDefinitions>
-        <!-- 自定义扩展标题栏：左侧品牌标识，右侧集成主题切换/窗口置顶/小窗模式快捷控制 -->
+        <!-- 自定义扩展标题栏：左侧品牌标识，右侧集成主题切换/窗口置顶快捷控制 -->
         <Grid x:Name="AppTitleBar" Grid.Row="0" Height="{StaticResource OmniTitleBarHeight}" Background="Transparent">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="*" />
@@ -42,7 +42,7 @@
                 <TextBlock x:Name="TitleAppNameText" Grid.Column="1" Text="OmniDownloader" FontSize="12" FontWeight="Medium" TextWrapping="NoWrap" MaxLines="1" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
             </Grid>
 
-            <!-- 标题栏右侧快捷控制（主题切换 → 窗口置顶 → 小窗模式）：无分组背景，零外部间距，分隔线零布局宽度 -->
+            <!-- 标题栏右侧快捷控制（主题切换 → 窗口置顶）：无分组背景，零外部间距，分隔线零布局宽度 -->
             <Grid Grid.Column="1" VerticalAlignment="Top">
                 <StackPanel
                     x:Name="TitleQuickActionsPanel"
@@ -66,7 +66,7 @@
                         <FontIcon x:Name="TitlePinIcon" Glyph="&#xE718;" FontFamily="{ThemeResource SymbolThemeFontFamily}" FontSize="{StaticResource OmniTitleBarIconSize}" />
                     </ToggleButton>
                     <ToggleButton
-                        x:Name="TitleMiniModeBtn"
+                        x:Name="TitleMiniModeBtn" Visibility="Collapsed" IsTabStop="False"
                         Style="{StaticResource OmniTitleBarPinButtonStyle}"
                         locui:Localized.ToolTip="进入小窗模式"
                         Click="TitleMiniModeBtn_Click">
@@ -271,7 +271,7 @@
                     Width="3"
                     Height="19.2"
                     CornerRadius="1.5"
-                    Background="{ThemeResource AccentFillColorDefaultBrush}" />
+                    Background="{ThemeResource OmniNavigationIndicatorBrush}" />
             </Canvas>
         </Grid>
 

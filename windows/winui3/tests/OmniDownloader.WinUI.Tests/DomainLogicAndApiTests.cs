@@ -245,10 +245,10 @@ public sealed class DomainLogicAndApiTests
     [Fact]
     public void BackendProcessManager_ChecksSemanticBackendVersionCompatibility()
     {
-        Assert.False(BackendProcessManager.IsVersionAtLeast("1.7.51", BackendProcessManager.MinimumRequiredBackendVersion));
-        Assert.False(BackendProcessManager.IsVersionAtLeast("1.7.60", BackendProcessManager.MinimumRequiredBackendVersion));
+        Assert.False(BackendProcessManager.IsVersionAtLeast("0.9.9", BackendProcessManager.MinimumRequiredBackendVersion));
         Assert.False(BackendProcessManager.IsVersionAtLeast(null, BackendProcessManager.MinimumRequiredBackendVersion));
-        Assert.True(BackendProcessManager.IsVersionAtLeast("1.7.63", BackendProcessManager.MinimumRequiredBackendVersion));
+        Assert.True(BackendProcessManager.IsVersionAtLeast("1.0.0", BackendProcessManager.MinimumRequiredBackendVersion));
+        Assert.True(BackendProcessManager.IsVersionAtLeast("1.7.75", BackendProcessManager.MinimumRequiredBackendVersion));
         Assert.True(BackendProcessManager.IsVersionAtLeast("v1.8.0", BackendProcessManager.MinimumRequiredBackendVersion));
     }
 
@@ -348,13 +348,13 @@ public sealed class DomainLogicAndApiTests
             if (path == "/api/settings")
             {
                 return StubHttpMessageHandler.Json(HttpStatusCode.OK, """
-                    {"downloadDir":"C:\\Downloads","theme":"dark","version":"1.7.63"}
+                    {"downloadDir":"C:\\Downloads","theme":"dark","version":"1.7.75"}
                     """);
             }
             if (path == "/api/platforms")
             {
                 Interlocked.Increment(ref platformCalls);
-                return StubHttpMessageHandler.Json(HttpStatusCode.OK, """{"version":"1.7.63","extractors":[]}""");
+                return StubHttpMessageHandler.Json(HttpStatusCode.OK, """{"version":"1.7.75","extractors":[]}""");
             }
             return StubHttpMessageHandler.Json(HttpStatusCode.NotFound, "{}");
         });
@@ -366,7 +366,7 @@ public sealed class DomainLogicAndApiTests
         var ok = await mgr.EnsureConnectedAsync(client, "http://localhost:58000", autoStartIfOffline: false);
 
         Assert.True(ok);
-        Assert.Equal("1.7.63", mgr.ConnectedVersion);
+        Assert.Equal("1.7.75", mgr.ConnectedVersion);
         Assert.False(mgr.IsOutdatedBackend);
         Assert.Equal(0, platformCalls);
 
@@ -577,15 +577,14 @@ public sealed class DomainLogicAndApiTests
     }
 
     [Theory]
-    [InlineData("zh-CN", false, "显示窗口", "进入小窗模式", "退出程序")]
-    [InlineData("zh-CN", true, "显示窗口", "进入小窗模式", "退出程序")]
-    [InlineData("en", false, "Show window", "Enter Mini Mode", "Exit")]
-    [InlineData("ja", false, "ウィンドウを表示", "ミニウィンドウへ切替", "終了")]
-    public void TrayMenuCatalog_AlwaysOffersIndependentMiniWindow(
+    [InlineData("zh-CN", false, "显示窗口", "退出程序")]
+    [InlineData("zh-CN", true, "显示窗口", "退出程序")]
+    [InlineData("en", false, "Show window", "Exit")]
+    [InlineData("ja", false, "ウィンドウを表示", "終了")]
+    public void TrayMenuCatalog_HidesMiniWindowEvenForSavedMiniMode(
         string language,
         bool isMiniMode,
         string expectedShow,
-        string expectedMiniLabel,
         string expectedExit)
     {
         var loc = new LocalizationService();
@@ -593,7 +592,7 @@ public sealed class DomainLogicAndApiTests
         var items = TrayMenuCatalog.BuildMenuItems(key => loc.T(key), isMiniMode: isMiniMode);
 
         Assert.Equal(expectedShow, items.First(i => i.Action == TrayMenuAction.ShowWindow).Label);
-        Assert.Equal(expectedMiniLabel, items.First(i => i.Action == TrayMenuAction.ToggleMiniMode).Label);
+        Assert.DoesNotContain(items, i => i.Action == TrayMenuAction.ToggleMiniMode);
         Assert.Equal(expectedExit, items.First(i => i.Action == TrayMenuAction.ExitApp).Label);
         Assert.DoesNotContain(items, i => i.Label.Contains("网页", StringComparison.OrdinalIgnoreCase) || i.Label.Contains("web", StringComparison.OrdinalIgnoreCase));
     }

@@ -2784,6 +2784,19 @@ public static partial class Motion
     public static bool GetItemsMotion(DependencyObject element) => (bool)element.GetValue(ItemsMotionProperty);
     public static void SetItemsMotion(DependencyObject element, bool value) => element.SetValue(ItemsMotionProperty, value);
 
+    /// <summary>暂时抑制 ItemsMotion 的新增项入场动画（筛选切换等整表刷新场景）。</summary>
+    public static void BeginSuppressNewItemEntrance(ItemsRepeater? repeater)
+    {
+        if (repeater is null) return;
+        if (RepeaterStates.TryGetValue(repeater, out var state)) state.SetSuppressAddEntrance(true);
+    }
+
+    public static void EndSuppressNewItemEntrance(ItemsRepeater? repeater)
+    {
+        if (repeater is null) return;
+        if (RepeaterStates.TryGetValue(repeater, out var state)) state.SetSuppressAddEntrance(false);
+    }
+
     /// <summary>输入框获焦下划线强调模式：由 LivingInputBehavior 统一协调六层光感与焦点边框。</summary>
     public static readonly DependencyProperty FocusUnderlineProperty = DependencyProperty.RegisterAttached(
         "FocusUnderline", typeof(bool), typeof(Motion), new PropertyMetadata(false, (d, e) =>
@@ -2803,6 +2816,15 @@ public static partial class Motion
         }));
     public static bool GetNavHoverSpread(DependencyObject element) => (bool)element.GetValue(NavHoverSpreadProperty);
     public static void SetNavHoverSpread(DependencyObject element, bool value) => element.SetValue(NavHoverSpreadProperty, value);
+
+    /// <summary>通用侧边栏按键选中态：让非 NavigationViewItem 控件复用主导航的悬停扩散、按压回弹与选中底色动效。</summary>
+    public static readonly DependencyProperty NavSelectedProperty = DependencyProperty.RegisterAttached(
+        "NavSelected", typeof(bool), typeof(Motion), new PropertyMetadata(false, (d, e) =>
+        {
+            if (d is Control ctrl && NavHoverSpreadStates.TryGetValue(ctrl, out var state)) state?.OnNavSelectedChanged();
+        }));
+    public static bool GetNavSelected(DependencyObject element) => (bool)element.GetValue(NavSelectedProperty);
+    public static void SetNavSelected(DependencyObject element, bool value) => element.SetValue(NavSelectedProperty, value);
 
     private static void RegisterTargetActive(Target target)
     {
@@ -4735,6 +4757,13 @@ public static partial class Motion
         private readonly Dictionary<object, long> _pendingAdded = new(ReferenceEqualityComparer.Instance);
         private int _staggerBatchCount;
         private long _staggerBatchStartMs;
+        private bool _suppressAdds;
+
+        public void SetSuppressAddEntrance(bool suppress)
+        {
+            _suppressAdds = suppress;
+            if (suppress) _pendingAdded.Clear();
+        }
 
         public void Attach()
         {
@@ -4795,7 +4824,7 @@ public static partial class Motion
 
         private void OnCollectionChanged(object? sender, System.Collections.Specialized.NotifyCollectionChangedEventArgs e)
         {
-            if (!repeater.IsLoaded || !Enabled) return;
+            if (!repeater.IsLoaded || !Enabled || _suppressAdds) return;
             if (e.Action == System.Collections.Specialized.NotifyCollectionChangedAction.Reset)
             {
                 _pendingAdded.Clear();
@@ -4866,7 +4895,9 @@ public static partial class Motion
         private SolidColorBrush? _fallbackLightBrush;
         private SolidColorBrush? _fallbackDarkBrush;
 
-        private bool IsControlSelected => control is NavigationViewItem { IsSelected: true };
+        private bool IsControlSelected => control is NavigationViewItem { IsSelected: true } || Motion.GetNavSelected(control);
+
+        internal void OnNavSelectedChanged() => OnSelectionChanged();
 
         public void Attach()
         {

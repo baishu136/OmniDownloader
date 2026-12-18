@@ -12,6 +12,10 @@ public sealed class AnalyzeRequest
 {
     [JsonPropertyName("url")]
     public string Url { get; set; } = string.Empty;
+
+    [JsonPropertyName("accountId")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? AccountId { get; set; }
 }
 
 /// <summary>
@@ -158,7 +162,7 @@ public sealed class FormatOption
         {
             var dims = Width > 0 && Height > 0
                 ? $"{Width}×{Height}"
-                : (string.IsNullOrWhiteSpace(ResolutionLabel) ? LocalizationService.Instance.T("自动分辨率") : ResolutionLabel);
+                : (string.IsNullOrWhiteSpace(ResolutionLabel) ? LocalizationService.Instance.T("自动分辨率") : LocalizationService.Instance.T(ResolutionLabel));
             var extText = string.IsNullOrWhiteSpace(Ext) ? "MP4" : Ext.ToUpperInvariant();
             var extra = new List<string>();
             if (Fps >= 50) extra.Add($"{Fps}fps");
@@ -175,7 +179,7 @@ public sealed class FormatOption
                 : (!string.IsNullOrWhiteSpace(ApproximateSize)
                     ? ApproximateSize
                     : (!string.IsNullOrWhiteSpace(Note)
-                        ? Note
+                        ? LocalizationService.Instance.T(Note)
                         : (VideoBitrateKbps >= 1000
                             ? $"{VideoBitrateKbps / 1000.0:0.0} Mbps"
                             : (VideoBitrateKbps > 0 ? $"{VideoBitrateKbps:0} kbps" : LocalizationService.Instance.T("未知")))));
@@ -709,6 +713,10 @@ public sealed class DownloadTask
     public JsonElement? RuleSnapshot { get; set; }
 
     [JsonIgnore]
+    public string DisplayTitle => Title == "中转视频" && Author == "中转直链"
+        ? LocalizationService.Instance.T("中转视频") : Title;
+
+    [JsonIgnore]
     public bool IsActive => Status is "PENDING" or "DOWNLOADING" or "PROCESSING" or "WAITING_FOR_AUTH";
 
     [JsonIgnore]
@@ -885,6 +893,9 @@ public sealed class AppSettings
     [JsonPropertyName("primaryParser")]
     public string PrimaryParser { get; set; } = "smart";
 
+    [JsonPropertyName("notificationsEnabled")]
+    public bool NotificationsEnabled { get; set; } = true;
+
     [JsonPropertyName("version")]
     public string Version { get; set; } = string.Empty;
 }
@@ -954,6 +965,10 @@ public sealed class UpdateSettingsRequest
     [JsonPropertyName("primaryParser")]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? PrimaryParser { get; set; }
+
+    [JsonPropertyName("notificationsEnabled")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public bool? NotificationsEnabled { get; set; }
 }
 
 /// <summary>

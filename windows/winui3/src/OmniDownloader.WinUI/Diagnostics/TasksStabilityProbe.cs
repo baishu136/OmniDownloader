@@ -49,6 +49,8 @@ internal static class TasksStabilityProbe
             {
                 await Task.Delay(800);
                 await Run();
+                await VerifyBurstsAsync();
+                await VerifyCardTemplatesAsync();
                 Write(null);
                 _window.Vm.PrepareShutdown();
                 await Task.Delay(100);
@@ -168,6 +170,91 @@ internal static class TasksStabilityProbe
             queueMaxMs = sorted.LastOrDefault(), layouts = _layouts - layout });
     }
 
+    private static async Task VerifyBurstsAsync()
+    {
+        var vm = _window.Vm.TasksVm;
+        vm.FilterMode = "all";
+        var queued = Enumerable.Range(0, 1000).Select(i =>
+            new DownloadTask { Id = $"burst-{i}", Title = $"Fixture {i}", Status = "PENDING" }).ToArray();
+        vm.UpdateFromTasks(Array.Empty<DownloadTask>());
+        vm.ApplyTaskUpdates(queued, deferCards: true);
+        Checks["deferred-data"] = vm.VisibleEntries.Count == 0 && vm.ActiveCount == 1000;
+        vm.EnsureCardsCurrent();
+        var card = vm.VisibleEntries[0];
+        Checks["burst-order"] = card.Primary.Id == "burst-999" && vm.VisibleEntries.Count == 1000;
+        var watch = Stopwatch.StartNew();
+        vm.ApplyTaskUpdates(queued.TakeLast(100).Select(t =>
+            new DownloadTask { Id = t.Id, Title = t.Title, Status = "COMPLETED" }).ToArray());
+        Samples.Add(new { name = "100-terminal-in-1000", updateMs = watch.Elapsed.TotalMilliseconds });
+        Checks["terminal-reuse"] = ReferenceEquals(card, vm.VisibleEntries[0]) && card.IsCompleted &&
+            vm.CompletedCount == 100 && vm.ActiveCount == 900;
+        vm.FilterMode = "active";
+        vm.ApplySingleTaskUpdate(new DownloadTask { Id = "burst-0", Status = "FAILED" });
+        Checks["filter-transition"] = vm.VisibleEntries.Count == 899 && vm.FailedCount == 1;
+        await Task.Delay(100);
+        vm.FilterMode = "all";
+        vm.UpdateFromTasks(Array.Empty<DownloadTask>());
+        await Task.Delay(450); // Let the previous filter/layout settle before measuring dispatch.
+        var main = _window.Vm;
+        var handle = main.GetType().GetMethod("HandleSsePayload", Private)!;
+        await Phase("dispatcher-burst", async () =>
+        {
+            await Task.Run(() =>
+            {
+                foreach (var task in queued)
+                {
+                    using var doc = JsonSerializer.SerializeToDocument(new { type = "task_update", task });
+                    handle.Invoke(main, new object[] { doc });
+                }
+            });
+            for (int n = 0; n < 300 && vm.AllCount < queued.Length; n++) await Task.Delay(20);
+        });
+        Checks["dispatcher-fifo"] = vm.VisibleEntries.Select(c => c.Primary.Id)
+            .SequenceEqual(queued.Reverse().Select(t => t.Id)) && main.ActiveTasksCount == 1000;
+        var home = _window.Vm.HomeVm;
+        Checks["recent-after-burst"] = home.RecentTasks.Select(t => t.Task.Id)
+            .SequenceEqual(new[] { "burst-999", "burst-998" });
+        home.LoadImagePost(new ImagePost { Resources = Enumerable.Range(0, 1000)
+            .Select(i => new ImageResource { Id = i.ToString() }).ToList() });
+        var notifications = 0;
+        void Count(object? s, System.ComponentModel.PropertyChangedEventArgs e)
+        {
+            if (e.PropertyName == nameof(home.SelectedImagesCount)) notifications++;
+        }
+        home.PropertyChanged += Count;
+        watch.Restart();
+        home.DeselectAllImagesCommand.Execute(null);
+        home.SelectAllImagesCommand.Execute(null);
+        Samples.Add(new { name = "toggle-1000-twice", updateMs = watch.Elapsed.TotalMilliseconds, notifications });
+        home.PropertyChanged -= Count;
+        home.SetImageSelectionRange(199, 100, false);
+        home.ImageItems[150].IsSelected = true;
+        Checks["image-selection"] = notifications == 2 && home.SelectedImagesCount == 901 &&
+            home.SelectedImagesCount == home.ImageItems.Count(i => i.IsSelected);
+        home.ClearImagePost();
+        Checks["image-clear"] = home.SelectedImagesCount == 0;
+    }
+
+    private static async Task VerifyCardTemplatesAsync()
+    {
+        var vm = _window.Vm.TasksVm;
+        vm.FilterMode = "all";
+        foreach (var collection in new[] { true, false })
+        {
+            vm.UpdateFromTasks(Enumerable.Range(1, 2).Select(i => new DownloadTask
+            {
+                Id = "card-" + i, Title = "Card " + i, Status = "COMPLETED",
+                CollectionId = collection ? "fixture" : null, EpisodeIndex = i
+            }).ToArray());
+            await Task.Delay(250);
+            var repeater = Find<ItemsRepeater>(CurrentPage, r => ReferenceEquals(r.ItemsSource, vm.VisibleEntries))!;
+            var card = repeater.TryGetElement(0);
+            Checks["card-branch-" + (collection ? "collection" : "single")] = card is not null &&
+                (Find<StackPanel>(card, p => p.Name == "SingleCardBody") != null) == !collection &&
+                (Find<StackPanel>(card, p => p.Name == "CollectionCardBody") != null) == collection;
+        }
+    }
+
     private static async Task Run()
     {
         _window.AppWindow.Resize(new Windows.Graphics.SizeInt32(1800, 1000));
@@ -246,6 +333,13 @@ internal static class TasksStabilityProbe
         _window.Vm.TasksVm.VisibleEntries.CollectionChanged -= sameChanged;
         Checks["unchanged-snapshots-no-collection-events"] = sameEvents == 0;
         Checks["unchanged-snapshots-reuse-cards"] = cards.SequenceEqual(_window.Vm.TasksVm.VisibleEntries);
+        var replacement = new DownloadTask { Id = tasks[0].Id, Title = "Replacement", Status = "COMPLETED" };
+        var updated = tasks.ToArray();
+        updated[0] = replacement;
+        _window.Vm.TasksVm.UpdateFromTasks(updated);
+        Checks["snapshot-adopts-replacement"] = ReferenceEquals(cards[0].Primary, replacement) &&
+            cards[0].Title == "Replacement" && cards[0].IsCompleted;
+        _window.Vm.TasksVm.UpdateFromTasks(tasks);
         var first = _window.Vm.TasksVm.VisibleEntries[0];
         _window.Vm.TasksVm.ApplySingleTaskUpdate(new DownloadTask
         {

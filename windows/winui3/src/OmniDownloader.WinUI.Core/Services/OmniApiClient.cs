@@ -179,15 +179,60 @@ public sealed class OmniApiClient : IDisposable
 
     public async Task<(string Kind, VideoMetadata? Video, ImagePost? Images)> AnalyzeMediaAsync(string url, CancellationToken ct = default)
     {
-        var env = await SendJsonAsync<MediaAnalyzeEnvelope>(HttpMethod.Post, "/api/media/analyze", new AnalyzeRequest { Url = url }, ct).ConfigureAwait(false);
+        var (kind, video, images, _) = await AnalyzeMediaWithProfileAsync(url, ct).ConfigureAwait(false);
+        return (kind, video, images);
+    }
+
+    /// <summary>解析链接；X 主页 / Pixiv 画师链接返回独立的主页解析任务而非普通图文。</summary>
+    public async Task<(string Kind, VideoMetadata? Video, ImagePost? Images, ProfileParseJob? Profile)> AnalyzeMediaWithProfileAsync(string url, CancellationToken ct = default, string? accountId = null)
+    {
+        var env = await SendJsonAsync<MediaAnalyzeEnvelope>(HttpMethod.Post, "/api/media/analyze",
+            new AnalyzeRequest { Url = url, AccountId = string.IsNullOrWhiteSpace(accountId) ? null : accountId }, ct).ConfigureAwait(false);
+        if (string.Equals(env.Kind, "profile", StringComparison.OrdinalIgnoreCase))
+        {
+            var job = JsonSerializer.Deserialize<ProfileParseJob>(env.Data.GetRawText(), JsonOptions);
+            return ("profile", null, null, job);
+        }
         if (string.Equals(env.Kind, "images", StringComparison.OrdinalIgnoreCase))
         {
             var images = JsonSerializer.Deserialize<ImagePost>(env.Data.GetRawText(), JsonOptions);
-            return ("images", null, images);
+            return ("images", null, images, null);
         }
         var video = JsonSerializer.Deserialize<VideoMetadata>(env.Data.GetRawText(), JsonOptions);
-        return ("video", video, null);
+        return ("video", video, null, null);
     }
+
+    // === 统一主页解析（X 主页 / Pixiv 画师） ===
+
+    public Task<ProfileParseJob> ParseProfileAsync(ProfileParseRequest req, CancellationToken ct = default) =>
+        SendJsonAsync<ProfileParseJob>(HttpMethod.Post, "/api/profiles/parse", req, ct);
+
+    public Task<ProfileParseJob> GetProfileJobAsync(string jobId, CancellationToken ct = default) =>
+        GetJsonAsync<ProfileParseJob>($"/api/profiles/jobs/{Uri.EscapeDataString(jobId)}", ct);
+
+    public Task<ProfileParseJob> CancelProfileJobAsync(string jobId, CancellationToken ct = default) =>
+        SendJsonAsync<ProfileParseJob>(HttpMethod.Post, $"/api/profiles/jobs/{Uri.EscapeDataString(jobId)}/cancel", null, ct);
+
+    public Task<ProfileParseJob> ResumeProfileJobAsync(string jobId, CancellationToken ct = default) =>
+        SendJsonAsync<ProfileParseJob>(HttpMethod.Post, $"/api/profiles/jobs/{Uri.EscapeDataString(jobId)}/resume", null, ct);
+
+    public Task<ProfileTaskEnvelope> CreateProfileTasksAsync(string jobId, ProfileDownloadRequest req, CancellationToken ct = default) =>
+        SendJsonAsync<ProfileTaskEnvelope>(HttpMethod.Post, $"/api/profiles/jobs/{Uri.EscapeDataString(jobId)}/tasks", req, ct);
+
+    public Task<JsonElement> AcknowledgeProfileGuardAsync(string platform, string warningId, CancellationToken ct = default) =>
+        SendJsonAsync<JsonElement>(HttpMethod.Post, $"/api/profiles/guards/{Uri.EscapeDataString(platform)}/acknowledge", new { warningId }, ct);
+
+    public Task<JsonElement> DeleteProfileJobAsync(string jobId, CancellationToken ct = default) =>
+        SendJsonAsync<JsonElement>(HttpMethod.Delete, $"/api/profiles/jobs/{Uri.EscapeDataString(jobId)}", null, ct);
+
+    // === 代理连通性测试与本地视频转 GIF ===
+
+    public Task<ProxyTestResponse> TestProxyAsync(string? proxyUrl, CancellationToken ct = default) =>
+        SendJsonAsync<ProxyTestResponse>(HttpMethod.Post, "/api/network/proxy-test", new { proxyUrl }, ct);
+
+    public Task<JsonElement> ConvertLocalVideoToGifAsync(string sourcePath, string? outputDir = null, int maxDuration = 15, CancellationToken ct = default) =>
+        SendJsonAsync<JsonElement>(HttpMethod.Post, "/api/local/video-to-gif",
+            new { sourcePath, outputDir = outputDir ?? string.Empty, maxDuration }, ct);
 
     public Task<ProbeFormatSizeResponse> ProbeFormatSizeAsync(
         string url,

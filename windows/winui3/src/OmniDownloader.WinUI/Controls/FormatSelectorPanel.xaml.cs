@@ -313,12 +313,14 @@ public sealed partial class FormatSelectorPanel : UserControl
     {
         if (_isClosed) return;
         var media = CurrentMedia();
-        MediaTitleText.Text = string.IsNullOrWhiteSpace(media.Title) ? _metadata.Title : media.Title;
+        var title = string.IsNullOrWhiteSpace(media.Title) ? _metadata.Title : media.Title;
         var rawSite = string.IsNullOrWhiteSpace(media.SiteName) ? _metadata.SiteName : media.SiteName;
+        MediaTitleText.Text = rawSite == "网络直链" && title == "中转视频" ? _services.Loc.T("中转视频") : title;
         SiteBadgeText.Text = _services.Loc.T(rawSite);
         GifBadge.Visibility = media.IsGif ? Visibility.Visible : Visibility.Collapsed;
 
         var author = string.IsNullOrWhiteSpace(media.Author) ? _metadata.Author : media.Author;
+        if (author is "中转直链" or "小红书作者" or "快手创作者") author = _services.Loc.T(author);
         DurationAuthorText.Text = string.Join(" · ", new[] { media.DurationText, author }.Where(s => !string.IsNullOrWhiteSpace(s)));
 
         if (rawSite == "哔哩哔哩")
@@ -804,7 +806,7 @@ public sealed partial class FormatSelectorPanel : UserControl
         var coverSuffix = SaveCoverCheck.IsChecked == true && hasCover ? _services.Loc.T(" + 封面") : string.Empty;
 
         var selectedFmt = media.AvailableVideoFormats.FirstOrDefault(f => f.FormatId == _selectedFormatId);
-        var resText = selectedFmt?.ResolutionLabel ?? _services.Loc.T("最高源画质");
+        var resText = _services.Loc.T(selectedFmt?.ResolutionLabel ?? "最高源画质");
 
         var hasMulti = _metadata.MultiMediaList.Count > 1;
         if (_isCollectionMode && hasMulti)

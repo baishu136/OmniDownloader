@@ -112,6 +112,27 @@ internal static class UiHangWatchdog
         try { Breadcrumbs.Record(Environment.TickCount64, category, detail); } catch { }
     }
 
+    // No allocation on the normal path. Keep short stalls in the ring buffer and
+    // write at most one slow operation per five seconds, off the UI thread.
+    private static long _lastSlowLog;
+    internal readonly struct WorkSample(string operation) : IDisposable
+    {
+        private readonly long _start = System.Diagnostics.Stopwatch.GetTimestamp();
+
+        public void Dispose()
+        {
+            var elapsed = System.Diagnostics.Stopwatch.GetElapsedTime(_start).TotalMilliseconds;
+            if (elapsed < 16) return;
+            var detail = $"{operation} {elapsed:F1}ms page={_currentPage}";
+            Record("ui-work", detail);
+            if (elapsed < 50) return;
+            var now = Environment.TickCount64;
+            var last = Volatile.Read(ref _lastSlowLog);
+            if (now - last >= 5000 && Interlocked.CompareExchange(ref _lastSlowLog, now, last) == last)
+                _ = Task.Run(() => AppendEventLine("ui-work " + detail));
+        }
+    }
+
     internal static void SetCurrentPage(string? pageKey)
     {
         if (!string.IsNullOrWhiteSpace(pageKey)) _currentPage = pageKey!;

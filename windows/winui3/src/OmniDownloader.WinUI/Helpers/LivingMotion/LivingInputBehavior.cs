@@ -14,7 +14,7 @@ namespace OmniDownloader.WinUI.Helpers;
 /// whole inner surface; focus retains that light and crossfades a white full ring.
 /// Text, selection, IME and the native insertion caret remain owned by TextBox.
 /// </summary>
-internal static class LivingInputBehavior
+public static class LivingInputBehavior
 {
     private static readonly ConditionalWeakTable<TextBox, InputMotionState> States = new();
 
@@ -29,6 +29,15 @@ internal static class LivingInputBehavior
 
     public static bool GetEnabled(DependencyObject element) => (bool)element.GetValue(EnabledProperty);
     public static void SetEnabled(DependencyObject element, bool value) => element.SetValue(EnabledProperty, value);
+
+    // A field with its own paste/clear command must not expose a second native delete target.
+    public static readonly DependencyProperty HasInlineClearProperty = DependencyProperty.RegisterAttached(
+        "HasInlineClear", typeof(bool), typeof(LivingInputBehavior), new PropertyMetadata(false, (d, _) =>
+        {
+            if (d is TextBox box && States.TryGetValue(box, out var state)) state.SyncDeleteButton(false);
+        }));
+    public static bool GetHasInlineClear(DependencyObject element) => (bool)element.GetValue(HasInlineClearProperty);
+    public static void SetHasInlineClear(DependencyObject element, bool value) => element.SetValue(HasInlineClearProperty, value);
 
     // Kept for existing XAML callers. All input focus now uses the full border.
     public static readonly DependencyProperty UseUnderlineEmphasisProperty = DependencyProperty.RegisterAttached(
@@ -252,13 +261,12 @@ internal static class LivingInputBehavior
             catch { }
         }
 
-        private void SyncDeleteButton(bool animate)
+        internal void SyncDeleteButton(bool animate)
         {
             if (_deleteButton is null && _box.IsLoaded) InitializeVisuals();
             if (_deleteButton is null || _deleteVisual is null) return;
 
-            var shouldShow = _box.IsLoaded && _box.IsEnabled && !_box.IsReadOnly && _focused && !string.IsNullOrEmpty(_box.Text);
-            if (shouldShow == _shouldShowDelete && !animate) return;
+            var shouldShow = !GetHasInlineClear(_box) && _box.IsLoaded && _box.IsEnabled && !_box.IsReadOnly && _focused && !string.IsNullOrEmpty(_box.Text);
             if (shouldShow == _shouldShowDelete && ((_deleteButton.Visibility == Visibility.Visible) == shouldShow)) return;
             _shouldShowDelete = shouldShow;
 

@@ -29,6 +29,8 @@ public sealed partial class HomePage : Page, ICachedWorkspacePage
     private bool _vmEventsHooked;
     private bool? _isNarrowLayout;
     private string? _appliedLanguage;
+    private int _lastImageToggleIndex = -1;
+    private bool _suppressImageSelectionEvents;
 
     public HomePage()
     {
@@ -68,6 +70,7 @@ public sealed partial class HomePage : Page, ICachedWorkspacePage
     public void OnNavigationSettled()
     {
         QueueResponsiveLayout();
+        _ = Vm.RefreshProfileAccountsAsync();
         var lang = AppServices.Current.Loc.CurrentLanguage;
         if (!string.Equals(_appliedLanguage, lang, StringComparison.Ordinal))
         {
@@ -236,6 +239,7 @@ public sealed partial class HomePage : Page, ICachedWorkspacePage
         action is "accounts" or "network" ? Visibility.Visible : Visibility.Collapsed;
 
     public bool HasSelectedImages(int count) => count > 0;
+    public Visibility NonProfileVisibility(bool isProfile) => isProfile ? Visibility.Collapsed : Visibility.Visible;
 
     private void UrlInputBox_PreviewKeyDown(object sender, KeyRoutedEventArgs e)
     {
@@ -311,6 +315,7 @@ public sealed partial class HomePage : Page, ICachedWorkspacePage
     private void ImageItemCheckBox_Changed(object sender, RoutedEventArgs e)
     {
         if (sender is not CheckBox cb) return;
+        var selected = cb.IsChecked == true;
         DependencyObject? node = cb;
         while (node is not null && node is not Grid { Tag: "ImageCardRoot" })
         {
@@ -318,7 +323,47 @@ public sealed partial class HomePage : Page, ICachedWorkspacePage
         }
         if (node is Grid cardRoot)
         {
-            ApplyImageCardSelectionVisual(cardRoot, cb.IsChecked == true, animate: cardRoot.IsLoaded);
+            ApplyImageCardSelectionVisual(cardRoot, selected, animate: cardRoot.IsLoaded && !_suppressImageSelectionEvents);
+        }
+        if (_suppressImageSelectionEvents || cb.DataContext is not SelectableImageItem item) return;
+        var shiftDown = Microsoft.UI.Input.InputKeyboardSource
+            .GetKeyStateForCurrentThread(VirtualKey.Shift)
+            .HasFlag(Windows.UI.Core.CoreVirtualKeyStates.Down);
+        if (shiftDown && _lastImageToggleIndex >= 0 && _lastImageToggleIndex != item.Index)
+        {
+            _suppressImageSelectionEvents = true;
+            try
+            {
+                Vm.SetImageSelectionRange(_lastImageToggleIndex, item.Index, selected);
+            }
+            finally
+            {
+                _suppressImageSelectionEvents = false;
+            }
+        }
+        _lastImageToggleIndex = item.Index;
+    }
+
+    private void ImageResultCard_KeyDown(object sender, KeyRoutedEventArgs e)
+    {
+        if (e.Key != VirtualKey.A) return;
+        var ctrlDown = Microsoft.UI.Input.InputKeyboardSource
+            .GetKeyStateForCurrentThread(VirtualKey.Control)
+            .HasFlag(Windows.UI.Core.CoreVirtualKeyStates.Down);
+        if (!ctrlDown) return;
+        var shiftDown = Microsoft.UI.Input.InputKeyboardSource
+            .GetKeyStateForCurrentThread(VirtualKey.Shift)
+            .HasFlag(Windows.UI.Core.CoreVirtualKeyStates.Down);
+        if (shiftDown) Vm.DeselectAllImagesCommand.Execute(null);
+        else Vm.SelectAllImagesCommand.Execute(null);
+        e.Handled = true;
+    }
+
+    private void ProfileAnimationFormatCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (sender is ComboBox combo && combo.SelectedItem is ComboBoxItem { Tag: string tag } && !string.IsNullOrWhiteSpace(tag))
+        {
+            Vm.ProfileAnimationFormat = tag;
         }
     }
 

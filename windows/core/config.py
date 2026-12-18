@@ -50,6 +50,7 @@ class AppConfig:
         # 下载引擎更新通道与解析路由策略
         self.engine_update_channel: str = "stable"
         self.primary_parser: str = "smart"
+        self.notifications_enabled: bool = True
 
         if CONFIG_FILE.exists():
             try:
@@ -94,6 +95,8 @@ class AppConfig:
                     self.engine_update_channel = raw_channel if raw_channel in ("stable", "nightly") else "stable"
                     raw_parser = str(data.get("primary_parser", "smart") or "smart").strip().lower()
                     self.primary_parser = raw_parser if raw_parser in ("smart", "native", "ytdlp") else "smart"
+                    raw_notifications = data.get("notifications_enabled", True)
+                    self.notifications_enabled = bool(raw_notifications) if isinstance(raw_notifications, bool) else True
             except Exception as e:
                 print(f"[Config] 读取配置文件失败，使用默认配置: {e}")
 
@@ -185,7 +188,8 @@ class AppConfig:
             "relay_sites": self.relay_sites,
             "has_shown_relay_compat_tip": self.has_shown_relay_compat_tip,
             "engine_update_channel": self.engine_update_channel,
-            "primary_parser": self.primary_parser
+            "primary_parser": self.primary_parser,
+            "notifications_enabled": self.notifications_enabled
         }
         try:
             CONFIG_FILE.parent.mkdir(parents=True, exist_ok=True)
@@ -215,7 +219,8 @@ class AppConfig:
             "relaySites": self.relay_sites,
             "hasShownRelayCompatTip": self.has_shown_relay_compat_tip,
             "engineUpdateChannel": self.engine_update_channel,
-            "primaryParser": self.primary_parser
+            "primaryParser": self.primary_parser,
+            "notificationsEnabled": self.notifications_enabled
         }
 
 

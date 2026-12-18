@@ -437,17 +437,21 @@ internal sealed class WorkspaceMorphCoordinator
             }
         }
 
+        // LayoutUpdated 可能早于子树 Loaded，过早绑定会漏掉实景层的跟随动画。
+        bool Ready() => content.IsLoaded && _host.IsLoaded &&
+            transitionView.TransitionHeroRealElement is not { IsLoaded: false };
+
         void TryStart()
         {
             if (gen != _generation || _phase != MorphPhase.EnteringWaitLayout) return;
             var fullW = _host.ActualWidth > 32 ? _host.ActualWidth : _backgroundHost.ActualWidth;
             var fullH = _host.ActualHeight > 32 ? _host.ActualHeight : _backgroundHost.ActualHeight;
-            if (fullW < 32 || fullH < 32 || content.ActualWidth < 1 || content.ActualHeight < 1) return;
+            if (!Ready() || fullW < 32 || fullH < 32 || content.ActualWidth < 1 || content.ActualHeight < 1) return;
 
             Start(fullW, fullH);
         }
 
-        if (content.IsLoaded && content.ActualWidth > 0 && _host.IsLoaded && _host.ActualWidth > 32 && _host.ActualHeight > 32)
+        if (Ready() && content.ActualWidth > 0 && content.ActualHeight > 0 && _host.ActualWidth > 32 && _host.ActualHeight > 32)
         {
             Start(_host.ActualWidth, _host.ActualHeight);
         }
@@ -1213,6 +1217,9 @@ internal sealed class WorkspaceMorphCoordinator
             ? Math.Max(130, (int)Math.Round(fullExitMs * Math.Clamp(enterProgress + 0.25, 0.55, 1.0)))
             : fullExitMs;
         var exitDur = TimeSpan.FromMilliseconds(exitMs);
+        // 实景、封面与外框同时到位，再以静止画面交接，避免缩略图与移动中的封面重影。
+        const float landing = MotionProfile.MediaMorphExitLandingRatio;
+        var travelDur = useHeroFlight ? TimeSpan.FromMilliseconds(exitMs * landing) : exitDur;
 
         var hostVisual = ElementCompositionPreview.GetElementVisual(_host);
         var compositor = hostVisual.Compositor;
@@ -1252,7 +1259,7 @@ internal sealed class WorkspaceMorphCoordinator
         {
             offAnim.InsertExpressionKeyFrame(0f, "this.StartingValue");
             offAnim.InsertKeyFrame(1f, cardOff, exitCurve);
-            offAnim.Duration = exitDur;
+            offAnim.Duration = travelDur;
             offAnim.StopBehavior = AnimationStopBehavior.SetToFinalValue;
             clipGeo.StartAnimation("Offset", offAnim);
         }
@@ -1260,7 +1267,7 @@ internal sealed class WorkspaceMorphCoordinator
         {
             sizeAnim.InsertExpressionKeyFrame(0f, "this.StartingValue");
             sizeAnim.InsertKeyFrame(1f, cardSize, exitCurve);
-            sizeAnim.Duration = exitDur;
+            sizeAnim.Duration = travelDur;
             sizeAnim.StopBehavior = AnimationStopBehavior.SetToFinalValue;
             clipGeo.StartAnimation("Size", sizeAnim);
         }
@@ -1268,7 +1275,7 @@ internal sealed class WorkspaceMorphCoordinator
         {
             radAnim.InsertExpressionKeyFrame(0f, "this.StartingValue");
             radAnim.InsertKeyFrame(1f, cardR, exitCurve);
-            radAnim.Duration = exitDur;
+            radAnim.Duration = travelDur;
             radAnim.StopBehavior = AnimationStopBehavior.SetToFinalValue;
             clipGeo.StartAnimation("CornerRadius", radAnim);
         }
@@ -1322,12 +1329,12 @@ internal sealed class WorkspaceMorphCoordinator
         if (useHeroFlight && _heroHost is not null && _activeHeroW >= 16 && _activeHeroH >= 16)
         {
             var hv = ElementCompositionPreview.GetElementVisual(_heroHost);
-            AnimateFlight(thumbTargetRect, _origin.ThumbnailRadius.TopLeft, exitDur, exitCurve);
+            AnimateFlight(thumbTargetRect, _origin.ThumbnailRadius.TopLeft, travelDur, exitCurve);
             using (var heroOp = compositor.CreateScalarKeyFrameAnimation())
             {
                 heroOp.InsertExpressionKeyFrame(0f, "this.StartingValue");
                 if (!canTakeover) heroOp.InsertKeyFrame(0.18f, 1f, chromeExitEase);
-                heroOp.InsertKeyFrame(0.84f, 1f, stepHold);
+                heroOp.InsertKeyFrame(landing, 1f, stepHold);
                 heroOp.InsertKeyFrame(1f, 0f, chromeExitEase);
                 heroOp.Duration = exitDur;
                 heroOp.StopBehavior = AnimationStopBehavior.SetToFinalValue;
@@ -1347,12 +1354,13 @@ internal sealed class WorkspaceMorphCoordinator
             }
         }
 
-        // 5) 整体宿主在尾段 0.72 → 1.00 丝滑淡出，使 batch.Completed 折叠瞬间零可见切换。
+        // 5) 封面完全落位后淡出宿主，无封面时沿用原节奏。
+        var fadeStart = useHeroFlight ? landing : 0.72f;
         using (var hostOp = compositor.CreateScalarKeyFrameAnimation())
         {
             hostOp.InsertExpressionKeyFrame(0f, "this.StartingValue");
-            if (!wasMidEnter) hostOp.InsertKeyFrame(0.72f, 1f, stepHold);
-            else hostOp.InsertKeyFrame(0.72f, 1f, exitCurve);
+            if (!wasMidEnter) hostOp.InsertKeyFrame(fadeStart, 1f, stepHold);
+            else hostOp.InsertKeyFrame(fadeStart, 1f, exitCurve);
             hostOp.InsertKeyFrame(1f, 0f, chromeExitEase);
             hostOp.Duration = exitDur;
             hostOp.StopBehavior = AnimationStopBehavior.SetToFinalValue;

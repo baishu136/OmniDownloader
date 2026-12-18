@@ -146,8 +146,39 @@ class BatchManager:
         self.run(job['id'], enqueue)
         return job
 
+    @staticmethod
+    def _platform_group(url):
+        try:
+            from engine.platforms import platform as site_platform
+            site = site_platform(url)
+            if site and site != '网络视频':
+                return site
+        except Exception:
+            pass
+        try:
+            from urllib.parse import urlsplit
+            return (urlsplit(url).hostname or url).lower()
+        except Exception:
+            return url
+
+    def _notify_update(self, identifier, *, immediate=False):
+        """Broadcast incremental batch progress without blocking worker state."""
+        try:
+            job = self.jobs.get(identifier)
+            if job is None:
+                return
+            from core.task_manager import task_manager
+            if not getattr(task_manager, 'listeners', None):
+                return
+            loop = asyncio.get_running_loop()
+            snapshot = copy.deepcopy(job)
+            loop.create_task(task_manager.broadcast_event({'type': 'batch_update', 'batch': snapshot}))
+        except Exception:
+            pass
+
     def run(self, identifier, enqueue):
-        if identifier in self.workers:
+        existing = self.workers.get(identifier)
+        if existing is not None and not existing.done():
             return
         job = self.jobs[identifier]
         for row in job['items']:
@@ -155,14 +186,13 @@ class BatchManager:
                 row.update(status='PENDING', note='')
 
         async def work():
+            tasks = {}
             try:
-                for row in job['items']:
-                    if identifier not in self.jobs:
-                        return
-                    if row['status'] != 'PENDING':
-                        continue
-                    row.update(status='RESOLVING', note='正在解析')
-                    self.save()
+                pending = [row for row in job['items'] if row['status'] == 'PENDING']
+                busy = set()
+                max_parallel = max(1, min(4, int(getattr(self, 'parallelism', 3) or 3)))
+
+                async def process(row):
                     try:
                         row['taskIds'] = await asyncio.wait_for(enqueue(row, job['options']), timeout=150)
                         if identifier not in self.jobs:
@@ -188,13 +218,72 @@ class BatchManager:
                     finally:
                         if identifier in self.jobs:
                             self.save()
+                            self._notify_update(identifier)
+
+                while identifier in self.jobs:
+                    # Choose the oldest pending link whose platform is idle.
+                    pending = [row for row in pending if row['status'] == 'PENDING']
+                    if not pending:
+                        break
+                    picked = None
+                    for row in pending:
+                        group = self._platform_group(row.get('url', ''))
+                        if group in busy:
+                            continue
+                        # Bound cross-platform parsing independently of download concurrency.
+                        if len([t for t in tasks if not t.done()]) >= max_parallel:
+                            break
+                        picked = (row, group)
+                        break
+                    if picked is None:
+                        active = [t for t in tasks if not t.done()]
+                        if not active:
+                            # Remaining links are blocked only by platform locks that have
+                            # no live task (defensive; avoids a stuck scheduler).
+                            for row in pending:
+                                row.update(status='FAILED', note='批次调度异常，请重试')
+                            self.save()
+                            break
+                        await asyncio.wait(active, return_when=asyncio.FIRST_COMPLETED)
+                        continue
+                    row, group = picked
+                    pending.remove(row)
+                    if identifier not in self.jobs:
+                        break
+                    busy.add(group)
+                    row.update(status='RESOLVING', note='正在解析')
+                    self.save()
+                    self._notify_update(identifier)
+                    task = asyncio.create_task(process(row))
+
+                    def release(done, group=group):
+                        busy.discard(group)
+                        tasks.pop(done, None)
+
+                    task.add_done_callback(release)
+                    tasks[task] = group
+                active = [t for t in tasks if not t.done()]
+                if active:
+                    await asyncio.gather(*active, return_exceptions=True)
+            except asyncio.CancelledError:
+                children = [t for t in tasks if not t.done()]
+                for child in children:
+                    child.cancel()
+                if children:
+                    await asyncio.gather(*children, return_exceptions=True)
+                raise
             finally:
                 if identifier in self.jobs:
+                    for row in job['items']:
+                        if row['status'] in ('PENDING', 'RESOLVING'):
+                            row.update(status='CANCELLED', note='未入队，可继续处理')
                     self.save()
                 try:
                     await self.flush()
                 finally:
                     self.workers.pop(identifier, None)
+                if identifier in self.jobs:
+                    self._notify_update(identifier, immediate=True)
 
         self.workers[identifier] = asyncio.create_task(work())
 

@@ -447,6 +447,11 @@ public sealed partial class CustomCookieDialog : ContentDialog
         ErrorBanner.Title = code > 0 ? $"HTTP {code}" : _services.Loc.T("保存自定义 Cookie 失败");
         ErrorBanner.Message = message;
         ErrorBanner.IsOpen = true;
+        // 错误条位于内容滚动区底部；主动滚动到可见位置，避免用户点击保存后误以为按键无响应。
+        DispatcherQueue?.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
+        {
+            try { ErrorBanner.StartBringIntoView(); } catch { }
+        });
     }
 
     internal static string? NormalizeTargetUrl(string? input)

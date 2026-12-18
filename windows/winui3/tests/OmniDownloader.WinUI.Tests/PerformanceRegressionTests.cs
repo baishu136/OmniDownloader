@@ -7,6 +7,39 @@ namespace OmniDownloader.WinUI.Tests;
 public sealed class PerformanceRegressionTests
 {
     [Fact]
+    public void SlowSnapshotCannotRollBackEvictedUpdates()
+    {
+        var updates = new TaskUpdateBuffer();
+        var stale = updates.Cursor;
+        for (var i = 0; i < 1500; i++)
+            updates.Put(new DownloadTask { Id = i.ToString(), Status = "COMPLETED" });
+        while (updates.Count > 0) updates.Drain(64);
+        Assert.Null(updates.MergeSnapshot(Array.Empty<DownloadTask>(), stale));
+        Assert.Empty(updates.MergeSnapshot(Array.Empty<DownloadTask>(), updates.Cursor)!);
+    }
+
+    [Fact]
+    public void SlicedDrainPreservesFifoLatestAndSnapshotInvalidation()
+    {
+        var updates = new TaskUpdateBuffer();
+        for (var i = 0; i < 1500; i++)
+            updates.Put(new DownloadTask { Id = i.ToString(), Status = "PENDING" });
+        Assert.Equal(32, updates.Drain(32).Tasks.Length);
+        updates.Put(new DownloadTask { Id = "35", Status = "COMPLETED" });
+        updates.Put(new DownloadTask { Id = "new" });
+        var next = updates.Drain(4);
+        Assert.Equal(new[] { "32", "33", "34", "35" }, next.Tasks.Select(t => t.Id));
+        Assert.Equal("COMPLETED", next.Tasks.Last().Status);
+        var cursor = updates.Cursor;
+        updates.Put(new DownloadTask { Id = "50", Status = "FAILED" });
+        updates.MergeSnapshot(Array.Empty<DownloadTask>(), cursor);
+        Assert.Equal("50", Assert.Single(updates.Drain(12).Tasks).Id);
+        updates.Put(new DownloadTask { Id = "obsolete" });
+        updates.Invalidate();
+        Assert.Empty(updates.Drain(10).Tasks);
+    }
+
+    [Fact]
     public async Task FetchCompletionOwnsCleanupAfterAllSubscribersCancel()
     {
         var requests = new SharedImageRequests();

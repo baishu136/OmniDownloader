@@ -36,6 +36,7 @@
                         <Grid>
                             <TextBox
                                 x:Name="UrlInputBox"
+                                locui:LivingInputBehavior.HasInlineClear="True"
                                 Text="{x:Bind Vm.InputUrl, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
                                 PlaceholderText="{x:Bind Vm.Loc.HomePlaceholder, Mode=OneWay}"
                                 TextWrapping="Wrap"
@@ -118,6 +119,22 @@
                             </Button>
                         </Grid>
 
+                        <!-- 主页解析账号档案（仅主页/画师链接显示，多账号隔离） -->
+                        <StackPanel Spacing="6" Visibility="{x:Bind Vm.IsProfileInput, Mode=OneWay, Converter={StaticResource BoolToVis}}">
+                            <StackPanel Orientation="Horizontal" Spacing="8">
+                                <TextBlock locui:Localized.Text="账号档案" VerticalAlignment="Center" Style="{StaticResource CaptionTextBlockStyle}" />
+                                <ComboBox MinWidth="200"
+                                          ItemsSource="{x:Bind Vm.ProfileAccountChoices, Mode=OneWay}"
+                                          DisplayMemberPath="DisplayName"
+                                          SelectedValuePath="Id"
+                                          SelectedValue="{x:Bind Vm.SelectedProfileAccountId, Mode=TwoWay}" />
+                            </StackPanel>
+                            <TextBlock Text="{x:Bind Vm.ProfileAccountHint, Mode=OneWay}"
+                                       Style="{StaticResource CaptionTextBlockStyle}"
+                                       Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                       TextWrapping="Wrap" />
+                        </StackPanel>
+
                         <!-- 中转站快捷行 -->
                         <StackPanel locui:Motion.Reveal="{x:Bind Vm.HasRelaySites, Mode=OneWay}" Spacing="6">
                             <Grid ColumnSpacing="8">
@@ -150,7 +167,7 @@
                 </Border>
 
                 <!-- 页内下载选项，与链接输入区保持同一滚动页面 -->
-                <Border x:Name="FormatOptionsCard" Style="{StaticResource OmniCardBorderStyle}" Visibility="Collapsed" locui:Motion.Expanded="{x:Bind Vm.HasVideoMetadata, Mode=OneWay}">
+                <Border x:Name="FormatOptionsCard" Style="{StaticResource OmniCardBorderStyle}" locui:Motion.Reveal="{x:Bind Vm.HasVideoMetadata, Mode=OneWay}">
                     <ContentControl x:Name="FormatOptionsHost" HorizontalContentAlignment="Stretch" />
                 </Border>
 
@@ -176,9 +193,69 @@
                 <Border
                     x:Name="ImageResultCard"
                     Style="{StaticResource OmniCardBorderStyle}"
+                    KeyDown="ImageResultCard_KeyDown"
                     locui:Motion.Reveal="{x:Bind Vm.HasImagePost, Mode=OneWay}">
                     <StackPanel Spacing="12">
-                        <StackPanel Spacing="2">
+                        <!-- 主页解析头部（X 主页 / Pixiv 画师），与普通图文共用下方虚拟化网格 -->
+                        <StackPanel Spacing="10" Visibility="{x:Bind Vm.IsProfileResult, Mode=OneWay, Converter={StaticResource BoolToVis}}">
+                            <Grid ColumnSpacing="12">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <Border Grid.Column="0"
+                                        Width="48" Height="48" CornerRadius="24"
+                                        Background="{ThemeResource OmniCardInnerSurfaceBrush}"
+                                        VerticalAlignment="Top"
+                                        Visibility="{x:Bind Vm.HasProfileAvatar, Mode=OneWay, Converter={StaticResource BoolToVis}}">
+                                    <Image Opacity="0"
+                                           locui:NativeShellHelper.BoundThumbnailUrl="{x:Bind Vm.AbsoluteProfileAvatarUrl, Mode=OneWay}"
+                                           locui:NativeShellHelper.ThumbnailDecodeWidth="96"
+                                           Stretch="UniformToFill" />
+                                </Border>
+                                <StackPanel Grid.Column="1" Spacing="3">
+                                    <controls:WrapPanel HorizontalSpacing="8" VerticalSpacing="4">
+                                        <Border CornerRadius="4" Padding="6,2" Background="{ThemeResource OmniTagSurfaceBrush}">
+                                            <TextBlock Text="{x:Bind Vm.ProfileModeLabel, Mode=OneWay}" FontSize="11.5" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" />
+                                        </Border>
+                                        <TextBlock Text="{x:Bind Vm.CurrentImagePost.Title, Mode=OneWay}" Style="{StaticResource BodyStrongTextBlockStyle}" TextWrapping="WrapWholeWords" />
+                                    </controls:WrapPanel>
+                                    <controls:WrapPanel HorizontalSpacing="10" VerticalSpacing="2">
+                                        <TextBlock Text="{x:Bind Vm.ProfileAuthorLine, Mode=OneWay}" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                        <TextBlock Text="{x:Bind Vm.ProfileSummaryText, Mode=OneWay}" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" />
+                                        <TextBlock Text="{x:Bind Vm.ImageSelectionSummary, Mode=OneWay}" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                    </controls:WrapPanel>
+                                    <TextBlock Text="{x:Bind Vm.ProfileStatusText, Mode=OneWay}" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" />
+                                    <ProgressBar Value="{x:Bind Vm.ProfileProgressValue, Mode=OneWay}"
+                                                 Maximum="100"
+                                                 IsIndeterminate="{x:Bind Vm.IsProfileProgressIndeterminate, Mode=OneWay}"
+                                                 Visibility="{x:Bind Vm.ShowProfileProgress, Mode=OneWay, Converter={StaticResource BoolToVis}}" />
+                                </StackPanel>
+                            </Grid>
+                            <InfoBar IsOpen="{x:Bind Vm.HasProfileError, Mode=OneWay}"
+                                     IsClosable="False"
+                                     Severity="Warning"
+                                     Title="{x:Bind Vm.ProfileModeLabel, Mode=OneWay}"
+                                     Message="{x:Bind Vm.ProfileWarningMessage, Mode=OneWay}">
+                                <InfoBar.ActionButton>
+                                    <Button locui:Localized.Content="继续解析"
+                                            Command="{x:Bind Vm.ResumeProfileParseCommand}"
+                                            Visibility="{x:Bind Vm.ShowResumeProfileButton, Mode=OneWay, Converter={StaticResource BoolToVis}}" />
+                                </InfoBar.ActionButton>
+                            </InfoBar>
+                            <StackPanel Spacing="6" HorizontalAlignment="Center"
+                                        Visibility="{x:Bind Vm.ShowProfileLoading, Mode=OneWay, Converter={StaticResource BoolToVis}}">
+                                <ProgressRing IsActive="True" Width="24" Height="24" />
+                                <TextBlock Text="{x:Bind Vm.ProfileStatusText, Mode=OneWay}" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                            </StackPanel>
+                            <TextBlock Text="{x:Bind Vm.ProfileEmptyText, Mode=OneWay}"
+                                       Style="{StaticResource CaptionTextBlockStyle}"
+                                       Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                       HorizontalAlignment="Center"
+                                       Visibility="{x:Bind Vm.ShowProfileEmpty, Mode=OneWay, Converter={StaticResource BoolToVis}}" />
+                        </StackPanel>
+
+                        <StackPanel Spacing="2" Visibility="{x:Bind NonProfileVisibility(Vm.IsProfileResult), Mode=OneWay}">
                             <TextBlock Text="{x:Bind Vm.CurrentImagePost.Title, Mode=OneWay}" Style="{StaticResource BodyStrongTextBlockStyle}" TextWrapping="WrapWholeWords" />
                             <controls:WrapPanel HorizontalSpacing="10" VerticalSpacing="4">
                                 <TextBlock Text="{x:Bind Vm.ImageSelectionSummary, Mode=OneWay}" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" />
@@ -191,6 +268,23 @@
                         </StackPanel>
 
                         <controls:WrapPanel HorizontalSpacing="8" VerticalSpacing="8">
+                            <Button locui:Localized.Content="停止解析"
+                                    Command="{x:Bind Vm.StopProfileParseCommand}"
+                                    IsEnabled="{x:Bind Vm.CanStopProfile, Mode=OneWay}"
+                                    Visibility="{x:Bind Vm.ShowStopProfileButton, Mode=OneWay, Converter={StaticResource BoolToVis}}" />
+                            <Button locui:Localized.Content="继续解析"
+                                    Command="{x:Bind Vm.ResumeProfileParseCommand}"
+                                    IsEnabled="{x:Bind Vm.CanResumeProfile, Mode=OneWay}"
+                                    Visibility="{x:Bind Vm.ShowResumeProfileButton, Mode=OneWay, Converter={StaticResource BoolToVis}}" />
+                            <ComboBox x:Name="ProfileAnimationFormatCombo"
+                                      MinWidth="128"
+                                      SelectedIndex="0"
+                                      SelectionChanged="ProfileAnimationFormatCombo_SelectionChanged"
+                                      Visibility="{x:Bind Vm.IsPixivProfile, Mode=OneWay, Converter={StaticResource BoolToVis}}">
+                                <ComboBoxItem Tag="ugoira_gif" Content="Ugoira GIF" />
+                                <ComboBoxItem Tag="ugoira_mp4" Content="Ugoira MP4" />
+                                <ComboBoxItem Tag="ugoira_zip" Content="Ugoira ZIP" />
+                            </ComboBox>
                             <Button locui:Localized.Content="全选" Command="{x:Bind Vm.SelectAllImagesCommand}" />
                             <Button locui:Localized.Content="取消全选" Command="{x:Bind Vm.DeselectAllImagesCommand}" />
                             <Button

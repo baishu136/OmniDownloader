@@ -15,7 +15,7 @@ public static partial class Motion
 {
     private static readonly ConditionalWeakTable<ScrollViewer, AutoHideScrollBarState> AutoHideScrollBarStates = new();
 
-    /// <summary>启用后，垂直滚动条在指针未靠近右侧边缘或未拖拽时保持隐藏，靠近时平滑浮现，离开后柔和淡出。</summary>
+    /// <summary>启用后，垂直滚动条在指针未靠近边缘或未拖拽时保持隐藏，靠近时平滑浮现，离开后柔和淡出。</summary>
     public static readonly DependencyProperty AutoHideScrollBarProperty = DependencyProperty.RegisterAttached(
         "AutoHideScrollBar",
         typeof(bool),
@@ -29,6 +29,20 @@ public static partial class Motion
 
     public static bool GetAutoHideScrollBar(DependencyObject element) => (bool)element.GetValue(AutoHideScrollBarProperty);
     public static void SetAutoHideScrollBar(DependencyObject element, bool value) => element.SetValue(AutoHideScrollBarProperty, value);
+
+    /// <summary>为 true 时将自动显隐触发边缘切换为窗口左侧（适合左侧栏垂直滚动条），默认仍为右侧边缘。</summary>
+    public static readonly DependencyProperty AutoHideScrollBarOnLeftProperty = DependencyProperty.RegisterAttached(
+        "AutoHideScrollBarOnLeft",
+        typeof(bool),
+        typeof(Motion),
+        new PropertyMetadata(false, (d, e) =>
+        {
+            if (d is ScrollViewer viewer && AutoHideScrollBarStates.TryGetValue(viewer, out var state))
+                state?.SetRevealOnLeft(e?.NewValue is true);
+        }));
+
+    public static bool GetAutoHideScrollBarOnLeft(DependencyObject element) => (bool)element.GetValue(AutoHideScrollBarOnLeftProperty);
+    public static void SetAutoHideScrollBarOnLeft(DependencyObject element, bool value) => element.SetValue(AutoHideScrollBarOnLeftProperty, value);
 
     private sealed class AutoHideScrollBarState
     {
@@ -58,11 +72,13 @@ public static partial class Motion
         private bool _nearRightEdge;
         private bool _isThumbDragging;
         private bool _isVisible;
+        private bool _revealOnLeft;
         private int _animGeneration;
 
         public AutoHideScrollBarState(ScrollViewer viewer)
         {
             _viewer = viewer;
+            _revealOnLeft = GetAutoHideScrollBarOnLeft(viewer);
             _viewerPointerMovedHandler = OnViewerPointerMoved;
             _viewerPointerEnteredHandler = OnViewerPointerEntered;
             _viewerPointerExitedHandler = OnViewerPointerExited;
@@ -118,6 +134,8 @@ public static partial class Motion
             ApplyOpacityImmediate(0f);
             _isVisible = false;
             UnhookViewerLayout();
+            // 模板可能在卸载/重载后重建 ScrollBar；释放旧引用，重新加载时重新绑定。
+            DetachScrollBar(restoreVisible: false);
         }
 
         private void OnViewerSizeChanged(object sender, SizeChangedEventArgs e)
@@ -145,8 +163,22 @@ public static partial class Motion
         private void EnsureScrollBarBound()
         {
             if (!_attached) return;
+            if (_verticalBar is not null && !_verticalBar.IsLoaded)
+            {
+                DetachScrollBar(restoreVisible: false);
+            }
             if (_verticalBar is null)
             {
+                // 内容未溢出时无需逐帧遍历视觉树查找滚动条，待出现可滚动范围后再绑定
+                if (_viewer.ScrollableHeight <= 0.5)
+                {
+                    if (!_layoutHooked)
+                    {
+                        _layoutHooked = true;
+                        _viewer.LayoutUpdated += OnViewerLayoutUpdated;
+                    }
+                    return;
+                }
                 var found = FindVerticalScrollBar(_viewer);
                 if (found is null)
                 {
@@ -177,7 +209,7 @@ public static partial class Motion
             EnsureBarContentRoot();
         }
 
-        private void DetachScrollBar()
+        private void DetachScrollBar(bool restoreVisible = true)
         {
             if (_verticalBar is null) return;
             UnhookBarLayout();
@@ -186,7 +218,7 @@ public static partial class Motion
             _verticalBar.RemoveHandler(UIElement.PointerPressedEvent, _barPointerPressedHandler);
             _verticalBar.RemoveHandler(UIElement.PointerReleasedEvent, _barPointerReleasedHandler);
             _verticalBar.RemoveHandler(UIElement.PointerCaptureLostEvent, _barPointerCaptureLostHandler);
-            ApplyOpacityImmediate(1f);
+            if (restoreVisible) ApplyOpacityImmediate(1f);
             _barContentRoot = null;
             _verticalBar = null;
         }
@@ -286,14 +318,26 @@ public static partial class Motion
             }
         }
 
+        public void SetRevealOnLeft(bool value)
+        {
+            if (_revealOnLeft == value) return;
+            _revealOnLeft = value;
+            _nearRightEdge = false;
+            if (_isVisible && !_overBar && !_isThumbDragging && _attached) ScheduleHide();
+        }
+
         private void EvaluatePointerProximity(PointerRoutedEventArgs e)
         {
             if (!_attached || _viewer.ActualWidth <= 0) return;
             var pt = e.GetCurrentPoint(_viewer);
-            var distFromRight = _viewer.ActualWidth - pt.Position.X;
             var threshold = _isVisible ? HideHysteresisDistanceDip : RevealDistanceDip;
             var inBoundsY = pt.Position.Y >= -4 && pt.Position.Y <= _viewer.ActualHeight + 4;
-            _nearRightEdge = inBoundsY && distFromRight <= threshold;
+            // 左侧栏模式：滚动条服务于整个窗口左侧区域，指针位于侧栏内任意位置即视为接近窗口左侧并显示；
+            // 右侧内容滚动条继续使用原有的右缘距离阈值。
+            var nearHorizontal = _revealOnLeft
+                ? pt.Position.X >= -4 && pt.Position.X <= _viewer.ActualWidth + 4
+                : (_viewer.ActualWidth - pt.Position.X) <= threshold;
+            _nearRightEdge = inBoundsY && nearHorizontal;
 
             if (_nearRightEdge || _overBar || _isThumbDragging)
             {

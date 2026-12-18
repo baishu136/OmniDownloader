@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text.Json;
 using OmniDownloader.WinUI.Core.Models;
 using OmniDownloader.WinUI.Core.Services;
@@ -203,6 +204,26 @@ public sealed class BackdropAndRulesTests
             "acrylic", true, true, micaSupported, acrylicSupported: true, transparentSupported: true, screenCaptureActive: true));
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void GlassKeepsLegacyBehaviorDuringRecordingWhenFlickerGuardDisabled(bool micaSupported)
+    {
+        // 录屏防闪烁开关关闭时：玻璃保持玻璃材质不变（保持旧版行为，不再回退为云母/纯黑）
+        Assert.Equal(EffectiveBackdropKind.Aero, BackdropStyleLogic.ResolveEffectiveKind(
+            "aero", false, false, micaSupported, acrylicSupported: true, transparentSupported: true,
+            screenCaptureActive: true, aeroCaptureFallbackEnabled: false));
+        // 开关开启时：玻璃沿用旧版云母回退
+        Assert.Equal(micaSupported ? EffectiveBackdropKind.MicaAlt : EffectiveBackdropKind.WallpaperMica,
+            BackdropStyleLogic.ResolveEffectiveKind(
+                "aero", false, false, micaSupported, acrylicSupported: true, transparentSupported: true,
+                screenCaptureActive: true, aeroCaptureFallbackEnabled: true));
+        // 磨砂的自动切换不依赖旧开关
+        Assert.Equal(EffectiveBackdropKind.FrostedGlass, BackdropStyleLogic.ResolveEffectiveKind(
+            "acrylic", false, false, micaSupported, acrylicSupported: true, transparentSupported: true,
+            screenCaptureActive: true, aeroCaptureFallbackEnabled: false));
+    }
+
     [Fact]
     public void LegacyFrostedGlassPreferenceMigratesToAcrylicAndStillNeedsCaptureGuard()
     {
@@ -244,7 +265,7 @@ public sealed class BackdropAndRulesTests
     }
 
     [Fact]
-    public void ScreenCaptureAntiFlickerDefaultsToEnabledAndRoundTrips()
+    public void ScreenCaptureAntiFlickerDefaultsToDisabledAndRoundTrips()
     {
         var directory = Path.Combine(Path.GetTempPath(), "omni-capture-guard-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(directory);
@@ -252,21 +273,64 @@ public sealed class BackdropAndRulesTests
         {
             using (var state = new LocalStateService(directory))
             {
-                Assert.True(state.Current.ScreenCaptureAntiFlicker);
-                state.Current.ScreenCaptureAntiFlicker = false;
+                Assert.False(state.Current.ScreenCaptureAntiFlicker);
+                state.Current.ScreenCaptureAntiFlicker = true;
                 state.Save();
                 state.Flush();
             }
             using (var restored = new LocalStateService(directory))
             {
-                Assert.False(restored.Current.ScreenCaptureAntiFlicker);
+                Assert.True(restored.Current.ScreenCaptureAntiFlicker);
             }
 
-            // 旧版配置缺少该字段时必须默认开启
+            // 旧版配置缺少该字段时按新默认关闭处理
             File.WriteAllText(Path.Combine(directory, "winui_state.json"), "{\"Theme\":\"dark\",\"BackdropStyle\":\"acrylic\"}");
             using var legacy = new LocalStateService(directory);
-            Assert.True(legacy.Current.ScreenCaptureAntiFlicker);
+            Assert.False(legacy.Current.ScreenCaptureAntiFlicker);
             Assert.Equal("acrylic", legacy.Current.BackdropStyle);
+        }
+        finally { Directory.Delete(directory, recursive: true); }
+    }
+
+    [Theory]
+    [InlineData("zh-CN", "zh-CN")]
+    [InlineData("zh-Hans-CN", "zh-CN")]
+    [InlineData("zh-TW", "zh-TW")]
+    [InlineData("zh-Hant-TW", "zh-TW")]
+    [InlineData("zh-HK", "zh-TW")]
+    [InlineData("zh-MO", "zh-TW")]
+    [InlineData("en-US", "en")]
+    [InlineData("en-GB", "en")]
+    [InlineData("ja-JP", "ja")]
+    [InlineData("fr-FR", "zh-CN")]
+    public void SystemLanguageDetectionMapsCultureToSupportedLanguage(string cultureName, string expected)
+    {
+        var culture = CultureInfo.GetCultureInfo(cultureName);
+        Assert.Equal(expected, LocalizationService.ResolveLanguageFromCulture(culture));
+    }
+
+    [Fact]
+    public void FreshClientStateDefaultsUseSystemLanguageSystemAccentAcrylicAndEnabledFeatures()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), "omni-appearance-defaults-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+        try
+        {
+            using var state = new LocalStateService(directory);
+            var expectedLanguage = LocalizationService.ResolveSystemDefaultLanguage();
+            Assert.Contains(expectedLanguage, new[] { "zh-CN", "zh-TW", "en", "ja" });
+            Assert.Equal(expectedLanguage, state.Current.Language);
+            Assert.Equal("dark", state.Current.Theme);
+            Assert.Equal(BackdropStyleLogic.AcrylicKey, state.Current.BackdropStyle);
+            Assert.Equal(ThemeAccentHelper.SystemKey, state.Current.AccentColor);
+            Assert.True(state.Current.UnifiedBackdropSurface);
+            Assert.False(state.Current.UsePureBlackDarkMode);
+            Assert.False(state.Current.ScreenCaptureAntiFlicker);
+            Assert.Equal("full", state.Current.MotionLevel);
+            Assert.True(state.Current.AutoCheckAppUpdates);
+            Assert.True(state.Current.AutoUpdateEngine);
+            Assert.True(state.Current.GpuAccelerationEnabled);
+            Assert.Equal("auto", state.Current.GpuPreferredVendor);
         }
         finally { Directory.Delete(directory, recursive: true); }
     }

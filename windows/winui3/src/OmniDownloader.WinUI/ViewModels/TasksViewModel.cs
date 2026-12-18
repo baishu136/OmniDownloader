@@ -305,6 +305,7 @@ public sealed partial class TaskGroupViewModel : ObservableObject
         if (unchanged)
         {
             _entry = entry; IsExpanded = expanded; Primary = entry.PrimaryItem;
+            if (!entry.IsCollection) return;
             // Component state can change independently of task presentation.
             for (var i = 0; i < entry.Items.Count; i++)
             {
@@ -322,7 +323,7 @@ public sealed partial class TaskGroupViewModel : ObservableObject
         Primary = p;
         OnPropertyChanged(nameof(PlaceholderGlyph));
         var loc = AppServices.Current.Loc;
-        Title = string.IsNullOrWhiteSpace(entry.Title) ? loc.T("下载任务") : entry.Title;
+        Title = string.IsNullOrWhiteSpace(entry.Title) ? loc.T("下载任务") : entry.IsCollection ? entry.Title : p.DisplayTitle;
 
         TypeBadge = loc.T(OmniDomainLogic.TypeLabelKey(p.DownloadType));
         StatusBadge = loc.T(OmniDomainLogic.StatusLabelKey(p.Status));
@@ -406,6 +407,11 @@ public sealed partial class TaskGroupViewModel : ObservableObject
         }
         OnPropertyChanged(nameof(CollectionExpandText));
 
+        if (!entry.IsCollection)
+        {
+            if (Episodes.Count > 0) Episodes.Clear();
+            return;
+        }
         var sameEpisodes = Episodes.Count == entry.Items.Count;
         for (var i = 0; sameEpisodes && i < entry.Items.Count; i++)
         {
@@ -482,7 +488,7 @@ public sealed partial class TaskEpisodeViewModel : ObservableObject
     {
         Task = task;
         EpisodeTag = $"P{(task.EpisodeIndex > 0 ? task.EpisodeIndex : index + 1)}";
-        Title = task.Title;
+        Title = task.DisplayTitle;
         var badge = AppServices.Current.Loc.T(OmniDomainLogic.StatusLabelKey(task.Status));
         StatusBadge = badge;
         IsCompleted = task.Status == "COMPLETED";
@@ -533,7 +539,7 @@ public sealed partial class TasksViewModel : ObservableObject
     public string FilterMode
     {
         get => _filterMode;
-        set { if (SetProperty(ref _filterMode, value)) RebuildVisible(replaceAll: true); }
+        set { if (SetProperty(ref _filterMode, value)) RebuildVisible(); }
     }
     public int AllCount { get => _allCount; set => SetProperty(ref _allCount, value); }
     public int ActiveCount { get => _activeCount; set => SetProperty(ref _activeCount, value); }
@@ -622,7 +628,8 @@ public sealed partial class TasksViewModel : ObservableObject
             OnPropertyChanged(nameof(ActiveSubtitle));
             OnPropertyChanged(nameof(EmptyTitle));
             OnPropertyChanged(nameof(SelectedCountText));
-            RebuildVisible(forceRefresh: true);
+            if (_main.SelectedNavKey == "tasks") RebuildVisible(forceRefresh: true);
+            else _cardsDirty = _languageDirty = true;
         };
         _main.OptionalComponentsChanged += (_, _) => _main.RunOnUi(SyncCopyFileComponentState);
     }
@@ -649,20 +656,48 @@ public sealed partial class TasksViewModel : ObservableObject
         }
     }
 
-    public void UpdateFromTasks(IReadOnlyList<DownloadTask> tasks)
+    private bool _cardsDirty;
+    private bool _languageDirty;
+
+    internal void EnsureCardsCurrent()
+    {
+        if (_cardsDirty) RebuildVisible();
+    }
+
+    public void UpdateFromTasks(IReadOnlyList<DownloadTask> tasks, bool deferCards = false)
     {
         _rawTasks = tasks.ToList();
         IndexTasks();
-        SyncCountsAndRebuild();
+        SyncCountsAndRebuild(deferCards);
     }
 
     public void ApplySingleTaskUpdate(DownloadTask task) => ApplyTaskUpdates(new[] { task });
 
-    public void ApplyTaskUpdates(IReadOnlyList<DownloadTask> tasks)
+    private bool MatchesFilter(DownloadTask task) => FilterMode switch
+    {
+        "active" => task.IsActive,
+        "completed" => task.Status == "COMPLETED",
+        "failed" => task.Status is "FAILED" or "CANCELLED",
+        _ => true
+    };
+
+    public void ApplyTaskUpdates(IReadOnlyList<DownloadTask> tasks, bool deferCards = false,
+        bool coalesceInserts = false)
     {
         if (tasks.Count == 0) return;
-        var rebuild = false;
-        List<DownloadTask>? insertedHead = null;
+        var rebuild = _cardsDirty || deferCards;
+        var active = ActiveCount;
+        var completed = CompletedCount;
+        var failed = FailedCount;
+        var changedCard = false;
+        void CountTask(DownloadTask value, int delta)
+        {
+            if (value.IsActive) active += delta;
+            if (value.Status == "COMPLETED") completed += delta;
+            if (value.Status is "FAILED" or "CANCELLED") failed += delta;
+        }
+
+        Dictionary<string, DownloadTask>? insertedHead = null;
         for (var i = 0; i < tasks.Count; i++)
         {
             var task = tasks[i];
@@ -670,6 +705,9 @@ public sealed partial class TasksViewModel : ObservableObject
             {
                 var prev = _rawTasks[position];
                 _rawTasks[position] = task;
+                CountTask(prev, -1);
+                CountTask(task, 1);
+                if (rebuild) continue;
 
                 var sameActiveState = string.Equals(prev.Status, task.Status, StringComparison.Ordinal)
                     && string.Equals(prev.CollectionId ?? string.Empty, task.CollectionId ?? string.Empty, StringComparison.Ordinal)
@@ -685,31 +723,62 @@ public sealed partial class TasksViewModel : ObservableObject
                     }
                     continue;
                 }
-                rebuild = true;
-            }
-            else if (insertedHead is not null && insertedHead.FindIndex(t => string.Equals(t.Id, task.Id, StringComparison.Ordinal)) is >= 0 and int pendingIdx)
-            {
-                insertedHead[pendingIdx] = task;
+                // A single card that stays in the same filter cannot change grouping or order.
+                if (string.IsNullOrWhiteSpace(prev.CollectionId) && string.IsNullOrWhiteSpace(task.CollectionId)
+                    && MatchesFilter(prev) == MatchesFilter(task))
+                {
+                    if (!MatchesFilter(task)) continue;
+                    var key = $"single:{task.Id}";
+                    if (_cardsByKey.TryGetValue(key, out var single))
+                    {
+                        single.UpdateFrom(new TaskGroupEntry { Key = key, Title = task.Title ?? string.Empty, Items = new[] { task } }, false);
+                        changedCard = true;
+                        continue;
+                    }
+                }
                 rebuild = true;
             }
             else
             {
-                insertedHead ??= new List<DownloadTask>();
-                insertedHead.Insert(0, task);
+                insertedHead ??= new(StringComparer.Ordinal);
+                insertedHead[task.Id] = task;
                 rebuild = true;
             }
         }
-        if (insertedHead is { Count: > 0 })
+        if (insertedHead is not null)
         {
-            _rawTasks.InsertRange(0, insertedHead);
+            var additions = insertedHead.Values.ToArray();
+            foreach (var task in additions) CountTask(task, 1);
+            Array.Reverse(additions);
+            _rawTasks.InsertRange(0, additions);
             IndexTasks();
         }
-        if (rebuild) SyncCountsAndRebuild();
+        UpdateCounts(_rawTasks.Count, active, completed, failed);
+        if (deferCards || (coalesceInserts && (insertedHead is not null || _cardsDirty)))
+        {
+            _cardsDirty = true;
+            if (!deferCards && insertedHead is not null)
+            {
+                // Prepare independent cards in this slice without exposing partial collections.
+                var copyEnabled = IsCopyFileComponentEnabled;
+                foreach (var task in insertedHead.Values)
+                {
+                    if (!string.IsNullOrWhiteSpace(task.CollectionId) || !MatchesFilter(task)) continue;
+                    var key = $"single:{task.Id}";
+                    _cardsByKey[key] = new TaskGroupViewModel(new TaskGroupEntry
+                    {
+                        Key = key, Title = task.Title ?? string.Empty, Items = new[] { task }
+                    }, false, copyEnabled);
+                }
+            }
+        }
+        else if (rebuild) RebuildVisible();
+        else if (changedCard && IsMultiSelectMode) NotifyMultiSelectProperties();
     }
 
     public void RefreshAfterWindowRestore() => SyncCountsAndRebuild();
 
-    private void SyncCountsAndRebuild()
+    private void SyncCountsAndRebuild(bool deferCards = false)
     {
         var all = _rawTasks.Count;
         // 单次遍历统计四个计数，避免快照刷新时对上千条任务重复枚举三遍。
@@ -724,6 +793,13 @@ public sealed partial class TasksViewModel : ObservableObject
             if (task.IsActive) active++;
         }
 
+        UpdateCounts(all, active, completed, failed);
+        if (deferCards) _cardsDirty = true;
+        else RebuildVisible();
+    }
+
+    private void UpdateCounts(int all, int active, int completed, int failed)
+    {
         var countsChanged = all != AllCount || active != ActiveCount || completed != CompletedCount || failed != FailedCount;
         AllCount = all;
         ActiveCount = active;
@@ -737,11 +813,47 @@ public sealed partial class TasksViewModel : ObservableObject
             OnPropertyChanged(nameof(CompletedTabText));
             OnPropertyChanged(nameof(FailedTabText));
         }
-        RebuildVisible();
     }
 
-    private void RebuildVisible(bool forceRefresh = false, bool replaceAll = false)
+    // A full refresh commonly returns the same ordered set of standalone tasks.
+    // Check the entire structure before touching any card. Always run UpdateFrom so
+    // newer instances and authoritative progress rollbacks still reach the bindings.
+    private bool TryRefreshStandaloneCards()
     {
+        if (_cardsDirty || FilterMode != "all" || _rawTasks.Count == 0 ||
+            _rawTasks.Count != _visibleEntries.Count || _taskPositions.Count != _rawTasks.Count ||
+            IsMultiSelectMode || _selectedGroupKeys.Count != 0) return false;
+
+        for (var i = 0; i < _rawTasks.Count; i++)
+        {
+            var task = _rawTasks[i];
+            var card = _visibleEntries[i];
+            if (!card.IsSingle || !string.IsNullOrWhiteSpace(task.CollectionId) ||
+                !card.Entry.Key.StartsWith("single:", StringComparison.Ordinal) ||
+                !card.Entry.Key.AsSpan("single:".Length).SequenceEqual(task.Id.AsSpan())) return false;
+        }
+
+        var copyEnabled = IsCopyFileComponentEnabled;
+        for (var i = 0; i < _rawTasks.Count; i++)
+        {
+            var task = _rawTasks[i];
+            var card = _visibleEntries[i];
+            var entry = card.Entry;
+            if (!ReferenceEquals(entry.PrimaryItem, task) || entry.Title != task.Title)
+                entry = new TaskGroupEntry { Key = entry.Key, Title = task.Title, Items = new[] { task } };
+            card.IsCopyFileEnabled = copyEnabled;
+            card.UpdateFrom(entry, expanded: false);
+        }
+        return true;
+    }
+
+    private void RebuildVisible(bool forceRefresh = false)
+    {
+        using var timing = new Helpers.UiHangWatchdog.WorkSample("tasks-rebuild");
+        forceRefresh |= _languageDirty;
+        if (!forceRefresh && TryRefreshStandaloneCards()) return;
+        _languageDirty = false;
+        _cardsDirty = false;
         var grouped = OmniDomainLogic.FilterAndGroupTasks(_rawTasks, FilterMode);
         // 组件开关与多选状态在整表遍历前只取一次，避免每张卡重复查询本地状态。
         var copyFileEnabled = IsCopyFileComponentEnabled;
@@ -767,10 +879,25 @@ public sealed partial class TasksViewModel : ObservableObject
             target.Add(vm);
         }
 
-        ApplyVisibleEntries(target, reused, replaceAll);
+        ApplyVisibleEntries(target, reused);
 
-        _cardsByKey.Clear();
-        foreach (var card in _visibleEntries) _cardsByKey[card.Entry.Key] = card;
+        // 跨筛选保留已创建卡片对象，供后续筛选切换直接复用（避免整卡重建与首张卡片闪动）；
+        // 仅清理已不在当前任务快照中的过期缓存, 并刷新本次可见卡片映射。
+        if (_cardsByKey.Count > target.Count)
+        {
+            var validKeys = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var task in _rawTasks)
+            {
+                validKeys.Add(string.IsNullOrWhiteSpace(task.CollectionId) ? $"single:{task.Id}" : $"col:{task.CollectionId}");
+            }
+            var staleKeys = new List<string>();
+            foreach (var key in _cardsByKey.Keys)
+            {
+                if (!validKeys.Contains(key)) staleKeys.Add(key);
+            }
+            foreach (var key in staleKeys) _cardsByKey.Remove(key);
+        }
+        foreach (var card in target) _cardsByKey[card.Entry.Key] = card;
         OnPropertyChanged(nameof(IsEmpty));
         OnPropertyChanged(nameof(EmptyTitle));
         if (IsMultiSelectMode || _selectedGroupKeys.Count > 0)
@@ -781,9 +908,9 @@ public sealed partial class TasksViewModel : ObservableObject
 
     /// <summary>
     /// 将目标卡片序列应用到可见集合：完全一致时不发通知（保留已实例化卡片），
-    /// 首次加载/整表筛选切换用单次 Reset，其余情况走最小增删移动。
+    /// 没有任何现存卡片可保留时用单次 Reset，其余情况走最小增删移动以保留已实例化容器。
     /// </summary>
-    private void ApplyVisibleEntries(List<TaskGroupViewModel> target, int reused, bool replaceAll)
+    private void ApplyVisibleEntries(List<TaskGroupViewModel> target, int reused)
     {
         if (target.Count == _visibleEntries.Count)
         {
@@ -795,9 +922,19 @@ public sealed partial class TasksViewModel : ObservableObject
             if (identical) return;
         }
 
-        if (reused == 0 || replaceAll)
+        var shared = 0;
+        if (_visibleEntries.Count > 0 && target.Count > 0)
         {
-            // 没有任何卡片被复用：单次 Reset 优于逐条插入通知。
+            var visibleSet = new HashSet<TaskGroupViewModel>(_visibleEntries.Count, ReferenceEqualityComparer.Instance);
+            foreach (var item in _visibleEntries) visibleSet.Add(item);
+            foreach (var item in target)
+            {
+                if (visibleSet.Contains(item)) shared++;
+            }
+        }
+        if (reused == 0 || shared == 0 || target.Count - shared >= 48 || _visibleEntries.Count - shared >= 48)
+        {
+            // 没有任何现存卡片可保留（空列表/完全不同集合）：单次 Reset 优于逐条增删通知。
             _visibleEntries.ReplaceAll(target);
             return;
         }

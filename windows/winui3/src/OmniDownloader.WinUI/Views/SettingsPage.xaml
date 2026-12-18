@@ -12,7 +12,7 @@
     SizeChanged="Page_SizeChanged">
 
     <Page.Resources>
-        <!-- 左侧分类导航按钮样式：透明底 + 自绘悬停/按压反馈（选中态由独立的强调色滑块承载） -->
+        <!-- 左侧分类导航按钮样式：复用主导航悬停扩散/按压回弹/选中底色动效，文字前景色跟随主题（深色下为浅色），选中指示由独立强调色指示条承载 -->
         <Style x:Key="SettingsCategoryButtonStyle" TargetType="Button">
             <Setter Property="Height" Value="40" />
             <Setter Property="HorizontalAlignment" Value="Stretch" />
@@ -22,43 +22,14 @@
             <Setter Property="CornerRadius" Value="7" />
             <Setter Property="BorderThickness" Value="0" />
             <Setter Property="Background" Value="Transparent" />
-            <Setter Property="Foreground" Value="{ThemeResource TextFillColorSecondaryBrush}" />
+            <Setter Property="Foreground" Value="{ThemeResource TextFillColorPrimaryBrush}" />
             <Setter Property="FontSize" Value="13.5" />
             <Setter Property="UseSystemFocusVisuals" Value="True" />
-            <Setter Property="locui:Motion.PressFeedback" Value="True" />
+            <Setter Property="locui:Motion.NavHoverSpread" Value="True" />
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="Button">
                         <Grid x:Name="RootGrid" Background="Transparent" CornerRadius="{TemplateBinding CornerRadius}">
-                            <VisualStateManager.VisualStateGroups>
-                                <VisualStateGroup x:Name="CommonStates">
-                                    <VisualState x:Name="Normal" />
-                                    <VisualState x:Name="PointerOver">
-                                        <VisualState.Setters>
-                                            <Setter Target="HoverOverlay.Opacity" Value="1" />
-                                        </VisualState.Setters>
-                                    </VisualState>
-                                    <VisualState x:Name="Pressed">
-                                        <VisualState.Setters>
-                                            <Setter Target="HoverOverlay.Opacity" Value="1" />
-                                            <Setter Target="PressedOverlay.Opacity" Value="0.6" />
-                                        </VisualState.Setters>
-                                    </VisualState>
-                                    <VisualState x:Name="Disabled">
-                                        <VisualState.Setters>
-                                            <Setter Target="ContentPresenter.Opacity" Value="0.45" />
-                                        </VisualState.Setters>
-                                    </VisualState>
-                                </VisualStateGroup>
-                            </VisualStateManager.VisualStateGroups>
-                            <Border x:Name="HoverOverlay"
-                                    CornerRadius="{TemplateBinding CornerRadius}"
-                                    Background="{ThemeResource OmniListRowHoverBrush}"
-                                    Opacity="0" />
-                            <Border x:Name="PressedOverlay"
-                                    CornerRadius="{TemplateBinding CornerRadius}"
-                                    Background="{ThemeResource OmniListRowSelectedBrush}"
-                                    Opacity="0" />
                             <ContentPresenter x:Name="ContentPresenter"
                                               Content="{TemplateBinding Content}"
                                               ContentTemplate="{TemplateBinding ContentTemplate}"
@@ -122,6 +93,7 @@
                     <ComboBoxItem Tag="general" loc:Localized.Content="常规" />
                     <ComboBoxItem Tag="appearance" loc:Localized.Content="外观" />
                     <ComboBoxItem Tag="downloads" loc:Localized.Content="下载与输出" />
+                    <ComboBoxItem Tag="gif" loc:Localized.Content="视频转 GIF" />
                     <ComboBoxItem Tag="network" loc:Localized.Content="网络与代理" />
                     <ComboBoxItem Tag="accounts" loc:Localized.Content="平台与登录" />
                     <ComboBoxItem Tag="engine" loc:Localized.Content="组件与更新" />
@@ -219,25 +191,10 @@
                     <!-- 导航列表（搜索框为空时展示） -->
                     <ScrollViewer x:Name="SidebarNavScroller"
                                   Grid.Row="1"
-                                  VerticalScrollBarVisibility="Auto">
+                                  VerticalScrollBarVisibility="Auto"
+                                  locui:Motion.AutoHideScrollBar="True"
+                                  locui:Motion.AutoHideScrollBarOnLeft="True">
                         <Grid Padding="10,2,10,16">
-                            <!-- 当前分类选中滑块：强调色淡底 + 左侧强调色指示条，整块随选中项滑动 -->
-                            <Border x:Name="CategoryNavPill"
-                                    Height="40"
-                                    CornerRadius="7"
-                                    HorizontalAlignment="Stretch"
-                                    VerticalAlignment="Top"
-                                    IsHitTestVisible="False"
-                                    Opacity="0">
-                                <Border x:Name="CategoryNavIndicator"
-                                        Width="3"
-                                        Height="18"
-                                        CornerRadius="1.5"
-                                        HorizontalAlignment="Left"
-                                        VerticalAlignment="Center"
-                                        Background="{ThemeResource SystemControlForegroundAccentBrush}" />
-                            </Border>
-
                             <StackPanel x:Name="SettingsNavStack"
                                         Spacing="2"
                                         SizeChanged="SettingsNavStack_SizeChanged">
@@ -257,6 +214,12 @@
                                     <StackPanel Orientation="Horizontal" Spacing="10">
                                         <FontIcon Glyph="&#xE896;" FontSize="14" />
                                         <TextBlock loc:Localized.Text="下载与输出" />
+                                    </StackPanel>
+                                </Button>
+                                <Button x:Name="NavBtnGif" Tag="gif" AutomationProperties.AutomationId="SettingsNav_gif" Style="{StaticResource SettingsCategoryButtonStyle}" Click="CategoryNavBtn_Click">
+                                    <StackPanel Orientation="Horizontal" Spacing="10">
+                                        <FontIcon Glyph="&#xE8B2;" FontSize="14" />
+                                        <TextBlock loc:Localized.Text="视频转 GIF" />
                                     </StackPanel>
                                 </Button>
                                 <Button x:Name="NavBtnNetwork" Tag="network" AutomationProperties.AutomationId="SettingsNav_network" Style="{StaticResource SettingsCategoryButtonStyle}" Click="CategoryNavBtn_Click">
@@ -284,6 +247,15 @@
                                     </StackPanel>
                                 </Button>
                             </StackPanel>
+
+                            <!-- 与外栏一致的独立选中指示条：叠加在按键之上，由 Motion.MovePillTracked 驱动弹性滑移与按压回弹 -->
+                            <Canvas x:Name="CategoryIndicatorCanvas" IsHitTestVisible="False">
+                                <Border x:Name="CategoryNavIndicator"
+                                        Width="3"
+                                        Height="19.2"
+                                        CornerRadius="1.5"
+                                        Background="{ThemeResource OmniNavigationIndicatorBrush}" />
+                            </Canvas>
                         </Grid>
                     </ScrollViewer>
 
@@ -291,7 +263,9 @@
                     <ScrollViewer x:Name="SidebarSearchResultsScroller"
                                   Grid.Row="1"
                                   Visibility="Collapsed"
-                                  VerticalScrollBarVisibility="Auto">
+                                  VerticalScrollBarVisibility="Auto"
+                                  locui:Motion.AutoHideScrollBar="True"
+                                  locui:Motion.AutoHideScrollBarOnLeft="True">
                         <StackPanel Padding="10,2,10,16" Spacing="4">
                             <Grid Margin="4,0,4,4">
                                 <TextBlock loc:Localized.Text="搜索结果"
@@ -355,6 +329,7 @@
                           HorizontalScrollMode="Disabled"
                           HorizontalScrollBarVisibility="Disabled"
                           VerticalScrollBarVisibility="Auto"
+                          locui:Motion.AutoHideScrollBar="True"
                           loc:NativeShellHelper.IsWorkspaceMainScroller="True"
                           ViewChanged="SettingsContentScroller_ViewChanged">
                 <!-- 居中承载层：宽窗口下由代码按可视宽度放宽并居中 ContentStage，避免内容偏右或裁切 -->
@@ -403,6 +378,8 @@
                                                           loc:Localized.Title="开机自动启动"
                                                           loc:Localized.Description="随 Windows 登录自动在后台启动客户端">
                                         <ToggleSwitch x:Name="AutoStartToggle"
+                                                      loc:Localized.OnContent="开"
+                                                      loc:Localized.OffContent="关"
                                                       IsOn="{x:Bind Vm.AutoStartWithWindows, Mode=OneWay}"
                                                       Toggled="AutoStartToggle_Toggled" />
                                     </settings:SettingsRow>
@@ -427,13 +404,25 @@
                                                           loc:Localized.Title="在首页显示最近下载任务"
                                                           loc:Localized.Description="在主页下方显示最近完成的任务卡片，方便快速播放与查看">
                                         <ToggleSwitch x:Name="ShowRecentHomeToggle"
+                                                      loc:Localized.OnContent="开"
+                                                      loc:Localized.OffContent="关"
                                                       IsOn="{x:Bind Vm.ShowRecentTasksOnHome, Mode=TwoWay}" />
+                                    </settings:SettingsRow>
+
+                                    <settings:SettingsRow x:Name="RowNotifications"
+                                                          Glyph="&#xEA8F;"
+                                                          loc:Localized.Title="系统通知"
+                                                          loc:Localized.Description="任务完成、批量完成或失败时发送 Windows 系统通知；点击可定位任务或文件">
+                                        <ToggleSwitch x:Name="NotificationsToggle"
+                                                      loc:Localized.OnContent="开"
+                                                      loc:Localized.OffContent="关"
+                                                      IsOn="{x:Bind Vm.NotificationsEnabled, Mode=TwoWay}" />
                                     </settings:SettingsRow>
 
                                     <settings:SettingsRow x:Name="RowOnboarding"
                                                           Glyph="&#xE897;"
                                                           loc:Localized.Title="首次使用引导"
-                                                          loc:Localized.Description="重新查看解析流程、悬浮小窗与快捷键说明">
+                                                          loc:Localized.Description="重新设置语言、外观、保存目录和网络代理">
                                         <Button Command="{x:Bind Vm.OpenOnboardingCommand}"
                                                
                                                 Padding="14,6"
@@ -616,8 +605,8 @@
                                             <RowDefinition Height="Auto" />
                                         </Grid.RowDefinitions>
 
-                                        <!-- 原生默认 -->
-                                        <Button x:Name="BackdropBtnAuto" Grid.Row="0" Grid.Column="0" Tag="auto" loc:Localized.Name="原生默认" Style="{StaticResource PreviewCardButtonStyle}" Click="BackdropPreviewCard_Click" PointerPressed="BackdropTileBtn_PointerPressed" PointerReleased="BackdropTileBtn_PointerReleased">
+                                        <!-- Windows原生高饱和 -->
+                                        <Button x:Name="BackdropBtnAuto" Grid.Row="0" Grid.Column="0" Tag="auto" loc:Localized.Name="Windows原生高饱和" Style="{StaticResource PreviewCardButtonStyle}" Click="BackdropPreviewCard_Click" PointerPressed="BackdropTileBtn_PointerPressed" PointerReleased="BackdropTileBtn_PointerReleased">
                                             <StackPanel Spacing="6">
                                                 <Border x:Name="PreviewTileAuto" Height="42" CornerRadius="5" BorderThickness="1" BorderBrush="{ThemeResource OmniCardBorderBrush}">
                                                     <Border.Background>
@@ -628,7 +617,7 @@
                                                     </Border.Background>
                                                     <Border VerticalAlignment="Bottom" Height="16" Margin="5,0,5,5" CornerRadius="3" Background="{ThemeResource OmniCardSurfaceBrush}" BorderThickness="1" BorderBrush="{ThemeResource OmniCardBorderBrush}" />
                                                 </Border>
-                                                <TextBlock loc:Localized.Text="原生默认" FontSize="12" HorizontalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                                                <TextBlock loc:Localized.Text="Windows原生高饱和" FontSize="12" HorizontalAlignment="Center" TextTrimming="CharacterEllipsis" />
                                             </StackPanel>
                                         </Button>
 
@@ -683,6 +672,8 @@
                                                       loc:Localized.Title="背景融合"
                                                       loc:Localized.Description="消除标题栏、侧栏与工作区之间的分隔线，共用一体式透光背景">
                                     <ToggleSwitch x:Name="UnifiedBackdropToggle"
+                                                  loc:Localized.OnContent="开"
+                                                  loc:Localized.OffContent="关"
                                                   IsOn="{x:Bind Vm.UnifiedBackdropSurface, Mode=TwoWay}" />
                                 </settings:SettingsRow>
 
@@ -691,6 +682,8 @@
                                                       loc:Localized.Title="纯黑背景 (AMOLED)"
                                                       loc:Localized.Description="在深色模式下启用纯粹黑色底面并自动停用半透明材质">
                                     <ToggleSwitch x:Name="PureBlackDarkToggle"
+                                                  loc:Localized.OnContent="开"
+                                                  loc:Localized.OffContent="关"
                                                   IsOn="{x:Bind Vm.UsePureBlackDark, Mode=TwoWay}" />
                                 </settings:SettingsRow>
                             </settings:SettingsGroup>
@@ -811,6 +804,8 @@
                                                       loc:Localized.Title="跟随默认保存目录"
                                                       loc:Localized.Description="关闭后可按视频、图片、音频类型分别保存至不同目录">
                                     <ToggleSwitch x:Name="FollowDefaultDirToggle"
+                                                  loc:Localized.OnContent="开"
+                                                  loc:Localized.OffContent="关"
                                                   IsOn="{x:Bind Vm.FollowDefaultDownloadDir, Mode=TwoWay}" />
                                 </settings:SettingsRow>
 
@@ -877,7 +872,7 @@
                                 </settings:SettingsRow>
                             </settings:SettingsGroup>
 
-                            <settings:SettingsGroup loc:Localized.Title="悬浮极简小窗">
+                            <settings:SettingsGroup Visibility="Collapsed" loc:Localized.Title="悬浮极简小窗">
                                 <settings:SettingsRow x:Name="RowOpenMiniWindow"
                                                       Glyph="&#xE8A7;"
                                                       loc:Localized.Title="打开悬浮极简小窗"
@@ -999,6 +994,175 @@
                             </settings:SettingsGroup>
                         </StackPanel>
 
+                        <!-- ==================== 3.5 视频转 GIF（按需加载） ==================== -->
+                        <StackPanel x:Name="PanelGif" x:Load="False" Spacing="24" Visibility="Collapsed">
+                            <settings:SettingsGroup>
+                                <settings:SettingsExpander x:Name="GroupGifConvert"
+                                                           Glyph="&#xE8B2;"
+                                                           loc:Localized.Title="本地视频转 GIF"
+                                                           loc:Localized.Description="批量将本地视频转换为 GIF 动图，支持文件选择、拖放与 Ctrl+V 粘贴文件"
+                                                           IsExpanded="True">
+                                    <StackPanel Spacing="12">
+                                        <Border x:Name="GifDropZone"
+                                                AllowDrop="True"
+                                                Tapped="GifDropZone_Tapped"
+                                                DragOver="GifDropZone_DragOver"
+                                                DragLeave="GifDropZone_DragLeave"
+                                                Drop="GifDropZone_Drop"
+                                                CornerRadius="8"
+                                                BorderThickness="1"
+                                                BorderBrush="{ThemeResource OmniCardBorderBrush}"
+                                                Background="{ThemeResource OmniCardInnerSurfaceBrush}"
+                                                Padding="20,18">
+                                            <StackPanel Spacing="6" HorizontalAlignment="Center" IsHitTestVisible="False">
+                                                <FontIcon Glyph="&#xE8B2;" FontSize="26" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" HorizontalAlignment="Center" />
+                                                <TextBlock loc:Localized.Text="将视频拖放到这里，或点击选择文件" FontSize="14" FontWeight="Medium" HorizontalAlignment="Center" TextAlignment="Center" TextWrapping="Wrap" />
+                                                <TextBlock loc:Localized.Text="支持 MP4 / MOV / MKV / WebM / AVI 等常见格式 · 也可复制文件后在页面按 Ctrl+V 粘贴" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" HorizontalAlignment="Center" TextAlignment="Center" TextWrapping="Wrap" />
+                                            </StackPanel>
+                                        </Border>
+
+                                        <settings:WrapPanel HorizontalSpacing="8" VerticalSpacing="8">
+                                            <Button x:Name="GifPickFilesBtn" Click="GifPickFilesBtn_Click" Style="{StaticResource OmniPrimaryButtonStyle}" Padding="12,6">
+                                                <StackPanel Orientation="Horizontal" Spacing="6">
+                                                    <FontIcon Glyph="&#xE8B7;" FontSize="14" />
+                                                    <TextBlock loc:Localized.Text="选择视频..." />
+                                                </StackPanel>
+                                            </Button>
+                                            <Button x:Name="GifPasteBtn" Click="GifPasteBtn_Click" Padding="12,6">
+                                                <StackPanel Orientation="Horizontal" Spacing="6">
+                                                    <FontIcon Glyph="&#xE77F;" FontSize="14" />
+                                                    <TextBlock loc:Localized.Text="粘贴剪贴板" />
+                                                </StackPanel>
+                                            </Button>
+                                            <Button x:Name="GifStartBtn"
+                                                    Click="GifStartBtn_Click"
+                                                    IsEnabled="{x:Bind Vm.GifVm.CanStart, Mode=OneWay}"
+                                                    Padding="12,6">
+                                                <StackPanel Orientation="Horizontal" Spacing="6">
+                                                    <FontIcon Glyph="&#xE768;" FontSize="13" />
+                                                    <TextBlock loc:Localized.Text="开始转换" />
+                                                </StackPanel>
+                                            </Button>
+                                            <Button x:Name="GifCancelBtn"
+                                                    Click="GifCancelBtn_Click"
+                                                    IsEnabled="{x:Bind Vm.GifVm.CanCancel, Mode=OneWay}"
+                                                    Padding="12,6"
+                                                    loc:Localized.Content="取消转换" />
+                                            <Button x:Name="GifClearBtn"
+                                                    Click="GifClearBtn_Click"
+                                                    IsEnabled="{x:Bind Vm.GifVm.CanClear, Mode=OneWay}"
+                                                    Padding="12,6"
+                                                    loc:Localized.Content="清空列表" />
+                                        </settings:WrapPanel>
+
+                                        <TextBlock Text="{x:Bind Vm.GifVm.MaxDurationHint, Mode=OneWay}"
+                                                   FontSize="12"
+                                                   Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                   TextWrapping="Wrap" />
+
+                                        <TextBlock loc:Localized.Text="尚未添加视频。选择、拖放或粘贴视频文件后将自动开始转换。"
+                                                   Visibility="{x:Bind Vm.GifVm.IsEmpty, Mode=OneWay, Converter={StaticResource BoolToVis}}"
+                                                   FontSize="12.5"
+                                                   Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                   TextWrapping="Wrap" />
+
+                                        <StackPanel Spacing="8" Visibility="{x:Bind Vm.GifVm.HasItems, Mode=OneWay, Converter={StaticResource BoolToVis}}">
+                                            <TextBlock Text="{x:Bind Vm.GifVm.SummaryText, Mode=OneWay}"
+                                                       FontSize="12.5"
+                                                       Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                       TextWrapping="Wrap" />
+                                            <ProgressBar Height="4"
+                                                         Minimum="0"
+                                                         Maximum="100"
+                                                         Value="{x:Bind Vm.GifVm.OverallProgress, Mode=OneWay}"
+                                                         locui:Motion.SmoothProgress="True" />
+                                            <ItemsRepeater ItemsSource="{x:Bind Vm.GifVm.Items, Mode=OneWay}">
+                                                <ItemsRepeater.Layout>
+                                                    <StackLayout Spacing="8" />
+                                                </ItemsRepeater.Layout>
+                                                <ItemsRepeater.ItemTemplate>
+                                                    <DataTemplate x:DataType="vm:GifQueueItem">
+                                                        <Border Padding="12,10"
+                                                                CornerRadius="8"
+                                                                Background="{ThemeResource OmniCardInnerSurfaceBrush}"
+                                                                BorderBrush="{ThemeResource OmniCardInnerBorderBrush}"
+                                                                BorderThickness="1">
+                                                            <Grid ColumnSpacing="10">
+                                                                <Grid.ColumnDefinitions>
+                                                                    <ColumnDefinition Width="Auto" />
+                                                                    <ColumnDefinition Width="*" />
+                                                                    <ColumnDefinition Width="Auto" />
+                                                                </Grid.ColumnDefinitions>
+                                                                <FontIcon Grid.Column="0" Glyph="&#xE8B2;" FontSize="16" VerticalAlignment="Center" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                                                <StackPanel Grid.Column="1" Spacing="3" VerticalAlignment="Center">
+                                                                    <TextBlock Text="{x:Bind FileName}"
+                                                                               FontSize="13.5"
+                                                                               FontWeight="Medium"
+                                                                               TextTrimming="CharacterEllipsis"
+                                                                               ToolTipService.ToolTip="{x:Bind SourcePath}" />
+                                                                    <TextBlock Text="{x:Bind SourcePath}"
+                                                                               FontSize="11.5"
+                                                                               Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                                               TextTrimming="CharacterEllipsis" />
+                                                                    <Grid ColumnSpacing="6">
+                                                                        <Grid.ColumnDefinitions>
+                                                                            <ColumnDefinition Width="Auto" />
+                                                                            <ColumnDefinition Width="*" />
+                                                                        </Grid.ColumnDefinitions>
+                                                                        <TextBlock Grid.Column="0"
+                                                                                   Text="{x:Bind StatusText, Mode=OneWay}"
+                                                                                   FontSize="12"
+                                                                                   Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" />
+                                                                        <TextBlock Grid.Column="1"
+                                                                                   Text="{x:Bind DetailText, Mode=OneWay}"
+                                                                                   FontSize="12"
+                                                                                   Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                                                   TextTrimming="CharacterEllipsis"
+                                                                                   ToolTipService.ToolTip="{x:Bind DetailText, Mode=OneWay}" />
+                                                                    </Grid>
+                                                                    <ProgressBar Height="3"
+                                                                                 Minimum="0"
+                                                                                 Maximum="100"
+                                                                                 IsIndeterminate="True"
+                                                                                 Visibility="{x:Bind ProgressVisibility, Mode=OneWay}" />
+                                                                </StackPanel>
+                                                                <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                                                                    <Button Visibility="{x:Bind RevealVisibility, Mode=OneWay}"
+                                                                            Click="GifItemRevealBtn_Click"
+                                                                            Tag="{x:Bind}"
+                                                                            Style="{StaticResource OmniSubtleIconButtonStyle}"
+                                                                            Width="32" Height="32" Padding="0"
+                                                                            loc:Localized.ToolTip="在文件夹中显示">
+                                                                        <FontIcon Glyph="&#xE838;" FontSize="14" />
+                                                                    </Button>
+                                                                    <Button Visibility="{x:Bind RetryVisibility, Mode=OneWay}"
+                                                                            Click="GifItemRetryBtn_Click"
+                                                                            Tag="{x:Bind}"
+                                                                            Style="{StaticResource OmniSubtleIconButtonStyle}"
+                                                                            Width="32" Height="32" Padding="0"
+                                                                            loc:Localized.ToolTip="重试">
+                                                                        <FontIcon Glyph="&#xE72C;" FontSize="14" />
+                                                                    </Button>
+                                                                    <Button Click="GifItemRemoveBtn_Click"
+                                                                            Tag="{x:Bind}"
+                                                                            IsEnabled="{x:Bind CanRemove, Mode=OneWay}"
+                                                                            Style="{StaticResource OmniSubtleIconButtonStyle}"
+                                                                            Width="32" Height="32" Padding="0"
+                                                                            loc:Localized.ToolTip="移除">
+                                                                        <FontIcon Glyph="&#xE74D;" FontSize="14" />
+                                                                    </Button>
+                                                                </StackPanel>
+                                                            </Grid>
+                                                        </Border>
+                                                    </DataTemplate>
+                                                </ItemsRepeater.ItemTemplate>
+                                            </ItemsRepeater>
+                                        </StackPanel>
+                                    </StackPanel>
+                                </settings:SettingsExpander>
+                            </settings:SettingsGroup>
+                        </StackPanel>
+
                         <!-- ==================== 4. 网络与代理（按需加载） ==================== -->
                         <StackPanel x:Name="PanelNetwork" x:Load="False" Spacing="24" Visibility="Collapsed">
                             <settings:SettingsGroup loc:Localized.Title="代理连接">
@@ -1014,7 +1178,26 @@
                                         <StackPanel Orientation="Horizontal" Spacing="8">
                                             <Button Command="{x:Bind Vm.SaveProxyCommand}" Style="{StaticResource OmniPrimaryButtonStyle}" Padding="14,6" loc:Localized.Content="设置代理" />
                                             <Button Command="{x:Bind Vm.ClearProxyCommand}" Padding="14,6" IsEnabled="{x:Bind Vm.HasProxy, Mode=OneWay}" loc:Localized.Content="清空代理" />
+                                            <Button Command="{x:Bind Vm.TestProxyCommand}" Padding="14,6">
+                                                <TextBlock Text="{x:Bind Vm.ProxyTestButtonText, Mode=OneWay}" />
+                                            </Button>
+                                            <ProgressRing Width="16" Height="16" VerticalAlignment="Center"
+                                                          IsActive="{x:Bind Vm.IsTestingProxy, Mode=OneWay}"
+                                                          Visibility="{x:Bind Vm.IsTestingProxy, Mode=OneWay, Converter={StaticResource BoolToVis}}" />
                                         </StackPanel>
+                                        <Border CornerRadius="6" Padding="10,8"
+                                                Background="{ThemeResource OmniCardInnerSurfaceBrush}"
+                                                BorderBrush="{ThemeResource OmniCardInnerBorderBrush}"
+                                                BorderThickness="1"
+                                                Visibility="{x:Bind Vm.HasProxyTestResult, Mode=OneWay, Converter={StaticResource BoolToVis}}">
+                                            <StackPanel Spacing="4">
+                                                <TextBlock Text="{x:Bind Vm.ProxyTestSummary, Mode=OneWay}" FontSize="13" TextWrapping="Wrap" />
+                                                <TextBlock Text="{x:Bind Vm.ProxyTestDetails, Mode=OneWay}" Style="{StaticResource CaptionTextBlockStyle}"
+                                                           Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap"
+                                                           IsTextSelectionEnabled="True"
+                                                           Visibility="{x:Bind Vm.HasProxyTestDetails, Mode=OneWay, Converter={StaticResource BoolToVis}}" />
+                                            </StackPanel>
+                                        </Border>
                                     </StackPanel>
                                 </settings:SettingsRow>
                             </settings:SettingsGroup>
@@ -1077,219 +1260,268 @@
 
                         <!-- ==================== 5. 平台与登录（按需加载） ==================== -->
                         <StackPanel x:Name="PanelAccounts" x:Load="False" Spacing="24" Visibility="Collapsed">
-                            <!-- 分组 1：各平台 Cookie 实时状态总览 -->
-                            <settings:SettingsGroup x:Name="GroupCookieStatus"
-                                                    loc:Localized.Title="各平台 Cookie 实时状态"
-                                                    loc:Localized.Description="列出所有平台的 Cookie 状态，操作后自动实时更新">
-                                <settings:SettingsGroup.HeaderContent>
-                                    <StackPanel Orientation="Horizontal" Spacing="8">
+                            <!-- 卡片 1：Cookie 状态（默认折叠） -->
+                            <settings:SettingsGroup>
+                                <settings:SettingsExpander x:Name="GroupCookieStatus"
+                                                           Glyph="&#xE77B;"
+                                                           loc:Localized.Title="Cookie 状态"
+                                                           loc:Localized.Description="查看各平台 Cookie 状态，支持清除、禁用与导入本地 Cookie 文件"
+                                                           IsExpanded="False">
+                                    <settings:SettingsExpander.BadgeContent>
                                         <Border CornerRadius="4" Padding="8,3" Background="{ThemeResource OmniTagSurfaceBrush}">
                                             <TextBlock Text="{x:Bind Vm.CookieStatusSummaryText, Mode=OneWay}" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                                         </Border>
-                                        <Button Command="{x:Bind Vm.RefreshPlatformCookieStatusesCommand}"
-                                                IsEnabled="{x:Bind NegateBool(Vm.IsRefreshingCookieStatuses), Mode=OneWay}"
-                                               
-                                                Padding="10,4"
-                                                FontSize="12">
-                                            <StackPanel Orientation="Horizontal" Spacing="5">
-                                                <FontIcon Glyph="&#xE72C;" FontSize="11.5" />
-                                                <TextBlock loc:Localized.Text="刷新" />
-                                            </StackPanel>
-                                        </Button>
-                                    </StackPanel>
-                                </settings:SettingsGroup.HeaderContent>
+                                    </settings:SettingsExpander.BadgeContent>
 
-                                <Border Padding="14,12">
-                                    <ItemsRepeater ItemsSource="{x:Bind Vm.PlatformCookieStatuses, Mode=OneWay}">
-                                        <ItemsRepeater.Layout>
-                                            <UniformGridLayout MinItemWidth="156" MinItemHeight="34" MinColumnSpacing="8" MinRowSpacing="8" ItemsStretch="Fill" />
-                                        </ItemsRepeater.Layout>
-                                        <ItemsRepeater.ItemTemplate>
-                                            <DataTemplate x:DataType="vm:PlatformCookieStatusItem">
-                                                <Button Click="PlatformCookieStatusItem_Click"
-                                                        Tag="{x:Bind Key, Mode=OneWay}"
-                                                        ToolTipService.ToolTip="{x:Bind DetailTooltip, Mode=OneWay}"
-                                                        HorizontalAlignment="Stretch"
-                                                        HorizontalContentAlignment="Left"
-                                                        Padding="10,6"
-                                                        CornerRadius="6"
-                                                        BorderThickness="1"
-                                                        BorderBrush="{ThemeResource OmniCardInnerBorderBrush}"
-                                                        Background="{ThemeResource OmniCardInnerSurfaceBrush}"
-                                                        locui:Motion.PressFeedback="True">
-                                                    <StackPanel Orientation="Horizontal" Spacing="7">
-                                                        <Ellipse Width="7" Height="7" Fill="{x:Bind DotBrush, Mode=OneWay}" VerticalAlignment="Center" />
-                                                        <TextBlock Text="{x:Bind DisplayLine, Mode=OneWay}" FontSize="12" TextTrimming="CharacterEllipsis" />
-                                                    </StackPanel>
-                                                </Button>
-                                            </DataTemplate>
-                                        </ItemsRepeater.ItemTemplate>
-                                    </ItemsRepeater>
-                                </Border>
-                            </settings:SettingsGroup>
-
-                            <!-- 分组 2：多平台 Cookie 会话隔离仓库 -->
-                            <settings:SettingsGroup loc:Localized.Title="多平台 Cookie 会话隔离仓库 (Windows DPAPI 加密)">
-                                <settings:SettingsGroup.HeaderContent>
-                                    <Border CornerRadius="4" Padding="8,3" Background="{ThemeResource OmniTagSurfaceBrush}">
-                                        <TextBlock Text="{x:Bind Vm.SessionStatusBadge, Mode=OneWay}" FontSize="12" />
-                                    </Border>
-                                </settings:SettingsGroup.HeaderContent>
-
-                                <settings:SettingsRow x:Name="RowSessionPlatform"
-                                                      Glyph="&#xE77B;"
-                                                      loc:Localized.Title="选择目标平台">
-                                    <ComboBox x:Name="SessionPlatformCombo"
-                                              MinWidth="180"
-                                              ItemsSource="{x:Bind Vm.SessionPlatformOptions, Mode=OneWay}"
-                                              DisplayMemberPath="DisplayName"
-                                              SelectedValuePath="Key"
-                                              SelectionChanged="SessionPlatformCombo_SelectionChanged" />
-                                </settings:SettingsRow>
-
-                                <settings:SettingsRow x:Name="RowSessionDisable"
-                                                      Glyph="&#xE7BA;"
-                                                      loc:Localized.Title="停用该平台 Cookie"
-                                                      loc:Localized.Description="关闭停用开关时，新解析与新下载可使用该平台已保存的 Cookie">
-                                    <ToggleSwitch x:Name="SessionDisableCookieToggle"
-                                                  IsOn="{x:Bind Vm.IsSelectedPlatformCookieDisabled, Mode=OneWay}"
-                                                  loc:Localized.OffContent="使用已导入会话"
-                                                  loc:Localized.OnContent="停用"
-                                                  Toggled="SessionDisableCookieToggle_Toggled" />
-                                </settings:SettingsRow>
-
-                                <settings:SettingsRow x:Name="RowSessionActions"
-                                                      Glyph="&#xE72E;"
-                                                      StackActionVertically="True"
-                                                      loc:Localized.Title="登录与会话操作"
-                                                      loc:Localized.Description="{x:Bind Vm.SessionPolicySummary, Mode=OneWay}">
-                                    <StackPanel Spacing="8">
-                                        <settings:WrapPanel HorizontalSpacing="8" VerticalSpacing="8">
-                                            <Button Command="{x:Bind Vm.OpenBrowserLoginCommand}" Style="{StaticResource OmniPrimaryButtonStyle}" Padding="12,6" loc:Localized.Content="浏览器登录" />
-                                            <Button Command="{x:Bind Vm.SaveBrowserLoginCommand}" Padding="12,6" loc:Localized.Content="保存会话并关闭" />
-                                            <Button Command="{x:Bind Vm.ImportSessionCookiesFileCommand}" Padding="12,6" loc:Localized.Content="导入 Netscape cookies.txt" />
-                                            <Button Command="{x:Bind Vm.ClearSelectedSessionCommand}" Style="{StaticResource OmniDangerButtonStyle}" Padding="12,6" loc:Localized.Content="清除此平台会话" />
-                                        </settings:WrapPanel>
-                                        <TextBlock Text="{x:Bind Vm.BrowserLoginStatusText, Mode=OneWay}"
+                                    <StackPanel Spacing="10">
+                                        <TextBlock loc:Localized.Text="点击平台条目可将其设为下方会话管理目标；点击右侧三点菜单可清除、禁用/启用或导入本地 Cookie 文件。"
                                                    FontSize="12"
                                                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                                                    TextWrapping="Wrap" />
+                                        <settings:WrapPanel HorizontalSpacing="8" VerticalSpacing="8" HorizontalAlignment="Right">
+                                            <Button Command="{x:Bind Vm.RefreshPlatformCookieStatusesCommand}"
+                                                    IsEnabled="{x:Bind NegateBool(Vm.IsRefreshingCookieStatuses), Mode=OneWay}"
+                                                    Padding="10,4"
+                                                    FontSize="12">
+                                                <StackPanel Orientation="Horizontal" Spacing="5">
+                                                    <FontIcon Glyph="&#xE72C;" FontSize="11.5" />
+                                                    <TextBlock loc:Localized.Text="刷新状态" />
+                                                </StackPanel>
+                                            </Button>
+                                        </settings:WrapPanel>
+                                        <Border Padding="2">
+                                            <ItemsRepeater ItemsSource="{x:Bind Vm.PlatformCookieStatuses, Mode=OneWay}">
+                                                <ItemsRepeater.Layout>
+                                                    <UniformGridLayout MinItemWidth="200" MinItemHeight="38" MinColumnSpacing="8" MinRowSpacing="8" ItemsStretch="Fill" />
+                                                </ItemsRepeater.Layout>
+                                                <ItemsRepeater.ItemTemplate>
+                                                    <DataTemplate x:DataType="vm:PlatformCookieStatusItem">
+                                                        <Grid ColumnSpacing="4">
+                                                            <Grid.ColumnDefinitions>
+                                                                <ColumnDefinition Width="*" />
+                                                                <ColumnDefinition Width="Auto" />
+                                                            </Grid.ColumnDefinitions>
+                                                            <Button Grid.Column="0"
+                                                                    Click="PlatformCookieStatusItem_Click"
+                                                                    Tag="{x:Bind Key, Mode=OneWay}"
+                                                                    ToolTipService.ToolTip="{x:Bind DetailTooltip, Mode=OneWay}"
+                                                                    AutomationProperties.Name="{x:Bind DisplayLine, Mode=OneWay}"
+                                                                    HorizontalAlignment="Stretch"
+                                                                    HorizontalContentAlignment="Left"
+                                                                    Padding="10,6"
+                                                                    CornerRadius="6"
+                                                                    BorderThickness="1"
+                                                                    BorderBrush="{ThemeResource OmniCardInnerBorderBrush}"
+                                                                    Background="{ThemeResource OmniCardInnerSurfaceBrush}"
+                                                                    locui:Motion.PressFeedback="True">
+                                                                <StackPanel Orientation="Horizontal" Spacing="7">
+                                                                    <Ellipse Width="7" Height="7" Fill="{x:Bind DotBrush, Mode=OneWay}" VerticalAlignment="Center" />
+                                                                    <TextBlock Text="{x:Bind DisplayLine, Mode=OneWay}" FontSize="12" TextTrimming="CharacterEllipsis" />
+                                                                </StackPanel>
+                                                            </Button>
+                                                            <Button Grid.Column="1"
+                                                                    Click="PlatformCookieMenuBtn_Click"
+                                                                    Tag="{x:Bind}"
+                                                                    Style="{StaticResource OmniSubtleIconButtonStyle}"
+                                                                    Width="34" Height="34" Padding="0" CornerRadius="6"
+                                                                    loc:Localized.ToolTip="更多操作">
+                                                                <FontIcon Glyph="&#xE712;" FontSize="14" />
+                                                            </Button>
+                                                        </Grid>
+                                                    </DataTemplate>
+                                                </ItemsRepeater.ItemTemplate>
+                                            </ItemsRepeater>
+                                        </Border>
                                     </StackPanel>
-                                </settings:SettingsRow>
+                                </settings:SettingsExpander>
                             </settings:SettingsGroup>
 
-                            <!-- 分组 3：自定义站点 Cookie（Seal <cookies> 风格管理列表） -->
-                            <settings:SettingsGroup x:Name="GroupCustomCookies"
-                                                    loc:Localized.Title="自定义 Cookie 档案"
-                                                    loc:Localized.Description="支持内置网页登录生成、导入 cookies.txt 与剪贴板粘贴，仅加密保存于本机">
-                                <settings:SettingsGroup.HeaderContent>
-                                    <StackPanel Orientation="Horizontal" Spacing="6">
+                            <!-- 卡片 2：多平台 Cookie 会话隔离仓库（默认折叠） -->
+                            <settings:SettingsGroup>
+                                <settings:SettingsExpander x:Name="SessionRepositoryExpander"
+                                                           Glyph="&#xE72E;"
+                                                           loc:Localized.Title="多平台 Cookie 会话隔离仓库 (Windows DPAPI 加密)"
+                                                           IsExpanded="False">
+                                    <settings:SettingsExpander.BadgeContent>
+                                        <Border CornerRadius="4" Padding="8,3" Background="{ThemeResource OmniTagSurfaceBrush}">
+                                            <TextBlock Text="{x:Bind Vm.SessionStatusBadge, Mode=OneWay}" FontSize="12" />
+                                        </Border>
+                                    </settings:SettingsExpander.BadgeContent>
+
+                                    <StackPanel Spacing="14">
+                                        <Grid ColumnSpacing="12">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="Auto" />
+                                            </Grid.ColumnDefinitions>
+                                            <StackPanel Grid.Column="0" Spacing="2" VerticalAlignment="Center">
+                                                <TextBlock loc:Localized.Text="选择目标平台" FontSize="13.5" FontWeight="Medium" />
+                                                <TextBlock loc:Localized.Text="用于下方登录会话操作与 Cookie 清理" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" />
+                                            </StackPanel>
+                                            <ComboBox x:Name="SessionPlatformCombo"
+                                                      Grid.Column="1"
+                                                      MinWidth="180"
+                                                      ItemsSource="{x:Bind Vm.SessionPlatformOptions, Mode=OneWay}"
+                                                      DisplayMemberPath="DisplayName"
+                                                      SelectedValuePath="Key"
+                                                      SelectionChanged="SessionPlatformCombo_SelectionChanged" />
+                                        </Grid>
+
+                                        <Grid ColumnSpacing="12">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="Auto" />
+                                            </Grid.ColumnDefinitions>
+                                            <StackPanel Grid.Column="0" Spacing="2" VerticalAlignment="Center">
+                                                <TextBlock loc:Localized.Text="停用该平台 Cookie" FontSize="13.5" FontWeight="Medium" />
+                                                <TextBlock loc:Localized.Text="关闭停用开关时，新解析与新下载可使用该平台已保存的 Cookie" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" />
+                                            </StackPanel>
+                                            <ToggleSwitch x:Name="SessionDisableCookieToggle"
+                                                          Grid.Column="1"
+                                                          IsOn="{x:Bind Vm.IsSelectedPlatformCookieDisabled, Mode=OneWay}"
+                                                          loc:Localized.OffContent="使用已导入会话"
+                                                          loc:Localized.OnContent="停用"
+                                                          Toggled="SessionDisableCookieToggle_Toggled" />
+                                        </Grid>
+
+                                        <StackPanel Spacing="8">
+                                            <TextBlock loc:Localized.Text="登录与会话操作" FontSize="13.5" FontWeight="Medium" />
+                                            <TextBlock Text="{x:Bind Vm.SessionPolicySummary, Mode=OneWay}"
+                                                       FontSize="12"
+                                                       Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                       TextWrapping="Wrap" />
+                                            <settings:WrapPanel HorizontalSpacing="8" VerticalSpacing="8">
+                                                <Button Command="{x:Bind Vm.OpenBrowserLoginCommand}" Style="{StaticResource OmniPrimaryButtonStyle}" Padding="12,6" loc:Localized.Content="浏览器登录" />
+                                                <Button Command="{x:Bind Vm.SaveBrowserLoginCommand}" Padding="12,6" loc:Localized.Content="保存会话并关闭" />
+                                                <Button Command="{x:Bind Vm.ImportSessionCookiesFileCommand}" Padding="12,6" loc:Localized.Content="导入 Netscape cookies.txt" />
+                                                <Button Command="{x:Bind Vm.ClearSelectedSessionCommand}" Style="{StaticResource OmniDangerButtonStyle}" Padding="12,6" loc:Localized.Content="清除此平台会话" />
+                                            </settings:WrapPanel>
+                                            <TextBlock Text="{x:Bind Vm.BrowserLoginStatusText, Mode=OneWay}"
+                                                       FontSize="12"
+                                                       Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                       TextWrapping="Wrap" />
+                                        </StackPanel>
+                                    </StackPanel>
+                                </settings:SettingsExpander>
+                            </settings:SettingsGroup>
+
+                            <!-- 卡片 3：自定义站点 Cookie（默认折叠） -->
+                            <settings:SettingsGroup>
+                                <settings:SettingsExpander x:Name="GroupCustomCookies"
+                                                           Glyph="&#xE774;"
+                                                           loc:Localized.Title="自定义 Cookie 档案"
+                                                           loc:Localized.Description="支持内置网页登录生成、导入 cookies.txt 与剪贴板粘贴，仅加密保存于本机"
+                                                           IsExpanded="False">
+                                    <settings:SettingsExpander.BadgeContent>
                                         <Border CornerRadius="4" Padding="8,3" Background="{ThemeResource OmniTagSurfaceBrush}">
                                             <TextBlock Text="{x:Bind Vm.CustomCookieSummary, Mode=OneWay}" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                                         </Border>
-                                        <Button Command="{x:Bind Vm.VerifyAllCustomCookiesCommand}"
-                                               
-                                                Padding="10,4"
-                                                FontSize="12"
-                                                loc:Localized.Content="全部验活" />
-                                        <Button Command="{x:Bind Vm.AddCustomCookieCommand}"
-                                                Style="{StaticResource OmniPrimaryButtonStyle}"
-                                                Padding="12,5"
-                                                FontSize="12"
-                                                loc:Localized.Content="新建档案" />
+                                    </settings:SettingsExpander.BadgeContent>
+
+                                    <StackPanel Spacing="10">
+                                        <settings:WrapPanel HorizontalSpacing="6" VerticalSpacing="6" HorizontalAlignment="Right">
+                                            <Button Command="{x:Bind Vm.VerifyAllCustomCookiesCommand}"
+                                                    Padding="10,4"
+                                                    FontSize="12"
+                                                    loc:Localized.Content="全部验活" />
+                                            <Button Command="{x:Bind Vm.AddCustomCookieCommand}"
+                                                    Style="{StaticResource OmniPrimaryButtonStyle}"
+                                                    Padding="12,5"
+                                                    FontSize="12"
+                                                    loc:Localized.Content="新建档案" />
+                                        </settings:WrapPanel>
+                            <StackPanel Padding="16,12" Spacing="10">
+                                <TextBlock Visibility="{x:Bind Vm.CustomCookieEmptyVisibility, Mode=OneWay}"
+                                           loc:Localized.Text="尚未添加自定义 Cookie 档案。点击右上方「新建档案」，输入站点即可通过内置网页一键登录抓取。"
+                                           FontSize="12.5"
+                                           Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                           TextWrapping="Wrap" />
+
+                                <ItemsRepeater ItemsSource="{x:Bind Vm.CustomCookies, Mode=OneWay}" locui:Motion.ItemsMotion="True">
+                                    <ItemsRepeater.Layout>
+                                        <StackLayout Spacing="8" />
+                                    </ItemsRepeater.Layout>
+                                    <ItemsRepeater.ItemTemplate>
+                                        <DataTemplate x:DataType="vm:CustomCookieCardVm">
+                                            <Border Padding="12,10"
+                                                    CornerRadius="6"
+                                                    Background="{ThemeResource OmniCardInnerSurfaceBrush}"
+                                                    BorderBrush="{ThemeResource OmniCardInnerBorderBrush}"
+                                                    BorderThickness="1">
+                                                <Grid ColumnSpacing="10">
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="*" />
+                                                        <ColumnDefinition Width="Auto" />
+                                                    </Grid.ColumnDefinitions>
+
+                                                    <StackPanel Grid.Column="0" Spacing="4" VerticalAlignment="Center">
+                                                        <StackPanel Orientation="Horizontal" Spacing="8">
+                                                            <TextBlock Text="{x:Bind Title, Mode=OneWay}" FontSize="13.5" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                                                            <ItemsRepeater ItemsSource="{x:Bind PlatformTags, Mode=OneWay}">
+                                                                <ItemsRepeater.Layout>
+                                                                    <StackLayout Orientation="Horizontal" Spacing="4" />
+                                                                </ItemsRepeater.Layout>
+                                                                <ItemsRepeater.ItemTemplate>
+                                                                    <DataTemplate x:DataType="x:String">
+                                                                        <Border CornerRadius="4" Padding="6,1" Background="{ThemeResource OmniTagSurfaceBrush}">
+                                                                            <TextBlock Text="{x:Bind}" FontSize="11" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                                                        </Border>
+                                                                    </DataTemplate>
+                                                                </ItemsRepeater.ItemTemplate>
+                                                            </ItemsRepeater>
+                                                        </StackPanel>
+                                                        <StackPanel Orientation="Horizontal" Spacing="6">
+                                                            <Ellipse Width="6" Height="6" Fill="{x:Bind StatusBrush, Mode=OneWay}" VerticalAlignment="Center" />
+                                                            <TextBlock Text="{x:Bind StatusText, Mode=OneWay}" FontSize="12" Foreground="{x:Bind StatusBrush, Mode=OneWay}" />
+                                                        </StackPanel>
+                                                        <TextBlock Text="{x:Bind SubText, Mode=OneWay}"
+                                                                   FontSize="11.5"
+                                                                   Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                                   TextTrimming="CharacterEllipsis" />
+                                                    </StackPanel>
+
+                                                    <!-- 统一黑白细线图标操作列，彻底取代易挤断的 Emoji -->
+                                                    <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                                                        <ToggleSwitch Tag="{x:Bind}"
+                                                                      IsOn="{x:Bind Enabled, Mode=OneWay}"
+                                                                      Toggled="CustomCookieToggle_Toggled"
+                                                                      MinWidth="0"
+                                                                      OnContent=""
+                                                                      OffContent="" />
+                                                        <Button Tag="{x:Bind}"
+                                                                Click="VerifyCustomCookieBtn_Click"
+                                                                IsEnabled="{x:Bind CanVerify, Mode=OneWay}"
+                                                               
+                                                                Padding="8,6"
+                                                                loc:Localized.ToolTip="立即验活">
+                                                            <Grid>
+                                                                <FontIcon Glyph="&#xE72C;" FontSize="13" Visibility="{x:Bind VerifyVisibility, Mode=OneWay}" />
+                                                                <ProgressRing Width="13" Height="13" IsActive="{x:Bind IsVerifying, Mode=OneWay}" />
+                                                            </Grid>
+                                                        </Button>
+                                                        <Button Tag="{x:Bind}"
+                                                                Click="EditCustomCookieBtn_Click"
+                                                               
+                                                                Padding="8,6"
+                                                                loc:Localized.ToolTip="编辑 / 网页重抓">
+                                                            <FontIcon Glyph="&#xE70F;" FontSize="13" />
+                                                        </Button>
+                                                        <Button Tag="{x:Bind}"
+                                                                Click="DeleteCustomCookieBtn_Click"
+                                                                Style="{StaticResource OmniDangerButtonStyle}"
+                                                                Padding="8,6"
+                                                                loc:Localized.ToolTip="删除">
+                                                            <FontIcon Glyph="&#xE74D;" FontSize="13" />
+                                                        </Button>
+                                                    </StackPanel>
+                                                </Grid>
+                                            </Border>
+                                        </DataTemplate>
+                                    </ItemsRepeater.ItemTemplate>
+                                </ItemsRepeater>
+                            </StackPanel>
                                     </StackPanel>
-                                </settings:SettingsGroup.HeaderContent>
-
-                                <StackPanel Padding="16,12" Spacing="10">
-                                    <TextBlock Visibility="{x:Bind Vm.CustomCookieEmptyVisibility, Mode=OneWay}"
-                                               loc:Localized.Text="尚未添加自定义 Cookie 档案。点击右上方「新建档案」，输入站点即可通过内置网页一键登录抓取。"
-                                               FontSize="12.5"
-                                               Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                                               TextWrapping="Wrap" />
-
-                                    <ItemsRepeater ItemsSource="{x:Bind Vm.CustomCookies, Mode=OneWay}" locui:Motion.ItemsMotion="True">
-                                        <ItemsRepeater.Layout>
-                                            <StackLayout Spacing="8" />
-                                        </ItemsRepeater.Layout>
-                                        <ItemsRepeater.ItemTemplate>
-                                            <DataTemplate x:DataType="vm:CustomCookieCardVm">
-                                                <Border Padding="12,10"
-                                                        CornerRadius="6"
-                                                        Background="{ThemeResource OmniCardInnerSurfaceBrush}"
-                                                        BorderBrush="{ThemeResource OmniCardInnerBorderBrush}"
-                                                        BorderThickness="1">
-                                                    <Grid ColumnSpacing="10">
-                                                        <Grid.ColumnDefinitions>
-                                                            <ColumnDefinition Width="*" />
-                                                            <ColumnDefinition Width="Auto" />
-                                                        </Grid.ColumnDefinitions>
-
-                                                        <StackPanel Grid.Column="0" Spacing="4" VerticalAlignment="Center">
-                                                            <StackPanel Orientation="Horizontal" Spacing="8">
-                                                                <TextBlock Text="{x:Bind Title, Mode=OneWay}" FontSize="13.5" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
-                                                                <ItemsRepeater ItemsSource="{x:Bind PlatformTags, Mode=OneWay}">
-                                                                    <ItemsRepeater.Layout>
-                                                                        <StackLayout Orientation="Horizontal" Spacing="4" />
-                                                                    </ItemsRepeater.Layout>
-                                                                    <ItemsRepeater.ItemTemplate>
-                                                                        <DataTemplate x:DataType="x:String">
-                                                                            <Border CornerRadius="4" Padding="6,1" Background="{ThemeResource OmniTagSurfaceBrush}">
-                                                                                <TextBlock Text="{x:Bind}" FontSize="11" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                                                                            </Border>
-                                                                        </DataTemplate>
-                                                                    </ItemsRepeater.ItemTemplate>
-                                                                </ItemsRepeater>
-                                                            </StackPanel>
-                                                            <StackPanel Orientation="Horizontal" Spacing="6">
-                                                                <Ellipse Width="6" Height="6" Fill="{x:Bind StatusBrush, Mode=OneWay}" VerticalAlignment="Center" />
-                                                                <TextBlock Text="{x:Bind StatusText, Mode=OneWay}" FontSize="12" Foreground="{x:Bind StatusBrush, Mode=OneWay}" />
-                                                            </StackPanel>
-                                                            <TextBlock Text="{x:Bind SubText, Mode=OneWay}"
-                                                                       FontSize="11.5"
-                                                                       Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                                                                       TextTrimming="CharacterEllipsis" />
-                                                        </StackPanel>
-
-                                                        <!-- 统一黑白细线图标操作列，彻底取代易挤断的 Emoji -->
-                                                        <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
-                                                            <ToggleSwitch Tag="{x:Bind}"
-                                                                          IsOn="{x:Bind Enabled, Mode=OneWay}"
-                                                                          Toggled="CustomCookieToggle_Toggled"
-                                                                          MinWidth="0"
-                                                                          OnContent=""
-                                                                          OffContent="" />
-                                                            <Button Tag="{x:Bind}"
-                                                                    Click="VerifyCustomCookieBtn_Click"
-                                                                    IsEnabled="{x:Bind CanVerify, Mode=OneWay}"
-                                                                   
-                                                                    Padding="8,6"
-                                                                    loc:Localized.ToolTip="立即验活">
-                                                                <Grid>
-                                                                    <FontIcon Glyph="&#xE72C;" FontSize="13" Visibility="{x:Bind VerifyVisibility, Mode=OneWay}" />
-                                                                    <ProgressRing Width="13" Height="13" IsActive="{x:Bind IsVerifying, Mode=OneWay}" />
-                                                                </Grid>
-                                                            </Button>
-                                                            <Button Tag="{x:Bind}"
-                                                                    Click="EditCustomCookieBtn_Click"
-                                                                   
-                                                                    Padding="8,6"
-                                                                    loc:Localized.ToolTip="编辑 / 网页重抓">
-                                                                <FontIcon Glyph="&#xE70F;" FontSize="13" />
-                                                            </Button>
-                                                            <Button Tag="{x:Bind}"
-                                                                    Click="DeleteCustomCookieBtn_Click"
-                                                                    Style="{StaticResource OmniDangerButtonStyle}"
-                                                                    Padding="8,6"
-                                                                    loc:Localized.ToolTip="删除">
-                                                                <FontIcon Glyph="&#xE74D;" FontSize="13" />
-                                                            </Button>
-                                                        </StackPanel>
-                                                    </Grid>
-                                                </Border>
-                                            </DataTemplate>
-                                        </ItemsRepeater.ItemTemplate>
-                                    </ItemsRepeater>
-                                </StackPanel>
+                                </settings:SettingsExpander>
                             </settings:SettingsGroup>
 
                             <!-- 分组 4：哔哩哔哩账号登录与高画质（折叠展开） -->
@@ -1374,6 +1606,8 @@
                                         </Border>
                                     </settings:SettingsRow.BadgeContent>
                                     <ToggleSwitch x:Name="GpuAccelerationToggle"
+                                                  loc:Localized.OnContent="开"
+                                                  loc:Localized.OffContent="关"
                                                   IsOn="{x:Bind Vm.GpuAccelerationEnabled, Mode=TwoWay}" />
                                 </settings:SettingsRow>
 
@@ -1413,6 +1647,8 @@
                                                       loc:Localized.Title="启动时自动检查应用更新"
                                                       loc:Localized.Description="{x:Bind Vm.UpdateStatusText, Mode=OneWay}">
                                     <ToggleSwitch x:Name="AutoCheckUpdatesToggle"
+                                                  loc:Localized.OnContent="开"
+                                                  loc:Localized.OffContent="关"
                                                   IsOn="{x:Bind Vm.AutoCheckAppUpdates, Mode=TwoWay}" />
                                 </settings:SettingsRow>
 
@@ -1421,6 +1657,8 @@
                                                       loc:Localized.Title="启动时自动更新引擎组件"
                                                       loc:Localized.Description="{x:Bind Vm.EngineUpdateStatusText, Mode=OneWay}">
                                     <ToggleSwitch x:Name="AutoUpdateEngineToggle"
+                                                  loc:Localized.OnContent="开"
+                                                  loc:Localized.OffContent="关"
                                                   IsOn="{x:Bind Vm.AutoUpdateEngine, Mode=TwoWay}" />
                                 </settings:SettingsRow>
 
@@ -1551,7 +1789,7 @@
                                 <settings:SettingsRow x:Name="RowAboutOnboarding"
                                                       Glyph="&#xE897;"
                                                       loc:Localized.Title="首次使用引导"
-                                                      loc:Localized.Description="快速重温下载、悬浮小窗、规则自动分类与播放器功能介绍">
+                                                      loc:Localized.Description="重新设置语言、外观、保存目录和网络代理">
                                     <Button Command="{x:Bind Vm.OpenOnboardingCommand}"
                                            
                                             Padding="14,6"

@@ -64,6 +64,18 @@ def owned_ui_keys(include_native=True):
         for raw_val in re.findall(r'(?:\bLoc\.T|\.T|\bT|\.Format|Notify)\(\s*"((?:\\.|[^"\\\n])+)"', text):
             value = _unescape(raw_val)
             if HAN.search(value): keys.add(value)
+    if include_native:
+        # These tables pass keys indirectly to Loc.T. Skip IDs and search-only keywords.
+        ui = ROOT / 'windows/winui3/src/OmniDownloader.WinUI'
+        for file, fields in (
+            ('Views/SettingsPage.xaml.cs', slice(1, 3)),
+            ('Controls/Settings/SettingsSearchCatalog.cs', slice(2, 5)),
+        ):
+            text = (ui / file).read_text('utf-8')
+            literal = r'"((?:\\.|[^"\\])*)"'
+            row = r'\bnew\s*\(\s*' + r'\s*,\s*'.join([literal] * fields.stop)
+            for values in re.findall(row, text):
+                keys.update(_unescape(v) for v in values[fields] if HAN.search(v))
     for path in (ROOT / 'OmniDownloader-iOS/OmniDownloader').rglob('*.swift'):
         text = path.read_text('utf-8')
         for value in re.findall(r'(?:L|OmniLocalization\.text|OmniLocalization\.fmt|Text|Button|Toggle|Label|Section|navigationTitle|alert)\(\s*"([^"\n\\]+)"', text):

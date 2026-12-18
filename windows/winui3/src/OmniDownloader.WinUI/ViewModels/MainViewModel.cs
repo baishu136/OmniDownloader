@@ -31,12 +31,18 @@ public sealed partial class MainViewModel : ObservableObject
     private long _lastBatchRefreshMs;
     private volatile bool _isWindowActiveOrVisible = true;
     private volatile bool _isMainWindowVisible = true;
+    private volatile bool _isMainWindowForeground;
     private volatile bool _pendingRestoreSync;
     private volatile bool _pendingMainRestoreSync;
 
     public bool IsWindowActiveOrVisible => _isWindowActiveOrVisible;
     public bool IsMainWindowVisible => _isMainWindowVisible;
     private bool CanUpdateMainUi => _isWindowActiveOrVisible && _isMainWindowVisible;
+
+    public void SetWindowForeground(bool foreground)
+    {
+        _isMainWindowForeground = foreground;
+    }
 
     internal void SetMainWindowVisible(bool visible)
     {
@@ -137,6 +143,7 @@ public sealed partial class MainViewModel : ObservableObject
     public void CommitNavigatedRoute(string pageKey, string? settingsCategory = null)
     {
         SelectedNavKey = pageKey;
+        if (pageKey == "tasks") TasksVm.EnsureCardsCurrent();
         if (string.Equals(pageKey, "settings", StringComparison.Ordinal) && !string.IsNullOrWhiteSpace(settingsCategory))
         {
             SettingsVm.OpenCategory(settingsCategory);
@@ -202,6 +209,8 @@ public sealed partial class MainViewModel : ObservableObject
     public MainViewModel(AppServices services)
     {
         _services = services;
+        _services.Notifications.IsEnabledProvider = () => _services.LocalState.Current.NotificationsEnabled;
+        _services.Notifications.SuppressWhenForeground = () => _isMainWindowForeground && _isMainWindowVisible;
         // RulesVm 必须在 HomeVm / BatchVm 之前构建，供两者构造函数安全订阅规则目录变更通知
         RulesVm = new RulesViewModel(services, this);
         HomeVm = new HomeViewModel(services, this);
@@ -447,6 +456,7 @@ public sealed partial class MainViewModel : ObservableObject
                 RefreshTasksAsync(),
                 RulesVm.LoadOverviewAsync()).ConfigureAwait(false);
 
+            await HomeVm.RefreshProfileAccountsAsync().ConfigureAwait(false);
             if (string.Equals(SelectedNavKey, "batch", StringComparison.Ordinal))
             {
                 await BatchVm.RefreshBatchesAsync().ConfigureAwait(false);
@@ -487,73 +497,111 @@ public sealed partial class MainViewModel : ObservableObject
 
     private void ApplyTaskSnapshotOnUi(IReadOnlyList<DownloadTask> tasks, (long Epoch, long Version) cursor)
     {
-        var applied = _taskUpdates.TryApply(cursor.Epoch, () =>
+        IReadOnlyList<DownloadTask>? merged = null;
+        (long Epoch, long Version) mergedCursor = default;
+        _taskUpdates.TryApply(cursor.Epoch, () =>
         {
-            var merged = _taskUpdates.MergeSnapshot(tasks, cursor)!;
-            if (!_isWindowActiveOrVisible)
-            {
-                _deferredTaskSnapshot = (merged, _taskUpdates.Cursor);
-                _pendingRestoreSync = true;
-                return;
-            }
-            _deferredTaskSnapshot = null;
-            ActiveTasksCount = merged.Count(t => t.IsActive);
-            MiniVm.UpdateTaskSnapshot(merged);
-            if (!CanUpdateMainUi)
-            {
-                _deferredTaskSnapshot = (merged, _taskUpdates.Cursor);
-                _pendingMainRestoreSync = true;
-                return;
-            }
-            TasksVm.UpdateFromTasks(merged);
-            HomeVm.UpdateRecentTasks(merged);
+            merged = _taskUpdates.MergeSnapshot(tasks, cursor);
+            mergedCursor = _taskUpdates.Cursor;
         });
-        if (!applied) ScheduleTasksRefresh();
+        if (merged is null) { ScheduleTasksRefresh(); return; }
+        using var timing = new Helpers.UiHangWatchdog.WorkSample("tasks-snapshot");
+        _services.Notifications.ObserveTasks(merged);
+        if (!_isWindowActiveOrVisible)
+        {
+            _deferredTaskSnapshot = (merged, mergedCursor);
+            _pendingRestoreSync = true;
+            return;
+        }
+        _deferredTaskSnapshot = null;
+        ActiveTasksCount = merged.Count(t => t.IsActive);
+        MiniVm.UpdateTaskSnapshot(merged);
+        if (!CanUpdateMainUi)
+        {
+            _deferredTaskSnapshot = (merged, mergedCursor);
+            _pendingMainRestoreSync = true;
+            return;
+        }
+        TasksVm.UpdateFromTasks(merged, deferCards: SelectedNavKey != "tasks");
+        HomeVm.UpdateRecentTasks(merged);
     }
 
-    private void ScheduleVisualFlush(bool immediate = false)
+    private int _sliceSize = 64;
+    private long _burstStarted;
+
+    private void ScheduleVisualFlush(bool immediate = false, bool continuing = false)
     {
         lock (_sseLock)
         {
             if (_isShuttingDown || _visualFlushScheduled || !_isWindowActiveOrVisible) return;
             _visualFlushScheduled = true;
         }
-        _ = FlushTaskUpdatesAsync(immediate);
+        _ = FlushTaskUpdatesAsync(immediate, continuing);
     }
 
-    private async Task FlushTaskUpdatesAsync(bool immediate)
+    private async Task FlushTaskUpdatesAsync(bool immediate, bool continuing)
     {
         try
         {
-            if (!immediate) await Task.Delay(120, _visualFlushCts.Token).ConfigureAwait(false);
+            if (!immediate) await Task.Delay(continuing ? 8 : 120, _visualFlushCts.Token).ConfigureAwait(false);
             RunOnUi(() =>
             {
-                lock (_sseLock) _visualFlushScheduled = false;
-                if (!_isWindowActiveOrVisible) { _pendingRestoreSync = true; return; }
-                if (CanUpdateMainUi && _deferredTaskSnapshot is { } deferred)
+                var allowNextTurn = false;
+                try
                 {
-                    _deferredTaskSnapshot = null;
-                    ApplyTaskSnapshotOnUi(deferred.Tasks, deferred.Cursor);
-                }
-                var batch = _taskUpdates.Drain();
-                if (batch.Tasks.Length > 0)
-                {
-                    _taskUpdates.TryApply(batch.Epoch, () =>
+                    if (!_isWindowActiveOrVisible) { _pendingRestoreSync = true; return; }
+                    if (CanUpdateMainUi && _deferredTaskSnapshot is { } deferred)
                     {
-                        foreach (var task in batch.Tasks) MiniVm.ApplySingleTaskUpdate(task);
-                        if (CanUpdateMainUi)
-                        {
-                            TasksVm.ApplyTaskUpdates(batch.Tasks);
-                            HomeVm.ApplyRecentTaskUpdates(batch.Tasks);
+                        _deferredTaskSnapshot = null;
+                        ApplyTaskSnapshotOnUi(deferred.Tasks, deferred.Cursor);
+                    }
+                    // Keep the ordinary debounce, but yield between slices of a burst.
+                    using var timing = new Helpers.UiHangWatchdog.WorkSample("task-events");
+                    var started = System.Diagnostics.Stopwatch.GetTimestamp();
+                    var limit = SelectedNavKey == "tasks" ? _sliceSize : Math.Min(_sliceSize * 2, 192);
+                    var batch = _taskUpdates.Drain(limit);
+                    if (batch.Tasks.Length == 0 || !_taskUpdates.IsCurrent(batch.Epoch)) return;
+                    foreach (var task in batch.Tasks) MiniVm.ApplySingleTaskUpdate(task);
+                    if (CanUpdateMainUi)
+                    {
+                        // Repeated list resets while inserting a large batch can cost more than
+                        // all the model updates. Commit structural changes once per burst, with
+                        // a deadline so a continuously busy producer cannot starve the page.
+                        var now = Environment.TickCount64;
+                        if (_burstStarted == 0) _burstStarted = now;
+                        var coalesce = _taskUpdates.Count > 0 && now - _burstStarted < 250;
+                        if (!coalesce) _burstStarted = 0;
+                        TasksVm.ApplyTaskUpdates(batch.Tasks, deferCards: SelectedNavKey != "tasks",
+                            coalesceInserts: coalesce);
+                        HomeVm.ApplyRecentTaskUpdates(batch.Tasks, deferPresentation: coalesce);
+                        // Do not trigger a deferred engine restart on a transient zero between slices.
+                        if (TasksVm.ActiveCount != 0 || _taskUpdates.Count == 0)
                             ActiveTasksCount = TasksVm.ActiveCount;
-                        }
-                        else
+                        if (batch.Tasks.Length >= limit)
                         {
-                            _pendingMainRestoreSync = true;
+                            var elapsed = System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds;
+                            // A cheap slice may use one more dispatcher turn before the
+                            // next timed yield. Never run two batches in the same callback.
+                            allowNextTurn = !immediate && coalesce && elapsed < 2;
+                            _sliceSize = Math.Clamp(elapsed > 4 ? _sliceSize / 2 :
+                                elapsed < 2 ? _sliceSize + 8 : _sliceSize, 16, 128);
                         }
-                    });
+                    }
+                    else _pendingMainRestoreSync = true;
                 }
-                if (_taskUpdates.Count > 0) ScheduleVisualFlush();
+                finally
+                {
+                    var queued = allowNextTurn && _taskUpdates.Count > 0 && !_isShuttingDown &&
+                        _dispatcher?.TryEnqueue(DispatcherQueuePriority.Normal, () =>
+                        {
+                            if (!_isShuttingDown) _ = FlushTaskUpdatesAsync(immediate: true, continuing: true);
+                        }) == true;
+                    if (!queued)
+                    {
+                        lock (_sseLock) _visualFlushScheduled = false;
+                        if (_taskUpdates.Count > 0) ScheduleVisualFlush(continuing: true);
+                    }
+                }
             });
         }
         catch (OperationCanceledException) { }
@@ -654,6 +702,7 @@ public sealed partial class MainViewModel : ObservableObject
                     {
                         IsBackendConnected = true;
                         BackendStatusText = _services.BackendManager.LastStatusNote;
+                        _ = HomeVm.RefreshCurrentProfileAsync();
                     });
                 }
             }
@@ -679,6 +728,7 @@ public sealed partial class MainViewModel : ObservableObject
                 if (task is null) return;
                 var nowMs = Environment.TickCount64;
                 var isActiveTick = task.IsActive;
+                _services.Notifications.ObserveTaskUpdate(task);
                 _taskUpdates.Put(task);
                 if (!_isWindowActiveOrVisible) _pendingRestoreSync = true;
                 else if (!_isMainWindowVisible) _pendingMainRestoreSync = true;
@@ -688,6 +738,36 @@ public sealed partial class MainViewModel : ObservableObject
                     Interlocked.Exchange(ref _lastBatchRefreshMs, nowMs);
                     _ = BatchVm.RefreshBatchesIfVisibleAsync();
                 }
+                return;
+            }
+
+            if (eventType == "profile_update" && root.TryGetProperty("job", out var jobEl))
+            {
+                var job = jobEl.Deserialize<ProfileParseJob>(SseJsonOptions);
+                if (job is not null)
+                {
+                    RunOnUi(() => HomeVm.UpdateProfileJob(job));
+                }
+                return;
+            }
+
+            if (eventType == "batch_update")
+            {
+                if (CanUpdateMainUi && string.Equals(SelectedNavKey, "batch", StringComparison.Ordinal))
+                {
+                    var nowMs2 = Environment.TickCount64;
+                    if (nowMs2 - Interlocked.Read(ref _lastBatchRefreshMs) >= 180)
+                    {
+                        Interlocked.Exchange(ref _lastBatchRefreshMs, nowMs2);
+                        _ = BatchVm.RefreshBatchesIfVisibleAsync();
+                    }
+                }
+                return;
+            }
+
+            if (eventType == "profile_guard")
+            {
+                RunOnUi(() => _ = HomeVm.RefreshCurrentProfileAsync());
                 return;
             }
 

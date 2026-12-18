@@ -196,14 +196,18 @@ public static class Localized
     {
         if (root is null) return;
         RegisterRoot(root);
+        RefreshSubtree(root, new HashSet<DependencyObject>());
+    }
 
-        var visited = new HashSet<DependencyObject>();
+    private static void RefreshSubtree(DependencyObject root, HashSet<DependencyObject> visited)
+    {
+        var initialCount = visited.Count;
         var queue = new Queue<DependencyObject>();
         var dirtyCombos = new HashSet<ComboBox>();
         var comboAncestors = new Dictionary<DependencyObject, ComboBox>();
         queue.Enqueue(root);
 
-        while (queue.Count > 0 && visited.Count < 16384)
+        while (queue.Count > 0 && visited.Count - initialCount < 16384)
         {
             var node = queue.Dequeue();
             if (!visited.Add(node)) continue;
@@ -736,18 +740,22 @@ public static class Localized
         // 先走视觉树，再补刷已登记但可能不在当前树上的节点（弹窗内容、Popup、已折叠面板）。
         // 反过来先 ApplyTarget 会把已有节点提前写成新语言，RefreshTree 里的相等判断就再也
         // 发现不了「ComboBoxItem 文本刚被翻译过」，dirtyCombos 永远为空、折叠态展示滞留旧文案。
+        using var timing = new UiHangWatchdog.WorkSample("language");
+        var visited = new HashSet<DependencyObject>();
         foreach (var root in aliveRoots)
         {
+            if (visited.Contains(root)) continue;
             if (root is UIElement ui && ui.DispatcherQueue is not null && !ui.DispatcherQueue.HasThreadAccess)
             {
                 ui.DispatcherQueue.TryEnqueue(() => RefreshTree(root));
                 continue;
             }
-            RefreshTree(root);
+            RefreshSubtree(root, visited);
         }
 
         foreach (var target in aliveTargets)
         {
+            if (visited.Contains(target)) continue;
             if (target is UIElement ui && ui.DispatcherQueue is not null && !ui.DispatcherQueue.HasThreadAccess)
             {
                 ui.DispatcherQueue.TryEnqueue(() => ApplyTarget(target));

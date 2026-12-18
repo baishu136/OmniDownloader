@@ -135,6 +135,7 @@ public sealed class AppServices : IDisposable
     public bool IsShuttingDown => _isShuttingDown;
 
     public MainViewModel MainVm { get; }
+    public AppNotificationService Notifications { get; }
 
     private AppServices()
     {
@@ -146,6 +147,7 @@ public sealed class AppServices : IDisposable
         ApiClient = new OmniApiClient(string.IsNullOrWhiteSpace(envBaseUrl) ? "http://127.0.0.1:58100" : envBaseUrl);
         BackendManager = new BackendProcessManager();
         Dialogs = new DialogService();
+        Notifications = new AppNotificationService();
         MainVm = new MainViewModel(this);
     }
 

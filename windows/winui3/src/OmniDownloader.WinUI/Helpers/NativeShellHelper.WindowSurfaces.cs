@@ -45,6 +45,46 @@ public static partial class NativeShellHelper
         return shell is not null && navigation is not null;
     }
 
+    internal readonly record struct OverlaySurfaceState(
+        EffectiveBackdropKind Kind,
+        bool Dark,
+        bool PureBlackDark,
+        bool UnifiedSurface,
+        bool HighContrast);
+
+    /// <summary>解析当前窗口生效背景材质与明暗状态，供全窗口引导层同步真实材质。</summary>
+    internal static OverlaySurfaceState ResolveOverlaySurfaceState(Window? window, FrameworkElement root)
+    {
+        var local = Services.AppServices.Current.LocalState.Current;
+        var dark = root.ActualTheme == ElementTheme.Dark;
+        EffectiveBackdropKind kind;
+        if (window is not null && AppliedWindowBackdrops.TryGetValue(window, out var applied))
+        {
+            kind = applied.Kind;
+        }
+        else
+        {
+            var styleKey = BackdropStyleLogic.NormalizeVisibleStyle(local.BackdropStyle);
+            kind = BackdropStyleLogic.ResolveEffectiveKind(
+                styleKey,
+                dark,
+                local.UsePureBlackDarkMode,
+                IsMicaSupportedSafe(),
+                IsAcrylicSupportedSafe(),
+                transparentSupported: styleKey is BackdropStyleLogic.AeroKey or BackdropStyleLogic.AcrylicKey
+                    ? GlassEnvironment.FallbackReason is null
+                    : null,
+                screenCaptureActive: IsRecordingToolRunning,
+                aeroCaptureFallbackEnabled: IsScreenCaptureGuardActive);
+        }
+        return new OverlaySurfaceState(
+            kind,
+            dark,
+            local.UsePureBlackDarkMode,
+            local.UnifiedBackdropSurface,
+            GlassEnvironment.HighContrast);
+    }
+
     /// <summary>Main window and floating mini window share unified workspace control translucency; auxiliary popups keep their palette.</summary>
     internal static MaterialPaletteSet AdaptMainWindowPalette(
         FrameworkElement root, MaterialPaletteSet spec, EffectiveBackdropKind kind, bool dark, bool pureBlackDark)
@@ -161,7 +201,8 @@ public static partial class NativeShellHelper
             ? applied.Kind
             : BackdropStyleLogic.ResolveEffectiveKind(styleKey, dark, local.UsePureBlackDarkMode, IsMicaSupportedSafe(), IsAcrylicSupportedSafe(),
                 transparentSupported: styleKey is BackdropStyleLogic.AeroKey or BackdropStyleLogic.AcrylicKey ? GlassEnvironment.FallbackReason is null : null,
-                screenCaptureActive: IsScreenCaptureGuardActive);
+                screenCaptureActive: IsRecordingToolRunning,
+                aeroCaptureFallbackEnabled: IsScreenCaptureGuardActive);
 
         var highContrast = GlassEnvironment.HighContrast;
         var overlayPaneColor = highContrast

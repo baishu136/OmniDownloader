@@ -8,6 +8,32 @@ namespace OmniDownloader.WinUI.Tests;
 public sealed class PersistenceAndP0SafetyTests
 {
     [Fact]
+    public async Task ConcurrentFlushAndDeferredSavePersistTheFinalVersionOnDispose()
+    {
+        var directory = Directory.CreateTempSubdirectory("omni-writer-");
+        try
+        {
+            using (var state = new LocalStateService(directory.FullName))
+            {
+                var writes = Enumerable.Range(0, 4).Select(worker => Task.Run(() =>
+                {
+                    for (var i = 0; i < 20; i++)
+                    {
+                        state.UpdateAndSave(s => s.Theme = (worker + i) % 2 == 0 ? "dark" : "light", delayMs: 0);
+                        if (i % 5 == 0) Assert.True(state.Flush());
+                    }
+                }));
+                await Task.WhenAll(writes);
+                state.UpdateAndSave(s => s.Language = "ja", delayMs: 10000);
+            }
+            using var restored = new LocalStateService(directory.FullName);
+            Assert.Equal("ja", restored.Current.Language);
+            Assert.Empty(directory.GetFiles("*.tmp"));
+        }
+        finally { directory.Delete(recursive: true); }
+    }
+
+    [Fact]
     public void LocalStateServiceRetainsDirtyAndAllowsRecoveryAfterExclusiveWriteLock()
     {
         var tempDir = Path.Combine(Path.GetTempPath(), $"omni_state_test_{Guid.NewGuid():N}");

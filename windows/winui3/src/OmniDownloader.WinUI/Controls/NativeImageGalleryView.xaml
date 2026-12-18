@@ -385,6 +385,8 @@
       <Grid x:Name="CanvasRoot" PointerMoved="Canvas_PointerMoved" PointerExited="Canvas_PointerExited">
        <c:CanvasControl x:Name="Checkerboard" Draw="Checkerboard_Draw" IsHitTestVisible="False"/>
        <Border x:Name="CheckerboardFadeOverlay" IsHitTestVisible="False" Visibility="Collapsed"/>
+       <!-- Workspace animation and filmstrip clearance must not animate the same Translation. -->
+       <Grid x:Name="GalleryFlightLayer">
        <Grid x:Name="GalleryHeroStage">
         <ScrollViewer x:Name="Scroller" ZoomMode="Enabled" MinZoomFactor="0.1" MaxZoomFactor="10"
                       HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto"
@@ -407,6 +409,7 @@
         </ScrollViewer>
         <Image x:Name="TransitionCenterImage" Stretch="Uniform" Margin="10"
                IsHitTestVisible="False" Visibility="Collapsed"/>
+       </Grid>
        </Grid>
        <TextBlock x:Name="StatusText" HorizontalAlignment="Center" VerticalAlignment="Center"
                   TextWrapping="Wrap" MaxWidth="420" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>

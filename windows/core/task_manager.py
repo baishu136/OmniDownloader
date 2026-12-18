@@ -123,6 +123,27 @@ class _DynamicSemaphore:
         await self.release_async()
 
 
+class _SseQueue(asyncio.Queue):
+    """Pack consecutive enqueue events per listener, keeping the wire format unchanged."""
+    _tail = None
+
+    def append_pending(self, payload):
+        if self._tail is None or len(self._tail) >= 32:
+            return False
+        self._tail.append(payload)
+        return True
+
+    def put_nowait(self, item):
+        super().put_nowait(item)
+        self._tail = item if isinstance(item, list) else None
+
+    def get_nowait(self):
+        item = super().get_nowait()
+        if self._tail is item:
+            self._tail = None
+        return item
+
+
 class TaskManager:
     """全局单例任务调度器"""
     _instance = None
@@ -303,9 +324,9 @@ class TaskManager:
         self.schedule_save(immediate=True)
         await self._flush_persisted_tasks_async()
 
-    async def register_listener(self) -> asyncio.Queue:
+    async def register_listener(self, *, pack_pending=False) -> asyncio.Queue:
         """注册 SSE 推流监听器（有界队列防止慢消费端导致内存无限堆积）"""
-        q: asyncio.Queue = asyncio.Queue(maxsize=256)
+        q = _SseQueue(maxsize=256) if pack_pending else asyncio.Queue(maxsize=256)
         self.listeners.add(q)
         return q
 
@@ -330,8 +351,12 @@ class TaskManager:
         marker even when a terminal event was among the discarded entries.
         tasks_cleared already means re-fetch in both native and web clients.
         """
+        pending = payload.get("type") == "task_update" and payload.get("task", {}).get("status") == TaskStatus.PENDING
         for q in list(self.listeners):
             try:
+                pack = pending and isinstance(q, _SseQueue)
+                if pack and q.append_pending(payload):
+                    continue
                 if q.full():
                     while not q.empty():
                         q.get_nowait()
@@ -339,7 +364,7 @@ class TaskManager:
                 # Production queues have room for marker + newest event. For
                 # a custom size-one queue the resync alone is sufficient.
                 if not q.full():
-                    q.put_nowait(payload)
+                    q.put_nowait([payload] if pack else payload)
             except Exception:
                 self.listeners.discard(q)
 
@@ -377,10 +402,16 @@ class TaskManager:
         output_dir_override: str = "",
         filename_override: str = "",
         duplicate_policy: str = "rename",
-        rule_snapshot=None
+        rule_snapshot=None,
+        task_id: str = "",
+        schema_version: int = 3,
     ) -> DownloadTask:
         """创建并投递新任务"""
-        task_id = str(uuid.uuid4())[:8]
+        task_id = str(task_id or "").strip() or str(uuid.uuid4())[:8]
+        if task_id in self.tasks:
+            # Deterministic/idempotent profile submissions must not overwrite
+            # or duplicate an existing task created by an earlier request.
+            return self.tasks[task_id]
         # 智能清洗标题，去除推文携带的短链
         clean_t = re.sub(r'https?://\S+', '', title).strip('-_ \t\r\n')
         final_title = clean_t if clean_t else title
@@ -405,7 +436,8 @@ class TaskManager:
             outputDirOverride=output_dir_override or "",
             filenameOverride=filename_override or "",
             duplicatePolicy=duplicate_policy or "rename",
-            ruleSnapshot=rule_snapshot
+            ruleSnapshot=rule_snapshot,
+            schemaVersion=schema_version,
         )
 
         self.tasks[task_id] = task

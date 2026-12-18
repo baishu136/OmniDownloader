@@ -199,7 +199,8 @@ public static class BackdropStyleLogic
         bool micaSupported,
         bool acrylicSupported,
         bool? transparentSupported = null,
-        bool screenCaptureActive = false)
+        bool screenCaptureActive = false,
+        bool aeroCaptureFallbackEnabled = true)
     {
         if (isDark && pureBlackDark)
         {
@@ -221,9 +222,21 @@ public static class BackdropStyleLogic
                 : EffectiveBackdropKind.WallpaperMica
         };
 
-        // 录屏（OBS 等）运行期间：磨砂自动切换为磨砂（玻璃）（经原生玻璃通道渲染，不占用桌面采样合成），
-        // 玻璃（Aero）沿用云母回退降低掉帧与闪烁；仅影响运行时生效值，不改写用户持久化的 BackdropStyle。
-        return screenCaptureActive ? ResolveScreenCaptureFallback(kind, micaSupported, glassSupported) : kind;
+        if (!screenCaptureActive) return kind;
+
+        // 录屏（OBS 等）运行期间：磨砂自动切换为磨砂（玻璃）（经原生玻璃通道渲染，不占用桌面采样合成）。
+        if (kind is EffectiveBackdropKind.Acrylic or EffectiveBackdropKind.FrostedGlass)
+        {
+            return ResolveScreenCaptureFallback(kind, micaSupported, glassSupported);
+        }
+
+        // 玻璃（Aero）：恢复旧版实现——仅当录屏防闪烁开关生效时才回退云母，其余情况保持玻璃材质不变，避免被回退成纯黑。
+        if (kind == EffectiveBackdropKind.Aero && aeroCaptureFallbackEnabled)
+        {
+            return ResolveScreenCaptureFallback(kind, micaSupported, glassSupported);
+        }
+
+        return kind;
     }
 
     /// <summary>
@@ -333,6 +346,10 @@ public sealed class CustomComponentEntry
 /// </summary>
 public sealed class ComponentRepositoryEntry
 {
+    [JsonIgnore]
+    public string DisplayName => IsOfficial && Name == LocalStateService.OfficialComponentsRepoName
+        ? LocalizationService.Instance.T(LocalStateService.OfficialComponentsRepoName) : Name;
+
     [JsonPropertyName("id")]
     public string Id { get; set; } = string.Empty;
 
@@ -472,7 +489,7 @@ public sealed class ComponentMarketplaceEntry
     public string Version => Item.Version;
     public string Glyph => Item.Glyph;
     public string IconUrl => Item.IconUrl;
-    public string RepoName => Repository.Name;
+    public string RepoName => Repository.DisplayName;
     public bool IsOfficial => Repository.IsOfficial;
     public long SizeBytes => Item.SizeBytes;
 
@@ -825,7 +842,9 @@ public static class ComponentCatalog
                 RepositoryUrl = custom.RepositoryUrl,
                 HomepageUrl = custom.HomepageUrl,
                 License = custom.License,
-                SourceRepoName = custom.SourceRepoName,
+                SourceRepoName = custom.SourceRepoId == LocalStateService.OfficialComponentsRepoId &&
+                    custom.SourceRepoName == LocalStateService.OfficialComponentsRepoName
+                    ? LocalizationService.Instance.T("官方组件仓库") : custom.SourceRepoName,
                 SourceRepoUrl = custom.SourceRepoUrl,
                 IsExternal = custom.IsExternal,
                 IsFromMarketplace = custom.IsFromMarketplace

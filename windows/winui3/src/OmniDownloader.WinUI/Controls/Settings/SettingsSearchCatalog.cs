@@ -35,7 +35,7 @@ internal static class SettingsSearchCatalog
 
         // 2. 外观
         new("GroupTheme", "appearance", "外观", "主题模式", "支持跟随系统、浅色与深色模式，并即时平滑切换", "theme dark light system 主题 深色 浅色 跟随系统"),
-        new("GroupBackdrop", "appearance", "外观", "窗口背景材质", "选择原生默认、纯色极简、磨砂或玻璃质感；检测到录屏工具时磨砂自动切换为磨砂（玻璃）防闪烁", "backdrop material mica acrylic frosted aero glass solid 材质 磨砂 磨砂玻璃 玻璃 纯色 录屏 防闪烁"),
+        new("GroupBackdrop", "appearance", "外观", "窗口背景材质", "选择Windows原生高饱和、纯色极简、磨砂或玻璃质感；检测到录屏工具时磨砂自动切换为磨砂（玻璃）防闪烁", "backdrop material mica acrylic frosted aero glass solid 材质 磨砂 磨砂玻璃 玻璃 纯色 录屏 防闪烁 Windows原生高饱和 高饱和 原生"),
         new("RowUnifiedBackdrop", "appearance", "外观", "背景融合", "让工作区面板与侧栏、标题栏共享连贯半透明材质融合", "fusion unified backdrop seam 背景融合 分隔线"),
         new("RowPureBlackDark", "appearance", "外观", "纯黑背景 (AMOLED)", "在深色模式下使用纯黑 OLED 底面背景", "pure black amoled dark 纯黑 深黑"),
         new("AccentColorExpander", "appearance", "外观", "主题强调色", "选用预设或自定义主题高亮色，支持恢复跟随系统", "accent color picker swatch 强调色 主题色 取色", "AccentColorExpander"),
@@ -44,17 +44,18 @@ internal static class SettingsSearchCatalog
         new("RowDefaultDownloadDir", "downloads", "下载与输出", "默认保存目录", "设置视频、图片及音频默认输出根目录", "download dir folder path 保存 目录 路径"),
         new("RowFollowDefaultDir", "downloads", "下载与输出", "各媒体分类独立目录", "开启后可分别为视频、图片与音频配置单独保存目录", "video image audio directory folder 分类 独立 目录"),
         new("RowMaxConcurrent", "downloads", "下载与输出", "最大并发下载任务数", "限制同时进行的下载队列数量（1–10）", "concurrent max tasks queue 并发 队列 同时下载"),
-        new("RowOpenMiniWindow", "downloads", "下载与输出", "悬浮极简小窗", "随时切换至桌面边缘小窗并一键下载", "mini window floating 小窗 悬浮"),
-        new("MiniPresetsExpander", "downloads", "下载与输出", "小窗默认下载预设", "配置小窗下载类型、最高分辨率、编码格式、容器、HDR 与规则联动", "mini preset resolution 4k codec av1 hevc h264 mp4 mkv audio mp3 flac 小窗 画质 编码 音频", "MiniPresetsExpander"),
+
+        // 3.5 视频转 GIF
+        new("GroupGifConvert", "gif", "视频转 GIF", "本地视频转 GIF", "批量将本地视频转换为 GIF 动图，支持文件选择、拖放与粘贴文件", "gif video convert batch paste drop local 视频转gif 动图 转换 批量 粘贴 拖放", "GroupGifConvert"),
 
         // 4. 网络与代理
         new("RowProxyUrl", "network", "网络与代理", "代理服务器地址", "配置 HTTP / HTTPS / SOCKS5 代理端口以连接海外平台", "proxy http socks5 代理 科学上网 端口"),
         new("RelaySitesGroup", "network", "网络与代理", "第三方解析中转站点", "添加或管理备用第三方网页解析中转站点", "relay fallback site 中转站 解析站 备用"),
 
         // 5. 平台与登录
-        new("GroupCookieStatus", "accounts", "平台与登录", "各平台 Cookie 实时状态", "集中查看已导入、过期或停用的各主流平台登录凭据状态", "status cookie overview youtube bilibili 平台 状态"),
-        new("RowSessionPlatform", "accounts", "平台与登录", "多平台 Cookie 会话隔离", "通过内置 Edge 登录或导入 cookies.txt 管理指定平台会话", "session platform edge cookie browser cookies.txt 会话 隔离 登录"),
-        new("GroupCustomCookies", "accounts", "平台与登录", "自定义站点 Cookie 档案", "为任意站点通过内置网页登录一键抓取、导入文件或粘贴 Cookie", "custom cookie seal webview capture paste dpapi 自定义 抓取 粘贴"),
+        new("GroupCookieStatus", "accounts", "平台与登录", "Cookie 状态", "查看各平台 Cookie 状态，支持清除、禁用与导入本地 Cookie 文件", "cookie status 状态 平台 youtube bilibili cookie 清除 禁用 导入", "GroupCookieStatus"),
+        new("SessionRepositoryExpander", "accounts", "平台与登录", "多平台 Cookie 会话隔离", "通过内置 Edge 登录或导入 cookies.txt 管理指定平台会话", "session platform edge cookie browser cookies.txt 会话 隔离 登录", "SessionRepositoryExpander"),
+        new("GroupCustomCookies", "accounts", "平台与登录", "自定义站点 Cookie 档案", "为任意站点通过内置网页登录一键抓取、导入文件或粘贴 Cookie", "custom cookie seal webview capture paste dpapi 自定义 抓取 粘贴", "GroupCustomCookies"),
         new("BilibiliLoginExpander", "accounts", "平台与登录", "哔哩哔哩账号登录与高画质", "支持扫码、内置网页登录或输入 SESSDATA 解锁 4K 与大会员画质", "bilibili sessdata qr login 4k 哔哩哔哩 B站 大会员 扫码", "BilibiliLoginExpander"),
 
         // 6. 组件与更新

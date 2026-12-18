@@ -24,7 +24,7 @@ public static partial class AppUpdatePlanner
     {
         var ver = Assembly.GetEntryAssembly()?.GetName().Version
             ?? Assembly.GetExecutingAssembly().GetName().Version
-            ?? new Version(1, 7, 65, 0);
+            ?? new Version(1, 0, 0, 0);
         return $"{ver.Major}.{ver.Minor}.{Math.Max(0, ver.Build)}";
     }
 

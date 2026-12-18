@@ -23,16 +23,16 @@ public sealed class MiniDownloadPreferences
 /// </summary>
 public sealed class LocalClientState
 {
-    public string Language { get; set; } = "zh-CN";
-    public string Theme { get; set; } = "auto"; // auto | light | dark
-    public string BackdropStyle { get; set; } = "auto"; // auto | solid | acrylic | aero | halftone
+    public string Language { get; set; } = LocalizationService.ResolveSystemDefaultLanguage();
+    public string Theme { get; set; } = "dark"; // auto | light | dark
+    public string BackdropStyle { get; set; } = "acrylic"; // auto | solid | acrylic | aero | halftone
     public string MotionLevel { get; set; } = "full"; // full | light | off
     public bool HalftoneCaptureAuthorized { get; set; }
     public string AccentColor { get; set; } = "system"; // system | #RRGGBB
     public bool UsePureBlackDarkMode { get; set; } = false;
-    public bool UnifiedBackdropSurface { get; set; } = false;
-    /// <summary>旧版录屏防闪烁开关（保留序列化兼容）；现由录屏工具检测自动驱动磨砂 ↔ 磨砂（玻璃）切换，不再依赖该字段。</summary>
-    public bool ScreenCaptureAntiFlicker { get; set; } = true;
+    public bool UnifiedBackdropSurface { get; set; } = true;
+    /// <summary>旧版录屏防闪烁开关（保留序列化兼容）；开启时玻璃材质及弹窗在检测到录屏工具期间回退防闪烁，磨砂仍始终自动切换为磨砂（玻璃）。</summary>
+    public bool ScreenCaptureAntiFlicker { get; set; } = false;
     public bool ShowRecentTasksOnHome { get; set; } = true;
     public bool HasCompletedOnboarding { get; set; } = false;
     public bool FollowDefaultDownloadDir { get; set; } = true;
@@ -62,6 +62,8 @@ public sealed class LocalClientState
     public List<ComponentRepositoryEntry> ComponentRepositories { get; set; } = new();
     public string BatchRawInputDraft { get; set; } = string.Empty;
     public List<string> BatchDraftLinks { get; set; } = new();
+    public bool NotificationsEnabled { get; set; } = true;
+    public string LastProfileAccountId { get; set; } = string.Empty;
     public bool AutoCheckAppUpdates { get; set; } = true;
     public bool AutoUpdateEngine { get; set; } = true;
     public string LastAppUpdateCheckUtc { get; set; } = string.Empty;
@@ -73,6 +75,7 @@ public sealed class LocalStateService : IDisposable
     private static readonly JsonSerializerOptions JsonOptions = new() { WriteIndented = true };
     private readonly string _stateFilePath;
     private readonly object _lock = new();
+    private readonly object _writer = new();
     private Timer? _saveTimer;
     private bool _dirty;
     private bool _disposed;
@@ -220,7 +223,7 @@ public sealed class LocalStateService : IDisposable
             if (_disposed) return;
             _stateVersion++;
             _dirty = true;
-            _saveTimer ??= new Timer(_ => Save(), null, Timeout.Infinite, Timeout.Infinite);
+            _saveTimer ??= new Timer(_ => Flush(), null, Timeout.Infinite, Timeout.Infinite);
             try
             {
                 _saveTimer.Change(delayMs, Timeout.Infinite);
@@ -231,47 +234,64 @@ public sealed class LocalStateService : IDisposable
         }
     }
 
-    public bool Flush()
+    public bool Flush() => Persist(force: false);
+
+    public bool Save() => Persist(force: true);
+
+    // Serialize writers, but let the UI queue a newer version during slow filesystem I/O.
+    private bool Persist(bool force, bool disposing = false)
     {
-        lock (_lock)
+        lock (_writer)
         {
-            if (_disposed) return false;
+            string json;
+            long targetVersion;
             try
             {
-                _saveTimer?.Change(Timeout.Infinite, Timeout.Infinite);
+                lock (_lock)
+                {
+                    if (_disposed) return false;
+                    _saveTimer?.Change(Timeout.Infinite, Timeout.Infinite);
+                    if (disposing)
+                    {
+                        _disposed = true;
+                        _saveTimer?.Dispose();
+                        _saveTimer = null;
+                    }
+                    if (!force && !_dirty) return true;
+                    targetVersion = _stateVersion;
+                    json = JsonSerializer.Serialize(Current, JsonOptions);
+                }
+
+                WriteSnapshot(json);
+                lock (_lock)
+                {
+                    _persistedVersion = targetVersion;
+                    if (_stateVersion == targetVersion) _dirty = false;
+                    ConsecutiveSaveFailures = 0;
+                    LastSaveError = null;
+                }
+                return true;
             }
-            catch (ObjectDisposedException)
+            catch (Exception ex)
             {
+                lock (_lock)
+                {
+                    _dirty = true;
+                    ConsecutiveSaveFailures++;
+                    LastSaveError = $"{ex.GetType().Name}: {ex.Message}";
+                }
+                System.Diagnostics.Trace.WriteLine($"[LocalStateService] 保存失败（连续第 {ConsecutiveSaveFailures} 次）: {LastSaveError}");
+                try { SaveFailed?.Invoke(LastSaveError, ConsecutiveSaveFailures); } catch { }
+                return false;
             }
-            if (!_dirty) return true;
-            return SaveInternalLocked();
         }
     }
 
-    public bool Save()
+    private void WriteSnapshot(string json)
     {
-        lock (_lock)
-        {
-            if (_disposed) return false;
-            try
-            {
-                _saveTimer?.Change(Timeout.Infinite, Timeout.Infinite);
-            }
-            catch (ObjectDisposedException)
-            {
-            }
-            return SaveInternalLocked();
-        }
-    }
-
-    private bool SaveInternalLocked()
-    {
-        // 仅在写盘和原子替换全部成功后才清零 _dirty；期间若发生新变更则继续保留待保存标记
-        var targetVersion = _stateVersion;
         string? tempPath = null;
         try
         {
-            var json = JsonSerializer.Serialize(Current, JsonOptions);
             var dir = Path.GetDirectoryName(_stateFilePath);
             if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
             BackupCorruptSourceLocked();
@@ -279,24 +299,6 @@ public sealed class LocalStateService : IDisposable
             File.WriteAllText(tempPath, json);
             File.Move(tempPath, _stateFilePath, overwrite: true);
             tempPath = null;
-
-            _persistedVersion = targetVersion;
-            if (_stateVersion == targetVersion)
-            {
-                _dirty = false;
-            }
-            ConsecutiveSaveFailures = 0;
-            LastSaveError = null;
-            return true;
-        }
-        catch (Exception ex)
-        {
-            _dirty = true;
-            ConsecutiveSaveFailures++;
-            LastSaveError = $"{ex.GetType().Name}: {ex.Message}";
-            System.Diagnostics.Trace.WriteLine($"[LocalStateService] 保存失败（连续第 {ConsecutiveSaveFailures} 次）: {LastSaveError}");
-            try { SaveFailed?.Invoke(LastSaveError, ConsecutiveSaveFailures); } catch { }
-            return false;
         }
         finally
         {
@@ -307,25 +309,5 @@ public sealed class LocalStateService : IDisposable
         }
     }
 
-    public void Dispose()
-    {
-        lock (_lock)
-        {
-            if (_disposed) return;
-            try
-            {
-                _saveTimer?.Change(Timeout.Infinite, Timeout.Infinite);
-            }
-            catch (ObjectDisposedException)
-            {
-            }
-            if (_dirty)
-            {
-                SaveInternalLocked();
-            }
-            _disposed = true;
-            _saveTimer?.Dispose();
-            _saveTimer = null;
-        }
-    }
+    public void Dispose() => Persist(force: false, disposing: true);
 }

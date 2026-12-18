@@ -17,6 +17,18 @@ using Windows.System;
 
 namespace OmniDownloader.WinUI.Views;
 
+// A task's group key always distinguishes a single card from a collection.
+// Separate pools let the repeater reuse a complete tree when filters change.
+public sealed class TaskCardTemplateSelector : DataTemplateSelector
+{
+    public DataTemplate Single { get; set; } = null!;
+    public DataTemplate Collection { get; set; } = null!;
+    protected override DataTemplate SelectTemplateCore(object item) =>
+        item is TaskGroupViewModel { IsCollection: true } ? Collection : Single;
+    protected override DataTemplate SelectTemplateCore(object item, DependencyObject container) =>
+        SelectTemplateCore(item);
+}
+
 /// <summary>
 /// 下载任务管理视图
 /// </summary>
@@ -96,6 +108,8 @@ public sealed partial class TasksPage : Page, ICachedWorkspacePage
     public TasksPage()
     {
         InitializeComponent();
+        TaskFilterHitHost.AddHandler(UIElement.PointerPressedEvent, new PointerEventHandler(TaskFilterHitHost_PointerPressed), true);
+        TaskFilterHitHost.AddHandler(UIElement.PointerReleasedEvent, new PointerEventHandler(TaskFilterHitHost_PointerReleased), true);
         // The SelectorBar template applies the XAML default during its first load.
         // Hold off VM writes until that default has been reconciled with the cached filter.
         AllFilterItem.IsSelected = Vm.FilterMode == "all";
@@ -190,7 +204,6 @@ public sealed partial class TasksPage : Page, ICachedWorkspacePage
         var lang = AppServices.Current.Loc.CurrentLanguage;
         if (string.Equals(_appliedLanguage, lang, StringComparison.Ordinal)) return;
         _appliedLanguage = lang;
-        Localized.RefreshTree(this);
         try { Bindings.Update(); } catch { }
         // 文案长度变化会改变标题与操作区自然宽度，布局阈值需重算。
         _filterMinWidth = 0;
@@ -231,7 +244,7 @@ public sealed partial class TasksPage : Page, ICachedWorkspacePage
         var prevFailed = group.IsFailedOrCancelled;
 
         SyncCardSelectionOutline(cardRoot, group.IsSelectedForCopy, animate: false);
-        SyncCardRetryMask(cardRoot, prevFailed, animate: false);
+        if (group.IsSingle) SyncCardRetryMask(cardRoot, prevFailed, animate: false);
 
         PropertyChangedEventHandler handler = (_, e) =>
         {
@@ -284,7 +297,8 @@ public sealed partial class TasksPage : Page, ICachedWorkspacePage
 
     private static void SyncCardSelectionOutline(Border cardRoot, bool selected, bool animate)
     {
-        if (PanelTransitionHelper.FindDescendantByTag(cardRoot, "CardSelectOutline") is not { } outline) return;
+        if (cardRoot.Child is not Grid { Children.Count: > 1 } grid ||
+            grid.Children[1] is not Border { Tag: "CardSelectOutline" } outline) return;
         var bv = ElementCompositionPreview.GetElementVisual(outline);
         var target = selected ? 0.65f : 0f;
         if (animate && Motion.Enabled)
@@ -570,17 +584,121 @@ public sealed partial class TasksPage : Page, ICachedWorkspacePage
 
     private void TaskFilterBar_SelectionChanged(SelectorBar sender, SelectorBarSelectionChangedEventArgs args)
     {
-        // 滑块由 Motion.AnimatedSelectorBar 统一驱动，这里只负责切换筛选与列表回流动画。
+        // 滑块由 Motion.AnimatedSelectorBar 统一驱动；筛选切换直接同步列表，不播放新增入场/重排动画，
+        // 避免首张卡片在切换瞬间淡入位移或受空状态延迟收起影响而抖动。
         if (!_initializing && IsLoaded && Vm is not null && sender.SelectedItem is SelectorBarItem item && item.Tag is string mode)
         {
-            var beforeY = LinkedMotionCoordinator.CaptureVisibleItemsTopY(TasksRepeater, TasksRepeater);
-            Vm.FilterMode = mode;
-            if (beforeY.Count > 0)
-            {
-                DispatcherQueue?.TryEnqueue(() =>
-                    LinkedMotionCoordinator.AnimateRepeaterReflow(TasksRepeater, TasksRepeater, beforeY, 0, Core.Services.MotionProfile.DeleteListReflowDuration));
-            }
+            Motion.BeginSuppressNewItemEntrance(TasksRepeater);
+            try { Vm.FilterMode = mode; }
+            finally { Motion.EndSuppressNewItemEntrance(TasksRepeater); }
         }
+    }
+
+    private SelectorBarItem? _expandedFilterPressTarget;
+
+    /// <summary>
+    /// 扩大的筛选按钮命中热区：在四项原有边界外按宽高各 50% 扩散（四周各外扩 25%），
+    /// 仅补足原生 SelectorBarItem 之外的空白间隙点击，不改动任何视觉尺寸与悬停样式。
+    /// </summary>
+    private void TaskFilterHitHost_PointerPressed(object sender, PointerRoutedEventArgs e)
+    {
+        if (_initializing || !IsLoaded || Vm is null) return;
+        var point = e.GetCurrentPoint(TaskFilterHitHost);
+        if (!point.Properties.IsLeftButtonPressed) return;
+        var resolved = ResolveExpandedFilterHit(point.Position);
+        if (resolved.InsideNative || resolved.Item is null)
+        {
+            _expandedFilterPressTarget = null;
+            return; // 原生控件命中或超出热区：保留默认悬停与点击反馈
+        }
+        _expandedFilterPressTarget = resolved.Item;
+        if (!ReferenceEquals(TaskFilterBar.SelectedItem, resolved.Item))
+        {
+            TaskFilterBar.SelectedItem = resolved.Item;
+        }
+        e.Handled = true;
+    }
+
+    private void TaskFilterHitHost_PointerReleased(object sender, PointerRoutedEventArgs e)
+    {
+        var target = _expandedFilterPressTarget;
+        _expandedFilterPressTarget = null;
+        if (target is null || _initializing || !IsLoaded || Vm is null) return;
+        var point = e.GetCurrentPoint(TaskFilterHitHost);
+        var resolved = ResolveExpandedFilterHit(point.Position);
+        if (resolved.InsideNative || !ReferenceEquals(resolved.Item, target)) return;
+        // 选中项的原生命中背景可能比文字按钮更宽：释放时以本次外扩热区目标为准，避免点击被旧选中项抢回。
+        if (!ReferenceEquals(TaskFilterBar.SelectedItem, target))
+        {
+            TaskFilterBar.SelectedItem = target;
+        }
+        e.Handled = true;
+    }
+
+    private (SelectorBarItem? Item, bool InsideNative) ResolveExpandedFilterHit(Point pos)
+    {
+        SelectorBarItem? hit = null;
+        var bestScore = double.MaxValue;
+        foreach (var item in FilterItems)
+        {
+            if (!TryGetFilterItemHitRect(item, out var rectX, out var rectY, out var rectW, out var rectH)) continue;
+            if (pos.X >= rectX && pos.X <= rectX + rectW && pos.Y >= rectY && pos.Y <= rectY + rectH)
+                return (item, true);
+            var expandX = rectW * 0.25;
+            var expandY = rectH * 0.25;
+            if (pos.X < rectX - expandX || pos.X > rectX + rectW + expandX ||
+                pos.Y < rectY - expandY || pos.Y > rectY + rectH + expandY) continue;
+            var dx = (pos.X - (rectX + rectW * 0.5)) / Math.Max(1, rectW);
+            var dy = (pos.Y - (rectY + rectH * 0.5)) / Math.Max(1, rectH);
+            var score = dx * dx + dy * dy;
+            if (score < bestScore) { bestScore = score; hit = item; }
+        }
+        return (hit, false);
+    }
+
+    /// <summary>
+    /// 取 SelectorBarItem 的原生可点击区域：模板根元素会拉伸到等宽占位槽，但实际命中区是
+    /// 文本内容加内边距的视觉按钮范围；以文本块边界配合 Padding/BorderThickness 还原，
+    /// 使选中与未选中项拥有完全一致的 50% 外扩基准。
+    /// </summary>
+    private bool TryGetFilterItemHitRect(SelectorBarItem item, out double x, out double y, out double width, out double height)
+    {
+        x = y = width = height = 0;
+        if (!item.IsLoaded) return false;
+        Point itemOrigin;
+        try { itemOrigin = item.TransformToVisual(TaskFilterHitHost).TransformPoint(new Point(0, 0)); }
+        catch { return false; }
+        height = item.ActualHeight;
+        if (height <= 0) return false;
+
+        var text = FindFirstTextBlock(item);
+        if (text is null || !text.IsLoaded || text.ActualWidth <= 0)
+        {
+            x = itemOrigin.X;
+            width = item.ActualWidth;
+            return width > 0;
+        }
+        Point textOrigin;
+        try { textOrigin = text.TransformToVisual(TaskFilterHitHost).TransformPoint(new Point(0, 0)); }
+        catch { x = itemOrigin.X; width = item.ActualWidth; y = itemOrigin.Y; return width > 0; }
+        var padLeft = item.Padding.Left + item.BorderThickness.Left;
+        var padRight = item.Padding.Right + item.BorderThickness.Right;
+        x = textOrigin.X - padLeft;
+        y = itemOrigin.Y;
+        width = text.ActualWidth + padLeft + padRight;
+        return width > 0;
+    }
+
+    private static TextBlock? FindFirstTextBlock(DependencyObject root)
+    {
+        var count = VisualTreeHelper.GetChildrenCount(root);
+        for (var i = 0; i < count; i++)
+        {
+            var child = VisualTreeHelper.GetChild(root, i);
+            if (child is TextBlock tb && tb.ActualWidth > 0) return tb;
+            if (FindFirstTextBlock(child) is { } nested) return nested;
+        }
+        return null;
     }
 
     private static object ResolveSurfaceSource(object sender, RoutedEventArgs e)

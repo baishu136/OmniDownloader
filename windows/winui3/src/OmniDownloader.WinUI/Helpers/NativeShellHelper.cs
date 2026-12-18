@@ -187,7 +187,8 @@ public static partial class NativeShellHelper
             IsMicaSupportedSafe(),
             IsAcrylicSupportedSafe(),
             transparentSupported: styleKey is BackdropStyleLogic.AeroKey or BackdropStyleLogic.AcrylicKey ? GlassEnvironment.FallbackReason is null : null,
-            screenCaptureActive: IsScreenCaptureGuardActive);
+            screenCaptureActive: IsRecordingToolRunning,
+            aeroCaptureFallbackEnabled: IsScreenCaptureGuardActive);
         if (GlassEnvironment.HighContrast ||
             BackdropStyleLogic.IsCustom(kind) && !BackdropStyleLogic.IsHalftone(kind) && GlassEnvironment.FallbackReason is not null)
         {
@@ -788,7 +789,8 @@ public static partial class NativeShellHelper
             micaSupported,
             acrylicSupported,
             transparentSupported: styleKey is BackdropStyleLogic.AeroKey or BackdropStyleLogic.AcrylicKey ? GlassEnvironment.FallbackReason is null : null,
-            screenCaptureActive: IsScreenCaptureGuardActive);
+            screenCaptureActive: IsRecordingToolRunning,
+            aeroCaptureFallbackEnabled: IsScreenCaptureGuardActive);
         if (GlassEnvironment.HighContrast || BackdropStyleLogic.IsCustom(kind) && !BackdropStyleLogic.IsHalftone(kind) && GlassEnvironment.FallbackReason is not null) kind = EffectiveBackdropKind.Solid;
 
         var surfaceBase = ResolveSurfaceColor(kind, isDark, pureBlackDark);
@@ -1326,6 +1328,7 @@ public static partial class NativeShellHelper
             return new Dictionary<string, Color>(StringComparer.Ordinal)
             {
                 ["AccentFillColorDefaultBrush"] = fill,
+                ["OmniNavigationIndicatorBrush"] = fill,
                 ["AccentFillColorSecondaryBrush"] = Color.FromArgb(230, fill.R, fill.G, fill.B),
                 ["AccentFillColorTertiaryBrush"] = Color.FromArgb(204, fill.R, fill.G, fill.B),
                 ["AccentFillColorDisabledBrush"] = fillDisabled,
@@ -1928,6 +1931,31 @@ public static partial class NativeShellHelper
         finally { UiHangWatchdog.ExitNativePicker(); }
     }
 
+    /// <summary>选择本地视频文件用于 GIF 转换（支持多选），返回绝对路径列表。</summary>
+    public static async Task<IReadOnlyList<string>> PickVideoFilesAsync(Window owner)
+    {
+        UiHangWatchdog.EnterNativePicker();
+        try
+        {
+            var picker = new Windows.Storage.Pickers.FileOpenPicker
+            {
+                SuggestedStartLocation = Windows.Storage.Pickers.PickerLocationId.VideosLibrary
+            };
+            foreach (var ext in new[] { ".mp4", ".mov", ".mkv", ".webm", ".m4v", ".avi", ".flv", ".ts", ".wmv", ".mts", ".m2ts", ".mpg", ".mpeg", ".3gp" })
+            {
+                picker.FileTypeFilter.Add(ext);
+            }
+            InitializeWithWindow.Initialize(picker, WindowNative.GetWindowHandle(owner));
+            var files = await picker.PickMultipleFilesAsync();
+            if (files is null) return Array.Empty<string>();
+            return files.Select(f => f.Path)
+                .Where(p => !string.IsNullOrWhiteSpace(p))
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToList();
+        }
+        finally { UiHangWatchdog.ExitNativePicker(); }
+    }
+
     /// <summary>选择本地组件文件（可执行文件 / 脚本 / zip 包），返回绝对路径。</summary>
     public static async Task<string?> PickComponentFileAsync(Window owner)
     {
@@ -1947,6 +1975,20 @@ public static partial class NativeShellHelper
             return file?.Path;
         }
         finally { UiHangWatchdog.ExitNativePicker(); }
+    }
+
+    /// <summary>选择本地 Cookie 文件并读取文本（限制大小，UTF-8 读取）。</summary>
+    public static async Task<string?> PickCookieFileContentAsync(Window owner, long maxBytes)
+    {
+        var path = await PickCookieFileAsync(owner);
+        if (string.IsNullOrWhiteSpace(path)) return null;
+        var info = new FileInfo(path);
+        if (!info.Exists) throw new FileNotFoundException(LocalizationService.Instance.T("所选 Cookie 文件不存在"), path);
+        if (info.Length > maxBytes)
+        {
+            throw new InvalidOperationException(LocalizationService.Instance.T("所选文件大小超过限制 (%d KB)", maxBytes / 1024));
+        }
+        return await File.ReadAllTextAsync(path);
     }
 
     /// <summary>选择 cookies.txt 文件（自定义 Cookie 导入）。</summary>
@@ -2024,6 +2066,89 @@ public static partial class NativeShellHelper
             FileName = target,
             UseShellExecute = true
         });
+    }
+
+    /// <summary>在资源管理器中定位并选中指定本地文件。</summary>
+    public static void RevealInExplorer(string path)
+    {
+        if (string.IsNullOrWhiteSpace(path) || !File.Exists(path)) return;
+        Process.Start(new ProcessStartInfo
+        {
+            FileName = "explorer.exe",
+            Arguments = "/select,\"" + path.Replace("\"", string.Empty) + "\"",
+            UseShellExecute = true
+        });
+    }
+
+    /// <summary>读取剪贴板中的本地文件路径（支持资源管理器复制的文件列表与纯文本路径）。</summary>
+    public static async Task<IReadOnlyList<string>> ReadClipboardFilePathsAsync()
+    {
+        try
+        {
+            var view = Clipboard.GetContent();
+            if (view is null) return Array.Empty<string>();
+            return await ReadFilePathsFromDataPackageViewAsync(view);
+        }
+        catch
+        {
+            return Array.Empty<string>();
+        }
+    }
+
+    /// <summary>从拖放 / 剪贴板数据包读取本地文件绝对路径，兼容 StorageItems 与逐行文本路径。</summary>
+    public static async Task<IReadOnlyList<string>> ReadFilePathsFromDataPackageViewAsync(DataPackageView view)
+    {
+        var result = new List<string>();
+        if (view is null) return result;
+        try
+        {
+            if (view.Contains(StandardDataFormats.StorageItems))
+            {
+                var items = await view.GetStorageItemsAsync();
+                foreach (var item in items)
+                {
+                    if (item is Windows.Storage.IStorageFile file && !string.IsNullOrWhiteSpace(file.Path))
+                    {
+                        result.Add(file.Path);
+                    }
+                }
+            }
+        }
+        catch
+        {
+        }
+        if (result.Count == 0)
+        {
+            try
+            {
+                if (view.Contains(StandardDataFormats.Text))
+                {
+                    var text = await view.GetTextAsync();
+                    AppendExistingPathLines(text, result);
+                }
+            }
+            catch
+            {
+            }
+        }
+        return result.Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+    }
+
+    private static void AppendExistingPathLines(string? text, List<string> target)
+    {
+        if (string.IsNullOrWhiteSpace(text)) return;
+        foreach (var rawLine in text.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries))
+        {
+            var candidate = rawLine.Trim().Trim('"');
+            if (string.IsNullOrWhiteSpace(candidate)) continue;
+            try
+            {
+                if (File.Exists(candidate)) target.Add(candidate);
+            }
+            catch
+            {
+            }
+        }
     }
 
     /// <summary>
