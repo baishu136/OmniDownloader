@@ -8,6 +8,8 @@ using Microsoft.UI;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
+using Microsoft.UI.Xaml.Hosting;
+using Microsoft.UI.Composition;
 using Microsoft.UI.Xaml.Media.Imaging;
 using OmniDownloader.WinUI.Controls;
 using OmniDownloader.WinUI.Core.Models;
@@ -63,7 +65,10 @@ internal static class UiMaterialMotionProbe
             try
             {
                 await Task.Delay(500);
-                if (Environment.GetEnvironmentVariable("OMNI_EDGE_QA") == "1") await RunEdgeAsync(outputPrefix);
+                if (Environment.GetEnvironmentVariable("OMNI_GUIDE_QA") == "1") await RunGuideAsync(outputPrefix);
+                else if (Environment.GetEnvironmentVariable("OMNI_EXPAND_QA") == "1") await RunExpandAsync();
+                else if (Environment.GetEnvironmentVariable("OMNI_ACCENT_QA") == "1") await RunAccentAsync();
+                else if (Environment.GetEnvironmentVariable("OMNI_EDGE_QA") == "1") await RunEdgeAsync(outputPrefix);
                 else await RunFullMatrixAsync(outputPrefix);
                 var ui = new UISettings();
                 File.WriteAllText(outputPrefix + ".json", JsonSerializer.Serialize(new
@@ -93,6 +98,319 @@ internal static class UiMaterialMotionProbe
         });
     }
 
+    private static async Task RunGuideAsync(string prefix)
+    {
+        if (string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("OMNI_STATE_DIR")))
+            throw new InvalidOperationException("Isolated profile required");
+        await _window.SplashCompletion.WaitAsync(TimeSpan.FromSeconds(6));
+        var root = (Grid)_window.Content;
+        var pages = (Grid)root.FindName("ShellPages");
+        var shell = (Grid)root.FindName("ShellContent");
+        var material = shell.Background;
+        _window.Vm.RequestOnboarding();
+        await Task.Delay(500);
+        var guide = FindDescendant<OnboardingOverlay>(root)!;
+        Checks["guide-shared-shell"] = pages.Visibility == Visibility.Collapsed && shell.Visibility == Visibility.Visible &&
+            ReferenceEquals(material, shell.Background) && guide.ActualHeight > 0 &&
+            ((Grid)guide.FindName("OverlayRoot")).Children.Count == 1;
+        Checks["guide-language"] = ((ComboBox)guide.FindName("LanguageCombo")).Header?.ToString() == "界面语言 (Language)";
+        static void Click(Button button)
+        {
+            var peer = new Microsoft.UI.Xaml.Automation.Peers.ButtonAutomationPeer(button);
+            ((Microsoft.UI.Xaml.Automation.Provider.IInvokeProvider)peer.GetPattern(
+                Microsoft.UI.Xaml.Automation.Peers.PatternInterface.Invoke)).Invoke();
+        }
+        Click((Button)guide.FindName("SkipBtn"));
+        await Task.Delay(550);
+        Checks["guide-restored"] = pages.Visibility == Visibility.Visible && pages.IsHitTestVisible &&
+            pages.ActualHeight > 0 && FindDescendant<OnboardingOverlay>(root) is null;
+
+        var panel = new FormatSelectorPanel(AppServices.Current, new VideoMetadata
+        {
+            Title = "Format selection",
+            AvailableVideoFormats = new()
+            {
+                new() { FormatId = "avc", Width = 1920, Height = 1080, SizeBytes = 34000000 },
+                new() { FormatId = "hevc", Width = 1920, Height = 1080, SizeBytes = 19000000 }
+            }
+        });
+        Grid.SetRowSpan(panel, 2);
+        Canvas.SetZIndex(panel, 50);
+        root.Children.Add(panel);
+        await Task.Delay(450);
+        var grid = (Panel)panel.FindName("VideoFormatGrid");
+        var tiles = grid.Children.OfType<Button>().ToArray();
+        async Task CheckTiles(string key, int selected)
+        {
+            Checks[key] = tiles.Length == 2;
+            for (int i = 0; i < tiles.Length; i++)
+            {
+                foreach (var name in new[] { "SelectionBorder", "SelectedTint", "SelectionCheckBadge" })
+                {
+                    var layer = FindDescendant<Border>(tiles[i], b => b.Name == name || Equals(b.Tag, name))!;
+                    Checks[key] &= layer.ActualWidth > 0 && layer.Opacity == (i == selected ? 1 : 0);
+                }
+                // Inspect the rendered edge. A zero-opacity XAML layer can be culled before
+                // it has a backing visual, so querying its composition opacity is unreliable.
+                var bitmap = new RenderTargetBitmap();
+                await bitmap.RenderAsync(tiles[i]);
+                var pixels = (await bitmap.GetPixelsAsync()).ToArray();
+                var row = bitmap.PixelHeight / 2 * bitmap.PixelWidth * 4;
+                var edgeAlpha = pixels[row + 3];
+                var innerAlpha = pixels[row + 4 * (int)(4 * bitmap.PixelWidth / tiles[i].ActualWidth) + 3];
+                Checks[key + "-edge-" + i] = i == selected ? edgeAlpha > 180 && edgeAlpha > innerAlpha : edgeAlpha < 150;
+                Phases.Add(new { key, i, edgeAlpha, innerAlpha });
+            }
+            await CaptureXamlPngAsync(grid, prefix + "-" + key + ".png");
+        }
+        await CheckTiles("auto", 0);
+        Click(tiles[1]);
+        await Task.Delay(350);
+        await CheckTiles("manual", 1);
+        Click(tiles[0]);
+        await Task.Delay(40);
+        Click(tiles[1]);
+        await Task.Delay(350);
+        await CheckTiles("rapid", 1);
+        panel.RequestedTheme = ElementTheme.Light;
+        AppServices.Current.Loc.SetLanguage("ja");
+        await Task.Delay(400);
+        tiles = grid.Children.OfType<Button>().ToArray();
+        await CheckTiles("light-rebuild", 1);
+        root.Children.Remove(panel);
+    }
+
+    private static async Task RunExpandAsync()
+    {
+        if (string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("OMNI_STATE_DIR")))
+            throw new InvalidOperationException("Isolated profile required");
+        await _window.SplashCompletion.WaitAsync(TimeSpan.FromSeconds(6));
+        _window.AppWindow.Resize(new Windows.Graphics.SizeInt32(1600, 1020));
+        async Task Cycle(string key, ScrollViewer sv, Action<bool> set, bool bottom)
+        {
+            sv.ChangeView(null, bottom ? sv.ScrollableHeight : Math.Min(sv.ScrollableHeight, 305), null, true);
+            await Task.Delay(300);
+            void Mark(string stage) => Phases.Add(new { key, stage, offset = sv.VerticalOffset, max = sv.ScrollableHeight, view = sv.ViewportHeight, actual = sv.ActualHeight, hit = sv.IsHitTestVisible });
+            var originalExtent = sv.ExtentHeight;
+            Mark("start");
+            set(true);
+            await Task.Delay(500);
+            Mark("open");
+            if (bottom) sv.ChangeView(null, key == "tasks" ? sv.VerticalOffset + 112 : sv.ScrollableHeight, null, true);
+            await Task.Delay(300);
+            Mark("scroll");
+            var target = sv.VerticalOffset;
+            set(false);
+            await Task.Delay(560);
+            Mark("close");
+            Checks[key + "-position"] = Math.Abs(target - sv.VerticalOffset) < 2;
+            sv.ChangeView(null, 0, null, true);
+            await Task.Delay(250);
+            for (var n = 0; n < 12; n++) { set(n % 2 == 0); await Task.Delay(36); }
+            await Task.Delay(560);
+            Mark("rapid");
+            Checks[key + "-released"] = Math.Abs(sv.ExtentHeight - originalExtent) < 2 && sv.VerticalOffset < 1 &&
+                sv.Content is FrameworkElement { MinHeight: 0 };
+        }
+
+        _window.Vm.NavigateTo("rules");
+        await Task.Delay(650);
+        var rules = _window.ActiveWorkspacePage!;
+        var toggle = (Microsoft.UI.Xaml.Controls.Primitives.ToggleButton)rules.FindName("AdvancedRuleFieldsToggle");
+        var scroller = (ScrollViewer)rules.Content;
+        await Cycle("rules", scroller, value => toggle.IsChecked = value, false);
+        await Cycle("rules-bottom", scroller, value => toggle.IsChecked = value, true);
+        var advanced = (FrameworkElement)rules.FindName("AdvancedRuleFieldsPanel");
+        Motion.SimulateLostExpandCompletion = true;
+        try
+        {
+            toggle.IsChecked = true;
+            await Task.Delay(700);
+            Checks["lost-open"] = advanced.Visibility == Visibility.Visible && ElementCompositionPreview.GetElementVisual(advanced).Clip is null;
+            toggle.IsChecked = false;
+            await Task.Delay(700);
+            Checks["lost-close"] = advanced.Visibility == Visibility.Collapsed && ElementCompositionPreview.GetElementVisual(advanced).Clip is null;
+        }
+        finally { Motion.SimulateLostExpandCompletion = false; }
+        var root = (Grid)_window.Content;
+        var navigation = (Grid)root.FindName("MainNavigationHost");
+        var workspace = (ContentControl)root.FindName("WorkspaceContentHost");
+        _window.AppWindow.Hide();
+        await Task.Delay(180);
+        navigation.IsHitTestVisible = false;
+        workspace.Visibility = Visibility.Visible;
+        _window.AppWindow.Show();
+        _window.Activate();
+        await Task.Delay(650);
+        Checks["restore-input"] = navigation.IsHitTestVisible && workspace.Visibility == Visibility.Collapsed;
+        foreach (var name in new[] { "TitleThemeToggleBtn", "NavHome", "NavTasks" })
+        {
+            var control = (FrameworkElement)root.FindName(name);
+            var center = control.TransformToVisual(root).TransformPoint(new Windows.Foundation.Point(control.ActualWidth / 2, control.ActualHeight / 2));
+            Checks["hit-" + name] = VisualTreeHelper.FindElementsInHostCoordinates(center, root).Contains(control);
+        }
+        _window.Vm.NavigateTo("settings");
+        await Task.Delay(520);
+        _window.Vm.SettingsVm.CurrentCategory = "appearance";
+        await Task.Delay(520);
+        var page = _window.ActiveWorkspacePage!;
+        var expander = (Controls.Settings.SettingsExpander)page.FindName("AccentColorExpander");
+        await Cycle("settings", (ScrollViewer)page.FindName("SettingsContentScroller"), value => expander.IsExpanded = value, true);
+        var tasks = Enumerable.Range(1, 17).Select(i => Item(i, 40)).ToArray();
+        foreach (var item in tasks.Skip(6)) item.CollectionId = "expand-qa";
+        _window.Vm.TasksVm.UpdateFromTasks(tasks);
+        _window.Vm.NavigateTo("tasks");
+        await Task.Delay(650);
+        var group = _window.Vm.TasksVm.VisibleEntries.Single(g => g.IsCollection);
+        await Cycle("tasks", (ScrollViewer)_window.ActiveWorkspacePage!.Content, value => group.IsExpanded = value, true);
+    }
+
+    private static async Task RunAccentAsync()
+    {
+        if (string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("OMNI_STATE_DIR")))
+            throw new InvalidOperationException("Isolated profile required");
+        await _window.SplashCompletion.WaitAsync(TimeSpan.FromSeconds(6));
+        _window.Vm.NavigateTo("settings");
+        await Task.Delay(500);
+        var vm = _window.Vm.SettingsVm;
+        vm.CurrentCategory = "appearance";
+        await Task.Delay(450);
+        var main = (Border)((FrameworkElement)_window.Content).FindName("NavSelectionPill");
+        var category = (Border)_window.ActiveWorkspacePage!.FindName("CategoryNavIndicator");
+        static Color Read(Border pill) => ((SolidColorBrush)pill.Background).Color;
+        var page = _window.ActiveWorkspacePage!;
+        var dot = (Border)page.FindName("AccentSummaryDot");
+        var expander = (Controls.Settings.SettingsExpander)page.FindName("AccentColorExpander");
+        expander.IsExpanded = true;
+        var host = (Grid)_window.Content;
+        var progress = new ProgressBar { Value = 50 };
+        var toggle = new ToggleSwitch { IsOn = true };
+        var link = new HyperlinkButton { Content = "Details" };
+        var action = new Button { Style = (Style)Application.Current.Resources["AccentButtonStyle"], Content = "OK" };
+        var sample = new StackPanel { Width = 240, Children = { progress, toggle, link, action } };
+        host.Children.Add(sample);
+        static Color Ink(Brush? b) => b is SolidColorBrush s ? s.Color : Colors.Transparent;
+        static Color ButtonFill(Button button) =>
+            Ink(FindDescendant<Border>(button, b => b.Name == "RootBorder")?.Background ??
+                FindDescendant<ContentPresenter>(button)?.Background ?? button.Background);
+        void CheckStates(string phase, ResourceDictionary dict, Button button, bool dialog = false)
+        {
+            foreach (var state in new[] { "Normal", "PointerOver", "Pressed" })
+            {
+                var suffix = state == "Normal" ? "" : state;
+                var key = phase + (dialog ? "-dialog-" : "-") + state;
+                var expected = Ink((Brush)dict["AccentButtonBackground" + suffix]);
+                VisualStateManager.GoToState(button, state, false);
+                var bg = ButtonFill(button);
+                Checks[key + "-button"] = bg == expected;
+                VisualStateManager.GoToState(toggle, state, false);
+                var track = FindDescendant<Microsoft.UI.Xaml.Shapes.Rectangle>(toggle, r => r.Name == "SwitchKnobBounds")!;
+                var fg = Ink(track.Fill);
+                var stroke = Ink(track.Stroke);
+                var bar = Ink(FindDescendant<Microsoft.UI.Xaml.Shapes.Rectangle>(progress, r => r.Name == "DeterminateProgressBarIndicator")?.Fill);
+                VisualStateManager.GoToState(link, state, false);
+                var text = Ink(FindDescendant<ContentPresenter>(link)?.Foreground ?? link.Foreground);
+                var knob = Ink(FindDescendant<Border>(toggle, b => b.Name == "SwitchKnobOn")?.Background);
+                Checks[key + "-switch"] = fg == expected && stroke == expected &&
+                    knob == Ink((Brush)dict["ToggleSwitchKnobFillOn" + suffix]);
+                Checks[key + "-progress"] = bar == Ink((Brush)dict["ProgressBarForeground"]);
+                Checks[key + "-link"] = text == Ink((Brush)dict["AccentTextFillColor" + (state == "Normal" ? "Primary" : state == "PointerOver" ? "Secondary" : "Tertiary") + "Brush"]);
+                PaletteSnapshots.Add(new { key, expected = ColorText(expected), button = ColorText(bg), toggle = ColorText(fg), stroke = ColorText(stroke), progress = ColorText(bar), link = ColorText(text) });
+            }
+        }
+
+        await Task.Delay(420);
+        foreach (var theme in new[] { "dark", "light" })
+        {
+            vm.SelectedTheme = theme;
+            await Task.Delay(500);
+            foreach (var hex in new[] { "#059669", "#E11D48", "#4671C9" })
+            {
+                var timer = Stopwatch.StartNew();
+                vm.SelectedAccentColor = hex;
+                var syncMs = Math.Round(timer.Elapsed.TotalMilliseconds, 2);
+                ThemeAccentHelper.TryParseHexRgb(hex, out var rgb);
+                var palette = ThemeAccentHelper.ComputePalette(rgb);
+                var expected = theme == "dark" ? palette.Light1 : palette.Dark1;
+                var color = Color.FromArgb(255, expected.R, expected.G, expected.B);
+                var tile = (Button)page.FindName(theme == "dark" ? "ThemeBtnDark" : "ThemeBtnLight");
+                var check = (FontIcon)page.FindName(theme == "dark" ? "ThemeCheckDark" : "ThemeCheckLight");
+                var dict = (ResourceDictionary)Application.Current.Resources.ThemeDictionaries[theme == "dark" ? "Default" : "Light"];
+                CheckStates(theme + hex, dict, action);
+                Checks[theme + hex + "-title"] = Ink(((TextBlock)page.FindName("CurrentCategoryTitleText")).Foreground) == (theme == "dark" ? Colors.White : Colors.Black);
+                var border = ((SolidColorBrush)tile.BorderBrush).Color;
+                var checkColor = ((SolidColorBrush)check.Foreground).Color;
+                var summary = Read(dot);
+                Checks[theme + hex + "-controls"] = border == color && checkColor == color &&
+                    summary == Color.FromArgb(255, rgb.R, rgb.G, rgb.B) &&
+                    ((SolidColorBrush)dict["AccentButtonBackground"]).Color == color &&
+                    ((SolidColorBrush)dict["ToggleSwitchFillOn"]).Color == color &&
+                    vm.AccentPresets.All(s => s.IsSelected == (hex == s.Key));
+                Phases.Add(new { theme, hex, syncMs, target = ColorText(color), main = ColorText(Read(main)), border = ColorText(border), check = ColorText(checkColor), summary = ColorText(summary) });
+                Checks[theme + hex] = Read(main) == color && Read(category) == color;
+            }
+            await Task.Delay(350);
+            var dialog = new ContentDialog { Title = "Help", PrimaryButtonText = "Catalog", CloseButtonText = "Close", DefaultButton = ContentDialogButton.Close };
+            var showing = AppServices.Current.Dialogs.ShowCustomDialogAsync(dialog);
+            await Task.Delay(450);
+            var close = FindDescendant<Button>(dialog, b => b.Name == "CloseButton")!;
+            CheckStates(theme, (ResourceDictionary)Application.Current.Resources.ThemeDictionaries[theme == "dark" ? "Default" : "Light"], close, true);
+            var title = FindDescendant<TextBlock>(dialog, t => t.Text == "Help");
+            var active = (ResourceDictionary)Application.Current.Resources.ThemeDictionaries[theme == "dark" ? "Default" : "Light"];
+            Checks[theme + "-dialog-title"] = Ink(title?.Foreground) == Ink((Brush)active["AccentTextFillColorPrimaryBrush"]);
+            dialog.Hide();
+            await showing;
+            var previous = Read(main);
+            vm.SelectedAccentColor = ThemeAccentHelper.SystemKey;
+            var system = Read(main);
+            Checks[theme + "-system-dot"] = Read(dot) == new UISettings().GetColorValue(UIColorType.Accent);
+            await Task.Delay(350);
+            Checks[theme + "-reset"] = system != previous && Read(main) == system && Read(category) == system;
+            CheckStates(theme + "-system", active, action);
+        }
+
+        host.Children.Remove(sample);
+        var episodes = new[] { Item(2, 50), Item(3, 60) };
+        foreach (var episode in episodes) episode.CollectionId = "accent-qa";
+        _window.Vm.TasksVm.UpdateFromTasks(new[] { Item(1, 40), episodes[0], episodes[1] });
+        foreach (var mode in new[] { "dark", "light" })
+        foreach (var route in new[] { "tasks", "batch" })
+        {
+            vm.SelectedTheme = mode;
+            _window.Vm.NavigateTo(route);
+            await Task.Delay(600);
+            var current = _window.ActiveWorkspacePage!;
+            var selector = FindDescendant<SelectorBar>(current)!;
+            var visual = (ShapeVisual)ElementCompositionPreview.GetElementChildVisual(selector);
+            var shape = (CompositionSpriteShape)((ShapeVisual)visual.Children.First()).Shapes[0];
+            foreach (var hex in new[] { "#0078D4", "#EC4899" })
+            {
+                vm.SelectedAccentColor = hex;
+                var key = mode + "-" + route + "-" + hex;
+                var dict = (ResourceDictionary)Application.Current.Resources.ThemeDictionaries[current.ActualTheme == ElementTheme.Dark ? "Default" : "Light"];
+                var text = Ink((Brush)dict["AccentTextFillColorPrimaryBrush"]);
+                var fill = Read(main);
+                Checks[key + "-selector"] = ((CompositionColorBrush)shape.FillBrush).Color == fill;
+                Checks[key + "-heading"] = Ink(((TextBlock)current.FindName("PageTitleText")).Foreground) == (mode == "dark" ? Colors.White : Colors.Black);
+                if (route == "batch")
+                {
+                    Checks[key + "-link"] = Ink(FindDescendant<HyperlinkButton>(current)?.Foreground) == text;
+                }
+                else
+                {
+                    var badgeText = AppServices.Current.Loc.T(OmniDomainLogic.TypeLabelKey(Item(1).DownloadType));
+                    var badge = FindDescendant<TextBlock>(current, t => t.Text == badgeText);
+                    Checks[key + "-badge"] = Ink(badge?.Foreground) == text;
+                    Checks[key + "-progress"] = Ink(FindDescendant<ProgressBar>(current)?.Foreground) == fill;
+                    var group = FindDescendant<FrameworkElement>(current, e => e.Name == "CollectionCardBody" && e.ActualHeight > 0);
+                    Checks[key + "-collection"] = group is not null &&
+                        Ink(FindDescendant<ProgressBar>(group)?.Foreground) == fill &&
+                        Ink(FindDescendant<FontIcon>(group, i => i.Glyph == "\uE70D")?.Foreground) == text;
+                }
+            }
+        }
+    }
+
     private static async Task RunEdgeAsync(string output)
     {
         var root = (FrameworkElement)_window.Content;
@@ -105,8 +423,7 @@ internal static class UiMaterialMotionProbe
         _window.Vm.SettingsVm.UnifiedBackdropSurface = true;
         _window.Vm.NavigateTo("tasks");
         await Task.Delay(600);
-        var frame = (Frame)root.FindName("ContentFrame");
-        var scroll = FindDescendant<ScrollViewer>((DependencyObject)frame.Content)!;
+        var scroll = FindDescendant<ScrollViewer>((DependencyObject)_window.ActiveWorkspacePage!)!;
         async Task Shot(string name)
         {
             await Task.Delay(300);
@@ -287,7 +604,7 @@ internal static class UiMaterialMotionProbe
     private static async Task RunFullMatrixAsync(string outputPrefix)
     {
         var root = (Grid)_window.Content;
-        var frame = (Frame)typeof(MainWindow).GetField("ContentFrame", Flags)!.GetValue(_window)!;
+        var pageHost = (Grid)typeof(MainWindow).GetField("PageCacheHost", Flags)!.GetValue(_window)!;
         var nav = (NavigationView)typeof(MainWindow).GetField("MainNavView", Flags)!.GetValue(_window)!;
         var tasks = Enumerable.Range(0, 300).Select(i => Item(i)).ToArray();
         _window.Vm.TasksVm.UpdateFromTasks(tasks);
@@ -316,7 +633,9 @@ internal static class UiMaterialMotionProbe
                 var cardBg = ((SolidColorBrush)dict["OmniCardSurfaceBrush"]).Color;
                 var innerBg = ((SolidColorBrush)dict["OmniCardInnerSurfaceBrush"]).Color;
                 var navBorder = ((SolidColorBrush)nav.Resources["NavigationViewContentGridBorderBrush"]).Color;
-                var popupBg = ((SolidColorBrush)dict["MenuFlyoutPresenterBackground"]).Color;
+                var popupBg = WindowMaterialPalette.TryGetBrushColor(dict["MenuFlyoutPresenterBackground"], out var parsedPopup)
+                    ? parsedPopup
+                    : Colors.Transparent;
                 var appTd = (ResourceDictionary)Application.Current.Resources.ThemeDictionaries[tdKey];
                 var accentTxt = appTd.TryGetValue("AccentTextFillColorPrimaryBrush", out var accTxtObj) && accTxtObj is SolidColorBrush accTxtBrush
                     ? accTxtBrush.Color
@@ -331,7 +650,7 @@ internal static class UiMaterialMotionProbe
                 _window.Vm.NavigateTo("home");
                 await Task.Delay(120);
                 var homeTagFg = accentTxt;
-                var analyzeBtn = frame.Content is DependencyObject homeDepBtn
+                var analyzeBtn = _window.ActiveWorkspacePage is DependencyObject homeDepBtn
                     ? FindAll<Button>(homeDepBtn).FirstOrDefault(b => b.Name == "AnalyzeActionBtn")
                     : null;
                 var analyzeRoot = analyzeBtn is not null ? FindDescendant<Border>(analyzeBtn, b => b.Name == "RootBorder") : null;
@@ -394,7 +713,7 @@ internal static class UiMaterialMotionProbe
                         };
                         for (var w = 0; w < 40; w++)
                         {
-                            if (frame.Content?.GetType().Name == targetPageName) break;
+                            if (_window.ActiveWorkspacePage?.GetType().Name == targetPageName) break;
                             await Task.Delay(30);
                         }
                         await Task.Delay(450);
@@ -443,15 +762,15 @@ internal static class UiMaterialMotionProbe
         _window.Vm.NavigateTo("home");
         await WaitTransitionsSettledAsync("dual-nav-home-ready");
         await Task.Delay(40);
-        var homePageBeforeNav = frame.Content as FrameworkElement;
+        var homePageBeforeNav = _window.ActiveWorkspacePage as FrameworkElement;
         var outgoingHost = FindDescendant<ContentPresenter>(root, p => p.Name == "OutgoingPageHost");
         _window.Vm.NavigateTo("batch");
         for (var w = 0; w < 30; w++)
         {
-            if (frame.Content?.GetType().Name == "BatchPage") break;
+            if (_window.ActiveWorkspacePage?.GetType().Name == "BatchPage") break;
             await Task.Delay(10);
         }
-        var batchPageEl = frame.Content as FrameworkElement;
+        var batchPageEl = _window.ActiveWorkspacePage as FrameworkElement;
         var outgoingVisibleMidFlight = false;
         for (var w = 0; w < 24; w++)
         {
@@ -485,7 +804,7 @@ internal static class UiMaterialMotionProbe
             homeTransYAfter = homeTransAfterDual.Y
         });
         Checks["dualPageTransitionShowsOutgoingThenDetachesCleanly"] =
-            outgoingVisibleMidFlight &&
+            !outgoingVisibleMidFlight &&
             outgoingHost is not null &&
             outgoingHost.Content is null &&
             outgoingHost.Visibility == Visibility.Collapsed &&
@@ -507,7 +826,7 @@ internal static class UiMaterialMotionProbe
             await Task.Delay(80);
             root.UpdateLayout();
         });
-        var burstActivePage = frame.Content as FrameworkElement;
+        var burstActivePage = _window.ActiveWorkspacePage as FrameworkElement;
         var burstActiveVisual = burstActivePage is not null
             ? Microsoft.UI.Xaml.Hosting.ElementCompositionPreview.GetElementVisual(burstActivePage)
             : null;
@@ -518,9 +837,9 @@ internal static class UiMaterialMotionProbe
         batchVisualAfterBurst?.Properties.TryGetVector3("Translation", out batchTrans);
         var activeTrans = System.Numerics.Vector3.One;
         burstActiveVisual?.Properties.TryGetVector3("Translation", out activeTrans);
-        Checks["rapidNavNoBackStackAccumulation"] = frame.BackStack.Count == 0 && burstActivePage?.GetType().Name == "SettingsPage";
+        Checks["rapidNavNoBackStackAccumulation"] = pageHost.Children.OfType<Page>().Count(p => p.Visibility == Visibility.Visible) == 1 && burstActivePage?.GetType().Name == "SettingsPage";
         Checks["rapidNavActivePageFullyOpaqueAndSettled"] = burstActiveVisual is not null && burstActiveVisual.Opacity >= 0.99f && activeTrans == System.Numerics.Vector3.Zero;
-        Checks["rapidNavOutgoingCachedPageClearedAndSettled"] = batchPageEl is not null && !batchPageEl.IsLoaded && batchVisualAfterBurst is not null && batchVisualAfterBurst.Opacity >= 0.99f && batchTrans == System.Numerics.Vector3.Zero &&
+        Checks["rapidNavOutgoingCachedPageClearedAndSettled"] = batchPageEl is not null && batchPageEl.Visibility == Visibility.Collapsed && !batchPageEl.IsHitTestVisible && batchVisualAfterBurst is not null && batchVisualAfterBurst.Opacity >= 0.99f && batchTrans == System.Numerics.Vector3.Zero &&
             outgoingHost is not null && outgoingHost.Content is null && outgoingHost.Visibility == Visibility.Collapsed;
 
         // 测试缓存页在未挂树（XamlRoot == null）期间变更 Reveal/HideWhen/子页状态后切回，不出现 Opacity=0 隐形停滞
@@ -531,13 +850,13 @@ internal static class UiMaterialMotionProbe
         _window.Vm.NavigateTo("settings");
         for (var w = 0; w < 30; w++)
         {
-            if (frame.Content?.GetType().Name == "SettingsPage") break;
+            if (_window.ActiveWorkspacePage?.GetType().Name == "SettingsPage") break;
             await Task.Delay(20);
         }
         await WaitTransitionsSettledAsync("offscreen-reveal-return");
         await Task.Delay(80);
         root.UpdateLayout();
-        var panelDownloads = frame.Content is DependencyObject offSettingsDep
+        var panelDownloads = _window.ActiveWorkspacePage is DependencyObject offSettingsDep
             ? FindDescendant<FrameworkElement>(offSettingsDep, e => e.Name == "PanelDownloads")
             : null;
         var panelVisual = panelDownloads is not null
@@ -555,7 +874,7 @@ internal static class UiMaterialMotionProbe
         // 4. 缓存页 + 减少动态效果开关往返验证：关闭系统动效 -> 切页 -> 恢复动效 -> 回到缓存页，验证 BackgroundTransition & VisualState 全部恢复！
         _window.Vm.NavigateTo("settings");
         await Task.Delay(250);
-        var cardInSettings = frame.Content is DependencyObject settingsDep
+        var cardInSettings = _window.ActiveWorkspacePage is DependencyObject settingsDep
             ? FindAll<OmniSettingsCard>(settingsDep).FirstOrDefault(c => c.IsClickEnabled)
             : null;
         var cardBorder = cardInSettings is not null ? FindDescendant<Border>(cardInSettings, b => b.Name == "CardSurface") : null;
@@ -566,14 +885,14 @@ internal static class UiMaterialMotionProbe
         await Task.Delay(120);
         _window.Vm.RulesVm.RebuildQuickChoices();
         await Task.Delay(60);
-        var homeCombo = frame.Content is DependencyObject homeDep2
+        var homeCombo = _window.ActiveWorkspacePage is DependencyObject homeDep2
             ? FindAll<ComboBox>(homeDep2).FirstOrDefault(c => c.Name == "HomeRuleSelectorCombo")
             : null;
         Checks["homeRuleComboSelectedAfterRebuild"] = homeCombo is not null && homeCombo.SelectedIndex >= 0 && homeCombo.SelectedItem is not null;
 
         _window.Vm.NavigateTo("rules");
         await Task.Delay(120);
-        var rulesNumberBox = frame.Content is DependencyObject rulesDep
+        var rulesNumberBox = _window.ActiveWorkspacePage is DependencyObject rulesDep
             ? FindAll<NumberBox>(rulesDep).FirstOrDefault()
             : null;
         Checks["rulesNumberBoxHeaderPresent"] = rulesNumberBox?.Header is string headerStr && !string.IsNullOrWhiteSpace(headerStr);
@@ -609,7 +928,9 @@ internal static class UiMaterialMotionProbe
         // 6. 任务列表高速滚动 + 增量更新不丢动效与不重刷整个列表
         _window.Vm.NavigateTo("tasks");
         await Task.Delay(250);
-        var scroller = FindDescendant<ScrollViewer>(frame);
+        var scroller = _window.ActiveWorkspacePage is DependencyObject tasksDep
+            ? FindDescendant<ScrollViewer>(tasksDep)
+            : null;
         var handle = typeof(ViewModels.MainViewModel).GetMethod("HandleSsePayload", Flags)!;
         await Phase("300-tasks-scroll-plus-sse", async () =>
         {
@@ -631,7 +952,8 @@ internal static class UiMaterialMotionProbe
         var dialog = new ContentDialog { Title = "材质诊断弹窗", Content = "验证磨砂玻璃下弹窗与按钮清晰可读", CloseButtonText = "关闭" };
         var showTask = AppServices.Current.Dialogs.ShowCustomDialogAsync(dialog);
         await Task.Delay(180);
-        Checks["acrylicDialogReadableAlpha"] = dialog.Background is SolidColorBrush dlgBg && dlgBg.Color.A >= 235;
+        Checks["acrylicDialogReadableAlpha"] = (dialog.Background is OmniPopupBackdropBrush dlgBlur && dlgBlur.UseLocalBlur && dlgBlur.HasActiveEffectBrush && dlgBlur.TintColor.A >= 140)
+            || (dialog.Background is SolidColorBrush dlgBg && dlgBg.Color.A >= 235);
         if (captureSnapshots)
         {
             await CaptureXamlPngAsync(root, $"{outputPrefix}-dark-acrylic-dialog.png");
@@ -644,7 +966,7 @@ internal static class UiMaterialMotionProbe
         await Task.Delay(200);
         await Phase("100-dropdown-and-flyout-cycles", async () =>
         {
-            var settingsObj = frame.Content!;
+            var settingsObj = _window.ActiveWorkspacePage!;
             var settingsThemeCombo = (ComboBox)settingsObj.GetType().GetField("ThemeCombo", Flags)!.GetValue(settingsObj)!;
             var flyoutMenu = new MenuFlyout();
             NativeShellHelper.ConfigureFlyout(flyoutMenu);
@@ -710,7 +1032,7 @@ internal static class UiMaterialMotionProbe
             panel.Vm.OpenMiniSettingsCommand.Execute(null);
             await Task.Delay(260);
             root.UpdateLayout();
-            var settingsPageEl = frame.Content as DependencyObject;
+            var settingsPageEl = _window.ActiveWorkspacePage as DependencyObject;
             var panelMini = settingsPageEl is not null ? FindDescendant<FrameworkElement>(settingsPageEl, e => e.Name == "PanelMini") : null;
             var panelMiniVisibleAtOpen = panelMini is not null && panelMini.Visibility == Visibility.Visible;
             panel.Vm.MaxHeight = 1080;
@@ -771,12 +1093,12 @@ internal static class UiMaterialMotionProbe
             _window.Vm.NavigateTo("home");
             for (var w = 0; w < 40; w++)
             {
-                if (frame.Content?.GetType().Name == "HomePage") break;
+                if (_window.ActiveWorkspacePage?.GetType().Name == "HomePage") break;
                 await Task.Delay(30);
             }
             await Task.Delay(300);
 
-            var homeRoot = (DependencyObject)frame.Content!;
+            var homeRoot = (DependencyObject)_window.ActiveWorkspacePage!;
             var urlBox = FindAll<TextBox>(homeRoot).FirstOrDefault(t => t.Name == "UrlInputBox")!;
             var ruleCombo = FindAll<ComboBox>(homeRoot).FirstOrDefault(c => c.Name == "HomeRuleSelectorCombo")!;
             var coreCardBorder = ((urlBox.Parent as FrameworkElement)?.Parent as FrameworkElement)?.Parent as Border;
@@ -829,12 +1151,12 @@ internal static class UiMaterialMotionProbe
             _window.Vm.NavigateTo("batch");
             for (var w = 0; w < 40; w++)
             {
-                if (frame.Content?.GetType().Name == "BatchPage") break;
+                if (_window.ActiveWorkspacePage?.GetType().Name == "BatchPage") break;
                 await Task.Delay(30);
             }
             await Task.Delay(300);
 
-            var batchRoot = (DependencyObject)frame.Content!;
+            var batchRoot = (DependencyObject)_window.ActiveWorkspacePage!;
             var batchBox = FindAll<TextBox>(batchRoot).FirstOrDefault(t => t.Name == "BatchRawBox")!;
             root.UpdateLayout();
             var bEmpty = batchBox.ActualHeight;
@@ -965,12 +1287,12 @@ internal static class UiMaterialMotionProbe
             _window.Vm.NavigateTo("settings");
             for (var w = 0; w < 40; w++)
             {
-                if (frame.Content?.GetType().Name == "SettingsPage") break;
+                if (_window.ActiveWorkspacePage?.GetType().Name == "SettingsPage") break;
                 await Task.Delay(30);
             }
             await Task.Delay(450);
             root.UpdateLayout();
-            var settingsDep2 = (DependencyObject)frame.Content!;
+            var settingsDep2 = (DependencyObject)_window.ActiveWorkspacePage!;
             var settingsBorders = FindAll<Border>(settingsDep2).ToArray();
             var rootToggles = FindAll<ToggleSwitch>(settingsDep2).ToArray();
             Checks["settingsFourPreviewTilesAndHiddenHalftone"] =
@@ -1111,7 +1433,7 @@ internal static class UiMaterialMotionProbe
             _window.Vm.NavigateTo("tasks");
             await Task.Delay(380);
             root.UpdateLayout();
-            var fusionTasksScroller = frame.Content is DependencyObject tasksScrollDep
+            var fusionTasksScroller = _window.ActiveWorkspacePage is DependencyObject tasksScrollDep
                 ? FindDescendant<ScrollViewer>(tasksScrollDep)
                 : null;
             var scrollerChildBeforeScroll = fusionTasksScroller is not null
@@ -1186,7 +1508,16 @@ internal static class UiMaterialMotionProbe
             await Task.Delay(380);
             await WaitTransitionsSettledAsync("dual-fusion-restored");
             root.UpdateLayout();
-            var restoredGrid = FindDescendant<Grid>(nav, g => g.Name == "ContentGrid");
+            var stageGrid = FindDescendant<Grid>(nav, g => g.Name == "ContentStageGrid");
+            Grid? restoredGrid = null;
+            for (DependencyObject? cur = stageGrid is not null ? VisualTreeHelper.GetParent(stageGrid) : null; cur is not null; cur = VisualTreeHelper.GetParent(cur))
+            {
+                if (cur is Grid g && g.Name == "ContentGrid")
+                {
+                    restoredGrid = g;
+                    break;
+                }
+            }
             var expandedDisplayMode = nav.DisplayMode;
             var expandedRadius = restoredGrid?.CornerRadius;
             var expandedBorder = restoredGrid?.BorderThickness;

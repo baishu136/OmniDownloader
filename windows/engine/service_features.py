@@ -6,7 +6,7 @@ from urllib.parse import urlsplit
 import requests
 import yt_dlp
 
-VERSION = '1.7.65'
+VERSION = '1.0.0'
 
 
 def compatible_login_service(schema):
@@ -15,7 +15,10 @@ def compatible_login_service(schema):
     if not isinstance(info, dict): return False
     if info.get('title') != 'OmniDownloader API': return False
     match = re.fullmatch(r'v?(\d+)\.(\d+)\.(\d+)', str(info.get('version', '')))
-    return bool(match and tuple(map(int, match.groups())) >= (1, 7, 63))
+    if not match:
+        return False
+    version = tuple(map(int, match.groups()))
+    return version == (1, 0, 0) or version >= (1, 7, 63)
 
 
 @functools.lru_cache(maxsize=1)
@@ -73,6 +76,10 @@ def select_update(releases, target='web', current_version=None):
         if not parsed_tag:
             continue
         tag_tuple, normalized_version = parsed_tag
+        # GitHub returns newest releases first. Windows restarted numbering at
+        # v1.0.0; earlier multi-platform tags (e.g. v1.7.65) are older builds.
+        if target == 'winui' and tag_tuple == (1, 0, 0) and current_tuple >= tag_tuple:
+            break
         if tag_tuple <= current_tuple:
             continue
 

@@ -41,6 +41,7 @@ activate_engine_override()
 verify_override_or_rollback()
 
 from core.models import VideoMetadata, DownloadTask, DownloadType, AudioFormat, TaskStatus, QualitySelection
+from core.profile_models import ProfileParseRequest, ProfileDownloadRequest
 from core.config import config
 from core.task_manager import task_manager
 from engine.url_sniffer import UrlSniffer
@@ -67,7 +68,7 @@ async def lifespan(application):
         await asyncio.to_thread(browser_login.shutdown)
 
 
-app = FastAPI(title="OmniDownloader API", description="全能多媒体下载器 Windows 后端接口", version="1.7.65", lifespan=lifespan)
+app = FastAPI(title="OmniDownloader API", description="全能多媒体下载器 Windows 后端接口", version="1.0.0", lifespan=lifespan)
 
 # 允许跨域以便调试
 app.add_middleware(
@@ -88,6 +89,8 @@ async def safe_http_error(request: Request, exc: HTTPException):
 # === 请求数据模型 ===
 class AnalyzeRequest(BaseModel):
     url: str
+    account_id: str = Field("", alias="accountId")
+    model_config = {"populate_by_name": True}
 
 
 class CreateTaskItem(BaseModel):
@@ -139,6 +142,25 @@ class QuickDownloadRequest(BaseModel):
         populate_by_name = True
 
 
+_ENGINE_OUTDATED_PATTERNS = ("nsig", "sabr", "signature", "403", "extractor_changed", "sign in to confirm")
+_last_engine_update_hint: dict = {"reason": "", "at": ""}
+
+
+def _record_engine_update_hint(exc: BaseException) -> str:
+    """命中典型引擎过期特征时记录可透传的提示，供诊断接口与客户端按需触发更新检查。"""
+    from engine.media_errors import code as media_code
+    text = str(exc).lower()
+    reason = ""
+    if any(pattern in text for pattern in _ENGINE_OUTDATED_PATTERNS) or media_code(exc) in ("EXTRACTOR_CHANGED", "MEDIA_UNCONFIRMED"):
+        reason = "engine-may-be-outdated"
+    if reason:
+        _last_engine_update_hint["reason"] = reason
+        _last_engine_update_hint["at"] = __import__("datetime").datetime.now(
+            __import__("datetime").timezone.utc
+        ).strftime("%Y-%m-%dT%H:%M:%SZ")
+    return reason
+
+
 class UpdateSettingsRequest(BaseModel):
     download_dir: Optional[str] = Field(None, alias="downloadDir")
     follow_default_dir: Optional[bool] = Field(None, alias="followDefaultDir")
@@ -149,12 +171,15 @@ class UpdateSettingsRequest(BaseModel):
     enable_web_service: Optional[bool] = Field(None, alias="enableWebService")
     proxy_url: Optional[str] = Field(None, alias="proxyUrl")
     bilibili_cookie: Optional[str] = Field(None, alias="bilibiliCookie")
-    max_concurrent_tasks: Optional[int] = Field(None, alias="maxConcurrentTasks")
+    max_concurrent_tasks: Optional[int] = Field(None, ge=1, le=10, alias="maxConcurrentTasks")
     gpu_acceleration_enabled: Optional[bool] = Field(None, alias="gpuAccelerationEnabled")
     gpu_preferred_vendor: Optional[str] = Field(None, alias="gpuPreferredVendor")
     theme: Optional[Literal["auto", "light", "dark"]] = None
     accent_color: Optional[str] = Field(None, alias="accentColor")
     auto_start: Optional[bool] = Field(None, alias="autoStart")
+    engine_update_channel: Optional[str] = Field(None, alias="engineUpdateChannel")
+    primary_parser: Optional[str] = Field(None, alias="primaryParser")
+    notifications_enabled: Optional[bool] = Field(None, alias="notificationsEnabled")
 
 class AddRelaySiteRequest(BaseModel):
     name: str
@@ -283,14 +308,14 @@ _image_previews = {}
 async def image_preview(token: str, index: int):
     import time
     from engine.media_resolver import session, check_response, image_extension
-    from core.session_store import sessions
+    from core.custom_cookies import cookie_file_for
     saved = _image_previews.get(token)
     if not saved or time.monotonic() - saved[0] > 900: raise HTTPException(410, '预览已过期，请重新解析')
     post = saved[1]
     if index < 0 or index >= len(post['resources']): raise HTTPException(404, '图片不存在')
     def fetch():
         item = post['resources'][index]
-        with sessions.cookie_file(post['platform']) as cookie:
+        with cookie_file_for(post['platform'], post.get('url', '')) as cookie:
             with session(cookie, config.proxy_url) as client:
                 with client.get(item['url'], headers=item['headers'], stream=True, timeout=(12, 25)) as response:
                     check_response(response); data = bytearray()
@@ -413,11 +438,11 @@ async def media_thumb_proxy(url: str = '', platform: str = '', task_id: str = ''
     def fetch_and_normalize():
         from contextlib import nullcontext
         from engine.media_resolver import session
-        from core.session_store import sessions
+        from core.custom_cookies import cookie_file_for
 
         if clean_url:
             plat_name, req_headers = _resolve_thumb_platform_and_headers(clean_url, platform)
-            ctx = sessions.cookie_file(plat_name) if plat_name else nullcontext(None)
+            ctx = cookie_file_for(plat_name, clean_url) if plat_name else nullcontext(None)
             candidates = [clean_url]
             if clean_url.startswith('http://'):
                 candidates.append('https://' + clean_url[len('http://'):])
@@ -538,61 +563,207 @@ async def analyze_url(req: AnalyzeRequest):
 
     print(f"[OmniServer] 开始解析链接: site={site}, url={__import__("engine.media_errors", fromlist=["sanitize"]).sanitize(clean_url)}")
 
-    if site in ("抖音", "小红书", "快手", "小黑盒", "Pixiv"):
-        from engine.platforms import PlatformEngine
-        from engine.media_errors import sanitize
-        try:
-            meta = await PlatformEngine.extract(clean_url, site)
-        except Exception as exc:
-            raise HTTPException(status_code=400, detail=sanitize(exc))
-        if not str(getattr(meta, "url", "") or "").strip():
-            meta.url = clean_url
-        return meta
-
-    # 1. 哔哩哔哩原生解析
-    if site == "哔哩哔哩":
-        try:
-            meta = await BilibiliDirectExtractor.extract(clean_url)
-            if not str(getattr(meta, "url", "") or "").strip():
-                meta.url = clean_url
-            return meta
-        except Exception as e:
-            raise HTTPException(status_code=400, detail=f"B站解析异常: {str(e)}")
-
-    # 2. 国内平台（抖音、快手、小红书）原生极速直连
-    if DomesticDirectExtractor.is_supported(site):
-        try:
-            meta = await DomesticDirectExtractor.extract(clean_url, site)
-            if not str(getattr(meta, "url", "") or "").strip():
-                meta.url = clean_url
-            return meta
-        except Exception as e:
-            print(f"[OmniServer] {site} 原生解析失败，降级通用引擎: {e}")
-
-    # 3. TikTok 原生解析
-    if site == "TikTok" or TikTokDirectExtractor.is_supported(clean_url):
-        try:
-            meta = await TikTokDirectExtractor.extract(clean_url)
-            if not str(getattr(meta, "url", "") or "").strip():
-                meta.url = clean_url
-            return meta
-        except Exception as e:
-            from engine.media_errors import code, sanitize
-            if code(e) in ("NO_MEDIA", "AUTH_REQUIRED", "CHALLENGE_REQUIRED", "ACCESS_DENIED"):
-                raise HTTPException(status_code=400, detail=sanitize(e))
-            print(f"[OmniServer] TikTok 原生解析失败，降级通用引擎: {e}")
-
-    # 4. 通用与海外主流平台走 yt-dlp 引擎
+    # 按 config.primary_parser 执行可配置主/备解析路由（smart / native / ytdlp）：
+    # 不可回退错误（登录/验证/风控/限流/内容不存在/网络）直接透传，仅结构变化类错误才降级备用解析器。
+    from engine import parser_router
+    from engine.media_errors import code as media_code, sanitize as sanitize_media
     try:
-        meta = await YtDlpEngine.extract(clean_url, site)
-        if not str(getattr(meta, "url", "") or "").strip():
-            meta.url = clean_url
-        return meta
-    except Exception as e:
-        raise HTTPException(status_code=400, detail=f"解析媒体资源失败: {str(e)}")
+        meta, resolver_name = await parser_router.route(
+            clean_url, site, getattr(config, "primary_parser", "smart")
+        )
+    except Exception as exc:
+        hint = _record_engine_update_hint(exc)
+        message = sanitize_media(exc)
+        if media_code(exc) in parser_router.NON_FALLBACK_ERROR_CODES or isinstance(exc, parser_router.ParserRouteError):
+            raise HTTPException(status_code=400, detail=message)
+        raise HTTPException(status_code=400, detail=f"解析媒体资源失败: {message}")
+    print(f"[OmniServer] 解析成功: site={site} resolver={resolver_name} parser={getattr(config, 'primary_parser', 'smart')}")
+    if not str(getattr(meta, "url", "") or "").strip():
+        meta.url = clean_url
+    return meta
+
+
+class ProbeFormatSizeRequest(BaseModel):
+    url: str
+    format_id: str = Field("", alias="formatId")
+    download_type: str = Field("VIDEO_WITH_AUDIO", alias="downloadType")
+    audio_format: str = Field("mp3", alias="audioFormat")
+    duration_ms: int = Field(0, alias="durationMs")
+    model_config = {"populate_by_name": True}
+
+
+_FORMAT_PROBE_SEMAPHORE = asyncio.Semaphore(2)
+
+
+@app.post("/api/media/probe-size")
+async def probe_selected_format_size(req: ProbeFormatSizeRequest):
+    """按需为当前选中的单一格式做轻量级字节大小探测：屏蔽分段播放清单，支持 B 站分 P 与仅含粗估/缺音轨的按需补查。"""
+    from engine.size_helper import is_segmented_stream, probe_remote_content_length
+    from engine.bilibili_extractor import BilibiliDirectExtractor
+    from engine.platforms import PlatformEngine
+    from engine.ytdlp_engine import YtDlpEngine
+    from engine.url_sniffer import UrlSniffer
+
+    clean_url = (UrlSniffer.extract_url(req.url) or req.url or "").strip()
+    fmt_id = (req.format_id or "").strip()
+    if not clean_url:
+        return {"formatId": fmt_id, "sizeBytes": None, "sizeSource": "unknown", "audioSizeBytes": None, "audioSizeSource": "unknown"}
+
+    stream_url = ""
+    stream_protocol = ""
+    stream_ext = ""
+    stream_headers: dict = {}
+    audio_url = ""
+    audio_protocol = ""
+    audio_ext = ""
+    known_video_exact: Optional[int] = None
+    known_video_approx: Optional[int] = None
+    known_audio_exact: Optional[int] = None
+    known_audio_approx: Optional[int] = None
+    needs_audio = (req.download_type or "").upper() == "VIDEO_WITH_AUDIO"
+
+    # 1. 优先复用平台提取器内存缓存
+    if (cached_plat := PlatformEngine._sources.get(clean_url)):
+        plat_formats = cached_plat.get("formats") or []
+        plat_urls = cached_plat.get("urls") or []
+        for idx, opt in enumerate(plat_formats):
+            if str(opt.format_id) == fmt_id and idx < len(plat_urls):
+                stream_url = plat_urls[idx]
+                stream_ext = str(getattr(opt, "ext", "") or "")
+                break
+        if not stream_url and plat_urls and not fmt_id:
+            stream_url = plat_urls[0]
+
+    # 2. B站 DASH 缓存源（切换分 P 时按需仅查该单一分 P）
+    if not stream_url and UrlSniffer.identify_site(clean_url) == "哔哩哔哩":
+        with BilibiliDirectExtractor._cookie_lock:
+            bili_src = BilibiliDirectExtractor._probe_sources.get(clean_url)
+        if not bili_src:
+            async with _FORMAT_PROBE_SEMAPHORE:
+                bili_src = await asyncio.to_thread(BilibiliDirectExtractor.probe_part_streams, clean_url)
+        if bili_src:
+            stream_headers = dict(bili_src.get("headers") or {})
+            video_map = bili_src.get("video") or {}
+            audio_map = bili_src.get("audio") or {}
+            if (req.download_type or "").upper() == "AUDIO_ONLY":
+                stream_url = audio_map.get(fmt_id, "") or next(iter(audio_map.values()), "")
+            else:
+                stream_url = video_map.get(fmt_id, "")
+                if audio_map:
+                    audio_url = next(iter(audio_map.values()), "")
+
+    # 3. yt-dlp 内存缓存源（不跳过已有 filesize_approx 的项，并补充独立音频轨道探测）
+    if not stream_url:
+        site = UrlSniffer.identify_site(clean_url)
+        cache_key = YtDlpEngine._key(clean_url, site)
+        with YtDlpEngine._lock:
+            cached_ydl = YtDlpEngine._cache.get(cache_key)
+        if cached_ydl and isinstance(cached_ydl[1], dict):
+            info = cached_ydl[1]
+            stream_headers = dict(info.get("http_headers") or {})
+            formats_list = info.get("formats") or []
+            target_fmt = next((f for f in formats_list if str(f.get("format_id", "")) == fmt_id), None)
+            if target_fmt is not None:
+                stream_url = str(target_fmt.get("url") or "")
+                stream_protocol = str(target_fmt.get("protocol") or "")
+                stream_ext = str(target_fmt.get("ext") or "")
+                if target_fmt.get("filesize"):
+                    try:
+                        val = int(float(target_fmt["filesize"]))
+                        if val > 0:
+                            known_video_exact = val
+                    except (TypeError, ValueError):
+                        pass
+                elif target_fmt.get("filesize_approx"):
+                    try:
+                        val = int(float(target_fmt["filesize_approx"]))
+                        if val > 0:
+                            known_video_approx = val
+                    except (TypeError, ValueError):
+                        pass
+                is_video_only = target_fmt.get("acodec") in (None, "", "none")
+                if needs_audio and is_video_only:
+                    audio_cands = [f for f in formats_list if f.get("vcodec") == "none" and f.get("url")]
+                    if audio_cands:
+                        best_audio = max(audio_cands, key=lambda af: float(af.get("abr") or af.get("tbr") or 0))
+                        if best_audio.get("filesize"):
+                            try:
+                                aval = int(float(best_audio["filesize"]))
+                                if aval > 0:
+                                    known_audio_exact = aval
+                            except (TypeError, ValueError):
+                                pass
+                        else:
+                            if best_audio.get("filesize_approx"):
+                                try:
+                                    aval = int(float(best_audio["filesize_approx"]))
+                                    if aval > 0:
+                                        known_audio_approx = aval
+                                except (TypeError, ValueError):
+                                    pass
+                            audio_url = str(best_audio.get("url") or "")
+                            audio_protocol = str(best_audio.get("protocol") or "")
+                            audio_ext = str(best_audio.get("ext") or "")
+
+    # 4. 直链型 formatId（抖音/快手/小红书/TikTok 等直链提取结果）
+    if not stream_url and (fmt_id.startswith("http://") or fmt_id.startswith("https://")):
+        stream_url = fmt_id
+
+    v_bytes: Optional[int] = known_video_exact
+    v_src = "exact" if known_video_exact else "unknown"
+    a_bytes: Optional[int] = known_audio_exact
+    a_src = "exact" if known_audio_exact else "unknown"
+
+    need_probe_video = v_bytes is None and bool(stream_url) and not is_segmented_stream(stream_url, protocol=stream_protocol, ext=stream_ext)
+    need_probe_audio = needs_audio and a_bytes is None and bool(audio_url) and not is_segmented_stream(audio_url, protocol=audio_protocol, ext=audio_ext)
+
+    if need_probe_video or need_probe_audio:
+        async with _FORMAT_PROBE_SEMAPHORE:
+            if need_probe_video:
+                p_bytes, p_src = await asyncio.to_thread(
+                    probe_remote_content_length,
+                    stream_url,
+                    stream_headers,
+                    3.5,
+                    fmt_id,
+                    stream_protocol,
+                    stream_ext,
+                )
+                if p_bytes and p_src == "exact":
+                    v_bytes, v_src = p_bytes, p_src
+            if need_probe_audio:
+                pa_bytes, pa_src = await asyncio.to_thread(
+                    probe_remote_content_length,
+                    audio_url,
+                    stream_headers,
+                    3.0,
+                    "audio",
+                    audio_protocol,
+                    audio_ext,
+                )
+                if pa_bytes and pa_src == "exact":
+                    a_bytes, a_src = pa_bytes, pa_src
+
+    if v_bytes is None and known_video_approx:
+        v_bytes, v_src = known_video_approx, "approx"
+    if a_bytes is None and known_audio_approx:
+        a_bytes, a_src = known_audio_approx, "approx"
+
+    return {
+        "formatId": fmt_id,
+        "sizeBytes": v_bytes,
+        "sizeSource": v_src,
+        "audioSizeBytes": a_bytes,
+        "audioSizeSource": a_src,
+    }
 
 
 @app.post("/api/download")
+async def submit_download_tasks(req: BatchCreateTaskRequest):
+    # Internal callers still consume the dictionary directly.
+    return JSONResponse(await create_download_tasks(req))
+
+
 async def create_download_tasks(req: BatchCreateTaskRequest):
     """批量提交下载任务（支持单集与合集多选）"""
     created_tasks = []
@@ -617,7 +788,7 @@ async def create_download_tasks(req: BatchCreateTaskRequest):
             duplicate_policy=item.duplicate_policy,
             rule_snapshot=item.rule_snapshot,
         )
-        created_tasks.append(task.model_dump(by_alias=True))
+        created_tasks.append(task.model_dump(mode="json", by_alias=True))
     return {"status": "success", "count": len(created_tasks), "tasks": created_tasks}
 
 
@@ -629,6 +800,15 @@ async def analyze_media(req: AnalyzeRequest):
     from engine.youtube_images import parse_post_id as youtube_post_id
     from urllib.parse import urlsplit
     raw = UrlSniffer.extract_url(req.url) or req.url
+    from engine.profile_inputs import detect_profile
+    if detect_profile(raw):
+        from engine.profile_service import profile_service
+        from core.profile_models import ProfileParseRequest, ProfileError
+        try:
+            job = await profile_service.create_job(ProfileParseRequest(url=raw, accountId=req.account_id or "", clientSource="winui"))
+        except ProfileError as error:
+            raise HTTPException(400, str(error)) from None
+        return {'kind': 'profile', 'data': job}
     site = platform(raw)
     bilibili_kind = None
     host = (urlsplit(raw).hostname or '').lower()
@@ -1025,6 +1205,25 @@ async def enqueue_batch_row(row, options):
         pre_parsed = plan.get('parsed')
 
     parsed = pre_parsed if pre_parsed is not None else await analyze_media(AnalyzeRequest(url=row['url']))
+    if parsed['kind'] == 'profile':
+        from engine.profile_service import profile_service
+        from core.profile_models import ProfileDownloadRequest, ProfileError
+        job_data = parsed.get('data') or {}
+        job_id = str(job_data.get('id') or '')
+        try:
+            final_job = await profile_service.wait_for_job(job_id, timeout=120)
+        except ProfileError as error:
+            raise HTTPException(400, str(error)) from None
+        if final_job.get('status') != 'completed':
+            detail = final_job.get('stateDetail') or final_job.get('errorMessage') or '主页尚未解析完成，请稍后继续'
+            raise HTTPException(400, f"[MEDIA_UNCONFIRMED] {detail}")
+        ids = [resource['id'] for resource in final_job.get('resources', []) if resource.get('id')]
+        if not ids:
+            raise HTTPException(400, '[NO_MEDIA] 该主页没有可下载的图片或作品')
+        result = await profile_service.create_download_tasks(job_id, ProfileDownloadRequest(
+            selectedIds=ids, archive=True, animationFormat='ugoira_gif',
+            clientSource=str(options.get('clientSource') or '')))
+        return [str(item) for item in result.get('taskIds', [])]
     if parsed['kind'] == 'images':
         data = parsed['data']
         ids = [resource['id'] for resource in data['resources']]
@@ -1100,7 +1299,18 @@ async def clear_batches(request: Request, clearAll: bool = True):
     """清空批量解析历史记录（不影响已提交到下载队列的任务与本地文件）"""
     require_local_session_action(request)
     cleared = batch_manager.clear(clear_all=clearAll)
+    await batch_manager.flush()
     return {'status': 'success', 'cleared': cleared}
+
+
+@app.delete('/api/batches/{identifier}')
+async def delete_batch(identifier: str, request: Request):
+    """删除单条批量解析历史记录（不影响已加入下载队列的任务与本地文件）"""
+    require_local_session_action(request)
+    if not batch_manager.delete(identifier):
+        raise HTTPException(404, '批次不存在')
+    await batch_manager.flush()
+    return {'status': 'success', 'deleted': True, 'id': identifier}
 
 
 @app.post('/api/batches/{identifier}/{action}')
@@ -1127,7 +1337,7 @@ async def retry_download_task(task_id: str):
 async def get_tasks():
     """获取全部下载任务列表"""
     tasks = task_manager.get_all_tasks()
-    return [t.model_dump(by_alias=True) for t in tasks]
+    return JSONResponse([t.model_dump(mode="json", by_alias=True) for t in tasks])
 
 
 @app.post("/api/tasks/{task_id}/cancel")
@@ -1139,17 +1349,19 @@ async def cancel_task(task_id: str):
 
 @app.delete("/api/tasks/{task_id}")
 async def delete_task(task_id: str, deleteFile: bool = False):
-    """删除任务记录（可指定是否同时删除已下载文件）"""
-    await task_manager.delete_task(task_id, delete_file=deleteFile)
-    return {"status": "success"}
+    """删除任务记录（勾选同时删除本地文件时先确认磁盘删除成功，失败则返回原因并保留记录）"""
+    res = await task_manager.delete_task(task_id, delete_file=deleteFile)
+    if not res.get("deleted"):
+        code_status = 404 if res.get("status") == "not_found" else 409
+        return JSONResponse(status_code=code_status, content=res)
+    return res
 
 
 @app.post("/api/tasks/clear")
 @app.delete("/api/tasks/clear")
-async def clear_tasks(clearAll: bool = False):
-    """一键清空下载记录（默认仅清空已完成/失败/已取消的任务，clearAll=True 时清空全部任务）"""
-    await task_manager.clear_all_tasks(clear_only_finished=not clearAll)
-    return {"status": "success"}
+async def clear_tasks(clearAll: bool = False, mode: Optional[Literal["finished", "active", "all"]] = None):
+    """按作用域清空下载记录：finished 仅清已结束记录；active 仅终止未完成任务并清理临时产物；all 终止并清理全部记录（保留已完成文件）。"""
+    return await task_manager.clear_all_tasks(clear_only_finished=not clearAll, mode=mode)
 
 
 @app.post("/api/tasks/{task_id}/open")
@@ -1358,8 +1570,11 @@ async def update_settings(req: UpdateSettingsRequest, request: Request):
             from core.browser_login import browser_login
             await asyncio.to_thread(browser_login.clear, '哔哩哔哩')
         config.bilibili_cookie = ""
+    concurrency_result = None
     if req.max_concurrent_tasks is not None:
-        config.max_concurrent_tasks = req.max_concurrent_tasks
+        clamped_concurrent = max(1, min(10, int(req.max_concurrent_tasks)))
+        config.max_concurrent_tasks = clamped_concurrent
+        concurrency_result = await task_manager.set_max_concurrent_tasks(clamped_concurrent)
     if req.gpu_acceleration_enabled is not None:
         config.gpu_acceleration_enabled = bool(req.gpu_acceleration_enabled)
     if req.gpu_preferred_vendor is not None:
@@ -1383,6 +1598,21 @@ async def update_settings(req: UpdateSettingsRequest, request: Request):
             await asyncio.to_thread(enable_autostart, req.auto_start)
         except Exception:
             raise HTTPException(400, "[STARTUP_FAILED] 无法保存网页服务开机启动，请检查权限及程序位置") from None
+    if req.engine_update_channel is not None:
+        channel = str(req.engine_update_channel).strip().lower()
+        if channel not in ("stable", "nightly"):
+            raise HTTPException(400, "引擎更新通道参数无效")
+        config.engine_update_channel = channel
+    if req.primary_parser is not None:
+        parser_mode = str(req.primary_parser).strip().lower()
+        if parser_mode not in ("smart", "native", "ytdlp"):
+            raise HTTPException(400, "主要解析器参数无效")
+        if parser_mode != getattr(config, "primary_parser", "smart"):
+            from engine import parser_router
+            parser_router.reset_breakers()
+        config.primary_parser = parser_mode
+    if req.notifications_enabled is not None:
+        config.notifications_enabled = bool(req.notifications_enabled)
 
     config.save()
     updated = config.to_dict()
@@ -1391,13 +1621,16 @@ async def update_settings(req: UpdateSettingsRequest, request: Request):
         updated["autoStart"] = is_autostart_enabled()
     except Exception:
         updated["autoStart"] = False
-    return {"status": "success", "config": updated}
+    result = {"status": "success", "config": updated}
+    if concurrency_result is not None:
+        result["concurrency"] = concurrency_result
+    return result
 
 
 @app.get("/api/events")
 async def sse_events(request: Request):
     """SSE 实时任务推流，推送下载进度与状态变动"""
-    queue = await task_manager.register_listener()
+    queue = await task_manager.register_listener(pack_pending=True)
 
     async def event_generator():
         try:
@@ -1408,7 +1641,8 @@ async def sse_events(request: Request):
                     break
                 try:
                     payload = await asyncio.wait_for(queue.get(), timeout=20.0)
-                    yield f"data: {json.dumps(payload)}\n\n"
+                    events = payload if isinstance(payload, list) else (payload,)
+                    yield "".join(f"data: {json.dumps(event)}\n\n" for event in events)
                 except asyncio.TimeoutError:
                     # 心跳保活
                     yield f": keepalive\n\n"
@@ -1562,10 +1796,30 @@ def start_server(host: str = "127.0.0.1", port: int = 58000):
 class SessionImportRequest(BaseModel):
     platform: str
     cookies: str
+    expectedGeneration: Optional[str] = None
 
 
 class SessionCookiePolicyRequest(BaseModel):
     enabled: bool
+
+
+class CustomCookieInspectRequest(BaseModel):
+    content: Optional[str] = None
+    url: Optional[str] = None
+
+
+class CustomCookieCreateRequest(BaseModel):
+    name: Optional[str] = None
+    url: Optional[str] = None
+    content: Optional[str] = None
+    enabled: Optional[bool] = None
+
+
+class CustomCookiePatchRequest(BaseModel):
+    enabled: Optional[bool] = None
+    name: Optional[str] = None
+    content: Optional[str] = None
+    url: Optional[str] = None
 
 
 def require_local_session_action(request: Request):
@@ -1579,7 +1833,8 @@ def require_local_session_action(request: Request):
 
 
 @app.get("/api/sessions")
-async def session_status():
+async def session_status(request: Request):
+    require_local_session_action(request)
     from core.session_store import sessions, DOMAINS
     return [sessions.status(site) for site in DOMAINS]
 
@@ -1588,7 +1843,7 @@ async def session_status():
 async def import_session(req: SessionImportRequest, request: Request):
     require_local_session_action(request)
     from core.session_store import sessions
-    try: return sessions.import_text(req.platform, req.cookies)
+    try: return sessions.import_text(req.platform, req.cookies, expected_generation=req.expectedGeneration)
     except (ValueError, OSError) as exc: raise HTTPException(400, "会话导入失败，请检查文件格式及Windows用户环境") from exc
 
 
@@ -1613,7 +1868,16 @@ async def browser_login_status(platform: str, request: Request):
 async def open_browser_login(platform: str, request: Request):
     require_local_session_action(request)
     from core.browser_login import browser_login
-    try: return await asyncio.to_thread(browser_login.open, platform, config.proxy_url)
+    bounds = None
+    if request.headers.get('content-type', '').startswith('application/json'):
+        try:
+            payload = await request.json()
+            bounds = payload.get('ownerBounds') if isinstance(payload, dict) else None
+            if bounds is not None and (not isinstance(bounds, list) or len(bounds) != 4 or
+                    any(type(v) is not int or abs(v) > 100000 for v in bounds) or min(bounds[2:]) <= 0):
+                raise ValueError('Invalid ownerBounds')
+        except (ValueError, TypeError): raise HTTPException(400, '窗口位置参数无效') from None
+    try: return await asyncio.to_thread(browser_login.open, platform, config.proxy_url, bounds)
     except ValueError as exc: raise HTTPException(400, str(exc)) from None
 
 
@@ -1636,6 +1900,125 @@ async def toggle_session_cookie(platform: str, req: SessionCookiePolicyRequest, 
     for key, (_, post) in list(_image_previews.items()):
         if post.get('platform') == platform: _image_previews.pop(key, None)
     return result
+
+
+# === 自定义 Cookie 管理 ===
+
+def _custom_cookie_error(error, status_code: Optional[int] = None, extra: Optional[dict] = None):
+    """统一错误体：error + errorCode（旧字符串码）+ numericCode（500x 数字码）。"""
+    from core.custom_cookies import CustomCookieError
+    numeric = getattr(error, 'numeric_code', 5010) if isinstance(error, CustomCookieError) else 5010
+    code = getattr(error, 'error_code', 'COOKIE_FORMAT_INVALID') if isinstance(error, CustomCookieError) else 'COOKIE_FORMAT_INVALID'
+    fallback = getattr(error, 'status_code', 400) if isinstance(error, CustomCookieError) else 400
+    message = str(error) if isinstance(error, CustomCookieError) else '自定义 Cookie 处理失败'
+    content = dict(extra or {})
+    content.update({'ok': False, 'error': message, 'errorCode': code, 'numericCode': numeric})
+    return JSONResponse(status_code=status_code or fallback, content=content)
+
+
+_VERIFY_ERRORS = ('ONLINE_EXPIRED', 'CHALLENGE_REQUIRED', 'NETWORK_ERROR')
+
+
+@app.get('/api/cookies/custom')
+async def list_custom_cookies(request: Request):
+    """列出自定义 Cookie 档案（仅元数据，不含任何 Cookie 键值）。"""
+    require_local_session_action(request)
+    from core.custom_cookies import custom_cookies
+    try:
+        return {'cookies': await asyncio.to_thread(custom_cookies.list)}
+    except OSError:
+        raise HTTPException(500, '读取自定义 Cookie 索引失败，请检查应用数据目录') from None
+
+
+@app.post('/api/cookies/custom/inspect')
+async def inspect_custom_cookie(req: CustomCookieInspectRequest, request: Request):
+    """预览解析结果与静态有效性，不落盘、不回传密钥。"""
+    require_local_session_action(request)
+    from core.custom_cookies import CustomCookieError, analyze_cookie_text
+    try:
+        info = await asyncio.to_thread(analyze_cookie_text, req.content or '', req.url or '')
+    except CustomCookieError as error:
+        return _custom_cookie_error(error)
+    return {'ok': True,
+            'cookie_count': info['cookie_count'],
+            'valid_cookie_count': info['valid_cookie_count'],
+            'expired_cookie_count': info['expired_cookie_count'],
+            'domains': info['domains'],
+            'detected_platforms': info['detected_platforms'],
+            'validity_status': info['validity_status'],
+            'validity_detail': info['validity_detail'],
+            'has_auth_keys': info['has_auth_keys']}
+
+
+@app.post('/api/cookies/custom')
+async def create_custom_cookie(req: CustomCookieCreateRequest, request: Request):
+    """保存一份 DPAPI 加密的自定义 Cookie 档案。"""
+    require_local_session_action(request)
+    from core.custom_cookies import CustomCookieError, custom_cookies
+    enabled = True if req.enabled is None else req.enabled
+    try:
+        entry = await asyncio.to_thread(custom_cookies.add, req.name or '', req.url or '',
+                                        req.content or '', enabled)
+    except CustomCookieError as error:
+        return _custom_cookie_error(error)
+    except OSError:
+        raise HTTPException(500, '保存自定义 Cookie 失败，请检查应用数据目录权限') from None
+    return {'ok': True, 'cookie': entry}
+
+
+@app.patch('/api/cookies/custom/{cookie_id}')
+async def update_custom_cookie(cookie_id: str, req: CustomCookiePatchRequest, request: Request):
+    """更新名称/目标地址/开关，或整份替换 Cookie 内容。"""
+    require_local_session_action(request)
+    from core.custom_cookies import CustomCookieError, custom_cookies
+    try:
+        entry = await asyncio.to_thread(custom_cookies.update, cookie_id, name=req.name,
+                                        url=req.url, content=req.content, enabled=req.enabled)
+    except CustomCookieError as error:
+        return _custom_cookie_error(error)
+    except OSError:
+        raise HTTPException(500, '更新自定义 Cookie 失败，请检查应用数据目录权限') from None
+    return {'ok': True, 'cookie': entry}
+
+
+@app.delete('/api/cookies/custom/{cookie_id}')
+async def delete_custom_cookie(cookie_id: str, request: Request):
+    """删除档案并安全移除对应的加密文件。"""
+    require_local_session_action(request)
+    from core.custom_cookies import CustomCookieError, custom_cookies
+    try:
+        await asyncio.to_thread(custom_cookies.remove, cookie_id)
+    except CustomCookieError as error:
+        return _custom_cookie_error(error)
+    except OSError:
+        raise HTTPException(500, '删除自定义 Cookie 失败，请检查应用数据目录权限') from None
+    return {'ok': True}
+
+
+@app.post('/api/cookies/custom/{cookie_id}/verify')
+async def verify_custom_cookie_endpoint(cookie_id: str, request: Request):
+    """按需在线验活；失败时返回 5014/5015/5016 数字码并保留已写入的判定结果。"""
+    require_local_session_action(request)
+    from core.custom_cookies import (
+        CustomCookieChallengeError, CustomCookieError, CustomCookieNetworkError,
+        CustomCookieOnlineInvalidError, verify_custom_cookie)
+    try:
+        result = await asyncio.to_thread(verify_custom_cookie, cookie_id, config.proxy_url)
+    except CustomCookieError as error:
+        return _custom_cookie_error(error)
+    except OSError:
+        raise HTTPException(500, '在线校验自定义 Cookie 失败，请检查应用数据目录权限') from None
+    status = result['online_status']
+    body = {'ok': status == 'ONLINE_VALID', 'online_status': status,
+            'detail': result['detail'], 'checked_at': result['checked_at']}
+    if status in _VERIFY_ERRORS:
+        error = {'ONLINE_EXPIRED': CustomCookieOnlineInvalidError,
+                 'CHALLENGE_REQUIRED': CustomCookieChallengeError,
+                 'NETWORK_ERROR': CustomCookieNetworkError}[status](result['detail'])
+        return _custom_cookie_error(error, extra={'online_status': status,
+                                                  'detail': result['detail'],
+                                                  'checked_at': result['checked_at']})
+    return body
 
 
 @app.get("/api/bilibili/account")
@@ -1726,32 +2109,43 @@ async def engine_diagnostics():
             "engineOverrideVersion": override["activeVersion"],
             "engineOverrideStatus": override["activeStatus"],
             "stagedEngineVersion": override["stagedVersion"],
+            "engineUpdateChannel": getattr(config, "engine_update_channel", "stable"),
+            "primaryParser": getattr(config, "primary_parser", "smart"),
+            "engineUpdateHint": dict(_last_engine_update_hint),
             "gpu": await asyncio.to_thread(get_gpu_status)}
 
 
 @app.get("/api/engine/updates")
-async def get_engine_updates(force: bool = False):
+async def get_engine_updates(force: bool = False, channel: Optional[str] = None):
     from engine.engine_updater import check_engine_updates
+    target_channel = (channel or config.engine_update_channel or "stable").strip().lower()
+    if target_channel not in ("stable", "nightly"):
+        raise HTTPException(400, "引擎更新通道参数无效")
     try:
         return await asyncio.to_thread(
             check_engine_updates,
             proxy_url=config.proxy_url,
             force=bool(force),
             has_active_tasks=_has_active_downloads_or_batches(),
+            channel=target_channel,
         )
     except Exception as exc:
         raise HTTPException(status_code=503, detail=f"暂时无法检查下载引擎更新: {exc}")
 
 
 @app.post("/api/engine/updates/apply")
-async def apply_engine_updates(request: Request):
+async def apply_engine_updates(request: Request, channel: Optional[str] = None):
     require_local_session_action(request)
     from engine.engine_updater import apply_engine_update
+    target_channel = (channel or config.engine_update_channel or "stable").strip().lower()
+    if target_channel not in ("stable", "nightly"):
+        raise HTTPException(400, "引擎更新通道参数无效")
     try:
         return await asyncio.to_thread(
             apply_engine_update,
             proxy_url=config.proxy_url,
             check_active_fn=_has_active_downloads_or_batches,
+            channel=target_channel,
         )
     except Exception as exc:
         raise HTTPException(status_code=500, detail=f"下载引擎更新失败: {exc}")
@@ -1833,6 +2227,7 @@ async def create_or_save_rule(request: Request):
     try:
         rule = DownloadRule.model_validate(body)
         saved = rule_store.upsert_rule(rule)
+        await task_manager.broadcast_event({"type": "rules_updated"})
         return {"status": "success", "rule": saved.model_dump(by_alias=True, mode="json")}
     except Exception as exc:
         raise HTTPException(400, str(exc)) from None
@@ -1851,6 +2246,7 @@ async def update_download_rule(rule_id: str, request: Request):
     try:
         rule = DownloadRule.model_validate(body)
         saved = rule_store.upsert_rule(rule)
+        await task_manager.broadcast_event({"type": "rules_updated"})
         return {"status": "success", "rule": saved.model_dump(by_alias=True, mode="json")}
     except Exception as exc:
         raise HTTPException(400, str(exc)) from None
@@ -1863,6 +2259,7 @@ async def duplicate_download_rule(rule_id: str, request: Request):
     cloned = rule_store.duplicate_rule(rule_id)
     if cloned is None:
         raise HTTPException(404, "规则不存在")
+    await task_manager.broadcast_event({"type": "rules_updated"})
     return {"status": "success", "rule": cloned.model_dump(by_alias=True, mode="json")}
 
 
@@ -1872,6 +2269,7 @@ async def delete_download_rule(rule_id: str, request: Request):
     from core.rules import rule_store
     if not rule_store.delete_rule(rule_id):
         raise HTTPException(404, "规则不存在")
+    await task_manager.broadcast_event({"type": "rules_updated"})
     return {"status": "success"}
 
 
@@ -1880,6 +2278,7 @@ async def reorder_download_rules(req: RuleReorderRequest, request: Request):
     require_local_session_action(request)
     from core.rules import rule_store
     rules = rule_store.reorder_rules(req.orderedIds)
+    await task_manager.broadcast_event({"type": "rules_updated"})
     return {"status": "success", "rules": [r.model_dump(by_alias=True, mode="json") for r in rules]}
 
 
@@ -1888,6 +2287,7 @@ async def update_rule_settings(req: RuleSettingsUpdateRequest, request: Request)
     require_local_session_action(request)
     from core.rules import rule_store
     updated = rule_store.update_settings(req.model_dump(exclude_none=True))
+    await task_manager.broadcast_event({"type": "rules_updated"})
     return {"status": "success", "settings": updated.model_dump(by_alias=True)}
 
 
@@ -1914,6 +2314,7 @@ async def import_rules_bundle(req: RuleJsonPayloadRequest, request: Request):
         raw_rules, parse_warnings = parse_and_validate_rule_json(req.jsonText)
         safe_rules, safety_notes = apply_external_import_safety_guard(raw_rules)
         imported = [rule_store.upsert_rule(r).model_dump(by_alias=True, mode="json") for r in safe_rules]
+        await task_manager.broadcast_event({"type": "rules_updated"})
         return {
             "status": "success",
             "importedCount": len(imported),
@@ -2238,9 +2639,172 @@ async def assist_images(request: Request):
     except Exception as exc: raise HTTPException(400, sanitize(exc))
 
 
+class ProxyTestRequest(BaseModel):
+    proxyUrl: Optional[str] = Field(None, alias="proxyUrl")
+    model_config = {"populate_by_name": True}
+
+
+class LocalGifRequest(BaseModel):
+    sourcePath: str = Field(..., alias="sourcePath")
+    outputDir: str = Field("", alias="outputDir")
+    maxDuration: int = Field(15, ge=1, le=120, alias="maxDuration")
+    model_config = {"populate_by_name": True}
+
+
+@app.post('/api/network/proxy-test')
+async def proxy_connectivity_test(req: ProxyTestRequest, request: Request):
+    """One-shot proxy reachability test. Never modifies saved settings or sends cookies."""
+    require_local_session_action(request)
+    from engine.proxy_test import test_proxy, ProxyConfigError
+    target = config.proxy_url if req.proxyUrl is None else req.proxyUrl
+    try:
+        return await test_proxy(target)
+    except ProxyConfigError as error:
+        raise HTTPException(400, f'[PROXY_INVALID] {error}') from None
+
+
+@app.post('/api/local/video-to-gif')
+async def local_video_to_gif(req: LocalGifRequest, request: Request):
+    require_local_session_action(request)
+    from engine.local_gif import convert_local_video_to_gif, LocalGifError
+    cancel_event = asyncio.Event()
+
+    async def watch_disconnect():
+        try:
+            while not cancel_event.is_set():
+                if await request.is_disconnected():
+                    cancel_event.set()
+                    return
+                await asyncio.sleep(0.25)
+        except Exception:
+            pass
+
+    watcher = asyncio.create_task(watch_disconnect())
+    try:
+        return await convert_local_video_to_gif(
+            req.sourcePath, output_dir=req.outputDir, max_duration=req.maxDuration,
+            cancel_event=cancel_event)
+    except LocalGifError as error:
+        raise HTTPException(400, str(error)) from None
+    finally:
+        cancel_event.set()
+        watcher.cancel()
+        try:
+            await watcher
+        except (asyncio.CancelledError, Exception):
+            pass
+
+
+class ProfileGuardAckRequest(BaseModel):
+    warningId: str = ""
+
+
+@app.post('/api/profiles/parse')
+async def profile_parse(req: ProfileParseRequest, request: Request):
+    require_local_session_action(request)
+    from engine.profile_service import profile_service
+    from core.profile_models import ProfileError
+    try:
+        return await profile_service.create_job(req)
+    except ProfileError as error:
+        raise HTTPException(400, str(error)) from None
+
+
+@app.get('/api/profiles/jobs')
+async def profile_jobs():
+    from engine.profile_service import profile_service
+    return profile_service.list_jobs()
+
+
+@app.get('/api/profiles/jobs/{job_id}')
+async def profile_job(job_id: str):
+    from engine.profile_service import profile_service
+    job = profile_service.get_job(job_id)
+    if job is None:
+        raise HTTPException(404, '解析任务不存在')
+    return job
+
+
+@app.post('/api/profiles/jobs/{job_id}/cancel')
+async def profile_cancel(job_id: str, request: Request):
+    require_local_session_action(request)
+    from engine.profile_service import profile_service
+    try:
+        return await profile_service.cancel_job(job_id)
+    except KeyError:
+        raise HTTPException(404, '解析任务不存在') from None
+
+
+@app.post('/api/profiles/jobs/{job_id}/resume')
+async def profile_resume(job_id: str, request: Request):
+    require_local_session_action(request)
+    from engine.profile_service import profile_service
+    try:
+        return await profile_service.resume_job(job_id)
+    except KeyError:
+        raise HTTPException(404, '解析任务不存在') from None
+
+
+@app.delete('/api/profiles/jobs/{job_id}')
+async def profile_delete(job_id: str, request: Request):
+    require_local_session_action(request)
+    from engine.profile_service import profile_service
+    if not await profile_service.delete_job(job_id):
+        raise HTTPException(404, '解析任务不存在')
+    return {'status': 'success', 'deleted': True, 'id': job_id}
+
+
+@app.post('/api/profiles/jobs/clear')
+async def profile_clear(request: Request):
+    require_local_session_action(request)
+    from engine.profile_service import profile_service
+    return {'status': 'success', 'cleared': await profile_service.clear_jobs()}
+
+
+@app.post('/api/profiles/jobs/{job_id}/tasks')
+async def profile_tasks(job_id: str, req: ProfileDownloadRequest, request: Request):
+    require_local_session_action(request)
+    from engine.profile_service import profile_service
+    from core.profile_models import ProfileError
+    try:
+        return await profile_service.create_download_tasks(job_id, req)
+    except KeyError:
+        raise HTTPException(404, '解析任务不存在') from None
+    except ProfileError as error:
+        raise HTTPException(400, str(error)) from None
+
+
+@app.get('/api/profiles/guards')
+async def profile_guards():
+    from engine.profile_service import profile_service
+    return profile_service.guard_statuses()
+
+
+@app.post('/api/profiles/guards/{platform}/acknowledge')
+async def profile_guard_ack(platform: str, req: ProfileGuardAckRequest, request: Request):
+    require_local_session_action(request)
+    from engine.profile_service import profile_service
+    result = profile_service.acknowledge_guard(platform, req.warningId)
+    try:
+        await task_manager.broadcast_event({'type': 'profile_guard', 'guard': result})
+    except Exception:
+        pass
+    return result
+
+
 async def drain_persistence():
     """Stop producers before draining their serialized persistence writers."""
     from core.rules.store import rule_store
+    try:
+        from engine.profile_service import profile_service
+        await profile_service.shutdown()
+    except Exception:
+        pass
+    try:
+        from engine.local_gif import cancel_all_local_gif
+        cancel_all_local_gif()
+    except Exception:
+        pass
     await batch_manager.shutdown()
     await task_manager.shutdown()
     await rule_store.flush()

@@ -18,12 +18,17 @@ internal static partial class BackdropProbe
         try
         {
             if (style is "solid" or "halftone") return window.SystemBackdrop is null;
-            if (style == "aero")
+            if (style == "acrylic")
+                return window.SystemBackdrop is ConfigurableAcrylicBackdrop { IsConnected: true } acrylic &&
+                    acrylic.MatchesKind(Microsoft.UI.Composition.SystemBackdrops.DesktopAcrylicKind.Thin) &&
+                    acrylic.ConnectedTarget?.SystemBackdrop is not null;
+            if (style == "aero" && window.SystemBackdrop is TransparentGlassBackdrop glass)
             {
-                var tracked = typeof(NativeShellHelper).GetField("GhostAeroWindows", BindingFlags.NonPublic | BindingFlags.Static)?.GetValue(null) as HashSet<IntPtr>;
-                return window.SystemBackdrop is TransparentGlassBackdrop { IsConnected: true, UsesNativeBlur: true } glass &&
-                    glass.ConnectedTarget?.SystemBackdrop is not null && tracked?.Contains(WinRT.Interop.WindowNative.GetWindowHandle(window)) == true;
+                var expected = Core.Services.GhostAccentSpec.Aero;
+                return glass.UsesNativeBlur && glass.ConnectedTarget?.SystemBackdrop is not null &&
+                    NativeShellHelper.HasGhostAccent(WinRT.Interop.WindowNative.GetWindowHandle(window), expected);
             }
+            if (style == "aero") return false;
             return window.SystemBackdrop is SafeSystemBackdropBase { IsConnected: true } system && system.ConnectedTarget?.SystemBackdrop is not null;
         }
         catch { return false; }

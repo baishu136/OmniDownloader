@@ -48,8 +48,9 @@ internal sealed class TitleBarNativeRegions : IDisposable
     }
 
     /// <summary>Call after changing title-bar padding or application-control layout.</summary>
-    public void Refresh()
+    public void Refresh(bool force = false)
     {
+        if (force) _lastRects = null;
         if (_disposed || Interlocked.Exchange(ref _refreshQueued, 1) != 0) return;
         // Padding/group changes can move children without changing their size.
         // Let XAML finish the pending layout before reading their coordinates.

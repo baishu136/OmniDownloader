@@ -172,4 +172,104 @@ public sealed class MotionCoordinatorTests
         Assert.False(coordinator.EffectiveEnabled);
         Assert.Equal(MotionQualityLevel.Off, coordinator.EffectiveQuality);
     }
+
+    [Fact]
+    public void PreferenceEnabledRemainsStableAcrossWindowHideRestoreAndSuppression()
+    {
+        var coordinator = new MotionCoordinator();
+        var main = new object();
+        coordinator.UpdateOsPreference(true);
+        coordinator.SetUserQualityLevel(MotionQualityLevel.Full);
+        coordinator.SetWindowVisibility(main, true);
+
+        Assert.True(coordinator.PreferenceEnabled);
+        Assert.True(coordinator.EffectiveEnabled);
+
+        // 隐藏到托盘：仅抑制运行期动效，持久偏好不能翻转，也不触发全量偏好刷新
+        var (hideSuppressedChanged, hideEffectiveChanged, hideEffective) = coordinator.SetWindowVisibility(main, false);
+        Assert.True(hideSuppressedChanged);
+        Assert.True(hideEffectiveChanged);
+        Assert.False(hideEffective);
+        Assert.True(coordinator.IsSuppressed);
+        Assert.False(coordinator.EffectiveEnabled);
+        Assert.True(coordinator.PreferenceEnabled);
+        Assert.Equal(
+            MotionNotificationKind.VisibilitySuppressionOnly,
+            MotionCoordinator.ResolveVisibilitySuppressionNotification(hideSuppressedChanged, hideEffectiveChanged, coordinator.IsSuppressed));
+
+        // 窗口恢复可见：EffectiveEnabled 恢复，PreferenceEnabled 仍旧未翻转，觉醒通知不走 FullPreferenceRefresh
+        var (wakeSuppressedChanged, wakeEffectiveChanged, wakeEffective) = coordinator.SetWindowVisibility(main, true);
+        Assert.True(wakeSuppressedChanged);
+        Assert.True(wakeEffectiveChanged);
+        Assert.True(wakeEffective);
+        Assert.False(coordinator.IsSuppressed);
+        Assert.True(coordinator.EffectiveEnabled);
+        Assert.True(coordinator.PreferenceEnabled);
+        Assert.Equal(
+            MotionNotificationKind.None,
+            MotionCoordinator.ResolveVisibilitySuppressionNotification(wakeSuppressedChanged, wakeEffectiveChanged, coordinator.IsSuppressed));
+
+        // 无窗口上下文下显式抑制与解除：EffectiveEnabled 切换，但持久偏好保持开启且不请求全量刷新
+        var standalone = new MotionCoordinator();
+        standalone.UpdateOsPreference(true);
+        standalone.SetUserQualityLevel(MotionQualityLevel.Full);
+        var (supOnChanged, supOnEffChanged, supOnEffective) = standalone.SetExplicitSuppress(true);
+        Assert.True(supOnChanged);
+        Assert.True(supOnEffChanged);
+        Assert.False(supOnEffective);
+        Assert.True(standalone.IsSuppressed);
+        Assert.False(standalone.EffectiveEnabled);
+        Assert.True(standalone.PreferenceEnabled);
+        Assert.Equal(
+            MotionNotificationKind.VisibilitySuppressionOnly,
+            MotionCoordinator.ResolveVisibilitySuppressionNotification(supOnChanged, supOnEffChanged, standalone.IsSuppressed));
+
+        var (supOffChanged, supOffEffChanged, supOffEffective) = standalone.SetExplicitSuppress(false);
+        Assert.True(supOffChanged);
+        Assert.True(supOffEffChanged);
+        Assert.True(supOffEffective);
+        Assert.False(standalone.IsSuppressed);
+        Assert.True(standalone.EffectiveEnabled);
+        Assert.True(standalone.PreferenceEnabled);
+        Assert.Equal(
+            MotionNotificationKind.None,
+            MotionCoordinator.ResolveVisibilitySuppressionNotification(supOffChanged, supOffEffChanged, standalone.IsSuppressed));
+    }
+
+    [Fact]
+    public void PreferenceEnabledTracksOsUserQualityAndDiagnosticOverridesEvenWhileSuppressed()
+    {
+        var coordinator = new MotionCoordinator();
+        var main = new object();
+        coordinator.UpdateOsPreference(true);
+        coordinator.SetWindowVisibility(main, false);
+        Assert.True(coordinator.PreferenceEnabled);
+
+        // 系统关闭动画：即使窗口处于隐藏抑制期，sysChanged 仍为 true 且 PreferenceEnabled 应变为 false
+        var (osOffChanged, _, _) = coordinator.UpdateOsPreference(false);
+        Assert.True(osOffChanged);
+        Assert.False(coordinator.PreferenceEnabled);
+
+        var (osOnChanged, _, _) = coordinator.UpdateOsPreference(true);
+        Assert.True(osOnChanged);
+        Assert.True(coordinator.PreferenceEnabled);
+
+        // 用户关闭动效等级
+        var (qualityOffChanged, _, _, _) = coordinator.SetUserQualityLevel(MotionQualityLevel.Off);
+        Assert.True(qualityOffChanged);
+        Assert.False(coordinator.PreferenceEnabled);
+
+        var (qualityLightChanged, _, _, _) = coordinator.SetUserQualityLevel(MotionQualityLevel.Light);
+        Assert.True(qualityLightChanged);
+        Assert.True(coordinator.PreferenceEnabled);
+
+        // 诊断覆盖与清除（窗口处于隐藏抑制期时 EffectiveEnabled 保持 false，但 PreferenceEnabled 反映覆盖结果）
+        var (diagOffEffChanged, diagOffEff) = coordinator.SetDiagnosticPreference(false);
+        Assert.False(diagOffEffChanged);
+        Assert.False(diagOffEff);
+        Assert.False(coordinator.PreferenceEnabled);
+
+        coordinator.SetDiagnosticPreference(null);
+        Assert.True(coordinator.PreferenceEnabled);
+    }
 }

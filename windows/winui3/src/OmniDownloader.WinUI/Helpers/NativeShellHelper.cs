@@ -59,6 +59,7 @@ public static partial class NativeShellHelper
     private const uint RdwUpdatenow = 0x0100;
     private const int GclpHbrBackground = -10;
     private const int NullBrush = 5;
+    private const int DwmwaCloak = 13;
     private const int DwmwaUseImmersiveDarkMode = 20;
     private const int DwmwaBorderColor = 34;
     private static readonly UIntPtr AntiFlickerSubclassId = new(0x4F4D4E49);
@@ -80,6 +81,128 @@ public static partial class NativeShellHelper
         {
             _ = PostMessage(hwnd, 0x0010, IntPtr.Zero, IntPtr.Zero);
         }
+    }
+
+    /// <summary>
+    /// 启动早期通过 DWMWA_CLOAK 隐藏窗口内容，待首帧背景与材质提交后再解除，避免黑窗/白边闪现。
+    /// </summary>
+    internal static void SetWindowCloaked(IntPtr hwnd, bool cloaked)
+    {
+        if (hwnd == IntPtr.Zero) return;
+        try
+        {
+            var value = cloaked ? 1 : 0;
+            _ = DwmSetWindowAttribute(hwnd, DwmwaCloak, ref value, sizeof(int));
+        }
+        catch
+        {
+        }
+    }
+
+    /// <summary>
+    /// 首帧显示前同步写入暗色标题栏、DWM 边框与顶部边缘色，避免默认白色非客户区先于 XAML 出现。
+    /// </summary>
+    internal static void ApplyEarlyWindowFrameTheme(
+        IntPtr hwnd,
+        bool dark,
+        bool pureBlackDark,
+        EffectiveBackdropKind kind)
+    {
+        if (hwnd == IntPtr.Zero) return;
+        try
+        {
+            var darkValue = dark ? 1 : 0;
+            _ = DwmSetWindowAttribute(hwnd, DwmwaUseImmersiveDarkMode, ref darkValue, sizeof(int));
+
+            var isSolid = kind is EffectiveBackdropKind.Solid or EffectiveBackdropKind.MonochromeHalftone;
+            uint topEdgeColorRef = (dark && pureBlackDark)
+                ? 0x00000000u
+                : dark
+                    ? (isSolid ? 0x00221D1Cu : 0x002C2C2Cu)
+                    : (isSolid ? 0x00F9F5F4u : 0x00F9F9F9u);
+            lock (SubclassLock)
+            {
+                TopEdgeColorRefs[hwnd] = topEdgeColorRef;
+            }
+
+            var borderColorRef = ResolveWindowBorderColorRef(kind, dark, pureBlackDark);
+            _ = DwmSetWindowAttribute(hwnd, DwmwaBorderColor, ref borderColorRef, sizeof(uint));
+            if (kind == EffectiveBackdropKind.Aero) UpdateGhostAeroBorder(hwnd);
+        }
+        catch
+        {
+        }
+    }
+
+    /// <summary>首帧暗色与目标材质解析；不依赖窗口已加载，供构造期 DWM 预置使用。</summary>
+    internal static (bool Dark, bool PureBlackDark, EffectiveBackdropKind Kind) ResolveEarlyWindowFrameTheme()
+    {
+        var state = AppServices.Current.LocalState.Current;
+        var dark = PreferredThemeDark();
+        if (GlassEnvironment.HighContrast)
+        {
+            var background = GlassEnvironment.Background;
+            dark = background.R + background.G + background.B < 384;
+        }
+        var pureBlack = dark && state.UsePureBlackDarkMode;
+        var kind = ResolveEffectiveKindForState(state.BackdropStyle, dark, pureBlack);
+        return (dark, pureBlack, kind);
+    }
+
+    /// <summary>
+    /// 唤醒/恢复可见时只同步刷新 DWM 边框与 Aero 活动态，不触碰 SystemBackdrop 与 XAML 色板。
+    /// </summary>
+    internal static EffectiveBackdropKind RefreshWindowFrameTheme(
+        Window window,
+        FrameworkElement root,
+        bool? aeroActive = null)
+    {
+        var state = AppServices.Current.LocalState.Current;
+        var dark = root.ActualTheme == ElementTheme.Dark;
+        if (GlassEnvironment.HighContrast)
+        {
+            var background = GlassEnvironment.Background;
+            dark = background.R + background.G + background.B < 384;
+        }
+        var pureBlack = dark && state.UsePureBlackDarkMode;
+        var kind = AppliedWindowBackdrops.TryGetValue(window, out var current)
+            ? current.Kind
+            : ResolveEffectiveKindForState(state.BackdropStyle, dark, pureBlack);
+        var hwnd = WindowNative.GetWindowHandle(window);
+        ApplyEarlyWindowFrameTheme(hwnd, dark, pureBlack, kind);
+        if (kind == EffectiveBackdropKind.Aero && aeroActive.HasValue)
+        {
+            UpdateGhostAeroBorder(hwnd, aeroActive);
+        }
+        return kind;
+    }
+
+    private static EffectiveBackdropKind ResolveEffectiveKindForState(string? style, bool dark, bool pureBlackDark)
+    {
+        var styleKey = BackdropStyleLogic.NormalizeStyle(style);
+        var kind = BackdropStyleLogic.ResolveEffectiveKind(
+            styleKey,
+            dark,
+            pureBlackDark,
+            IsMicaSupportedSafe(),
+            IsAcrylicSupportedSafe(),
+            transparentSupported: styleKey is BackdropStyleLogic.AeroKey or BackdropStyleLogic.AcrylicKey ? GlassEnvironment.FallbackReason is null : null,
+            screenCaptureActive: IsRecordingToolRunning,
+            aeroCaptureFallbackEnabled: IsScreenCaptureGuardActive);
+        if (GlassEnvironment.HighContrast ||
+            BackdropStyleLogic.IsCustom(kind) && !BackdropStyleLogic.IsHalftone(kind) && GlassEnvironment.FallbackReason is not null)
+        {
+            kind = EffectiveBackdropKind.Solid;
+        }
+        return kind;
+    }
+
+    private static uint ResolveWindowBorderColorRef(EffectiveBackdropKind kind, bool dark, bool pureBlackDark)
+    {
+        if (kind == EffectiveBackdropKind.Aero) return 0xFFFFFFFFu;
+        return dark
+            ? (pureBlackDark ? 0x00181818u : 0x0032343Cu)
+            : 0xFFFFFFFFu;
     }
 
     [DllImport("user32.dll")]
@@ -155,8 +278,24 @@ public static partial class NativeShellHelper
     private static long _cachedBytesTotal;
     private static readonly ConcurrentDictionary<string, DateTimeOffset> FailedImageUrls = new(StringComparer.Ordinal);
     private static readonly SharedImageRequests InflightImageDownloads = new();
-    private static readonly ConditionalWeakTable<Microsoft.UI.Xaml.Controls.Image, string> BoundImageUrls = new();
-    private static readonly ConditionalWeakTable<Microsoft.UI.Xaml.Controls.Image, CancellationTokenSource> BoundImageCts = new();
+    private static readonly object RevealedThumbsLock = new();
+    private static readonly HashSet<string> RevealedThumbKeys = new(StringComparer.Ordinal);
+    private static readonly Queue<string> RevealedThumbOrder = new();
+    private const int MaxRevealedThumbKeys = 512;
+    private static readonly ConditionalWeakTable<Microsoft.UI.Xaml.Controls.Image, ThumbLoadState> BoundImageStates = new();
+
+    private sealed class ThumbLoadState
+    {
+        public long Generation;
+        public string ActiveKey = string.Empty;
+        public string LoadedKey = string.Empty;
+        public long PendingRevealGen;
+        public bool PendingFadeIn;
+        public bool IsRevealed;
+        public CancellationTokenSource? Cts;
+        public bool HooksAttached;
+        public bool DispatchQueued;
+    }
     /// <summary>Shared compositor entry point; replacement preserves current presentation.</summary>
     public static void PlayFadeIn(UIElement? element, int durationMs = MotionProfile.Page, double fromOffsetY = 0, double fromOffsetX = 0)
         => Motion.Arrive(element,durationMs,(float)fromOffsetY,(float)fromOffsetX);
@@ -194,41 +333,190 @@ public static partial class NativeShellHelper
     public static int GetThumbnailDecodeWidth(DependencyObject obj) => (int)(obj.GetValue(ThumbnailDecodeWidthProperty) ?? 280);
     public static void SetThumbnailDecodeWidth(DependencyObject obj, int value) => obj.SetValue(ThumbnailDecodeWidthProperty, value);
 
-    private static readonly ConditionalWeakTable<Microsoft.UI.Xaml.Controls.Image, object> HookedThumbnailImages = new();
+    private static ThumbLoadState GetThumbState(Microsoft.UI.Xaml.Controls.Image img) =>
+        BoundImageStates.GetValue(img, static _ => new ThumbLoadState());
+
+    private static FrameworkElement? FindThumbnailPlaceholder(Microsoft.UI.Xaml.Controls.Image img)
+    {
+        if (img.Parent is not Microsoft.UI.Xaml.Controls.Panel panel) return null;
+        for (var i = 0; i < panel.Children.Count; i++)
+        {
+            if (panel.Children[i] is FrameworkElement fe && !ReferenceEquals(fe, img) && fe is not Microsoft.UI.Xaml.Controls.Image)
+            {
+                return fe;
+            }
+        }
+        return null;
+    }
+
+    private static void RestoreThumbnailPlaceholder(Microsoft.UI.Xaml.Controls.Image img, ThumbLoadState state)
+    {
+        Motion.Settle(img);
+        img.Opacity = 0;
+        img.Source = null;
+        state.LoadedKey = string.Empty;
+        state.PendingRevealGen = 0;
+        state.IsRevealed = false;
+        if (FindThumbnailPlaceholder(img) is { } placeholder)
+        {
+            Motion.Settle(placeholder);
+            placeholder.Opacity = 1;
+        }
+    }
+
+    private static void CompleteVerifiedThumbnailReveal(Microsoft.UI.Xaml.Controls.Image img, ThumbLoadState state, long expectedGen, string expectedKey)
+    {
+        if (state.Generation != expectedGen || state.PendingRevealGen != expectedGen || !img.IsLoaded) return;
+        if (img.Source is not BitmapSource bmp || bmp.PixelWidth <= 0 || bmp.PixelHeight <= 0) return;
+
+        var liveKey = $"{ResolveEffectiveBoundUrl(img)}##{GetBoundTaskId(img).Trim()}";
+        if (!string.Equals(liveKey, expectedKey, StringComparison.Ordinal))
+        {
+            RestoreThumbnailPlaceholder(img, state);
+            return;
+        }
+
+        if (state.IsRevealed) return;
+        state.IsRevealed = true;
+        MarkThumbRevealed(expectedKey);
+        CrossfadeRevealedThumbnail(img, FindThumbnailPlaceholder(img), animate: state.PendingFadeIn && img.XamlRoot is not null);
+    }
+
+    /// <summary>
+    /// 图片就绪与占位图标的 GPU 交叉融合揭示：图片 200ms 淡入，占位图标延迟 40ms 后 140ms 淡出，消除暗闪。
+    /// </summary>
+    public static void CrossfadeRevealedThumbnail(Microsoft.UI.Xaml.Controls.Image? img, UIElement? placeholder, bool animate)
+    {
+        if (img is null) return;
+        if (animate && Motion.Enabled)
+        {
+            var imgVisual = Microsoft.UI.Xaml.Hosting.ElementCompositionPreview.GetElementVisual(img);
+            if (imgVisual.Opacity < 0.05f || img.Opacity < 0.05)
+            {
+                imgVisual.Opacity = 0f;
+            }
+            img.Opacity = 1;
+            CompositionVectorHelper.AnimateScalar(imgVisual, "Opacity", 1f, Motion.ScaledDuration(200), MotionProfile.EnterCurve);
+
+            if (placeholder is not null)
+            {
+                var phVisual = Microsoft.UI.Xaml.Hosting.ElementCompositionPreview.GetElementVisual(placeholder);
+                phVisual.Opacity = (float)placeholder.Opacity;
+                CompositionVectorHelper.AnimateScalar(
+                    phVisual,
+                    "Opacity",
+                    0f,
+                    Motion.ScaledDuration(140),
+                    MotionProfile.FadeOutCurve,
+                    delayMs: Motion.ScaledDuration(40));
+            }
+            return;
+        }
+
+        Motion.Settle(img);
+        img.Opacity = 1;
+        if (placeholder is not null)
+        {
+            Motion.Settle(placeholder);
+            placeholder.Opacity = 0;
+        }
+    }
+
+    private static void CancelPendingThumbRequest(ThumbLoadState state)
+    {
+        if (state.Cts is null) return;
+        try { state.Cts.Cancel(); state.Cts.Dispose(); } catch { }
+        state.Cts = null;
+    }
 
     private static void OnThumbnailBindingChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
     {
         if (d is not Microsoft.UI.Xaml.Controls.Image img) return;
         EnsureThumbnailLifecycleHooked(img);
+        var state = GetThumbState(img);
+        var url = ResolveEffectiveBoundUrl(img);
+        var taskId = GetBoundTaskId(img).Trim();
+        var nextKey = $"{url}##{taskId}";
+
+        if (img.Source is not null && state.IsRevealed && string.Equals(state.LoadedKey, nextKey, StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        // 容器复用或绑定变更时立即取消旧请求并恢复对应类型的语义占位，避免错图跨容器闪烁
+        state.Generation++;
+        CancelPendingThumbRequest(state);
+        RestoreThumbnailPlaceholder(img, state);
         if (img.IsLoaded)
         {
-            _ = ReloadBoundImageAsync(img);
+            ScheduleBoundImageReload(img, state);
         }
     }
 
     private static void EnsureThumbnailLifecycleHooked(Microsoft.UI.Xaml.Controls.Image img)
     {
-        if (HookedThumbnailImages.TryGetValue(img, out _)) return;
-        HookedThumbnailImages.Add(img, new object());
-        img.Loaded += (_, _) => _ = ReloadBoundImageAsync(img);
+        var state = GetThumbState(img);
+        if (state.HooksAttached) return;
+        state.HooksAttached = true;
+
+        img.ImageOpened += (_, _) =>
+        {
+            var s = GetThumbState(img);
+            if (s.PendingRevealGen > 0 && s.PendingRevealGen == s.Generation)
+            {
+                CompleteVerifiedThumbnailReveal(img, s, s.PendingRevealGen, s.LoadedKey);
+            }
+        };
+
+        img.ImageFailed += (_, _) =>
+        {
+            var s = GetThumbState(img);
+            s.Generation++;
+            CancelPendingThumbRequest(s);
+            RestoreThumbnailPlaceholder(img, s);
+        };
+
+        img.Loaded += (_, _) =>
+        {
+            var s = GetThumbState(img);
+            ScheduleBoundImageReload(img, s);
+        };
+
         img.Unloaded += (_, _) =>
         {
-            Motion.Settle(img);
-            if (BoundImageCts.TryGetValue(img, out var cts))
-            {
-                try { cts.Cancel(); cts.Dispose(); } catch { }
-                BoundImageCts.Remove(img);
-            }
-            // 仅在元素真正离开可视树保持卸载状态时释放离屏图像表面，保留内存中有界 LRU 字节缓存供快速重解码
+            var s = GetThumbState(img);
+            s.Generation++;
+            CancelPendingThumbRequest(s);
+            // 仅在元素真正离开可视树保持卸载状态时释放离屏图像表面，恢复占位并保留内存有界 LRU 字节缓存
             img.DispatcherQueue?.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
             {
                 if (!img.IsLoaded)
                 {
-                    BoundImageUrls.Remove(img);
-                    img.Source = null;
+                    RestoreThumbnailPlaceholder(img, s);
                 }
             });
         };
+    }
+
+    private static void ScheduleBoundImageReload(Microsoft.UI.Xaml.Controls.Image img, ThumbLoadState state)
+    {
+        if (img.DispatcherQueue is { } dq)
+        {
+            if (state.DispatchQueued) return;
+            state.DispatchQueued = true;
+            dq.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Normal, () =>
+            {
+                state.DispatchQueued = false;
+                if (img.IsLoaded)
+                {
+                    _ = ReloadBoundImageAsync(img);
+                }
+            });
+        }
+        else
+        {
+            _ = ReloadBoundImageAsync(img);
+        }
     }
 
     private static string ResolveEffectiveBoundUrl(Microsoft.UI.Xaml.Controls.Image img)
@@ -238,55 +526,93 @@ public static partial class NativeShellHelper
         return (img.Tag as string)?.Trim() ?? string.Empty;
     }
 
+    private static bool IsThumbRevealedBefore(string bindingKey)
+    {
+        lock (RevealedThumbsLock) return RevealedThumbKeys.Contains(bindingKey);
+    }
+
+    private static void MarkThumbRevealed(string bindingKey)
+    {
+        if (string.IsNullOrWhiteSpace(bindingKey)) return;
+        lock (RevealedThumbsLock)
+        {
+            if (!RevealedThumbKeys.Add(bindingKey)) return;
+            RevealedThumbOrder.Enqueue(bindingKey);
+            while (RevealedThumbOrder.Count > MaxRevealedThumbKeys)
+            {
+                RevealedThumbKeys.Remove(RevealedThumbOrder.Dequeue());
+            }
+        }
+    }
+
     private static async Task ReloadBoundImageAsync(Microsoft.UI.Xaml.Controls.Image img)
     {
+        var state = GetThumbState(img);
         var url = ResolveEffectiveBoundUrl(img);
         var taskId = GetBoundTaskId(img).Trim();
         var cacheKey = $"{url}##{taskId}";
 
         if (string.IsNullOrWhiteSpace(url) && string.IsNullOrWhiteSpace(taskId))
         {
-            Motion.Settle(img);
-            if (BoundImageCts.TryGetValue(img, out var oldCts))
-            {
-                try { oldCts.Cancel(); oldCts.Dispose(); } catch { }
-                BoundImageCts.Remove(img);
-            }
-            BoundImageUrls.Remove(img);
-            img.Source = null;
+            state.Generation++;
+            CancelPendingThumbRequest(state);
+            RestoreThumbnailPlaceholder(img, state);
             return;
         }
 
-        if (img.Source is not null && BoundImageUrls.TryGetValue(img, out var loadedKey) && string.Equals(loadedKey, cacheKey, StringComparison.Ordinal))
+        if (img.Source is not null && state.IsRevealed && string.Equals(state.LoadedKey, cacheKey, StringComparison.Ordinal))
+        {
+            return;
+        }
+        if (state.Cts is { IsCancellationRequested: false } && string.Equals(state.ActiveKey, cacheKey, StringComparison.Ordinal))
         {
             return;
         }
 
-        if (BoundImageCts.TryGetValue(img, out var prevCts))
-        {
-            try { prevCts.Cancel(); prevCts.Dispose(); } catch { }
-        }
-        Motion.Settle(img);
+        var gen = ++state.Generation;
+        CancelPendingThumbRequest(state);
+        RestoreThumbnailPlaceholder(img, state);
+
         var cts = new CancellationTokenSource();
-        BoundImageCts.AddOrUpdate(img, cts);
-        BoundImageUrls.Remove(img);
-        img.Source = null;
+        state.Cts = cts;
+        state.ActiveKey = cacheKey;
+
+        var normalizedUrl = ResolveNormalizedImageUrl(url);
+        var byteCacheKey = string.IsNullOrWhiteSpace(normalizedUrl) ? $"task://{taskId}" : normalizedUrl;
+        var hasWarmBytes = TryGetCachedImageBytes(byteCacheKey, out _);
+        var revealedBefore = IsThumbRevealedBefore(cacheKey);
 
         var decodeWidth = GetThumbnailDecodeWidth(img);
         if (decodeWidth <= 0) decodeWidth = 280;
 
         var bmp = await LoadImageAsync(url, decodePixelWidth: decodeWidth, ct: cts.Token, taskId: taskId);
-        if (cts.IsCancellationRequested || !img.IsLoaded) return;
+        if (state.Generation != gen || cts.IsCancellationRequested || !img.IsLoaded) return;
 
         var latestKey = $"{ResolveEffectiveBoundUrl(img)}##{GetBoundTaskId(img).Trim()}";
-        if (bmp is not null && string.Equals(latestKey, cacheKey, StringComparison.Ordinal))
+        if (bmp is null || bmp.PixelWidth <= 0 || bmp.PixelHeight <= 0 || !string.Equals(latestKey, cacheKey, StringComparison.Ordinal))
         {
-            BoundImageUrls.AddOrUpdate(img, cacheKey);
-            img.Source = bmp;
-            if (Motion.Enabled && img.XamlRoot is not null)
+            RestoreThumbnailPlaceholder(img, state);
+            return;
+        }
+
+        state.LoadedKey = cacheKey;
+        state.PendingRevealGen = gen;
+        // 首次显现保留柔和淡入；长列表高速滚动复用且已缓存/显示过则直接切图，避免整列同步闪烁
+        state.PendingFadeIn = !(hasWarmBytes && revealedBefore);
+        state.IsRevealed = false;
+        img.Source = bmp;
+
+        // WinUI 内存 SetSourceAsync 解码完成时 PixelWidth 已就绪；兜底在短延迟后确认 ImageOpened 并显示，避免极少数场景卡在透明态
+        await Task.Delay(32, cts.Token).ContinueWith(static _ => { }, TaskScheduler.Default);
+        if (state.Generation == gen && !cts.IsCancellationRequested && img.IsLoaded && !state.IsRevealed)
+        {
+            img.DispatcherQueue?.TryEnqueue(() =>
             {
-                Motion.Arrive(img, MotionProfile.Transient, y: 0, initialOpacity: 0f);
-            }
+                if (state.Generation == gen && !state.IsRevealed)
+                {
+                    CompleteVerifiedThumbnailReveal(img, state, gen, cacheKey);
+                }
+            });
         }
     }
 
@@ -324,12 +650,16 @@ public static partial class NativeShellHelper
 
     private static bool BackdropBindingValid(Window window, EffectiveBackdropKind kind)
     {
+        var hwnd = WindowNative.GetWindowHandle(window);
         if (kind is EffectiveBackdropKind.Solid or EffectiveBackdropKind.MonochromeHalftone)
-            return window.SystemBackdrop is null && !HasPendingNativeBackdropCleanup(WindowNative.GetWindowHandle(window));
+            return window.SystemBackdrop is null && !HasPendingNativeBackdropCleanup(hwnd);
+        // 磨砂（玻璃）期间控制器目标被挂起、由原生玻璃通道接管，属于有效绑定。
+        if (kind == EffectiveBackdropKind.FrostedGlass && IsSuspendedGlassWindow(hwnd))
+            return window.SystemBackdrop is SafeSystemBackdropBase { IsTargetSuspended: true };
         return window.SystemBackdrop switch
         {
             SafeSystemBackdropBase system => system.EnsureCurrentBinding(),
-            TransparentGlassBackdrop glass => glass.EnsureCurrentBinding(),
+            TransparentGlassBackdrop glass => kind is EffectiveBackdropKind.Aero or EffectiveBackdropKind.FrostedGlass && glass.EnsureCurrentBinding(),
             _ => kind == EffectiveBackdropKind.NativeOriginal && !IsMicaSupportedSafe() && !IsAcrylicSupportedSafe()
         };
     }
@@ -342,6 +672,7 @@ public static partial class NativeShellHelper
                 ResetNativeBackdropState(WindowNative.GetWindowHandle(window));
             return;
         }
+        SetSuspendedGlassWindow(WindowNative.GetWindowHandle(window), false);
         if(WindowMaterialTrace.Log.IsEnabled())WindowMaterialTrace.Mark(WindowNative.GetWindowHandle(window),"controller-replaced",$"{(window.SystemBackdrop is {} old?System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(old):0)}:{(next is not null?System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(next):0)}");
         // Disconnect the previous target/controller before connecting another
         // owner to the same WinUI backdrop link or changing the HWND policy.
@@ -457,7 +788,9 @@ public static partial class NativeShellHelper
             pureBlackDark,
             micaSupported,
             acrylicSupported,
-            transparentSupported: styleKey == BackdropStyleLogic.AeroKey ? GlassEnvironment.FallbackReason is null : null);
+            transparentSupported: styleKey is BackdropStyleLogic.AeroKey or BackdropStyleLogic.AcrylicKey ? GlassEnvironment.FallbackReason is null : null,
+            screenCaptureActive: IsRecordingToolRunning,
+            aeroCaptureFallbackEnabled: IsScreenCaptureGuardActive);
         if (GlassEnvironment.HighContrast || BackdropStyleLogic.IsCustom(kind) && !BackdropStyleLogic.IsHalftone(kind) && GlassEnvironment.FallbackReason is not null) kind = EffectiveBackdropKind.Solid;
 
         var surfaceBase = ResolveSurfaceColor(kind, isDark, pureBlackDark);
@@ -519,16 +852,39 @@ public static partial class NativeShellHelper
                     break;
 
                 case EffectiveBackdropKind.Aero:
-                    if (window.SystemBackdrop is not TransparentGlassBackdrop glass || !glass.EnsureCurrentBinding())
+                case EffectiveBackdropKind.FrostedGlass:
+                {
+                    var spec = kind == EffectiveBackdropKind.FrostedGlass
+                        ? GhostAccentSpec.FrostedGlass(isDark)
+                        : GhostAccentSpec.Aero;
+                    var hwnd = WindowNative.GetWindowHandle(window);
+                    // 磨砂 → 磨砂（玻璃）：保留现有亚克力控制器对象，只挂起它的背景目标并改由原生玻璃通道接管，
+                    // 不更换 window.SystemBackdrop，因此不会出现拆装背景对象造成的中间帧；磨砂本身的实现与参数不变。
+                    if (kind == EffectiveBackdropKind.FrostedGlass &&
+                        window.SystemBackdrop is ConfigurableAcrylicBackdrop acrylicForGlass &&
+                        GlassEnvironment.FallbackReason is null)
+                    {
+                        // 先让原生玻璃通道（accent 与逐像素透明）就绪，再摘除控制器目标并换透明画刷，
+                        // 使切换帧始终有已着色的玻璃背景，不露出未着色的桌面或空背景。
+                        SetGhostAccent(hwnd, EffectiveGhostAccent(hwnd, spec));
+                        SetTransparentComposition(hwnd, true);
+                        acrylicForGlass.SuspendTargetForNativeGlass();
+                        SetSuspendedGlassWindow(hwnd, true);
+                        SetGhostAccent(hwnd, EffectiveGhostAccent(hwnd, spec));
+                        break;
+                    }
+                    if (window.SystemBackdrop is not TransparentGlassBackdrop glass || !glass.UpdateAccent(spec))
                     {
                         replacedInstance = true;
-                        ReplaceWindowBackdrop(window, new TransparentGlassBackdrop());
+                        SetSuspendedGlassWindow(hwnd, false);
+                        ReplaceWindowBackdrop(window, new TransparentGlassBackdrop(spec));
                         // WinUI enables HostBackdrop after OnTargetConnected.
-                        // Apply Aero after that setter, inside the same guarded
+                        // Apply the native accent after that setter, inside the same guarded
                         // handover so a native failure commits the safe fallback.
-                        SetGhostAero(WindowNative.GetWindowHandle(window), true);
+                        SetGhostAccent(hwnd, EffectiveGhostAccent(hwnd, spec));
                     }
                     break;
+                }
 
                 case EffectiveBackdropKind.MonochromeHalftone:
                     // Paper is a fully opaque XAML/Composition output, not a
@@ -539,8 +895,20 @@ public static partial class NativeShellHelper
 
                 case EffectiveBackdropKind.Acrylic:
                 {
-                    var (tint, tintOp, lumOp, fallback) = ResolveAcrylicParams(kind, styleKey, isDark);
-                    if (window.SystemBackdrop is ConfigurableAcrylicBackdrop acr && acr.EnsureCurrentBinding() && acr.TryUpdateCustomConfiguration(DesktopAcrylicKind.Thin, tint, tintOp, lumOp, fallback))
+                    // Use a controller-owned surface with an opaque fallback. A successful
+                    // HWND accent call does not guarantee that DWM rendered the blur.
+                    var (color, tintOp, lumOp, fallbackColor) = WindowAcrylicSpec.Resolve(isDark);
+                    var tint = WindowMaterialPalette.ToUiColor(color);
+                    var fallback = WindowMaterialPalette.ToUiColor(fallbackColor);
+                    var acrylicHwnd = WindowNative.GetWindowHandle(window);
+                    if (window.SystemBackdrop is ConfigurableAcrylicBackdrop acr && IsSuspendedGlassWindow(acrylicHwnd))
+                    {
+                        // 从“挂起控制器 + 原生玻璃”回到磨砂：先恢复控制器目标，全程不更换 window.SystemBackdrop。
+                        // 原生玻璃 accent/透明通道由 ResumeTarget 在控制器画刷提交后延迟撤销，避免中间暗帧。
+                        acr.ResumeTarget();
+                        SetSuspendedGlassWindow(acrylicHwnd, false);
+                    }
+                    if (window.SystemBackdrop is ConfigurableAcrylicBackdrop acrylic && acrylic.EnsureCurrentBinding() && acrylic.TryUpdateCustomConfiguration(DesktopAcrylicKind.Thin, tint, tintOp, lumOp, fallback))
                     {
                         // Existing custom controller updated in place.
                     }
@@ -597,25 +965,6 @@ public static partial class NativeShellHelper
         return (kind, styleKey, surfaceBase, replacedInstance);
     }
 
-    private static (Color TintColor, float TintOpacity, float LuminosityOpacity, Color FallbackColor) ResolveAcrylicParams(
-        EffectiveBackdropKind kind,
-        string styleKey,
-        bool isDark)
-    {
-        if (kind == EffectiveBackdropKind.Acrylic)
-        {
-            // 磨砂玻璃（Frosted）：染色及亮度遮蔽降低 30%，保留柔和漫射与中性基底。
-            return isDark
-                ? (Color.FromArgb(255, 24, 25, 27), 0.168f, 0.476f, Color.FromArgb(255, 24, 25, 27))
-                : (Color.FromArgb(255, 248, 249, 251), 0.084f, 0.448f, Color.FromArgb(255, 245, 246, 248));
-        }
-
-        // 默认材质保持柔和中性透射，仅通过轻量亮度校准稳定前景色对比
-        return isDark
-            ? (Color.FromArgb(255, 26, 27, 30), 0.24f, 0.66f, Color.FromArgb(255, 26, 27, 30))
-            : (Color.FromArgb(255, 248, 249, 251), 0.24f, 0.52f, Color.FromArgb(255, 245, 246, 248));
-    }
-
     internal static Color StartupSurface(Microsoft.UI.Xaml.FrameworkElement root)
     {
         var state = AppServices.Current.LocalState.Current;
@@ -642,6 +991,57 @@ public static partial class NativeShellHelper
     /// 为 WinUI 3 窗口挂载 Win32 防擦除闪烁与顶部白边抑制子类：
     /// 屏蔽 GDI 默认白底擦除、清除白底类画刷并在 Windows 10 下覆写扩展标题栏顶部 1px 非客户区白边。
     /// </summary>
+    private static int _systemEnvironmentRefreshQueued;
+    private static int _wallpaperRefreshQueued;
+
+    /// <summary>
+    /// 把系统主题/壁纸变更的玻璃层刷新合并去重后投递到 UI 队列：
+    /// WndProc 同步消息里只做一次内存交换，重活全部延后到消息循环空闲时执行。
+    /// </summary>
+    private static void QueueSystemEnvironmentRefresh(bool systemChanged, bool wallpaperChanged)
+    {
+        if (systemChanged && Interlocked.Exchange(ref _systemEnvironmentRefreshQueued, 1) == 0)
+        {
+            if (!TryEnqueueUi(static () =>
+                {
+                    Volatile.Write(ref _systemEnvironmentRefreshQueued, 0);
+                    try { GlassEnvironment.NotifySystemChanged(); } catch { }
+                }))
+            {
+                Volatile.Write(ref _systemEnvironmentRefreshQueued, 0);
+            }
+        }
+
+        if (wallpaperChanged && Interlocked.Exchange(ref _wallpaperRefreshQueued, 1) == 0)
+        {
+            if (!TryEnqueueUi(static () =>
+                {
+                    Volatile.Write(ref _wallpaperRefreshQueued, 0);
+                    try { GlassScene.NotifyWallpaperChanged(); } catch { }
+                }))
+            {
+                Volatile.Write(ref _wallpaperRefreshQueued, 0);
+            }
+        }
+    }
+
+    private static bool TryEnqueueUi(Action action)
+    {
+        try
+        {
+            var queue = Microsoft.UI.Dispatching.DispatcherQueue.GetForCurrentThread();
+            if (queue is null) return false;
+            return queue.TryEnqueue(() =>
+            {
+                try { action(); } catch { }
+            });
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
     public static void AttachAntiFlickerGuard(IntPtr hwnd, bool hasExtendedTitleBar = false)
     {
         if (hwnd == IntPtr.Zero) return;
@@ -676,13 +1076,20 @@ public static partial class NativeShellHelper
                 }
                 if (uMsg == 0x001A || uMsg == 0x031A)
                 {
-                    GlassEnvironment.NotifySystemChanged();
+                    // 系统广播在同步窗口消息里：绝不直接触碰玻璃/合成层，
+                    // 统一合并去重后投递回 UI 队列，杜绝广播期间的重入死锁。
+                    UiHangWatchdog.Record("wndproc", "WM_SETTINGCHANGE");
+                    QueueSystemEnvironmentRefresh(systemChanged: true, wallpaperChanged: uMsg == 0x001A && wParam == new IntPtr(0x14));
                     Motion.RequestSystemPreferenceRefresh("wm_settingchange");
                 }
-                if (uMsg == 0x001A && wParam == new IntPtr(0x14)) GlassScene.NotifyWallpaperChanged();
-                if (uMsg is 0x031E or 0x007E) QueueTransparentCompositionRecovery(hWnd);
+                if (uMsg is 0x031E or 0x007E)
+                {
+                    UiHangWatchdog.Record("wndproc", uMsg == 0x007E ? "WM_DISPLAYCHANGE" : "WM_DWMCOMPOSITIONCHANGED");
+                    QueueTransparentCompositionRecovery(hWnd);
+                }
                 if (uMsg == 0x0218 && wParam.ToInt64() is 6 or 7 or 18)
                 {
+                    UiHangWatchdog.Record("wndproc", "WM_POWERBROADCAST");
                     QueueTransparentCompositionRecovery(hWnd);
                     Motion.RequestSystemPreferenceRefresh("wm_powerbroadcast");
                 }
@@ -691,7 +1098,10 @@ public static partial class NativeShellHelper
                     !OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22000))
                 {
                     var res = DefSubclassProc(hWnd, uMsg, wParam, lParam);
-                    if (TransparentWindows.Contains(hWnd)) RestoreTransparentClientAlpha(hWnd);
+                    if (TransparentWindows.Contains(hWnd))
+                    {
+                        RestoreTransparentClientAlpha(hWnd);
+                    }
                     else PaintWindows10TopBorder(hWnd);
                     return res;
                 }
@@ -709,11 +1119,12 @@ public static partial class NativeShellHelper
                         TopEdgeColorRefs.Remove(hWnd);
                         TransparentWindows.Remove(hWnd);
                         PendingTransparentCleanups.Remove(hWnd);
-                        GhostAeroWindows.Remove(hWnd);
+                        GhostAccents.Remove(hWnd);
                         PendingGhostAeroCleanups.Remove(hWnd);
                         PendingNativeRecoveries.Remove(hWnd);
                         ExtendedTitleWindows.Remove(hWnd);
                     }
+                    UnregisterManagedGlassWindow(hWnd);
                     if (removed is not null)
                     {
                         try { RemoveWindowSubclass(hWnd, removed, uId); } catch { }
@@ -767,6 +1178,7 @@ public static partial class NativeShellHelper
 
     private static Color _sysAccent, _sysLight1, _sysLight2, _sysLight3, _sysDark1, _sysDark2, _sysDark3;
     private static string? _lastAccentKey;
+    private static Color _currentAccentColor;
     private static (bool Glass, bool Dark) _lastAccentTextContext;
     private static UISettings? _cachedUiSettings;
     private static Color _lastAppliedSysAccent;
@@ -801,6 +1213,12 @@ public static partial class NativeShellHelper
         }
     }
 
+    internal static Color GetSystemAccentColor()
+    {
+        try { return (_cachedUiSettings ??= new UISettings()).GetColorValue(UIColorType.Accent); }
+        catch { return Color.FromArgb(255, 0, 120, 212); }
+    }
+
     private static void RefreshSystemPalette()
     {
         try
@@ -833,6 +1251,26 @@ public static partial class NativeShellHelper
     public static void InitializeThemeResources(string? initialAccentColor = null)
     {
         ApplyAccentResources(initialAccentColor ?? ThemeAccentHelper.SystemKey, forceApply: true);
+    }
+
+    // 保留应用级画刷的托管引用，连续换色无需重复枚举 WinRT 字典和构建代理。
+    private static readonly Dictionary<string, SolidColorBrush> LightAccentBrushes = new(StringComparer.Ordinal);
+    private static readonly Dictionary<string, SolidColorBrush> DarkAccentBrushes = new(StringComparer.Ordinal);
+
+    // WinUI 模板可优先解析到 XamlControlsResources 的系统画刷。窗口和弹窗在
+    // 自己的作用域引用同一组应用画刷，让已加载的模板也能随 Color 就地更新。
+    private static void BindAccentBrushes(FrameworkElement scope)
+    {
+        Bind("Light", LightAccentBrushes);
+        Bind("Default", DarkAccentBrushes);
+        WindowMaterialPalette.Theme(scope.Resources, "HighContrast");
+
+        void Bind(string theme, Dictionary<string, SolidColorBrush> brushes)
+        {
+            var target = WindowMaterialPalette.Theme(scope.Resources, theme);
+            foreach (var (key, brush) in brushes)
+                if (key != "TextControlBorderBrushFocused") target[key] = brush;
+        }
     }
 
     private static bool ApplyAccentResources(string accentSetting, bool forceApply = false, bool glassText = false, bool dark = false)
@@ -906,8 +1344,12 @@ public static partial class NativeShellHelper
 
             var whiteInk = new ArgbColor(255, 255, 255, 255);
             var darkInk = new ArgbColor(255, 15, 23, 42);
-            var preferDarkFg = MaterialPaletteSpec.ContrastRatio(darkInk, fillArgb) > MaterialPaletteSpec.ContrastRatio(whiteInk, fillArgb);
-            var fg = preferDarkFg ? Color.FromArgb(255, 15, 23, 42) : Colors.White;
+            Color InkFor(ArgbColor background) =>
+                MaterialPaletteSpec.ContrastRatio(darkInk, background) > MaterialPaletteSpec.ContrastRatio(whiteInk, background)
+                    ? FromArgb(darkInk) : Colors.White;
+            var fg = InkFor(fillArgb);
+            var fgHover = InkFor(ToArgb(fillHover));
+            var fgPressed = InkFor(ToArgb(fillPressed));
 
             var fgDisabledSeed = darkMode ? new ArgbColor(255, 184, 194, 210) : new ArgbColor(255, 62, 72, 88);
             var fgDisabled = FromArgb(MaterialPaletteSpec.EnsureContrastInk(fgDisabledSeed, compDisabled, 4.6));
@@ -917,6 +1359,7 @@ public static partial class NativeShellHelper
             return new Dictionary<string, Color>(StringComparer.Ordinal)
             {
                 ["AccentFillColorDefaultBrush"] = fill,
+                ["OmniNavigationIndicatorBrush"] = fill,
                 ["AccentFillColorSecondaryBrush"] = Color.FromArgb(230, fill.R, fill.G, fill.B),
                 ["AccentFillColorTertiaryBrush"] = Color.FromArgb(204, fill.R, fill.G, fill.B),
                 ["AccentFillColorDisabledBrush"] = fillDisabled,
@@ -935,8 +1378,8 @@ public static partial class NativeShellHelper
                 ["AccentButtonBorderBrushPressed"] = border,
                 ["AccentButtonBorderBrushDisabled"] = borderDisabled,
                 ["AccentButtonForeground"] = fg,
-                ["AccentButtonForegroundPointerOver"] = fg,
-                ["AccentButtonForegroundPressed"] = fg,
+                ["AccentButtonForegroundPointerOver"] = fgHover,
+                ["AccentButtonForegroundPressed"] = fgPressed,
                 ["AccentButtonForegroundDisabled"] = fgDisabled,
                 ["OmniAccentBtnBg"] = fill,
                 ["OmniAccentBtnBgHover"] = fillHover,
@@ -949,6 +1392,12 @@ public static partial class NativeShellHelper
                 ["ToggleSwitchFillOn"] = fill,
                 ["ToggleSwitchFillOnPointerOver"] = fillHover,
                 ["ToggleSwitchFillOnPressed"] = fillPressed,
+                ["ToggleSwitchStrokeOn"] = fill,
+                ["ToggleSwitchStrokeOnPointerOver"] = fillHover,
+                ["ToggleSwitchStrokeOnPressed"] = fillPressed,
+                ["ToggleSwitchKnobFillOn"] = fg,
+                ["ToggleSwitchKnobFillOnPointerOver"] = fgHover,
+                ["ToggleSwitchKnobFillOnPressed"] = fgPressed,
                 ["ToggleButtonBackgroundChecked"] = fill,
                 ["ToggleButtonBackgroundCheckedPointerOver"] = fillHover,
                 ["ToggleButtonBackgroundCheckedPressed"] = fillPressed,
@@ -958,8 +1407,8 @@ public static partial class NativeShellHelper
                 ["ToggleButtonBorderBrushCheckedPressed"] = border,
                 ["ToggleButtonBorderBrushCheckedDisabled"] = borderDisabled,
                 ["ToggleButtonForegroundChecked"] = fg,
-                ["ToggleButtonForegroundCheckedPointerOver"] = fg,
-                ["ToggleButtonForegroundCheckedPressed"] = fg,
+                ["ToggleButtonForegroundCheckedPointerOver"] = fgHover,
+                ["ToggleButtonForegroundCheckedPressed"] = fgPressed,
                 ["ToggleButtonForegroundCheckedDisabled"] = fgDisabled,
                 ["CheckBoxCheckBackgroundFillChecked"] = fill,
                 ["CheckBoxCheckBackgroundFillCheckedPointerOver"] = fillHover,
@@ -968,8 +1417,17 @@ public static partial class NativeShellHelper
                 ["CheckBoxCheckBackgroundStrokeCheckedPointerOver"] = fillHover,
                 ["CheckBoxCheckBackgroundStrokeCheckedPressed"] = fillPressed,
                 ["CheckBoxCheckGlyphForegroundChecked"] = fg,
-                ["CheckBoxCheckGlyphForegroundCheckedPointerOver"] = fg,
-                ["CheckBoxCheckGlyphForegroundCheckedPressed"] = fg,
+                ["CheckBoxCheckGlyphForegroundCheckedPointerOver"] = fgHover,
+                ["CheckBoxCheckGlyphForegroundCheckedPressed"] = fgPressed,
+                ["RadioButtonOuterEllipseCheckedFill"] = fill,
+                ["RadioButtonOuterEllipseCheckedFillPointerOver"] = fillHover,
+                ["RadioButtonOuterEllipseCheckedFillPressed"] = fillPressed,
+                ["RadioButtonOuterEllipseCheckedStroke"] = fill,
+                ["RadioButtonOuterEllipseCheckedStrokePointerOver"] = fillHover,
+                ["RadioButtonOuterEllipseCheckedStrokePressed"] = fillPressed,
+                ["RadioButtonCheckGlyphFill"] = fg,
+                ["RadioButtonCheckGlyphFillPointerOver"] = fgHover,
+                ["RadioButtonCheckGlyphFillPressed"] = fgPressed,
                 ["ProgressBarForeground"] = fill,
                 ["SliderTrackValueFill"] = fill,
                 ["SliderTrackValueFillPointerOver"] = fillHover,
@@ -981,7 +1439,10 @@ public static partial class NativeShellHelper
                 // This map only owns Light/Default; HighContrast keeps system resources.
                 ["TextControlBorderBrushFocused"] = Microsoft.UI.Colors.White,
                 ["HyperlinkButtonForeground"] = txtPrimary,
-                ["HyperlinkButtonForegroundPointerOver"] = txtSecondary
+                ["HyperlinkButtonForegroundPointerOver"] = txtSecondary,
+                ["HyperlinkButtonForegroundPressed"] = txtTertiary,
+                ["InfoBarHyperlinkButtonForeground"] = txtPrimary,
+                ["ProgressRingForegroundThemeBrush"] = fill
             };
         }
 
@@ -1002,28 +1463,23 @@ public static partial class NativeShellHelper
             }
         }
 
-        static void ApplyBrushMap(ResourceDictionary dict, Dictionary<string, Color> map)
+        static void ApplyBrushMap(ResourceDictionary dict, Dictionary<string, Color> map,
+            Dictionary<string, SolidColorBrush> brushes)
         {
+            HashSet<object>? localKeys = null;
             foreach (var (key, color) in map)
             {
-                try
+                if (!brushes.TryGetValue(key, out var brush))
                 {
-                    if (dict.Keys.Contains(key) && dict.TryGetValue(key, out var existing) && existing is SolidColorBrush brush)
-                    {
-                        try
-                        {
-                            if (brush.Color != color) brush.Color = color;
-                            continue;
-                        }
-                        catch
-                        {
-                        }
-                    }
-                    dict[key] = new SolidColorBrush(color);
+                    // 不修改合并字典内的 WinUI 系统画刷。
+                    localKeys ??= dict.Keys.ToHashSet();
+                    if (localKeys.Contains(key) && dict.TryGetValue(key, out var existing) && existing is SolidColorBrush local)
+                        brush = local;
+                    else
+                        dict[key] = brush = new SolidColorBrush(color);
+                    brushes[key] = brush;
                 }
-                catch
-                {
-                }
+                if (brush.Color != color) brush.Color = color;
             }
         }
 
@@ -1050,8 +1506,8 @@ public static partial class NativeShellHelper
             var darkDict = EnsureThemeDictionary(appResources, "Default");
             ApplyColorKeys(lightDict);
             ApplyColorKeys(darkDict);
-            ApplyBrushMap(lightDict, lightMap);
-            ApplyBrushMap(darkDict, darkMap);
+            ApplyBrushMap(lightDict, lightMap, LightAccentBrushes);
+            ApplyBrushMap(darkDict, darkMap, DarkAccentBrushes);
             if (glassText && !dark)
             {
                 // Bright system accents can otherwise remain nearly white on light
@@ -1065,11 +1521,12 @@ public static partial class NativeShellHelper
                     ["AccentTextFillColorTertiaryBrush"] = readableGlassAccent,
                     ["HyperlinkButtonForeground"] = readableGlassAccent,
                     ["HyperlinkButtonForegroundPointerOver"] = readableGlassAccent
-                });
+                }, LightAccentBrushes);
             }
         }
 
         var changed = !string.Equals(_lastAccentKey, normalized, StringComparison.Ordinal);
+        _currentAccentColor = baseC;
         _lastAccentKey = normalized;
         _lastAccentTextContext = (glassText, dark);
         _lastAppliedSysAccent = _sysAccent;
@@ -1082,13 +1539,14 @@ public static partial class NativeShellHelper
         Window window,
         string themePreference,
         bool pureBlackDark,
-        string? accentColorHex = null,
         string? backdropStyle = null,
         bool enableBackdrop = false,
         Microsoft.UI.Xaml.Controls.NavigationView? navView = null,
         bool animateSurfaces = false)
     {
         if (window.Content is not FrameworkElement root) return;
+        UiHangWatchdog.Record("theme-apply", $"{themePreference}:{backdropStyle ?? "-"}:anim={animateSurfaces}");
+        var coreSw = System.Diagnostics.Stopwatch.StartNew();
 
         var desiredTheme = themePreference switch
         {
@@ -1112,7 +1570,6 @@ public static partial class NativeShellHelper
         }
 
         var requestedStyle = BackdropStyleLogic.NormalizeStyle(backdropStyle ?? AppServices.Current.LocalState.Current.BackdropStyle);
-        ApplyAccentResources(accentColorHex ?? ThemeAccentHelper.SystemKey, glassText: false, dark: isDark);
 
         var hasExtendedChrome = AppWindowTitleBar.IsCustomizationSupported() && window.ExtendsContentIntoTitleBar;
         var shouldManageBackdrop = enableBackdrop || hasExtendedChrome;
@@ -1164,24 +1621,24 @@ public static partial class NativeShellHelper
                     TopEdgeColorRefs[hwnd] = topColorRef;
                 }
 
+                RegisterManagedGlassWindow(window, hwnd, appliedKind, isDark);
                 if (OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22000))
                 {
-                    uint borderColorRef = appliedKind == EffectiveBackdropKind.Aero ? 0xFFFFFFFFu : isDark
-                        ? (pureBlackDark ? 0x00181818u : appliedKind == EffectiveBackdropKind.Aero ? 0x00323232u : 0x0032343Cu)
-                        : 0xFFFFFFFFu;
+                    var borderColorRef = ResolveWindowBorderColorRef(appliedKind, isDark, pureBlackDark);
                     _ = DwmSetWindowAttribute(hwnd, DwmwaBorderColor, ref borderColorRef, sizeof(uint));
-                    if (appliedKind == EffectiveBackdropKind.Aero) UpdateGhostAeroBorder(hwnd);
+                    if (appliedKind is EffectiveBackdropKind.Aero or EffectiveBackdropKind.FrostedGlass) UpdateGhostAeroBorder(hwnd);
                 }
                 else if (enableBackdrop)
                 {
                     // Native Aero must not extend the NC theme plane over its
                     // transparent client. Other backdrop paths keep their frame.
-                    var margins = appliedKind == EffectiveBackdropKind.Aero
+                    var margins = window.SystemBackdrop is TransparentGlassBackdrop || IsSuspendedGlassWindow(hwnd)
                         ? TransparentFrameMargins()
                         : window.SystemBackdrop is not null
                         ? new DwmMargins { Left = -1, Right = -1, Top = -1, Bottom = -1 }
                         : new DwmMargins { Left = 0, Right = 0, Top = 0, Bottom = 1 };
                     _ = DwmExtendFrameIntoClientArea(hwnd, ref margins);
+                    ReapplyGhostAccentAfterDwm(window, hwnd, appliedKind, isDark);
                 }
                 else if (hasExtendedChrome)
                 {
@@ -1259,7 +1716,7 @@ public static partial class NativeShellHelper
                         ? isDark
                             ? (_aeroDarkBgBrush ??= new SolidColorBrush(veilColor))
                             : (_aeroLightBgBrush ??= new SolidColorBrush(veilColor))
-                        : appliedKind == EffectiveBackdropKind.Acrylic
+                        : appliedKind is EffectiveBackdropKind.Acrylic or EffectiveBackdropKind.FrostedGlass
                             ? new SolidColorBrush(veilColor)
                             : (_transparentBrush ??= new SolidColorBrush(veilColor));
                 }
@@ -1313,6 +1770,17 @@ public static partial class NativeShellHelper
             tb.ButtonPressedForegroundColor = tb.ButtonForegroundColor;
         }
 
+        try
+        {
+            var traceHwnd = WindowNative.GetWindowHandle(window);
+            if (traceHwnd != IntPtr.Zero)
+            {
+                WindowMaterialTrace.RecordSlowOperation(traceHwnd, "apply-theme-backdrop", coreSw.Elapsed.TotalMilliseconds, $"kind={appliedKind}:replaced={backdropInstanceReplaced}:anim={animateSurfaces}");
+            }
+        }
+        catch { }
+
+        UiHangWatchdog.Record("theme-applied", $"{appliedKind}:{coreSw.ElapsedMilliseconds}ms");
     }
 
     private static bool IsMicaSupportedSafe()
@@ -1320,7 +1788,7 @@ public static partial class NativeShellHelper
         try { return MicaController.IsSupported(); } catch { return false; }
     }
 
-    private static bool IsAcrylicSupportedSafe()
+    internal static bool IsAcrylicSupportedSafe()
     {
         try { return DesktopAcrylicController.IsSupported(); } catch { return false; }
     }
@@ -1370,10 +1838,8 @@ public static partial class NativeShellHelper
         bool isDark,
         bool pureBlackDark)
     {
-        if (GlassEnvironment.HighContrast || Application.Current?.Resources is not { } appResources) return;
-        var accent = appResources.TryGetValue("SystemAccentColor", out var accObj) && accObj is Color accColor
-            ? accColor
-            : Color.FromArgb(255, 0, 120, 212);
+        if (GlassEnvironment.HighContrast) return;
+        var accent = _currentAccentColor;
         var spec = MaterialPaletteSpec.Resolve(appliedKind, isDark, pureBlackDark);
         var titleSample = spec.RootVeil.A > 0 ? spec.RootVeil : (spec.TitleBarSurface.A > 0 ? spec.TitleBarSurface : (isDark ? new ArgbColor(255, 29, 30, 33) : new ArgbColor(255, 249, 250, 252)));
         var opaqueBase = MaterialPaletteSpec.CompositeOver(
@@ -1491,52 +1957,146 @@ public static partial class NativeShellHelper
 
     public static async Task<string?> PickFolderAsync(Window owner)
     {
-        var picker = new FolderPicker
+        UiHangWatchdog.EnterNativePicker();
+        try
         {
-            SuggestedStartLocation = PickerLocationId.Downloads
-        };
-        picker.FileTypeFilter.Add("*");
-        InitializeWithWindow.Initialize(picker, WindowNative.GetWindowHandle(owner));
-        var folder = await picker.PickSingleFolderAsync();
-        return folder?.Path;
+            var picker = new FolderPicker
+            {
+                SuggestedStartLocation = PickerLocationId.Downloads
+            };
+            picker.FileTypeFilter.Add("*");
+            InitializeWithWindow.Initialize(picker, WindowNative.GetWindowHandle(owner));
+            var folder = await picker.PickSingleFolderAsync();
+            return folder?.Path;
+        }
+        finally { UiHangWatchdog.ExitNativePicker(); }
+    }
+
+    /// <summary>选择本地视频文件用于 GIF 转换（支持多选），返回绝对路径列表。</summary>
+    public static async Task<IReadOnlyList<string>> PickVideoFilesAsync(Window owner)
+    {
+        UiHangWatchdog.EnterNativePicker();
+        try
+        {
+            var picker = new Windows.Storage.Pickers.FileOpenPicker
+            {
+                SuggestedStartLocation = Windows.Storage.Pickers.PickerLocationId.VideosLibrary
+            };
+            foreach (var ext in new[] { ".mp4", ".mov", ".mkv", ".webm", ".m4v", ".avi", ".flv", ".ts", ".wmv", ".mts", ".m2ts", ".mpg", ".mpeg", ".3gp" })
+            {
+                picker.FileTypeFilter.Add(ext);
+            }
+            InitializeWithWindow.Initialize(picker, WindowNative.GetWindowHandle(owner));
+            var files = await picker.PickMultipleFilesAsync();
+            if (files is null) return Array.Empty<string>();
+            return files.Select(f => f.Path)
+                .Where(p => !string.IsNullOrWhiteSpace(p))
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToList();
+        }
+        finally { UiHangWatchdog.ExitNativePicker(); }
+    }
+
+    /// <summary>选择本地组件文件（可执行文件 / 脚本 / zip 包），返回绝对路径。</summary>
+    public static async Task<string?> PickComponentFileAsync(Window owner)
+    {
+        UiHangWatchdog.EnterNativePicker();
+        try
+        {
+            var picker = new FileOpenPicker
+            {
+                SuggestedStartLocation = PickerLocationId.Downloads
+            };
+            foreach (var ext in new[] { ".exe", ".py", ".zip", ".dll", ".7z", ".tar", ".gz" })
+            {
+                picker.FileTypeFilter.Add(ext);
+            }
+            InitializeWithWindow.Initialize(picker, WindowNative.GetWindowHandle(owner));
+            var file = await picker.PickSingleFileAsync();
+            return file?.Path;
+        }
+        finally { UiHangWatchdog.ExitNativePicker(); }
+    }
+
+    /// <summary>选择本地 Cookie 文件并读取文本（限制大小，UTF-8 读取）。</summary>
+    public static async Task<string?> PickCookieFileContentAsync(Window owner, long maxBytes)
+    {
+        var path = await PickCookieFileAsync(owner);
+        if (string.IsNullOrWhiteSpace(path)) return null;
+        var info = new FileInfo(path);
+        if (!info.Exists) throw new FileNotFoundException(LocalizationService.Instance.T("所选 Cookie 文件不存在"), path);
+        if (info.Length > maxBytes)
+        {
+            throw new InvalidOperationException(LocalizationService.Instance.T("所选文件大小超过限制 (%d KB)", maxBytes / 1024));
+        }
+        return await File.ReadAllTextAsync(path);
+    }
+
+    /// <summary>选择 cookies.txt 文件（自定义 Cookie 导入）。</summary>
+    public static async Task<string?> PickCookieFileAsync(Window owner)
+    {
+        UiHangWatchdog.EnterNativePicker();
+        try
+        {
+            var picker = new FileOpenPicker
+            {
+                SuggestedStartLocation = PickerLocationId.Downloads
+            };
+            picker.FileTypeFilter.Add(".txt");
+            picker.FileTypeFilter.Add("*");
+            InitializeWithWindow.Initialize(picker, WindowNative.GetWindowHandle(owner));
+            var file = await picker.PickSingleFileAsync();
+            return file?.Path;
+        }
+        finally { UiHangWatchdog.ExitNativePicker(); }
     }
 
     public static async Task<string?> PickTextFileContentAsync(Window owner, long maxBytes, params string[] extensions)
     {
-        var picker = new FileOpenPicker
+        UiHangWatchdog.EnterNativePicker();
+        try
         {
-            SuggestedStartLocation = PickerLocationId.DocumentsLibrary
-        };
-        foreach (var ext in extensions)
-        {
-            picker.FileTypeFilter.Add(ext.StartsWith('.') ? ext : "." + ext);
-        }
-        InitializeWithWindow.Initialize(picker, WindowNative.GetWindowHandle(owner));
-        var file = await picker.PickSingleFileAsync();
-        if (file is null) return null;
+            var picker = new FileOpenPicker
+            {
+                SuggestedStartLocation = PickerLocationId.DocumentsLibrary
+            };
+            foreach (var ext in extensions)
+            {
+                picker.FileTypeFilter.Add(ext.StartsWith('.') ? ext : "." + ext);
+            }
+            InitializeWithWindow.Initialize(picker, WindowNative.GetWindowHandle(owner));
+            var file = await picker.PickSingleFileAsync();
+            if (file is null) return null;
 
-        var props = await file.GetBasicPropertiesAsync();
-        if (props.Size > (ulong)maxBytes)
-        {
-            throw new InvalidOperationException(LocalizationService.Instance.T("所选文件大小超过限制 (%d KB)", maxBytes / 1024));
-        }
+            var props = await file.GetBasicPropertiesAsync();
+            if (props.Size > (ulong)maxBytes)
+            {
+                throw new InvalidOperationException(LocalizationService.Instance.T("所选文件大小超过限制 (%d KB)", maxBytes / 1024));
+            }
 
-        return await Windows.Storage.FileIO.ReadTextAsync(file);
+            return await Windows.Storage.FileIO.ReadTextAsync(file);
+        }
+        finally { UiHangWatchdog.ExitNativePicker(); }
     }
 
     public static async Task<bool> PickSaveTextFileAsync(Window owner, string suggestedFileName, string content)
     {
-        var picker = new FileSavePicker
+        UiHangWatchdog.EnterNativePicker();
+        try
         {
-            SuggestedStartLocation = PickerLocationId.DocumentsLibrary,
-            SuggestedFileName = suggestedFileName
-        };
-        picker.FileTypeChoices.Add("Omni Download Rules (.omnirule.json)", new List<string> { ".omnirule.json", ".json" });
-        InitializeWithWindow.Initialize(picker, WindowNative.GetWindowHandle(owner));
-        var file = await picker.PickSaveFileAsync();
-        if (file is null) return false;
-        await Windows.Storage.FileIO.WriteTextAsync(file, content ?? string.Empty);
-        return true;
+            var picker = new FileSavePicker
+            {
+                SuggestedStartLocation = PickerLocationId.DocumentsLibrary,
+                SuggestedFileName = suggestedFileName
+            };
+            picker.FileTypeChoices.Add("Omni Download Rules (.omnirule.json)", new List<string> { ".omnirule.json", ".json" });
+            InitializeWithWindow.Initialize(picker, WindowNative.GetWindowHandle(owner));
+            var file = await picker.PickSaveFileAsync();
+            if (file is null) return false;
+            await Windows.Storage.FileIO.WriteTextAsync(file, content ?? string.Empty);
+            return true;
+        }
+        finally { UiHangWatchdog.ExitNativePicker(); }
     }
 
     public static void OpenWithShell(string target)
@@ -1547,6 +2107,89 @@ public static partial class NativeShellHelper
             FileName = target,
             UseShellExecute = true
         });
+    }
+
+    /// <summary>在资源管理器中定位并选中指定本地文件。</summary>
+    public static void RevealInExplorer(string path)
+    {
+        if (string.IsNullOrWhiteSpace(path) || !File.Exists(path)) return;
+        Process.Start(new ProcessStartInfo
+        {
+            FileName = "explorer.exe",
+            Arguments = "/select,\"" + path.Replace("\"", string.Empty) + "\"",
+            UseShellExecute = true
+        });
+    }
+
+    /// <summary>读取剪贴板中的本地文件路径（支持资源管理器复制的文件列表与纯文本路径）。</summary>
+    public static async Task<IReadOnlyList<string>> ReadClipboardFilePathsAsync()
+    {
+        try
+        {
+            var view = Clipboard.GetContent();
+            if (view is null) return Array.Empty<string>();
+            return await ReadFilePathsFromDataPackageViewAsync(view);
+        }
+        catch
+        {
+            return Array.Empty<string>();
+        }
+    }
+
+    /// <summary>从拖放 / 剪贴板数据包读取本地文件绝对路径，兼容 StorageItems 与逐行文本路径。</summary>
+    public static async Task<IReadOnlyList<string>> ReadFilePathsFromDataPackageViewAsync(DataPackageView view)
+    {
+        var result = new List<string>();
+        if (view is null) return result;
+        try
+        {
+            if (view.Contains(StandardDataFormats.StorageItems))
+            {
+                var items = await view.GetStorageItemsAsync();
+                foreach (var item in items)
+                {
+                    if (item is Windows.Storage.IStorageFile file && !string.IsNullOrWhiteSpace(file.Path))
+                    {
+                        result.Add(file.Path);
+                    }
+                }
+            }
+        }
+        catch
+        {
+        }
+        if (result.Count == 0)
+        {
+            try
+            {
+                if (view.Contains(StandardDataFormats.Text))
+                {
+                    var text = await view.GetTextAsync();
+                    AppendExistingPathLines(text, result);
+                }
+            }
+            catch
+            {
+            }
+        }
+        return result.Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+    }
+
+    private static void AppendExistingPathLines(string? text, List<string> target)
+    {
+        if (string.IsNullOrWhiteSpace(text)) return;
+        foreach (var rawLine in text.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries))
+        {
+            var candidate = rawLine.Trim().Trim('"');
+            if (string.IsNullOrWhiteSpace(candidate)) continue;
+            try
+            {
+                if (File.Exists(candidate)) target.Add(candidate);
+            }
+            catch
+            {
+            }
+        }
     }
 
     /// <summary>
@@ -1623,20 +2266,28 @@ public static partial class NativeShellHelper
     /// 使用桌面 HTTP 客户端安全拉取远程或本地预览图片并解码为 BitmapImage：
     /// 内置并发去重、防盗链请求头、WebP/AVIF/代理失败自动回退本地服务端 /api/media/thumb 与有界 LRU 字节缓存。
     /// </summary>
-    public static async Task<BitmapImage?> LoadImageAsync(string? url, int decodePixelWidth = 0, CancellationToken ct = default, string? taskId = null)
+    public static async Task<BitmapSource?> LoadImageAsync(string? url, int decodePixelWidth = 0, CancellationToken ct = default, string? taskId = null) =>
+        (await LoadImageWithBytesAsync(url, decodePixelWidth, ct, taskId)).Bitmap;
+
+    /// <summary>同步返回解码后的位图与原始缓存字节，供音频播放器提取封面主色调使用，避免二次拉取。</summary>
+    public static async Task<(BitmapSource? Bitmap, byte[]? Bytes)> LoadImageWithBytesAsync(
+        string? url,
+        int decodePixelWidth = 0,
+        CancellationToken ct = default,
+        string? taskId = null)
     {
         var normalizedUrl = ResolveNormalizedImageUrl(url);
         var cleanTaskId = (taskId ?? string.Empty).Trim();
-        if (string.IsNullOrWhiteSpace(normalizedUrl) && string.IsNullOrWhiteSpace(cleanTaskId)) return null;
+        if (string.IsNullOrWhiteSpace(normalizedUrl) && string.IsNullOrWhiteSpace(cleanTaskId)) return (null, null);
 
         try
         {
             var cacheKey = string.IsNullOrWhiteSpace(normalizedUrl) ? $"task://{cleanTaskId}" : normalizedUrl;
             var bytes = await GetCachedOrFetchBytesAsync(normalizedUrl, cleanTaskId, cacheKey, ct);
-            if (bytes is null || bytes.Length == 0 || ct.IsCancellationRequested) return null;
+            if (bytes is null || bytes.Length == 0 || ct.IsCancellationRequested) return (null, null);
 
             var bmp = await DecodeImageBytesAsync(bytes, decodePixelWidth, ct);
-            if (bmp is not null) return bmp;
+            if (bmp is not null) return (bmp, bytes);
 
             // 若直接解码（例如系统缺少 WebP/AVIF 扩展）失败，清除该 URL 直链缓存并通过后端代理转码再试一次
             if (!ct.IsCancellationRequested && !IsLocalLoopbackUrl(normalizedUrl))
@@ -1650,19 +2301,19 @@ public static partial class NativeShellHelper
                     if (fallbackBmp is not null)
                     {
                         PutCachedImageBytes(cacheKey, compatBytes);
-                        return fallbackBmp;
+                        return (fallbackBmp, compatBytes);
                     }
                 }
             }
-            return null;
+            return (null, null);
         }
         catch (OperationCanceledException)
         {
-            return null;
+            return (null, null);
         }
         catch
         {
-            return null;
+            return (null, null);
         }
     }
 
@@ -1727,7 +2378,7 @@ public static partial class NativeShellHelper
             else if (!ShouldPreferBackendThumbProxy(url))
             {
                 var direct = await FetchBytesFromUrlCoreAsync(url, applyPlatformReferer: true, ct).ConfigureAwait(false);
-                if (IsWicCompatibleHeader(direct))
+                if (direct is { Length: > 0 })
                 {
                     return direct;
                 }
@@ -1811,6 +2462,28 @@ public static partial class NativeShellHelper
         return false;
     }
 
+    /// <summary>同步查询内存图像缓存字节，供音视频播放器及图片查看器零等待启动模糊背景与首图解码。</summary>
+    internal static bool TryGetCachedMediaBytes(string? url, string? taskId, out byte[] bytes)
+    {
+        var normalizedUrl = ResolveNormalizedImageUrl(url);
+        var cleanTaskId = (taskId ?? string.Empty).Trim();
+        var cacheKey = string.IsNullOrWhiteSpace(normalizedUrl) ? $"task://{cleanTaskId}" : normalizedUrl;
+        if (!string.IsNullOrWhiteSpace(cacheKey) && TryGetCachedImageBytes(cacheKey, out bytes) && bytes.Length > 0)
+        {
+            return true;
+        }
+        if (!string.IsNullOrWhiteSpace(normalizedUrl))
+        {
+            var proxyUrl = BuildBackendThumbUrl(normalizedUrl, cleanTaskId);
+            if (TryGetCachedImageBytes(proxyUrl, out bytes) && bytes.Length > 0)
+            {
+                return true;
+            }
+        }
+        bytes = Array.Empty<byte>();
+        return false;
+    }
+
     private static void PutCachedImageBytes(string url, byte[] bytes)
     {
         if (bytes.Length > 4 * 1024 * 1024) return;
@@ -1842,7 +2515,7 @@ public static partial class NativeShellHelper
     /// <summary>
     /// 无锁读取本地图片文件或图集 ZIP 条目并解码为 BitmapImage（支持 GIF 动图），避免锁定磁盘文件
     /// </summary>
-    public static async Task<BitmapImage?> LoadLocalOrZipImageAsync(string? localPath, string? zipPath = null, string? zipEntry = null, CancellationToken ct = default)
+    public static async Task<BitmapSource?> LoadLocalOrZipImageAsync(string? localPath, string? zipPath = null, string? zipEntry = null, CancellationToken ct = default)
     {
         try
         {
@@ -1874,29 +2547,21 @@ public static partial class NativeShellHelper
         }
     }
 
-    public static async Task<BitmapImage?> DecodeImageBytesAsync(byte[]? bytes, int decodePixelWidth = 0, CancellationToken ct = default)
+    public static async Task<BitmapSource?> DecodeImageBytesAsync(byte[]? bytes, int decodePixelWidth = 0, CancellationToken ct = default)
     {
         if (bytes is null || bytes.Length < 12 || ct.IsCancellationRequested) return null;
-        try
-        {
-            var bmp = new BitmapImage();
-            if (decodePixelWidth > 0)
-            {
-                bmp.DecodePixelType = DecodePixelType.Logical;
-                bmp.DecodePixelWidth = decodePixelWidth;
-            }
-            using var mem = new InMemoryRandomAccessStream();
-            await mem.WriteAsync(bytes.AsBuffer()).AsTask(ct);
-            await mem.FlushAsync().AsTask(ct);
-            if (ct.IsCancellationRequested) return null;
-            mem.Seek(0);
-            await bmp.SetSourceAsync(mem).AsTask(ct);
-            return bmp;
-        }
-        catch
-        {
-            return null;
-        }
+        using var decoder = new ImageDecodePipeline(Microsoft.UI.Dispatching.DispatcherQueue.GetForCurrentThread());
+        try { return await decoder.DecodeAsync(bytes, decodeWidth: decodePixelWidth, animate: false, cancellationToken: ct); }
+        catch (OperationCanceledException) { return null; }
+        catch { return null; }
+    }
+
+    public static async Task<byte[]?> FetchPreviewImageBytesAsync(string url, string? taskId, CancellationToken ct)
+    {
+        var normalized = ResolveNormalizedImageUrl(url);
+        var raw = await FetchBytesFromUrlCoreAsync(normalized, applyPlatformReferer: true, ct);
+        if (raw is { Length: > 0 }) return raw;
+        return await GetCachedOrFetchBytesAsync(normalized, taskId ?? "", normalized, ct);
     }
 
     private const string AutostartRunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";

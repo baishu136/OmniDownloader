@@ -13,6 +13,35 @@ from typing import Optional, List
 from contextvars import ContextVar
 
 cancel_context = ContextVar("omni_ffmpeg_cancel", default=None)
+attempt_context = ContextVar("omni_task_attempt", default=None)
+attempt_validator_context = ContextVar("omni_task_attempt_validator", default=None)
+
+
+def get_task_attempt_id(task) -> Optional[int]:
+    """获取当前任务所属执行轮次编号（优先读取任务副本标记，回退 ContextVar）"""
+    attempt = getattr(task, "_attempt_generation", None)
+    if attempt is not None:
+        return attempt
+    return attempt_context.get()
+
+
+def is_current_attempt_active() -> bool:
+    """校验当前执行轮次是否仍有效（未被重试替换或删除）"""
+    validator = attempt_validator_context.get()
+    if validator is None:
+        return True
+    try:
+        return bool(validator())
+    except Exception:
+        return False
+
+
+def task_partial_suffix(task) -> str:
+    """生成带执行轮次隔离标识的导出临时文件名后缀"""
+    attempt = get_task_attempt_id(task)
+    if attempt is not None:
+        return f".{task.id}.g{attempt}.part"
+    return f".{task.id}.part"
 
 
 def get_ffmpeg_path() -> Optional[str]:

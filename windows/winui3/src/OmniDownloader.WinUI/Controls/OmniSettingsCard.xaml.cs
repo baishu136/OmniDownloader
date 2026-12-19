@@ -1,9 +1,11 @@
+using System.Numerics;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Hosting;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Markup;
 using Microsoft.UI.Xaml.Media;
-
+using OmniDownloader.WinUI.Core.Services;
 using OmniDownloader.WinUI.Helpers;
 
 namespace OmniDownloader.WinUI.Controls;
@@ -71,14 +73,101 @@ public sealed partial class OmniSettingsCard : UserControl
         Loaded += (_, _) => UpdateDisabledVisualState();
         InteractiveCardButton.PointerEntered += (_, _) =>
         {
-            if (IsClickEnabled && IsEnabled && ChevronIcon.Visibility == Visibility.Visible)
-                ChevronIcon.SetExternalHover(true);
+            if (IsClickEnabled && IsEnabled)
+            {
+                if (ChevronIcon.Visibility == Visibility.Visible) ChevronIcon.SetExternalHover(true);
+                AnimateHoverBorder(hovered: true);
+            }
         };
         InteractiveCardButton.PointerExited += (_, _) =>
         {
             ChevronIcon.SetExternalHover(false);
+            AnimateHoverBorder(hovered: false);
+            AnimateCardPress(pressed: false);
         };
-        Unloaded += (_, _) => ChevronIcon.SettleImmediate();
+        InteractiveCardButton.AddHandler(UIElement.PointerPressedEvent, new PointerEventHandler((_, _) =>
+        {
+            if (IsClickEnabled && IsEnabled) AnimateCardPress(pressed: true);
+        }), true);
+        InteractiveCardButton.AddHandler(UIElement.PointerReleasedEvent, new PointerEventHandler((_, _) => AnimateCardPress(pressed: false)), true);
+        InteractiveCardButton.AddHandler(UIElement.PointerCaptureLostEvent, new PointerEventHandler((_, _) => AnimateCardPress(pressed: false)), true);
+        InteractiveCardButton.AddHandler(UIElement.PointerCanceledEvent, new PointerEventHandler((_, _) =>
+        {
+            AnimateHoverBorder(hovered: false);
+            AnimateCardPress(pressed: false);
+        }), true);
+        Unloaded += (_, _) =>
+        {
+            ChevronIcon.SettleImmediate();
+            AnimateHoverBorder(hovered: false, immediate: true);
+            AnimateCardPress(pressed: false, immediate: true);
+        };
+    }
+
+    private Border? _hoverBorderCache;
+
+    private Border? ResolveHoverBorder()
+    {
+        if (_hoverBorderCache is not null) return _hoverBorderCache;
+        InteractiveCardButton.ApplyTemplate();
+        _hoverBorderCache = FindBorderByName(InteractiveCardButton, "HoverBorder");
+        return _hoverBorderCache;
+    }
+
+    private static Border? FindBorderByName(DependencyObject root, string name)
+    {
+        if (root is Border b && b.Name == name) return b;
+        var count = VisualTreeHelper.GetChildrenCount(root);
+        for (var i = 0; i < count; i++)
+        {
+            if (FindBorderByName(VisualTreeHelper.GetChild(root, i), name) is { } found) return found;
+        }
+        return null;
+    }
+
+    private void AnimateHoverBorder(bool hovered, bool immediate = false)
+    {
+        var border = ResolveHoverBorder();
+        if (border is null) return;
+        try
+        {
+            var v = ElementCompositionPreview.GetElementVisual(border);
+            var target = hovered ? 1f : 0f;
+            if (immediate || !IsLoaded || !Motion.Enabled || Motion.QualityLevel == MotionQualityLevel.Off)
+            {
+                v.StopAnimation("Opacity");
+                v.Opacity = target;
+                return;
+            }
+            CompositionVectorHelper.AnimateScalar(v, "Opacity", target, 140,
+                hovered ? MotionProfile.EnterCurve : MotionProfile.NaturalExitCurve);
+        }
+        catch { }
+    }
+
+    private void AnimateCardPress(bool pressed, bool immediate = false)
+    {
+        try
+        {
+            var v = ElementCompositionPreview.GetElementVisual(this);
+            if (ActualWidth > 0 && ActualHeight > 0)
+            {
+                v.CenterPoint = new Vector3((float)(ActualWidth * 0.5), (float)(ActualHeight * 0.5), 0f);
+            }
+            if (immediate || !IsLoaded || !Motion.Enabled || Motion.QualityLevel == MotionQualityLevel.Off)
+            {
+                v.StopAnimation("Scale");
+                v.Scale = Vector3.One;
+                return;
+            }
+            CompositionVectorHelper.AnimateVector3(
+                v,
+                "Scale",
+                pressed ? new Vector3(0.992f, 0.992f, 1f) : Vector3.One,
+                pressed ? 80 : 140,
+                MotionProfile.EnterCurve);
+        }
+        catch { }
     }
 
     private void UpdateDisabledVisualState()
@@ -130,11 +219,25 @@ public sealed partial class OmniSettingsCard : UserControl
             false => e.NewSize.Width < 414
         };
         if (_isStacked == stacked) return;
+        var initial = _isStacked is null;
         _isStacked = stacked;
         Grid.SetRow(ActionPresenter, stacked ? 1 : 0);
         Grid.SetColumn(ActionPresenter, stacked ? 1 : 2);
         Grid.SetColumnSpan(ActionPresenter, stacked ? 3 : 1);
         ActionPresenter.HorizontalAlignment = stacked ? HorizontalAlignment.Left : HorizontalAlignment.Right;
+
+        if (!initial && IsLoaded && Motion.Enabled && Motion.QualityLevel != MotionQualityLevel.Off)
+        {
+            try
+            {
+                ElementCompositionPreview.SetIsTranslationEnabled(ActionPresenter, true);
+                var av = ElementCompositionPreview.GetElementVisual(ActionPresenter);
+                av.StopAnimation("Translation");
+                av.Properties.InsertVector3("Translation", new Vector3(0f, -4f, 0f));
+                CompositionVectorHelper.AnimateVector3(av, "Translation", Vector3.Zero, 180, MotionProfile.EnterCurve);
+            }
+            catch { }
+        }
     }
 
     private void InteractiveCardButton_Click(object sender, RoutedEventArgs e)

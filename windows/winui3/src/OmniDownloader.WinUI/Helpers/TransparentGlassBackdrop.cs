@@ -1,14 +1,25 @@
 ﻿using Microsoft.UI.Composition;
+using OmniDownloader.WinUI.Core.Services;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Media;
 using Windows.UI;
 
 namespace OmniDownloader.WinUI.Helpers;
 
-// Transparent WinUI target plus the same native ACCENT_ENABLE_BLURBEHIND
+// Transparent WinUI target plus the native Acrylic or Aero accent
 // policy used by Ghost Downloader. No additional shader blur or opacity mix.
 public sealed class TransparentGlassBackdrop : SystemBackdrop
 {
+    internal GhostAccentSpec Accent { get; private set; } = GhostAccentSpec.Aero;
+    public TransparentGlassBackdrop() { }
+    internal TransparentGlassBackdrop(GhostAccentSpec accent) => Accent = accent;
+
+    internal bool UpdateAccent(GhostAccentSpec accent)
+    {
+        Accent = accent;
+        return EnsureCurrentBinding();
+    }
+
     private ICompositionSupportsSystemBackdrop? _target;
     private Windows.UI.Composition.CompositionBrush? _brush;
     private Windows.UI.Composition.Compositor? _compositor;
@@ -29,7 +40,7 @@ public sealed class TransparentGlassBackdrop : SystemBackdrop
             _target.SystemBackdrop = _brush;
             if (_nativeBlur && GlassEnvironment.FallbackReason is null)
             {
-                try { NativeShellHelper.SetGhostAero(_hwnd, true); }
+                try { NativeShellHelper.SetGhostAccent(_hwnd, NativeShellHelper.EffectiveGhostAccent(_hwnd, Accent)); }
                 catch (Exception error) { GlassEnvironment.Failed(error); }
             }
         }
@@ -60,12 +71,13 @@ public sealed class TransparentGlassBackdrop : SystemBackdrop
             var rebound = _target.SystemBackdrop is null;
             if (rebound) _target.SystemBackdrop = _brush;
             // The target setter can enable WinUI's HostBackdrop policy again.
-            // A repaired link must restore Aero even when our ownership marker
+            // A repaired link must restore the selected accent even when our ownership marker
             // was retained while the OS target lost its brush.
-            if (rebound || !NativeShellHelper.HasGhostAero(_hwnd))
+            var accent = NativeShellHelper.EffectiveGhostAccent(_hwnd, Accent);
+            if (rebound || !NativeShellHelper.HasGhostAccent(_hwnd, accent))
             {
-                NativeShellHelper.SetTransparentComposition(_hwnd, true);
-                NativeShellHelper.SetGhostAero(_hwnd, true);
+                if (rebound) NativeShellHelper.SetTransparentComposition(_hwnd, true);
+                NativeShellHelper.SetGhostAccent(_hwnd, accent);
             }
             _nativeBlur = true;
             return true;
@@ -86,7 +98,7 @@ public sealed class TransparentGlassBackdrop : SystemBackdrop
             if (!_targetSuspended) target.SystemBackdrop = _brush;
             _hwnd = Microsoft.UI.Win32Interop.GetWindowFromWindowId(root.ContentIslandEnvironment.AppWindowId);
             NativeShellHelper.SetTransparentComposition(_hwnd, true);
-            NativeShellHelper.SetGhostAero(_hwnd, true);
+            NativeShellHelper.SetGhostAccent(_hwnd, NativeShellHelper.EffectiveGhostAccent(_hwnd, Accent));
             _nativeBlur = true;
         }
         catch (Exception error)
@@ -136,7 +148,7 @@ public sealed class TransparentGlassBackdrop : SystemBackdrop
         // Refresh the native HWND policy after activation/theme updates while
         // retaining the existing safe handling of expired WinUI targets.
         if (_target is null || target is null) return;
-        WindowMaterialTrace.Mark(_hwnd,"aero-configuration-begin",$"brush={_target.SystemBackdrop is not null}:suspended={_targetSuspended}:native={NativeShellHelper.HasGhostAero(_hwnd)}");
+        WindowMaterialTrace.Mark(_hwnd,"aero-configuration-begin",$"brush={_target.SystemBackdrop is not null}:suspended={_targetSuspended}:native={NativeShellHelper.HasGhostAccent(_hwnd, NativeShellHelper.EffectiveGhostAccent(_hwnd, Accent))}");
         try
         {
             base.OnDefaultSystemBackdropConfigurationChanged(target, root);
@@ -150,6 +162,6 @@ public sealed class TransparentGlassBackdrop : SystemBackdrop
         }
         catch (ArgumentException) { }
         catch (Exception error) { GlassEnvironment.Failed(error); }
-        finally { WindowMaterialTrace.Mark(_hwnd,"aero-configuration-end",$"brush={_target?.SystemBackdrop is not null}:suspended={_targetSuspended}:native={NativeShellHelper.HasGhostAero(_hwnd)}"); }
+        finally { WindowMaterialTrace.Mark(_hwnd,"aero-configuration-end",$"brush={_target?.SystemBackdrop is not null}:suspended={_targetSuspended}:native={NativeShellHelper.HasGhostAccent(_hwnd, NativeShellHelper.EffectiveGhostAccent(_hwnd, Accent))}"); }
     }
 }

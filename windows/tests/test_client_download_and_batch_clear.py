@@ -61,6 +61,95 @@ def test_client_source_persists_and_batches_can_be_cleared(monkeypatch, tmp_path
     assert client.get("/api/batches").json() == []
 
 
+def test_single_batch_delete_removes_target_and_preserves_siblings(monkeypatch, tmp_path):
+    import core.batch_manager as bm_mod
+    import omni_server
+
+    state_dir = tmp_path / "state"
+    state_dir.mkdir(parents=True, exist_ok=True)
+    monkeypatch.setenv("OMNI_STATE_DIR", str(state_dir))
+    monkeypatch.setattr(bm_mod, "CONFIG_FILE", state_dir / "config.json")
+
+    isolated_bm = bm_mod.BatchManager()
+    monkeypatch.setattr(omni_server, "batch_manager", isolated_bm)
+    client = TestClient(omni_server.app)
+
+    isolated_bm.jobs["job-a"] = {
+        "id": "job-a",
+        "options": {"type": "VIDEO_WITH_AUDIO"},
+        "items": [{"id": "r-a", "url": "https://example.com/a", "status": "QUEUED", "note": "已加入", "taskIds": ["ta"]}],
+    }
+    isolated_bm.jobs["job-b"] = {
+        "id": "job-b",
+        "options": {"type": "VIDEO_WITH_AUDIO"},
+        "items": [{"id": "r-b", "url": "https://example.com/b", "status": "FAILED", "note": "失败", "taskIds": []}],
+    }
+    isolated_bm.save()
+
+    # 删除不存在的批次返回 404
+    missing_resp = client.delete("/api/batches/nonexistent-batch")
+    assert missing_resp.status_code == 404
+
+    # 独立删除 job-a，保留 job-b 且持久化生效
+    del_resp = client.delete("/api/batches/job-a")
+    assert del_resp.status_code == 200
+    assert del_resp.json()["deleted"] is True
+    assert del_resp.json()["id"] == "job-a"
+
+    remaining = client.get("/api/batches").json()
+    assert [j["id"] for j in remaining] == ["job-b"]
+
+    # 重建 BatchManager 验证磁盘快照已移除 job-a 且保留 job-b
+    reloaded_bm = bm_mod.BatchManager()
+    assert list(reloaded_bm.jobs.keys()) == ["job-b"]
+
+    # 确保 DELETE /api/batches/clear 路由仍正常工作不被 {identifier} 抢占
+    clear_resp = client.delete("/api/batches/clear?clearAll=true")
+    assert clear_resp.status_code == 200
+    assert clear_resp.json()["cleared"] == 1
+    assert client.get("/api/batches").json() == []
+
+
+def test_single_batch_delete_cancels_running_worker_without_resurrection(monkeypatch, tmp_path):
+    import asyncio
+    import core.batch_manager as bm_mod
+
+    state_dir = tmp_path / "state_async"
+    state_dir.mkdir(parents=True, exist_ok=True)
+    monkeypatch.setenv("OMNI_STATE_DIR", str(state_dir))
+    monkeypatch.setattr(bm_mod, "CONFIG_FILE", state_dir / "config.json")
+
+    async def scenario():
+        bm = bm_mod.BatchManager()
+        started = asyncio.Event()
+        cancelled = asyncio.Event()
+
+        async def slow_enqueue(row, options):
+            started.set()
+            try:
+                await asyncio.sleep(10)
+            except asyncio.CancelledError:
+                cancelled.set()
+                raise
+            return ["t-late"]
+
+        job = bm.create("https://example.com/slow", {"type": "VIDEO_WITH_AUDIO"}, slow_enqueue)
+        jid = job["id"]
+        await started.wait()
+
+        assert bm.delete(jid) is True
+        assert jid not in bm.jobs
+        assert jid not in bm.workers
+
+        await asyncio.wait_for(cancelled.wait(), timeout=2.0)
+        await bm.flush()
+        # 被删除后即使工作协程退出也不得在 jobs 中复活
+        assert jid not in bm.jobs
+        assert bm.delete(jid) is False
+
+    asyncio.run(scenario())
+
+
 def test_web_tasks_js_never_auto_triggers_browser_download_for_client_tasks():
     root = Path(__file__).resolve().parents[1]
     tasks_js = (root / "web" / "static" / "js" / "tasks.js").read_text("utf-8")

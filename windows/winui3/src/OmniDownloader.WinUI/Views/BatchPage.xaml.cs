@@ -1,5 +1,6 @@
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Media;
 using OmniDownloader.WinUI.Helpers;
 using OmniDownloader.WinUI.Services;
 using OmniDownloader.WinUI.ViewModels;
@@ -9,13 +10,14 @@ namespace OmniDownloader.WinUI.Views;
 /// <summary>
 /// 批量下载页视图
 /// </summary>
-public sealed partial class BatchPage : Page
+public sealed partial class BatchPage : Page, ICachedWorkspacePage
 {
     public BatchViewModel Vm => AppServices.Current.MainVm.BatchVm;
 
     private bool? _isNarrowLayout;
     private bool _langHooked;
     private string? _appliedLanguage;
+    private readonly Dictionary<string, bool> _wasRunningByJobId = new(StringComparer.Ordinal);
 
     public BatchPage()
     {
@@ -46,7 +48,30 @@ public sealed partial class BatchPage : Page
             try { Bindings.Update(); } catch { }
         }
         SyncRuleSelectorSelection();
-        _ = Vm.RefreshBatchesIfVisibleAsync(force: false);
+    }
+
+    public void OnCacheActivated(bool isFirstActivation)
+    {
+        if (isFirstActivation) return;
+        SyncRuleSelectorSelection();
+    }
+
+    public void OnNavigationSettled()
+    {
+        QueueResponsiveLayout();
+        var lang = AppServices.Current.Loc.CurrentLanguage;
+        if (!string.Equals(_appliedLanguage, lang, StringComparison.Ordinal))
+        {
+            _appliedLanguage = lang;
+            Localized.RefreshTree(this);
+            RefreshLocalizedTexts();
+            try { Bindings.Update(); } catch { }
+            SyncRuleSelectorSelection();
+        }
+        if (IsLoaded && AppServices.Current.MainVm.IsRouteCurrent(AppServices.Current.MainVm.RouteEpoch, "batch"))
+        {
+            _ = Vm.RefreshBatchesIfVisibleAsync(force: false);
+        }
     }
 
     private void BatchPage_Unloaded(object sender, RoutedEventArgs e)
@@ -58,6 +83,32 @@ public sealed partial class BatchPage : Page
             AppServices.Current.MainVm.RulesVm.RulesCatalogUpdated -= RulesVm_RulesCatalogUpdated;
             Vm.InputPastedFromClipboard -= OnInputPasted;
             Vm.DraftLinksImported -= OnDraftLinksImported;
+        }
+        _wasRunningByJobId.Clear();
+    }
+
+    private void BatchJobsRepeater_ElementPrepared(ItemsRepeater sender, ItemsRepeaterElementPreparedEventArgs args)
+    {
+        if (args.Element is not Border card || card.DataContext is not BatchJobViewItem item) return;
+        var id = item.Job.Id;
+        var running = item.IsRunning;
+        var hadPrev = _wasRunningByJobId.TryGetValue(id, out var wasRunning);
+        _wasRunningByJobId[id] = running;
+
+        if (hadPrev && wasRunning && !running && !item.HasRetryable && card.IsLoaded)
+        {
+            DispatcherQueue?.TryEnqueue(() =>
+            {
+                if (!card.IsLoaded || card.DataContext is not BatchJobViewItem live || !string.Equals(live.Job.Id, id, StringComparison.Ordinal) || live.IsRunning)
+                {
+                    return;
+                }
+                Motion.TriggerTopHairlineSweep(card, durationMs: 320, monochrome: true);
+                if (PanelTransitionHelper.FindDescendantByTag(card, "BatchStatusBadge") is { } badge)
+                {
+                    PanelTransitionHelper.PlayCompactMicroSpringBounce(badge, 0.84f);
+                }
+            });
         }
     }
 
@@ -77,6 +128,7 @@ public sealed partial class BatchPage : Page
     private void SyncRuleSelectorSelection()
     {
         if (BatchRuleCombo is null || Vm is null) return;
+        Vm.EnsureValidRuleSelection();
         var choices = Vm.QuickRuleChoices;
         if (choices.Count == 0) return;
 
@@ -90,7 +142,12 @@ public sealed partial class BatchPage : Page
                 break;
             }
         }
-        if (idx < 0) idx = 0;
+        if (idx < 0)
+        {
+            idx = 0;
+            Vm.SelectedRuleMode = choices[0].Mode;
+            Vm.SelectedRuleId = choices[0].RuleId;
+        }
         if (BatchRuleCombo.SelectedIndex != idx)
         {
             BatchRuleCombo.SelectedIndex = idx;
@@ -115,9 +172,25 @@ public sealed partial class BatchPage : Page
         }
     }
 
+    private bool _responsiveQueued;
     private void Page_SizeChanged(object sender, SizeChangedEventArgs e)
     {
-        var w = e.NewSize.Width;
+        if (Math.Abs(e.NewSize.Width - e.PreviousSize.Width) >= 0.5) QueueResponsiveLayout();
+    }
+
+    private void QueueResponsiveLayout()
+    {
+        if (_responsiveQueued) return;
+        _responsiveQueued = DispatcherQueue.TryEnqueue(() =>
+        {
+            _responsiveQueued = false;
+            if (IsLoaded && Visibility == Visibility.Visible && IsHitTestVisible && ActualWidth > 0)
+                ApplyResponsiveWidth(ActualWidth);
+        });
+    }
+
+    private void ApplyResponsiveWidth(double w)
+    {
         var narrow = _isNarrowLayout switch
         {
             null => w < 460,
@@ -226,8 +299,8 @@ public sealed partial class BatchPage : Page
     {
         if (sender is Button btn && btn.Tag is BatchJobViewItem item)
         {
-            Vm.CopyBatchLinksText(item);
-            SemanticIconBase.FindDescendant<SemanticCopyIcon>(btn)?.NotifyCopyResult(item.HasLinks);
+            var copied = Vm.CopyBatchLinksText(item);
+            SemanticIconBase.FindDescendant<SemanticCopyIcon>(btn)?.NotifyCopyResult(copied);
         }
     }
 
@@ -235,7 +308,63 @@ public sealed partial class BatchPage : Page
     {
         if (sender is Button btn && btn.Tag is string url)
         {
-            Vm.CopySingleRowLink(url);
+            var copied = Vm.CopySingleRowLink(url);
+            SemanticIconBase.FindDescendant<SemanticCopyIcon>(btn)?.NotifyCopyResult(copied);
         }
+    }
+
+    private void DeleteBatchBtn_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is Button btn && btn.Tag is BatchJobViewItem item)
+        {
+            _ = ExecuteDeleteWithChoreographyAsync(
+                btn,
+                beforeRemove => Vm.DeleteBatchJobWithChoreographyAsync(item, beforeRemove));
+        }
+    }
+
+    private async Task ExecuteDeleteWithChoreographyAsync(
+        Button triggerBtn,
+        Func<Func<string, Task<Action<object>?>>, Task<bool>> invokeDeleteAsync)
+    {
+        var trashIcon = triggerBtn.Content as SemanticTrashIcon;
+        var cardRoot = FindBatchCardRoot(triggerBtn);
+        trashIcon?.OpenWideForDelete();
+
+        var launched = false;
+        try
+        {
+            await invokeDeleteAsync(async _ =>
+            {
+                var capture = await LivingDeleteChoreography.PrepareAfterRealDeleteAsync(cardRoot, triggerBtn, BatchJobsRepeater);
+                if (capture is null) return null;
+                return source =>
+                {
+                    launched = true;
+                    LivingDeleteChoreography.Launch(capture, source);
+                };
+            });
+        }
+        finally
+        {
+            if (!launched)
+            {
+                trashIcon?.CloseLid();
+            }
+        }
+    }
+
+    private Border? FindBatchCardRoot(DependencyObject? origin)
+    {
+        var cur = origin;
+        while (cur is not null)
+        {
+            if (cur is Border border && ReferenceEquals(VisualTreeHelper.GetParent(border), BatchJobsRepeater))
+            {
+                return border;
+            }
+            cur = VisualTreeHelper.GetParent(cur);
+        }
+        return null;
     }
 }

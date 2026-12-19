@@ -23,6 +23,7 @@
             <Grid Grid.Column="0">
                 <TextBox
                     x:Name="MiniUrlInputBox"
+                    locui:LivingInputBehavior.Enabled="True"
                     Text="{x:Bind Vm.InputUrl, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
                     locui:Localized.PlaceholderText="粘贴视频或图文链接..."
                     TextWrapping="NoWrap"
@@ -94,11 +95,12 @@
 
             <ProgressBar
                 x:Name="MiniTaskProgressBar"
+                locui:Motion.SmoothProgress="True"
                 Height="2"
                 VerticalAlignment="Bottom"
                 Maximum="100"
                 Value="{x:Bind Vm.TrackedTaskProgress, Mode=OneWay}"
-                Visibility="{x:Bind Vm.IsTrackedTaskActive, Mode=OneWay, Converter={StaticResource BoolToVis}}" />
+                Visibility="Collapsed" />
         </Grid>
     </Grid>
 </UserControl>

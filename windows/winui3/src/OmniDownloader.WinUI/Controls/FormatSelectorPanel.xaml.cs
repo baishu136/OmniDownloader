@@ -3,12 +3,96 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Media;
+using Microsoft.UI.Xaml.Media.Animation;
 using OmniDownloader.WinUI.Core.Models;
 using OmniDownloader.WinUI.Core.Services;
 using OmniDownloader.WinUI.Helpers;
 using OmniDownloader.WinUI.Services;
 
 namespace OmniDownloader.WinUI.Controls;
+
+// Selection can precede template creation. Store it on the tile and apply it to
+// XAML properties so the first layout pass and later template changes agree.
+internal sealed partial class FormatTileButton : Button
+{
+    private readonly Border _badge;
+    private bool _selected;
+    private Border? _outline;
+    private Border? _tint;
+    private Storyboard? _fade;
+
+    internal FormatTileButton(Border badge, bool selected)
+    {
+        _badge = badge;
+        _selected = selected;
+    }
+
+    protected override void OnApplyTemplate()
+    {
+        base.OnApplyTemplate();
+        _outline = GetTemplateChild("SelectionBorder") as Border;
+        _tint = GetTemplateChild("SelectedTint") as Border;
+        ApplySelection(animate: false);
+    }
+
+    internal void SetSelected(bool selected, bool animate)
+    {
+        if (_selected == selected) return;
+        _selected = selected;
+        ApplySelection(animate && IsLoaded);
+    }
+
+    private void ApplySelection(bool animate)
+    {
+        var fade = animate ? new Storyboard() : null;
+        void Show(Border? layer, int duration)
+        {
+            if (layer is null) return;
+            var from = layer.Opacity;
+            layer.Opacity = _selected ? 1 : 0;
+            if (fade is null) return;
+            var opacity = new DoubleAnimation
+            {
+                From = from, To = _selected ? 1 : 0, Duration = TimeSpan.FromMilliseconds(duration),
+                FillBehavior = FillBehavior.Stop
+            };
+            Storyboard.SetTarget(opacity, layer);
+            Storyboard.SetTargetProperty(opacity, "Opacity");
+            fade.Children.Add(opacity);
+        }
+
+        Show(_outline, 160);
+        Show(_tint, 160);
+        Show(_badge, _selected ? 140 : 110);
+        _fade?.Stop();
+        _fade = fade;
+        fade?.Begin();
+
+        var visual = Microsoft.UI.Xaml.Hosting.ElementCompositionPreview.GetElementVisual(_badge);
+        var small = new System.Numerics.Vector3(0.72f, 0.72f, 1f);
+        if (!animate)
+        {
+            visual.StopAnimation("Scale");
+            visual.Scale = _selected ? System.Numerics.Vector3.One : small;
+            return;
+        }
+
+        visual.CenterPoint = new System.Numerics.Vector3((float)_badge.ActualWidth / 2, (float)_badge.ActualHeight / 2, 0);
+        if (_selected)
+        {
+            using var spring = visual.Compositor.CreateSpringVector3Animation();
+            spring.DampingRatio = 0.76f;
+            spring.Period = TimeSpan.FromMilliseconds(44);
+            spring.FinalValue = System.Numerics.Vector3.One;
+            spring.StopBehavior = Microsoft.UI.Composition.AnimationStopBehavior.SetToFinalValue;
+            visual.StartAnimation("Scale", spring);
+        }
+        else
+        {
+            CompositionVectorHelper.AnimateVector3(visual, "Scale", small, 110, MotionProfile.FadeOutCurve);
+        }
+    }
+}
 
 /// <summary>
 /// 原生 WinUI 3 页内格式与画质选择器：顶部右侧控制封面保存，三栏并排下拉管理模式/策略/容器，多列方格卡片展示分辨率、格式与体积
@@ -24,13 +108,20 @@ public sealed partial class FormatSelectorPanel : UserControl
     private string _downloadType = "VIDEO_WITH_AUDIO";
     private string _selectedFormatId = "best";
     private string _audioFormat = "mp3";
+    private string _selectedCollectionRuleMode = "auto";
+    private string _selectedCollectionRuleId = string.Empty;
     private bool _suppressSelectionEvents;
     private bool _isClosed;
     private CancellationTokenSource? _thumbCts;
+    private CancellationTokenSource? _probeCts;
+    private long _probeEpoch;
+    private readonly Dictionary<string, TextBlock> _tileSizeTexts = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, ProbeFormatSizeResponse> _probeCache = new(StringComparer.Ordinal);
 
     private double _currentTileWidth = 172;
     private int _currentLayoutMode = -1;
     private bool? _isCompactHeader;
+    private readonly List<(Grid Row, WrapPanel? Badges, double ResolutionWidth)> _formatHeaders = new();
 
     /// <summary>
     /// 关联的视频解析结果元数据
@@ -44,6 +135,7 @@ public sealed partial class FormatSelectorPanel : UserControl
 
     private bool _submitting;
     private bool _canSubmit = true;
+    private int _modeSwapGen;
     private bool IsPrimaryButtonEnabled { set { _canSubmit = value; PrimaryAction.IsEnabled = value && !_submitting; } }
     private string PrimaryButtonText { set => PrimaryActionLabel.Text = value; }
     private string SecondaryButtonText
@@ -128,6 +220,9 @@ public sealed partial class FormatSelectorPanel : UserControl
             _thumbCts?.Cancel();
             _thumbCts?.Dispose();
             _thumbCts = null;
+            _probeCts?.Cancel();
+            _probeCts?.Dispose();
+            _probeCts = null;
         };
 
         RenderMetadata();
@@ -136,29 +231,57 @@ public sealed partial class FormatSelectorPanel : UserControl
 
     private void OnRulesCatalogUpdated(object? sender, EventArgs e) => SyncCollectionRuleSelection();
 
+    private void CollectionRuleCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_suppressSelectionEvents) return;
+        if (CollectionRuleCombo?.SelectedItem is RuleSelectorChoice choice)
+        {
+            _selectedCollectionRuleMode = choice.Mode;
+            _selectedCollectionRuleId = choice.RuleId;
+        }
+    }
+
     private void SyncCollectionRuleSelection()
     {
         if (CollectionRuleCombo is null) return;
         var choices = _services.MainVm.RulesVm.QuickRuleChoices;
         if (choices.Count == 0) return;
-        var current = CollectionRuleCombo.SelectedItem as RuleSelectorChoice;
-        var idx = -1;
-        if (current is not null)
+
+        var mode = _selectedCollectionRuleMode;
+        var ruleId = _selectedCollectionRuleId;
+        if (!_services.MainVm.RulesVm.TryValidateAndNormalizeRuleSelection(ref mode, ref ruleId, out _))
         {
-            for (var i = 0; i < choices.Count; i++)
+            _selectedCollectionRuleMode = mode;
+            _selectedCollectionRuleId = ruleId;
+        }
+
+        var idx = -1;
+        for (var i = 0; i < choices.Count; i++)
+        {
+            if (string.Equals(choices[i].Mode, _selectedCollectionRuleMode, StringComparison.Ordinal) &&
+                string.Equals(choices[i].RuleId, _selectedCollectionRuleId, StringComparison.Ordinal))
             {
-                if (string.Equals(choices[i].Mode, current.Mode, StringComparison.Ordinal) &&
-                    string.Equals(choices[i].RuleId, current.RuleId, StringComparison.Ordinal))
-                {
-                    idx = i;
-                    break;
-                }
+                idx = i;
+                break;
             }
         }
-        if (idx < 0) idx = 0;
-        if (CollectionRuleCombo.SelectedIndex != idx)
+        if (idx < 0)
         {
-            CollectionRuleCombo.SelectedIndex = idx;
+            idx = 0;
+            _selectedCollectionRuleMode = choices[0].Mode;
+            _selectedCollectionRuleId = choices[0].RuleId;
+        }
+        _suppressSelectionEvents = true;
+        try
+        {
+            if (CollectionRuleCombo.SelectedIndex != idx)
+            {
+                CollectionRuleCombo.SelectedIndex = idx;
+            }
+        }
+        finally
+        {
+            _suppressSelectionEvents = false;
         }
     }
 
@@ -228,7 +351,7 @@ public sealed partial class FormatSelectorPanel : UserControl
         }
 
         // 3. 同步调整现有视频流方格宽度
-        var (_, tileWidth) = OmniDomainLogic.ComputeFormatGridColumnsAndTileWidth(width, VideoFormatGrid.HorizontalSpacing);
+        var (_, tileWidth) = OmniDomainLogic.ComputeFormatGridColumnsAndTileWidth(FormatGridMeasureWidth(width), VideoFormatGrid.HorizontalSpacing);
         if (Math.Abs(tileWidth - _currentTileWidth) >= 1)
         {
             _currentTileWidth = tileWidth;
@@ -239,6 +362,7 @@ public sealed partial class FormatSelectorPanel : UserControl
                     btn.Width = tileWidth;
                 }
             }
+            UpdateFormatHeaders();
         }
     }
 
@@ -247,6 +371,16 @@ public sealed partial class FormatSelectorPanel : UserControl
         Grid.SetRow(element, row);
         Grid.SetColumn(element, column);
         Grid.SetColumnSpan(element, columnSpan);
+    }
+
+    private double FormatGridMeasureWidth(double arrangedWidth)
+    {
+        // Layout rounding can make ActualWidth wider than the measure constraint
+        // (observed at 175% DPI). Otherwise Measure wraps a row which Arrange
+        // then puts back on one line, leaving an empty row above the actions.
+        var measuredWidth = VideoFormatGrid.DesiredSize.Width;
+        return measuredWidth > 0 && double.IsFinite(measuredWidth)
+            ? Math.Min(arrangedWidth, measuredWidth) : arrangedWidth;
     }
 
     private void OnLanguageChanged(object? sender, string language)
@@ -263,12 +397,14 @@ public sealed partial class FormatSelectorPanel : UserControl
     {
         if (_isClosed) return;
         var media = CurrentMedia();
-        MediaTitleText.Text = string.IsNullOrWhiteSpace(media.Title) ? _metadata.Title : media.Title;
+        var title = string.IsNullOrWhiteSpace(media.Title) ? _metadata.Title : media.Title;
         var rawSite = string.IsNullOrWhiteSpace(media.SiteName) ? _metadata.SiteName : media.SiteName;
+        MediaTitleText.Text = rawSite == "网络直链" && title == "中转视频" ? _services.Loc.T("中转视频") : title;
         SiteBadgeText.Text = _services.Loc.T(rawSite);
         GifBadge.Visibility = media.IsGif ? Visibility.Visible : Visibility.Collapsed;
 
         var author = string.IsNullOrWhiteSpace(media.Author) ? _metadata.Author : media.Author;
+        if (author is "中转直链" or "小红书作者" or "快手创作者") author = _services.Loc.T(author);
         DurationAuthorText.Text = string.Join(" · ", new[] { media.DurationText, author }.Where(s => !string.IsNullOrWhiteSpace(s)));
 
         if (rawSite == "哔哩哔哩")
@@ -296,9 +432,11 @@ public sealed partial class FormatSelectorPanel : UserControl
             RenderCollectionCheckboxes();
         }
 
+        ThumbPlaceholderIcon.Glyph = media.IsGif ? "\uEB9F" : "\uE714";
         UpdateDownloadTypeUi();
         RenderVideoFormats(media.AvailableVideoFormats);
         UpdateActionButtonsText();
+        TriggerSelectedFormatProbeIfNeeded();
 
         var thumbUrl = string.IsNullOrWhiteSpace(media.ThumbnailUrl) ? _metadata.ThumbnailUrl : media.ThumbnailUrl;
         CoverActionPanel.Visibility = string.IsNullOrWhiteSpace(thumbUrl) ? Visibility.Collapsed : Visibility.Visible;
@@ -311,24 +449,29 @@ public sealed partial class FormatSelectorPanel : UserControl
         _thumbCts?.Dispose();
         _thumbCts = null;
 
+        var imgVis = Microsoft.UI.Xaml.Hosting.ElementCompositionPreview.GetElementVisual(ThumbImage);
+        imgVis.StopAnimation("Opacity");
+        ThumbImage.Opacity = 0;
+        var phVis = Microsoft.UI.Xaml.Hosting.ElementCompositionPreview.GetElementVisual(ThumbPlaceholderIcon);
+        phVis.StopAnimation("Opacity");
+        ThumbPlaceholderIcon.Opacity = 1;
+
         if (_isClosed || string.IsNullOrWhiteSpace(thumbUrl))
         {
             ThumbImage.Source = null;
             return;
         }
 
+        ThumbImage.Source = null;
         var cts = new CancellationTokenSource();
         _thumbCts = cts;
         try
         {
             var bmp = await NativeShellHelper.LoadImageAsync(thumbUrl, decodePixelWidth: 260, ct: cts.Token);
-            if (!_isClosed && !cts.IsCancellationRequested)
+            if (!_isClosed && !cts.IsCancellationRequested && bmp is { PixelWidth: > 0, PixelHeight: > 0 })
             {
                 ThumbImage.Source = bmp;
-            if (bmp is not null)
-            {
-                NativeShellHelper.PlayFadeIn(ThumbImage, durationMs: MotionProfile.Transient);
-            }
+                NativeShellHelper.CrossfadeRevealedThumbnail(ThumbImage, ThumbPlaceholderIcon, animate: true);
             }
         }
         catch
@@ -403,10 +546,12 @@ public sealed partial class FormatSelectorPanel : UserControl
 
     private void RenderVideoFormats(IReadOnlyList<FormatOption> formats)
     {
+        _formatHeaders.Clear();
+        _tileSizeTexts.Clear();
         VideoFormatGrid.Children.Clear();
         if (ActualWidth > 0)
         {
-            (_, _currentTileWidth) = OmniDomainLogic.ComputeFormatGridColumnsAndTileWidth(ActualWidth, VideoFormatGrid.HorizontalSpacing);
+            (_, _currentTileWidth) = OmniDomainLogic.ComputeFormatGridColumnsAndTileWidth(FormatGridMeasureWidth(ActualWidth), VideoFormatGrid.HorizontalSpacing);
         }
 
         if (formats.Count == 0)
@@ -424,6 +569,12 @@ public sealed partial class FormatSelectorPanel : UserControl
             return;
         }
 
+        var duplicateResolutions = new HashSet<string>(
+            formats.GroupBy(f => f.TileResolutionText, StringComparer.Ordinal)
+                   .Where(g => g.Count() > 1)
+                   .Select(g => g.Key),
+            StringComparer.Ordinal);
+
         var selectedFmtId = formats.Any(f => f.FormatId == _selectedFormatId)
             ? _selectedFormatId
             : formats[0].FormatId;
@@ -432,22 +583,53 @@ public sealed partial class FormatSelectorPanel : UserControl
         foreach (var fmt in formats)
         {
             var isSelected = fmt.FormatId == selectedFmtId;
-            var tile = BuildFormatTile(fmt, isSelected);
+            var highlightCodec = duplicateResolutions.Contains(fmt.TileResolutionText);
+            var tile = BuildFormatTile(fmt, isSelected, highlightCodec);
             VideoFormatGrid.Children.Add(tile);
         }
+        UpdateFormatHeaders();
     }
 
-    private Button BuildFormatTile(FormatOption fmt, bool isSelected)
+    private void UpdateFormatHeaders()
+    {
+        // 顶部右侧预留固定 18x18 选中对勾区，切换选中态时卡片高度与内部文字零位移
+        double height = 18;
+        foreach (var header in _formatHeaders)
+        {
+            if (header.Badges is not { } badges) continue;
+            var width = Math.Max(48, _currentTileWidth - 46 - header.ResolutionWidth - header.Row.ColumnSpacing * 2);
+            badges.MaxWidth = width;
+            badges.Measure(new Windows.Foundation.Size(width, double.PositiveInfinity));
+            height = Math.Max(height, badges.DesiredSize.Height);
+        }
+        foreach (var header in _formatHeaders) header.Row.MinHeight = Math.Ceiling(height);
+    }
+
+    private string FormatLocalizedTileSizeText(FormatOption fmt)
+    {
+        if (fmt.SizeBytes is > 0)
+        {
+            var (isApprox, body) = FormatOption.FormatByteSizeParts(fmt.SizeBytes, fmt.SizeSource);
+            return isApprox ? _services.Loc.T("约 %s", body) : body;
+        }
+        return _services.Loc.T(fmt.TileSizeText);
+    }
+
+    private Button BuildFormatTile(FormatOption fmt, bool isSelected, bool highlightCodec)
     {
         var secondaryStyle = Resources["TileSecondaryTextStyle"] as Style;
         var tagBorderStyle = Application.Current.Resources["OmniTagBorderStyle"] as Style;
         var goldBadgeBorderStyle = Resources["MetallicGoldBadgeBorderStyle"] as Style;
         var goldBadgeTextStyle = Resources["MetallicGoldBadgeTextStyle"] as Style;
+        var checkBadgeStyle = Resources["TileCheckBadgeStyle"] as Style;
+        var codecBorderStyle = Resources["CodecPillBorderStyle"] as Style;
+        var codecTextStyle = Resources["CodecPillTextStyle"] as Style;
 
-        // 顶行：左侧分辨率主标题 + 框内右上角金属金高亮规格标签 (<4K> / <8K> / <HDR> / <Hi-Res>...)
-        var topRow = new Grid { ColumnSpacing = 6 };
+        // 顶行：左侧分辨率 + 规格标签 + 固定占位右上角高对比中性对勾标记
+        var topRow = new Grid { ColumnSpacing = 4 };
         topRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         topRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        topRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(18) });
 
         var resText = new TextBlock
         {
@@ -457,17 +639,22 @@ public sealed partial class FormatSelectorPanel : UserControl
         };
         Grid.SetColumn(resText, 0);
         topRow.Children.Add(resText);
+        resText.Measure(new Windows.Foundation.Size(double.PositiveInfinity, double.PositiveInfinity));
+        var resolutionWidth = Math.Ceiling(resText.DesiredSize.Width);
+        resText.MinWidth = resolutionWidth;
 
         var premiumBadges = fmt.GetPremiumBadges();
+        WrapPanel? badgeFlow = null;
         if (premiumBadges.Count > 0)
         {
-            var badgeStack = new StackPanel
+            var badgeStack = new WrapPanel
             {
-                Orientation = Orientation.Horizontal,
-                Spacing = 4,
+                HorizontalSpacing = 4,
+                VerticalSpacing = 4,
                 HorizontalAlignment = HorizontalAlignment.Right,
                 VerticalAlignment = VerticalAlignment.Top
             };
+            badgeFlow = badgeStack;
             foreach (var badgeLabel in premiumBadges)
             {
                 var specBadge = new Border
@@ -507,50 +694,83 @@ public sealed partial class FormatSelectorPanel : UserControl
             }
         }
 
-        // 中行：格式与编码（右上角已展示 HDR / 超高帧率徽章时自动去重）
+        var checkBadge = new Border
+        {
+            Tag = "SelectionCheckBadge",
+            Style = checkBadgeStyle,
+            IsHitTestVisible = false,
+            Opacity = isSelected ? 1 : 0,
+            Child = new FontIcon
+            {
+                Style = Resources["TileCheckIconStyle"] as Style
+            }
+        };
+        Grid.SetColumn(checkBadge, 2);
+        topRow.Children.Add(checkBadge);
+
+        _formatHeaders.Add((topRow, badgeFlow, resolutionWidth));
+
+        // 中行：格式 + 高可见度编码徽章（同分辨率多编码如 1080p AV1/HEVC/AVC 时显著区分）
+        var codecTag = fmt.DisplayCodecBadgeTag;
+        var hasCodecPill = !string.IsNullOrEmpty(codecTag);
+        var formatRow = new WrapPanel
+        {
+            HorizontalSpacing = 5,
+            VerticalSpacing = 2,
+            VerticalAlignment = VerticalAlignment.Center
+        };
         var formatText = new TextBlock
         {
-            Text = _services.Loc.T(fmt.TileCompactFormatText),
-            Style = secondaryStyle
-        };
-
-        // 底行：左侧预估体积或码率 + 右侧选中勾标（避免与右上角金属标签争抢空间）
-        var bottomRow = new Grid { ColumnSpacing = 6 };
-        bottomRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        bottomRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-
-        var sizeText = new TextBlock
-        {
-            Text = _services.Loc.T(fmt.TileSizeText),
+            Text = _services.Loc.T(fmt.BuildCompactFormatText(includeCodec: !hasCodecPill)),
             Style = secondaryStyle,
             VerticalAlignment = VerticalAlignment.Center
         };
-        Grid.SetColumn(sizeText, 0);
-        bottomRow.Children.Add(sizeText);
+        formatRow.Children.Add(formatText);
 
-        var checkIcon = new FontIcon
+        if (hasCodecPill)
         {
-            Style = Resources["TileCheckIconStyle"] as Style,
-            Visibility = isSelected ? Visibility.Visible : Visibility.Collapsed
+            var codecBadge = new Border
+            {
+                Style = highlightCodec ? codecBorderStyle : tagBorderStyle,
+                Child = new TextBlock
+                {
+                    Text = codecTag,
+                    Style = highlightCodec ? codecTextStyle : secondaryStyle
+                }
+            };
+            if (!highlightCodec)
+            {
+                codecBadge.Padding = new Thickness(5, 0, 5, 1);
+                codecBadge.VerticalAlignment = VerticalAlignment.Center;
+                if (codecBadge.Child is TextBlock tb) tb.FontSize = 11;
+            }
+            formatRow.Children.Add(codecBadge);
+        }
+
+        // 底行：结构化大小或码率（移除「自动体积」，按真实字节显示精确 / 约... / 未知）
+        var sizeText = new TextBlock
+        {
+            Text = FormatLocalizedTileSizeText(fmt),
+            Style = secondaryStyle,
+            VerticalAlignment = VerticalAlignment.Center
         };
-        Grid.SetColumn(checkIcon, 1);
-        bottomRow.Children.Add(checkIcon);
+        _tileSizeTexts[fmt.FormatId] = sizeText;
 
         var stack = new StackPanel { Spacing = 3 };
         stack.Children.Add(topRow);
-        stack.Children.Add(formatText);
-        stack.Children.Add(bottomRow);
+        stack.Children.Add(formatRow);
+        stack.Children.Add(sizeText);
 
-        // 统一使用简洁中性卡片样式，仅通过边框强调选中状态，不再整卡染金
-        var styleKey = isSelected ? "FormatTileSelectedStyle" : "FormatTileNormalStyle";
-        var button = new Button
+        var button = new FormatTileButton(checkBadge, isSelected)
         {
             Tag = fmt.FormatId,
             Width = _currentTileWidth,
-            Style = Resources[styleKey] as Style,
+            Style = Resources["FormatTileStyle"] as Style,
             Content = stack
         };
-        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(button, fmt.DisplaySummary);
+        var extraSpecs = premiumBadges.Where(label => !fmt.DisplaySummary.Contains(label, StringComparison.OrdinalIgnoreCase)).ToArray();
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(button,
+            extraSpecs.Length == 0 ? fmt.DisplaySummary : fmt.DisplaySummary + " · " + string.Join(" · ", extraSpecs));
         button.Click += FormatTile_Click;
 
         return button;
@@ -563,27 +783,16 @@ public sealed partial class FormatSelectorPanel : UserControl
 
         UpdateFormatTileSelectionVisuals();
         UpdateActionButtonsText();
+        TriggerSelectedFormatProbeIfNeeded();
     }
 
     private void UpdateFormatTileSelectionVisuals()
     {
-        var normalStyle = Resources["FormatTileNormalStyle"] as Style;
-        var selectedStyle = Resources["FormatTileSelectedStyle"] as Style;
-
+        var animate = IsLoaded && Motion.Enabled && Motion.QualityLevel != MotionQualityLevel.Off;
         foreach (var child in VideoFormatGrid.Children)
         {
-            if (child is not Button btn || btn.Tag is not string fid) continue;
-            var selected = fid == _selectedFormatId;
-            btn.Style = selected ? selectedStyle : normalStyle;
-            if (btn.Content is StackPanel sp && sp.Children.LastOrDefault() is Grid bottomRow)
-            {
-                var check = bottomRow.Children.OfType<FontIcon>().FirstOrDefault();
-                if (check is not null)
-                {
-                    if (IsLoaded) Motion.SetVisible(check, selected, MotionProfile.Micro);
-                    else Motion.SetImmediateVisibility(check, selected);
-                }
-            }
+            if (child is FormatTileButton tile)
+                tile.SetSelected(Equals(tile.Tag, _selectedFormatId), animate);
         }
     }
 
@@ -591,11 +800,14 @@ public sealed partial class FormatSelectorPanel : UserControl
     {
         var showVideo = _downloadType is "VIDEO_WITH_AUDIO" or "VIDEO_ONLY";
         ContainerCombo.Visibility = showVideo ? Visibility.Visible : Visibility.Collapsed;
-        VideoOptionsPanel.Visibility = showVideo ? Visibility.Visible : Visibility.Collapsed;
-        AudioOptionsPanel.Visibility = _downloadType == "AUDIO_ONLY" ? Visibility.Visible : Visibility.Collapsed;
-        GifHintBar.Visibility = _downloadType == "GIF" ? Visibility.Visible : Visibility.Collapsed;
+        // Visibility and the motion target's semantic destination must agree.
+        // A direct Visibility write leaves an old arrival target marked visible;
+        // its completion or cached-page Unloaded cleanup can reopen the old type.
+        Motion.SetImmediateVisibility(VideoOptionsPanel, showVideo);
+        Motion.SetImmediateVisibility(AudioOptionsPanel, _downloadType == "AUDIO_ONLY");
+        Motion.SetImmediateVisibility(GifHintBar, _downloadType == "GIF");
         var activePanel = showVideo ? (UIElement)VideoOptionsPanel : (_downloadType == "AUDIO_ONLY" ? AudioOptionsPanel : GifHintBar);
-        NativeShellHelper.PlayFadeIn(activePanel, durationMs: MotionProfile.Panel, fromOffsetY: MotionProfile.EntryDistance);
+        if (IsLoaded) Motion.Arrive(activePanel, MotionProfile.Transient, y: 4, initialOpacity: .72f);
 
         ResolutionHintText.Text = _services.Loc.T(_downloadType == "VIDEO_ONLY"
             ? "纯画面模式：自动去除音轨导出静音视频"
@@ -609,7 +821,7 @@ public sealed partial class FormatSelectorPanel : UserControl
         var coverSuffix = SaveCoverCheck.IsChecked == true && hasCover ? _services.Loc.T(" + 封面") : string.Empty;
 
         var selectedFmt = media.AvailableVideoFormats.FirstOrDefault(f => f.FormatId == _selectedFormatId);
-        var resText = selectedFmt?.ResolutionLabel ?? _services.Loc.T("最高源画质");
+        var resText = _services.Loc.T(selectedFmt?.ResolutionLabel ?? "最高源画质");
 
         var hasMulti = _metadata.MultiMediaList.Count > 1;
         if (_isCollectionMode && hasMulti)
@@ -639,6 +851,219 @@ public sealed partial class FormatSelectorPanel : UserControl
             };
             SecondaryButtonText = hasMulti ? _services.Loc.T("切换为合集多选下载 (%d 集)", _metadata.MultiMediaList.Count) : string.Empty;
         }
+
+        UpdateEstimatedTotalSizeDisplay(media, selectedFmt, hasCover);
+    }
+
+    private void UpdateEstimatedTotalSizeDisplay(VideoMetadata media, FormatOption? selectedFmt, bool hasCover)
+    {
+        var selectedList = _selectedEpisodes.OrderBy(i => i).ToList();
+        var estimate = OmniDomainLogic.ComputeSelectedDownloadSize(
+            media,
+            _metadata,
+            _downloadType,
+            selectedFmt,
+            _audioFormat,
+            _isCollectionMode,
+            selectedList);
+
+        if (estimate.Source == "empty")
+        {
+            EstimatedTotalSizeBadge.Visibility = Visibility.Collapsed;
+            return;
+        }
+
+        var coverTag = SaveCoverCheck.IsChecked == true && hasCover ? _services.Loc.T(" + 封面") : string.Empty;
+        string summary;
+        if (estimate.TotalBytes is > 0)
+        {
+            var (isApprox, body) = FormatOption.FormatByteSizeParts(estimate.TotalBytes, estimate.Source);
+            var sizeStr = isApprox ? _services.Loc.T("约 %s", body) : body;
+            if (estimate.TotalCount > 1)
+            {
+                if (estimate.HasPendingAudio && estimate.KnownCount == 0)
+                {
+                    sizeStr = _services.Loc.T("视频约 %s（共 %d 集，音频待定）", body, estimate.TotalCount);
+                }
+                else if (estimate.HasPendingAudio)
+                {
+                    sizeStr = _services.Loc.T("约 %s（%d/%d 集完整，%d 集音频待定）", body, estimate.KnownCount, estimate.TotalCount, estimate.PartialAudioPendingCount);
+                }
+                else if (estimate.KnownCount < estimate.TotalCount)
+                {
+                    sizeStr = _services.Loc.T("约 %s（%d/%d 集已知）", body, estimate.KnownCount, estimate.TotalCount);
+                }
+            }
+            else if (estimate.HasPendingAudio)
+            {
+                sizeStr = _services.Loc.T("视频约 %s，音频待定", body);
+            }
+            summary = _services.Loc.T("预计总大小：%s", sizeStr + coverTag);
+        }
+        else
+        {
+            summary = _services.Loc.T("预计总大小：未知") + coverTag;
+        }
+
+        EstimatedTotalSizeText.Text = summary;
+        EstimatedTotalSizeBadge.Visibility = Visibility.Visible;
+    }
+
+    private void TriggerSelectedFormatProbeIfNeeded()
+    {
+        var probeEpoch = Interlocked.Increment(ref _probeEpoch);
+        _probeCts?.Cancel();
+        _probeCts?.Dispose();
+        _probeCts = null;
+
+        if (_isClosed) return;
+        if (!string.IsNullOrEmpty(Environment.GetEnvironmentVariable("OMNI_NO_BACKEND"))) return;
+
+        var media = CurrentMedia();
+        var selectedFmt = media.AvailableVideoFormats.FirstOrDefault(f => f.FormatId == _selectedFormatId);
+        FormatOption? probeAudioOption = null;
+        string probeFmtId;
+
+        if (_downloadType is "VIDEO_WITH_AUDIO" or "VIDEO_ONLY")
+        {
+            if (selectedFmt is null) return;
+            var needVideoProbe = !string.Equals(selectedFmt.SizeSource, "exact", StringComparison.OrdinalIgnoreCase);
+            var isVideoOnlyTrack = selectedFmt.IsVideoOnly || string.Equals(selectedFmt.ACodec, "none", StringComparison.OrdinalIgnoreCase);
+            var needAudioProbe = _downloadType == "VIDEO_WITH_AUDIO"
+                && isVideoOnlyTrack
+                && !string.Equals(selectedFmt.AudioSizeSource, "exact", StringComparison.OrdinalIgnoreCase);
+            if (!needVideoProbe && !needAudioProbe) return;
+            probeFmtId = selectedFmt.FormatId;
+        }
+        else if (_downloadType == "AUDIO_ONLY")
+        {
+            var extTarget = (_audioFormat ?? "mp3").Trim().ToLowerInvariant();
+            probeAudioOption = media.AvailableAudioFormats.FirstOrDefault(a =>
+                (string.Equals(a.Ext, extTarget, StringComparison.OrdinalIgnoreCase)
+                 || (extTarget == "m4a" && string.Equals(a.Ext, "aac", StringComparison.OrdinalIgnoreCase))
+                 || (extTarget == "opus" && string.Equals(a.Ext, "webm", StringComparison.OrdinalIgnoreCase)))
+                && !string.Equals(a.SizeSource, "exact", StringComparison.OrdinalIgnoreCase));
+            if (probeAudioOption is null) return;
+            probeFmtId = probeAudioOption.FormatId;
+        }
+        else
+        {
+            return;
+        }
+
+        var targetUrl = string.IsNullOrWhiteSpace(media.Url) ? _metadata.Url : media.Url;
+        if (!Uri.TryCreate(targetUrl, UriKind.Absolute, out var uri) || uri.Host.Equals("example.test", StringComparison.OrdinalIgnoreCase))
+        {
+            return;
+        }
+
+        var partIdx = _selectedPartIndex;
+        var dlType = _downloadType;
+        var audioFmt = _audioFormat ?? "mp3";
+        var cacheKey = $"{targetUrl}||{partIdx}||{probeFmtId}||{dlType}||{audioFmt}";
+        if (_probeCache.TryGetValue(cacheKey, out var cached))
+        {
+            ApplyProbedFormatSize(selectedFmt, probeAudioOption, cached);
+            return;
+        }
+
+        var cts = new CancellationTokenSource();
+        _probeCts = cts;
+        var expectedVideoFmtId = _selectedFormatId;
+        var durationMs = media.ExpectedDurationMs > 0 ? media.ExpectedDurationMs : _metadata.ExpectedDurationMs;
+
+        _ = ProbeSelectedFormatCoreAsync(
+            targetUrl,
+            media,
+            selectedFmt,
+            probeAudioOption,
+            probeFmtId,
+            expectedVideoFmtId,
+            partIdx,
+            dlType,
+            audioFmt,
+            durationMs,
+            cacheKey,
+            probeEpoch,
+            cts);
+    }
+
+    private async Task ProbeSelectedFormatCoreAsync(
+        string targetUrl,
+        VideoMetadata expectedMedia,
+        FormatOption? videoFmt,
+        FormatOption? audioFmtOption,
+        string probeFmtId,
+        string expectedVideoFmtId,
+        int expectedPartIndex,
+        string expectedDownloadType,
+        string expectedAudioFormat,
+        long durationMs,
+        string cacheKey,
+        long expectedProbeEpoch,
+        CancellationTokenSource cts)
+    {
+        try
+        {
+            // 快速切选格式/分P时防抖 80ms，取消途中被超越的请求，仅探测最终停留选项
+            await Task.Delay(80, cts.Token);
+            if (_isClosed || cts.IsCancellationRequested || Volatile.Read(ref _probeEpoch) != expectedProbeEpoch) return;
+
+            var resp = await _services.ApiClient.ProbeFormatSizeAsync(
+                targetUrl, probeFmtId, expectedDownloadType, expectedAudioFormat, durationMs, cts.Token);
+            if (_isClosed || cts.IsCancellationRequested) return;
+
+            _probeCache[cacheKey] = resp;
+
+            if (Volatile.Read(ref _probeEpoch) != expectedProbeEpoch ||
+                _selectedPartIndex != expectedPartIndex ||
+                !ReferenceEquals(CurrentMedia(), expectedMedia) ||
+                !string.Equals(_downloadType, expectedDownloadType, StringComparison.Ordinal) ||
+                !string.Equals(_audioFormat, expectedAudioFormat, StringComparison.Ordinal) ||
+                (expectedDownloadType != "AUDIO_ONLY" && !string.Equals(_selectedFormatId, expectedVideoFmtId, StringComparison.Ordinal)))
+            {
+                return;
+            }
+            ApplyProbedFormatSize(videoFmt, audioFmtOption, resp);
+        }
+        catch
+        {
+        }
+    }
+
+    private void ApplyProbedFormatSize(FormatOption? videoFmt, FormatOption? audioFmtOption, ProbeFormatSizeResponse resp)
+    {
+        if (audioFmtOption is not null)
+        {
+            if (resp.SizeBytes is > 0 && string.Equals(resp.SizeSource, "exact", StringComparison.OrdinalIgnoreCase))
+            {
+                audioFmtOption.SizeBytes = resp.SizeBytes;
+                audioFmtOption.SizeSource = resp.SizeSource;
+            }
+            UpdateActionButtonsText();
+            return;
+        }
+
+        if (videoFmt is not null)
+        {
+            if (resp.SizeBytes is > 0 &&
+                (string.Equals(resp.SizeSource, "exact", StringComparison.OrdinalIgnoreCase) || videoFmt.SizeBytes is not > 0))
+            {
+                videoFmt.SizeBytes = resp.SizeBytes;
+                videoFmt.SizeSource = resp.SizeSource;
+            }
+            if (resp.AudioSizeBytes is > 0 &&
+                (string.Equals(resp.AudioSizeSource, "exact", StringComparison.OrdinalIgnoreCase) || videoFmt.AudioSizeBytes is not > 0))
+            {
+                videoFmt.AudioSizeBytes = resp.AudioSizeBytes;
+                videoFmt.AudioSizeSource = resp.AudioSizeSource;
+            }
+            if (_tileSizeTexts.TryGetValue(videoFmt.FormatId, out var tb))
+            {
+                tb.Text = FormatLocalizedTileSizeText(videoFmt);
+            }
+        }
+        UpdateActionButtonsText();
     }
 
     private QualitySelection BuildPolicy(bool isBatchCollection)
@@ -662,15 +1087,18 @@ public sealed partial class FormatSelectorPanel : UserControl
                 : _selectedEpisodes.OrderBy(i => i).ToList();
 
             var policy = BuildPolicy(isBatchCollection: true);
+            var selectedFmt = media.AvailableVideoFormats.FirstOrDefault(f => f.FormatId == _selectedFormatId);
             foreach (var index in indices)
             {
                 var ep = multi[index];
+                var matchedEpFmt = OmniDomainLogic.MatchFormatForEpisode(ep, selectedFmt);
                 tasks.Add(new CreateTaskItem
                 {
                     Url = string.IsNullOrWhiteSpace(ep.Url) ? _metadata.Url : ep.Url,
                     Title = $"{_metadata.Title} - {ep.Title}",
                     DownloadType = _downloadType,
-                    SelectedResolution = "best",
+                    SelectedResolution = matchedEpFmt?.FormatId ?? "best",
+                    SelectedVideoFormatId = matchedEpFmt?.FormatId ?? string.Empty,
                     MediaId = ep.MediaId,
                     QualitySelection = policy,
                     AudioFormat = _audioFormat,
@@ -747,16 +1175,18 @@ public sealed partial class FormatSelectorPanel : UserControl
 
     private void UpdateCollectionPanels()
     {
-        if (IsLoaded)
-        {
-            Motion.SetVisible(SinglePartsPanel, !_isCollectionMode, MotionProfile.Panel, 4);
-            Motion.SetVisible(CollectionChecklistPanel, _isCollectionMode, MotionProfile.Panel, 4);
-        }
-        else
-        {
-            Motion.SetImmediateVisibility(SinglePartsPanel, !_isCollectionMode);
-            Motion.SetImmediateVisibility(CollectionChecklistPanel, _isCollectionMode);
-        }
+        var incoming = _isCollectionMode ? (FrameworkElement)CollectionChecklistPanel : SinglePartsPanel;
+        var gen = ++_modeSwapGen;
+        PanelTransitionHelper.SwapViewsDirectional(
+            gen,
+            () => _modeSwapGen,
+            incoming,
+            new FrameworkElement[] { SinglePartsPanel, CollectionChecklistPanel },
+            forward: _isCollectionMode,
+            shiftX: 12f,
+            outMs: 130,
+            inMs: 220,
+            immediate: !IsLoaded);
     }
 
     private void SelectAllEpisodes_Click(object sender, RoutedEventArgs e)
@@ -787,11 +1217,19 @@ public sealed partial class FormatSelectorPanel : UserControl
     {
         if (_submitting) return;
         var choice = CollectionRuleCombo.SelectedItem as RuleSelectorChoice;
-        var ruleMode = choice?.Mode ?? "auto";
-        var ruleId = choice?.RuleId ?? string.Empty;
+        var ruleMode = choice?.Mode ?? _selectedCollectionRuleMode ?? "auto";
+        var ruleId = choice?.RuleId ?? _selectedCollectionRuleId ?? string.Empty;
         if (ruleMode == "bypass")
         {
-            _services.MainVm.Notify("当前已选择“不使用规则”，请手动勾选分集后下载", InfoBarSeverity.Informational);
+            _services.MainVm.Notify(_services.Loc.T("当前已选择“不使用规则”，请手动勾选分集后下载"), InfoBarSeverity.Informational);
+            return;
+        }
+        if (!_services.MainVm.RulesVm.TryValidateAndNormalizeRuleSelection(ref ruleMode, ref ruleId, out var ruleErr))
+        {
+            _selectedCollectionRuleMode = ruleMode;
+            _selectedCollectionRuleId = ruleId;
+            SyncCollectionRuleSelection();
+            _services.MainVm.Notify(ruleErr ?? _services.Loc.T("所选下载规则已失效，已切回「自动匹配已启用规则」"), InfoBarSeverity.Warning);
             return;
         }
 
@@ -806,7 +1244,7 @@ public sealed partial class FormatSelectorPanel : UserControl
                 clientSource: "winui_collection");
             if (!resp.Matched || resp.Results.Count == 0)
             {
-                _services.MainVm.Notify("当前合集未匹配到启用规则，可手动勾选分集或先在「下载规则」配置规则", InfoBarSeverity.Informational);
+                _services.MainVm.Notify(_services.Loc.T("当前合集未匹配到启用规则，可手动勾选分集或先在「下载规则」配置规则"), InfoBarSeverity.Informational);
                 return;
             }
             var item = resp.Results[0];
@@ -817,12 +1255,12 @@ public sealed partial class FormatSelectorPanel : UserControl
             }
             if (item.Status == "queued")
             {
-                _services.MainVm.Notify("已按合集规则「%s」筛选入队 %d 个任务", InfoBarSeverity.Success, item.RuleName, item.PlannedCount);
+                _services.MainVm.Notify(_services.Loc.T("已按合集规则「%s」筛选入队 %d 个任务", item.RuleName, item.PlannedCount), InfoBarSeverity.Success);
                 await _services.MainVm.RefreshTasksAsync();
                 _services.MainVm.NavigateTo("tasks");
                 return;
             }
-            _services.MainVm.Notify("规则「%s」状态：%s", InfoBarSeverity.Informational, item.RuleName, item.Status);
+            _services.MainVm.Notify(_services.Loc.T("规则「%s」状态：%s", item.RuleName, item.Status), InfoBarSeverity.Informational);
         }
         catch (Exception ex)
         {
@@ -864,6 +1302,7 @@ public sealed partial class FormatSelectorPanel : UserControl
             _downloadType = type;
             UpdateDownloadTypeUi();
             UpdateActionButtonsText();
+            TriggerSelectedFormatProbeIfNeeded();
         }
     }
 
@@ -873,6 +1312,7 @@ public sealed partial class FormatSelectorPanel : UserControl
         {
             _audioFormat = af;
             UpdateActionButtonsText();
+            TriggerSelectedFormatProbeIfNeeded();
         }
     }
 }

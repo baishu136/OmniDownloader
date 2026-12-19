@@ -24,7 +24,7 @@
                 <RowDefinition Height="Auto" />
                 <RowDefinition Height="*" />
             </Grid.RowDefinitions>
-        <!-- 自定义扩展标题栏：左侧品牌标识，右侧集成主题切换/窗口置顶/小窗模式快捷控制 -->
+        <!-- 自定义扩展标题栏：左侧品牌标识，右侧集成主题切换/窗口置顶快捷控制 -->
         <Grid x:Name="AppTitleBar" Grid.Row="0" Height="{StaticResource OmniTitleBarHeight}" Background="Transparent">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="*" />
@@ -42,7 +42,7 @@
                 <TextBlock x:Name="TitleAppNameText" Grid.Column="1" Text="OmniDownloader" FontSize="12" FontWeight="Medium" TextWrapping="NoWrap" MaxLines="1" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
             </Grid>
 
-            <!-- 标题栏右侧快捷控制（主题切换 → 窗口置顶 → 小窗模式）：无分组背景，零外部间距，分隔线零布局宽度 -->
+            <!-- 标题栏右侧快捷控制（主题切换 → 窗口置顶）：无分组背景，零外部间距，分隔线零布局宽度 -->
             <Grid Grid.Column="1" VerticalAlignment="Top">
                 <StackPanel
                     x:Name="TitleQuickActionsPanel"
@@ -66,7 +66,7 @@
                         <FontIcon x:Name="TitlePinIcon" Glyph="&#xE718;" FontFamily="{ThemeResource SymbolThemeFontFamily}" FontSize="{StaticResource OmniTitleBarIconSize}" />
                     </ToggleButton>
                     <ToggleButton
-                        x:Name="TitleMiniModeBtn"
+                        x:Name="TitleMiniModeBtn" Visibility="Collapsed" IsTabStop="False"
                         Style="{StaticResource OmniTitleBarPinButtonStyle}"
                         locui:Localized.ToolTip="进入小窗模式"
                         Click="TitleMiniModeBtn_Click">
@@ -121,7 +121,8 @@
         </Grid>
 
         <!-- Windows 11 原生侧边导航架构 + 统一平滑选中指示滑块（覆盖 FooterMenuItems 与 MenuItems） -->
-        <Grid x:Name="MainNavigationHost" Grid.Row="1">
+        <Grid x:Name="ShellPages" Grid.Row="1">
+        <Grid x:Name="MainNavigationHost">
             <NavigationView
                 x:Name="MainNavView"
                 Background="Transparent"
@@ -132,6 +133,8 @@
                 CompactModeThresholdWidth="680"
                 ExpandedModeThresholdWidth="940"
                 DisplayModeChanged="MainNavView_DisplayModeChanged"
+                SizeChanged="MainNavView_SizeChanged"
+                ItemInvoked="MainNavView_ItemInvoked"
                 SelectionChanged="MainNavView_SelectionChanged"
                 PaneOpening="MainNavView_PaneOpening"
                 PaneOpened="MainNavView_PaneStateChanged"
@@ -206,8 +209,8 @@
                         </NavigationViewItem.Icon>
                         <NavigationViewItem.InfoBadge>
                             <InfoBadge
-                                Value="{x:Bind Vm.ActiveTasksCount, Mode=OneWay}"
-                                Visibility="{x:Bind Vm.ActiveTasksBadgeVisibility, Mode=OneWay}" />
+                                locui:Motion.BadgeMotion="True"
+                                Value="{x:Bind Vm.ActiveTasksCount, Mode=OneWay}" />
                         </NavigationViewItem.InfoBadge>
                     </NavigationViewItem>
                     <NavigationViewItem x:Name="NavRules" Content="{x:Bind Vm.Loc.NavRules, Mode=OneWay}" Tag="rules" locui:Motion.NavHoverSpread="True">
@@ -216,8 +219,8 @@
                         </NavigationViewItem.Icon>
                         <NavigationViewItem.InfoBadge>
                             <InfoBadge
-                                Value="{x:Bind Vm.RulesVm.PendingConfirmCount, Mode=OneWay}"
-                                Visibility="{x:Bind Vm.RulesVm.PendingConfirmBadgeVisibility, Mode=OneWay}" />
+                                locui:Motion.BadgeMotion="True"
+                                Value="{x:Bind Vm.RulesVm.PendingConfirmCount, Mode=OneWay}" />
                         </NavigationViewItem.InfoBadge>
                     </NavigationViewItem>
                 </NavigationView.MenuItems>
@@ -228,7 +231,7 @@
                             <FontIcon Glyph="&#xE897;" />
                         </NavigationViewItem.Icon>
                     </NavigationViewItem>
-                    <NavigationViewItem x:Name="NavSettings" Content="{x:Bind Vm.Loc.NavSettings, Mode=OneWay}" Tag="settings" locui:Motion.NavHoverSpread="True">
+                    <NavigationViewItem x:Name="NavSettings" Content="{x:Bind Vm.Loc.NavSettings, Mode=OneWay}" Tag="settings" SizeChanged="NavAnchorItem_SizeChanged" locui:Motion.NavHoverSpread="True">
                         <NavigationViewItem.Icon>
                             <FontIcon Glyph="&#xE713;" />
                         </NavigationViewItem.Icon>
@@ -243,8 +246,8 @@
                         HorizontalContentAlignment="Stretch"
                         VerticalContentAlignment="Stretch"
                         Visibility="Collapsed" />
-                    <Frame x:Name="ContentFrame" />
-
+                    <Grid x:Name="PageCacheHost" />
+                    <ContentControl x:Name="MiniPlayback" HorizontalAlignment="Center" VerticalAlignment="Bottom" Margin="12" Visibility="Collapsed" />
                     <!-- Content-only adaptive edge fade; positioned at the active scroll viewport. -->
                     <Border
                         x:Name="WorkspaceTopFrostHost"
@@ -259,19 +262,6 @@
                         x:Name="ChoreographyOverlay"
                         IsHitTestVisible="False" />
 
-                    <!-- 底部自适应全局 InfoBar 通知 -->
-                    <InfoBar
-                        x:Name="GlobalNotice"
-                        locui:Motion.SuppressAutoMotion="True"
-                        HorizontalAlignment="Stretch"
-                        VerticalAlignment="Bottom"
-                        Margin="16,0,16,16"
-                        MaxWidth="540"
-                        IsOpen="False"
-                        Visibility="Collapsed"
-                        Closing="GlobalNotice_Closing"
-                        Severity="{x:Bind Vm.NoticeSeverity, Mode=OneWay}"
-                        Message="{x:Bind Vm.NoticeMessage, Mode=OneWay}" />
                 </Grid>
             </NavigationView>
 
@@ -280,21 +270,57 @@
                 <Border
                     x:Name="NavSelectionPill"
                     Width="3"
-                    Height="16"
+                    Height="19.2"
                     CornerRadius="1.5"
-                    Background="{ThemeResource AccentFillColorDefaultBrush}"
-                    RenderTransformOrigin="0.5,0.5"
-                    Opacity="0">
-                    <Border.RenderTransform>
-                        <TransformGroup>
-                            <ScaleTransform x:Name="NavPillScale" ScaleX="1" ScaleY="1" />
-                            <TranslateTransform x:Name="NavPillTranslate" X="4" Y="0" />
-                        </TransformGroup>
-                    </Border.RenderTransform>
-                </Border>
+                    Background="{ThemeResource OmniNavigationIndicatorBrush}" />
             </Canvas>
         </Grid>
 
+        <!-- 轻量列表暗色遮罩：仅于容器变形期压暗底层列表边缘对比，替代整体缩放避免落位抽搐 -->
+        <Border x:Name="MorphBackgroundScrim" Canvas.ZIndex="9"
+            Background="#000000" Visibility="Collapsed" IsHitTestVisible="False" />
+
+        <ContentControl x:Name="WorkspaceContentHost" Canvas.ZIndex="10"
+            Visibility="Collapsed" IsTabStop="False" Background="{ThemeResource ApplicationPageBackgroundThemeBrush}"
+            HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch">
+            <ContentControl.Template>
+                <ControlTemplate TargetType="ContentControl">
+                    <Grid Background="{TemplateBinding Background}">
+                        <ContentPresenter Content="{TemplateBinding Content}"
+                            HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch" />
+                        <Border x:Name="MorphHeroHost"
+                                HorizontalAlignment="Left"
+                                VerticalAlignment="Top"
+                                Visibility="Collapsed"
+                                IsHitTestVisible="False">
+                            <Image x:Name="MorphHeroImage"
+                                   Stretch="UniformToFill"
+                                   HorizontalAlignment="Stretch"
+                                   VerticalAlignment="Stretch" />
+                        </Border>
+                        <Border x:Name="MorphOutline"
+                                HorizontalAlignment="Stretch"
+                                VerticalAlignment="Stretch"
+                                Visibility="Collapsed"
+                                IsHitTestVisible="False" />
+                    </Grid>
+                </ControlTemplate>
+            </ContentControl.Template>
+        </ContentControl>
+        <!-- 底部自适应全局 InfoBar 通知 -->
+        <InfoBar Canvas.ZIndex="20"
+            x:Name="GlobalNotice"
+            locui:Motion.SuppressAutoMotion="True"
+            HorizontalAlignment="Stretch"
+            VerticalAlignment="Bottom"
+            Margin="16,0,16,16"
+            MaxWidth="540"
+            IsOpen="False"
+            Visibility="Collapsed"
+            Closing="GlobalNotice_Closing"
+            Severity="{x:Bind Vm.NoticeSeverity, Mode=OneWay}"
+            Message="{x:Bind Vm.NoticeMessage, Mode=OneWay}" />
+        </Grid>
         </Grid>
 
         <!-- Windows 10 无边框模式八方向透明尺寸拖拽手柄 -->

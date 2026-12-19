@@ -12,7 +12,7 @@ namespace OmniDownloader.WinUI.Helpers;
 /// <summary>
 /// 阶段二标杆二：独立矢量结构垃圾桶图标（第 11 节）。
 /// 包含完全分离的【桶身】、【桶盖 + 提手】结构层：
-/// - 静态外观保持克制干净，与 Fluent 1.35~1.5px 线性图标规范严格统一
+/// - 静态外观保持克制干净，与侧边栏约 1.05px 细线图标规范严格统一
 /// - 悬停时桶盖沿左侧支点向右上方斜开约 25° 并轻抬，持续悬停稳态保持，桶身静止不摇晃
 /// - 点击删除后从当前实际视觉状态无跳变接续展开至约 40°
 /// - 取消、失败或离开时沿非线性曲线自然合盖复位
@@ -269,7 +269,7 @@ public sealed class SemanticTrashIcon : SemanticIconBase
             Data = MakeGeometry(outer),
             Fill = fillBrush,
             Stroke = strokeBrush,
-            StrokeThickness = 1.35,
+            StrokeThickness = 1.05,
             StrokeStartLineCap = PenLineCap.Round,
             StrokeEndLineCap = PenLineCap.Round,
             StrokeLineJoin = PenLineJoin.Round,
@@ -280,7 +280,7 @@ public sealed class SemanticTrashIcon : SemanticIconBase
         {
             Data = MakeGeometry(fold1, fold2),
             Stroke = strokeBrush,
-            StrokeThickness = 1.15,
+            StrokeThickness = 0.90,
             StrokeStartLineCap = PenLineCap.Round,
             StrokeEndLineCap = PenLineCap.Round,
             StrokeLineJoin = PenLineJoin.Round,

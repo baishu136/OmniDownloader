@@ -6,6 +6,7 @@ from fastapi.testclient import TestClient
 import pytest
 
 import omni_server
+from core.platform_hosts import BILIBILI_SHORT_HOSTS, is_bilibili_short_host
 from engine.bilibili_extractor import BilibiliDirectExtractor
 from engine.media_errors import code
 
@@ -294,3 +295,68 @@ def test_bilibili_festival_bvid_query_routes_to_video(monkeypatch):
     res = asyncio.run(omni_server.analyze_media(omni_server.AnalyzeRequest(url='https://www.bilibili.com/festival/2026bnj?bvid=BV1o7k1z2EZf')))
     assert res['kind'] == 'video'
     assert calls == ['video']
+
+# ---------------- B 站官方短链域名（b23.tv / bili2233.cn / b22.top 等） ----------------
+
+@pytest.mark.parametrize('host', sorted(BILIBILI_SHORT_HOSTS))
+def test_every_official_bilibili_short_host_is_recognized(host):
+    from engine.media_resolver import DOMAINS
+    from engine.platforms import platform
+
+    assert platform(f'https://{host}/daBzs5g') == '哔哩哔哩'
+    assert platform(f'https://www.{host}/daBzs5g') == '哔哩哔哩'
+    assert is_bilibili_short_host(host) and is_bilibili_short_host(f'WWW.{host}')
+    assert host in DOMAINS['哔哩哔哩']
+    # 只是域名里带 b23 的第三方站点不能被当作 B 站
+    assert not is_bilibili_short_host('evilb23.tv')
+    assert platform('https://evilb23.tv/daBzs5g') == '网络视频'
+
+
+def test_bili2233_share_text_routes_to_the_bilibili_video_parser(monkeypatch):
+    resolutions, calls = [], []
+
+    async def resolve(url, proxy=''):
+        resolutions.append(url)
+        return VIDEO
+
+    async def video(req):
+        calls.append(req.url)
+        return {'url': req.url}
+
+    async def image(req):
+        raise HTTPException(400, '[NO_MEDIA] 短链应交给视频解析')
+
+    monkeypatch.setattr(omni_server.UrlSniffer, 'sanitize_and_resolve_url', resolve)
+    monkeypatch.setattr(omni_server, 'analyze_url', video)
+    monkeypatch.setattr(omni_server, 'analyze_image_post', image)
+    res = asyncio.run(omni_server.analyze_media(omni_server.AnalyzeRequest(url='【六七电影的排名刚刚已确定-哔哩哔哩】 https://bili2233.cn/daBzs5g')))
+    assert res['kind'] == 'video'
+    assert resolutions == ['https://bili2233.cn/daBzs5g']
+    assert calls == [VIDEO]
+
+
+def test_bili2233_short_link_keeps_target_when_landing_html_returns_412(monkeypatch):
+    from types import SimpleNamespace
+    from engine import platforms
+    from engine.url_sniffer import UrlSniffer
+
+    class FakeSession:
+        def get(self, url, **kwargs):
+            if 'bili2233.cn' in url:
+                return SimpleNamespace(status_code=302, url=url, headers={'Location': 'https://www.bilibili.com/zh-Hans/video/BV1o7k1z2EZf'}, close=lambda: None)
+            return SimpleNamespace(status_code=412, url=url, headers={}, close=lambda: None)
+
+    monkeypatch.setattr(platforms, 'http', lambda site: FakeSession())
+    resolved = asyncio.run(UrlSniffer.sanitize_and_resolve_url('https://bili2233.cn/daBzs5g'))
+    assert resolved == 'https://www.bilibili.com/zh-Hans/video/BV1o7k1z2EZf'
+
+
+def test_rule_pre_parse_waits_for_bilibili_short_link_redirect():
+    from core.rules.matcher import match_rule_pre_parse
+    from core.rules.schema import DownloadRule, RuleMatchConfig, RuleTrigger
+
+    rule = DownloadRule(name='bili fixture', match=RuleMatchConfig(platforms=['哔哩哔哩'], urlPatterns=['/video/']))
+    ok, reason = match_rule_pre_parse(rule, RuleTrigger.MANUAL, 'https://bili2233.cn/daBzs5g', '哔哩哔哩')
+    assert ok, reason
+    rejected, why = match_rule_pre_parse(rule, RuleTrigger.MANUAL, 'https://example.invalid/daBzs5g', '哔哩哔哩')
+    assert not rejected and 'URL 模式' in why

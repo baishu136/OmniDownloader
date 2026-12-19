@@ -242,3 +242,34 @@ def test_shutdown_endpoint_drains_before_scheduling_exit(monkeypatch):
     monkeypatch.setattr(rule_store, "flush", failed_flush)
     with pytest.raises(OSError):
         asyncio.run(omni_server.shutdown_system(None))
+
+
+def test_sse_burst_keeps_order_and_seals_packets_on_read():
+    from core.task_manager import TaskManager
+
+    async def scenario():
+        manager = object.__new__(TaskManager)
+        manager.listeners = set()
+        q = await manager.register_listener(pack_pending=True)
+
+        def put(i, status="PENDING"):
+            manager._broadcast({"type": "task_update", "task": {"id": str(i), "status": status}})
+
+        put(-1)
+        first = await q.get()
+        for i in range(1000):
+            put(i)
+        manager._broadcast({"type": "task_deleted", "taskId": "1"})
+        put(1000)
+        put(2, "COMPLETED")
+        assert len(first) == 1
+        assert q.qsize() < 40
+        events = []
+        while not q.empty():
+            packet = q.get_nowait()
+            events.extend(packet if isinstance(packet, list) else [packet])
+        assert [e["task"]["id"] for e in events[:1000]] == list(map(str, range(1000)))
+        assert events[1000]["type"] == "task_deleted"
+        assert events[1001]["task"]["id"] == "1000"
+        assert events[-1]["task"]["status"] == "COMPLETED"
+    asyncio.run(scenario())

@@ -5,6 +5,43 @@ namespace OmniDownloader.WinUI.Helpers;
 public static partial class NativeShellHelper
 {
     private static readonly HashSet<IntPtr> TransparentWindows = new();
+    // 磨砂（玻璃）期间：保留原亚克力控制器对象但挂起其背景目标，由原生玻璃通道接管。
+    private static readonly HashSet<IntPtr> SuspendedGlassWindows = new();
+
+    internal static void SetSuspendedGlassWindow(IntPtr hwnd, bool suspended)
+    {
+        if (hwnd == IntPtr.Zero) return;
+        lock (SubclassLock)
+        {
+            if (suspended) SuspendedGlassWindows.Add(hwnd);
+            else SuspendedGlassWindows.Remove(hwnd);
+        }
+    }
+
+    internal static bool IsSuspendedGlassWindow(IntPtr hwnd)
+    {
+        if (hwnd == IntPtr.Zero) return false;
+        lock (SubclassLock) return SuspendedGlassWindows.Contains(hwnd);
+    }
+
+    /// <summary>
+    /// 控制器重新接管目标后撤销挂起期间的原生玻璃通道（accent 与逐像素透明），并恢复亚克力模式的 DWM 边框扩展。
+    /// 延迟到控制器画刷提交后再执行，避免撤掉 accent 后出现无背景的中间帧。
+    /// </summary>
+    internal static void FinishSuspendedGlassResume(IntPtr hwnd)
+    {
+        if (hwnd == IntPtr.Zero) return;
+        try { SetGhostAero(hwnd, false); }
+        catch (Exception error) { Services.AppServices.WriteCrashLog("Backdrop.SuspendedGlassResume", error); }
+        try { SetTransparentComposition(hwnd, false); }
+        catch (Exception error) { Services.AppServices.WriteCrashLog("Backdrop.SuspendedGlassResume", error); }
+        try
+        {
+            var margins = new DwmMargins { Left = -1, Right = -1, Top = -1, Bottom = -1 };
+            _ = DwmExtendFrameIntoClientArea(hwnd, ref margins);
+        }
+        catch (Exception error) { Services.AppServices.WriteCrashLog("Backdrop.SuspendedGlassResume", error); }
+    }
     // These windows no longer own transparent composition. Failed native undo
     // work must not make a system-change event enable their former material.
     private static readonly HashSet<IntPtr> PendingTransparentCleanups = new();
@@ -87,7 +124,7 @@ public static partial class NativeShellHelper
         lock (SubclassLock)
         {
             transparent = TransparentWindows.Contains(hwnd) || PendingTransparentCleanups.Contains(hwnd);
-            aero = GhostAeroWindows.Contains(hwnd) || PendingGhostAeroCleanups.Contains(hwnd);
+            aero = GhostAccents.ContainsKey(hwnd) || PendingGhostAeroCleanups.Contains(hwnd);
         }
         WindowMaterialTrace.Mark(hwnd,"native-reset",$"transparent={transparent}:aero={aero}:pending={HasPendingNativeBackdropCleanup(hwnd)}");
         // Attempt both independent native undo operations even if one fails.

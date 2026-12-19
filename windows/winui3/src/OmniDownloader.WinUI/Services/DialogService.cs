@@ -26,8 +26,26 @@ public sealed class DialogService : IDisposable
     private Window? _owner;
     private DispatcherQueue? _dispatcher;
     private volatile bool _disposed;
+    private int _gateWaiters;
 
     public Window? OwnerWindow => _owner;
+
+    /// <summary>当前是否有模态弹窗正占用串行门控（防止双击设置卡片反复排队弹框）。</summary>
+    internal bool IsAnyDialogOpen => _dialogGate.CurrentCount == 0;
+
+    /// <summary>看门狗取证用：当前活跃弹窗类型与信号量等待数（不触碰 UI 线程）。</summary>
+    internal string DescribeDiagnostics()
+    {
+        var active = "none";
+        try
+        {
+            if (_activeDialog is not null && _activeDialog.TryGetTarget(out var dialog)) active = dialog.GetType().Name;
+        }
+        catch
+        {
+        }
+        return $"active={active};gateWaiters={Volatile.Read(ref _gateWaiters)};held={(_dialogGate.CurrentCount == 0 ? 1 : 0)}";
+    }
 
     public void Attach(Window owner)
     {
@@ -37,21 +55,74 @@ public sealed class DialogService : IDisposable
 
     private XamlRoot? TryGetXamlRoot() => _disposed ? null : _owner?.Content?.XamlRoot;
 
+
+    /// <summary>把当前主题的近黑色低透明度遮罩写入弹窗 / 根视觉树 / 应用资源，杜绝系统浅色白罩。</summary>
+    private static void ApplySmokeResources(ContentDialog dialog, FrameworkElement? root, bool dark)
+    {
+        try
+        {
+            var isCatalog = dialog is Controls.PlatformCatalogDialog;
+            var alpha = Core.Services.DialogSurfacePolicy.ResolveDefaultSmokeAlpha(
+                dark, GlassEnvironment.HighContrast, isLightDismissCatalog: isCatalog);
+            var smoke = new Microsoft.UI.Xaml.Media.SolidColorBrush(
+                Windows.UI.Color.FromArgb(alpha, 10, 12, 16));
+            ApplyTo(dialog.Resources, dark, smoke);
+            if (root is not null) ApplyTo(root.Resources, dark, smoke);
+            if (Application.Current?.Resources is { } appResources) ApplyTo(appResources, dark, smoke);
+        }
+        catch { }
+
+        static void ApplyTo(ResourceDictionary dictionary, bool dark, Microsoft.UI.Xaml.Media.Brush brush)
+        {
+            var themeKey = dark ? "Default" : "Light";
+            if (dictionary.ThemeDictionaries.TryGetValue(themeKey, out var themeValue) && themeValue is ResourceDictionary theme)
+            {
+                theme["ContentDialogSmokeFill"] = brush;
+                theme["SmokeFillColorDefaultBrush"] = brush;
+            }
+            dictionary["ContentDialogSmokeFill"] = brush;
+            dictionary["SmokeFillColorDefaultBrush"] = brush;
+        }
+    }
+
     private static void PrepareDialog(ContentDialog dialog, Window? owner, XamlRoot xamlRoot)
     {
         dialog.XamlRoot = xamlRoot;
-        if (owner?.Content is FrameworkElement root)
-        {
-            dialog.RequestedTheme = root.ActualTheme;
-        }
+        dialog.CornerRadius = new CornerRadius(8);
+        if (dialog.Title is string && dialog.TitleTemplate is null)
+            dialog.TitleTemplate = (DataTemplate)Application.Current.Resources["OmniDialogTitleTemplate"];
+        FrameworkElement? root = owner?.Content as FrameworkElement;
+        var dark = root?.ActualTheme == ElementTheme.Dark;
+        // 必须在 ShowAsync 之前锁定主题，避免弹窗与 SmokeLayerBackground 以浅色默认主题渲染出白罩
+        dialog.RequestedTheme = dark ? ElementTheme.Dark : ElementTheme.Light;
+        ApplySmokeResources(dialog, root, dark);
         NativeShellHelper.ConfigureDialogSurface(dialog, owner);
+
+        if (root is not null)
+        {
+            void OnOwnerThemeChanged(FrameworkElement s, object args)
+            {
+                var nextDark = s.ActualTheme == ElementTheme.Dark;
+                dialog.RequestedTheme = nextDark ? ElementTheme.Dark : ElementTheme.Light;
+                ApplySmokeResources(dialog, s, nextDark);
+            }
+            void OnDialogClosed(ContentDialog s, ContentDialogClosedEventArgs args)
+            {
+                s.Closed -= OnDialogClosed;
+                root.ActualThemeChanged -= OnOwnerThemeChanged;
+            }
+            root.ActualThemeChanged += OnOwnerThemeChanged;
+            dialog.Closed += OnDialogClosed;
+        }
     }
 
-    private async Task<ContentDialogResult> ShowSerialOnUiAsync(Func<ContentDialog> factory)
+    private async Task<ContentDialogResult> ShowSerialOnUiAsync(Func<ContentDialog> factory, [System.Runtime.CompilerServices.CallerMemberName] string caller = "")
     {
         if (_disposed || _dispatcher is null) return ContentDialogResult.None;
         var cancelToken = _disposeCts.Token;
 
+        Interlocked.Increment(ref _gateWaiters);
+        Helpers.UiHangWatchdog.Record("dialog", "wait " + caller);
         try
         {
             await _dialogGate.WaitAsync(cancelToken).ConfigureAwait(false);
@@ -60,6 +131,11 @@ public sealed class DialogService : IDisposable
         {
             return ContentDialogResult.None;
         }
+        finally
+        {
+            Interlocked.Decrement(ref _gateWaiters);
+        }
+        Helpers.UiHangWatchdog.Record("dialog", "acquired " + caller);
 
         try
         {
@@ -80,7 +156,9 @@ public sealed class DialogService : IDisposable
                     dialog = factory();
                     _activeDialog = new WeakReference<ContentDialog>(dialog);
                     PrepareDialog(dialog, _owner, xamlRoot);
+                    Helpers.UiHangWatchdog.Record("dialog", "show " + dialog.GetType().Name);
                     var res = await dialog.ShowAsync();
+                    Helpers.UiHangWatchdog.Record("dialog", "shown " + res);
                     tcs.TrySetResult(res);
                 }
                 catch
@@ -107,6 +185,7 @@ public sealed class DialogService : IDisposable
         finally
         {
             try { _dialogGate.Release(); } catch { }
+            Helpers.UiHangWatchdog.Record("dialog", "release " + caller);
         }
     }
 
@@ -117,19 +196,58 @@ public sealed class DialogService : IDisposable
         string closeText = "取消",
         bool destructive = false)
     {
-        var result = await ShowSerialOnUiAsync(() => new ContentDialog
+        var result = await ShowSerialOnUiAsync(() =>
         {
-            Title = title,
-            Content = new TextBlock
+            var dialog = new ContentDialog
             {
-                Text = message,
-                TextWrapping = TextWrapping.WrapWholeWords
-            },
-            PrimaryButtonText = OmniDownloader.WinUI.Core.Services.LocalizationService.Instance.T(primaryText),
-            CloseButtonText = OmniDownloader.WinUI.Core.Services.LocalizationService.Instance.T(closeText),
-            DefaultButton = destructive ? ContentDialogButton.Close : ContentDialogButton.Primary
+                Title = title,
+                Content = new TextBlock
+                {
+                    Text = message,
+                    TextWrapping = TextWrapping.WrapWholeWords
+                },
+                PrimaryButtonText = OmniDownloader.WinUI.Core.Services.LocalizationService.Instance.T(primaryText),
+                CloseButtonText = OmniDownloader.WinUI.Core.Services.LocalizationService.Instance.T(closeText),
+                DefaultButton = destructive ? ContentDialogButton.Close : ContentDialogButton.Primary
+            };
+            if (destructive)
+            {
+                NativeShellHelper.ApplyDestructiveDialogButtonStyle(dialog, _owner, active: true);
+            }
+            return dialog;
         });
         return result == ContentDialogResult.Primary;
+    }
+
+    public Task<ContentDialogResult> ConfirmThreeWayAsync(
+        string title,
+        string message,
+        string primaryText,
+        string secondaryText,
+        string closeText = "取消",
+        bool primaryDestructive = false)
+    {
+        return ShowSerialOnUiAsync(() =>
+        {
+            var dialog = new ContentDialog
+            {
+                Title = title,
+                Content = new TextBlock
+                {
+                    Text = message,
+                    TextWrapping = TextWrapping.WrapWholeWords
+                },
+                PrimaryButtonText = OmniDownloader.WinUI.Core.Services.LocalizationService.Instance.T(primaryText),
+                SecondaryButtonText = OmniDownloader.WinUI.Core.Services.LocalizationService.Instance.T(secondaryText),
+                CloseButtonText = OmniDownloader.WinUI.Core.Services.LocalizationService.Instance.T(closeText),
+                DefaultButton = ContentDialogButton.Close
+            };
+            if (primaryDestructive)
+            {
+                NativeShellHelper.ApplyDestructiveDialogButtonStyle(dialog, _owner, active: true);
+            }
+            return dialog;
+        });
     }
 
     public async Task ShowMessageAsync(string title, string message, string closeText = "关闭")
@@ -201,11 +319,35 @@ public sealed class DialogService : IDisposable
         }
     }
 
+    /// <summary>组件详情弹窗（设置页与商店外部复用）：走统一互斥通道与高斯模糊背景。</summary>
+    public Task<ContentDialogResult> ShowComponentDetailAsync(OmniDownloader.WinUI.Core.Models.ManagedComponentItem item) =>
+        ShowCustomDialogAsync(new Controls.ComponentDetailDialog(item));
+
+    /// <summary>统一风格的二次确认弹窗（主题、烟罩、互斥通道与普通弹窗一致）。</summary>
+    public Task<ContentDialogResult> ShowConfirmAsync(string title, string content, string primaryText, string closeText, bool destructive = false)
+    {
+        var dialog = new ContentDialog
+        {
+            Title = title,
+            Content = new TextBlock { Text = content, TextWrapping = TextWrapping.WrapWholeWords },
+            PrimaryButtonText = primaryText,
+            CloseButtonText = closeText,
+            DefaultButton = ContentDialogButton.Close
+        };
+        if (destructive && Application.Current.Resources.TryGetValue("OmniDangerButtonStyle", out var style) && style is Style danger)
+        {
+            dialog.PrimaryButtonStyle = danger;
+        }
+        return ShowCustomDialogAsync(dialog);
+    }
+
     public async Task<ContentDialogResult> ShowCustomDialogAsync(ContentDialog dialog)
     {
         if (_disposed || dialog is null) return ContentDialogResult.None;
         var cancelToken = _disposeCts.Token;
 
+        Interlocked.Increment(ref _gateWaiters);
+        Helpers.UiHangWatchdog.Record("dialog", "wait custom");
         try
         {
             await _dialogGate.WaitAsync(cancelToken).ConfigureAwait(false);
@@ -214,6 +356,11 @@ public sealed class DialogService : IDisposable
         {
             return ContentDialogResult.None;
         }
+        finally
+        {
+            Interlocked.Decrement(ref _gateWaiters);
+        }
+        Helpers.UiHangWatchdog.Record("dialog", "acquired custom");
 
         try
         {
@@ -253,6 +400,7 @@ public sealed class DialogService : IDisposable
             if (xamlRoot is null) return ContentDialogResult.None;
             PrepareDialog(dialog, _owner, xamlRoot);
             _activeDialog = new WeakReference<ContentDialog>(dialog);
+            Helpers.UiHangWatchdog.Record("dialog", "show " + dialog.GetType().Name);
             try
             {
                 return await dialog.ShowAsync();
@@ -276,6 +424,7 @@ public sealed class DialogService : IDisposable
         finally
         {
             try { _dialogGate.Release(); } catch { }
+            Helpers.UiHangWatchdog.Record("dialog", "release custom");
         }
     }
 

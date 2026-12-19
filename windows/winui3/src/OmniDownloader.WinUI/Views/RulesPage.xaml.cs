@@ -1,5 +1,9 @@
+using System.ComponentModel;
+using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Hosting;
+using OmniDownloader.WinUI.Core.Services;
 using OmniDownloader.WinUI.Helpers;
 using OmniDownloader.WinUI.Services;
 using OmniDownloader.WinUI.ViewModels;
@@ -9,7 +13,7 @@ namespace OmniDownloader.WinUI.Views;
 /// <summary>
 /// Omni Download Rules 自定义规则管理页：列表排序、可视化与 JSON 双编辑器、 dry-run 测试与审计记录
 /// </summary>
-public sealed partial class RulesPage : Page
+public sealed partial class RulesPage : Page, ICachedWorkspacePage
 {
     public RulesViewModel Vm => AppServices.Current.MainVm.RulesVm;
 
@@ -17,6 +21,10 @@ public sealed partial class RulesPage : Page
     private bool _suppressRuleToggle;
     private bool? _isNarrowLayout;
     private string? _appliedLanguage;
+    private int _sectionSwapGen;
+    private int _editorModeGen;
+    private DispatcherQueueTimer? _editorArriveTimer;
+    private readonly Dictionary<Border, (RuleListItemVm Item, PropertyChangedEventHandler Handler)> _ruleWatchers = new();
 
     public RulesPage()
     {
@@ -45,8 +53,31 @@ public sealed partial class RulesPage : Page
             Localized.RefreshTree(this);
             try { Bindings.Update(); } catch { }
         }
+        SyncEditorMode(immediate: true);
         SyncCombosFromVm();
-        _ = Vm.LoadOverviewIfStaleAsync();
+    }
+
+    public void OnCacheActivated(bool isFirstActivation)
+    {
+        if (isFirstActivation) return;
+        SyncCombosFromVm();
+    }
+
+    public void OnNavigationSettled()
+    {
+        QueueResponsiveLayout();
+        var lang = AppServices.Current.Loc.CurrentLanguage;
+        if (!string.Equals(_appliedLanguage, lang, StringComparison.Ordinal))
+        {
+            _appliedLanguage = lang;
+            Localized.RefreshTree(this);
+            SyncCombosFromVm();
+            try { Bindings.Update(); } catch { }
+        }
+        if (IsLoaded && AppServices.Current.MainVm.IsRouteCurrent(AppServices.Current.MainVm.RouteEpoch, "rules"))
+        {
+            _ = Vm.LoadOverviewIfStaleAsync();
+        }
     }
 
     private void RulesPage_Unloaded(object sender, RoutedEventArgs e)
@@ -55,6 +86,17 @@ public sealed partial class RulesPage : Page
         Vm.SaveRuleCompleted -= OnSaveRuleCompleted;
         Vm.RulesImported -= OnRulesImported;
         AppServices.Current.Loc.LanguageChanged -= Loc_LanguageChanged;
+        if (_editorArriveTimer is { } timer)
+        {
+            timer.Stop();
+            timer.Tick -= EditorArriveTimer_Tick;
+            _editorArriveTimer = null;
+        }
+        foreach (var entry in _ruleWatchers.Values)
+        {
+            entry.Item.PropertyChanged -= entry.Handler;
+        }
+        _ruleWatchers.Clear();
     }
 
     private void OnRulesImported()
@@ -83,6 +125,16 @@ public sealed partial class RulesPage : Page
 
     private void Vm_PropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
     {
+        if (e.PropertyName == nameof(RulesViewModel.IsJsonMode))
+        {
+            SyncEditorMode(immediate: !IsLoaded);
+            return;
+        }
+        if (e.PropertyName == nameof(RulesViewModel.EditRuleId))
+        {
+            RefreshActiveRuleIndicators(animate: IsLoaded);
+            return;
+        }
         if (e.PropertyName is nameof(RulesViewModel.EditUrlMatchMode)
             or nameof(RulesViewModel.EditCollectionMode)
             or nameof(RulesViewModel.EditDownloadMode)
@@ -99,9 +151,145 @@ public sealed partial class RulesPage : Page
         }
     }
 
+    private void SyncEditorMode(bool immediate)
+    {
+        if (VisualEditorPanel is null || JsonEditorPanel is null) return;
+        var incoming = Vm.IsJsonMode ? (FrameworkElement)JsonEditorPanel : VisualEditorPanel;
+        var gen = ++_editorModeGen;
+        PanelTransitionHelper.SwapViewsDirectional(
+            gen,
+            () => _editorModeGen,
+            incoming,
+            new FrameworkElement[] { VisualEditorPanel, JsonEditorPanel },
+            forward: Vm.IsJsonMode,
+            shiftX: 14f,
+            outMs: 130,
+            inMs: 220,
+            immediate: immediate);
+    }
+
+    private void RulesListRepeater_ElementPrepared(ItemsRepeater sender, ItemsRepeaterElementPreparedEventArgs args)
+    {
+        if (args.Element is not Border cardRoot || cardRoot.DataContext is not RuleListItemVm item) return;
+        DetachRuleWatcher(cardRoot);
+
+        ApplyRuleActiveIndicator(cardRoot, string.Equals(item.Id, Vm.EditRuleId, StringComparison.Ordinal) && !string.IsNullOrEmpty(Vm.EditRuleId), animate: false);
+        ApplyRuleEnabledOpacity(cardRoot, item.IsEnabled, animate: false);
+
+        PropertyChangedEventHandler handler = (_, e) =>
+        {
+            if (e.PropertyName == nameof(RuleListItemVm.IsEnabled))
+            {
+                ApplyRuleEnabledOpacity(cardRoot, item.IsEnabled, animate: cardRoot.IsLoaded);
+            }
+        };
+        item.PropertyChanged += handler;
+        _ruleWatchers[cardRoot] = (item, handler);
+    }
+
+    private void RulesListRepeater_ElementClearing(ItemsRepeater sender, ItemsRepeaterElementClearingEventArgs args)
+    {
+        if (args.Element is Border cardRoot) DetachRuleWatcher(cardRoot);
+    }
+
+    private void DetachRuleWatcher(Border cardRoot)
+    {
+        if (_ruleWatchers.Remove(cardRoot, out var entry))
+        {
+            entry.Item.PropertyChanged -= entry.Handler;
+        }
+    }
+
+    private void RefreshActiveRuleIndicators(bool animate)
+    {
+        if (RulesListRepeater is null) return;
+        for (var i = 0; i < Vm.Rules.Count; i++)
+        {
+            if (RulesListRepeater.TryGetElement(i) is not Border cardRoot || cardRoot.DataContext is not RuleListItemVm item) continue;
+            var active = string.Equals(item.Id, Vm.EditRuleId, StringComparison.Ordinal) && !string.IsNullOrEmpty(Vm.EditRuleId);
+            ApplyRuleActiveIndicator(cardRoot, active, animate);
+        }
+    }
+
+    private static void ApplyRuleActiveIndicator(Border cardRoot, bool active, bool animate)
+    {
+        if (PanelTransitionHelper.FindDescendantByTag(cardRoot, "ActiveEditBar") is not { } bar) return;
+        var visual = ElementCompositionPreview.GetElementVisual(bar);
+        var target = active ? 0.90f : 0f;
+        if (animate && Motion.Enabled)
+        {
+            CompositionVectorHelper.AnimateScalar(
+                visual,
+                "Opacity",
+                target,
+                Motion.ScaledDuration(active ? 160 : 120),
+                active ? MotionProfile.EnterCurve : MotionProfile.FadeOutCurve);
+        }
+        else
+        {
+            visual.StopAnimation("Opacity");
+            visual.Opacity = target;
+        }
+    }
+
+    private static void ApplyRuleEnabledOpacity(Border cardRoot, bool enabled, bool animate)
+    {
+        if (PanelTransitionHelper.FindDescendantByTag(cardRoot, "RuleContentHost") is not { } content) return;
+        var visual = ElementCompositionPreview.GetElementVisual(content);
+        var target = enabled ? 1.0f : 0.52f;
+        if (animate && Motion.Enabled)
+        {
+            CompositionVectorHelper.AnimateScalar(visual, "Opacity", target, Motion.ScaledDuration(180), MotionProfile.EnterCurve);
+        }
+        else
+        {
+            visual.StopAnimation("Opacity");
+            visual.Opacity = target;
+        }
+    }
+
+    private void TriggerEditorScrollArrivalPulse()
+    {
+        if (!Motion.Enabled || RuleEditorCard is null) return;
+        if (_editorArriveTimer is null)
+        {
+            _editorArriveTimer = DispatcherQueue.CreateTimer();
+            _editorArriveTimer.Interval = TimeSpan.FromMilliseconds(140);
+            _editorArriveTimer.IsRepeating = false;
+            _editorArriveTimer.Tick += EditorArriveTimer_Tick;
+        }
+        _editorArriveTimer.Stop();
+        _editorArriveTimer.Start();
+    }
+
+    private void EditorArriveTimer_Tick(DispatcherQueueTimer sender, object args)
+    {
+        sender.Stop();
+        if (IsLoaded && RuleEditorCard is not null)
+        {
+            Motion.TriggerTopHairlineSweep(RuleEditorCard, durationMs: 320, monochrome: true);
+        }
+    }
+
+    private bool _responsiveQueued;
     private void Page_SizeChanged(object sender, SizeChangedEventArgs e)
     {
-        var w = e.NewSize.Width;
+        if (Math.Abs(e.NewSize.Width - e.PreviousSize.Width) >= 0.5) QueueResponsiveLayout();
+    }
+
+    private void QueueResponsiveLayout()
+    {
+        if (_responsiveQueued) return;
+        _responsiveQueued = DispatcherQueue.TryEnqueue(() =>
+        {
+            _responsiveQueued = false;
+            if (IsLoaded && Visibility == Visibility.Visible && IsHitTestVisible && ActualWidth > 0)
+                ApplyResponsiveWidth(ActualWidth);
+        });
+    }
+
+    private void ApplyResponsiveWidth(double w)
+    {
         var narrow = _isNarrowLayout switch
         {
             null => w < 460,
@@ -162,30 +350,56 @@ public sealed partial class RulesPage : Page
 
     private string _lastSectionTag = "rules";
 
+    private static int ResolveSectionIndex(string tag) => tag switch
+    {
+        "test" => 1,
+        "logs" => 2,
+        _ => 0
+    };
+
     private void RulesSectionBar_SelectionChanged(SelectorBar sender, SelectorBarSelectionChangedEventArgs args)
     {
         var tag = (sender.SelectedItem as SelectorBarItem)?.Tag as string ?? "rules";
-        PanelRules.Visibility = tag == "rules" ? Visibility.Visible : Visibility.Collapsed;
-        PanelTest.Visibility = tag == "test" ? Visibility.Visible : Visibility.Collapsed;
-        PanelLogs.Visibility = tag == "logs" ? Visibility.Visible : Visibility.Collapsed;
+        var panelTest = PanelTest ?? (tag == "test" ? FindName("PanelTest") as StackPanel : null);
+        var panelLogs = PanelLogs ?? (tag == "logs" ? FindName("PanelLogs") as StackPanel : null);
+
         if (tag == "logs") _ = Vm.LoadOverviewIfStaleAsync();
-        if (!string.Equals(_lastSectionTag, tag, StringComparison.Ordinal))
+
+        if (Content is ScrollViewer viewer) Motion.ReleaseScrollReserve(viewer);
+        var oldIndex = ResolveSectionIndex(_lastSectionTag);
+        var newIndex = ResolveSectionIndex(tag);
+        var dir = Math.Sign(newIndex - oldIndex);
+        var immediate = !IsLoaded || dir == 0;
+        _lastSectionTag = tag;
+
+        FrameworkElement incoming = tag switch
         {
-            _lastSectionTag = tag;
-            UIElement target = tag switch
-            {
-                "test" => PanelTest,
-                "logs" => PanelLogs,
-                _ => PanelRules
-            };
-            NativeShellHelper.PlayFadeIn(target, durationMs: Core.Services.MotionProfile.Panel, fromOffsetX: Core.Services.MotionProfile.EntryDistance);
-        }
+            "test" when panelTest is not null => panelTest,
+            "logs" when panelLogs is not null => panelLogs,
+            _ => PanelRules
+        };
+        var views = new List<FrameworkElement>(3) { PanelRules };
+        if (panelTest is not null) views.Add(panelTest);
+        if (panelLogs is not null) views.Add(panelLogs);
+
+        var gen = ++_sectionSwapGen;
+        PanelTransitionHelper.SwapViewsDirectional(
+            gen,
+            () => _sectionSwapGen,
+            incoming,
+            views,
+            forward: dir >= 0,
+            shiftX: dir == 0 ? 0f : 18f,
+            outMs: 130,
+            inMs: 220,
+            immediate: immediate);
     }
 
     private void NewRuleScroll_Click(object sender, RoutedEventArgs e)
     {
         RulesSectionBar.SelectedItem = SectionRulesItem;
         RuleEditorCard.StartBringIntoView();
+        TriggerEditorScrollArrivalPulse();
     }
 
     private void ClipboardPolicyField_Changed(object sender, RoutedEventArgs e) => _ = Vm.PersistRulePolicyAsync();
@@ -205,8 +419,7 @@ public sealed partial class RulesPage : Page
         var open = AdvancedRuleFieldsToggle.IsChecked == true;
         if (AdvancedRuleFieldsPanel is not null)
         {
-            if (IsLoaded && Motion.Enabled) Motion.SetVisible(AdvancedRuleFieldsPanel, open, Core.Services.MotionProfile.Panel, 4);
-            else Motion.SetImmediateVisibility(AdvancedRuleFieldsPanel, open);
+            Motion.SetExpanded(AdvancedRuleFieldsPanel, open);
         }
         if (AdvancedRuleFieldsToggleText is not null)
         {
@@ -265,6 +478,7 @@ public sealed partial class RulesPage : Page
                 AdvancedRuleFieldsToggle.IsChecked = true;
             }
             RuleEditorCard.StartBringIntoView();
+            TriggerEditorScrollArrivalPulse();
         }
     }
 

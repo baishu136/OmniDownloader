@@ -89,8 +89,11 @@ public static class FileTransferUiHelper
         var result = NativeFileTransferService.CopyTaskFilesToClipboard(tasks, GetOwnerWindowHandle(services));
         if (!result.Success)
         {
+            var code = ResolveTransferCode(result.ErrorCode, OmniDownloader.WinUI.Core.Services.OmniErrorCode.FileNotFound);
             services.MainVm.Notify(
-                string.IsNullOrWhiteSpace(result.ErrorMessage) ? "本地文件不存在或已被移动" : result.ErrorMessage,
+                OmniDownloader.WinUI.Core.Services.OmniErrorCatalog.Format(
+                    code,
+                    string.IsNullOrWhiteSpace(result.ErrorMessage) ? "本地文件不存在或已被移动" : result.ErrorMessage),
                 InfoBarSeverity.Warning);
             return false;
         }
@@ -115,8 +118,11 @@ public static class FileTransferUiHelper
         var result = NativeFileTransferService.CopyTaskFilePathsToClipboard(tasks, GetOwnerWindowHandle(services));
         if (!result.Success)
         {
+            var code = ResolveTransferCode(result.ErrorCode, OmniDownloader.WinUI.Core.Services.OmniErrorCode.PathEmpty);
             services.MainVm.Notify(
-                string.IsNullOrWhiteSpace(result.ErrorMessage) ? "未找到有效的本地文件路径" : result.ErrorMessage,
+                OmniDownloader.WinUI.Core.Services.OmniErrorCatalog.Format(
+                    code,
+                    string.IsNullOrWhiteSpace(result.ErrorMessage) ? "未找到有效的本地文件路径" : result.ErrorMessage),
                 InfoBarSeverity.Warning);
             return false;
         }
@@ -130,6 +136,13 @@ public static class FileTransferUiHelper
             services.MainVm.Notify("已复制 %d 条文件路径到剪贴板", InfoBarSeverity.Informational, result.CopiedCount);
         }
         return true;
+    }
+
+    /// <summary>把拖拽/剪贴板子系统的旧字符串码映射为 5xxx 数字码，未知时用调用方兜底码。</summary>
+    private static int ResolveTransferCode(string? legacyCode, int fallbackCode)
+    {
+        var mapped = OmniDownloader.WinUI.Core.Services.OmniErrorCatalog.MapLegacyStringCode(legacyCode);
+        return mapped != 0 ? mapped : fallbackCode;
     }
 }
 

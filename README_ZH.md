@@ -41,6 +41,7 @@
 ## 下载与支持的操作系统
 
 - **GitHub 官方发布页**：[https://github.com/baishu136/OmniDownloader/releases/latest](https://github.com/baishu136/OmniDownloader/releases/latest)
+- **Windows x64 便携版** [OmniDownloader 1.0.0](https://github.com/baishu136/OmniDownloader/releases/tag/v1.0.0)
 - **Android 最新安装包**：[OmniDownloader\_LATEST.apk](https://github.com/baishu136/OmniDownloader/releases/latest/download/OmniDownloader_LATEST.apk)
 - **完整源码归档**：[OmniDownloader\_Source\_LATEST.zip](https://github.com/baishu136/OmniDownloader/releases/latest/download/OmniDownloader_Source_LATEST.zip)
 

@@ -24,7 +24,7 @@ public static partial class AppUpdatePlanner
     {
         var ver = Assembly.GetEntryAssembly()?.GetName().Version
             ?? Assembly.GetExecutingAssembly().GetName().Version
-            ?? new Version(1, 7, 65, 0);
+            ?? new Version(1, 0, 0, 0);
         return $"{ver.Major}.{ver.Minor}.{Math.Max(0, ver.Build)}";
     }
 
@@ -34,7 +34,10 @@ public static partial class AppUpdatePlanner
         if (string.IsNullOrWhiteSpace(raw)) return false;
         var m = SemVerRegex.Match(raw.Trim());
         if (!m.Success) return false;
-        parsed = (int.Parse(m.Groups[1].Value), int.Parse(m.Groups[2].Value), int.Parse(m.Groups[3].Value));
+        if (!int.TryParse(m.Groups[1].Value, out var major)
+            || !int.TryParse(m.Groups[2].Value, out var minor)
+            || !int.TryParse(m.Groups[3].Value, out var patch)) return false;
+        parsed = (major, minor, patch);
         return true;
     }
 
@@ -96,7 +99,7 @@ public static partial class AppUpdatePlanner
     {
         if (string.IsNullOrWhiteSpace(zipPath) || !File.Exists(zipPath))
         {
-            return (false, "更新压缩包不存在");
+            return (false, LocalizationService.Instance.T("更新压缩包不存在"));
         }
 
         using var archive = ZipFile.OpenRead(zipPath);
@@ -107,7 +110,7 @@ public static partial class AppUpdatePlanner
             var normalized = entry.FullName.Replace('\\', '/');
             if (normalized.StartsWith('/') || normalized.Contains("..", StringComparison.Ordinal))
             {
-                return (false, $"更新包包含非法路径: {entry.FullName}");
+                return (false, LocalizationService.Instance.T("更新包包含非法路径：%s", entry.FullName));
             }
             if (string.Equals(normalized, "OmniDownloader/OmniDownloader_WinUI.exe", StringComparison.OrdinalIgnoreCase))
             {
@@ -120,7 +123,7 @@ public static partial class AppUpdatePlanner
         }
         if (!hasWinUi || !hasCore)
         {
-            return (false, "更新包缺少 OmniDownloader_WinUI.exe 或 OmniDownloader_Core.exe");
+            return (false, LocalizationService.Instance.T("更新包缺少 OmniDownloader_WinUI.exe 或 OmniDownloader_Core.exe"));
         }
         return (true, string.Empty);
     }
@@ -148,7 +151,7 @@ public static partial class AppUpdatePlanner
             var destPath = Path.GetFullPath(Path.Combine(fullRoot, normalized));
             if (!destPath.StartsWith(fullRoot + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
             {
-                throw new InvalidOperationException($"越界路径: {entry.FullName}");
+                throw new InvalidOperationException(LocalizationService.Instance.T("越界路径：%s", entry.FullName));
             }
             Directory.CreateDirectory(Path.GetDirectoryName(destPath)!);
             entry.ExtractToFile(destPath, overwrite: true);
@@ -157,7 +160,7 @@ public static partial class AppUpdatePlanner
         var stagedApp = Path.Combine(fullRoot, "OmniDownloader");
         if (!CanApplyInPlaceUpdate(stagedApp))
         {
-            throw new InvalidOperationException("解压后的目录缺少核心启动文件");
+            throw new InvalidOperationException(LocalizationService.Instance.T("解压后的目录缺少核心启动文件"));
         }
         return stagedApp;
     }
@@ -212,18 +215,21 @@ try {
     }
 
     try {
-        Copy-Item -Path (Join-Path $staged '*') -Destination $target -Recurse -Force
+        Get-ChildItem -LiteralPath $staged -Force | ForEach-Object { Copy-Item -LiteralPath $_.FullName -Destination $target -Recurse -Force }
         Write-Log "Replaced $($stagedFiles.Count) files cleanly"
     } catch {
         Write-Log "Copy failed, rolling back: $_"
         if (Test-Path -LiteralPath $backup) {
-            Copy-Item -Path (Join-Path $backup '*') -Destination $target -Recurse -Force -ErrorAction SilentlyContinue
+            Get-ChildItem -LiteralPath $backup -Force | ForEach-Object { Copy-Item -LiteralPath $_.FullName -Destination $target -Recurse -Force -ErrorAction SilentlyContinue }
         }
         throw
     }
 
     Start-Process -FilePath (Join-Path $target "OmniDownloader_WinUI.exe") -WorkingDirectory $target | Out-Null
     Write-Log "Relaunched updated client successfully"
+    Get-ChildItem -LiteralPath (Split-Path -Parent $backup) -Directory -Filter 'backup-*' |
+        Sort-Object LastWriteTimeUtc -Descending | Select-Object -Skip 2 |
+        ForEach-Object { Remove-Item -LiteralPath $_.FullName -Recurse -Force -ErrorAction SilentlyContinue }
 } catch {
     Write-Log "Updater fatal error: $_"
     exit 1

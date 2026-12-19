@@ -82,8 +82,8 @@ public static class MaterialPaletteSpec
         {
             (EffectiveBackdropKind.Aero, true) => BuildAeroDark(),
             (EffectiveBackdropKind.Aero, false) => BuildAeroLight(),
-            (EffectiveBackdropKind.Acrylic, true) => BuildAcrylicDark(),
-            (EffectiveBackdropKind.Acrylic, false) => BuildAcrylicLight(),
+            (EffectiveBackdropKind.Acrylic or EffectiveBackdropKind.FrostedGlass, true) => BuildAcrylicDark(),
+            (EffectiveBackdropKind.Acrylic or EffectiveBackdropKind.FrostedGlass, false) => BuildAcrylicLight(),
             (EffectiveBackdropKind.MonochromeHalftone, true) => BuildHalftoneDark(),
             (EffectiveBackdropKind.MonochromeHalftone, false) => BuildHalftoneLight(),
             (EffectiveBackdropKind.Solid, true) => BuildSolidDark(),

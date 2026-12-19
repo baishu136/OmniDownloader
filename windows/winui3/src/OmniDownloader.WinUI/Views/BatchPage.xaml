@@ -8,7 +8,7 @@
     SizeChanged="Page_SizeChanged"
     NavigationCacheMode="Required">
 
-    <ScrollViewer VerticalScrollBarVisibility="Auto">
+    <ScrollViewer VerticalScrollBarVisibility="Auto" locui:Motion.AutoHideScrollBar="True">
         <Grid x:Name="ContentContainer" MaxWidth="960" Margin="24,18,24,24">
             <StackPanel Spacing="14">
                 <!-- 头部 -->
@@ -27,7 +27,7 @@
                 <!-- 批量文本导入卡片 -->
                 <Border Style="{StaticResource OmniCoreCardBorderStyle}">
                     <StackPanel Spacing="12">
-                        <SelectorBar x:Name="InputModeBar" SelectionChanged="InputModeBar_SelectionChanged">
+                        <SelectorBar locui:Motion.AnimatedSelectorBar="True" x:Name="InputModeBar" SelectionChanged="InputModeBar_SelectionChanged">
                             <SelectorBarItem x:Name="SmartModeItem" locui:Localized.Text="智能识别" Tag="smart" IsSelected="True" />
                             <SelectorBarItem x:Name="ManualModeItem" locui:Localized.Text="逐条输入" Tag="manual" />
                         </SelectorBar>
@@ -53,13 +53,13 @@
                         <controls:WrapPanel HorizontalSpacing="8" VerticalSpacing="8">
                             <Button Style="{StaticResource OmniSubtleTextButtonStyle}" Command="{x:Bind Vm.PasteFromClipboardCommand}">
                                 <StackPanel Orientation="Horizontal" Spacing="6">
-                                    <locui:SemanticClipboardPasteIcon IconSize="14" />
+                                    <locui:SemanticClipboardPasteIcon IconSize="16" />
                                     <TextBlock locui:Localized.Text="粘贴剪贴板" />
                                 </StackPanel>
                             </Button>
                             <Button Style="{StaticResource OmniSubtleTextButtonStyle}" Command="{x:Bind Vm.ImportTxtFileCommand}">
                                 <StackPanel Orientation="Horizontal" Spacing="6">
-                                    <locui:SemanticAttachIcon IconSize="14" />
+                                    <locui:SemanticAttachIcon IconSize="16" />
                                     <TextBlock locui:Localized.Text="导入 TXT" />
                                 </StackPanel>
                             </Button>
@@ -195,13 +195,13 @@
                             VerticalAlignment="Center"
                             Command="{x:Bind Vm.ClearBatchJobsCommand}">
                             <StackPanel Orientation="Horizontal" Spacing="6">
-                                <locui:SemanticTrashIcon IconSize="13" />
+                                <locui:SemanticTrashIcon IconSize="16" />
                                 <TextBlock locui:Localized.Text="清空解析记录" />
                             </StackPanel>
                         </Button>
                     </Grid>
 
-                    <ItemsRepeater ItemsSource="{x:Bind Vm.Jobs, Mode=OneWay}" locui:Motion.ItemsMotion="True">
+                    <ItemsRepeater x:Name="BatchJobsRepeater" ItemsSource="{x:Bind Vm.Jobs, Mode=OneWay}" locui:Motion.ItemsMotion="True" ElementPrepared="BatchJobsRepeater_ElementPrepared">
                         <ItemsRepeater.Layout>
                             <StackLayout Spacing="8" />
                         </ItemsRepeater.Layout>
@@ -214,13 +214,27 @@
                                                 <ColumnDefinition Width="*" />
                                                 <ColumnDefinition Width="Auto" />
                                                 <ColumnDefinition Width="Auto" />
+                                                <ColumnDefinition Width="Auto" />
                                             </Grid.ColumnDefinitions>
-                                            <TextBlock Grid.Column="0" Text="{x:Bind HeaderText}" Style="{StaticResource BodyStrongTextBlockStyle}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                                            <TextBlock Grid.Column="0" Text="{x:Bind HeaderText, Mode=OneWay}" Style="{StaticResource BodyStrongTextBlockStyle}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
                                             <Button
                                                 Grid.Column="1"
+                                                Style="{StaticResource OmniDangerSubtleButtonStyle}"
+                                                Width="30"
+                                                Height="28"
+                                                Padding="0"
+                                                VerticalAlignment="Center"
+                                                locui:Localized.ToolTip="删除批次记录"
+                                                locui:Localized.Name="删除批次记录"
+                                                Tag="{x:Bind}"
+                                                Click="DeleteBatchBtn_Click">
+                                                <locui:SemanticTrashIcon IconSize="15" />
+                                            </Button>
+                                            <Button
+                                                Grid.Column="2"
                                                 Style="{StaticResource OmniSubtleIconButtonStyle}"
-                                                Width="28"
-                                                Height="26"
+                                                Width="30"
+                                                Height="28"
                                                 Padding="0"
                                                 VerticalAlignment="Center"
                                                 locui:Localized.ToolTip="复制链接文本"
@@ -228,17 +242,18 @@
                                                 Visibility="{x:Bind HasLinks, Converter={StaticResource BoolToVis}}"
                                                 Tag="{x:Bind}"
                                                 Click="CopyBatchLinksBtn_Click">
-                                                <locui:SemanticCopyIcon IconSize="12" />
+                                                <locui:SemanticCopyIcon IconSize="15" />
                                             </Button>
-                                            <Border Grid.Column="2" Style="{StaticResource OmniTagBorderStyle}" VerticalAlignment="Center">
-                                                <TextBlock Text="{x:Bind StatusBadge}" Style="{StaticResource CaptionTextBlockStyle}" />
+                                            <Border Grid.Column="3" Tag="BatchStatusBadge" Style="{StaticResource OmniTagBorderStyle}" VerticalAlignment="Center">
+                                                <TextBlock Text="{x:Bind StatusBadge, Mode=OneWay}" Style="{StaticResource CaptionTextBlockStyle}" />
                                             </Border>
                                         </Grid>
 
                                         <ProgressBar
                                             Value="{x:Bind ProgressPercent}"
                                             Maximum="100"
-                                            Visibility="{x:Bind IsRunning, Converter={StaticResource BoolToVis}}" />
+                                            Visibility="Collapsed"
+                                            locui:Motion.Expanded="{x:Bind IsRunning, Mode=OneWay}" />
 
                                         <controls:WrapPanel HorizontalSpacing="10" VerticalSpacing="6" VerticalAlignment="Center">
                                             <HyperlinkButton
@@ -266,7 +281,7 @@
                                             Style="{StaticResource OmniCardInnerBorderStyle}"
                                             Padding="10,6"
                                             Visibility="Collapsed"
-                                            locui:Motion.Expanded="{x:Bind IsExpanded, Mode=OneWay}">
+                                            locui:Motion.KeepScrollPosition="True" locui:Motion.Expanded="{x:Bind IsExpanded, Mode=OneWay}">
                                             <ItemsRepeater ItemsSource="{x:Bind Rows}">
                                                 <ItemsRepeater.Layout>
                                                     <StackLayout Spacing="4" />
@@ -280,7 +295,7 @@
                                                                 <ColumnDefinition Width="Auto" />
                                                             </Grid.ColumnDefinitions>
                                                             <TextBlock Grid.Column="0" Text="{x:Bind Url}" TextTrimming="CharacterEllipsis" Style="{StaticResource CaptionTextBlockStyle}" VerticalAlignment="Center" />
-                                                            <TextBlock Grid.Column="1" Text="{x:Bind Note}" MaxWidth="150" TextTrimming="CharacterEllipsis" ToolTipService.ToolTip="{x:Bind Note}" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" VerticalAlignment="Center" />
+                                                            <TextBlock Grid.Column="1" Text="{x:Bind Note, Mode=OneWay}" MaxWidth="150" TextTrimming="CharacterEllipsis" ToolTipService.ToolTip="{x:Bind Note, Mode=OneWay}" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" VerticalAlignment="Center" />
                                                             <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
                                                                 <Button
                                                                     Style="{StaticResource OmniSubtleTextButtonStyle}"
@@ -300,7 +315,7 @@
                                                                     Visibility="{x:Bind HasUrl, Converter={StaticResource BoolToVis}}"
                                                                     Tag="{x:Bind Url}"
                                                                     Click="CopySingleBatchLinkBtn_Click">
-                                                                    <locui:SemanticLinkIcon IconSize="12" />
+                                                                    <locui:SemanticLinkIcon IconSize="14" />
                                                                 </Button>
                                                             </StackPanel>
                                                         </Grid>

@@ -1,6 +1,9 @@
+using System.Numerics;
+using Microsoft.UI.Composition;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Hosting;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media.Animation;
 using OmniDownloader.WinUI.Controls;
@@ -10,6 +13,7 @@ using OmniDownloader.WinUI.Helpers;
 using OmniDownloader.WinUI.Services;
 using OmniDownloader.WinUI.ViewModels;
 using OmniDownloader.WinUI.Views;
+using Windows.Foundation;
 
 namespace OmniDownloader.WinUI;
 
@@ -46,6 +50,10 @@ public sealed partial class MainWindow : Window
     private long _navPaneOpenToken;
     private XamlRoot? _attachedXamlRoot;
     private bool _startInTray;
+    private IntPtr _startupCloakHwnd;
+    private WindowCloakLease? _startupCloakLease;
+    private Microsoft.UI.Dispatching.DispatcherQueueTimer? _startupCloakTimer;
+    private bool _startupCloakReleaseStarted;
     private Microsoft.UI.Xaml.Media.RectangleGeometry? _contentStageClip;
     private bool _titleBarMetricsLoaded;
     private double _mCompactInset;
@@ -56,19 +64,19 @@ public sealed partial class MainWindow : Window
     private double _mWin10W;
     private double _mWin10H;
     private double _mDivHeight;
-    private string? _lastTitleBarLayoutKey;
+    private (bool Compact, bool HideName, double Left, double Right, double Width, double Height)? _lastTitleBarLayoutKey;
     private bool _titleBarRegionRefreshQueued;
     private bool _startupPlayed;
-    private bool _miniLaunchRestored;
+    private OnboardingOverlay? _onboardingOverlay;
     private SplashTransition? _splash;
     private InitialWindowSurface? _initialSurface;
     private InitialBackdropCover? _initialBackdrop;
     private bool _layoutRecoveryQueued;
     private long _lastLayoutRecovery;
+    internal Task SplashCompletion => _splash?.Completion ?? Task.CompletedTask;
 #if PERFORMANCE_PROBE
     internal int StartupPlayCount { get; private set; }
     internal long StartupAnimationStartedClock { get; private set; }
-    internal Task SplashCompletion => _splash?.Completion ?? Task.CompletedTask;
     internal bool SplashRemoved => !RootGrid.Children.Contains(StartupSplash) || StartupSplash.Visibility == Visibility.Collapsed;
 #endif
 
@@ -77,6 +85,10 @@ public sealed partial class MainWindow : Window
         _startInTray = startInTray;
         _startupPlayed = startInTray;
         InitializeComponent();
+        InitializeEarlyWindowFrame();
+        UiHangWatchdog.SetCurrentPage(_committedNavKey);
+        // 指示条显隐、坐标位移与拉伸缩放完全交由 Composition Visual 驱动，首次定位前先在合成层置透明
+        Motion.HidePill(NavSelectionPill);
 #if PERFORMANCE_PROBE
         Diagnostics.StartupTrace.Write(this, "initialized", _splash is not null, _startupPlayed);
 #endif
@@ -110,7 +122,7 @@ public sealed partial class MainWindow : Window
         else if (OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22000))
         {
             _titleBarNativeRegions = new TitleBarNativeRegions(this, AppTitleBar,
-                new FrameworkElement[] { TitleThemeToggleBtn, TitlePinBtn, TitleMiniModeBtn });
+                new FrameworkElement[] { TitleThemeToggleBtn, TitlePinBtn });
         }
         UpdateTitleBarLayout();
         TitleBarInteraction.SetPressTarget(TitleThemeToggleBtn, TitleThemeIcon);
@@ -125,6 +137,10 @@ public sealed partial class MainWindow : Window
 
         var localState = AppServices.Current.LocalState.Current;
         Motion.Initialize(DispatcherQueue);
+        _workspaceMorph = new WorkspaceMorphCoordinator(WorkspaceContentHost, MainNavigationHost);
+        MainNavigationHost.AddHandler(UIElement.GettingFocusEvent,
+            new Windows.Foundation.TypedEventHandler<UIElement, Microsoft.UI.Xaml.Input.GettingFocusEventArgs>(MainNavigationHost_GettingFocus),
+            true);
         AppServices.Current.AttachMainWindow(this, !startInTray);
         AppServices.Current.MiniModeStateChanged += OnMiniModeStateChanged;
         Activated += MainWindow_Activated;
@@ -136,8 +152,7 @@ public sealed partial class MainWindow : Window
             _trayIcon = new TrayIconManager(
                 () => DispatcherQueue.TryEnqueue(RestoreFromTrayOrActivate),
                 () => DispatcherQueue.TryEnqueue(() => _ = PerformFullExitAsync()),
-                () => AppServices.Current.MiniWindow is not null,
-                () => DispatcherQueue.TryEnqueue(() => AppServices.Current.ShowMiniWindow()),
+                null, null,
                 () => (Vm.RulesVm.RulesSystemEnabled && Vm.RulesVm.ClipboardWatchEnabled, Vm.RulesVm.ClipboardPaused),
                 () => DispatcherQueue.TryEnqueue(() => _ = Vm.RulesVm.ToggleClipboardPauseAsync()));
         }
@@ -152,6 +167,9 @@ public sealed partial class MainWindow : Window
             NativeShellHelper.ClipboardTextCopied += OnAppCopiedClipboardText;
             Vm.RulesVm.ClipboardPolicyChanged += OnClipboardPolicyChanged;
             Vm.TrayBalloonRequested += OnTrayBalloonRequested;
+            AppServices.Current.Notifications.FallbackNotice = (title, message, isWarning) =>
+                DispatcherQueue.TryEnqueue(() => _trayIcon?.ShowBalloonNotice(title, message, isWarning));
+            AppServices.Current.Notifications.TaskActivated += OnNotificationTaskActivated;
         }
         catch (Exception ex)
         {
@@ -159,6 +177,9 @@ public sealed partial class MainWindow : Window
         }
 
         RootGrid.ActualThemeChanged += RootGrid_ActualThemeChanged;
+        RootGrid.PreviewKeyDown += RootGrid_PreviewKeyDown;
+        RootGrid.AddHandler(UIElement.PointerPressedEvent, new PointerEventHandler(OnPrewarmInput), true);
+        RootGrid.AddHandler(UIElement.PointerWheelChangedEvent, new PointerEventHandler(OnPrewarmInput), true);
         Vm.ThemeAppearanceChanged += Vm_ThemeAppearanceChanged;
         Vm.NavigationRequested += Vm_NavigationRequested;
         Vm.OnboardingRequested += Vm_OnboardingRequested;
@@ -171,10 +192,8 @@ public sealed partial class MainWindow : Window
         AppWindow.Changed += AppWindow_Changed;
         Closed += MainWindow_Closed;
 
-        ContentFrame.CacheSize = 6;
-        ContentFrame.Navigated += ContentFrame_Navigated;
-        ContentFrame.ContentTransitions?.Clear();
-        ContentFrame.Navigate(typeof(HomePage), null, new SuppressNavigationTransitionInfo());
+        // 持久化页面缓存容器初始化：仅在首次访问时挂载目标页，后续切换零销毁/零重建
+        InitializeCachedHomePage();
         RootGrid.Loaded += RootGrid_Loaded;
         AppServices.Current.Loc.LanguageChanged += OnWindowLanguageChanged;
         MainNavView.Loaded += MainNavView_Loaded;
@@ -182,19 +201,18 @@ public sealed partial class MainWindow : Window
 
         if (startInTray)
         {
-            _hiddenToTray = true;
-            AppServices.Current.SetWindowVisibility(this, false);
-            TrayIconManager.HideToTray(this);
+            MinimizeOrHideToTray(isStartup: true);
         }
         else
         {
             StartupIcon.Source = TitleAppIcon.Source;
+            var deferSplashForOnboarding = !localState.HasCompletedOnboarding;
             try { _initialBackdrop = new InitialBackdropCover(this, NativeShellHelper.StartupSurface(RootGrid), icon: false); }
             catch (System.Runtime.InteropServices.COMException) { _initialBackdrop = null; }
             try { _initialSurface = new InitialWindowSurface(this, NativeShellHelper.StartupSurface(RootGrid), icon: false, suppressSystemTransition: Motion.Enabled); }
             catch (System.ComponentModel.Win32Exception) { _initialSurface = null; }
-            if (Motion.Enabled) _splash = new SplashTransition(this, RootGrid, ShellContent, StartupSplash, StartupIcon,
-                TitleAppIcon, AppTitleBar, MainNavigationHost, ContentFrame, ReleaseInitialSurface);
+            if (Motion.Enabled && !deferSplashForOnboarding) _splash = new SplashTransition(this, RootGrid, ShellContent, StartupSplash, StartupIcon,
+                TitleAppIcon, AppTitleBar, MainNavigationHost, PageCacheHost, ReleaseInitialSurface);
         }
 #if PERFORMANCE_PROBE
         Diagnostics.StartupTrace.Write(this, "constructor-ready", _splash is not null, _startupPlayed);
@@ -211,23 +229,137 @@ public sealed partial class MainWindow : Window
         });
     }
 
+    private void MinimizeOrHideToTray(bool isStartup = false)
+    {
+        var registered = _trayIcon is not null && _trayIcon.EnsureRegistered();
+        if (TrayClosePolicy.ResolveHideDisposition(registered) == TrayHideDisposition.HideToTray)
+        {
+            _hiddenToTray = true;
+            AppServices.Current.SetWindowVisibility(this, false);
+            TrayIconManager.HideToTray(this);
+            return;
+        }
+
+        _hiddenToTray = false;
+        if (AppWindow.Presenter is OverlappedPresenter presenter)
+        {
+            presenter.Minimize();
+        }
+        AppServices.Current.SetWindowVisibility(this, true);
+        if (!isStartup)
+        {
+            Vm.Notify("系统托盘图标注册失败，已改为最小化到任务栏以确保可重新打开窗口", InfoBarSeverity.Warning);
+        }
+    }
+
     public void RestoreFromTrayOrActivate()
     {
         if (_isClosed || _isExiting) return;
+        // 先同步刷新 DWM 边框与 Aero 活动态，并提前恢复窗口动效可见态，再显示与激活窗口，
+        // 确保窗口显示/激活首帧 Motion.Enabled 已为 true。
+        try { NativeShellHelper.RefreshWindowFrameTheme(this, RootGrid, aeroActive: true); } catch { }
         _hiddenToTray = false;
+        AppServices.Current.SetWindowVisibility(this, true);
         TrayIconManager.RestoreWindow(this);
         try { Activate(); } catch { }
         if (_isAlwaysOnTop)
         {
             NativeShellHelper.SetAlwaysOnTop(this, true);
         }
-        AppServices.Current.SetWindowVisibility(this, true);
+    }
+
+    private void InitializeEarlyWindowFrame()
+    {
+        try
+        {
+            var hwnd = WinRT.Interop.WindowNative.GetWindowHandle(this);
+            if (hwnd == IntPtr.Zero) return;
+            var theme = NativeShellHelper.ResolveEarlyWindowFrameTheme();
+            NativeShellHelper.ApplyEarlyWindowFrameTheme(hwnd, theme.Dark, theme.PureBlackDark, theme.Kind);
+            if (!_startInTray) BeginStartupCloak(hwnd);
+        }
+        catch (Exception ex)
+        {
+            AppServices.WriteCrashLog("MainWindow.EarlyWindowFrame", ex);
+        }
+    }
+
+    private void BeginStartupCloak(IntPtr hwnd)
+    {
+        _startupCloakHwnd = hwnd;
+        _startupCloakLease = new WindowCloakLease(TimeSpan.FromMilliseconds(350), Environment.TickCount64);
+        NativeShellHelper.SetWindowCloaked(hwnd, true);
+        var timer = DispatcherQueue.CreateTimer();
+        timer.Interval = TimeSpan.FromMilliseconds(350);
+        timer.IsRepeating = false;
+        timer.Tick += (_, _) =>
+        {
+            var lease = _startupCloakLease;
+            if (lease is null) return;
+            if (lease.TryReleaseOnTimeout(Environment.TickCount64))
+            {
+                ReleaseStartupCloakCore("timeout");
+                return;
+            }
+            // 定时器理论上不会早于到期；万一提前触发也直接解除，优先保证绝不永久隐身。
+            if (lease.TryRelease()) ReleaseStartupCloakCore("timeout-early");
+        };
+        timer.Start();
+        _startupCloakTimer = timer;
+    }
+
+    private async Task ReleaseStartupCloakAfterCommitAsync()
+    {
+        var lease = _startupCloakLease;
+        if (lease is null || _startupCloakReleaseStarted) return;
+        _startupCloakReleaseStarted = true;
+        try
+        {
+            // 首帧内容与初始背景至少提交一次；第二次确保 DWM 已拿到新的非客户区材质。
+            var compositor = Microsoft.UI.Xaml.Hosting.ElementCompositionPreview.GetElementVisual(RootGrid).Compositor;
+            for (var i = 0; i < 2 && !lease.IsReleased; i++)
+            {
+                try
+                {
+                    await compositor.RequestCommitAsync().AsTask().WaitAsync(TimeSpan.FromMilliseconds(180));
+                }
+                catch (TimeoutException)
+                {
+                    break;
+                }
+            }
+        }
+        catch
+        {
+        }
+        finally
+        {
+            ReleaseStartupCloak("first-frame");
+        }
+    }
+
+    private void ReleaseStartupCloak(string reason)
+    {
+        var lease = _startupCloakLease;
+        if (lease is null || !lease.TryRelease()) return;
+        ReleaseStartupCloakCore(reason);
+    }
+
+    private void ReleaseStartupCloakCore(string reason)
+    {
+        try { _startupCloakTimer?.Stop(); } catch { }
+        _startupCloakTimer = null;
+        var hwnd = _startupCloakHwnd;
+        _startupCloakHwnd = IntPtr.Zero;
+        if (hwnd != IntPtr.Zero) NativeShellHelper.SetWindowCloaked(hwnd, false);
+        try { WindowMaterialTrace.Mark(hwnd, "startup-cloak-released", reason); } catch { }
     }
 
     private void ReleaseInitialSurface()
     {
         _initialBackdrop?.Dispose(); _initialBackdrop = null;
         _initialSurface?.Dispose(); _initialSurface = null;
+        ScheduleIdlePagePrewarm();
     }
     private async Task ReleaseInitialSurfaceAsync()
     {
@@ -238,24 +370,6 @@ public sealed partial class MainWindow : Window
         }
         catch (TimeoutException) { }
         finally { ReleaseInitialSurface(); }
-    }
-
-    internal void RecoverFromLayoutCycle()
-    {
-        var now = Environment.TickCount64;
-        if (_isClosed || _layoutRecoveryQueued || (_lastLayoutRecovery != 0 && now - _lastLayoutRecovery < 2000)) return;
-        _lastLayoutRecovery = now;
-        _layoutRecoveryQueued = true;
-        if (!DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
-        {
-            _layoutRecoveryQueued = false;
-            if (_isClosed) return;
-            _splash?.Finish();
-            Motion.SettleTransientVisuals();
-            Motion.ReleaseOutgoingTransitionHost(OutgoingPageHost);
-            ContentFrame.InvalidateMeasure();
-            RootGrid.InvalidateArrange();
-        })) _layoutRecoveryQueued = false;
     }
 
     private void PlayInitialEntrance()
@@ -275,79 +389,619 @@ public sealed partial class MainWindow : Window
         });
     }
 
-    private async void AppWindow_Closing(AppWindow sender, AppWindowClosingEventArgs args)
+    internal Action HideCinemaChrome()
     {
-        if (_allowRealClose) return;
-        args.Cancel = true;
-
-        if (_isExiting || _isClosingPromptOpen) return;
-
-        var st = AppServices.Current.LocalState.Current;
-        if (st.AlwaysRememberCloseBehavior)
+        var title = AppTitleBar.Visibility;
+        var indicator = NavIndicatorCanvas.Visibility;
+        var visible = MainNavView.IsPaneVisible;
+        var open = MainNavView.IsPaneOpen;
+        AppTitleBar.Visibility = NavIndicatorCanvas.Visibility = Visibility.Collapsed;
+        MainNavView.IsPaneVisible = false;
+        return () =>
         {
-            if (string.Equals(st.SavedCloseBehavior, "tray", StringComparison.OrdinalIgnoreCase))
-            {
-                _hiddenToTray = true;
-                AppServices.Current.SetWindowVisibility(this, false);
-                TrayIconManager.HideToTray(this);
-                return;
-            }
-            if (string.Equals(st.SavedCloseBehavior, "exit", StringComparison.OrdinalIgnoreCase))
-            {
-                await PerformFullExitAsync();
-                return;
-            }
+            MainNavView.IsPaneVisible = visible;
+            MainNavView.IsPaneOpen = open;
+            AppTitleBar.Visibility = title;
+            NavIndicatorCanvas.Visibility = indicator;
+        };
+    }
+
+    private WeakReference<Control>? _workspaceReturnFocus;
+    private bool _workspaceReturnFocusWasKeyboard;
+    private readonly WorkspaceMorphCoordinator _workspaceMorph;
+
+    internal FrameworkElement WorkspaceHostArea => MainNavigationHost;
+
+    private void MainNavigationHost_GettingFocus(UIElement sender, Microsoft.UI.Xaml.Input.GettingFocusEventArgs args)
+    {
+        if (_isClosed || WorkspaceContentHost.Visibility != Visibility.Visible || WorkspaceContentHost.Content is null) return;
+        if (_workspaceMorph.IsExiting) return;
+        args.TryCancel();
+    }
+
+    private void OnPrewarmInput(object sender, PointerRoutedEventArgs e) => MarkRecentInput();
+
+    private void MarkRecentInput()
+    {
+        if (_idlePrewarmIndex < IdlePrewarmOrder.Length)
+            _idlePrewarmDeferredUntilMs = Math.Max(_idlePrewarmDeferredUntilMs, Environment.TickCount64 + 450);
+    }
+
+    private void RootGrid_PreviewKeyDown(object sender, KeyRoutedEventArgs e)
+    {
+        MarkRecentInput();
+        if (e.Key != Windows.System.VirtualKey.Escape || _isClosed || _isExiting) return;
+        if (WorkspaceContentHost.Visibility != Visibility.Visible || WorkspaceContentHost.Content is not FrameworkElement active) return;
+        if (RootGrid.XamlRoot is { } xamlRoot &&
+            Microsoft.UI.Xaml.Media.VisualTreeHelper.GetOpenPopupsForXamlRoot(xamlRoot).Any(p => p.Child is not ToolTip))
+        {
+            return;
         }
 
-        _isClosingPromptOpen = true;
+        if (active is Controls.PlaybackView player)
+        {
+            if (player.HandleWindowEscape()) e.Handled = true;
+            return;
+        }
+        if (active is Controls.NativeImageGalleryView gallery)
+        {
+            if (gallery.HandleWindowEscape()) e.Handled = true;
+            return;
+        }
+        if (_workspaceMorph.IsAnimatingOrWaiting)
+        {
+            CloseWorkspace();
+            e.Handled = true;
+        }
+    }
+
+    internal void ShowWorkspace(FrameworkElement content, WorkspaceTransitionOrigin? transitionOrigin = null)
+    {
+        if (ReferenceEquals(WorkspaceContentHost.Content, content)) return;
+        // 系统可能在点击后才弹出卡片提示。初次挂载与交接时均检查，不关闭菜单或对话框。
+        void DismissCardTips()
+        {
+            if (transitionOrigin is null || RootGrid.XamlRoot is not { } root) return;
+            foreach (var popup in Microsoft.UI.Xaml.Media.VisualTreeHelper.GetOpenPopupsForXamlRoot(root).ToArray())
+                if (popup.Child is ToolTip tip) tip.IsOpen = false;
+        }
+        DismissCardTips();
+        // 新打开全屏工作区前，强制结算并释放仍在退场中的旧工作区实例，保证音视频句柄单一安全
+        _workspaceMorph.ForceSettleImmediate(runPendingClose: true);
+        CloseWorkspace();
+        // 全屏工作区遮盖底层页面期间暂停后台页面超时检测，防止遮挡页恢复重建与音频/视频抢占界面线程
+        StopLayoutCheck();
+        if (_failedPage is not null && ReferenceEquals(_failedPage, _activePage))
+        {
+            _resumeRecovery = true;
+        }
+        if (FocusManager.GetFocusedElement(ShellContent.XamlRoot) is Control focused)
+        {
+            _workspaceReturnFocus = new(focused);
+            _workspaceReturnFocusWasKeyboard = focused.FocusState == FocusState.Keyboard;
+        }
+        else
+        {
+            _workspaceReturnFocusWasKeyboard = false;
+        }
+
+        var kind = content is PlaybackView player ? player.MediaKind : content.GetType().Name;
+        UiHangWatchdog.Record("workspace-open", kind);
         try
         {
-            var result = await AppServices.Current.Dialogs.ShowCloseAppPromptAsync(k => AppServices.Current.Loc.T(k));
-            if (result.Decision == CloseAppDecision.Cancel) return;
+            if (transitionOrigin is not null && content is IMediaTransitionView) _workspaceMorph.StageEnter();
+            WorkspaceContentHost.Content = content;
+            WorkspaceContentHost.Visibility = Visibility.Visible;
+            MainNavigationHost.IsHitTestVisible = false;
+            var hasMorph = _workspaceMorph.TryBeginEnter(content, transitionOrigin, DismissCardTips);
+            CheckWorkspaceFrame(content);
+            DispatcherQueue.TryEnqueue(() =>
+            {
+                if (!ReferenceEquals(WorkspaceContentHost.Content, content) || !content.IsLoaded || content.Visibility != Visibility.Visible) return;
+                if (hasMorph && _workspaceMorph.IsAnimatingOrWaiting) return;
+                try
+                {
+                    if (content is Control { IsTabStop: true } view) view.Focus(FocusState.Programmatic);
+                    else if (FocusManager.FindFirstFocusableElement(content) is Control first)
+                        first.Focus(FocusState.Programmatic);
+                }
+                catch (System.Runtime.InteropServices.COMException ex)
+                {
+                    UiHangWatchdog.RecordRenderFault($"focus 0x{ex.HResult:X8}");
+                }
+                catch (Exception ex)
+                {
+                    UiHangWatchdog.RecordRenderFault($"focus {ex.GetType().Name}");
+                }
+            });
+        }
+        catch
+        {
+            _workspaceMorph.ForceSettleImmediate(runPendingClose: false);
+            try { ClearWorkspaceHost(); }
+            finally { (content as IDisposable)?.Dispose(); }
+            throw;
+        }
+    }
 
-            if (result.RememberChoice)
-            {
-                st.AlwaysRememberCloseBehavior = true;
-                st.SavedCloseBehavior = result.Decision == CloseAppDecision.Exit ? "exit" : "tray";
-                AppServices.Current.LocalState.Save();
-                Vm.SettingsVm.RefreshFromLocalState();
-            }
+    private Microsoft.UI.Dispatching.DispatcherQueueTimer? _workspaceTimer;
+    private FrameworkElement? _awaitingWorkspaceFrame;
+    private bool _retriedWorkspaceFrame;
+    private bool _workspaceWindowActive;
+#if PERFORMANCE_PROBE
+    internal bool WaitingForWorkspaceFrame => _awaitingWorkspaceFrame is not null;
+#endif
 
-            if (result.Decision == CloseAppDecision.MinimizeToTray)
+    private void CheckWorkspaceFrame(FrameworkElement view)
+    {
+        StopWorkspaceFrameCheck();
+        _awaitingWorkspaceFrame = view;
+        _retriedWorkspaceFrame = false;
+        _workspaceTimer ??= DispatcherQueue.CreateTimer();
+        _workspaceTimer.Interval = TimeSpan.FromMilliseconds(1500);
+        _workspaceTimer.IsRepeating = false;
+        _workspaceTimer.Tick += WorkspaceFrameTimeout;
+        Microsoft.UI.Xaml.Media.CompositionTarget.Rendered += WorkspaceRendered;
+        _workspaceTimer.Start();
+        WorkspaceContentHost.InvalidateArrange();
+    }
+
+    private void WorkspaceRendered(object? sender, Microsoft.UI.Xaml.Media.RenderedEventArgs args)
+    {
+        if (_awaitingWorkspaceFrame is not { IsLoaded: true, ActualWidth: > 0, ActualHeight: > 0 } view ||
+            !ReferenceEquals(WorkspaceContentHost.Content, view)) return;
+        UiHangWatchdog.Record("workspace-rendered", view.GetType().Name);
+        StopWorkspaceFrameCheck();
+    }
+
+    private void StopWorkspaceFrameCheck()
+    {
+        if (_awaitingWorkspaceFrame is null) return;
+        _awaitingWorkspaceFrame = null;
+        Microsoft.UI.Xaml.Media.CompositionTarget.Rendered -= WorkspaceRendered;
+        if (_workspaceTimer is null) return;
+        _workspaceTimer.Stop();
+        _workspaceTimer.Tick -= WorkspaceFrameTimeout;
+    }
+
+    private void WorkspaceFrameTimeout(Microsoft.UI.Dispatching.DispatcherQueueTimer sender, object args)
+    {
+        if (_isClosed || !_workspaceWindowActive || !AppWindow.IsVisible ||
+            AppWindow.Presenter is OverlappedPresenter { State: OverlappedPresenterState.Minimized } ||
+            _awaitingWorkspaceFrame is not { } view || !ReferenceEquals(WorkspaceContentHost.Content, view))
+        {
+            StopWorkspaceFrameCheck();
+            return;
+        }
+        UiHangWatchdog.RecordRenderFault($"no-frame {view.GetType().Name} retry={_retriedWorkspaceFrame}");
+        if (!_retriedWorkspaceFrame)
+        {
+            _retriedWorkspaceFrame = true;
+            sender.Start();
+            WorkspaceContentHost.InvalidateMeasure();
+            RootGrid.InvalidateArrange();
+            return;
+        }
+        StopWorkspaceFrameCheck();
+        CloseWorkspace();
+        ReconcileNavigation(true);
+    }
+
+    private int _miniPlaybackAnimGen;
+    private CompositionScopedBatch? _miniPlaybackBatch;
+    private TypedEventHandler<object, CompositionBatchCompletedEventArgs>? _miniPlaybackCompleted;
+
+    internal void SetMiniPlayback(FrameworkElement? bar)
+    {
+        if (_isClosed || MiniPlayback is null) return;
+        CancelMiniPlaybackBatch();
+        var gen = ++_miniPlaybackAnimGen;
+        ElementCompositionPreview.SetIsTranslationEnabled(MiniPlayback, true);
+
+        if (bar is not null)
+        {
+            var fromHidden = MiniPlayback.Visibility != Visibility.Visible || MiniPlayback.Content is null;
+            MiniPlayback.Content = bar;
+            MiniPlayback.Visibility = Visibility.Visible;
+            try
             {
-                _hiddenToTray = true;
-                AppServices.Current.SetWindowVisibility(this, false);
-                TrayIconManager.HideToTray(this);
+                var v = ElementCompositionPreview.GetElementVisual(MiniPlayback);
+                if (!Motion.Enabled || Motion.QualityLevel == MotionQualityLevel.Off)
+                {
+                    v.SafeStopAnimation("Opacity");
+                    v.SafeStopAnimation("Translation");
+                    v.SafeStopAnimation("Scale");
+                    v.Opacity = 1f;
+                    v.Scale = Vector3.One;
+                    v.Properties.InsertVector3("Translation", Vector3.Zero);
+                    return;
+                }
+                var w = MiniPlayback.ActualWidth > 0 ? (float)MiniPlayback.ActualWidth : 340f;
+                var h = MiniPlayback.ActualHeight > 0 ? (float)MiniPlayback.ActualHeight : 56f;
+                v.CenterPoint = new Vector3(w * 0.5f, h, 0f);
+                if (fromHidden)
+                {
+                    v.SafeStopAnimation("Opacity");
+                    v.SafeStopAnimation("Translation");
+                    v.SafeStopAnimation("Scale");
+                    v.Opacity = 0f;
+                    v.Properties.InsertVector3("Translation", new Vector3(0f, 20f, 0f));
+                    v.Scale = new Vector3(0.96f, 0.96f, 1f);
+                }
+
+                var c = v.Compositor;
+                using var ease = Motion.Ease(c);
+                var dur = TimeSpan.FromMilliseconds(MotionProfile.MiniPlaybackEnterDuration);
+
+                using var tr = c.CreateVector3KeyFrameAnimation();
+                tr.InsertExpressionKeyFrame(0f, "this.StartingValue");
+                tr.InsertKeyFrame(1f, Vector3.Zero, ease);
+                tr.Duration = dur;
+                tr.StopBehavior = AnimationStopBehavior.SetToFinalValue;
+                v.StartAnimation("Translation", tr);
+
+                using var sc = c.CreateVector3KeyFrameAnimation();
+                sc.InsertExpressionKeyFrame(0f, "this.StartingValue");
+                sc.InsertKeyFrame(1f, Vector3.One, ease);
+                sc.Duration = dur;
+                sc.StopBehavior = AnimationStopBehavior.SetToFinalValue;
+                v.StartAnimation("Scale", sc);
+
+                using var op = c.CreateScalarKeyFrameAnimation();
+                op.InsertExpressionKeyFrame(0f, "this.StartingValue");
+                op.InsertKeyFrame(1f, 1f, ease);
+                op.Duration = TimeSpan.FromMilliseconds(150);
+                op.StopBehavior = AnimationStopBehavior.SetToFinalValue;
+                v.StartAnimation("Opacity", op);
             }
-            else if (result.Decision == CloseAppDecision.Exit)
+            catch { }
+            return;
+        }
+
+        if (MiniPlayback.Content is null)
+        {
+            MiniPlayback.Visibility = Visibility.Collapsed;
+            return;
+        }
+        if (!Motion.Enabled || Motion.QualityLevel == MotionQualityLevel.Off || !MiniPlayback.IsLoaded)
+        {
+            MiniPlayback.Content = null;
+            MiniPlayback.Visibility = Visibility.Collapsed;
+            return;
+        }
+        try
+        {
+            var v = ElementCompositionPreview.GetElementVisual(MiniPlayback);
+            var c = v.Compositor;
+            var w = MiniPlayback.ActualWidth > 0 ? (float)MiniPlayback.ActualWidth : 340f;
+            var h = MiniPlayback.ActualHeight > 0 ? (float)MiniPlayback.ActualHeight : 56f;
+            v.CenterPoint = new Vector3(w * 0.5f, h, 0f);
+
+            var batch = c.CreateScopedBatch(CompositionBatchTypes.Animation);
+            _miniPlaybackBatch = batch;
+            _miniPlaybackCompleted = (_, _) =>
             {
-                await PerformFullExitAsync();
+                if (gen != _miniPlaybackAnimGen || !ReferenceEquals(_miniPlaybackBatch, batch)) return;
+                CancelMiniPlaybackBatch();
+                try
+                {
+                    if (!_isClosed)
+                    {
+                        MiniPlayback.Content = null;
+                        MiniPlayback.Visibility = Visibility.Collapsed;
+                        v.StopAnimation("Opacity");
+                        v.StopAnimation("Translation");
+                        v.StopAnimation("Scale");
+                        v.Opacity = 1f;
+                        v.Scale = Vector3.One;
+                        v.Properties.InsertVector3("Translation", Vector3.Zero);
+                    }
+                }
+                catch { }
+            };
+            batch.Completed += _miniPlaybackCompleted;
+
+            using var ease = Motion.CreateBezierEase(c, MotionProfile.FadeOutCurve);
+            var dur = TimeSpan.FromMilliseconds(MotionProfile.MiniPlaybackExitDuration);
+
+            using var tr = c.CreateVector3KeyFrameAnimation();
+            tr.InsertExpressionKeyFrame(0f, "this.StartingValue");
+            tr.InsertKeyFrame(1f, new Vector3(0f, 12f, 0f), ease);
+            tr.Duration = dur;
+            tr.StopBehavior = AnimationStopBehavior.SetToFinalValue;
+            v.StartAnimation("Translation", tr);
+
+            using var op = c.CreateScalarKeyFrameAnimation();
+            op.InsertExpressionKeyFrame(0f, "this.StartingValue");
+            op.InsertKeyFrame(1f, 0f, ease);
+            op.Duration = dur;
+            op.StopBehavior = AnimationStopBehavior.SetToFinalValue;
+            v.StartAnimation("Opacity", op);
+
+            batch.End();
+        }
+        catch
+        {
+            MiniPlayback.Content = null;
+            MiniPlayback.Visibility = Visibility.Collapsed;
+        }
+    }
+
+    private void CancelMiniPlaybackBatch()
+    {
+        var batch = _miniPlaybackBatch;
+        var completed = _miniPlaybackCompleted;
+        _miniPlaybackBatch = null;
+        _miniPlaybackCompleted = null;
+        if (batch is null) return;
+        try
+        {
+            if (completed is not null) batch.Completed -= completed;
+            batch.Dispose();
+        }
+        catch { }
+    }
+    internal void DetachPlayback(FrameworkElement view)
+    {
+        _workspaceMorph.ForceSettleImmediate(runPendingClose: true);
+        if (ReferenceEquals(WorkspaceContentHost.Content, view)) ClearWorkspaceHost();
+    }
+
+    internal bool RequestAnimatedCloseWorkspace(FrameworkElement view, Action finalizeClose)
+    {
+        if (!ReferenceEquals(WorkspaceContentHost.Content, view)) return false;
+        return _workspaceMorph.TryBeginExit(view, () =>
+        {
+            if (ReferenceEquals(WorkspaceContentHost.Content, view))
+            {
+                ClearWorkspaceHost();
             }
+            finalizeClose();
+        });
+    }
+
+    private void ClearWorkspaceHost()
+    {
+        _workspaceMorph.ForceSettleImmediate(runPendingClose: true);
+        StopWorkspaceFrameCheck();
+        var content = WorkspaceContentHost.Content;
+        UiHangWatchdog.Record("workspace-close", content?.GetType().Name ?? "empty");
+        try
+        {
+            if (content is PlaybackView player) player.BeforeWorkspaceDetach();
+            WorkspaceContentHost.Content = null;
         }
         finally
         {
-            _isClosingPromptOpen = false;
+            try { WorkspaceContentHost.Visibility = Visibility.Collapsed; }
+            finally { RestoreNavigationInput(); }
+        }
+        if (_resumeRecovery && !_isClosed && WorkspaceContentHost.Content is null)
+        {
+            DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, ResumeLayoutRecovery);
         }
     }
 
-    private async Task ShowInitialOnboardingAsync()
+    private void RestoreNavigationInput()
     {
-        if (_splash is { } splash) await splash.Completion;
-        if (!_isClosed && AppWindow.IsVisible && AppWindow.Presenter is not OverlappedPresenter { State: OverlappedPresenterState.Minimized }) await ShowOnboardingDialogAsync();
+        MainNavigationHost.IsHitTestVisible = true;
+        var previous = _workspaceReturnFocus;
+        var wasKeyboardFocus = _workspaceReturnFocusWasKeyboard;
+        _workspaceReturnFocus = null;
+        _workspaceReturnFocusWasKeyboard = false;
+        if (wasKeyboardFocus && previous?.TryGetTarget(out var target) == true)
+        {
+            // 延后到导航恢复启用且退场布局稳定后再归还焦点，避免卸载瞬间的同步 Focus 触发元素失效、列表回滚或布局重入
+            DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
+            {
+                if (_isClosed || WorkspaceContentHost.Content is not null) return;
+                if (!target.IsLoaded || !target.IsEnabled || target.Visibility != Visibility.Visible) return;
+                if (target.XamlRoot is not { } root) return;
+                if (FocusManager.GetFocusedElement(root) is DependencyObject current && !ReferenceEquals(current, target))
+                {
+                    return;
+                }
+                if (!IsElementVisibleInAncestorScroller(target))
+                {
+                    return;
+                }
+                try { target.Focus(FocusState.Programmatic); }
+                catch (System.Runtime.InteropServices.COMException ex)
+                {
+                    UiHangWatchdog.RecordRenderFault($"restore-focus 0x{ex.HResult:X8}");
+                }
+                catch (Exception ex)
+                {
+                    UiHangWatchdog.RecordRenderFault($"restore-focus {ex.GetType().Name}");
+                }
+            });
+        }
     }
 
-    private async Task ShowOnboardingDialogAsync()
+    private static bool IsElementVisibleInAncestorScroller(FrameworkElement element)
     {
-        if (_isClosed || _isExiting) return;
+        if (element.ActualWidth <= 0 || element.ActualHeight <= 0) return false;
+        DependencyObject? cur = Microsoft.UI.Xaml.Media.VisualTreeHelper.GetParent(element);
+        while (cur is not null)
+        {
+            if (cur is ScrollViewer scroller && scroller.ViewportHeight > 0)
+            {
+                try
+                {
+                    var bounds = element.TransformToVisual(scroller)
+                        .TransformBounds(new Windows.Foundation.Rect(0, 0, element.ActualWidth, element.ActualHeight));
+                    return bounds.Bottom >= 0 && bounds.Top <= scroller.ViewportHeight;
+                }
+                catch
+                {
+                    return false;
+                }
+            }
+            cur = Microsoft.UI.Xaml.Media.VisualTreeHelper.GetParent(cur);
+        }
+        return true;
+    }
+
+    internal void CloseWorkspace() => CloseWorkspace(allowExitAnimation: true);
+
+    internal void CloseWorkspace(bool allowExitAnimation)
+    {
+        if (_workspaceMorph.IsExiting)
+        {
+            _workspaceMorph.ForceSettleImmediate(runPendingClose: true);
+            return;
+        }
+        if (WorkspaceContentHost.Content is Controls.PlaybackView { BackgroundAudio: true } audio)
+        {
+            DetachPlayback(audio);
+            SetMiniPlayback(audio.Mini());
+            return;
+        }
+        if (WorkspaceContentHost.Content is not FrameworkElement active) return;
+        var disposable = active as IDisposable;
+        if (allowExitAnimation && _workspaceMorph.HasActiveMorphOrigin && _workspaceMorph.TryBeginExit(active, () =>
+            {
+                try
+                {
+                    if (ReferenceEquals(WorkspaceContentHost.Content, active)) ClearWorkspaceHost();
+                }
+                finally
+                {
+                    try { disposable?.Dispose(); }
+                    catch (Exception ex) { AppServices.WriteCrashLog("CloseWorkspace", ex); }
+                }
+            }))
+        {
+            return;
+        }
+        try { ClearWorkspaceHost(); }
+        finally
+        {
+            try { disposable?.Dispose(); }
+            catch (Exception ex) { AppServices.WriteCrashLog("CloseWorkspace", ex); }
+        }
+    }
+
+    private async void AppWindow_Closing(AppWindow sender, AppWindowClosingEventArgs args)
+    {
         try
         {
-            var dialog = new OnboardingDialog(AppServices.Current);
-            await AppServices.Current.Dialogs.ShowCustomDialogAsync(dialog);
+            UiHangWatchdog.Record("close", "AppWindow_Closing");
+            if (_allowRealClose) return;
+            args.Cancel = true;
+
+            if (_isExiting || _isClosingPromptOpen) return;
+
+            var st = AppServices.Current.LocalState.Current;
+            if (st.AlwaysRememberCloseBehavior)
+            {
+                if (string.Equals(st.SavedCloseBehavior, "tray", StringComparison.OrdinalIgnoreCase))
+                {
+                    MinimizeOrHideToTray();
+                    return;
+                }
+                if (string.Equals(st.SavedCloseBehavior, "exit", StringComparison.OrdinalIgnoreCase))
+                {
+                    await PerformFullExitAsync();
+                    return;
+                }
+            }
+
+            _isClosingPromptOpen = true;
+            try
+            {
+                var result = await AppServices.Current.Dialogs.ShowCloseAppPromptAsync(k => AppServices.Current.Loc.T(k));
+                if (result.Decision == CloseAppDecision.Cancel) return;
+
+                if (result.RememberChoice)
+                {
+                    st.AlwaysRememberCloseBehavior = true;
+                    st.SavedCloseBehavior = result.Decision == CloseAppDecision.Exit ? "exit" : "tray";
+                    AppServices.Current.LocalState.Save();
+                    Vm.SettingsVm.RefreshFromLocalState();
+                }
+
+                if (result.Decision == CloseAppDecision.MinimizeToTray)
+                {
+                    MinimizeOrHideToTray();
+                }
+                else if (result.Decision == CloseAppDecision.Exit)
+                {
+                    await PerformFullExitAsync();
+                }
+            }
+            finally
+            {
+                _isClosingPromptOpen = false;
+            }
         }
         catch (Exception ex)
         {
+            AppServices.WriteCrashLog("AppWindow_Closing", ex);
+        }
+    }
+
+    private void ShowOnboardingOverlay(bool replay)
+    {
+        if (_isClosed || _isExiting) return;
+        if (_onboardingOverlay is { } existing)
+        {
+            existing.PlayEntrance();
+            return;
+        }
+        try
+        {
+            var overlay = new OnboardingOverlay(AppServices.Current);
+            overlay.Dismissed += OnboardingOverlay_Dismissed;
+            Grid.SetRow(overlay, 0);
+            Grid.SetRowSpan(overlay, 2);
+            Canvas.SetZIndex(overlay, 40);
+            _onboardingOverlay = overlay;
+            var insertIndex = RootGrid.Children.IndexOf(Win10ResizeLayer);
+            if (insertIndex >= 0) RootGrid.Children.Insert(insertIndex, overlay);
+            else RootGrid.Children.Add(overlay);
+            UpdateOnboardingOverlayInset();
+            // Share the live shell backdrop, including theme and capture fallback changes.
+            // Keep the title bar available and the covered pages out of keyboard navigation.
+            ShellPages.Visibility = Visibility.Collapsed;
+            overlay.PlayEntrance();
+            UiHangWatchdog.Record("onboarding", replay ? "open-replay" : "open-initial");
+        }
+        catch (Exception ex)
+        {
+            ShellPages.Visibility = Visibility.Visible;
+            if (_onboardingOverlay is { } failed)
+            {
+                failed.Dismissed -= OnboardingOverlay_Dismissed;
+                RootGrid.Children.Remove(failed);
+                failed.Dispose();
+                _onboardingOverlay = null;
+            }
             AppServices.WriteCrashLog("MainWindow.Onboarding", ex);
         }
+    }
+
+    private void OnboardingOverlay_Dismissed(object? sender, EventArgs e)
+    {
+        if (sender is not OnboardingOverlay overlay) return;
+        overlay.Dismissed -= OnboardingOverlay_Dismissed;
+        if (ReferenceEquals(_onboardingOverlay, overlay)) _onboardingOverlay = null;
+        ShellPages.Visibility = Visibility.Visible;
+        RootGrid.Children.Remove(overlay);
+        overlay.Dispose();
+        DeferIdlePagePrewarm(700);
+        UiHangWatchdog.Record("onboarding", "dismissed");
+    }
+
+    /// <summary>引导层铺满标题栏以下全部内容区，保留标题栏拖拽、窗口键与系统按钮热区。</summary>
+    private void UpdateOnboardingOverlayInset()
+    {
+        if (_onboardingOverlay is not { } overlay || _isClosed) return;
+        EnsureTitleBarMetricsLoaded();
+        var top = AppTitleBar is not null && AppTitleBar.ActualHeight > 0 ? AppTitleBar.ActualHeight : _mBarHeight;
+        if (top <= 0) top = 48;
+        var inset = new Thickness(0, top, 0, 0);
+        if (overlay.Margin != inset) overlay.Margin = inset;
     }
 
     private async Task PerformFullExitAsync()
@@ -355,6 +1009,7 @@ public sealed partial class MainWindow : Window
         if (_isExiting) return;
         _isExiting = true;
         _allowRealClose = true;
+        _workspaceMorph.ForceSettleImmediate(runPendingClose: true);
 
         try
         {
@@ -382,7 +1037,9 @@ public sealed partial class MainWindow : Window
     private void MainWindow_Activated(object sender, WindowActivatedEventArgs args)
     {
         if (_isClosed) return;
-        if (args.WindowActivationState == WindowActivationState.Deactivated)
+        _workspaceWindowActive = args.WindowActivationState != WindowActivationState.Deactivated;
+        AppServices.Current.MainVm.SetWindowForeground(_workspaceWindowActive);
+        if (!_workspaceWindowActive)
         {
             TitleBarInteraction.ResetControls(TitleThemeToggleBtn, TitlePinBtn, TitleMiniModeBtn);
             return;
@@ -394,13 +1051,46 @@ public sealed partial class MainWindow : Window
             _hiddenToTray = false;
             AppServices.Current.SetWindowVisibility(this, true);
         }
+        ResumeLayoutRecovery();
+        if (!isMinimized) QueueWindowInputRecovery();
         Motion.RefreshSystemPreference("main-activated");
+    }
+
+    private bool _inputRecoveryQueued;
+
+    private void QueueWindowInputRecovery()
+    {
+        if (!_inputRecoveryQueued && RootGrid.IsLoaded)
+            _inputRecoveryQueued = DispatcherQueue.TryEnqueue(RecoverWindowInput);
+    }
+
+    private void RecoverWindowInput()
+    {
+        _inputRecoveryQueued = false;
+        if (_isClosed || _isExiting || !RootGrid.IsLoaded || !AppWindow.IsVisible ||
+            AppWindow.Presenter is OverlappedPresenter { State: OverlappedPresenterState.Minimized }) return;
+        // 从后台回来时系统可能已经重建标题栏输入区域，原来的尺寸缓存仍然相同。
+        _win10ChromeHelper?.RefreshHitRegions(force: true);
+        _titleBarNativeRegions?.Refresh(force: true);
+        if (_onboardingOverlay is not null || WorkspaceContentHost.Content is not null ||
+            _workspaceMorph.IsAnimatingOrWaiting || !SplashCompletion.IsCompleted) return;
+
+        // 仅在没有前台覆盖内容时清理被中断的空宿主，保留当前页和表单。
+        if (WorkspaceContentHost.Visibility == Visibility.Visible || !MainNavigationHost.IsHitTestVisible)
+        {
+            WorkspaceContentHost.Visibility = Visibility.Collapsed;
+            RestoreNavigationInput();
+            UiHangWatchdog.Record("input-recovered", _committedNavKey);
+        }
+        if (_activePage is { IsHitTestVisible: false } && Environment.TickCount64 >= _pageRecoveryDue)
+            ReconcileNavigation(false);
+        RootGrid.InvalidateArrange();
     }
 
     private void AppWindow_Changed(Microsoft.UI.Windowing.AppWindow sender, Microsoft.UI.Windowing.AppWindowChangedEventArgs args)
     {
         if (_isClosed) return;
-        if (args.DidPresenterChange || args.DidSizeChange) UpdateTitleBarLayout();
+        if (args.DidPresenterChange) UpdateTitleBarLayout(); // Size changes are handled by RootGrid after layout.
         if (args.DidPresenterChange || args.DidVisibilityChange)
         {
             var isMinimized = sender.Presenter is Microsoft.UI.Windowing.OverlappedPresenter op
@@ -408,6 +1098,7 @@ public sealed partial class MainWindow : Window
             if (sender.IsVisible && !isMinimized)
             {
                 _hiddenToTray = false;
+                QueueWindowInputRecovery();
                 Motion.RefreshSystemPreference("main-visible");
                 PlayInitialEntrance();
             }
@@ -419,8 +1110,19 @@ public sealed partial class MainWindow : Window
 
     private void MainWindow_Closed(object sender, WindowEventArgs args)
     {
+        StopWorkspaceFrameCheck();
+        Controls.PlaybackView.Stop();
+        ReleaseStartupCloak("closed");
         Motion.ReleaseOutgoingTransitionHost(OutgoingPageHost);
         _isClosed = true;
+        StopLayoutCheck();
+        if (_onboardingOverlay is { } onboarding)
+        {
+            onboarding.Dismissed -= OnboardingOverlay_Dismissed;
+            RootGrid.Children.Remove(onboarding);
+            onboarding.Dispose();
+            _onboardingOverlay = null;
+        }
         if (_attachedXamlRoot is not null)
         {
             _attachedXamlRoot.Changed -= TitleBarXamlRootChanged;
@@ -437,18 +1139,30 @@ public sealed partial class MainWindow : Window
         _splash?.Dispose();
         AppServices.Current.RemoveWindowVisibility(this);
         RootGrid.ActualThemeChanged -= RootGrid_ActualThemeChanged;
+        RootGrid.PreviewKeyDown -= RootGrid_PreviewKeyDown;
+        RootGrid.RemoveHandler(UIElement.PointerPressedEvent, new PointerEventHandler(OnPrewarmInput));
+        RootGrid.RemoveHandler(UIElement.PointerWheelChangedEvent, new PointerEventHandler(OnPrewarmInput));
         RootGrid.Loaded -= RootGrid_Loaded;
         Vm.ThemeAppearanceChanged -= Vm_ThemeAppearanceChanged;
         Vm.NavigationRequested -= Vm_NavigationRequested;
         Vm.OnboardingRequested -= Vm_OnboardingRequested;
         Vm.ExpandMainTasksRequested -= Vm_ExpandMainTasksRequested;
         Vm.ApplicationRestartRequested -= Vm_ApplicationRestartRequested;
+        _miniPlaybackAnimGen++;
+        CancelMiniPlaybackBatch();
+        _noticeAnimGen++;
+        CancelNoticeBatch();
         Vm.PropertyChanged -= NoticeStateChanged;
         GlobalNotice.UnregisterPropertyChangedCallback(UIElement.VisibilityProperty, _noticeVisibilityToken);
         MainNavView.UnregisterPropertyChangedCallback(NavigationView.IsPaneOpenProperty, _navPaneOpenToken);
         AppWindow.Closing -= AppWindow_Closing;
         AppWindow.Changed -= AppWindow_Changed;
-        ContentFrame.Navigated -= ContentFrame_Navigated;
+        _navSettleTimer?.Stop();
+        _navSettleTimer = null;
+        _pageRecoveryTimer?.Stop();
+        _pageRecoveryTimer = null;
+        _idlePrewarmTimer?.Stop();
+        _idlePrewarmTimer = null;
         MainNavView.Loaded -= MainNavView_Loaded;
         MainNavView.LayoutUpdated -= MainNavView_InitialLayoutUpdated;
         AppServices.Current.Loc.LanguageChanged -= OnWindowLanguageChanged;
@@ -463,7 +1177,9 @@ public sealed partial class MainWindow : Window
         _moveSession = null;
         _win10ChromeHelper?.Dispose();
         _win10ChromeHelper = null;
-        if (ContentFrame.CanGoBack) ContentFrame.BackStack.Clear();
+        _cachedPages.Clear();
+        _glassHookedPages.Clear();
+        _activePage = null;
         AppServices.Current.LocalState.Flush();
         Vm.PrepareShutdown();
     }
@@ -486,7 +1202,7 @@ public sealed partial class MainWindow : Window
 
     private void Vm_OnboardingRequested(object? sender, EventArgs e)
     {
-        if (!_isClosed) _ = ShowOnboardingDialogAsync();
+        if (!_isClosed) ShowOnboardingOverlay(replay: true);
     }
 
     private void Vm_ExpandMainTasksRequested(object? sender, EventArgs e)
@@ -509,41 +1225,17 @@ public sealed partial class MainWindow : Window
 
     private void MainNavView_PaneOpenChanged(DependencyObject sender, DependencyProperty dp)
     {
+        DispatcherQueue.TryEnqueue(RefreshNavigationToggleLabel);
         if (!_isClosed)
         {
             NativeShellHelper.RefreshMainWindowNavigationSurfaces(this, MainNavView);
         }
     }
 
-    private void ContentFrame_Navigated(object sender, Microsoft.UI.Xaml.Navigation.NavigationEventArgs args)
-    {
-        Motion.RefreshSystemPreference("page-navigated");
-        if (args.Content is FrameworkElement page)
-        {
-            page.Loaded -= GlassReadability.PageLoaded;
-            page.Loaded += GlassReadability.PageLoaded;
-            GlassReadability.ContentShown(page);
-        }
-        if (_pendingPageTransition)
-        {
-            _pendingPageTransition = false;
-            var prevOutgoing = _pendingOutgoingPage;
-            var prevScrollY = _pendingOutgoingScrollY;
-            _pendingOutgoingPage = null;
-            _pendingOutgoingScrollY = 0;
-            PageTransitionCoordinator.PlayTransition(
-                args.Content as UIElement,
-                prevOutgoing,
-                OutgoingPageHost,
-                prevScrollY,
-                ContentFrame);
-            NativeShellHelper.SyncWorkspaceTopFrostScrollObserver(this, ContentFrame);
-        }
-    }
-
     private void RootGrid_Loaded(object sender, RoutedEventArgs e)
     {
         if (_isClosed) return;
+        _ = ReleaseStartupCloakAfterCommitAsync();
         _attachedXamlRoot = RootGrid.XamlRoot;
         if (_attachedXamlRoot is not null)
         {
@@ -553,21 +1245,110 @@ public sealed partial class MainWindow : Window
         UpdateTitleBarLayout();
         Localized.RefreshTree(RootGrid);
         GlassReadability.Refresh(RootGrid);
-        UpdateTitleBarControlVisuals();
-        PlayInitialEntrance();
-        if (_splash is null) _ = ReleaseInitialSurfaceAsync();
-        if (!_miniLaunchRestored)
+        if (_activePage is { } activePage)
         {
-            _miniLaunchRestored = true;
-            if (AppServices.Current.LocalState.Current.IsMiniMode) AppServices.Current.ShowMiniWindow();
+            EnsurePageGlassHooked(activePage);
+            GlassReadability.ContentShown(activePage);
+            NativeShellHelper.SyncWorkspaceTopFrostScrollObserver(this, activePage);
         }
+        UpdateTitleBarControlVisuals();
         if (!_onboardingAutoChecked)
         {
             _onboardingAutoChecked = true;
             if (!_startInTray && !AppServices.Current.LocalState.Current.HasCompletedOnboarding)
             {
-                _ = ShowInitialOnboardingAsync();
+                ShowOnboardingOverlay(replay: false);
             }
+        }
+        PlayInitialEntrance();
+        if (_splash is null) _ = ReleaseInitialSurfaceAsync();
+    }
+
+    private static readonly string[] IdlePrewarmOrder = ["tasks", "batch", "settings", "rules"];
+    private Microsoft.UI.Dispatching.DispatcherQueueTimer? _idlePrewarmTimer;
+    private int _idlePrewarmIndex;
+    private bool _idlePrewarmStarted;
+    private long _idlePrewarmDeferredUntilMs;
+
+    private void ScheduleIdlePagePrewarm()
+    {
+        if (_isClosed || _idlePrewarmStarted) return;
+        _idlePrewarmStarted = true;
+        _idlePrewarmTimer = DispatcherQueue.CreateTimer();
+        _idlePrewarmTimer.Interval = TimeSpan.FromMilliseconds(900);
+        _idlePrewarmTimer.IsRepeating = false;
+        _idlePrewarmTimer.Tick += OnIdlePrewarmTick;
+        _idlePrewarmTimer.Start();
+    }
+
+    /// <summary>用户主动切换侧栏时让出 UI 线程，推迟尚未完成的空闲预热，避免与切页首帧撞车。</summary>
+    private void DeferIdlePagePrewarm(int delayMs = 600)
+    {
+        if (_isClosed || _idlePrewarmIndex >= IdlePrewarmOrder.Length) return;
+        _idlePrewarmDeferredUntilMs = Environment.TickCount64 + delayMs;
+        if (_idlePrewarmTimer is { } timer && _idlePrewarmStarted)
+        {
+            timer.Stop();
+            timer.Interval = TimeSpan.FromMilliseconds(delayMs);
+            timer.Start();
+        }
+    }
+
+    private void OnIdlePrewarmTick(Microsoft.UI.Dispatching.DispatcherQueueTimer sender, object args)
+    {
+        if (_isClosed)
+        {
+            sender.Stop();
+            return;
+        }
+        if (_onboardingOverlay is not null) return; // Dismissal restarts the one-shot timer.
+        if (!Vm.IsMainWindowVisible || !Vm.IsWindowActiveOrVisible || WindowMoveSession.IsAnyActive ||
+            Motion.IsAnyWindowDragging || _isClosingPromptOpen || WorkspaceContentHost.Content is not null)
+        {
+            DeferIdlePagePrewarm(900);
+            return;
+        }
+        var remaining = _idlePrewarmDeferredUntilMs - Environment.TickCount64;
+        if (remaining > 0)
+        {
+            sender.Interval = TimeSpan.FromMilliseconds(Math.Max(50, (int)remaining));
+            sender.Start();
+            return;
+        }
+        while (_idlePrewarmIndex < IdlePrewarmOrder.Length)
+        {
+            var queuedAt = Environment.TickCount64;
+            var route = IdlePrewarmOrder[_idlePrewarmIndex++];
+            if (_cachedPages.ContainsKey(route)) continue;
+            // 在空闲优先级下静默预构建尚未访问的缓存页（保持 Collapsed），消除首次点击时的 XAML 解析卡顿
+            DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
+            {
+                if (_isClosed || _cachedPages.ContainsKey(route)) return;
+                if (Environment.TickCount64 < _idlePrewarmDeferredUntilMs || _onboardingOverlay is not null ||
+                    Environment.TickCount64 - queuedAt > 24 || WindowMoveSession.IsAnyActive ||
+                    !Vm.IsMainWindowVisible || !Vm.IsWindowActiveOrVisible)
+                {
+                    var retryIndex = Array.IndexOf(IdlePrewarmOrder, route);
+                    if (retryIndex >= 0 && retryIndex < _idlePrewarmIndex)
+                    {
+                        _idlePrewarmIndex = retryIndex;
+                        if (_onboardingOverlay is null) DeferIdlePagePrewarm(600);
+                    }
+                    return;
+                }
+                using var timing = new UiHangWatchdog.WorkSample(route);
+                try { GetOrCreateCachedPage(route, out _); } catch { }
+            });
+            break;
+        }
+        if (_idlePrewarmIndex < IdlePrewarmOrder.Length)
+        {
+            sender.Interval = TimeSpan.FromMilliseconds(180);
+            sender.Start();
+        }
+        else
+        {
+            sender.Stop();
         }
     }
 
@@ -575,7 +1356,51 @@ public sealed partial class MainWindow : Window
     {
         MainNavView.Loaded -= MainNavView_Loaded;
         AttachNavigationButtonHoverEffects();
+        AttachNavPaneAutoHideScrollBar();
         ScheduleNavPillUpdate(animate: false);
+        if (_splash is null) ScheduleIdlePagePrewarm();
+    }
+
+    private void AttachNavPaneAutoHideScrollBar()
+    {
+        if (MainNavView is null) return;
+        var paneScroller = FindNavPaneScrollViewer(MainNavView);
+        if (paneScroller is null)
+        {
+            // 导航模板尚未展开时延迟一帧重试一次
+            DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
+            {
+                if (_isClosed || MainNavView is null) return;
+                var retry = FindNavPaneScrollViewer(MainNavView);
+                if (retry is not null && !Motion.GetAutoHideScrollBar(retry))
+                {
+                    Motion.SetAutoHideScrollBarOnLeft(retry, true);
+                    Motion.SetAutoHideScrollBar(retry, true);
+                }
+            });
+            return;
+        }
+        if (Motion.GetAutoHideScrollBar(paneScroller)) return;
+        Motion.SetAutoHideScrollBarOnLeft(paneScroller, true);
+        Motion.SetAutoHideScrollBar(paneScroller, true);
+    }
+
+    private ScrollViewer? FindNavPaneScrollViewer(DependencyObject node)
+    {
+        var count = Microsoft.UI.Xaml.Media.VisualTreeHelper.GetChildrenCount(node);
+        for (var i = 0; i < count; i++)
+        {
+            var child = Microsoft.UI.Xaml.Media.VisualTreeHelper.GetChild(node, i);
+            if (ReferenceEquals(child, ContentStageGrid) || ReferenceEquals(child, PageCacheHost)) continue;
+            if (child is ScrollViewer viewer &&
+                (string.Equals(viewer.Name, "ScrollViewer", StringComparison.Ordinal) ||
+                 viewer.VerticalScrollBarVisibility != ScrollBarVisibility.Disabled))
+            {
+                return viewer;
+            }
+            if (FindNavPaneScrollViewer(child) is { } nested) return nested;
+        }
+        return null;
     }
 
     private void OnAppCopiedClipboardText(string text) => _clipboardWatcher?.SuppressEcho(text);
@@ -583,6 +1408,27 @@ public sealed partial class MainWindow : Window
     private void OnTrayBalloonRequested(object? sender, (string Title, string Message, bool IsWarning) e)
     {
         DispatcherQueue.TryEnqueue(() => _trayIcon?.ShowBalloonNotice(e.Title, e.Message, e.IsWarning));
+    }
+
+    private void OnNotificationTaskActivated(string taskId)
+    {
+        DispatcherQueue.TryEnqueue(async () =>
+        {
+            try
+            {
+                AppServices.Current.ShowMainWindow();
+                Vm.NavigateTo("tasks");
+                await Vm.RefreshTasksAsync();
+                if (!string.IsNullOrWhiteSpace(taskId))
+                {
+                    try { await AppServices.Current.ApiClient.OpenTaskFileAsync(taskId); } catch { }
+                }
+            }
+            catch (Exception ex)
+            {
+                AppServices.WriteCrashLog("NotificationActivate", ex);
+            }
+        });
     }
 
     private void OnClipboardPolicyChanged(object? sender, RuleSettingsDto policy)
@@ -648,7 +1494,7 @@ public sealed partial class MainWindow : Window
         {
             if (!_isClosed)
             {
-                Localized.RefreshTree(RootGrid);
+                RefreshNavigationToggleLabel();
                 UpdateTitleBarControlVisuals();
             }
         });
@@ -676,7 +1522,9 @@ public sealed partial class MainWindow : Window
 
     private void RootGrid_SizeChanged(object sender, SizeChangedEventArgs e)
     {
+        MarkRecentInput();
         UpdateTitleBarLayout();
+        UpdateOnboardingOverlayInset();
         ScheduleNavPillUpdate(animate: false);
     }
 
@@ -738,18 +1586,15 @@ public sealed partial class MainWindow : Window
         {
             var scale = RootGrid.XamlRoot?.RasterizationScale ?? 1.0;
             // 按实际系统标题栏度量与 DPI 动态对齐应用功能键尺寸与高度，避免错位或强改系统按钮
-            rightInset = AppWindow.TitleBar.RightInset > 0 && scale > 0
-                ? Math.Ceiling(AppWindow.TitleBar.RightInset / scale)
-                : _mFallbackInset;
-            if (AppWindow.TitleBar.RightInset > 0 && scale > 0)
-            {
-                btnWidth = Math.Clamp(Math.Round((AppWindow.TitleBar.RightInset / scale) / 3.0, 2), 36, 56);
-            }
-            if (AppWindow.TitleBar.Height > 0 && scale > 0)
-            {
-                btnHeight = Math.Clamp(Math.Round(AppWindow.TitleBar.Height / scale, 2), 30, 56);
-            }
-            leftInset += scale > 0 ? Math.Ceiling(AppWindow.TitleBar.LeftInset / scale) : 0;
+            var bar = AppWindow.TitleBar;
+            var right = bar.RightInset;
+            var height = bar.Height;
+            rightInset = right > 0 && scale > 0 ? Math.Ceiling(right / scale) : _mFallbackInset;
+            if (right > 0 && scale > 0)
+                btnWidth = Math.Clamp(Math.Round(right / scale / 3.0, 2), 36, 56);
+            if (height > 0 && scale > 0)
+                btnHeight = Math.Clamp(Math.Round(height / scale, 2), 30, 56);
+            leftInset += scale > 0 ? Math.Ceiling(bar.LeftInset / scale) : 0;
         }
         else if (_win10ChromeHelper is not null)
         {
@@ -760,8 +1605,8 @@ public sealed partial class MainWindow : Window
             ApplyButtonSize(Win10CloseBtn, btnWidth, btnHeight);
         }
 
-        var layoutKey = FormattableString.Invariant($"{compact}|{hideAppName}|{leftInset:F1}|{rightInset:F1}|{btnWidth:F2}|{btnHeight:F2}");
-        if (!string.Equals(_lastTitleBarLayoutKey, layoutKey, StringComparison.Ordinal))
+        var layoutKey = (compact, hideAppName, leftInset, rightInset, btnWidth, btnHeight);
+        if (_lastTitleBarLayoutKey != layoutKey)
         {
             _lastTitleBarLayoutKey = layoutKey;
             ApplyButtonSize(TitleThemeToggleBtn, btnWidth, btnHeight);
@@ -799,6 +1644,18 @@ public sealed partial class MainWindow : Window
         if (FindDescendantControlByName(MainNavView, "TogglePaneButton") is { } toggleBtn)
         {
             Motion.SetNavHoverSpread(toggleBtn, true);
+            RefreshNavigationToggleLabel();
+        }
+    }
+
+    private void RefreshNavigationToggleLabel()
+    {
+        if (!_isClosed && FindDescendantControlByName(MainNavView, "TogglePaneButton") is { } button)
+        {
+            var loc = AppServices.Current.Loc;
+            var label = MainNavView.IsPaneOpen ? loc.T("关闭导航") : loc.T("打开导航");
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(button, label);
+            ToolTipService.SetToolTip(button, label);
         }
     }
 
@@ -826,16 +1683,30 @@ public sealed partial class MainWindow : Window
         var contentPad = args.DisplayMode == NavigationViewDisplayMode.Minimal
             ? new Thickness(0, 42, 0, 0)
             : new Thickness(0);
-        ContentFrame.Padding = contentPad;
+        PageCacheHost.Padding = contentPad;
         OutgoingPageHost.Padding = contentPad;
         NativeShellHelper.RefreshMainWindowNavigationSurfaces(this, sender);
         ScheduleNavPillUpdate(animate: false);
+    }
+
+    private void MainNavView_SizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        if (!_isClosed) ScheduleNavPillUpdate(animate: false);
+    }
+
+    private void NavAnchorItem_SizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        if (!_isClosed && string.Equals(_visualAnchorNavKey, "settings", StringComparison.Ordinal))
+        {
+            ScheduleNavPillUpdate(animate: false);
+        }
     }
 
     private void MainNavView_PaneOpening(NavigationView sender, object args)
     {
         // 在抽屉滑出动画开始前立即同步不透明可读底色，避免首帧透明渗透工作区内容
         NativeShellHelper.RefreshMainWindowNavigationSurfaces(this, sender, overlayOpenOverride: true);
+        ScheduleNavPillUpdate(animate: false);
     }
 
     private void MainNavView_PaneStateChanged(NavigationView sender, object args)
@@ -846,23 +1717,57 @@ public sealed partial class MainWindow : Window
 
     private void Vm_NavigationRequested(object? sender, (string PageKey, string? SettingsCategory) e)
     {
-        NavigateToPage(e.PageKey);
+        RequestNavigation(e.PageKey, e.SettingsCategory, source: "program");
+    }
+
+    private void MainNavView_ItemInvoked(NavigationView sender, NavigationViewItemInvokedEventArgs args)
+    {
+        if (_updatingNav || _isClosed) return;
+        if (args.InvokedItemContainer is NavigationViewItem item &&
+            item.Tag is string key &&
+            PageRoutes.ContainsKey(key))
+        {
+            RequestNavigation(key, settingsCategory: null, source: "invoked");
+        }
     }
 
     private void MainNavView_SelectionChanged(NavigationView sender, NavigationViewSelectionChangedEventArgs args)
     {
-        if (_updatingNav) return;
+        if (_updatingNav || _isClosed) return;
         if (args.SelectedItem is NavigationViewItem item && item.Tag is string key && PageRoutes.ContainsKey(key))
         {
-            Vm.SelectedNavKey = key;
-            NavigateToPage(key);
+            // 若 ItemInvoked 刚同步提交相同目标页，直接忽略 WinUI 补发的重复 SelectionChanged，避免重启动画或二义回跳
+            if (string.Equals(_intendedNavKey, key, StringComparison.Ordinal) &&
+                string.Equals(_committedNavKey, key, StringComparison.Ordinal))
+            {
+                return;
+            }
+            RequestNavigation(key, settingsCategory: null, source: "sidebar");
         }
     }
 
-    private string _currentNavKey = "home";
-    private bool _pendingPageTransition;
-    private UIElement? _pendingOutgoingPage;
-    private double _pendingOutgoingScrollY;
+    private readonly Dictionary<string, Page> _cachedPages = new(StringComparer.Ordinal);
+    private readonly HashSet<Page> _glassHookedPages = new();
+    private Page? _activePage;
+    private Page? _deferredColdBackdropPage;
+    private Page? _deferredColdTargetPage;
+    private EventHandler<object>? _deferredColdLayoutHandler;
+    private Microsoft.UI.Dispatching.DispatcherQueueTimer? _deferredColdTimer;
+    private long _deferredColdIntentVersion;
+    private Microsoft.UI.Dispatching.DispatcherQueueTimer? _navSettleTimer;
+    private Microsoft.UI.Dispatching.DispatcherQueueTimer? _pageRecoveryTimer;
+    private long _pageRecoveryDue;
+    private long _navSettleVersion;
+    private string _intendedNavKey = "home";
+    private string _committedNavKey = "home";
+    private string _visualAnchorNavKey = "home";
+    private long _navIntentVersion;
+
+    internal string IntendedNavKey => _intendedNavKey;
+    internal string CommittedNavKey => _committedNavKey;
+    internal string VisualAnchorNavKey => _visualAnchorNavKey;
+    internal Page? ActiveWorkspacePage => _activePage;
+    internal Panel WorkspacePageHost => PageCacheHost;
 
     private static int NavOrder(string key) => key switch
     {
@@ -874,13 +1779,69 @@ public sealed partial class MainWindow : Window
         _ => 0
     };
 
-    private void NavigateToPage(string key)
+    private void RecordNavTimeline(string stage, string key, long version, string detail = "")
     {
-        if (!PageRoutes.TryGetValue(key, out var pageType)) return;
+        var hwnd = IntPtr.Zero;
+        try { hwnd = WinRT.Interop.WindowNative.GetWindowHandle(this); } catch { }
+        WindowMaterialTrace.Mark(hwnd, "nav-" + stage, $"key={key}:ver={version}:committed={_committedNavKey}:anchor={_visualAnchorNavKey}{(string.IsNullOrEmpty(detail) ? string.Empty : ":" + detail)}");
+    }
 
-        var previousKey = _currentNavKey;
-        var navItem = ResolveNavItem(key);
+    private void InitializeCachedHomePage()
+    {
+        var page = GetOrCreateCachedPage("home", out _);
+        page.Visibility = Visibility.Visible;
+        page.IsHitTestVisible = true;
+        _activePage = page;
+        _committedNavKey = "home";
+        _intendedNavKey = "home";
+        _visualAnchorNavKey = "home";
+        if (page is ICachedWorkspacePage cached)
+        {
+            cached.OnCacheActivated(isFirstActivation: true);
+        }
+    }
 
+    private Page GetOrCreateCachedPage(string key, out bool isFirstActivation)
+    {
+        if (_cachedPages.TryGetValue(key, out var existing))
+        {
+            isFirstActivation = false;
+            return existing;
+        }
+
+        var created = CreateWorkspacePage(key);
+        PageCacheHost.Children.Add(created);
+        _cachedPages[key] = created;
+        isFirstActivation = true;
+        return created;
+    }
+
+    private static Page CreateWorkspacePage(string key)
+    {
+        Page created = key switch
+        {
+            "batch" => new BatchPage(),
+            "tasks" => new TasksPage(),
+            "rules" => new RulesPage(),
+            "settings" => new SettingsPage(),
+            _ => new HomePage()
+        };
+        created.Visibility = Visibility.Collapsed;
+        created.IsHitTestVisible = false;
+
+        return created;
+    }
+
+    private void EnsurePageGlassHooked(Page page)
+    {
+        if (_glassHookedPages.Add(page))
+        {
+            page.Loaded += GlassReadability.PageLoaded;
+        }
+    }
+
+    private void SetNavSelectionItemWithoutEvent(NavigationViewItem navItem)
+    {
         _updatingNav = true;
         try
         {
@@ -893,66 +1854,329 @@ public sealed partial class MainWindow : Window
         {
             _updatingNav = false;
         }
+    }
 
-        if (ContentFrame.CurrentSourcePageType == pageType)
+    private void RequestNavigation(string key, string? settingsCategory, string source)
+    {
+        if (_isClosed) return;
+        UiHangWatchdog.SetCurrentPage(key);
+        UiHangWatchdog.Record("nav", source + ":" + key + (settingsCategory is null ? "" : "/" + settingsCategory));
+        if (!PageRoutes.ContainsKey(key))
         {
-            _currentNavKey = key;
-            TriggerImmediateNavPillUpdate(key, animate: false);
+            SetNavSelectionItemWithoutEvent(ResolveNavItem(_committedNavKey));
+            TriggerImmediateNavPillUpdate(_committedNavKey, animate: false);
             return;
         }
 
-        // 先落地侧边栏指示滑块，再执行开销较大的 Frame.Navigate / Motion 入场 / 滚动观察器同步：
-        // 选中反馈与页面内容切换解耦，点击后立即可见，不再等待整段同步导航完成。
-        _currentNavKey = key;
-        TriggerImmediateNavPillUpdate(key, animate: true);
+        if (source is "invoked" or "sidebar")
+        {
+            DeferIdlePagePrewarm(600);
+        }
 
-        _pendingOutgoingPage = null;
-        _pendingOutgoingScrollY = 0;
-        _pendingPageTransition = true;
-        bool navigated;
+        var version = ++_navIntentVersion;
+        Vm.AdvanceRouteEpoch();
+        _intendedNavKey = key;
+        _visualAnchorNavKey = key;
+
+        // 0ms 即时同步侧栏高亮与合成层指示条目标（不阻塞 Compositor 提交也不等待异步队列）
+        SetNavSelectionItemWithoutEvent(ResolveNavItem(key));
+        TriggerImmediateNavPillUpdate(key, animate: true);
+        RecordNavTimeline("intended", key, version, $"src={source}:cat={settingsCategory ?? "-"}");
+
+        CommitNavigationCore(key, version, settingsCategory);
+    }
+
+    private void CommitNavigationCore(string key, long intentVersion, string? settingsCategory)
+    {
+        if (_isClosed || intentVersion != _navIntentVersion || !PageRoutes.ContainsKey(key))
+        {
+            return;
+        }
+
+        UiHangWatchdog.Record("nav-committed", key);
+        var previousKey = _committedNavKey;
+        var previousPage = _activePage;
+        var navItem = ResolveNavItem(key);
+        SetNavSelectionItemWithoutEvent(navItem);
+        _visualAnchorNavKey = key;
+
+        if (string.Equals(previousKey, key, StringComparison.Ordinal) &&
+            previousPage is not null &&
+            previousPage.Visibility == Visibility.Visible)
+        {
+            if (string.Equals(key, "settings", StringComparison.Ordinal) && !string.IsNullOrWhiteSpace(settingsCategory))
+            {
+                Vm.SettingsVm.OpenCategory(settingsCategory);
+                if (previousPage is ICachedWorkspacePage activeCached) activeCached.OnCacheActivated(false);
+            }
+            if (ReferenceEquals(previousPage, _deferredColdTargetPage))
+            {
+                // 若上次冷页面仍在等待首帧布局完成，则续期版本让第二阶段入场动画按原计划接续，避免再次被同键点击取消
+                _deferredColdIntentVersion = intentVersion;
+                Vm.CommitNavigatedRoute(key, settingsCategory);
+                TriggerImmediateNavPillUpdate(key, animate: false);
+                RecordNavTimeline("committed-cold-same", key, intentVersion);
+                ArmDeferredNavigationSettle(intentVersion);
+                return;
+            }
+            Vm.CommitNavigatedRoute(key, settingsCategory);
+            TriggerImmediateNavPillUpdate(key, animate: false);
+            RecordNavTimeline("committed-same", key, intentVersion);
+            ArmDeferredNavigationSettle(intentVersion);
+            return;
+        }
+
+        CloseWorkspace(allowExitAnimation: false);
+        _committedNavKey = key;
+        if (string.Equals(key, "settings", StringComparison.Ordinal) && !string.IsNullOrWhiteSpace(settingsCategory))
+        {
+            Vm.SettingsVm.OpenCategory(settingsCategory);
+        }
+
+        RecordNavTimeline("commit-begin", key, intentVersion);
+        Page? nextPage = null;
+        var isFirstActivation = false;
+        var navSw = System.Diagnostics.Stopwatch.StartNew();
         try
         {
-            // Navigate immediately; only the incoming visual moves, without reparenting cached pages.
-            navigated = ContentFrame.Navigate(pageType, null, new SuppressNavigationTransitionInfo());
+            nextPage = GetOrCreateCachedPage(key, out isFirstActivation);
+            CancelDeferredColdTransition(nextPage, ref previousPage);
+            if (previousPage is not null && !ReferenceEquals(previousPage, nextPage))
+            {
+                // 允许新旧两页短时并存：旧页保持可见由合成退场动画接管，仅立即让出命中与层级，
+                // 使退场、折返接管与高速连点都能从当前实时视觉帧接续。
+                previousPage.IsHitTestVisible = false;
+                Canvas.SetZIndex(previousPage, 0);
+            }
+            nextPage.IsHitTestVisible = true;
+            nextPage.Visibility = Visibility.Visible;
+            Canvas.SetZIndex(nextPage, 1);
+            _activePage = nextPage;
         }
         catch (Exception ex)
         {
-            navigated = false;
-            AppServices.WriteCrashLog("NavigateToPage", ex);
+            nextPage = null;
+            AppServices.WriteCrashLog("NavigateToCachedPage", ex);
         }
-
-        if (!navigated)
+        finally
         {
-            _pendingPageTransition = false;
-            _pendingOutgoingPage = null;
-            _pendingOutgoingScrollY = 0;
-            // 导航失败时回滚选中态与指示滑块，避免「滑块已移动但页面没换」的错位选中。
-            _currentNavKey = previousKey;
-            _updatingNav = true;
+            var elapsedMs = navSw.Elapsed.TotalMilliseconds;
             try
             {
-                var previousItem = ResolveNavItem(previousKey);
-                if (!ReferenceEquals(MainNavView.SelectedItem, previousItem))
-                {
-                    MainNavView.SelectedItem = previousItem;
-                }
+                WindowMaterialTrace.RecordSlowOperation(
+                    WinRT.Interop.WindowNative.GetWindowHandle(this),
+                    "nav-cache-switch",
+                    elapsedMs,
+                    $"key={key}:first={isFirstActivation}:ok={nextPage is not null}");
             }
-            finally
+            catch { }
+        }
+
+        if (nextPage is null)
+        {
+            RecordNavTimeline("commit-failed", key, intentVersion, $"revert={previousKey}");
+            _committedNavKey = previousKey;
+            if (previousPage is not null)
             {
-                _updatingNav = false;
+                previousPage.IsHitTestVisible = true;
+                previousPage.Visibility = Visibility.Visible;
+                Canvas.SetZIndex(previousPage, 1);
+                _activePage = previousPage;
             }
-            if (!string.Equals(Vm.SelectedNavKey, previousKey, StringComparison.Ordinal))
+            if (intentVersion == _navIntentVersion)
             {
-                Vm.SelectedNavKey = previousKey;
+                _intendedNavKey = previousKey;
+                _visualAnchorNavKey = previousKey;
+                SetNavSelectionItemWithoutEvent(ResolveNavItem(previousKey));
+                Vm.CommitNavigatedRoute(previousKey);
+                TriggerImmediateNavPillUpdate(previousKey, animate: false);
             }
-            TriggerImmediateNavPillUpdate(previousKey, animate: false);
             return;
         }
 
-        if (ContentFrame.CanGoBack)
+        // 仅做零分配合成器入场 + 轻量表单同步；耗时树扫描/系统配置查询/延迟请求均防抖后在停稳帧执行
+        // 方向严格跟随侧边栏顺序：向下切 +1（新页自下向上接管）、向上切 -1（完全反向）、同级或首次切入 0。
+        var direction = Math.Sign(NavOrder(key) - NavOrder(previousKey));
+        var deferColdEntry = !ReferenceEquals(nextPage, previousPage)
+            && Motion.ShouldDeferFirstPageTransition(nextPage, direction, isFirstActivation);
+        if (deferColdEntry)
         {
-            ContentFrame.BackStack.Clear();
+            Motion.PreparePageEnterFrame(nextPage, previousPage, PageCacheHost, direction);
+            LaunchDeferredColdPageTransition(nextPage, previousPage, intentVersion, direction, isFirstActivation);
         }
+        else
+        {
+            PageTransitionCoordinator.PlayTransition(nextPage, previousPage, OutgoingPageHost, 0, PageCacheHost, direction, isFirstActivation);
+        }
+        if (nextPage is ICachedWorkspacePage cachedPage)
+        {
+            cachedPage.OnCacheActivated(isFirstActivation);
+        }
+        NativeShellHelper.PrepareWorkspaceTopFrostForPageSwitch(this, nextPage);
+        Vm.CommitNavigatedRoute(key, settingsCategory);
+        RecordNavTimeline(deferColdEntry ? "committed-cold-stage1" : "committed", key, intentVersion);
+        ArmDeferredNavigationSettle(intentVersion);
+    }
+
+    private void DetachDeferredColdHooks()
+    {
+        if (_deferredColdTargetPage is { } target && _deferredColdLayoutHandler is { } handler)
+        {
+            try { target.LayoutUpdated -= handler; } catch { }
+        }
+        _deferredColdLayoutHandler = null;
+        _deferredColdTimerAction = null;
+        _deferredColdTimer?.Stop();
+    }
+
+    private void CancelDeferredColdTransition(Page? nextPage, ref Page? previousPage)
+    {
+        DetachDeferredColdHooks();
+        var pendingTarget = _deferredColdTargetPage;
+        var pendingBackdrop = _deferredColdBackdropPage;
+        _deferredColdTargetPage = null;
+        _deferredColdBackdropPage = null;
+        _deferredColdIntentVersion = 0;
+
+        if (pendingTarget is not null && !ReferenceEquals(pendingTarget, nextPage))
+        {
+            // 上一冷页面尚未开始入场即被连点打断：立即结算折叠，防止残留在 Opacity = 0
+            Motion.CollapseDeferredColdPage(pendingTarget);
+        }
+        if (pendingBackdrop is not null && ReferenceEquals(previousPage, pendingTarget))
+        {
+            previousPage = pendingBackdrop;
+        }
+    }
+
+    private void LaunchDeferredColdPageTransition(
+        Page nextPage,
+        Page? previousPage,
+        long intentVersion,
+        int direction,
+        bool isFirstActivation)
+    {
+        DetachDeferredColdHooks();
+        _deferredColdIntentVersion = intentVersion;
+        _deferredColdTargetPage = nextPage;
+        _deferredColdBackdropPage = previousPage is not null && !ReferenceEquals(previousPage, nextPage)
+            ? previousPage
+            : null;
+
+        var scheduled = false;
+        void TriggerStage2(string reason)
+        {
+            if (scheduled || _isClosed || _deferredColdIntentVersion != _navIntentVersion || !ReferenceEquals(_deferredColdTargetPage, nextPage))
+            {
+                return;
+            }
+            scheduled = true;
+            DetachDeferredColdHooks();
+            // 等首帧冷布局与模板实例化结束后再投递到 Normal 队列起播合成动画，避免布局开销吃掉动画前段
+            DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Normal, () =>
+            {
+                if (_isClosed || _deferredColdIntentVersion != _navIntentVersion || !ReferenceEquals(_deferredColdTargetPage, nextPage))
+                {
+                    return;
+                }
+                var stage2Intent = _deferredColdIntentVersion;
+                var stage2Prev = _deferredColdBackdropPage;
+                _deferredColdTargetPage = null;
+                _deferredColdBackdropPage = null;
+                _deferredColdIntentVersion = 0;
+                if (!ReferenceEquals(_activePage, nextPage)) return;
+
+                PageTransitionCoordinator.PlayTransition(nextPage, stage2Prev, OutgoingPageHost, 0, PageCacheHost, direction, isFirstActivation);
+                RecordNavTimeline("committed-cold-stage2", _committedNavKey, stage2Intent, reason);
+                ArmDeferredNavigationSettle(stage2Intent);
+            });
+        }
+
+        _deferredColdLayoutHandler = (_, _) =>
+        {
+            if (nextPage.ActualWidth >= 1 && nextPage.ActualHeight >= 1)
+            {
+                TriggerStage2("layout");
+            }
+        };
+        nextPage.LayoutUpdated += _deferredColdLayoutHandler;
+
+        _deferredColdTimer ??= DispatcherQueue.CreateTimer();
+        _deferredColdTimer.Stop();
+        _deferredColdTimer.IsRepeating = false;
+        _deferredColdTimer.Interval = TimeSpan.FromMilliseconds(95);
+        _deferredColdTimer.Tick -= OnDeferredColdFallbackTick;
+        _deferredColdTimer.Tick += OnDeferredColdFallbackTick;
+        _deferredColdTimerAction = () => TriggerStage2("timeout");
+        _deferredColdTimer.Start();
+    }
+
+    private Action? _deferredColdTimerAction;
+
+    private void OnDeferredColdFallbackTick(Microsoft.UI.Dispatching.DispatcherQueueTimer sender, object args)
+    {
+        sender.Stop();
+        var action = _deferredColdTimerAction;
+        _deferredColdTimerAction = null;
+        action?.Invoke();
+    }
+
+    private void ArmDeferredNavigationSettle(long intentVersion)
+    {
+        _navSettleVersion = intentVersion;
+        _pageRecoveryTimer ??= DispatcherQueue.CreateTimer();
+        _pageRecoveryTimer.Stop();
+        _pageRecoveryTimer.IsRepeating = false;
+        _pageRecoveryTimer.Interval = TimeSpan.FromMilliseconds(MotionProfile.PageTransitionTotalDuration + 160);
+        _pageRecoveryDue = Environment.TickCount64 + (long)_pageRecoveryTimer.Interval.TotalMilliseconds;
+        _pageRecoveryTimer.Tick -= CheckPageTransition;
+        _pageRecoveryTimer.Tick += CheckPageTransition;
+        _pageRecoveryTimer.Start();
+        if (_navSettleTimer is null)
+        {
+            _navSettleTimer = DispatcherQueue.CreateTimer();
+            _navSettleTimer.Interval = TimeSpan.FromMilliseconds(90);
+            _navSettleTimer.IsRepeating = false;
+            _navSettleTimer.Tick += OnNavigationSettleTick;
+        }
+        _navSettleTimer.Stop();
+        _navSettleTimer.Start();
+    }
+
+    private void CheckPageTransition(Microsoft.UI.Dispatching.DispatcherQueueTimer sender, object args)
+    {
+        if (_isClosed || _navSettleVersion != _navIntentVersion || Environment.TickCount64 < _pageRecoveryDue - 10) return;
+        ReconcileNavigation(false);
+    }
+
+    private void ReconcileNavigation(bool force)
+    {
+        if (_isClosed || _activePage is not { } page) return;
+        try
+        {
+            if (!Motion.ReconcilePages(PageCacheHost, page, force)) return;
+            PageCacheHost.InvalidateMeasure();
+            RootGrid.InvalidateArrange();
+            UiHangWatchdog.Record("nav-repaired", _committedNavKey);
+        }
+        catch (Exception ex) { AppServices.WriteCrashLog("ReconcileNavigation", ex); }
+    }
+
+    private void OnNavigationSettleTick(Microsoft.UI.Dispatching.DispatcherQueueTimer sender, object args)
+    {
+        if (_isClosed || _navSettleVersion != _navIntentVersion) return;
+        Motion.RefreshSystemPreference("page-navigated");
+        if (_activePage is { } settledPage)
+        {
+            EnsurePageGlassHooked(settledPage);
+            GlassReadability.ContentShown(settledPage);
+            NativeShellHelper.SyncWorkspaceTopFrostScrollObserver(this, settledPage);
+            if (settledPage is ICachedWorkspacePage cached)
+            {
+                cached.OnNavigationSettled();
+            }
+        }
+        try { WindowMaterialTrace.ArmFrameBurst(WinRT.Interop.WindowNative.GetWindowHandle(this), DispatcherQueue, "nav-settle"); } catch { }
     }
 
     private void TriggerImmediateNavPillUpdate(string key, bool animate)
@@ -960,23 +2184,166 @@ public sealed partial class MainWindow : Window
         var item = ResolveNavItem(key);
         if (NavIndicatorCanvas is { IsLoaded: true } && item.ActualHeight > 0 && item.ActualWidth > 0)
         {
-            UpdateNavSelectionPill(animate);
-            return;
+            if (UpdateNavSelectionPill(key, animate)) return;
         }
         ScheduleNavPillUpdate(animate);
     }
 
     private bool _hasPositionedNavPill;
 
+    private int _noticeAnimGen;
+    private CompositionScopedBatch? _noticeBatch;
+    private TypedEventHandler<object, CompositionBatchCompletedEventArgs>? _noticeCompleted;
+
     private void NoticeStateChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs args)
     {
         if (args.PropertyName != nameof(Vm.IsNoticeOpen) || _isClosed) return;
+        CancelNoticeBatch();
+        var gen = ++_noticeAnimGen;
+        ElementCompositionPreview.SetIsTranslationEnabled(GlobalNotice, true);
+
         if (Vm.IsNoticeOpen)
         {
-            Motion.SetVisible(GlobalNotice, true, MotionProfile.Transient, 4);
+            var fromHidden = GlobalNotice.Visibility != Visibility.Visible;
+            GlobalNotice.Visibility = Visibility.Visible;
+            GlobalNotice.IsHitTestVisible = true;
             GlobalNotice.IsOpen = true;
+            try
+            {
+                var v = ElementCompositionPreview.GetElementVisual(GlobalNotice);
+                if (!Motion.Enabled || Motion.QualityLevel == MotionQualityLevel.Off || !GlobalNotice.IsLoaded)
+                {
+                    v.SafeStopAnimation("Opacity");
+                    v.SafeStopAnimation("Translation");
+                    v.SafeStopAnimation("Scale");
+                    v.Opacity = 1f;
+                    v.Scale = Vector3.One;
+                    v.Properties.InsertVector3("Translation", Vector3.Zero);
+                    return;
+                }
+
+                var w = GlobalNotice.ActualWidth > 0 ? (float)GlobalNotice.ActualWidth : 460f;
+                var h = GlobalNotice.ActualHeight > 0 ? (float)GlobalNotice.ActualHeight : 48f;
+                v.CenterPoint = new Vector3(w * 0.5f, h, 0f);
+                if (fromHidden)
+                {
+                    v.SafeStopAnimation("Opacity");
+                    v.SafeStopAnimation("Translation");
+                    v.SafeStopAnimation("Scale");
+                    v.Opacity = 0f;
+                    v.Properties.InsertVector3("Translation", new Vector3(0f, 14f, 0f));
+                    v.Scale = new Vector3(0.985f, 0.985f, 1f);
+                }
+
+                var c = v.Compositor;
+                using var ease = Motion.Ease(c);
+                var dur = TimeSpan.FromMilliseconds(MotionProfile.NoticeEnterDuration);
+
+                using var tr = c.CreateVector3KeyFrameAnimation();
+                tr.InsertExpressionKeyFrame(0f, "this.StartingValue");
+                tr.InsertKeyFrame(1f, Vector3.Zero, ease);
+                tr.Duration = dur;
+                tr.StopBehavior = AnimationStopBehavior.SetToFinalValue;
+                v.StartAnimation("Translation", tr);
+
+                using var sc = c.CreateVector3KeyFrameAnimation();
+                sc.InsertExpressionKeyFrame(0f, "this.StartingValue");
+                sc.InsertKeyFrame(1f, Vector3.One, ease);
+                sc.Duration = dur;
+                sc.StopBehavior = AnimationStopBehavior.SetToFinalValue;
+                v.StartAnimation("Scale", sc);
+
+                using var op = c.CreateScalarKeyFrameAnimation();
+                op.InsertExpressionKeyFrame(0f, "this.StartingValue");
+                op.InsertKeyFrame(1f, 1f, ease);
+                op.Duration = TimeSpan.FromMilliseconds(140);
+                op.StopBehavior = AnimationStopBehavior.SetToFinalValue;
+                v.StartAnimation("Opacity", op);
+            }
+            catch { }
         }
-        else Motion.SetVisible(GlobalNotice, false, MotionProfile.Transient);
+        else
+        {
+            if (GlobalNotice.Visibility != Visibility.Visible)
+            {
+                GlobalNotice.IsOpen = false;
+                return;
+            }
+            GlobalNotice.IsHitTestVisible = false;
+            if (!Motion.Enabled || Motion.QualityLevel == MotionQualityLevel.Off || !GlobalNotice.IsLoaded)
+            {
+                GlobalNotice.Visibility = Visibility.Collapsed;
+                GlobalNotice.IsOpen = false;
+                return;
+            }
+            try
+            {
+                var v = ElementCompositionPreview.GetElementVisual(GlobalNotice);
+                var c = v.Compositor;
+                var batch = c.CreateScopedBatch(CompositionBatchTypes.Animation);
+                _noticeBatch = batch;
+                _noticeCompleted = (_, _) =>
+                {
+                    if (gen != _noticeAnimGen || !ReferenceEquals(_noticeBatch, batch)) return;
+                    CancelNoticeBatch();
+                    try
+                    {
+                        if (!_isClosed && !Vm.IsNoticeOpen)
+                        {
+                            GlobalNotice.Visibility = Visibility.Collapsed;
+                            GlobalNotice.IsOpen = false;
+                            v.SafeStopAnimation("Opacity");
+                            v.SafeStopAnimation("Translation");
+                            v.SafeStopAnimation("Scale");
+                            v.Opacity = 1f;
+                            v.Scale = Vector3.One;
+                            v.Properties.InsertVector3("Translation", Vector3.Zero);
+                        }
+                    }
+                    catch { }
+                };
+                batch.Completed += _noticeCompleted;
+
+                using var ease = Motion.CreateBezierEase(c, MotionProfile.FadeOutCurve);
+                var dur = TimeSpan.FromMilliseconds(MotionProfile.NoticeExitDuration);
+
+                using var tr = c.CreateVector3KeyFrameAnimation();
+                tr.InsertExpressionKeyFrame(0f, "this.StartingValue");
+                tr.InsertKeyFrame(1f, new Vector3(0f, 8f, 0f), ease);
+                tr.Duration = dur;
+                tr.StopBehavior = AnimationStopBehavior.SetToFinalValue;
+                v.StartAnimation("Translation", tr);
+
+                using var op = c.CreateScalarKeyFrameAnimation();
+                op.InsertExpressionKeyFrame(0f, "this.StartingValue");
+                op.InsertKeyFrame(1f, 0f, ease);
+                op.Duration = dur;
+                op.StopBehavior = AnimationStopBehavior.SetToFinalValue;
+                v.StartAnimation("Opacity", op);
+
+                batch.End();
+            }
+            catch
+            {
+                GlobalNotice.Visibility = Visibility.Collapsed;
+                GlobalNotice.IsOpen = false;
+            }
+        }
+    }
+
+    private void CancelNoticeBatch()
+    {
+        var batch = _noticeBatch;
+        var completed = _noticeCompleted;
+        _noticeBatch = null;
+        _noticeCompleted = null;
+        if (batch is null) return;
+        try
+        {
+            if (completed is not null) batch.Completed -= completed;
+            batch.Dispose();
+        }
+        catch { }
     }
 
     private void GlobalNotice_Closing(InfoBar sender, InfoBarClosingEventArgs args)
@@ -989,7 +2356,7 @@ public sealed partial class MainWindow : Window
     private void MainNavView_InitialLayoutUpdated(object? sender, object e)
     {
         if (_hasPositionedNavPill || _isClosed) return;
-        UpdateNavSelectionPill(animate: false);
+        UpdateNavSelectionPill(_visualAnchorNavKey, animate: false);
     }
 
     private bool _navPillUpdateQueued;
@@ -1005,7 +2372,11 @@ public sealed partial class MainWindow : Window
             _navPillUpdateQueued = false;
             var shouldAnimate = _navPillAnimatePending;
             _navPillAnimatePending = false;
-            UpdateNavSelectionPill(shouldAnimate);
+            if (!UpdateNavSelectionPill(_visualAnchorNavKey, shouldAnimate) && shouldAnimate)
+            {
+                // 若当前导航项尚未完成测量，保留动画意图待下一轮布局完成再播放
+                _navPillAnimatePending = true;
+            }
         })) _navPillUpdateQueued = false;
     }
 
@@ -1018,44 +2389,47 @@ public sealed partial class MainWindow : Window
         _ => NavHome
     };
 
-    private void UpdateNavSelectionPill(bool animate)
+    private bool UpdateNavSelectionPill(string key, bool animate)
     {
-        if (_isClosed || NavSelectionPill is null || NavIndicatorCanvas is null) return;
+        if (_isClosed || NavSelectionPill is null || NavIndicatorCanvas is null) return true;
         if (MainNavView.DisplayMode == NavigationViewDisplayMode.Minimal && !MainNavView.IsPaneOpen)
         {
-            NavSelectionPill.Opacity = 0;
+            Motion.HidePill(NavSelectionPill);
             if (NavIndicatorCanvas.IsLoaded)
             {
                 MainNavView.LayoutUpdated -= MainNavView_InitialLayoutUpdated;
             }
-            return;
+            return true;
         }
 
-        var item = ResolveNavItem(_currentNavKey);
-        if (item.ActualHeight <= 0 || item.ActualWidth <= 0) return;
+        var item = ResolveNavItem(key);
+        if (item.ActualHeight <= 0 || item.ActualWidth <= 0) return false;
 
         try
         {
             var pt = item.TransformToVisual(NavIndicatorCanvas).TransformPoint(new Windows.Foundation.Point(0, 0));
-            if (double.IsNaN(pt.X) || double.IsNaN(pt.Y)) return;
+            if (double.IsNaN(pt.X) || double.IsNaN(pt.Y)) return false;
 
+            var pillHeight = NavSelectionPill.ActualHeight > 0 ? NavSelectionPill.ActualHeight : NavSelectionPill.Height;
             var targetX = Math.Round(pt.X + 4.0);
-            var targetY = pt.Y + Math.Max(0, (item.ActualHeight - NavSelectionPill.Height) * 0.5);
+            var targetY = pt.Y + Math.Max(0, (item.ActualHeight - pillHeight) * 0.5);
 
-            // Keep final layout fixed; the compositor retargets the running visual position.
-            NavPillTranslate.X = 0;
-            NavPillTranslate.Y = 0;
-            NavPillScale.ScaleY = 1;
-            NavSelectionPill.Opacity = 1;
-            Motion.MovePill(NavSelectionPill, new System.Numerics.Vector3((float)targetX, (float)targetY, 0), animate && _hasPositionedNavPill);
+            // 坐标平移、弹性拉伸缩放与显隐完全交由 Composition Visual 驱动，不在 XAML 层覆盖属性
+            var mode = Motion.MovePillTracked(NavSelectionPill, new System.Numerics.Vector3((float)targetX, (float)targetY, 0), animate && _hasPositionedNavPill);
             if (!_hasPositionedNavPill)
             {
                 _hasPositionedNavPill = true;
                 MainNavView.LayoutUpdated -= MainNavView_InitialLayoutUpdated;
             }
+            if (!string.Equals(mode, "noop", StringComparison.Ordinal))
+            {
+                RecordNavTimeline("pill-anchored", key, _navIntentVersion, $"y={targetY:F1}:anim={animate}:mode={mode}");
+            }
+            return true;
         }
         catch
         {
+            return false;
         }
     }
 
@@ -1063,10 +2437,45 @@ public sealed partial class MainWindow : Window
     {
         try
         {
-            await AppServices.Current.Dialogs.ShowMessageAsync(
-                AppServices.Current.Loc.T("帮助与快捷指南"),
-                AppServices.Current.Loc.T("1. 在首页粘贴主流视频或图文分享文本，按回车或点击「立即解析」，即可选择 4K/8K 清晰度、纯音频或无水印图文；\n2. 可随时点击标题栏右侧的小窗按钮进入极简悬浮小窗，搭配「窗口置顶」直接在桌面边缘自定义参数一键下载；\n3. 如需登录解锁高画质或受限内容，可前往「设置 → 账号与 Cookie」完成内置浏览器登录或导入 Cookie；\n4. 批量下载支持粘贴最多 100 条去重链接或导入 TXT 文件，应用数据与凭据加密存储于 %LOCALAPPDATA%\\OmniDownloader。"),
-                AppServices.Current.Loc.T("关闭"));
+            var loc = AppServices.Current.Loc;
+            var guideContent = new StackPanel { Spacing = 10 };
+            foreach (var line in new[]
+            {
+                "1. 在首页粘贴主流视频或图文分享文本，按回车或点击「立即解析」，即可选择 4K/8K 清晰度、纯音频或无水印图文；",
+                "2. 点击标题栏右侧的「窗口置顶」可让下载器保持在其他窗口上方；",
+                "3. 如需登录解锁高画质或受限内容，可前往「设置 → 账号与 Cookie」完成内置浏览器登录或导入 Cookie；",
+                "4. 批量下载支持粘贴最多 100 条去重链接或导入 TXT 文件，应用数据与凭据加密存储于 %LOCALAPPDATA%\\OmniDownloader。"
+            })
+            {
+                guideContent.Children.Add(new TextBlock
+                {
+                    Text = loc.T(line),
+                    TextWrapping = TextWrapping.Wrap,
+                    LineHeight = 21
+                });
+            }
+
+            var dialog = new ContentDialog
+            {
+                Title = loc.T("帮助与快捷指南"),
+                Content = new ScrollViewer
+                {
+                    Content = guideContent,
+                    MaxHeight = 420,
+                    VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+                    HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled
+                },
+                PrimaryButtonText = loc.T("查看支持平台目录"),
+                CloseButtonText = loc.T("关闭"),
+                DefaultButton = ContentDialogButton.Close
+            };
+
+            var result = await AppServices.Current.Dialogs.ShowCustomDialogAsync(dialog);
+            if (result != ContentDialogResult.Primary) return;
+
+            // 帮助弹窗已完整关闭且 DialogService 串行门控已释放，此处再串行打开平台目录，
+            // 避免两个 ContentDialog 同时打开触发 WinUI 3 异常
+            await AppServices.Current.Dialogs.ShowCustomDialogAsync(new PlatformCatalogDialog(AppServices.Current));
         }
         catch (Exception ex)
         {

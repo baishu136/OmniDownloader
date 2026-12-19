@@ -13,6 +13,7 @@
             <!-- 预置 Light / Default(Dark) 主题可原地调色中性通透四层视觉画刷，切换材质或主题时就地更新 Color 彻底消除闪烁与控件断档 -->
             <ResourceDictionary.ThemeDictionaries>
                 <ResourceDictionary x:Key="Light">
+                    <SolidColorBrush x:Key="OmniPageTitleBrush" Color="Black" />
                     <SolidColorBrush x:Key="TextControlBorderBrushFocused" Color="#FFFFFFFF" />
                     <Thickness x:Key="TextControlBorderThemeThicknessFocused">1.5</Thickness>
                     <SolidColorBrush x:Key="OmniInputInnerHighlightBrush" Color="#18FFFFFF" />
@@ -45,6 +46,7 @@
                     <SolidColorBrush x:Key="TextFillColorDisabledBrush" Color="#5C616A" />
                     <SolidColorBrush x:Key="DividerStrokeColorDefaultBrush" Color="#0E121417" />
                     <SolidColorBrush x:Key="AccentFillColorDefaultBrush" Color="#005FB8" />
+                    <SolidColorBrush x:Key="OmniNavigationIndicatorBrush" Color="#005FB8" />
                     <SolidColorBrush x:Key="AccentFillColorSecondaryBrush" Color="#E6005FB8" />
                     <SolidColorBrush x:Key="AccentFillColorTertiaryBrush" Color="#CC005FB8" />
                     <SolidColorBrush x:Key="AccentFillColorDisabledBrush" Color="#DEC8D6E6" />
@@ -81,6 +83,7 @@
                     <SolidColorBrush x:Key="OmniWorkspaceBorderBrush" Color="#14000000" />
                 </ResourceDictionary>
                 <ResourceDictionary x:Key="Default">
+                    <SolidColorBrush x:Key="OmniPageTitleBrush" Color="White" />
                     <SolidColorBrush x:Key="TextControlBorderBrushFocused" Color="#FFFFFFFF" />
                     <Thickness x:Key="TextControlBorderThemeThicknessFocused">1.5</Thickness>
                     <SolidColorBrush x:Key="OmniInputInnerHighlightBrush" Color="#18FFFFFF" />
@@ -113,6 +116,7 @@
                     <SolidColorBrush x:Key="TextFillColorDisabledBrush" Color="#8E9096" />
                     <SolidColorBrush x:Key="DividerStrokeColorDefaultBrush" Color="#10FFFFFF" />
                     <SolidColorBrush x:Key="AccentFillColorDefaultBrush" Color="#60CDFF" />
+                    <SolidColorBrush x:Key="OmniNavigationIndicatorBrush" Color="#60CDFF" />
                     <SolidColorBrush x:Key="AccentFillColorSecondaryBrush" Color="#E660CDFF" />
                     <SolidColorBrush x:Key="AccentFillColorTertiaryBrush" Color="#CC60CDFF" />
                     <SolidColorBrush x:Key="AccentFillColorDisabledBrush" Color="#D62E4352" />
@@ -151,6 +155,8 @@
             </ResourceDictionary.ThemeDictionaries>
 
             <!-- 全局 Design Tokens（置于 ThemeDictionaries 之后，符合 WinUI ResourceDictionary XAML 语法） -->
+            <CornerRadius x:Key="ControlCornerRadius">5</CornerRadius>
+            <CornerRadius x:Key="OverlayCornerRadius">6</CornerRadius>
             <CornerRadius x:Key="OmniWorkspaceCornerRadius">8,0,0,0</CornerRadius>
             <Thickness x:Key="OmniWorkspaceBorderThickness">1,1,0,0</Thickness>
             <x:Double x:Key="OmniPageMaxWidth">960</x:Double>
@@ -161,13 +167,171 @@
             <Thickness x:Key="OmniCompactCardPadding">12,10</Thickness>
             <Thickness x:Key="OmniInnerCardPadding">12,8</Thickness>
             <Thickness x:Key="OmniTagPadding">7,2</Thickness>
-            <CornerRadius x:Key="OmniCoreCardCornerRadius">10</CornerRadius>
-            <CornerRadius x:Key="OmniCardCornerRadius">8</CornerRadius>
-            <CornerRadius x:Key="OmniInnerCardCornerRadius">6</CornerRadius>
-            <CornerRadius x:Key="OmniControlCornerRadius">6</CornerRadius>
-            <CornerRadius x:Key="OmniOverlayCornerRadius">8</CornerRadius>
-            <CornerRadius x:Key="OmniMenuContainerCornerRadius">18</CornerRadius>
-            <CornerRadius x:Key="OmniMenuItemCornerRadius">12</CornerRadius>
+            <CornerRadius x:Key="OmniCoreCardCornerRadius">8</CornerRadius>
+            <CornerRadius x:Key="OmniCardCornerRadius">6</CornerRadius>
+            <CornerRadius x:Key="OmniInnerCardCornerRadius">5</CornerRadius>
+            <CornerRadius x:Key="OmniControlCornerRadius">5</CornerRadius>
+            <CornerRadius x:Key="OmniOverlayCornerRadius">6</CornerRadius>
+            <Style x:Key="MediaGlassPlate" TargetType="Border">
+                <Setter Property="CornerRadius" Value="6" />
+                <Setter Property="BorderThickness" Value="1" />
+                <Setter Property="BorderBrush" Value="{ThemeResource OmniCardBorderBrush}" />
+                <Setter Property="Background">
+                    <Setter.Value>
+                        <AcrylicBrush TintColor="{ThemeResource SystemAltHighColor}" TintOpacity="0.66"
+                                      FallbackColor="{ThemeResource SystemAltHighColor}" />
+                    </Setter.Value>
+                </Setter>
+            </Style>
+            <Style x:Key="MediaDetailsPlate" TargetType="Border" BasedOn="{StaticResource MediaGlassPlate}">
+                <Setter Property="Padding" Value="14,10" />
+                <Setter Property="Margin" Value="16,16,112,12" />
+                <Setter Property="MaxWidth" Value="360" />
+                <Setter Property="HorizontalAlignment" Value="Left" />
+                <Setter Property="VerticalAlignment" Value="Top" />
+                <Setter Property="IsHitTestVisible" Value="False" />
+            </Style>
+            <!-- 极简无界音视频播放器叠加层透明按钮：无论系统浅深色，均保持在暗色画布或渐变幕布上的清晰纯白极简质感 -->
+            <Style x:Key="OmniMediaOverlayButtonStyle" TargetType="Button">
+                <Setter Property="Background" Value="Transparent" />
+                <Setter Property="Foreground" Value="#F0FFFFFF" />
+                <Setter Property="BorderBrush" Value="Transparent" />
+                <Setter Property="BorderThickness" Value="0" />
+                <Setter Property="CornerRadius" Value="6" />
+                <Setter Property="MinWidth" Value="32" />
+                <Setter Property="MinHeight" Value="32" />
+                <Setter Property="Padding" Value="7" />
+                <Setter Property="VerticalAlignment" Value="Center" />
+                <Setter Property="HorizontalContentAlignment" Value="Center" />
+                <Setter Property="VerticalContentAlignment" Value="Center" />
+                <Setter Property="helpers:Motion.PressFeedback" Value="True" />
+                <Setter Property="Template">
+                    <Setter.Value>
+                        <ControlTemplate TargetType="Button">
+                            <Border
+                                x:Name="RootBorder"
+                                helpers:Motion.Feedback="True"
+                                Background="{TemplateBinding Background}"
+                                BorderBrush="{TemplateBinding BorderBrush}"
+                                BorderThickness="{TemplateBinding BorderThickness}"
+                                CornerRadius="{TemplateBinding CornerRadius}"
+                                Padding="{TemplateBinding Padding}">
+                                <Border.BackgroundTransition>
+                                    <BrushTransition Duration="0:0:0.12" />
+                                </Border.BackgroundTransition>
+                                <VisualStateManager.VisualStateGroups>
+                                    <VisualStateGroup x:Name="CommonStates">
+                                        <VisualState x:Name="Normal" />
+                                        <VisualState x:Name="PointerOver">
+                                            <VisualState.Setters>
+                                                <Setter Target="RootBorder.Background" Value="#26FFFFFF" />
+                                                <Setter Target="ContentPresenter.Foreground" Value="#FFFFFFFF" />
+                                            </VisualState.Setters>
+                                        </VisualState>
+                                        <VisualState x:Name="Pressed">
+                                            <VisualState.Setters>
+                                                <Setter Target="RootBorder.Background" Value="#3DFFFFFF" />
+                                                <Setter Target="ContentPresenter.Foreground" Value="#FFFFFFFF" />
+                                            </VisualState.Setters>
+                                        </VisualState>
+                                        <VisualState x:Name="Disabled">
+                                            <VisualState.Setters>
+                                                <Setter Target="ContentPresenter.Foreground" Value="#66FFFFFF" />
+                                            </VisualState.Setters>
+                                        </VisualState>
+                                    </VisualStateGroup>
+                                </VisualStateManager.VisualStateGroups>
+                                <ContentPresenter
+                                    x:Name="ContentPresenter"
+                                    Content="{TemplateBinding Content}"
+                                    ContentTemplate="{TemplateBinding ContentTemplate}"
+                                    Foreground="{TemplateBinding Foreground}"
+                                    HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                    VerticalAlignment="{TemplateBinding VerticalContentAlignment}" />
+                            </Border>
+                        </ControlTemplate>
+                    </Setter.Value>
+                </Setter>
+            </Style>
+            <Style x:Key="OmniMediaOverlayToggleStyle" TargetType="ToggleButton">
+                <Setter Property="Background" Value="Transparent" />
+                <Setter Property="Foreground" Value="#F0FFFFFF" />
+                <Setter Property="BorderBrush" Value="Transparent" />
+                <Setter Property="BorderThickness" Value="1" />
+                <Setter Property="CornerRadius" Value="6" />
+                <Setter Property="MinWidth" Value="32" />
+                <Setter Property="MinHeight" Value="32" />
+                <Setter Property="Padding" Value="7" />
+                <Setter Property="VerticalAlignment" Value="Center" />
+                <Setter Property="HorizontalContentAlignment" Value="Center" />
+                <Setter Property="VerticalContentAlignment" Value="Center" />
+                <Setter Property="helpers:Motion.PressFeedback" Value="True" />
+                <Setter Property="Template">
+                    <Setter.Value>
+                        <ControlTemplate TargetType="ToggleButton">
+                            <Border
+                                x:Name="RootBorder"
+                                helpers:Motion.Feedback="True"
+                                Background="{TemplateBinding Background}"
+                                BorderBrush="{TemplateBinding BorderBrush}"
+                                BorderThickness="{TemplateBinding BorderThickness}"
+                                CornerRadius="{TemplateBinding CornerRadius}"
+                                Padding="{TemplateBinding Padding}">
+                                <Border.BackgroundTransition>
+                                    <BrushTransition Duration="0:0:0.12" />
+                                </Border.BackgroundTransition>
+                                <VisualStateManager.VisualStateGroups>
+                                    <VisualStateGroup x:Name="CommonStates">
+                                        <VisualState x:Name="Normal" />
+                                        <VisualState x:Name="PointerOver">
+                                            <VisualState.Setters>
+                                                <Setter Target="RootBorder.Background" Value="#26FFFFFF" />
+                                                <Setter Target="ContentPresenter.Foreground" Value="#FFFFFFFF" />
+                                            </VisualState.Setters>
+                                        </VisualState>
+                                        <VisualState x:Name="Pressed">
+                                            <VisualState.Setters>
+                                                <Setter Target="RootBorder.Background" Value="#3DFFFFFF" />
+                                                <Setter Target="ContentPresenter.Foreground" Value="#FFFFFFFF" />
+                                            </VisualState.Setters>
+                                        </VisualState>
+                                        <VisualState x:Name="Checked">
+                                            <VisualState.Setters>
+                                                <Setter Target="RootBorder.Background" Value="#2EFFFFFF" />
+                                                <Setter Target="RootBorder.BorderBrush" Value="#48FFFFFF" />
+                                                <Setter Target="ContentPresenter.Foreground" Value="{ThemeResource AccentFillColorDefaultBrush}" />
+                                            </VisualState.Setters>
+                                        </VisualState>
+                                        <VisualState x:Name="CheckedPointerOver">
+                                            <VisualState.Setters>
+                                                <Setter Target="RootBorder.Background" Value="#3EFFFFFF" />
+                                                <Setter Target="RootBorder.BorderBrush" Value="#60FFFFFF" />
+                                                <Setter Target="ContentPresenter.Foreground" Value="{ThemeResource AccentFillColorDefaultBrush}" />
+                                            </VisualState.Setters>
+                                        </VisualState>
+                                        <VisualState x:Name="CheckedPressed">
+                                            <VisualState.Setters>
+                                                <Setter Target="RootBorder.Background" Value="#4EFFFFFF" />
+                                                <Setter Target="RootBorder.BorderBrush" Value="#60FFFFFF" />
+                                                <Setter Target="ContentPresenter.Foreground" Value="{ThemeResource AccentFillColorDefaultBrush}" />
+                                            </VisualState.Setters>
+                                        </VisualState>
+                                    </VisualStateGroup>
+                                </VisualStateManager.VisualStateGroups>
+                                <ContentPresenter
+                                    x:Name="ContentPresenter"
+                                    Content="{TemplateBinding Content}"
+                                    ContentTemplate="{TemplateBinding ContentTemplate}"
+                                    Foreground="{TemplateBinding Foreground}"
+                                    HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                    VerticalAlignment="{TemplateBinding VerticalContentAlignment}" />
+                            </Border>
+                        </ControlTemplate>
+                    </Setter.Value>
+                </Setter>
+            </Style>
+            <CornerRadius x:Key="OmniMenuContainerCornerRadius">6</CornerRadius>
+            <CornerRadius x:Key="OmniMenuItemCornerRadius">4</CornerRadius>
             <CornerRadius x:Key="OmniTagCornerRadius">4</CornerRadius>
             <x:Double x:Key="OmniControlMinHeight">32</x:Double>
             <x:Double x:Key="OmniPrimaryButtonMinHeight">36</x:Double>
@@ -196,7 +360,7 @@
                 <Setter Property="Background" Value="{ThemeResource OmniCardSurfaceBrush}" />
                 <Setter Property="BorderBrush" Value="{ThemeResource OmniCardBorderBrush}" />
                 <Setter Property="BorderThickness" Value="1" />
-                <Setter Property="CornerRadius" Value="8" />
+                <Setter Property="CornerRadius" Value="6" />
                 <Setter Property="Padding" Value="14,12" />
             </Style>
 
@@ -210,7 +374,7 @@
                 <Setter Property="Background" Value="{ThemeResource OmniCardInnerSurfaceBrush}" />
                 <Setter Property="BorderBrush" Value="{ThemeResource OmniCardInnerBorderBrush}" />
                 <Setter Property="BorderThickness" Value="1" />
-                <Setter Property="CornerRadius" Value="6" />
+                <Setter Property="CornerRadius" Value="5" />
                 <Setter Property="Padding" Value="12,8" />
             </Style>
 
@@ -229,7 +393,7 @@
                 <Setter Property="Foreground" Value="{ThemeResource TextFillColorPrimaryBrush}" />
                 <Setter Property="BorderBrush" Value="Transparent" />
                 <Setter Property="BorderThickness" Value="0" />
-                <Setter Property="CornerRadius" Value="6" />
+                <Setter Property="CornerRadius" Value="5" />
                 <Setter Property="VerticalAlignment" Value="Center" />
                 <Setter Property="HorizontalContentAlignment" Value="Center" />
                 <Setter Property="VerticalContentAlignment" Value="Center" />
@@ -274,6 +438,89 @@
                                                     <DiscreteObjectKeyFrame KeyTime="0" Value="{ThemeResource TextFillColorDisabledBrush}" />
                                                 </ObjectAnimationUsingKeyFrames>
                                             </Storyboard>
+                                        </VisualState>
+                                    </VisualStateGroup>
+                                </VisualStateManager.VisualStateGroups>
+                                <ContentPresenter
+                                    x:Name="ContentPresenter"
+                                    Content="{TemplateBinding Content}"
+                                    ContentTemplate="{TemplateBinding ContentTemplate}"
+                                    Foreground="{TemplateBinding Foreground}"
+                                    HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                    VerticalAlignment="{TemplateBinding VerticalContentAlignment}" />
+                            </Border>
+                        </ControlTemplate>
+                    </Setter.Value>
+                </Setter>
+            </Style>
+
+            <!-- 柔和双态切换图标按钮样式：用于浅色无封面氛围下循环等切换控件，保留 120ms 背景过渡与 1px 柔和选框 -->
+            <Style x:Key="OmniSubtleToggleButtonStyle" TargetType="ToggleButton">
+                <Setter Property="Background" Value="Transparent" />
+                <Setter Property="Foreground" Value="{ThemeResource TextFillColorPrimaryBrush}" />
+                <Setter Property="BorderBrush" Value="Transparent" />
+                <Setter Property="BorderThickness" Value="1" />
+                <Setter Property="CornerRadius" Value="5" />
+                <Setter Property="MinWidth" Value="32" />
+                <Setter Property="MinHeight" Value="32" />
+                <Setter Property="Padding" Value="6" />
+                <Setter Property="VerticalAlignment" Value="Center" />
+                <Setter Property="HorizontalContentAlignment" Value="Center" />
+                <Setter Property="VerticalContentAlignment" Value="Center" />
+                <Setter Property="helpers:Motion.PressFeedback" Value="True" />
+                <Setter Property="Template">
+                    <Setter.Value>
+                        <ControlTemplate TargetType="ToggleButton">
+                            <Border
+                                x:Name="RootBorder"
+                                helpers:Motion.Feedback="True"
+                                Background="{TemplateBinding Background}"
+                                BorderBrush="{TemplateBinding BorderBrush}"
+                                BorderThickness="{TemplateBinding BorderThickness}"
+                                CornerRadius="{TemplateBinding CornerRadius}"
+                                Padding="{TemplateBinding Padding}">
+                                <Border.BackgroundTransition>
+                                    <BrushTransition Duration="0:0:0.12" />
+                                </Border.BackgroundTransition>
+                                <VisualStateManager.VisualStateGroups>
+                                    <VisualStateGroup x:Name="CommonStates">
+                                        <VisualState x:Name="Normal" />
+                                        <VisualState x:Name="PointerOver">
+                                            <VisualState.Setters>
+                                                <Setter Target="RootBorder.Background" Value="{ThemeResource OmniSubtleButtonHoverBrush}" />
+                                                <Setter Target="RootBorder.BorderBrush" Value="{ThemeResource OmniCardInnerBorderBrush}" />
+                                            </VisualState.Setters>
+                                        </VisualState>
+                                        <VisualState x:Name="Pressed">
+                                            <VisualState.Setters>
+                                                <Setter Target="RootBorder.Background" Value="{ThemeResource OmniSubtleButtonPressedBrush}" />
+                                            </VisualState.Setters>
+                                        </VisualState>
+                                        <VisualState x:Name="Checked">
+                                            <VisualState.Setters>
+                                                <Setter Target="RootBorder.Background" Value="{ThemeResource OmniTagSurfaceBrush}" />
+                                                <Setter Target="RootBorder.BorderBrush" Value="{ThemeResource OmniCardHoverBorderBrush}" />
+                                                <Setter Target="ContentPresenter.Foreground" Value="{ThemeResource AccentFillColorDefaultBrush}" />
+                                            </VisualState.Setters>
+                                        </VisualState>
+                                        <VisualState x:Name="CheckedPointerOver">
+                                            <VisualState.Setters>
+                                                <Setter Target="RootBorder.Background" Value="{ThemeResource OmniSubtleButtonHoverBrush}" />
+                                                <Setter Target="RootBorder.BorderBrush" Value="{ThemeResource OmniCardHoverBorderBrush}" />
+                                                <Setter Target="ContentPresenter.Foreground" Value="{ThemeResource AccentFillColorDefaultBrush}" />
+                                            </VisualState.Setters>
+                                        </VisualState>
+                                        <VisualState x:Name="CheckedPressed">
+                                            <VisualState.Setters>
+                                                <Setter Target="RootBorder.Background" Value="{ThemeResource OmniSubtleButtonPressedBrush}" />
+                                                <Setter Target="RootBorder.BorderBrush" Value="{ThemeResource OmniCardHoverBorderBrush}" />
+                                                <Setter Target="ContentPresenter.Foreground" Value="{ThemeResource AccentFillColorDefaultBrush}" />
+                                            </VisualState.Setters>
+                                        </VisualState>
+                                        <VisualState x:Name="Disabled">
+                                            <VisualState.Setters>
+                                                <Setter Target="ContentPresenter.Foreground" Value="{ThemeResource TextFillColorDisabledBrush}" />
+                                            </VisualState.Setters>
                                         </VisualState>
                                     </VisualStateGroup>
                                 </VisualStateManager.VisualStateGroups>
@@ -477,14 +724,14 @@
                                             <VisualState.Setters>
                                                 <Setter Target="RootBorder.Background" Value="{ThemeResource OmniAccentBtnBgHover}" />
                                                 <Setter Target="RootBorder.BorderBrush" Value="{ThemeResource OmniAccentBtnBorder}" />
-                                                <Setter Target="ContentPresenter.Foreground" Value="{ThemeResource OmniAccentBtnFg}" />
+                                                <Setter Target="ContentPresenter.Foreground" Value="{ThemeResource AccentButtonForegroundPointerOver}" />
                                             </VisualState.Setters>
                                         </VisualState>
                                         <VisualState x:Name="Pressed">
                                             <VisualState.Setters>
                                                 <Setter Target="RootBorder.Background" Value="{ThemeResource OmniAccentBtnBgPressed}" />
                                                 <Setter Target="RootBorder.BorderBrush" Value="{ThemeResource OmniAccentBtnBorder}" />
-                                                <Setter Target="ContentPresenter.Foreground" Value="{ThemeResource OmniAccentBtnFg}" />
+                                                <Setter Target="ContentPresenter.Foreground" Value="{ThemeResource AccentButtonForegroundPressed}" />
                                             </VisualState.Setters>
                                         </VisualState>
                                         <VisualState x:Name="Disabled">
@@ -513,6 +760,7 @@
                 <Setter Property="MinHeight" Value="{StaticResource OmniPrimaryButtonMinHeight}" />
                 <Setter Property="Padding" Value="16,7" />
                 <Setter Property="FontWeight" Value="SemiBold" />
+                <Setter Property="helpers:Motion.PressFeedback" Value="True" />
             </Style>
             <Style TargetType="ToggleButton" BasedOn="{StaticResource DefaultToggleButtonStyle}">
                 <Setter Property="CornerRadius" Value="{StaticResource OmniControlCornerRadius}" />
@@ -557,7 +805,11 @@
                                                                 </VisualState>
                                                                 <VisualState x:Name="Disabled">
                                                                     <Storyboard>
-                                                                        <DoubleAnimation Storyboard.TargetName="ButtonLayoutGrid" Storyboard.TargetProperty="Opacity" To="0" Duration="0:0:0.1" />
+                                                                        <DoubleAnimation Storyboard.TargetName="ButtonLayoutGrid" Storyboard.TargetProperty="Opacity" To="0" Duration="0:0:0.1">
+                                                                            <DoubleAnimation.EasingFunction>
+                                                                                <CubicEase EasingMode="EaseOut" />
+                                                                            </DoubleAnimation.EasingFunction>
+                                                                        </DoubleAnimation>
                                                                     </Storyboard>
                                                                 </VisualState>
                                                             </VisualStateGroup>
@@ -611,22 +863,7 @@
                                         </VisualState>
                                     </VisualStateGroup>
                                     <VisualStateGroup x:Name="ButtonStates">
-                                        <VisualState x:Name="ButtonVisible">
-                                            <Storyboard>
-                                                <ObjectAnimationUsingKeyFrames Storyboard.TargetName="DeleteButton" Storyboard.TargetProperty="Visibility">
-                                                    <DiscreteObjectKeyFrame KeyTime="0">
-                                                        <DiscreteObjectKeyFrame.Value>
-                                                            <Visibility>Visible</Visibility>
-                                                        </DiscreteObjectKeyFrame.Value>
-                                                    </DiscreteObjectKeyFrame>
-                                                </ObjectAnimationUsingKeyFrames>
-                                                <DoubleAnimation Storyboard.TargetName="DeleteButton" Storyboard.TargetProperty="Opacity" From="0" To="1" Duration="0:0:0.12">
-                                                    <DoubleAnimation.EasingFunction>
-                                                        <CubicEase EasingMode="EaseOut" />
-                                                    </DoubleAnimation.EasingFunction>
-                                                </DoubleAnimation>
-                                            </Storyboard>
-                                        </VisualState>
+                                        <VisualState x:Name="ButtonVisible" />
                                         <VisualState x:Name="ButtonCollapsed" />
                                     </VisualStateGroup>
                                 </VisualStateManager.VisualStateGroups>
@@ -664,6 +901,16 @@
                                     CornerRadius="{TemplateBinding CornerRadius}"
                                     BorderBrush="{ThemeResource TextControlBorderBrushFocused}"
                                     BorderThickness="{ThemeResource TextControlBorderThemeThicknessFocused}"
+                                    Opacity="0"
+                                    IsHitTestVisible="False" />
+                                <Border
+                                    x:Name="ArrivalRing"
+                                    Grid.Row="1"
+                                    Grid.Column="0"
+                                    Grid.ColumnSpan="2"
+                                    CornerRadius="{TemplateBinding CornerRadius}"
+                                    BorderBrush="{ThemeResource AccentFillColorDefaultBrush}"
+                                    BorderThickness="1"
                                     Opacity="0"
                                     IsHitTestVisible="False" />
                                 <ScrollViewer x:Name="ContentElement" Grid.Row="1" Grid.Column="0" HorizontalScrollMode="{TemplateBinding ScrollViewer.HorizontalScrollMode}" HorizontalScrollBarVisibility="{TemplateBinding ScrollViewer.HorizontalScrollBarVisibility}" VerticalScrollMode="{TemplateBinding ScrollViewer.VerticalScrollMode}" VerticalScrollBarVisibility="{TemplateBinding ScrollViewer.VerticalScrollBarVisibility}" IsHorizontalRailEnabled="{TemplateBinding ScrollViewer.IsHorizontalRailEnabled}" IsVerticalRailEnabled="{TemplateBinding ScrollViewer.IsVerticalRailEnabled}" IsDeferredScrollingEnabled="{TemplateBinding ScrollViewer.IsDeferredScrollingEnabled}" Margin="{TemplateBinding BorderThickness}" Padding="{TemplateBinding Padding}" Foreground="{TemplateBinding Foreground}" IsTabStop="False" AutomationProperties.AccessibilityView="Raw" ZoomMode="Disabled" />
@@ -707,6 +954,7 @@
                                                 <Setter Target="Background.Background" Value="{ThemeResource ComboBoxBackgroundPointerOver}" />
                                                 <Setter Target="Background.BorderBrush" Value="{ThemeResource ComboBoxBorderBrushPointerOver}" />
                                                 <Setter Target="ContentPresenter.Foreground" Value="{ThemeResource ComboBoxForegroundPointerOver}" />
+                                                <Setter Target="OpenSelectionFallbackText.Foreground" Value="{ThemeResource ComboBoxForegroundPointerOver}" />
                                             </VisualState.Setters>
                                             <Storyboard>
                                                 <ObjectAnimationUsingKeyFrames Storyboard.TargetName="PlaceholderTextBlock" Storyboard.TargetProperty="Foreground">
@@ -719,6 +967,7 @@
                                                 <Setter Target="Background.Background" Value="{ThemeResource ComboBoxBackgroundPressed}" />
                                                 <Setter Target="Background.BorderBrush" Value="{ThemeResource ComboBoxBorderBrushPressed}" />
                                                 <Setter Target="ContentPresenter.Foreground" Value="{ThemeResource ComboBoxForegroundPressed}" />
+                                                <Setter Target="OpenSelectionFallbackText.Foreground" Value="{ThemeResource ComboBoxForegroundPressed}" />
                                             </VisualState.Setters>
                                             <Storyboard>
                                                 <ObjectAnimationUsingKeyFrames Storyboard.TargetName="PlaceholderTextBlock" Storyboard.TargetProperty="Foreground">
@@ -732,6 +981,7 @@
                                                 <Setter Target="Background.BorderBrush" Value="{ThemeResource ComboBoxBorderBrushDisabled}" />
                                                 <Setter Target="HeaderContentPresenter.Foreground" Value="{ThemeResource ComboBoxHeaderForegroundDisabled}" />
                                                 <Setter Target="ContentPresenter.Foreground" Value="{ThemeResource ComboBoxForegroundDisabled}" />
+                                                <Setter Target="OpenSelectionFallbackText.Foreground" Value="{ThemeResource ComboBoxForegroundDisabled}" />
                                                 <Setter Target="DropDownGlyph.Foreground" Value="{ThemeResource ComboBoxDropDownGlyphForegroundDisabled}" />
                                             </VisualState.Setters>
                                             <Storyboard>
@@ -746,6 +996,7 @@
                                             <VisualState.Setters>
                                                 <Setter Target="HighlightBackground.Opacity" Value="1" />
                                                 <Setter Target="ContentPresenter.Foreground" Value="{ThemeResource ComboBoxForegroundFocused}" />
+                                                <Setter Target="OpenSelectionFallbackText.Foreground" Value="{ThemeResource ComboBoxForegroundFocused}" />
                                                 <Setter Target="DropDownGlyph.Foreground" Value="{ThemeResource ComboBoxDropDownGlyphForegroundFocused}" />
                                             </VisualState.Setters>
                                             <Storyboard>
@@ -758,6 +1009,7 @@
                                             <VisualState.Setters>
                                                 <Setter Target="HighlightBackground.Opacity" Value="1" />
                                                 <Setter Target="ContentPresenter.Foreground" Value="{ThemeResource ComboBoxForegroundFocusedPressed}" />
+                                                <Setter Target="OpenSelectionFallbackText.Foreground" Value="{ThemeResource ComboBoxForegroundFocusedPressed}" />
                                                 <Setter Target="DropDownGlyph.Foreground" Value="{ThemeResource ComboBoxDropDownGlyphForegroundFocusedPressed}" />
                                             </VisualState.Setters>
                                             <Storyboard>
@@ -836,12 +1088,29 @@
                                 <ContentPresenter x:Name="ContentPresenter" Grid.Row="1" Grid.Column="0" Foreground="{TemplateBinding Foreground}" Margin="{TemplateBinding Padding}" HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}" VerticalAlignment="{TemplateBinding VerticalContentAlignment}">
                                     <TextBlock x:Name="PlaceholderTextBlock" Text="{TemplateBinding PlaceholderText}" Foreground="{Binding PlaceholderForeground, RelativeSource={RelativeSource TemplatedParent}, TargetNullValue={ThemeResource ComboBoxPlaceHolderForeground}}" />
                                 </ContentPresenter>
+                                <TextBlock x:Name="OpenSelectionFallbackText"
+                                    Grid.Row="1"
+                                    Grid.Column="0"
+                                    TextTrimming="CharacterEllipsis"
+                                    TextWrapping="NoWrap"
+                                    IsHitTestVisible="False"
+                                    Visibility="Collapsed"
+                                    Foreground="{TemplateBinding Foreground}"
+                                    FontFamily="{TemplateBinding FontFamily}"
+                                    FontSize="{TemplateBinding FontSize}"
+                                    FontWeight="{TemplateBinding FontWeight}"
+                                    FontStretch="{TemplateBinding FontStretch}"
+                                    FontStyle="{TemplateBinding FontStyle}"
+                                    Margin="{TemplateBinding Padding}"
+                                    HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                    VerticalAlignment="{TemplateBinding VerticalContentAlignment}"
+                                    AutomationProperties.AccessibilityView="Raw" />
                                 <TextBox x:Name="EditableText" Grid.Row="1" Grid.Column="0" Grid.ColumnSpan="2" Style="{TemplateBinding TextBoxStyle}" Margin="0,0,0,0" Padding="{ThemeResource ComboBoxEditableTextPadding}" BorderBrush="Transparent" HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}" VerticalAlignment="{TemplateBinding VerticalContentAlignment}" PlaceholderText="{TemplateBinding PlaceholderText}" Foreground="{Binding PlaceholderForeground, RelativeSource={RelativeSource TemplatedParent}, TargetNullValue={ThemeResource ComboBoxPlaceHolderForeground}}" Text="{Binding RelativeSource={RelativeSource TemplatedParent}, Path=Text, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" Visibility="Collapsed" Header="{TemplateBinding Header}" AutomationProperties.Name="{TemplateBinding AutomationProperties.Name}" x:Load="False" CornerRadius="{TemplateBinding CornerRadius}" />
                                 <Border x:Name="DropDownOverlay" Grid.Row="1" Grid.Column="1" Background="Transparent" Margin="4,4,4,4" Visibility="Collapsed" CornerRadius="{StaticResource ComboBoxDropDownButtonBackgroundCornerRadius}" Width="30" HorizontalAlignment="Right" x:Load="False" />
                                 <FontIcon x:Name="DropDownGlyph" MinHeight="{ThemeResource ComboBoxMinHeight}" Grid.Row="1" Grid.Column="1" IsHitTestVisible="False" Margin="0,0,14,0" Foreground="{ThemeResource ComboBoxDropDownGlyphForeground}" HorizontalAlignment="Right" VerticalAlignment="Center" AutomationProperties.AccessibilityView="Raw" FontFamily="{ThemeResource SymbolThemeFontFamily}" FontSize="11" Glyph="&#xE70D;" />
                                 <ContentPresenter x:Name="DescriptionPresenter" Grid.Row="2" Grid.Column="0" Grid.ColumnSpan="2" Foreground="{ThemeResource SystemControlDescriptionTextForegroundBrush}" Content="{TemplateBinding Description}" x:Load="False" />
-                                <Popup x:Name="Popup">
-                                    <Border x:Name="PopupBorder" Background="{ThemeResource ComboBoxDropDownBackground}" BackgroundSizing="InnerBorderEdge" BorderThickness="0" Padding="8" HorizontalAlignment="Stretch" CornerRadius="{StaticResource OmniMenuContainerCornerRadius}">
+                                <Popup x:Name="Popup" ShouldConstrainToRootBounds="True">
+                                    <Border x:Name="PopupBorder" Background="{ThemeResource ComboBoxDropDownBackground}" BorderBrush="{ThemeResource ComboBoxDropDownBorderBrush}" BackgroundSizing="InnerBorderEdge" BorderThickness="1" Padding="4" HorizontalAlignment="Stretch" CornerRadius="{StaticResource OmniMenuContainerCornerRadius}">
                                         <ScrollViewer x:Name="ScrollViewer"
                                             Foreground="{ThemeResource ComboBoxDropDownForeground}"
                                             MinWidth="{Binding RelativeSource={RelativeSource TemplatedParent}, Path=TemplateSettings.DropDownContentMinWidth}"
@@ -869,8 +1138,8 @@
 
             <Style TargetType="ComboBoxItem" BasedOn="{StaticResource DefaultComboBoxItemStyle}">
                 <Setter Property="CornerRadius" Value="{StaticResource OmniMenuItemCornerRadius}" />
-                <Setter Property="Padding" Value="12,8" />
-                <Setter Property="MinHeight" Value="40" />
+                <Setter Property="Padding" Value="10,6" />
+                <Setter Property="MinHeight" Value="34" />
                 <Setter Property="Template">
                     <Setter.Value>
                         <ControlTemplate TargetType="ComboBoxItem">
@@ -998,10 +1267,12 @@
             </Style>
             <Style TargetType="MenuFlyoutPresenter" BasedOn="{StaticResource DefaultMenuFlyoutPresenterStyle}">
                 <Setter Property="CornerRadius" Value="{StaticResource OmniMenuContainerCornerRadius}" />
-                <Setter Property="BorderThickness" Value="0" />
-                <Setter Property="Padding" Value="8" />
+                <Setter Property="BorderThickness" Value="1" />
+                <Setter Property="Padding" Value="4" />
                 <Setter Property="MinWidth" Value="208" />
                 <Setter Property="MaxHeight" Value="480" />
+                <!-- 首帧即清空系统背景：避免 MenuFlyout 展开瞬间从系统 Acrylic 切到应用内画刷造成闪烁 -->
+                <Setter Property="SystemBackdrop" Value="{x:Null}" />
                 <Setter Property="Template">
                     <Setter.Value>
                         <ControlTemplate TargetType="MenuFlyoutPresenter">
@@ -1026,8 +1297,8 @@
             </Style>
             <Style TargetType="MenuFlyoutItem" BasedOn="{StaticResource DefaultMenuFlyoutItemStyle}">
                 <Setter Property="CornerRadius" Value="{StaticResource OmniMenuItemCornerRadius}" />
-                <Setter Property="Padding" Value="12,8" />
-                <Setter Property="MinHeight" Value="44" />
+                <Setter Property="Padding" Value="10,6" />
+                <Setter Property="MinHeight" Value="36" />
                 <Setter Property="Template">
                     <Setter.Value>
                         <ControlTemplate TargetType="MenuFlyoutItem">
@@ -1118,6 +1389,7 @@
             <Style TargetType="FlyoutPresenter" BasedOn="{StaticResource DefaultFlyoutPresenterStyle}">
                 <Setter Property="CornerRadius" Value="{StaticResource OmniOverlayCornerRadius}" />
                 <Setter Property="BorderThickness" Value="0" />
+                <!-- FlyoutPresenter 本身没有 SystemBackdrop 属性；FlyoutBase.SystemBackdrop 在 ConfigureFlyout 中首帧清空 -->
                 <Setter Property="Template">
                     <Setter.Value>
                         <ControlTemplate TargetType="FlyoutPresenter">
@@ -1143,7 +1415,12 @@
             </Style>
 
             <!-- 页面主标题 / 分区标题 / 设置分组标题统一样式 -->
+            <DataTemplate x:Key="OmniDialogTitleTemplate">
+                <TextBlock Text="{Binding}" MaxLines="2" TextWrapping="Wrap"
+                           FontSize="20" FontWeight="SemiBold" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" />
+            </DataTemplate>
             <Style x:Key="OmniPageTitleStyle" TargetType="TextBlock" BasedOn="{StaticResource TitleTextBlockStyle}">
+                <Setter Property="Foreground" Value="{ThemeResource OmniPageTitleBrush}" />
                 <Setter Property="FontSize" Value="{StaticResource OmniPageTitleFontSize}" />
                 <Setter Property="FontWeight" Value="SemiBold" />
                 <Setter Property="TextTrimming" Value="CharacterEllipsis" />
@@ -1473,6 +1750,10 @@
                         </ControlTemplate>
                     </Setter.Value>
                 </Setter>
+            </Style>
+
+            <Style TargetType="ContentDialog" BasedOn="{StaticResource DefaultContentDialogStyle}">
+                <Setter Property="CornerRadius" Value="8" />
             </Style>
         </ResourceDictionary>
     </Application.Resources>

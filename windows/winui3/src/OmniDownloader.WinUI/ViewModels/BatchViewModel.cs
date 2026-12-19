@@ -41,6 +41,15 @@ public sealed partial class BatchJobViewItem : ObservableObject
         ? AppServices.Current.Loc.T("收起明细 (%d)", Job.Items.Count)
         : AppServices.Current.Loc.T("展开明细 (%d)", Job.Items.Count);
 
+    /// <summary>语言切换后重算该批次所有缓存展示文案。</summary>
+    public void RefreshLocalizedText()
+    {
+        OnPropertyChanged(nameof(HeaderText));
+        OnPropertyChanged(nameof(StatusBadge));
+        OnPropertyChanged(nameof(ExpandToggleText));
+        foreach (var row in Rows) row.RefreshLocalizedText();
+    }
+
     public IReadOnlyList<BatchJobRowViewItem> Rows { get; }
 
     public BatchJobViewItem(BatchJob job, bool expanded)
@@ -60,11 +69,13 @@ public sealed partial class BatchJobViewItem : ObservableObject
             .Distinct(StringComparer.Ordinal)!);
 }
 
-public sealed class BatchJobRowViewItem
+public sealed partial class BatchJobRowViewItem : ObservableObject
 {
     public BatchJobItem Row { get; }
     public string Url => Row.Url;
-    public string Note => string.IsNullOrWhiteSpace(Row.Note) ? StatusLabel : Row.Note;
+    public string Note => string.IsNullOrWhiteSpace(Row.Note)
+        ? StatusLabel
+        : AppServices.Current.Loc.TranslateBackendText(Row.Note);
     public bool CanSendToSingleAnalyze => Row.Status is "FAILED" or "CANCELLED";
     public bool HasUrl => !string.IsNullOrWhiteSpace(Row.Url);
 
@@ -82,6 +93,13 @@ public sealed class BatchJobRowViewItem
         _ => Row.Status
     };
 
+    /// <summary>语言切换后重算状态与后端备注。</summary>
+    public void RefreshLocalizedText()
+    {
+        OnPropertyChanged(nameof(Note));
+        OnPropertyChanged(nameof(StatusLabel));
+    }
+
     public BatchJobRowViewItem(BatchJobItem row) => Row = row;
 }
 
@@ -92,7 +110,7 @@ public sealed partial class BatchViewModel : ObservableObject
 {
     private readonly AppServices _services;
     private readonly MainViewModel _main;
-    private bool _refreshing;
+    private readonly BatchRefreshCoordinator _refreshCoordinator = new();
     private string _lastJobsSignature = string.Empty;
     private readonly Dictionary<string, bool> _expandedBatchStates = new(StringComparer.Ordinal);
 
@@ -167,17 +185,33 @@ public sealed partial class BatchViewModel : ObservableObject
         _services.Loc.LanguageChanged += (_, _) =>
         {
             OnPropertyChanged(nameof(DraftHeader));
+            // 离线或尚未刷新时，列表项标题/状态徽章也要立即跟随语言，而不是等下一次后端轮询。
+            foreach (var job in Jobs) job.RefreshLocalizedText();
             if (_main.IsBackendConnected && Jobs.Count > 0)
             {
                 _ = RefreshBatchesAsync();
             }
         };
+        _main.RulesVm.RulesCatalogUpdated += (_, _) => _main.RunOnUi(EnsureValidRuleSelection);
+    }
+
+    public void EnsureValidRuleSelection()
+    {
+        if (!string.Equals(SelectedRuleMode, "specific", StringComparison.Ordinal)) return;
+        var stillValid = QuickRuleChoices.Any(c =>
+            string.Equals(c.Mode, "specific", StringComparison.Ordinal) &&
+            string.Equals(c.RuleId, SelectedRuleId, StringComparison.Ordinal));
+        if (!stillValid)
+        {
+            SelectedRuleMode = "auto";
+            SelectedRuleId = string.Empty;
+        }
     }
 
     private void SaveDraftLinks()
     {
-        _services.LocalState.Current.BatchDraftLinks = DraftLinks.ToList();
-        _services.LocalState.Save();
+        var snapshot = DraftLinks.ToList();
+        _services.LocalState.UpdateAndSave(s => s.BatchDraftLinks = snapshot, immediate: true);
         OnPropertyChanged(nameof(HasDraftLinks));
         OnPropertyChanged(nameof(DraftHeader));
     }
@@ -286,6 +320,16 @@ public sealed partial class BatchViewModel : ObservableObject
             return;
         }
 
+        var ruleMode = SelectedRuleMode;
+        var ruleId = SelectedRuleId;
+        if (!_main.RulesVm.TryValidateAndNormalizeRuleSelection(ref ruleMode, ref ruleId, out var ruleErr))
+        {
+            SelectedRuleMode = ruleMode;
+            SelectedRuleId = ruleId;
+            ValidationError = ruleErr ?? _services.Loc.T("所选下载规则已失效，请重新确认后开始批量下载");
+            return;
+        }
+
         IsSubmitting = true;
         ValidationError = string.Empty;
         try
@@ -296,8 +340,8 @@ public sealed partial class BatchViewModel : ObservableObject
                 Type = SelectedDownloadType,
                 Audio = SelectedAudioFormat,
                 AllEpisodes = DownloadAllEpisodes,
-                RuleMode = SelectedRuleMode,
-                RuleId = SelectedRuleId
+                RuleMode = ruleMode,
+                RuleId = ruleId
             });
             DraftLinks.Clear();
             SaveDraftLinks();
@@ -306,7 +350,7 @@ public sealed partial class BatchViewModel : ObservableObject
         }
         catch (Exception ex)
         {
-            ValidationError = ex.Message;
+            ValidationError = _services.Loc.TranslateBackendText(ex.Message);
         }
         finally
         {
@@ -317,94 +361,101 @@ public sealed partial class BatchViewModel : ObservableObject
     [RelayCommand]
     public async Task RefreshBatchesAsync()
     {
-        if (_refreshing || !_main.IsBackendConnected) return;
-        _refreshing = true;
+        if (!_main.IsBackendConnected) return;
         try
         {
-            var jobs = await _services.ApiClient.GetBatchesAsync();
-            _lastBatchesFetchTickMs = Environment.TickCount64;
-            var items = jobs.SelectMany(j => j.Items).ToList();
-            var queued = items.Count(i => i.Status == "QUEUED");
-            var tasksTotal = items.Sum(i => i.TaskIds.Count);
-
-            var signature = string.Join(";", jobs.Select(j =>
-                $"{j.Id}:{j.Items.Count}:{string.Join(",", j.Items.Select(i => $"{i.Id}={i.Status}/{i.TaskIds.Count}"))}"));
-
-            _main.RunOnUi(() =>
-            {
-                SummaryText = items.Count > 0
-                    ? _services.Loc.T("已提交 %d / %d 条 · 生成 %d 个任务", queued, items.Count, tasksTotal)
-                    : string.Empty;
-                if (!string.Equals(_lastJobsSignature, signature, StringComparison.Ordinal))
+            await _refreshCoordinator.RefreshAsync(
+                canRunOnCurrentPage: () => _main.IsBackendConnected && _main.IsMainWindowVisible && _main.SelectedNavKey == "batch",
+                getRouteEpoch: () => _main.RouteEpoch,
+                fetchAsync: ct => _services.ApiClient.GetBatchesAsync(ct),
+                onResult: (routeEpoch, jobs) =>
                 {
-                    _lastJobsSignature = signature;
-                    var ordered = Enumerable.Reverse(jobs).ToList();
-                    var activeIds = ordered.Select(j => j.Id).ToHashSet(StringComparer.Ordinal);
-                    foreach (var staleId in _expandedBatchStates.Keys.Where(id => !activeIds.Contains(id)).ToList())
-                    {
-                        _expandedBatchStates.Remove(staleId);
-                    }
+                    _lastBatchesFetchTickMs = Environment.TickCount64;
+                    var items = jobs.SelectMany(j => j.Items).ToList();
+                    var queued = items.Count(i => i.Status == "QUEUED");
+                    var tasksTotal = items.Sum(i => i.TaskIds.Count);
 
-                    var existingById = new Dictionary<string, (int Index, BatchJobViewItem Item, string Sig)>(Jobs.Count, StringComparer.Ordinal);
-                    for (var idx = 0; idx < Jobs.Count; idx++)
-                    {
-                        var existingItem = Jobs[idx];
-                        existingById[existingItem.Job.Id] = (idx, existingItem, JobSignature(existingItem.Job));
-                    }
+                    var signature = string.Join(";", jobs.Select(j =>
+                        $"{j.Id}:{j.Items.Count}:{string.Join(",", j.Items.Select(i => $"{i.Id}={i.Status}/{i.TaskIds.Count}"))}"));
 
-                    var desired = new List<BatchJobViewItem>(ordered.Count);
-                    foreach (var j in ordered)
+                    _main.RunOnUi(() =>
                     {
-                        var runningOrRetryable = j.Items.Any(i => i.Status is "PENDING" or "RESOLVING" or "FAILED" or "CANCELLED");
-                        if (!_expandedBatchStates.TryGetValue(j.Id, out var expanded))
+                        if (!_main.IsRouteCurrent(routeEpoch, "batch"))
                         {
-                            expanded = runningOrRetryable;
-                            _expandedBatchStates[j.Id] = expanded;
+                            _lastBatchesFetchTickMs = 0;
+                            return;
                         }
-                        if (existingById.TryGetValue(j.Id, out var old) && string.Equals(old.Sig, JobSignature(j), StringComparison.Ordinal))
+                        SummaryText = items.Count > 0
+                            ? _services.Loc.T("已提交 %d / %d 条 · 生成 %d 个任务", queued, items.Count, tasksTotal)
+                            : string.Empty;
+                        if (!string.Equals(_lastJobsSignature, signature, StringComparison.Ordinal))
                         {
-                            old.Item.IsExpanded = expanded;
-                            desired.Add(old.Item);
-                        }
-                        else
-                        {
-                            desired.Add(new BatchJobViewItem(j, expanded));
-                        }
-                    }
+                            _lastJobsSignature = signature;
+                            var ordered = Enumerable.Reverse(jobs).ToList();
+                            var activeIds = ordered.Select(j => j.Id).ToHashSet(StringComparer.Ordinal);
+                            foreach (var staleId in _expandedBatchStates.Keys.Where(id => !activeIds.Contains(id)).ToList())
+                            {
+                                _expandedBatchStates.Remove(staleId);
+                            }
 
-                    // 差量替换/增删，保留未变更的历史批次容器
-                    for (var idx = Jobs.Count - 1; idx >= 0; idx--)
-                    {
-                        if (!activeIds.Contains(Jobs[idx].Job.Id)) Jobs.RemoveAt(idx);
-                    }
-                    for (var i = 0; i < desired.Count; i++)
-                    {
-                        var next = desired[i];
-                        if (i < Jobs.Count && ReferenceEquals(Jobs[i], next)) continue;
-                        var curIdx = -1;
-                        for (var k = 0; k < Jobs.Count; k++)
-                        {
-                            if (string.Equals(Jobs[k].Job.Id, next.Job.Id, StringComparison.Ordinal)) { curIdx = k; break; }
-                        }
-                        if (curIdx < 0) Jobs.Insert(i, next);
-                        else if (ReferenceEquals(Jobs[curIdx], next)) Jobs.Move(curIdx, i);
-                        else { Jobs[curIdx] = next; if (curIdx != i) Jobs.Move(curIdx, i); }
-                    }
-                    OnPropertyChanged(nameof(HasJobs));
-                }
-            });
+                            var existingById = new Dictionary<string, (int Index, BatchJobViewItem Item, string Sig)>(Jobs.Count, StringComparer.Ordinal);
+                            for (var idx = 0; idx < Jobs.Count; idx++)
+                            {
+                                var existingItem = Jobs[idx];
+                                existingById[existingItem.Job.Id] = (idx, existingItem, JobSignature(existingItem.Job));
+                            }
 
-            if (jobs.Any(j => j.Items.Any(r => r.Status is "PENDING" or "RESOLVING")))
-            {
-                _ = ScheduleFollowUpRefreshAsync();
-            }
+                            var desired = new List<BatchJobViewItem>(ordered.Count);
+                            foreach (var j in ordered)
+                            {
+                                var runningOrRetryable = j.Items.Any(i => i.Status is "PENDING" or "RESOLVING" or "FAILED" or "CANCELLED");
+                                if (!_expandedBatchStates.TryGetValue(j.Id, out var expanded))
+                                {
+                                    expanded = runningOrRetryable;
+                                    _expandedBatchStates[j.Id] = expanded;
+                                }
+                                if (existingById.TryGetValue(j.Id, out var old) && string.Equals(old.Sig, JobSignature(j), StringComparison.Ordinal))
+                                {
+                                    old.Item.IsExpanded = expanded;
+                                    desired.Add(old.Item);
+                                }
+                                else
+                                {
+                                    desired.Add(new BatchJobViewItem(j, expanded));
+                                }
+                            }
+
+                            for (var idx = Jobs.Count - 1; idx >= 0; idx--)
+                            {
+                                if (!activeIds.Contains(Jobs[idx].Job.Id)) Jobs.RemoveAt(idx);
+                            }
+                            for (var i = 0; i < desired.Count; i++)
+                            {
+                                var next = desired[i];
+                                if (i < Jobs.Count && ReferenceEquals(Jobs[i], next)) continue;
+                                var curIdx = -1;
+                                for (var k = 0; k < Jobs.Count; k++)
+                                {
+                                    if (string.Equals(Jobs[k].Job.Id, next.Job.Id, StringComparison.Ordinal)) { curIdx = k; break; }
+                                }
+                                if (curIdx < 0) Jobs.Insert(i, next);
+                                else if (ReferenceEquals(Jobs[curIdx], next)) Jobs.Move(curIdx, i);
+                                else { Jobs[curIdx] = next; if (curIdx != i) Jobs.Move(curIdx, i); }
+                            }
+                            OnPropertyChanged(nameof(HasJobs));
+                        }
+                    });
+
+                    if (jobs.Any(j => j.Items.Any(r => r.Status is "PENDING" or "RESOLVING")))
+                    {
+                        _ = ScheduleFollowUpRefreshAsync();
+                    }
+                },
+                onStaleDiscard: () => _lastBatchesFetchTickMs = 0,
+                cancelOlderRouteRequest: true).ConfigureAwait(false);
         }
         catch
         {
-        }
-        finally
-        {
-            _refreshing = false;
         }
     }
 
@@ -425,7 +476,8 @@ public sealed partial class BatchViewModel : ObservableObject
     public Task RefreshBatchesIfVisibleAsync(bool force = true)
     {
         if (!_main.IsMainWindowVisible || _main.SelectedNavKey != "batch") return Task.CompletedTask;
-        if (!force && _lastBatchesFetchTickMs > 0 && unchecked(Environment.TickCount64 - _lastBatchesFetchTickMs) < 2500)
+        // 若上一轮刷新正在运行且可能是切页前旧代次留下的请求，不节流拦截，立即通知协调器取消旧请求或排队补刷
+        if (!force && !_refreshCoordinator.IsRunning && _lastBatchesFetchTickMs > 0 && unchecked(Environment.TickCount64 - _lastBatchesFetchTickMs) < 2500)
         {
             return Task.CompletedTask;
         }
@@ -473,7 +525,7 @@ public sealed partial class BatchViewModel : ObservableObject
         }
     }
 
-    public void CopyBatchLinksText(BatchJobViewItem? item)
+    public bool CopyBatchLinksText(BatchJobViewItem? item)
     {
         var urls = item?.Job.Items
             .Select(i => i.Url?.Trim())
@@ -483,33 +535,37 @@ public sealed partial class BatchViewModel : ObservableObject
         if (urls.Count == 0)
         {
             _main.Notify("该批次暂无可复制的链接", InfoBarSeverity.Warning);
-            return;
+            return false;
         }
         var payload = string.Join(Environment.NewLine, urls);
         if (NativeShellHelper.TryCopyText(payload))
         {
             _main.Notify("已复制 %d 条链接文本", InfoBarSeverity.Informational, urls.Count);
+            return true;
         }
         else
         {
             _main.Notify("剪贴板当前正被其他应用占用，请稍后重试", InfoBarSeverity.Warning);
+            return false;
         }
     }
 
-    public void CopySingleRowLink(string? url)
+    public bool CopySingleRowLink(string? url)
     {
         var trimmed = url?.Trim() ?? string.Empty;
         if (string.IsNullOrWhiteSpace(trimmed))
         {
-            return;
+            return false;
         }
         if (NativeShellHelper.TryCopyText(trimmed))
         {
             _main.Notify("已复制链接", InfoBarSeverity.Informational);
+            return true;
         }
         else
         {
             _main.Notify("剪贴板当前正被其他应用占用，请稍后重试", InfoBarSeverity.Warning);
+            return false;
         }
     }
 
@@ -523,6 +579,68 @@ public sealed partial class BatchViewModel : ObservableObject
 
     [RelayCommand]
     private void NavigateToTasks() => _main.NavigateTo("tasks");
+
+    private void RefreshSummaryTextFromJobs()
+    {
+        var items = Jobs.SelectMany(j => j.Rows.Select(r => r.Row)).ToList();
+        if (items.Count == 0)
+        {
+            SummaryText = string.Empty;
+            return;
+        }
+        var queued = items.Count(i => i.Status == "QUEUED");
+        var tasksTotal = items.Sum(i => i.TaskIds.Count);
+        SummaryText = _services.Loc.T("已提交 %d / %d 条 · 生成 %d 个任务", queued, items.Count, tasksTotal);
+    }
+
+    [RelayCommand]
+    private Task DeleteBatchJobAsync(BatchJobViewItem? item) =>
+        DeleteBatchJobWithChoreographyAsync(item, null);
+
+    public async Task<bool> DeleteBatchJobWithChoreographyAsync(
+        BatchJobViewItem? item,
+        Func<string, Task<Action<object>?>>? beforeLocalRemoveAsync)
+    {
+        if (item is null) return false;
+
+        if (item.IsRunning)
+        {
+            var ok = await _services.Dialogs.ConfirmAsync(
+                _services.Loc.T("删除批次记录"),
+                _services.Loc.T("该批次正在解析中，确定停止解析并删除该批次记录吗？（已加入下载队列的任务和本地文件不会被删除）"),
+                _services.Loc.T("立即删除"),
+                _services.Loc.T("取消"),
+                destructive: true);
+            if (!ok) return false;
+        }
+
+        try
+        {
+            await _services.ApiClient.DeleteBatchAsync(item.Job.Id);
+
+            Action<object>? launchChoreography = null;
+            if (beforeLocalRemoveAsync is not null)
+            {
+                launchChoreography = await beforeLocalRemoveAsync(item.Job.Id);
+            }
+
+            Jobs.Remove(item);
+            _expandedBatchStates.Remove(item.Job.Id);
+            _lastJobsSignature = string.Empty;
+            RefreshSummaryTextFromJobs();
+            OnPropertyChanged(nameof(HasJobs));
+
+            launchChoreography?.Invoke(item.Job.Id);
+            _main.Notify("已删除批次解析记录", InfoBarSeverity.Informational);
+            return true;
+        }
+        catch (Exception ex)
+        {
+            _main.Notify(ex.Message, InfoBarSeverity.Error);
+            await RefreshBatchesAsync();
+            return false;
+        }
+    }
 
     [RelayCommand]
     private async Task ClearBatchJobsAsync()

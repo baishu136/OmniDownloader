@@ -190,6 +190,8 @@ internal static class CompositionVectorHelper
         return shape;
     }
 
+    public readonly record struct Vector3KeyframeStep(Vector3 Value, int DurationMs, MotionBezier Curve);
+
     public static void AnimateScalar(
         CompositionObject target,
         string propertyPath,
@@ -200,10 +202,15 @@ internal static class CompositionVectorHelper
     {
         var compositor = target.Compositor;
         using var anim = compositor.CreateScalarKeyFrameAnimation();
+        using var ease = Motion.CreateBezierEase(compositor, curve);
         anim.InsertExpressionKeyFrame(0f, "this.StartingValue");
-        anim.InsertKeyFrame(1f, to, Motion.CreateBezierEase(compositor, curve));
+        anim.InsertKeyFrame(1f, to, ease);
         anim.Duration = TimeSpan.FromMilliseconds(MotionProfile.SemanticBounded(durationMs));
-        if (delayMs > 0) anim.DelayTime = TimeSpan.FromMilliseconds(delayMs);
+        if (delayMs > 0)
+        {
+            anim.DelayTime = TimeSpan.FromMilliseconds(delayMs);
+            anim.DelayBehavior = AnimationDelayBehavior.SetInitialValueBeforeDelay;
+        }
         anim.StopBehavior = AnimationStopBehavior.SetToFinalValue;
         target.StartAnimation(propertyPath, anim);
     }
@@ -218,10 +225,15 @@ internal static class CompositionVectorHelper
     {
         var compositor = target.Compositor;
         using var anim = compositor.CreateVector2KeyFrameAnimation();
+        using var ease = Motion.CreateBezierEase(compositor, curve);
         anim.InsertExpressionKeyFrame(0f, "this.StartingValue");
-        anim.InsertKeyFrame(1f, to, Motion.CreateBezierEase(compositor, curve));
+        anim.InsertKeyFrame(1f, to, ease);
         anim.Duration = TimeSpan.FromMilliseconds(MotionProfile.SemanticBounded(durationMs));
-        if (delayMs > 0) anim.DelayTime = TimeSpan.FromMilliseconds(delayMs);
+        if (delayMs > 0)
+        {
+            anim.DelayTime = TimeSpan.FromMilliseconds(delayMs);
+            anim.DelayBehavior = AnimationDelayBehavior.SetInitialValueBeforeDelay;
+        }
         anim.StopBehavior = AnimationStopBehavior.SetToFinalValue;
         target.StartAnimation(propertyPath, anim);
     }
@@ -236,11 +248,96 @@ internal static class CompositionVectorHelper
     {
         var compositor = target.Compositor;
         using var anim = compositor.CreateVector3KeyFrameAnimation();
+        using var ease = Motion.CreateBezierEase(compositor, curve);
         anim.InsertExpressionKeyFrame(0f, "this.StartingValue");
-        anim.InsertKeyFrame(1f, to, Motion.CreateBezierEase(compositor, curve));
+        anim.InsertKeyFrame(1f, to, ease);
         anim.Duration = TimeSpan.FromMilliseconds(MotionProfile.SemanticBounded(durationMs));
-        if (delayMs > 0) anim.DelayTime = TimeSpan.FromMilliseconds(delayMs);
+        if (delayMs > 0)
+        {
+            anim.DelayTime = TimeSpan.FromMilliseconds(delayMs);
+            anim.DelayBehavior = AnimationDelayBehavior.SetInitialValueBeforeDelay;
+        }
         anim.StopBehavior = AnimationStopBehavior.SetToFinalValue;
         target.StartAnimation(propertyPath, anim);
+    }
+
+    /// <summary>单动画两段脉冲：先冲刺到峰值再回落稳态，彻底避免同属性双 StartAnimation 互相覆盖。</summary>
+    public static void AnimateVector3Pulse(
+        CompositionObject target,
+        string propertyPath,
+        Vector3 peak,
+        Vector3 rest,
+        int toPeakMs,
+        int toRestMs,
+        MotionBezier toPeakCurve,
+        MotionBezier toRestCurve,
+        int delayMs = 0)
+        => AnimateVector3Pulse(
+            target,
+            propertyPath,
+            delayMs,
+            new Vector3KeyframeStep(peak, toPeakMs, toPeakCurve),
+            new Vector3KeyframeStep(rest, toRestMs, toRestCurve));
+
+    /// <summary>单动画多段关键帧扫描脉冲，支持两段回弹及多段扫描序列。</summary>
+    public static void AnimateVector3Pulse(
+        CompositionObject target,
+        string propertyPath,
+        int delayMs,
+        params Vector3KeyframeStep[] steps)
+    {
+        if (steps is null || steps.Length == 0) return;
+        var totalMs = 0;
+        for (int i = 0; i < steps.Length; i++)
+        {
+            totalMs += Math.Max(1, steps[i].DurationMs);
+        }
+
+        var compositor = target.Compositor;
+        using var anim = compositor.CreateVector3KeyFrameAnimation();
+        anim.InsertExpressionKeyFrame(0f, "this.StartingValue");
+
+        var elapsedMs = 0;
+        for (int i = 0; i < steps.Length; i++)
+        {
+            elapsedMs += Math.Max(1, steps[i].DurationMs);
+            var progress = i == steps.Length - 1
+                ? 1f
+                : Math.Clamp(elapsedMs / (float)totalMs, 0.01f, 0.99f);
+            using var ease = Motion.CreateBezierEase(compositor, steps[i].Curve);
+            anim.InsertKeyFrame(progress, steps[i].Value, ease);
+        }
+
+        anim.Duration = TimeSpan.FromMilliseconds(MotionProfile.SemanticBounded(totalMs));
+        if (delayMs > 0)
+        {
+            anim.DelayTime = TimeSpan.FromMilliseconds(delayMs);
+            anim.DelayBehavior = AnimationDelayBehavior.SetInitialValueBeforeDelay;
+        }
+        anim.StopBehavior = AnimationStopBehavior.SetToFinalValue;
+        target.StartAnimation(propertyPath, anim);
+    }
+}
+
+/// <summary>
+/// WinUI Composition 扩展安全保护：防止对尚未创建 "Translation" 扩展属性的 Visual 调用 StopAnimation 抛出 0x80070057 导致 DispatcherQueue 快速失败崩溃。
+/// </summary>
+internal static class CompositionObjectSafetyExtensions
+{
+    public static void SafeStopAnimation(this CompositionObject? target, string propertyName)
+    {
+        if (target is null) return;
+        try
+        {
+            if (propertyName.StartsWith("Translation", StringComparison.Ordinal) &&
+                target.Properties.TryGetVector3("Translation", out _) != CompositionGetValueStatus.Succeeded)
+            {
+                return;
+            }
+            target.StopAnimation(propertyName);
+        }
+        catch
+        {
+        }
     }
 }

@@ -1,6 +1,8 @@
+using System.Numerics;
 using Microsoft.UI;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Hosting;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Shapes;
@@ -18,14 +20,17 @@ namespace OmniDownloader.WinUI.Views;
 /// <summary>
 /// 首页视图：链接解析、页内格式选择、图文网格多选、原生看图及内置浏览器辅助调起
 /// </summary>
-public sealed partial class HomePage : Page
+public sealed partial class HomePage : Page, ICachedWorkspacePage
 {
     public HomeViewModel Vm => AppServices.Current.MainVm.HomeVm;
 
     private BrowserAssistWindow? _assistWindow;
+    private long _formatVisibilityCallbackToken;
     private bool _vmEventsHooked;
     private bool? _isNarrowLayout;
     private string? _appliedLanguage;
+    private int _lastImageToggleIndex = -1;
+    private bool _suppressImageSelectionEvents;
 
     public HomePage()
     {
@@ -55,12 +60,46 @@ public sealed partial class HomePage : Page
         if (Vm.CurrentVideoMetadata is not null) ShowVideoOptions(Vm.CurrentVideoMetadata);
     }
 
-    private void HomePage_Unloaded(object sender, RoutedEventArgs e) => DetachVmEvents();
+    public void OnCacheActivated(bool isFirstActivation)
+    {
+        if (isFirstActivation) return;
+        Vm.SyncCopyFileComponentState();
+        SyncRuleSelectorSelection();
+    }
+
+    public void OnNavigationSettled()
+    {
+        QueueResponsiveLayout();
+        _ = Vm.RefreshProfileAccountsAsync();
+        var lang = AppServices.Current.Loc.CurrentLanguage;
+        if (!string.Equals(_appliedLanguage, lang, StringComparison.Ordinal))
+        {
+            _appliedLanguage = lang;
+            Localized.RefreshTree(this);
+            try { Bindings.Update(); } catch { }
+            SyncRuleSelectorSelection();
+        }
+        if (Vm.CurrentVideoMetadata is not null) ShowVideoOptions(Vm.CurrentVideoMetadata);
+    }
+
+    private void HomePage_Unloaded(object sender, RoutedEventArgs e)
+    {
+        DetachVmEvents();
+        if (_formatVisibilityCallbackToken != 0 && FormatOptionsCard is not null)
+        {
+            FormatOptionsCard.UnregisterPropertyChangedCallback(UIElement.VisibilityProperty, _formatVisibilityCallbackToken);
+            _formatVisibilityCallbackToken = 0;
+        }
+    }
 
     private void AttachVmEvents()
     {
         if (_vmEventsHooked) return;
         _vmEventsHooked = true;
+        if (_formatVisibilityCallbackToken == 0 && FormatOptionsCard is not null)
+        {
+            _formatVisibilityCallbackToken = FormatOptionsCard.RegisterPropertyChangedCallback(UIElement.VisibilityProperty, OnFormatOptionsCardVisibilityChanged);
+        }
         Vm.VideoAnalyzedOptionsRequested += Vm_VideoAnalyzedOptionsRequested;
         Vm.PropertyChanged += Vm_PropertyChanged;
         Vm.BuiltInBrowserAssistRequested += Vm_BuiltInBrowserAssistRequested;
@@ -93,6 +132,7 @@ public sealed partial class HomePage : Page
     private void SyncRuleSelectorSelection()
     {
         if (HomeRuleSelectorCombo is null || Vm is null) return;
+        Vm.EnsureValidRuleSelection();
         var choices = Vm.QuickRuleChoices;
         if (choices.Count == 0) return;
 
@@ -106,7 +146,12 @@ public sealed partial class HomePage : Page
                 break;
             }
         }
-        if (idx < 0) idx = 0;
+        if (idx < 0)
+        {
+            idx = 0;
+            Vm.SelectedRuleMode = choices[0].Mode;
+            Vm.SelectedRuleId = choices[0].RuleId;
+        }
         if (HomeRuleSelectorCombo.SelectedIndex != idx)
         {
             HomeRuleSelectorCombo.SelectedIndex = idx;
@@ -120,9 +165,25 @@ public sealed partial class HomePage : Page
         SyncRuleSelectorSelection();
     }
 
+    private bool _responsiveQueued;
     private void Page_SizeChanged(object sender, SizeChangedEventArgs e)
     {
-        var w = e.NewSize.Width;
+        if (Math.Abs(e.NewSize.Width - e.PreviousSize.Width) >= 0.5) QueueResponsiveLayout();
+    }
+
+    private void QueueResponsiveLayout()
+    {
+        if (_responsiveQueued) return;
+        _responsiveQueued = DispatcherQueue.TryEnqueue(() =>
+        {
+            _responsiveQueued = false;
+            if (IsLoaded && Visibility == Visibility.Visible && IsHitTestVisible && ActualWidth > 0)
+                ApplyResponsiveWidth(ActualWidth);
+        });
+    }
+
+    private void ApplyResponsiveWidth(double w)
+    {
         var narrow = _isNarrowLayout switch
         {
             null => w < 460,
@@ -134,11 +195,7 @@ public sealed partial class HomePage : Page
 
         ContentContainer.Margin = narrow ? new Thickness(14, 10, 14, 20) : new Thickness(24, 18, 24, 24);
         HeroTitleText.FontSize = narrow ? 22 : 28;
-        Grid.SetColumnSpan(HeroTitlePanel, narrow ? 2 : 1);
-
-        Grid.SetRow(HeroCatalogBtn, narrow ? 1 : 0);
-        Grid.SetColumn(HeroCatalogBtn, narrow ? 0 : 1);
-        HeroCatalogBtn.HorizontalAlignment = narrow ? HorizontalAlignment.Left : HorizontalAlignment.Right;
+        Grid.SetColumnSpan(HeroTitlePanel, 1);
 
         if (narrow)
         {
@@ -182,6 +239,7 @@ public sealed partial class HomePage : Page
         action is "accounts" or "network" ? Visibility.Visible : Visibility.Collapsed;
 
     public bool HasSelectedImages(int count) => count > 0;
+    public Visibility NonProfileVisibility(bool isProfile) => isProfile ? Visibility.Collapsed : Visibility.Visible;
 
     private void UrlInputBox_PreviewKeyDown(object sender, KeyRoutedEventArgs e)
     {
@@ -217,6 +275,17 @@ public sealed partial class HomePage : Page
             {
                 oldPanel.SubmitRequested -= SubmitVideoTasks;
             }
+            if (FormatOptionsCard.Visibility == Visibility.Collapsed || !Motion.Enabled)
+            {
+                FormatOptionsHost.Content = null;
+            }
+        }
+    }
+
+    private void OnFormatOptionsCardVisibilityChanged(DependencyObject sender, DependencyProperty dp)
+    {
+        if (FormatOptionsCard.Visibility == Visibility.Collapsed && Vm.CurrentVideoMetadata is null)
+        {
             FormatOptionsHost.Content = null;
         }
     }
@@ -233,7 +302,127 @@ public sealed partial class HomePage : Page
         var panel = new FormatSelectorPanel(AppServices.Current, metadata);
         panel.SubmitRequested += SubmitVideoTasks;
         FormatOptionsHost.Content = panel;
-        LinkedMotionCoordinator.RevealLinkedResult(AnalyzeActionBtn, FormatOptionsHost);
+    }
+
+    private void ImageItemsRepeater_ElementPrepared(ItemsRepeater sender, ItemsRepeaterElementPreparedEventArgs args)
+    {
+        if (args.Element is Grid cardRoot && cardRoot.DataContext is SelectableImageItem item)
+        {
+            ApplyImageCardSelectionVisual(cardRoot, item.IsSelected, animate: false);
+        }
+    }
+
+    private void ImageItemCheckBox_Changed(object sender, RoutedEventArgs e)
+    {
+        if (sender is not CheckBox cb) return;
+        var selected = cb.IsChecked == true;
+        DependencyObject? node = cb;
+        while (node is not null && node is not Grid { Tag: "ImageCardRoot" })
+        {
+            node = VisualTreeHelper.GetParent(node);
+        }
+        if (node is Grid cardRoot)
+        {
+            ApplyImageCardSelectionVisual(cardRoot, selected, animate: cardRoot.IsLoaded && !_suppressImageSelectionEvents);
+        }
+        if (_suppressImageSelectionEvents || cb.DataContext is not SelectableImageItem item) return;
+        var shiftDown = Microsoft.UI.Input.InputKeyboardSource
+            .GetKeyStateForCurrentThread(VirtualKey.Shift)
+            .HasFlag(Windows.UI.Core.CoreVirtualKeyStates.Down);
+        if (shiftDown && _lastImageToggleIndex >= 0 && _lastImageToggleIndex != item.Index)
+        {
+            _suppressImageSelectionEvents = true;
+            try
+            {
+                Vm.SetImageSelectionRange(_lastImageToggleIndex, item.Index, selected);
+            }
+            finally
+            {
+                _suppressImageSelectionEvents = false;
+            }
+        }
+        _lastImageToggleIndex = item.Index;
+    }
+
+    private void ImageResultCard_KeyDown(object sender, KeyRoutedEventArgs e)
+    {
+        if (e.Key != VirtualKey.A) return;
+        var ctrlDown = Microsoft.UI.Input.InputKeyboardSource
+            .GetKeyStateForCurrentThread(VirtualKey.Control)
+            .HasFlag(Windows.UI.Core.CoreVirtualKeyStates.Down);
+        if (!ctrlDown) return;
+        var shiftDown = Microsoft.UI.Input.InputKeyboardSource
+            .GetKeyStateForCurrentThread(VirtualKey.Shift)
+            .HasFlag(Windows.UI.Core.CoreVirtualKeyStates.Down);
+        if (shiftDown) Vm.DeselectAllImagesCommand.Execute(null);
+        else Vm.SelectAllImagesCommand.Execute(null);
+        e.Handled = true;
+    }
+
+    private void ProfileAnimationFormatCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (sender is ComboBox combo && combo.SelectedItem is ComboBoxItem { Tag: string tag } && !string.IsNullOrWhiteSpace(tag))
+        {
+            Vm.ProfileAnimationFormat = tag;
+        }
+    }
+
+    private static void ApplyImageCardSelectionVisual(Grid cardRoot, bool selected, bool animate)
+    {
+        var borderOverlay = cardRoot.Children.Count >= 2 ? cardRoot.Children[1] as Border : null;
+        FrameworkElement? thumbInner = null;
+        if (cardRoot.Children.Count >= 1
+            && cardRoot.Children[0] is Border innerCard
+            && innerCard.Child is Grid itemGrid
+            && itemGrid.Children.Count >= 1
+            && itemGrid.Children[0] is Button btn
+            && btn.Content is Grid previewGrid)
+        {
+            thumbInner = previewGrid;
+        }
+
+        if (borderOverlay is not null)
+        {
+            var bv = ElementCompositionPreview.GetElementVisual(borderOverlay);
+            var targetOpacity = selected ? 0.65f : 0f;
+            if (animate && Motion.Enabled)
+            {
+                CompositionVectorHelper.AnimateScalar(
+                    bv,
+                    "Opacity",
+                    targetOpacity,
+                    Motion.ScaledDuration(selected ? 160 : 120),
+                    selected ? MotionProfile.EnterCurve : MotionProfile.FadeOutCurve);
+            }
+            else
+            {
+                bv.StopAnimation("Opacity");
+                bv.Opacity = targetOpacity;
+            }
+        }
+
+        if (thumbInner is not null)
+        {
+            var tv = ElementCompositionPreview.GetElementVisual(thumbInner);
+            var w = thumbInner.ActualWidth > 1 ? (float)thumbInner.ActualWidth : 120f;
+            var h = thumbInner.ActualHeight > 1 ? (float)thumbInner.ActualHeight : 142f;
+            tv.CenterPoint = new Vector3(w * 0.5f, h * 0.5f, 0f);
+            var targetScale = selected ? new Vector3(0.975f, 0.975f, 1f) : Vector3.One;
+            if (animate && Motion.Enabled)
+            {
+                CompositionVectorHelper.AnimateVector3(
+                    tv,
+                    "Scale",
+                    targetScale,
+                    Motion.ScaledDuration(180),
+                    MotionProfile.EnterCurve);
+            }
+            else
+            {
+                tv.StopAnimation("Scale");
+                tv.Scale = targetScale;
+            }
+        }
     }
 
     private async void SubmitVideoTasks(FormatSelectorPanel panel, IReadOnlyList<CreateTaskItem> tasks)
@@ -259,7 +448,7 @@ public sealed partial class HomePage : Page
         {
             try
             {
-                _assistWindow.Activate();
+                _assistWindow.ActivateAndNavigateIfNeeded(url);
                 return;
             }
             catch
@@ -275,20 +464,16 @@ public sealed partial class HomePage : Page
 
     private void Vm_ImageViewerRequested(object? sender, (ImagePost Post, int StartIndex) args)
     {
-        MediaWindowCoordinator.OpenImagePost(AppServices.Current, args.Post, args.StartIndex);
-    }
-
-    private async void OpenPlatformCatalog_Click(object sender, RoutedEventArgs e)
-    {
-        try
-        {
-            var dialog = new PlatformCatalogDialog(AppServices.Current);
-            await AppServices.Current.Dialogs.ShowCustomDialogAsync(dialog);
-        }
-        catch (Exception ex)
-        {
-            AppServices.WriteCrashLog("HomePage.OpenCatalog", ex);
-        }
+        var sourceCard = _lastImagePreviewCard is not null && _lastImagePreviewCard.TryGetTarget(out var card) && card.IsLoaded
+            ? card
+            : null;
+        _lastImagePreviewCard = null;
+        _ = MediaWindowCoordinator.OpenImagePostAsync(
+            AppServices.Current,
+            args.Post,
+            args.StartIndex,
+            sourceCard,
+            MediaWindowCoordinator.ExtractLoadedCardThumbnail(sourceCard));
     }
 
     private void GoRelaySettings_Click(object sender, RoutedEventArgs e) =>
@@ -311,20 +496,42 @@ public sealed partial class HomePage : Page
     private void SaveSelectedImages_Click(object sender, RoutedEventArgs e) =>
         _ = Vm.DownloadSelectedImagesCommand.ExecuteAsync("image");
 
+    private WeakReference<FrameworkElement>? _lastImagePreviewCard;
+
     private void ImagePreviewCard_Click(object sender, RoutedEventArgs e)
     {
         if (sender is Button btn && btn.Tag is int idx)
         {
+            _lastImagePreviewCard = new WeakReference<FrameworkElement>(btn);
             Vm.RequestImageViewer(idx);
         }
     }
+
+    private readonly Core.Services.PointerDragScopeGuard _recentDragGuard = new();
 
     private void RecentTaskCard_Tapped(object sender, TappedRoutedEventArgs e)
     {
         if (sender is FrameworkElement el && el.Tag is RecentTaskItem item)
         {
-            _ = Vm.OpenRecentTaskAsync(item);
+            if (!_recentDragGuard.CanTriggerDirectClick(item)) return;
+            var cardRoot = FindRecentCardRoot(el);
+            var preview = MediaWindowCoordinator.ExtractLoadedCardThumbnail(cardRoot);
+            _ = Vm.OpenRecentTaskAsync(item, cardRoot, preview);
         }
+    }
+
+    private Border? FindRecentCardRoot(DependencyObject? origin)
+    {
+        var cur = origin;
+        while (cur is not null)
+        {
+            if (cur is Border border && ReferenceEquals(VisualTreeHelper.GetParent(border), RecentTasksRepeater))
+            {
+                return border;
+            }
+            cur = VisualTreeHelper.GetParent(cur);
+        }
+        return null;
     }
 
     private void CopyRecentTaskFileBtn_Click(object sender, RoutedEventArgs e)
@@ -340,17 +547,26 @@ public sealed partial class HomePage : Page
     {
         if (sender is Button btn && btn.Tag is RecentTaskItem item)
         {
-            Vm.CopyRecentTaskFilePath(item);
+            var ok = Vm.CopyRecentTaskFilePath(item);
+            SemanticIconBase.FindDescendant<SemanticCopyPathIcon>(btn)?.NotifyCopyResult(ok);
         }
     }
 
     private async void RecentTaskCard_DragStarting(UIElement sender, DragStartingEventArgs args)
     {
-        if (sender is not FrameworkElement el || el.Tag is not RecentTaskItem item || !item.CanShowCopyActions)
+        try
         {
-            args.Cancel = true;
-            return;
+            if (sender is not FrameworkElement el || el.Tag is not RecentTaskItem item || !item.CanShowCopyActions)
+            {
+                args.Cancel = true;
+                return;
+            }
+            _recentDragGuard.RecordDragStarting(item);
+            await FileTransferUiHelper.PrepareNativeDragFilesAsync(args, new[] { item.Task }, Vm.IsCopyFileComponentEnabled);
         }
-        await FileTransferUiHelper.PrepareNativeDragFilesAsync(args, new[] { item.Task }, Vm.IsCopyFileComponentEnabled);
+        catch (Exception ex)
+        {
+            AppServices.WriteCrashLog("RecentTaskCard_DragStarting", ex);
+        }
     }
 }

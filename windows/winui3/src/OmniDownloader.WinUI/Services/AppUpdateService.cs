@@ -52,15 +52,18 @@ public sealed class AppUpdateService
             throw new InvalidOperationException("更新包下载地址不在受信任的 GitHub Release 路径内");
         }
 
+        if (!AppUpdatePlanner.TryParseVersion(release.Version, out var v))
+            throw new InvalidOperationException("更新版本号无效");
+        var version = $"{v.Major}.{v.Minor}.{v.Patch}";
         var updatesDir = GetUpdatesRootDirectory();
         Directory.CreateDirectory(updatesDir);
 
         var fileName = string.IsNullOrWhiteSpace(release.AssetName)
-            ? $"OmniDownloader-{release.Version}-Windows-x64.zip"
+            ? $"OmniDownloader-{version}-Windows-x64.zip"
             : Path.GetFileName(release.AssetName);
         var zipPath = Path.Combine(updatesDir, fileName);
         var partPath = zipPath + ".part";
-        var stageRoot = Path.Combine(updatesDir, $"stage-{release.Version}");
+        var stageRoot = Path.Combine(updatesDir, $"stage-{version}");
 
         using var http = CreateHttpClient(proxyUrl);
 
