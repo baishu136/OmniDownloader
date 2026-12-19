@@ -42,8 +42,8 @@
 
 - **Official GitHub Releases**: [https://github.com/baishu136/OmniDownloader/releases/latest](https://github.com/baishu136/OmniDownloader/releases/latest)
 - **Windows x64 portable** [OmniDownloader 1.0.0](https://github.com/baishu136/OmniDownloader/releases/tag/v1.0.0)
-- **Android Latest APK**: [OmniDownloader\_LATEST.apk](https://github.com/baishu136/OmniDownloader/releases/latest/download/OmniDownloader_LATEST.apk)
-- **Full Source Archive**: [OmniDownloader\_Source\_LATEST.zip](https://github.com/baishu136/OmniDownloader/releases/latest/download/OmniDownloader_Source_LATEST.zip)
+- **Android Latest APK**: [OmniDownloader\_LATEST.apk](https://github.com/baishu136/OmniDownloader/releases/download/v1.7.65/OmniDownloader_LATEST.apk)
+- **Full Source Archive**: [OmniDownloader-1.0.0.zip](https://github.com/baishu136/OmniDownloader/archive/refs/tags/v1.0.0.zip)
 
 | Platform | System Requirements | Installation & Notes |
 | :--- | :--- | :--- |
