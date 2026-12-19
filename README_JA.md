@@ -43,9 +43,9 @@
 
 * **Windows x64 ポータブル版** [OmniDownloader 1.0.0](https://github.com/baishu136/OmniDownloader/releases/tag/v1.0.0)
 
-* **Android 最新 APK**：[OmniDownloader_LATEST.apk](https://github.com/baishu136/OmniDownloader/releases/latest/download/OmniDownloader_LATEST.apk)
+* **Android 最新 APK**：[OmniDownloader_LATEST.apk](https://github.com/baishu136/OmniDownloader/releases/download/v1.7.65/OmniDownloader_LATEST.apk)
 
-* **完全ソースアーカイブ**：[OmniDownloader_Source_LATEST.zip](https://github.com/baishu136/OmniDownloader/releases/latest/download/OmniDownloader_Source_LATEST.zip)
+* **完全ソースアーカイブ**：[OmniDownloader-1.0.0.zip](https://github.com/baishu136/OmniDownloader/archive/refs/tags/v1.0.0.zip)
 
 | プラットフォーム | システム要件 | 入手方法・備考 | 
 | ----- | ----- | ----- | 
