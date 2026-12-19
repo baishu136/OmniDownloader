@@ -19,10 +19,6 @@
 <img src="docs/images/screenshot.jpg" alt="OmniDownloader スクリーンショット" />
 </p>
 
-<p align="center">
-<img src="docs/images/screenshot-rules.jpg" alt="OmniDownloader Windows ダウンロードルール画面" />
-</p>
-
 </div>
 
 ## 機能概要
