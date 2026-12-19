@@ -19,10 +19,6 @@
   <img src="docs/images/screenshot.jpg" alt="OmniDownloader Screenshot" />
 </p>
 
-<p align="center">
-  <img src="docs/images/screenshot-rules.jpg" alt="OmniDownloader Windows Desktop Download Rules" />
-</p>
-
 </div>
 
 ---
