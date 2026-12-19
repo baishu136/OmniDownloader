@@ -2,6 +2,24 @@ using OmniDownloader.WinUI.Core.Models;
 
 namespace OmniDownloader.WinUI.Core.Services;
 
+/// <summary>WCA_ACCENT_POLICY uses ABGR, unlike Ghost's input RRGGBBAA.</summary>
+public readonly record struct GhostAccentSpec(int State, uint Flags, uint GradientColor)
+{
+    public static GhostAccentSpec Aero => new(3, 0, 0);
+    public static GhostAccentSpec Acrylic(bool dark) => new(4, 0x1E0, dark ? 0x30000000u : 0x30FFFFFFu);
+    /// <summary>通过玻璃透明通道的原生系统亚克力（ACCENT_ENABLE_ACRYLICBLURBEHIND=4），参数对齐现有磨砂层。</summary>
+    public static GhostAccentSpec FrostedGlass(bool dark) => new(4, 0x02, dark ? 0x621B1918u : 0x66FFFFFFu);
+}
+
+/// <summary>Native acrylic settings. Keep the workspace veil separate so it is applied only once.</summary>
+public readonly record struct WindowAcrylicSpec(
+    ArgbColor TintColor, float TintOpacity, float LuminosityOpacity, ArgbColor FallbackColor)
+{
+    public static WindowAcrylicSpec Resolve(bool dark) => dark
+        ? new(new(255, 24, 25, 27), .168f, .476f, new(255, 24, 25, 27))
+        : new(new(255, 248, 249, 251), .084f, .448f, new(255, 245, 246, 248));
+}
+
 /// <summary>
 /// Two UI veils over one existing window backdrop. WorkspaceOverlay is an
 /// additional source-over layer, not the desired final opacity of both layers.
@@ -102,7 +120,7 @@ public static class WindowSurfaceSpec
         {
             var (shellAlpha, workspaceAlpha) = kind switch
             {
-                EffectiveBackdropKind.Acrylic => (26, 89),
+                EffectiveBackdropKind.Acrylic or EffectiveBackdropKind.FrostedGlass => (26, 89),
                 EffectiveBackdropKind.Aero => (13, 51),
                 EffectiveBackdropKind.MonochromeHalftone => (38, 115),
                 EffectiveBackdropKind.Solid => (255, 255),

@@ -14,11 +14,15 @@ public sealed class OmniApiException : Exception
     public int StatusCode { get; }
     public string ErrorCode { get; }
 
-    public OmniApiException(int statusCode, string message, string errorCode = "")
+    /// <summary>服务端返回的数字错误码（501x 等），未提供时为 0。</summary>
+    public int NumericCode { get; }
+
+    public OmniApiException(int statusCode, string message, string errorCode = "", int numericCode = 0)
         : base(message)
     {
         StatusCode = statusCode;
         ErrorCode = errorCode;
+        NumericCode = numericCode;
     }
 }
 
@@ -116,23 +120,34 @@ public sealed class OmniApiClient : IDisposable
         var raw = await resp.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
         var message = LocalizationService.Instance.T("请求失败 (%d)", (int)resp.StatusCode);
         var errorCode = string.Empty;
+        var numericCode = 0;
         try
         {
             using var doc = JsonDocument.Parse(raw);
-            if (doc.RootElement.TryGetProperty("detail", out var d))
+            var root = doc.RootElement;
+            if (root.TryGetProperty("detail", out var d))
             {
                 message = d.ValueKind == JsonValueKind.String ? d.GetString() ?? message : d.ToString();
             }
-            if (doc.RootElement.TryGetProperty("errorCode", out var ec) && ec.ValueKind == JsonValueKind.String)
+            else if (root.TryGetProperty("error", out var err))
+            {
+                // 自定义 Cookie 等新接口使用 error 字段携带可读文案
+                message = err.ValueKind == JsonValueKind.String ? err.GetString() ?? message : err.ToString();
+            }
+            if (root.TryGetProperty("errorCode", out var ec) && ec.ValueKind == JsonValueKind.String)
             {
                 errorCode = ec.GetString() ?? string.Empty;
+            }
+            if (root.TryGetProperty("numericCode", out var nc) && nc.ValueKind == JsonValueKind.Number && nc.TryGetInt32(out var code))
+            {
+                numericCode = code;
             }
         }
         catch
         {
             if (!string.IsNullOrWhiteSpace(raw)) message = raw.Trim();
         }
-        throw new OmniApiException((int)resp.StatusCode, message, errorCode);
+        throw new OmniApiException((int)resp.StatusCode, message, errorCode, numericCode);
     }
 
     private async Task<T> GetJsonAsync<T>(string path, CancellationToken ct = default)
@@ -164,15 +179,80 @@ public sealed class OmniApiClient : IDisposable
 
     public async Task<(string Kind, VideoMetadata? Video, ImagePost? Images)> AnalyzeMediaAsync(string url, CancellationToken ct = default)
     {
-        var env = await SendJsonAsync<MediaAnalyzeEnvelope>(HttpMethod.Post, "/api/media/analyze", new AnalyzeRequest { Url = url }, ct).ConfigureAwait(false);
+        var (kind, video, images, _) = await AnalyzeMediaWithProfileAsync(url, ct).ConfigureAwait(false);
+        return (kind, video, images);
+    }
+
+    /// <summary>解析链接；X 主页 / Pixiv 画师链接返回独立的主页解析任务而非普通图文。</summary>
+    public async Task<(string Kind, VideoMetadata? Video, ImagePost? Images, ProfileParseJob? Profile)> AnalyzeMediaWithProfileAsync(string url, CancellationToken ct = default, string? accountId = null)
+    {
+        var env = await SendJsonAsync<MediaAnalyzeEnvelope>(HttpMethod.Post, "/api/media/analyze",
+            new AnalyzeRequest { Url = url, AccountId = string.IsNullOrWhiteSpace(accountId) ? null : accountId }, ct).ConfigureAwait(false);
+        if (string.Equals(env.Kind, "profile", StringComparison.OrdinalIgnoreCase))
+        {
+            var job = JsonSerializer.Deserialize<ProfileParseJob>(env.Data.GetRawText(), JsonOptions);
+            return ("profile", null, null, job);
+        }
         if (string.Equals(env.Kind, "images", StringComparison.OrdinalIgnoreCase))
         {
             var images = JsonSerializer.Deserialize<ImagePost>(env.Data.GetRawText(), JsonOptions);
-            return ("images", null, images);
+            return ("images", null, images, null);
         }
         var video = JsonSerializer.Deserialize<VideoMetadata>(env.Data.GetRawText(), JsonOptions);
-        return ("video", video, null);
+        return ("video", video, null, null);
     }
+
+    // === 统一主页解析（X 主页 / Pixiv 画师） ===
+
+    public Task<ProfileParseJob> ParseProfileAsync(ProfileParseRequest req, CancellationToken ct = default) =>
+        SendJsonAsync<ProfileParseJob>(HttpMethod.Post, "/api/profiles/parse", req, ct);
+
+    public Task<ProfileParseJob> GetProfileJobAsync(string jobId, CancellationToken ct = default) =>
+        GetJsonAsync<ProfileParseJob>($"/api/profiles/jobs/{Uri.EscapeDataString(jobId)}", ct);
+
+    public Task<ProfileParseJob> CancelProfileJobAsync(string jobId, CancellationToken ct = default) =>
+        SendJsonAsync<ProfileParseJob>(HttpMethod.Post, $"/api/profiles/jobs/{Uri.EscapeDataString(jobId)}/cancel", null, ct);
+
+    public Task<ProfileParseJob> ResumeProfileJobAsync(string jobId, CancellationToken ct = default) =>
+        SendJsonAsync<ProfileParseJob>(HttpMethod.Post, $"/api/profiles/jobs/{Uri.EscapeDataString(jobId)}/resume", null, ct);
+
+    public Task<ProfileTaskEnvelope> CreateProfileTasksAsync(string jobId, ProfileDownloadRequest req, CancellationToken ct = default) =>
+        SendJsonAsync<ProfileTaskEnvelope>(HttpMethod.Post, $"/api/profiles/jobs/{Uri.EscapeDataString(jobId)}/tasks", req, ct);
+
+    public Task<JsonElement> AcknowledgeProfileGuardAsync(string platform, string warningId, CancellationToken ct = default) =>
+        SendJsonAsync<JsonElement>(HttpMethod.Post, $"/api/profiles/guards/{Uri.EscapeDataString(platform)}/acknowledge", new { warningId }, ct);
+
+    public Task<JsonElement> DeleteProfileJobAsync(string jobId, CancellationToken ct = default) =>
+        SendJsonAsync<JsonElement>(HttpMethod.Delete, $"/api/profiles/jobs/{Uri.EscapeDataString(jobId)}", null, ct);
+
+    // === 代理连通性测试与本地视频转 GIF ===
+
+    public Task<ProxyTestResponse> TestProxyAsync(string? proxyUrl, CancellationToken ct = default) =>
+        SendJsonAsync<ProxyTestResponse>(HttpMethod.Post, "/api/network/proxy-test", new { proxyUrl }, ct);
+
+    public Task<JsonElement> ConvertLocalVideoToGifAsync(string sourcePath, string? outputDir = null, int maxDuration = 15, CancellationToken ct = default) =>
+        SendJsonAsync<JsonElement>(HttpMethod.Post, "/api/local/video-to-gif",
+            new { sourcePath, outputDir = outputDir ?? string.Empty, maxDuration }, ct);
+
+    public Task<ProbeFormatSizeResponse> ProbeFormatSizeAsync(
+        string url,
+        string formatId,
+        string downloadType,
+        string audioFormat,
+        long durationMs,
+        CancellationToken ct = default) =>
+        SendJsonAsync<ProbeFormatSizeResponse>(
+            HttpMethod.Post,
+            "/api/media/probe-size",
+            new ProbeFormatSizeRequest
+            {
+                Url = url,
+                FormatId = formatId,
+                DownloadType = downloadType,
+                AudioFormat = audioFormat,
+                DurationMs = durationMs
+            },
+            ct);
 
     // === 任务提交与下载管理 ===
 
@@ -188,11 +268,18 @@ public sealed class OmniApiClient : IDisposable
     public Task<JsonElement> CancelTaskAsync(string taskId, CancellationToken ct = default) =>
         SendJsonAsync<JsonElement>(HttpMethod.Post, $"/api/tasks/{Uri.EscapeDataString(taskId)}/cancel", null, ct);
 
-    public Task<JsonElement> DeleteTaskAsync(string taskId, bool deleteFile, CancellationToken ct = default) =>
-        SendJsonAsync<JsonElement>(HttpMethod.Delete, $"/api/tasks/{Uri.EscapeDataString(taskId)}?deleteFile={(deleteFile ? "true" : "false")}", null, ct);
+    public Task<DeleteTaskResult> DeleteTaskAsync(string taskId, bool deleteFile, CancellationToken ct = default) =>
+        SendJsonAsync<DeleteTaskResult>(HttpMethod.Delete, $"/api/tasks/{Uri.EscapeDataString(taskId)}?deleteFile={(deleteFile ? "true" : "false")}", null, ct);
 
-    public Task<JsonElement> ClearTasksAsync(bool clearAll, CancellationToken ct = default) =>
-        SendJsonAsync<JsonElement>(HttpMethod.Post, $"/api/tasks/clear?clearAll={(clearAll ? "true" : "false")}", null, ct);
+    public Task<ClearTasksResult> ClearTasksAsync(bool clearAll, CancellationToken ct = default) =>
+        ClearTasksAsync(clearAll ? "all" : "finished", ct);
+
+    public Task<ClearTasksResult> ClearTasksAsync(string mode, CancellationToken ct = default)
+    {
+        var normalizedMode = mode is "finished" or "active" or "all" ? mode : "finished";
+        var clearAllFlag = normalizedMode == "all" ? "true" : "false";
+        return SendJsonAsync<ClearTasksResult>(HttpMethod.Post, $"/api/tasks/clear?clearAll={clearAllFlag}&mode={normalizedMode}", null, ct);
+    }
 
     public Task<JsonElement> OpenTaskFileAsync(string taskId, CancellationToken ct = default) =>
         SendJsonAsync<JsonElement>(HttpMethod.Post, $"/api/tasks/{Uri.EscapeDataString(taskId)}/open", null, ct);
@@ -213,6 +300,9 @@ public sealed class OmniApiClient : IDisposable
 
     public Task<JsonElement> ClearBatchesAsync(bool clearAll = true, CancellationToken ct = default) =>
         SendJsonAsync<JsonElement>(HttpMethod.Post, $"/api/batches/clear?clearAll={(clearAll ? "true" : "false")}", null, ct);
+
+    public Task<JsonElement> DeleteBatchAsync(string batchId, CancellationToken ct = default) =>
+        SendJsonAsync<JsonElement>(HttpMethod.Delete, $"/api/batches/{Uri.EscapeDataString(batchId)}", null, ct);
 
     // === 设置与中转站 ===
 
@@ -248,8 +338,8 @@ public sealed class OmniApiClient : IDisposable
     public Task<BrowserLoginStatus> GetBrowserLoginStatusAsync(string platform, CancellationToken ct = default) =>
         GetJsonAsync<BrowserLoginStatus>($"/api/sessions/{Uri.EscapeDataString(platform)}/login", ct);
 
-    public Task<BrowserLoginStatus> OpenBrowserLoginAsync(string platform, CancellationToken ct = default) =>
-        SendJsonAsync<BrowserLoginStatus>(HttpMethod.Post, $"/api/sessions/{Uri.EscapeDataString(platform)}/login", null, ct);
+    public Task<BrowserLoginStatus> OpenBrowserLoginAsync(string platform, CancellationToken ct = default, int[]? ownerBounds = null) =>
+        SendJsonAsync<BrowserLoginStatus>(HttpMethod.Post, $"/api/sessions/{Uri.EscapeDataString(platform)}/login", new { ownerBounds }, ct);
 
     public Task<BrowserLoginStatus> SaveBrowserLoginAsync(string platform, CancellationToken ct = default) =>
         SendJsonAsync<BrowserLoginStatus>(HttpMethod.Post, $"/api/sessions/{Uri.EscapeDataString(platform)}/capture", null, ct);
@@ -260,14 +350,37 @@ public sealed class OmniApiClient : IDisposable
     public string BuildZipEntryViewUrl(string taskId, string entry) =>
         BuildAbsoluteUrl($"/api/tasks/{Uri.EscapeDataString(taskId)}/zip-entry?entry={Uri.EscapeDataString(entry)}");
 
-    public Task<SessionStatus> ImportSessionAsync(string platform, string cookiesText, CancellationToken ct = default) =>
-        SendJsonAsync<SessionStatus>(HttpMethod.Post, "/api/sessions", new { platform, cookies = cookiesText }, ct);
+    public Task<SessionStatus> ImportSessionAsync(string platform, string cookiesText, CancellationToken ct = default, string? expectedGeneration = null) =>
+        SendJsonAsync<SessionStatus>(HttpMethod.Post, "/api/sessions", new { platform, cookies = cookiesText, expectedGeneration }, ct);
 
     public Task<SessionStatus> ClearSessionAsync(string platform, CancellationToken ct = default) =>
         SendJsonAsync<SessionStatus>(HttpMethod.Delete, $"/api/sessions/{Uri.EscapeDataString(platform)}", null, ct);
 
     public Task<SessionStatus> SetSessionEnabledAsync(string platform, bool enabled, CancellationToken ct = default) =>
         SendJsonAsync<SessionStatus>(new HttpMethod("PATCH"), $"/api/sessions/{Uri.EscapeDataString(platform)}", new { enabled }, ct);
+
+    // ==================== 自定义 Cookie ====================
+
+    public async Task<List<CustomCookieItem>> GetCustomCookiesAsync(CancellationToken ct = default)
+    {
+        var resp = await GetJsonAsync<CustomCookieListResponse>("/api/cookies/custom", ct).ConfigureAwait(false);
+        return resp.Cookies ?? new List<CustomCookieItem>();
+    }
+
+    public Task<CustomCookieInspectResponse> InspectCustomCookieAsync(string content, string url, CancellationToken ct = default) =>
+        SendJsonAsync<CustomCookieInspectResponse>(HttpMethod.Post, "/api/cookies/custom/inspect", new CustomCookieInspectRequest { Content = content, Url = url }, ct);
+
+    public Task<CustomCookieResponse> CreateCustomCookieAsync(CustomCookieUpsertRequest request, CancellationToken ct = default) =>
+        SendJsonAsync<CustomCookieResponse>(HttpMethod.Post, "/api/cookies/custom", request, ct);
+
+    public Task<CustomCookieResponse> UpdateCustomCookieAsync(string id, CustomCookiePatchRequest request, CancellationToken ct = default) =>
+        SendJsonAsync<CustomCookieResponse>(new HttpMethod("PATCH"), $"/api/cookies/custom/{Uri.EscapeDataString(id)}", request, ct);
+
+    public Task<CustomCookieResponse> DeleteCustomCookieAsync(string id, CancellationToken ct = default) =>
+        SendJsonAsync<CustomCookieResponse>(HttpMethod.Delete, $"/api/cookies/custom/{Uri.EscapeDataString(id)}", null, ct);
+
+    public Task<CustomCookieVerifyResponse> VerifyCustomCookieAsync(string id, CancellationToken ct = default) =>
+        SendJsonAsync<CustomCookieVerifyResponse>(HttpMethod.Post, $"/api/cookies/custom/{Uri.EscapeDataString(id)}/verify", null, ct);
 
     public Task<BilibiliAccountInfo> GetBilibiliAccountAsync(bool verify = true, CancellationToken ct = default) =>
         GetJsonAsync<BilibiliAccountInfo>($"/api/bilibili/account?verify={(verify ? "true" : "false")}", ct);
@@ -305,11 +418,17 @@ public sealed class OmniApiClient : IDisposable
         return GetJsonAsync<UpdateCheckResponse>($"/api/updates?{qs}", ct);
     }
 
-    public Task<EngineUpdateCheckResponse> GetEngineUpdatesAsync(bool force = false, CancellationToken ct = default) =>
-        GetJsonAsync<EngineUpdateCheckResponse>($"/api/engine/updates?force={(force ? "true" : "false")}", ct);
+    public Task<EngineUpdateCheckResponse> GetEngineUpdatesAsync(bool force = false, string? channel = null, CancellationToken ct = default) =>
+        GetJsonAsync<EngineUpdateCheckResponse>(
+            $"/api/engine/updates?force={(force ? "true" : "false")}{(string.IsNullOrWhiteSpace(channel) ? string.Empty : $"&channel={Uri.EscapeDataString(channel!)}")}",
+            ct);
 
-    public Task<EngineUpdateApplyResponse> ApplyEngineUpdateAsync(CancellationToken ct = default) =>
-        SendJsonAsync<EngineUpdateApplyResponse>(HttpMethod.Post, "/api/engine/updates/apply", null, ct);
+    public Task<EngineUpdateApplyResponse> ApplyEngineUpdateAsync(string? channel = null, CancellationToken ct = default) =>
+        SendJsonAsync<EngineUpdateApplyResponse>(
+            HttpMethod.Post,
+            $"/api/engine/updates/apply{(string.IsNullOrWhiteSpace(channel) ? string.Empty : $"?channel={Uri.EscapeDataString(channel!)}")}",
+            null,
+            ct);
 
     public Task<EngineUpdateApplyResponse> RollbackEngineUpdateAsync(CancellationToken ct = default) =>
         SendJsonAsync<EngineUpdateApplyResponse>(HttpMethod.Post, "/api/engine/updates/rollback", null, ct);

@@ -29,6 +29,10 @@ public sealed class WrapPanel : Panel
 
     private static void OnSpacingChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
     {
+        if (e.OldValue is double oldVal && e.NewValue is double newVal && Math.Abs(oldVal - newVal) < 0.001)
+        {
+            return;
+        }
         if (d is WrapPanel panel)
         {
             panel.InvalidateMeasure();

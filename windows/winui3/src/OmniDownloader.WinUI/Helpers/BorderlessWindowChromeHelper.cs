@@ -347,9 +347,9 @@ public sealed class BorderlessWindowChromeHelper : IDisposable
         }
     }
 
-    public void RefreshHitRegions()
+    public void RefreshHitRegions(bool force = false)
     {
-        if (UseNativeMove) QueueNativeHitRegionsRefresh(force: false);
+        if (UseNativeMove) QueueNativeHitRegionsRefresh(force);
     }
 
     private void QueueNativeHitRegionsRefresh(bool force = false)
@@ -621,6 +621,7 @@ public sealed class BorderlessWindowChromeHelper : IDisposable
         _isDraggingTitle = true;
         _dragStartCursor = cur;
         _dragStartWindowPos = _appWindow.Position;
+        NativeShellHelper.SetWindowDraggingFrostedGlass(_window, _hwnd, true);
         try { _dragRegion.CapturePointer(e.Pointer); } catch { }
     }
 
@@ -688,6 +689,7 @@ public sealed class BorderlessWindowChromeHelper : IDisposable
     {
         if (!_isDraggingTitle) return;
         _isDraggingTitle = false;
+        NativeShellHelper.SetWindowDraggingFrostedGlass(_window, _hwnd, false);
         try { dragRegion.ReleasePointerCaptures(); } catch { }
         if (!_isCustomMaximized)
         {
@@ -727,6 +729,7 @@ public sealed class BorderlessWindowChromeHelper : IDisposable
                     _appWindow.Position.Y,
                     _appWindow.Size.Width,
                     _appWindow.Size.Height);
+                NativeShellHelper.SetWindowDraggingFrostedGlass(_window, _hwnd, true);
                 try { grip.CapturePointer(e.Pointer); } catch { }
             };
 
@@ -766,6 +769,7 @@ public sealed class BorderlessWindowChromeHelper : IDisposable
         if (ReferenceEquals(_activeResizeGrip, grip)) _activeResizeGrip = null;
         if (!_isResizing) return;
         _isResizing = false;
+        NativeShellHelper.SetWindowDraggingFrostedGlass(_window, _hwnd, false);
         try { grip.ReleasePointerCaptures(); } catch { }
         CaptureCurrentRestoredBounds();
     }

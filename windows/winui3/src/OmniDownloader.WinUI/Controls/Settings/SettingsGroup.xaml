@@ -1,0 +1,38 @@
+<UserControl
+    x:Class="OmniDownloader.WinUI.Controls.Settings.SettingsGroup"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+
+    <StackPanel Spacing="8">
+        <!-- 分组标题行：左侧低饱和小标题 + 右侧可选摘要/快捷操作 -->
+        <Grid x:Name="HeaderGrid" ColumnSpacing="10" Visibility="Collapsed" Margin="2,0,2,0">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+            <StackPanel Grid.Column="0" Spacing="2">
+                <TextBlock x:Name="HeaderTitleText"
+                           FontSize="15"
+                           FontWeight="SemiBold"
+                           TextWrapping="Wrap" />
+                <TextBlock x:Name="HeaderDescText"
+                           FontSize="12"
+                           Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                           TextWrapping="Wrap"
+                           Visibility="Collapsed" />
+            </StackPanel>
+            <ContentPresenter x:Name="HeaderSlotPresenter"
+                              Grid.Column="1"
+                              VerticalAlignment="Center"
+                              Visibility="Collapsed" />
+        </Grid>
+
+        <!-- 同类设置共享单一圆角容器，零多余外框嵌套 -->
+        <Border CornerRadius="8"
+                Background="{ThemeResource OmniCardSurfaceBrush}"
+                BorderBrush="{ThemeResource OmniCardBorderBrush}"
+                BorderThickness="1">
+            <StackPanel x:Name="RowsPanel" Spacing="0" />
+        </Border>
+    </StackPanel>
+</UserControl>

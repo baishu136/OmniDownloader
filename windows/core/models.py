@@ -48,6 +48,10 @@ class FormatOption(BaseModel):
     fps: int = 0
     ext: str = "mp4"
     approximate_size: str = Field("", alias="approximateSize")
+    size_bytes: Optional[int] = Field(None, alias="sizeBytes")
+    size_source: str = Field("unknown", alias="sizeSource")  # exact | approx | unknown
+    audio_size_bytes: Optional[int] = Field(None, alias="audioSizeBytes")
+    audio_size_source: str = Field("unknown", alias="audioSizeSource")  # exact | approx | unknown
     is_video_only: bool = Field(False, alias="isVideoOnly")
     is_audio_only: bool = Field(False, alias="isAudioOnly")
     note: str = ""

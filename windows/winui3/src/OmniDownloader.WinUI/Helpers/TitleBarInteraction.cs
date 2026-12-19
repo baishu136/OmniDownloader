@@ -79,6 +79,13 @@ internal static class TitleBarInteraction
         private bool _pointerDown;
         private bool _pointerInside;
         private bool _keyDown;
+        private readonly PointerEventHandler _pointerPressedHandler;
+        private readonly PointerEventHandler _pointerReleasedHandler;
+        private readonly PointerEventHandler _pointerLostHandler;
+        private readonly PointerEventHandler _pointerEnteredHandler;
+        private readonly PointerEventHandler _pointerExitedHandler;
+        private readonly KeyEventHandler _keyDownHandler;
+        private readonly KeyEventHandler _keyUpHandler;
         private bool _hovered;
         private bool _pressed;
 
@@ -86,23 +93,30 @@ internal static class TitleBarInteraction
         {
             _button = button;
             Icon = icon;
+            _pointerPressedHandler = PointerPressed;
+            _pointerReleasedHandler = PointerReleased;
+            _pointerLostHandler = PointerLost;
+            _pointerEnteredHandler = PointerEntered;
+            _pointerExitedHandler = PointerExited;
+            _keyDownHandler = KeyDown;
+            _keyUpHandler = KeyUp;
             button.Loaded += Loaded;
             button.Unloaded += Unloaded;
             button.IsEnabledChanged += EnabledChanged;
             button.LostFocus += LostFocus;
-            button.AddHandler(UIElement.PointerPressedEvent, new PointerEventHandler(PointerPressed), true);
-            button.AddHandler(UIElement.PointerReleasedEvent, new PointerEventHandler(PointerReleased), true);
-            button.AddHandler(UIElement.PointerCanceledEvent, new PointerEventHandler(PointerLost), true);
-            button.AddHandler(UIElement.PointerCaptureLostEvent, new PointerEventHandler(PointerLost), true);
-            button.AddHandler(UIElement.PointerEnteredEvent, new PointerEventHandler(PointerEntered), true);
-            button.AddHandler(UIElement.PointerExitedEvent, new PointerEventHandler(PointerExited), true);
-            button.AddHandler(UIElement.KeyDownEvent, new KeyEventHandler(KeyDown), true);
-            button.AddHandler(UIElement.KeyUpEvent, new KeyEventHandler(KeyUp), true);
+            button.AddHandler(UIElement.PointerPressedEvent, _pointerPressedHandler, true);
+            button.AddHandler(UIElement.PointerReleasedEvent, _pointerReleasedHandler, true);
+            button.AddHandler(UIElement.PointerCanceledEvent, _pointerLostHandler, true);
+            button.AddHandler(UIElement.PointerCaptureLostEvent, _pointerLostHandler, true);
+            button.AddHandler(UIElement.PointerEnteredEvent, _pointerEnteredHandler, true);
+            button.AddHandler(UIElement.PointerExitedEvent, _pointerExitedHandler, true);
+            button.AddHandler(UIElement.KeyDownEvent, _keyDownHandler, true);
+            button.AddHandler(UIElement.KeyUpEvent, _keyUpHandler, true);
             if (button.IsLoaded) Loaded(button, new RoutedEventArgs());
         }
 
         internal static CompositionEasingFunction CreateTitleBarEase(Compositor compositor) =>
-            compositor.CreateCubicBezierEasingFunction(new Vector2(0.2f, 0.0f), new Vector2(0.0f, 1.0f));
+            compositor.CreateCubicBezierEasingFunction(new Vector2(0.12f, 0.92f), new Vector2(0.22f, 1.0f));
 
         private void EnsureSurfaceVisuals()
         {
@@ -339,14 +353,14 @@ internal static class TitleBarInteraction
             _button.Unloaded -= Unloaded;
             _button.IsEnabledChanged -= EnabledChanged;
             _button.LostFocus -= LostFocus;
-            _button.RemoveHandler(UIElement.PointerPressedEvent, new PointerEventHandler(PointerPressed));
-            _button.RemoveHandler(UIElement.PointerReleasedEvent, new PointerEventHandler(PointerReleased));
-            _button.RemoveHandler(UIElement.PointerCanceledEvent, new PointerEventHandler(PointerLost));
-            _button.RemoveHandler(UIElement.PointerCaptureLostEvent, new PointerEventHandler(PointerLost));
-            _button.RemoveHandler(UIElement.PointerEnteredEvent, new PointerEventHandler(PointerEntered));
-            _button.RemoveHandler(UIElement.PointerExitedEvent, new PointerEventHandler(PointerExited));
-            _button.RemoveHandler(UIElement.KeyDownEvent, new KeyEventHandler(KeyDown));
-            _button.RemoveHandler(UIElement.KeyUpEvent, new KeyEventHandler(KeyUp));
+            _button.RemoveHandler(UIElement.PointerPressedEvent, _pointerPressedHandler);
+            _button.RemoveHandler(UIElement.PointerReleasedEvent, _pointerReleasedHandler);
+            _button.RemoveHandler(UIElement.PointerCanceledEvent, _pointerLostHandler);
+            _button.RemoveHandler(UIElement.PointerCaptureLostEvent, _pointerLostHandler);
+            _button.RemoveHandler(UIElement.PointerEnteredEvent, _pointerEnteredHandler);
+            _button.RemoveHandler(UIElement.PointerExitedEvent, _pointerExitedHandler);
+            _button.RemoveHandler(UIElement.KeyDownEvent, _keyDownHandler);
+            _button.RemoveHandler(UIElement.KeyUpEvent, _keyUpHandler);
         }
     }
 

@@ -6,6 +6,15 @@ namespace OmniDownloader.WinUI.Tests;
 
 public sealed class WindowSurfaceSpecTests
 {
+    [Theory]
+    [InlineData(true, 0x30000000u)]
+    [InlineData(false, 0x30FFFFFFu)]
+    public void GhostAcrylicUsesAbgrAndLeavesAeroUntinted(bool dark, uint tint)
+    {
+        Assert.Equal(new GhostAccentSpec(4, 0x20 | 0x40 | 0x80 | 0x100, tint), GhostAccentSpec.Acrylic(dark));
+        Assert.Equal(new GhostAccentSpec(3, 0, 0), GhostAccentSpec.Aero);
+    }
+
     [Fact]
     public void TranslucentVeils_KeepBackdropContributionInsteadOfAddingAlpha()
     {
@@ -197,13 +206,13 @@ public sealed class WindowSurfaceSpecTests
         {
             using (var s1 = new LocalStateService(dir))
             {
-                Assert.False(s1.Current.UnifiedBackdropSurface);
-                s1.Current.UnifiedBackdropSurface = true;
+                Assert.True(s1.Current.UnifiedBackdropSurface);
+                s1.Current.UnifiedBackdropSurface = false;
                 s1.Save();
                 s1.Flush();
             }
             using var s2 = new LocalStateService(dir);
-            Assert.True(s2.Current.UnifiedBackdropSurface);
+            Assert.False(s2.Current.UnifiedBackdropSurface);
         }
         finally
         {

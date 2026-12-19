@@ -19,7 +19,8 @@ internal static class TasksStabilityProbe
 {
     private static MainWindow _window = null!;
     private static FrameworkElement Root => (FrameworkElement)_window.Content;
-    private static Frame Frame => (Frame)Root.FindName("ContentFrame");
+    private static Grid PageHost => (Grid)Root.FindName("PageCacheHost");
+    private static Page CurrentPage => _window.ActiveWorkspacePage!;
     private static readonly List<object> Samples = new();
     private static readonly Dictionary<string, bool> Checks = new();
     private static readonly BindingFlags Private = BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public;
@@ -48,6 +49,8 @@ internal static class TasksStabilityProbe
             {
                 await Task.Delay(800);
                 await Run();
+                await VerifyBurstsAsync();
+                await VerifyCardTemplatesAsync();
                 Write(null);
                 _window.Vm.PrepareShutdown();
                 await Task.Delay(100);
@@ -78,7 +81,7 @@ internal static class TasksStabilityProbe
 
     private static object Geometry(string name)
     {
-        var page = (Page)Frame.Content;
+        var page = CurrentPage;
         var scroller = Find<ScrollViewer>(page)!;
         // SelectorBar itself contains an ItemsRepeater; identify the task data source.
         var repeater = Find<ItemsRepeater>(page, r => ReferenceEquals(r.ItemsSource, _window.Vm.TasksVm.VisibleEntries))!;
@@ -167,6 +170,91 @@ internal static class TasksStabilityProbe
             queueMaxMs = sorted.LastOrDefault(), layouts = _layouts - layout });
     }
 
+    private static async Task VerifyBurstsAsync()
+    {
+        var vm = _window.Vm.TasksVm;
+        vm.FilterMode = "all";
+        var queued = Enumerable.Range(0, 1000).Select(i =>
+            new DownloadTask { Id = $"burst-{i}", Title = $"Fixture {i}", Status = "PENDING" }).ToArray();
+        vm.UpdateFromTasks(Array.Empty<DownloadTask>());
+        vm.ApplyTaskUpdates(queued, deferCards: true);
+        Checks["deferred-data"] = vm.VisibleEntries.Count == 0 && vm.ActiveCount == 1000;
+        vm.EnsureCardsCurrent();
+        var card = vm.VisibleEntries[0];
+        Checks["burst-order"] = card.Primary.Id == "burst-999" && vm.VisibleEntries.Count == 1000;
+        var watch = Stopwatch.StartNew();
+        vm.ApplyTaskUpdates(queued.TakeLast(100).Select(t =>
+            new DownloadTask { Id = t.Id, Title = t.Title, Status = "COMPLETED" }).ToArray());
+        Samples.Add(new { name = "100-terminal-in-1000", updateMs = watch.Elapsed.TotalMilliseconds });
+        Checks["terminal-reuse"] = ReferenceEquals(card, vm.VisibleEntries[0]) && card.IsCompleted &&
+            vm.CompletedCount == 100 && vm.ActiveCount == 900;
+        vm.FilterMode = "active";
+        vm.ApplySingleTaskUpdate(new DownloadTask { Id = "burst-0", Status = "FAILED" });
+        Checks["filter-transition"] = vm.VisibleEntries.Count == 899 && vm.FailedCount == 1;
+        await Task.Delay(100);
+        vm.FilterMode = "all";
+        vm.UpdateFromTasks(Array.Empty<DownloadTask>());
+        await Task.Delay(450); // Let the previous filter/layout settle before measuring dispatch.
+        var main = _window.Vm;
+        var handle = main.GetType().GetMethod("HandleSsePayload", Private)!;
+        await Phase("dispatcher-burst", async () =>
+        {
+            await Task.Run(() =>
+            {
+                foreach (var task in queued)
+                {
+                    using var doc = JsonSerializer.SerializeToDocument(new { type = "task_update", task });
+                    handle.Invoke(main, new object[] { doc });
+                }
+            });
+            for (int n = 0; n < 300 && vm.AllCount < queued.Length; n++) await Task.Delay(20);
+        });
+        Checks["dispatcher-fifo"] = vm.VisibleEntries.Select(c => c.Primary.Id)
+            .SequenceEqual(queued.Reverse().Select(t => t.Id)) && main.ActiveTasksCount == 1000;
+        var home = _window.Vm.HomeVm;
+        Checks["recent-after-burst"] = home.RecentTasks.Select(t => t.Task.Id)
+            .SequenceEqual(new[] { "burst-999", "burst-998" });
+        home.LoadImagePost(new ImagePost { Resources = Enumerable.Range(0, 1000)
+            .Select(i => new ImageResource { Id = i.ToString() }).ToList() });
+        var notifications = 0;
+        void Count(object? s, System.ComponentModel.PropertyChangedEventArgs e)
+        {
+            if (e.PropertyName == nameof(home.SelectedImagesCount)) notifications++;
+        }
+        home.PropertyChanged += Count;
+        watch.Restart();
+        home.DeselectAllImagesCommand.Execute(null);
+        home.SelectAllImagesCommand.Execute(null);
+        Samples.Add(new { name = "toggle-1000-twice", updateMs = watch.Elapsed.TotalMilliseconds, notifications });
+        home.PropertyChanged -= Count;
+        home.SetImageSelectionRange(199, 100, false);
+        home.ImageItems[150].IsSelected = true;
+        Checks["image-selection"] = notifications == 2 && home.SelectedImagesCount == 901 &&
+            home.SelectedImagesCount == home.ImageItems.Count(i => i.IsSelected);
+        home.ClearImagePost();
+        Checks["image-clear"] = home.SelectedImagesCount == 0;
+    }
+
+    private static async Task VerifyCardTemplatesAsync()
+    {
+        var vm = _window.Vm.TasksVm;
+        vm.FilterMode = "all";
+        foreach (var collection in new[] { true, false })
+        {
+            vm.UpdateFromTasks(Enumerable.Range(1, 2).Select(i => new DownloadTask
+            {
+                Id = "card-" + i, Title = "Card " + i, Status = "COMPLETED",
+                CollectionId = collection ? "fixture" : null, EpisodeIndex = i
+            }).ToArray());
+            await Task.Delay(250);
+            var repeater = Find<ItemsRepeater>(CurrentPage, r => ReferenceEquals(r.ItemsSource, vm.VisibleEntries))!;
+            var card = repeater.TryGetElement(0);
+            Checks["card-branch-" + (collection ? "collection" : "single")] = card is not null &&
+                (Find<StackPanel>(card, p => p.Name == "SingleCardBody") != null) == !collection &&
+                (Find<StackPanel>(card, p => p.Name == "CollectionCardBody") != null) == collection;
+        }
+    }
+
     private static async Task Run()
     {
         _window.AppWindow.Resize(new Windows.Graphics.SizeInt32(1800, 1000));
@@ -195,7 +283,7 @@ internal static class TasksStabilityProbe
         foreach (var width in new[] { 3000, 2400, 1500, 1100, 820, 1040, 820, 3000 })
         {
             _window.AppWindow.Resize(new Windows.Graphics.SizeInt32(width, 960));
-            var scroll = Find<ScrollViewer>((DependencyObject)Frame.Content)!;
+            var scroll = Find<ScrollViewer>(CurrentPage)!;
             scroll.ChangeView(null, 0, null, true);
             await Shot("resize-" + width + "-" + Samples.Count);
             if (width is 820 or 3000)
@@ -215,13 +303,13 @@ internal static class TasksStabilityProbe
             _window.Vm.SettingsVm.SelectedBackdropStyle = style;
             _window.AppWindow.Resize(new Windows.Graphics.SizeInt32(1400, 960));
             await Shot("material-" + style + "-top");
-            Find<ScrollViewer>((DependencyObject)Frame.Content)!.ChangeView(null, 16, null, true);
+            Find<ScrollViewer>(CurrentPage)!.ChangeView(null, 16, null, true);
             await Shot("material-" + style + "-scrolled");
         }
-        Find<ScrollViewer>((DependencyObject)Frame.Content)!.ChangeView(null, 0, null, true);
+        Find<ScrollViewer>(CurrentPage)!.ChangeView(null, 0, null, true);
         await Phase("filter-switches", async () =>
         {
-            var page = (Page)Frame.Content;
+            var page = CurrentPage;
             var bar = (SelectorBar)page.FindName("TaskFilterBar");
             foreach (var item in new[] { "CompletedFilterItem", "ActiveFilterItem", "FailedFilterItem", "AllFilterItem" })
             {
@@ -245,6 +333,13 @@ internal static class TasksStabilityProbe
         _window.Vm.TasksVm.VisibleEntries.CollectionChanged -= sameChanged;
         Checks["unchanged-snapshots-no-collection-events"] = sameEvents == 0;
         Checks["unchanged-snapshots-reuse-cards"] = cards.SequenceEqual(_window.Vm.TasksVm.VisibleEntries);
+        var replacement = new DownloadTask { Id = tasks[0].Id, Title = "Replacement", Status = "COMPLETED" };
+        var updated = tasks.ToArray();
+        updated[0] = replacement;
+        _window.Vm.TasksVm.UpdateFromTasks(updated);
+        Checks["snapshot-adopts-replacement"] = ReferenceEquals(cards[0].Primary, replacement) &&
+            cards[0].Title == "Replacement" && cards[0].IsCompleted;
+        _window.Vm.TasksVm.UpdateFromTasks(tasks);
         var first = _window.Vm.TasksVm.VisibleEntries[0];
         _window.Vm.TasksVm.ApplySingleTaskUpdate(new DownloadTask
         {
@@ -256,7 +351,7 @@ internal static class TasksStabilityProbe
         Checks["authoritative-snapshot-can-roll-progress-back"] = first.ProgressValue == 42;
         _window.Vm.TasksVm.UpdateFromTasks(tasks.Where(t => t.Status == "COMPLETED").ToArray());
         var filterXs = new List<double>();
-        var filterPage = (Page)Frame.Content;
+        var filterPage = CurrentPage;
         var filterBar = (SelectorBar)filterPage.FindName("TaskFilterBar");
         foreach (var item in new[] { "AllFilterItem", "ActiveFilterItem", "CompletedFilterItem", "FailedFilterItem" })
         {
@@ -280,6 +375,36 @@ internal static class TasksStabilityProbe
         for (var i = 0; i < 8; i++) { _window.Vm.NavigateTo("home"); await Task.Delay(25); _window.Vm.NavigateTo("tasks"); await Task.Delay(25); }
         await Shot("navigation-return");
         Checks["card-count-retained"] = _window.Vm.TasksVm.VisibleEntries.Count == 1000;
+        await Task.Delay(300);
+        var original = CurrentPage;
+        var filter = (SelectorBar)original.FindName("TaskFilterBar");
+        filter.SelectedItem = filter.Items.First(i => (string)i.Tag == "active");
+        await Task.Delay(150);
+        Checks["filter-before-fault"] = _window.Vm.TasksVm.FilterMode == "active";
+        var frames = _window.VerifiedLayoutFrames;
+        _window.SimulateMissingLayoutFrame = true;
+        _window.RecoverFromLayoutCycle();
+        for (var i = 0; i < 50 && CurrentPage == original; i++) await Task.Delay(50);
+        _window.SimulateMissingLayoutFrame = false;
+        CurrentPage.InvalidateMeasure();
+        await Task.Delay(350);
+        Checks["replaced-after-missing-frame"] = CurrentPage != original && !original.IsLoaded;
+        Checks["replacement-rendered"] = _window.VerifiedLayoutFrames > frames && CurrentPage.IsHitTestVisible;
+        Samples.Add(new { name = "after-rebuild", vm = _window.Vm.TasksVm.FilterMode,
+            selected = ((SelectorBar)CurrentPage.FindName("TaskFilterBar")).SelectedItem?.Tag as string });
+        Checks["filter-preserved"] = _window.Vm.TasksVm.FilterMode == "active" &&
+            ((SelectorBar)CurrentPage.FindName("TaskFilterBar")).SelectedItem?.Tag as string == "active";
+        Checks["single-visible-page"] = PageHost.Children.OfType<Page>().Count(p => p.Visibility == Visibility.Visible) == 1;
+        _window.ProbeResetChoice = true;
+        var replaced = CurrentPage;
+        _window.RecoverFromLayoutCycle();
+        await Task.Delay(500);
+        Checks["reset-home"] = _window.CommittedNavKey == "home" && CurrentPage.IsHitTestVisible && !replaced.IsLoaded;
+        _window.Vm.NavigateTo("tasks");
+        await Task.Delay(450);
+        Checks["reset-return"] = _window.CommittedNavKey == "tasks" && CurrentPage != replaced &&
+            _window.Vm.TasksVm.AllCount == 1000 && _window.Vm.TasksVm.FilterMode == "active";
+        Checks["native-layout-trace"] = Application.Current.DebugSettings.LayoutCycleTracingLevel == LayoutCycleTracingLevel.High;
     }
 }
 #endif

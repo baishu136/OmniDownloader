@@ -2,6 +2,7 @@ using Microsoft.UI.Dispatching;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Media.Imaging;
+using OmniDownloader.WinUI.Core.Services;
 using OmniDownloader.WinUI.Helpers;
 using OmniDownloader.WinUI.Services;
 using Windows.Graphics;
@@ -92,7 +93,14 @@ public sealed partial class MiniWindow : Window
         Localized.RefreshTree(RootGrid);
         GlassReadability.Refresh(RootGrid);
         ApplyTheme(force: true);
-        FitCompactHeight();
+        if (_autoHeight)
+        {
+            FitCompactHeight();
+        }
+        else
+        {
+            ClampIntoWorkArea(Scale, WorkArea);
+        }
     }
 
     public void RestoreOrActivate()
@@ -130,26 +138,34 @@ public sealed partial class MiniWindow : Window
     {
         var state = Services.LocalState.Current;
         var initialPosition = AppWindow.Position;
-        var savedWidth = state.MiniWindowWidth >= MinMiniWidthDip ? state.MiniWindowWidth : DefaultMiniWidthDip;
-        // Saved coordinates may be stale (monitor removed) or the minimized sentinel; resolve the
-        // nearest display once and clamp in physical pixels so DIP limits never mix with pixels.
-        var validPosition = state.MiniWindowX is { } sx && state.MiniWindowY is { } sy && sx != -32000 && sy != -32000;
-        var area = validPosition && state.MiniWindowX is { } savedX && state.MiniWindowY is { } savedY
-            ? DisplayArea.GetFromPoint(new PointInt32(savedX, savedY), DisplayAreaFallback.Nearest).WorkArea
+        var validPosition = MiniWindowBoundsPolicy.HasValidSavedPosition(state.MiniWindowX, state.MiniWindowY);
+        var area = validPosition
+            ? DisplayArea.GetFromPoint(new PointInt32(state.MiniWindowX!.Value, state.MiniWindowY!.Value), DisplayAreaFallback.Nearest).WorkArea
             : WorkArea;
-        // GetDpiForWindow must reflect the destination display before converting saved DIP sizes.
-        // The HWND is still hidden here, so the positioning step cannot flash on screen.
+        // 先移动到目标显示器工作区再读取 Scale，保证跨屏幕 DPI 换算准确
         AppWindow.Move(new PointInt32(area.X, area.Y));
         var scale = Scale;
-        var widthPx = Math.Min((int)Math.Round(Math.Clamp(savedWidth, MinMiniWidthDip, MaxMiniWidthDip) * scale), area.Width);
-        var heightPx = Math.Min((int)Math.Round(DefaultMiniHeightDip * scale), area.Height);
-        var targetX = validPosition ? state.MiniWindowX!.Value : initialPosition.X;
-        var targetY = validPosition ? state.MiniWindowY!.Value : initialPosition.Y;
-        AppWindow.MoveAndResize(new RectInt32(
-            Math.Clamp(targetX, area.X, area.X + Math.Max(0, area.Width - widthPx)),
-            Math.Clamp(targetY, area.Y, area.Y + Math.Max(0, area.Height - heightPx)),
-            widthPx,
-            heightPx));
+        var plan = MiniWindowBoundsPolicy.ComputeRestorePlan(
+            state.MiniWindowX,
+            state.MiniWindowY,
+            state.MiniWindowWidth,
+            state.MiniWindowHeight,
+            state.MiniWindowHeightManual,
+            scale,
+            area.X,
+            area.Y,
+            area.Width,
+            area.Height,
+            initialPosition.X,
+            initialPosition.Y);
+        _autoHeight = plan.AutoHeight;
+        _fitWidthDip = (int)Math.Round(plan.WidthPx / Math.Max(0.5, scale));
+        _fitHeightPx = plan.HeightPx;
+        if (!plan.AutoHeight)
+        {
+            _fitted = true;
+        }
+        AppWindow.MoveAndResize(new RectInt32(plan.X, plan.Y, plan.WidthPx, plan.HeightPx));
         _lastScale = scale;
         _lastDisplaySignature = DisplaySignature();
     }
@@ -172,6 +188,11 @@ public sealed partial class MiniWindow : Window
     private void FitCompactHeight()
     {
         if (_closed) return;
+        if (!_autoHeight)
+        {
+            ClampIntoWorkArea(Scale, WorkArea);
+            return;
+        }
         // Resizing a minimized/hidden window writes the iconic rect into its restore bounds and
         // measuring mid-drag fights the live resize session; defer until the window is usable again.
         if (IsMinimized || !AppWindow.IsVisible || _moveSession.Active || !Panel.IsLoaded)
@@ -265,9 +286,14 @@ public sealed partial class MiniWindow : Window
         _lastDisplaySignature = signature;
         if (scaleChanged || displaysChanged)
         {
-            if (displaysChanged) ClampIntoWorkArea(scale, area);
+            if (displaysChanged || ! _autoHeight) ClampIntoWorkArea(scale, area);
             if (_fitted && _autoHeight) FitCompactHeight();
-            else if (_fitted) _fitWidthDip = (int)Math.Round(AppWindow.Size.Width / scale);
+            else if (_fitted)
+            {
+                _fitWidthDip = (int)Math.Round(AppWindow.Size.Width / scale);
+                _fitHeightPx = AppWindow.Size.Height;
+                SaveBounds();
+            }
             return;
         }
 
@@ -278,9 +304,10 @@ public sealed partial class MiniWindow : Window
         var heightChanged = Math.Abs(size.Height - _fitHeightPx) > 2;
         if (heightChanged)
         {
-            // The user took manual control of the height; stop auto-fitting so a later width
-            // change cannot fight the size they picked.
+            // 用户手动调整了迷你窗高度：锁定为手动模式并立刻落盘，后续切宽或重开不再被自动高度覆盖
             _autoHeight = false;
+            _fitHeightPx = size.Height;
+            SaveBounds();
         }
         else if (widthChanged && _autoHeight)
         {
@@ -293,17 +320,15 @@ public sealed partial class MiniWindow : Window
     {
         var size = AppWindow.Size;
         var position = AppWindow.Position;
-        var minWidthPx = Math.Min((int)Math.Round(MinMiniWidthDip * scale), area.Width);
-        var minHeightPx = Math.Min((int)Math.Round(MinMiniHeightDip * scale), area.Height);
-        var widthPx = Math.Clamp(size.Width, minWidthPx, Math.Max(minWidthPx, area.Width));
-        var heightPx = Math.Clamp(size.Height, minHeightPx, Math.Max(minHeightPx, area.Height));
-        var x = Math.Clamp(position.X, area.X, area.X + Math.Max(0, area.Width - widthPx));
-        var y = Math.Clamp(position.Y, area.Y, area.Y + Math.Max(0, area.Height - heightPx));
-        if (widthPx == size.Width && heightPx == size.Height && x == position.X && y == position.Y) return;
+        var clamped = MiniWindowBoundsPolicy.ClampIntoWorkArea(
+            position.X, position.Y, size.Width, size.Height, scale,
+            area.X, area.Y, area.Width, area.Height);
+        if (clamped.WidthPx == size.Width && clamped.HeightPx == size.Height &&
+            clamped.X == position.X && clamped.Y == position.Y) return;
         _resizing = true;
         try
         {
-            AppWindow.MoveAndResize(new RectInt32(x, y, widthPx, heightPx));
+            AppWindow.MoveAndResize(new RectInt32(clamped.X, clamped.Y, clamped.WidthPx, clamped.HeightPx));
         }
         finally
         {
@@ -346,6 +371,7 @@ public sealed partial class MiniWindow : Window
         state.MiniWindowY = AppWindow.Position.Y;
         state.MiniWindowWidth = (int)Math.Round(size.Width / scale);
         state.MiniWindowHeight = (int)Math.Round(size.Height / scale);
+        state.MiniWindowHeightManual = !_autoHeight;
         Services.LocalState.SaveDeferred(500);
     }
 

@@ -100,15 +100,23 @@ class RuleEngine:
 
         # === 第 1 步：解析前匹配 ===
         for r in candidates:
-            # 当用户显式指定具体规则时，允许忽略其 enabled/trigger 限制仅用于预览/显式执行，但仍提示原因
             if rule_id and rule_mode == "specific":
+                if not dry_run and not r.enabled:
+                    return {
+                        "matched": False,
+                        "bypassed": False,
+                        "blockedByRuleState": True,
+                        "reason": f"指定规则「{r.name}」已禁用，请先在下载规则中启用",
+                        "evaluations": evaluations,
+                        "plannedTasks": [],
+                    }
                 pre_passed.append(r)
                 evaluations.append({
                     "ruleId": r.id,
                     "ruleName": r.name,
                     "priority": r.priority,
                     "preMatched": True,
-                    "preReason": "已由用户显式指定规则",
+                    "preReason": "已由用户显式指定规则" if r.enabled else "预览模式：按显式规则测试",
                     "postMatched": None,
                     "reasons": [],
                 })
@@ -175,8 +183,8 @@ class RuleEngine:
 
         eval_map = {e["ruleId"]: e for e in evaluations}
         for r in pre_passed:
-            if rule_id and rule_mode == "specific" and not r.enabled:
-                # 显式强制指定了某规则执行测试/单次下载时仍允许继续校验匹配条件
+            if rule_id and rule_mode == "specific" and dry_run and not r.enabled:
+                # 仅预览模式测试未启用草稿规则时放行匹配条件校验
                 temp_r = r.model_copy(deep=True)
                 temp_r.enabled = True
                 if ctx.trigger not in temp_r.triggers:

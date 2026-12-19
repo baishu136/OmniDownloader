@@ -17,6 +17,7 @@ install_yt_dlp_no_window_guard()
 from core.models import VideoMetadata, FormatOption, DownloadType, TaskStatus
 from core.config import config
 from core.session_store import sessions, DOMAINS
+from core.custom_cookies import cookie_file_for, custom_cookie_generation
 from engine.ffmpeg_helper import get_ffmpeg_path, FFmpegHelper
 from engine.quality import choose, label, score, height_from_legacy
 from engine.media_errors import sanitize
@@ -118,7 +119,7 @@ class YtDlpEngine:
     @classmethod
     def _key(cls, raw, site):
         generation = sessions.status(site)['generation'] if site in DOMAINS else 0
-        return raw, site, generation, config.proxy_url
+        return raw, site, generation, config.proxy_url, custom_cookie_generation(raw)
 
     @classmethod
     def _resolve(cls, raw, site, ydl):
@@ -163,7 +164,7 @@ class YtDlpEngine:
         opts = cls._build_ydl_opts(config.proxy_url)
         opts['noplaylist'] = False
         if site_name == '网络视频': opts['playlistend'] = 100
-        with sessions.cookie_file(site_name) as cookie:
+        with cookie_file_for(site_name, raw_url) as cookie:
             if cookie: opts['cookiefile'] = cookie
             with yt_dlp.YoutubeDL(opts) as ydl:
                 info = cls._resolve(raw_url, site_name, ydl)
@@ -187,18 +188,76 @@ class YtDlpEngine:
     @classmethod
     def _metadata(cls, info, url, site):
         from engine.service_features import has_video
+        from engine.size_helper import resolve_format_size_fields
+        dur_sec = float(info.get('duration') or 0)
         video, audio = [], []
+        best_audio_bytes, best_audio_source = None, 'unknown'
+        best_m4a_bytes, best_m4a_source = None, 'unknown'
+        best_webm_bytes, best_webm_source = None, 'unknown'
+
         for f in sorted(info.get('formats') or [], key=score, reverse=True):
             if f.get('has_drm'): continue
             w, h = int(f.get('width') or 0), int(f.get('height') or 0)
             if f.get('vcodec') == 'none':
-                audio.append(FormatOption(formatId=str(f['format_id']), resolutionLabel='音频', isAudioOnly=True, ext=f.get('ext') or 'm4a'))
+                abr = float(f.get('abr') or f.get('tbr') or 0)
+                sz_bytes, sz_src, sz_text = resolve_format_size_fields(
+                    exact_bytes=f.get('filesize'),
+                    approx_bytes=f.get('filesize_approx'),
+                    bitrate_kbps=abr,
+                    duration_sec=dur_sec,
+                )
+                ext_val = f.get('ext') or 'm4a'
+                audio.append(FormatOption(
+                    formatId=str(f['format_id']),
+                    resolutionLabel='音频',
+                    isAudioOnly=True,
+                    ext=ext_val,
+                    acodec=f.get('acodec') or '',
+                    videoBitrateKbps=round(abr, 1) if abr > 0 else 0,
+                    sizeBytes=sz_bytes,
+                    sizeSource=sz_src,
+                    approximateSize=sz_text,
+                ))
+                if sz_bytes and sz_bytes > 0:
+                    if best_audio_bytes is None:
+                        best_audio_bytes, best_audio_source = sz_bytes, sz_src
+                    if ext_val in ('m4a', 'mp4', 'aac') and best_m4a_bytes is None:
+                        best_m4a_bytes, best_m4a_source = sz_bytes, sz_src
+                    elif ext_val in ('webm', 'opus') and best_webm_bytes is None:
+                        best_webm_bytes, best_webm_source = sz_bytes, sz_src
             elif (site in ('网络视频', '微博') and has_video(f)) or w or h or (site == 'X (Twitter)' and 'video.twimg.com/tweet_video/' in f.get('url', '')):
-                video.append(FormatOption(formatId=str(f['format_id']), resolutionLabel=label(w, h) if w or h else '源视频（尺寸待确认）',
-                    width=w, height=h, fps=int(f.get('fps') or 0), ext=f.get('ext') or '',
+                tbr = float(f.get('tbr') or f.get('vbr') or 0)
+                sz_bytes, sz_src, sz_text = resolve_format_size_fields(
+                    exact_bytes=f.get('filesize'),
+                    approx_bytes=f.get('filesize_approx'),
+                    bitrate_kbps=tbr,
+                    duration_sec=dur_sec,
+                )
+                is_vo = f.get('acodec') == 'none'
+                ext_val = f.get('ext') or ''
+                aud_b, aud_s = (None, 'unknown')
+                if is_vo:
+                    if ext_val == 'webm' and best_webm_bytes:
+                        aud_b, aud_s = best_webm_bytes, best_webm_source
+                    elif ext_val in ('mp4', 'm4v', '') and best_m4a_bytes:
+                        aud_b, aud_s = best_m4a_bytes, best_m4a_source
+                    elif best_audio_bytes:
+                        aud_b, aud_s = best_audio_bytes, best_audio_source
+                video.append(FormatOption(
+                    formatId=str(f['format_id']),
+                    resolutionLabel=label(w, h) if w or h else '源视频（尺寸待确认）',
+                    width=w, height=h, fps=int(f.get('fps') or 0), ext=ext_val,
                     vcodec=f.get('vcodec') or '', acodec=f.get('acodec') or '',
-                    isVideoOnly=f.get('acodec') == 'none', approximateSize=format_bytes(f.get('filesize') or f.get('filesize_approx')),
-                    note=' · '.join(filter(None, [f.get('vcodec'), f.get('dynamic_range')]))))
+                    isVideoOnly=is_vo,
+                    approximateSize=sz_text,
+                    sizeBytes=sz_bytes,
+                    sizeSource=sz_src,
+                    audioSizeBytes=aud_b,
+                    audioSizeSource=aud_s,
+                    videoBitrateKbps=round(tbr, 1) if tbr > 0 else 0,
+                    dynamicRange=f.get('dynamic_range') or '',
+                    note=' · '.join(filter(None, [f.get('vcodec'), f.get('dynamic_range')])),
+                ))
         if not video: raise RuntimeError('[MEDIA_UNCONFIRMED] 未取得真实视频格式')
         return VideoMetadata(url=url, title=info.get('title') or '媒体', author=info.get('uploader') or '',
             isGif=site == 'X (Twitter)' and any('video.twimg.com/tweet_video/' in f.get('url', '') for f in info.get('formats') or []) and not any('ext_tw_video' in f.get('url', '') or 'amplify_video' in f.get('url', '') for f in info.get('formats') or []),
@@ -208,7 +267,10 @@ class YtDlpEngine:
 
     @staticmethod
     def workspace(task):
-        return Path(os.environ.get('OMNI_STATE_DIR') or Path(os.environ.get('LOCALAPPDATA', Path.home())) / 'OmniDownloader') / 'media_tasks' / task.id
+        from engine.ffmpeg_helper import get_task_attempt_id
+        base = Path(os.environ.get('OMNI_STATE_DIR') or Path(os.environ.get('LOCALAPPDATA', Path.home())) / 'OmniDownloader') / 'media_tasks' / task.id
+        attempt = get_task_attempt_id(task)
+        return base / f'attempt_{attempt}' if attempt is not None else base
 
     @staticmethod
     def signature(task):
@@ -263,7 +325,7 @@ class YtDlpEngine:
             cover_url = task.thumbnail_url
             if not cover_url:
                 opts = cls._build_ydl_opts(config.proxy_url)
-                with sessions.cookie_file(site) as cookie:
+                with cookie_file_for(site, task.url) as cookie:
                     if cookie: opts['cookiefile'] = cookie
                     with yt_dlp.YoutubeDL(opts) as ydl:
                         info = cls._resolve(task.url, site, ydl)
@@ -290,7 +352,7 @@ class YtDlpEngine:
                 if data.get('status') == 'finished' and path: final_paths.append(Path(path))
             opts.update(progress_hooks=[hook], postprocessor_hooks=[post_hook])
             selected, expected_duration, require_audio = None, 0, False
-            with sessions.cookie_file(site) as cookie:
+            with cookie_file_for(site, task.url) as cookie:
                 if cookie: opts['cookiefile'] = cookie
                 with yt_dlp.YoutubeDL(opts) as ydl:
                     info = cls._resolve(task.url, site, ydl)
@@ -360,7 +422,9 @@ class YtDlpEngine:
                 shutil.copyfile(source, target)
                 source = target
             ready.write_text(json.dumps({'signature': signature, 'file': source.name}), encoding='utf-8')
-        if cancel_event.is_set(): raise RuntimeError('[CANCELLED] 用户取消')
+        from engine.ffmpeg_helper import is_current_attempt_active, task_partial_suffix
+        if cancel_event.is_set() or not is_current_attempt_active():
+            raise RuntimeError('[CANCELLED] 用户取消')
         from core.rules.output_helper import resolve_task_export_target
         destination, dup_action = resolve_task_export_target(task, title, source.suffix)
         if dup_action == 'skip':
@@ -371,14 +435,21 @@ class YtDlpEngine:
             ready.unlink(missing_ok=True)
             on_progress(100, '', '', TaskStatus.PROCESSING)
             return str(destination)
+        partial = destination.with_name('.' + destination.name + task_partial_suffix(task))
         try:
             destination.parent.mkdir(parents=True, exist_ok=True)
-            partial = destination.with_name('.' + destination.name + '.' + task.id + '.part')
             shutil.copy2(source, partial)
             if partial.stat().st_size != source.stat().st_size: raise OSError('导出长度不符')
+            if cancel_event.is_set() or not is_current_attempt_active():
+                raise RuntimeError('[CANCELLED] 用户取消')
             partial.replace(destination)
             source.unlink()
         except OSError as exc: raise RuntimeError('[EXPORT_FAILED] 成品已保留，可以重试导出') from exc
+        finally:
+            try:
+                partial.unlink(missing_ok=True)
+            except Exception:
+                pass
         ready.unlink(missing_ok=True)
         on_progress(100, '', '', TaskStatus.PROCESSING)
         return str(destination)

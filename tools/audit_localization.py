@@ -64,6 +64,18 @@ def owned_ui_keys(include_native=True):
         for raw_val in re.findall(r'(?:\bLoc\.T|\.T|\bT|\.Format|Notify)\(\s*"((?:\\.|[^"\\\n])+)"', text):
             value = _unescape(raw_val)
             if HAN.search(value): keys.add(value)
+    if include_native:
+        # These tables pass keys indirectly to Loc.T. Skip IDs and search-only keywords.
+        ui = ROOT / 'windows/winui3/src/OmniDownloader.WinUI'
+        for file, fields in (
+            ('Views/SettingsPage.xaml.cs', slice(1, 3)),
+            ('Controls/Settings/SettingsSearchCatalog.cs', slice(2, 5)),
+        ):
+            text = (ui / file).read_text('utf-8')
+            literal = r'"((?:\\.|[^"\\])*)"'
+            row = r'\bnew\s*\(\s*' + r'\s*,\s*'.join([literal] * fields.stop)
+            for values in re.findall(row, text):
+                keys.update(_unescape(v) for v in values[fields] if HAN.search(v))
     for path in (ROOT / 'OmniDownloader-iOS/OmniDownloader').rglob('*.swift'):
         text = path.read_text('utf-8')
         for value in re.findall(r'(?:L|OmniLocalization\.text|OmniLocalization\.fmt|Text|Button|Toggle|Label|Section|navigationTitle|alert)\(\s*"([^"\n\\]+)"', text):
@@ -82,10 +94,12 @@ def owned_ui_keys(include_native=True):
     return keys - BRANDS - NATIVE_LANGUAGE_NAMES
 
 
-def owned_progress_keys():
+def owned_progress_keys(include_windows=True):
     keys = set()
     for relative in ['app/src/main/java/com/omni/downloader/engine', 'windows/engine',
                      'OmniDownloader-iOS/OmniDownloader/Media', 'OmniDownloader-iOS/OmniDownloader/Services']:
+        if not include_windows and relative == 'windows/engine':
+            continue
         for path in (ROOT / relative).rglob('*'):
             if path.suffix not in ('.kt', '.py', '.swift'): continue
             for value in re.findall(r'[\x22\x27]([^\x22\x27\n]*?)[\x22\x27]', path.read_text('utf-8')):
@@ -99,7 +113,9 @@ def audit():
     static_keys = owned_ui_keys()
     progress_keys = owned_progress_keys()
     keys = static_keys | progress_keys
-    shared_keys = owned_ui_keys(include_native=False) | progress_keys
+    shared_ui_keys = owned_ui_keys(include_native=False)
+    web_keys = shared_ui_keys | progress_keys
+    mobile_keys = shared_ui_keys | owned_progress_keys(include_windows=False)
     counts = {}
     for relative in CATALOGS:
         catalog = json.loads((ROOT / relative).read_text('utf-8'))
@@ -107,7 +123,7 @@ def audit():
         for language in LANGUAGES:
             # Native-only features need translations in their own shipped
             # catalog, not unrelated iOS/Web source changes.
-            required = keys if '/winui3/' in relative else shared_keys
+            required = keys if '/winui3/' in relative else web_keys if '/web/' in relative else mobile_keys
             missing = required - set(catalog[language])
             errors.extend(f'{relative} [{language}] missing: {key}' for key in sorted(missing))
             for source, translated in catalog[language].items():

@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Reflection;
 using System.Text.Json;
 using System.Text.RegularExpressions;
@@ -53,6 +54,47 @@ public sealed partial class LocalizationService : ObservableObject
                ?? new Dictionary<string, Dictionary<string, string>>(StringComparer.OrdinalIgnoreCase);
     }
 
+    /// <summary>
+    /// 按系统界面语言解析默认支持语言（zh-CN / zh-TW / en / ja），未知语言回退简体中文。
+    /// </summary>
+    public static string ResolveSystemDefaultLanguage()
+    {
+        try
+        {
+            var culture = CultureInfo.CurrentUICulture;
+            if (string.IsNullOrWhiteSpace(culture.Name)) culture = CultureInfo.InstalledUICulture;
+            if (string.IsNullOrWhiteSpace(culture.Name)) culture = CultureInfo.CurrentCulture;
+            return ResolveLanguageFromCulture(culture);
+        }
+        catch
+        {
+            return "zh-CN";
+        }
+    }
+
+    /// <summary>
+    /// 将指定区域文化映射到应用支持的语言代码；繁体中文区域映射为 zh-TW，其余中文为 zh-CN。
+    /// </summary>
+    public static string ResolveLanguageFromCulture(CultureInfo? culture)
+    {
+        if (culture is null) return "zh-CN";
+        var name = (culture.Name ?? string.Empty).Trim().ToLowerInvariant();
+        if (name.Length == 0) name = (culture.TwoLetterISOLanguageName ?? string.Empty).Trim().ToLowerInvariant();
+        if (name.StartsWith("zh", StringComparison.Ordinal))
+        {
+            return name.Contains("hant", StringComparison.Ordinal) ||
+                   name.Contains("cht", StringComparison.Ordinal) ||
+                   name.Contains("-tw", StringComparison.Ordinal) ||
+                   name.Contains("-hk", StringComparison.Ordinal) ||
+                   name.Contains("-mo", StringComparison.Ordinal)
+                ? "zh-TW"
+                : "zh-CN";
+        }
+        if (name.StartsWith("ja", StringComparison.Ordinal)) return "ja";
+        if (name.StartsWith("en", StringComparison.Ordinal)) return "en";
+        return "zh-CN";
+    }
+
     public void SetLanguage(string languageCode)
     {
         var normalized = SupportedLanguageList.Any(x => x.Code == languageCode) ? languageCode : "zh-CN";
@@ -90,6 +132,31 @@ public sealed partial class LocalizationService : ObservableObject
             return index < args.Length ? Convert.ToString(args[index++]) ?? string.Empty : match.Value;
         });
     }
+
+    /// <summary>
+    /// 仅当给定键在当前语言字典中真实存在时返回译文；用于精确匹配后端文案，
+    /// 避免 <see cref="T"/> 在未命中时原样返回中文被误判为“已翻译”。
+    /// </summary>
+    public bool TryTranslate(string key, out string value)
+    {
+        if (!string.IsNullOrEmpty(key) &&
+            _dictionaries.TryGetValue(_currentLanguage, out var dict) &&
+            dict.TryGetValue(key, out var translated) &&
+            !string.IsNullOrEmpty(translated))
+        {
+            value = translated;
+            return true;
+        }
+
+        value = key;
+        return false;
+    }
+
+    /// <summary>
+    /// 翻译后端（Python core / engine）下发的动态文案：精确词条、[CODE] 前缀、
+    /// “前缀: 内容”包装、规则与进度计数模板。
+    /// </summary>
+    public string TranslateBackendText(string? raw) => BackendTextLocalizer.Translate(raw, this);
 
     /// <summary>
     /// 索引器访问，便于后台代码或 Binding 简洁读取

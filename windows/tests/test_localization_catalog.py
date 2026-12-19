@@ -1,9 +1,32 @@
-from tools.audit_localization import audit, android_tables
+import xml.etree.ElementTree as ET
+
+from tools.audit_localization import ROOT, audit, android_tables, owned_ui_keys
+
+
+def test_native_settings_subtitles_and_search_descriptions_are_audited():
+    keys = owned_ui_keys()
+    assert '界面语言、开机自启动、关闭窗口行为与主页显示偏好' in keys
+    assert '随 Windows 登录自动后台启动客户端' in keys
+    assert 'startup boot autostart 开机 自启' not in keys
 
 
 def test_all_owned_static_ui_copy_has_locale_entries_and_safe_placeholders():
     report = audit()
     assert not report['errors'], '\n'.join(report['errors'])
+
+
+def test_winui_switch_labels_do_not_fall_back_to_windows_language():
+    # Default On/Off labels follow Windows even when the app language differs.
+    root = ROOT / 'windows/winui3/src/OmniDownloader.WinUI'
+    for path in root.rglob('*.xaml'):
+        if {'bin', 'obj'} & set(path.parts):
+            continue
+        for switch in ET.parse(path).iterfind('.//{*}ToggleSwitch'):
+            for prop in ('OnContent', 'OffContent'):
+                if switch.get(prop) == '':  # intentionally textless switch
+                    continue
+                assert any(key.endswith('}Localized.' + prop) and value
+                           for key, value in switch.attrib.items()), (path, prop, switch.attrib)
 
 
 def test_download_type_labels_match_on_all_android_surfaces():

@@ -1,8 +1,11 @@
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Hosting;
+using Microsoft.UI.Xaml.Media;
 using OmniDownloader.WinUI.Core.Models;
 using OmniDownloader.WinUI.Helpers;
 using OmniDownloader.WinUI.Services;
+using Windows.Foundation;
 
 namespace OmniDownloader.WinUI.Controls;
 
@@ -37,16 +40,22 @@ public static class MediaWindowCoordinator
         AppServices services,
         DownloadTask task,
         IReadOnlyList<DownloadTask>? siblingTasks = null,
-        Action<string, InfoBarSeverity>? notify = null)
+        Action<string, InfoBarSeverity>? notify = null,
+        FrameworkElement? sourceCard = null,
+        ImageSource? sourcePreviewImage = null)
     {
         if (task is null || services.IsShuttingDown) return;
         try
         {
             var kind = OmniDomainLogic.ResolveMediaViewKind(task);
-
+            var hasLocalFile = !string.IsNullOrWhiteSpace(task.LocalFilePath) && File.Exists(task.LocalFilePath);
+            var zipEntriesTask = kind == MediaViewKind.ImageArchive && hasLocalFile
+                ? Task.Run(() => OmniDomainLogic.ListZipImageEntries(task.LocalFilePath!))
+                : null;
+            var transitionOrigin = CaptureTransitionOrigin(services, sourceCard, sourcePreviewImage);
             if (kind == MediaViewKind.ImageArchive)
             {
-                await OpenImageZipTaskAsync(services, task, notify);
+                await OpenImageZipTaskAsync(services, task, notify, transitionOrigin, zipEntriesTask);
                 return;
             }
 
@@ -70,12 +79,12 @@ public static class MediaWindowCoordinator
                     TaskId = t.Id
                 }).ToList();
 
-                OpenImageWindow(services, string.IsNullOrWhiteSpace(task.CollectionTitle) ? task.Title : task.CollectionTitle!, entries, startIdx);
+                OpenImageWindow(services, string.IsNullOrWhiteSpace(task.CollectionTitle) ? task.Title : task.CollectionTitle!, entries, startIdx, transitionOrigin);
                 return;
             }
 
             var playable = (siblingTasks ?? Array.Empty<DownloadTask>())
-                .Where(t => t.Status == "COMPLETED" && OmniDomainLogic.ResolveMediaViewKind(t) is MediaViewKind.Video or MediaViewKind.Audio)
+                .Where(t => t.Status == "COMPLETED" && OmniDomainLogic.ResolveMediaViewKind(t) == kind)
                 .ToList();
             if (!playable.Any(t => t.Id == task.Id))
             {
@@ -83,20 +92,40 @@ public static class MediaWindowCoordinator
             }
 
             var mediaIndex = Math.Max(0, playable.FindIndex(t => t.Id == task.Id));
-            var window = new NativeVideoPlayerWindow(services, playable, mediaIndex);
-            window.Activate();
+            PlaybackView.Open(services, playable, mediaIndex, transitionOrigin);
         }
         catch (Exception ex)
         {
             AppServices.WriteCrashLog("MediaWindowCoordinator", ex);
-            notify?.Invoke(services.Loc.T("无法打开原生媒体窗口: %s", ex.Message), InfoBarSeverity.Error);
+            notify?.Invoke(services.Loc.T("无法打开原生媒体窗口: %s", services.Loc.TranslateBackendText(ex.Message)), InfoBarSeverity.Error);
         }
+    }
+
+    public static Task OpenImagePostAsync(
+        AppServices services,
+        ImagePost post,
+        int startIndex,
+        FrameworkElement? sourceCard = null,
+        ImageSource? sourcePreviewImage = null)
+    {
+        if (post is null || post.Resources.Count == 0 || services.IsShuttingDown) return Task.CompletedTask;
+        var origin = CaptureTransitionOrigin(services, sourceCard, sourcePreviewImage);
+        OpenImagePostCore(services, post, startIndex, origin);
+        return Task.CompletedTask;
     }
 
     public static void OpenImagePost(AppServices services, ImagePost post, int startIndex)
     {
         if (post is null || post.Resources.Count == 0 || services.IsShuttingDown) return;
+        OpenImagePostCore(services, post, startIndex, null);
+    }
 
+    private static void OpenImagePostCore(
+        AppServices services,
+        ImagePost post,
+        int startIndex,
+        WorkspaceTransitionOrigin? transitionOrigin)
+    {
         var entries = post.Resources.Select((res, idx) =>
         {
             var dim = res.Width > 0 && res.Height > 0 ? $"{res.Width}×{res.Height}" : string.Empty;
@@ -116,19 +145,123 @@ public static class MediaWindowCoordinator
             };
         }).ToList();
 
-        OpenImageWindow(services, string.IsNullOrWhiteSpace(post.Title) ? services.Loc.T("图片预览") : post.Title, entries, startIndex);
+        OpenImageWindow(services, string.IsNullOrWhiteSpace(post.Title) ? services.Loc.T("图片预览") : post.Title, entries, startIndex, transitionOrigin);
+    }
+
+    internal readonly record struct CardThumbnailCaptureInfo(
+        FrameworkElement? TargetElement,
+        Rect? Bounds,
+        CornerRadius CornerRadius,
+        ImageSource? ImageSource);
+
+    private static WorkspaceTransitionOrigin? CaptureTransitionOrigin(
+        AppServices services,
+        FrameworkElement? sourceCard,
+        ImageSource? previewImage)
+    {
+        if (sourceCard is null || services.MainWorkspaceHostArea is not { } hostArea)
+            return null;
+        return WorkspaceTransitionOrigin.TryCapture(sourceCard, hostArea, previewImage);
+    }
+
+    private static Image? FindLoadedThumbnailImage(DependencyObject? root, int maxDepth = 24)
+    {
+        if (root is null || maxDepth <= 0) return null;
+        var count = VisualTreeHelper.GetChildrenCount(root);
+        for (var i = 0; i < count; i++)
+        {
+            var child = VisualTreeHelper.GetChild(root, i);
+            if (child is Image img && img.Source is not null && img.Visibility == Visibility.Visible)
+            {
+                var visualOpacity = 1f;
+                try { visualOpacity = ElementCompositionPreview.GetElementVisual(img).Opacity; }
+                catch { }
+                if (img.Opacity > 0.05 || visualOpacity > 0.05f)
+                {
+                    return img;
+                }
+            }
+            var nested = FindLoadedThumbnailImage(child, maxDepth - 1);
+            if (nested is not null) return nested;
+        }
+        return null;
+    }
+
+    internal static ImageSource? ExtractLoadedCardThumbnail(DependencyObject? root, int maxDepth = 24)
+        => FindLoadedThumbnailImage(root, maxDepth)?.Source;
+
+    internal static CardThumbnailCaptureInfo ExtractLoadedCardThumbnailInfo(
+        FrameworkElement? sourceCard,
+        FrameworkElement? hostArea,
+        ImageSource? fallbackPreviewImage = null)
+    {
+        var img = FindLoadedThumbnailImage(sourceCard);
+        var preview = img?.Source ?? fallbackPreviewImage;
+        if (sourceCard is null || hostArea is null || img is null ||
+            !img.IsLoaded || !hostArea.IsLoaded)
+        {
+            return new CardThumbnailCaptureInfo(null, null, new CornerRadius(6), preview);
+        }
+
+        FrameworkElement target = img;
+        var corner = new CornerRadius(6);
+        var cursor = VisualTreeHelper.GetParent(img);
+        for (var step = 0; step < 4 && cursor is not null && !ReferenceEquals(cursor, sourceCard); step++)
+        {
+            if (cursor is Border border &&
+                border.IsLoaded &&
+                border.ActualWidth >= 16 &&
+                border.ActualHeight >= 16 &&
+                border.ActualWidth <= sourceCard.ActualWidth * 0.72)
+            {
+                // 使用图片视口的实际尺寸，保留卡片原有的描边，避免落位时跳动一圈像素。
+                if (border.Child is Grid { IsLoaded: true, ActualWidth: >= 12, ActualHeight: >= 12 } viewport)
+                {
+                    target = viewport;
+                    corner = new CornerRadius(Math.Max(0, border.CornerRadius.TopLeft - border.BorderThickness.Left));
+                }
+                else
+                {
+                    target = border;
+                    corner = border.CornerRadius;
+                }
+                break;
+            }
+            cursor = VisualTreeHelper.GetParent(cursor);
+        }
+
+        if (target.ActualWidth < 12 || target.ActualHeight < 12)
+        {
+            return new CardThumbnailCaptureInfo(null, null, corner, preview);
+        }
+
+        try
+        {
+            var pt = target.TransformToVisual(hostArea).TransformPoint(new Point(0, 0));
+            if (!double.IsNaN(pt.X) && !double.IsNaN(pt.Y))
+            {
+                return new CardThumbnailCaptureInfo(target, new Rect(pt.X, pt.Y, target.ActualWidth, target.ActualHeight), corner, preview);
+            }
+        }
+        catch { }
+
+        return new CardThumbnailCaptureInfo(null, null, corner, preview);
     }
 
     private static async Task OpenImageZipTaskAsync(
         AppServices services,
         DownloadTask task,
-        Action<string, InfoBarSeverity>? notify)
+        Action<string, InfoBarSeverity>? notify,
+        WorkspaceTransitionOrigin? transitionOrigin,
+        Task<IReadOnlyList<string>>? preloadedZipEntries = null)
     {
         var entries = new List<NativeImageEntry>();
 
         if (!string.IsNullOrWhiteSpace(task.LocalFilePath) && File.Exists(task.LocalFilePath))
         {
-            var names = await Task.Run(() => OmniDomainLogic.ListZipImageEntries(task.LocalFilePath));
+            var names = preloadedZipEntries is not null
+                ? await preloadedZipEntries
+                : await Task.Run(() => OmniDomainLogic.ListZipImageEntries(task.LocalFilePath));
             foreach (var entryName in names)
             {
                 entries.Add(new NativeImageEntry
@@ -159,7 +292,7 @@ public static class MediaWindowCoordinator
             }
             catch (Exception ex)
             {
-                notify?.Invoke(services.Loc.T("读取图集压缩包失败: %s", ex.Message), InfoBarSeverity.Error);
+                notify?.Invoke(services.Loc.T("读取图集压缩包失败: %s", services.Loc.TranslateBackendText(ex.Message)), InfoBarSeverity.Error);
                 return;
             }
         }
@@ -174,16 +307,17 @@ public static class MediaWindowCoordinator
             return;
         }
 
-        OpenImageWindow(services, string.IsNullOrWhiteSpace(task.Title) ? services.Loc.T("图集浏览") : task.Title, entries, 0);
+        OpenImageWindow(services, string.IsNullOrWhiteSpace(task.Title) ? services.Loc.T("图集浏览") : task.Title, entries, 0, transitionOrigin);
     }
 
     private static void OpenImageWindow(
         AppServices services,
         string windowTitle,
         IReadOnlyList<NativeImageEntry> entries,
-        int startIndex)
+        int startIndex,
+        WorkspaceTransitionOrigin? transitionOrigin = null)
     {
-        var window = new NativeImageViewerWindow(services, windowTitle, entries, startIndex);
-        window.Activate();
+        var gallery = new NativeImageGalleryView(services, windowTitle, entries, startIndex);
+        if (!services.ShowWorkspace(gallery, transitionOrigin)) gallery.Dispose();
     }
 }

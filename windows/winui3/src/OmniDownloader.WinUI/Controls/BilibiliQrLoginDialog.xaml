@@ -19,10 +19,11 @@
 
         <!-- 二维码白底高对比卡片，确保深浅主题下手机相机均能秒识别 -->
         <Grid
+            x:Name="QrCard"
             Width="228"
             Height="228"
             HorizontalAlignment="Center"
-            CornerRadius="12"
+            CornerRadius="8"
             BorderThickness="1"
             BorderBrush="{ThemeResource OmniCardBorderBrush}"
             Background="#FFFFFFFF"
@@ -33,7 +34,7 @@
             <Border
                 x:Name="StateOverlay"
                 Background="#D8161922"
-                CornerRadius="8"
+                CornerRadius="6"
                 Visibility="Collapsed">
                 <StackPanel Spacing="10" HorizontalAlignment="Center" VerticalAlignment="Center" Padding="12">
                     <ProgressRing x:Name="OverlayRing" IsActive="False" Width="32" Height="32" Foreground="#FFFFFFFF" />

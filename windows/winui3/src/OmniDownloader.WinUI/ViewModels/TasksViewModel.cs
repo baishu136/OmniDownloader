@@ -124,7 +124,8 @@ public sealed partial class TaskGroupViewModel : ObservableObject
         }
     }
 
-    public bool IsMultiSelectCheckVisible => ShowMultiSelectCheck && CanCopyOrDrag;
+    /// <summary>多选勾选框可见性：与「复制文件」组件解耦，任何状态的任务都可被勾选。</summary>
+    public bool IsMultiSelectCheckVisible => ShowMultiSelectCheck;
 
     public IReadOnlyList<DownloadTask> GetCompletedLocalTasks() => IsSingle
         ? (Primary.Status == "COMPLETED" ? new[] { Primary } : Array.Empty<DownloadTask>())
@@ -132,7 +133,18 @@ public sealed partial class TaskGroupViewModel : ObservableObject
 
     public bool IsCollection { get => _isCollection; private set => SetProperty(ref _isCollection, value); }
     public bool IsSingle { get => _isSingle; private set => SetProperty(ref _isSingle, value); }
-    public DownloadTask Primary { get => _primary; private set => SetProperty(ref _primary, value); }
+    public DownloadTask Primary
+    {
+        get => _primary;
+        private set
+        {
+            if (SetProperty(ref _primary, value))
+            {
+                OnPropertyChanged(nameof(PlaceholderGlyph));
+            }
+        }
+    }
+    public string PlaceholderGlyph => OmniDomainLogic.TaskThumbnailPlaceholderGlyph(_primary, _isCollection, _entry.Items);
     public string Title { get => _title; private set => SetProperty(ref _title, value); }
     public ObservableCollection<TaskEpisodeViewModel> Episodes { get; } = new();
 
@@ -193,14 +205,15 @@ public sealed partial class TaskGroupViewModel : ObservableObject
                 Items = new[] { task }
             };
             Primary = task;
+            OnPropertyChanged(nameof(PlaceholderGlyph));
             var clamped = Math.Clamp(task.Progress, 0, 100);
             ProgressValue = clamped;
             ProgressSummary = task.Status == "PROCESSING"
                 ? AppServices.Current.Loc.T("正在合并音画轨...")
-                : $"{clamped:0}%{(string.IsNullOrWhiteSpace(task.SpeedText) ? "" : " · " + task.SpeedText)}";
+                : $"{clamped:0}%{(string.IsNullOrWhiteSpace(task.SpeedText) ? "" : " · " + AppServices.Current.Loc.TranslateBackendText(task.SpeedText))}";
             EtaSummary = string.IsNullOrWhiteSpace(task.EtaText)
                 ? string.Empty
-                : AppServices.Current.Loc.T("剩余 %s", AppServices.Current.Loc.T(task.EtaText));
+                : AppServices.Current.Loc.T("剩余 %s", AppServices.Current.Loc.TranslateBackendText(task.EtaText));
             FileSizeText = task.FileSizeText ?? string.Empty;
             ShowProgressBar = task.Status is "DOWNLOADING" or "PROCESSING";
             StatusBadge = AppServices.Current.Loc.T(OmniDomainLogic.StatusLabelKey(task.Status));
@@ -208,9 +221,12 @@ public sealed partial class TaskGroupViewModel : ObservableObject
             {
                 ThumbnailUrl = task.ThumbnailUrl ?? string.Empty;
             }
-            if (!string.Equals(ErrorText, string.IsNullOrWhiteSpace(task.ErrorMessage) ? string.Empty : AppServices.Current.Loc.T("错误: %s", task.ErrorMessage), StringComparison.Ordinal))
+            var localizedError = string.IsNullOrWhiteSpace(task.ErrorMessage)
+                ? string.Empty
+                : AppServices.Current.Loc.T("错误: %s", AppServices.Current.Loc.TranslateBackendText(task.ErrorMessage));
+            if (!string.Equals(ErrorText, localizedError, StringComparison.Ordinal))
             {
-                ErrorText = string.IsNullOrWhiteSpace(task.ErrorMessage) ? string.Empty : AppServices.Current.Loc.T("错误: %s", task.ErrorMessage);
+                ErrorText = localizedError;
                 HasError = !string.IsNullOrWhiteSpace(task.ErrorMessage);
             }
             return;
@@ -267,6 +283,7 @@ public sealed partial class TaskGroupViewModel : ObservableObject
             Items = updatedItems
         };
         Primary = primary;
+        OnPropertyChanged(nameof(PlaceholderGlyph));
         CollectionProgressValue = overall;
         CollectionHasCompleted = completed > 0;
         CollectionHasActive = updatedItems.Any(t => t.IsActive);
@@ -288,6 +305,7 @@ public sealed partial class TaskGroupViewModel : ObservableObject
         if (unchanged)
         {
             _entry = entry; IsExpanded = expanded; Primary = entry.PrimaryItem;
+            if (!entry.IsCollection) return;
             // Component state can change independently of task presentation.
             for (var i = 0; i < entry.Items.Count; i++)
             {
@@ -303,8 +321,9 @@ public sealed partial class TaskGroupViewModel : ObservableObject
         IsSingle = !entry.IsCollection;
         var p = entry.PrimaryItem;
         Primary = p;
+        OnPropertyChanged(nameof(PlaceholderGlyph));
         var loc = AppServices.Current.Loc;
-        Title = string.IsNullOrWhiteSpace(entry.Title) ? loc.T("下载任务") : entry.Title;
+        Title = string.IsNullOrWhiteSpace(entry.Title) ? loc.T("下载任务") : entry.IsCollection ? entry.Title : p.DisplayTitle;
 
         TypeBadge = loc.T(OmniDomainLogic.TypeLabelKey(p.DownloadType));
         StatusBadge = loc.T(OmniDomainLogic.StatusLabelKey(p.Status));
@@ -316,14 +335,14 @@ public sealed partial class TaskGroupViewModel : ObservableObject
         ProgressValue = clamped;
         ProgressSummary = p.Status == "PROCESSING"
             ? loc.T("正在合并音画轨...")
-            : $"{clamped:0}%{(string.IsNullOrWhiteSpace(p.SpeedText) ? "" : " · " + p.SpeedText)}";
+            : $"{clamped:0}%{(string.IsNullOrWhiteSpace(p.SpeedText) ? "" : " · " + loc.TranslateBackendText(p.SpeedText))}";
         EtaSummary = string.IsNullOrWhiteSpace(p.EtaText)
             ? string.Empty
-            : loc.T("剩余 %s", loc.T(p.EtaText));
+            : loc.T("剩余 %s", loc.TranslateBackendText(p.EtaText));
         FileSizeText = p.FileSizeText ?? string.Empty;
         ErrorText = string.IsNullOrWhiteSpace(p.ErrorMessage)
             ? string.Empty
-            : loc.T("错误: %s", p.ErrorMessage);
+            : loc.T("错误: %s", loc.TranslateBackendText(p.ErrorMessage));
         HasError = !string.IsNullOrWhiteSpace(p.ErrorMessage);
         ThumbnailUrl = p.ThumbnailUrl ?? string.Empty;
         PrimaryActionText = loc.T(OmniDomainLogic.TaskViewActionText(p));
@@ -388,6 +407,11 @@ public sealed partial class TaskGroupViewModel : ObservableObject
         }
         OnPropertyChanged(nameof(CollectionExpandText));
 
+        if (!entry.IsCollection)
+        {
+            if (Episodes.Count > 0) Episodes.Clear();
+            return;
+        }
         var sameEpisodes = Episodes.Count == entry.Items.Count;
         for (var i = 0; sameEpisodes && i < entry.Items.Count; i++)
         {
@@ -410,6 +434,7 @@ public sealed partial class TaskGroupViewModel : ObservableObject
             }
         }
     }
+
 }
 
 public sealed partial class TaskEpisodeViewModel : ObservableObject
@@ -463,7 +488,7 @@ public sealed partial class TaskEpisodeViewModel : ObservableObject
     {
         Task = task;
         EpisodeTag = $"P{(task.EpisodeIndex > 0 ? task.EpisodeIndex : index + 1)}";
-        Title = task.Title;
+        Title = task.DisplayTitle;
         var badge = AppServices.Current.Loc.T(OmniDomainLogic.StatusLabelKey(task.Status));
         StatusBadge = badge;
         IsCompleted = task.Status == "COMPLETED";
@@ -473,10 +498,10 @@ public sealed partial class TaskEpisodeViewModel : ObservableObject
         OnPropertyChanged(nameof(CanShowEpisodeCopyActions));
         DetailLine = task.Status switch
         {
-            "DOWNLOADING" => $"{task.Progress:0}% {(string.IsNullOrWhiteSpace(task.SpeedText) ? "" : "· " + task.SpeedText)}",
+            "DOWNLOADING" => $"{task.Progress:0}% {(string.IsNullOrWhiteSpace(task.SpeedText) ? "" : "· " + AppServices.Current.Loc.TranslateBackendText(task.SpeedText))}",
             "PROCESSING" => AppServices.Current.Loc.T("正在合并"),
             "COMPLETED" => string.IsNullOrWhiteSpace(task.FileSizeText) ? AppServices.Current.Loc.T("已完成") : task.FileSizeText,
-            "FAILED" => string.IsNullOrWhiteSpace(task.ErrorMessage) ? AppServices.Current.Loc.T("失败") : task.ErrorMessage,
+            "FAILED" => string.IsNullOrWhiteSpace(task.ErrorMessage) ? AppServices.Current.Loc.T("失败") : AppServices.Current.Loc.TranslateBackendText(task.ErrorMessage),
             _ => badge
         };
         ActionText = AppServices.Current.Loc.T(OmniDomainLogic.TaskViewActionText(task));
@@ -514,7 +539,7 @@ public sealed partial class TasksViewModel : ObservableObject
     public string FilterMode
     {
         get => _filterMode;
-        set { if (SetProperty(ref _filterMode, value)) RebuildVisible(replaceAll: true); }
+        set { if (SetProperty(ref _filterMode, value)) RebuildVisible(); }
     }
     public int AllCount { get => _allCount; set => SetProperty(ref _allCount, value); }
     public int ActiveCount { get => _activeCount; set => SetProperty(ref _activeCount, value); }
@@ -554,10 +579,20 @@ public sealed partial class TasksViewModel : ObservableObject
     }
 
     public bool IsCopyFileComponentEnabled => ComponentCatalog.IsCopyFileEnabled(_services.LocalState.Current);
-    public bool CanShowMultiSelectToggle => IsCopyFileComponentEnabled && HasCompletedTasks;
+    // 多选不再要求已完成：允许勾选任意状态的任务，用于批量删除记录 / 删除记录和文件
+    public bool CanShowMultiSelectToggle => VisibleEntries.Count > 0;
     public bool HasCompletedTasks => CompletedCount > 0;
-    public int SelectedGroupCount => VisibleEntries.Count(v => v.IsSelectedForCopy && v.CanCopyOrDrag);
+    public int SelectedGroupCount => VisibleEntries.Count(v => v.IsSelectedForCopy);
     public bool HasSelectedFiles => SelectedGroupCount > 0;
+
+    /// <summary>「复制所选文件 / 路径」只在选中项含已完成任务且复制文件组件启用时可用。</summary>
+    public bool CanCopySelectedFiles => TaskSelectionPolicy.CanCopySelected(
+        HasSelectedFiles,
+        IsCopyFileComponentEnabled,
+        VisibleEntries.Any(v => v.IsSelectedForCopy && v.CanCopyOrDrag));
+
+    /// <summary>「删除记录 / 删除记录和文件」只要求选中数大于 0，与复制文件组件无关。</summary>
+    public bool CanDeleteSelectedRecords => TaskSelectionPolicy.CanDeleteSelected(SelectedGroupCount);
     public string SelectedCountText => _services.Loc.T("已选 %d 项", SelectedGroupCount);
 
     private readonly BulkObservableCollection<TaskGroupViewModel> _visibleEntries = new();
@@ -593,7 +628,8 @@ public sealed partial class TasksViewModel : ObservableObject
             OnPropertyChanged(nameof(ActiveSubtitle));
             OnPropertyChanged(nameof(EmptyTitle));
             OnPropertyChanged(nameof(SelectedCountText));
-            RebuildVisible(forceRefresh: true);
+            if (_main.SelectedNavKey == "tasks") RebuildVisible(forceRefresh: true);
+            else _cardsDirty = _languageDirty = true;
         };
         _main.OptionalComponentsChanged += (_, _) => _main.RunOnUi(SyncCopyFileComponentState);
     }
@@ -601,16 +637,14 @@ public sealed partial class TasksViewModel : ObservableObject
     public void SyncCopyFileComponentState()
     {
         var enabled = IsCopyFileComponentEnabled;
-        if (!enabled && IsMultiSelectMode)
-        {
-            IsMultiSelectMode = false;
-        }
+        // 关闭复制文件组件不再强制退出多选：删除记录与复制文件是两条独立的能力。
 
         // New/reused cards get the live state in RebuildVisible; cached page reentry needs no replay.
         if (_lastSyncedCopyFileComponentEnabled == enabled) return;
         _lastSyncedCopyFileComponentEnabled = enabled;
 
         OnPropertyChanged(nameof(IsCopyFileComponentEnabled));
+        OnPropertyChanged(nameof(CanCopySelectedFiles));
         OnPropertyChanged(nameof(CanShowMultiSelectToggle));
         foreach (var entry in VisibleEntries)
         {
@@ -622,20 +656,48 @@ public sealed partial class TasksViewModel : ObservableObject
         }
     }
 
-    public void UpdateFromTasks(IReadOnlyList<DownloadTask> tasks)
+    private bool _cardsDirty;
+    private bool _languageDirty;
+
+    internal void EnsureCardsCurrent()
+    {
+        if (_cardsDirty) RebuildVisible();
+    }
+
+    public void UpdateFromTasks(IReadOnlyList<DownloadTask> tasks, bool deferCards = false)
     {
         _rawTasks = tasks.ToList();
         IndexTasks();
-        SyncCountsAndRebuild();
+        SyncCountsAndRebuild(deferCards);
     }
 
     public void ApplySingleTaskUpdate(DownloadTask task) => ApplyTaskUpdates(new[] { task });
 
-    public void ApplyTaskUpdates(IReadOnlyList<DownloadTask> tasks)
+    private bool MatchesFilter(DownloadTask task) => FilterMode switch
+    {
+        "active" => task.IsActive,
+        "completed" => task.Status == "COMPLETED",
+        "failed" => task.Status is "FAILED" or "CANCELLED",
+        _ => true
+    };
+
+    public void ApplyTaskUpdates(IReadOnlyList<DownloadTask> tasks, bool deferCards = false,
+        bool coalesceInserts = false)
     {
         if (tasks.Count == 0) return;
-        var rebuild = false;
-        List<DownloadTask>? insertedHead = null;
+        var rebuild = _cardsDirty || deferCards;
+        var active = ActiveCount;
+        var completed = CompletedCount;
+        var failed = FailedCount;
+        var changedCard = false;
+        void CountTask(DownloadTask value, int delta)
+        {
+            if (value.IsActive) active += delta;
+            if (value.Status == "COMPLETED") completed += delta;
+            if (value.Status is "FAILED" or "CANCELLED") failed += delta;
+        }
+
+        Dictionary<string, DownloadTask>? insertedHead = null;
         for (var i = 0; i < tasks.Count; i++)
         {
             var task = tasks[i];
@@ -643,6 +705,9 @@ public sealed partial class TasksViewModel : ObservableObject
             {
                 var prev = _rawTasks[position];
                 _rawTasks[position] = task;
+                CountTask(prev, -1);
+                CountTask(task, 1);
+                if (rebuild) continue;
 
                 var sameActiveState = string.Equals(prev.Status, task.Status, StringComparison.Ordinal)
                     && string.Equals(prev.CollectionId ?? string.Empty, task.CollectionId ?? string.Empty, StringComparison.Ordinal)
@@ -658,31 +723,62 @@ public sealed partial class TasksViewModel : ObservableObject
                     }
                     continue;
                 }
-                rebuild = true;
-            }
-            else if (insertedHead is not null && insertedHead.FindIndex(t => string.Equals(t.Id, task.Id, StringComparison.Ordinal)) is >= 0 and int pendingIdx)
-            {
-                insertedHead[pendingIdx] = task;
+                // A single card that stays in the same filter cannot change grouping or order.
+                if (string.IsNullOrWhiteSpace(prev.CollectionId) && string.IsNullOrWhiteSpace(task.CollectionId)
+                    && MatchesFilter(prev) == MatchesFilter(task))
+                {
+                    if (!MatchesFilter(task)) continue;
+                    var key = $"single:{task.Id}";
+                    if (_cardsByKey.TryGetValue(key, out var single))
+                    {
+                        single.UpdateFrom(new TaskGroupEntry { Key = key, Title = task.Title ?? string.Empty, Items = new[] { task } }, false);
+                        changedCard = true;
+                        continue;
+                    }
+                }
                 rebuild = true;
             }
             else
             {
-                insertedHead ??= new List<DownloadTask>();
-                insertedHead.Insert(0, task);
+                insertedHead ??= new(StringComparer.Ordinal);
+                insertedHead[task.Id] = task;
                 rebuild = true;
             }
         }
-        if (insertedHead is { Count: > 0 })
+        if (insertedHead is not null)
         {
-            _rawTasks.InsertRange(0, insertedHead);
+            var additions = insertedHead.Values.ToArray();
+            foreach (var task in additions) CountTask(task, 1);
+            Array.Reverse(additions);
+            _rawTasks.InsertRange(0, additions);
             IndexTasks();
         }
-        if (rebuild) SyncCountsAndRebuild();
+        UpdateCounts(_rawTasks.Count, active, completed, failed);
+        if (deferCards || (coalesceInserts && (insertedHead is not null || _cardsDirty)))
+        {
+            _cardsDirty = true;
+            if (!deferCards && insertedHead is not null)
+            {
+                // Prepare independent cards in this slice without exposing partial collections.
+                var copyEnabled = IsCopyFileComponentEnabled;
+                foreach (var task in insertedHead.Values)
+                {
+                    if (!string.IsNullOrWhiteSpace(task.CollectionId) || !MatchesFilter(task)) continue;
+                    var key = $"single:{task.Id}";
+                    _cardsByKey[key] = new TaskGroupViewModel(new TaskGroupEntry
+                    {
+                        Key = key, Title = task.Title ?? string.Empty, Items = new[] { task }
+                    }, false, copyEnabled);
+                }
+            }
+        }
+        else if (rebuild) RebuildVisible();
+        else if (changedCard && IsMultiSelectMode) NotifyMultiSelectProperties();
     }
 
     public void RefreshAfterWindowRestore() => SyncCountsAndRebuild();
 
-    private void SyncCountsAndRebuild()
+    private void SyncCountsAndRebuild(bool deferCards = false)
     {
         var all = _rawTasks.Count;
         // 单次遍历统计四个计数，避免快照刷新时对上千条任务重复枚举三遍。
@@ -697,6 +793,13 @@ public sealed partial class TasksViewModel : ObservableObject
             if (task.IsActive) active++;
         }
 
+        UpdateCounts(all, active, completed, failed);
+        if (deferCards) _cardsDirty = true;
+        else RebuildVisible();
+    }
+
+    private void UpdateCounts(int all, int active, int completed, int failed)
+    {
         var countsChanged = all != AllCount || active != ActiveCount || completed != CompletedCount || failed != FailedCount;
         AllCount = all;
         ActiveCount = active;
@@ -710,15 +813,51 @@ public sealed partial class TasksViewModel : ObservableObject
             OnPropertyChanged(nameof(CompletedTabText));
             OnPropertyChanged(nameof(FailedTabText));
         }
-        RebuildVisible();
     }
 
-    private void RebuildVisible(bool forceRefresh = false, bool replaceAll = false)
+    // A full refresh commonly returns the same ordered set of standalone tasks.
+    // Check the entire structure before touching any card. Always run UpdateFrom so
+    // newer instances and authoritative progress rollbacks still reach the bindings.
+    private bool TryRefreshStandaloneCards()
     {
+        if (_cardsDirty || FilterMode != "all" || _rawTasks.Count == 0 ||
+            _rawTasks.Count != _visibleEntries.Count || _taskPositions.Count != _rawTasks.Count ||
+            IsMultiSelectMode || _selectedGroupKeys.Count != 0) return false;
+
+        for (var i = 0; i < _rawTasks.Count; i++)
+        {
+            var task = _rawTasks[i];
+            var card = _visibleEntries[i];
+            if (!card.IsSingle || !string.IsNullOrWhiteSpace(task.CollectionId) ||
+                !card.Entry.Key.StartsWith("single:", StringComparison.Ordinal) ||
+                !card.Entry.Key.AsSpan("single:".Length).SequenceEqual(task.Id.AsSpan())) return false;
+        }
+
+        var copyEnabled = IsCopyFileComponentEnabled;
+        for (var i = 0; i < _rawTasks.Count; i++)
+        {
+            var task = _rawTasks[i];
+            var card = _visibleEntries[i];
+            var entry = card.Entry;
+            if (!ReferenceEquals(entry.PrimaryItem, task) || entry.Title != task.Title)
+                entry = new TaskGroupEntry { Key = entry.Key, Title = task.Title, Items = new[] { task } };
+            card.IsCopyFileEnabled = copyEnabled;
+            card.UpdateFrom(entry, expanded: false);
+        }
+        return true;
+    }
+
+    private void RebuildVisible(bool forceRefresh = false)
+    {
+        using var timing = new Helpers.UiHangWatchdog.WorkSample("tasks-rebuild");
+        forceRefresh |= _languageDirty;
+        if (!forceRefresh && TryRefreshStandaloneCards()) return;
+        _languageDirty = false;
+        _cardsDirty = false;
         var grouped = OmniDomainLogic.FilterAndGroupTasks(_rawTasks, FilterMode);
         // 组件开关与多选状态在整表遍历前只取一次，避免每张卡重复查询本地状态。
         var copyFileEnabled = IsCopyFileComponentEnabled;
-        var showChecks = IsMultiSelectMode && copyFileEnabled;
+        var showChecks = IsMultiSelectMode;
         var target = new List<TaskGroupViewModel>(grouped.Count);
         var reused = 0;
         for (var i = 0; i < grouped.Count; i++)
@@ -736,14 +875,29 @@ public sealed partial class TasksViewModel : ObservableObject
                 vm = new TaskGroupViewModel(entry, expanded, copyFileEnabled);
             }
             vm.ShowMultiSelectCheck = showChecks;
-            vm.IsSelectedForCopy = showChecks && vm.CanCopyOrDrag && _selectedGroupKeys.Contains(entry.Key);
+            vm.IsSelectedForCopy = showChecks && _selectedGroupKeys.Contains(entry.Key);
             target.Add(vm);
         }
 
-        ApplyVisibleEntries(target, reused, replaceAll);
+        ApplyVisibleEntries(target, reused);
 
-        _cardsByKey.Clear();
-        foreach (var card in _visibleEntries) _cardsByKey[card.Entry.Key] = card;
+        // 跨筛选保留已创建卡片对象，供后续筛选切换直接复用（避免整卡重建与首张卡片闪动）；
+        // 仅清理已不在当前任务快照中的过期缓存, 并刷新本次可见卡片映射。
+        if (_cardsByKey.Count > target.Count)
+        {
+            var validKeys = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var task in _rawTasks)
+            {
+                validKeys.Add(string.IsNullOrWhiteSpace(task.CollectionId) ? $"single:{task.Id}" : $"col:{task.CollectionId}");
+            }
+            var staleKeys = new List<string>();
+            foreach (var key in _cardsByKey.Keys)
+            {
+                if (!validKeys.Contains(key)) staleKeys.Add(key);
+            }
+            foreach (var key in staleKeys) _cardsByKey.Remove(key);
+        }
+        foreach (var card in target) _cardsByKey[card.Entry.Key] = card;
         OnPropertyChanged(nameof(IsEmpty));
         OnPropertyChanged(nameof(EmptyTitle));
         if (IsMultiSelectMode || _selectedGroupKeys.Count > 0)
@@ -754,9 +908,9 @@ public sealed partial class TasksViewModel : ObservableObject
 
     /// <summary>
     /// 将目标卡片序列应用到可见集合：完全一致时不发通知（保留已实例化卡片），
-    /// 首次加载/整表筛选切换用单次 Reset，其余情况走最小增删移动。
+    /// 没有任何现存卡片可保留时用单次 Reset，其余情况走最小增删移动以保留已实例化容器。
     /// </summary>
-    private void ApplyVisibleEntries(List<TaskGroupViewModel> target, int reused, bool replaceAll)
+    private void ApplyVisibleEntries(List<TaskGroupViewModel> target, int reused)
     {
         if (target.Count == _visibleEntries.Count)
         {
@@ -768,9 +922,19 @@ public sealed partial class TasksViewModel : ObservableObject
             if (identical) return;
         }
 
-        if (reused == 0 || replaceAll)
+        var shared = 0;
+        if (_visibleEntries.Count > 0 && target.Count > 0)
         {
-            // 没有任何卡片被复用：单次 Reset 优于逐条插入通知。
+            var visibleSet = new HashSet<TaskGroupViewModel>(_visibleEntries.Count, ReferenceEqualityComparer.Instance);
+            foreach (var item in _visibleEntries) visibleSet.Add(item);
+            foreach (var item in target)
+            {
+                if (visibleSet.Contains(item)) shared++;
+            }
+        }
+        if (reused == 0 || shared == 0 || target.Count - shared >= 48 || _visibleEntries.Count - shared >= 48)
+        {
+            // 没有任何现存卡片可保留（空列表/完全不同集合）：单次 Reset 优于逐条增删通知。
             _visibleEntries.ReplaceAll(target);
             return;
         }
@@ -812,13 +976,15 @@ public sealed partial class TasksViewModel : ObservableObject
     {
         OnPropertyChanged(nameof(SelectedGroupCount));
         OnPropertyChanged(nameof(HasSelectedFiles));
+        OnPropertyChanged(nameof(CanCopySelectedFiles));
+        OnPropertyChanged(nameof(CanDeleteSelectedRecords));
         OnPropertyChanged(nameof(SelectedCountText));
     }
 
     public void UpdateGroupSelection(TaskGroupViewModel? group, bool isSelected)
     {
         if (group is null) return;
-        group.IsSelectedForCopy = isSelected && group.CanCopyOrDrag;
+        group.IsSelectedForCopy = isSelected;
         if (group.IsSelectedForCopy) _selectedGroupKeys.Add(group.Entry.Key);
         else _selectedGroupKeys.Remove(group.Entry.Key);
         NotifyMultiSelectProperties();
@@ -829,13 +995,70 @@ public sealed partial class TasksViewModel : ObservableObject
     {
         foreach (var item in VisibleEntries)
         {
-            if (item.CanCopyOrDrag)
-            {
-                item.IsSelectedForCopy = true;
-                _selectedGroupKeys.Add(item.Entry.Key);
-            }
+            item.IsSelectedForCopy = true;
+            _selectedGroupKeys.Add(item.Entry.Key);
         }
         NotifyMultiSelectProperties();
+    }
+
+    [RelayCommand]
+    private Task DeleteSelectedRecordsAsync() => DeleteSelectedAsync(defaultDeleteFiles: false);
+
+    [RelayCommand]
+    private Task DeleteSelectedRecordsAndFilesAsync() => DeleteSelectedAsync(defaultDeleteFiles: true);
+
+    /// <summary>批量删除已勾选任务的记录（可选同时删除本地文件），完成后退出多选并刷新列表。</summary>
+    private async Task DeleteSelectedAsync(bool defaultDeleteFiles)
+    {
+        var targets = VisibleEntries.Where(v => v.IsSelectedForCopy).ToList();
+        if (targets.Count == 0) return;
+        var total = targets.Sum(g => g.Entry.Items.Count);
+
+        var checkBox = new CheckBox
+        {
+            Content = _services.Loc.T("同时删除本地文件"),
+            IsChecked = defaultDeleteFiles
+        };
+        var title = defaultDeleteFiles ? _services.Loc.T("删除记录和文件") : _services.Loc.T("删除记录");
+        var prompt = defaultDeleteFiles
+            ? _services.Loc.T("确定删除选中的 %d 条任务记录并同时删除本地文件？此操作不可撤销。", total)
+            : _services.Loc.T("确定删除选中的 %d 条任务记录？本地文件将保留。", total);
+        var result = await ConfirmTaskDeletionAsync(title, prompt, checkBox);
+        if (result != ContentDialogResult.Primary) return;
+
+        var deleteFiles = checkBox.IsChecked == true;
+        if (deleteFiles)
+        {
+            await PlaybackView.ReleaseAsync(targets.SelectMany(g => g.Entry.Items).Select(t => t.LocalFilePath));
+        }
+
+        var deletedIds = new List<string>();
+        var failed = new List<string>();
+        foreach (var task in targets.SelectMany(g => g.Entry.Items).ToList())
+        {
+            try
+            {
+                var resp = await _services.ApiClient.DeleteTaskAsync(task.Id, deleteFiles);
+                if (resp.Deleted) deletedIds.Add(task.Id);
+                else failed.Add(task.Title);
+            }
+            catch (Exception ex)
+            {
+                failed.Add(task.Title + ": " + ex.Message);
+            }
+        }
+
+        if (deletedIds.Count > 0)
+        {
+            RemoveTasksLocally(deletedIds);
+            IsMultiSelectMode = false;
+            await _main.RefreshTasksAsync();
+        }
+        _main.Notify(
+            failed.Count == 0
+                ? _services.Loc.T("已删除 %d 条任务记录", deletedIds.Count)
+                : OmniErrorCatalog.Format(OmniErrorCode.DeleteTaskFailed, failed[0]),
+            failed.Count == 0 ? InfoBarSeverity.Informational : InfoBarSeverity.Error);
     }
 
     [RelayCommand]
@@ -893,11 +1116,16 @@ public sealed partial class TasksViewModel : ObservableObject
     [RelayCommand]
     private void CopySelectedFilePaths()
     {
+        ExecuteCopySelectedFilePaths();
+    }
+
+    public bool ExecuteCopySelectedFilePaths()
+    {
         var selectedTasks = VisibleEntries
             .Where(v => v.IsSelectedForCopy && v.CanCopyOrDrag)
             .SelectMany(v => v.GetCompletedLocalTasks())
             .ToList();
-        CopyTasksPathsCore(selectedTasks);
+        return CopyTasksPathsCore(selectedTasks);
     }
 
     private bool CopyTasksFilesCore(IReadOnlyList<DownloadTask> tasks) =>
@@ -920,7 +1148,7 @@ public sealed partial class TasksViewModel : ObservableObject
         }
         else
         {
-            _main.Notify("剪贴板当前正被其他应用占用，请稍后重试", InfoBarSeverity.Warning);
+            _main.Notify(OmniErrorCatalog.Format(OmniErrorCode.ClipboardBusy, _services.Loc.T("剪贴板当前正被其他应用占用，请稍后重试")), InfoBarSeverity.Warning);
         }
     }
 
@@ -942,7 +1170,7 @@ public sealed partial class TasksViewModel : ObservableObject
         }
         catch (Exception ex)
         {
-            _main.Notify(ex.Message, InfoBarSeverity.Error);
+            _main.Notify(OmniErrorCatalog.Format(OmniErrorCatalog.ResolveCode(ex, null, OmniErrorCode.FileNotFound), ex.Message), InfoBarSeverity.Error);
         }
     }
 
@@ -961,21 +1189,35 @@ public sealed partial class TasksViewModel : ObservableObject
     }
 
     [RelayCommand]
-    private async Task PlayTaskAsync(DownloadTask? task)
+    private async Task PlayTaskAsync(DownloadTask? task) =>
+        await OpenTaskMediaWithCardAsync(task, null, null);
+
+    internal async Task OpenTaskMediaWithCardAsync(
+        DownloadTask? task,
+        Microsoft.UI.Xaml.FrameworkElement? sourceCard,
+        Microsoft.UI.Xaml.Media.ImageSource? previewImage = null)
     {
         if (task is null) return;
         var siblings = GetCompletedSiblings(task);
-        await MediaWindowCoordinator.OpenTaskMediaAsync(_services, task, siblings, (msg, sev) => _main.Notify(msg, sev));
+        await MediaWindowCoordinator.OpenTaskMediaAsync(
+            _services, task, siblings, (msg, sev) => _main.Notify(msg, sev), sourceCard, previewImage);
     }
 
     [RelayCommand]
-    private void PlayFirstInCollection(TaskGroupViewModel? group)
+    private void PlayFirstInCollection(TaskGroupViewModel? group) =>
+        OpenCollectionFirstWithCard(group, null, null);
+
+    internal void OpenCollectionFirstWithCard(
+        TaskGroupViewModel? group,
+        Microsoft.UI.Xaml.FrameworkElement? sourceCard,
+        Microsoft.UI.Xaml.Media.ImageSource? previewImage = null)
     {
         var firstDone = group?.Entry.Items.FirstOrDefault(t => t.Status == "COMPLETED");
         if (firstDone is not null)
         {
             var siblings = group!.Entry.Items.Where(t => t.Status == "COMPLETED").ToList();
-            _ = MediaWindowCoordinator.OpenTaskMediaAsync(_services, firstDone, siblings, (msg, sev) => _main.Notify(msg, sev));
+            _ = MediaWindowCoordinator.OpenTaskMediaAsync(
+                _services, firstDone, siblings, (msg, sev) => _main.Notify(msg, sev), sourceCard, previewImage);
         }
     }
 
@@ -989,7 +1231,7 @@ public sealed partial class TasksViewModel : ObservableObject
         }
         catch (Exception ex)
         {
-            _main.Notify(ex.Message, InfoBarSeverity.Error);
+            _main.Notify(OmniErrorCatalog.Format(OmniErrorCatalog.ResolveCode(ex, null, OmniErrorCode.FileNotFound), ex.Message), InfoBarSeverity.Error);
         }
     }
 
@@ -1005,7 +1247,7 @@ public sealed partial class TasksViewModel : ObservableObject
         }
         catch (Exception ex)
         {
-            _main.Notify(ex.Message, InfoBarSeverity.Error);
+            _main.Notify(OmniErrorCatalog.Format(OmniErrorCatalog.ResolveCode(ex, null, OmniErrorCode.CreateTaskFailed), ex.Message), InfoBarSeverity.Error);
         }
     }
 
@@ -1021,7 +1263,7 @@ public sealed partial class TasksViewModel : ObservableObject
         }
         catch (Exception ex)
         {
-            _main.Notify(ex.Message, InfoBarSeverity.Error);
+            _main.Notify(OmniErrorCatalog.Format(OmniErrorCatalog.ResolveCode(ex, null, OmniErrorCode.Unclassified), ex.Message), InfoBarSeverity.Error);
         }
     }
 
@@ -1070,33 +1312,27 @@ public sealed partial class TasksViewModel : ObservableObject
     {
         if (task is null) return false;
         var checkBox = new CheckBox { Content = _services.Loc.T("同时删除本地文件") };
-        var stack = new StackPanel { Spacing = 10 };
-        stack.Children.Add(new TextBlock
-        {
-            Text = _services.Loc.T("确定删除任务「%s」？", task.Title),
-            TextWrapping = Microsoft.UI.Xaml.TextWrapping.WrapWholeWords
-        });
-        stack.Children.Add(checkBox);
-
-        var dialog = new ContentDialog
-        {
-            Title = _services.Loc.T("删除"),
-            Content = stack,
-            PrimaryButtonText = _services.Loc.T("删除"),
-            CloseButtonText = _services.Loc.T("取消"),
-            DefaultButton = ContentDialogButton.Close
-        };
-
-        var result = await _services.Dialogs.ShowCustomDialogAsync(dialog);
+        var result = await ConfirmTaskDeletionAsync(
+            _services.Loc.T("删除"),
+            _services.Loc.T("确定删除任务「%s」？", task.Title),
+            checkBox);
         if (result != ContentDialogResult.Primary) return false;
 
+        var deleteFile = checkBox.IsChecked == true;
         try
         {
-            if (checkBox.IsChecked == true)
+            if (deleteFile)
             {
-                NativeVideoPlayerWindow.ReleaseFileLocks(new[] { task.LocalFilePath });
+                await PlaybackView.ReleaseAsync(new[] { task.LocalFilePath });
             }
-            await _services.ApiClient.DeleteTaskAsync(task.Id, checkBox.IsChecked == true);
+            var resp = await _services.ApiClient.DeleteTaskAsync(task.Id, deleteFile);
+            if (!resp.Deleted)
+            {
+                _main.Notify(
+                    string.IsNullOrWhiteSpace(resp.Detail) ? _services.Loc.T("删除失败") : resp.Detail,
+                    InfoBarSeverity.Error);
+                return false;
+            }
 
             var groupKey = string.IsNullOrWhiteSpace(task.CollectionId) ? $"single:{task.Id}" : $"col:{task.CollectionId}";
             Action<object>? launchChoreography = null;
@@ -1111,12 +1347,16 @@ public sealed partial class TasksViewModel : ObservableObject
                 launchChoreography(groupKey);
             }
 
+            if (deleteFile && string.Equals(resp.FileAction, "missing", StringComparison.OrdinalIgnoreCase))
+            {
+                _main.Notify("原本地文件已不存在，已移除任务记录", InfoBarSeverity.Informational);
+            }
             await _main.RefreshTasksAsync();
             return true;
         }
         catch (Exception ex)
         {
-            _main.Notify(ex.Message, InfoBarSeverity.Error);
+            _main.Notify(OmniErrorCatalog.Format(OmniErrorCatalog.ResolveCode(ex, null, OmniErrorCode.Unclassified), ex.Message), InfoBarSeverity.Error);
             return false;
         }
     }
@@ -1131,52 +1371,57 @@ public sealed partial class TasksViewModel : ObservableObject
     {
         if (group is null) return false;
         var checkBox = new CheckBox { Content = _services.Loc.T("同时删除本地文件") };
-        var stack = new StackPanel { Spacing = 10 };
-        stack.Children.Add(new TextBlock
-        {
-            Text = _services.Loc.T("确定删除合集「%s」的全部 %d 条任务记录？", group.Title, group.Entry.Items.Count),
-            TextWrapping = Microsoft.UI.Xaml.TextWrapping.WrapWholeWords
-        });
-        stack.Children.Add(checkBox);
-
-        var dialog = new ContentDialog
-        {
-            Title = _services.Loc.T("删除合集记录"),
-            Content = stack,
-            PrimaryButtonText = _services.Loc.T("删除"),
-            CloseButtonText = _services.Loc.T("取消"),
-            DefaultButton = ContentDialogButton.Close
-        };
-
-        var result = await _services.Dialogs.ShowCustomDialogAsync(dialog);
+        var result = await ConfirmTaskDeletionAsync(
+            _services.Loc.T("删除合集记录"),
+            _services.Loc.T("确定删除合集「%s」的全部 %d 条任务记录？", group.Title, group.Entry.Items.Count),
+            checkBox);
         if (result != ContentDialogResult.Primary) return false;
 
         var deleteFile = checkBox.IsChecked == true;
         if (deleteFile)
         {
-            NativeVideoPlayerWindow.ReleaseFileLocks(group.Entry.Items.Select(t => t.LocalFilePath));
+            await PlaybackView.ReleaseAsync(group.Entry.Items.Select(t => t.LocalFilePath));
         }
 
         var deletedIds = new List<string>(group.Entry.Items.Count);
-        foreach (var t in group.Entry.Items)
+        var missingFileCount = 0;
+        var failedReasons = new List<string>();
+        foreach (var t in group.Entry.Items.ToList())
         {
             try
             {
-                await _services.ApiClient.DeleteTaskAsync(t.Id, deleteFile);
-                deletedIds.Add(t.Id);
+                var resp = await _services.ApiClient.DeleteTaskAsync(t.Id, deleteFile);
+                if (resp.Deleted)
+                {
+                    deletedIds.Add(t.Id);
+                    if (string.Equals(resp.FileAction, "missing", StringComparison.OrdinalIgnoreCase))
+                    {
+                        missingFileCount++;
+                    }
+                }
+                else
+                {
+                    failedReasons.Add($"{t.Title}: {(string.IsNullOrWhiteSpace(resp.Detail) ? _services.Loc.T("删除失败") : resp.Detail)}");
+                }
             }
-            catch { }
+            catch (Exception ex)
+            {
+                failedReasons.Add($"{t.Title}: {ex.Message}");
+            }
         }
 
         if (deletedIds.Count == 0)
         {
+            var reasonSummary = failedReasons.Count > 0 ? failedReasons[0] : _services.Loc.T("未能删除合集记录");
+            _main.Notify(reasonSummary, InfoBarSeverity.Error);
             await _main.RefreshTasksAsync();
             return false;
         }
 
         var groupKey = group.Entry.Key;
+        var allRemoved = deletedIds.Count == group.Entry.Items.Count && failedReasons.Count == 0;
         Action<object>? launchChoreography = null;
-        if (beforeLocalRemoveAsync is not null && deletedIds.Count == group.Entry.Items.Count)
+        if (beforeLocalRemoveAsync is not null && allRemoved)
         {
             launchChoreography = await beforeLocalRemoveAsync(groupKey);
         }
@@ -1187,8 +1432,26 @@ public sealed partial class TasksViewModel : ObservableObject
             launchChoreography(groupKey);
         }
 
+        if (failedReasons.Count > 0)
+        {
+            _main.Notify(
+                "合集仅部分删除：已移除 %d 项，%d 项失败（%s）",
+                InfoBarSeverity.Warning,
+                deletedIds.Count,
+                failedReasons.Count,
+                failedReasons[0]);
+        }
+        else if (deleteFile && missingFileCount > 0)
+        {
+            _main.Notify(
+                "已移除 %d 项合集记录（其中 %d 项原本地文件已不存在）",
+                InfoBarSeverity.Informational,
+                deletedIds.Count,
+                missingFileCount);
+        }
+
         await _main.RefreshTasksAsync();
-        return true;
+        return allRemoved;
     }
 
     private void RemoveTasksLocally(IEnumerable<string> taskIds)
@@ -1224,7 +1487,7 @@ public sealed partial class TasksViewModel : ObservableObject
         if (task is null) return;
         await _services.Dialogs.ShowErrorDetailAsync(
             _services.Loc.T("失败日志详情"),
-            task.ErrorMessage);
+            _services.Loc.TranslateBackendText(task.ErrorMessage));
     }
 
     [RelayCommand]
@@ -1236,32 +1499,168 @@ public sealed partial class TasksViewModel : ObservableObject
             return;
         }
 
-        // 若有未完成任务，支持先确认终止或只清已结束任务（对齐 Web / Android 逻辑）
-        var onlyActive = _rawTasks.All(t => t.IsActive);
-        if (onlyActive)
+        var activeCount = _rawTasks.Count(t => t.IsActive);
+        var finishedCount = _rawTasks.Count(t => t.Status is "COMPLETED" or "FAILED" or "CANCELLED");
+
+        string? clearMode = null;
+        if (FilterMode == "active" || finishedCount == 0)
         {
+            if (activeCount == 0)
+            {
+                _main.Notify("没有可终止或清理的活动任务", InfoBarSeverity.Informational);
+                return;
+            }
             var killOk = await _services.Dialogs.ConfirmAsync(
                 _services.Loc.T("终止未完成任务"),
-                _services.Loc.T("确定要终止所有未完成的下载任务并删除残留文件吗？此操作将立即停止下载并清理未完成的临时文件。"),
+                _services.Loc.T("确定要终止所有未完成的下载任务并删除残留临时文件吗？（不会删除已完成的本地文件）"),
                 _services.Loc.T("终止并清理"),
                 _services.Loc.T("取消"),
                 destructive: true);
             if (!killOk) return;
-            await _services.ApiClient.ClearTasksAsync(clearAll: true);
-            _main.Notify("已终止所有未完成任务", InfoBarSeverity.Informational);
-            await _main.RefreshTasksAsync();
-            return;
+            clearMode = "active";
+        }
+        else if (FilterMode is "completed" or "failed" || activeCount == 0)
+        {
+            if (finishedCount == 0)
+            {
+                _main.Notify("没有可清理的已结束任务记录", InfoBarSeverity.Informational);
+                return;
+            }
+            var clearOk = await _services.Dialogs.ConfirmAsync(
+                _services.Loc.T("清除下载记录"),
+                _services.Loc.T("确定要清除所有已结束的任务记录吗？\n（包含已完成、下载失败与已取消任务，本地已保存的视频文件与进行中的任务不会被影响）"),
+                _services.Loc.T("仅清已结束记录"),
+                _services.Loc.T("取消"),
+                destructive: true);
+            if (!clearOk) return;
+            clearMode = "finished";
+        }
+        else
+        {
+            // 全部页签下同时存在活动与已结束任务，明确提供二选一操作，杜绝误停进行中下载或混清
+            var choice = await _services.Dialogs.ConfirmThreeWayAsync(
+                _services.Loc.T("清理任务队列"),
+                _services.Loc.T("当前队列包含 %d 个未完成任务与 %d 条已结束记录，请选择清理方式（本地已完成的成品文件均会保留）：", activeCount, finishedCount),
+                _services.Loc.T("终止未完成并清理"),
+                _services.Loc.T("仅清已结束记录"),
+                _services.Loc.T("取消"),
+                primaryDestructive: true);
+            if (choice == ContentDialogResult.Primary) clearMode = "active";
+            else if (choice == ContentDialogResult.Secondary) clearMode = "finished";
+            else return;
         }
 
-        var clearOk = await _services.Dialogs.ConfirmAsync(
-            _services.Loc.T("清除下载记录"),
-            _services.Loc.T("确定要清除所有已结束的任务记录吗？\n（包含已完成、下载失败与已取消任务，本地已保存的视频文件不会被删除）"),
-            _services.Loc.T("立即清除"),
-            _services.Loc.T("取消"),
-            destructive: true);
-        if (!clearOk) return;
+        try
+        {
+            var res = await _services.ApiClient.ClearTasksAsync(clearMode);
+            var severity = res.Status switch
+            {
+                "timeout" => InfoBarSeverity.Error,
+                "partial" => InfoBarSeverity.Warning,
+                _ => InfoBarSeverity.Informational
+            };
+            _main.Notify(
+                string.IsNullOrWhiteSpace(res.Detail) ? _services.Loc.T("已清理下载记录") : res.Detail,
+                severity);
+            await _main.RefreshTasksAsync();
+        }
+        catch (Exception ex)
+        {
+            _main.Notify(OmniErrorCatalog.Format(OmniErrorCatalog.ResolveCode(ex, null, OmniErrorCode.DeleteTaskFailed), ex.Message), InfoBarSeverity.Error);
+        }
+    }
 
-        await _services.ApiClient.ClearTasksAsync(clearAll: false);
-        await _main.RefreshTasksAsync();
+    /// <summary>
+    /// 构建单条与合集共用的任务删除确认弹窗：默认聚焦「取消」防误触，
+    /// 仅当勾选「同时删除本地文件」时动态展开不可恢复警告条并强化确认按钮语气。
+    /// </summary>
+    private async Task<ContentDialogResult> ConfirmTaskDeletionAsync(
+        string title,
+        string promptText,
+        CheckBox deleteLocalCheckBox)
+    {
+        var root = _services.MainWindow?.Content as Microsoft.UI.Xaml.FrameworkElement;
+        var safeHint = new TextBlock
+        {
+            Text = _services.Loc.T("仅移除下载列表记录，本地已保存文件将保留。"),
+            TextWrapping = Microsoft.UI.Xaml.TextWrapping.WrapWholeWords,
+            FontSize = 12,
+            Foreground = (root is not null ? WindowMaterialPalette.ResolveThemeBrush(root, "TextFillColorSecondaryBrush") : null)
+        };
+
+        var isDark = root?.ActualTheme == Microsoft.UI.Xaml.ElementTheme.Dark;
+        var dangerBg = (root is not null ? WindowMaterialPalette.ResolveThemeBrush(root, "OmniDangerBtnBg") : null)
+            ?? new Microsoft.UI.Xaml.Media.SolidColorBrush(isDark ? Windows.UI.Color.FromArgb(24, 248, 113, 113) : Windows.UI.Color.FromArgb(18, 196, 43, 28));
+        var dangerBorder = (root is not null ? WindowMaterialPalette.ResolveThemeBrush(root, "OmniDangerBtnBorder") : null)
+            ?? new Microsoft.UI.Xaml.Media.SolidColorBrush(isDark ? Windows.UI.Color.FromArgb(44, 248, 113, 113) : Windows.UI.Color.FromArgb(32, 196, 43, 28));
+        var dangerFg = (root is not null ? WindowMaterialPalette.ResolveThemeBrush(root, "OmniDangerBtnFg") : null)
+            ?? new Microsoft.UI.Xaml.Media.SolidColorBrush(isDark ? Windows.UI.Color.FromArgb(255, 252, 165, 165) : Windows.UI.Color.FromArgb(255, 168, 30, 22));
+
+        var warnRow = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Spacing = 8
+        };
+        warnRow.Children.Add(new FontIcon
+        {
+            Glyph = "\uE7BA",
+            FontSize = 14,
+            Foreground = dangerFg,
+            VerticalAlignment = Microsoft.UI.Xaml.VerticalAlignment.Center
+        });
+        warnRow.Children.Add(new TextBlock
+        {
+            Text = _services.Loc.T("将同时永久删除本地文件，删除后无法恢复。"),
+            TextWrapping = Microsoft.UI.Xaml.TextWrapping.WrapWholeWords,
+            FontSize = 12,
+            FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+            Foreground = dangerFg,
+            VerticalAlignment = Microsoft.UI.Xaml.VerticalAlignment.Center,
+            MaxWidth = 340
+        });
+        var dangerBanner = new Border
+        {
+            Background = dangerBg,
+            BorderBrush = dangerBorder,
+            BorderThickness = new Microsoft.UI.Xaml.Thickness(1),
+            CornerRadius = new Microsoft.UI.Xaml.CornerRadius(6),
+            Padding = new Microsoft.UI.Xaml.Thickness(10, 8, 10, 8),
+            Visibility = Microsoft.UI.Xaml.Visibility.Collapsed,
+            Child = warnRow
+        };
+
+        var stack = new StackPanel { Spacing = 10 };
+        stack.Children.Add(new TextBlock
+        {
+            Text = promptText,
+            TextWrapping = Microsoft.UI.Xaml.TextWrapping.WrapWholeWords
+        });
+        stack.Children.Add(deleteLocalCheckBox);
+        stack.Children.Add(safeHint);
+        stack.Children.Add(dangerBanner);
+
+        var dialog = new ContentDialog
+        {
+            Title = title,
+            Content = stack,
+            PrimaryButtonText = _services.Loc.T("删除记录"),
+            CloseButtonText = _services.Loc.T("取消"),
+            DefaultButton = ContentDialogButton.Close
+        };
+
+        void SyncDeleteWarningState()
+        {
+            var deleteLocal = deleteLocalCheckBox.IsChecked == true;
+            safeHint.Visibility = deleteLocal ? Microsoft.UI.Xaml.Visibility.Collapsed : Microsoft.UI.Xaml.Visibility.Visible;
+            dangerBanner.Visibility = deleteLocal ? Microsoft.UI.Xaml.Visibility.Visible : Microsoft.UI.Xaml.Visibility.Collapsed;
+            dialog.PrimaryButtonText = _services.Loc.T(deleteLocal ? "永久删除" : "删除记录");
+            NativeShellHelper.ApplyDestructiveDialogButtonStyle(dialog, _services.MainWindow, active: deleteLocal);
+        }
+
+        deleteLocalCheckBox.Checked += (_, _) => SyncDeleteWarningState();
+        deleteLocalCheckBox.Unchecked += (_, _) => SyncDeleteWarningState();
+        SyncDeleteWarningState();
+
+        return await _services.Dialogs.ShowCustomDialogAsync(dialog);
     }
 }

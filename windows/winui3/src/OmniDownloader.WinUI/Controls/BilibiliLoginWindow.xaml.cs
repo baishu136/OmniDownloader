@@ -146,29 +146,48 @@ public sealed partial class BilibiliLoginWindow : Window
 
     private async void LoginWebView_NavigationCompleted(WebView2 sender, CoreWebView2NavigationCompletedEventArgs args)
     {
-        if (_isClosed) return;
-        if (args.IsSuccess)
+        try
         {
-            SetStatus(InfoBarSeverity.Informational, _services.Loc.T("请完成哔哩哔哩登录，检测到 SESSDATA 后将自动保存凭据"));
-            await TryCaptureAndImportAsync(explicitClick: false);
+            if (_isClosed) return;
+            if (args.IsSuccess)
+            {
+                SetStatus(InfoBarSeverity.Informational, _services.Loc.T("请完成哔哩哔哩登录，检测到 SESSDATA 后将自动保存凭据"));
+                await TryCaptureAndImportAsync(explicitClick: false);
+            }
+            else
+            {
+                SetStatus(InfoBarSeverity.Warning, _services.Loc.T("页面加载未完成，可点击左侧刷新重试或检查网络代理"));
+            }
         }
-        else
+        catch (Exception ex)
         {
-            SetStatus(InfoBarSeverity.Warning, _services.Loc.T("页面加载未完成，可点击左侧刷新重试或检查网络代理"));
+            AppServices.WriteCrashLog("LoginWebView_NavigationCompleted", ex);
         }
     }
 
     private async void PollTimer_Tick(DispatcherQueueTimer sender, object args)
     {
-        if (_isClosed || _isImporting) return;
-        await TryCaptureAndImportAsync(explicitClick: false);
+        try
+        {
+            if (_isClosed || _isImporting) return;
+            await TryCaptureAndImportAsync(explicitClick: false);
+        }
+        catch (Exception ex)
+        {
+            AppServices.WriteCrashLog("PollTimer_Tick", ex);
+        }
     }
 
     private async Task InitWebViewAsync()
     {
         try
         {
-            await WebViewEnvironmentHelper.EnsureInitializedAsync(LoginWebView, _services);
+            var environment = await CoreWebView2Environment.CreateWithOptionsAsync(null,
+                Path.Combine(Environment.GetEnvironmentVariable("OMNI_STATE_DIR") ?? Path.Combine(
+                    Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "OmniDownloader"),
+                    "WebView2", "Login", "bilibili_com"), null);
+            if (_isClosed) return;
+            await LoginWebView.EnsureCoreWebView2Async(environment);
             if (_isClosed || LoginWebView.CoreWebView2 is null) return;
 
             var core = LoginWebView.CoreWebView2;
@@ -188,7 +207,7 @@ public sealed partial class BilibiliLoginWindow : Window
             {
                 SetStatus(
                     InfoBarSeverity.Error,
-                    _services.Loc.T("初始化 WebView2 运行时失败，请确认本机已安装 Microsoft Edge WebView2：%s", ex.Message));
+                    _services.Loc.T("初始化 WebView2 运行时失败，请确认本机已安装 Microsoft Edge WebView2：%s", _services.Loc.TranslateBackendText(ex.Message)));
             }
         }
     }
@@ -213,7 +232,7 @@ public sealed partial class BilibiliLoginWindow : Window
         var manager = LoginWebView.CoreWebView2?.CookieManager;
         if (manager is null) return;
 
-        foreach (var target in new string?[] { null, MainSiteUrl, "https://passport.bilibili.com" })
+        foreach (var target in new string?[] { null })
         {
             var cookies = await manager.GetCookiesAsync(target);
             foreach (var c in cookies)
@@ -235,7 +254,7 @@ public sealed partial class BilibiliLoginWindow : Window
             var manager = LoginWebView.CoreWebView2.CookieManager;
             var merged = new Dictionary<(string Domain, string Path, string Name), CoreWebView2Cookie>();
 
-            foreach (var target in new string?[] { null, MainSiteUrl, "https://passport.bilibili.com" })
+            foreach (var target in new string?[] { null })
             {
                 var list = await manager.GetCookiesAsync(target);
                 foreach (var c in list)
@@ -247,9 +266,13 @@ public sealed partial class BilibiliLoginWindow : Window
 
             var hasSessData = merged.Values.Any(c =>
                 string.Equals(c.Name, "SESSDATA", StringComparison.Ordinal) &&
-                !string.IsNullOrWhiteSpace(c.Value));
+                !string.IsNullOrWhiteSpace(c.Value) &&
+                (c.IsSession || c.Expires > DateTimeOffset.UtcNow.ToUnixTimeSeconds()));
 
-            if (!hasSessData)
+            var hasAutoCredentials = new[] { "DedeUserID", "bili_jct" }.All(name => merged.Values.Any(c =>
+                c.Name == name && !string.IsNullOrWhiteSpace(c.Value) &&
+                (c.IsSession || c.Expires > DateTimeOffset.UtcNow.ToUnixTimeSeconds())));
+            if (!hasSessData || (!explicitClick && !hasAutoCredentials))
             {
                 if (explicitClick)
                 {
@@ -283,7 +306,7 @@ public sealed partial class BilibiliLoginWindow : Window
         {
             if (!_isClosed && explicitClick)
             {
-                SetStatus(InfoBarSeverity.Error, ex.Message);
+                SetStatus(InfoBarSeverity.Error, _services.Loc.TranslateBackendText(ex.Message));
             }
         }
         finally
@@ -352,13 +375,27 @@ public sealed partial class BilibiliLoginWindow : Window
 
     private async void ResetSessionBtn_Click(object sender, RoutedEventArgs e)
     {
-        await ClearBilibiliWebViewCookiesAsync();
-        SetStatus(InfoBarSeverity.Informational, _services.Loc.T("已清空内置网页缓存，请重新登录哔哩哔哩账号"));
-        LoginWebView.CoreWebView2?.Navigate(LoginUrl);
+        try
+        {
+            await ClearBilibiliWebViewCookiesAsync();
+            SetStatus(InfoBarSeverity.Informational, _services.Loc.T("已清空内置网页缓存，请重新登录哔哩哔哩账号"));
+            LoginWebView.CoreWebView2?.Navigate(LoginUrl);
+        }
+        catch (Exception ex)
+        {
+            AppServices.WriteCrashLog("ResetSessionBtn_Click", ex);
+        }
     }
 
     private async void CaptureNowBtn_Click(object sender, RoutedEventArgs e)
     {
-        await TryCaptureAndImportAsync(explicitClick: true);
+        try
+        {
+            await TryCaptureAndImportAsync(explicitClick: true);
+        }
+        catch (Exception ex)
+        {
+            AppServices.WriteCrashLog("CaptureNowBtn_Click", ex);
+        }
     }
 }

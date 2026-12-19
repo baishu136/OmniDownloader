@@ -34,8 +34,7 @@ public static class TrayMenuCatalog
         var t = translate ?? (s => s);
         var items = new List<TrayMenuItemSpec>
         {
-            new(TrayMenuAction.ShowWindow, t("显示窗口")),
-            new(TrayMenuAction.ToggleMiniMode, t("进入小窗模式"))
+            new(TrayMenuAction.ShowWindow, t("显示窗口"))
         };
 
         if (clipboardWatchActive)

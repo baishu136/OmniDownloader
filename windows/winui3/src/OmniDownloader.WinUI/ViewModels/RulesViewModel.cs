@@ -283,12 +283,24 @@ public sealed partial class RulesViewModel : ObservableObject
     public event EventHandler<RuleSettingsDto>? ClipboardPolicyChanged;
     public event EventHandler? RulesCatalogUpdated;
 
+    private readonly List<DownloadRuleDto> _catalogRules = new();
+    private long _lastCatalogUtcTicks;
+    private RuleTestPreviewResponse? _lastTestPreview;
+
     public RulesViewModel(AppServices services, MainViewModel main)
     {
         _services = services;
         _main = main;
         ResetEditorToNewRule();
         RebuildQuickChoices();
+        _services.Loc.LanguageChanged += (_, _) =>
+        {
+            // 缓存的状态文案与规则下拉展示名都必须随语言重建，否则切回中文会残留旧语言。
+            OnPropertyChanged(nameof(ClipboardStatusSummary));
+            OnPropertyChanged(nameof(ClipboardPauseButtonText));
+            RebuildQuickChoices();
+            if (HasTestResult && _lastTestPreview is not null) RenderTestPreview(_lastTestPreview);
+        };
     }
 
     public Task LoadOverviewIfStaleAsync(int staleMs = 2500)
@@ -300,6 +312,37 @@ public sealed partial class RulesViewModel : ObservableObject
     }
 
     public Task LoadOverviewAsync() => LoadOverviewCoreAsync(force: true);
+
+    /// <summary>
+    /// 校验并将已删除/已禁用的 specific 规则选择退回 auto，避免前端将失效 ruleId 发往后端。
+    /// </summary>
+    public bool TryValidateAndNormalizeRuleSelection(ref string ruleMode, ref string ruleId, out string? errorMessage)
+    {
+        errorMessage = null;
+        if (!string.Equals(ruleMode, "specific", StringComparison.Ordinal))
+        {
+            return true;
+        }
+        if (string.IsNullOrWhiteSpace(ruleId))
+        {
+            ruleMode = "auto";
+            ruleId = string.Empty;
+            errorMessage = _services.Loc.T("当前所选规则无效，已自动切换为「自动匹配已启用规则」");
+            return false;
+        }
+        var targetId = ruleId;
+        var matched = _catalogRules.FirstOrDefault(r => string.Equals(r.Id, targetId, StringComparison.Ordinal));
+        if (matched is null || !matched.Enabled)
+        {
+            ruleMode = "auto";
+            ruleId = string.Empty;
+            errorMessage = matched is null
+                ? _services.Loc.T("所选下载规则已被删除，已为您切回「自动匹配已启用规则」")
+                : _services.Loc.T("所选下载规则「%s」已禁用，已为您切回「自动匹配已启用规则」", matched.Name);
+            return false;
+        }
+        return true;
+    }
 
     private async Task LoadOverviewCoreAsync(bool force)
     {
@@ -314,17 +357,30 @@ public sealed partial class RulesViewModel : ObservableObject
         }
         try
         {
+            var routeEpoch = _main.RouteEpoch;
+            var capturedNavKey = _main.SelectedNavKey;
             if (!force)
             {
                 var ageMs = (DateTime.UtcNow.Ticks - Volatile.Read(ref _lastOverviewUtcTicks)) / TimeSpan.TicksPerMillisecond;
-                if (_lastOverviewUtcTicks > 0 && ageMs >= 0 && ageMs < 2500) return;
+                var catAgeMs = (DateTime.UtcNow.Ticks - Volatile.Read(ref _lastCatalogUtcTicks)) / TimeSpan.TicksPerMillisecond;
+                if (_lastOverviewUtcTicks > 0 && ageMs >= 0 && ageMs < 2500 &&
+                    _lastCatalogUtcTicks > 0 && catAgeMs >= 0 && catAgeMs < 2500)
+                {
+                    return;
+                }
             }
-            _main.RunOnUi(() => IsLoading = true);
+            var onRulesAtStart = _main.IsRouteCurrent(routeEpoch, "rules");
+            _main.RunOnUi(() =>
+            {
+                if (_main.IsRouteCurrent(routeEpoch, "rules")) IsLoading = true;
+            });
             var ov = await _services.ApiClient.GetRulesOverviewAsync().ConfigureAwait(false);
-            var audits = await _services.ApiClient.GetRuleAuditLogsAsync(100).ConfigureAwait(false);
+            var audits = onRulesAtStart
+                ? await _services.ApiClient.GetRuleAuditLogsAsync(100).ConfigureAwait(false)
+                : null;
             var rulesSig = BuildRulesSignature(ov.Rules);
             var pendingSig = BuildPendingSignature(ov.PendingConfirmations);
-            var auditSig = BuildAuditSignature(audits.Items);
+            var auditSig = audits is not null ? BuildAuditSignature(audits.Items) : _auditSignature;
 
             _main.RunOnUi(() =>
             {
@@ -344,6 +400,35 @@ public sealed partial class RulesViewModel : ObservableObject
                 }
 
                 DedupCount = ov.DedupSummary.TotalCount;
+                OnPropertyChanged(nameof(ClipboardStatusSummary));
+                RaisePolicyChanged();
+
+                // 共享规则目录及首页/批量快捷选项始终无条件刷新，绝不因当前未打开规则页而被截断
+                _catalogRules.Clear();
+                foreach (var r in ov.Rules)
+                {
+                    _catalogRules.Add(r);
+                }
+                RebuildQuickChoicesIfChanged();
+                Volatile.Write(ref _lastCatalogUtcTicks, DateTime.UtcNow.Ticks);
+
+                // 若当前已切离规则页，跳过渲染规则页专属重型列表（AuditLogs / SchemaDocs）与 Repeater 重建
+                var stillOnRules = string.Equals(_main.SelectedNavKey, "rules", StringComparison.Ordinal) &&
+                                   (_main.RouteEpoch == routeEpoch || !string.Equals(capturedNavKey, "rules", StringComparison.Ordinal));
+                if (!stillOnRules || audits is null)
+                {
+                    if (!string.Equals(_pendingSignature, pendingSig, StringComparison.Ordinal))
+                    {
+                        _pendingSignature = pendingSig;
+                        PendingConfirmations.Clear();
+                        foreach (var p in ov.PendingConfirmations) PendingConfirmations.Add(p);
+                        OnPropertyChanged(nameof(PendingConfirmCount));
+                        OnPropertyChanged(nameof(PendingConfirmBadgeVisibility));
+                        OnPropertyChanged(nameof(HasPendingConfirmations));
+                    }
+                    Volatile.Write(ref _lastOverviewUtcTicks, 0);
+                    return;
+                }
 
                 if (!string.Equals(_rulesSignature, rulesSig, StringComparison.Ordinal))
                 {
@@ -385,11 +470,8 @@ public sealed partial class RulesViewModel : ObservableObject
                     foreach (var doc in ov.SchemaDocs) SchemaDocs.Add(doc);
                 }
 
-                RebuildQuickChoicesIfChanged();
-                OnPropertyChanged(nameof(ClipboardStatusSummary));
-                RaisePolicyChanged();
+                Volatile.Write(ref _lastOverviewUtcTicks, DateTime.UtcNow.Ticks);
             });
-            Volatile.Write(ref _lastOverviewUtcTicks, DateTime.UtcNow.Ticks);
         }
         catch (Exception ex)
         {
@@ -435,12 +517,18 @@ public sealed partial class RulesViewModel : ObservableObject
         return sb.ToString();
     }
 
+    private IReadOnlyList<(string Id, string Name, bool Enabled)> GetCatalogSummary() =>
+        _catalogRules.Count > 0
+            ? _catalogRules.Select(r => (r.Id, r.Name, r.Enabled)).ToList()
+            : Rules.Select(r => (r.Id, r.Name, r.IsEnabled)).ToList();
+
     private void RebuildQuickChoicesIfChanged()
     {
+        var summary = GetCatalogSummary();
         var sb = new System.Text.StringBuilder(_services.Loc.CurrentLanguage);
-        foreach (var item in Rules)
+        foreach (var item in summary)
         {
-            sb.Append('|').Append(item.Id).Append(':').Append(item.IsEnabled ? '1' : '0').Append(':').Append(item.Name);
+            sb.Append('|').Append(item.Id).Append(':').Append(item.Enabled ? '1' : '0').Append(':').Append(item.Name);
         }
         var sig = sb.ToString();
         if (string.Equals(_quickChoiceSignature, sig, StringComparison.Ordinal) && QuickRuleChoices.Count > 0) return;
@@ -451,6 +539,7 @@ public sealed partial class RulesViewModel : ObservableObject
     public void RebuildQuickChoices()
     {
         _quickChoiceSignature = string.Empty;
+        var summary = GetCatalogSummary();
         QuickRuleChoices.Clear();
         QuickRuleChoices.Add(new RuleSelectorChoice
         {
@@ -464,14 +553,15 @@ public sealed partial class RulesViewModel : ObservableObject
             RuleId = string.Empty,
             DisplayName = _services.Loc.T("不使用规则（按手动参数）")
         });
-        foreach (var item in Rules)
+        // 仅将已启用的规则列入特定规则快捷下拉，已禁用或删除的规则不再保留为可用选项
+        foreach (var item in summary)
         {
-            var tag = item.IsEnabled ? "" : $" ({_services.Loc.T("已禁用")})";
+            if (!item.Enabled) continue;
             QuickRuleChoices.Add(new RuleSelectorChoice
             {
                 Mode = "specific",
                 RuleId = item.Id,
-                DisplayName = $"{item.Name}{tag}"
+                DisplayName = item.Name
             });
         }
         RulesCatalogUpdated?.Invoke(this, EventArgs.Empty);
@@ -695,7 +785,9 @@ public sealed partial class RulesViewModel : ObservableObject
             if (res.Valid)
             {
                 JsonValidationError = false;
-                var warn = res.Warnings.Count > 0 ? $" ({string.Join("; ", res.Warnings)})" : string.Empty;
+                var warn = res.Warnings.Count > 0
+                    ? $" ({string.Join("; ", res.Warnings.Select(w => _services.Loc.TranslateBackendText(w)))})"
+                    : string.Empty;
                 JsonValidationMessage = _services.Loc.T("JSON 语法与安全校验通过，共 %d 条规则%s", res.Count, warn);
                 if (res.Rules.Count == 1)
                 {
@@ -711,7 +803,7 @@ public sealed partial class RulesViewModel : ObservableObject
         catch (Exception ex)
         {
             JsonValidationError = true;
-            JsonValidationMessage = ex.Message;
+            JsonValidationMessage = _services.Loc.TranslateBackendText(ex.Message);
         }
     }
 
@@ -858,7 +950,7 @@ public sealed partial class RulesViewModel : ObservableObject
             if (res.Rules.Count > 0) LoadRuleIntoEditor(res.Rules[0]);
             if (res.ImportedCount > 0) RulesImported?.Invoke();
             var msg = res.Warnings.Count > 0
-                ? _services.Loc.T("已导入 %d 条规则；%s", res.ImportedCount, string.Join("；", res.Warnings))
+                ? _services.Loc.T("已导入 %d 条规则；%s", res.ImportedCount, string.Join("；", res.Warnings.Select(w => _services.Loc.TranslateBackendText(w))))
                 : _services.Loc.T("已安全导入 %d 条规则", res.ImportedCount);
             _main.Notify(msg, res.Warnings.Count > 0 ? InfoBarSeverity.Warning : InfoBarSeverity.Success);
         }
@@ -901,76 +993,92 @@ public sealed partial class RulesViewModel : ObservableObject
         try
         {
             var res = await _services.ApiClient.TestRulePreviewAsync(url, TestTrigger, TestRuleId);
+            _lastTestPreview = res;
             HasTestResult = true;
-            if (!string.IsNullOrWhiteSpace(res.Error))
-            {
-                TestHeadline = _services.Loc.T("预览失败：%s", res.Error);
-            }
-            else if (!res.Matched)
-            {
-                TestHeadline = _services.Loc.T("未匹配启用规则（将沿用默认手动流程）：%s", res.Reason);
-            }
-            else
-            {
-                var rName = res.MatchedRule?.Name ?? "-";
-                TestHeadline = _services.Loc.T("命中规则「%s」 · 动作：%s · 计划 %d 项", rName, res.Action, res.PlannedTasks.Count);
-            }
-
-            var sb = new System.Text.StringBuilder();
-            if (!string.IsNullOrWhiteSpace(res.QualitySummary))
-            {
-                sb.AppendLine($"• 质量决策: {res.QualitySummary}");
-            }
-            foreach (var w in res.Warnings)
-            {
-                sb.AppendLine($"• 提示/回退: {w}");
-            }
-            if (res.PlannedTasks.Count > 0)
-            {
-                sb.AppendLine("• 预计输出队列:");
-                foreach (var pt in res.PlannedTasks.Take(10))
-                {
-                    sb.AppendLine($"  - [{pt.DownloadType}] {pt.Title} -> {pt.PlannedPath}");
-                }
-                if (res.PlannedTasks.Count > 10) sb.AppendLine($"  - ... 其余 {res.PlannedTasks.Count - 10} 项");
-            }
-            if (res.SkippedItems.Count > 0)
-            {
-                sb.AppendLine($"• 合集筛选跳过 ({res.SkippedItems.Count}):");
-                foreach (var sk in res.SkippedItems.Take(6))
-                {
-                    sb.AppendLine($"  - P{sk.Index} {sk.Title}: {sk.Reason}");
-                }
-            }
-            if (res.DedupSkipped.Count > 0)
-            {
-                sb.AppendLine($"• 去重跳过 ({res.DedupSkipped.Count}):");
-                foreach (var dp in res.DedupSkipped.Take(6))
-                {
-                    sb.AppendLine($"  - {dp.Title}: {dp.Reason}");
-                }
-            }
-            if (res.Evaluations.Count > 0)
-            {
-                sb.AppendLine("• 规则优先级评估详情:");
-                foreach (var ev in res.Evaluations)
-                {
-                    var state = !ev.PreMatched ? $"预筛跳过 ({ev.PreReason})" : (ev.PostMatched == true ? "完整匹配" : $"淘汰 ({string.Join("; ", ev.Reasons)})");
-                    sb.AppendLine($"  - [{ev.Priority}] {ev.RuleName}: {state}");
-                }
-            }
-            TestDetailsText = sb.ToString().Trim();
+            RenderTestPreview(res);
         }
         catch (Exception ex)
         {
             HasTestResult = true;
-            TestHeadline = ex.Message;
+            TestHeadline = _services.Loc.TranslateBackendText(ex.Message);
             TestDetailsText = string.Empty;
         }
         finally
         {
             IsTesting = false;
         }
+    }
+
+    /// <summary>
+    /// 渲染规则测试台结果：所有面向用户的文案都走 Loc.T，切换语言后可用同一份响应重新生成。
+    /// </summary>
+    private void RenderTestPreview(RuleTestPreviewResponse res)
+    {
+        if (!string.IsNullOrWhiteSpace(res.Error))
+        {
+            TestHeadline = _services.Loc.T("预览失败：%s", res.Error);
+        }
+        else if (!res.Matched)
+        {
+            TestHeadline = _services.Loc.T("未匹配启用规则（将沿用默认手动流程）：%s", res.Reason);
+        }
+        else
+        {
+            var rName = res.MatchedRule?.Name ?? "-";
+            TestHeadline = _services.Loc.T("命中规则「%s」 · 动作：%s · 计划 %d 项", rName, res.Action, res.PlannedTasks.Count);
+        }
+
+        var sb = new System.Text.StringBuilder();
+        if (!string.IsNullOrWhiteSpace(res.QualitySummary))
+        {
+            sb.AppendLine(_services.Loc.T("• 质量决策：%s", _services.Loc.TranslateBackendText(res.QualitySummary)));
+        }
+        foreach (var w in res.Warnings)
+        {
+            sb.AppendLine(_services.Loc.T("• 提示/回退：%s", _services.Loc.TranslateBackendText(w)));
+        }
+        if (res.PlannedTasks.Count > 0)
+        {
+            sb.AppendLine(_services.Loc.T("• 预计输出队列："));
+            foreach (var pt in res.PlannedTasks.Take(10))
+            {
+                sb.AppendLine($"  - [{pt.DownloadType}] {pt.Title} -> {pt.PlannedPath}");
+            }
+            if (res.PlannedTasks.Count > 10)
+            {
+                sb.AppendLine("  - " + _services.Loc.T("…… 其余 %d 项", res.PlannedTasks.Count - 10));
+            }
+        }
+        if (res.SkippedItems.Count > 0)
+        {
+            sb.AppendLine(_services.Loc.T("• 合集筛选跳过 (%d)：", res.SkippedItems.Count));
+            foreach (var sk in res.SkippedItems.Take(6))
+            {
+                sb.AppendLine($"  - P{sk.Index} {sk.Title}: {sk.Reason}");
+            }
+        }
+        if (res.DedupSkipped.Count > 0)
+        {
+            sb.AppendLine(_services.Loc.T("• 去重跳过 (%d)：", res.DedupSkipped.Count));
+            foreach (var dp in res.DedupSkipped.Take(6))
+            {
+                sb.AppendLine($"  - {dp.Title}: {dp.Reason}");
+            }
+        }
+        if (res.Evaluations.Count > 0)
+        {
+            sb.AppendLine(_services.Loc.T("• 规则优先级评估详情："));
+            foreach (var ev in res.Evaluations)
+            {
+                var state = !ev.PreMatched
+                    ? _services.Loc.T("预筛跳过 (%s)", ev.PreReason)
+                    : (ev.PostMatched == true
+                        ? _services.Loc.T("完整匹配")
+                        : _services.Loc.T("淘汰 (%s)", string.Join("; ", ev.Reasons)));
+                sb.AppendLine($"  - [{ev.Priority}] {ev.RuleName}: {state}");
+            }
+        }
+        TestDetailsText = sb.ToString().Trim();
     }
 
     public async Task ApproveConfirmationAsync(string confirmId)

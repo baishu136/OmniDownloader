@@ -9,12 +9,14 @@ import copy
 from core.config import config
 from core.models import TaskStatus, DownloadType
 from core.session_store import sessions, DOMAINS as SESSION_DOMAINS
+from core.custom_cookies import cookie_file_for, custom_cookie_generation
 from engine.media_resolver import resolve_images, download_images
 from engine.ytdlp_engine import YtDlpEngine, clean_media_title
 
 
-def _session_generation(platform_name):
-    return sessions.status(platform_name)['generation'] if platform_name in SESSION_DOMAINS else 'none:0'
+def _session_generation(platform_name, url=''):
+    base = sessions.status(platform_name)['generation'] if platform_name in SESSION_DOMAINS else 'none:0'
+    return f'{base}:{custom_cookie_generation(url)}'
 
 
 class ImageEngine:
@@ -23,12 +25,12 @@ class ImageEngine:
     @staticmethod
     def remember(post):
         if len(ImageEngine._posts) >= 32: ImageEngine._posts.clear()
-        ImageEngine._posts[(post['url'], post['platform'], _session_generation(post['platform']), config.proxy_url)] = (time.monotonic(), copy.deepcopy(post))
+        ImageEngine._posts[(post['url'], post['platform'], _session_generation(post['platform'], post.get('url', '')), config.proxy_url)] = (time.monotonic(), copy.deepcopy(post))
 
     @staticmethod
     async def extract(url, platform):
         def run():
-            with sessions.cookie_file(platform) as cookie:
+            with cookie_file_for(platform, url) as cookie:
                 post = resolve_images(url, platform, cookie, config.proxy_url)
                 ImageEngine.remember(post)
                 return post
@@ -44,26 +46,45 @@ class ImageEngine:
             record = json.loads(ready.read_text('utf-8')) if ready.is_file() else {}
             source = directory / Path(record.get('file', 'missing')).name
             if record.get('signature') != signature or not source.is_file():
-                with sessions.cookie_file(task.image_platform) as cookie:
-                    saved = ImageEngine._posts.get((task.url, task.image_platform, _session_generation(task.image_platform), config.proxy_url))
+                with cookie_file_for(task.image_platform, task.url) as cookie:
+                    saved = ImageEngine._posts.get((task.url, task.image_platform, _session_generation(task.image_platform, task.url), config.proxy_url))
                     post = copy.deepcopy(saved[1]) if saved and time.monotonic() - saved[0] < 600 else None
-                    result = download_images(task.url, task.image_platform, task.selected_image_ids, directory,
-                        task.download_type == DownloadType.IMAGE_ZIP, cookie, config.proxy_url, cancel,
-                        lambda value: progress(value, '', '正在保存原图', TaskStatus.DOWNLOADING), post=post)
+                    used_saved = post is not None
+                    try:
+                        result = download_images(task.url, task.image_platform, task.selected_image_ids, directory,
+                            task.download_type == DownloadType.IMAGE_ZIP, cookie, config.proxy_url, cancel,
+                            lambda value: progress(value, '', '正在保存原图', TaskStatus.DOWNLOADING), post=post)
+                    except Exception as error:
+                        from engine.media_errors import code as image_error_code
+                        # A short-lived media URL in a cached snapshot may have expired.
+                        # Refresh the same post through the authenticated resolver once;
+                        # login/access failures are never retried anonymously.
+                        if not used_saved or image_error_code(error) not in ('CONTENT_UNAVAILABLE', 'AUTH_REQUIRED', 'ACCESS_DENIED'):
+                            raise
+                        progress(0.0, '', '原图地址已变化，正在刷新', TaskStatus.DOWNLOADING)
+                        result = download_images(task.url, task.image_platform, task.selected_image_ids, directory,
+                            task.download_type == DownloadType.IMAGE_ZIP, cookie, config.proxy_url, cancel,
+                            lambda value: progress(value, '', '正在保存原图', TaskStatus.DOWNLOADING), post=None)
                 source = Path(result['path'])
+                if task.download_type != DownloadType.IMAGE_ZIP:
+                    from engine.image_verifier import verify_image_file
+                    verify_image_file(source)
                 ready.write_text(json.dumps({'signature': signature, 'file': source.name}), encoding='utf-8')
-            if cancel.is_set(): raise RuntimeError('[CANCELLED] 用户取消')
+            from engine.ffmpeg_helper import is_current_attempt_active, task_partial_suffix
+            if cancel.is_set() or not is_current_attempt_active(): raise RuntimeError('[CANCELLED] 用户取消')
             progress(98, '', '正在导出', TaskStatus.PROCESSING)
             from core.rules.output_helper import resolve_task_export_target
             destination, dup_action = resolve_task_export_target(task, clean_media_title(task.title), source.suffix)
             if dup_action == 'skip':
                 ready.unlink(missing_ok=True); source.unlink(missing_ok=True)
                 return str(destination)
-            partial = destination.with_name('.' + destination.name + '.' + task.id + '.part')
+            partial = destination.with_name('.' + destination.name + task_partial_suffix(task))
             try:
                 destination.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copyfile(source, partial)
                 if source.stat().st_size != partial.stat().st_size: raise OSError('导出大小不符')
+                if cancel.is_set() or not is_current_attempt_active():
+                    raise RuntimeError('[CANCELLED] 用户取消')
                 partial.replace(destination)
             except OSError as error:
                 raise RuntimeError('[EXPORT_FAILED] 原图成品已保留，请更换目录后重试导出') from error

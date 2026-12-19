@@ -19,7 +19,7 @@ public enum BackendConnectionMode
 /// </summary>
 public sealed class BackendProcessManager : IDisposable
 {
-    public static readonly Version MinimumRequiredBackendVersion = new(1, 7, 63);
+    public static readonly Version MinimumRequiredBackendVersion = new(1, 0, 0);
 
     private Process? _managedProcess;
     private IntPtr _jobHandle;

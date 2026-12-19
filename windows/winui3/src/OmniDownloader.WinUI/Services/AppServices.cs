@@ -19,12 +19,32 @@ public sealed class AppServices : IDisposable
     private MiniWindow? _miniWindow;
     private readonly Dictionary<Window, bool> _visibleWindows = new();
     private readonly Dictionary<Window, Windows.Foundation.TypedEventHandler<Microsoft.UI.Windowing.AppWindow, Microsoft.UI.Windowing.AppWindowChangedEventArgs>> _secondaryAppWindowHandlers = new();
+    internal MainWindow? MainWindow => _mainWindow;
     internal MiniWindow? MiniWindow => _miniWindow;
 
     /// <summary>小窗模式开关变化通知，供主窗口同步标题栏小窗按键的激活样式</summary>
     internal event Action<bool>? MiniModeStateChanged;
 
     internal bool IsMiniModeActive => _miniWindow is not null;
+
+    internal int[]? MainWindowBounds => _mainWindow is { } window
+        ? [window.AppWindow.Position.X, window.AppWindow.Position.Y, window.AppWindow.Size.Width, window.AppWindow.Size.Height] : null;
+
+    internal FrameworkElement? MainWorkspaceHostArea => _mainWindow?.WorkspaceHostArea;
+
+    internal bool ShowWorkspace(FrameworkElement content, Helpers.WorkspaceTransitionOrigin? origin = null)
+    {
+        if (_mainWindow is null || _isShuttingDown) return false;
+        _mainWindow.ShowWorkspace(content, origin);
+        return true;
+    }
+
+    internal bool RequestAnimatedCloseWorkspace(FrameworkElement view, Action finalizeClose) =>
+        _mainWindow is not null && !_isShuttingDown && _mainWindow.RequestAnimatedCloseWorkspace(view, finalizeClose);
+
+    internal void SetMiniPlayback(FrameworkElement? bar) => _mainWindow?.SetMiniPlayback(bar);
+    internal void DetachPlayback(FrameworkElement view) => _mainWindow?.DetachPlayback(view);
+    internal void CloseWorkspace() => _mainWindow?.CloseWorkspace();
 
     internal void AttachMainWindow(MainWindow window, bool visible)
     {
@@ -106,6 +126,8 @@ public sealed class AppServices : IDisposable
     }
 
     public LocalStateService LocalState { get; }
+    /// <summary>组件仓库服务单例：跨次打开商店复用 10 分钟内存缓存，且只持有一个 HttpClient。</summary>
+    public ComponentRegistryService Components { get; }
     public OmniApiClient ApiClient { get; }
     public BackendProcessManager BackendManager { get; }
     public DialogService Dialogs { get; }
@@ -113,16 +135,19 @@ public sealed class AppServices : IDisposable
     public bool IsShuttingDown => _isShuttingDown;
 
     public MainViewModel MainVm { get; }
+    public AppNotificationService Notifications { get; }
 
     private AppServices()
     {
         LocalState = new LocalStateService();
+        Components = new ComponentRegistryService();
         Loc.SetLanguage(LocalState.Current.Language);
 
         var envBaseUrl = Environment.GetEnvironmentVariable("OMNI_API_BASE_URL");
         ApiClient = new OmniApiClient(string.IsNullOrWhiteSpace(envBaseUrl) ? "http://127.0.0.1:58100" : envBaseUrl);
         BackendManager = new BackendProcessManager();
         Dialogs = new DialogService();
+        Notifications = new AppNotificationService();
         MainVm = new MainViewModel(this);
     }
 
@@ -248,7 +273,9 @@ public sealed class AppServices : IDisposable
             {
                 File.WriteAllText(logPath, string.Empty);
             }
-            var entry = $"[{DateTimeOffset.Now:yyyy-MM-dd HH:mm:ss zzz}] [{source}] {ex}\n\n";
+            // 崩溃日志附带稳定数字错误码，便于用户报障时直接对号入座。
+            var numericCode = OmniDownloader.WinUI.Core.Services.OmniErrorCatalog.ResolveCode(ex);
+            var entry = $"[{DateTimeOffset.Now:yyyy-MM-dd HH:mm:ss zzz}] [{source}] [E{numericCode}] {ex}\n\n";
             File.AppendAllText(logPath, entry);
         }
         catch

@@ -1,4 +1,4 @@
-﻿using System.Collections.ObjectModel;
+﻿﻿using System.Collections.ObjectModel;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Microsoft.UI;
@@ -50,6 +50,64 @@ public sealed class SessionPlatformOption
 }
 
 /// <summary>
+/// 设置页全平台 Cookie 状态列表单项（展示「平台 · 状态」与红/绿/橙/灰指示圆点，支持原地复用刷新）
+/// </summary>
+public sealed partial class PlatformCookieStatusItem : ObservableObject
+{
+    private string _platformDisplayName = string.Empty;
+    private string _statusText = string.Empty;
+    private string _displayLine = string.Empty;
+    private string _detailTooltip = string.Empty;
+    private Brush? _dotBrush;
+    private bool _isCookieDisabled;
+    private bool _hasCookie;
+
+    public string Key { get; init; } = string.Empty;
+
+    public bool IsCookieDisabled
+    {
+        get => _isCookieDisabled;
+        set => SetProperty(ref _isCookieDisabled, value);
+    }
+
+    public bool HasCookie
+    {
+        get => _hasCookie;
+        set => SetProperty(ref _hasCookie, value);
+    }
+
+    public string PlatformDisplayName
+    {
+        get => _platformDisplayName;
+        set => SetProperty(ref _platformDisplayName, value);
+    }
+
+    public string StatusText
+    {
+        get => _statusText;
+        set => SetProperty(ref _statusText, value);
+    }
+
+    public string DisplayLine
+    {
+        get => _displayLine;
+        set => SetProperty(ref _displayLine, value);
+    }
+
+    public string DetailTooltip
+    {
+        get => _detailTooltip;
+        set => SetProperty(ref _detailTooltip, value);
+    }
+
+    public Brush? DotBrush
+    {
+        get => _dotBrush;
+        set => SetProperty(ref _dotBrush, value);
+    }
+}
+
+/// <summary>
 /// 设置页面 ViewModel：管理外观、语言、自定义主题色、连接配置、下载存储、网络代理、中转站、12 平台 Cookie 会话、组件管理与平台目录
 /// </summary>
 public sealed partial class SettingsViewModel : ObservableObject
@@ -57,6 +115,7 @@ public sealed partial class SettingsViewModel : ObservableObject
     private readonly AppServices _services;
     private readonly MainViewModel _main;
     private bool _suppressThemeSync;
+    private bool _localProxyEditedFromOnboarding;
     private EngineDiagnostics? _lastDiagnostics;
 
     public static readonly IReadOnlyList<string> SupportedSessionPlatforms = new[]
@@ -68,13 +127,14 @@ public sealed partial class SettingsViewModel : ObservableObject
 
     public IReadOnlyList<string> SessionPlatforms => SupportedSessionPlatforms;
     public ObservableCollection<SessionPlatformOption> SessionPlatformOptions { get; } = new();
+    public ObservableCollection<PlatformCookieStatusItem> PlatformCookieStatuses { get; } = new();
+    public GifConversionViewModel GifVm { get; }
 
     private string _currentCategory = "root";
     private string _selectedLanguage;
     private string _selectedTheme;
     private bool _localThemeEdited;
     private string _selectedBackdropStyle;
-    private string _selectedMotionLevel = "full";
     private string _selectedAccentColor;
     private bool _usePureBlackDark;
     private bool _unifiedBackdropSurface;
@@ -87,6 +147,11 @@ public sealed partial class SettingsViewModel : ObservableObject
     private int _maxConcurrentTasks = 3;
     private bool _autoStartWithWindows;
     private string _proxyUrl = string.Empty;
+    private bool _isTestingProxy;
+    private string _proxyTestSummary = string.Empty;
+    private string _proxyTestDetails = string.Empty;
+    private CancellationTokenSource? _proxyTestCts;
+    private bool _notificationsEnabled = true;
     private string _selectedSessionPlatform = "YouTube";
     private bool _isSelectedPlatformCookieDisabled;
     private string _sessionStatusBadge = "未导入";
@@ -94,6 +159,10 @@ public sealed partial class SettingsViewModel : ObservableObject
     private string _browserLoginStatusText = "使用独立 Edge 窗口登录。Google 登录后请返回目标平台，再点击「保存会话并关闭」；已保存不等于账号已验证。";
     private bool _isBrowserLoginBusy;
     private CancellationTokenSource? _loginPollCts;
+    private bool _isRefreshingCookieStatuses;
+    private string _cookieStatusSummaryText = string.Empty;
+    private IReadOnlyList<SessionStatus> _lastSessionsSnapshot = Array.Empty<SessionStatus>();
+    private Brush? _cookieDotMissingBrush, _cookieDotImportedBrush, _cookieDotDisabledBrush, _cookieDotWarningBrush;
     private string _bilibiliCookieInput = string.Empty;
     private bool _hasBilibiliSession;
     private bool _isBilibiliLoggedIn;
@@ -113,6 +182,9 @@ public sealed partial class SettingsViewModel : ObservableObject
     private CancellationTokenSource? _appDownloadCts;
     private bool _autoCheckAppUpdates = true;
     private bool _autoUpdateEngine = true;
+    private string _primaryParser = "smart";
+    private string _engineUpdateChannel = "stable";
+    private DateTimeOffset _parserSettingsTouchedUtc;
     private string _engineUpdateStatusText = string.Empty;
     private bool _isUpdatingEngine;
     private bool _pendingEngineRestartWhenIdle;
@@ -161,6 +233,8 @@ public sealed partial class SettingsViewModel : ObservableObject
     public async Task EnsureAccountsDataLoadedAsync()
     {
         var now = Environment.TickCount64;
+        var routeEpoch = _main.RouteEpoch;
+        var targetCategory = CurrentCategory;
         if (_loadingAccounts ||
             (string.Equals(_lastAccountsLoadedPlatform, SelectedSessionPlatform, StringComparison.Ordinal) &&
              now - _lastAccountsLoadTickMs < 2500))
@@ -170,9 +244,12 @@ public sealed partial class SettingsViewModel : ObservableObject
         _loadingAccounts = true;
         try
         {
-            await Task.WhenAll(LoadSelectedSessionPolicyAsync(), LoadBilibiliAccountAsync());
-            _lastAccountsLoadedPlatform = SelectedSessionPlatform;
-            _lastAccountsLoadTickMs = Environment.TickCount64;
+            await Task.WhenAll(LoadSelectedSessionPolicyAsync(), LoadBilibiliAccountAsync(), LoadCustomCookiesAsync());
+            if (_main.IsRouteCurrent(routeEpoch, "settings") && string.Equals(CurrentCategory, targetCategory, StringComparison.Ordinal))
+            {
+                _lastAccountsLoadedPlatform = SelectedSessionPlatform;
+                _lastAccountsLoadTickMs = Environment.TickCount64;
+            }
         }
         finally
         {
@@ -188,7 +265,7 @@ public sealed partial class SettingsViewModel : ObservableObject
             if (SetProperty(ref _selectedLanguage, value) && !string.IsNullOrWhiteSpace(value))
             {
                 _services.LocalState.Current.Language = value;
-                _services.LocalState.Save();
+                _services.LocalState.SaveDeferred();
                 _services.Loc.SetLanguage(value);
                 _main.Notify("界面语言已切换", InfoBarSeverity.Informational);
             }
@@ -205,7 +282,7 @@ public sealed partial class SettingsViewModel : ObservableObject
                 if (!_suppressThemeSync) _localThemeEdited = true;
                 _services.LocalState.Current.Theme = value;
                 OnPropertyChanged(nameof(BackdropStyleDescription));
-                _services.LocalState.Save();
+                _services.LocalState.SaveDeferred();
                 _main.RaiseThemeChanged();
                 if (!_suppressThemeSync && _main.IsBackendConnected)
                 {
@@ -224,7 +301,7 @@ public sealed partial class SettingsViewModel : ObservableObject
             {
                 _services.LocalState.Current.UsePureBlackDarkMode = value;
                 OnPropertyChanged(nameof(BackdropStyleDescription));
-                _services.LocalState.Save();
+                _services.LocalState.SaveDeferred();
                 _main.RaiseThemeChanged();
             }
         }
@@ -239,7 +316,7 @@ public sealed partial class SettingsViewModel : ObservableObject
             {
                 _services.LocalState.Current.UnifiedBackdropSurface = value;
                 OnPropertyChanged(nameof(BackdropStyleDescription));
-                _services.LocalState.Save();
+                _services.LocalState.SaveDeferred();
                 _main.RaiseThemeChanged();
             }
         }
@@ -266,25 +343,10 @@ public sealed partial class SettingsViewModel : ObservableObject
         }
     }
 
-    public string SelectedMotionLevel
-    {
-        get => _selectedMotionLevel;
-        set
-        {
-            var norm = MotionProfile.SerializeQualityLevel(MotionProfile.NormalizeQualityLevel(value));
-            if (SetProperty(ref _selectedMotionLevel, norm))
-            {
-                _services.LocalState.Current.MotionLevel = norm;
-                _services.LocalState.SaveDeferred();
-                Helpers.Motion.SetUserQualityLevel(MotionProfile.NormalizeQualityLevel(norm));
-            }
-        }
-    }
+    public string BackdropStyleDescription => ResolveBackdropStyleDescription();
 
-    public string BackdropStyleDescription
+    private string ResolveBackdropStyleDescription()
     {
-        get
-        {
             if (SelectedBackdropStyle == "halftone")
             {
                 if(Helpers.GlassEnvironment.HighContrast || UsePureBlackDark && Helpers.NativeShellHelper.PreferredThemeDark())
@@ -297,16 +359,18 @@ public sealed partial class SettingsViewModel : ObservableObject
             }
             if (SelectedBackdropStyle is "aero" or "acrylic" && Helpers.GlassEnvironment.FallbackReason is not null)
                 return _services.Loc.T("透明玻璃不可用，当前已回退为纯色背景");
+            // 磨砂在检测到录屏工具时自动切换为磨砂（玻璃）原生玻璃通道防闪烁；录屏结束后自动恢复默认磨砂。
+            if (SelectedBackdropStyle == "acrylic" && Helpers.ScreenCaptureMonitor.IsCaptureProcessRunning && Helpers.GlassEnvironment.FallbackReason is null)
+                return _services.Loc.T("磨砂：检测到录屏工具，已自动切换为磨砂（玻璃）防闪烁");
             if (UnifiedBackdropSurface)
             {
-                return SelectedBackdropStyle == "aero"
-                    ? _services.Loc.T("玻璃（Aero）：背景融合已开启，已移除分隔线并将框架材质同步到整个窗口")
-                    : _services.Loc.T("背景融合已开启：已移除侧边栏、标题栏与工作区分隔线，并将框架材质同步到整个窗口");
+                if (SelectedBackdropStyle == "aero")
+                    return _services.Loc.T("玻璃（Aero）：背景融合已开启，已移除分隔线并将框架材质同步到整个窗口");
+                return _services.Loc.T("背景融合已开启：已移除侧边栏、标题栏与工作区分隔线，并将框架材质同步到整个窗口");
             }
             if (SelectedBackdropStyle == "aero")
                 return _services.Loc.T("玻璃（Aero）：双区域通透层级与原生系统模糊；不主动采集桌面内容");
-            return _services.Loc.T("支持原生默认、纯色、磨砂与玻璃，双区域材质随主题统一联动");
-        }
+            return _services.Loc.T("支持Windows原生高饱和、纯色、磨砂与玻璃；检测到录屏工具时，磨砂会自动切换为磨砂（玻璃）防闪烁");
     }
 
     public Visibility HalftoneCaptureVisibility => SelectedBackdropStyle == "halftone" ? Visibility.Visible : Visibility.Collapsed;
@@ -318,7 +382,7 @@ public sealed partial class SettingsViewModel : ObservableObject
         {
             if (value == HalftoneCaptureAuthorized) return;
             _services.LocalState.Current.HalftoneCaptureAuthorized = value;
-            _services.LocalState.Save();
+            _services.LocalState.SaveDeferred(0);
             OnPropertyChanged();
             Helpers.GlassScene.RefreshCapturePermission();
             OnPropertyChanged(nameof(BackdropStyleDescription));
@@ -334,7 +398,7 @@ public sealed partial class SettingsViewModel : ObservableObject
             if (SetProperty(ref _selectedAccentColor, norm))
             {
                 _services.LocalState.Current.AccentColor = norm;
-                _services.LocalState.Save();
+                _services.LocalState.SaveDeferred();
                 RefreshAccentProperties();
                 _main.RaiseThemeChanged();
                 if (!_suppressThemeSync && _main.IsBackendConnected)
@@ -362,32 +426,12 @@ public sealed partial class SettingsViewModel : ObservableObject
         }
     }
 
-    public SolidColorBrush ActiveAccentPreviewBrush
-    {
-        get
-        {
-            if (IsCustomAccentActive && ThemeAccentHelper.TryParseHexRgb(SelectedAccentColor, out var rgb))
-            {
-                return new SolidColorBrush(Color.FromArgb(255, rgb.R, rgb.G, rgb.B));
-            }
-            if (Application.Current?.Resources is not null &&
-                Application.Current.Resources.TryGetValue("SystemAccentColor", out var sysObj) &&
-                sysObj is Color sysCol)
-            {
-                return new SolidColorBrush(sysCol);
-            }
-            return new SolidColorBrush(Color.FromArgb(255, 0, 120, 212));
-        }
-    }
+    public SolidColorBrush ActiveAccentPreviewBrush => new(GetPickerInitialColor());
 
-    public Color GetPickerInitialColor()
-    {
-        if (ThemeAccentHelper.TryParseHexRgb(SelectedAccentColor, out var rgb))
-        {
-            return Color.FromArgb(255, rgb.R, rgb.G, rgb.B);
-        }
-        return Color.FromArgb(255, 59, 91, 219);
-    }
+    public Color GetPickerInitialColor() =>
+        ThemeAccentHelper.TryParseHexRgb(SelectedAccentColor, out var rgb)
+            ? Color.FromArgb(255, rgb.R, rgb.G, rgb.B)
+            : NativeShellHelper.GetSystemAccentColor();
 
     [RelayCommand]
     private void SelectAccentPreset(string? key) => SelectedAccentColor = key ?? ThemeAccentHelper.SystemKey;
@@ -461,7 +505,7 @@ public sealed partial class SettingsViewModel : ObservableObject
             {
                 OnPropertyChanged(nameof(UseCustomMediaDirs));
                 _services.LocalState.Current.FollowDefaultDownloadDir = value;
-                _services.LocalState.Save();
+                _services.LocalState.SaveDeferred();
                 _main.MiniVm.NotifyDownloadPathChanged();
                 if (!_suppressThemeSync && _main.IsBackendConnected)
                 {
@@ -513,7 +557,7 @@ public sealed partial class SettingsViewModel : ObservableObject
             if (SetProperty(ref _showRecentTasksOnHome, value))
             {
                 _services.LocalState.Current.ShowRecentTasksOnHome = value;
-                _services.LocalState.Save();
+                _services.LocalState.SaveDeferred();
                 _main.HomeVm.RefreshRecentTasksVisibility();
                 if (!_suppressThemeSync && _main.IsBackendConnected)
                 {
@@ -544,7 +588,7 @@ public sealed partial class SettingsViewModel : ObservableObject
                 st.AlwaysRememberCloseBehavior = false;
                 st.SavedCloseBehavior = string.Empty;
             }
-            _services.LocalState.Save();
+            _services.LocalState.SaveDeferred(0);
             OnPropertyChanged(nameof(CloseBehaviorMode));
         }
     }
@@ -555,6 +599,21 @@ public sealed partial class SettingsViewModel : ObservableObject
     {
         get => _proxyUrl;
         set { if (SetProperty(ref _proxyUrl, value)) OnPropertyChanged(nameof(HasProxy)); }
+    }
+
+    /// <summary>记录首次引导中用户选择代理，并在后端稍后就绪时保留该显式偏好。</summary>
+    public void ApplyOnboardingProxy(string? proxyUrl)
+    {
+        ProxyUrl = (proxyUrl ?? string.Empty).Trim();
+        _localProxyEditedFromOnboarding = true;
+    }
+
+    internal void CompleteOnboardingProxySync(string syncedProxyUrl)
+    {
+        if (string.Equals((ProxyUrl ?? string.Empty).Trim(), (syncedProxyUrl ?? string.Empty).Trim(), StringComparison.Ordinal))
+        {
+            _localProxyEditedFromOnboarding = false;
+        }
     }
     public string SelectedSessionPlatform
     {
@@ -573,6 +632,8 @@ public sealed partial class SettingsViewModel : ObservableObject
     public string SessionPolicySummary { get => _sessionPolicySummary; set => SetProperty(ref _sessionPolicySummary, value); }
     public string BrowserLoginStatusText { get => _browserLoginStatusText; set => SetProperty(ref _browserLoginStatusText, value); }
     public bool IsBrowserLoginBusy { get => _isBrowserLoginBusy; set => SetProperty(ref _isBrowserLoginBusy, value); }
+    public bool IsRefreshingCookieStatuses { get => _isRefreshingCookieStatuses; set => SetProperty(ref _isRefreshingCookieStatuses, value); }
+    public string CookieStatusSummaryText { get => _cookieStatusSummaryText; set => SetProperty(ref _cookieStatusSummaryText, value); }
     public string BilibiliCookieInput { get => _bilibiliCookieInput; set => SetProperty(ref _bilibiliCookieInput, value); }
     public bool HasBilibiliSession { get => _hasBilibiliSession; set => SetProperty(ref _hasBilibiliSession, value); }
     public bool IsBilibiliLoggedIn { get => _isBilibiliLoggedIn; set => SetProperty(ref _isBilibiliLoggedIn, value); }
@@ -598,7 +659,7 @@ public sealed partial class SettingsViewModel : ObservableObject
             if (SetProperty(ref _gpuAccelerationEnabled, value))
             {
                 _services.LocalState.Current.GpuAccelerationEnabled = value;
-                _services.LocalState.Save();
+                _services.LocalState.SaveDeferred();
                 if (!_suppressThemeSync)
                 {
                     ApplyGpuStatusTexts(_lastGpuStatus);
@@ -620,7 +681,7 @@ public sealed partial class SettingsViewModel : ObservableObject
             if (SetProperty(ref _gpuPreferredVendor, normalized))
             {
                 _services.LocalState.Current.GpuPreferredVendor = normalized;
-                _services.LocalState.Save();
+                _services.LocalState.SaveDeferred();
                 if (!_suppressThemeSync && _main.IsBackendConnected)
                 {
                     _ = SaveGpuSettingsAsync();
@@ -669,8 +730,123 @@ public sealed partial class SettingsViewModel : ObservableObject
             if (SetProperty(ref _autoCheckAppUpdates, value))
             {
                 _services.LocalState.Current.AutoCheckAppUpdates = value;
-                _services.LocalState.Save();
+                _services.LocalState.SaveDeferred();
             }
+        }
+    }
+
+    public string PrimaryParser
+    {
+        get => _primaryParser;
+        set
+        {
+            var normalized = NormalizeParserMode(value);
+            if (!SetProperty(ref _primaryParser, normalized)) return;
+            _parserSettingsTouchedUtc = DateTimeOffset.UtcNow;
+            OnPropertyChanged(nameof(PrimaryParserDescription));
+            ApplyParserRoleBadges();
+            _ = PersistParserModeAsync(normalized);
+        }
+    }
+
+    public string PrimaryParserDescription => _primaryParser switch
+    {
+        "native" => _services.Loc.T("支持的平台优先使用内置原生解析器，失败时回退至 yt-dlp"),
+        "ytdlp" => _services.Loc.T("优先使用 yt-dlp 解析，不支持或失败时回退至内置原生解析器"),
+        _ => _services.Loc.T("国内与图文平台优先原生解析，海外视频站优先 yt-dlp，异常时自动互相兜底")
+    };
+
+    public string EngineUpdateChannel
+    {
+        get => _engineUpdateChannel;
+        set
+        {
+            var normalized = NormalizeUpdateChannel(value);
+            if (!SetProperty(ref _engineUpdateChannel, normalized)) return;
+            _parserSettingsTouchedUtc = DateTimeOffset.UtcNow;
+            OnPropertyChanged(nameof(EngineUpdateChannelLabel));
+            _ = PersistUpdateChannelAsync(normalized);
+        }
+    }
+
+    public string EngineUpdateChannelLabel =>
+        string.Equals(_engineUpdateChannel, "nightly", StringComparison.OrdinalIgnoreCase)
+            ? _services.Loc.T("每日构建 (Nightly)")
+            : _services.Loc.T("稳定版 (Stable)");
+
+    private static string NormalizeParserMode(string? value) => (value ?? string.Empty).Trim().ToLowerInvariant() switch
+    {
+        "native" => "native",
+        "ytdlp" => "ytdlp",
+        _ => "smart"
+    };
+
+    private static string NormalizeUpdateChannel(string? value) =>
+        string.Equals((value ?? string.Empty).Trim(), "nightly", StringComparison.OrdinalIgnoreCase) ? "nightly" : "stable";
+
+    private async Task PersistParserModeAsync(string mode)
+    {
+        try
+        {
+            await _services.ApiClient.UpdateSettingsAsync(new UpdateSettingsRequest { PrimaryParser = mode });
+        }
+        catch (Exception ex)
+        {
+            _main.Notify("主要解析器切换失败：%s", InfoBarSeverity.Error, ex.Message);
+        }
+    }
+
+    private async Task PersistUpdateChannelAsync(string channel)
+    {
+        try
+        {
+            await _services.ApiClient.UpdateSettingsAsync(new UpdateSettingsRequest { EngineUpdateChannel = channel });
+            var label = string.Equals(channel, "nightly", StringComparison.OrdinalIgnoreCase)
+                ? _services.Loc.T("每日构建 (Nightly)")
+                : _services.Loc.T("稳定版 (Stable)");
+            EngineUpdateStatusText = _services.Loc.T("引擎更新通道已切换为 %s，可点击「更新下载引擎」立即拉取", label);
+        }
+        catch (Exception ex)
+        {
+            _main.Notify("引擎更新通道切换失败：%s", InfoBarSeverity.Error, ex.Message);
+        }
+    }
+
+    private void ApplyParserRoleBadges()
+    {
+        var ytdlpRole = _primaryParser switch
+        {
+            "native" => _services.Loc.T("备用"),
+            "ytdlp" => _services.Loc.T("主解析"),
+            _ => _services.Loc.T("智能分治")
+        };
+        foreach (var item in ManagedComponents)
+        {
+            var role = string.Equals(item.Id, "yt-dlp", StringComparison.OrdinalIgnoreCase) ? ytdlpRole : string.Empty;
+            if (!string.Equals(item.RoleBadge, role, StringComparison.Ordinal))
+            {
+                item.RoleBadge = role;
+            }
+        }
+    }
+
+    private void ApplyParserSettings(string? parserMode, string? channel)
+    {
+        // 后端设置快照可能早于用户刚做出的本地选择：5 秒内不覆盖，避免界面被旧值回滚
+        if (DateTimeOffset.UtcNow - _parserSettingsTouchedUtc < TimeSpan.FromSeconds(5)) return;
+        var normalizedMode = NormalizeParserMode(parserMode);
+        if (!string.Equals(_primaryParser, normalizedMode, StringComparison.Ordinal))
+        {
+            _primaryParser = normalizedMode;
+            OnPropertyChanged(nameof(PrimaryParser));
+            OnPropertyChanged(nameof(PrimaryParserDescription));
+        }
+        var normalizedChannel = NormalizeUpdateChannel(channel);
+        if (!string.Equals(_engineUpdateChannel, normalizedChannel, StringComparison.Ordinal))
+        {
+            _engineUpdateChannel = normalizedChannel;
+            OnPropertyChanged(nameof(EngineUpdateChannel));
+            OnPropertyChanged(nameof(EngineUpdateChannelLabel));
         }
     }
 
@@ -682,13 +858,62 @@ public sealed partial class SettingsViewModel : ObservableObject
             if (SetProperty(ref _autoUpdateEngine, value))
             {
                 _services.LocalState.Current.AutoUpdateEngine = value;
-                _services.LocalState.Save();
+                _services.LocalState.SaveDeferred();
             }
         }
     }
 
     public bool IsRootPage => CurrentCategory == "root";
     public bool HasProxy => !string.IsNullOrWhiteSpace(ProxyUrl);
+    public bool NotificationsEnabled
+    {
+        get => _notificationsEnabled;
+        set
+        {
+            if (SetProperty(ref _notificationsEnabled, value))
+            {
+                _services.LocalState.Current.NotificationsEnabled = value;
+                _services.LocalState.SaveDeferred();
+                _ = PersistNotificationsAsync(value);
+            }
+        }
+    }
+    public bool IsTestingProxy
+    {
+        get => _isTestingProxy;
+        private set
+        {
+            if (SetProperty(ref _isTestingProxy, value))
+            {
+                OnPropertyChanged(nameof(ProxyTestButtonText));
+            }
+        }
+    }
+    public string ProxyTestSummary
+    {
+        get => _proxyTestSummary;
+        private set
+        {
+            if (SetProperty(ref _proxyTestSummary, value))
+            {
+                OnPropertyChanged(nameof(HasProxyTestResult));
+            }
+        }
+    }
+    public string ProxyTestDetails
+    {
+        get => _proxyTestDetails;
+        private set
+        {
+            if (SetProperty(ref _proxyTestDetails, value))
+            {
+                OnPropertyChanged(nameof(HasProxyTestDetails));
+            }
+        }
+    }
+    public bool HasProxyTestResult => !string.IsNullOrWhiteSpace(ProxyTestSummary);
+    public bool HasProxyTestDetails => !string.IsNullOrWhiteSpace(ProxyTestDetails);
+    public string ProxyTestButtonText => IsTestingProxy ? _services.Loc.T("取消测试") : _services.Loc.T("测试当前代理");
     public bool HasRelaySites => RelaySites.Count > 0;
     public bool HasUpdateUrl => !string.IsNullOrWhiteSpace(UpdateDownloadUrl);
     public string RelaySectionTitle => _services.Loc.T("第三方中转网站 (%d)", RelaySites.Count);
@@ -706,6 +931,9 @@ public sealed partial class SettingsViewModel : ObservableObject
         Helpers.GlassEnvironment.Changed += () => OnPropertyChanged(nameof(BackdropStyleDescription));
         Helpers.GlassScene.SupportChanged += () => OnPropertyChanged(nameof(BackdropStyleDescription));
         _main = main;
+        GifVm = new GifConversionViewModel(services, main);
+        // 录屏工具启停：刷新材料说明（磨砂自动切换/恢复磨砂（玻璃）提示）
+        Helpers.ScreenCaptureMonitor.StateChanged += () => _main?.RunOnUi(() => OnPropertyChanged(nameof(BackdropStyleDescription)));
         _selectedLanguage = services.LocalState.Current.Language;
         _selectedTheme = services.LocalState.Current.Theme;
 #if PERFORMANCE_PROBE
@@ -714,10 +942,10 @@ public sealed partial class SettingsViewModel : ObservableObject
         _selectedBackdropStyle = BackdropStyleLogic.NormalizeVisibleStyle(services.LocalState.Current.BackdropStyle);
 #endif
         _selectedAccentColor = ThemeAccentHelper.NormalizeSetting(services.LocalState.Current.AccentColor);
-        _selectedMotionLevel = MotionProfile.SerializeQualityLevel(MotionProfile.NormalizeQualityLevel(services.LocalState.Current.MotionLevel));
         _usePureBlackDark = services.LocalState.Current.UsePureBlackDarkMode;
         _unifiedBackdropSurface = services.LocalState.Current.UnifiedBackdropSurface;
         _showRecentTasksOnHome = services.LocalState.Current.ShowRecentTasksOnHome;
+        _notificationsEnabled = services.LocalState.Current.NotificationsEnabled;
         _followDefaultDownloadDir = services.LocalState.Current.FollowDefaultDownloadDir;
         _videoDownloadDir = services.LocalState.Current.VideoDownloadDir;
         _imageDownloadDir = services.LocalState.Current.ImageDownloadDir;
@@ -735,6 +963,7 @@ public sealed partial class SettingsViewModel : ObservableObject
         ApplyGpuStatusTexts(null);
         RebuildAccentPresets();
         RebuildSessionPlatformOptions();
+        ApplyAllPlatformCookieStatuses(Array.Empty<SessionStatus>());
         RebuildManagedComponents(direct: true);
 
         _services.Loc.LanguageChanged += (_, _) =>
@@ -742,6 +971,7 @@ public sealed partial class SettingsViewModel : ObservableObject
             OnPropertyChanged(nameof(RelaySectionTitle));
             OnPropertyChanged(nameof(BackdropStyleDescription));
             RebuildSessionPlatformOptions();
+            ApplyAllPlatformCookieStatuses(_lastSessionsSnapshot);
             RefreshAccentProperties(forceRebuildPresets: true);
             RebuildManagedComponents();
             if (!_isBrowserLoginBusy)
@@ -848,7 +1078,8 @@ public sealed partial class SettingsViewModel : ObservableObject
         OnPropertyChanged(nameof(HasEngineOverride));
         if (!string.IsNullOrWhiteSpace(d.EngineOverrideVersion) && string.IsNullOrWhiteSpace(EngineUpdateStatusText))
         {
-            EngineUpdateStatusText = _services.Loc.T("已加载独立更新引擎：yt-dlp %s", d.EngineOverrideVersion);
+            var channelLabel = string.Equals(EngineUpdateChannel, "nightly", StringComparison.OrdinalIgnoreCase) ? "Nightly" : "Stable";
+            EngineUpdateStatusText = _services.Loc.T("已加载独立更新引擎：yt-dlp %s (%s)", d.EngineOverrideVersion, channelLabel);
         }
         else if (!string.IsNullOrWhiteSpace(d.StagedEngineVersion))
         {
@@ -860,6 +1091,7 @@ public sealed partial class SettingsViewModel : ObservableObject
     public void Shutdown()
     {
         StopLoginStatusPolling();
+        GifVm.Shutdown();
         try
         {
             _appDownloadCts?.Cancel();
@@ -934,8 +1166,26 @@ public sealed partial class SettingsViewModel : ObservableObject
                         }
                     }
                     MaxConcurrentTasks = Math.Clamp(s.MaxConcurrentTasks, 1, 10);
+                    ApplyParserSettings(s.PrimaryParser, s.EngineUpdateChannel);
                     AutoStartWithWindows = NativeShellHelper.IsDesktopAutostartEnabled();
-                    ProxyUrl = s.ProxyUrl;
+                    if (_localProxyEditedFromOnboarding)
+                    {
+                        var chosenProxy = (ProxyUrl ?? string.Empty).Trim();
+                        if (!string.Equals(chosenProxy, (s.ProxyUrl ?? string.Empty).Trim(), StringComparison.Ordinal))
+                        {
+                            _ = SyncPendingOnboardingProxyAsync(chosenProxy);
+                        }
+                    }
+                    else
+                    {
+                        ProxyUrl = s.ProxyUrl;
+                    }
+                    local.NotificationsEnabled = s.NotificationsEnabled;
+                    if (_notificationsEnabled != s.NotificationsEnabled)
+                    {
+                        _notificationsEnabled = s.NotificationsEnabled;
+                        OnPropertyChanged(nameof(NotificationsEnabled));
+                    }
                     HasBilibiliSession = s.HasBilibiliSession;
                     if (!local.HasCompletedOnboarding)
                     {
@@ -969,11 +1219,204 @@ public sealed partial class SettingsViewModel : ObservableObject
         }
     }
 
+    // ==================== 自定义 Cookie ====================
+
+    public ObservableCollection<CustomCookieCardVm> CustomCookies { get; } = new();
+
+    public bool HasCustomCookies => CustomCookies.Count > 0;
+
+    public Visibility CustomCookieEmptyVisibility => CustomCookies.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+
+    public string CustomCookieSummary
+    {
+        get
+        {
+            if (CustomCookies.Count == 0) return _services.Loc.T("尚未添加");
+            // 在线验活结论优先：接口判定失效的条目不再计入有效，避免「有效 1 · 失效 1」自相矛盾。
+            static bool OnlineFailed(CustomCookieItem item) =>
+                string.Equals(item.OnlineStatus, "ONLINE_EXPIRED", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(item.OnlineStatus, "CHALLENGE_REQUIRED", StringComparison.OrdinalIgnoreCase);
+            var valid = CustomCookies.Count(c => c.Item.Enabled
+                                                 && !OnlineFailed(c.Item)
+                                                 && string.Equals(c.Item.ValidityStatus, "VALID", StringComparison.OrdinalIgnoreCase));
+            var expired = CustomCookies.Count(c => string.Equals(c.Item.ValidityStatus, "EXPIRED", StringComparison.OrdinalIgnoreCase)
+                                                   || string.Equals(c.Item.OnlineStatus, "ONLINE_EXPIRED", StringComparison.OrdinalIgnoreCase));
+            var parts = new List<string> { _services.Loc.T("共 %d 条", CustomCookies.Count), _services.Loc.T("有效 %d", valid) };
+            if (expired > 0) parts.Add(_services.Loc.T("失效 %d", expired));
+            return string.Join(" · ", parts);
+        }
+    }
+
+    public event EventHandler? CustomCookieDialogRequested;
+
+    [RelayCommand]
+    private void AddCustomCookie() => CustomCookieDialogRequested?.Invoke(this, EventArgs.Empty);
+
+    public async Task LoadCustomCookiesAsync()
+    {
+        try
+        {
+            var list = await _services.ApiClient.GetCustomCookiesAsync().ConfigureAwait(false);
+            _main.RunOnUi(() =>
+            {
+                CustomCookies.Clear();
+                foreach (var item in list)
+                {
+                    CustomCookies.Add(new CustomCookieCardVm(item));
+                }
+                NotifyCustomCookieSummary();
+            });
+        }
+        catch
+        {
+            // 后端未连接或旧版本服务不支持自定义 Cookie 时保持空白，不打断设置页。
+        }
+    }
+
+    public void UpsertCustomCookie(CustomCookieItem item)
+    {
+        var existing = CustomCookies.FirstOrDefault(c => string.Equals(c.Id, item.Id, StringComparison.OrdinalIgnoreCase));
+        if (existing is null) CustomCookies.Add(new CustomCookieCardVm(item));
+        else existing.Update(item);
+        NotifyCustomCookieSummary();
+    }
+
+    public async Task DeleteCustomCookieAsync(CustomCookieCardVm? vm)
+    {
+        if (vm is null) return;
+        try
+        {
+            await _services.ApiClient.DeleteCustomCookieAsync(vm.Id).ConfigureAwait(false);
+            _main.RunOnUi(() =>
+            {
+                CustomCookies.Remove(vm);
+                NotifyCustomCookieSummary();
+                _main.Notify("已删除自定义 Cookie", InfoBarSeverity.Success);
+            });
+        }
+        catch (Exception ex)
+        {
+            var text = OmniErrorCatalog.Format(OmniErrorCatalog.ResolveCode(ex, null, OmniErrorCode.CookieFormatInvalid), ex.Message);
+            _main.RunOnUi(() => _main.Notify(text, InfoBarSeverity.Error));
+        }
+    }
+
+    public async Task SetCustomCookieEnabledAsync(CustomCookieCardVm? vm, bool enabled)
+    {
+        if (vm is null) return;
+        try
+        {
+            var resp = await _services.ApiClient
+                .UpdateCustomCookieAsync(vm.Id, new CustomCookiePatchRequest { Enabled = enabled })
+                .ConfigureAwait(false);
+            if (resp.Cookie is not null)
+            {
+                _main.RunOnUi(() => { vm.Update(resp.Cookie); NotifyCustomCookieSummary(); });
+            }
+        }
+        catch (Exception ex)
+        {
+            var text = OmniErrorCatalog.Format(OmniErrorCatalog.ResolveCode(ex, null, OmniErrorCode.CookieFormatInvalid), ex.Message);
+            _main.RunOnUi(() =>
+            {
+                vm.NotifyStatus();
+                _main.Notify(text, InfoBarSeverity.Error);
+            });
+        }
+    }
+
+    public async Task VerifyCustomCookieAsync(CustomCookieCardVm? vm)
+    {
+        if (vm is null || vm.IsVerifying) return;
+        _main.RunOnUi(() => vm.IsVerifying = true);
+        try
+        {
+            var resp = await _services.ApiClient.VerifyCustomCookieAsync(vm.Id).ConfigureAwait(false);
+            _main.RunOnUi(() =>
+            {
+                var updated = new CustomCookieItem
+                {
+                    Id = vm.Item.Id,
+                    Name = vm.Item.Name,
+                    Url = vm.Item.Url,
+                    Domains = vm.Item.Domains,
+                    DetectedPlatforms = vm.Item.DetectedPlatforms,
+                    Enabled = vm.Item.Enabled,
+                    CookieCount = vm.Item.CookieCount,
+                    ValidCookieCount = vm.Item.ValidCookieCount,
+                    ExpiredCookieCount = vm.Item.ExpiredCookieCount,
+                    EarliestExpiry = vm.Item.EarliestExpiry,
+                    HasAuthKeys = vm.Item.HasAuthKeys,
+                    ValidityStatus = vm.Item.ValidityStatus,
+                    ValidityDetail = vm.Item.ValidityDetail,
+                    OnlineStatus = resp.Ok ? resp.OnlineStatus : "NETWORK_ERROR",
+                    OnlineDetail = resp.Detail,
+                    CheckedAt = resp.CheckedAt,
+                    UpdatedAt = vm.Item.UpdatedAt
+                };
+                vm.Update(updated);
+                NotifyCustomCookieSummary();
+                if (resp.Ok)
+                {
+                    var severity = (resp.OnlineStatus ?? string.Empty).ToUpperInvariant() switch
+                    {
+                        "ONLINE_VALID" => InfoBarSeverity.Success,
+                        "ONLINE_EXPIRED" => InfoBarSeverity.Error,
+                        "CHALLENGE_REQUIRED" => InfoBarSeverity.Warning,
+                        _ => InfoBarSeverity.Warning
+                    };
+                    var detailText = string.IsNullOrWhiteSpace(resp.Detail) ? resp.OnlineStatus : resp.Detail;
+                    _main.Notify(_services.Loc.T("在线检测完成：%s", detailText ?? string.Empty), severity);
+                }
+                else
+                {
+                    var code = resp.NumericCode != 0
+                        ? resp.NumericCode
+                        : OmniErrorCatalog.ResolveCode(null, resp.ErrorCode, OmniErrorCode.CookieVerifyNetworkFailed);
+                    _main.Notify(OmniErrorCatalog.Format(code, string.IsNullOrWhiteSpace(resp.Detail) ? resp.Error : resp.Detail), InfoBarSeverity.Error);
+                }
+            });
+        }
+        catch (OmniApiException ex)
+        {
+            // 5014/5015/5016 以非 2xx 返回，但后端已写入判定结果：刷新列表以展示真实徽章。
+            var code = OmniErrorCatalog.ResolveCode(ex, ex.ErrorCode, OmniErrorCode.CookieVerifyNetworkFailed);
+            await LoadCustomCookiesAsync().ConfigureAwait(false);
+            _main.RunOnUi(() => _main.Notify(OmniErrorCatalog.Format(code, ex.Message), InfoBarSeverity.Error));
+        }
+        catch (Exception ex)
+        {
+            var code = OmniErrorCatalog.ResolveCode(ex, null, OmniErrorCode.CookieVerifyNetworkFailed);
+            _main.RunOnUi(() => _main.Notify(OmniErrorCatalog.Format(code, ex.Message), InfoBarSeverity.Error));
+        }
+        finally
+        {
+            _main.RunOnUi(() => vm.IsVerifying = false);
+        }
+    }
+
+    [RelayCommand]
+    private async Task VerifyAllCustomCookiesAsync()
+    {
+        foreach (var vm in CustomCookies.Where(c => c.Enabled).ToList())
+        {
+            await VerifyCustomCookieAsync(vm).ConfigureAwait(false);
+        }
+    }
+
+    private void NotifyCustomCookieSummary()
+    {
+        OnPropertyChanged(nameof(CustomCookieSummary));
+        OnPropertyChanged(nameof(HasCustomCookies));
+        OnPropertyChanged(nameof(CustomCookieEmptyVisibility));
+    }
+
     public async Task LoadAllAsync()
     {
         await LoadInitialAsync().ConfigureAwait(false);
         await LoadSelectedSessionPolicyAsync().ConfigureAwait(false);
         await LoadBilibiliAccountAsync().ConfigureAwait(false);
+        await LoadCustomCookiesAsync().ConfigureAwait(false);
         await CheckEngineDiagnosticsAsync().ConfigureAwait(false);
     }
 
@@ -1059,7 +1502,7 @@ public sealed partial class SettingsViewModel : ObservableObject
         st.VideoDownloadDir = VideoDownloadDir.Trim();
         st.ImageDownloadDir = ImageDownloadDir.Trim();
         st.AudioDownloadDir = AudioDownloadDir.Trim();
-        _services.LocalState.Save();
+        _services.LocalState.SaveDeferred(0);
 
         try
         {
@@ -1086,6 +1529,18 @@ public sealed partial class SettingsViewModel : ObservableObject
             ShowRecentTasksOnHome = _services.LocalState.Current.ShowRecentTasksOnHome
         });
 
+    private async Task SyncPendingOnboardingProxyAsync(string proxyUrl)
+    {
+        try
+        {
+            await _services.ApiClient.UpdateSettingsAsync(new UpdateSettingsRequest { ProxyUrl = proxyUrl }).ConfigureAwait(false);
+            _main.RunOnUi(() => CompleteOnboardingProxySync(proxyUrl));
+        }
+        catch
+        {
+        }
+    }
+
     [RelayCommand]
     private void OpenOnboarding() => _main.RequestOnboarding();
 
@@ -1096,7 +1551,6 @@ public sealed partial class SettingsViewModel : ObservableObject
         {
             SelectedLanguage = _services.LocalState.Current.Language;
             SelectedTheme = _services.LocalState.Current.Theme;
-            SelectedMotionLevel = _services.LocalState.Current.MotionLevel;
             SelectedAccentColor = _services.LocalState.Current.AccentColor;
             UsePureBlackDark = _services.LocalState.Current.UsePureBlackDarkMode;
             UnifiedBackdropSurface = _services.LocalState.Current.UnifiedBackdropSurface;
@@ -1136,8 +1590,26 @@ public sealed partial class SettingsViewModel : ObservableObject
     {
         try
         {
-            await _services.ApiClient.UpdateSettingsAsync(new UpdateSettingsRequest { MaxConcurrentTasks = value });
-            _main.Notify("并发数已更新", InfoBarSeverity.Informational);
+            var res = await _services.ApiClient.UpdateSettingsAsync(new UpdateSettingsRequest { MaxConcurrentTasks = value });
+            if (res.TryGetProperty("concurrency", out var conc) &&
+                conc.TryGetProperty("appliedImmediately", out var appliedProp) &&
+                appliedProp.ValueKind == System.Text.Json.JsonValueKind.True)
+            {
+                var limit = conc.TryGetProperty("limit", out var lProp) && lProp.TryGetInt32(out var lVal) ? lVal : value;
+                var inFlight = conc.TryGetProperty("activeRunningCount", out var rProp) && rProp.TryGetInt32(out var rVal) ? rVal : 0;
+                if (inFlight > limit)
+                {
+                    _main.Notify("最大并发数已调为 %d（当前 %d 个运行中任务完成后将按新上限调度）", InfoBarSeverity.Informational, limit, inFlight);
+                }
+                else
+                {
+                    _main.Notify("最大并发数已在线生效（当前上限：%d）", InfoBarSeverity.Success, limit);
+                }
+            }
+            else
+            {
+                _main.Notify("并发数已保存为 %d，将在下次启动核心服务后生效", InfoBarSeverity.Warning, value);
+            }
         }
         catch (Exception ex)
         {
@@ -1163,6 +1635,72 @@ public sealed partial class SettingsViewModel : ObservableObject
             _main.Notify(ex.Message, InfoBarSeverity.Error);
         }
         return Task.CompletedTask;
+    }
+
+    private async Task PersistNotificationsAsync(bool enabled)
+    {
+        if (!_main.IsBackendConnected) return;
+        try
+        {
+            await _services.ApiClient.UpdateSettingsAsync(new UpdateSettingsRequest { NotificationsEnabled = enabled });
+        }
+        catch (Exception ex)
+        {
+            _main.RunOnUi(() => _main.Notify("通知设置同步失败：%s", InfoBarSeverity.Error, ex.Message));
+        }
+    }
+
+    [RelayCommand]
+    private async Task TestProxyAsync()
+    {
+        if (IsTestingProxy)
+        {
+            try { _proxyTestCts?.Cancel(); } catch { }
+            return;
+        }
+        var cts = new CancellationTokenSource();
+        _proxyTestCts?.Dispose();
+        _proxyTestCts = cts;
+        IsTestingProxy = true;
+        ProxyTestSummary = _services.Loc.T("正在测试代理…");
+        ProxyTestDetails = string.Empty;
+        try
+        {
+            var resp = await _services.ApiClient.TestProxyAsync(ProxyUrl.Trim(), cts.Token);
+            if (!ReferenceEquals(_proxyTestCts, cts)) return;
+            var target = resp.Direct ? _services.Loc.T("直连网络") : resp.Proxy;
+            var status = resp.AllReachable ? _services.Loc.T("全部可达") : _services.Loc.T("部分站点不可达");
+            ProxyTestSummary = _services.Loc.T("%s · 总计 %d ms · %s", target, resp.ElapsedMs, status);
+            ProxyTestDetails = string.Join(Environment.NewLine, resp.Results.Select(r =>
+                $"{r.Name}: {(r.Reachable ? _services.Loc.T("连接成功") : _services.Loc.TranslateBackendText(r.Message))} · {r.ElapsedMs} ms"));
+            _main.Notify(ProxyTestSummary, resp.AllReachable ? InfoBarSeverity.Success : InfoBarSeverity.Warning);
+        }
+        catch (OperationCanceledException)
+        {
+            if (ReferenceEquals(_proxyTestCts, cts))
+            {
+                ProxyTestSummary = _services.Loc.T("已取消代理测试");
+                ProxyTestDetails = string.Empty;
+            }
+        }
+        catch (Exception ex)
+        {
+            if (ReferenceEquals(_proxyTestCts, cts))
+            {
+                ProxyTestSummary = _services.Loc.T("代理测试失败");
+                ProxyTestDetails = _services.Loc.TranslateBackendText(ex.Message);
+                _main.Notify(OmniErrorCatalog.Format(OmniErrorCatalog.ResolveCode(ex, null, OmniErrorCode.Unclassified), ex.Message), InfoBarSeverity.Error);
+            }
+        }
+        finally
+        {
+            if (ReferenceEquals(_proxyTestCts, cts))
+            {
+                _proxyTestCts = null;
+                IsTestingProxy = false;
+            }
+            cts.Dispose();
+        }
     }
 
     [RelayCommand]
@@ -1226,11 +1764,17 @@ public sealed partial class SettingsViewModel : ObservableObject
     private async Task OpenBrowserLoginAsync()
     {
         if (string.IsNullOrWhiteSpace(SelectedSessionPlatform)) return;
+        if (OmniDownloader.WinUI.Controls.WorkspaceLoginPanel.Supports(SelectedSessionPlatform))
+        {
+            var panel = new OmniDownloader.WinUI.Controls.WorkspaceLoginPanel(SelectedSessionPlatform);
+            if (!_services.ShowWorkspace(panel)) panel.Dispose();
+            return;
+        }
         if (IsBrowserLoginBusy) return;
         IsBrowserLoginBusy = true;
         try
         {
-            var status = await _services.ApiClient.OpenBrowserLoginAsync(SelectedSessionPlatform);
+            var status = await _services.ApiClient.OpenBrowserLoginAsync(SelectedSessionPlatform, ownerBounds: _services.MainWindowBounds);
             UpdateBrowserLoginStatusText(status);
             if (status.Phase == "ERROR")
             {
@@ -1255,7 +1799,7 @@ public sealed partial class SettingsViewModel : ObservableObject
         }
         catch (Exception ex)
         {
-            BrowserLoginStatusText = ex.Message;
+            BrowserLoginStatusText = _services.Loc.TranslateBackendText(ex.Message);
             _main.Notify(ex.Message, InfoBarSeverity.Error);
         }
         finally
@@ -1291,7 +1835,7 @@ public sealed partial class SettingsViewModel : ObservableObject
         }
         catch (Exception ex)
         {
-            BrowserLoginStatusText = ex.Message;
+            BrowserLoginStatusText = _services.Loc.TranslateBackendText(ex.Message);
             _main.Notify(ex.Message, InfoBarSeverity.Error);
         }
         finally
@@ -1372,18 +1916,120 @@ public sealed partial class SettingsViewModel : ObservableObject
         BrowserLoginStatusText = baseText;
     }
 
+    [RelayCommand]
+    private async Task RefreshPlatformCookieStatusesAsync()
+    {
+        if (IsRefreshingCookieStatuses) return;
+        IsRefreshingCookieStatuses = true;
+        try
+        {
+            if (!_main.IsBackendConnected)
+            {
+                ApplyAllPlatformCookieStatuses(_lastSessionsSnapshot);
+                _main.Notify("后台核心未连接，暂无法拉取最新 Cookie 状态", InfoBarSeverity.Warning);
+                return;
+            }
+            await LoadSelectedSessionPolicyAsync();
+            _main.Notify("各平台 Cookie 状态已刷新", InfoBarSeverity.Informational);
+        }
+        finally
+        {
+            IsRefreshingCookieStatuses = false;
+        }
+    }
+
+    private Brush? ResolveCookieDotBrush(PlatformCookieDotKind kind)
+    {
+        if (Application.Current is null) return null;
+        return kind switch
+        {
+            PlatformCookieDotKind.Imported => _cookieDotImportedBrush ??= new SolidColorBrush(Color.FromArgb(255, 34, 197, 94)),
+            PlatformCookieDotKind.Disabled => _cookieDotDisabledBrush ??= new SolidColorBrush(Color.FromArgb(255, 148, 163, 184)),
+            PlatformCookieDotKind.Warning => _cookieDotWarningBrush ??= new SolidColorBrush(Color.FromArgb(255, 245, 158, 11)),
+            _ => _cookieDotMissingBrush ??= new SolidColorBrush(Color.FromArgb(255, 239, 68, 68))
+        };
+    }
+
+    private void ApplyAllPlatformCookieStatuses(IReadOnlyList<SessionStatus> all)
+    {
+        _lastSessionsSnapshot = all.ToList();
+        var snapshots = PlatformCookieStatusLogic.BuildSnapshots(SupportedSessionPlatforms, all);
+        var importedCount = snapshots.Count(s => s.DotKind == PlatformCookieDotKind.Imported);
+        CookieStatusSummaryText = _services.Loc.T("已导入 %d / %d", importedCount, snapshots.Count);
+
+        var sameLayout = PlatformCookieStatuses.Count == snapshots.Count &&
+                         !snapshots.Where((s, idx) => !string.Equals(PlatformCookieStatuses[idx].Key, s.Key, StringComparison.Ordinal)).Any();
+
+        for (var i = 0; i < snapshots.Count; i++)
+        {
+            var snap = snapshots[i];
+            var displayName = _services.Loc.T(snap.Key);
+            var statusText = _services.Loc.T(snap.StatusKey);
+            var displayLine = $"{displayName} · {statusText}";
+            var detail = snap.DotKind switch
+            {
+                PlatformCookieDotKind.Imported => snap.CookieCount > 0
+                    ? _services.Loc.T("%s：已导入（%d 项 Cookie）", displayName, snap.CookieCount)
+                    : _services.Loc.T("%s：已导入", displayName),
+                PlatformCookieDotKind.Disabled => snap.CookieCount > 0
+                    ? _services.Loc.T("%s：已停用（保留 %d 项原凭证）", displayName, snap.CookieCount)
+                    : _services.Loc.T("%s：已停用", displayName),
+                PlatformCookieDotKind.Warning => _services.Loc.T("%s：%s", displayName, statusText),
+                _ => _services.Loc.T("%s：未导入", displayName)
+            };
+            var brush = ResolveCookieDotBrush(snap.DotKind);
+            var hasCookie = !string.Equals(snap.State, "MISSING", StringComparison.OrdinalIgnoreCase) || snap.CookieCount > 0;
+            var disabled = !snap.Enabled;
+
+            if (sameLayout)
+            {
+                var item = PlatformCookieStatuses[i];
+                item.PlatformDisplayName = displayName;
+                item.StatusText = statusText;
+                item.DisplayLine = displayLine;
+                item.DetailTooltip = detail;
+                item.DotBrush = brush;
+                item.IsCookieDisabled = disabled;
+                item.HasCookie = hasCookie;
+            }
+            else
+            {
+                if (i == 0) PlatformCookieStatuses.Clear();
+                PlatformCookieStatuses.Add(new PlatformCookieStatusItem
+                {
+                    Key = snap.Key,
+                    PlatformDisplayName = displayName,
+                    StatusText = statusText,
+                    DisplayLine = displayLine,
+                    DetailTooltip = detail,
+                    DotBrush = brush,
+                    IsCookieDisabled = disabled,
+                    HasCookie = hasCookie
+                });
+            }
+        }
+    }
+
     public async Task LoadSelectedSessionPolicyAsync()
     {
         if (!_main.IsBackendConnected) return;
+        var routeEpoch = _main.RouteEpoch;
+        var platformSnap = SelectedSessionPlatform;
         try
         {
             var all = await _services.ApiClient.GetSessionsAsync();
-            var info = all.FirstOrDefault(s => s.Platform == SelectedSessionPlatform);
+            var info = all.FirstOrDefault(s => s.Platform == platformSnap);
             var enabled = info is null || info.Enabled;
             var st = info?.State ?? "MISSING";
 
             _main.RunOnUi(() =>
             {
+                ApplyAllPlatformCookieStatuses(all);
+                if (_main.RouteEpoch != routeEpoch && !string.Equals(_main.SelectedNavKey, "settings", StringComparison.Ordinal))
+                {
+                    return;
+                }
+                if (!string.Equals(SelectedSessionPlatform, platformSnap, StringComparison.Ordinal)) return;
                 IsSelectedPlatformCookieDisabled = !enabled;
                 SessionStatusBadge = !enabled
                     ? _services.Loc.T("已停用（保留原凭证）")
@@ -1478,6 +2124,89 @@ public sealed partial class SettingsViewModel : ObservableObject
         }
     }
 
+    /// <summary>Cookie 状态卡片三点菜单：清除指定平台 Cookie。</summary>
+    public async Task ClearPlatformCookieAsync(string platform)
+    {
+        if (string.IsNullOrWhiteSpace(platform)) return;
+        var ok = await _services.Dialogs.ConfirmAsync(
+            _services.Loc.T("清除 Cookie"),
+            _services.Loc.T("确定清除「%s」的 Cookie 和独立登录浏览器状态吗？操作后需要重新登录。", platform),
+            _services.Loc.T("清除"),
+            _services.Loc.T("取消"),
+            destructive: true);
+        if (!ok) return;
+
+        try
+        {
+            var isSelected = string.Equals(SelectedSessionPlatform, platform, StringComparison.OrdinalIgnoreCase);
+            if (isSelected) StopLoginStatusPolling();
+            await _services.ApiClient.ClearSessionAsync(platform);
+            if (isSelected)
+            {
+                BrowserLoginStatusText = _services.Loc.T("会话及受控登录浏览器状态已清除，可重新打开登录窗口或导入 Cookie 文件。");
+            }
+            _main.Notify("已清除「%s」的 Cookie", InfoBarSeverity.Informational, platform);
+            await LoadSelectedSessionPolicyAsync();
+            if (platform == "哔哩哔哩") ApplyBilibiliAccount(null);
+        }
+        catch (Exception ex)
+        {
+            _main.Notify(ex.Message, InfoBarSeverity.Error);
+        }
+    }
+
+    /// <summary>Cookie 状态卡片三点菜单：禁用 / 启用指定平台已保存 Cookie。</summary>
+    public async Task SetPlatformCookieDisabledAsync(string platform, bool disabled)
+    {
+        if (string.IsNullOrWhiteSpace(platform)) return;
+        try
+        {
+            await _services.ApiClient.SetSessionEnabledAsync(platform, !disabled);
+            _main.Notify(
+                disabled ? "已禁用「%s」Cookie，会话仍保留" : "已启用「%s」Cookie，请重新解析",
+                InfoBarSeverity.Informational,
+                platform);
+            await LoadSelectedSessionPolicyAsync();
+            if (platform == "哔哩哔哩")
+            {
+                await LoadBilibiliAccountAsync(verify: !disabled);
+            }
+        }
+        catch (Exception ex)
+        {
+            _main.Notify(ex.Message, InfoBarSeverity.Error);
+        }
+    }
+
+    /// <summary>Cookie 状态卡片三点菜单：从本地导入 cookies.txt 到指定平台。</summary>
+    public async Task ImportPlatformCookieFileAsync(string platform)
+    {
+        if (string.IsNullOrWhiteSpace(platform)) return;
+        var owner = _services.Dialogs.OwnerWindow;
+        if (owner is null) return;
+        try
+        {
+            var text = await NativeShellHelper.PickCookieFileContentAsync(owner, 2 * 1024 * 1024);
+            if (text is null) return;
+            if (string.IsNullOrWhiteSpace(text))
+            {
+                _main.Notify("所选 Cookie 文件为空", InfoBarSeverity.Warning);
+                return;
+            }
+            await _services.ApiClient.ImportSessionAsync(platform, text);
+            _main.Notify("已为「%s」导入 Cookie 文件，请重新解析原链接", InfoBarSeverity.Success, platform);
+            await LoadSelectedSessionPolicyAsync();
+            if (platform == "哔哩哔哩")
+            {
+                await LoadAllAsync();
+            }
+        }
+        catch (Exception ex)
+        {
+            _main.Notify(ex.Message, InfoBarSeverity.Error);
+        }
+    }
+
     public void ApplyBilibiliAccount(BilibiliAccountInfo? info)
     {
         _lastBilibiliAccount = info;
@@ -1560,6 +2289,7 @@ public sealed partial class SettingsViewModel : ObservableObject
         {
             _main.Notify("哔哩哔哩登录凭据已失效，请重新扫码登录", InfoBarSeverity.Warning);
         }
+        await LoadSelectedSessionPolicyAsync();
     }
 
     [RelayCommand]
@@ -1637,6 +2367,7 @@ public sealed partial class SettingsViewModel : ObservableObject
         {
             ManagedComponents.Clear();
             foreach (var item in items) ManagedComponents.Add(item);
+            ApplyParserRoleBadges();
             OnPropertyChanged(nameof(ComponentSummaryText));
         }
 
@@ -1653,9 +2384,20 @@ public sealed partial class SettingsViewModel : ObservableObject
     [RelayCommand]
     private void RequestAddCustomComponent() => AddCustomComponentDialogRequested?.Invoke(this, EventArgs.Empty);
 
-    public void AddCustomComponent(string name, string description, string kind, string entryPoint)
+    public void AddCustomComponent(
+        string name,
+        string description,
+        string kind,
+        string entryPoint,
+        string author = "",
+        string authorUrl = "",
+        string repositoryUrl = "",
+        string homepageUrl = "",
+        string license = "")
     {
         var list = _services.LocalState.Current.CustomComponents ??= new List<CustomComponentEntry>();
+        var external = !string.IsNullOrWhiteSpace(author)
+            && !string.Equals(author.Trim(), ComponentAttribution.VendorName, StringComparison.OrdinalIgnoreCase);
         list.Add(new CustomComponentEntry
         {
             Id = "custom-" + Guid.NewGuid().ToString("N")[..8],
@@ -1663,9 +2405,15 @@ public sealed partial class SettingsViewModel : ObservableObject
             Description = description.Trim(),
             Kind = string.IsNullOrWhiteSpace(kind) ? "extractor" : kind,
             EntryPoint = entryPoint.Trim(),
-            Enabled = true
+            Enabled = true,
+            Author = author.Trim(),
+            AuthorUrl = PublicLinkPolicy.TryNormalize(authorUrl, out var safeAuthorUrl) ? safeAuthorUrl : string.Empty,
+            RepositoryUrl = PublicLinkPolicy.TryNormalize(repositoryUrl, out var safeRepoUrl) ? safeRepoUrl : string.Empty,
+            HomepageUrl = PublicLinkPolicy.TryNormalize(homepageUrl, out var safeHomeUrl) ? safeHomeUrl : string.Empty,
+            License = license.Trim(),
+            IsExternal = external
         });
-        _services.LocalState.Save();
+        _services.LocalState.SaveDeferred(0);
         RebuildManagedComponents();
         _main.Notify("已添加自定义组件（扩展接入已就绪）", InfoBarSeverity.Success);
     }
@@ -1693,7 +2441,7 @@ public sealed partial class SettingsViewModel : ObservableObject
             disabled.RemoveAll(x => string.Equals(x, componentId, StringComparison.OrdinalIgnoreCase));
             if (!enabled) disabled.Add(componentId);
         }
-        _services.LocalState.Save();
+        _services.LocalState.SaveDeferred(0);
         RebuildManagedComponents();
         _main.NotifyOptionalComponentsChanged();
     }
@@ -1705,7 +2453,7 @@ public sealed partial class SettingsViewModel : ObservableObject
             .RemoveAll(c => string.Equals(c.Id, componentId, StringComparison.OrdinalIgnoreCase));
         if (removed > 0)
         {
-            _services.LocalState.Save();
+            _services.LocalState.SaveDeferred(0);
             RebuildManagedComponents();
             _main.Notify("已移除自定义组件", InfoBarSeverity.Informational);
         }
@@ -1736,28 +2484,40 @@ public sealed partial class SettingsViewModel : ObservableObject
     {
         if (_loadingDiagnostics) return;
         _loadingDiagnostics = true;
+        var routeEpoch = _main.RouteEpoch;
         EngineStatusSummary = _services.Loc.T("正在探测本机引擎环境...");
         try
         {
             var d = await _services.ApiClient.GetDiagnosticsAsync();
-            _lastDiagnostics = d;
-            _lastDiagnosticsLoadTickMs = Environment.TickCount64;
             var gpu = d.Gpu ?? await _services.ApiClient.GetGpuStatusAsync(refresh: true);
-            _lastGpuStatus = gpu;
             _main.RunOnUi(() =>
             {
+                _lastDiagnostics = d;
+                _lastDiagnosticsLoadTickMs = Environment.TickCount64;
+                _lastGpuStatus = gpu;
+                if (_main.RouteEpoch != routeEpoch && !string.Equals(_main.SelectedNavKey, "settings", StringComparison.Ordinal))
+                {
+                    return;
+                }
                 ApplyDiagnosticsTexts(d);
                 ApplyGpuStatusTexts(gpu);
+                RebuildManagedComponents();
             });
-            RebuildManagedComponents();
         }
         catch (Exception ex)
         {
-            _lastDiagnostics = null;
-            EngineStatusSummary = ex.Message;
-            IsEngineReady = false;
-            EngineReadyBadge = _services.Loc.T("未就绪");
-            RebuildManagedComponents();
+            _main.RunOnUi(() =>
+            {
+                _lastDiagnostics = null;
+                if (_main.RouteEpoch != routeEpoch && !string.Equals(_main.SelectedNavKey, "settings", StringComparison.Ordinal))
+                {
+                    return;
+                }
+                EngineStatusSummary = _services.Loc.TranslateBackendText(ex.Message);
+                IsEngineReady = false;
+                EngineReadyBadge = _services.Loc.T("未就绪");
+                RebuildManagedComponents();
+            });
         }
         finally
         {
@@ -1863,8 +2623,9 @@ public sealed partial class SettingsViewModel : ObservableObject
         {
             _main.RunOnUi(() =>
             {
-                UpdateStatusText = _services.Loc.T("更新包下载失败：%s", ex.Message);
-                if (!isAutomatic) _main.Notify("更新包下载失败：%s", InfoBarSeverity.Error, ex.Message);
+                var appError = OmniErrorCatalog.Format(OmniErrorCatalog.ResolveCode(ex, null, OmniErrorCode.AppUpdateFailed), ex.Message);
+                UpdateStatusText = appError;
+                if (!isAutomatic) _main.Notify(appError, InfoBarSeverity.Error);
             });
         }
         finally
@@ -1915,15 +2676,16 @@ public sealed partial class SettingsViewModel : ObservableObject
         EngineUpdateStatusText = _services.Loc.T("正在检查下载引擎最新版本...");
         try
         {
-            var res = await _services.ApiClient.ApplyEngineUpdateAsync();
+            var res = await _services.ApiClient.ApplyEngineUpdateAsync(EngineUpdateChannel);
             _services.LocalState.Current.LastEngineUpdateCheckUtc = DateTimeOffset.UtcNow.ToString("O");
             _services.LocalState.SaveDeferred();
             await HandleEngineApplyResultAsync(res, notifyUpToDate: true);
         }
         catch (Exception ex)
         {
-            EngineUpdateStatusText = _services.Loc.T("下载引擎更新失败：%s", ex.Message);
-            _main.Notify("下载引擎更新失败：%s", InfoBarSeverity.Error, ex.Message);
+            var engineError = OmniErrorCatalog.Format(OmniErrorCatalog.ResolveCode(ex, null, OmniErrorCode.EngineUpdateCheckFailed), ex.Message);
+            EngineUpdateStatusText = engineError;
+            _main.Notify(engineError, InfoBarSeverity.Error);
         }
         finally
         {
@@ -1949,7 +2711,7 @@ public sealed partial class SettingsViewModel : ObservableObject
         }
         catch (Exception ex)
         {
-            _main.Notify("恢复内置引擎失败：%s", InfoBarSeverity.Error, ex.Message);
+            _main.Notify(OmniErrorCatalog.Format(OmniErrorCatalog.ResolveCode(ex, null, OmniErrorCode.EngineRestoreFailed), ex.Message), InfoBarSeverity.Error);
         }
         finally
         {
@@ -1968,12 +2730,12 @@ public sealed partial class SettingsViewModel : ObservableObject
         {
             try
             {
-                var check = await _services.ApiClient.GetEngineUpdatesAsync(force: false);
+                var check = await _services.ApiClient.GetEngineUpdatesAsync(force: false, channel: EngineUpdateChannel);
                 _services.LocalState.Current.LastEngineUpdateCheckUtc = now.ToString("O");
                 _services.LocalState.SaveDeferred();
                 if (check.UpdateAvailable)
                 {
-                    var res = await _services.ApiClient.ApplyEngineUpdateAsync();
+                    var res = await _services.ApiClient.ApplyEngineUpdateAsync(EngineUpdateChannel);
                     await _main.RunOnUiAsync(async () => await HandleEngineApplyResultAsync(res, notifyUpToDate: false));
                 }
             }
@@ -2025,9 +2787,12 @@ public sealed partial class SettingsViewModel : ObservableObject
 
     private async Task HandleEngineApplyResultAsync(EngineUpdateApplyResponse res, bool notifyUpToDate)
     {
+        var channelLabel = string.Equals(EngineUpdateChannel, "nightly", StringComparison.OrdinalIgnoreCase)
+            ? "Nightly"
+            : "Stable";
         if (string.Equals(res.Status, "up_to_date", StringComparison.OrdinalIgnoreCase))
         {
-            EngineUpdateStatusText = _services.Loc.T("当前下载引擎已是最新版 (yt-dlp %s)", res.YtDlp);
+            EngineUpdateStatusText = _services.Loc.T("当前下载引擎已是最新版 (yt-dlp %s · %s)", res.YtDlp, channelLabel);
             if (notifyUpToDate) _main.Notify("当前下载引擎已是最新版 (yt-dlp %s)", InfoBarSeverity.Informational, res.YtDlp);
             return;
         }
@@ -2038,13 +2803,28 @@ public sealed partial class SettingsViewModel : ObservableObject
             _main.Notify("新版下载引擎已暂存，当前任务完成后自动应用", InfoBarSeverity.Informational);
             return;
         }
+        if (string.Equals(res.Status, "smoke_failed", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(res.Status, "rolled_back", StringComparison.OrdinalIgnoreCase))
+        {
+            var smoke = OmniErrorCatalog.Format(OmniErrorCode.EngineSmokeTestFailed, _services.Loc.T("新版引擎冒烟自检未通过，已自动回滚到原版本"));
+            EngineUpdateStatusText = smoke;
+            _main.Notify(smoke, InfoBarSeverity.Error);
+            return;
+        }
+        if (string.Equals(res.Status, "failed", StringComparison.OrdinalIgnoreCase))
+        {
+            var failed = OmniErrorCatalog.Format(OmniErrorCode.EngineUpdateDownloadFailed, _services.Loc.T("新版引擎下载或暂存失败"));
+            EngineUpdateStatusText = failed;
+            _main.Notify(failed, InfoBarSeverity.Error);
+            return;
+        }
         if (string.Equals(res.Status, "ready_to_restart", StringComparison.OrdinalIgnoreCase))
         {
             if (res.RestartRequired && _services.BackendManager.Mode == BackendConnectionMode.ManagedBundledProcess)
             {
                 await _main.RestartManagedEngineAsync();
                 await CheckEngineDiagnosticsAsync();
-                EngineUpdateStatusText = _services.Loc.T("下载引擎已更新并生效：yt-dlp %s", res.YtDlp);
+                EngineUpdateStatusText = _services.Loc.T("下载引擎已更新并生效：yt-dlp %s (%s)", res.YtDlp, channelLabel);
                 _main.Notify("下载引擎已自动更新至 yt-dlp %s", InfoBarSeverity.Success, res.YtDlp);
             }
             else

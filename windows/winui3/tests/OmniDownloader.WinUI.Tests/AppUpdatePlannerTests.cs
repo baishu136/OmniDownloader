@@ -6,6 +6,28 @@ namespace OmniDownloader.WinUI.Tests;
 
 public sealed class AppUpdatePlannerTests
 {
+    [Theory]
+    [InlineData("../1.2.3")]
+    [InlineData("1.2.3/../../escaped")]
+    [InlineData("999999999999999999.2.3")]
+    [InlineData("1.2.3\\payload")]
+    public void InvalidVersionIsRejectedWithoutThrowing(string raw)
+    {
+        Assert.False(AppUpdatePlanner.TryParseVersion(raw, out _));
+    }
+
+    [Fact]
+    public void UpdateScriptCopiesLiteralPathsAndPrunesOnlyAfterRelaunch()
+    {
+        var script = AppUpdatePlanner.BuildInPlaceUpdaterScript(123, @"C:\stage[a]", @"C:\app[a]", @"C:\updates\backup-1", @"C:\updates\log");
+        Assert.DoesNotContain("Copy-Item -Path", script);
+        Assert.Contains("Get-ChildItem -LiteralPath $staged -Force", script);
+        Assert.Contains("Get-ChildItem -LiteralPath $backup -Force", script);
+        Assert.Contains("Select-Object -Skip 2", script);
+        Assert.True(script.IndexOf("Relaunched updated client successfully", StringComparison.Ordinal)
+            < script.IndexOf("Select-Object -Skip 2", StringComparison.Ordinal));
+    }
+
     [Fact]
     public void VersionAndReleaseUrlValidation_EnforceMonotonicGitHubOrigin()
     {

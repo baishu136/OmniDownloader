@@ -58,9 +58,12 @@ def _build_session(proxy_url: str = "", seed_buvid: bool = True) -> requests.Ses
     return client
 
 
-def _build_netscape_cookies(cookies: Dict[str, str]) -> str:
+def _build_netscape_cookies(cookies: Dict[str, str], records=()) -> str:
     """将键值对拼装为标准 Netscape Cookie 文件文本（优先保留官方关键字段顺序）。"""
     rows = []
+    metadata = {cookie.name: cookie for cookie in records
+                if cookie.domain.lstrip('.') == 'bilibili.com'
+                or cookie.domain.lstrip('.').endswith('.bilibili.com')}
     written = set()
     ordered_keys = list(COOKIE_ORDER) + [k for k in cookies if k not in COOKIE_ORDER]
     for name in ordered_keys:
@@ -71,7 +74,18 @@ def _build_netscape_cookies(cookies: Dict[str, str]) -> str:
         if any(ch in (clean_name + val) for ch in "\t\r\n\0"):
             continue
         written.add(clean_name)
-        rows.append(f".bilibili.com\tTRUE\t/\tTRUE\t0\t{clean_name}\t{val}")
+        cookie = metadata.get(clean_name)
+        if cookie is not None:
+            if cookie.is_expired(): continue
+            domain = cookie.domain
+            prefix = '#HttpOnly_' if any(k.lower() == 'httponly' for k in cookie._rest) else ''
+            secure = 'TRUE' if cookie.secure else 'FALSE'
+            subdomains = 'TRUE' if domain.startswith('.') else 'FALSE'
+            path = cookie.path or '/'
+            if any(ch in domain + path for ch in "\t\r\n\0"): continue
+            rows.append(f"{prefix}{domain}\t{subdomains}\t{path}\t{secure}\t{cookie.expires or 0}\t{clean_name}\t{cookie.value}")
+        else:
+            rows.append(f".bilibili.com\tTRUE\t/\tTRUE\t0\t{clean_name}\t{val}")
     if not rows:
         raise ValueError("未提取到有效哔哩哔哩 Cookie 字段")
     return "# Netscape HTTP Cookie File\n" + "\n".join(rows) + "\n"
@@ -174,12 +188,12 @@ def poll_qrcode(qrcode_key: str, proxy_url: str = "") -> Dict[str, Any]:
             for name in COOKIE_ORDER:
                 vals = query.get(name)
                 if vals and vals[0]:
-                    merged[name] = vals[0]
+                    merged.setdefault(name, vals[0])
 
         if not merged.get("SESSDATA"):
             raise RuntimeError("扫码确认后未返回 SESSDATA 登录凭据")
 
-        netscape = _build_netscape_cookies(merged)
+        netscape = _build_netscape_cookies(merged, [*client.cookies, *resp.cookies])
         sessions.import_text("哔哩哔哩", netscape)
         sessions.set_enabled("哔哩哔哩", True)
         if config.bilibili_cookie:

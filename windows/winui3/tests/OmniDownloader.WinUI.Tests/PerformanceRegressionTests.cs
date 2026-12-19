@@ -7,6 +7,39 @@ namespace OmniDownloader.WinUI.Tests;
 public sealed class PerformanceRegressionTests
 {
     [Fact]
+    public void SlowSnapshotCannotRollBackEvictedUpdates()
+    {
+        var updates = new TaskUpdateBuffer();
+        var stale = updates.Cursor;
+        for (var i = 0; i < 1500; i++)
+            updates.Put(new DownloadTask { Id = i.ToString(), Status = "COMPLETED" });
+        while (updates.Count > 0) updates.Drain(64);
+        Assert.Null(updates.MergeSnapshot(Array.Empty<DownloadTask>(), stale));
+        Assert.Empty(updates.MergeSnapshot(Array.Empty<DownloadTask>(), updates.Cursor)!);
+    }
+
+    [Fact]
+    public void SlicedDrainPreservesFifoLatestAndSnapshotInvalidation()
+    {
+        var updates = new TaskUpdateBuffer();
+        for (var i = 0; i < 1500; i++)
+            updates.Put(new DownloadTask { Id = i.ToString(), Status = "PENDING" });
+        Assert.Equal(32, updates.Drain(32).Tasks.Length);
+        updates.Put(new DownloadTask { Id = "35", Status = "COMPLETED" });
+        updates.Put(new DownloadTask { Id = "new" });
+        var next = updates.Drain(4);
+        Assert.Equal(new[] { "32", "33", "34", "35" }, next.Tasks.Select(t => t.Id));
+        Assert.Equal("COMPLETED", next.Tasks.Last().Status);
+        var cursor = updates.Cursor;
+        updates.Put(new DownloadTask { Id = "50", Status = "FAILED" });
+        updates.MergeSnapshot(Array.Empty<DownloadTask>(), cursor);
+        Assert.Equal("50", Assert.Single(updates.Drain(12).Tasks).Id);
+        updates.Put(new DownloadTask { Id = "obsolete" });
+        updates.Invalidate();
+        Assert.Empty(updates.Drain(10).Tasks);
+    }
+
+    [Fact]
     public async Task FetchCompletionOwnsCleanupAfterAllSubscribersCancel()
     {
         var requests = new SharedImageRequests();
@@ -126,8 +159,17 @@ public sealed class PerformanceRegressionTests
         Func<CancellationToken, Task<byte[]?>> fetch = async ct =>
         {
             using var _ = ct.Register(() => observedCancel.TrySetResult());
-            await Task.Delay(5000, ct);
-            return new byte[16];
+            try
+            {
+                await Task.Delay(5000, ct);
+                return new byte[16];
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                // Task.Delay 的 LIFO 取消回调可能先于上面的 Register 恢复并触发 using Dispose，确保此处也同步标记取消已送达。
+                observedCancel.TrySetResult();
+                throw;
+            }
         };
 
         var t1 = requests.GetAsync("img-abort", fetch, b => { if (b is null) publishedNull = true; }, sub1Cts.Token);

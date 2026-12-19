@@ -47,6 +47,10 @@ class AppConfig:
         self.accent_color: str = "system"  # system 或 #RRGGBB
         self.relay_sites: list = []
         self.has_shown_relay_compat_tip: bool = False
+        # 下载引擎更新通道与解析路由策略
+        self.engine_update_channel: str = "stable"
+        self.primary_parser: str = "smart"
+        self.notifications_enabled: bool = True
 
         if CONFIG_FILE.exists():
             try:
@@ -61,7 +65,11 @@ class AppConfig:
                     self.enable_web_service = bool(data.get("enable_web_service", True))
                     self.proxy_url = data.get("proxy_url", "")
                     self.bilibili_cookie = data.get("bilibili_cookie", "")
-                    self.max_concurrent_tasks = data.get("max_concurrent_tasks", 3)
+                    raw_concurrent = data.get("max_concurrent_tasks", 3)
+                    try:
+                        self.max_concurrent_tasks = max(1, min(10, int(raw_concurrent or 3)))
+                    except (TypeError, ValueError):
+                        self.max_concurrent_tasks = 3
                     self.gpu_acceleration_enabled = bool(data.get("gpu_acceleration_enabled", True))
                     raw_vendor = str(data.get("gpu_preferred_vendor", "auto") or "auto").strip().lower()
                     self.gpu_preferred_vendor = raw_vendor if raw_vendor in ("auto", "nvidia", "intel", "amd", "software") else "auto"
@@ -83,6 +91,12 @@ class AppConfig:
                         and "twittersaver" not in s.get("name", "").lower()
                     ]
                     self.has_shown_relay_compat_tip = data.get("has_shown_relay_compat_tip", bool(self.relay_sites))
+                    raw_channel = str(data.get("engine_update_channel", "stable") or "stable").strip().lower()
+                    self.engine_update_channel = raw_channel if raw_channel in ("stable", "nightly") else "stable"
+                    raw_parser = str(data.get("primary_parser", "smart") or "smart").strip().lower()
+                    self.primary_parser = raw_parser if raw_parser in ("smart", "native", "ytdlp") else "smart"
+                    raw_notifications = data.get("notifications_enabled", True)
+                    self.notifications_enabled = bool(raw_notifications) if isinstance(raw_notifications, bool) else True
             except Exception as e:
                 print(f"[Config] 读取配置文件失败，使用默认配置: {e}")
 
@@ -172,7 +186,10 @@ class AppConfig:
             "theme": self.theme,
             "accent_color": self.accent_color,
             "relay_sites": self.relay_sites,
-            "has_shown_relay_compat_tip": self.has_shown_relay_compat_tip
+            "has_shown_relay_compat_tip": self.has_shown_relay_compat_tip,
+            "engine_update_channel": self.engine_update_channel,
+            "primary_parser": self.primary_parser,
+            "notifications_enabled": self.notifications_enabled
         }
         try:
             CONFIG_FILE.parent.mkdir(parents=True, exist_ok=True)
@@ -200,7 +217,10 @@ class AppConfig:
             "theme": self.theme,
             "accentColor": self.accent_color,
             "relaySites": self.relay_sites,
-            "hasShownRelayCompatTip": self.has_shown_relay_compat_tip
+            "hasShownRelayCompatTip": self.has_shown_relay_compat_tip,
+            "engineUpdateChannel": self.engine_update_channel,
+            "primaryParser": self.primary_parser,
+            "notificationsEnabled": self.notifications_enabled
         }
 
 

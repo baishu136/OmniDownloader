@@ -17,6 +17,12 @@ public partial class App : Application
 
     public App()
     {
+#if PERFORMANCE_PROBE
+        DebugSettings.LayoutCycleTracingLevel = LayoutCycleTracingLevel.High;
+#else
+        if (Environment.GetEnvironmentVariable("OMNI_TRACE_LAYOUT") == "1")
+            DebugSettings.LayoutCycleTracingLevel = LayoutCycleTracingLevel.High;
+#endif
         AppDomain.CurrentDomain.UnhandledException += (_, e) =>
         {
             AppServices.WriteCrashLog("AppDomain", e.ExceptionObject as Exception);
@@ -25,10 +31,14 @@ public partial class App : Application
         UnhandledException += (_, e) =>
         {
             AppServices.WriteCrashLog("Application.UnhandledException", e.Exception);
-            if (e.Exception.GetType().FullName == "Microsoft.UI.Xaml.LayoutCycleException")
+            if (e.Exception.HResult == unchecked((int)0x802B0014) || e.Exception.GetType().FullName == "Microsoft.UI.Xaml.LayoutCycleException"
+                || e.Exception.HResult == unchecked((int)0x80070490))
             {
                 // Adding a notification to the failing tree would schedule another layout cycle.
                 e.Handled = true;
+                UiHangWatchdog.RecordRenderFault($"XAML 0x{e.Exception.HResult:X8}");
+                if (e.Exception.HResult == unchecked((int)0x802B0014))
+                    UiHangWatchdog.CaptureLayoutFault();
                 _mainWindow?.RecoverFromLayoutCycle();
                 return;
             }
@@ -69,8 +79,26 @@ public partial class App : Application
     protected override void OnLaunched(LaunchActivatedEventArgs args)
     {
         Motion.Initialize(Microsoft.UI.Dispatching.DispatcherQueue.GetForCurrentThread());
-        Motion.SetUserQualityLevel(Core.Services.MotionProfile.NormalizeQualityLevel(AppServices.Current.LocalState.Current.MotionLevel));
+        // 设置已移除手调动效档位，常规运行时默认完整动效并由系统动画偏好统一控制
+        Motion.SetUserQualityLevel(Core.Services.MotionQualityLevel.Full);
 #if PERFORMANCE_PROBE
+        if (Environment.GetEnvironmentVariable("OMNI_VIEWER_QA_OUTPUT") is { Length: > 0 } viewerOutput)
+        {
+            Diagnostics.ViewerRegressionProbe.Start(viewerOutput);
+            return;
+        }
+        var p2p3Output = Environment.GetEnvironmentVariable("OMNI_P2_P3_PROBE_OUTPUT");
+        if (!string.IsNullOrWhiteSpace(p2p3Output))
+        {
+            Diagnostics.P2P3VerifyProbe.Start(p2p3Output);
+            return;
+        }
+        var refinementOutput = Environment.GetEnvironmentVariable("OMNI_UI_REFINEMENT_OUTPUT");
+        if (!string.IsNullOrWhiteSpace(refinementOutput))
+        {
+            Diagnostics.UiRefinementProbe.Start(refinementOutput);
+            return;
+        }
         var refreshOutput = Environment.GetEnvironmentVariable("OMNI_UI_REFRESH_QA_OUTPUT");
         if (!string.IsNullOrWhiteSpace(refreshOutput))
         {
@@ -157,6 +185,8 @@ public partial class App : Application
         }
 
         _mainWindow = new MainWindow(startInTray);
+        Helpers.UiHangWatchdog.Start(_mainWindow, _mainWindow.DispatcherQueue);
+        Helpers.UiHangWatchdog.Record("app", "launched");
         _singleInstanceGuard.StartListening(() =>
         {
             var win = _mainWindow;
@@ -165,7 +195,10 @@ public partial class App : Application
 
         _mainWindow.Closed += (_, _) =>
         {
+            Helpers.UiHangWatchdog.Record("app", "closed");
+            Helpers.UiHangWatchdog.Stop();
             _mainWindow = null;
+            Helpers.ScreenCaptureMonitor.Shutdown();
             AppServices.Current.Dispose();
             _singleInstanceGuard?.Dispose();
             _singleInstanceGuard = null;

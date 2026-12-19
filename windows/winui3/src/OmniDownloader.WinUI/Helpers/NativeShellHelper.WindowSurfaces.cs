@@ -92,7 +92,7 @@ public static partial class NativeShellHelper
                 SetRootColor(highContrast ? GlassEnvironment.Background : Microsoft.UI.Colors.Black);
             }
             else if (kind is EffectiveBackdropKind.NativeOriginal or EffectiveBackdropKind.MicaBase or
-                     EffectiveBackdropKind.MicaAlt or EffectiveBackdropKind.Acrylic or EffectiveBackdropKind.Aero or EffectiveBackdropKind.Solid)
+                     EffectiveBackdropKind.MicaAlt or EffectiveBackdropKind.Acrylic or EffectiveBackdropKind.FrostedGlass or EffectiveBackdropKind.Aero or EffectiveBackdropKind.Solid)
             {
                 SetRootColor(Microsoft.UI.Colors.Transparent);
             }
@@ -159,7 +159,10 @@ public static partial class NativeShellHelper
         var styleKey = BackdropStyleLogic.NormalizeVisibleStyle(local.BackdropStyle);
         var kind = AppliedWindowBackdrops.TryGetValue(window, out var applied)
             ? applied.Kind
-            : BackdropStyleLogic.ResolveEffectiveKind(styleKey, dark, local.UsePureBlackDarkMode, IsMicaSupportedSafe(), IsAcrylicSupportedSafe());
+            : BackdropStyleLogic.ResolveEffectiveKind(styleKey, dark, local.UsePureBlackDarkMode, IsMicaSupportedSafe(), IsAcrylicSupportedSafe(),
+                transparentSupported: styleKey is BackdropStyleLogic.AeroKey or BackdropStyleLogic.AcrylicKey ? GlassEnvironment.FallbackReason is null : null,
+                screenCaptureActive: IsRecordingToolRunning,
+                aeroCaptureFallbackEnabled: IsScreenCaptureGuardActive);
 
         var highContrast = GlassEnvironment.HighContrast;
         var overlayPaneColor = highContrast
@@ -241,7 +244,16 @@ public static partial class NativeShellHelper
 
     private static void SyncNavigationContentGridGeometry(NavigationView nav, MainWindowSurfaces state)
     {
-        if (FindVisualChildByName(nav, "ContentGrid") is not Grid contentGrid) return;
+        // NavigationViewItemPresenter also owns a ContentGrid. Resolve from the
+        // actual workspace towards its template root, never through the pane's
+        // unrelated item templates (which appear first in the visual tree).
+        Grid? contentGrid = null;
+        for (var parent = nav.Content as DependencyObject; parent is not null && !ReferenceEquals(parent, nav);
+             parent = VisualTreeHelper.GetParent(parent))
+        {
+            if (parent is Grid { Name: "ContentGrid" } candidate) { contentGrid = candidate; break; }
+        }
+        if (contentGrid is null) return;
         if (state.ObservedContentGrid is null || !state.ObservedContentGrid.TryGetTarget(out var tracked) || !ReferenceEquals(tracked, contentGrid))
         {
             state.ObservedContentGrid = new WeakReference<Grid>(contentGrid);
@@ -279,35 +291,29 @@ public static partial class NativeShellHelper
         }
     }
 
-    private static FrameworkElement? FindVisualChildByName(DependencyObject root, string name)
-    {
-        var count = VisualTreeHelper.GetChildrenCount(root);
-        for (var i = 0; i < count; i++)
-        {
-            var child = VisualTreeHelper.GetChild(root, i);
-            if (child is FrameworkElement fe && string.Equals(fe.Name, name, StringComparison.Ordinal))
-            {
-                return fe;
-            }
-            if (FindVisualChildByName(child, name) is { } nested)
-            {
-                return nested;
-            }
-        }
-        return null;
-    }
-
     private static void SetResource(ResourceDictionary dictionary, string key, object value)
     {
         if (!dictionary.Keys.Contains(key) || !dictionary.TryGetValue(key, out var previous) || !Equals(previous, value))
             dictionary[key] = value;
     }
 
-    internal static void SyncWorkspaceTopFrostScrollObserver(Window window, Frame frame)
+    /// <summary>
+    /// 切页时直接解析目标缓存页现有的 ScrollViewer 并无缝交接顶部遮罩：
+    /// 不再先传 null 强制隐藏，避免「先消失、90ms 后再亮起」的闪烁。
+    /// </summary>
+    internal static void PrepareWorkspaceTopFrostForPageSwitch(Window window, FrameworkElement? nextPage = null)
     {
         if (window.Content is not FrameworkElement root || !MainSurfaces.TryGetValue(root, out var state)) return;
         if (root.FindName("WorkspaceTopFrostHost") is not Border host) return;
-        var scroller = ResolveActiveScrollViewer(frame);
+        var scroller = ResolveActiveScrollViewer(nextPage);
+        state.TopFrost.ObserveScroller(host, scroller, animateHandover: true);
+    }
+
+    internal static void SyncWorkspaceTopFrostScrollObserver(Window window, FrameworkElement? hostOrPage)
+    {
+        if (window.Content is not FrameworkElement root || !MainSurfaces.TryGetValue(root, out var state)) return;
+        if (root.FindName("WorkspaceTopFrostHost") is not Border host) return;
+        var scroller = ResolveActiveScrollViewer(hostOrPage);
         state.TopFrost.ObserveScroller(host, scroller);
     }
 
@@ -315,13 +321,31 @@ public static partial class NativeShellHelper
     internal static object EdgeFadeSnapshot(FrameworkElement root) => MainSurfaces.GetValue(root, _ => new MainWindowSurfaces()).TopFrost.Snapshot();
 #endif
 
-    private static ScrollViewer? ResolveActiveScrollViewer(Frame? frame)
+    private static ScrollViewer? ResolveActiveScrollViewer(FrameworkElement? hostOrPage)
     {
-        if (frame?.Content is Page page)
+        if (hostOrPage is Frame frame && frame.Content is Page framePage)
         {
-            return page.Content as ScrollViewer ?? FindVisualChild<ScrollViewer>(page);
+            return FindMarkedWorkspaceScrollViewer(framePage)
+                ?? framePage.Content as ScrollViewer
+                ?? FindVisualChild<ScrollViewer>(framePage);
         }
-        return frame is not null ? FindVisualChild<ScrollViewer>(frame) : null;
+        if (hostOrPage is Page directPage)
+        {
+            return FindMarkedWorkspaceScrollViewer(directPage)
+                ?? directPage.Content as ScrollViewer
+                ?? FindVisualChild<ScrollViewer>(directPage);
+        }
+        if (hostOrPage is Panel cacheHost)
+        {
+            foreach (var child in cacheHost.Children)
+            {
+                if (child is Page { Visibility: Visibility.Visible } activePage)
+                {
+                    return activePage.Content as ScrollViewer ?? FindVisualChild<ScrollViewer>(activePage);
+                }
+            }
+        }
+        return hostOrPage is not null ? FindVisualChild<ScrollViewer>(hostOrPage) : null;
     }
 
     private static T? FindVisualChild<T>(DependencyObject? root) where T : DependencyObject
@@ -349,7 +373,8 @@ public static partial class NativeShellHelper
         bool animate)
     {
         if (root.FindName("WorkspaceTopFrostHost") is not Border host) return;
-        var scroller = ResolveActiveScrollViewer(root.FindName("ContentFrame") as Frame);
+        var scroller = ResolveActiveScrollViewer(
+            root.FindName("PageCacheHost") as FrameworkElement ?? root.FindName("ContentFrame") as FrameworkElement);
         state.TopFrost.Apply(host, scroller, kind, dark, pureBlackDark, unifiedSurface, highContrast, isMinimalMode, animate);
     }
 
@@ -369,6 +394,7 @@ public static partial class NativeShellHelper
         private ScrollViewer? _scroller;
         private UIElement? _capturedContent;
         private long _extentToken;
+        private long _handoverGen;
         private ScrollContentPresenter? _presenter;
         private Visual? _source;
         private CompositionClip? _previousClip;
@@ -472,9 +498,35 @@ public static partial class NativeShellHelper
             _host = null;
         }
 
-        internal void ObserveScroller(Border? host, ScrollViewer? scroller)
+        /// <summary>顶部遮罩当前是否有可见内容（供切页交接判断是否需要淡入淡出）。</summary>
+        internal bool IsShowing => _output is not null && _output.Opacity > 0.05f;
+
+        internal void ObserveScroller(Border? host, ScrollViewer? scroller) => ObserveScroller(host, scroller, animateHandover: false);
+
+        internal void ObserveScroller(Border? host, ScrollViewer? scroller, bool animateHandover)
         {
             if (ReferenceEquals(_scroller, scroller)) return;
+
+            var handoverGen = ++_handoverGen;
+            var wasShowing = IsShowing;
+            var willShow = scroller is not null && scroller.ScrollableHeight > 0.1 && scroller.VerticalOffset > 0.5;
+
+            // 旧页已滚动、目标页归顶：先柔和淡出旧遮罩，收尾后再真正重绑，避免硬切与跳闪
+            if (animateHandover && host is not null && wasShowing && !willShow)
+            {
+                FadeHost(host, 1f, 0f, 110, () =>
+                {
+                    if (handoverGen != _handoverGen) return;
+                    RebindScroller(host, scroller, fadeIn: false);
+                });
+                return;
+            }
+
+            RebindScroller(host, scroller, fadeIn: animateHandover && host is not null && !wasShowing && willShow);
+        }
+
+        private void RebindScroller(Border? host, ScrollViewer? scroller, bool fadeIn)
+        {
             _alphaFallback = false;
             Release();
             if (_scroller is not null)
@@ -495,6 +547,51 @@ public static partial class NativeShellHelper
                 _extentToken = scroller.RegisterPropertyChangedCallback(ScrollViewer.ScrollableHeightProperty, (_, _) => Refresh());
                 Refresh();
             }
+            if (host is null) return;
+            if (fadeIn) FadeHost(host, 0f, 1f, 120, null);
+            else ResetHostOpacity(host);
+        }
+
+        private void FadeHost(Border host, float from, float to, int durationMs, Action? onCompleted)
+        {
+            if (!host.IsLoaded) { onCompleted?.Invoke(); return; }
+            try
+            {
+                var visual = ElementCompositionPreview.GetElementVisual(host);
+                var compositor = visual.Compositor;
+                visual.StopAnimation("Opacity");
+                visual.Opacity = from;
+                var batch = compositor.CreateScopedBatch(CompositionBatchTypes.Animation);
+                if (onCompleted is not null)
+                {
+                    var gen = _handoverGen;
+                    batch.Completed += (_, _) => { if (gen == _handoverGen) onCompleted(); };
+                }
+                using (var fade = compositor.CreateScalarKeyFrameAnimation())
+                {
+                    fade.InsertKeyFrame(0f, from);
+                    fade.InsertKeyFrame(1f, to, Motion.Ease(compositor));
+                    fade.Duration = TimeSpan.FromMilliseconds(Math.Max(40, durationMs));
+                    fade.StopBehavior = AnimationStopBehavior.SetToFinalValue;
+                    visual.StartAnimation("Opacity", fade);
+                }
+                batch.End();
+            }
+            catch
+            {
+                onCompleted?.Invoke();
+            }
+        }
+
+        private static void ResetHostOpacity(Border host)
+        {
+            try
+            {
+                var visual = ElementCompositionPreview.GetElementVisual(host);
+                visual.StopAnimation("Opacity");
+                visual.Opacity = 1f;
+            }
+            catch { }
         }
 
         private void OnLoaded(object sender, RoutedEventArgs args)

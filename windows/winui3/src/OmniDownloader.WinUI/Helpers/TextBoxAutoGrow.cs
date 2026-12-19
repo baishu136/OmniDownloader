@@ -1,6 +1,9 @@
+using System.Numerics;
 using System.Runtime.CompilerServices;
+using Microsoft.UI.Composition;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Hosting;
 using Microsoft.UI.Xaml.Media;
 using OmniDownloader.WinUI.Core.Services;
 using Windows.Foundation;
@@ -65,6 +68,12 @@ public static class TextBoxAutoGrow
         private int _maxLines = 5;
         private bool _updating;
         private bool _disposed;
+        private Visual? _boxVisual;
+        private InsetClip? _boxClip;
+        private CompositionScopedBatch? _flipBatch;
+        private TypedEventHandler<object, CompositionBatchCompletedEventArgs>? _flipCompleted;
+        private readonly List<UIElement> _animatedSiblings = new();
+        private int _flipGen;
 
         internal AutoGrowState(TextBox box)
         {
@@ -91,6 +100,7 @@ public static class TextBoxAutoGrow
 
         private void OnUnloaded(object sender, RoutedEventArgs e)
         {
+            SettleFlipImmediate();
             DetachScroller();
         }
 
@@ -206,14 +216,165 @@ public static class TextBoxAutoGrow
                     _minLines,
                     _maxLines);
 
+                var prevHeight = !double.IsNaN(_box.Height) && _box.Height > 0 ? _box.Height : _box.ActualHeight;
                 if (double.IsNaN(_box.MinHeight) || Math.Abs(_box.MinHeight - minH) > 0.5) _box.MinHeight = minH;
                 if (double.IsNaN(_box.MaxHeight) || Math.Abs(_box.MaxHeight - maxH) > 0.5) _box.MaxHeight = maxH;
-                if (force || double.IsNaN(_box.Height) || Math.Abs(_box.Height - targetH) > 0.5) _box.Height = targetH;
+                var heightChanged = double.IsNaN(_box.Height) || Math.Abs(_box.Height - targetH) > 0.5;
+                if (force || heightChanged)
+                {
+                    _box.Height = targetH;
+                    var deltaH = targetH - prevHeight;
+                    if (!force && prevHeight > 0 && Math.Abs(deltaH) > 0.5 && Motion.Enabled && Motion.QualityLevel != MotionQualityLevel.Off && _box.IsLoaded)
+                    {
+                        PlayHeightFlip((float)deltaH);
+                    }
+                    else if (force)
+                    {
+                        SettleFlipImmediate();
+                    }
+                }
             }
             finally
             {
                 _updating = false;
             }
+        }
+
+        private void PlayHeightFlip(float deltaH)
+        {
+            try
+            {
+                var siblings = CollectFollowingVerticalSiblings();
+                _boxVisual ??= ElementCompositionPreview.GetElementVisual(_box);
+                var compositor = _boxVisual.Compositor;
+                _boxClip ??= compositor.CreateInsetClip(0f, 0f, 0f, 0f);
+                _boxVisual.Clip = _boxClip;
+
+                CancelFlipBatch();
+                var gen = ++_flipGen;
+                const int durationMs = 180;
+                var duration = TimeSpan.FromMilliseconds(durationMs);
+                using var ease = Motion.CreateBezierEase(compositor, MotionProfile.CardExpandCurve);
+
+                var batch = compositor.CreateScopedBatch(CompositionBatchTypes.Animation);
+                _flipBatch = batch;
+                _flipCompleted = (_, _) =>
+                {
+                    if (gen != _flipGen || !ReferenceEquals(_flipBatch, batch)) return;
+                    SettleFlipImmediate();
+                };
+                batch.Completed += _flipCompleted;
+
+                _boxClip.StopAnimation("BottomInset");
+                if (deltaH > 0f)
+                {
+                    _boxClip.BottomInset = deltaH;
+                    using var clipAnim = compositor.CreateScalarKeyFrameAnimation();
+                    clipAnim.InsertExpressionKeyFrame(0f, "this.StartingValue");
+                    clipAnim.InsertKeyFrame(1f, 0f, ease);
+                    clipAnim.Duration = duration;
+                    clipAnim.StopBehavior = AnimationStopBehavior.SetToFinalValue;
+                    _boxClip.StartAnimation("BottomInset", clipAnim);
+                }
+                else
+                {
+                    _boxClip.BottomInset = 0f;
+                }
+
+                _animatedSiblings.Clear();
+                foreach (var sibling in siblings)
+                {
+                    ElementCompositionPreview.SetIsTranslationEnabled(sibling, true);
+                    var sv = ElementCompositionPreview.GetElementVisual(sibling);
+                    sv.StopAnimation("Translation");
+                    var existing = sv.Properties.TryGetVector3("Translation", out var cur) == Microsoft.UI.Composition.CompositionGetValueStatus.Succeeded
+                        ? cur
+                        : Vector3.Zero;
+                    sv.Properties.InsertVector3("Translation", new Vector3(existing.X, existing.Y - deltaH, existing.Z));
+
+                    using var tr = compositor.CreateVector3KeyFrameAnimation();
+                    tr.InsertExpressionKeyFrame(0f, "this.StartingValue");
+                    tr.InsertKeyFrame(1f, Vector3.Zero, ease);
+                    tr.Duration = duration;
+                    tr.StopBehavior = AnimationStopBehavior.SetToFinalValue;
+                    sv.StartAnimation("Translation", tr);
+                    _animatedSiblings.Add(sibling);
+                }
+
+                batch.End();
+            }
+            catch { SettleFlipImmediate(); }
+        }
+
+        private List<UIElement> CollectFollowingVerticalSiblings()
+        {
+            var result = new List<UIElement>();
+            var seen = new HashSet<UIElement>();
+            DependencyObject? current = _box;
+            var depth = 0;
+            while (current is not null && depth++ < 6)
+            {
+                DependencyObject? parent = null;
+                try { parent = VisualTreeHelper.GetParent(current); } catch { }
+                if (parent is StackPanel stack && stack.Orientation == Orientation.Vertical)
+                {
+                    var idx = stack.Children.IndexOf(current as UIElement);
+                    if (idx >= 0)
+                    {
+                        for (int i = idx + 1; i < stack.Children.Count; i++)
+                        {
+                            var child = stack.Children[i];
+                            if (child.Visibility == Visibility.Visible && seen.Add(child))
+                            {
+                                result.Add(child);
+                            }
+                        }
+                    }
+                }
+                current = parent;
+            }
+            return result;
+        }
+
+        private void CancelFlipBatch()
+        {
+            var batch = _flipBatch;
+            var completed = _flipCompleted;
+            _flipBatch = null;
+            _flipCompleted = null;
+            if (batch is null) return;
+            try
+            {
+                if (completed is not null) batch.Completed -= completed;
+                batch.Dispose();
+            }
+            catch { }
+        }
+
+        private void SettleFlipImmediate()
+        {
+            _flipGen++;
+            CancelFlipBatch();
+            if (_boxClip is not null)
+            {
+                try
+                {
+                    _boxClip.StopAnimation("BottomInset");
+                    _boxClip.BottomInset = 0f;
+                }
+                catch { }
+            }
+            foreach (var sibling in _animatedSiblings)
+            {
+                try
+                {
+                    var sv = ElementCompositionPreview.GetElementVisual(sibling);
+                    sv.StopAnimation("Translation");
+                    sv.Properties.InsertVector3("Translation", Vector3.Zero);
+                }
+                catch { }
+            }
+            _animatedSiblings.Clear();
         }
 
         private static T? FindDescendant<T>(DependencyObject root, string name) where T : FrameworkElement

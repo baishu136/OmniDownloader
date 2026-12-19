@@ -30,7 +30,8 @@ internal static class UiRefreshProbe
     private static Window? _pointerWindow;
     private static ScreenPoint _pointerTarget;
     private static FrameworkElement Root => (FrameworkElement)_window.Content;
-    private static Frame Frame => (Frame)Root.FindName("ContentFrame");
+    private static Grid PageHost => (Grid)Root.FindName("PageCacheHost");
+    private static Page CurrentPage => _window.ActiveWorkspacePage!;
     private static AppServices Services => AppServices.Current;
 
     internal static void Start(string output)
@@ -88,23 +89,25 @@ internal static class UiRefreshProbe
     {
         var routes = new[] { "home", "batch", "tasks", "rules", "settings" };
         var cached = new Dictionary<string, object>();
-        foreach (var route in routes) { _window.Vm.NavigateTo(route); await Task.Delay(70); cached[route] = Frame.Content; }
+        foreach (var route in routes) { _window.Vm.NavigateTo(route); await Task.Delay(70); cached[route] = CurrentPage; }
         var clock = Stopwatch.StartNew();
         var opacity = true; var identities = true; var backstack = true;
         for (var i = 0; i < 100; i++)
         {
             var route = routes[i % routes.Length];
             _window.Vm.NavigateTo(route);
-            opacity &= ElementCompositionPreview.GetElementVisual((UIElement)Frame.Content).Opacity >= .999f;
-            identities &= ReferenceEquals(cached[route], Frame.Content);
-            backstack &= Frame.BackStack.Count == 0;
+            // 景深接管从 0.15 起手并在 100ms 内到达 1.0，此处只断言切页瞬间不出现全黑帧
+            opacity &= ElementCompositionPreview.GetElementVisual((UIElement)CurrentPage).Opacity >= .14f;
+            identities &= ReferenceEquals(cached[route], CurrentPage);
+            // 退场页在 ≤95ms 接管窗口内仍 Visible 但不可命中，这里只统计活跃页
+            backstack &= PageHost.Children.OfType<Page>().Count(p => p.Visibility == Visibility.Visible && p.IsHitTestVisible) == 1;
         }
         Samples.Add(new { phase = "rapid-navigation", count = 100, elapsedMs = clock.Elapsed.TotalMilliseconds });
         Checks["navigation-readable-immediately"] = opacity;
         Checks["navigation-cached-identity"] = identities;
         Checks["navigation-backstack-empty"] = backstack;
         await Task.Delay(400);
-        var page = (FrameworkElement)Frame.Content;
+        var page = (FrameworkElement)CurrentPage;
         var visual = ElementCompositionPreview.GetElementVisual(page);
         visual.Properties.TryGetVector3("Translation", out var translation);
         Checks["navigation-final-settled"] = visual.Opacity >= .999f && Vector3.Distance(translation, Vector3.Zero) < .01f;
@@ -115,7 +118,7 @@ internal static class UiRefreshProbe
         try
         {
             _window.Vm.NavigateTo("home");
-            var reduced = ElementCompositionPreview.GetElementVisual((UIElement)Frame.Content);
+            var reduced = ElementCompositionPreview.GetElementVisual((UIElement)CurrentPage);
             reduced.Properties.TryGetVector3("Translation", out var t);
             Checks["reduced-motion-immediate"] = reduced.Opacity >= .999f && t.Length() < .01f;
         }
@@ -128,7 +131,7 @@ internal static class UiRefreshProbe
         _window.Vm.NavigateTo("home");
         _window.Activate(); SetForegroundWindow(Handle(_window));
         await Task.Delay(300);
-        var box = Find<TextBox>((DependencyObject)Frame.Content, x => x.IsEnabled && x.ActualWidth > 100)!;
+        var box = Find<TextBox>(CurrentPage, x => x.IsEnabled && x.ActualWidth > 100)!;
         Checks["input-found"] = box is not null;
         if (box is null) return;
         MovePointer(_window, Root, new Point(Root.ActualWidth / 2, 20));
@@ -234,8 +237,15 @@ internal static class UiRefreshProbe
                 var brush = WindowMaterialPalette.ResolveThemeBrush(root, "ComboBoxDropDownBackground");
                 Checks["menu-no-trigger-overlap-" + i] = overlap < .5;
                 Checks["menu-within-root-and-workarea-" + i] = bounds.Left >= area.Left - .5 && bounds.Top >= area.Top - .5 && bounds.Right <= area.Right + .5 && bounds.Bottom <= area.Bottom + .5;
-                Checks["menu-owner-material-brush-" + i] = GlassEnvironment.HighContrast ? border.Background is SolidColorBrush b && b.Color == GlassEnvironment.Background : ReferenceEquals(border.Background, brush);
-                Checks["menu-outline-" + i] = border.BorderThickness == new Thickness(GlassEnvironment.HighContrast ? 1 : 0);
+                // 树内弹窗使用专属 AcrylicBrush（FallbackColor 与资源纯色一致），
+                // 窗口化弹窗使用半透明 Tint 面板叠加 DesktopAcrylicBackdrop，允许 alpha < 255。
+                var ownerColorMatches = WindowMaterialPalette.TryGetBrushColor(brush, out var ownerColor)
+                    && WindowMaterialPalette.TryGetBrushColor(border.Background, out var surfaceColor)
+                    && (surfaceColor == ownerColor || surfaceColor.A < 255);
+                Checks["menu-owner-material-brush-" + i] = GlassEnvironment.HighContrast
+                    ? border.Background is SolidColorBrush b && b.Color == GlassEnvironment.Background
+                    : ownerColorMatches;
+                Checks["menu-outline-" + i] = border.BorderThickness == new Thickness(1);
                 Samples.Add(new { phase = "popup", corner = i, anchor, bounds, area, overlap, sameBrush = ReferenceEquals(border.Background, brush), color = (border.Background as SolidColorBrush)?.Color.ToString() });
                 await Shot("popup-corner-" + i, _owner);
             }

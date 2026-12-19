@@ -1,10 +1,11 @@
 using System.Runtime.InteropServices;
+using OmniDownloader.WinUI.Core.Services;
 
 namespace OmniDownloader.WinUI.Helpers;
 
 public static partial class NativeShellHelper
 {
-    private static readonly HashSet<IntPtr> GhostAeroWindows = new();
+    private static readonly Dictionary<IntPtr, GhostAccentSpec> GhostAccents = new();
     private static readonly HashSet<IntPtr> PendingGhostAeroCleanups = new();
     private static readonly HashSet<IntPtr> PendingNativeRecoveries = new();
     private static void QueueTransparentCompositionRecovery(IntPtr hwnd)
@@ -25,9 +26,9 @@ public static partial class NativeShellHelper
             GlassEnvironment.NotifySystemChanged();
         }))lock(SubclassLock)PendingNativeRecoveries.Remove(hwnd);
     }
-    internal static bool HasGhostAero(IntPtr hwnd)
+    internal static bool HasGhostAccent(IntPtr hwnd, GhostAccentSpec expected)
     {
-        lock (SubclassLock) return GhostAeroWindows.Contains(hwnd);
+        lock (SubclassLock) return GhostAccents.TryGetValue(hwnd, out var spec) && spec == expected;
     }
     [StructLayout(LayoutKind.Sequential)]
     private struct GhostAccentPolicy
@@ -50,12 +51,16 @@ public static partial class NativeShellHelper
 
     // Ghost's fresh Aero policy: ACCENT_ENABLE_BLURBEHIND=3, all other
     // fields zero. Never inherit Acrylic's tint/flags from an earlier mode.
-    internal static void SetGhostAero(IntPtr hwnd, bool enabled)
+    internal static void SetGhostAero(IntPtr hwnd, bool enabled) =>
+        SetGhostAccent(hwnd, enabled ? GhostAccentSpec.Aero : default);
+
+    internal static void SetGhostAccent(IntPtr hwnd, GhostAccentSpec spec)
     {
+        var enabled = spec.State != 0;
         if (hwnd == IntPtr.Zero) return;
         if (!enabled && !IsBackdropWindowAlive(hwnd))
         {
-            lock (SubclassLock) { GhostAeroWindows.Remove(hwnd); PendingGhostAeroCleanups.Remove(hwnd); }
+            lock (SubclassLock) { GhostAccents.Remove(hwnd); PendingGhostAeroCleanups.Remove(hwnd); }
             return;
         }
         lock (SubclassLock)
@@ -64,15 +69,15 @@ public static partial class NativeShellHelper
             {
                 // A failed first native apply can still require undo. Until
                 // it succeeds, do not publish it as an active Aero owner.
-                if (!GhostAeroWindows.Contains(hwnd)) PendingGhostAeroCleanups.Add(hwnd);
+                if (!GhostAccents.ContainsKey(hwnd)) PendingGhostAeroCleanups.Add(hwnd);
             }
             else
             {
-                if (!GhostAeroWindows.Remove(hwnd) && !PendingGhostAeroCleanups.Contains(hwnd)) return;
+                if (!GhostAccents.Remove(hwnd) && !PendingGhostAeroCleanups.Contains(hwnd)) return;
                 PendingGhostAeroCleanups.Add(hwnd);
             }
         }
-        var policy = new GhostAccentPolicy { State = enabled ? 3 : 0 };
+        var policy = new GhostAccentPolicy { State = spec.State, Flags = spec.Flags, GradientColor = spec.GradientColor };
         var buffer = Marshal.AllocHGlobal(Marshal.SizeOf<GhostAccentPolicy>());
         try
         {
@@ -89,10 +94,10 @@ public static partial class NativeShellHelper
             }
             lock (SubclassLock)
             {
-                if (enabled) GhostAeroWindows.Add(hwnd);
+                if (enabled) GhostAccents[hwnd] = spec;
                 PendingGhostAeroCleanups.Remove(hwnd);
             }
-            WindowMaterialTrace.Mark(hwnd,"native-accent",$"enabled={enabled}:success=True:error=0");
+            WindowMaterialTrace.Mark(hwnd,"native-accent",$"enabled={enabled}:success=True:error=0:state={spec.State}:tint={spec.GradientColor:X8}");
         }
         finally { Marshal.FreeHGlobal(buffer); }
     }
@@ -102,9 +107,9 @@ public static partial class NativeShellHelper
         try
         {
             SetTransparentComposition(hwnd, true);
-            bool aero;
-            lock (SubclassLock) aero = GhostAeroWindows.Contains(hwnd);
-            if (aero) SetGhostAero(hwnd, true);
+            GhostAccentSpec spec;
+            lock (SubclassLock) GhostAccents.TryGetValue(hwnd, out spec);
+            if (spec.State != 0) SetGhostAccent(hwnd, spec);
         }
         catch (Exception error) { GlassEnvironment.Failed(error); }
     }

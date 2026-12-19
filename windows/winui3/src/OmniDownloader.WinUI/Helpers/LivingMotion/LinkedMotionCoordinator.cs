@@ -183,26 +183,71 @@ internal static class LinkedMotionCoordinator
     /// 在数据更新与一次布局后，对新位置发生实际变化的可见卡片注入瞬时合成偏移并平顺过渡至 0 DIP。
     /// 保持卡片原始大小、清晰度与虚拟化状态。
     /// </summary>
-    public static void AnimateRepeaterReflow(
+    public static int AnimateRepeaterReflow(
         ItemsRepeater? repeater,
         UIElement? referenceRoot,
         IReadOnlyDictionary<object, double> beforeYMap,
         int delayMs,
         int durationMs)
     {
-        if (repeater is null || !repeater.IsLoaded || beforeYMap.Count == 0 || !Motion.Enabled) return;
-        if (Motion.QualityLevel == MotionQualityLevel.Off) return;
-        if (repeater.ItemsSource is not System.Collections.IList itemsSource) return;
+        if (repeater is null || !repeater.IsLoaded || beforeYMap.Count == 0 || !Motion.Enabled) return 0;
+        if (Motion.QualityLevel == MotionQualityLevel.Off) return 0;
+        if (repeater.ItemsSource is not System.Collections.IList itemsSource) return 0;
 
         var childrenCount = VisualTreeHelper.GetChildrenCount(repeater);
         var moved = 0;
+        var entered = 0;
         for (var i = 0; i < childrenCount && moved < 28; i++)
         {
             if (VisualTreeHelper.GetChild(repeater, i) is not FrameworkElement child || !child.IsLoaded) continue;
             var idx = repeater.GetElementIndex(child);
             if (idx < 0 || idx >= itemsSource.Count) continue;
             var item = itemsSource[idx];
-            if (item is null || !beforeYMap.TryGetValue(item, out var oldY)) continue;
+            if (item is null) continue;
+
+            if (!beforeYMap.TryGetValue(item, out var oldY))
+            {
+                // 删除后新挤入视口的新现身卡片：叠加 180ms 淡入 + 6 DIP 轻量上浮与级联错峰
+                var newDelayMs = delayMs + Math.Min(moved + entered, 5) * 16;
+                try
+                {
+                    ElementCompositionPreview.SetIsTranslationEnabled(child, true);
+                    var nv = ElementCompositionPreview.GetElementVisual(child);
+                    nv.StopAnimation("Translation");
+                    nv.StopAnimation("Opacity");
+                    nv.Opacity = 0f;
+                    nv.Properties.InsertVector3("Translation", new Vector3(0f, 6f, 0f));
+
+                    var nc = nv.Compositor;
+                    using var enterEase = Motion.CreateBezierEase(nc, MotionProfile.EnterCurve);
+                    using var op = nc.CreateScalarKeyFrameAnimation();
+                    op.InsertKeyFrame(0f, 0f);
+                    op.InsertKeyFrame(1f, 1f, enterEase);
+                    op.Duration = TimeSpan.FromMilliseconds(180);
+                    if (newDelayMs > 0)
+                    {
+                        op.DelayTime = TimeSpan.FromMilliseconds(newDelayMs);
+                        op.DelayBehavior = Microsoft.UI.Composition.AnimationDelayBehavior.SetInitialValueBeforeDelay;
+                    }
+                    op.StopBehavior = AnimationStopBehavior.SetToFinalValue;
+                    nv.StartAnimation("Opacity", op);
+
+                    using var tr = nc.CreateVector3KeyFrameAnimation();
+                    tr.InsertKeyFrame(0f, new Vector3(0f, 6f, 0f));
+                    tr.InsertKeyFrame(1f, Vector3.Zero, enterEase);
+                    tr.Duration = TimeSpan.FromMilliseconds(180);
+                    if (newDelayMs > 0)
+                    {
+                        tr.DelayTime = TimeSpan.FromMilliseconds(newDelayMs);
+                        tr.DelayBehavior = Microsoft.UI.Composition.AnimationDelayBehavior.SetInitialValueBeforeDelay;
+                    }
+                    tr.StopBehavior = AnimationStopBehavior.SetToFinalValue;
+                    nv.StartAnimation("Translation", tr);
+                    entered++;
+                }
+                catch { }
+                continue;
+            }
 
             try
             {
@@ -213,20 +258,31 @@ internal static class LinkedMotionCoordinator
                 ElementCompositionPreview.SetIsTranslationEnabled(child, true);
                 var v = ElementCompositionPreview.GetElementVisual(child);
                 v.StopAnimation("Translation");
-                v.Properties.InsertVector3("Translation", new Vector3(0f, deltaY, 0f));
+                var baseY = v.Properties.TryGetVector3("Translation", out var existing) == Microsoft.UI.Composition.CompositionGetValueStatus.Succeeded
+                    ? existing.Y
+                    : 0f;
+                var startY = baseY + deltaY;
+                v.Properties.InsertVector3("Translation", new Vector3(0f, startY, 0f));
 
                 var compositor = v.Compositor;
+                var itemDelayMs = delayMs + Math.Min(moved, 5) * 16;
+                using var reflowEase = Motion.CreateBezierEase(compositor, new MotionBezier(0.14f, 0.96f, 0.24f, 1.00f));
                 using var anim = compositor.CreateVector3KeyFrameAnimation();
-                anim.InsertExpressionKeyFrame(0f, "this.StartingValue");
-                anim.InsertKeyFrame(1f, Vector3.Zero, Motion.Ease(compositor));
+                anim.InsertKeyFrame(0f, new Vector3(0f, startY, 0f));
+                anim.InsertKeyFrame(1f, Vector3.Zero, reflowEase);
                 anim.Duration = TimeSpan.FromMilliseconds(MotionProfile.SemanticBounded(durationMs));
-                if (delayMs > 0) anim.DelayTime = TimeSpan.FromMilliseconds(delayMs);
+                if (itemDelayMs > 0)
+                {
+                    anim.DelayTime = TimeSpan.FromMilliseconds(itemDelayMs);
+                    anim.DelayBehavior = Microsoft.UI.Composition.AnimationDelayBehavior.SetInitialValueBeforeDelay;
+                }
                 anim.StopBehavior = AnimationStopBehavior.SetToFinalValue;
                 v.StartAnimation("Translation", anim);
                 moved++;
             }
             catch { }
         }
+        return moved;
     }
 
     /// <summary>向目标控件触发局部柔和到达高亮（用于粘贴 → 输入框、导入 → 列表区等关联提示）</summary>
@@ -244,50 +300,32 @@ internal static class LinkedMotionCoordinator
     public static void RevealLinkedResult(FrameworkElement? sourceAnchor, FrameworkElement? resultTarget)
     {
         if (resultTarget is null || !resultTarget.IsLoaded) return;
-        if (!Motion.Enabled || Motion.QualityLevel == MotionQualityLevel.Off)
-        {
-            resultTarget.Opacity = 1;
-            return;
-        }
-
         var localLink = AreInSameVisibleViewport(sourceAnchor, resultTarget, out _, out _);
-        var fromY = localLink && Motion.IsFullMotion ? 18f : 8f;
-        var dur = Motion.QualityLevel == MotionQualityLevel.Light ? 180 : 280;
-
-        ElementCompositionPreview.SetIsTranslationEnabled(resultTarget, true);
-        var v = ElementCompositionPreview.GetElementVisual(resultTarget);
-        v.StopAnimation("Translation");
-        v.StopAnimation("Opacity");
-        v.Opacity = 0f;
-        v.Properties.InsertVector3("Translation", new Vector3(0f, fromY, 0f));
-
-        CompositionVectorHelper.AnimateScalar(v, "Opacity", 1f, dur, MotionProfile.EnterCurve);
-        CompositionVectorHelper.AnimateVector3(v, "Translation", Vector3.Zero, dur, MotionProfile.EnterCurve);
+        // The shared target owns both properties, cancellation and Unloaded /
+        // reduced-motion cleanup. Keep results readable and clickable from the
+        // first frame; a replacement result continues the current entrance.
+        Motion.Arrive(resultTarget,
+            Motion.QualityLevel == MotionQualityLevel.Light ? MotionProfile.Transient : MotionProfile.Panel,
+            y: localLink && Motion.IsFullMotion ? 8 : 4, initialOpacity: .72f);
     }
 
     /// <summary>
     /// 在可见列表顶部新加入条目的局部视觉呼应（如下载提交 → 最近任务卡、TXT 导入 → 草稿行），
     /// 绝不执行跨屏飞行动画。
     /// </summary>
-    public static void PulseNewTopItems(ItemsRepeater? repeater, int maxCount = 2)
+    public static void PulseNewTopItems(ItemsRepeater? repeater, int maxCount = 6)
     {
         if (repeater is null || !repeater.IsLoaded || !Motion.Enabled || Motion.QualityLevel == MotionQualityLevel.Off) return;
         var count = VisualTreeHelper.GetChildrenCount(repeater);
         var animated = 0;
-        for (var i = 0; i < count && animated < maxCount; i++)
+        var cap = Math.Clamp(maxCount, 1, 6);
+        for (var i = 0; i < count && animated < cap; i++)
         {
             if (VisualTreeHelper.GetChild(repeater, i) is not FrameworkElement child || !child.IsLoaded) continue;
             var idx = repeater.GetElementIndex(child);
-            if (idx < 0 || idx >= maxCount) continue;
+            if (idx < 0 || idx >= cap) continue;
 
-            ElementCompositionPreview.SetIsTranslationEnabled(child, true);
-            var v = ElementCompositionPreview.GetElementVisual(child);
-            v.StopAnimation("Translation");
-            v.StopAnimation("Opacity");
-            v.Opacity = 0f;
-            v.Properties.InsertVector3("Translation", new Vector3(0f, 12f, 0f));
-            CompositionVectorHelper.AnimateScalar(v, "Opacity", 1f, 220, MotionProfile.EnterCurve, delayMs: animated * 28);
-            CompositionVectorHelper.AnimateVector3(v, "Translation", Vector3.Zero, 240, MotionProfile.EnterCurve, delayMs: animated * 28);
+            Motion.AnimateStaggeredItemEntrance(child, animated, shiftY: 10f, durationMs: 240, stepDelayMs: 24);
             animated++;
         }
     }

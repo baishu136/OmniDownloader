@@ -1,6 +1,8 @@
 using System.Runtime.CompilerServices;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Composition.SystemBackdrops;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Media;
 using OmniDownloader.WinUI.Core.Models;
 using OmniDownloader.WinUI.Core.Services;
@@ -28,14 +30,38 @@ internal static class WindowMaterialPalette
         internal State State = new(EffectiveBackdropKind.Solid, false);
         internal readonly Dictionary<string, (bool Exists, object? Value)> Original = new();
         internal readonly Dictionary<string, SolidColorBrush> OwnedBrushes = new();
+        internal readonly Dictionary<string, Brush> OwnedPopupBrushes = new();
         internal readonly Dictionary<DependencyObject, SurfacePlate> Surfaces = new();
         internal readonly List<WeakReference<FrameworkElement>> PopupSurfaces = new();
+        /// <summary>每次窗口材质重算递增，供弹窗表面短路去重。</summary>
+        internal int Revision;
+        /// <summary>当前活动主题解析出的弹窗模糊规格，避免每次弹窗回调重复计算。</summary>
+        internal PopupBlurSpec ActivePopupSpec = new(false, default, default, default);
     }
 
     private sealed class PopupBinding(FrameworkElement root)
     {
         internal readonly WeakReference<FrameworkElement> Owner = new(root);
         internal readonly Dictionary<string, (bool Exists, object? Value)> OriginalResources = new();
+        /// <summary>本弹窗专属画刷，禁止与其他弹窗共享，避免 AcrylicBrush 状态机被并发连接/断开拖回 FallbackColor。</summary>
+        internal OmniPopupBackdropBrush? OwnedBlur;
+        internal SolidColorBrush? OwnedTintPlate;
+        internal SolidColorBrush? OwnedSolid;
+        /// <summary>窗口化弹窗专属桌面亚克力背景，复用同一实例，避免重复 new 触发闪烁。</summary>
+        internal ConfigurableAcrylicBackdrop? OwnedBackdrop;
+        internal int LastPaletteRevision = -1;
+        internal bool? LastConstrained;
+        internal bool LastHighContrast;
+        internal PopupSurfaceMode? LastMode;
+        internal PopupSurfacePlan? LastPlan;
+
+        internal void ForgetSurface()
+        {
+            LastPaletteRevision = -1;
+            LastConstrained = null;
+            LastMode = null;
+            LastPlan = null;
+        }
     }
 
     private static readonly ConditionalWeakTable<FrameworkElement, Palette> Windows = new();
@@ -69,6 +95,7 @@ internal static class WindowMaterialPalette
     {
         var palette = Windows.GetValue(root, _ => new Palette());
         palette.State = new(kind, dark);
+        palette.Revision++;
 
         if (GlassEnvironment.HighContrast)
         {
@@ -88,6 +115,7 @@ internal static class WindowMaterialPalette
             // Light 与 Default 槽位均同步为当前窗口实际主题配色，确保任意控件内部回退均不会误抓错误主题的浅灰底色；
             // 仅对当前活动主题槽位发起颜色过渡动画，避免双倍 Storyboard 开销与未上树画刷超时。
             var dict = Theme(root.Resources, theme);
+            var themeDark = string.Equals(theme, "Default", StringComparison.Ordinal);
             var animateThemeSlot = animate && string.Equals(theme, activeThemeKey, StringComparison.Ordinal);
 
             void Brush(string key, ArgbColor color)
@@ -206,6 +234,8 @@ internal static class WindowMaterialPalette
             Brush("ComboBoxBackgroundPointerOver", spec.ComboBoxHover);
             Brush("ComboBoxBackgroundPressed", spec.ComboBoxPressed);
             Brush("ComboBoxBackgroundDisabled", spec.ComboBoxDisabled);
+            Brush("ComboBoxBackgroundFocused", spec.ComboBoxHover);
+            Brush("ComboBoxBackgroundFocusedPressed", spec.ComboBoxPressed);
             Brush("ComboBoxBorderBrush", spec.InputBorderRest);
             Brush("ComboBoxBorderBrushPointerOver", spec.InputBorderHover);
             Brush("ComboBoxBorderBrushPressed", spec.InputBorderHover);
@@ -214,13 +244,61 @@ internal static class WindowMaterialPalette
             Brush("ComboBoxForegroundPointerOver", spec.ButtonForeground);
             Brush("ComboBoxForegroundPressed", spec.ButtonForegroundPressed);
             Brush("ComboBoxForegroundDisabled", spec.ButtonForegroundDisabled);
+            Brush("ComboBoxForegroundFocused", spec.ButtonForeground);
+            Brush("ComboBoxForegroundFocusedPressed", spec.ButtonForegroundPressed);
+            Brush("ComboBoxPlaceHolderForeground", spec.TextTertiary);
+            Brush("ComboBoxPlaceHolderForegroundFocused", spec.TextTertiary);
+            Brush("ComboBoxDropDownGlyphForeground", spec.ButtonForeground);
+            Brush("ComboBoxDropDownGlyphForegroundFocused", spec.ButtonForeground);
+            Brush("ComboBoxDropDownGlyphForegroundFocusedPressed", spec.ButtonForegroundPressed);
+            Brush("ComboBoxDropDownGlyphForegroundDisabled", spec.ButtonForegroundDisabled);
 
-            // A popup belongs to its triggering window. Reuse the already-adapted
-            // control material (including its alpha), never an application-global
-            // solid popup tint that silently discards that window's settings.
-            Brush("ComboBoxDropDownBackground", spec.ComboBoxRest);
-            Brush("MenuFlyoutPresenterBackground", spec.ComboBoxRest);
-            Brush("FlyoutPresenterBackground", spec.ComboBoxRest);
+            var popupBlurSpec = PopupBlurPolicy.Resolve(
+                kind,
+                dark: themeDark,
+                pureBlackDark: themeDark && pureBlackDark,
+                highContrast: GlassEnvironment.HighContrast,
+                transparencyEnabled: GlassEnvironment.FallbackReason is null,
+                motionEnabled: Motion.Enabled && Motion.QualityLevel != MotionQualityLevel.Off,
+                adaptedSolidFallback: spec.PopupSurface);
+            if (string.Equals(theme, activeThemeKey, StringComparison.Ordinal))
+            {
+                palette.ActivePopupSpec = popupBlurSpec;
+            }
+
+            void PopupBrush(string key)
+            {
+                var slot = theme + "/" + key;
+                var solidUi = ToUiColor(popupBlurSpec.SolidFallbackColor);
+                if (!palette.Original.ContainsKey(slot))
+                {
+                    var owns = dict.Keys.Contains(key);
+                    var original = owns ? dict[key] : null;
+                    palette.Original[slot] = (owns, original is SolidColorBrush saved ? new SolidColorBrush(saved.Color) : original);
+                }
+
+                // 资源字典只保留不透明纯色兜底：Popup 可能被系统托管为独立顶层窗口，
+                // 树内 AcrylicBrush 在跨窗口时只能采样到空黑；真实模糊由 ApplyPopupSurface
+                // 按每个弹窗的 IsConstrainedToRootBounds 分配专属画刷或 ConfigurableAcrylicBackdrop。
+                if (palette.OwnedPopupBrushes.TryGetValue(slot, out var owned) && owned is SolidColorBrush existingSolid)
+                {
+                    if (existingSolid.Color != solidUi) existingSolid.Color = solidUi;
+                    if (!dict.Keys.Contains(key) || !ReferenceEquals(dict[key], existingSolid)) dict[key] = existingSolid;
+                    return;
+                }
+
+                var createdSolid = new SolidColorBrush(solidUi);
+                palette.OwnedPopupBrushes[slot] = createdSolid;
+                dict[key] = createdSolid;
+            }
+
+            // 弹出菜单/下拉面板：透明/亚克力/云母+开启动效时采用应用内局部高斯模糊，其它场景自动回退清晰纯色面
+            PopupBrush("ComboBoxDropDownBackground");
+            PopupBrush("MenuFlyoutPresenterBackground");
+            PopupBrush("FlyoutPresenterBackground");
+            Brush("ComboBoxDropDownBorderBrush", spec.PopupBorder);
+            Brush("MenuFlyoutPresenterBorderBrush", spec.PopupBorder);
+            Brush("FlyoutBorderThemeBrush", spec.PopupBorder);
             Brush("ComboBoxDropDownForeground", spec.TextPrimary);
             Brush("MenuFlyoutPresenterForeground", spec.TextPrimary);
             Brush("FlyoutPresenterForeground", spec.TextPrimary);
@@ -270,13 +348,26 @@ internal static class WindowMaterialPalette
             palette.PopupSurfaces.Add(new WeakReference<FrameworkElement>(surface));
         }
 
-        // Normal popups have no decorative outline or visual scroll rail.
-        // Accessibility mode keeps explicit system boundaries and scroll affordances.
+        var popup = FindOwningPopup(surface, anchor);
+        var isConstrained = popup?.IsConstrainedToRootBounds ?? true;
         var highContrast = GlassEnvironment.HighContrast;
+
+        // RequestedTheme 只在确实不同时写入，避免同一弹窗在单次打开内反复重载主题资源触发重建闪烁。
+        if (surface.RequestedTheme != root.ActualTheme) surface.RequestedTheme = root.ActualTheme;
+
+        // 常规桌面下拉面板保留克制 1 DIP 轮廓细边（与窗口面板边线同色系），高对比度模式下切换为系统前景色。
+        var activeKey = palette.State.Dark ? "Default" : "Light";
         if (surface is Border popupBorder)
         {
-            popupBorder.BorderThickness = new Thickness(highContrast ? 1 : 0);
-            popupBorder.BorderBrush = highContrast ? new SolidColorBrush(GlassEnvironment.Foreground) : null;
+            popupBorder.BorderThickness = new Thickness(1);
+            if (highContrast)
+            {
+                popupBorder.BorderBrush = new SolidColorBrush(GlassEnvironment.Foreground);
+            }
+            else if (palette.OwnedBrushes.TryGetValue(activeKey + "/ComboBoxDropDownBorderBrush", out var popupBorderBrush))
+            {
+                popupBorder.BorderBrush = popupBorderBrush;
+            }
             if (popupBorder.Child is ScrollViewer scroll)
             {
                 scroll.VerticalScrollBarVisibility = highContrast ? ScrollBarVisibility.Auto : ScrollBarVisibility.Hidden;
@@ -289,11 +380,16 @@ internal static class WindowMaterialPalette
             // Remove copied normal-theme slots so system selection and focus ink
             // can resolve again; use explicit system colors only for the plate.
             RestorePopupResources(surface, binding);
+            SetPopupBackdrop(popup, null);
             Assign(new SolidColorBrush(GlassEnvironment.Background));
+            binding.LastPaletteRevision = palette.Revision;
+            binding.LastConstrained = isConstrained;
+            binding.LastHighContrast = true;
+            binding.LastMode = null;
+            binding.LastPlan = null;
             return;
         }
 
-        surface.RequestedTheme = root.ActualTheme;
         // Popup visual trees do not inherit the anchor's resource chain. Copy
         // references, not colors: theme/material transitions update in place.
         foreach (var themeKey in new[] { "Light", "Default" })
@@ -310,9 +406,82 @@ internal static class WindowMaterialPalette
                 }
                 if (!theme.Keys.Contains(key) || !ReferenceEquals(theme[key], brush)) theme[key] = brush;
             }
+            foreach (var (slot, popupBrush) in palette.OwnedPopupBrushes)
+            {
+                if (!slot.StartsWith(themeKey + "/", StringComparison.Ordinal)) continue;
+                var key = slot[(themeKey.Length + 1)..];
+                if (!binding.OriginalResources.ContainsKey(slot))
+                {
+                    var exists = theme.Keys.Contains(key);
+                    binding.OriginalResources[slot] = (exists, exists ? theme[key] : null);
+                }
+                if (!theme.Keys.Contains(key) || !ReferenceEquals(theme[key], popupBrush)) theme[key] = popupBrush;
+            }
         }
-        var activeKey = palette.State.Dark ? "Default" : "Light";
-        if (palette.OwnedBrushes.TryGetValue(activeKey + "/ComboBoxDropDownBackground", out var background)) Assign(background);
+
+        var plan = PopupBlurPolicy.ResolveSurfacePlan(
+            palette.ActivePopupSpec,
+            isConstrainedToRootBounds: isConstrained,
+            acrylicSupported: NativeShellHelper.IsAcrylicSupportedSafe(),
+            screenCaptureActive: NativeShellHelper.IsScreenCaptureGuardActive);
+
+
+        if (binding.LastPaletteRevision == palette.Revision &&
+            binding.LastConstrained == isConstrained &&
+            !binding.LastHighContrast &&
+            binding.LastMode == plan.Mode &&
+            binding.LastPlan == plan &&
+            SurfaceMatchesPlan(surface, popup, binding, plan))
+        {
+            return;
+        }
+
+        ApplyPlan(plan);
+
+        binding.LastPaletteRevision = palette.Revision;
+        binding.LastConstrained = isConstrained;
+        binding.LastHighContrast = false;
+        binding.LastMode = plan.Mode;
+        binding.LastPlan = plan;
+
+        void ApplyPlan(PopupSurfacePlan surfacePlan)
+        {
+            switch (surfacePlan.Mode)
+            {
+                case PopupSurfaceMode.InTreeAcrylic:
+                {
+                    var tint = ToUiColor(surfacePlan.PlateColor);
+                    var fallback = ToUiColor(surfacePlan.SolidFallbackColor);
+                    if (binding.OwnedBlur is null || binding.LastPlan?.Acrylic != surfacePlan.Acrylic)
+                        binding.OwnedBlur = new OmniPopupBackdropBrush(true, PopupBlurPolicy.LocalBlurDip, tint, fallback,
+                            ToUiColor(PopupBlurPolicy.LocalUnderlay(surfacePlan.Acrylic)));
+                    else
+                        binding.OwnedBlur.Update(true, PopupBlurPolicy.LocalBlurDip, tint, fallback, animate: false);
+                    SetPopupBackdrop(popup, null);
+                    Assign(binding.OwnedBlur);
+                    break;
+                }
+                case PopupSurfaceMode.WindowedDesktopAcrylic:
+                {
+                    var plateColor = ToUiColor(surfacePlan.PlateColor);
+                    binding.OwnedTintPlate ??= new SolidColorBrush(plateColor);
+                    if (binding.OwnedTintPlate.Color != plateColor) binding.OwnedTintPlate.Color = plateColor;
+                    if (!ApplyDesktopAcrylic(popup, binding, surfacePlan.Acrylic))
+                        goto default;
+                    Assign(binding.OwnedTintPlate);
+                    break;
+                }
+                default:
+                {
+                    var solidColor = ToUiColor(surfacePlan.SolidFallbackColor);
+                    binding.OwnedSolid ??= new SolidColorBrush(solidColor);
+                    if (binding.OwnedSolid.Color != solidColor) binding.OwnedSolid.Color = solidColor;
+                    SetPopupBackdrop(popup, null);
+                    Assign(binding.OwnedSolid);
+                    break;
+                }
+            }
+        }
 
         void Assign(Brush brush)
         {
@@ -323,6 +492,113 @@ internal static class WindowMaterialPalette
                 case Control control when !ReferenceEquals(control.Background, brush): control.Background = brush; break;
             }
         }
+    }
+
+    private static bool SurfaceMatchesPlan(FrameworkElement surface, Popup? popup, PopupBinding binding, PopupSurfacePlan plan)
+    {
+        var background = surface switch
+        {
+            Border border => border.Background,
+            Panel panel => panel.Background,
+            Control control => control.Background,
+            _ => null
+        };
+        return plan.Mode switch
+        {
+            PopupSurfaceMode.InTreeAcrylic =>
+                ReferenceEquals(background, binding.OwnedBlur) && PopupBackdropMatches(popup, null),
+            PopupSurfaceMode.WindowedDesktopAcrylic =>
+                ReferenceEquals(background, binding.OwnedTintPlate) &&
+                binding.OwnedBackdrop is not null &&
+                PopupBackdropMatches(popup, binding.OwnedBackdrop),
+            _ => ReferenceEquals(background, binding.OwnedSolid) && PopupBackdropMatches(popup, null)
+        };
+    }
+
+    private static bool PopupBackdropMatches(Popup? popup, SystemBackdrop? expected)
+    {
+        if (popup is null) return expected is null;
+        try { return ReferenceEquals(popup.SystemBackdrop, expected); }
+        catch { return false; }
+    }
+
+    private static bool ApplyDesktopAcrylic(Popup? popup, PopupBinding binding, WindowAcrylicSpec spec)
+    {
+        if (popup is null) return false;
+        try
+        {
+            var tint = ToUiColor(spec.TintColor);
+            var fallback = ToUiColor(spec.FallbackColor);
+            var backdrop = binding.OwnedBackdrop;
+            if (backdrop is null || !backdrop.TryUpdateCustomConfiguration(DesktopAcrylicKind.Thin,
+                tint, spec.TintOpacity, spec.LuminosityOpacity, fallback))
+            {
+                binding.OwnedBackdrop = backdrop = new ConfigurableAcrylicBackdrop(DesktopAcrylicKind.Thin,
+                    tint, spec.TintOpacity, spec.LuminosityOpacity, fallback);
+            }
+            if (!ReferenceEquals(popup.SystemBackdrop, backdrop)) popup.SystemBackdrop = backdrop;
+            return backdrop.ConnectionFailure is null;
+        }
+        catch { return false; }
+    }
+
+    private static void SetPopupBackdrop(Popup? popup, SystemBackdrop? backdrop)
+    {
+        if (popup is null) return;
+        try
+        {
+            if (!ReferenceEquals(popup.SystemBackdrop, backdrop)) popup.SystemBackdrop = backdrop;
+        }
+        catch { }
+    }
+
+    /// <summary>沿视觉树或锚点模板定位表面所属 Popup；ComboBox 的 Popup 在打开前不会出现在开放弹窗列表。</summary>
+    private static Popup? FindOwningPopup(FrameworkElement surface, FrameworkElement? anchor)
+    {
+        DependencyObject? node = surface;
+        while (node is not null)
+        {
+            if (node is Popup popup) return popup;
+            node = VisualTreeHelper.GetParent(node);
+        }
+
+        if (anchor is ComboBox combo && FindDescendant<Popup>(combo) is { } comboPopup)
+        {
+            return comboPopup;
+        }
+
+        var xamlRoot = surface.XamlRoot ?? anchor?.XamlRoot;
+        if (xamlRoot is not null)
+        {
+            foreach (var open in VisualTreeHelper.GetOpenPopupsForXamlRoot(xamlRoot))
+            {
+                if (open.Child is { } child && IsDescendantOrSelf(surface, child)) return open;
+            }
+        }
+        return null;
+    }
+
+    private static T? FindDescendant<T>(DependencyObject root) where T : DependencyObject
+    {
+        var count = VisualTreeHelper.GetChildrenCount(root);
+        for (var i = 0; i < count; i++)
+        {
+            var child = VisualTreeHelper.GetChild(root, i);
+            if (child is T match) return match;
+            if (FindDescendant<T>(child) is { } nested) return nested;
+        }
+        return null;
+    }
+
+    private static bool IsDescendantOrSelf(DependencyObject element, DependencyObject root)
+    {
+        DependencyObject? node = element;
+        while (node is not null)
+        {
+            if (ReferenceEquals(node, root)) return true;
+            node = VisualTreeHelper.GetParent(node);
+        }
+        return false;
     }
 
     private static void RestorePopupResources(FrameworkElement surface, PopupBinding binding)
@@ -336,6 +612,7 @@ internal static class WindowMaterialPalette
             else theme.Remove(key);
         }
         binding.OriginalResources.Clear();
+        binding.ForgetSurface();
     }
 
     private static void RefreshPopupSurfaces(FrameworkElement root, Palette palette)
@@ -359,8 +636,30 @@ internal static class WindowMaterialPalette
                 else dict.Remove(key);
                 palette.Original.Remove(slot);
                 palette.OwnedBrushes.Remove(slot);
+                palette.OwnedPopupBrushes.Remove(slot);
             }
         }
+    }
+
+    internal static bool TryGetBrushColor(object? brushObj, out Color color)
+    {
+        if (brushObj is SolidColorBrush solid)
+        {
+            color = solid.Color;
+            return true;
+        }
+        if (brushObj is OmniPopupBackdropBrush popup)
+        {
+            color = popup.UseLocalBlur ? popup.TintColor : popup.SolidColor;
+            return true;
+        }
+        if (brushObj is AcrylicBrush acrylic)
+        {
+            color = acrylic.FallbackColor;
+            return true;
+        }
+        color = default;
+        return false;
     }
 
     private static void RestoreSurfacePlates(FrameworkElement root, Palette palette, bool animate, bool useCustomPlate, Color targetColor)

@@ -132,6 +132,7 @@ public sealed class TrayIconManager : IDisposable
     private static extern bool DestroyIcon(IntPtr hIcon);
 
     [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
+    [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool Shell_NotifyIconW(uint dwMessage, [In] ref NotifyIconData lpData);
 
     [DllImport("user32.dll")]
@@ -177,6 +178,17 @@ public sealed class TrayIconManager : IDisposable
     private bool _ownsIcon;
     private bool _disposed;
     private bool _menuOpen;
+    private bool _iconRegistered;
+
+    public bool IsIconRegistered => _iconRegistered && !_disposed && _hwnd != IntPtr.Zero;
+
+    public bool EnsureRegistered()
+    {
+        if (IsIconRegistered) return true;
+        if (_disposed || _hwnd == IntPtr.Zero) return false;
+        AddOrUpdateNotifyIcon(isNew: true);
+        return IsIconRegistered;
+    }
 
     public TrayIconManager(
         Action onShowWindow,
@@ -265,12 +277,28 @@ public sealed class TrayIconManager : IDisposable
             szTip = tip
         };
 
-        Shell_NotifyIconW(isNew ? NimAdd : NimModify, ref nid);
+        var added = Shell_NotifyIconW(isNew ? NimAdd : NimModify, ref nid);
+        if (!added && isNew)
+        {
+            // 若残留旧托盘项或图标句柄被拒，清理后重试一次注册
+            Shell_NotifyIconW(NimDelete, ref nid);
+            added = Shell_NotifyIconW(NimAdd, ref nid);
+        }
+        else if (!added && !isNew)
+        {
+            added = Shell_NotifyIconW(NimAdd, ref nid);
+        }
+
+        _iconRegistered = added;
+        if (!added)
+        {
+            WindowMaterialTrace.Mark(_hwnd, "tray-register-failed", $"isNew={isNew}");
+        }
     }
 
     public void ShowBalloonNotice(string title, string message, bool isWarning = false)
     {
-        if (_disposed || _hwnd == IntPtr.Zero) return;
+        if (!EnsureRegistered()) return;
         try
         {
             var safeTitle = (title ?? "OmniDownloader").Trim();

@@ -5,6 +5,7 @@ using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Media;
 using OmniDownloader.WinUI.Controls;
+using OmniDownloader.WinUI.Controls.Settings;
 using OmniDownloader.WinUI.Core.Services;
 using System.Runtime.CompilerServices;
 
@@ -86,8 +87,13 @@ public static class Localized
         return attached;
     }
 
-    private static DependencyProperty ResolveTextProperty(DependencyObject target) =>
-        target is SelectorBarItem ? SelectorBarItem.TextProperty : TextBlock.TextProperty;
+    private static DependencyProperty ResolveTextProperty(DependencyObject target) => target switch
+    {
+        SelectorBarItem => SelectorBarItem.TextProperty,
+        // MenuFlyoutItem 已自动覆盖子类 ToggleMenuFlyoutItem，避免下拉菜单项文字丢失。
+        MenuFlyoutItem => MenuFlyoutItem.TextProperty,
+        _ => TextBlock.TextProperty
+    };
 
     private static DependencyProperty ResolveHeaderProperty(DependencyObject target) => target switch
     {
@@ -102,7 +108,18 @@ public static class Localized
     {
         ContentDialog => ContentDialog.TitleProperty,
         OmniSettingsCard => OmniSettingsCard.TitleProperty,
+        SettingsGroup => SettingsGroup.TitleProperty,
+        SettingsRow => SettingsRow.TitleProperty,
+        SettingsExpander => SettingsExpander.TitleProperty,
         _ => InfoBar.TitleProperty
+    };
+
+    private static DependencyProperty ResolveDescriptionProperty(DependencyObject target) => target switch
+    {
+        SettingsGroup => SettingsGroup.DescriptionProperty,
+        SettingsRow => SettingsRow.DescriptionProperty,
+        SettingsExpander => SettingsExpander.DescriptionProperty,
+        _ => OmniSettingsCard.DescriptionProperty
     };
 
     /// <summary>
@@ -179,14 +196,18 @@ public static class Localized
     {
         if (root is null) return;
         RegisterRoot(root);
+        RefreshSubtree(root, new HashSet<DependencyObject>());
+    }
 
-        var visited = new HashSet<DependencyObject>();
+    private static void RefreshSubtree(DependencyObject root, HashSet<DependencyObject> visited)
+    {
+        var initialCount = visited.Count;
         var queue = new Queue<DependencyObject>();
         var dirtyCombos = new HashSet<ComboBox>();
         var comboAncestors = new Dictionary<DependencyObject, ComboBox>();
         queue.Enqueue(root);
 
-        while (queue.Count > 0 && visited.Count < 4096)
+        while (queue.Count > 0 && visited.Count - initialCount < 16384)
         {
             var node = queue.Dequeue();
             if (!visited.Add(node)) continue;
@@ -194,7 +215,13 @@ public static class Localized
             try
             {
                 comboAncestors.TryGetValue(node, out var ownerCombo);
-                if (node is ComboBox cb) ownerCombo = cb;
+                if (node is ComboBox cb)
+                {
+                    ownerCombo = cb;
+                    // 子项只要是本地化附加属性承载的文案，无论本轮是否恰好发生文本变化，
+                    // 都要重刷一次折叠态展示，避免「已提前翻译 -> 相等 -> 不刷新」的滞留。
+                    if (HasLocalizedItems(cb)) dirtyCombos.Add(cb);
+                }
 
                 foreach (var spec in Specs)
                 {
@@ -208,15 +235,21 @@ public static class Localized
                     }
                 }
 
-                var childCount = VisualTreeHelper.GetChildrenCount(node);
-                for (var i = 0; i < childCount; i++)
+                try
                 {
-                    var child = VisualTreeHelper.GetChild(node, i);
-                    if (child is not null)
+                    var childCount = VisualTreeHelper.GetChildrenCount(node);
+                    for (var i = 0; i < childCount; i++)
                     {
-                        if (ownerCombo is not null) comboAncestors[child] = ownerCombo;
-                        queue.Enqueue(child);
+                        var child = VisualTreeHelper.GetChild(node, i);
+                        if (child is not null)
+                        {
+                            if (ownerCombo is not null) comboAncestors[child] = ownerCombo;
+                            queue.Enqueue(child);
+                        }
                     }
+                }
+                catch
+                {
                 }
 
                 if (node is ItemsControl itemsCtrl)
@@ -257,6 +290,11 @@ public static class Localized
                     queue.Enqueue(contentDep);
                 }
 
+                if (node is Expander exp && exp.Header is DependencyObject expHeader)
+                {
+                    queue.Enqueue(expHeader);
+                }
+
                 if (node is Button button && button.Flyout is DependencyObject flyoutDep)
                 {
                     EnqueueFlyout(flyoutDep, queue);
@@ -287,23 +325,100 @@ public static class Localized
         }
         else if (flyoutDep is MenuFlyout mf)
         {
-            foreach (var item in mf.Items)
+            EnqueueMenuItems(mf.Items, queue);
+        }
+    }
+
+    /// <summary>递归展开菜单项，覆盖 MenuFlyoutSubItem 的二级/三级子菜单。</summary>
+    private static void EnqueueMenuItems(IList<MenuFlyoutItemBase> items, Queue<DependencyObject> queue)
+    {
+        foreach (var item in items)
+        {
+            queue.Enqueue(item);
+            if (item is MenuFlyoutSubItem sub && sub.Items.Count > 0)
             {
-                if (item is DependencyObject mi) queue.Enqueue(mi);
+                EnqueueMenuItems(sub.Items, queue);
             }
         }
+    }
+
+    private static bool HasLocalizedItems(ComboBox box)
+    {
+        foreach (var item in box.Items)
+        {
+            if (item is not DependencyObject dep) continue;
+            foreach (var spec in Specs)
+            {
+                if (dep.GetValue(spec.AttachedProperty) is string src && !string.IsNullOrEmpty(src))
+                {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    /// <summary>
+    /// 刷新指定子树内所有承载本地化子项的 ComboBox 折叠态展示（设置页子面板切换回来时使用）。
+    /// </summary>
+    public static void RefreshComboBoxes(DependencyObject? root)
+    {
+        if (root is null) return;
+        var visited = new HashSet<DependencyObject>();
+        var queue = new Queue<DependencyObject>();
+        queue.Enqueue(root);
+        var combos = new List<ComboBox>();
+        while (queue.Count > 0 && visited.Count < 16384)
+        {
+            var node = queue.Dequeue();
+            if (!visited.Add(node)) continue;
+            try
+            {
+                if (node is ComboBox cb && HasLocalizedItems(cb)) combos.Add(cb);
+                var count = VisualTreeHelper.GetChildrenCount(node);
+                for (var i = 0; i < count; i++)
+                {
+                    var child = VisualTreeHelper.GetChild(node, i);
+                    if (child is not null) queue.Enqueue(child);
+                }
+                if (node is ItemsControl itemsCtrl)
+                {
+                    foreach (var item in itemsCtrl.Items)
+                    {
+                        if (item is DependencyObject itemDep) queue.Enqueue(itemDep);
+                    }
+                }
+                if (node is ContentControl contentCtrl && contentCtrl.Content is DependencyObject contentDep)
+                {
+                    queue.Enqueue(contentDep);
+                }
+            }
+            catch
+            {
+            }
+        }
+        foreach (var cb in combos) RefreshComboSelection(cb);
     }
 
     /// <summary>
     /// 平滑刷新 ComboBox 折叠态选中文本展示（直接同步呈现器，避免置空闪烁与无谓索引重设）
     /// </summary>
+    private static readonly HashSet<ComboBox> PendingComboRefresh = new();
+
     public static void RefreshComboSelection(ComboBox? box)
     {
         if (box is null) return;
         try
         {
             var idx = box.SelectedIndex;
-            if (idx < 0 || box.IsDropDownOpen) return;
+            if (idx < 0) return;
+            if (box.IsDropDownOpen)
+            {
+                // 下拉尚未收起时改写 SelectedItem 会被原生弹层吞掉，折叠态保留旧语言。
+                // 登记一次性 DropDownClosed 回调，关闭后补做同一刷新。
+                DeferComboRefreshUntilClosed(box);
+                return;
+            }
 
             IsRefreshingSelection = true;
             try
@@ -321,6 +436,35 @@ public static class Localized
         catch
         {
             IsRefreshingSelection = false;
+        }
+    }
+
+    private static void DeferComboRefreshUntilClosed(ComboBox box)
+    {
+        if (!PendingComboRefresh.Add(box)) return;
+
+        void OnClosed(object? sender, object e)
+        {
+            box.DropDownClosed -= OnClosed;
+            PendingComboRefresh.Remove(box);
+            RefreshComboSelection(box);
+        }
+
+        try
+        {
+            box.DropDownClosed += OnClosed;
+            // 兜底：若关闭事件因页面切换被吞掉，低优先级回调在下拉确已关闭时补刷一次。
+            box.DispatcherQueue?.TryEnqueue(DispatcherQueuePriority.Low, () =>
+            {
+                if (box.IsDropDownOpen) return;
+                if (!PendingComboRefresh.Remove(box)) return;
+                try { box.DropDownClosed -= OnClosed; } catch { }
+                RefreshComboSelection(box);
+            });
+        }
+        catch
+        {
+            PendingComboRefresh.Remove(box);
         }
     }
 
@@ -342,6 +486,12 @@ public static class Localized
                 sbi.Text = translated;
                 return true;
             }
+            if (target is MenuFlyoutItem mfi && Equals(property, MenuFlyoutItem.TextProperty))
+            {
+                if (string.Equals(mfi.Text, translated, StringComparison.Ordinal)) return false;
+                mfi.Text = translated;
+                return true;
+            }
             if (target is OmniSettingsCard osc)
             {
                 if (Equals(property, OmniSettingsCard.TitleProperty))
@@ -354,6 +504,51 @@ public static class Localized
                 {
                     if (string.Equals(osc.Description, translated, StringComparison.Ordinal)) return false;
                     osc.Description = translated;
+                    return true;
+                }
+            }
+            if (target is SettingsGroup sgroup)
+            {
+                if (Equals(property, SettingsGroup.TitleProperty))
+                {
+                    if (string.Equals(sgroup.Title, translated, StringComparison.Ordinal)) return false;
+                    sgroup.Title = translated;
+                    return true;
+                }
+                if (Equals(property, SettingsGroup.DescriptionProperty))
+                {
+                    if (string.Equals(sgroup.Description, translated, StringComparison.Ordinal)) return false;
+                    sgroup.Description = translated;
+                    return true;
+                }
+            }
+            if (target is SettingsRow srow)
+            {
+                if (Equals(property, SettingsRow.TitleProperty))
+                {
+                    if (string.Equals(srow.Title, translated, StringComparison.Ordinal)) return false;
+                    srow.Title = translated;
+                    return true;
+                }
+                if (Equals(property, SettingsRow.DescriptionProperty))
+                {
+                    if (string.Equals(srow.Description, translated, StringComparison.Ordinal)) return false;
+                    srow.Description = translated;
+                    return true;
+                }
+            }
+            if (target is SettingsExpander sexp)
+            {
+                if (Equals(property, SettingsExpander.TitleProperty))
+                {
+                    if (string.Equals(sexp.Title, translated, StringComparison.Ordinal)) return false;
+                    sexp.Title = translated;
+                    return true;
+                }
+                if (Equals(property, SettingsExpander.DescriptionProperty))
+                {
+                    if (string.Equals(sexp.Description, translated, StringComparison.Ordinal)) return false;
+                    sexp.Description = translated;
                     return true;
                 }
             }
@@ -542,24 +737,31 @@ public static class Localized
             }
         }
 
+        // 先走视觉树，再补刷已登记但可能不在当前树上的节点（弹窗内容、Popup、已折叠面板）。
+        // 反过来先 ApplyTarget 会把已有节点提前写成新语言，RefreshTree 里的相等判断就再也
+        // 发现不了「ComboBoxItem 文本刚被翻译过」，dirtyCombos 永远为空、折叠态展示滞留旧文案。
+        using var timing = new UiHangWatchdog.WorkSample("language");
+        var visited = new HashSet<DependencyObject>();
+        foreach (var root in aliveRoots)
+        {
+            if (visited.Contains(root)) continue;
+            if (root is UIElement ui && ui.DispatcherQueue is not null && !ui.DispatcherQueue.HasThreadAccess)
+            {
+                ui.DispatcherQueue.TryEnqueue(() => RefreshTree(root));
+                continue;
+            }
+            RefreshSubtree(root, visited);
+        }
+
         foreach (var target in aliveTargets)
         {
+            if (visited.Contains(target)) continue;
             if (target is UIElement ui && ui.DispatcherQueue is not null && !ui.DispatcherQueue.HasThreadAccess)
             {
                 ui.DispatcherQueue.TryEnqueue(() => ApplyTarget(target));
                 continue;
             }
             ApplyTarget(target);
-        }
-
-        foreach (var root in aliveRoots)
-        {
-            if (root is UIElement ui && ui.DispatcherQueue is not null && !ui.DispatcherQueue.HasThreadAccess)
-            {
-                ui.DispatcherQueue.TryEnqueue(() => RefreshTree(root));
-                continue;
-            }
-            RefreshTree(root);
         }
     }
 
@@ -572,7 +774,7 @@ public static class Localized
     public static readonly DependencyProperty SecondaryButtonTextProperty = Register("SecondaryButtonText", ContentDialog.SecondaryButtonTextProperty);
     public static string GetSecondaryButtonText(DependencyObject target) => (string)target.GetValue(SecondaryButtonTextProperty);
     public static void SetSecondaryButtonText(DependencyObject target, string value) => target.SetValue(SecondaryButtonTextProperty, value);
-    public static readonly DependencyProperty DescriptionProperty = Register("Description", OmniSettingsCard.DescriptionProperty);
+    public static readonly DependencyProperty DescriptionProperty = Register("Description", OmniSettingsCard.DescriptionProperty, ResolveDescriptionProperty);
     public static string GetDescription(DependencyObject target) => (string)target.GetValue(DescriptionProperty);
     public static void SetDescription(DependencyObject target, string value) => target.SetValue(DescriptionProperty, value);
     public static readonly DependencyProperty TextProperty = Register("Text", TextBlock.TextProperty, ResolveTextProperty);

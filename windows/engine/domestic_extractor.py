@@ -234,7 +234,10 @@ class DomesticDirectExtractor:
             on_progress(100.0, "", "封面保存成功", TaskStatus.COMPLETED)
             return str(dest)
 
-        temp_file = staging_dir / f"domestic_{task.id}.mp4"
+        from engine.ffmpeg_helper import get_task_attempt_id, is_current_attempt_active
+        attempt = get_task_attempt_id(task)
+        attempt_suffix = f"_g{attempt}" if attempt is not None else ""
+        temp_file = staging_dir / f"domestic_{task.id}{attempt_suffix}.mp4"
         headers = {"User-Agent": MOBILE_UA}
 
         # 流式下载
@@ -280,6 +283,8 @@ class DomesticDirectExtractor:
                     on_progress(92.0, "", "正在渲染生成 GIF...", TaskStatus.PROCESSING)
                     await FFmpegHelper.convert_to_gif(str(temp_file), str(final_file))
             else:
+                if cancel_event.is_set() or not is_current_attempt_active():
+                    raise asyncio.CancelledError("下载被取消")
                 final_file, dup_action = resolve_task_export_target(task, clean_title, ".mp4")
                 if dup_action != "skip":
                     temp_file.replace(final_file)

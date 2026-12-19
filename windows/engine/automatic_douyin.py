@@ -176,6 +176,13 @@ def capture(url, identity, original_scope, cancel=None, budget=15):
             row=dict(name=cookie.name, value=cookie.value, domain=cookie.domain, path=cookie.path or '/', secure=cookie.secure)
             if cookie.expires: row['expires']=cookie.expires
             rows.append(row)
+        # 内置会话优先，自定义 Cookie 仅补充缺失的同名/同域条目。
+        from core.custom_cookies import cookie_jar_for_url
+        for cookie in cookie_jar_for_url(f'https://www.douyin.com/video/{identity}'):
+            if not any(row['domain'] == cookie.domain and row['name'] == cookie.name for row in rows):
+                row=dict(name=cookie.name, value=cookie.value, domain=cookie.domain, path=cookie.path or '/', secure=cookie.secure)
+                if cookie.expires: row['expires']=cookie.expires
+                rows.append(row)
         if rows: page.call('Network.setCookies', {'cookies': rows})
         options = json.dumps(dict(id=identity, site='抖音', quiet=True), ensure_ascii=False)
         page.call('Page.addScriptToEvaluateOnNewDocument', {'source': 'window.__omniTarget='+options+';\n'+script})

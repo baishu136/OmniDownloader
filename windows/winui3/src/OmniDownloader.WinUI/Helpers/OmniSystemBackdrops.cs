@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Text;
 using Microsoft.UI.Composition;
@@ -19,14 +20,23 @@ public abstract class SafeSystemBackdropBase : SystemBackdrop
     private ISystemBackdropControllerWithTargets? _controller;
     private SystemBackdropConfiguration? _configuration;
     private ICompositionSupportsSystemBackdrop? _connectedTarget;
+    private IntPtr _connectedHwnd;
     private bool _isDisposing;
     private bool _targetSuspended;
+    private bool _targetSuspendedForGlass;
+    private bool _glassDetachedController;
+    private Windows.UI.Composition.CompositionBrush? _savedControllerBrush;
+    private Windows.UI.Composition.Compositor? _glassCompositor;
+    private Windows.UI.Composition.CompositionBrush? _glassBrush;
     private XamlRoot? _connectedRoot;
     private bool _targetAttached;
     private bool _hasConnected;
     private bool _configurationQueued;
+    private ConfigurationSnapshot? _appliedConfiguration;
     internal Exception? ConnectionFailure { get; private set; }
     internal ICompositionSupportsSystemBackdrop? ConnectedTarget => _connectedTarget;
+    /// <summary>背景目标是否处于挂起状态（由外部原生通道临时接管）。</summary>
+    internal bool IsTargetSuspended => _targetSuspended;
 
     internal void SuspendTarget()
     {
@@ -36,20 +46,156 @@ public abstract class SafeSystemBackdropBase : SystemBackdrop
             _targetAttached = !_controller.RemoveSystemBackdropTarget(_connectedTarget);
     }
 
+    /// <summary>
+    /// 磨砂 → 磨砂（玻璃）：控制器保持连接，只把目标画刷换成透明画刷，由原生玻璃通道接管绘制。
+    /// 不拆卸/重装控制器目标，避免 WinUI 在空画刷期间呈现无背景的中间帧。
+    /// </summary>
+    internal void SuspendTargetForNativeGlass()
+    {
+        if (_targetSuspended) return;
+        CancelGlassResumeCleanup();
+        _targetSuspendedForGlass = true;
+        _targetSuspended = true;
+        _glassDetachedController = false;
+        _savedControllerBrush = null;
+        try
+        {
+            var brush = _targetAttached ? _connectedTarget?.SystemBackdrop : null;
+            if (brush is not null && _connectedTarget is not null)
+            {
+                _savedControllerBrush = brush;
+                _connectedTarget.SystemBackdrop = EnsureGlassBrush();
+            }
+            else
+            {
+                // 控制器尚未产出画刷（切换发生在首帧绑定完成前）：退回移除目标并换透明画刷。
+                if (_controller is not null && _connectedTarget is not null)
+                    _targetAttached = !_controller.RemoveSystemBackdropTarget(_connectedTarget);
+                _glassDetachedController = true;
+                if (_connectedTarget is not null) _connectedTarget.SystemBackdrop = EnsureGlassBrush();
+            }
+        }
+        catch (Exception error)
+        {
+            ConnectionFailure = error;
+        }
+    }
+
+    private Windows.UI.Composition.CompositionBrush EnsureGlassBrush()
+    {
+        _glassCompositor ??= new Windows.UI.Composition.Compositor();
+        _glassBrush ??= _glassCompositor.CreateColorBrush(Microsoft.UI.Colors.Transparent);
+        return _glassBrush;
+    }
+
+    private static bool SameCompositionBrush(Windows.UI.Composition.CompositionBrush? left, Windows.UI.Composition.CompositionBrush? right)
+    {
+        if (left is null || right is null) return left is null && right is null;
+        if (ReferenceEquals(left, right)) return true;
+        if (left is not WinRT.IWinRTObject leftObject || right is not WinRT.IWinRTObject rightObject) return false;
+        var iid = new Guid("00000000-0000-0000-C000-000000000046");
+        IntPtr a = IntPtr.Zero, b = IntPtr.Zero;
+        try
+        {
+            if (Marshal.QueryInterface(leftObject.NativeObject.ThisPtr, ref iid, out a) != 0) return false;
+            if (Marshal.QueryInterface(rightObject.NativeObject.ThisPtr, ref iid, out b) != 0) return false;
+            return a == b;
+        }
+        finally
+        {
+            if (a != IntPtr.Zero) Marshal.Release(a);
+            if (b != IntPtr.Zero) Marshal.Release(b);
+        }
+    }
+
     internal void ResumeTarget()
     {
+        var wasGlassSuspend = _targetSuspendedForGlass;
+        _targetSuspendedForGlass = false;
         if (!_targetSuspended) return;
         _targetSuspended = false;
+        if (wasGlassSuspend && !_glassDetachedController && _savedControllerBrush is not null && !_isDisposing && _connectedTarget is not null)
+        {
+            // 磨砂（玻璃）→ 磨砂：把控制器画刷放回目标，同一合成提交内完成换场，没有空画刷间隙。
+            try
+            {
+                _connectedTarget.SystemBackdrop = _savedControllerBrush;
+                _savedControllerBrush = null;
+                if (_controller is not null)
+                {
+                    _configuration = ResolveSafeConfiguration(_connectedTarget, _connectedRoot, _configuration);
+                    _controller.SetSystemBackdropConfiguration(_configuration);
+                    MarkConfigurationApplied(_configuration);
+                }
+                // 等控制器画刷真正渲染后再撤销挂起期间的原生玻璃 accent/透明通道。
+                // （该画刷重新挂回目标后需要 1–3 帧才出图，期间仍保留原生 accent 维持玻璃背景。）
+                _pendingGlassResumeCleanup = true;
+                ScheduleGlassResumeCleanup();
+            }
+            catch (Exception error)
+            {
+                ConnectionFailure = error;
+            }
+            return;
+        }
+        _savedControllerBrush = null;
+        _glassDetachedController = false;
         if (!_isDisposing && _controller is not null && _connectedTarget is not null)
         {
+            // 首帧遮罩或目标已被移除的情形：清空目标画刷后重新添加控制器目标。
+            try { if (_connectedTarget.SystemBackdrop is not null) _connectedTarget.SystemBackdrop = null; } catch { }
             _configuration = ResolveSafeConfiguration(_connectedTarget, _connectedRoot, _configuration);
             _controller.SetSystemBackdropConfiguration(_configuration);
+            MarkConfigurationApplied(_configuration);
             _targetAttached = _controller.AddSystemBackdropTarget(_connectedTarget);
+            if (_targetAttached && wasGlassSuspend)
+            {
+                _pendingGlassResumeCleanup = true;
+                ScheduleGlassResumeCleanup();
+            }
 #if PERFORMANCE_PROBE
             var path = Environment.GetEnvironmentVariable("OMNI_STARTUP_TRACE");
             if (!string.IsNullOrWhiteSpace(path)) File.AppendAllText(path, System.Text.Json.JsonSerializer.Serialize(new { stage="backdrop-resumed", theme=_configuration.Theme.ToString(), inputActive=_configuration.IsInputActive, attached=_targetAttached, targetType=_connectedTarget.GetType().FullName, targetBrush=_connectedTarget.SystemBackdrop?.GetType().FullName })+Environment.NewLine);
 #endif
         }
+    }
+
+    private bool _pendingGlassResumeCleanup;
+    private Microsoft.UI.Dispatching.DispatcherQueueTimer? _glassResumeTimer;
+
+    private void ScheduleGlassResumeCleanup()
+    {
+        // 等待控制器画刷完成提交后再撤销挂起期间的原生玻璃 accent/透明合成。
+        var dispatcher = _connectedRoot?.Content?.DispatcherQueue;
+        if (dispatcher is null)
+        {
+            CompleteGlassResumeCleanup();
+            return;
+        }
+        if (_glassResumeTimer is null)
+        {
+            _glassResumeTimer = dispatcher.CreateTimer();
+            _glassResumeTimer.Interval = TimeSpan.FromMilliseconds(45);
+            _glassResumeTimer.IsRepeating = false;
+            _glassResumeTimer.Tick += (_, _) => CompleteGlassResumeCleanup();
+        }
+        _glassResumeTimer.Stop();
+        _glassResumeTimer.Start();
+    }
+
+    private void CompleteGlassResumeCleanup()
+    {
+        if (!_pendingGlassResumeCleanup) return;
+        _pendingGlassResumeCleanup = false;
+        _glassResumeTimer?.Stop();
+        if (_connectedHwnd != IntPtr.Zero)
+            NativeShellHelper.FinishSuspendedGlassResume(_connectedHwnd);
+    }
+
+    private void CancelGlassResumeCleanup()
+    {
+        _pendingGlassResumeCleanup = false;
+        _glassResumeTimer?.Stop();
     }
 
     public bool IsConnected => _controller is not null && _connectedTarget is not null && _targetAttached && !_isDisposing;
@@ -58,7 +204,21 @@ public abstract class SafeSystemBackdropBase : SystemBackdrop
     {
         if (!_hasConnected) return ConnectionFailure is null; // WinUI connection may still be pending.
         if (_isDisposing || _controller is null || _connectedTarget is null) return false;
-        if (_targetSuspended) return true; // An owned first-frame cover holds the target.
+        if (_targetSuspended)
+        {
+            // 由原生玻璃接管时，若目标画刷不是挂起时写入的透明画刷（被清空或被控制器重置），立即补回；
+            // 首帧遮罩持有的挂起目标不归这里管理。
+            if (_targetSuspendedForGlass)
+            {
+                try
+                {
+                    if (!SameCompositionBrush(_connectedTarget.SystemBackdrop, _glassBrush))
+                        _connectedTarget.SystemBackdrop = EnsureGlassBrush();
+                }
+                catch { }
+            }
+            return true;
+        }
         try
         {
             if (_targetAttached && _connectedTarget.SystemBackdrop is not null) return true;
@@ -66,7 +226,9 @@ public abstract class SafeSystemBackdropBase : SystemBackdrop
             _targetAttached = false;
             _configuration = ResolveSafeConfiguration(_connectedTarget, _connectedRoot, _configuration);
             _controller.SetSystemBackdropConfiguration(_configuration);
+            MarkConfigurationApplied(_configuration);
             _targetAttached = _controller.AddSystemBackdropTarget(_connectedTarget);
+            WindowMaterialTrace.Mark(_connectedHwnd, "backdrop-rebind-target", $"{GetType().Name}:attached={_targetAttached}:state={_controller.State}:hasBrush={_connectedTarget.SystemBackdrop is not null}");
             return _targetAttached && _connectedTarget.SystemBackdrop is not null;
         }
         catch (Exception error)
@@ -94,15 +256,21 @@ public abstract class SafeSystemBackdropBase : SystemBackdrop
         ConnectionFailure = null;
         _connectedTarget = connectedTarget;
         _connectedRoot = xamlRoot;
+        try { _connectedHwnd = Microsoft.UI.Win32Interop.GetWindowFromWindowId(xamlRoot.ContentIslandEnvironment.AppWindowId); }
+        catch { _connectedHwnd = IntPtr.Zero; }
 
         try
         {
             _configuration = ResolveSafeConfiguration(connectedTarget, xamlRoot, existing: null);
             var controller = CreateController();
             _controller = controller;
+            controller.StateChanged += OnControllerStateChanged;
             OnControllerAttached(controller);
             controller.SetSystemBackdropConfiguration(_configuration);
+            MarkConfigurationApplied(_configuration);
             if (!_targetSuspended) _targetAttached = controller.AddSystemBackdropTarget(connectedTarget);
+            else if (_targetSuspendedForGlass) connectedTarget.SystemBackdrop = EnsureGlassBrush();
+            WindowMaterialTrace.Mark(_connectedHwnd, "backdrop-controller-connected", $"{GetType().Name}:state={controller.State}:attached={_targetAttached}:suspended={_targetSuspended}");
         }
         catch (Exception error)
         {
@@ -114,10 +282,22 @@ public abstract class SafeSystemBackdropBase : SystemBackdrop
     protected override void OnTargetDisconnected(ICompositionSupportsSystemBackdrop disconnectedTarget)
     {
         _isDisposing = true;
+        if (_targetSuspendedForGlass)
+        {
+            // 目标正由本对象的透明画刷接管：先清空目标画刷，再让控制器移除目标，避免带着非空画刷移除。
+            try { if (disconnectedTarget.SystemBackdrop is not null) disconnectedTarget.SystemBackdrop = null; } catch { }
+        }
         _connectedTarget = null;
         _connectedRoot = null;
         DetachCurrentController(disconnectedTarget);
         _configuration = null;
+        _appliedConfiguration = null;
+        CancelGlassResumeCleanup();
+        _targetSuspended = false;
+        _targetSuspendedForGlass = false;
+        _glassDetachedController = false;
+        _savedControllerBrush = null;
+        ReleaseGlassBrush();
         try
         {
             base.OnTargetDisconnected(disconnectedTarget);
@@ -127,6 +307,16 @@ public abstract class SafeSystemBackdropBase : SystemBackdrop
         }
     }
 
+    private void ReleaseGlassBrush()
+    {
+        var brush = _glassBrush;
+        var compositor = _glassCompositor;
+        _glassBrush = null;
+        _glassCompositor = null;
+        try { brush?.Dispose(); } catch { }
+        try { compositor?.Dispose(); } catch { }
+    }
+
     protected override void OnDefaultSystemBackdropConfigurationChanged(ICompositionSupportsSystemBackdrop target, XamlRoot xamlRoot)
     {
         if (_isDisposing || _controller is null || _connectedTarget is null)
@@ -134,39 +324,73 @@ public abstract class SafeSystemBackdropBase : SystemBackdrop
             return;
         }
 
-        // WinUI 3 在经历 GC 或前序自定义背景销毁后，可能以 null target 触发主题回调；回退至已连接的受管目标确保配置仍能正确切换
-        if (target is not null)
-        {
-            try
-            {
-                base.OnDefaultSystemBackdropConfigurationChanged(target, xamlRoot);
-            }
-            catch (ArgumentException)
-            {
-            }
-            catch
-            {
-            }
-        }
-
+        // 不再转发 base：WinUI 每次获得/失去焦点都会回调这里，转发会让其内部默认配置短暂切到
+        // IsInputActive = false 并排入一次冗余下发（录屏期间表现为 2–9 ms 配置下发 + 约 650 ms 的 32 FPS 掉帧）。
+        // 目标配置统一由 ResolveSafeConfiguration 计算，只有 4 个字段真正变化时才下发给控制器。
         if(_configurationQueued)return;
         _configurationQueued=true;
         if(_connectedRoot?.Content?.DispatcherQueue is not {} dispatcher||!dispatcher.TryEnqueue(()=>
         {
             _configurationQueued=false;
             if(_isDisposing||_controller is null||_connectedTarget is null)return;
+            if (_targetSuspendedForGlass)
+            {
+                // 原生玻璃接管期间不向控制器下发配置，保持目标的透明画刷。
+                try
+                {
+                    if (!SameCompositionBrush(_connectedTarget.SystemBackdrop, _glassBrush))
+                        _connectedTarget.SystemBackdrop = EnsureGlassBrush();
+                }
+                catch { }
+                return;
+            }
+
+            var next=ResolveSafeConfiguration(_connectedTarget,_connectedRoot,_configuration);
+            if (MatchesAppliedConfiguration(next))
+            {
+                // 焦点切换、以及 WinUI 重复抛出的同值主题回调：不重推、不重建材质、不产生 slow-op。
+                WindowMaterialTrace.Mark(_connectedHwnd, "backdrop-config-unchanged", $"{GetType().Name}:state={_controller.State}:theme={next.Theme}:input={next.IsInputActive}");
+                return;
+            }
+
+            var sw = Stopwatch.StartNew();
             try
             {
-                _configuration=ResolveSafeConfiguration(_connectedTarget,_connectedRoot,_configuration);
-                _controller.SetSystemBackdropConfiguration(_configuration);
+                _configuration=next;
+                _controller.SetSystemBackdropConfiguration(next);
+                MarkConfigurationApplied(next);
                 ConnectionFailure=null;
+                WindowMaterialTrace.Mark(_connectedHwnd, "backdrop-config-applied", $"{GetType().Name}:state={_controller.State}:theme={next.Theme}:input={next.IsInputActive}");
+                WindowMaterialTrace.RecordSlowOperation(_connectedHwnd, "backdrop-config-apply", sw.Elapsed.TotalMilliseconds);
             }
             catch(Exception error)
             {
                 ConnectionFailure=error;
+                WindowMaterialTrace.Mark(_connectedHwnd, "backdrop-config-error", $"{GetType().Name}:{error.Message}");
             }
         }))_configurationQueued=false;
     }
+
+    /// <summary>最近一次真正下发给控制器的 4 字段快照（主题 / 输入激活 / 高对比度 / 高对比度背景色）。</summary>
+    private readonly record struct ConfigurationSnapshot(
+        SystemBackdropTheme Theme,
+        bool IsInputActive,
+        bool IsHighContrast,
+        Color? HighContrastBackgroundColor);
+
+    private void MarkConfigurationApplied(SystemBackdropConfiguration configuration) =>
+        _appliedConfiguration = new ConfigurationSnapshot(
+            configuration.Theme,
+            configuration.IsInputActive,
+            configuration.IsHighContrast,
+            configuration.HighContrastBackgroundColor);
+
+    private bool MatchesAppliedConfiguration(SystemBackdropConfiguration configuration) =>
+        _appliedConfiguration is { } applied
+        && applied.Theme == configuration.Theme
+        && applied.IsInputActive == configuration.IsInputActive
+        && applied.IsHighContrast == configuration.IsHighContrast
+        && applied.HighContrastBackgroundColor == configuration.HighContrastBackgroundColor;
 
     private SystemBackdropConfiguration ResolveSafeConfiguration(
         ICompositionSupportsSystemBackdrop? target,
@@ -208,7 +432,7 @@ public abstract class SafeSystemBackdropBase : SystemBackdrop
                 cfg.Theme = expected;
             }
         }
-        if (WindowMaterialTrace.Log.IsEnabled() && xamlRoot is not null)
+        if (xamlRoot is not null && !MatchesAppliedConfiguration(cfg))
             WindowMaterialTrace.Mark(Microsoft.UI.Win32Interop.GetWindowFromWindowId(xamlRoot.ContentIslandEnvironment.AppWindowId),
                 "system-configuration", $"{GetType().Name}:input={cfg.IsInputActive}:defaultInput={defaults?.IsInputActive}:owned={!ReferenceEquals(cfg, defaults)}:highContrast={cfg.IsHighContrast}:attached={_targetAttached}:brush={target?.SystemBackdrop is not null}");
         return cfg;
@@ -221,12 +445,33 @@ public abstract class SafeSystemBackdropBase : SystemBackdrop
         _ => SystemBackdropTheme.Default
     };
 
+    private void OnControllerStateChanged(ISystemBackdropControllerWithTargets sender, object args)
+    {
+        if (_isDisposing || !ReferenceEquals(sender, _controller)) return;
+        WindowMaterialTrace.Mark(
+            _connectedHwnd,
+            "backdrop-controller-state",
+            $"{GetType().Name}:state={sender.State}:attached={_targetAttached}:suspended={_targetSuspended}:input={_configuration?.IsInputActive}");
+        if (_targetSuspendedForGlass && _connectedTarget is not null)
+        {
+            // 控制器状态变化时可能重设目标画刷：原生玻璃接管期间保持透明画刷。
+            try
+            {
+                if (!SameCompositionBrush(_connectedTarget.SystemBackdrop, _glassBrush))
+                    _connectedTarget.SystemBackdrop = EnsureGlassBrush();
+            }
+            catch { }
+        }
+    }
+
     private void DetachCurrentController(ICompositionSupportsSystemBackdrop? target)
     {
         var controller = _controller;
         _controller = null;
         _targetAttached = false;
+        _appliedConfiguration = null;
         if (controller is null) return;
+        try { controller.StateChanged -= OnControllerStateChanged; } catch { }
         if (target is not null)
         {
             try { controller.RemoveSystemBackdropTarget(target); } catch { }
