@@ -136,9 +136,10 @@ class SettingsRepository private constructor(context: Context) {
         prefs.edit().putBoolean(KEY_HOME_RELAY_EXPANDED, expanded).apply()
     }
 
+    private val legacyPlainBilibiliCookie = prefs.getString(KEY_BILIBILI_COOKIE, "").orEmpty()
     private val _bilibiliCookie = MutableStateFlow(
         prefs.getString("bilibili_cookie_encrypted", null)?.let { SessionCrypto.decrypt(it) }
-            ?: prefs.getString(KEY_BILIBILI_COOKIE, "").orEmpty()
+            ?: legacyPlainBilibiliCookie
     )
     val bilibiliCookie: StateFlow<String> = _bilibiliCookie.asStateFlow()
 
@@ -218,8 +219,14 @@ class SettingsRepository private constructor(context: Context) {
         _appLanguage = MutableStateFlow(initial)
         appLanguage = _appLanguage.asStateFlow()
 
-        if (_bilibiliCookie.value.isNotBlank()) {
-            prefs.edit().putString("bilibili_cookie_encrypted", SessionCrypto.encrypt(_bilibiliCookie.value)).remove(KEY_BILIBILI_COOKIE).commit()
+        // 仅在存在旧版明文 B站 Cookie 时执行一次加密迁移，避免每次启动在主线程阻塞调用 Keystore
+        if (legacyPlainBilibiliCookie.isNotBlank()) {
+            runCatching {
+                prefs.edit()
+                    .putString("bilibili_cookie_encrypted", SessionCrypto.encrypt(legacyPlainBilibiliCookie))
+                    .remove(KEY_BILIBILI_COOKIE)
+                    .apply()
+            }
         }
         // 启动时自动注入保存的 B站 凭证
         com.omni.downloader.engine.BilibiliDirectExtractor.customUserCookie = _bilibiliCookie.value

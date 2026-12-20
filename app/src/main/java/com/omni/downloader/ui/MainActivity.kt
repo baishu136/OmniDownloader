@@ -105,12 +105,49 @@ class MainActivity : ComponentActivity() {
     private var splashFade: Animator? = null
     private var cancelFirstDrawWork: (() -> Unit)? = null
     private var cancelSplashStart: (() -> Unit)? = null
+    private var splashFailsafe: Runnable? = null
+    private var splashCommitFallback: Runnable? = null
     private var finishSplash: (() -> Unit)? = null
     private var foreground = false
     private var pendingLaunchTheme: String? = null
     private var appliedLaunchTheme: String? = null
     internal var launchExitFinished = false
         private set
+
+    private fun clearSplashFailsafe() {
+        splashFailsafe?.let { findViewById<View>(android.R.id.content)?.removeCallbacks(it) }
+        splashFailsafe = null
+    }
+
+    private fun clearSplashCommitFallback() {
+        splashCommitFallback?.let { findViewById<View>(android.R.id.content)?.removeCallbacks(it) }
+        splashCommitFallback = null
+    }
+
+    private fun scheduleSplashFailsafe(content: View) {
+        if (launchExitFinished || splashFailsafe != null) return
+        val task = Runnable {
+            splashFailsafe = null
+            if (isFinishing || isDestroyed || launchExitFinished) return@Runnable
+            clearSplashCommitFallback()
+            cancelSplashStart?.invoke()
+            cancelSplashStart = null
+            val pendingFinish = finishSplash
+            if (pendingFinish != null) {
+                pendingFinish()
+            } else {
+                content.alpha = 1f
+                content.scaleX = 1f
+                content.scaleY = 1f
+                content.setLayerType(View.LAYER_TYPE_NONE, null)
+                launchExitFinished = true
+                Log.w("OmniStartup", "Splash exit listener not invoked; released via failsafe")
+                schedulePostExitWork()
+            }
+        }
+        splashFailsafe = task
+        content.postDelayed(task, SPLASH_FAILSAFE_MS)
+    }
 
     private fun schedulePostExitWork() {
         if (!foreground || !launchExitFinished) return
@@ -121,12 +158,12 @@ class MainActivity : ComponentActivity() {
             cancelFirstDrawWork = null
             if (foreground && launchExitFinished) {
                 Log.d("OmniStartup", "Post-exit frame t=${SystemClock.uptimeMillis()}")
-                pendingLaunchTheme?.let { mode ->
-                    if (mode != appliedLaunchTheme) {
-                        LaunchTheme.persistForNextLaunch(this, mode)
-                        appliedLaunchTheme = mode
-                    }
+                val prefs = getSharedPreferences("omni_downloader_prefs", MODE_PRIVATE)
+                if (!prefs.getBoolean(KEY_LEGACY_SPLASH_CLEARED, false)) {
+                    LaunchTheme.persistForNextLaunch(this, pendingLaunchTheme ?: "system")
+                    prefs.edit().putBoolean(KEY_LEGACY_SPLASH_CLEARED, true).apply()
                 }
+                appliedLaunchTheme = pendingLaunchTheme
                 app.warmDownloadEngine()
             }
         }
@@ -142,6 +179,12 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         foreground = true
+        if (!launchExitFinished) {
+            findViewById<View>(android.R.id.content)?.let { content ->
+                content.alpha = 1f
+                scheduleSplashFailsafe(content)
+            }
+        }
         attachAutomaticCapture()
         schedulePostExitWork()
     }
@@ -156,6 +199,8 @@ class MainActivity : ComponentActivity() {
 
     override fun onDestroy() {
         foreground = false
+        clearSplashFailsafe()
+        clearSplashCommitFallback()
         cancelSplashStart?.invoke()
         cancelSplashStart = null
         cancelFirstDrawWork?.invoke()
@@ -170,6 +215,8 @@ class MainActivity : ComponentActivity() {
 
     override fun onStop() {
         foreground = false
+        clearSplashFailsafe()
+        clearSplashCommitFallback()
         cancelSplashStart?.invoke()
         cancelSplashStart = null
         cancelFirstDrawWork?.invoke()
@@ -192,18 +239,18 @@ class MainActivity : ComponentActivity() {
             null
         }
         super.onCreate(savedInstanceState)
-        // The OS may present an activity frame before transferring its splash view.
-        // Hide only that handoff frame; reveal the page beneath the received opaque
-        // overlay before preparing the cross-scale transition.
+        // 不再将 content alpha 置为 0f：部分 Android 12+ 定制系统在二次启动时可能跳过
+        // SplashScreen 退出回调，保持内容始终可见可彻底杜绝永久白屏。
         val launchContent = findViewById<View>(android.R.id.content)
-        if (launchSplash != null) launchContent.alpha = 0f
         attachAutomaticCapture()
         val coldLaunch = (application as OmniApp).launchSession.claimColdLaunch(savedInstanceState != null)
         launchExitFinished = launchSplash == null
+        if (launchSplash != null) scheduleSplashFailsafe(launchContent)
         launchSplash?.setKeepOnScreenCondition { coldLaunch && SystemClock.uptimeMillis() - launchTime < SPLASH_HOLD_MS }
         // Own the exit on every OS, including Android 12's window-shift animation.
         launchSplash?.setOnExitAnimationListener { provider ->
             var removed = false
+            var transitionStarted = false
             // A native warm-launch splash may have no icon; page scaling still works.
             val icon = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 (provider.view as? android.window.SplashScreenView)?.iconView
@@ -213,6 +260,8 @@ class MainActivity : ComponentActivity() {
             val finish = {
                 if (!removed) {
                     removed = true
+                    clearSplashFailsafe()
+                    clearSplashCommitFallback()
                     launchContent.alpha = 1f
                     launchContent.scaleX = 1f
                     launchContent.scaleY = 1f
@@ -220,7 +269,7 @@ class MainActivity : ComponentActivity() {
                     icon?.scaleY = 1f
                     launchContent.setLayerType(contentLayer, null)
                     if (icon != null && iconLayer != null) icon.setLayerType(iconLayer, null)
-                    provider.remove()
+                    runCatching { provider.remove() }
                     splashFade = null
                     finishSplash = null
                     launchExitFinished = true
@@ -236,30 +285,46 @@ class MainActivity : ComponentActivity() {
             }
             val animate = ValueAnimator.areAnimatorsEnabled()
             if (animate) prepareSplashTransition(launchContent, icon)
-            if (launchContent.isHardwareAccelerated) {
-                // Cache the two scaled views so text and the icon are not
-                // rasterized at a different size on every frame.
-                launchContent.setLayerType(View.LAYER_TYPE_HARDWARE, null)
-                launchContent.buildLayer()
+            if (launchContent.isHardwareAccelerated && launchContent.width > 0 && launchContent.height > 0) {
+                // 仅在已完成测量且支持硬件加速时缓存缩放层，避免 0 尺寸 buildLayer 触发渲染异常
+                runCatching {
+                    launchContent.setLayerType(View.LAYER_TYPE_HARDWARE, null)
+                    launchContent.buildLayer()
+                }
                 icon?.let {
                     if (it.isHardwareAccelerated && it.width > 0 && it.height > 0) {
-                        it.setLayerType(View.LAYER_TYPE_HARDWARE, null)
-                        it.buildLayer()
+                        runCatching {
+                            it.setLayerType(View.LAYER_TYPE_HARDWARE, null)
+                            it.buildLayer()
+                        }
                     }
                 }
             }
-            // Render the initial scale beneath the opaque overlay before starting.
-            cancelSplashStart = afterCommittedFrame(window.decorView) {
-                cancelSplashStart = null
-                Log.d("OmniStartup", "Fade start t=${SystemClock.uptimeMillis()}")
-                splashFade = startSplashTransition(
-                    content = launchContent,
-                    splash = provider.view,
-                    icon = icon,
-                    animationsEnabled = ValueAnimator.areAnimatorsEnabled() && foreground && !isFinishing && !isDestroyed,
-                    removeSplash = finish
-                )
+            val beginTransition = {
+                if (!transitionStarted && !removed) {
+                    transitionStarted = true
+                    clearSplashCommitFallback()
+                    cancelSplashStart?.invoke()
+                    cancelSplashStart = null
+                    Log.d("OmniStartup", "Fade start t=${SystemClock.uptimeMillis()}")
+                    splashFade = startSplashTransition(
+                        content = launchContent,
+                        splash = provider.view,
+                        icon = icon,
+                        animationsEnabled = ValueAnimator.areAnimatorsEnabled() && foreground && !isFinishing && !isDestroyed,
+                        removeSplash = finish
+                    )
+                }
             }
+            // Render the initial scale beneath the opaque overlay before starting;
+            // if frame-commit callback is stalled by a ROM/GPU driver, start after 250ms.
+            cancelSplashStart = afterCommittedFrame(window.decorView, beginTransition)
+            val fallback = Runnable {
+                splashCommitFallback = null
+                beginTransition()
+            }
+            splashCommitFallback = fallback
+            launchContent.postDelayed(fallback, SPLASH_COMMIT_FALLBACK_MS)
         }
 
         // 内容延伸到系统状态栏、底部导航栏与刘海/挖孔区域之下（保持系统栏可见，非全屏）
@@ -658,4 +723,10 @@ class MainActivity : ComponentActivity() {
         val selectedIcon: ImageVector,
         val label: String
     )
+
+    companion object {
+        private const val SPLASH_COMMIT_FALLBACK_MS = 250L
+        private const val SPLASH_FAILSAFE_MS = 1200L
+        private const val KEY_LEGACY_SPLASH_CLEARED = "key_legacy_splash_theme_cleared_v1"
+    }
 }

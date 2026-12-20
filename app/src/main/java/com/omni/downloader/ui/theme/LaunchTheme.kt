@@ -26,11 +26,11 @@ internal object LaunchTheme {
         else -> R.style.Theme_OmniDownloader
     }
 
-    fun persistForNextLaunch(activity: Activity, mode: String) {
+    fun persistForNextLaunch(activity: Activity, @Suppress("UNUSED_PARAMETER") mode: String) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            // Persist a stable resource name in the OS without recreating the live Compose page.
-            val style = if (normalize(mode) == "system") Resources.ID_NULL else startingStyle(mode)
-            activity.splashScreen.setSplashScreenTheme(style)
+            // 仅清除旧版本曾写入系统层的自定义 Splash 主题覆盖（该记录仅随清除数据重置，
+            // 部分 Android 12+ 定制系统会在二次启动时跳过退出回调导致白屏），不再重复写入。
+            runCatching { activity.splashScreen.setSplashScreenTheme(Resources.ID_NULL) }
         }
     }
 }
