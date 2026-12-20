@@ -36,6 +36,7 @@ class BrowserIdentityTest {
         assertFalse(BrowserIdentity.prefersDesktopUrl("https://www.youtube.com/"))
         assertFalse(BrowserIdentity.prefersDesktop("YouTube"))
         assertFalse(BrowserIdentity.prefersDesktop("Instagram"))
+        assertFalse(BrowserIdentity.prefersDesktop("X (Twitter)"))
     }
     @Test fun facebookInstagramAndWeiboLoginConfigsAvoidKnownErrorRoutes() {
         assertEquals("https://www.facebook.com/", loginConfigFor("Facebook").startUrl)

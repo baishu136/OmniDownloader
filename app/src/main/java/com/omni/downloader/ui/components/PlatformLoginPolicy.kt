@@ -46,6 +46,7 @@ fun loginConfigFor(platform: String): PlatformLoginConfig = when (platform) {
     "TikTok" -> PlatformLoginConfig("https://www.tiktok.com/login", "https://www.tiktok.com/", listOf("sessionid="))
     "快手" -> PlatformLoginConfig("https://www.kuaishou.com/new-reco", "https://www.kuaishou.com/", emptyList(), automaticCapture = false)
     "微博" -> PlatformLoginConfig("https://weibo.com/", "https://weibo.com/", listOf("SUB="), automaticCapture = false)
+    "Reddit" -> PlatformLoginConfig("https://www.reddit.com/login/", "https://www.reddit.com/", listOf("reddit_session=", "token_v2="), automaticCapture = false)
     else -> PlatformLoginConfig(
         startUrl = "https://www.xiaoheihe.cn/",
         cookieUrl = "https://www.xiaoheihe.cn/",

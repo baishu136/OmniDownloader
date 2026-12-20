@@ -105,5 +105,28 @@ class MediaAnalysisRouterTest {
         assertEquals(MediaPage.IMAGES, MediaAnalysisRouter.knownPage("https://www.douyin.com/note/123"))
         assertEquals(MediaPage.VIDEO, MediaAnalysisRouter.knownPage("BV1xx411c7mD"))
         assertEquals(MediaPage.IMAGES, MediaAnalysisRouter.knownPage("https://www.bilibili.com/opus/123"))
+        assertEquals(MediaPage.IMAGES, MediaAnalysisRouter.knownPage("https://www.youtube.com/post/UgkxTest123"))
+        assertEquals(MediaPage.IMAGES, MediaAnalysisRouter.knownPage("https://www.youtube.com/channel/UC123/community?lb=UgkxTest123"))
+        assertEquals(MediaPage.VIDEO, MediaAnalysisRouter.knownPage("https://www.youtube.com/watch?v=dQw4w9WgXcQ"))
+        assertEquals(MediaPage.IMAGES, MediaAnalysisRouter.knownPage("https://www.tiktok.com/@user/photo/1234567890"))
+        assertEquals(MediaPage.VIDEO, MediaAnalysisRouter.knownPage("https://www.tiktok.com/@user/video/1234567890"))
+        assertEquals(MediaPage.IMAGES, MediaAnalysisRouter.knownPage("https://i.redd.it/sample.jpg"))
+        assertEquals(MediaPage.IMAGES, MediaAnalysisRouter.knownPage("https://www.reddit.com/gallery/abc123"))
+        assertEquals(MediaPage.IMAGES, MediaAnalysisRouter.knownPage("https://www.instagram.com/p/Df4f9doE5-h/"))
+        assertEquals(MediaPage.VIDEO, MediaAnalysisRouter.knownPage("https://www.instagram.com/reel/C12345/"))
+        assertEquals(MediaPage.VIDEO, MediaAnalysisRouter.knownPage("https://www.instagram.com/tv/C12345/"))
+        assertNull(MediaAnalysisRouter.knownPage("https://weibo.com/123456/AbCdEf123"))
+        assertEquals(MediaPage.VIDEO, MediaAnalysisRouter.knownPage("https://weibo.com/tv/show/1034:5001234567890123"))
+        for (url in listOf(
+            "https://weibo.com/123456/AbCdEf123",
+            "https://www.tiktok.com/@user/photo/1234567890",
+            "https://www.instagram.com/p/C12345/",
+            "https://www.facebook.com/photo/?fbid=123456",
+            "https://www.xiaoheihe.cn/app/bbs/link/123456",
+            "https://www.reddit.com/r/pics/comments/abc123/test/",
+            "https://www.youtube.com/post/UgkxTest123"
+        )) {
+            assertTrue(url, MediaAnalysisRouter.supportsImages(url))
+        }
     }
 }

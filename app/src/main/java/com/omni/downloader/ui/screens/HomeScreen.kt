@@ -135,7 +135,8 @@ fun HomeScreen(
     viewModel: MainViewModel,
     onNavigateToTasks: () -> Unit,
     onNavigateToSettings: () -> Unit,
-    isActive: Boolean = true
+    isActive: Boolean = true,
+    contentPadding: PaddingValues = PaddingValues(0.dp)
 ) {
     val context = LocalContext.current
     val keyboardController = LocalSoftwareKeyboardController.current
@@ -151,6 +152,8 @@ fun HomeScreen(
     val selectedType by viewModel.selectedDownloadType.collectAsStateWithLifecycle()
     val selectedVideoFormat by viewModel.selectedVideoFormat.collectAsStateWithLifecycle()
     val selectedAudioFormat by viewModel.selectedAudioFormat.collectAsStateWithLifecycle()
+    val selectedVideoContainer by viewModel.selectedVideoContainer.collectAsStateWithLifecycle()
+    val matchedRuleSaveCover by viewModel.matchedRuleSaveCover.collectAsStateWithLifecycle()
     val hasPromptedBilibiliLogin by viewModel.hasPromptedBilibiliLogin.collectAsStateWithLifecycle()
     val bilibiliCookie by viewModel.bilibiliCookie.collectAsStateWithLifecycle()
     val relaySites by viewModel.relaySites.collectAsStateWithLifecycle()
@@ -179,12 +182,18 @@ fun HomeScreen(
     val relayState = rememberRelaySitesState()
     val listState = rememberLazyListState()
 
+    val layoutDir = androidx.compose.ui.platform.LocalLayoutDirection.current
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-        val imageColumns = (((maxWidth - 32.dp + 10.dp).value / 150.dp.value).toInt()).coerceIn(2, 3)
+        val imageColumns = (((maxWidth - 32.dp - contentPadding.calculateLeftPadding(layoutDir) - contentPadding.calculateRightPadding(layoutDir) + 10.dp).value / 150.dp.value).toInt()).coerceIn(2, 3)
         LazyColumn(
             state = listState,
             modifier = Modifier.fillMaxSize().testTag("home_list"),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = if (imageResults.post != null) 80.dp else 28.dp),
+            contentPadding = PaddingValues(
+                start = 16.dp + contentPadding.calculateLeftPadding(layoutDir),
+                end = 16.dp + contentPadding.calculateRightPadding(layoutDir),
+                top = 12.dp + contentPadding.calculateTopPadding(),
+                bottom = (if (imageResults.post != null) 80.dp else 28.dp) + contentPadding.calculateBottomPadding()
+            ),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             item(key = "home_hero", contentType = "hero") {
@@ -233,8 +242,25 @@ fun HomeScreen(
             }
         }
 
+        // 顶部状态栏区域柔化渐变遮罩，防止列表上滑时与系统时钟/图标重叠冲突
+        val topBg = MaterialTheme.colorScheme.background
+        Box(
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .fillMaxWidth()
+                .height(contentPadding.calculateTopPadding() + 20.dp)
+                .background(
+                    Brush.verticalGradient(
+                        0f to topBg,
+                        0.62f to topBg.copy(alpha = 0.86f),
+                        1f to Color.Transparent
+                    )
+                )
+        )
+
         ImageBackToTop(listState, isActive && imageResults.post?.resources?.isNotEmpty() == true,
-            actionsIndex = 4 + if (imageResults.error.isNotBlank()) 1 else 0)
+            actionsIndex = 4 + if (imageResults.error.isNotBlank()) 1 else 0,
+            bottomPadding = contentPadding.calculateBottomPadding())
 
         // 中转站后台静默解析与浏览器排查浮层（脱离列表测量体系，避免重组污染列表）
         RelaySitesOverlays(
@@ -345,6 +371,9 @@ fun HomeScreen(
             selectedType = selectedType,
             selectedVideoFormat = selectedVideoFormat,
             selectedAudioFormat = selectedAudioFormat,
+            selectedVideoContainer = selectedVideoContainer,
+            initialSaveCover = matchedRuleSaveCover,
+            onSelectVideoContainer = { viewModel.selectVideoContainer(it) },
             onSelectMultiMedia = { viewModel.selectMultiMediaIndex(it) },
             onSelectType = { viewModel.selectDownloadType(it) },
             onSelectVideoFormat = { viewModel.selectVideoFormat(it) },
@@ -394,11 +423,11 @@ fun HomeScreen(
 }
 
 /** Read scrolling state here so each scroll pixel does not recompose the home page. */
-@Composable private fun BoxScope.ImageBackToTop(list: LazyListState, enabled: Boolean, actionsIndex: Int) {
+@Composable private fun BoxScope.ImageBackToTop(list: LazyListState, enabled: Boolean, actionsIndex: Int, bottomPadding: Dp = 0.dp) {
     val visible by remember(list,enabled,actionsIndex) { derivedStateOf { enabled && list.firstVisibleItemIndex > actionsIndex } }
     val scope = rememberCoroutineScope()
     var returning by remember { mutableStateOf(false) }
-    AnimatedVisibility(visible,modifier=Modifier.align(Alignment.BottomEnd).padding(16.dp),enter=fadeIn(),exit=fadeOut()) {
+    AnimatedVisibility(visible,modifier=Modifier.align(Alignment.BottomEnd).padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 16.dp + bottomPadding),enter=fadeIn(),exit=fadeOut()) {
         SmallFloatingActionButton(onClick = {
             if (!returning) scope.launch {
                 returning = true
@@ -645,31 +674,31 @@ private val PlatformChipDotSize = 6.dp
 @Composable
 internal fun HomePlatformChips() {
     var expanded by rememberSaveable { mutableStateOf(false) }
-    val accent = MaterialTheme.colorScheme.primary
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
-    val supportedPlatforms = remember(accent, muted) {
+    // 平台顺序与配色与 Windows 版 PlatformCatalogDialog 保持一致
+    val supportedPlatforms = remember(muted) {
         listOf(
+            "YouTube" to YouTubeRed,
+            "TikTok" to TikTokCyan,
+            "Instagram" to InstagramPink,
+            "X (Twitter)" to TwitterBlue,
+            "Facebook" to FacebookBlue,
+            "Reddit" to Color(0xFFFF4500),
+            "Twitch" to Color(0xFF9146FF),
+            "Pinterest" to PinterestRed,
+            "Pixiv" to Color(0xFF0096FA),
+            "TED" to Color(0xFFE62B1E),
+            "Internet Archive" to Color(0xFF64748B),
             "哔哩哔哩" to BilibiliPink,
             "抖音" to muted,
             "快手" to KuaishouOrange,
             "小红书" to XiaohongshuRed,
             "微博" to Color(0xFFE34B53),
-            "YouTube" to YouTubeRed,
-            "西瓜视频" to accent,
-            "TikTok" to TikTokCyan,
-            "X (Twitter)" to TwitterBlue,
-            "Instagram" to InstagramPink,
-            "Facebook" to FacebookBlue,
-            "Reddit" to accent,
-            "Twitch" to accent,
-            "优酷" to accent,
-            "爱奇艺" to accent,
-            "AcFun" to accent,
-            "虎牙" to accent,
-            "TED" to accent,
-            "Internet Archive" to accent,
-            "Pinterest" to PinterestRed,
-            "Pixiv" to Color(0xFF0096FA),
+            "西瓜视频" to Color(0xFF3B5BDB),
+            "优酷" to Color(0xFF228BE6),
+            "爱奇艺" to Color(0xFF00BE06),
+            "AcFun" to Color(0xFFFD4C5B),
+            "虎牙" to Color(0xFFFFA200),
             "小黑盒" to Color(0xFF64748B)
         )
     }

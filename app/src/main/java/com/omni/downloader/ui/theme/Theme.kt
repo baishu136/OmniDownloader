@@ -137,31 +137,43 @@ fun OmniDownloaderTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
     amoled: Boolean = false,
     dynamicColor: Boolean = false,
+    accentColor: String = "system",
     content: @Composable () -> Unit
 ) {
     val context = LocalContext.current
-    val targetScheme = remember(context, dynamicColor, darkTheme, amoled) { when {
-        dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> {
-            if (darkTheme) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
+    val targetScheme = remember(context, dynamicColor, darkTheme, amoled, accentColor) {
+        val seed = AccentPalette.parseColorOrNull(accentColor)
+        val baseDark = if (amoled) AmoledColorScheme else DarkColorScheme
+        when {
+            seed != null -> if (darkTheme) AccentPalette.darkScheme(seed, baseDark) else AccentPalette.lightScheme(seed, LightColorScheme)
+            dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> {
+                val dynamic = if (darkTheme) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
+                if (darkTheme && amoled) dynamic.copy(
+                    background = AmoledBackground,
+                    surface = AmoledSurface,
+                    surfaceVariant = AmoledSurfaceVariant,
+                    outlineVariant = Color(0xFF2C2E36)
+                ) else dynamic
+            }
+            darkTheme && amoled -> AmoledColorScheme
+            darkTheme -> DarkColorScheme
+            else -> LightColorScheme
         }
-        darkTheme && amoled -> AmoledColorScheme
-        darkTheme -> DarkColorScheme
-        else -> LightColorScheme
-    } }
-    val targetStatusColors = remember(darkTheme) {
+    }
+    val targetStatusColors = remember(darkTheme, targetScheme.primary) {
         if (darkTheme) {
             OmniStatusColors(
                 success = SuccessGreenDark,
                 warning = WarningOrangeDark,
                 error = ErrorRedDark,
-                info = DarkPrimary
+                info = targetScheme.primary
             )
         } else {
             OmniStatusColors(
                 success = SuccessGreen,
                 warning = WarningOrange,
                 error = ErrorRed,
-                info = LightPrimary
+                info = targetScheme.primary
             )
         }
     }
@@ -177,7 +189,10 @@ fun OmniDownloaderTheme(
             // 透明系统栏 + 内容延伸到边，由 Scaffold 统一消费 Insets
             window.statusBarColor = Color.Transparent.toArgb()
             window.navigationBarColor = Color.Transparent.toArgb()
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) window.isNavigationBarContrastEnforced = false
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                window.isStatusBarContrastEnforced = false
+                window.isNavigationBarContrastEnforced = false
+            }
             val lightBars = colorScheme.background.luminance() > 0.45f
             WindowCompat.getInsetsController(window, view).apply {
                 if (isAppearanceLightStatusBars != lightBars) isAppearanceLightStatusBars = lightBars

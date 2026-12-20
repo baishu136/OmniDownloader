@@ -1,5 +1,7 @@
 package com.omni.downloader.ui.components
 
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.widget.Toast
@@ -26,6 +28,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.VolumeOff
 import androidx.compose.material.icons.outlined.Audiotrack
 import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Error
 import androidx.compose.material.icons.outlined.Gif
@@ -101,6 +104,12 @@ fun TaskCard(
     }
     val isImageTask = mediaMime.startsWith("image/")
     var showGifPreviewDialog by remember { mutableStateOf(false) }
+    val copyableSourceUrl = remember(task.url) {
+        task.url.trim().takeIf {
+            it.startsWith("http://", ignoreCase = true) ||
+                it.startsWith("https://", ignoreCase = true)
+        }
+    }
 
     val resolvedProgressFlow = remember(task.id, progressFlow, progressFlowProvider) {
         progressFlow ?: progressFlowProvider?.invoke(task.id)
@@ -201,10 +210,9 @@ fun TaskCard(
 
             Spacer(modifier = Modifier.height(12.dp))
 
-            // 底部操作区（仅在任务状态变更时被调用，下载推进时 100% 保持跳过）
+            // 底部操作区：左侧放置主操作按钮，右侧放置辅助操作（复制源链接 / 分享 / 删除）
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.End,
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 when (task.status) {
@@ -215,6 +223,14 @@ fun TaskCard(
                             primary = false,
                             onClick = { onCancel(task.id) }
                         )
+                        Spacer(modifier = Modifier.weight(1f))
+                        if (copyableSourceUrl != null) {
+                            TaskIconBtn(
+                                icon = Icons.Outlined.ContentCopy,
+                                contentDescription = strings.copySourceLink,
+                                onClick = { copySourceUrl(context, copyableSourceUrl, strings) }
+                            )
+                        }
                     }
 
                     TaskStatus.COMPLETED -> {
@@ -234,7 +250,15 @@ fun TaskCard(
                                 }
                             }
                         )
-                        Spacer(modifier = Modifier.width(8.dp))
+                        Spacer(modifier = Modifier.weight(1f))
+                        if (copyableSourceUrl != null) {
+                            TaskIconBtn(
+                                icon = Icons.Outlined.ContentCopy,
+                                contentDescription = strings.copySourceLink,
+                                onClick = { copySourceUrl(context, copyableSourceUrl, strings) }
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                        }
                         TaskIconBtn(
                             icon = Icons.Outlined.Share,
                             contentDescription = strings.share,
@@ -255,7 +279,15 @@ fun TaskCard(
                             primary = true,
                             onClick = { onRetry(task.id) }
                         )
-                        Spacer(modifier = Modifier.width(8.dp))
+                        Spacer(modifier = Modifier.weight(1f))
+                        if (copyableSourceUrl != null) {
+                            TaskIconBtn(
+                                icon = Icons.Outlined.ContentCopy,
+                                contentDescription = strings.copySourceLink,
+                                onClick = { copySourceUrl(context, copyableSourceUrl, strings) }
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                        }
                         TaskIconBtn(
                             icon = Icons.Outlined.Delete,
                             contentDescription = strings.delete,
@@ -492,6 +524,12 @@ private fun TaskIconBtn(
     androidx.compose.material3.IconButton(onClick = onClick, modifier = Modifier.size(48.dp)) {
         Icon(icon, contentDescription, Modifier.size(20.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
     }
+}
+
+private fun copySourceUrl(context: Context, url: String, strings: AppStrings) {
+    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return
+    clipboard.setPrimaryClip(ClipData.newPlainText("source_url", url))
+    Toast.makeText(context, strings.sourceLinkCopied, Toast.LENGTH_SHORT).show()
 }
 
 private fun resolveMediaMime(context: Context, filePath: String, downloadType: DownloadType): String {

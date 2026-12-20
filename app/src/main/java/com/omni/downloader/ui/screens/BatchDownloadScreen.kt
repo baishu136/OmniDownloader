@@ -2,7 +2,11 @@ package com.omni.downloader.ui.screens
 
 import android.content.ClipboardManager
 import android.content.Context
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.*
@@ -24,7 +28,12 @@ import com.omni.downloader.ui.components.OmniOptionMenu
 import com.omni.downloader.ui.components.OmniOptionMenuItem
 import com.omni.downloader.ui.viewmodel.MainViewModel
 
-@Composable fun BatchDownloadScreen(viewModel: MainViewModel, onTasks: () -> Unit, onSingle: () -> Unit) {
+@Composable fun BatchDownloadScreen(
+    viewModel: MainViewModel,
+    onTasks: () -> Unit,
+    onSingle: () -> Unit,
+    contentPadding: PaddingValues = PaddingValues(0.dp)
+) {
     val controller = viewModel.batchDownloads
     val drafts = viewModel.inputDrafts
     val draft by drafts.draft.collectAsStateWithLifecycle()
@@ -68,7 +77,19 @@ import com.omni.downloader.ui.viewmodel.MainViewModel
         text = { Text(strings.batchClearHistoryMessage) },
         confirmButton = { TextButton(enabled = !running, modifier = Modifier.testTag("batch_confirm_clear_history"), onClick = { controller.clearHistory(); confirmHistory = false }) { Text(strings.batchClearHistory) } },
         dismissButton = { TextButton(onClick = { confirmHistory = false }) { Text(strings.cancel) } })
-    LazyColumn(Modifier.fillMaxSize().testTag("batch_screen"), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    val layoutDir = androidx.compose.ui.platform.LocalLayoutDirection.current
+    val topBg = MaterialTheme.colorScheme.background
+    Box(modifier = Modifier.fillMaxSize()) {
+    LazyColumn(
+        Modifier.fillMaxSize().testTag("batch_screen"),
+        contentPadding = PaddingValues(
+            start = 16.dp + contentPadding.calculateLeftPadding(layoutDir),
+            end = 16.dp + contentPadding.calculateRightPadding(layoutDir),
+            top = 16.dp + contentPadding.calculateTopPadding(),
+            bottom = 16.dp + contentPadding.calculateBottomPadding()
+        ),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
         item {
             Text(strings.batchTitle, style = MaterialTheme.typography.headlineMedium)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -148,6 +169,21 @@ import com.omni.downloader.ui.viewmodel.MainViewModel
                 if (!running && item.status == BatchStatus.FAILED) TextButton(onClick = { onSingle(); viewModel.updateInputUrl(item.url); viewModel.startAnalyze() }) { Text(strings.batchSingleAnalyze) }
             } }
         }
+    }
+    // 顶部状态栏柔化渐变遮罩
+    Box(
+        modifier = Modifier
+            .align(Alignment.TopCenter)
+            .fillMaxWidth()
+            .height(contentPadding.calculateTopPadding() + 20.dp)
+            .background(
+                Brush.verticalGradient(
+                    0f to topBg,
+                    0.62f to topBg.copy(alpha = 0.86f),
+                    1f to Color.Transparent
+                )
+            )
+    )
     }
 }
 

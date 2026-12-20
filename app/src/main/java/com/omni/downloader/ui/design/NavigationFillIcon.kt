@@ -18,8 +18,12 @@ import androidx.compose.ui.unit.dp
 /** Fill only the icon drawing; keep M3 indicator, ripple and touch targets intact. */
 @Composable internal fun NavigationFillIcon(outline: ImageVector, filled: ImageVector, label: String,
     selected: Boolean, modifier: Modifier = Modifier) {
-    val progress by animateFloatAsState(if (selected) 1f else 0f,
-        tween(OmniMotion.TAB_DURATION, easing = OmniMotion.Standard), label = "navigationIconFill")
+    val reducedMotion = OmniMotion.rememberReducedMotion()
+    val progress by animateFloatAsState(
+        if (selected) 1f else 0f,
+        tween(OmniMotion.resolveDuration(OmniMotion.TAB_DURATION, reducedMotion), easing = OmniMotion.EmphasizedDecelerate),
+        label = "navigationIconFill"
+    )
     Box(modifier.size(24.dp).semantics { contentDescription = label }) {
         Icon(outline, contentDescription = null, modifier = Modifier.size(24.dp).drawWithContent {
             clipRect(bottom = size.height * (1f - progress)) { this@drawWithContent.drawContent() }

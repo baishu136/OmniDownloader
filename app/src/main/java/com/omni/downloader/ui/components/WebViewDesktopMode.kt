@@ -61,20 +61,11 @@ internal class WebViewDesktopMode(private val web: WebView) {
             }
         }
 
-        // Responsive login pages otherwise still use the phone's CSS width even with a desktop UA,
-        // and anti-bot scripts check navigator.platform against the desktop User-Agent string.
+        // 仅调整桌面视口宽度，避免用 JS 覆写 Navigator.prototype 属性而触发风控的原型篡改检测。
         internal val VIEWPORT_SCRIPT = """
             (function(){
               if(window.top!==window || window.__omniDesktopViewport) return;
               window.__omniDesktopViewport=true;
-              try{
-                if(navigator.platform!=='Win32'){
-                  Object.defineProperty(Navigator.prototype,'platform',{get:function(){return 'Win32';},configurable:true});
-                }
-                if(navigator.maxTouchPoints>0){
-                  Object.defineProperty(Navigator.prototype,'maxTouchPoints',{get:function(){return 0;},configurable:true});
-                }
-              }catch(e){}
               var content='width=1280, user-scalable=yes';
               function apply(){
                 if(!document.head) return;

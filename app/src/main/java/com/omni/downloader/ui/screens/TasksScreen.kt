@@ -1,12 +1,14 @@
 package com.omni.downloader.ui.screens
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -33,6 +35,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -41,7 +44,11 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.omni.downloader.ui.components.CollectionTaskCard
@@ -58,7 +65,8 @@ import com.omni.downloader.ui.viewmodel.MainViewModel
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun TasksScreen(
-    viewModel: MainViewModel
+    viewModel: MainViewModel,
+    contentPadding: PaddingValues = PaddingValues(0.dp)
 ) {
     val context = LocalContext.current
     val strings = LocalAppStrings.current
@@ -77,66 +85,115 @@ fun TasksScreen(
     }
     val hasClearableTasks = taskListState.hasClearableTasks[selectedSubTab]
 
-    Column(modifier = Modifier.fillMaxSize()) {
-        // 顶部大标题 + 清除操作（右侧恒定占位，避免按钮显隐导致标题抖动）
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(start = 20.dp, end = 12.dp, top = 16.dp, bottom = 10.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = strings.tasksTitle,
-                    style = MaterialTheme.typography.headlineSmall,
-                    fontWeight = FontWeight.Bold
-                )
-                Spacer(modifier = Modifier.height(2.dp))
-                Text(
-                    text = "${strings.tabDownloading} $downloadingCount",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-            Box(
-                modifier = Modifier.size(48.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                androidx.compose.animation.AnimatedVisibility(
-                    visible = hasClearableTasks,
-                    enter = fadeIn(tween(OmniMotion.NORMAL)) + scaleIn(initialScale = 0.8f),
-                    exit = fadeOut(tween(OmniMotion.FAST)) + scaleOut(targetScale = 0.8f)
-                ) {
-                    IconButton(onClick = { showClearDialog = true }) {
-                        Icon(
-                            imageVector = Icons.Outlined.DeleteSweep,
-                            contentDescription = strings.clearCompleted,
-                            tint = MaterialTheme.colorScheme.primary
-                        )
-                    }
-                }
-            }
-        }
+    val density = LocalDensity.current
+    var headerHeightPx by remember { mutableIntStateOf(0) }
+    val headerHeight = with(density) { headerHeightPx.toDp() }
+    val bg = MaterialTheme.colorScheme.background
+    val topInset = contentPadding.calculateTopPadding()
+    val fallbackHeaderHeight = topInset + 132.dp
+    val reducedMotion = OmniMotion.rememberReducedMotion()
+    val activeListState = tabListStates[selectedSubTab]
+    val showTopMask by remember(activeListState) {
+        derivedStateOf { activeListState.canScrollBackward }
+    }
+    val maskAlpha by animateFloatAsState(
+        targetValue = if (showTopMask) 1f else 0f,
+        animationSpec = tween(
+            durationMillis = OmniMotion.resolveDuration(160, reducedMotion),
+            easing = OmniMotion.EmphasizedDecelerate
+        ),
+        label = "tasks_top_mask_alpha"
+    )
 
-        OmniSegmentedTabs(
-            titles = tabs,
-            selectedIndex = selectedSubTab,
-            onSelect = { selectedSubTab = it },
-            modifier = Modifier.padding(horizontal = 16.dp)
-        )
-
-        Spacer(modifier = Modifier.height(6.dp))
-
+    Box(modifier = Modifier.fillMaxSize()) {
         RetainedTabHost(
             selectedTab = selectedSubTab,
             tabCount = 3,
-            modifier = Modifier.weight(1f).fillMaxWidth()
+            modifier = Modifier.fillMaxSize()
         ) { subTab ->
             TaskListPane(
                 subTab = subTab,
                 pageItems = taskListState.pages[subTab],
                 viewModel = viewModel,
-                listState = tabListStates[subTab]
+                listState = tabListStates[subTab],
+                topPadding = if (headerHeightPx > 0) headerHeight else fallbackHeaderHeight,
+                bottomPadding = contentPadding.calculateBottomPadding()
+            )
+        }
+
+        // 顶栏本体不透明 + 下方柔化渐变遮罩：杜绝标题与列表文字重叠抽搐
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .onSizeChanged { headerHeightPx = it.height }
+                    .background(bg)
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(
+                            start = 20.dp,
+                            end = 12.dp,
+                            top = 16.dp + topInset,
+                            bottom = 10.dp
+                        ),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = strings.tasksTitle,
+                            style = MaterialTheme.typography.headlineSmall,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Spacer(modifier = Modifier.height(2.dp))
+                        Text(
+                            text = "${strings.tabDownloading} $downloadingCount",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Box(
+                        modifier = Modifier.size(48.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        androidx.compose.animation.AnimatedVisibility(
+                            visible = hasClearableTasks,
+                            enter = fadeIn(tween(OmniMotion.NORMAL)) + scaleIn(initialScale = 0.8f),
+                            exit = fadeOut(tween(OmniMotion.FAST)) + scaleOut(targetScale = 0.8f)
+                        ) {
+                            IconButton(onClick = { showClearDialog = true }) {
+                                Icon(
+                                    imageVector = Icons.Outlined.DeleteSweep,
+                                    contentDescription = strings.clearCompleted,
+                                    tint = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                        }
+                    }
+                }
+
+                OmniSegmentedTabs(
+                    titles = tabs,
+                    selectedIndex = selectedSubTab,
+                    onSelect = { selectedSubTab = it },
+                    modifier = Modifier.padding(horizontal = 16.dp)
+                )
+
+                Spacer(modifier = Modifier.height(8.dp))
+            }
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(20.dp)
+                    .graphicsLayer { alpha = maskAlpha }
+                    .background(
+                        Brush.verticalGradient(
+                            0f to bg,
+                            0.55f to bg.copy(alpha = 0.55f),
+                            1f to androidx.compose.ui.graphics.Color.Transparent
+                        )
+                    )
             )
         }
     }
@@ -195,14 +252,16 @@ private fun TaskListPane(
     subTab: Int,
     pageItems: List<TaskDisplayItem>,
     viewModel: MainViewModel,
-    listState: LazyListState
+    listState: LazyListState,
+    topPadding: androidx.compose.ui.unit.Dp = 0.dp,
+    bottomPadding: androidx.compose.ui.unit.Dp = 0.dp
 ) {
     val context = LocalContext.current
     val strings = LocalAppStrings.current
 
     if (pageItems.isEmpty()) {
         Box(
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier.fillMaxSize().padding(top = topPadding, bottom = bottomPadding),
             contentAlignment = Alignment.Center
         ) {
             OmniEmptyState(
@@ -252,7 +311,7 @@ private fun TaskListPane(
         modifier = Modifier
             .fillMaxSize()
             .padding(horizontal = 16.dp),
-        contentPadding = PaddingValues(top = 10.dp, bottom = 24.dp),
+        contentPadding = PaddingValues(top = 10.dp + topPadding, bottom = 24.dp + bottomPadding),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         items(

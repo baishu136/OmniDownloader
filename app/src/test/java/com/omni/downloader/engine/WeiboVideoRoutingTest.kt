@@ -14,9 +14,11 @@ class WeiboVideoRoutingTest {
         assertEquals("N4xlMvjhI", post.contentId)
         assertEquals("https://m.weibo.cn/detail/4189191225395228",
             LinkNormalizer.normalize("https://m.weibo.cn/status/4189191225395228").contentUrl)
-        assertEquals("https://weibo.com/tv/show/1034:4967272104787984",
-            LinkNormalizer.normalize("https://video.weibo.com/show?from=share&fid=1034%3A4967272104787984").contentUrl)
-        assertEquals(MediaPage.VIDEO, MediaAnalysisRouter.knownPage(post.contentUrl))
+        val tvShow = LinkNormalizer.normalize("https://video.weibo.com/show?from=share&fid=1034%3A4967272104787984").contentUrl
+        assertEquals("https://weibo.com/tv/show/1034:4967272104787984", tvShow)
+        // 普通微博详情页可能是图文或视频，由 MediaAnalysisRouter 探测；/tv/show/ 明确为视频页。
+        assertNull(MediaAnalysisRouter.knownPage(post.contentUrl))
+        assertEquals(MediaPage.VIDEO, MediaAnalysisRouter.knownPage(tvShow))
         assertTrue(LinkNormalizer.normalize("https://t.cn/A6WTpbEu").isShortLink)
         assertNull(LinkNormalizer.normalize("https://weibo.com/u/7827771738").contentId)
         assertEquals(LinkNormalizer.PLATFORM_GENERIC, LinkNormalizer.platformOf("https://weibo.com.example.org/123/abc"))

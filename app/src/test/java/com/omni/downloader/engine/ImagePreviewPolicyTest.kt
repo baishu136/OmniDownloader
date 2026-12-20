@@ -18,6 +18,13 @@ class ImagePreviewPolicyTest {
         assertEquals("https://i0.hdslb.com/bfs/a.png@640w_640h_0e.webp",ImagePreviewPolicy.thumbnail(ImageResource("1","https://i0.hdslb.com/bfs/a.png")))
         val fake="https://i.pinimg.com.evil.test/originals/a.jpg"
         assertEquals(fake,ImagePreviewPolicy.thumbnail(ImageResource("1",fake)))
+        val igOrig="https://scontent-nrt6-1.cdninstagram.com/v/t51.82787-15/abc_n.jpg?stp=dst-jpg_e35_tt6&oh=1"
+        val igPreview="https://scontent-nrt6-1.cdninstagram.com/v/t51.82787-15/abc_n.jpg?stp=dst-jpg_e35_p640x640_tt6&oh=2"
+        assertEquals(igPreview,ImagePreviewPolicy.thumbnail(ImageResource("ig",igOrig,previewUrl=igPreview)))
+        assertEquals(igOrig,ImagePreviewPolicy.thumbnail(ImageResource("ig",igOrig,previewUrl="https://evil.test/v/abc_n.jpg")))
+        assertEquals(igOrig,ImagePreviewPolicy.thumbnail(ImageResource("ig",igOrig,previewUrl="https://scontent-nrt6-1.cdninstagram.com/v/other_n.jpg")))
+        assertEquals("https://wx1.sinaimg.cn/mw690/001abc.jpg",ImagePreviewPolicy.thumbnail(ImageResource("wb","https://wx1.sinaimg.cn/large/001abc.jpg")))
+        assertEquals("https://wx1.sinaimg.cn/large/001abc.jpg?sig=1",ImagePreviewPolicy.thumbnail(ImageResource("wb","https://wx1.sinaimg.cn/large/001abc.jpg?sig=1")))
     }
     @Test fun cacheKeySurvivesReentryButSeparatesCredentialsRefererAndProxyWithoutLeakingThem() {
         fun key(cookie:String?="secret-cookie",referer:String="https://x.com/",proxy:String="")=ImagePreviewPolicy.cacheKey("https://pbs.twimg.com/a",referer,cookie,proxy)

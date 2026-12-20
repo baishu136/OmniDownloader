@@ -101,7 +101,10 @@ class SessionRepository private constructor(context: Context) {
 
     fun restoreBrowserCookies(platform: String, manager: android.webkit.CookieManager, onRestored: () -> Unit = {}) {
         if (!isCookieEnabled(platform)) { onRestored(); return }
-        val rows = synchronized(lock) { readStored(platform)?.takeIf{it.status!=SessionStatus.NEEDS_AUTH}?.let { NetscapeCookies.parse(it.netscape, SessionPlatforms.domainsFor(platform)) } }.orEmpty()
+        val rows = synchronized(lock) { readStored(platform)?.takeIf{it.status!=SessionStatus.NEEDS_AUTH}?.let { NetscapeCookies.parse(it.netscape, SessionPlatforms.domainsFor(platform)) } }
+            .orEmpty()
+            // 跳过 Cloudflare 临时风控令牌，避免旧的 host-only/短效 __cf_bm 被错误按长效域 Cookie 回填干扰登录。
+            .filterNot { it.name.equals("__cf_bm", ignoreCase = true) }
         BrowserCookieRestorer.restore(rows, manager, onRestored)
     }
 
@@ -366,8 +369,10 @@ object SessionPlatforms {
     const val XHS = "小红书"
     const val HEYBOX = "小黑盒"
     const val PIXIV = "Pixiv"
+    const val WEIBO = "微博"
+    const val REDDIT = "Reddit"
 
-    val all = listOf(YOUTUBE, X, XHS, HEYBOX, PIXIV, "抖音", "哔哩哔哩", "Instagram", "Facebook", "TikTok", "快手")
+    val all = listOf(YOUTUBE, X, XHS, HEYBOX, PIXIV, "抖音", "哔哩哔哩", "Instagram", "Facebook", "TikTok", "快手", WEIBO, REDDIT)
 
     fun domainsFor(platform: String): Set<String> = when (platform) {
         YOUTUBE -> setOf("youtube.com", "google.com", "youtu.be")
@@ -381,6 +386,8 @@ object SessionPlatforms {
         "Facebook" -> setOf("facebook.com")
         "TikTok" -> setOf("tiktok.com")
         "快手" -> setOf("kuaishou.com", "gifshow.com", "kwai.com", "chenzhongtech.com")
+        WEIBO -> setOf("weibo.com", "weibo.cn")
+        REDDIT -> setOf("reddit.com", "redd.it")
         else -> emptySet()
     }
 }

@@ -4,6 +4,7 @@ import android.content.Context
 import android.net.Uri
 import com.omni.downloader.data.model.DownloadTask
 import com.omni.downloader.data.model.TaskStatus
+import com.omni.downloader.data.repository.SettingsRepository
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -14,8 +15,13 @@ object LocalGifConverter {
         progress: (Float, String, String, TaskStatus) -> Unit): Result<String> {
         val directory = File(context.filesDir, "media_tasks/${task.id}/output").apply { mkdirs() }
         val input = File(directory, "local-source.video")
-        val output = File(directory, "local-${task.id}.gif")
+        val baseName = SafeFiles.sanitizeFileName(
+            task.title.substringBeforeLast('.', task.title).ifBlank { "local-${task.id}" },
+            "local-${task.id}"
+        )
+        val output = File(directory, "$baseName.gif")
         return try {
+            val settings = SettingsRepository.getInstance(context)
             val job = currentCoroutineContext()
             progress(1f, "", "正在读取本地视频", TaskStatus.PROCESSING)
             context.contentResolver.openInputStream(Uri.parse(task.url)).use { source ->
@@ -32,7 +38,14 @@ object LocalGifConverter {
             }
             job.ensureActive()
             progress(25f, "", "正在转换 GIF", TaskStatus.PROCESSING)
-            FFmpegExecutor.convertToGif(context, input, output).getOrThrow()
+            FFmpegExecutor.convertToGif(
+                context,
+                input,
+                output,
+                fps = settings.gifFps.value,
+                maxWidth = settings.gifMaxWidth.value,
+                maxDurationSec = settings.gifMaxDurationSec.value
+            ).getOrThrow()
             job.ensureActive()
             Result.success(output.absolutePath)
         } catch (cancelled: CancellationException) {

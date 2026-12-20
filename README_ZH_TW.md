@@ -38,7 +38,7 @@
 
 - **GitHub 官方發佈頁**：[https://github.com/baishu136/OmniDownloader/releases/latest](https://github.com/baishu136/OmniDownloader/releases/latest)
 - **Windows x64 免安裝版** [OmniDownloader 1.0.0](https://github.com/baishu136/OmniDownloader/releases/tag/v1.0.0)
-- **Android 最新安裝包**：[OmniDownloader\_LATEST.apk](https://github.com/baishu136/OmniDownloader/releases/download/v1.7.65/OmniDownloader_LATEST.apk)
+- **Android 最新安裝包（1.0）**：[OmniDownloader\_LATEST.apk](https://github.com/baishu136/OmniDownloader/releases/download/v1.0.0/OmniDownloader_LATEST.apk) · [OmniDownloader-1.0-arm64-v8a.apk](https://github.com/baishu136/OmniDownloader/releases/download/v1.0.0/OmniDownloader-1.0-arm64-v8a.apk)
 - **完整原始碼歸檔**：[OmniDownloader-1.0.0.zip](https://github.com/baishu136/OmniDownloader/archive/refs/tags/v1.0.0.zip)
 
 | 平台 | 系統需求 | 取得與說明 |

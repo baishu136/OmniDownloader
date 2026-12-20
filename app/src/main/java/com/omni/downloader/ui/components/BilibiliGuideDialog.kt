@@ -1,6 +1,5 @@
 package com.omni.downloader.ui.components
 
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -9,13 +8,15 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import com.omni.downloader.ui.design.OmniModalContent
+import com.omni.downloader.ui.design.rememberOmniModalState
 import com.omni.downloader.ui.localization.LocalAppStrings
-import com.omni.downloader.ui.theme.SuccessGreen
 
 @Composable
 fun BilibiliGuideDialog(
@@ -23,55 +24,68 @@ fun BilibiliGuideDialog(
     onDismiss: () -> Unit
 ) {
     val strings = LocalAppStrings.current
+    val modalState = rememberOmniModalState(onDismiss)
 
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        icon = {
+    Dialog(
+        onDismissRequest = { modalState.dismiss() },
+        properties = DialogProperties(dismissOnBackPress = false)
+    ) {
+        OmniModalContent(state = modalState) {
             Surface(
-                color = MaterialTheme.colorScheme.primaryContainer,
-                shape = RoundedCornerShape(12.dp)
+                shape = RoundedCornerShape(16.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                tonalElevation = 6.dp
             ) {
-                Icon(
-                    imageVector = Icons.Outlined.Hd,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                    modifier = Modifier
-                        .padding(12.dp)
-                        .size(32.dp)
-                )
+                Column(
+                    modifier = Modifier.padding(24.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Surface(
+                        color = MaterialTheme.colorScheme.primaryContainer,
+                        shape = RoundedCornerShape(12.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Hd,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                            modifier = Modifier
+                                .padding(12.dp)
+                                .size(32.dp)
+                        )
+                    }
+                    Spacer(Modifier.height(16.dp))
+                    Text(
+                        text = strings.bilibiliGuideTitle,
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold,
+                        textAlign = TextAlign.Center
+                    )
+                    Spacer(Modifier.height(12.dp))
+                    Text(
+                        text = strings.bilibiliGuideMessage,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        lineHeight = 20.sp
+                    )
+                    Spacer(Modifier.height(20.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.End,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        TextButton(onClick = { modalState.dismiss() }) {
+                            Text(text = strings.bilibiliGuideLater)
+                        }
+                        Spacer(Modifier.width(8.dp))
+                        Button(
+                            shape = MaterialTheme.shapes.medium,
+                            onClick = onLoginClick
+                        ) {
+                            Text(text = strings.bilibiliGuideLogin, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
             }
-        },
-        title = {
-            Text(
-                text = strings.bilibiliGuideTitle,
-                style = MaterialTheme.typography.titleLarge,
-                fontWeight = FontWeight.Bold
-            )
-        },
-        text = {
-            Text(
-                text = strings.bilibiliGuideMessage,
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                lineHeight = 20.sp
-            )
-        },
-        confirmButton = {
-            Button(shape = MaterialTheme.shapes.medium,
-                onClick = onLoginClick,
-
-            ) {
-                Text(text = strings.bilibiliGuideLogin, fontWeight = FontWeight.Bold)
-            }
-        },
-        dismissButton = {
-            TextButton(
-                onClick = onDismiss,
-
-            ) {
-                Text(text = strings.bilibiliGuideLater)
-            }
-        },
-        shape = RoundedCornerShape(16.dp)
-    )
+        }
+    }
 }

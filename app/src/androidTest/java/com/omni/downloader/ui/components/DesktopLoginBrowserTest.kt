@@ -62,7 +62,7 @@ class DesktopLoginBrowserTest {
 
     private fun inspect(web: WebView): JSONObject {
         var result: String? = null
-        compose.runOnIdle { web.evaluateJavascript("JSON.stringify({ua:navigator.userAgent,width:innerWidth,mobile:navigator.userAgentData?navigator.userAgentData.mobile:null,platform:navigator.userAgentData?navigator.userAgentData.platform:null,viewport:document.querySelector('meta[name=viewport]').content,opener:window.opener!==null})") { result = it } }
+        compose.runOnIdle { web.evaluateJavascript("JSON.stringify({ua:navigator.userAgent,width:innerWidth,mobile:navigator.userAgentData?navigator.userAgentData.mobile:null,platform:navigator.userAgentData?navigator.userAgentData.platform:null,descPlatform:String(Object.getOwnPropertyDescriptor(Navigator.prototype,'platform').get),viewport:document.querySelector('meta[name=viewport]').content,opener:window.opener!==null})") { result = it } }
         compose.waitUntil(5000) { result != null }
         return JSONObject(JSONTokener(result!!).nextValue() as String)
     }
@@ -91,6 +91,7 @@ class DesktopLoginBrowserTest {
                 assertFalse(desktop.getString("ua").contains("Android"))
                 assertEquals(1280, desktop.getInt("width"))
                 assertTrue(desktop.getString("viewport").contains("width=1280"))
+                assertTrue(desktop.getString("descPlatform").contains("[native code]"))
                 assertTrue(fixture.headers["/desktop"]!!["user-agent"]!!.contains("Windows NT 10.0"))
                 if (WebViewFeature.isFeatureSupported(WebViewFeature.USER_AGENT_METADATA)) {
                     assertFalse(desktop.getBoolean("mobile"))

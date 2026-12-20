@@ -14,12 +14,15 @@ import com.omni.downloader.data.model.QualitySelection
 import com.omni.downloader.data.model.RelaySite
 import com.omni.downloader.data.model.TaskStatus
 import com.omni.downloader.data.model.VideoMetadata
+import com.omni.downloader.data.repository.DownloadRulesRepository
 import com.omni.downloader.data.repository.SessionPlatforms
 import com.omni.downloader.data.repository.SessionRepository
 import com.omni.downloader.data.repository.SessionStatus
 import com.omni.downloader.data.repository.SettingsRepository
 import com.omni.downloader.data.repository.TaskRepository
 import com.omni.downloader.engine.DownloadEngine
+import com.omni.downloader.engine.DownloadRuleEngine
+import com.omni.downloader.engine.RuleMatchContext
 import com.omni.downloader.engine.MediaErrorCode
 import com.omni.downloader.engine.MediaAnalysisRouter
 import com.omni.downloader.engine.MediaNavigationRequest
@@ -62,6 +65,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private val repository = TaskRepository.getInstance(application)
     private val settingsRepository = SettingsRepository.getInstance(application)
+    private val rulesRepository = DownloadRulesRepository.getInstance(application)
+    private val _matchedRuleSaveCover = MutableStateFlow(false)
+    val matchedRuleSaveCover: StateFlow<Boolean> = _matchedRuleSaveCover.asStateFlow()
+    private var matchedRuleDuplicatePolicy = ""
     val inputDrafts = com.omni.downloader.data.repository.InputDraftRepository.getInstance(application)
 
     init {
@@ -105,8 +112,50 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private var activeAnalysisInput = ""
     private var activeAnalysisOrigin = MediaPage.VIDEO
     private var profileScope = ""
+    private var retainedVideo: com.omni.downloader.engine.ParsedResultRetention.Entry<VideoMetadata>? = null
+    private var retainedImages: com.omni.downloader.engine.ParsedResultRetention.Entry<com.omni.downloader.data.model.ImagePost>? = null
     private val _mediaNavigation = MutableStateFlow<MediaNavigationRequest?>(null)
     val mediaNavigation = _mediaNavigation.asStateFlow()
+
+    private fun currentResultScope(url: String): String {
+        val site = UrlSniffer.identifySite(url)
+        val sessionGen = SessionRepository.getInstance(getApplication()).requestGeneration(site)
+        return "${proxyUrl.value}|$site|$sessionGen"
+    }
+
+    /** 定期清理已过期的保留解析结果，避免长期停留后仍复用失效直链。 */
+    private fun pruneExpiredResults(nowMs: Long = System.currentTimeMillis()) {
+        retainedVideo?.let { entry ->
+            if (nowMs >= entry.expiresAtMs) {
+                retainedVideo = null
+                if (_metadata.value === entry.value) {
+                    _metadata.value = null
+                    _showFormatSheet.value = false
+                }
+            }
+        }
+        retainedImages?.let { entry ->
+            if (nowMs >= entry.expiresAtMs) {
+                retainedImages = null
+                if (imagePost.value === entry.value) {
+                    imagePost.value = null
+                }
+            }
+        }
+    }
+
+    private fun clearRetainedResults() {
+        retainedVideo = null
+        retainedImages = null
+        _metadata.value = null
+        _showFormatSheet.value = false
+        _errorDialogDetail.value = null
+        _matchedRuleSaveCover.value = false
+        matchedRuleDuplicatePolicy = ""
+        imagePost.value = null
+        imageError.value = ""
+        imageBrowserUrl.value = ""
+    }
 
     fun consumeMediaNavigation(request: MediaNavigationRequest): Boolean {
         if (_mediaNavigation.value != request || request.generation != analysisGeneration) return false
@@ -145,6 +194,25 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val target = (UrlSniffer.extractUrl(input) ?: input).trim()
         if (target.isBlank()) { _message.value = strings.vmEnterLink; return }
         if (analysisJob?.isActive == true && activeAnalysisInput == target && activeAnalysisOrigin == origin) return
+        val nowMs = System.currentTimeMillis()
+        pruneExpiredResults(nowMs)
+        val requestKey = com.omni.downloader.engine.ParsedResultRetention.keyOf(target)
+        val requestScope = currentResultScope(target)
+        if (!autoDownload) {
+            retainedVideo?.takeIf { it.isValid(requestKey, requestScope, nowMs) }?.let { cached ->
+                _metadata.value = cached.value
+                _showFormatSheet.value = true
+                _errorDialogDetail.value = null
+                if (origin != MediaPage.VIDEO) _mediaNavigation.value = MediaNavigationRequest(analysisGeneration, MediaPage.VIDEO)
+                return
+            }
+            retainedImages?.takeIf { it.isValid(requestKey, requestScope, nowMs) }?.let { cached ->
+                imagePost.value = cached.value
+                imageError.value = ""
+                if (origin != MediaPage.IMAGES) _mediaNavigation.value = MediaNavigationRequest(analysisGeneration, MediaPage.IMAGES)
+                return
+            }
+        }
         cancelMediaAnalysis()
         val generation = analysisGeneration
         val douyinBudget = if (com.omni.downloader.engine.LinkNormalizer.platformOf(target) == com.omni.downloader.engine.LinkNormalizer.PLATFORM_DOUYIN)
@@ -165,6 +233,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             "pixiv_artist" -> !it.artistComplete && it.artistUserId==artistId
             else -> false
         } }
+        retainedVideo = null
+        retainedImages = null
         _metadata.value = null; imagePost.value = previousProfile
         profileScope = currentProfileScope
         _showFormatSheet.value = false; _errorDialogDetail.value = null
@@ -243,8 +313,24 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         showDestination(MediaPage.VIDEO)
                         if (previewShown) updateProgressiveMetadata(content.metadata)
                         else applyVideoMetadata(content.metadata, target, autoDownload && origin == MediaPage.VIDEO, context)
+                        val settled = _metadata.value ?: content.metadata
+                        retainedVideo = com.omni.downloader.engine.ParsedResultRetention.Entry(
+                            key = com.omni.downloader.engine.ParsedResultRetention.keyOf(_inputUrl.value),
+                            scope = currentResultScope(resolvedUrl),
+                            value = settled,
+                            expiresAtMs = com.omni.downloader.engine.ParsedResultRetention.videoExpiresAt(settled, System.currentTimeMillis())
+                        )
                     }
-                    is ParsedContent.Images -> { showDestination(MediaPage.IMAGES); imagePost.value = content.post }
+                    is ParsedContent.Images -> {
+                        showDestination(MediaPage.IMAGES)
+                        imagePost.value = content.post
+                        retainedImages = com.omni.downloader.engine.ParsedResultRetention.Entry(
+                            key = com.omni.downloader.engine.ParsedResultRetention.keyOf(_inputUrl.value),
+                            scope = currentResultScope(resolvedUrl),
+                            value = content.post,
+                            expiresAtMs = com.omni.downloader.engine.ParsedResultRetention.imageExpiresAt(content.post, System.currentTimeMillis())
+                        )
+                    }
                 }
             } catch (cancelled: CancellationException) {
                 if (generation == analysisGeneration && previewShown) {
@@ -396,10 +482,65 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         imageError.value = strings.vmAnalysisStopped
     }
     val downloadPath: StateFlow<String> = settingsRepository.downloadPath
+    val followDefaultDownloadDir: StateFlow<Boolean> = settingsRepository.followDefaultDownloadDir
+    val videoDownloadPath: StateFlow<String> = settingsRepository.videoDownloadPath
+    val imageDownloadPath: StateFlow<String> = settingsRepository.imageDownloadPath
+    val audioDownloadPath: StateFlow<String> = settingsRepository.audioDownloadPath
+    val defaultVideoContainer: StateFlow<String> = settingsRepository.defaultVideoContainer
+    val duplicatePolicy: StateFlow<String> = settingsRepository.duplicatePolicy
+    val autoCheckAppUpdate: StateFlow<Boolean> = settingsRepository.autoCheckAppUpdate
+    val autoDownloadAppUpdate: StateFlow<Boolean> = settingsRepository.autoDownloadAppUpdate
+    val autoUpdateEngine: StateFlow<Boolean> = settingsRepository.autoUpdateEngine
+    internal val appUpdateState = com.omni.downloader.engine.AndroidAppUpdates.state
+    val engineUpdateMeta = DownloadEngine.engineUpdateMeta
+    val accentColor: StateFlow<String> = settingsRepository.accentColor
+    val amoledEnabled: StateFlow<Boolean> = settingsRepository.amoledEnabled
+    val dynamicColorEnabled: StateFlow<Boolean> = settingsRepository.dynamicColorEnabled
     val appLanguage: StateFlow<String> = settingsRepository.appLanguage
     val themeMode: StateFlow<String> = settingsRepository.themeMode
 
     fun setThemeMode(mode: String) = settingsRepository.setThemeMode(mode)
+    fun setAccentColor(accent: String) = settingsRepository.setAccentColor(accent)
+    fun setAmoledEnabled(enabled: Boolean) = settingsRepository.setAmoledEnabled(enabled)
+    fun setDynamicColorEnabled(enabled: Boolean) = settingsRepository.setDynamicColorEnabled(enabled)
+    fun setFollowDefaultDownloadDir(follow: Boolean) = settingsRepository.setFollowDefaultDownloadDir(follow)
+    fun setVideoDownloadPath(path: String) = settingsRepository.setVideoDownloadPath(path)
+    fun setImageDownloadPath(path: String) = settingsRepository.setImageDownloadPath(path)
+    fun setAudioDownloadPath(path: String) = settingsRepository.setAudioDownloadPath(path)
+    fun setDefaultVideoContainer(container: String) {
+        settingsRepository.setDefaultVideoContainer(container)
+        _selectedVideoContainer.value = settingsRepository.defaultVideoContainer.value
+    }
+    fun setDuplicatePolicy(policy: String) = settingsRepository.setDuplicatePolicy(policy)
+    fun setAutoCheckAppUpdate(enabled: Boolean) = settingsRepository.setAutoCheckAppUpdate(enabled)
+    fun setAutoDownloadAppUpdate(enabled: Boolean) = settingsRepository.setAutoDownloadAppUpdate(enabled)
+    fun setAutoUpdateEngine(enabled: Boolean) = settingsRepository.setAutoUpdateEngine(enabled)
+
+    fun checkAppUpdate(force: Boolean = true) {
+        viewModelScope.launch {
+            runCatching {
+                com.omni.downloader.engine.AndroidAppUpdates.checkAndMaybeDownload(
+                    context = getApplication(),
+                    force = force,
+                    autoDownload = settingsRepository.autoDownloadAppUpdate.value
+                )
+            }
+        }
+    }
+
+    internal fun downloadAppUpdate(update: com.omni.downloader.engine.AndroidAppUpdate) {
+        viewModelScope.launch {
+            com.omni.downloader.engine.AndroidAppUpdates.downloadUpdate(getApplication(), update)
+        }
+    }
+
+    internal fun installAppUpdate(context: Context, apkFile: java.io.File): com.omni.downloader.engine.InstallLaunchResult {
+        val result = com.omni.downloader.engine.AndroidAppUpdates.launchInstaller(context, apkFile)
+        if (result == com.omni.downloader.engine.InstallLaunchResult.NEEDS_PERMISSION) {
+            _message.value = strings.updateInstallPermissionHint
+        }
+        return result
+    }
     val bilibiliCookie: StateFlow<String> = settingsRepository.bilibiliCookie
     val hasPromptedBilibiliLogin: StateFlow<Boolean> = settingsRepository.hasPromptedBilibiliLogin
     val hasShownRelayCompatTip: StateFlow<Boolean> = settingsRepository.hasShownRelayCompatTip
@@ -472,6 +613,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _selectedAudioFormat = MutableStateFlow(AudioFormat.MP3)
     val selectedAudioFormat: StateFlow<AudioFormat> = _selectedAudioFormat.asStateFlow()
 
+    private val _selectedVideoContainer = MutableStateFlow(settingsRepository.defaultVideoContainer.value)
+    val selectedVideoContainer: StateFlow<String> = _selectedVideoContainer.asStateFlow()
+    fun selectVideoContainer(container: String) {
+        val clean = container.lowercase().takeIf { it in setOf("mp4", "mkv", "webm", "auto") } ?: "mp4"
+        _selectedVideoContainer.value = clean
+    }
+
     private val _isUpdatingEngine = MutableStateFlow(false)
     val isUpdatingEngine: StateFlow<Boolean> = _isUpdatingEngine.asStateFlow()
 
@@ -485,14 +633,21 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             imageInput.value = _inputUrl.value
             launch { _inputUrl.collect { text -> inputDrafts.update { it.copy(home = text) } } }
             launch { imageInput.collect { text -> inputDrafts.update { it.copy(images = text) } } }
+            launch {
+                while (true) {
+                    kotlinx.coroutines.delay(30_000L)
+                    pruneExpiredResults()
+                }
+            }
         }
     }
 
     fun updateInputUrl(url: String) {
-        if (_inputUrl.value != url) {
+        val oldKey = com.omni.downloader.engine.ParsedResultRetention.keyOf(_inputUrl.value)
+        val newKey = com.omni.downloader.engine.ParsedResultRetention.keyOf(url)
+        if (url.isBlank() || newKey != oldKey) {
             cancelMediaAnalysis()
-            _metadata.value = null; _showFormatSheet.value = false; _errorDialogDetail.value = null
-            imagePost.value = null; imageError.value = ""; imageBrowserUrl.value = ""
+            clearRetainedResults()
         }
         imageInput.value = url
         _inputUrl.value = url
@@ -603,29 +758,93 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         if (current.mediaId != data.mediaId || current.siteName != data.siteName) return
         val selected = _selectedVideoFormat.value
         _metadata.value = data
-        _selectedVideoFormat.value = if (_qualityPolicy.value == null && selected != null)
-            data.availableVideoFormats.firstOrNull { it.sourceUrl == selected.sourceUrl && it.formatId == selected.formatId } ?: selected
-        else data.availableVideoFormats.firstOrNull()
+        _selectedVideoFormat.value = when {
+            selected != null -> {
+                data.availableVideoFormats.firstOrNull {
+                    it.sourceUrl == selected.sourceUrl && it.formatId == selected.formatId
+                } ?: selected.formatId.takeIf { it.isNotBlank() }?.let { fid ->
+                    data.availableVideoFormats.firstOrNull { it.formatId == fid }
+                } ?: selected
+            }
+            else -> data.availableVideoFormats.firstOrNull()
+        }
     }
 
     private fun applyVideoMetadata(data: VideoMetadata, extracted: String, autoDownload: Boolean, context: Context?) {
                 _metadata.value = data
+                _matchedRuleSaveCover.value = false
+                matchedRuleDuplicatePolicy = ""
                 _selectedMultiMediaIndex.value = com.omni.downloader.engine.MediaSelection.initialIndex(
                     extracted, data.url, data.multiMediaList.map { it.url }
                 )
                 val activeMeta = data.multiMediaList.getOrElse(_selectedMultiMediaIndex.value) { data }
                 _selectedVideoFormat.value = activeMeta.availableVideoFormats.firstOrNull()
+                if (activeMeta.availableVideoFormats.isNotEmpty()) {
+                    // 清除上一轮残留策略，防止渐进元数据增强时把用户的首次点选覆盖回首项
+                    _qualityPolicy.value = null
+                }
                 // 已识别动图默认导出 GIF，普通视频保留音画合流。
                 _selectedDownloadType.value = if (activeMeta.isGif) DownloadType.GIF else DownloadType.VIDEO_WITH_AUDIO
                 _selectedAudioFormat.value = AudioFormat.MP3
 
-                if (autoDownload && context != null) {
+                val ruleContext = RuleMatchContext(
+                    url = activeMeta.url.ifBlank { extracted },
+                    originalUrl = extracted,
+                    platform = activeMeta.siteName.ifBlank { UrlSniffer.identifySite(extracted) },
+                    mediaType = if (activeMeta.isGif) "gif" else "video",
+                    title = activeMeta.title,
+                    author = activeMeta.author,
+                    durationSec = DownloadRuleEngine.parseDurationSeconds(
+                        durationText = activeMeta.durationText,
+                        expectedDurationMs = activeMeta.expectedDurationMs
+                    )
+                )
+                val matchedRule = DownloadRuleEngine.match(
+                    rules = rulesRepository.rules.value,
+                    rulesEnabled = rulesRepository.rulesEnabled.value,
+                    activeRuleId = rulesRepository.activeRuleId.value,
+                    context = ruleContext
+                )
+                val rulePlan = matchedRule?.let { DownloadRuleEngine.planForVideo(activeMeta, it) }
+                if (rulePlan != null) {
+                    if (rulePlan.downloadType != DownloadType.VIDEO_WITH_AUDIO || !activeMeta.isGif) {
+                        _selectedDownloadType.value = rulePlan.downloadType
+                    }
+                    _selectedAudioFormat.value = rulePlan.audioFormat
+                    if (rulePlan.downloadType in setOf(DownloadType.VIDEO_WITH_AUDIO, DownloadType.VIDEO_ONLY)) {
+                        _selectedVideoContainer.value = rulePlan.container
+                    }
+                    if (rulePlan.selectedFormat != null) {
+                        _qualityPolicy.value = null
+                        _selectedVideoFormat.value = rulePlan.selectedFormat
+                    }
+                    _matchedRuleSaveCover.value = rulePlan.saveCover
+                    matchedRuleDuplicatePolicy = rulePlan.duplicatePolicy
+                }
+
+                val exactFormatMissing = rulePlan != null &&
+                    rulePlan.rule.quality.fallback == "exact_or_fail" &&
+                    rulePlan.downloadType in setOf(DownloadType.VIDEO_WITH_AUDIO, DownloadType.VIDEO_ONLY) &&
+                    rulePlan.selectedFormat == null
+
+                if (exactFormatMissing) {
+                    _message.value = strings.vmRuleExactFormatMissing.format(rulePlan!!.rule.name)
+                    _showFormatSheet.value = true
+                    return
+                }
+
+                if (rulePlan != null) {
+                    _message.value = strings.vmRuleMatched.format(rulePlan.rule.name)
+                }
+
+                val shouldAutoDownload = (autoDownload || rulePlan?.autoDownload == true) && context != null
+                if (shouldAutoDownload) {
                     if (data.multiMediaList.size > 1) {
                         // 发现链接是合集/多视频时，不直接下载，而是先弹出下载选项由用户自己决定如何下载
                         _message.value = strings.vmCollectionDetected.format(data.multiMediaList.size)
                         _showFormatSheet.value = true
                     } else {
-                        startDownload(context)
+                        startDownload(context!!, saveCover = rulePlan?.saveCover ?: false)
                     }
                 } else {
                     _showFormatSheet.value = true
@@ -673,7 +892,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             selectedHeight = format?.height ?: 0,
             requireAudio = (format?.acodec?.let { it.isNotBlank() && it != "none" } ?: false) || currentMeta.availableAudioFormats.isNotEmpty(),
             directMediaUrl = if (currentMeta.siteName == "X (Twitter)" && format?.isVideoOnly == false) format.sourceUrl else DomesticMediaSource.url(currentMeta, format),
-            directMediaHeaders = DomesticMediaSource.headers(currentMeta.siteName) + format?.sourceHeaders.orEmpty()
+            directMediaHeaders = DomesticMediaSource.headers(currentMeta.siteName) + format?.sourceHeaders.orEmpty(),
+            duplicatePolicy = matchedRuleDuplicatePolicy
         )
 
         repository.addTask(task)
@@ -741,23 +961,28 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         format: FormatOption?,
         audioFormat: AudioFormat
     ): QualitySelection {
-        if (type != DownloadType.AUDIO_ONLY && type != DownloadType.COVER) _qualityPolicy.value?.let { return it }
+        val chosenContainer = _selectedVideoContainer.value.takeIf { it in setOf("mp4", "mkv", "webm", "auto") } ?: "mp4"
+        if (type != DownloadType.AUDIO_ONLY && type != DownloadType.COVER) {
+            _qualityPolicy.value?.let { return it.copy(container = chosenContainer) }
+        }
         val height = format?.let { if (it.width > 0 && it.height > 0) minOf(it.width, it.height) else it.height }?.takeIf { it > 0 } ?: 0
         return when {
             type == DownloadType.AUDIO_ONLY -> QualitySelection(
                 mode = QualityMode.BEST_AVAILABLE,
                 container = audioFormat.ext
             )
-            type == DownloadType.COVER || format == null -> QualitySelection()
+            type == DownloadType.COVER || format == null -> QualitySelection(container = chosenContainer)
             format.isSynthetic ||
                 format.formatId.lowercase() in setOf("best", "gif") -> QualitySelection(
                 mode = if (height > 0) QualityMode.MAX_HEIGHT else QualityMode.BEST_AVAILABLE,
-                maxHeight = height
+                maxHeight = height,
+                container = chosenContainer
             )
             else -> QualitySelection(
                 mode = QualityMode.EXACT_FORMAT,
                 maxHeight = height,
-                allowLowerQuality = false
+                allowLowerQuality = false,
+                container = chosenContainer
             )
         }
     }
@@ -855,8 +1080,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
 
             // 每个分集独立校验格式：根列表的 format ID 不一定存在于该分集中
-            val policy = _qualityPolicy.value ?: QualitySelection(mode = QualityMode.MAX_HEIGHT,
-                maxHeight = format?.let { minOf(it.width, it.height) } ?: 0)
+            val chosenContainer = if (finalType == DownloadType.AUDIO_ONLY) audioFormat.ext
+                else _selectedVideoContainer.value.takeIf { it in setOf("mp4", "mkv", "webm", "auto") } ?: "mp4"
+            val policy = (_qualityPolicy.value ?: QualitySelection(mode = QualityMode.MAX_HEIGHT,
+                maxHeight = format?.let { minOf(it.width, it.height) } ?: 0)).copy(container = chosenContainer)
             val subFormat = if (sub.hasSourceQualityChoices()) {
                 runCatching { com.omni.downloader.engine.QualitySelector.select(sub.availableVideoFormats, policy) }.getOrNull()
             } else sub.availableVideoFormats.firstOrNull()

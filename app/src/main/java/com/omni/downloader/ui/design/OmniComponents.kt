@@ -40,6 +40,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -242,13 +243,18 @@ fun OmniSegmentedTabs(
         tonalElevation = 0.dp
     ) {
         BoxWithConstraints(Modifier.padding(4.dp)) {
+            val view = androidx.compose.ui.platform.LocalView.current
+            val reducedMotion = OmniMotion.rememberReducedMotion()
+            val tabDuration = OmniMotion.resolveDuration(OmniMotion.TAB_DURATION, reducedMotion)
             val tabWidth = (maxWidth - 4.dp * (titles.size - 1)) / titles.size
-            val indicatorOffset by animateDpAsState(
-                targetValue = (tabWidth + 4.dp) * selectedIndex,
-                animationSpec = tween(OmniMotion.NORMAL, easing = OmniMotion.Standard),
-                label = "tabIndicatorOffset"
+            val gapPx = with(androidx.compose.ui.platform.LocalDensity.current) { 4.dp.toPx() }
+            val indicatorPosition = androidx.compose.animation.core.animateFloatAsState(
+                targetValue = selectedIndex.toFloat(),
+                animationSpec = tween(tabDuration, easing = OmniMotion.EmphasizedDecelerate),
+                label = "tabIndicatorPosition"
             )
-            Box(Modifier.offset(x = indicatorOffset).width(tabWidth).height(48.dp)
+            Box(Modifier.width(tabWidth).height(48.dp)
+                .graphicsLayer { translationX = indicatorPosition.value * (size.width + gapPx) }
                 .clip(RoundedCornerShape((OmniRadius.medium - 3).dp))
                 .background(MaterialTheme.colorScheme.surface)
                 .testTag("segmented-tab-indicator"))
@@ -257,7 +263,7 @@ fun OmniSegmentedTabs(
                 val selected = index == selectedIndex
                 val contentColor by animateColorAsState(
                     targetValue = if (selected) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
-                    animationSpec = tween(OmniMotion.NORMAL, easing = OmniMotion.Standard),
+                    animationSpec = tween(tabDuration, easing = OmniMotion.EmphasizedDecelerate),
                     label = "tabContent"
                 )
                 Box(
@@ -265,7 +271,12 @@ fun OmniSegmentedTabs(
                         .weight(1f)
                         .height(48.dp)
                         .clip(RoundedCornerShape((OmniRadius.medium - 3).dp))
-                        .selectable(selected = selected, role = Role.Tab, onClick = { if (!selected) onSelect(index) })
+                        .selectable(selected = selected, role = Role.Tab, onClick = {
+                            if (!selected) {
+                                view.performLightTabHaptic()
+                                onSelect(index)
+                            }
+                        })
                         .padding(vertical = 9.dp),
                     contentAlignment = Alignment.Center
                 ) {

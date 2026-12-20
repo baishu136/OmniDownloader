@@ -17,10 +17,18 @@ def build():
     browser = ROOT / 'app/src/main/assets/browser/douyin-images-capture.js'
     browser.parent.mkdir(parents=True, exist_ok=True)
     browser.write_bytes((ROOT / 'windows/web/douyin-images-capture.js').read_bytes())
-    files = {'omni_media.py': (ROOT / 'windows/engine/media_resolver.py').read_bytes()}
-    files['omni_pixiv_guard.py'] = (ROOT / 'windows/engine/pixiv_guard.py').read_bytes()
-    files['omni_x_guard.py'] = (ROOT / 'windows/engine/x_guard.py').read_bytes()
-    files['yt_dlp_plugins/extractor/omni_x_guard.py'] = (ROOT / 'windows/engine/x_guard_plugin.py').read_bytes()
+    files = {
+        'omni_media.py': (ROOT / 'app/src/main/python/omni_media.py').read_bytes(),
+        'omni_pixiv_guard.py': (ROOT / 'app/src/main/python/omni_pixiv_guard.py').read_bytes(),
+        'omni_x_guard.py': (ROOT / 'app/src/main/python/omni_x_guard.py').read_bytes(),
+        'yt_dlp_plugins/extractor/omni_x_guard.py': (ROOT / 'app/src/main/python/yt_dlp_plugins/extractor/omni_x_guard.py').read_bytes(),
+    }
+    # 打包 Windows 1.0.0 全 14 平台图文解析所需的纯 Python 子模块
+    files['core/__init__.py'] = b''
+    files['core/platform_hosts.py'] = (ROOT / 'windows/core/platform_hosts.py').read_bytes()
+    files['engine/__init__.py'] = b''
+    for module in ('media_errors.py', 'weibo_images.py', 'tiktok_images.py', 'reddit_images.py', 'youtube_images.py', 'heybox_images.py'):
+        files[f'engine/{module}'] = (ROOT / 'windows/engine' / module).read_bytes()
     # requests' SOCKS adapter is optional; ship the pure-Python dependency so
     # Android image extraction uses the same SOCKS5 route as native/yt-dlp.
     assert importlib.metadata.version('PySocks') == '1.7.1'

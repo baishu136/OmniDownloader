@@ -48,13 +48,79 @@ class DownloadPresentationTest {
         }
         compose.onNodeWithText("最高源画质（包含 4K / 8K）").assertDoesNotExist()
         compose.onNodeWithText("指定格式不可用时会报错；不会自动改下较低画质。").assertDoesNotExist()
-        compose.onNodeWithText("720×1280 · MP4 · 12 MiB").assertIsDisplayed()
+        compose.onNodeWithText("720×1280").assertIsDisplayed()
+        compose.onAllNodesWithText("MP4").assertCountEquals(2)
+        compose.onNodeWithText("12 MiB").assertIsDisplayed()
         compose.onNodeWithText("not shown").assertDoesNotExist()
+        compose.onNodeWithTag("format_container_bar").assertIsDisplayed()
+        compose.onNodeWithTag("format_download_fab").assertIsDisplayed()
         savePresentationScreenshot("download-video.png")
-        compose.onNodeWithText(ZhHansStrings.tabAudio).performClick()
-        compose.onNodeWithText(AudioFormat.FLAC.label).performScrollTo().performClick()
+        compose.onNodeWithTag("format_mode_dropdown").performClick()
+        compose.onNodeWithText(ZhHansStrings.tabAudio).assertIsDisplayed().performClick()
+        compose.onNodeWithTag("audio_tile_flac").performScrollTo().performClick()
         savePresentationScreenshot("download-audio.png")
         compose.runOnIdle { assertEquals(AudioFormat.FLAC, audio) }
+    }
+
+    @Test fun pcStyleDarkMultiFormatGridHighlightsCodecsAndBadges() {
+        val sampleFormats = listOf(
+            FormatOption("f-4k-hdr", "4K HDR", width = 3840, height = 2160, fps = 60, ext = "mp4", approximateSize = "842.0 MB", vcodec = "hev1.2.4.L153", dynamicRange = "HDR10+"),
+            FormatOption("f-1080-av1", "1080p", width = 1920, height = 1080, fps = 60, ext = "mp4", approximateSize = "138.3 MB", vcodec = "av01.0.08M.08"),
+            FormatOption("f-1080-avc", "1080p", width = 1920, height = 1080, fps = 30, ext = "mp4", approximateSize = "191.8 MB", vcodec = "avc1.640028", acodec = "aac"),
+            FormatOption("f-1080-hevc", "1080p", width = 1920, height = 1080, fps = 30, ext = "mp4", approximateSize = "98.9 MB", vcodec = "hvc1.1.6.L120"),
+            FormatOption("f-720-avc", "720p", width = 1280, height = 720, fps = 30, ext = "mp4", approximateSize = "61.4 MB", vcodec = "avc1.4d401f"),
+            FormatOption("f-720-hevc", "720p", width = 1280, height = 720, fps = 30, ext = "mp4", approximateSize = "44.2 MB", vcodec = "hvc1.1.6.L93"),
+            FormatOption("f-480-avc", "480p", width = 854, height = 480, fps = 30, ext = "mp4", approximateSize = "28.6 MB", vcodec = "avc1.4d401e"),
+            FormatOption("f-360-avc", "360p", width = 640, height = 360, fps = 30, ext = "mp4", approximateSize = "17.3 MB", vcodec = "avc1.4d401e")
+        )
+        compose.setContent {
+            var chosen by remember { mutableStateOf(sampleFormats[0]) }
+            var container by remember { mutableStateOf("mp4") }
+            com.omni.downloader.ui.theme.OmniDownloaderTheme(darkTheme = true, accentColor = "#EC4899") {
+                FormatSelectorSheet(
+                    metadata = VideoMetadata(
+                        url = "https://www.bilibili.com/video/BV1test",
+                        title = "明明有明确弱点，为什么超人依旧是战力天花板？",
+                        author = "银幕光年",
+                        durationText = "05:48",
+                        siteName = "哔哩哔哩",
+                        accountName = "测试账号",
+                        accessState = "FULL",
+                        availableVideoFormats = sampleFormats
+                    ),
+                    selectedType = DownloadType.VIDEO_WITH_AUDIO,
+                    selectedVideoFormat = chosen,
+                    selectedAudioFormat = AudioFormat.MP3,
+                    selectedVideoContainer = container,
+                    onSelectVideoContainer = { container = it },
+                    onSelectType = {},
+                    onSelectVideoFormat = { chosen = it },
+                    onSelectAudioFormat = {},
+                    onConfirmDownload = {},
+                    onDismiss = {}
+                )
+            }
+        }
+        compose.onNodeWithTag("format_tile_f-4k-hdr").assertIsDisplayed()
+        compose.onNodeWithText("4K").assertIsDisplayed()
+        compose.onNodeWithText("HDR10+").assertIsDisplayed()
+        compose.onNodeWithText("AV1").assertIsDisplayed()
+        savePresentationScreenshot("download-pc-dark-1.png")
+        compose.onNodeWithTag("format_tile_f-1080-av1").performClick()
+        compose.onNodeWithText("MKV").performClick()
+        compose.waitForIdle()
+        savePresentationScreenshot("download-pc-dark-2.png")
+        compose.onNodeWithTag("format_mode_dropdown").performClick()
+        compose.waitForIdle()
+        savePresentationScreenshot("download-pc-dark-dropdown.png")
+        compose.onNode(
+            hasText(ZhHansStrings.tabVideo) and
+                SemanticsMatcher.expectValue(androidx.compose.ui.semantics.SemanticsProperties.Role, androidx.compose.ui.semantics.Role.RadioButton)
+        ).performClick()
+        compose.waitForIdle()
+        compose.onNodeWithTag("format_tile_f-360-avc").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithTag("format_pinned_header").assertIsDisplayed()
+        savePresentationScreenshot("download-pc-dark-scrolled.png")
     }
 
     @Test fun ugoiraKeepsThreeExportChoicesWithoutAnAudioTab() {
@@ -67,8 +133,13 @@ class DownloadPresentationTest {
             selectedType = DownloadType.VIDEO_WITH_AUDIO, selectedVideoFormat = formats[0], selectedAudioFormat = AudioFormat.MP3,
             onSelectType = {}, onSelectVideoFormat = { chosen = it.formatId }, onSelectAudioFormat = {},
             onConfirmDownload = {}, onDismiss = {}) } }
+        compose.onNodeWithTag("format_mode_dropdown").performClick()
         compose.onNodeWithText(ZhHansStrings.tabAudio).assertDoesNotExist()
-        compose.onNodeWithText("720×1280 · ZIP + JSON · 大小待确认").performScrollTo().performClick()
+        compose.onNode(
+            hasText(ZhHansStrings.tabVideo) and
+                SemanticsMatcher.expectValue(androidx.compose.ui.semantics.SemanticsProperties.Role, androidx.compose.ui.semantics.Role.RadioButton)
+        ).performClick()
+        compose.onNodeWithTag("format_tile_ugoira_zip").performScrollTo().performClick()
         compose.runOnIdle { assertEquals("ugoira_zip", chosen) }
         savePresentationScreenshot("download-ugoira.png")
     }

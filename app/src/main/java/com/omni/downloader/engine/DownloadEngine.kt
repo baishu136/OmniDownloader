@@ -39,7 +39,12 @@ import java.util.concurrent.TimeUnit
 object DownloadEngine {
 
     private const val TAG = "DownloadEngine"
+    private const val ENGINE_UPDATE_PREFS = "omni_engine_update"
+    private const val KEY_ENGINE_LAST_CHECK = "last_checked_at"
+    private const val KEY_ENGINE_LAST_STATUS = "last_status"
+    private val ENGINE_AUTO_UPDATE_COOLDOWN_MS = TimeUnit.DAYS.toMillis(1)
     private val initMutex = Mutex()
+    private val updateMutex = Mutex()
     private val activeHttpCalls = ConcurrentHashMap<String, Call>()
     private val activeRangeJobs = ConcurrentHashMap<String, kotlinx.coroutines.Job>()
     private val cancelledTaskIds = ConcurrentHashMap.newKeySet<String>()
@@ -47,6 +52,26 @@ object DownloadEngine {
     private var isEngineReady = false
     @Volatile
     private var initErrorMessage: String? = null
+
+    data class EngineUpdateMeta(
+        val lastCheckedAt: Long = 0L,
+        val lastStatus: String = "",
+        val isAutoUpdating: Boolean = false
+    )
+
+    private val _engineUpdateMeta = kotlinx.coroutines.flow.MutableStateFlow(EngineUpdateMeta())
+    val engineUpdateMeta: kotlinx.coroutines.flow.StateFlow<EngineUpdateMeta> = _engineUpdateMeta
+
+    fun loadEngineUpdateMeta(context: Context): EngineUpdateMeta {
+        val prefs = context.applicationContext.getSharedPreferences(ENGINE_UPDATE_PREFS, Context.MODE_PRIVATE)
+        val meta = EngineUpdateMeta(
+            lastCheckedAt = prefs.getLong(KEY_ENGINE_LAST_CHECK, 0L),
+            lastStatus = prefs.getString(KEY_ENGINE_LAST_STATUS, "").orEmpty(),
+            isAutoUpdating = _engineUpdateMeta.value.isAutoUpdating
+        )
+        _engineUpdateMeta.value = meta
+        return meta
+    }
 
     /** 检查运行目录关键组件是否仍在磁盘上（防止缓存清理后仅剩内存就绪标记） */
     private fun hasRuntimeFiles(context: Context): Boolean {
@@ -256,7 +281,7 @@ object DownloadEngine {
             return@withContext Result.failure(initRes.exceptionOrNull() ?: Exception("引擎未就绪"))
         }
 
-        val requestContext = RequestContextFactory.create(context, site)
+        val requestContext = RequestContextFactory.create(context, site, cleanUrl)
         try {
             if(site==LinkNormalizer.PLATFORM_X) XGuardRuntime.ensureReady(context)
             val allowPlaylist = site == LinkNormalizer.PLATFORM_X ||
@@ -441,15 +466,34 @@ object DownloadEngine {
                     FFmpegExecutor.gifToMp4(context, source, video).getOrThrow()
                     source = video
                 }
+                if (task.downloadType in setOf(DownloadType.VIDEO_WITH_AUDIO, DownloadType.VIDEO_ONLY)) {
+                    val targetContainer = task.qualitySelection.container.lowercase().takeIf { it in setOf("mp4", "mkv", "webm") }
+                    val actualContainer = detectContainerFormat(source) ?: source.extension.lowercase()
+                    val needsRemux = targetContainer != null && !actualContainer.equals(targetContainer, ignoreCase = true)
+                    if (needsRemux) {
+                        onProgressUpdate(97f, "", "正在封装为 ${targetContainer!!.uppercase()}…", TaskStatus.PROCESSING)
+                        val remuxed = File(source.parentFile, "${source.nameWithoutExtension}.$targetContainer")
+                        val safeOutput = if (remuxed.canonicalFile == source.canonicalFile) {
+                            File(source.parentFile, "${source.nameWithoutExtension}-remuxed.$targetContainer")
+                        } else remuxed
+                        FFmpegExecutor.remuxToContainer(
+                            context,
+                            source,
+                            safeOutput,
+                            stripAudio = task.downloadType == DownloadType.VIDEO_ONLY
+                        ).getOrThrow()
+                        if (safeOutput.canonicalFile != source.canonicalFile) source.delete()
+                        source = safeOutput
+                    }
+                }
                 MediaVerifier.verifyTask(source, task, context)?.let {
                     if (task.downloadType == DownloadType.GIF) ready.delete()
                     error(it)
                 }
                 ready.writeText("$signature\n${source.relativeTo(workspace).path}")
                 onProgressUpdate(98f, "", "正在导出成品…", TaskStatus.PROCESSING)
-                val imageTarget = if (task.downloadType in setOf(DownloadType.IMAGE, DownloadType.IMAGE_ZIP))
-                    com.omni.downloader.data.repository.SettingsRepository.getInstance(context).imageDownloadPath.value.takeIf { it.isNotBlank() } else null
-                val result = StorageExporter.export(context, source, imageTarget)
+                val rulePolicy = task.duplicatePolicy.takeIf { it.isNotBlank() }?.let(DuplicateFilePolicy::fromKey)
+                val result = StorageExporter.export(context, source, targetOverride = null, downloadType = task.downloadType, duplicatePolicy = rulePolicy)
                 ready.delete()
                 source.delete()
                 Result.success(result)
@@ -686,7 +730,7 @@ object DownloadEngine {
             return@withContext Result.failure(initResult.exceptionOrNull() ?: Exception("引擎未就绪"))
         }
 
-        val requestContext = RequestContextFactory.create(context, site)
+        val requestContext = RequestContextFactory.create(context, site, cleanUrl)
         var snapshotFile: File? = null
         try {
             if(site==LinkNormalizer.PLATFORM_X) XGuardRuntime.ensureReady(context)
@@ -972,7 +1016,7 @@ object DownloadEngine {
         // Native fragment scheduling provides bounded parallel transfer; FFmpeg remains the fallback.
         val initRes = ensureInitialized(context)
         if (initRes.isSuccess) {
-            val hlsContext = RequestContextFactory.create(context, UrlSniffer.identifySite(task.url))
+            val hlsContext = RequestContextFactory.create(context, UrlSniffer.identifySite(task.url), m3u8Url)
             val request = YoutubeDLRequest(m3u8Url).apply {
                 hlsContext.cookieFile?.let { addOption("--cookies", it.absolutePath) }
                 addOption("-o", "${stagingDir.absolutePath}/m3u8_${task.id}.%(ext)s")
@@ -1459,7 +1503,7 @@ object DownloadEngine {
         val ext = when (task.downloadType) {
             DownloadType.AUDIO_ONLY -> task.audioFormat.ext
             DownloadType.GIF -> "gif"
-            else -> "mp4"
+            else -> task.qualitySelection.container.lowercase().takeIf { it in setOf("mp4", "mkv", "webm") } ?: "mp4"
         }
         SafeFiles.ensureDir(stagingDir)
         SafeFiles.ensureDir(publicDir)
@@ -1472,16 +1516,27 @@ object DownloadEngine {
         try {
             if (cancelledTaskIds.contains(task.id)) throw IOException("下载已取消")
             onProgressUpdate(95f, "", "正在处理并保存媒体...", TaskStatus.PROCESSING)
+            val actualContainer = detectContainerFormat(source) ?: source.extension.lowercase()
+            val needsContainerRemux = task.downloadType == DownloadType.VIDEO_WITH_AUDIO && !actualContainer.equals(ext, ignoreCase = true)
             val encodeGifVideo = task.downloadType in setOf(DownloadType.VIDEO_WITH_AUDIO, DownloadType.VIDEO_ONLY) && GifInspector.inspect(source) != null
             val conversion = if (encodeGifVideo) FFmpegExecutor.gifToMp4(context, source, processed) else when (task.downloadType) {
                 DownloadType.AUDIO_ONLY -> FFmpegExecutor.extractAudio(context, source, processed, task.audioFormat.ext, forceEncode = true)
-                DownloadType.VIDEO_ONLY -> FFmpegExecutor.stripAudio(context, source, processed)
-                DownloadType.GIF -> FFmpegExecutor.convertToGif(context, source, processed)
+                DownloadType.VIDEO_ONLY -> FFmpegExecutor.remuxToContainer(context, source, processed, stripAudio = true)
+                DownloadType.GIF -> {
+                    val settings = com.omni.downloader.data.repository.SettingsRepository.getInstance(context)
+                    FFmpegExecutor.convertToGif(context, source, processed, settings.gifFps.value, settings.gifMaxWidth.value, settings.gifMaxDurationSec.value)
+                }
+                DownloadType.VIDEO_WITH_AUDIO -> if (needsContainerRemux) {
+                    FFmpegExecutor.remuxToContainer(context, source, processed, stripAudio = false)
+                } else Result.success(Unit)
                 else -> Result.success(Unit)
             }
             conversion.getOrThrow()
             if (cancelledTaskIds.contains(task.id)) throw IOException("下载已取消")
-            val output = if (encodeGifVideo || task.downloadType in setOf(DownloadType.AUDIO_ONLY, DownloadType.VIDEO_ONLY, DownloadType.GIF)) processed else source
+            val needsProcessed = encodeGifVideo ||
+                task.downloadType in setOf(DownloadType.AUDIO_ONLY, DownloadType.VIDEO_ONLY, DownloadType.GIF) ||
+                needsContainerRemux
+            val output = if (needsProcessed) processed else source
             if (!output.exists() || output.length() == 0L) throw IOException("媒体处理未生成有效文件")
             if (!destination.createNewFile()) throw IOException("目标文件已存在，请重试")
             ownsDestination = true
@@ -1517,14 +1572,60 @@ object DownloadEngine {
     }
 
     suspend fun updateEngine(context: Context): Result<String> = withContext(Dispatchers.IO) {
+        updateMutex.withLock {
+            try {
+                val appContext = context.applicationContext
+                ensureInitialized(appContext)
+                val status = YoutubeDL.getInstance().updateYoutubeDL(appContext, YoutubeDL.UpdateChannel._STABLE)
+                val label = status?.name ?: "规则引擎更新完成"
+                recordEngineUpdate(appContext, label)
+                Result.success(label)
+            } catch (e: Exception) {
+                val msg = formatDetailedError(e)
+                recordEngineUpdate(context.applicationContext, "FAILED: ${msg.take(120)}")
+                Result.failure(Exception(msg, e))
+            }
+        }
+    }
+
+    /** 空闲时按冷却周期自动检查并更新 yt-dlp 核心解析库，避免并发打断正在进行的任务。 */
+    suspend fun updateEngineAutomatically(context: Context, force: Boolean = false): Result<String>? = withContext(Dispatchers.IO) {
+        val appContext = context.applicationContext
+        val prefs = appContext.getSharedPreferences(ENGINE_UPDATE_PREFS, Context.MODE_PRIVATE)
+        val now = System.currentTimeMillis()
+        val previous = prefs.getLong(KEY_ENGINE_LAST_CHECK, 0L)
+        if (!force && !AndroidAppUpdates.shouldRunAutoCheck(previous, now, ENGINE_AUTO_UPDATE_COOLDOWN_MS)) {
+            return@withContext null
+        }
+        if (!updateMutex.tryLock()) return@withContext null
+        _engineUpdateMeta.value = _engineUpdateMeta.value.copy(isAutoUpdating = true)
         try {
-            ensureInitialized(context)
-            val status = YoutubeDL.getInstance().updateYoutubeDL(context, YoutubeDL.UpdateChannel._STABLE)
-            Result.success(status?.name ?: "规则引擎更新完成")
+            ensureInitialized(appContext)
+            val status = YoutubeDL.getInstance().updateYoutubeDL(appContext, YoutubeDL.UpdateChannel._STABLE)
+            val label = status?.name ?: "ALREADY_UP_TO_DATE"
+            recordEngineUpdate(appContext, label)
+            Result.success(label)
         } catch (e: Exception) {
             val msg = formatDetailedError(e)
+            recordEngineUpdate(appContext, "FAILED: ${msg.take(120)}")
             Result.failure(Exception(msg, e))
+        } finally {
+            _engineUpdateMeta.value = _engineUpdateMeta.value.copy(isAutoUpdating = false)
+            updateMutex.unlock()
         }
+    }
+
+    private fun recordEngineUpdate(context: Context, status: String) {
+        val now = System.currentTimeMillis()
+        context.getSharedPreferences(ENGINE_UPDATE_PREFS, Context.MODE_PRIVATE)
+            .edit()
+            .putLong(KEY_ENGINE_LAST_CHECK, now)
+            .putString(KEY_ENGINE_LAST_STATUS, status)
+            .apply()
+        _engineUpdateMeta.value = _engineUpdateMeta.value.copy(
+            lastCheckedAt = now,
+            lastStatus = status
+        )
     }
 
     /**
@@ -1689,7 +1790,8 @@ object DownloadEngine {
                             headers?.keys()?.forEach { key -> if (!key.equals("Cookie", true) && !key.equals("Authorization", true)) put(key, headers.optString(key)) }
                         },
                         dynamicRange = f.optString("dynamic_range"),
-                        videoBitrateKbps = f.optDouble("tbr", 0.0),
+                        videoBitrateKbps = f.optDouble("tbr", 0.0).takeIf { it > 0.0 }
+                            ?: f.optDouble("vbr", 0.0).takeIf { it > 0.0 } ?: 0.0,
                         isUpscaled = f.optBoolean("is_upscaled"),
                         vcodec = vcodec.takeIf { it != "none" }.orEmpty(),
                         acodec = acodec.takeIf { it != "none" && it != "unknown" }.orEmpty(),
@@ -1827,6 +1929,39 @@ object DownloadEngine {
             String.format(Locale.getDefault(), "%02d:%02d:%02d", h, m, s)
         } else {
             String.format(Locale.getDefault(), "%02d:%02d", m, s)
+        }
+    }
+
+    private fun detectContainerFormat(file: File): String? {
+        if (!file.exists() || file.length() < 12) return null
+        return try {
+            val header = ByteArray(64)
+            val read = file.inputStream().use { it.read(header) }
+            if (read >= 12 &&
+                header[4] == 'f'.code.toByte() &&
+                header[5] == 't'.code.toByte() &&
+                header[6] == 'y'.code.toByte() &&
+                header[7] == 'p'.code.toByte()
+            ) {
+                val brand = String(header, 8, 4, Charsets.US_ASCII)
+                return if (brand == "qt  ") "mov" else "mp4"
+            }
+            if (read >= 4 &&
+                header[0] == 0x1A.toByte() &&
+                header[1] == 0x45.toByte() &&
+                header[2] == 0xDF.toByte() &&
+                header[3] == 0xA3.toByte()
+            ) {
+                val probe = String(header, 0, read, Charsets.ISO_8859_1).lowercase(Locale.ROOT)
+                return when {
+                    probe.contains("webm") -> "webm"
+                    probe.contains("matroska") -> "mkv"
+                    else -> null
+                }
+            }
+            null
+        } catch (_: Exception) {
+            null
         }
     }
 

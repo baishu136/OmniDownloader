@@ -26,11 +26,106 @@ class SettingsRepository private constructor(context: Context) {
 
     private val _downloadPath = MutableStateFlow(prefs.getString(KEY_DOWNLOAD_PATH, "") ?: "")
     val downloadPath: StateFlow<String> = _downloadPath.asStateFlow()
-    private val _imageDownloadPath = MutableStateFlow(prefs.getString("key_image_download_path", "").orEmpty())
-    val imageDownloadPath = _imageDownloadPath.asStateFlow()
+    private val _followDefaultDownloadDir = MutableStateFlow(prefs.getBoolean(KEY_FOLLOW_DEFAULT_DIR, true))
+    val followDefaultDownloadDir: StateFlow<Boolean> = _followDefaultDownloadDir.asStateFlow()
+    fun setFollowDefaultDownloadDir(follow: Boolean) {
+        _followDefaultDownloadDir.value = follow
+        prefs.edit().putBoolean(KEY_FOLLOW_DEFAULT_DIR, follow).apply()
+    }
+    private val _videoDownloadPath = MutableStateFlow(prefs.getString(KEY_VIDEO_DOWNLOAD_PATH, "").orEmpty())
+    val videoDownloadPath: StateFlow<String> = _videoDownloadPath.asStateFlow()
+    fun setVideoDownloadPath(path: String) {
+        val clean = path.trim()
+        _videoDownloadPath.value = clean
+        prefs.edit().putString(KEY_VIDEO_DOWNLOAD_PATH, clean).apply()
+    }
+    private val _imageDownloadPath = MutableStateFlow(prefs.getString(KEY_IMAGE_DOWNLOAD_PATH, "").orEmpty())
+    val imageDownloadPath: StateFlow<String> = _imageDownloadPath.asStateFlow()
     fun setImageDownloadPath(path: String) {
-        _imageDownloadPath.value = path.trim()
-        prefs.edit().putString("key_image_download_path", path.trim()).apply()
+        val clean = path.trim()
+        _imageDownloadPath.value = clean
+        prefs.edit().putString(KEY_IMAGE_DOWNLOAD_PATH, clean).apply()
+    }
+    private val _audioDownloadPath = MutableStateFlow(prefs.getString(KEY_AUDIO_DOWNLOAD_PATH, "").orEmpty())
+    val audioDownloadPath: StateFlow<String> = _audioDownloadPath.asStateFlow()
+    fun setAudioDownloadPath(path: String) {
+        val clean = path.trim()
+        _audioDownloadPath.value = clean
+        prefs.edit().putString(KEY_AUDIO_DOWNLOAD_PATH, clean).apply()
+    }
+    private val _defaultVideoContainer = MutableStateFlow(normalizeContainer(prefs.getString(KEY_DEFAULT_VIDEO_CONTAINER, "mp4")))
+    val defaultVideoContainer: StateFlow<String> = _defaultVideoContainer.asStateFlow()
+    fun setDefaultVideoContainer(container: String) {
+        val clean = normalizeContainer(container)
+        _defaultVideoContainer.value = clean
+        prefs.edit().putString(KEY_DEFAULT_VIDEO_CONTAINER, clean).apply()
+    }
+    private val _duplicatePolicy = MutableStateFlow(
+        com.omni.downloader.engine.DuplicateFilePolicy.fromKey(prefs.getString(KEY_DUPLICATE_POLICY, "rename")).key
+    )
+    val duplicatePolicy: StateFlow<String> = _duplicatePolicy.asStateFlow()
+    fun setDuplicatePolicy(policy: String) {
+        val clean = com.omni.downloader.engine.DuplicateFilePolicy.fromKey(policy).key
+        _duplicatePolicy.value = clean
+        prefs.edit().putString(KEY_DUPLICATE_POLICY, clean).apply()
+    }
+    private val _accentColor = MutableStateFlow(normalizeAccentColor(prefs.getString(KEY_ACCENT_COLOR, "system")))
+    val accentColor: StateFlow<String> = _accentColor.asStateFlow()
+    fun setAccentColor(accent: String) {
+        val clean = normalizeAccentColor(accent)
+        _accentColor.value = clean
+        prefs.edit().putString(KEY_ACCENT_COLOR, clean).apply()
+    }
+    private val _amoledEnabled = MutableStateFlow(prefs.getBoolean(KEY_AMOLED_ENABLED, false))
+    val amoledEnabled: StateFlow<Boolean> = _amoledEnabled.asStateFlow()
+    fun setAmoledEnabled(enabled: Boolean) {
+        _amoledEnabled.value = enabled
+        prefs.edit().putBoolean(KEY_AMOLED_ENABLED, enabled).apply()
+    }
+    private val _dynamicColorEnabled = MutableStateFlow(prefs.getBoolean(KEY_DYNAMIC_COLOR, false))
+    val dynamicColorEnabled: StateFlow<Boolean> = _dynamicColorEnabled.asStateFlow()
+    fun setDynamicColorEnabled(enabled: Boolean) {
+        _dynamicColorEnabled.value = enabled
+        prefs.edit().putBoolean(KEY_DYNAMIC_COLOR, enabled).apply()
+    }
+    private val _gifFps = MutableStateFlow(prefs.getInt(KEY_GIF_FPS, 15).coerceIn(5, 30))
+    val gifFps: StateFlow<Int> = _gifFps.asStateFlow()
+    fun setGifFps(fps: Int) {
+        val clean = fps.coerceIn(5, 30)
+        _gifFps.value = clean
+        prefs.edit().putInt(KEY_GIF_FPS, clean).apply()
+    }
+    private val _gifMaxWidth = MutableStateFlow(prefs.getInt(KEY_GIF_MAX_WIDTH, 480).coerceIn(240, 1080))
+    val gifMaxWidth: StateFlow<Int> = _gifMaxWidth.asStateFlow()
+    fun setGifMaxWidth(width: Int) {
+        val clean = width.coerceIn(240, 1080)
+        _gifMaxWidth.value = clean
+        prefs.edit().putInt(KEY_GIF_MAX_WIDTH, clean).apply()
+    }
+    private val _gifMaxDurationSec = MutableStateFlow(prefs.getInt(KEY_GIF_MAX_DURATION, 0).let { if (it <= 0) 0 else it.coerceIn(1, 120) })
+    val gifMaxDurationSec: StateFlow<Int> = _gifMaxDurationSec.asStateFlow()
+    fun setGifMaxDurationSec(seconds: Int) {
+        val clean = if (seconds <= 0) 0 else seconds.coerceIn(1, 120)
+        _gifMaxDurationSec.value = clean
+        prefs.edit().putInt(KEY_GIF_MAX_DURATION, clean).apply()
+    }
+    private val _autoCheckAppUpdate = MutableStateFlow(prefs.getBoolean(KEY_AUTO_CHECK_APP_UPDATE, true))
+    val autoCheckAppUpdate: StateFlow<Boolean> = _autoCheckAppUpdate.asStateFlow()
+    fun setAutoCheckAppUpdate(enabled: Boolean) {
+        _autoCheckAppUpdate.value = enabled
+        prefs.edit().putBoolean(KEY_AUTO_CHECK_APP_UPDATE, enabled).apply()
+    }
+    private val _autoDownloadAppUpdate = MutableStateFlow(prefs.getBoolean(KEY_AUTO_DOWNLOAD_APP_UPDATE, true))
+    val autoDownloadAppUpdate: StateFlow<Boolean> = _autoDownloadAppUpdate.asStateFlow()
+    fun setAutoDownloadAppUpdate(enabled: Boolean) {
+        _autoDownloadAppUpdate.value = enabled
+        prefs.edit().putBoolean(KEY_AUTO_DOWNLOAD_APP_UPDATE, enabled).apply()
+    }
+    private val _autoUpdateEngine = MutableStateFlow(prefs.getBoolean(KEY_AUTO_UPDATE_ENGINE, true))
+    val autoUpdateEngine: StateFlow<Boolean> = _autoUpdateEngine.asStateFlow()
+    fun setAutoUpdateEngine(enabled: Boolean) {
+        _autoUpdateEngine.value = enabled
+        prefs.edit().putBoolean(KEY_AUTO_UPDATE_ENGINE, enabled).apply()
     }
 
     private val _homeRelayExpanded = MutableStateFlow(prefs.getBoolean(KEY_HOME_RELAY_EXPANDED, false))
@@ -216,6 +311,21 @@ class SettingsRepository private constructor(context: Context) {
         private const val KEY_PROXY_URL = "key_proxy_url"
         private const val KEY_HOME_RELAY_EXPANDED = "key_home_relay_expanded"
         private const val KEY_DOWNLOAD_PATH = "key_download_path"
+        private const val KEY_FOLLOW_DEFAULT_DIR = "key_follow_default_dir"
+        private const val KEY_VIDEO_DOWNLOAD_PATH = "key_video_download_path"
+        private const val KEY_IMAGE_DOWNLOAD_PATH = "key_image_download_path"
+        private const val KEY_AUDIO_DOWNLOAD_PATH = "key_audio_download_path"
+        private const val KEY_DEFAULT_VIDEO_CONTAINER = "key_default_video_container"
+        private const val KEY_DUPLICATE_POLICY = "key_duplicate_policy"
+        private const val KEY_ACCENT_COLOR = "key_accent_color"
+        private const val KEY_AMOLED_ENABLED = "key_amoled_enabled"
+        private const val KEY_DYNAMIC_COLOR = "key_dynamic_color"
+        private const val KEY_GIF_FPS = "key_gif_fps"
+        private const val KEY_GIF_MAX_WIDTH = "key_gif_max_width"
+        private const val KEY_GIF_MAX_DURATION = "key_gif_max_duration"
+        private const val KEY_AUTO_CHECK_APP_UPDATE = "key_auto_check_app_update"
+        private const val KEY_AUTO_DOWNLOAD_APP_UPDATE = "key_auto_download_app_update"
+        private const val KEY_AUTO_UPDATE_ENGINE = "key_auto_update_engine"
         private const val KEY_BILIBILI_COOKIE = "key_bilibili_cookie"
         private const val KEY_HAS_PROMPTED_BILIBILI_LOGIN = "key_has_prompted_bilibili_login"
         private const val KEY_APP_LANGUAGE = "key_app_language"
@@ -240,6 +350,23 @@ class SettingsRepository private constructor(context: Context) {
                 lang == "en" -> "en"
                 else -> "zh-CN"
             }
+        }
+
+        private fun normalizeContainer(value: String?): String = when (value?.trim()?.lowercase(Locale.ROOT)) {
+            "mkv", "webm", "auto", "mp4" -> value.trim().lowercase(Locale.ROOT)
+            else -> "mp4"
+        }
+
+        private fun normalizeAccentColor(value: String?): String {
+            val raw = value?.trim().orEmpty()
+            if (raw.isEmpty() || raw.equals("system", true) || raw.equals("auto", true)) return "system"
+            val hex = if (raw.startsWith("#")) raw.substring(1) else raw
+            val normalized = when (hex.length) {
+                6 -> hex
+                8 -> hex.substring(2)
+                else -> return "system"
+            }
+            return if (Regex("^[0-9A-Fa-f]{6}$").matches(normalized)) "#${normalized.uppercase(Locale.ROOT)}" else "system"
         }
 
         fun getInstance(context: Context): SettingsRepository {

@@ -3,12 +3,13 @@ package com.omni.downloader.engine
 import com.omni.downloader.data.model.*
 
 object BatchTaskFactory {
-    fun videos(item: BatchItem, metadata: VideoMetadata, options: BatchOptions): List<DownloadTask> {
+    fun videos(item: BatchItem, metadata: VideoMetadata, options: BatchOptions, defaultContainer: String = "mp4"): List<DownloadTask> {
         val selected = if (options.allEpisodes && metadata.multiMediaList.isNotEmpty()) metadata.multiMediaList else
             listOf(metadata.multiMediaList.getOrElse(MediaSelection.initialIndex(item.url, metadata.url, metadata.multiMediaList.map { it.url })) { metadata })
         require(selected.size <= 100) { "分集过多，请使用具体分集链接分批下载" }
+        val videoContainer = defaultContainer.lowercase().takeIf { it in setOf("mp4", "mkv", "webm", "auto") } ?: "mp4"
         return selected.mapIndexed { index, meta ->
-            val policy = QualitySelection(container = if (options.type == DownloadType.AUDIO_ONLY) options.audio.ext else "mp4")
+            val policy = QualitySelection(container = if (options.type == DownloadType.AUDIO_ONLY) options.audio.ext else videoContainer)
             val formats = meta.availableVideoFormats.filter { !it.isAudioOnly }
             val format = if (formats.any { it.height > 0 && !it.isSynthetic }) QualitySelector.select(formats, policy) else formats.firstOrNull()
             val identity = meta.mediaId.ifBlank { MediaSelection.identity(meta.url) ?: "index:$index" }

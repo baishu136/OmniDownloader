@@ -11,7 +11,7 @@ internal object BrowserIdentity {
         "instagram.com", "facebook.com", "tiktok.com", "xhslink.cn", "xhslink.com", "b23.tv",
         "t.co", "pin.it", "fb.watch", "fb.me", "rednote.com", "chenzhongtech.com")
 
-    fun prefersDesktop(platform: String) = platform != "YouTube" && platform != "Instagram"
+    fun prefersDesktop(platform: String) = platform != "YouTube" && platform != "Instagram" && platform != "X (Twitter)"
     fun prefersDesktopUrl(url: String): Boolean = runCatching {
         val host = URI(url).host?.lowercase() ?: return false
         desktopHosts.any { host == it || host.endsWith(".$it") }

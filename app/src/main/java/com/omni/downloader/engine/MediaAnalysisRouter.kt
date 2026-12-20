@@ -61,6 +61,10 @@ class MediaAnalysisRouter<V, I>(
             LinkNormalizer.PLATFORM_DOUYIN, LinkNormalizer.PLATFORM_KUAISHOU,
             LinkNormalizer.PLATFORM_BILIBILI, LinkNormalizer.PLATFORM_PIXIV,
             LinkNormalizer.PLATFORM_XHS, LinkNormalizer.PLATFORM_X, LinkNormalizer.PLATFORM_PINTEREST,
+            LinkNormalizer.PLATFORM_INSTAGRAM, LinkNormalizer.PLATFORM_FACEBOOK,
+            LinkNormalizer.PLATFORM_WEIBO, LinkNormalizer.PLATFORM_TIKTOK,
+            LinkNormalizer.PLATFORM_REDDIT, LinkNormalizer.PLATFORM_YOUTUBE,
+            LinkNormalizer.PLATFORM_HEYBOX,
         )
 
         fun supportsImages(url: String) = LinkNormalizer.platformOf(url) in imagePlatforms
@@ -77,8 +81,29 @@ class MediaAnalysisRouter<V, I>(
             val uri = runCatching { URI(link.contentUrl) }.getOrNull() ?: return null
             val path = uri.path.orEmpty().lowercase()
             return when (link.platform) {
-                LinkNormalizer.PLATFORM_YOUTUBE, LinkNormalizer.PLATFORM_WEIBO -> MediaPage.VIDEO
-                LinkNormalizer.PLATFORM_TIKTOK -> if (path.contains("/video/")) MediaPage.VIDEO else null
+                LinkNormalizer.PLATFORM_YOUTUBE -> {
+                    val hasLb = uri.rawQuery?.split('&')?.any { it.startsWith("lb=") && it.length > 3 } == true
+                    if (path.contains("/post/") || ((path.contains("/community") || path.contains("/posts")) && hasLb)) {
+                        MediaPage.IMAGES
+                    } else {
+                        MediaPage.VIDEO
+                    }
+                }
+                LinkNormalizer.PLATFORM_WEIBO -> if (path.contains("/tv/show/")) MediaPage.VIDEO else null
+                LinkNormalizer.PLATFORM_TIKTOK -> when {
+                    path.contains("/photo/") -> MediaPage.IMAGES
+                    path.contains("/video/") -> MediaPage.VIDEO
+                    else -> null
+                }
+                LinkNormalizer.PLATFORM_INSTAGRAM -> when {
+                    path.contains("/p/") -> MediaPage.IMAGES
+                    path.contains("/reel/") || path.contains("/tv/") -> MediaPage.VIDEO
+                    else -> null
+                }
+                LinkNormalizer.PLATFORM_REDDIT -> when {
+                    uri.host?.equals("i.redd.it", true) == true || path.contains("/gallery/") -> MediaPage.IMAGES
+                    else -> null
+                }
                 LinkNormalizer.PLATFORM_DOUYIN -> when {
                     path.contains("/note/") -> MediaPage.IMAGES
                     path.contains("/video/") -> MediaPage.VIDEO

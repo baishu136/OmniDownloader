@@ -13,8 +13,11 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -77,8 +80,12 @@ internal fun PlatformLoginSheet(
     var captured by remember(platform) { mutableStateOf(false) }
     var desktop by rememberSaveable(platform) { mutableStateOf(BrowserIdentity.prefersDesktop(platform)) }
     var browser by remember { mutableStateOf<LoginBrowserController?>(null) }
-    var notice by remember(platform,manageOnly) { mutableStateOf(if(manageOnly) strings.sessionManageGoogleHint else if (platform == com.omni.downloader.data.repository.SessionPlatforms.PIXIV)
-        strings.pixivLoginHint else "") }
+    var notice by remember(platform,manageOnly) { mutableStateOf(when {
+        manageOnly -> strings.sessionManageGoogleHint
+        platform == com.omni.downloader.data.repository.SessionPlatforms.PIXIV -> strings.pixivLoginHint
+        platform == com.omni.downloader.data.repository.SessionPlatforms.X -> strings.xLoginHint
+        else -> ""
+    }) }
     var currentHost by remember(platform,startUrl) { mutableStateOf(android.net.Uri.parse(startUrl).host.orEmpty()) }
     BackHandler { if (browser?.goBack() != true) onDismissRequest() }
 
@@ -111,13 +118,17 @@ internal fun PlatformLoginSheet(
         properties = DialogProperties(
             usePlatformDefaultWidth = false,
             dismissOnBackPress = true,
-            dismissOnClickOutside = false
+            dismissOnClickOutside = false,
+            decorFitsSystemWindows = false
         )
     ) {
         Surface(
             modifier = Modifier
+                .statusBarsPadding()
+                .navigationBarsPadding()
+                .imePadding()
                 .fillMaxWidth(0.95f)
-                .fillMaxHeight(0.9f)
+                .fillMaxHeight(0.92f)
                 .clip(RoundedCornerShape(16.dp)),
             color = MaterialTheme.colorScheme.surface,
             tonalElevation = 6.dp
@@ -168,7 +179,7 @@ internal fun PlatformLoginSheet(
                     TextButton(onClick = { desktop = !desktop }) { Text(if (desktop) strings.switchToMobile else strings.switchToDesktop) }
                     TextButton(onClick = { browser?.reloadStart() }) { Text(strings.reloadLogin) }
                 }
-                if (notice.isNotBlank()) Text(notice, Modifier.padding(horizontal = 16.dp), style = MaterialTheme.typography.bodySmall)
+                if (notice.isNotBlank()) Text(notice, Modifier.padding(start = 16.dp, end = 16.dp, bottom = 8.dp), style = MaterialTheme.typography.bodySmall)
                 if(googleProfile!=null) Row(Modifier.fillMaxWidth().padding(horizontal=12.dp)) {
                     TextButton(onClick={browser?.navigate("https://accounts.google.com/")}){Text(strings.googleOpenGoogle)}
                     TextButton(onClick={browser?.navigate(config.startUrl)}){Text(strings.googleOpenPlatform)}

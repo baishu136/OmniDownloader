@@ -1,16 +1,31 @@
 package com.omni.downloader.ui.design
 
+import android.content.Context
+import android.database.ContentObserver
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.provider.Settings
+import android.view.HapticFeedbackConstants
+import android.view.View
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.Easing
-import androidx.compose.animation.core.FastOutLinearInEasing
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.LinearOutSlowInEasing
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.SpringSpec
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalContext
 
 /**
  * 全局间距与圆角令牌。
@@ -36,15 +51,10 @@ object OmniRadius {
 }
 
 /**
- * 动画规格。
- *
- * 切页动画直接对齐 Mihon 的实现（material-motion-compose 的 materialFadeThrough）：
- * - 总时长 200ms
- * - 前 35%（70ms）只做淡出，使用 FastOutLinearInEasing
- * - 后 65%（130ms）做淡入，使用 LinearOutSlowInEasing，并延迟 70ms 启动
- * - Mihon 在 Tab 切换时传入 initialScale = 1f，因此实际没有任何缩放位移
- *
- * 页面序列淡出/淡入；RetainedTabHost 同时只放置一个页面，保留各页状态并暂停隐藏订阅。
+ * 全局动效规范（集中管理所有页面级与模态级转场参数）：
+ * - 主曲线：Emphasized Decelerate `CubicBezierEasing(0.05f, 0.7f, 0.1f, 1.0f)`，零过冲、长尾减速。
+ * - 页面级弹簧统一使用临界阻尼 `Spring.DampingRatioNoBouncy`，禁止任何过冲回弹。
+ * - 减弱动效时（系统 `ANIMATOR_DURATION_SCALE <= 0.05f`）平滑降级为 `110ms` 纯淡入淡出。
  */
 object OmniMotion {
     const val FAST = 160
@@ -52,13 +62,39 @@ object OmniMotion {
     const val MEDIUM = 300
     const val SLOW = 420
 
-    /** 与 Mihon HomeScreen.TabFadeDuration 一致。 */
-    const val TAB_DURATION = 200
+    /** 同级 Tab 切换：总时长 240ms（轻移 10dp + 顺序淡入淡出，零重影）。 */
+    const val TAB_DURATION = 240
+    const val TAB_FADE_OUT_MS = 80
+    const val TAB_FADE_IN_MS = 160
+    const val TAB_FADE_IN_DELAY_MS = 80
+    const val TAB_SLIDE_DURATION = 240
+    const val TAB_SHIFT_DP = 10
 
-    /** materialFadeThrough 拆解后的三段时长：旧页淡出 70ms，新页延迟 70ms 后淡入 130ms。 */
-    const val TAB_FADE_OUT_MS = 70
-    const val TAB_FADE_IN_MS = 130
-    const val TAB_FADE_IN_DELAY_MS = 70
+    /** 二级页 / 子页 Shared Axis X：进入 320ms，退出 240ms，旧页 25% 视差退场 + 极淡遮罩。 */
+    const val HIERARCHY_ENTER_MS = 320
+    const val HIERARCHY_EXIT_MS = 240
+    const val PAGE_ENTER_DURATION = HIERARCHY_ENTER_MS
+    const val PAGE_EXIT_DURATION = HIERARCHY_EXIT_MS
+    const val HIERARCHY_PARALLAX_RATIO = 0.25f
+    const val HIERARCHY_SCRIM_ALPHA = 0.08f
+    const val HIERARCHY_EDGE_SHADOW_DP = 14
+    const val HIERARCHY_EDGE_SHADOW_ALPHA = 0.09f
+
+    /** 二级页顶栏标题 Shared Axis X 联动区间（与页面主转场同帧进度，零重叠、零脱节）。 */
+    const val HIERARCHY_TITLE_ENTER_SHIFT_DP = 28
+    const val HIERARCHY_TITLE_EXIT_SHIFT_DP = 20
+    const val HIERARCHY_ARROW_SHIFT_DP = 16
+    const val HIERARCHY_TITLE_OUT_END = 0.32f
+    const val HIERARCHY_TITLE_IN_START = 0.34f
+    const val HIERARCHY_TITLE_INITIAL_SCALE = 0.88f
+
+    /** 模态层 / 全屏预览 / 引导层 Fade Through + 0.96 → 1.0 微缩放，退场更快。 */
+    const val MODAL_ENTER_MS = 260
+    const val MODAL_EXIT_MS = 220
+    const val MODAL_INITIAL_SCALE = 0.96f
+
+    /** 减弱动效降级时长（100–120ms）。 */
+    const val REDUCED_DURATION_MS = 110
 
     private const val PROGRESS_THRESHOLD = 0.35f
 
@@ -68,15 +104,54 @@ object OmniMotion {
     private val Int.forIncoming: Int
         get() = this - this.forOutgoing
 
-    val Emphasized: Easing = CubicBezierEasing(0.2f, 0.0f, 0.0f, 1.0f)
-    val Standard: Easing = FastOutSlowInEasing
+    val EmphasizedDecelerate: Easing = CubicBezierEasing(0.05f, 0.7f, 0.1f, 1.0f)
+    val EmphasizedAccelerate: Easing = CubicBezierEasing(0.3f, 0.0f, 0.8f, 0.15f)
+    val Emphasized: Easing = EmphasizedDecelerate
+    val Standard: Easing = EmphasizedDecelerate
 
-    /**
-     * Mihon materialFadeThroughIn 的原样移植。
-     * initialScale 传 1f 时视觉上等于纯淡入。
-     */
+    /** 页面级零过冲临界阻尼弹簧（仅用于手势取消回弹等可打断物理收尾）。 */
+    fun <T> settledSpring(stiffness: Float = 680f): SpringSpec<T> =
+        spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = stiffness)
+
+    /** 浮点进度专用的临界阻尼回弹弹簧：带 `0.002f` 收敛阈值，避免长尾拖影停留在屏幕边缘。 */
+    fun settledFloatSpring(stiffness: Float = 680f): SpringSpec<Float> =
+        spring(
+            dampingRatio = Spring.DampingRatioNoBouncy,
+            stiffness = stiffness,
+            visibilityThreshold = 0.002f
+        )
+
+    /** 根据系统减弱动效设置解析实际转场时长。 */
+    fun resolveDuration(baseMs: Int, reducedMotion: Boolean): Int =
+        if (reducedMotion) REDUCED_DURATION_MS else baseMs
+
+    /** 读取系统全局 `ANIMATOR_DURATION_SCALE`。 */
+    fun readAnimatorDurationScale(context: Context): Float = runCatching {
+        Settings.Global.getFloat(context.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f)
+    }.getOrDefault(1f)
+
+    /** 响应式监听系统 `ANIMATOR_DURATION_SCALE`，用户切换减弱动效后实时生效。 */
+    @Composable
+    fun rememberReducedMotion(): Boolean {
+        val context = LocalContext.current
+        var scale by remember(context) { mutableFloatStateOf(readAnimatorDurationScale(context)) }
+        DisposableEffect(context) {
+            val resolver = context.contentResolver
+            val uri = Settings.Global.getUriFor(Settings.Global.ANIMATOR_DURATION_SCALE)
+            val observer = object : ContentObserver(Handler(Looper.getMainLooper())) {
+                override fun onChange(selfChange: Boolean) {
+                    scale = readAnimatorDurationScale(context)
+                }
+            }
+            runCatching { resolver.registerContentObserver(uri, false, observer) }
+            onDispose { runCatching { resolver.unregisterContentObserver(observer) } }
+        }
+        return scale <= 0.05f
+    }
+
+    /** 统一 Fade Through 进入转场（Emphasized Decelerate，无过冲）。 */
     fun fadeThroughIn(
-        initialScale: Float = 0.92f,
+        initialScale: Float = MODAL_INITIAL_SCALE,
         durationMillis: Int = TAB_DURATION
     ): EnterTransition {
         val incoming = durationMillis.forIncoming
@@ -85,26 +160,34 @@ object OmniMotion {
             animationSpec = tween(
                 durationMillis = incoming,
                 delayMillis = delay,
-                easing = LinearOutSlowInEasing
+                easing = EmphasizedDecelerate
             )
         ) + scaleIn(
             animationSpec = tween(
                 durationMillis = incoming,
                 delayMillis = delay,
-                easing = LinearOutSlowInEasing
+                easing = EmphasizedDecelerate
             ),
             initialScale = initialScale
         )
     }
 
-    /**
-     * Mihon materialFadeThroughOut 的原样移植：仅淡出，时长 70ms。
-     */
+    /** 统一 Fade Through 退出转场。 */
     fun fadeThroughOut(durationMillis: Int = TAB_DURATION): ExitTransition = fadeOut(
         animationSpec = tween(
             durationMillis = durationMillis.forOutgoing,
             delayMillis = 0,
-            easing = FastOutLinearInEasing
+            easing = EmphasizedAccelerate
         )
     )
+}
+
+/** 切换选项卡 / 参数选项时的极轻触觉反馈（遵循系统触感设置，无需额外权限）。 */
+internal fun View.performLightTabHaptic() {
+    val constant = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+        HapticFeedbackConstants.SEGMENT_TICK
+    } else {
+        HapticFeedbackConstants.CLOCK_TICK
+    }
+    performHapticFeedback(constant)
 }

@@ -228,6 +228,19 @@ object BilibiliDirectExtractor {
                                 else -> codecs
                             }
 
+                            val dynamicRange = when (id) {
+                                126 -> "Dolby Vision"
+                                125 -> "HDR"
+                                else -> ""
+                            }
+                            val qualityHint = when (id) {
+                                126 -> "Dolby Vision"
+                                125 -> "HDR"
+                                112 -> "高码率"
+                                else -> ""
+                            }
+                            val noteText = listOf(codecNote, qualityHint).filter { it.isNotBlank() }.joinToString(" · ")
+
                             videoFormats.add(
                                 FormatOption(
                                     formatId = "bili_${id}_${v.optInt("codecid")}",
@@ -236,8 +249,10 @@ object BilibiliDirectExtractor {
                                     height = h,
                                     fps = kotlin.math.round(QualitySelector.frameRate(v.optString("frame_rate", "30"))).toInt(),
                                     vcodec = codecs, acodec = "none", isVideoOnly = true,
+                                    dynamicRange = dynamicRange,
+                                    videoBitrateKbps = if (bandwidth > 0) bandwidth / 1000.0 else 0.0,
                                     approximateSize = estSize,
-                                    note = codecNote
+                                    note = noteText
                                 )
                             )
                         }

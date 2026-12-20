@@ -49,7 +49,7 @@ object SharedPython {
     suspend fun run(context: Context, action: String, url: String, platform: String, proxy: String,
         taskId: String = java.util.UUID.randomUUID().toString(), extra: List<String> = emptyList()): JSONObject = withContext(Dispatchers.IO) {
         DownloadEngine.ensureInitialized(context).getOrThrow()
-        val scope = RequestContextFactory.create(context, platform)
+        val scope = RequestContextFactory.create(context, platform, url)
         val base = File(context.noBackupFilesDir, "youtubedl-android")
         val home = File(base, "packages/python/usr")
         val native = context.applicationInfo.nativeLibraryDir

@@ -24,7 +24,7 @@ import com.omni.downloader.startup.LaunchSession
 class OmniApp : Application(), ImageLoaderFactory {
 
     companion object {
-        var appVersion: String = "1.7.28"
+        var appVersion: String = "1.0"
             private set
     }
 
@@ -91,7 +91,7 @@ class OmniApp : Application(), ImageLoaderFactory {
         com.omni.downloader.engine.XNetwork.initialize(java.io.File(filesDir,"network_guard"))
         com.omni.downloader.engine.RequestProtectionNotices.initialize(java.io.File(filesDir,"network_guard"))
         try {
-            appVersion = packageManager.getPackageInfo(packageName, 0).versionName ?: "1.5.2"
+            appVersion = packageManager.getPackageInfo(packageName, 0).versionName ?: "1.0"
         } catch (_: Exception) {}
         // Keep session maintenance early on IO: it also prepares account storage
         // that the first ViewModel needs. Defer only the large media runtimes.
@@ -112,6 +112,22 @@ class OmniApp : Application(), ImageLoaderFactory {
                 val result = DownloadEngine.ensureInitialized(applicationContext)
                 result.onSuccess {
                     Log.d("OmniApp", "核心下载引擎预热成功")
+                    DownloadEngine.loadEngineUpdateMeta(applicationContext)
+                    val settings = com.omni.downloader.data.repository.SettingsRepository.getInstance(applicationContext)
+                    if (settings.autoUpdateEngine.value) {
+                        val hasActiveTasks = com.omni.downloader.data.repository.TaskRepository.getInstance(applicationContext)
+                            .tasks.value.any {
+                                it.status == com.omni.downloader.data.model.TaskStatus.DOWNLOADING ||
+                                    it.status == com.omni.downloader.data.model.TaskStatus.PROCESSING
+                            }
+                        if (!hasActiveTasks) {
+                            DownloadEngine.updateEngineAutomatically(applicationContext)?.onSuccess { status ->
+                                Log.d("OmniApp", "下载引擎自动更新状态: $status")
+                            }?.onFailure { err ->
+                                Log.w("OmniApp", "下载引擎自动更新跳过/失败: ${err.message}")
+                            }
+                        }
+                    }
                 }.onFailure { e ->
                     Log.e("OmniApp", "核心下载引擎预热遇到问题: ${e.message}", e)
                 }

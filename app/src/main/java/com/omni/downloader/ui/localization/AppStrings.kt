@@ -540,6 +540,113 @@ class AppStrings internal constructor(private val values: Array<String>) {
     val platformLabelIqiyi: String get() = values[529]
     val platformLabelHuya: String get() = values[530]
     val analyzeClipboard: String get() = values[531]
+    val xLoginHint: String get() = values[532]
+    val settingsGifTitle: String get() = values[533]
+    val videoContainerLabel: String get() = values[534]
+    val videoContainerDesc: String get() = values[535]
+    val videoContainerAuto: String get() = values[536]
+    val duplicatePolicyTitle: String get() = values[537]
+    val duplicatePolicyDesc: String get() = values[538]
+    val duplicatePolicyRename: String get() = values[539]
+    val duplicatePolicySkip: String get() = values[540]
+    val duplicatePolicyOverwrite: String get() = values[541]
+    val categoryDirsTitle: String get() = values[542]
+    val categoryDirsDesc: String get() = values[543]
+    val videoDownloadPath: String get() = values[544]
+    val audioDownloadPath: String get() = values[545]
+    val videoDefaultSystemDir: String get() = values[546]
+    val imageDefaultSystemDir: String get() = values[547]
+    val audioDefaultSystemDir: String get() = values[548]
+    val customCookieTitle: String get() = values[549]
+    val customCookieSubtitle: String get() = values[550]
+    val customCookieAdd: String get() = values[551]
+    val customCookieVerifyAll: String get() = values[552]
+    val customCookieVerifying: String get() = values[553]
+    val customCookieVerify: String get() = values[554]
+    val customCookieEdit: String get() = values[555]
+    val customCookieEmpty: String get() = values[556]
+    val customCookieValid: String get() = values[557]
+    val customCookieExpiring: String get() = values[558]
+    val customCookieExpired: String get() = values[559]
+    val customCookieOnlineOk: String get() = values[560]
+    val customCookieOnlineInvalid: String get() = values[561]
+    val customCookieOnlineError: String get() = values[562]
+    val customCookieSaved: String get() = values[563]
+    val customCookieDeleteTitle: String get() = values[564]
+    val customCookieDeleteMessage: String get() = values[565]
+    val customCookieNameLabel: String get() = values[566]
+    val customCookieUrlLabel: String get() = values[567]
+    val customCookiePickFile: String get() = values[568]
+    val customCookieCaptureWeb: String get() = values[569]
+    val customCookiePasteLabel: String get() = values[570]
+    val customCookieReplaceLabel: String get() = values[571]
+    val customCookiePreviewOk: String get() = values[572]
+    val customCookieSecurityHint: String get() = values[573]
+    val amoledModeTitle: String get() = values[574]
+    val amoledModeDesc: String get() = values[575]
+    val dynamicColorTitle: String get() = values[576]
+    val dynamicColorDesc: String get() = values[577]
+    val accentColorTitle: String get() = values[578]
+    val accentColorDesc: String get() = values[579]
+    val accentPresetDefault: String get() = values[580]
+    val accentResetDefault: String get() = values[581]
+    val accentHexLabel: String get() = values[582]
+    val accentApply: String get() = values[583]
+    val accentHexInvalid: String get() = values[584]
+    val gifParamsTitle: String get() = values[585]
+    val gifFpsLabel: String get() = values[586]
+    val gifWidthLabel: String get() = values[587]
+    val gifDurationLabel: String get() = values[588]
+    val gifDurationUnlimited: String get() = values[589]
+    val gifBatchQueued: String get() = values[590]
+    val gifBatchQueuedWithSkipped: String get() = values[591]
+    val gifBatchAllSkipped: String get() = values[592]
+    val gifCancelAll: String get() = values[593]
+    val gifRetryFailed: String get() = values[594]
+    val confirm: String get() = values[595]
+    val settingsRulesTitle: String get() = values[596]
+    val settingsRulesSummary: String get() = values[597]
+    val rulesEnableTitle: String get() = values[598]
+    val rulesEnableDesc: String get() = values[599]
+    val rulesImportTitle: String get() = values[600]
+    val rulesImportHint: String get() = values[601]
+    val rulesImportFile: String get() = values[602]
+    val rulesPasteJson: String get() = values[603]
+    val rulesImportSuccess: String get() = values[604]
+    val rulesImportFailed: String get() = values[605]
+    val rulesAutoMatchTitle: String get() = values[606]
+    val rulesAutoMatchDesc: String get() = values[607]
+    val rulesActiveBadge: String get() = values[608]
+    val rulesAutoDownloadBadge: String get() = values[609]
+    val rulesEmptyHint: String get() = values[610]
+    val rulesDeleteTitle: String get() = values[611]
+    val rulesDeleteMessage: String get() = values[612]
+    val vmRuleMatched: String get() = values[613]
+    val vmRuleExactFormatMissing: String get() = values[614]
+    val autoCheckUpdateTitle: String get() = values[615]
+    val autoCheckUpdateDesc: String get() = values[616]
+    val autoDownloadUpdateTitle: String get() = values[617]
+    val autoDownloadUpdateDesc: String get() = values[618]
+    val checkUpdateNow: String get() = values[619]
+    val downloadUpdateNow: String get() = values[620]
+    val installUpdateNow: String get() = values[621]
+    val updateChecking: String get() = values[622]
+    val updateUpToDate: String get() = values[623]
+    val updateAvailableStatus: String get() = values[624]
+    val updateDownloadingStatus: String get() = values[625]
+    val updateReadyStatus: String get() = values[626]
+    val updateReadyBody: String get() = values[627]
+    val updateDownloadFailed: String get() = values[628]
+    val updateCheckFailed: String get() = values[629]
+    val updateInstallPermissionHint: String get() = values[630]
+    val updateBrowserFallback: String get() = values[631]
+    val autoUpdateEngineTitle: String get() = values[632]
+    val autoUpdateEngineDesc: String get() = values[633]
+    val engineUpdateLastResult: String get() = values[634]
+    val engineUpdateNever: String get() = values[635]
+    val engineAutoUpdatedMsg: String get() = values[636]
+    val copySourceLink: String get() = values[637]
+    val sourceLinkCopied: String get() = values[638]
 }
 
 private class AppStringsBuilder {
@@ -1075,6 +1182,113 @@ private class AppStringsBuilder {
     lateinit var platformLabelIqiyi: String
     lateinit var platformLabelHuya: String
     lateinit var analyzeClipboard: String
+    lateinit var xLoginHint: String
+    lateinit var settingsGifTitle: String
+    lateinit var videoContainerLabel: String
+    lateinit var videoContainerDesc: String
+    lateinit var videoContainerAuto: String
+    lateinit var duplicatePolicyTitle: String
+    lateinit var duplicatePolicyDesc: String
+    lateinit var duplicatePolicyRename: String
+    lateinit var duplicatePolicySkip: String
+    lateinit var duplicatePolicyOverwrite: String
+    lateinit var categoryDirsTitle: String
+    lateinit var categoryDirsDesc: String
+    lateinit var videoDownloadPath: String
+    lateinit var audioDownloadPath: String
+    lateinit var videoDefaultSystemDir: String
+    lateinit var imageDefaultSystemDir: String
+    lateinit var audioDefaultSystemDir: String
+    lateinit var customCookieTitle: String
+    lateinit var customCookieSubtitle: String
+    lateinit var customCookieAdd: String
+    lateinit var customCookieVerifyAll: String
+    lateinit var customCookieVerifying: String
+    lateinit var customCookieVerify: String
+    lateinit var customCookieEdit: String
+    lateinit var customCookieEmpty: String
+    lateinit var customCookieValid: String
+    lateinit var customCookieExpiring: String
+    lateinit var customCookieExpired: String
+    lateinit var customCookieOnlineOk: String
+    lateinit var customCookieOnlineInvalid: String
+    lateinit var customCookieOnlineError: String
+    lateinit var customCookieSaved: String
+    lateinit var customCookieDeleteTitle: String
+    lateinit var customCookieDeleteMessage: String
+    lateinit var customCookieNameLabel: String
+    lateinit var customCookieUrlLabel: String
+    lateinit var customCookiePickFile: String
+    lateinit var customCookieCaptureWeb: String
+    lateinit var customCookiePasteLabel: String
+    lateinit var customCookieReplaceLabel: String
+    lateinit var customCookiePreviewOk: String
+    lateinit var customCookieSecurityHint: String
+    lateinit var amoledModeTitle: String
+    lateinit var amoledModeDesc: String
+    lateinit var dynamicColorTitle: String
+    lateinit var dynamicColorDesc: String
+    lateinit var accentColorTitle: String
+    lateinit var accentColorDesc: String
+    lateinit var accentPresetDefault: String
+    lateinit var accentResetDefault: String
+    lateinit var accentHexLabel: String
+    lateinit var accentApply: String
+    lateinit var accentHexInvalid: String
+    lateinit var gifParamsTitle: String
+    lateinit var gifFpsLabel: String
+    lateinit var gifWidthLabel: String
+    lateinit var gifDurationLabel: String
+    lateinit var gifDurationUnlimited: String
+    lateinit var gifBatchQueued: String
+    lateinit var gifBatchQueuedWithSkipped: String
+    lateinit var gifBatchAllSkipped: String
+    lateinit var gifCancelAll: String
+    lateinit var gifRetryFailed: String
+    lateinit var confirm: String
+    lateinit var settingsRulesTitle: String
+    lateinit var settingsRulesSummary: String
+    lateinit var rulesEnableTitle: String
+    lateinit var rulesEnableDesc: String
+    lateinit var rulesImportTitle: String
+    lateinit var rulesImportHint: String
+    lateinit var rulesImportFile: String
+    lateinit var rulesPasteJson: String
+    lateinit var rulesImportSuccess: String
+    lateinit var rulesImportFailed: String
+    lateinit var rulesAutoMatchTitle: String
+    lateinit var rulesAutoMatchDesc: String
+    lateinit var rulesActiveBadge: String
+    lateinit var rulesAutoDownloadBadge: String
+    lateinit var rulesEmptyHint: String
+    lateinit var rulesDeleteTitle: String
+    lateinit var rulesDeleteMessage: String
+    lateinit var vmRuleMatched: String
+    lateinit var vmRuleExactFormatMissing: String
+    lateinit var autoCheckUpdateTitle: String
+    lateinit var autoCheckUpdateDesc: String
+    lateinit var autoDownloadUpdateTitle: String
+    lateinit var autoDownloadUpdateDesc: String
+    lateinit var checkUpdateNow: String
+    lateinit var downloadUpdateNow: String
+    lateinit var installUpdateNow: String
+    lateinit var updateChecking: String
+    lateinit var updateUpToDate: String
+    lateinit var updateAvailableStatus: String
+    lateinit var updateDownloadingStatus: String
+    lateinit var updateReadyStatus: String
+    lateinit var updateReadyBody: String
+    lateinit var updateDownloadFailed: String
+    lateinit var updateCheckFailed: String
+    lateinit var updateInstallPermissionHint: String
+    lateinit var updateBrowserFallback: String
+    lateinit var autoUpdateEngineTitle: String
+    lateinit var autoUpdateEngineDesc: String
+    lateinit var engineUpdateLastResult: String
+    lateinit var engineUpdateNever: String
+    lateinit var engineAutoUpdatedMsg: String
+    lateinit var copySourceLink: String
+    lateinit var sourceLinkCopied: String
 
     fun build(): AppStrings = AppStrings(arrayOf(
         navHome,
@@ -1608,7 +1822,114 @@ private class AppStringsBuilder {
         platformLabelYouku,
         platformLabelIqiyi,
         platformLabelHuya,
-        analyzeClipboard
+        analyzeClipboard,
+        xLoginHint,
+        settingsGifTitle,
+        videoContainerLabel,
+        videoContainerDesc,
+        videoContainerAuto,
+        duplicatePolicyTitle,
+        duplicatePolicyDesc,
+        duplicatePolicyRename,
+        duplicatePolicySkip,
+        duplicatePolicyOverwrite,
+        categoryDirsTitle,
+        categoryDirsDesc,
+        videoDownloadPath,
+        audioDownloadPath,
+        videoDefaultSystemDir,
+        imageDefaultSystemDir,
+        audioDefaultSystemDir,
+        customCookieTitle,
+        customCookieSubtitle,
+        customCookieAdd,
+        customCookieVerifyAll,
+        customCookieVerifying,
+        customCookieVerify,
+        customCookieEdit,
+        customCookieEmpty,
+        customCookieValid,
+        customCookieExpiring,
+        customCookieExpired,
+        customCookieOnlineOk,
+        customCookieOnlineInvalid,
+        customCookieOnlineError,
+        customCookieSaved,
+        customCookieDeleteTitle,
+        customCookieDeleteMessage,
+        customCookieNameLabel,
+        customCookieUrlLabel,
+        customCookiePickFile,
+        customCookieCaptureWeb,
+        customCookiePasteLabel,
+        customCookieReplaceLabel,
+        customCookiePreviewOk,
+        customCookieSecurityHint,
+        amoledModeTitle,
+        amoledModeDesc,
+        dynamicColorTitle,
+        dynamicColorDesc,
+        accentColorTitle,
+        accentColorDesc,
+        accentPresetDefault,
+        accentResetDefault,
+        accentHexLabel,
+        accentApply,
+        accentHexInvalid,
+        gifParamsTitle,
+        gifFpsLabel,
+        gifWidthLabel,
+        gifDurationLabel,
+        gifDurationUnlimited,
+        gifBatchQueued,
+        gifBatchQueuedWithSkipped,
+        gifBatchAllSkipped,
+        gifCancelAll,
+        gifRetryFailed,
+        confirm,
+        settingsRulesTitle,
+        settingsRulesSummary,
+        rulesEnableTitle,
+        rulesEnableDesc,
+        rulesImportTitle,
+        rulesImportHint,
+        rulesImportFile,
+        rulesPasteJson,
+        rulesImportSuccess,
+        rulesImportFailed,
+        rulesAutoMatchTitle,
+        rulesAutoMatchDesc,
+        rulesActiveBadge,
+        rulesAutoDownloadBadge,
+        rulesEmptyHint,
+        rulesDeleteTitle,
+        rulesDeleteMessage,
+        vmRuleMatched,
+        vmRuleExactFormatMissing,
+        autoCheckUpdateTitle,
+        autoCheckUpdateDesc,
+        autoDownloadUpdateTitle,
+        autoDownloadUpdateDesc,
+        checkUpdateNow,
+        downloadUpdateNow,
+        installUpdateNow,
+        updateChecking,
+        updateUpToDate,
+        updateAvailableStatus,
+        updateDownloadingStatus,
+        updateReadyStatus,
+        updateReadyBody,
+        updateDownloadFailed,
+        updateCheckFailed,
+        updateInstallPermissionHint,
+        updateBrowserFallback,
+        autoUpdateEngineTitle,
+        autoUpdateEngineDesc,
+        engineUpdateLastResult,
+        engineUpdateNever,
+        engineAutoUpdatedMsg,
+        copySourceLink,
+        sourceLinkCopied
     ))
 }
 
@@ -2148,6 +2469,113 @@ val ZhHansStrings = appStrings {
     platformLabelIqiyi = "爱奇艺"
     platformLabelHuya = "虎牙"
     analyzeClipboard = "解析剪切板"
+    xLoginHint = "若提示出错或无法登录，可尝试切换手机/桌面版、使用邮箱或用户名登录，或在外部浏览器登录后通过“导入 Cookies 文件”导入。"
+    settingsGifTitle = "GIF"
+    videoContainerLabel = "视频封装格式"
+    videoContainerDesc = "默认输出 MP4、MKV、WebM 或自动"
+    videoContainerAuto = "自动"
+    duplicatePolicyTitle = "重复文件处理"
+    duplicatePolicyDesc = "导出时遇到同名文件的自动策略"
+    duplicatePolicyRename = "自动重命名"
+    duplicatePolicySkip = "跳过"
+    duplicatePolicyOverwrite = "覆盖"
+    categoryDirsTitle = "跟随默认保存目录"
+    categoryDirsDesc = "关闭后可分别为视频、图片（含 GIF/封面）和音频设置独立目录"
+    videoDownloadPath = "视频目录"
+    audioDownloadPath = "音频目录"
+    videoDefaultSystemDir = "默认：Movies/OmniDownloader"
+    imageDefaultSystemDir = "默认：Pictures/OmniDownloader"
+    audioDefaultSystemDir = "默认：Music/OmniDownloader"
+    customCookieTitle = "自定义 Cookie 档案"
+    customCookieSubtitle = "支持任意站点的多档案加密保存，按域名自动匹配（内置会话优先）。"
+    customCookieAdd = "新建"
+    customCookieVerifyAll = "全部验活"
+    customCookieVerifying = "验证中…"
+    customCookieVerify = "验证"
+    customCookieEdit = "编辑"
+    customCookieEmpty = "尚未添加自定义 Cookie 档案"
+    customCookieValid = "有效 · %d 项"
+    customCookieExpiring = "即将过期"
+    customCookieExpired = "已过期"
+    customCookieOnlineOk = "在线有效"
+    customCookieOnlineInvalid = "需更新"
+    customCookieOnlineError = "验证异常"
+    customCookieSaved = "已保存自定义 Cookie 档案"
+    customCookieDeleteTitle = "删除 Cookie 档案"
+    customCookieDeleteMessage = "确定删除档案「%s」？该操作不可撤销。"
+    customCookieNameLabel = "档案名称（可选）"
+    customCookieUrlLabel = "目标站点 URL / 域名"
+    customCookiePickFile = "导入文件"
+    customCookieCaptureWeb = "网页捕获"
+    customCookiePasteLabel = "粘贴 Netscape cookies.txt 或 Cookie 请求头"
+    customCookieReplaceLabel = "替换 Cookie 内容（留空则仅改名称/地址）"
+    customCookiePreviewOk = "已识别域名：%s（有效 %d / 过期 %d）"
+    customCookieSecurityHint = "Cookie 仅在本机以 Keystore AES/GCM 加密保存，不回显、不支持明文导出。"
+    amoledModeTitle = "纯黑模式 (AMOLED)"
+    amoledModeDesc = "深色模式下使用纯黑背景以降低 OLED 功耗"
+    dynamicColorTitle = "动态取色 (Material You)"
+    dynamicColorDesc = "未指定自定义强调色时跟随系统壁纸配色"
+    accentColorTitle = "主题强调色"
+    accentColorDesc = "选择预设色或输入 #RRGGBB 十六进制色值"
+    accentPresetDefault = "跟随默认"
+    accentResetDefault = "恢复默认"
+    accentHexLabel = "自定义色值 (#RRGGBB)"
+    accentApply = "应用"
+    accentHexInvalid = "请输入有效的 6 位十六进制颜色，例如 #3B5BDB"
+    gifParamsTitle = "转换参数"
+    gifFpsLabel = "帧率"
+    gifWidthLabel = "最大宽度"
+    gifDurationLabel = "最大时长"
+    gifDurationUnlimited = "不限"
+    gifBatchQueued = "已加入 %d 个 GIF 转换任务"
+    gifBatchQueuedWithSkipped = "已加入 %d 个任务，跳过 %d 个重复项"
+    gifBatchAllSkipped = "所选视频已在转换队列中"
+    gifCancelAll = "取消进行中 (%d)"
+    gifRetryFailed = "重试失败 (%d)"
+    confirm = "确定"
+    settingsRulesTitle = "下载规则"
+    settingsRulesSummary = "导入 JSON 规则，管理开关与当前生效规则"
+    rulesEnableTitle = "启用下载规则"
+    rulesEnableDesc = "开启后，解析视频时自动应用下方选中的规则"
+    rulesImportTitle = "导入 JSON 规则"
+    rulesImportHint = "仅支持粘贴或导入 JSON（兼容 PC 端 .omnirule.json、单条对象或规则数组）"
+    rulesImportFile = "导入文件"
+    rulesPasteJson = "粘贴 JSON"
+    rulesImportSuccess = "已导入 %d 条规则"
+    rulesImportFailed = "规则 JSON 解析失败"
+    rulesAutoMatchTitle = "自动按优先级匹配"
+    rulesAutoMatchDesc = "根据链接、平台、标题与时长匹配优先级最高的已启用规则"
+    rulesActiveBadge = "生效中"
+    rulesAutoDownloadBadge = "自动下载"
+    rulesEmptyHint = "暂无下载规则，请通过上方导入文件或粘贴 JSON 添加。"
+    rulesDeleteTitle = "删除规则"
+    rulesDeleteMessage = "确定删除规则「%s」吗？"
+    vmRuleMatched = "已命中规则：%s"
+    vmRuleExactFormatMissing = "规则「%s」未匹配到指定画质，已跳过自动下载"
+    autoCheckUpdateTitle = "自动检测应用更新"
+    autoCheckUpdateDesc = "启动后在后台检查是否有新版本"
+    autoDownloadUpdateTitle = "自动下载更新包"
+    autoDownloadUpdateDesc = "检测到新版本后自动下载安装包（安装前仍需你确认）"
+    checkUpdateNow = "立即检查更新"
+    downloadUpdateNow = "立即下载更新"
+    installUpdateNow = "立即安装 (v%s)"
+    updateChecking = "正在检查更新..."
+    updateUpToDate = "当前已是最新版本"
+    updateAvailableStatus = "发现新版本 v%s"
+    updateDownloadingStatus = "正在下载更新 %d%%"
+    updateReadyStatus = "新版本 v%s 已下载完成，等待安装"
+    updateReadyBody = "新版本 v%s 安装包已下载并通过校验，点击立即安装。"
+    updateDownloadFailed = "更新下载失败：%s"
+    updateCheckFailed = "检查更新失败：%s"
+    updateInstallPermissionHint = "请先允许此应用安装未知应用，返回后再次点击安装。"
+    updateBrowserFallback = "前往发布页"
+    autoUpdateEngineTitle = "自动更新下载引擎"
+    autoUpdateEngineDesc = "空闲时每天自动检查并更新核心解析库"
+    engineUpdateLastResult = "上次检查：%s"
+    engineUpdateNever = "尚未检查"
+    engineAutoUpdatedMsg = "下载引擎已自动更新：%s"
+    copySourceLink = "复制源链接"
+    sourceLinkCopied = "已复制源链接"
 }
 
 val ZhHantStrings = appStrings {
@@ -2683,6 +3111,113 @@ val ZhHantStrings = appStrings {
     platformLabelIqiyi = "愛奇藝"
     platformLabelHuya = "虎牙"
     analyzeClipboard = "解析剪貼簿"
+    xLoginHint = "若提示出錯或無法登入，可嘗試切換手機/桌面版、使用電子郵件或使用者名稱登入，或在外部瀏覽器登入後透過「匯入 Cookies 檔案」匯入。"
+    settingsGifTitle = "GIF"
+    videoContainerLabel = "影片封裝格式"
+    videoContainerDesc = "預設輸出 MP4、MKV、WebM 或自動"
+    videoContainerAuto = "自動"
+    duplicatePolicyTitle = "重複檔案處理"
+    duplicatePolicyDesc = "匯出時遇到同名檔案的自動策略"
+    duplicatePolicyRename = "自動重新命名"
+    duplicatePolicySkip = "略過"
+    duplicatePolicyOverwrite = "覆蓋"
+    categoryDirsTitle = "跟隨預設儲存目錄"
+    categoryDirsDesc = "關閉後可分別為影片、圖片（含 GIF/封面）與音訊設定獨立目錄"
+    videoDownloadPath = "影片目錄"
+    audioDownloadPath = "音訊目錄"
+    videoDefaultSystemDir = "預設：Movies/OmniDownloader"
+    imageDefaultSystemDir = "預設：Pictures/OmniDownloader"
+    audioDefaultSystemDir = "預設：Music/OmniDownloader"
+    customCookieTitle = "自訂 Cookie 檔案"
+    customCookieSubtitle = "支援任意站點的多檔案加密儲存，依網域自動匹配（內建工作階段優先）。"
+    customCookieAdd = "新增"
+    customCookieVerifyAll = "全部驗證"
+    customCookieVerifying = "驗證中…"
+    customCookieVerify = "驗證"
+    customCookieEdit = "編輯"
+    customCookieEmpty = "尚未新增自訂 Cookie 檔案"
+    customCookieValid = "有效 · %d 項"
+    customCookieExpiring = "即將過期"
+    customCookieExpired = "已過期"
+    customCookieOnlineOk = "線上有效"
+    customCookieOnlineInvalid = "需更新"
+    customCookieOnlineError = "驗證異常"
+    customCookieSaved = "已儲存自訂 Cookie 檔案"
+    customCookieDeleteTitle = "刪除 Cookie 檔案"
+    customCookieDeleteMessage = "確定刪除檔案「%s」？此操作無法復原。"
+    customCookieNameLabel = "檔案名稱（可選）"
+    customCookieUrlLabel = "目標站點 URL / 網域"
+    customCookiePickFile = "匯入檔案"
+    customCookieCaptureWeb = "網頁擷取"
+    customCookiePasteLabel = "貼上 Netscape cookies.txt 或 Cookie 標頭"
+    customCookieReplaceLabel = "替換 Cookie 內容（留空則僅改名稱/網址）"
+    customCookiePreviewOk = "已識別網域：%s（有效 %d / 過期 %d）"
+    customCookieSecurityHint = "Cookie 僅在本機以 Keystore AES/GCM 加密儲存，不回顯、不支援明文匯出。"
+    amoledModeTitle = "純黑模式 (AMOLED)"
+    amoledModeDesc = "深色模式下使用純黑背景以降低 OLED 功耗"
+    dynamicColorTitle = "動態取色 (Material You)"
+    dynamicColorDesc = "未指定自訂強調色時跟隨系統桌布配色"
+    accentColorTitle = "主題強調色"
+    accentColorDesc = "選擇預設色或輸入 #RRGGBB 十六進位色碼"
+    accentPresetDefault = "跟隨預設"
+    accentResetDefault = "恢復預設"
+    accentHexLabel = "自訂色碼 (#RRGGBB)"
+    accentApply = "套用"
+    accentHexInvalid = "請輸入有效的 6 位十六進位色碼，例如 #3B5BDB"
+    gifParamsTitle = "轉換參數"
+    gifFpsLabel = "影格率"
+    gifWidthLabel = "最大寬度"
+    gifDurationLabel = "最大時長"
+    gifDurationUnlimited = "不限"
+    gifBatchQueued = "已加入 %d 個 GIF 轉換任務"
+    gifBatchQueuedWithSkipped = "已加入 %d 個任務，略過 %d 個重複項"
+    gifBatchAllSkipped = "所選影片已在轉換佇列中"
+    gifCancelAll = "取消進行中 (%d)"
+    gifRetryFailed = "重試失敗 (%d)"
+    confirm = "確定"
+    settingsRulesTitle = "下載規則"
+    settingsRulesSummary = "匯入 JSON 規則，管理開關與目前生效規則"
+    rulesEnableTitle = "啟用下載規則"
+    rulesEnableDesc = "開啟後，解析影片時自動套用下方選取的規則"
+    rulesImportTitle = "匯入 JSON 規則"
+    rulesImportHint = "僅支援貼上或匯入 JSON（相容 PC 端 .omnirule.json、單筆物件或規則陣列）"
+    rulesImportFile = "匯入檔案"
+    rulesPasteJson = "貼上 JSON"
+    rulesImportSuccess = "已匯入 %d 條規則"
+    rulesImportFailed = "規則 JSON 解析失敗"
+    rulesAutoMatchTitle = "自動依優先順序比對"
+    rulesAutoMatchDesc = "依連結、平台、標題與時長比對優先順序最高的已啟用規則"
+    rulesActiveBadge = "生效中"
+    rulesAutoDownloadBadge = "自動下載"
+    rulesEmptyHint = "尚無下載規則，請透過上方匯入檔案或貼上 JSON 新增。"
+    rulesDeleteTitle = "刪除規則"
+    rulesDeleteMessage = "確定刪除規則「%s」嗎？"
+    vmRuleMatched = "已套用規則：%s"
+    vmRuleExactFormatMissing = "規則「%s」未符合指定畫質，已略過自動下載"
+    autoCheckUpdateTitle = "自動檢測應用更新"
+    autoCheckUpdateDesc = "啟動後在背景檢查是否有新版本"
+    autoDownloadUpdateTitle = "自動下載更新檔"
+    autoDownloadUpdateDesc = "偵測到新版本後自動下載安裝檔（安裝前仍需你確認）"
+    checkUpdateNow = "立即檢查更新"
+    downloadUpdateNow = "立即下載更新"
+    installUpdateNow = "立即安裝 (v%s)"
+    updateChecking = "正在檢查更新..."
+    updateUpToDate = "目前已是最新版本"
+    updateAvailableStatus = "發現新版本 v%s"
+    updateDownloadingStatus = "正在下載更新 %d%%"
+    updateReadyStatus = "新版本 v%s 已下載完成，等待安裝"
+    updateReadyBody = "新版本 v%s 安裝檔已下載並通過校驗，點擊立即安裝。"
+    updateDownloadFailed = "更新下載失敗：%s"
+    updateCheckFailed = "檢查更新失敗：%s"
+    updateInstallPermissionHint = "請先允許此應用安裝未知來源應用，返回後再次點擊安裝。"
+    updateBrowserFallback = "前往發布頁"
+    autoUpdateEngineTitle = "自動更新下載引擎"
+    autoUpdateEngineDesc = "閒置時每天自動檢查並更新核心解析庫"
+    engineUpdateLastResult = "上次檢查：%s"
+    engineUpdateNever = "尚未檢查"
+    engineAutoUpdatedMsg = "下載引擎已自動更新：%s"
+    copySourceLink = "複製來源連結"
+    sourceLinkCopied = "已複製來源連結"
 }
 
 val EnStrings = appStrings {
@@ -3218,6 +3753,113 @@ val EnStrings = appStrings {
     platformLabelIqiyi = "iQIYI"
     platformLabelHuya = "Huya"
     analyzeClipboard = "Analyze Clipboard"
+    xLoginHint = "If X shows an error or blocks sign-in, try switching mobile/desktop mode, signing in with email/username, or importing cookies.txt from a browser."
+    settingsGifTitle = "GIF"
+    videoContainerLabel = "Video container"
+    videoContainerDesc = "Default output: MP4, MKV, WebM, or auto"
+    videoContainerAuto = "Auto"
+    duplicatePolicyTitle = "Duplicate files"
+    duplicatePolicyDesc = "Action when a file with the same name already exists"
+    duplicatePolicyRename = "Auto rename"
+    duplicatePolicySkip = "Skip"
+    duplicatePolicyOverwrite = "Overwrite"
+    categoryDirsTitle = "Follow default folder"
+    categoryDirsDesc = "Turn off to set separate folders for video, images (incl. GIF/cover), and audio"
+    videoDownloadPath = "Video folder"
+    audioDownloadPath = "Audio folder"
+    videoDefaultSystemDir = "Default: Movies/OmniDownloader"
+    imageDefaultSystemDir = "Default: Pictures/OmniDownloader"
+    audioDefaultSystemDir = "Default: Music/OmniDownloader"
+    customCookieTitle = "Custom Cookie profiles"
+    customCookieSubtitle = "Encrypted multi-profile cookies for any site; auto-matched by domain (built-in sessions take priority)."
+    customCookieAdd = "Add"
+    customCookieVerifyAll = "Verify all"
+    customCookieVerifying = "Verifying…"
+    customCookieVerify = "Verify"
+    customCookieEdit = "Edit"
+    customCookieEmpty = "No custom Cookie profiles yet"
+    customCookieValid = "Valid · %d"
+    customCookieExpiring = "Expiring soon"
+    customCookieExpired = "Expired"
+    customCookieOnlineOk = "Online OK"
+    customCookieOnlineInvalid = "Needs refresh"
+    customCookieOnlineError = "Check failed"
+    customCookieSaved = "Custom Cookie profile saved"
+    customCookieDeleteTitle = "Delete Cookie profile"
+    customCookieDeleteMessage = "Delete profile \"%s\"? This cannot be undone."
+    customCookieNameLabel = "Profile name (optional)"
+    customCookieUrlLabel = "Target site URL / domain"
+    customCookiePickFile = "Import file"
+    customCookieCaptureWeb = "Web capture"
+    customCookiePasteLabel = "Paste Netscape cookies.txt or Cookie header"
+    customCookieReplaceLabel = "Replace Cookie data (blank keeps current)"
+    customCookiePreviewOk = "Domains: %s (valid %d / expired %d)"
+    customCookieSecurityHint = "Cookies are encrypted locally with Keystore AES/GCM and are never shown or exported in plain text."
+    amoledModeTitle = "True black (AMOLED)"
+    amoledModeDesc = "Use pure black backgrounds in dark mode"
+    dynamicColorTitle = "Dynamic color (Material You)"
+    dynamicColorDesc = "Follow system wallpaper colors when accent is set to default"
+    accentColorTitle = "Theme accent color"
+    accentColorDesc = "Pick a preset or enter a #RRGGBB hex color"
+    accentPresetDefault = "Default"
+    accentResetDefault = "Reset"
+    accentHexLabel = "Custom hex (#RRGGBB)"
+    accentApply = "Apply"
+    accentHexInvalid = "Enter a valid 6-digit hex color, e.g. #3B5BDB"
+    gifParamsTitle = "Conversion settings"
+    gifFpsLabel = "Frame rate"
+    gifWidthLabel = "Max width"
+    gifDurationLabel = "Max duration"
+    gifDurationUnlimited = "Full"
+    gifBatchQueued = "Queued %d GIF conversions"
+    gifBatchQueuedWithSkipped = "Queued %d, skipped %d duplicate(s)"
+    gifBatchAllSkipped = "Selected videos are already queued"
+    gifCancelAll = "Cancel active (%d)"
+    gifRetryFailed = "Retry failed (%d)"
+    confirm = "Confirm"
+    settingsRulesTitle = "Download rules"
+    settingsRulesSummary = "Import JSON rules, toggle rules, and choose the active rule"
+    rulesEnableTitle = "Enable download rules"
+    rulesEnableDesc = "Apply the selected rule automatically when video metadata is parsed"
+    rulesImportTitle = "Import JSON rules"
+    rulesImportHint = "Paste or import JSON only (supports .omnirule.json, single rule object, or rule array)"
+    rulesImportFile = "Import file"
+    rulesPasteJson = "Paste JSON"
+    rulesImportSuccess = "Imported %d rule(s)"
+    rulesImportFailed = "Failed to parse rule JSON"
+    rulesAutoMatchTitle = "Auto-match by priority"
+    rulesAutoMatchDesc = "Pick the highest-priority enabled rule matching URL, platform, title, and duration"
+    rulesActiveBadge = "Active"
+    rulesAutoDownloadBadge = "Auto-download"
+    rulesEmptyHint = "No rules yet. Import a JSON file or paste JSON above to get started."
+    rulesDeleteTitle = "Delete rule"
+    rulesDeleteMessage = "Delete rule \"%s\"?"
+    vmRuleMatched = "Rule matched: %s"
+    vmRuleExactFormatMissing = "Rule \"%s\" did not match the exact quality; auto-download skipped"
+    autoCheckUpdateTitle = "Auto-check app updates"
+    autoCheckUpdateDesc = "Check for new releases in the background after launch"
+    autoDownloadUpdateTitle = "Auto-download updates"
+    autoDownloadUpdateDesc = "Download the APK automatically when a new version is found (confirm before installing)"
+    checkUpdateNow = "Check for updates"
+    downloadUpdateNow = "Download update"
+    installUpdateNow = "Install now (v%s)"
+    updateChecking = "Checking for updates..."
+    updateUpToDate = "You're up to date"
+    updateAvailableStatus = "New version v%s available"
+    updateDownloadingStatus = "Downloading update %d%%"
+    updateReadyStatus = "Version v%s is ready to install"
+    updateReadyBody = "Version v%s has been downloaded and verified. Tap below to install."
+    updateDownloadFailed = "Update download failed: %s"
+    updateCheckFailed = "Update check failed: %s"
+    updateInstallPermissionHint = "Allow installing unknown apps first, then return and tap install again."
+    updateBrowserFallback = "Open releases"
+    autoUpdateEngineTitle = "Auto-update download engine"
+    autoUpdateEngineDesc = "Check and update the core extractor daily when idle"
+    engineUpdateLastResult = "Last check: %s"
+    engineUpdateNever = "Not checked yet"
+    engineAutoUpdatedMsg = "Download engine auto-updated: %s"
+    copySourceLink = "Copy source link"
+    sourceLinkCopied = "Source link copied"
 }
 
 val JaStrings = appStrings {
@@ -3753,6 +4395,113 @@ val JaStrings = appStrings {
     platformLabelIqiyi = "iQIYI"
     platformLabelHuya = "虎牙"
     analyzeClipboard = "クリップボードを解析"
+    xLoginHint = "エラーやログイン拒否が出る場合は、モバイル/デスクトップ表示の切り替え、メール・ユーザー名でのログイン、または外部ブラウザからの cookies.txt 読み込みをお試しください。"
+    settingsGifTitle = "GIF"
+    videoContainerLabel = "動画コンテナ"
+    videoContainerDesc = "既定の出力形式: MP4 / MKV / WebM / 自動"
+    videoContainerAuto = "自動"
+    duplicatePolicyTitle = "重複ファイル処理"
+    duplicatePolicyDesc = "同名ファイルが存在する場合の既定動作"
+    duplicatePolicyRename = "自動リネーム"
+    duplicatePolicySkip = "スキップ"
+    duplicatePolicyOverwrite = "上書き"
+    categoryDirsTitle = "既定フォルダに統一"
+    categoryDirsDesc = "オフにすると動画・画像（GIF/カバー含む）・音声を別フォルダへ保存できます"
+    videoDownloadPath = "動画フォルダ"
+    audioDownloadPath = "音声フォルダ"
+    videoDefaultSystemDir = "既定：Movies/OmniDownloader"
+    imageDefaultSystemDir = "既定：Pictures/OmniDownloader"
+    audioDefaultSystemDir = "既定：Music/OmniDownloader"
+    customCookieTitle = "カスタム Cookie プロファイル"
+    customCookieSubtitle = "任意のサイト向けに複数プロファイルを暗号化保存し、ドメイン一致で自動適用します（標準セッション優先）。"
+    customCookieAdd = "追加"
+    customCookieVerifyAll = "すべて確認"
+    customCookieVerifying = "確認中…"
+    customCookieVerify = "確認"
+    customCookieEdit = "編集"
+    customCookieEmpty = "カスタム Cookie プロファイルはありません"
+    customCookieValid = "有効 · %d 件"
+    customCookieExpiring = "まもなく期限切れ"
+    customCookieExpired = "期限切れ"
+    customCookieOnlineOk = "オンライン有効"
+    customCookieOnlineInvalid = "要更新"
+    customCookieOnlineError = "確認エラー"
+    customCookieSaved = "カスタム Cookie プロファイルを保存しました"
+    customCookieDeleteTitle = "Cookie プロファイルを削除"
+    customCookieDeleteMessage = "プロファイル「%s」を削除しますか？元に戻せません。"
+    customCookieNameLabel = "プロファイル名（任意）"
+    customCookieUrlLabel = "対象サイト URL / ドメイン"
+    customCookiePickFile = "ファイル読込"
+    customCookieCaptureWeb = "Web取得"
+    customCookiePasteLabel = "Netscape cookies.txt または Cookie ヘッダーを貼り付け"
+    customCookieReplaceLabel = "Cookie 内容を置換（空欄で維持）"
+    customCookiePreviewOk = "ドメイン：%s（有効 %d / 期限切れ %d）"
+    customCookieSecurityHint = "Cookie は端末内で Keystore AES/GCM 暗号化され、平文での表示や書き出しは行いません。"
+    amoledModeTitle = "完全ブラック (AMOLED)"
+    amoledModeDesc = "ダークモードで完全な黒背景を使用します"
+    dynamicColorTitle = "ダイナミックカラー (Material You)"
+    dynamicColorDesc = "強調色が既定のときシステム壁紙の色に合わせます"
+    accentColorTitle = "テーマの強調色"
+    accentColorDesc = "プリセットを選ぶか #RRGGBB を入力してください"
+    accentPresetDefault = "既定"
+    accentResetDefault = "既定に戻す"
+    accentHexLabel = "カスタム色 (#RRGGBB)"
+    accentApply = "適用"
+    accentHexInvalid = "有効な 6 桁の 16 進カラーを入力してください（例: #3B5BDB）"
+    gifParamsTitle = "変換設定"
+    gifFpsLabel = "フレームレート"
+    gifWidthLabel = "最大幅"
+    gifDurationLabel = "最大時間"
+    gifDurationUnlimited = "無制限"
+    gifBatchQueued = "%d 件の GIF 変換を追加しました"
+    gifBatchQueuedWithSkipped = "%d 件追加し、重複 %d 件をスキップしました"
+    gifBatchAllSkipped = "選択した動画はすでにキューにあります"
+    gifCancelAll = "実行中を中止 (%d)"
+    gifRetryFailed = "失敗を再試行 (%d)"
+    confirm = "確定"
+    settingsRulesTitle = "ダウンロードルール"
+    settingsRulesSummary = "JSON ルールの取り込み・有効化・適用ルールを管理"
+    rulesEnableTitle = "ダウンロードルールを有効にする"
+    rulesEnableDesc = "オンにすると動画解析時に下の選択ルールを自動適用します"
+    rulesImportTitle = "JSON ルールを取り込み"
+    rulesImportHint = "JSON の貼り付けまたはファイル読み込みのみ対応（.omnirule.json・単一オブジェクト・配列）"
+    rulesImportFile = "ファイル読込"
+    rulesPasteJson = "JSON を貼付"
+    rulesImportSuccess = "%d 件のルールを取り込みました"
+    rulesImportFailed = "ルール JSON の解析に失敗しました"
+    rulesAutoMatchTitle = "優先度で自動一致"
+    rulesAutoMatchDesc = "URL・プラットフォーム・タイトル・再生時間から最優先ルールを自動選択"
+    rulesActiveBadge = "適用中"
+    rulesAutoDownloadBadge = "自動保存"
+    rulesEmptyHint = "ルールがありません。上から JSON ファイル読込または貼り付けで追加してください。"
+    rulesDeleteTitle = "ルールを削除"
+    rulesDeleteMessage = "ルール「%s」を削除しますか？"
+    vmRuleMatched = "ルール適用: %s"
+    vmRuleExactFormatMissing = "ルール「%s」に一致する画質がないため自動ダウンロードを中止しました"
+    autoCheckUpdateTitle = "アプリ更新を自動確認"
+    autoCheckUpdateDesc = "起動後にバックグラウンドで新バージョンを確認します"
+    autoDownloadUpdateTitle = "更新パッケージを自動ダウンロード"
+    autoDownloadUpdateDesc = "新バージョン検出時に APK を自動取得します（インストール前に確認します）"
+    checkUpdateNow = "今すぐ更新を確認"
+    downloadUpdateNow = "更新をダウンロード"
+    installUpdateNow = "今すぐインストール (v%s)"
+    updateChecking = "更新を確認中..."
+    updateUpToDate = "最新バージョンです"
+    updateAvailableStatus = "新バージョン v%s が利用可能です"
+    updateDownloadingStatus = "更新をダウンロード中 %d%%"
+    updateReadyStatus = "v%s の準備ができました"
+    updateReadyBody = "新バージョン v%s のダウンロードと検証が完了しました。タップしてインストールできます。"
+    updateDownloadFailed = "更新のダウンロードに失敗: %s"
+    updateCheckFailed = "更新の確認に失敗: %s"
+    updateInstallPermissionHint = "先に提供元不明アプリのインストールを許可してから、戻って再試行してください。"
+    updateBrowserFallback = "リリースページを開く"
+    autoUpdateEngineTitle = "エンジンを自動更新"
+    autoUpdateEngineDesc = "待機時に1日1回コア解析ライブラリを自動更新します"
+    engineUpdateLastResult = "前回確認: %s"
+    engineUpdateNever = "未確認"
+    engineAutoUpdatedMsg = "エンジンを自動更新しました: %s"
+    copySourceLink = "元リンクをコピー"
+    sourceLinkCopied = "元リンクをコピーしました"
 }
 fun resolveAppStrings(languagePreference: String): AppStrings {
     return when (languagePreference) {

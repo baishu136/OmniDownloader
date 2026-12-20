@@ -203,6 +203,10 @@ object YtDlpOptionsFactory {
             DownloadType.VIDEO_ONLY -> {
                 request.addOption("-f", videoOnlySelector(plan))
                 request.addOption("--postprocessor-args", "ffmpeg:-an")
+                val targetContainer = plan.container.lowercase()
+                if (targetContainer in setOf("mp4", "mkv", "webm")) {
+                    request.addOption("--remux-video", targetContainer)
+                }
             }
             DownloadType.AUDIO_ONLY -> {
                 request.addOption("-x")

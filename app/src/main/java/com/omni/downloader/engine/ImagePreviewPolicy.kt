@@ -23,6 +23,20 @@ internal object ImagePreviewPolicy {
                 if(small.scheme=="https" && small.host==uri.host && small.userInfo==null && small.port==-1 &&
                     original!=null && thumb!=null && original.groupValues.drop(1)==thumb.groupValues.drop(1))image.previewUrl else image.url
             }
+            (uri.host?.endsWith(".cdninstagram.com")==true || uri.host?.endsWith(".fbcdn.net")==true) && image.previewUrl.isNotBlank() -> {
+                val small=URI(image.previewUrl)
+                val sameFamily = (uri.host!!.endsWith(".cdninstagram.com") && small.host?.endsWith(".cdninstagram.com")==true) ||
+                    (uri.host!!.endsWith(".fbcdn.net") && small.host?.endsWith(".fbcdn.net")==true)
+                val origFile = path.substringAfterLast('/')
+                val smallFile = small.path.orEmpty().substringAfterLast('/')
+                if(small.scheme=="https" && sameFamily && small.userInfo==null && small.port==-1 && origFile.isNotBlank() && origFile==smallFile) {
+                    image.previewUrl
+                } else image.url
+            }
+            uri.host?.endsWith(".sinaimg.cn")==true && uri.rawQuery==null &&
+                Regex("^/(?:large|mw2000|mw1024|original|oslarge)/").containsMatchIn(path) -> {
+                "https://${uri.host}" + uri.rawPath.replaceFirst(Regex("^/(?:large|mw2000|mw1024|original|oslarge)/"), "/mw690/")
+            }
             uri.host=="i.pinimg.com" && path.startsWith("/originals/") && uri.rawQuery==null ->
                 "https://i.pinimg.com/564x/"+uri.rawPath.removePrefix("/originals/")
             (uri.host=="hdslb.com" || uri.host?.endsWith(".hdslb.com")==true) &&

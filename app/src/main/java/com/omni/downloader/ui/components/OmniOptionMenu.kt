@@ -44,11 +44,13 @@ import com.omni.downloader.ui.theme.LocalMenuContainerColor
 /** Cherry Mobile's Android ActionMenu geometry, implemented with Compose rather than an RN runtime. */
 internal object OptionMenuPlacement {
     data class Position(val offset: IntOffset, val above: Boolean)
-    fun position(anchor: IntRect, window: IntSize, panel: IntSize, margin: Int, gap: Int): Position {
+    fun position(anchor: IntRect, window: IntSize, panel: IntSize, margin: Int, gap: Int,
+                 alignStart: Boolean = false): Position {
         val below = window.height - margin - anchor.bottom - gap
         val above = anchor.top - margin - gap
         val opensAbove = below < panel.height && above > below
-        val left = (anchor.right - panel.width).coerceIn(margin, (window.width - margin - panel.width).coerceAtLeast(margin))
+        val preferredLeft = if (alignStart) anchor.left else anchor.right - panel.width
+        val left = preferredLeft.coerceIn(margin, (window.width - margin - panel.width).coerceAtLeast(margin))
         val preferredTop = if (opensAbove) anchor.top - panel.height - gap else anchor.bottom + gap
         val top = preferredTop.coerceIn(margin, (window.height - margin - panel.height).coerceAtLeast(margin))
         return Position(IntOffset(left, top), opensAbove)
@@ -61,7 +63,12 @@ private val LocalMenuInteraction = staticCompositionLocalOf<MenuInteraction> { e
 /** Opaque anchored panel: expand from 32dp, slide/fade the content, retain it until the exit finishes. */
 @Composable
 @OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
-fun OmniOptionMenu(expanded: Boolean, onDismissRequest: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
+fun OmniOptionMenu(
+    expanded: Boolean,
+    onDismissRequest: () -> Unit,
+    alignStart: Boolean = false,
+    content: @Composable ColumnScope.() -> Unit
+) {
     val progress = remember { Animatable(0f) }
     var visible by remember { mutableStateOf(false) }
     var closing by remember { mutableStateOf(false) }
@@ -104,12 +111,12 @@ fun OmniOptionMenu(expanded: Boolean, onDismissRequest: () -> Unit, content: @Co
     }
     if (expanded || visible) {
         var opensAbove by remember { mutableStateOf(false) }
-        val placement = remember(density) {
+        val placement = remember(density, alignStart) {
             object : PopupPositionProvider {
                 override fun calculatePosition(anchorBounds: IntRect, windowSize: IntSize,
                     layoutDirection: LayoutDirection, popupContentSize: IntSize): IntOffset {
                     val position = OptionMenuPlacement.position(anchorBounds, windowSize, popupContentSize,
-                        with(density) { 16.dp.roundToPx() }, with(density) { 8.dp.roundToPx() })
+                        with(density) { 16.dp.roundToPx() }, with(density) { 8.dp.roundToPx() }, alignStart)
                     if (opensAbove != position.above) opensAbove = position.above
                     return position.offset
                 }

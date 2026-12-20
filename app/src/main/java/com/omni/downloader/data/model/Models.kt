@@ -194,7 +194,9 @@ data class DownloadTask(
     val selectedHeight: Int = 0,
     val requireAudio: Boolean = false,
     val imagePlatform: String = "",
-    val selectedImageIds: List<String> = emptyList()
+    val selectedImageIds: List<String> = emptyList(),
+    // 命中下载规则时覆盖默认重复文件策略（rename / skip / overwrite；留空则沿用全局设置）
+    val duplicatePolicy: String = ""
 )
 
 @Serializable data class ImageResource(

@@ -5,21 +5,25 @@ import android.animation.AnimatorListenerAdapter
 import android.animation.ValueAnimator
 import android.view.View
 import android.view.animation.LinearInterpolator
+import android.view.animation.PathInterpolator
+import kotlin.math.pow
 
-internal const val SPLASH_HOLD_MS = 250L
-internal const val SPLASH_EXIT_MS = 240L
-internal const val SPLASH_CONTENT_SCALE = 0.95f
-internal const val SPLASH_ICON_END_SCALE = 0.85f
+internal const val SPLASH_HOLD_MS = 220L
+internal const val SPLASH_EXIT_MS = 300L
+internal const val SPLASH_CONTENT_SCALE = 0.94f
+internal const val SPLASH_ICON_END_SCALE = 0.88f
+private val SPLASH_DECEL = PathInterpolator(0.05f, 0.7f, 0.1f, 1.0f)
 
 /** Set the initial transforms beneath the opaque launch overlay, before rendering. */
 internal fun prepareSplashTransition(content: View, icon: View?) {
-    content.alpha = 1f
+    content.alpha = 0.72f
     // Keep the View's default center pivot so it follows later size changes.
     content.scaleX = SPLASH_CONTENT_SCALE
     content.scaleY = SPLASH_CONTENT_SCALE
     icon?.apply {
         scaleX = 1f
         scaleY = 1f
+        alpha = 1f
     }
 }
 
@@ -38,6 +42,7 @@ internal fun startSplashTransition(
         content.scaleY = 1f
         icon?.scaleX = 1f
         icon?.scaleY = 1f
+        icon?.alpha = 1f
         splash.alpha = 0f
         if (!removed) {
             removed = true
@@ -54,14 +59,16 @@ internal fun startSplashTransition(
         interpolator = LinearInterpolator()
         addUpdateListener {
             val progress = it.animatedValue as Float
-            val scaleProgress = progress * progress * (3f - 2f * progress)
-            val pageScale = SPLASH_CONTENT_SCALE + (1f - SPLASH_CONTENT_SCALE) * scaleProgress
-            val iconScale = 1f + (SPLASH_ICON_END_SCALE - 1f) * scaleProgress
+            val eased = SPLASH_DECEL.getInterpolation(progress)
+            val pageScale = SPLASH_CONTENT_SCALE + (1f - SPLASH_CONTENT_SCALE) * eased
+            val iconScale = 1f + (SPLASH_ICON_END_SCALE - 1f) * eased
             content.scaleX = pageScale
             content.scaleY = pageScale
+            content.alpha = (0.72f + 0.28f * (progress / 0.38f).coerceIn(0f, 1f))
             icon?.scaleX = iconScale
             icon?.scaleY = iconScale
-            splash.alpha = 1f - progress
+            icon?.alpha = (1f - progress * 1.4f).coerceIn(0f, 1f)
+            splash.alpha = 1f - progress.pow(1.15f)
         }
         addListener(object : AnimatorListenerAdapter() {
             override fun onAnimationCancel(animation: Animator) = finish()

@@ -5,7 +5,13 @@ import android.content.Intent
 import android.os.Environment
 import android.provider.DocumentsContract
 import android.widget.Toast
-import androidx.activity.compose.BackHandler
+import androidx.activity.BackEventCompat
+import androidx.activity.compose.PredictiveBackHandler
+import androidx.compose.animation.core.Animatable
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import kotlinx.coroutines.CancellationException
+import com.omni.downloader.ui.design.OmniMotion
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -28,6 +34,8 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.runtime.saveable.rememberSaveable
 import com.omni.downloader.ui.design.RetainedTabHost
 import com.omni.downloader.ui.design.LocalTabActive
+import com.omni.downloader.ui.design.TabTransitionStyle
+import com.omni.downloader.ui.design.rememberHierarchyTransitionState
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -61,6 +69,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -109,17 +118,61 @@ import java.io.File
 
 @Composable
 fun SettingsScreen(
-    viewModel: MainViewModel
+    viewModel: MainViewModel,
+    contentPadding: PaddingValues = PaddingValues(0.dp)
 ) {
     var selectedPage by rememberSaveable { mutableStateOf(SettingsPage.ROOT) }
     val tabActive = LocalTabActive.current
-    BackHandler(enabled = tabActive && selectedPage != SettingsPage.ROOT) { selectedPage = SettingsPage.ROOT }
+    val reducedMotion = OmniMotion.rememberReducedMotion()
+    val backProgress = remember { Animatable(0f) }
+    val backScope = rememberCoroutineScope()
+    var backReboundJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
+    var committedBackProgress by remember { mutableFloatStateOf(0f) }
+    var backActive by remember { mutableStateOf(false) }
+    var backEdgeSign by remember { mutableIntStateOf(1) }
+    PredictiveBackHandler(enabled = tabActive && selectedPage != SettingsPage.ROOT) { events ->
+        backReboundJob?.cancel()
+        backActive = true
+        try {
+            events.collect { event ->
+                backEdgeSign = if (event.swipeEdge == BackEventCompat.EDGE_RIGHT) -1 else 1
+                backProgress.snapTo(event.progress.coerceIn(0f, 1f))
+            }
+            committedBackProgress = backProgress.value.coerceIn(0f, 0.99f)
+            backActive = false
+            selectedPage = SettingsPage.ROOT
+            backProgress.snapTo(0f)
+        } catch (_: CancellationException) {
+            // 取消回调发生在已取消的流作用域内，须切到外部作用域执行临界阻尼回弹
+            backReboundJob = backScope.launch {
+                try {
+                    backProgress.animateTo(0f, OmniMotion.settledFloatSpring())
+                } finally {
+                    if (backProgress.value <= 0.005f) {
+                        backProgress.snapTo(0f)
+                        backActive = false
+                    }
+                }
+            }
+        }
+    }
     val context = LocalContext.current
     val strings = LocalAppStrings.current
     val statusColors = LocalStatusColors.current
     val appLanguage by viewModel.appLanguage.collectAsStateWithLifecycle()
     val themeMode by viewModel.themeMode.collectAsStateWithLifecycle()
+    val autoCheckAppUpdate by viewModel.autoCheckAppUpdate.collectAsStateWithLifecycle()
+    val autoDownloadAppUpdate by viewModel.autoDownloadAppUpdate.collectAsStateWithLifecycle()
+    val autoUpdateEngine by viewModel.autoUpdateEngine.collectAsStateWithLifecycle()
+    val appUpdateState by viewModel.appUpdateState.collectAsStateWithLifecycle()
+    val engineUpdateMeta by viewModel.engineUpdateMeta.collectAsStateWithLifecycle()
+    LaunchedEffect(selectedPage) {
+        if (selectedPage == SettingsPage.ENGINE) {
+            DownloadEngine.loadEngineUpdateMeta(context)
+        }
+    }
     val isUpdatingEngine by viewModel.isUpdatingEngine.collectAsStateWithLifecycle()
+    val isAnyEngineUpdateRunning = isUpdatingEngine || engineUpdateMeta.isAutoUpdating
     val savedProxyUrl by viewModel.proxyUrl.collectAsStateWithLifecycle()
     var proxyInput by remember(savedProxyUrl) { mutableStateOf(savedProxyUrl) }
     var proxyError by remember { mutableStateOf<String?>(null) }
@@ -145,13 +198,32 @@ fun SettingsScreen(
     var showBilibiliLoginSheet by remember { mutableStateOf(false) }
 
     val savedDownloadPath by viewModel.downloadPath.collectAsStateWithLifecycle()
+    val followDefaultDownloadDir by viewModel.followDefaultDownloadDir.collectAsStateWithLifecycle()
+    val videoPath by viewModel.videoDownloadPath.collectAsStateWithLifecycle()
+    val audioPath by viewModel.audioDownloadPath.collectAsStateWithLifecycle()
+    val defaultVideoContainer by viewModel.defaultVideoContainer.collectAsStateWithLifecycle()
+    val duplicatePolicy by viewModel.duplicatePolicy.collectAsStateWithLifecycle()
     val imageSettings = remember(context) { com.omni.downloader.data.repository.SettingsRepository.getInstance(context) }
     val imagePath by imageSettings.imageDownloadPath.collectAsStateWithLifecycle()
+    val videoDirectoryPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+        if (uri != null) try {
+            context.contentResolver.takePersistableUriPermission(uri,
+                android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION or android.content.Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+            viewModel.setVideoDownloadPath(uri.toString())
+        } catch (_: SecurityException) { Toast.makeText(context, strings.folderPermissionDenied, Toast.LENGTH_LONG).show() }
+    }
     val imageDirectoryPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
         if (uri != null) try {
             context.contentResolver.takePersistableUriPermission(uri,
                 android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION or android.content.Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
             imageSettings.setImageDownloadPath(uri.toString())
+        } catch (_: SecurityException) { Toast.makeText(context, strings.folderPermissionDenied, Toast.LENGTH_LONG).show() }
+    }
+    val audioDirectoryPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+        if (uri != null) try {
+            context.contentResolver.takePersistableUriPermission(uri,
+                android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION or android.content.Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+            viewModel.setAudioDownloadPath(uri.toString())
         } catch (_: SecurityException) { Toast.makeText(context, strings.folderPermissionDenied, Toast.LENGTH_LONG).show() }
     }
     var showPathDialog by remember { mutableStateOf(false) }
@@ -196,8 +268,10 @@ fun SettingsScreen(
     }
 
     var engineDiagnostics by remember { mutableStateOf<EngineDiagnostics?>(null) }
-    LaunchedEffect(tabActive, selectedPage) {
+    LaunchedEffect(tabActive, selectedPage, reducedMotion) {
         if (tabActive && selectedPage == SettingsPage.ENGINE) {
+            // 错峰加载：等二级页入场转场完成后再执行磁盘/引擎诊断探测，避免前 3–5 帧卡顿
+            delay(OmniMotion.resolveDuration(OmniMotion.HIERARCHY_ENTER_MS, reducedMotion).toLong())
             engineDiagnostics = withContext(Dispatchers.IO) {
                 EngineDiagnosticsProbe.probe(context)
             }
@@ -244,22 +318,40 @@ fun SettingsScreen(
     val pageListStates = List(SettingsPage.entries.size) {
         rememberSaveable(saver = LazyListState.Saver) { LazyListState() }
     }
+    val activePageListState = pageListStates[selectedPage.ordinal]
+    val showTopMask by remember(activePageListState) {
+        derivedStateOf { activePageListState.canScrollBackward }
+    }
 
-    Column(Modifier.fillMaxSize()) {
-        SettingsToolbar(selectedPage, actions = {
-            if (selectedPage == SettingsPage.ROOT) SettingDropdown(options = listOf("system" to strings.appearanceSystem,
-                "light" to strings.appearanceLight, "dark" to strings.appearanceDark), currentValue = themeMode,
-                fallbackLabel = strings.appearanceSystem, deferActionUntilClosed = false,
-                onSelect = viewModel::setThemeMode)
-        }) { selectedPage = SettingsPage.ROOT }
-        RetainedTabHost(selectedPage.ordinal, SettingsPage.entries.size, Modifier.weight(1f).fillMaxWidth()) { index ->
+    val topInset = contentPadding.calculateTopPadding()
+    val bottomInset = contentPadding.calculateBottomPadding()
+    val toolbarHeight = 64.dp + topInset
+    val settingsTransitionState = rememberHierarchyTransitionState(selectedPage.ordinal)
+    val backProgressState = backProgress.asState()
+    Box(Modifier.fillMaxSize()) {
+        RetainedTabHost(
+            selectedTab = selectedPage.ordinal,
+            tabCount = SettingsPage.entries.size,
+            modifier = Modifier.fillMaxSize(),
+            transitionStyle = TabTransitionStyle.PAGE_HIERARCHY,
+            orderOf = { idx -> if (SettingsPage.entries[idx] == SettingsPage.ROOT) 0 else 1 },
+            predictiveBackProgress = backProgressState,
+            predictiveBackHandoffProgress = committedBackProgress,
+            onPredictiveBackHandoffConsumed = { committedBackProgress = 0f },
+            predictiveBackActive = backActive,
+            predictiveBackTargetTab = SettingsPage.ROOT.ordinal,
+            predictiveBackEdgeSign = backEdgeSign,
+            hierarchyState = settingsTransitionState
+        ) { index ->
             val page = SettingsPage.entries[index]
-            if (page == SettingsPage.GIF) { GifSettingsPage(); return@RetainedTabHost }
+            if (page == SettingsPage.GIF) { GifSettingsPage(topPadding = toolbarHeight, bottomPadding = bottomInset, listState = pageListStates[index]); return@RetainedTabHost }
+            if (page == SettingsPage.APPEARANCE) { AppearanceSettingsPage(viewModel, topPadding = toolbarHeight, bottomPadding = bottomInset, listState = pageListStates[index]); return@RetainedTabHost }
+            if (page == SettingsPage.RULES) { DownloadRulesSettingsPage(topPadding = toolbarHeight, bottomPadding = bottomInset, listState = pageListStates[index]); return@RetainedTabHost }
             LazyColumn(
                 state = pageListStates[index],
                 modifier = Modifier.fillMaxSize().testTag("settings_page_" + page.name),
-                contentPadding = if (page == SettingsPage.ROOT) PaddingValues(bottom = 24.dp)
-                    else PaddingValues(start = 16.dp, end = 16.dp, bottom = 28.dp)
+                contentPadding = if (page == SettingsPage.ROOT) PaddingValues(top = toolbarHeight, bottom = 24.dp + bottomInset)
+                    else PaddingValues(start = 16.dp, end = 16.dp, top = toolbarHeight + 6.dp, bottom = 28.dp + bottomInset)
             ) {
                 if (page == SettingsPage.ROOT) {
                     item(key = "settings_language") {
@@ -269,11 +361,10 @@ fun SettingsScreen(
                                 fallbackLabel = strings.languageZhCn, onSelect = viewModel::setAppLanguage)
                         }
                     }
-                    items(SettingsPage.entries.filter { it != SettingsPage.ROOT && it != SettingsPage.APPEARANCE }, key = { it.name }, contentType = { "category" }) { category ->
+                    items(SettingsPage.entries.filter { it != SettingsPage.ROOT }, key = { it.name }, contentType = { "category" }) { category ->
                         SettingsCategoryRow(category) { selectedPage = category }
                     }
                 }
-                if (page == SettingsPage.GIF) { item { GifSettingsPage() } }
 
                 if (page == SettingsPage.ENGINE) {
                     // ==================== 下载引擎 ====================
@@ -319,17 +410,57 @@ fun SettingsScreen(
                                 )
                             }
 
+                            Spacer(modifier = Modifier.height(10.dp))
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = strings.autoUpdateEngineTitle,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = FontWeight.Medium
+                                    )
+                                    Text(
+                                        text = strings.autoUpdateEngineDesc,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                androidx.compose.material3.Switch(
+                                    checked = autoUpdateEngine,
+                                    onCheckedChange = viewModel::setAutoUpdateEngine,
+                                    modifier = Modifier.testTag("settings_auto_update_engine")
+                                )
+                            }
+                            val lastEngineText = remember(engineUpdateMeta.lastCheckedAt, engineUpdateMeta.lastStatus, strings) {
+                                if (engineUpdateMeta.lastCheckedAt <= 0L) strings.engineUpdateNever
+                                else {
+                                    val fmt = java.text.SimpleDateFormat("yyyy-MM-dd HH:mm", java.util.Locale.getDefault())
+                                    val time = fmt.format(java.util.Date(engineUpdateMeta.lastCheckedAt))
+                                    if (engineUpdateMeta.lastStatus.isNotBlank()) "$time · ${engineUpdateMeta.lastStatus}" else time
+                                }
+                            }
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Text(
+                                text = strings.engineUpdateLastResult.format(lastEngineText),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+
                             Spacer(modifier = Modifier.height(12.dp))
                             Button(shape = MaterialTheme.shapes.medium,
                                 onClick = { viewModel.updateEngine(context) },
-                                enabled = !isUpdatingEngine,
+                                enabled = !isAnyEngineUpdateRunning,
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .height(44.dp),
 
                                 contentPadding = PaddingValues(horizontal = 12.dp)
                             ) {
-                                if (isUpdatingEngine) {
+                                if (isAnyEngineUpdateRunning) {
                                     TabProgressIndicator(
                                         modifier = Modifier.size(16.dp),
                                         strokeWidth = 2.dp,
@@ -633,6 +764,10 @@ fun SettingsScreen(
                         com.omni.downloader.ui.components.GoogleAccountsCard(selectedSessionPlatform,onLegacy={manageGooglePlatform=selectedSessionPlatform})
                     }
 
+                    item(key = "settings_custom_cookies") {
+                        com.omni.downloader.ui.components.CustomCookieSection()
+                    }
+
                     // ==================== B站账号 ====================
                     item(key = "settings_bilibili_header") {
                         OmniSectionHeader(title = strings.bilibiliCookieSection)
@@ -808,13 +943,83 @@ fun SettingsScreen(
                         }
                     }
 
-                    item(key = "settings_image_path") {
+                    item(key = "settings_video_container") {
+                        OmniCard(modifier = Modifier.testTag("settings_video_container")) {
+                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                Column(Modifier.weight(1f)) {
+                                    Text(strings.videoContainerLabel, style = MaterialTheme.typography.titleMedium)
+                                    Text(strings.videoContainerDesc, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                                SettingDropdown(
+                                    options = listOf(
+                                        "mp4" to "MP4",
+                                        "mkv" to "MKV",
+                                        "webm" to "WebM",
+                                        "auto" to strings.videoContainerAuto
+                                    ),
+                                    currentValue = defaultVideoContainer,
+                                    fallbackLabel = "MP4",
+                                    onSelect = viewModel::setDefaultVideoContainer
+                                )
+                            }
+                        }
+                    }
+
+                    item(key = "settings_duplicate_policy") {
+                        OmniCard(modifier = Modifier.testTag("settings_duplicate_policy")) {
+                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                Column(Modifier.weight(1f)) {
+                                    Text(strings.duplicatePolicyTitle, style = MaterialTheme.typography.titleMedium)
+                                    Text(strings.duplicatePolicyDesc, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                                SettingDropdown(
+                                    options = listOf(
+                                        "rename" to strings.duplicatePolicyRename,
+                                        "skip" to strings.duplicatePolicySkip,
+                                        "overwrite" to strings.duplicatePolicyOverwrite
+                                    ),
+                                    currentValue = duplicatePolicy,
+                                    fallbackLabel = strings.duplicatePolicyRename,
+                                    onSelect = viewModel::setDuplicatePolicy
+                                )
+                            }
+                        }
+                    }
+
+                    item(key = "settings_category_paths") {
                         OmniCard(modifier = Modifier.testTag("settings_image_path")) {
-                            Text(strings.imageDownloadPath, style = MaterialTheme.typography.titleMedium)
-                            Text(imagePath.ifBlank { strings.followDefaultDownloadPath }, style = MaterialTheme.typography.bodySmall)
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                OutlinedButton(shape = MaterialTheme.shapes.medium, onClick = { imageSettings.setImageDownloadPath("") }, enabled = imagePath.isNotBlank()) { Text(strings.followDefaultPathAction) }
-                                Button(shape = MaterialTheme.shapes.medium, onClick = { imageDirectoryPicker.launch(null) }) { Text(strings.chooseImageFolder) }
+                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                Column(Modifier.weight(1f)) {
+                                    Text(strings.categoryDirsTitle, style = MaterialTheme.typography.titleMedium)
+                                    Text(strings.categoryDirsDesc, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                                androidx.compose.material3.Switch(
+                                    checked = followDefaultDownloadDir,
+                                    onCheckedChange = viewModel::setFollowDefaultDownloadDir
+                                )
+                            }
+                            if (!followDefaultDownloadDir) {
+                                Spacer(Modifier.height(10.dp))
+                                Text(strings.videoDownloadPath, style = MaterialTheme.typography.labelLarge)
+                                Text(videoPath.ifBlank { strings.videoDefaultSystemDir }, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    OutlinedButton(shape = MaterialTheme.shapes.medium, onClick = { viewModel.setVideoDownloadPath("") }, enabled = videoPath.isNotBlank()) { Text(strings.followDefaultPathAction) }
+                                    Button(shape = MaterialTheme.shapes.medium, onClick = { videoDirectoryPicker.launch(null) }) { Text(strings.chooseFolder) }
+                                }
+                                Spacer(Modifier.height(8.dp))
+                                Text(strings.imageDownloadPath, style = MaterialTheme.typography.labelLarge)
+                                Text(imagePath.ifBlank { strings.imageDefaultSystemDir }, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    OutlinedButton(shape = MaterialTheme.shapes.medium, onClick = { imageSettings.setImageDownloadPath("") }, enabled = imagePath.isNotBlank()) { Text(strings.followDefaultPathAction) }
+                                    Button(shape = MaterialTheme.shapes.medium, onClick = { imageDirectoryPicker.launch(null) }) { Text(strings.chooseImageFolder) }
+                                }
+                                Spacer(Modifier.height(8.dp))
+                                Text(strings.audioDownloadPath, style = MaterialTheme.typography.labelLarge)
+                                Text(audioPath.ifBlank { strings.audioDefaultSystemDir }, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    OutlinedButton(shape = MaterialTheme.shapes.medium, onClick = { viewModel.setAudioDownloadPath("") }, enabled = audioPath.isNotBlank()) { Text(strings.followDefaultPathAction) }
+                                    Button(shape = MaterialTheme.shapes.medium, onClick = { audioDirectoryPicker.launch(null) }) { Text(strings.chooseFolder) }
+                                }
                             }
                         }
                     }
@@ -884,6 +1089,127 @@ fun SettingsScreen(
                                 modifier = Modifier.padding(horizontal = 12.dp))
                         }
                     }
+                    item(key = "settings_app_update") {
+                        Spacer(Modifier.height(14.dp))
+                        OmniCard {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = strings.autoCheckUpdateTitle,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = FontWeight.Medium
+                                    )
+                                    Text(
+                                        text = strings.autoCheckUpdateDesc,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                androidx.compose.material3.Switch(
+                                    checked = autoCheckAppUpdate,
+                                    onCheckedChange = viewModel::setAutoCheckAppUpdate,
+                                    modifier = Modifier.testTag("settings_auto_check_update")
+                                )
+                            }
+                            Spacer(Modifier.height(8.dp))
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = strings.autoDownloadUpdateTitle,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = FontWeight.Medium
+                                    )
+                                    Text(
+                                        text = strings.autoDownloadUpdateDesc,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                androidx.compose.material3.Switch(
+                                    checked = autoDownloadAppUpdate,
+                                    enabled = autoCheckAppUpdate,
+                                    onCheckedChange = viewModel::setAutoDownloadAppUpdate,
+                                    modifier = Modifier.testTag("settings_auto_download_update")
+                                )
+                            }
+
+                            val updateStatusText = when (val st = appUpdateState) {
+                                is com.omni.downloader.engine.AppUpdateState.Checking -> strings.updateChecking
+                                is com.omni.downloader.engine.AppUpdateState.UpToDate -> strings.updateUpToDate
+                                is com.omni.downloader.engine.AppUpdateState.Available -> strings.updateAvailableStatus.format(st.update.version)
+                                is com.omni.downloader.engine.AppUpdateState.Downloading -> strings.updateDownloadingStatus.format((st.progress * 100f).toInt().coerceIn(0, 100))
+                                is com.omni.downloader.engine.AppUpdateState.ReadyToInstall -> strings.updateReadyStatus.format(st.update.version)
+                                is com.omni.downloader.engine.AppUpdateState.Failed -> if (st.update != null) strings.updateDownloadFailed.format(st.message) else strings.updateCheckFailed.format(st.message)
+                                com.omni.downloader.engine.AppUpdateState.Idle -> ""
+                            }
+                            if (updateStatusText.isNotEmpty()) {
+                                Spacer(Modifier.height(10.dp))
+                                Text(
+                                    text = updateStatusText,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = if (appUpdateState is com.omni.downloader.engine.AppUpdateState.Failed) statusColors.error
+                                        else MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            if (appUpdateState is com.omni.downloader.engine.AppUpdateState.Downloading) {
+                                val prog = (appUpdateState as com.omni.downloader.engine.AppUpdateState.Downloading).progress
+                                Spacer(Modifier.height(6.dp))
+                                androidx.compose.material3.LinearProgressIndicator(
+                                    progress = { prog.coerceIn(0f, 1f) },
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                            }
+                            Spacer(Modifier.height(12.dp))
+                            when (val st = appUpdateState) {
+                                is com.omni.downloader.engine.AppUpdateState.ReadyToInstall -> {
+                                    Button(
+                                        shape = MaterialTheme.shapes.medium,
+                                        onClick = { viewModel.installAppUpdate(context, st.apkFile) },
+                                        modifier = Modifier.fillMaxWidth().testTag("settings_install_update")
+                                    ) { Text(strings.installUpdateNow.format(st.update.version)) }
+                                }
+                                is com.omni.downloader.engine.AppUpdateState.Available -> {
+                                    if (st.update.downloadUrl.isNotBlank()) {
+                                        Button(
+                                            shape = MaterialTheme.shapes.medium,
+                                            onClick = { viewModel.downloadAppUpdate(st.update) },
+                                            modifier = Modifier.fillMaxWidth().testTag("settings_download_update")
+                                        ) { Text(strings.downloadUpdateNow) }
+                                    } else {
+                                        Button(
+                                            shape = MaterialTheme.shapes.medium,
+                                            onClick = {
+                                                runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(st.update.releaseUrl))) }
+                                            },
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) { Text(strings.updateBrowserFallback) }
+                                    }
+                                }
+                                is com.omni.downloader.engine.AppUpdateState.Downloading,
+                                is com.omni.downloader.engine.AppUpdateState.Checking -> {
+                                    Button(
+                                        shape = MaterialTheme.shapes.medium,
+                                        enabled = false,
+                                        onClick = {},
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) { Text(if (st is com.omni.downloader.engine.AppUpdateState.Checking) strings.updateChecking else strings.updateDownloadingStatus.format(((st as com.omni.downloader.engine.AppUpdateState.Downloading).progress * 100f).toInt())) }
+                                }
+                                else -> {
+                                    Button(
+                                        shape = MaterialTheme.shapes.medium,
+                                        onClick = { viewModel.checkAppUpdate(force = true) },
+                                        modifier = Modifier.fillMaxWidth().testTag("settings_check_update")
+                                    ) { Text(strings.checkUpdateNow) }
+                                }
+                            }
+                        }
+                    }
                     item(key = "settings_github") {
                         OutlinedButton(shape = MaterialTheme.shapes.medium,
                             onClick = {
@@ -908,6 +1234,29 @@ fun SettingsScreen(
                 }
             }
         }
+        SettingsToolbar(
+            page = selectedPage,
+            topInset = topInset,
+            showTopMask = showTopMask,
+            transitionState = settingsTransitionState,
+            predictiveBackProgress = backProgressState,
+            predictiveBackHandoffProgress = committedBackProgress,
+            predictiveBackActive = backActive,
+            predictiveBackEdgeSign = backEdgeSign,
+            actions = {
+                SettingDropdown(
+                    options = listOf(
+                        "system" to strings.appearanceSystem,
+                        "light" to strings.appearanceLight,
+                        "dark" to strings.appearanceDark
+                    ),
+                    currentValue = themeMode,
+                    fallbackLabel = strings.appearanceSystem,
+                    deferActionUntilClosed = false,
+                    onSelect = viewModel::setThemeMode
+                )
+            }
+        ) { selectedPage = SettingsPage.ROOT }
     }
 
     if (tabActive && showPathDialog) {

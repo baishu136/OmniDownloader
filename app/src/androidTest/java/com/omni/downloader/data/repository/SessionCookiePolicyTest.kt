@@ -68,4 +68,33 @@ class SessionCookiePolicyTest {
             root.deleteRecursively()
         }
     }
+
+    @Test fun restoreBrowserCookiesSkipsTransientCloudflareToken() = runBlocking {
+        if (!androidx.webkit.WebViewFeature.isFeatureSupported(androidx.webkit.WebViewFeature.MULTI_PROFILE)) return@runBlocking
+        GoogleAccountsTest.Fixture().use { fixture ->
+            val profileName = "cf-bm-filter-${UUID.randomUUID()}"
+            val inst = InstrumentationRegistry.getInstrumentation()
+            lateinit var store: androidx.webkit.ProfileStore
+            lateinit var manager: android.webkit.CookieManager
+            inst.runOnMainSync {
+                store = androidx.webkit.ProfileStore.getInstance()
+                manager = store.getOrCreateProfile(profileName).cookieManager
+            }
+            try {
+                fixture.sessions.importCookieHeader(SessionPlatforms.X, "__cf_bm=stale-token; guest_id=fixture-guest").getOrThrow()
+                var restored = false
+                inst.runOnMainSync {
+                    fixture.sessions.restoreBrowserCookies(SessionPlatforms.X, manager) { restored = true }
+                }
+                val deadline = System.currentTimeMillis() + 5000
+                while (!restored && System.currentTimeMillis() < deadline) Thread.sleep(20)
+                assertTrue(restored)
+                val cookies = manager.getCookie("https://x.com/").orEmpty()
+                assertTrue(cookies.contains("guest_id=fixture-guest"))
+                assertFalse(cookies.contains("__cf_bm="))
+            } finally {
+                inst.runOnMainSync { runCatching { store.deleteProfile(profileName) } }
+            }
+        }
+    }
 }

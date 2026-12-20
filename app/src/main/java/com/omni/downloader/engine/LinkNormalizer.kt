@@ -36,6 +36,7 @@ object LinkNormalizer {
     const val PLATFORM_PIXIV = "Pixiv"
     const val PLATFORM_HEYBOX = "小黑盒"
     const val PLATFORM_WEIBO = "微博"
+    const val PLATFORM_REDDIT = "Reddit"
     const val PLATFORM_GENERIC = "网络视频"
 
     private const val MAX_REDIRECT_HOPS = 5
@@ -125,6 +126,7 @@ object LinkNormalizer {
             hostMatches(host, "pinterest.com") || host == "pin.it" -> PLATFORM_PINTEREST
             hostMatches(host, "pixiv.net") -> PLATFORM_PIXIV
             hostMatches(host, "weibo.com") || hostMatches(host, "weibo.cn") -> PLATFORM_WEIBO
+            hostMatches(host, "reddit.com") || host == "redd.it" || host == "i.redd.it" -> PLATFORM_REDDIT
             hostMatches(host, "xiaoheihe.cn") || hostMatches(host, "heybox.cn") -> PLATFORM_HEYBOX
             else -> PLATFORM_GENERIC
         }
@@ -138,7 +140,7 @@ object LinkNormalizer {
             hostMatches(host, "v.kuaishou.com") -> true
             hostMatches(host, "xhslink.com") || hostMatches(host, "xhslink.cn") -> true
             hostMatches(host, "vm.tiktok.com") || hostMatches(host, "vt.tiktok.com") -> true
-            host == "pin.it" || host == "fb.watch" || host == "fb.me" || host == "t.co" || host == "t.cn" -> true
+            host == "pin.it" || host == "fb.watch" || host == "fb.me" || host == "t.co" || host == "t.cn" || host == "redd.it" -> true
             else -> false
         }
     }
@@ -199,6 +201,8 @@ object LinkNormalizer {
             PLATFORM_PINTEREST -> Regex("/pin/(?:[^/]+--)?(\\d+)").find(path)?.groupValues?.get(1)
             PLATFORM_PIXIV -> Regex("/artworks/(\\d+)").find(path)?.groupValues?.get(1)
             PLATFORM_WEIBO -> weiboContentId(uri)
+            PLATFORM_REDDIT -> Regex("/(?:comments|gallery)/([A-Za-z0-9]+)").find(path)?.groupValues?.get(1)
+                ?: if (uri.host.equals("i.redd.it", true)) path.trimStart('/').substringBefore('.').takeIf { it.isNotBlank() } else null
             PLATFORM_HEYBOX -> Regex("/(?:a|app/bbs/link)/([0-9a-zA-Z]+)").find(path)?.groupValues?.get(1)
                 ?: query["link_id"]
             else -> null
@@ -388,7 +392,7 @@ object LinkNormalizer {
             // 小红书必须完整保留，xsec_token / xsec_source 失效会导致内容页直接跳登录
             PLATFORM_XHS -> null
             PLATFORM_BILIBILI -> setOf("p", "page", "sid", "season_id", "bvid", "aid")
-            PLATFORM_YOUTUBE -> setOf("v", "list", "index", "t", "start")
+            PLATFORM_YOUTUBE -> setOf("v", "list", "index", "t", "start", "lb")
             PLATFORM_DOUYIN -> setOf("modal_id", "mix_id", "item_ids", "aweme_id", "video_id", "collection_id", "region")
             PLATFORM_KUAISHOU -> setOf("photoid", "fid", "sharetoken")
             PLATFORM_X, PLATFORM_TIKTOK, PLATFORM_INSTAGRAM,

@@ -227,7 +227,8 @@ class BatchDownloads(context: Context, private val scope: CoroutineScope,
         val prepared = preparation.await(item.url)
         val row = drafts?.draft?.value?.batchTasks?.get(item.url)?.let { item.copy(id = it.rowId) } ?: item
         val tasks = when (val result = prepared.value) {
-            is Resolved.Video -> BatchTaskFactory.videos(row, result.metadata, options)
+            is Resolved.Video -> BatchTaskFactory.videos(row, result.metadata, options,
+                com.omni.downloader.data.repository.SettingsRepository.getInstance(context).defaultVideoContainer.value)
             is Resolved.Images -> result.post.let { post ->
                 if(post.route=="pixiv_artist") return@let PixivArtistInput.tasks(post,post.resources.map { it.id }.toSet(),true,prefix="batch-${row.id}")
                 val posts = if (post.route == "x_profile") XProfileInput.posts(post) else listOf(post)

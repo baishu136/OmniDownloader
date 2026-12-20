@@ -290,7 +290,7 @@ internal class ImageRequestCache(private val context: android.content.Context, p
             .crossfade(false).addHeader("Referer",referer)
             .apply{
                 cookie?.let{addHeader("Cookie",it)}
-                if(thumbnail){size(640,640);scale(Scale.FIT);precision(Precision.INEXACT);decoderFactory(decoder)}
+                if(thumbnail){size(480,480);scale(Scale.FIT);precision(Precision.INEXACT);allowRgb565(true);decoderFactory(decoder)}
                 else{allowRgb565(false);placeholderMemoryCacheKey(build(image,true).memoryCacheKey)}
             }.build().also{cache.put(key,it)}
     }

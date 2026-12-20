@@ -12,18 +12,39 @@ import android.animation.Animator
 import android.animation.ValueAnimator
 import android.util.Log
 import android.view.View
+import android.view.WindowManager
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import com.omni.downloader.R
 import com.omni.downloader.OmniApp
 import com.omni.downloader.ui.theme.LaunchTheme
+import androidx.activity.BackEventCompat
 import androidx.activity.ComponentActivity
-import androidx.activity.compose.BackHandler
+import androidx.activity.compose.PredictiveBackHandler
 import androidx.activity.compose.setContent
+import androidx.compose.animation.core.Animatable
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.ui.graphics.graphicsLayer
+import com.omni.downloader.ui.design.OmniMotion
+import com.omni.downloader.ui.design.performLightTabHaptic
+import kotlinx.coroutines.CancellationException
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.calculateEndPadding
+import androidx.compose.foundation.layout.calculateStartPadding
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Settings
@@ -241,8 +262,17 @@ class MainActivity : ComponentActivity() {
             }
         }
 
-        // 内容延伸到系统栏之下，配合 Scaffold 的 Insets 消费实现沉浸式布局
+        // 内容延伸到系统状态栏、底部导航栏与刘海/挖孔区域之下（保持系统栏可见，非全屏）
         WindowCompat.setDecorFitsSystemWindows(window, false)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            window.attributes = window.attributes.apply {
+                layoutInDisplayCutoutMode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+                } else {
+                    WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+                }
+            }
+        }
 
         checkAndRequestPermissions()
         handleIntent(intent)
@@ -250,6 +280,9 @@ class MainActivity : ComponentActivity() {
         setContent {
             val currentLanguage by viewModel.appLanguage.collectAsStateWithLifecycle()
             val themeMode by viewModel.themeMode.collectAsStateWithLifecycle()
+            val accentColor by viewModel.accentColor.collectAsStateWithLifecycle()
+            val amoledEnabled by viewModel.amoledEnabled.collectAsStateWithLifecycle()
+            val dynamicColorEnabled by viewModel.dynamicColorEnabled.collectAsStateWithLifecycle()
             LaunchedEffect(themeMode) {
                 pendingLaunchTheme = themeMode
                 schedulePostExitWork()
@@ -264,7 +297,12 @@ class MainActivity : ComponentActivity() {
             LaunchedEffect(appStrings) { viewModel.updateStrings(appStrings) }
 
             CompositionLocalProvider(LocalAppStrings provides appStrings) {
-                OmniDownloaderTheme(darkTheme = darkTheme) {
+                OmniDownloaderTheme(
+                    darkTheme = darkTheme,
+                    amoled = amoledEnabled,
+                    dynamicColor = dynamicColorEnabled,
+                    accentColor = accentColor
+                ) {
                     val snackbarHostState = remember { SnackbarHostState() }
                     AndroidUpdateNotice(appStrings)
                     val message by viewModel.message.collectAsStateWithLifecycle()
@@ -283,7 +321,26 @@ class MainActivity : ComponentActivity() {
                             }
                         }
                     }
-                    BackHandler(enabled = currentTab != 0) { currentTab = 0 }
+                    val reducedMotion = OmniMotion.rememberReducedMotion()
+                    val tabBackDrag = remember { Animatable(0f) }
+                    val tabBackScope = rememberCoroutineScope()
+                    var tabBackReboundJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
+                    var tabBackEdgeSign by remember { mutableIntStateOf(1) }
+                    PredictiveBackHandler(enabled = currentTab != 0) { events ->
+                        tabBackReboundJob?.cancel()
+                        try {
+                            events.collect { event ->
+                                tabBackEdgeSign = if (event.swipeEdge == BackEventCompat.EDGE_RIGHT) -1 else 1
+                                tabBackDrag.snapTo(event.progress.coerceIn(0f, 1f))
+                            }
+                            currentTab = 0
+                            tabBackDrag.snapTo(0f)
+                        } catch (_: CancellationException) {
+                            tabBackReboundJob = tabBackScope.launch {
+                                tabBackDrag.animateTo(0f, OmniMotion.settledFloatSpring())
+                            }
+                        }
+                    }
                     val protection by com.omni.downloader.engine.RequestProtectionNotices.warnings.collectAsStateWithLifecycle()
                     val noticeScope=rememberCoroutineScope()
                     protection.firstOrNull()?.let{warning->
@@ -303,11 +360,16 @@ class MainActivity : ComponentActivity() {
                         }
                     }
 
+                    val layoutDirection = LocalLayoutDirection.current
+                    val safeTopAndSide = WindowInsets.safeDrawing
+                        .only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal)
+                        .asPaddingValues()
                     Scaffold(
                         modifier = Modifier
                             .fillMaxSize()
                             .imePadding(),
                         containerColor = MaterialTheme.colorScheme.background,
+                        contentWindowInsets = WindowInsets(0, 0, 0, 0),
                         snackbarHost = {
                             SnackbarHost(
                                 hostState = snackbarHostState,
@@ -322,11 +384,37 @@ class MainActivity : ComponentActivity() {
                             )
                         }
                     ) { innerPadding ->
+                        val edgePadding = PaddingValues(
+                            start = safeTopAndSide.calculateStartPadding(layoutDirection),
+                            top = safeTopAndSide.calculateTopPadding(),
+                            end = safeTopAndSide.calculateEndPadding(layoutDirection),
+                            bottom = innerPadding.calculateBottomPadding()
+                        )
                         MainTabContent(
                             currentTab = currentTab,
                             onSelectTab = { currentTab = it },
                             viewModel = viewModel,
-                            modifier = Modifier.padding(innerPadding)
+                            contentPadding = edgePadding,
+                            modifier = Modifier.graphicsLayer {
+                                val p = tabBackDrag.value.coerceIn(0f, 1f)
+                                if (p <= 0f) {
+                                    scaleX = 1f
+                                    scaleY = 1f
+                                    translationX = 0f
+                                    alpha = 1f
+                                } else if (reducedMotion) {
+                                    scaleX = 1f
+                                    scaleY = 1f
+                                    translationX = 0f
+                                    alpha = 1f - 0.25f * p
+                                } else {
+                                    val s = 1f - 0.04f * p
+                                    scaleX = s
+                                    scaleY = s
+                                    translationX = tabBackEdgeSign * 28.dp.toPx() * p
+                                    alpha = 1f - 0.12f * p
+                                }
+                            }
                         )
                     }
                 }
@@ -336,44 +424,87 @@ class MainActivity : ComponentActivity() {
 
     @Composable
     private fun AndroidUpdateNotice(strings: AppStrings) {
-        var updateVersion by rememberSaveable { mutableStateOf<String?>(null) }
-        var updateUrl by rememberSaveable { mutableStateOf<String?>(null) }
+        val updateState by AndroidAppUpdates.state.collectAsStateWithLifecycle()
+        val autoCheckEnabled by viewModel.autoCheckAppUpdate.collectAsStateWithLifecycle()
+        val autoDownloadEnabled by viewModel.autoDownloadAppUpdate.collectAsStateWithLifecycle()
+        var dismissedVersion by rememberSaveable { mutableStateOf<String?>(null) }
         var browserUnavailable by rememberSaveable { mutableStateOf(false) }
 
-        LaunchedEffect(Unit) {
-            if (updateVersion != null) return@LaunchedEffect
+        LaunchedEffect(autoCheckEnabled) {
+            if (!autoCheckEnabled) return@LaunchedEffect
+            kotlinx.coroutines.delay(2500)
             try {
-                AndroidAppUpdates.checkAutomatically(applicationContext)?.let {
-                    updateVersion = it.version
-                    updateUrl = it.releaseUrl
-                }
+                AndroidAppUpdates.checkAndMaybeDownload(
+                    context = applicationContext,
+                    force = false,
+                    autoDownload = autoDownloadEnabled
+                )
             } catch (_: java.io.IOException) {
-                // Offline launches stay quiet and can check again on the next launch.
+                // 离线启动保持安静，下次启动再检测
             } catch (_: org.json.JSONException) {
-                // A malformed release response is not a verified update.
+                // 无效发布响应不提示更新
             }
         }
 
-        val version = updateVersion ?: return
-        val url = updateUrl ?: return
+        val readyState = updateState as? com.omni.downloader.engine.AppUpdateState.ReadyToInstall
+        val availableState = updateState as? com.omni.downloader.engine.AppUpdateState.Available
+        val targetUpdate = readyState?.update ?: availableState?.update ?: return
+        if (dismissedVersion == targetUpdate.version) return
+
         val dismiss = {
-            updateVersion = null
-            updateUrl = null
+            dismissedVersion = targetUpdate.version
             browserUnavailable = false
         }
         AlertDialog(
             onDismissRequest = dismiss,
-            title = { Text(strings.androidUpdateTitle.format(version)) },
-            text = { Text(if (browserUnavailable) strings.browserUnavailable else strings.androidUpdateBody) },
+            title = { Text(strings.androidUpdateTitle.format(targetUpdate.version)) },
+            text = {
+                Text(
+                    when {
+                        browserUnavailable -> strings.browserUnavailable
+                        readyState != null -> strings.updateReadyBody.format(targetUpdate.version)
+                        else -> strings.androidUpdateBody
+                    }
+                )
+            },
             confirmButton = {
                 TextButton(onClick = {
-                    try {
-                        startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
-                        dismiss()
-                    } catch (_: ActivityNotFoundException) {
-                        browserUnavailable = true
+                    when {
+                        readyState != null -> {
+                            val result = viewModel.installAppUpdate(this@MainActivity, readyState.apkFile)
+                            if (result == com.omni.downloader.engine.InstallLaunchResult.LAUNCHED) {
+                                dismiss()
+                            } else if (result == com.omni.downloader.engine.InstallLaunchResult.FAILED) {
+                                try {
+                                    startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(targetUpdate.releaseUrl)))
+                                    dismiss()
+                                } catch (_: ActivityNotFoundException) {
+                                    browserUnavailable = true
+                                }
+                            }
+                        }
+                        targetUpdate.downloadUrl.isNotBlank() -> {
+                            viewModel.downloadAppUpdate(targetUpdate)
+                            dismiss()
+                        }
+                        else -> {
+                            try {
+                                startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(targetUpdate.releaseUrl)))
+                                dismiss()
+                            } catch (_: ActivityNotFoundException) {
+                                browserUnavailable = true
+                            }
+                        }
                     }
-                }) { Text(strings.androidUpdateRelease) }
+                }) {
+                    Text(
+                        when {
+                            readyState != null -> strings.installUpdateNow.format(targetUpdate.version)
+                            targetUpdate.downloadUrl.isNotBlank() -> strings.downloadUpdateNow
+                            else -> strings.androidUpdateRelease
+                        }
+                    )
+                }
             },
             dismissButton = { TextButton(onClick = dismiss) { Text(strings.close) } },
         )
@@ -398,10 +529,24 @@ class MainActivity : ComponentActivity() {
             )
         }
 
-        NavigationBar(
-            containerColor = MaterialTheme.colorScheme.surface,
-            tonalElevation = 0.dp
+        val surface = MaterialTheme.colorScheme.surface
+        val hairline = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(surface)
         ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(0.5.dp)
+                    .background(hairline)
+            )
+            val view = androidx.compose.ui.platform.LocalView.current
+            NavigationBar(
+                containerColor = surface,
+                tonalElevation = 0.dp
+            ) {
             navItems.forEach { item ->
                 val selected = currentTab == item.index
                 NavigationBarItem(
@@ -409,6 +554,7 @@ class MainActivity : ComponentActivity() {
                     selected = selected,
                     onClick = {
                         if (currentTab != item.index) {
+                            view.performLightTabHaptic()
                             onTabSelected(item.index)
                         }
                     },
@@ -428,6 +574,7 @@ class MainActivity : ComponentActivity() {
                 )
             }
         }
+        }
     }
 
     @Composable
@@ -435,16 +582,22 @@ class MainActivity : ComponentActivity() {
         currentTab: Int,
         onSelectTab: (Int) -> Unit,
         viewModel: MainViewModel,
+        contentPadding: PaddingValues = PaddingValues(0.dp),
         modifier: Modifier = Modifier
     ) {
         val onNavTasks = remember(onSelectTab) { { onSelectTab(1) } }
         val onNavSettings = remember(onSelectTab) { { onSelectTab(2) } }
-        RetainedTabHost(if (currentTab in 0..3) currentTab else 0, 4, modifier.fillMaxSize()) { tab ->
+        RetainedTabHost(
+            selectedTab = if (currentTab in 0..3) currentTab else 0,
+            tabCount = 4,
+            modifier = modifier.fillMaxSize(),
+            orderOf = { tab -> when (tab) { 0 -> 0; 3 -> 1; 1 -> 2; 2 -> 3; else -> tab } }
+        ) { tab ->
             when (tab) {
-                0 -> HomeScreen(viewModel, onNavTasks, onNavSettings, isActive = LocalTabActive.current)
-                1 -> TasksScreen(viewModel)
-                2 -> SettingsScreen(viewModel)
-                3 -> com.omni.downloader.ui.screens.BatchDownloadScreen(viewModel, onNavTasks, onSingle = { onSelectTab(0) })
+                0 -> HomeScreen(viewModel, onNavTasks, onNavSettings, isActive = LocalTabActive.current, contentPadding = contentPadding)
+                1 -> TasksScreen(viewModel, contentPadding = contentPadding)
+                2 -> SettingsScreen(viewModel, contentPadding = contentPadding)
+                3 -> com.omni.downloader.ui.screens.BatchDownloadScreen(viewModel, onNavTasks, onSingle = { onSelectTab(0) }, contentPadding = contentPadding)
             }
         }
     }
