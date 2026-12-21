@@ -56,6 +56,7 @@ struct TasksView: View {
                     }
                 }
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
             .background(OmniPalette.background.ignoresSafeArea())
             .navigationTitle(L("下载任务"))
             .navigationBarTitleDisplayMode(.large)

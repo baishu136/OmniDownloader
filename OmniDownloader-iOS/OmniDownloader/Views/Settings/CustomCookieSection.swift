@@ -16,6 +16,7 @@ struct CustomCookieSection: View {
         Section(
             header: HStack {
                 Text(L("自定义 Cookie 档案"))
+                    .textCase(nil)
                 Spacer()
                 Button {
                     showingAdd = true

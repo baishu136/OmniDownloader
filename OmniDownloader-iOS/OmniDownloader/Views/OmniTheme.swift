@@ -204,7 +204,7 @@ struct OmniTaskTabs: View {
                             .padding(.horizontal, 10)
                             .omniNumericTransition()
                     }
-                    .frame(maxWidth: .infinity, minHeight: 34)
+                    .frame(maxWidth: .infinity, minHeight: 34, maxHeight: 34)
                     .contentShape(Capsule())
                 }
                 .buttonStyle(.plain)
@@ -212,6 +212,8 @@ struct OmniTaskTabs: View {
             }
         }
         .padding(4)
+        .frame(height: 42)
+        .fixedSize(horizontal: false, vertical: true)
         .background(OmniPalette.surfaceVariant, in: Capsule())
     }
 }
