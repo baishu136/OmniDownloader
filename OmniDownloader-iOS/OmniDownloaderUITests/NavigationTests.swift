@@ -1,6 +1,27 @@
 import XCTest
 
 final class NavigationTests: XCTestCase {
+    /// 兼容 iPhone 底部 TabBar 与 iPadOS 18 顶部浮动胶囊 Tab 栏。
+    private func navTab(_ app: XCUIApplication, _ title: String) -> XCUIElement {
+        let barButton = app.tabBars.buttons[title]
+        if barButton.exists { return barButton }
+        let direct = app.buttons[title].firstMatch
+        if direct.exists { return direct }
+        return barButton
+    }
+
+    @MainActor private func waitForTab(_ app: XCUIApplication, _ title: String, timeout: TimeInterval = 5) -> XCUIElement {
+        let barButton = app.tabBars.buttons[title]
+        let direct = app.buttons[title].firstMatch
+        let deadline = Date().addingTimeInterval(timeout)
+        while Date() < deadline {
+            if barButton.exists { return barButton }
+            if direct.exists { return direct }
+            RunLoop.current.run(until: Date().addingTimeInterval(0.2))
+        }
+        return navTab(app, title)
+    }
+
     @MainActor func testDarkLandscapeLayout() {
         let app = XCUIApplication()
         app.launchArguments = ["-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN", "-omni.language", "zh-CN", "-com.omni.downloader.appearance", "dark"]
@@ -9,13 +30,14 @@ final class NavigationTests: XCTestCase {
         XCUIDevice.shared.orientation = .landscapeRight
         let rotated = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in app.frame.width > app.frame.height }, object: nil)
         XCTAssertEqual(XCTWaiter.wait(for: [rotated], timeout: 10), .completed)
-        let settingsTab = app.tabBars.buttons["设置"]
-        let homeTab = app.tabBars.buttons["首页"]
-        XCTAssertTrue(settingsTab.waitForExistence(timeout: 5))
+        let settingsTab = waitForTab(app, "设置", timeout: 5)
+        XCTAssertTrue(settingsTab.exists)
         settingsTab.tap()
+        let homeTab = waitForTab(app, "首页", timeout: 5)
+        XCTAssertTrue(homeTab.exists)
         homeTab.tap()
-        XCTAssertTrue(homeTab.isHittable)
-        XCTAssertTrue(settingsTab.isHittable)
+        XCTAssertTrue(waitForTab(app, "首页", timeout: 3).isHittable)
+        XCTAssertTrue(waitForTab(app, "设置", timeout: 3).isHittable)
         let image = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
         image.name = "iOS-dark-landscape"
         image.lifetime = .keepAlways
@@ -56,9 +78,8 @@ final class NavigationTests: XCTestCase {
         homeShot.lifetime = .keepAlways
         add(homeShot)
 
-        let tabBar = app.tabBars
-        let settingsTab = tabBar.buttons["设置"]
-        XCTAssertTrue(settingsTab.waitForExistence(timeout: 5))
+        let settingsTab = waitForTab(app, "设置", timeout: 5)
+        XCTAssertTrue(settingsTab.exists)
         settingsTab.tap()
         XCTAssertTrue(app.navigationBars["偏好设置"].waitForExistence(timeout: 5))
         let settingsShot = XCTAttachment(screenshot: app.screenshot())
@@ -91,14 +112,14 @@ final class NavigationTests: XCTestCase {
         add(accountsShot)
         app.navigationBars.buttons.element(boundBy: 0).tap()
 
-        tabBar.buttons["批量"].tap()
+        waitForTab(app, "批量", timeout: 5).tap()
         XCTAssertTrue(app.textViews["omni.batch.input"].waitForExistence(timeout: 5))
         let batchShot = XCTAttachment(screenshot: app.screenshot())
         batchShot.name = "iOS-batch"
         batchShot.lifetime = .keepAlways
         add(batchShot)
 
-        tabBar.buttons["任务"].tap()
+        waitForTab(app, "任务", timeout: 5).tap()
         XCTAssertTrue(app.navigationBars["下载任务"].waitForExistence(timeout: 5))
         let tasksShot = XCTAttachment(screenshot: app.screenshot())
         tasksShot.name = "iOS-tasks"
