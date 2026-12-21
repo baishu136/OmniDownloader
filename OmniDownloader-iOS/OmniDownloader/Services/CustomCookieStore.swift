@@ -69,7 +69,12 @@ final class CustomCookieStore: ObservableObject {
         let detected = Self.detectPlatforms(domains: domains)
         let cleanName = String(name.trimmingCharacters(in: .whitespacesAndNewlines).prefix(60))
         let displayName = cleanName.isEmpty ? (detected.first ?? domains.first ?? "Cookie") : cleanName
-        let earliest = parsed.valid.compactMap { $0.expiresDate.map { Int64($0.timeIntervalSince1970) } }.filter { $0 > 0 }.min() ?? 0
+        let earliest: Int64 = parsed.valid.reduce(Int64(0)) { acc, cookie in
+            guard let date = cookie.expiresDate else { return acc }
+            let ts = Int64(date.timeIntervalSince1970)
+            guard ts > 0 else { return acc }
+            return acc == 0 ? ts : min(acc, ts)
+        }
         let status = (earliest > 0 && earliest - nowSec < Self.expiringSoonSec) ? "EXPIRING_SOON" : "VALID"
 
         let id = UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased()
@@ -263,7 +268,7 @@ final class CustomCookieStore: ObservableObject {
         SecItemDelete(query as CFDictionary)
     }
 
-    static func bestDomainScore(host: String, domains: [String]) -> Int {
+    nonisolated static func bestDomainScore(host: String, domains: [String]) -> Int {
         var best = 0
         for raw in domains {
             let d = raw.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "."))
