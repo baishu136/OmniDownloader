@@ -212,6 +212,13 @@ struct BatchDownloadView: View {
             }
             .navigationTitle(L("批量下载"))
             .navigationBarTitleDisplayMode(.large)
+            .toolbar {
+                ToolbarItemGroup(placement: .keyboard) {
+                    Spacer()
+                    Button(L("完成")) { omniHideKeyboard() }
+                        .font(.body.weight(.semibold))
+                }
+            }
         }
         .fileImporter(isPresented: $importing, allowedContentTypes: [.plainText]) { result in
             do {

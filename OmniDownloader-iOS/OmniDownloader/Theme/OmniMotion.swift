@@ -139,4 +139,9 @@ extension View {
             self
         }
     }
+
+    /// 跨版本收起当前输入焦点键盘。
+    func omniHideKeyboard() {
+        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+    }
 }

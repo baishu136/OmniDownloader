@@ -324,6 +324,7 @@ struct HomeView: View {
                     .padding(.vertical, 12)
                 }
                 .omniScrollDismissKeyboard()
+                .background(Color.clear.contentShape(Rectangle()).onTapGesture { omniHideKeyboard() })
             }
             .navigationTitle("OmniDownloader")
             .navigationBarTitleDisplayMode(.large)
@@ -343,6 +344,11 @@ struct HomeView: View {
                         }
                         .accessibilityLabel(L("yt-dlp 支持的平台（参考名录）"))
                     }
+                }
+                ToolbarItemGroup(placement: .keyboard) {
+                    Spacer()
+                    Button(L("完成")) { omniHideKeyboard() }
+                        .font(.body.weight(.semibold))
                 }
             }
         }

@@ -39,11 +39,17 @@ final class NavigationTests: XCTestCase {
         XCTAssertTrue(analyze.isEnabled)
         app.buttons["清空"].tap()
         XCTAssertFalse(analyze.isEnabled)
-        // 收起软键盘后再切换底栏，避免模拟器键盘遮挡 TabBar
-        app.swipeDown()
+        // 通过原生键盘工具栏“完成”收起软键盘，再切换底栏
         if app.keyboards.element.exists {
-            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.12)).tap()
+            let doneBtn = app.toolbars.buttons["完成"]
+            if doneBtn.waitForExistence(timeout: 3) {
+                doneBtn.tap()
+            } else {
+                app.buttons["完成"].tap()
+            }
         }
+        let kbGone = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: app.keyboards.element)
+        _ = XCTWaiter.wait(for: [kbGone], timeout: 5)
 
         let homeShot = XCTAttachment(screenshot: app.screenshot())
         homeShot.name = "iOS-home"
