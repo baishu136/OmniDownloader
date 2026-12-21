@@ -510,14 +510,16 @@ final class DownloadRulesStore: ObservableObject {
 
     private init() {
         self.rulesEnabled = defaults.bool(forKey: Keys.enabled)
+        let loadedRules: [DownloadRule]
         if let raw = defaults.string(forKey: Keys.json), !raw.isEmpty, let data = raw.data(using: .utf8),
            let decoded = try? JSONDecoder().decode([DownloadRule].self, from: data) {
-            self.rules = decoded
+            loadedRules = decoded
         } else {
-            self.rules = []
+            loadedRules = []
         }
+        self.rules = loadedRules
         let savedActive = defaults.string(forKey: Keys.activeId) ?? DownloadRuleEngine.activeAuto
-        if savedActive == DownloadRuleEngine.activeAuto || self.rules.contains(where: { $0.id == savedActive }) {
+        if savedActive == DownloadRuleEngine.activeAuto || loadedRules.contains(where: { $0.id == savedActive }) {
             self.activeRuleId = savedActive
         } else {
             self.activeRuleId = DownloadRuleEngine.activeAuto

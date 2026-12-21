@@ -76,7 +76,10 @@ enum NativeMediaPipeline {
                 try await NativeFFmpeg.gifToVideo(source,output:converted);staged=converted
             }
             let targetContainer=task.videoContainer.map{VideoContainer.normalize($0)} ?? AppSettings.currentDefaultContainer()
-            if targetContainer != .auto,let current=staged,current.pathExtension.lowercased() != targetContainer.rawValue{
+            let isVideoTask=[.videoWithAudio,.videoOnly,.auto].contains(task.downloadType)
+            if isVideoTask,targetContainer != .auto,let current=staged,
+               ["mp4","mkv","webm","mov","flv","ts"].contains(current.pathExtension.lowercased()),
+               current.pathExtension.lowercased() != targetContainer.rawValue{
                 progress(94,"正在封装为 \(targetContainer.rawValue.uppercased())…")
                 let remuxed=work.appendingPathComponent("container.\(targetContainer.rawValue)")
                 try? FileManager.default.removeItem(at:remuxed)
