@@ -63,13 +63,7 @@ struct ImagesView: View {
             }
             .navigationTitle(L("图文下载"))
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                if embedded {
-                    ToolbarItem(placement: .cancellationAction) {
-                        Button(L("关闭")) { dismiss() }
-                    }
-                }
-            }
+            .modifier(EmbeddedCloseToolbar(embedded: embedded, title: L("关闭"), action: { dismiss() }))
         }
         .omniLargeSheet()
         .sheet(isPresented: $browser.visible, onDismiss: { operation?.cancel(); analyzing = false; browser.close() }) {
@@ -414,5 +408,24 @@ struct ImagesView: View {
             imagePlatform: currentPost.platform
         ))
         if embedded { dismiss() }
+    }
+}
+
+private struct EmbeddedCloseToolbar: ViewModifier {
+    let embedded: Bool
+    let title: String
+    let action: () -> Void
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if embedded {
+            content.toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button(title, action: action)
+                }
+            }
+        } else {
+            content
+        }
     }
 }
