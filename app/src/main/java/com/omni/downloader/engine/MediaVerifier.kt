@@ -109,6 +109,11 @@ object MediaVerifier {
     suspend fun verifyTask(file: File, task: com.omni.downloader.data.model.DownloadTask, context: Context? = null): String? {
         if (!file.isFile || file.length() == 0L) return "[POSTPROCESS_FAILED] 成品不存在或为空"
         if (task.downloadType == com.omni.downloader.data.model.DownloadType.GIF) return verifyGif(file)
+        if (task.downloadType == com.omni.downloader.data.model.DownloadType.VIDEO_WITH_AUDIO ||
+            task.downloadType == com.omni.downloader.data.model.DownloadType.VIDEO_ONLY) {
+            if (file.extension.equals("gif", true) || GifInspector.inspect(file) != null)
+                return "[POSTPROCESS_FAILED] 视频成品仍为 GIF，请重新转换"
+        }
         if (!isVideoFile(file)) return null
         val result = (if (context != null) probeWithFallback(context, file) else probe(file)) ?: return "[POSTPROCESS_FAILED] 无法验证成品媒体信息"
         if (task.selectedWidth > 0 && task.selectedHeight > 0 && !task.qualitySelection.allowLowerQuality) {
@@ -147,10 +152,24 @@ object MediaVerifier {
         val info = GifInspector.inspect(file)
             ?: return "[POSTPROCESS_FAILED] GIF 文件格式无效或内容不完整，请重新下载"
         return try {
-            val decoded = android.graphics.Movie.decodeFile(file.path)
-            if (decoded == null || decoded.width() != info.width || decoded.height() != info.height)
-                "[POSTPROCESS_FAILED] GIF 无法被 Android 图片解码器打开"
-            else null
+            if (android.os.Build.VERSION.SDK_INT >= 28) {
+                // 使用与 Coil ImageDecoderDecoder 一致的系统解码器校验真实播放能力
+                val drawable = android.graphics.ImageDecoder.decodeDrawable(
+                    android.graphics.ImageDecoder.createSource(file)
+                )
+                if (drawable.intrinsicWidth <= 0 || drawable.intrinsicHeight <= 0) {
+                    return "[POSTPROCESS_FAILED] GIF 无法被 Android 图片解码器打开"
+                }
+                if (info.frames > 1 && drawable !is android.graphics.drawable.AnimatedImageDrawable) {
+                    return "[POSTPROCESS_FAILED] 多帧 GIF 未能被识别为动图，请重新转换"
+                }
+                null
+            } else {
+                val decoded = android.graphics.Movie.decodeFile(file.path)
+                if (decoded == null || decoded.width() != info.width || decoded.height() != info.height)
+                    "[POSTPROCESS_FAILED] GIF 无法被 Android 图片解码器打开"
+                else null
+            }
         } catch (_: Exception) { "[POSTPROCESS_FAILED] GIF 解码失败" }
     }
 

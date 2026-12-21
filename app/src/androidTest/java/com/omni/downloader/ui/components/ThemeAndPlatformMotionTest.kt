@@ -112,10 +112,10 @@ class ThemeAndPlatformMotionTest {
         compose.setContent { MaterialTheme { Box(Modifier.width(320.dp)) { HomePlatformChips() } } }
         val before = compose.onNodeWithTag("home_platforms").fetchSemanticsNode().boundsInRoot
         val toggle = compose.onNodeWithTag("home_platforms_toggle").fetchSemanticsNode().boundsInRoot
-        val first = compose.onNodeWithText("哔哩哔哩").fetchSemanticsNode().boundsInRoot
+        val first = compose.onNodeWithText("YouTube").fetchSemanticsNode().boundsInRoot
         assertTrue(toggle.top > first.top)
         assertTrue(toggle.right <= before.right + 1)
-        compose.onNodeWithText("西瓜视频").assertIsDisplayed()
+        compose.onNodeWithText("TikTok").assertIsDisplayed()
         compose.onNodeWithTag("ytdlp_platforms_open").assertDoesNotExist()
         savePresentationScreenshot("platforms-narrow-collapsed.png")
         compose.mainClock.autoAdvance = false
@@ -129,7 +129,7 @@ class ThemeAndPlatformMotionTest {
         compose.mainClock.advanceTimeBy(500)
         val end = compose.onNodeWithTag("home_platforms").fetchSemanticsNode().boundsInRoot.height
         assertTrue(midway > before.height); assertTrue(midway < end)
-        compose.onNodeWithText("Reddit").assertIsDisplayed()
+        compose.onNodeWithText("西瓜视频").assertIsDisplayed()
         compose.onNodeWithTag("ytdlp_platforms_open").assertIsDisplayed()
         val expandedToggle = compose.onNodeWithTag("home_platforms_toggle").fetchSemanticsNode().boundsInRoot
         assertTrue(expandedToggle.top > toggle.top)

@@ -39,7 +39,7 @@ object FFmpegExecutor {
         file.extension.lowercase() in setOf("mp4", "mov", "m4v")
 
     /**
-     * 音视频轨混流
+     * 音视频轨混流：优先显式流映射无损拷贝；MP4 遇 Opus/FLAC 等不兼容音轨时自动保留原视频流仅重编码音频为 AAC。
      */
     suspend fun mergeVideoAndAudio(
         context: Context,
@@ -50,19 +50,44 @@ object FFmpegExecutor {
         val ffmpeg = getFFmpegBinary(context)
             ?: return@withContext Result.failure(Exception("未能找到 FFmpeg 核心执行组件"))
 
-        val commands = mutableListOf(
+        val copyCmd = mutableListOf(
             ffmpeg.absolutePath,
             "-y",
             "-i", videoFile.absolutePath,
             "-i", audioFile.absolutePath,
+            "-map", "0:v:0",
+            "-map", "1:a:0",
             "-c", "copy"
         )
         if (isMp4Family(outputFile)) {
-            commands += listOf("-movflags", "+faststart")
+            copyCmd += listOf("-movflags", "+faststart")
         }
-        commands += outputFile.absolutePath
+        copyCmd += outputFile.absolutePath
 
-        executeCommand(context, commands)
+        val copyRes = executeCommand(context, copyCmd)
+        if (copyRes.isSuccess && outputFile.isFile && outputFile.length() > 0) return@withContext Result.success(Unit)
+        outputFile.delete()
+
+        if (isMp4Family(outputFile)) {
+            val audioFixCmd = listOf(
+                ffmpeg.absolutePath,
+                "-y",
+                "-i", videoFile.absolutePath,
+                "-i", audioFile.absolutePath,
+                "-map", "0:v:0",
+                "-map", "1:a:0",
+                "-c:v", "copy",
+                "-c:a", "aac",
+                "-b:a", "192k",
+                "-movflags", "+faststart",
+                outputFile.absolutePath
+            )
+            val audioFixRes = executeCommand(context, audioFixCmd)
+            if (audioFixRes.isSuccess && outputFile.isFile && outputFile.length() > 0) return@withContext Result.success(Unit)
+            outputFile.delete()
+            return@withContext Result.failure(audioFixRes.exceptionOrNull() ?: copyRes.exceptionOrNull() ?: Exception("[POSTPROCESS_FAILED] 音视频混流失败"))
+        }
+        copyRes
     }
 
     /**
@@ -93,7 +118,95 @@ object FFmpegExecutor {
     }
 
     /**
-     * 转封装至目标容器（mp4 / mkv / webm）；优先无损流拷贝，编解码器不兼容时回退安全转码。
+     * 构造分层转封装命令序列：
+     * 1. 显式映射音视频轨无损拷贝（规避 MKV/WebM 字幕与附件流干扰）；
+     * 2. 视频流无损拷贝 + 仅重编码音频（解决 YouTube Opus / B 站 FLAC 写入 MP4 失败且不损失 4K/8K 画质）；
+     * 3. MP4 尝试 -strict -2 允许容器原生拷贝；
+     * 4. 最后才回退完整视频+音频转码（含偶数分辨率补齐）。
+     */
+    internal fun buildRemuxAttempts(
+        ffmpegPath: String,
+        inputPath: String,
+        outputPath: String,
+        targetExt: String,
+        stripAudio: Boolean
+    ): List<List<String>> {
+        val ext = targetExt.lowercase()
+        val isMp4 = ext in setOf("mp4", "mov", "m4v")
+        val attempts = mutableListOf<List<String>>()
+
+        // 1. 无损流拷贝（显式选择主视频与可选音轨）
+        val copyCmd = mutableListOf(ffmpegPath, "-y", "-i", inputPath, "-map", "0:v:0")
+        if (stripAudio) {
+            copyCmd += listOf("-an", "-c:v", "copy")
+        } else {
+            copyCmd += listOf("-map", "0:a?", "-c", "copy")
+        }
+        if (isMp4) copyCmd += listOf("-movflags", "+faststart")
+        copyCmd += outputPath
+        attempts += copyCmd
+
+        // 2. 保留原视频流，仅重编码不兼容音轨
+        if (!stripAudio) {
+            val audioOnlyCmd = mutableListOf(ffmpegPath, "-y", "-i", inputPath, "-map", "0:v:0", "-map", "0:a?", "-c:v", "copy")
+            if (ext == "webm") {
+                audioOnlyCmd += listOf("-c:a", "libopus", "-b:a", "128k")
+            } else {
+                audioOnlyCmd += listOf("-c:a", "aac", "-b:a", "192k")
+                if (isMp4) audioOnlyCmd += listOf("-movflags", "+faststart")
+            }
+            audioOnlyCmd += outputPath
+            attempts += audioOnlyCmd
+
+            // 3. MP4 实验性直拷兜底（兼容无 AAC 编码器但支持 Opus-in-MP4 的环境）
+            if (isMp4) {
+                attempts += listOf(
+                    ffmpegPath, "-y", "-i", inputPath,
+                    "-map", "0:v:0", "-map", "0:a?",
+                    "-c:v", "copy", "-c:a", "copy", "-strict", "-2",
+                    "-movflags", "+faststart", outputPath
+                )
+            }
+        }
+
+        // 4. 完整兼容转码（仅在前序零重编码路径均失败时启用）
+        val transcodeCmd = mutableListOf(ffmpegPath, "-y", "-i", inputPath, "-map", "0:v:0")
+        if (!stripAudio) transcodeCmd += listOf("-map", "0:a?")
+        transcodeCmd += listOf("-vf", "pad=ceil(iw/2)*2:ceil(ih/2)*2")
+        when (ext) {
+            "webm" -> {
+                transcodeCmd += listOf("-c:v", "libvpx-vp9", "-crf", "32", "-b:v", "0", "-deadline", "realtime", "-cpu-used", "4")
+                if (stripAudio) transcodeCmd += "-an" else transcodeCmd += listOf("-c:a", "libopus", "-b:a", "128k")
+            }
+            "mp4" -> {
+                transcodeCmd += listOf("-c:v", "libx264", "-pix_fmt", "yuv420p", "-preset", "veryfast", "-crf", "23", "-movflags", "+faststart")
+                if (stripAudio) transcodeCmd += "-an" else transcodeCmd += listOf("-c:a", "aac", "-b:a", "192k")
+            }
+            else -> {
+                transcodeCmd += listOf("-c:v", "libx264", "-pix_fmt", "yuv420p", "-preset", "veryfast", "-crf", "23")
+                if (stripAudio) transcodeCmd += "-an" else transcodeCmd += listOf("-c:a", "aac", "-b:a", "192k")
+            }
+        }
+        transcodeCmd += outputPath
+        attempts += transcodeCmd
+        return attempts
+    }
+
+    internal fun remuxFailureMessage(targetExt: String, detail: String? = null): String {
+        val ext = targetExt.lowercase()
+        val alternative = when (ext) {
+            "mp4" -> "MKV 或「自动」"
+            "mkv" -> "MP4 或「自动」"
+            "webm" -> "MKV 或 MP4"
+            else -> "「自动」"
+        }
+        val snippet = detail?.replace(Regex("""\s+"""), " ")?.trim()?.takeLast(220).orEmpty()
+        val base = "[POSTPROCESS_FAILED] 无法封装为 ${ext.uppercase()}，请尝试切换为 $alternative"
+        return if (snippet.isBlank()) base else "$base ($snippet)"
+    }
+
+    /**
+     * 转封装至目标容器（mp4 / mkv / webm）；依次尝试无损拷贝、仅音频重编码、实验性直拷与兼容转码。
      */
     suspend fun remuxToContainer(
         context: Context,
@@ -108,42 +221,18 @@ object FFmpegExecutor {
         SafeFiles.ensureDir(outputFile.parentFile)
         outputFile.delete()
 
-        val copyCmd = mutableListOf(ffmpeg.absolutePath, "-y", "-i", inputFile.absolutePath)
-        if (stripAudio) {
-            copyCmd += listOf("-an", "-c:v", "copy")
-        } else {
-            copyCmd += listOf("-c", "copy")
-        }
-        if (isMp4Family(outputFile)) copyCmd += listOf("-movflags", "+faststart")
-        copyCmd += outputFile.absolutePath
-        val copyRes = executeCommand(context, copyCmd)
-        if (copyRes.isSuccess && outputFile.isFile && outputFile.length() > 0) return@withContext Result.success(Unit)
-        outputFile.delete()
-
-        // 无损拷贝失败时按目标容器执行兼容转码
-        val transcodeCmd = mutableListOf(ffmpeg.absolutePath, "-y", "-i", inputFile.absolutePath)
-        when (targetExt) {
-            "webm" -> {
-                transcodeCmd += listOf("-c:v", "libvpx-vp9", "-crf", "32", "-b:v", "0", "-deadline", "realtime", "-cpu-used", "4")
-                if (stripAudio) transcodeCmd += "-an" else transcodeCmd += listOf("-c:a", "libopus", "-b:a", "128k")
+        val attempts = buildRemuxAttempts(ffmpeg.absolutePath, inputFile.absolutePath, outputFile.absolutePath, targetExt, stripAudio)
+        var lastError: Throwable? = null
+        for ((index, cmd) in attempts.withIndex()) {
+            val result = executeCommand(context, cmd)
+            if (result.isSuccess && outputFile.isFile && outputFile.length() > 0) {
+                return@withContext Result.success(Unit)
             }
-            "mp4" -> {
-                transcodeCmd += listOf("-c:v", "libx264", "-pix_fmt", "yuv420p", "-preset", "veryfast", "-crf", "23", "-movflags", "+faststart")
-                if (stripAudio) transcodeCmd += "-an" else transcodeCmd += listOf("-c:a", "aac", "-b:a", "192k")
-            }
-            "mkv" -> {
-                transcodeCmd += listOf("-c:v", "libx264", "-pix_fmt", "yuv420p", "-preset", "veryfast", "-crf", "23")
-                if (stripAudio) transcodeCmd += "-an" else transcodeCmd += listOf("-c:a", "aac", "-b:a", "192k")
-            }
-        }
-        transcodeCmd += outputFile.absolutePath
-        val transcodeRes = executeCommand(context, transcodeCmd)
-        if (transcodeRes.isSuccess && outputFile.isFile && outputFile.length() > 0) {
-            Result.success(Unit)
-        } else {
+            lastError = result.exceptionOrNull()
             outputFile.delete()
-            Result.failure(Exception("[POSTPROCESS_FAILED] 无法封装为 ${targetExt.uppercase()}，请尝试切换为 MP4 或 MKV", transcodeRes.exceptionOrNull() ?: copyRes.exceptionOrNull()))
+            Log.w(TAG, "转封装第 ${index + 1}/${attempts.size} 步未成功 ($targetExt): ${lastError?.message}")
         }
+        Result.failure(Exception(remuxFailureMessage(targetExt, lastError?.message), lastError))
     }
 
     /**
@@ -185,9 +274,11 @@ object FFmpegExecutor {
         try {
             require(GifInspector.inspect(input) != null) { "[POSTPROCESS_FAILED] GIF 源文件无效" }
             require(input.canonicalFile != output.canonicalFile) { "[POSTPROCESS_FAILED] 源与成品路径相同" }
+            require(isMp4Family(output)) { "[POSTPROCESS_FAILED] gifToMp4 仅支持 MP4 系容器，请先输出 MP4 再转封装: ${output.extension}" }
             val ffmpeg = getFFmpegBinary(context) ?: error("[ENGINE_UNAVAILABLE] FFmpeg")
             executeCommand(context, listOf(ffmpeg.path, "-y", "-ignore_loop", "1", "-i", input.path,
-                "-vf", "pad=ceil(iw/2)*2:ceil(ih/2)*2", "-vsync", "vfr", "-an", "-c:v", "libx264",
+                "-vf", "pad=ceil(iw/2)*2:ceil(ih/2)*2,setsar=1", "-vsync", "vfr", "-an", "-c:v", "libx264",
+                "-preset", "veryfast", "-profile:v", "baseline", "-threads", "2",
                 "-pix_fmt", "yuv420p", "-movflags", "+faststart", "-f", "mp4", output.path)).getOrThrow()
             val prefix = ByteArray(12)
             val prefixSize = output.inputStream().use { it.read(prefix) }
@@ -197,6 +288,75 @@ object FFmpegExecutor {
             Result.success(Unit)
         } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
         catch (error: Exception) { if (input.canonicalFile != output.canonicalFile) output.delete(); Result.failure(error) }
+    }
+
+    internal data class GifCommandPlan(
+        val primaryPaletteCmd: List<String>,
+        val primaryEncodeCmd: List<String>,
+        val compatPaletteCmd: List<String>,
+        val compatEncodeCmd: List<String>,
+        val fallbackEncodeCmd: List<String>
+    )
+
+    /**
+     * 构造分层 GIF 转换命令：
+     * 1. 主路径：显式选取 [0:v:0] 避免内嵌封面图误判，trim 截断不依赖容器 start_time，
+     *    scale=-2 + setsar=1 保证正偶数方形像素，stats_mode=full + bayer_scale=5 + diff_mode=rectangle 兼顾画质与体积。
+     *    所有编码路径都写完整帧，避免依赖播放器对局部帧和透明差分的支持。
+     * 2. 兼容回退：强制 RGB24 并关闭透明通道。
+     * 3. 末级保底：rgb24 -> rgb8 固定调色板无局部刷新输出。
+     */
+    internal fun buildGifCommands(
+        ffmpegPath: String,
+        inputPath: String,
+        palettePath: String,
+        outputPath: String,
+        fps: Int = 15,
+        maxWidth: Int = 480,
+        maxDurationSec: Int = 0
+    ): GifCommandPlan {
+        val safeFps = fps.coerceIn(5, 30)
+        val safeWidth = maxWidth.coerceIn(240, 1080)
+        val safeDuration = if (maxDurationSec > 0) maxDurationSec.coerceIn(1, 120) else 0
+        val trimPrefix = if (safeDuration > 0) "trim=duration=$safeDuration,setpts=PTS-STARTPTS," else "setpts=PTS-STARTPTS,"
+        val filter = "${trimPrefix}fps=$safeFps:eof_action=pass,scale='min($safeWidth,iw)':-2:flags=lanczos,setsar=1"
+        val outDurationArgs = if (safeDuration > 0) listOf("-t", safeDuration.toString()) else emptyList()
+
+        val primaryPaletteCmd = listOf(
+            ffmpegPath, "-y", "-i", inputPath, "-map", "0:v:0",
+            "-vf", "$filter,palettegen=max_colors=256:stats_mode=full",
+            "-frames:v", "1", "-update", "1", palettePath
+        )
+        val primaryEncodeCmd = listOf(
+            ffmpegPath, "-y", "-i", inputPath, "-i", palettePath,
+            "-filter_complex", "[0:v:0]$filter[v];[v][1:v]paletteuse=dither=bayer:bayer_scale=5:diff_mode=rectangle[gif]",
+            "-map", "[gif]", "-an", "-c:v", "gif", "-gifflags", "-transdiff-offsetting", "-loop", "0"
+        ) + outDurationArgs + listOf("-f", "gif", outputPath)
+
+        val compatPaletteCmd = listOf(
+            ffmpegPath, "-y", "-i", inputPath, "-map", "0:v:0",
+            "-vf", "$filter,format=rgb24,palettegen=max_colors=256:reserve_transparent=0:stats_mode=full",
+            "-frames:v", "1", "-update", "1", palettePath
+        )
+        val compatEncodeCmd = listOf(
+            ffmpegPath, "-y", "-i", inputPath, "-i", palettePath,
+            "-filter_complex", "[0:v:0]$filter,format=rgb24[v];[v][1:v]paletteuse=dither=bayer:bayer_scale=5:diff_mode=rectangle[gif]",
+            "-map", "[gif]", "-an", "-c:v", "gif", "-gifflags", "-transdiff-offsetting", "-loop", "0"
+        ) + outDurationArgs + listOf("-f", "gif", outputPath)
+
+        val fallbackEncodeCmd = listOf(
+            ffmpegPath, "-y", "-i", inputPath, "-map", "0:v:0",
+            "-vf", "$filter,format=rgb24", "-an", "-pix_fmt", "rgb8",
+            "-c:v", "gif", "-gifflags", "-transdiff-offsetting", "-loop", "0"
+        ) + outDurationArgs + listOf("-f", "gif", outputPath)
+
+        return GifCommandPlan(
+            primaryPaletteCmd = primaryPaletteCmd,
+            primaryEncodeCmd = primaryEncodeCmd,
+            compatPaletteCmd = compatPaletteCmd,
+            compatEncodeCmd = compatEncodeCmd,
+            fallbackEncodeCmd = fallbackEncodeCmd
+        )
     }
 
     /** 视频转换为 GIF 动图。支持自定义帧率、最大宽度与最大时长（0 表示不限时长）。 */
@@ -210,7 +370,6 @@ object FFmpegExecutor {
     ): Result<Unit> = withContext(Dispatchers.IO) {
         val safeFps = fps.coerceIn(5, 30)
         val safeWidth = maxWidth.coerceIn(240, 1080)
-        val durationArgs = if (maxDurationSec > 0) listOf("-t", maxDurationSec.coerceIn(1, 120).toString()) else emptyList()
         if (inputFile.canonicalFile == outputFile.canonicalFile && GifInspector.inspect(inputFile) == null) {
             val temporary = SafeFiles.createTempFile(outputFile.parentFile ?: SafeFiles.ensureCacheDir(context), "gif-converted-", ".gif")
             return@withContext try {
@@ -231,25 +390,37 @@ object FFmpegExecutor {
         SafeFiles.ensureDir(outputFile.parentFile)
         outputFile.delete()
         val palette = SafeFiles.createTempFile(SafeFiles.ensureCacheDir(context), "omni-gif-palette-", ".png")
-        val scale = "fps=$safeFps,scale='min($safeWidth,iw)':-1:flags=lanczos"
+        val plan = buildGifCommands(
+            ffmpegPath = ffmpeg.path,
+            inputPath = inputFile.path,
+            palettePath = palette.path,
+            outputPath = outputFile.path,
+            fps = safeFps,
+            maxWidth = safeWidth,
+            maxDurationSec = maxDurationSec
+        )
         try {
-            // A single split graph buffers the whole video until palettegen
-            // finishes. Separate passes keep conversion memory bounded.
-            val paletteCmd = mutableListOf(ffmpeg.path, "-y") + durationArgs + listOf("-i", inputFile.path,
-                "-vf", "$scale,palettegen=max_colors=256:stats_mode=diff", "-frames:v", "1", "-update", "1", palette.path)
-            val paletteResult = executeCommand(context, paletteCmd)
-            val result = if (paletteResult.isSuccess && palette.length() > 0) {
-                val encodeCmd = mutableListOf(ffmpeg.path, "-y") + durationArgs + listOf("-i", inputFile.path, "-i", palette.path,
-                    "-filter_complex", "[0:v]$scale[v];[v][1:v]paletteuse=dither=bayer[gif]",
-                    "-map", "[gif]", "-an", "-c:v", "gif", "-loop", "0", "-f", "gif", outputFile.path)
-                executeCommand(context, encodeCmd)
+            // 1. 首选两遍调色板：单独两遍避免长视频在移动端一次性缓存全帧导致 OOM
+            val paletteResult = executeCommand(context, plan.primaryPaletteCmd)
+            val primaryResult = if (paletteResult.isSuccess && palette.length() > 0) {
+                executeCommand(context, plan.primaryEncodeCmd)
             } else paletteResult
-            if (result.isSuccess && MediaVerifier.verifyGif(outputFile) == null) return@withContext Result.success(Unit)
+            if (primaryResult.isSuccess && MediaVerifier.verifyGif(outputFile) == null) return@withContext Result.success(Unit)
             outputFile.delete()
-            Log.w(TAG, "调色板 GIF 转换未通过，尝试标准 GIF 编码: ${result.exceptionOrNull()?.message}")
-            val fallbackCmd = mutableListOf(ffmpeg.path, "-y") + durationArgs + listOf("-i", inputFile.path,
-                "-vf", scale, "-an", "-pix_fmt", "rgb8", "-c:v", "gif", "-loop", "0", "-f", "gif", outputFile.path)
-            val fallback = executeCommand(context, fallbackCmd)
+            palette.delete()
+            Log.w(TAG, "首选调色板 GIF 转换未通过，尝试无透明完整帧兼容模式: ${primaryResult.exceptionOrNull()?.message}")
+
+            // 2. 兼容回退：无透明通道 + 关闭 transdiff/offsetting，确保老旧播放器与相册稳定播放
+            val compatPaletteResult = executeCommand(context, plan.compatPaletteCmd)
+            val compatResult = if (compatPaletteResult.isSuccess && palette.length() > 0) {
+                executeCommand(context, plan.compatEncodeCmd)
+            } else compatPaletteResult
+            if (compatResult.isSuccess && MediaVerifier.verifyGif(outputFile) == null) return@withContext Result.success(Unit)
+            outputFile.delete()
+            Log.w(TAG, "兼容调色板 GIF 转换未通过，尝试基础 rgb8 编码: ${compatResult.exceptionOrNull()?.message}")
+
+            // 3. 末级保底：rgb8 完整帧编码
+            val fallback = executeCommand(context, plan.fallbackEncodeCmd)
             val error = MediaVerifier.verifyGif(outputFile)
             if (fallback.isSuccess && error == null) Result.success(Unit)
             else {

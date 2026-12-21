@@ -64,8 +64,22 @@ object DomesticDirectExtractor {
         .readTimeout(25, TimeUnit.SECONDS)
         .build()
 
-    // 缓存已解析出的直链以供下载时直接复用
-    private val directStreamCache = ConcurrentHashMap<String, DirectStreamInfo>()
+    // 缓存已解析出的直链以供下载时直接复用（带 TTL、容量上限与代理作用域隔离）
+    private val directStreamCache = object : LinkedHashMap<String, DirectStreamInfo>(32, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, DirectStreamInfo>?): Boolean = size > 64
+    }
+    private const val STREAM_CACHE_TTL_MS = 10L * 60 * 1000
+    private fun cachePut(key: String, info: DirectStreamInfo) {
+        synchronized(directStreamCache) { directStreamCache[key] = info }
+    }
+    private fun cacheGet(key: String): DirectStreamInfo? = synchronized(directStreamCache) {
+        val entry = directStreamCache[key] ?: return@synchronized null
+        if (System.currentTimeMillis() - entry.createdAtMs >= STREAM_CACHE_TTL_MS || entry.proxyScope != NetworkProxy.configuredUrl) {
+            directStreamCache.remove(key)
+            return@synchronized null
+        }
+        entry
+    }
     private data class MetadataEntry(val value: VideoMetadata, val time: Long, val scope: String)
     private val metadataCache = linkedMapOf<String, MetadataEntry>()
     internal fun metadataScope(site: String) = "${NetworkProxy.configuredUrl}|${com.omni.downloader.data.repository.SessionRepository.currentOrNull()?.requestGeneration(site)}"
@@ -84,7 +98,9 @@ object DomesticDirectExtractor {
 
     data class DirectStreamInfo(
         val videoUrl: String,
-        val headers: Map<String, String> = emptyMap()
+        val headers: Map<String, String> = emptyMap(),
+        val createdAtMs: Long = System.currentTimeMillis(),
+        val proxyScope: String = NetworkProxy.configuredUrl
     )
 
     /**
@@ -276,7 +292,7 @@ object DomesticDirectExtractor {
                     val metadata = KuaishouNoteParser.parse(html, current)
                     val headers = mapOf("User-Agent" to DESKTOP_UA, "Referer" to "https://www.kuaishou.com/")
                     val stream = DirectStreamInfo(metadata.availableVideoFormats.first().formatId, headers)
-                    directStreamCache[current] = stream; directStreamCache[rawUrl] = stream
+                    cachePut(current, stream); cachePut(rawUrl, stream)
                     return Result.success(metadata)
                 }
             }
@@ -351,8 +367,8 @@ object DomesticDirectExtractor {
                     val headers = mapOf("User-Agent" to MOBILE_UA, "Referer" to "https://www.xiaohongshu.com/")
                     rememberMetadata(metadata)
                     val stream = DirectStreamInfo(metadata.availableVideoFormats.first().formatId, headers)
-                    directStreamCache[current] = stream
-                    directStreamCache[rawUrl] = stream
+                    cachePut(current, stream)
+                    cachePut(rawUrl, stream)
                     return Result.success(metadata)
                 }
             }
@@ -390,7 +406,7 @@ object DomesticDirectExtractor {
     ): Result<String> = withContext(Dispatchers.IO) {
         val cleanUrl = UrlSniffer.sanitizeAndResolveUrl(task.url)
         val site = UrlSniffer.identifySite(cleanUrl)
-        val cached = directStreamCache[cleanUrl] ?: directStreamCache[task.url]
+        val cached = cacheGet(cleanUrl) ?: cacheGet(task.url)
         val mediaUrl = task.directMediaUrl.ifBlank {
             task.selectedResolution.takeIf { it.startsWith("http") }
                 ?: cached?.videoUrl?.takeIf { it.isNotBlank() }

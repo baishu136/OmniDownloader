@@ -99,7 +99,7 @@ internal enum class SettingsPage {
 internal fun SettingsToolbar(
     page: SettingsPage,
     topInset: androidx.compose.ui.unit.Dp = 0.dp,
-    showTopMask: Boolean = false,
+    listState: androidx.compose.foundation.lazy.LazyListState? = null,
     transitionState: HierarchyTransitionState? = null,
     predictiveBackProgress: State<Float>? = null,
     predictiveBackHandoffProgress: Float = 0f,
@@ -112,14 +112,6 @@ internal fun SettingsToolbar(
     val bg = MaterialTheme.colorScheme.background
     val density = LocalDensity.current
     val reducedMotion = OmniMotion.rememberReducedMotion()
-    val maskAlpha by animateFloatAsState(
-        targetValue = if (showTopMask) 1f else 0f,
-        animationSpec = tween(
-            durationMillis = OmniMotion.resolveDuration(160, reducedMotion),
-            easing = OmniMotion.EmphasizedDecelerate
-        ),
-        label = "settings_top_mask_alpha"
-    )
     val enterShiftPx = with(density) { OmniMotion.HIERARCHY_TITLE_ENTER_SHIFT_DP.dp.toPx() }
     val exitShiftPx = with(density) { OmniMotion.HIERARCHY_TITLE_EXIT_SHIFT_DP.dp.toPx() }
     val arrowShiftPx = with(density) { OmniMotion.HIERARCHY_ARROW_SHIFT_DP.dp.toPx() }
@@ -299,21 +291,28 @@ internal fun SettingsToolbar(
                 )
             }
         }
-        // 顶栏下方柔化渐变遮罩：仅在列表向上滚动后淡入，未滚动时保持透明避免遮挡首屏内容
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(20.dp)
-                .graphicsLayer { alpha = maskAlpha }
-                .background(
-                    Brush.verticalGradient(
-                        0f to bg,
-                        0.55f to bg.copy(alpha = 0.55f),
-                        1f to Color.Transparent
-                    )
-                )
-        )
+        ScrollEdgeMask(listState)
     }
+}
+
+// Observe the scroll boundary only in this small scope. Neither list contents
+// nor the toolbar need recomposing when the first row moves off screen.
+@Composable
+internal fun ScrollEdgeMask(listState: androidx.compose.foundation.lazy.LazyListState?) {
+    val bg = MaterialTheme.colorScheme.background
+    val maskAlpha by animateFloatAsState(
+        targetValue = if (listState?.canScrollBackward == true) 1f else 0f,
+        animationSpec = tween(
+            durationMillis = OmniMotion.resolveDuration(160, OmniMotion.rememberReducedMotion()),
+            easing = OmniMotion.EmphasizedDecelerate
+        ),
+        label = "scroll_edge_mask"
+    )
+    Box(
+        Modifier.fillMaxWidth().height(20.dp)
+            .graphicsLayer { alpha = maskAlpha }
+            .background(Brush.verticalGradient(0f to bg, 0.55f to bg.copy(alpha = 0.55f), 1f to Color.Transparent))
+    )
 }
 
 @Composable
@@ -388,7 +387,7 @@ internal fun SettingsCategoryRow(page: SettingsPage, onClick: () -> Unit) {
         supportingContent = { Text(page.summary(strings), maxLines = 2, overflow = TextOverflow.Ellipsis) },
         leadingContent = { Icon(page.icon, null, Modifier.size(24.dp), tint = MaterialTheme.colorScheme.primary) },
         trailingContent = { Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, Modifier.size(20.dp)) },
-        colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.background),
+        colors = ListItemDefaults.colors(containerColor = Color.Transparent),
         modifier = Modifier.testTag("settings_category_" + page.name)
             .clickable(role = Role.Button, onClick = onClick)
     )

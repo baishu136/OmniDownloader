@@ -35,12 +35,21 @@ class HomeExpansionLifecycleTest {
                 compose.onNodeWithText("Pixiv").assertIsDisplayed()
                 savePresentationScreenshot("home-expanded.png")
                 val expand = "展开全部 ${settings.relaySites.value.size} 个中转网站"
-                compose.onNodeWithTag("home_list").performScrollToNode(hasText(expand))
-                compose.onNodeWithText(expand).performClick()
+                // Edge-to-edge lists extend under the navigation bar. Scroll
+                // the action clear of both insets before sending a real tap.
+                fun revealAction(label: String): SemanticsNodeInteraction {
+                    val list = compose.onNodeWithTag("home_list").performScrollToNode(hasText(label))
+                    val button = compose.onNodeWithText(label)
+                    val offset = button.fetchSemanticsNode().boundsInRoot.center.y -
+                        list.fetchSemanticsNode().boundsInRoot.center.y
+                    list.performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.ScrollBy) { it(0f, offset) }
+                    compose.waitForIdle()
+                    return button.assertIsDisplayed()
+                }
+                revealAction(expand).performClick()
                 compose.runOnIdle { assertTrue(settings.homeRelayExpanded.value) }
                 scenario.recreate()
-                compose.onNodeWithTag("home_list").performScrollToNode(hasText("收起部分中转网站"))
-                compose.onNodeWithText("收起部分中转网站").assertIsDisplayed()
+                revealAction("收起部分中转网站")
                 savePresentationScreenshot("home-relays-restored.png")
                 compose.onNodeWithText("收起部分中转网站").performClick()
                 compose.runOnIdle { assertFalse(settings.homeRelayExpanded.value) }

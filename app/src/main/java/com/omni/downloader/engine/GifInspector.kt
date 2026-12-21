@@ -1,35 +1,35 @@
 package com.omni.downloader.engine
 
 import java.io.File
-import java.io.RandomAccessFile
+import java.io.DataInputStream
 
 /** Checks the complete GIF block stream without loading frame pixels into memory. */
 internal object GifInspector {
     data class Info(val width: Int, val height: Int, val frames: Int, val durationMs: Long)
 
     fun inspect(file: File): Info? = runCatching {
-        RandomAccessFile(file, "r").use { input ->
+        DataInputStream(file.inputStream().buffered()).use { input ->
             val signature = ByteArray(6).also(input::readFully).toString(Charsets.US_ASCII)
-            require(signature == "GIF87a" || signature == "GIF89a")
+            if (signature != "GIF87a" && signature != "GIF89a") return@use null
             fun byte() = input.readUnsignedByte()
             fun word(): Int = byte() or (byte() shl 8)
-            fun skip(count: Long) {
-                require(count >= 0 && count <= input.length() - input.filePointer)
-                input.seek(input.filePointer + count)
-            }
+            // GIF payloads are split into blocks of at most 255 bytes. Consume
+            // them from the buffer, avoiding a length + seek syscall per block.
+            val scratch = ByteArray(768) // largest possible RGB color table
+            fun skip(count: Int) = input.readFully(scratch, 0, count)
             fun subBlocks(): Long {
                 var total = 0L
                 while (true) {
                     val size = byte()
                     if (size == 0) return total
-                    skip(size.toLong()); total += size
+                    skip(size); total += size
                 }
             }
             val width = word(); val height = word()
             require(width > 0 && height > 0)
             val packed = byte()
             skip(2)
-            if (packed and 0x80 != 0) skip(3L * (1 shl ((packed and 7) + 1)))
+            if (packed and 0x80 != 0) skip(3 * (1 shl ((packed and 7) + 1)))
             var frames = 0; var duration = 0L; var delay = 0L
             while (true) {
                 when (byte()) {
@@ -44,7 +44,7 @@ internal object GifInspector {
                         word(); word()
                         require(word() > 0 && word() > 0)
                         val imagePacked = byte()
-                        if (imagePacked and 0x80 != 0) skip(3L * (1 shl ((imagePacked and 7) + 1)))
+                        if (imagePacked and 0x80 != 0) skip(3 * (1 shl ((imagePacked and 7) + 1)))
                         require(byte() in 2..8)
                         require(subBlocks() > 0)
                         frames++; duration += delay; delay = 0

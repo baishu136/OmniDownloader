@@ -176,6 +176,10 @@ object UrlSniffer {
     /**
      * 判断是否属于网络媒体直链
      */
+    internal fun isGifUrl(url: String): Boolean =
+        (url.startsWith("https://", true) || url.startsWith("http://", true)) &&
+            url.substringBefore('?').substringBefore('#').substringAfter("://").substringAfter('/', "").endsWith(".gif", true)
+
     fun isDirectMediaUrl(url: String): Boolean {
         val lower = url.lowercase()
 
@@ -184,7 +188,7 @@ object UrlSniffer {
                 lower.contains("/extract/") || lower.contains("/video-tool") ||
                 lower.contains("cnsimpleextract") || lower.contains("dodownload") ||
                 lower.contains("getdownloadinfo")
-        val isExplicitMediaExt = lower.endsWith(".mp4") || lower.contains(".mp4?") ||
+        val isExplicitMediaExt = isGifUrl(lower) || lower.endsWith(".mp4") || lower.contains(".mp4?") ||
                 lower.endsWith(".m4a") || lower.contains(".m4a?") ||
                 lower.endsWith(".mp3") || lower.contains(".mp3?") ||
                 lower.endsWith(".webm") || lower.contains(".webm?") ||

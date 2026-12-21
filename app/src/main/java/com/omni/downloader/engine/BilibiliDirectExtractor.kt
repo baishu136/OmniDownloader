@@ -36,6 +36,11 @@ object BilibiliDirectExtractor {
 
     private val BV_PATTERN = Pattern.compile("""(BV[a-zA-Z0-9]{10})|(av\d+)""", Pattern.CASE_INSENSITIVE)
     private val cookieMap = ConcurrentHashMap<String, String>()
+    @Volatile private var cookiesFetchedAtMs: Long = 0L
+    @Volatile private var cachedWbiKey: String = ""
+    @Volatile private var wbiKeyFetchedAtMs: Long = 0L
+    private const val GUEST_COOKIE_TTL_MS = 24L * 3600 * 1000
+    private const val WBI_KEY_TTL_MS = 6L * 3600 * 1000
 
     @Volatile
     var customUserCookie: String = ""
@@ -50,16 +55,28 @@ object BilibiliDirectExtractor {
 
     private data class Account(val id: String = "", val name: String = "", val verified: Boolean = false, val checkedAt: Long = System.currentTimeMillis())
     private suspend fun verifyAccount(context: Context): Account {
-        val account = if (!getCookieHeader().contains("SESSDATA=")) Account() else runCatching {
+        val header = getCookieHeader()
+        if (!header.contains("SESSDATA=")) {
+            val guest = Account()
+            com.omni.downloader.data.repository.SessionRepository.getInstance(context)
+                .recordAccountValidation("哔哩哔哩", guest.id, guest.name, guest.verified)
+            return guest
+        }
+        val fetched = runCatching {
             BiliHttp.read(httpClient, Request.Builder().url("https://api.bilibili.com/x/web-interface/nav")
                 .header("User-Agent", PC_USER_AGENT).header("Referer", "https://www.bilibili.com/")
-                .header("Cookie", getCookieHeader()).build()) { response ->
+                .header("Cookie", header).build()) { response ->
                 val json = JSONObject(response.body?.string().orEmpty())
                 val data = json.optJSONObject("data")
                 if (json.optInt("code", -1) == 0 && data?.optBoolean("isLogin") == true && data.optLong("mid") > 0)
                     Account(data.optString("mid"), data.optString("uname"), true) else Account()
             }
-        }.getOrElse { if (it is kotlinx.coroutines.CancellationException) throw it; Account() }
+        }
+        val account = fetched.getOrElse {
+            if (it is kotlinx.coroutines.CancellationException) throw it
+            // 网络波动不覆写已有的验证状态
+            return Account()
+        }
         com.omni.downloader.data.repository.SessionRepository.getInstance(context)
             .recordAccountValidation("哔哩哔哩", account.id, account.name, account.verified)
         return account
@@ -71,44 +88,76 @@ object BilibiliDirectExtractor {
     }
 
     /**
-     * 获取基础会话 Cookie 并拼接用户自定义凭证
+     * 获取基础设备标识（优先官方 finger/spi 接口取 buvid3/buvid4，失败回退首页 Set-Cookie），24h TTL 缓存
      */
-    private suspend fun ensureCookies() {
-        if (cookieMap.containsKey("buvid3")) return
+    private suspend fun ensureCookies(forceRefresh: Boolean = false) {
+        val now = System.currentTimeMillis()
+        if (!forceRefresh && cookieMap.containsKey("buvid3") && (now - cookiesFetchedAtMs) < GUEST_COOKIE_TTL_MS) return
+        val collected = linkedMapOf<String, String>()
         try {
-            val req = Request.Builder()
-                .url("https://www.bilibili.com")
+            val spiReq = Request.Builder()
+                .url("https://api.bilibili.com/x/frontend/finger/spi")
                 .header("User-Agent", PC_USER_AGENT)
+                .header("Referer", "https://www.bilibili.com/")
+                .header("Origin", "https://www.bilibili.com")
                 .build()
-            val headers = BiliHttp.read(httpClient, req) { it.headers("Set-Cookie") }
-            for (header in headers) {
-                val parts = header.split(";")
-                if (parts.isNotEmpty()) {
-                    val kv = parts[0].split("=", limit = 2)
-                    if (kv.size == 2) {
-                        cookieMap[kv[0].trim()] = kv[1].trim()
-                    }
+            BiliHttp.read(httpClient, spiReq) { response ->
+                if (response.isSuccessful) {
+                    val data = JSONObject(response.body?.string().orEmpty()).optJSONObject("data")
+                    data?.optString("b_3")?.takeIf { it.isNotBlank() }?.let { collected["buvid3"] = it }
+                    data?.optString("b_4")?.takeIf { it.isNotBlank() }?.let { collected["buvid4"] = it }
                 }
             }
-            Log.d(TAG, "已获取 B 站会话 Cookie: ${cookieMap.keys}")
         } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
         catch (e: Exception) {
-            Log.w(TAG, "获取 B 站初始 Cookie 忽略: ${e.message}")
+            Log.w(TAG, "初始化 B 站 finger/spi 提示: ${e.message}")
+        }
+        if (!collected.containsKey("buvid3")) {
+            try {
+                val req = Request.Builder()
+                    .url("https://www.bilibili.com")
+                    .header("User-Agent", PC_USER_AGENT)
+                    .build()
+                val headers = BiliHttp.read(httpClient, req) { it.headers("Set-Cookie") }
+                for (header in headers) {
+                    val parts = header.split(";")
+                    if (parts.isNotEmpty()) {
+                        val kv = parts[0].split("=", limit = 2)
+                        if (kv.size == 2 && kv[0].trim() in setOf("buvid3", "buvid4", "b_nut")) {
+                            collected[kv[0].trim()] = kv[1].trim()
+                        }
+                    }
+                }
+            } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+            catch (e: Exception) {
+                Log.w(TAG, "获取 B 站初始 Cookie 忽略: ${e.message}")
+            }
+        }
+        if (collected.isNotEmpty()) {
+            cookieMap.putAll(collected)
+            cookiesFetchedAtMs = System.currentTimeMillis()
+            Log.d(TAG, "已刷新 B 站设备标识: ${cookieMap.keys}")
         }
     }
 
     private suspend fun getCookieHeader(): String {
         ensureCookies()
-        val baseCookie = cookieMap.entries.joinToString("; ") { "${it.key}=${it.value}" }
+        val merged = linkedMapOf<String, String>()
+        merged.putAll(cookieMap)
         val user = customUserCookie.trim()
-        if (user.isEmpty()) return baseCookie
-
-        val formattedUser = if (!user.contains("=") && !user.contains(";")) {
-            "SESSDATA=$user"
-        } else {
-            user
+        if (user.isNotEmpty()) {
+            if (!user.contains("=") && !user.contains(";")) {
+                merged["SESSDATA"] = user
+            } else {
+                user.split(";").forEach { part ->
+                    val kv = part.split("=", limit = 2)
+                    if (kv.size == 2 && kv[0].trim().isNotEmpty() && kv[1].trim().isNotEmpty()) {
+                        merged[kv[0].trim()] = kv[1].trim()
+                    }
+                }
+            }
         }
-        return "$baseCookie; $formattedUser"
+        return merged.entries.joinToString("; ") { "${it.key}=${it.value}" }
     }
 
     /**
@@ -726,7 +775,7 @@ object BilibiliDirectExtractor {
                 .build()
 
             val body = BiliHttp.read(httpClient, req) { it.body?.string().orEmpty() }
-            val json = JSONObject(body)
+            val json = fetchPlayInfo(durlApi)
             val durlArray = json.optJSONObject("data")?.optJSONArray("durl") ?: return false
             if (durlArray.length() == 0) return false
 
@@ -844,26 +893,46 @@ object BilibiliDirectExtractor {
     }
 
     private suspend fun fetchPlayInfo(url: String): JSONObject {
-        suspend fun get(target: String): JSONObject = BiliHttp.read(httpClient, Request.Builder().url(target)
+        suspend fun get(target: String, allow412Refresh: Boolean = true): JSONObject = BiliHttp.read(httpClient, Request.Builder().url(target)
             .header("User-Agent", PC_USER_AGENT).header("Referer", "https://www.bilibili.com/")
             .header("Cookie", getCookieHeader()).build()) { response ->
-                if (response.code == 404) JSONObject().put("code", -404)
-                else {
-                    if (!response.isSuccessful) error("[${if (response.code == 429) "RATE_LIMITED" else if (response.code == 412) "CHALLENGE_REQUIRED" else "NETWORK_ERROR"}] B站播放请求 HTTP ${response.code}")
-                    JSONObject(response.body?.string().orEmpty())
+                when (response.code) {
+                    404 -> JSONObject().put("code", -404)
+                    412 -> if (allow412Refresh) JSONObject().put("code", -412) else error("[CHALLENGE_REQUIRED] B站播放请求 HTTP 412")
+                    429 -> error("[RATE_LIMITED] B站播放请求 HTTP 429")
+                    else -> {
+                        if (!response.isSuccessful) error("[NETWORK_ERROR] B站播放请求 HTTP ${response.code}")
+                        JSONObject(response.body?.string().orEmpty())
+                    }
                 }
             }
-        val primary = get(url)
+        suspend fun wbiKey(forceRefresh: Boolean = false): String? {
+            val now = System.currentTimeMillis()
+            if (!forceRefresh && cachedWbiKey.isNotBlank() && (now - wbiKeyFetchedAtMs) < WBI_KEY_TTL_MS) return cachedWbiKey
+            val images = runCatching { get("https://api.bilibili.com/x/web-interface/nav", allow412Refresh = false) }
+                .getOrNull()?.optJSONObject("data")?.optJSONObject("wbi_img") ?: return null
+            return runCatching {
+                WbiSigner.key(images.optString("img_url"), images.optString("sub_url")).also {
+                    cachedWbiKey = it; wbiKeyFetchedAtMs = System.currentTimeMillis()
+                }
+            }.getOrNull()
+        }
+        var primary = get(url)
+        if (primary.optInt("code") == -412) {
+            ensureCookies(forceRefresh = true)
+            primary = get(url, allow412Refresh = false)
+        }
         // Protocol fallback only. Authentication, preview, challenge and rate-limit failures remain terminal.
-        if (primary.optInt("code") !in setOf(-400, -404)) return primary
-        val images = get("https://api.bilibili.com/x/web-interface/nav").optJSONObject("data")?.optJSONObject("wbi_img")
-            ?: return primary
-        val key = WbiSigner.key(images.optString("img_url"), images.optString("sub_url"))
+        if (primary.optInt("code") !in setOf(-400, -404, -352, -412)) return primary
+        val key = wbiKey() ?: return primary
         val params = java.net.URI(url).rawQuery.split('&').associate { item ->
             val pair = item.split('=', limit = 2)
             java.net.URLDecoder.decode(pair[0], "UTF-8") to java.net.URLDecoder.decode(pair.getOrElse(1) { "" }, "UTF-8")
         }
-        return get("https://api.bilibili.com/x/player/wbi/playurl?" + WbiSigner.query(params, key, (System.currentTimeMillis() + 500) / 1000))
+        val signedResp = get("https://api.bilibili.com/x/player/wbi/playurl?" + WbiSigner.query(params, key, (System.currentTimeMillis() + 500) / 1000), allow412Refresh = false)
+        if (signedResp.optInt("code") !in setOf(-352, -412)) return signedResp
+        val refreshed = wbiKey(forceRefresh = true) ?: return signedResp
+        return get("https://api.bilibili.com/x/player/wbi/playurl?" + WbiSigner.query(params, refreshed, (System.currentTimeMillis() + 500) / 1000), allow412Refresh = false)
     }
 
     private fun validatePlayback(json: JSONObject) {

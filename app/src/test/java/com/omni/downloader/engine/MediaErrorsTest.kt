@@ -4,6 +4,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import com.omni.downloader.ui.localization.localizeError
 
 class MediaErrorsTest {
 
@@ -105,5 +106,34 @@ class MediaErrorsTest {
         assertTrue(combined.startsWith("[EXPORT_FAILED]"))
         assertTrue(combined.contains("outer missing context"))
         assertTrue(combined.contains("open failed: ENOENT"))
+    }
+
+    @Test
+    fun mapsWindowsNumericErrorCodesAndFormatsLocalizedPrefix() {
+        assertEquals(OmniErrorCode.DownloadFailed, MediaErrorCode.POSTPROCESS_FAILED.numericCode)
+        assertEquals(2006, MediaErrors.numericCodeOf("[POSTPROCESS_FAILED] 无法封装为 MP4"))
+        assertEquals(5001, MediaErrors.numericCodeOf("[EXPORT_FAILED] ENOENT"))
+        assertEquals(5010, MediaErrors.numericCodeOf("[COOKIE_INVALID] bad cookie"))
+        assertEquals(1004, MediaErrors.numericCodeOf("[PROXY_ERROR] tunnel failed"))
+        assertEquals(1003, MediaErrors.numericCodeOf("[NETWORK_ERROR] timeout"))
+        assertEquals(2002, MediaErrors.numericCodeOf("[AUTH_REQUIRED] login"))
+        assertEquals(2002, MediaErrors.numericCodeOf("[CHALLENGE_REQUIRED] captcha"))
+        assertEquals(2004, MediaErrors.numericCodeOf("[CONTENT_UNAVAILABLE] 404"))
+        assertEquals(5099, MediaErrors.numericCodeOf("[UNKNOWN] boom"))
+        assertEquals(5014, MediaErrors.numericCodeOf("[COOKIE_ONLINE_EXPIRED] expired"))
+        assertEquals(MediaErrorCode.POSTPROCESS_FAILED, MediaErrors.classify("Could not write header: codec not currently supported in container"))
+
+        val zh = com.omni.downloader.ui.localization.ZhHansStrings.localizeError("[POSTPROCESS_FAILED] 无法封装为 MP4，请尝试切换为 MKV 或「自动」")
+        assertTrue(zh.startsWith("错误 2006：[POSTPROCESS_FAILED]"))
+        assertEquals(zh, com.omni.downloader.ui.localization.ZhHansStrings.localizeError(zh))
+
+        val en = com.omni.downloader.ui.localization.EnStrings.localizeError("[POSTPROCESS_FAILED] 无法封装为 MP4")
+        assertTrue(en.startsWith("Error 2006: [POSTPROCESS_FAILED]"))
+
+        val tw = com.omni.downloader.ui.localization.ZhHantStrings.localizeError("[EXPORT_FAILED] disk full")
+        assertTrue(tw.startsWith("錯誤 5001：[EXPORT_FAILED]"))
+
+        val ja = com.omni.downloader.ui.localization.JaStrings.localizeError("[PROXY_ERROR] failed")
+        assertTrue(ja.startsWith("エラー 1004: [PROXY_ERROR]"))
     }
 }

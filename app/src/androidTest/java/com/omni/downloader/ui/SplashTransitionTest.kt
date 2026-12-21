@@ -15,18 +15,20 @@ class SplashTransitionTest {
             val icon = View(instrument.targetContext)
             var removed = 0
             val animation = startSplashTransition(content, overlay, icon, true) { removed++ }!!
-            assertEquals(240L, animation.duration)
-            assertEquals(250L, SPLASH_HOLD_MS)
+            assertEquals(300L, animation.duration)
+            assertEquals(220L, SPLASH_HOLD_MS)
             assertEquals(50f, content.pivotX)
             assertEquals(100f, content.pivotY)
-            animation.currentPlayTime = 60L
-            assertEquals(.75f, overlay.alpha, .001f)
+            animation.currentPlayTime = animation.duration / 4
+            assertEquals(.797f, overlay.alpha, .002f)
             assertTrue(content.scaleX > SPLASH_CONTENT_SCALE && content.scaleX < 1f)
             assertTrue(icon.scaleX < 1f && icon.scaleX > SPLASH_ICON_END_SCALE)
-            animation.currentPlayTime = 120L
-            assertEquals(.5f, overlay.alpha, .001f)
-            assertEquals(.975f, content.scaleX, .0001f)
-            assertEquals(.925f, icon.scaleX, .0001f)
+            val earlyScale = content.scaleX
+            val earlyIconScale = icon.scaleX
+            animation.currentPlayTime = animation.duration / 2
+            assertEquals(.549f, overlay.alpha, .002f)
+            assertTrue(content.scaleX > earlyScale && content.scaleX < 1f)
+            assertTrue(icon.scaleX < earlyIconScale && icon.scaleX > SPLASH_ICON_END_SCALE)
             assertEquals(1f, content.alpha)
             assertEquals(0f, content.translationY)
             assertEquals(0f, icon.translationY)

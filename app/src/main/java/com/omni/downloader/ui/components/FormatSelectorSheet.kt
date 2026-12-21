@@ -733,8 +733,14 @@ fun FormatSelectorSheet(
                         Column(modifier = Modifier.fillMaxWidth()) {
                             when (activeType) {
                                 DownloadType.VIDEO_WITH_AUDIO, DownloadType.VIDEO_ONLY -> {
+                                    val selectableFormats = remember(currentMedia.availableVideoFormats, activeType) {
+                                        com.omni.downloader.engine.GifMediaPolicy.selectableFormatsForMode(
+                                            currentMedia.availableVideoFormats,
+                                            activeType
+                                        )
+                                    }
                                     PcStyleVideoFormatGrid(
-                                        formats = currentMedia.availableVideoFormats,
+                                        formats = selectableFormats,
                                         selectedFormatId = selectedVideoFormat?.formatId,
                                         palette = palette,
                                         strings = strings,

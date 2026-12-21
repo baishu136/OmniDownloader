@@ -11,15 +11,15 @@ package com.omni.downloader.engine
 object LogSanitizer {
 
     private val HEADER_SECRET = Regex(
-        """(?i)\b(cookie|set-cookie|authorization|x-api-key)\s*:\s*[^\r\n]+"""
+        """(?i)\b(cookie|cookie2|set-cookie|authorization|proxy-authorization|x-api-key|x-csrf-token|x-guest-token|x-ig-app-id|x-twitch-integrity|client-integrity)\s*:\s*[^\r\n]+"""
     )
 
     private val SENSITIVE_QUERY_KEY = Regex(
-        """(?i)([?&](?:token|xsec_token|xsec_source|sign|signature|auth_key|expires|wssecret|wsse|key|sessdata|bili_jct|dedeuserid|buvid3|buvid4|shareToken|appkey)=)([^&\s#]+)"""
+        """(?i)([?&](?:token|po_token|pot|visitor_data|xsec_token|xsec_source|sign|signature|auth_key|expires|wssecret|wsse|key|sessdata|bili_jct|dedeuserid|buvid3|buvid4|w_rid|wts|x-bogus|a_bogus|mstoken|shareToken|appkey)=)([^&\s#]+)"""
     )
 
     private val SENSITIVE_COOKIE_KEY = Regex(
-        """(?i)\b(sessdata|bili_jct|dedeuserid|buvid3|buvid4|sid|token|xsec_token|Authorization)=([^;\s&]+)"""
+        """(?i)\b(sessdata|bili_jct|dedeuserid|buvid3|buvid4|sapisid|__secure-1psid|__secure-3psid|__secure-1papisid|__secure-3papisid|login_info|auth_token|auth-token|ct0|sessionid|sessionid_ss|web_session|c_user|xs|sub|phpsessid|sid|token|po_token|pot|visitor_data|x-bogus|a_bogus|mstoken|xsec_token|passToken|reddit_session|Authorization)=([^;\s&]+)"""
     )
 
     private val URL_USERINFO = Regex("""(?i)(https?://)[^/\s@]+@""")

@@ -69,7 +69,6 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.derivedStateOf
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -319,10 +318,6 @@ fun SettingsScreen(
         rememberSaveable(saver = LazyListState.Saver) { LazyListState() }
     }
     val activePageListState = pageListStates[selectedPage.ordinal]
-    val showTopMask by remember(activePageListState) {
-        derivedStateOf { activePageListState.canScrollBackward }
-    }
-
     val topInset = contentPadding.calculateTopPadding()
     val bottomInset = contentPadding.calculateBottomPadding()
     val toolbarHeight = 64.dp + topInset
@@ -1237,7 +1232,7 @@ fun SettingsScreen(
         SettingsToolbar(
             page = selectedPage,
             topInset = topInset,
-            showTopMask = showTopMask,
+            listState = activePageListState,
             transitionState = settingsTransitionState,
             predictiveBackProgress = backProgressState,
             predictiveBackHandoffProgress = committedBackProgress,

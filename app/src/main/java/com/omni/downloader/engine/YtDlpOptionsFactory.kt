@@ -26,7 +26,9 @@ object YtDlpOptionsFactory {
         val resolutionLabel: String = "",
         val audioFormatExt: String = "mp3",
         val allowLowerQuality: Boolean = false,
-        val container: String = "mp4"
+        val container: String = "mp4",
+        val writeSubtitles: Boolean = false,
+        val subtitleLangs: String = "zh-Hans,zh,en"
     )
 
     private val PSEUDO_FORMAT_IDS = setOf("best", "1080", "720", "480", "360", "gif")
@@ -223,15 +225,38 @@ object YtDlpOptionsFactory {
                 request.addOption("--skip-download")
             }
         }
+        if (plan.writeSubtitles && plan.downloadType in setOf(DownloadType.VIDEO_WITH_AUDIO, DownloadType.VIDEO_ONLY)) {
+            val langs = plan.subtitleLangs.split(',').map { it.trim() }.filter { it.isNotEmpty() }
+                .ifEmpty { listOf("zh-Hans", "zh", "en") }.joinToString(",")
+            request.addOption("--write-sub")
+            request.addOption("--write-auto-sub")
+            request.addOption("--sub-lang", langs)
+            request.addOption("--sub-format", "srt/vtt/best")
+        }
     }
 
     private fun videoSelector(plan: DownloadFormatPlan): String {
         val id = usableExactId(plan)
         val h = plan.maxHeight
+        val target = plan.containerOr("mp4").lowercase()
+        val audioPref = when (target) {
+            // MP4 优先配对 M4A/AAC 音轨，避免 YouTube 等平台 bestaudio 默认选中 Opus 导致封装失败。
+            "mp4" -> "bestaudio[ext=m4a]/bestaudio[acodec^=mp4a]/bestaudio"
+            "webm" -> "bestaudio[ext=webm]/bestaudio[acodec=opus]/bestaudio"
+            else -> "bestaudio"
+        }
         return when {
             id != null && plan.selectedFormatIsMuxed -> id
-            id != null -> "$id+bestaudio"
+            id != null -> audioPref.split("/").joinToString("/") { "$id+$it" }
+            h > 0 && target == "mp4" ->
+                "bestvideo[height<=$h][ext=mp4]+bestaudio[ext=m4a]/bestvideo[height<=$h]+bestaudio[ext=m4a]/bestvideo[height<=$h]+bestaudio/best[height<=$h]"
+            h > 0 && target == "webm" ->
+                "bestvideo[height<=$h][ext=webm]+bestaudio[ext=webm]/bestvideo[height<=$h]+bestaudio/best[height<=$h]"
             h > 0 -> "bestvideo[height<=$h]+bestaudio/best[height<=$h]"
+            target == "mp4" ->
+                "bv*[ext=mp4]+ba[ext=m4a]/bv*+ba[ext=m4a]/bv*+ba/b"
+            target == "webm" ->
+                "bv*[ext=webm]+ba[ext=webm]/bv*+ba/b"
             else -> "bv*+ba/b"
         }
     }
@@ -239,9 +264,14 @@ object YtDlpOptionsFactory {
     private fun videoOnlySelector(plan: DownloadFormatPlan): String {
         val id = usableExactId(plan)
         val h = plan.maxHeight
+        val target = plan.container.lowercase()
         return when {
             id != null -> id
+            h > 0 && target == "mp4" -> "bestvideo[height<=$h][ext=mp4]/bestvideo[height<=$h]/best[height<=$h]"
+            h > 0 && target == "webm" -> "bestvideo[height<=$h][ext=webm]/bestvideo[height<=$h]/best[height<=$h]"
             h > 0 -> "bestvideo[height<=$h]/best[height<=$h]"
+            target == "mp4" -> "bestvideo[ext=mp4]/bestvideo/best"
+            target == "webm" -> "bestvideo[ext=webm]/bestvideo/best"
             else -> "bestvideo/best"
         }
     }

@@ -250,7 +250,9 @@ fun OmniSegmentedTabs(
             val gapPx = with(androidx.compose.ui.platform.LocalDensity.current) { 4.dp.toPx() }
             val indicatorPosition = androidx.compose.animation.core.animateFloatAsState(
                 targetValue = selectedIndex.toFloat(),
-                animationSpec = tween(tabDuration, easing = OmniMotion.EmphasizedDecelerate),
+                // Avoid travelling more than a tab in the first two frames on
+                // multi-tab jumps. Rapid retargets then stay continuous.
+                animationSpec = tween(tabDuration, easing = androidx.compose.animation.core.FastOutSlowInEasing),
                 label = "tabIndicatorPosition"
             )
             Box(Modifier.width(tabWidth).height(48.dp)
@@ -261,11 +263,6 @@ fun OmniSegmentedTabs(
             Row(Modifier.fillMaxWidth().height(48.dp).selectableGroup(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             titles.forEachIndexed { index, title ->
                 val selected = index == selectedIndex
-                val contentColor by animateColorAsState(
-                    targetValue = if (selected) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
-                    animationSpec = tween(tabDuration, easing = OmniMotion.EmphasizedDecelerate),
-                    label = "tabContent"
-                )
                 Box(
                     modifier = Modifier
                         .weight(1f)
@@ -280,19 +277,29 @@ fun OmniSegmentedTabs(
                         .padding(vertical = 9.dp),
                     contentAlignment = Alignment.Center
                 ) {
-                    Text(
-                        text = title,
-                        style = MaterialTheme.typography.labelLarge,
-                        color = contentColor,
-                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
+                    SegmentedTabLabel(title, selected, tabDuration)
                 }
             }
             }
         }
     }
+}
+
+@Composable
+private fun SegmentedTabLabel(title: String, selected: Boolean, duration: Int) {
+    val contentColor by animateColorAsState(
+        targetValue = if (selected) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+        animationSpec = tween(duration, easing = OmniMotion.EmphasizedDecelerate),
+        label = "tabContent"
+    )
+    Text(
+        text = title,
+        style = MaterialTheme.typography.labelLarge,
+        color = contentColor,
+        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis
+    )
 }
 
 /** 卡片内的细分隔线，左侧可留出图标宽度。 */

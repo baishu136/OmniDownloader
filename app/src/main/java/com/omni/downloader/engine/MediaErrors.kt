@@ -1,31 +1,90 @@
 package com.omni.downloader.engine
 
 /**
- * 稳定的错误码。UI、日志和诊断导出使用同一套枚举，
- * 不再依赖某个平台返回的英文原文来判断下一步动作。
+ * 对齐 Windows 版 OmniErrorCatalog.cs 的四位数字错误码（发布后只增不改）。
  */
-enum class MediaErrorCode(val code: String, val userHint: String) {
-    EXPORT_FAILED("EXPORT_FAILED", "成品导出失败，可更换目录后重试导出"),
-    PREVIEW_ONLY("PREVIEW_ONLY", "当前仅取得试看内容，请确认目标视频的充电权益"),
-    MEDIA_ID_MISMATCH("MEDIA_ID_MISMATCH", "平台未返回目标作品，已拒绝下载其他内容"),
-    MEDIA_UNCONFIRMED("MEDIA_UNCONFIRMED", "本次未取得媒体，请重试或验证会话"),
-    BROWSER_ASSIST_REQUIRED("BROWSER_ASSIST_REQUIRED", "请在内置浏览器打开并播放目标内容后捕获媒体"),
-    ACCESS_DENIED("ACCESS_DENIED", "当前账号没有目标内容的可用访问权限"),
-    ACCESS_UNCONFIRMED("ACCESS_UNCONFIRMED", "当前无法确认完整内容的访问证据"),
-    AUTH_REQUIRED("AUTH_REQUIRED", "需要登录后才能继续，请导入对应平台的会话"),
-    COOKIE_INVALID("COOKIE_INVALID", "会话文件无效或无法读取，请重新登录或导入 Cookie"),
-    CHALLENGE_REQUIRED("CHALLENGE_REQUIRED", "平台要求完成验证码或人机验证"),
-    RATE_LIMITED("RATE_LIMITED", "请求过于频繁，请稍后再试"),
-    NETWORK_ERROR("NETWORK_ERROR", "网络连接失败，请检查网络或代理"),
-    PROXY_ERROR("PROXY_ERROR", "代理握手失败；使用系统 VPN 时可清空应用代理，或核对代理协议、端口和认证"),
-    SOURCE_EXPIRED("SOURCE_EXPIRED", "媒体地址已过期，正在尝试重新解析"),
-    QUALITY_UNAVAILABLE("QUALITY_UNAVAILABLE", "所选清晰度当前不可用"),
-    NO_MEDIA("NO_MEDIA", "该内容不是受支持的视频/音频"),
-    CONTENT_UNAVAILABLE("CONTENT_UNAVAILABLE", "内容不可用、已删除或无权访问"),
-    EXTRACTOR_CHANGED("EXTRACTOR_CHANGED", "平台页面结构已变化，解析规则需要更新"),
-    ENGINE_UNAVAILABLE("ENGINE_UNAVAILABLE", "下载引擎组件缺失或不兼容"),
-    POSTPROCESS_FAILED("POSTPROCESS_FAILED", "下载完成但合并或转码失败"),
-    UNKNOWN("UNKNOWN", "未知错误")
+object OmniErrorCode {
+    // === 1xxx 网络与核心服务连接 ===
+    const val CoreServiceUnavailable = 1001
+    const val ApiRequestFailed = 1002
+    const val NetworkUnreachable = 1003
+    const val ProxyFailed = 1004
+    const val ResponseParseFailed = 1005
+
+    // === 2xxx 链接解析与下载任务 ===
+    const val InvalidLink = 2001
+    const val BrowserAssistRequired = 2002
+    const val SiteAccessDenied = 2003
+    const val MediaNotFound = 2004
+    const val CreateTaskFailed = 2005
+    const val DownloadFailed = 2006
+    const val DeleteTaskFailed = 2007
+
+    // === 3xxx 组件仓库、市场与本地导入 ===
+    const val RepositoryUrlInvalid = 3001
+    const val RepositoryManifestMissing = 3002
+    const val RepositoryFetchFailed = 3003
+    const val RepositoryManifestInvalid = 3004
+    const val RepositoryDuplicate = 3005
+    const val ComponentUnavailable = 3006
+    const val ComponentDownloadFailed = 3007
+    const val ComponentHashMismatch = 3008
+    const val ComponentPathEscape = 3009
+    const val ComponentEntryMissing = 3010
+    const val ComponentImportFailed = 3011
+
+    // === 4xxx 引擎更新、回滚与应用更新 ===
+    const val EngineUpdateCheckFailed = 4001
+    const val EngineUpdateDownloadFailed = 4002
+    const val EngineSmokeTestFailed = 4003
+    const val EngineRestoreFailed = 4004
+    const val AppUpdateFailed = 4005
+
+    // === 5xxx 本地文件、剪贴板、拖拽、账号捕获与自定义 Cookie ===
+    const val FileNotFound = 5001
+    const val PathEmpty = 5002
+    const val ClipboardBusy = 5003
+    const val ClipboardWriteFailed = 5004
+    const val DragTransferFailed = 5005
+    const val LoginCaptureFailed = 5006
+    const val CookieFormatInvalid = 5010
+    const val CookieTooLarge = 5011
+    const val CookieNoUsableEntries = 5012
+    const val CookieAllExpired = 5013
+    const val CookieOnlineExpired = 5014
+    const val CookieChallengeRequired = 5015
+    const val CookieVerifyNetworkFailed = 5016
+    const val Unclassified = 5099
+}
+
+/**
+ * 稳定的错误码。UI、日志和诊断导出使用同一套枚举，
+ * 同时映射 Windows 版四位数字错误码（numericCode），方便跨端排查。
+ */
+enum class MediaErrorCode(val code: String, val numericCode: Int, val userHint: String) {
+    EXPORT_FAILED("EXPORT_FAILED", OmniErrorCode.FileNotFound, "成品导出失败，可更换目录后重试导出"),
+    PREVIEW_ONLY("PREVIEW_ONLY", OmniErrorCode.SiteAccessDenied, "当前仅取得试看内容，请确认目标视频的充电权益"),
+    MEDIA_ID_MISMATCH("MEDIA_ID_MISMATCH", OmniErrorCode.MediaNotFound, "平台未返回目标作品，已拒绝下载其他内容"),
+    MEDIA_UNCONFIRMED("MEDIA_UNCONFIRMED", OmniErrorCode.MediaNotFound, "本次未取得媒体，请重试或验证会话"),
+    BROWSER_ASSIST_REQUIRED("BROWSER_ASSIST_REQUIRED", OmniErrorCode.BrowserAssistRequired, "请在内置浏览器打开并播放目标内容后捕获媒体"),
+    ACCESS_DENIED("ACCESS_DENIED", OmniErrorCode.SiteAccessDenied, "当前账号没有目标内容的可用访问权限"),
+    ACCESS_UNCONFIRMED("ACCESS_UNCONFIRMED", OmniErrorCode.SiteAccessDenied, "当前无法确认完整内容的访问证据"),
+    AUTH_REQUIRED("AUTH_REQUIRED", OmniErrorCode.BrowserAssistRequired, "需要登录后才能继续，请导入对应平台的会话"),
+    TOKEN_MISSING("TOKEN_MISSING", OmniErrorCode.BrowserAssistRequired, "缺少或过期的平台验证令牌（如 PO Token/访客令牌），请刷新或配置提供者后重试"),
+    COOKIE_INVALID("COOKIE_INVALID", OmniErrorCode.CookieFormatInvalid, "会话文件无效或无法读取，请重新登录或导入 Cookie"),
+    CHALLENGE_REQUIRED("CHALLENGE_REQUIRED", OmniErrorCode.BrowserAssistRequired, "平台要求完成验证码或人机验证"),
+    RATE_LIMITED("RATE_LIMITED", OmniErrorCode.SiteAccessDenied, "请求过于频繁，请稍后再试"),
+    NETWORK_ERROR("NETWORK_ERROR", OmniErrorCode.NetworkUnreachable, "网络连接失败，请检查网络或代理"),
+    PROXY_ERROR("PROXY_ERROR", OmniErrorCode.ProxyFailed, "代理握手失败；使用系统 VPN 时可清空应用代理，或核对代理协议、端口和认证"),
+    SOURCE_EXPIRED("SOURCE_EXPIRED", OmniErrorCode.NetworkUnreachable, "媒体地址已过期，正在尝试重新解析"),
+    QUALITY_UNAVAILABLE("QUALITY_UNAVAILABLE", OmniErrorCode.DownloadFailed, "所选清晰度当前不可用"),
+    NO_MEDIA("NO_MEDIA", OmniErrorCode.MediaNotFound, "该内容不是受支持的视频/音频"),
+    CONTENT_UNAVAILABLE("CONTENT_UNAVAILABLE", OmniErrorCode.MediaNotFound, "内容不可用、已删除或无权访问"),
+    EXTRACTOR_CHANGED("EXTRACTOR_CHANGED", OmniErrorCode.DownloadFailed, "平台页面结构已变化，解析规则需要更新"),
+    DEPENDENCY_MISSING("DEPENDENCY_MISSING", OmniErrorCode.EngineSmokeTestFailed, "缺少 JS 运行时或解析依赖组件，请检查并更新引擎"),
+    ENGINE_UNAVAILABLE("ENGINE_UNAVAILABLE", OmniErrorCode.EngineSmokeTestFailed, "下载引擎组件缺失或不兼容"),
+    POSTPROCESS_FAILED("POSTPROCESS_FAILED", OmniErrorCode.DownloadFailed, "下载完成但合并或转码失败"),
+    UNKNOWN("UNKNOWN", OmniErrorCode.Unclassified, "未知错误")
 }
 
 object MediaErrors {
@@ -35,7 +94,7 @@ object MediaErrors {
         val text = message.lowercase()
         MediaErrorCode.values().firstOrNull { message.contains("[${it.code}]") }?.let { return it }
         if (text.containsAny("invalid netscape format", "does not look like a netscape", "failed to load cookies", "cookieloaderror", "http.cookiejar.loaderror")) return MediaErrorCode.COOKIE_INVALID
-        if (text.containsAny("tunnel connection failed", "unable to connect to proxy", "proxyerror", "https proxy")) return MediaErrorCode.PROXY_ERROR
+        if (text.containsAny("tunnel connection failed", "unable to connect to proxy", "proxyerror", "https proxy", "socks proxy", "socks5", "proxy authentication")) return MediaErrorCode.PROXY_ERROR
         if (text.contains("no video could be found")) return MediaErrorCode.MEDIA_UNCONFIRMED
         if (text.containsAny("isn't available to everyone", "can't be seen by certain audiences", "not available to everyone")) return MediaErrorCode.ACCESS_DENIED
         if (httpStatus != null) {
@@ -71,6 +130,14 @@ object MediaErrors {
             ) -> MediaErrorCode.QUALITY_UNAVAILABLE
 
             text.containsAny(
+                "no supported javascript runtime", "javascript runtime", "ffmpeg not found"
+            ) -> MediaErrorCode.DEPENDENCY_MISSING
+
+            text.containsAny(
+                "po token", "po_token", "client-integrity", "client integrity", "guest token", "gvs token", "sabr"
+            ) -> MediaErrorCode.TOKEN_MISSING
+
+            text.containsAny(
                 "instance not initialized", "module not found",
                 "no module named", "cannot locate symbol", "dlopen failed", "exec format error",
                 "python not found", "python: not found", "ffmpeg not", "ejs is not installed",
@@ -104,7 +171,9 @@ object MediaErrors {
             ) -> MediaErrorCode.SOURCE_EXPIRED
 
             text.containsAny(
-                "merge", "merging", "postprocess", "conversion", "转码", "合并"
+                "merge", "merging", "remux", "postprocess", "conversion",
+                "codec not currently supported", "unable to find a suitable output format",
+                "转码", "合并", "封装"
             ) -> MediaErrorCode.POSTPROCESS_FAILED
 
             text.containsAny(
@@ -145,6 +214,29 @@ object MediaErrors {
         }
         return MediaErrorCode.UNKNOWN
     }
+
+    /** 解析对应的 Windows 四位数字错误码（兼容旧字符串标签与常见异常类型）。 */
+    fun numericCodeOf(message: String, httpStatus: Int? = null): Int {
+        val tag = Regex("""^\[([A-Z0-9_]+)\]""").find(message.trim())?.groupValues?.get(1)
+        when (tag) {
+            "COOKIE_FORMAT_INVALID" -> return OmniErrorCode.CookieFormatInvalid
+            "COOKIE_TOO_LARGE" -> return OmniErrorCode.CookieTooLarge
+            "COOKIE_NO_ENTRIES", "COOKIE_NOT_FOUND" -> return OmniErrorCode.CookieNoUsableEntries
+            "COOKIE_ALL_EXPIRED" -> return OmniErrorCode.CookieAllExpired
+            "COOKIE_ONLINE_EXPIRED" -> return OmniErrorCode.CookieOnlineExpired
+            "COOKIE_CHALLENGE_REQUIRED" -> return OmniErrorCode.CookieChallengeRequired
+            "COOKIE_VERIFY_NETWORK" -> return OmniErrorCode.CookieVerifyNetworkFailed
+            "FILE_NOT_FOUND" -> return OmniErrorCode.FileNotFound
+            "PATH_EMPTY" -> return OmniErrorCode.PathEmpty
+            "INVALID_URL" -> return OmniErrorCode.InvalidLink
+            "CAPTURE_FAILED" -> return OmniErrorCode.LoginCaptureFailed
+            "NETWORK_UNREACHABLE" -> return OmniErrorCode.NetworkUnreachable
+            "PROXY_FAILED" -> return OmniErrorCode.ProxyFailed
+        }
+        return classify(message, httpStatus).numericCode
+    }
+
+    fun numericCodeOf(error: Throwable): Int = codeOf(error).numericCode
 
     internal fun extractDetail(error: Throwable): String {
         val messages = collectMessages(error)

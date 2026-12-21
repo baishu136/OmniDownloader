@@ -305,28 +305,69 @@ object UgoiraProcessor {
         concat.writeText(buildConcatContent(frames, framesDir))
         val target = File(publicDir, "$safeTitle.gif")
         val ffmpeg = FFmpegExecutor.getFFmpegBinary(context) ?: return null
+        val palette = SafeFiles.createTempFile(SafeFiles.ensureCacheDir(context), "omni-ugoira-palette-", ".png")
+        val durationSec = String.format(Locale.US, "%.3f", totalDurationMs(frames) / 1000.0)
+        val finalDelay = ((frames.last().delayMs + 5) / 10).coerceAtLeast(1).toString()
 
-        val base = listOf(
-            ffmpeg.absolutePath, "-y",
-            "-f", "concat", "-safe", "0", "-i", concat.absolutePath,
-            // Exclude concat's terminal duplicate. GIF otherwise repeats its previous
-            // delay after that duplicate, extending the animation on every loop.
-            "-vsync", "vfr", "-t", String.format(Locale.US, "%.3f", totalDurationMs(frames) / 1000.0), "-loop", "0",
-            "-final_delay", ((frames.last().delayMs + 5) / 10).coerceAtLeast(1).toString()
+        val commonOutput = listOf(
+            // 排除 concat 末尾重复帧，避免每轮循环把末帧时长重复一次。
+            "-vsync", "vfr", "-t", durationSec, "-loop", "0",
+            "-final_delay", finalDelay, "-c:v", "gif", "-f", "gif"
         )
-        val palette = base + listOf(
-            "-vf", "split[s0][s1];[s0]palettegen=max_colors=256[p];[s1][p]paletteuse=dither=bayer",
-            target.absolutePath
-        )
-        val result = FFmpegExecutor.executeCommand(context, palette)
-        if (result.isSuccess && MediaVerifier.verifyGif(target) == null) return target
+        return try {
+            // 两遍调色板降低移动端内存占用，同时显式设置 setsar=1 与 rectangle 差分优化
+            val paletteCmd = listOf(
+                ffmpeg.absolutePath, "-y",
+                "-f", "concat", "-safe", "0", "-i", concat.absolutePath,
+                "-vf", "setsar=1,palettegen=max_colors=256:stats_mode=full",
+                "-frames:v", "1", "-update", "1", palette.absolutePath
+            )
+            val paletteRes = FFmpegExecutor.executeCommand(context, paletteCmd)
+            val primaryRes = if (paletteRes.isSuccess && palette.length() > 0) {
+                val encodeCmd = listOf(
+                    ffmpeg.absolutePath, "-y",
+                    "-f", "concat", "-safe", "0", "-i", concat.absolutePath,
+                    "-i", palette.absolutePath,
+                    "-filter_complex", "[0:v:0]setsar=1[v];[v][1:v]paletteuse=dither=bayer:bayer_scale=5:diff_mode=rectangle[gif]",
+                    "-map", "[gif]", "-an", "-gifflags", "-transdiff-offsetting"
+                ) + commonOutput + target.absolutePath
+                FFmpegExecutor.executeCommand(context, encodeCmd)
+            } else paletteRes
+            if (primaryRes.isSuccess && MediaVerifier.verifyGif(target) == null) return target
 
-        Log.w(TAG, "调色板 GIF 失败，降级直接编码: ${result.exceptionOrNull()?.message}")
-        val fallback = base + listOf(
-            "-vf", "pad=ceil(iw/2)*2:ceil(ih/2)*2",
-            target.absolutePath
-        )
-        val fallbackResult = FFmpegExecutor.executeCommand(context, fallback)
-        return if (fallbackResult.isSuccess && MediaVerifier.verifyGif(target) == null) target else null.also { target.delete() }
+            target.delete()
+            palette.delete()
+            Log.w(TAG, "调色板 GIF 失败，降级无透明完整帧兼容编码: ${primaryRes.exceptionOrNull()?.message}")
+            val compatPaletteCmd = listOf(
+                ffmpeg.absolutePath, "-y",
+                "-f", "concat", "-safe", "0", "-i", concat.absolutePath,
+                "-vf", "setsar=1,format=rgb24,palettegen=max_colors=256:reserve_transparent=0:stats_mode=full",
+                "-frames:v", "1", "-update", "1", palette.absolutePath
+            )
+            val compatPaletteRes = FFmpegExecutor.executeCommand(context, compatPaletteCmd)
+            val compatRes = if (compatPaletteRes.isSuccess && palette.length() > 0) {
+                val compatEncodeCmd = listOf(
+                    ffmpeg.absolutePath, "-y",
+                    "-f", "concat", "-safe", "0", "-i", concat.absolutePath,
+                    "-i", palette.absolutePath,
+                    "-filter_complex", "[0:v:0]setsar=1,format=rgb24[v];[v][1:v]paletteuse=dither=bayer:bayer_scale=5:diff_mode=rectangle[gif]",
+                    "-map", "[gif]", "-an", "-gifflags", "-transdiff-offsetting"
+                ) + commonOutput + target.absolutePath
+                FFmpegExecutor.executeCommand(context, compatEncodeCmd)
+            } else compatPaletteRes
+            if (compatRes.isSuccess && MediaVerifier.verifyGif(target) == null) return target
+
+            target.delete()
+            val fallback = listOf(
+                ffmpeg.absolutePath, "-y",
+                "-f", "concat", "-safe", "0", "-i", concat.absolutePath,
+                "-vf", "setsar=1,format=rgb24", "-an", "-pix_fmt", "rgb8",
+                "-gifflags", "-transdiff-offsetting"
+            ) + commonOutput + target.absolutePath
+            val fallbackResult = FFmpegExecutor.executeCommand(context, fallback)
+            if (fallbackResult.isSuccess && MediaVerifier.verifyGif(target) == null) target else null.also { target.delete() }
+        } finally {
+            palette.delete()
+        }
     }
 }

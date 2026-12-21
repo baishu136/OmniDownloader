@@ -411,6 +411,14 @@ private fun CustomCookieBrowserDialog(
                                 loading = false
                                 if (!url.isNullOrBlank()) currentUrl = url
                             }
+                            override fun shouldOverrideUrlLoading(
+                                view: android.webkit.WebView?,
+                                request: android.webkit.WebResourceRequest?
+                            ): Boolean {
+                                val next = request?.url ?: return false
+                                val scheme = next.scheme?.lowercase().orEmpty()
+                                return scheme != "https" && scheme != "http"
+                            }
                         }
                         web.webChromeClient = object : android.webkit.WebChromeClient() {
                             override fun onProgressChanged(view: android.webkit.WebView?, newProgress: Int) {
@@ -436,7 +444,12 @@ private fun CustomCookieBrowserDialog(
                             val cm = if (multiSupported) {
                                 ProfileStore.getInstance().getOrCreateProfile(profileName).cookieManager
                             } else CookieManager.getInstance()
-                            val header = cm.getCookie(currentUrl).orEmpty().ifBlank { cm.getCookie(startUrl).orEmpty() }
+                            // 仅从用户配置的原始目标站点读取 Cookie，避免跳转第三方 OAuth 后误抓他站凭据
+                            val startHost = runCatching { Uri.parse(startUrl).host?.lowercase().orEmpty() }.getOrDefault("")
+                            val currentHost = runCatching { Uri.parse(currentUrl).host?.lowercase().orEmpty() }.getOrDefault("")
+                            val sameSite = startHost.isNotEmpty() && (currentHost == startHost || currentHost.endsWith(".$startHost"))
+                            val targetCookieUrl = if (sameSite) currentUrl else startUrl
+                            val header = cm.getCookie(targetCookieUrl).orEmpty().ifBlank { cm.getCookie(startUrl).orEmpty() }
                             if (header.isBlank()) {
                                 Toast.makeText(context, strings.sessionNotCaptured, Toast.LENGTH_SHORT).show()
                             } else {

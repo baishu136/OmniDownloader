@@ -104,7 +104,6 @@ class SettingsTitleTransitionTest {
                     }
                     SettingsToolbar(
                         page = page,
-                        showTopMask = false,
                         transitionState = state,
                         predictiveBackProgress = backState,
                         predictiveBackHandoffProgress = handoff,

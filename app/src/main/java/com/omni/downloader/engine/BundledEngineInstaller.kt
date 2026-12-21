@@ -46,9 +46,22 @@ object BundledEngineInstaller {
 
     private fun target(context: Context) = File(context.noBackupFilesDir, "youtubedl-android/yt-dlp/yt-dlp")
 
+    internal fun compareVersions(left: String, right: String): Int {
+        val a = Regex("""\d+""").findAll(left).mapNotNull { it.value.toIntOrNull() }.toList()
+        val b = Regex("""\d+""").findAll(right).mapNotNull { it.value.toIntOrNull() }.toList()
+        val len = maxOf(a.size, b.size)
+        for (i in 0 until len) {
+            val av = a.getOrElse(i) { 0 }
+            val bv = b.getOrElse(i) { 0 }
+            if (av != bv) return av.compareTo(bv)
+        }
+        return left.compareTo(right)
+    }
+
     fun install(context: Context) {
-        val installed = installedVersion(context)
-        if (installed != null && installed >= VERSION) return
+        val info = archiveInfo(context)
+        val installed = info.version
+        if (installed != null && info.ejsPresent && compareVersions(installed, VERSION) >= 0) return
         val expected = context.assets.open("engine/yt-dlp.sha256").bufferedReader().use { it.readText().trim() }
         val output = target(context)
         output.parentFile!!.mkdirs()

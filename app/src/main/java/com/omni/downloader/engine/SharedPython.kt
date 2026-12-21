@@ -69,6 +69,8 @@ object SharedPython {
             put("PYTHONIOENCODING", "utf-8")
             put("OMNI_PIXIV_GUARD_DIR",File(context.filesDir,"network_guard").path)
             put("OMNI_X_GUARD_DIR",File(context.filesDir,"network_guard").path)
+            val qjs = File(native, "libqjs.so")
+            if (qjs.isFile) put("OMNI_QJS_PATH", qjs.path)
         }
         val stderr = SafeFiles.createTempFile(cacheDir, "resolver-", ".err")
         var running:Running?=null

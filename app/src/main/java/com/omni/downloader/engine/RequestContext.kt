@@ -23,6 +23,9 @@ data class RequestContext(
 object RequestContextFactory {
     fun create(context: Context, platform: String, url: String = ""): RequestContext {
         val repository = SessionRepository.getInstance(context)
+        if (platform in com.omni.downloader.data.repository.SessionPlatforms.all && !repository.isCookieEnabled(platform)) {
+            return RequestContext(platform = platform, cookieHeader = null, cookieFile = null)
+        }
         val custom = CustomCookieRepository.getInstance(context)
         val builtinHeader = repository.cookieHeader(platform)
         val cookieHeader = if (!builtinHeader.isNullOrBlank()) {

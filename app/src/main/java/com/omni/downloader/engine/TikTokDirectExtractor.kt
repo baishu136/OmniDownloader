@@ -40,14 +40,32 @@ object TikTokDirectExtractor {
         .readTimeout(25, TimeUnit.SECONDS)
         .build()
 
-    // 缓存已解析出的直链以供下载时直接复用
-    private val directStreamCache = ConcurrentHashMap<String, DirectStreamInfo>()
+    // 缓存已解析出的直链以供下载时直接复用（带 TTL、容量上限与代理作用域隔离）
+    private val directStreamCache = object : LinkedHashMap<String, DirectStreamInfo>(32, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, DirectStreamInfo>?): Boolean = size > 64
+    }
+    private const val STREAM_CACHE_TTL_MS = 10L * 60 * 1000
 
     data class DirectStreamInfo(
         val videoUrl: String,
         val audioUrl: String = "",
-        val headers: Map<String, String> = emptyMap()
+        val headers: Map<String, String> = emptyMap(),
+        val createdAtMs: Long = System.currentTimeMillis(),
+        val proxyScope: String = NetworkProxy.configuredUrl
     )
+
+    private fun cachePut(key: String, info: DirectStreamInfo) {
+        synchronized(directStreamCache) { directStreamCache[key] = info }
+    }
+
+    private fun cacheGet(key: String): DirectStreamInfo? = synchronized(directStreamCache) {
+        val entry = directStreamCache[key] ?: return@synchronized null
+        if (System.currentTimeMillis() - entry.createdAtMs >= STREAM_CACHE_TTL_MS || entry.proxyScope != NetworkProxy.configuredUrl) {
+            directStreamCache.remove(key)
+            return@synchronized null
+        }
+        entry
+    }
 
     /**
      * 判断是否属于 TikTok 链接
@@ -78,13 +96,18 @@ object TikTokDirectExtractor {
             val encoded = URLEncoder.encode(targetQueryUrl, "UTF-8")
             val apiUrl = "https://www.tikwm.com/api/?url=$encoded&hd=1"
 
+            // 第三方公共解析接口不发送任何用户私有会话 Cookie
             val req = Request.Builder()
                 .url(apiUrl)
                 .header("User-Agent", MOBILE_UA)
                 .build()
 
-            val resp = httpClient.newCall(req).execute()
-            val body = resp.body?.string() ?: return@withContext Result.failure(Exception("TikWM 返回为空响应"))
+            val body = httpClient.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) {
+                    return@withContext Result.failure(IOException("TikWM 接口 HTTP ${resp.code}"))
+                }
+                resp.body?.string() ?: return@withContext Result.failure(Exception("TikWM 返回为空响应"))
+            }
             val json = JSONObject(body)
 
             if (json.optInt("code", -1) != 0) {
@@ -94,6 +117,10 @@ object TikTokDirectExtractor {
 
             val data = json.optJSONObject("data")
                 ?: return@withContext Result.failure(Exception("未获取到 TikTok 视频详情数据"))
+            val returnedId = data.optString("id", "").trim()
+            if (videoId.isNotEmpty() && returnedId.isNotEmpty() && returnedId != videoId) {
+                return@withContext Result.failure(Exception("[MEDIA_ID_MISMATCH] 第三方接口返回的视频 ID 与目标不一致"))
+            }
 
             val titleRaw = data.optString("title", "").trim()
             val title = if (titleRaw.isNotEmpty()) titleRaw else if (videoId.isNotEmpty()) "TikTok视频_$videoId" else "TikTok短视频"
@@ -149,10 +176,10 @@ object TikTokDirectExtractor {
                 audioUrl = musicUrl,
                 headers = mapOf("User-Agent" to MOBILE_UA, "Referer" to "https://www.tiktok.com/")
             )
-            directStreamCache[resolvedUrl] = streamInfo
-            directStreamCache[rawUrl] = streamInfo
+            cachePut(resolvedUrl, streamInfo)
+            cachePut(rawUrl, streamInfo)
             if (videoId.isNotEmpty()) {
-                directStreamCache["https://www.tiktok.com/@user/video/$videoId"] = streamInfo
+                cachePut("https://www.tiktok.com/@user/video/$videoId", streamInfo)
             }
 
             Result.success(metadata)
@@ -173,7 +200,7 @@ object TikTokDirectExtractor {
         onProgressUpdate: (progress: Float, speed: String, eta: String, status: TaskStatus) -> Unit
     ): Result<String> = withContext(Dispatchers.IO) {
         val cleanUrl = UrlSniffer.sanitizeAndResolveUrl(task.url)
-        val streamInfo = directStreamCache[cleanUrl] ?: directStreamCache[task.url]
+        val streamInfo = cacheGet(cleanUrl) ?: cacheGet(task.url)
 
         val isAudio = task.downloadType == DownloadType.AUDIO_ONLY
         val targetDownloadUrl = if (isAudio) {
@@ -226,48 +253,49 @@ object TikTokDirectExtractor {
                 reqBuilder.header("User-Agent", MOBILE_UA)
             }
 
-            val response = httpClient.newCall(reqBuilder.build()).execute()
-            if (!response.isSuccessful) {
-                return@withContext Result.failure(IOException("HTTP 请求失败: ${response.code}"))
-            }
+            httpClient.newCall(reqBuilder.build()).execute().use { response ->
+                if (!response.isSuccessful) {
+                    return@withContext Result.failure(IOException("HTTP 请求失败: ${response.code}"))
+                }
 
-            val body = response.body ?: return@withContext Result.failure(IOException("响应体为空"))
-            val totalBytes = body.contentLength()
-            var downloadedBytes = 0L
+                val body = response.body ?: return@withContext Result.failure(IOException("响应体为空"))
+                val totalBytes = body.contentLength()
+                var downloadedBytes = 0L
 
-            var lastReportTime = SystemClock.elapsedRealtime()
-            var bytesSinceLastReport = 0L
+                var lastReportTime = SystemClock.elapsedRealtime()
+                var bytesSinceLastReport = 0L
 
-            body.byteStream().use { input ->
-                SafeFiles.openOutputStream(tempFile).use { output ->
-                    val buffer = ByteArray(64 * 1024)
-                    var read: Int
-                    while (input.read(buffer).also { read = it } != -1) {
-                        output.write(buffer, 0, read)
-                        downloadedBytes += read
-                        bytesSinceLastReport += read
+                body.byteStream().use { input ->
+                    SafeFiles.openOutputStream(tempFile).use { output ->
+                        val buffer = ByteArray(64 * 1024)
+                        var read: Int
+                        while (input.read(buffer).also { read = it } != -1) {
+                            output.write(buffer, 0, read)
+                            downloadedBytes += read
+                            bytesSinceLastReport += read
 
-                        val now = SystemClock.elapsedRealtime()
-                        if (now - lastReportTime >= 400) {
-                            val timeDiffSec = (now - lastReportTime) / 1000f
-                            val speedBytesPerSec = if (timeDiffSec > 0) bytesSinceLastReport / timeDiffSec else 0f
-                            val speedStr = formatSpeed(speedBytesPerSec)
+                            val now = SystemClock.elapsedRealtime()
+                            if (now - lastReportTime >= 400) {
+                                val timeDiffSec = (now - lastReportTime) / 1000f
+                                val speedBytesPerSec = if (timeDiffSec > 0) bytesSinceLastReport / timeDiffSec else 0f
+                                val speedStr = formatSpeed(speedBytesPerSec)
 
-                            val progress = if (totalBytes > 0) {
-                                (downloadedBytes.toFloat() / totalBytes * 100f).coerceIn(0f, 99f)
-                            } else 50f
+                                val progress = if (totalBytes > 0) {
+                                    (downloadedBytes.toFloat() / totalBytes * 100f).coerceIn(0f, 99f)
+                                } else 50f
 
-                            val etaStr = if (totalBytes > downloadedBytes && speedBytesPerSec > 0) {
-                                val remainingSec = ((totalBytes - downloadedBytes) / speedBytesPerSec).toLong()
-                                formatEta(remainingSec)
-                            } else ""
+                                val etaStr = if (totalBytes > downloadedBytes && speedBytesPerSec > 0) {
+                                    val remainingSec = ((totalBytes - downloadedBytes) / speedBytesPerSec).toLong()
+                                    formatEta(remainingSec)
+                                } else ""
 
-                            onProgressUpdate(progress, speedStr, etaStr, TaskStatus.DOWNLOADING)
-                            lastReportTime = now
-                            bytesSinceLastReport = 0L
+                                onProgressUpdate(progress, speedStr, etaStr, TaskStatus.DOWNLOADING)
+                                lastReportTime = now
+                                bytesSinceLastReport = 0L
+                            }
                         }
+                        output.flush()
                     }
-                    output.flush()
                 }
             }
 
@@ -296,8 +324,7 @@ object TikTokDirectExtractor {
                 .url(startUrl)
                 .header("User-Agent", MOBILE_UA)
                 .build()
-            val resp = httpClient.newCall(req).execute()
-            resp.request.url.toString()
+            httpClient.newCall(req).execute().use { resp -> resp.request.url.toString() }
         } catch (e: Exception) {
             startUrl
         }

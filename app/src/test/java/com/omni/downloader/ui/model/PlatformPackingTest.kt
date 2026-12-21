@@ -4,6 +4,13 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class PlatformPackingTest {
+    @Test fun collapsedLayoutStopsMeasuringAtOverflow() {
+        var measured = 0
+        val widths = generateSequence { 70 }.take(100).onEach { measured++ }
+        assertEquals(5, collapsedPlatformCount(240, widths, 10, 30))
+        assertEquals(6, measured)
+    }
+
     @Test fun reservesToggleOnSecondRowInsteadOfOverflowingToThird() {
         assertEquals(5, collapsedPlatformCount(240, List(8) { 70 }, 10, 30))
         assertEquals(6, collapsedPlatformCount(300, List(8) { 70 }, 10, 30))

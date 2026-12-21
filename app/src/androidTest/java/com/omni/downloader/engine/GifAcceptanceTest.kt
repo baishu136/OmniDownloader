@@ -64,12 +64,18 @@ class GifAcceptanceTest {
         }.apply { isDaemon = true; start() }
         val id = "gif-qa-${UUID.randomUUID()}"
         val task = DownloadTask(id, "http://127.0.0.1:${server.localPort}/source.$suffix", "GIF QA $id",
-            downloadType = kind, directMediaUrl = "http://127.0.0.1:${server.localPort}/source.$suffix")
+            downloadType = kind)
         val copy = File(context.cacheDir, "$id.gif")
         var saved: Uri? = null
         try {
             DownloadEngine.ensureInitialized(context).getOrThrow()
             settings.setDownloadPath("")
+            if (suffix == "gif") {
+                val meta = DownloadEngine.fetchVideoMetadata(context, task.url).getOrThrow()
+                assertTrue(meta.isGif)
+                val source = GifMediaPolicy.resolveFormatForDownload(meta, kind, meta.availableVideoFormats.single())
+                assertEquals(task.url, GifMediaPolicy.resolveDirectMediaUrl(meta, source))
+            }
             val result = DownloadEngine.executeDownload(context, task) { _, _, _, _ -> }.getOrThrow()
             saved = Uri.parse(result)
             if (kind != DownloadType.GIF) {
@@ -81,7 +87,14 @@ class GifAcceptanceTest {
                 val mp4 = File(context.cacheDir, "$id.mp4")
                 try {
                     copy.copyTo(mp4, overwrite = true)
-                    val decoded = MediaVerifier.probeWithFallback(context, mp4)!!
+                    val retriever = android.media.MediaMetadataRetriever()
+                    try {
+                        retriever.setDataSource(context, saved!!)
+                        val frame = retriever.getFrameAtTime(0, android.media.MediaMetadataRetriever.OPTION_CLOSEST)
+                        assertNotNull("The exported URI must decode a video frame", frame)
+                        frame?.recycle()
+                    } finally { retriever.release() }
+                    val decoded = MediaVerifier.probe(mp4)!!
                     assertTrue(decoded.width > 0 && decoded.height > 0 && decoded.durationMs > 0)
                 } finally { mp4.delete() }
                 return@runBlocking
@@ -120,6 +133,8 @@ class GifAcceptanceTest {
         }
     }
 
+    @Test fun videoNamedGifDownloadsAsPlayableMp4() = roundTrip("quality-1080.mp4", "gif", false, DownloadType.VIDEO_WITH_AUDIO)
+    @Test fun gifNamedMp4IsEncodedBeforeExport() = roundTrip("animated.gif", "mp4", false, DownloadType.VIDEO_WITH_AUDIO)
     @Test fun nativeGifDownloadsAsRealMp4Video() = roundTrip("animated.gif", "gif", false, DownloadType.VIDEO_WITH_AUDIO)
     @Test fun nativeGifDownloadsAsRealSilentMp4() = roundTrip("animated.gif", "gif", false, DownloadType.VIDEO_ONLY)
 
@@ -140,12 +155,40 @@ class GifAcceptanceTest {
         } finally { file.delete() }
     }
 
+    @Test fun oddGifCanvasIsPaddedAndBothColorsPlayInMp4(): Unit = runBlocking {
+        val context = instrument.targetContext
+        val input = File.createTempFile("odd-gif-", ".gif", context.cacheDir)
+        val output = File.createTempFile("odd-gif-", ".mp4", context.cacheDir)
+        val retriever = android.media.MediaMetadataRetriever()
+        try {
+            // Extend only the logical canvas. Both original 16x16 frames fit.
+            val bytes = instrument.context.assets.open("animated.gif").use { it.readBytes() }
+            bytes[6] = 17
+            bytes[8] = 19
+            input.writeBytes(bytes)
+            FFmpegExecutor.gifToMp4(context, input, output).getOrThrow()
+            val video = requireNotNull(MediaVerifier.probe(output))
+            assertEquals(18, video.width)
+            assertEquals(20, video.height)
+            assertFalse(video.hasAudio)
+            retriever.setDataSource(output.path)
+            fun colorAt(timeUs: Long): Int {
+                val frame = requireNotNull(retriever.getFrameAtTime(timeUs, android.media.MediaMetadataRetriever.OPTION_CLOSEST))
+                return try { frame.getPixel(8, 8) } finally { frame.recycle() }
+            }
+            assertNotEquals(colorAt(0), colorAt(100_000))
+        } finally { retriever.release(); input.delete(); output.delete() }
+    }
+
     @Test fun truncatedGifAndRenamedVideoAreRejectedBeforeExport(): Unit = runBlocking {
         val context = instrument.targetContext
         val task = DownloadTask("bad-gif", "https://example.test/fixture", "fixture", downloadType = DownloadType.GIF)
         val file = File.createTempFile("bad-gif-", ".mp4", context.cacheDir)
         try {
-            file.writeBytes(instrument.context.assets.open("animated.gif").use { it.readBytes() }.dropLast(1).toByteArray())
+            val bytes = instrument.context.assets.open("animated.gif").use { it.readBytes() }
+            file.writeBytes(bytes)
+            assertNotNull(MediaVerifier.verifyTask(file, task.copy(downloadType = DownloadType.VIDEO_ONLY), context))
+            file.writeBytes(bytes.dropLast(1).toByteArray())
             assertNotNull(MediaVerifier.verifyTask(file, task, context))
             file.writeBytes(instrument.context.assets.open("quality-1080.mp4").use { it.readBytes() })
             assertNotNull(MediaVerifier.verifyTask(file, task, context))

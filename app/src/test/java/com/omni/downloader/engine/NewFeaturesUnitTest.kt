@@ -108,4 +108,50 @@ class NewFeaturesUnitTest {
             assertEquals(container, mute[remuxIdx + 1])
         }
     }
+
+    @Test fun ytDlpMp4SelectorPrefersM4aAudioAndRemuxAttemptsAvoidDirectFullTranscode() {
+        val exactMp4 = YtDlpOptionsFactory.downloadRequest(
+            url = "https://youtu.be/iVLr-PKuSd0",
+            site = LinkNormalizer.PLATFORM_YOUTUBE,
+            proxyUrl = "",
+            plan = YtDlpOptionsFactory.DownloadFormatPlan(
+                DownloadType.VIDEO_WITH_AUDIO,
+                selectedFormatId = "701",
+                container = "mp4"
+            ),
+            outputPattern = "/tmp/out.%(ext)s"
+        ).buildCommand()
+        val fIdx = exactMp4.indexOf("-f")
+        assertTrue(fIdx >= 0)
+        assertEquals("701+bestaudio[ext=m4a]/701+bestaudio[acodec^=mp4a]/701+bestaudio", exactMp4[fIdx + 1])
+
+        val exactMkv = YtDlpOptionsFactory.downloadRequest(
+            url = "https://youtu.be/iVLr-PKuSd0",
+            site = LinkNormalizer.PLATFORM_YOUTUBE,
+            proxyUrl = "",
+            plan = YtDlpOptionsFactory.DownloadFormatPlan(
+                DownloadType.VIDEO_WITH_AUDIO,
+                selectedFormatId = "337",
+                container = "mkv"
+            ),
+            outputPattern = "/tmp/out.%(ext)s"
+        ).buildCommand()
+        assertEquals("337+bestaudio", exactMkv[exactMkv.indexOf("-f") + 1])
+
+        val mp4Attempts = FFmpegExecutor.buildRemuxAttempts("ffmpeg", "/tmp/in.mkv", "/tmp/out.mp4", "mp4", stripAudio = false)
+        assertEquals(4, mp4Attempts.size)
+        assertTrue(mp4Attempts[0].contains("0:v:0") && mp4Attempts[0].contains("0:a?") && mp4Attempts[0].contains("copy"))
+        assertTrue(mp4Attempts[1].contains("-c:v") && mp4Attempts[1].contains("copy") && mp4Attempts[1].contains("aac"))
+        assertTrue(mp4Attempts[2].contains("-strict") && mp4Attempts[2].contains("-2"))
+        assertTrue(mp4Attempts[3].contains("libx264") && mp4Attempts[3].contains("pad=ceil(iw/2)*2:ceil(ih/2)*2"))
+
+        val stripAttempts = FFmpegExecutor.buildRemuxAttempts("ffmpeg", "/tmp/in.webm", "/tmp/out.mp4", "mp4", stripAudio = true)
+        assertEquals(2, stripAttempts.size)
+        assertTrue(stripAttempts[0].contains("-an"))
+
+        val mp4Fail = FFmpegExecutor.remuxFailureMessage("mp4", "opus not supported")
+        assertTrue(mp4Fail.startsWith("[POSTPROCESS_FAILED] 无法封装为 MP4，请尝试切换为 MKV 或「自动」"))
+        assertTrue(mp4Fail.contains("opus not supported"))
+        assertFalse(mp4Fail.contains("切换为 MP4"))
+    }
 }

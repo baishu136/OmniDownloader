@@ -693,9 +693,13 @@ def bilibili_opus_images(state, identifier, url):
 
 
 def ydl_options(cookie_file, proxy):
+    import os
     options = {'quiet': True, 'no_warnings': False, 'socket_timeout': 20, 'extractor_retries': 1}
     if cookie_file: options['cookiefile'] = cookie_file
     if proxy: options['proxy'] = proxy
+    qjs = os.environ.get('OMNI_QJS_PATH', '').strip()
+    if qjs and os.path.isfile(qjs):
+        options['js_runtimes'] = {'quickjs': {'path': qjs}}
     return options
 
 

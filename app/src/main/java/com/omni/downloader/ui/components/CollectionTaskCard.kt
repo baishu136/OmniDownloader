@@ -42,6 +42,7 @@ import com.omni.downloader.ui.theme.ErrorRed
 import com.omni.downloader.ui.theme.SuccessGreen
 import com.omni.downloader.ui.theme.WarningOrange
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.launch
 
 /** Collection card with bounded lazy episode details and isolated live progress. */
 @Composable
@@ -57,6 +58,7 @@ fun CollectionTaskCard(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    val actionScope = androidx.compose.runtime.rememberCoroutineScope()
     val strings = LocalAppStrings.current
     val statusColors = com.omni.downloader.ui.theme.LocalStatusColors.current
 
@@ -283,7 +285,7 @@ fun CollectionTaskCard(
                                 TaskStatus.COMPLETED -> {
                                     IconButton(
                                         onClick = {
-                                            openMediaFile(context, subTask.localFilePath, subTask.downloadType, episodeStrings)
+                                            actionScope.launch { openMediaFile(context, subTask.localFilePath, subTask.downloadType, episodeStrings) }
                                         },
                                         modifier = Modifier.size(28.dp)
                                     ) {
@@ -362,7 +364,7 @@ fun CollectionTaskCard(
                             icon = Icons.Outlined.PlayArrow,
                             text = strings.collectionPlayFirst,
                             isPrimary = true,
-                            onClick = { openMediaFile(context, firstCompleted.localFilePath, firstCompleted.downloadType, strings) }
+                            onClick = { actionScope.launch { openMediaFile(context, firstCompleted.localFilePath, firstCompleted.downloadType, strings) } }
                         )
                         Spacer(modifier = Modifier.width(8.dp))
                     }

@@ -23,6 +23,7 @@ internal object XPublicExtractor {
         val jsBuilder = ProcessBuilder(quickJs.path, "-e",
             "console.log(((Number('$identifier') / 1e15) * Math.PI).toString(36).replace(/(0+|\\.)/g, ''))")
         jsBuilder.environment()["LD_LIBRARY_PATH"] = File(context.noBackupFilesDir, "youtubedl-android/packages/python/usr/lib").path
+        jsBuilder.redirectErrorStream(true)
         val process = jsBuilder.start()
         val token = try {
             check(process.waitFor(8, TimeUnit.SECONDS)) { "[ENGINE_UNAVAILABLE] JS 运行时超时" }

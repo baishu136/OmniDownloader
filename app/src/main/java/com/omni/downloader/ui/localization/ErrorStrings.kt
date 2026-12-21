@@ -1,6 +1,7 @@
 package com.omni.downloader.ui.localization
 
 import com.omni.downloader.engine.MediaErrorCode
+import com.omni.downloader.engine.MediaErrors
 
 private val errorCodeCopies = mapOf(
     "AUTH_REQUIRED" to listOf("需要先登入此平台，或載入有效的帳號工作階段（Cookie）後重試", "Sign in to this platform or import valid account cookies, then retry", "このプラットフォームにログインするか、有効なCookieを読み込んでから再試行してください"),
@@ -39,20 +40,36 @@ private val exactErrorCopies = mapOf(
 )
 
 private val taggedErrorRegex = Regex("^\\[([A-Z0-9_]+)\\]\\s*(.*)$")
+private val numericPrefixedRegex = Regex("^(错误|錯誤|Error|エラー)\\s+\\d{4}\\s*[：:]")
 
 /**
- * 将错误码标识和已知中文提示转换为当前界面语言，保留 [CODE] 诊断标签及技术明细。
+ * 将错误码标识和已知中文提示转换为当前界面语言，统一前置 Windows 版四位数字错误码（如「错误 2006：」），
+ * 同时保留 [CODE] 诊断标签及技术明细。
  */
 fun AppStrings.localizeError(value: String): String {
     if (value.isBlank()) return value
-    val index = when (this) { ZhHantStrings -> 0; EnStrings -> 1; JaStrings -> 2; else -> return value }
-    exactErrorCopies[value]?.get(index)?.let { return it }
-    val progressMapped = progressText(value)
-    if (progressMapped != value) return progressMapped
-    val match = taggedErrorRegex.matchEntire(value.trim()) ?: return value
+    val trimmed = value.trim()
+    if (numericPrefixedRegex.containsMatchIn(trimmed)) return trimmed
+    val prefixFormat = when (this) {
+        ZhHantStrings -> "錯誤 %d：%s"
+        EnStrings -> "Error %d: %s"
+        JaStrings -> "エラー %d: %s"
+        else -> "错误 %d：%s"
+    }
+    val index = when (this) { ZhHantStrings -> 0; EnStrings -> 1; JaStrings -> 2; else -> -1 }
+    if (index >= 0) {
+        exactErrorCopies[trimmed]?.get(index)?.let { return it }
+        val progressMapped = progressText(trimmed)
+        if (progressMapped != trimmed) return progressMapped
+    }
+    val match = taggedErrorRegex.matchEntire(trimmed) ?: return trimmed
     val tag = match.groupValues[1]
     val rest = match.groupValues[2].trim()
-    val localizedHint = errorCodeCopies[tag]?.get(index) ?: return value
+    val numericCode = MediaErrors.numericCodeOf(trimmed)
+    if (index < 0) {
+        return prefixFormat.format(numericCode, trimmed)
+    }
+    val localizedHint = errorCodeCopies[tag]?.get(index) ?: return prefixFormat.format(numericCode, trimmed)
     val entry = MediaErrorCode.entries.firstOrNull { it.code == tag }
     val suffix = when {
         rest.isEmpty() -> ""
@@ -65,5 +82,5 @@ fun AppStrings.localizeError(value: String): String {
         val mapped = exactErrorCopies[inner]?.get(index) ?: progressText(inner).takeIf { it != inner }
         if (mapped != null) " ($mapped)" else if (suffix.isEmpty()) "" else " $suffix"
     } else if (suffix.isEmpty()) "" else " $suffix"
-    return "[$tag] $localizedHint$cleanSuffix"
+    return prefixFormat.format(numericCode, "[$tag] $localizedHint$cleanSuffix")
 }

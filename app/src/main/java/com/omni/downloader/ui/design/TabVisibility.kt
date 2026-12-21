@@ -2,7 +2,6 @@ package com.omni.downloader.ui.design
 
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -45,6 +44,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.LifecycleRegistry
+import kotlinx.coroutines.isActive
 
 val LocalTabActive = compositionLocalOf { true }
 
@@ -124,10 +124,12 @@ internal fun RetainedTabHost(
                     }
                     progress.animateTo(1f, tween(dur, easing = OmniMotion.EmphasizedDecelerate))
                 } finally {
-                    transitionState.outgoingTab = null
-                    tabPhase = 0
-                    transitionState.isTransitioning = false
-                    blockInput = false
+                    if (isActive) {
+                        transitionState.outgoingTab = null
+                        tabPhase = 0
+                        transitionState.isTransitioning = false
+                        blockInput = false
+                    }
                 }
             }
             return@LaunchedEffect
@@ -142,7 +144,6 @@ internal fun RetainedTabHost(
 
         if (transitionStyle == TabTransitionStyle.TAB_SLIDE || reducedMotion) {
             // 同级 Tab 或减弱动效：顺序淡出再淡入，零文字重影，快速连点连续重定向
-            val isFirstVisit = selectedTab !in renderedOnce
             transitionState.isTransitioning = true
             transitionState.outgoingTab = if (reducedMotion && transitionStyle == TabTransitionStyle.PAGE_HIERARCHY) prev else null
             val outTotal = if (reducedMotion) OmniMotion.REDUCED_DURATION_MS / 2 else OmniMotion.TAB_FADE_OUT_MS
@@ -157,13 +158,9 @@ internal fun RetainedTabHost(
                 transitionState.displayedTab = selectedTab
                 tabPhase = 2
                 blockInput = false
-                if (isFirstVisit) {
-                    withFrameNanos { }
-                    renderedOnce.add(selectedTab)
-                }
                 progress.animateTo(1f, tween(inTotal, easing = OmniMotion.EmphasizedDecelerate))
             } finally {
-                if (transitionState.displayedTab == selectedTab) {
+                if (isActive && transitionState.displayedTab == selectedTab) {
                     tabPhase = 0
                     transitionState.isTransitioning = false
                     blockInput = false
@@ -200,7 +197,7 @@ internal fun RetainedTabHost(
                 }
                 progress.animateTo(1f, tween(duration, easing = OmniMotion.EmphasizedDecelerate))
             } finally {
-                if (transitionState.displayedTab == selectedTab) {
+                if (isActive && transitionState.displayedTab == selectedTab) {
                     transitionState.outgoingTab = null
                     transitionState.isTransitioning = false
                     blockInput = false
@@ -220,7 +217,9 @@ internal fun RetainedTabHost(
         predictiveBackTargetTab in 0 until tabCount &&
         predictiveBackTargetTab != displayedTab
 
-    visited.add(selectedTab)
+    // A first tap should update the navigation bar before composing a heavy page.
+    // Prepare the incoming tab during fade-out, without measuring hidden tabs.
+    if (transitionStyle != TabTransitionStyle.TAB_SLIDE || tabPhase == 1) visited.add(selectedTab)
     visited.add(displayedTab)
     outgoingTab?.let { visited.add(it) }
     if (backTargetValid) visited.add(predictiveBackTargetTab)
@@ -252,7 +251,7 @@ internal fun RetainedTabHost(
                     else -> if (isIncoming) 1f else 0f
                 }
 
-                val layerModifier = Modifier
+                val layerModifier = if (!placed) Modifier else Modifier
                     .zIndex(z)
                     .graphicsLayer {
                         val w = size.width
@@ -330,6 +329,11 @@ internal fun RetainedTabHost(
                         }
                     }
                     .drawWithContent {
+                        // Scaffold already paints the window background. Only
+                        // overlapping hierarchy pages need a separate opaque fill.
+                        if (transitionStyle == TabTransitionStyle.PAGE_HIERARCHY && (isTransitioning || backTargetValid)) {
+                            drawRect(pageBackground)
+                        }
                         drawContent()
                         // 仅在转场/手势期间绘制底层视差暗遮罩与前景页左侧柔边阴影，避免高开销实时模糊
                         if (transitionStyle == TabTransitionStyle.PAGE_HIERARCHY && !reducedMotion) {
@@ -375,7 +379,6 @@ internal fun RetainedTabHost(
                 RetainedTab(
                     placed = placed,
                     active = active,
-                    backgroundColor = pageBackground,
                     modifier = layerModifier,
                     content = pageContent
                 )
@@ -401,7 +404,6 @@ internal fun RetainedTabHost(
 private fun RetainedTab(
     placed: Boolean,
     active: Boolean,
-    backgroundColor: Color,
     modifier: Modifier = Modifier,
     content: @Composable () -> Unit
 ) {
@@ -428,7 +430,7 @@ private fun RetainedTab(
         LocalLifecycleOwner provides owner
     ) {
         Layout(
-            content = { Box(Modifier.fillMaxSize().background(backgroundColor)) { content() } },
+            content = { Box(Modifier.fillMaxSize()) { content() } },
             modifier = modifier.fillMaxSize(),
             measurePolicy = measurePolicy
         )
@@ -441,6 +443,7 @@ private class TabLifecycleOwner(private val parent: LifecycleOwner) : LifecycleO
     override val lifecycle: Lifecycle get() = registry
 
     fun setActive(value: Boolean) {
+        if (value == active) return
         active = value
         update()
     }

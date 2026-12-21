@@ -134,6 +134,9 @@ class MainActivity : ComponentActivity() {
             cancelSplashStart = null
             val pendingFinish = finishSplash
             if (pendingFinish != null) {
+                // Stop the animator before restoring the page. Its next tick must
+                // not overwrite the final scale/alpha after the gate is released.
+                splashFade?.cancel()
                 pendingFinish()
             } else {
                 content.alpha = 1f
@@ -246,9 +249,16 @@ class MainActivity : ComponentActivity() {
         val coldLaunch = (application as OmniApp).launchSession.claimColdLaunch(savedInstanceState != null)
         launchExitFinished = launchSplash == null
         if (launchSplash != null) scheduleSplashFailsafe(launchContent)
-        launchSplash?.setKeepOnScreenCondition { coldLaunch && SystemClock.uptimeMillis() - launchTime < SPLASH_HOLD_MS }
+        val holdSplash = coldLaunch && ValueAnimator.areAnimatorsEnabled()
+        launchSplash?.setKeepOnScreenCondition { holdSplash && SystemClock.uptimeMillis() - launchTime < SPLASH_HOLD_MS }
         // Own the exit on every OS, including Android 12's window-shift animation.
         launchSplash?.setOnExitAnimationListener { provider ->
+            // On slow launches the framework can deliver this after the failsafe.
+            // The page is already interactive, so never scale or fade it again.
+            if (launchExitFinished) {
+                runCatching { provider.remove() }
+                return@setOnExitAnimationListener
+            }
             var removed = false
             var transitionStarted = false
             // A native warm-launch splash may have no icon; page scaling still works.
@@ -256,7 +266,6 @@ class MainActivity : ComponentActivity() {
                 (provider.view as? android.window.SplashScreenView)?.iconView
             } else provider.iconView
             val contentLayer = launchContent.layerType
-            val iconLayer = icon?.layerType
             val finish = {
                 if (!removed) {
                     removed = true
@@ -268,7 +277,6 @@ class MainActivity : ComponentActivity() {
                     icon?.scaleX = 1f
                     icon?.scaleY = 1f
                     launchContent.setLayerType(contentLayer, null)
-                    if (icon != null && iconLayer != null) icon.setLayerType(iconLayer, null)
                     runCatching { provider.remove() }
                     splashFade = null
                     finishSplash = null
@@ -284,21 +292,15 @@ class MainActivity : ComponentActivity() {
                 return@setOnExitAnimationListener
             }
             val animate = ValueAnimator.areAnimatorsEnabled()
-            if (animate) prepareSplashTransition(launchContent, icon)
+            if (!animate) {
+                finish()
+                return@setOnExitAnimationListener
+            }
+            prepareSplashTransition(launchContent, icon)
+            // Let the committed frame below populate the layer. buildLayer() would
+            // synchronously wait for RenderThread on the splash exit path.
             if (launchContent.isHardwareAccelerated && launchContent.width > 0 && launchContent.height > 0) {
-                // 仅在已完成测量且支持硬件加速时缓存缩放层，避免 0 尺寸 buildLayer 触发渲染异常
-                runCatching {
-                    launchContent.setLayerType(View.LAYER_TYPE_HARDWARE, null)
-                    launchContent.buildLayer()
-                }
-                icon?.let {
-                    if (it.isHardwareAccelerated && it.width > 0 && it.height > 0) {
-                        runCatching {
-                            it.setLayerType(View.LAYER_TYPE_HARDWARE, null)
-                            it.buildLayer()
-                        }
-                    }
-                }
+                launchContent.setLayerType(View.LAYER_TYPE_HARDWARE, null)
             }
             val beginTransition = {
                 if (!transitionStarted && !removed) {

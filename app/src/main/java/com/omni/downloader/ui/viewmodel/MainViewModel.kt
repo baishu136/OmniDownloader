@@ -567,11 +567,22 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun updateBilibiliCookie(cookie: String) {
-        settingsRepository.setBilibiliCookie(cookie)
+        val clean = cookie.trim()
+        settingsRepository.setBilibiliCookie(clean)
+        val sessions = com.omni.downloader.data.repository.SessionRepository.getInstance(getApplication())
+        if (clean.isEmpty()) {
+            sessions.clear("哔哩哔哩")
+        } else {
+            val header = if (!clean.contains("=") && !clean.contains(";")) "SESSDATA=$clean" else clean
+            viewModelScope.launch {
+                sessions.importCookieHeader("哔哩哔哩", header)
+            }
+        }
     }
 
     fun clearBilibiliCookie() {
         settingsRepository.clearBilibiliCookie()
+        com.omni.downloader.data.repository.SessionRepository.getInstance(getApplication()).clear("哔哩哔哩")
     }
 
     private val _inputUrl = MutableStateFlow("")
@@ -693,6 +704,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun selectDownloadType(type: DownloadType) {
         _selectedDownloadType.value = type
+        val meta = _metadata.value ?: return
+        val currentMeta = if (meta.multiMediaList.isNotEmpty()) {
+            meta.multiMediaList.getOrElse(_selectedMultiMediaIndex.value) { meta }
+        } else meta
+        if (type in setOf(DownloadType.VIDEO_WITH_AUDIO, DownloadType.VIDEO_ONLY)) {
+            _selectedVideoFormat.value = com.omni.downloader.engine.GifMediaPolicy.resolveFormatForDownload(
+                currentMeta, type, _selectedVideoFormat.value
+            )
+        }
     }
 
     fun selectVideoFormat(format: FormatOption) {
@@ -807,16 +827,20 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 )
                 val rulePlan = matchedRule?.let { DownloadRuleEngine.planForVideo(activeMeta, it) }
                 if (rulePlan != null) {
-                    if (rulePlan.downloadType != DownloadType.VIDEO_WITH_AUDIO || !activeMeta.isGif) {
-                        _selectedDownloadType.value = rulePlan.downloadType
-                    }
+                    _selectedDownloadType.value = rulePlan.downloadType
                     _selectedAudioFormat.value = rulePlan.audioFormat
                     if (rulePlan.downloadType in setOf(DownloadType.VIDEO_WITH_AUDIO, DownloadType.VIDEO_ONLY)) {
                         _selectedVideoContainer.value = rulePlan.container
                     }
                     if (rulePlan.selectedFormat != null) {
                         _qualityPolicy.value = null
-                        _selectedVideoFormat.value = rulePlan.selectedFormat
+                        _selectedVideoFormat.value = com.omni.downloader.engine.GifMediaPolicy.resolveFormatForDownload(
+                            activeMeta, rulePlan.downloadType, rulePlan.selectedFormat
+                        )
+                    } else if (rulePlan.downloadType in setOf(DownloadType.VIDEO_WITH_AUDIO, DownloadType.VIDEO_ONLY)) {
+                        _selectedVideoFormat.value = com.omni.downloader.engine.GifMediaPolicy.resolveFormatForDownload(
+                            activeMeta, rulePlan.downloadType, _selectedVideoFormat.value
+                        )
                     }
                     _matchedRuleSaveCover.value = rulePlan.saveCover
                     matchedRuleDuplicatePolicy = rulePlan.duplicatePolicy
@@ -861,10 +885,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         } else meta
 
         val type = _selectedDownloadType.value
-        val format = if (_qualityPolicy.value != null && currentMeta.hasSourceQualityChoices()) {
+        val rawFormat = if (_qualityPolicy.value != null && currentMeta.hasSourceQualityChoices()) {
             runCatching { com.omni.downloader.engine.QualitySelector.select(currentMeta.availableVideoFormats, _qualityPolicy.value!!) }
                 .getOrElse { _message.value = it.message; return }
         } else _selectedVideoFormat.value
+        val format = if (type in setOf(DownloadType.VIDEO_WITH_AUDIO, DownloadType.VIDEO_ONLY)) {
+            com.omni.downloader.engine.GifMediaPolicy.resolveFormatForDownload(currentMeta, type, rawFormat)
+        } else rawFormat
         val audioFormat = _selectedAudioFormat.value
         val resolutionLabel = when (type) {
             DownloadType.COVER -> strings.vmCoverOriginal
@@ -890,8 +917,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             expectedDurationMs = format?.sourceDurationMs?.takeIf { it > 0 } ?: currentMeta.expectedDurationMs,
             selectedWidth = format?.width ?: 0,
             selectedHeight = format?.height ?: 0,
-            requireAudio = (format?.acodec?.let { it.isNotBlank() && it != "none" } ?: false) || currentMeta.availableAudioFormats.isNotEmpty(),
-            directMediaUrl = if (currentMeta.siteName == "X (Twitter)" && format?.isVideoOnly == false) format.sourceUrl else DomesticMediaSource.url(currentMeta, format),
+            requireAudio = com.omni.downloader.engine.GifMediaPolicy.requiresAudio(currentMeta, format),
+            directMediaUrl = com.omni.downloader.engine.GifMediaPolicy.resolveDirectMediaUrl(currentMeta, format),
             directMediaHeaders = DomesticMediaSource.headers(currentMeta.siteName) + format?.sourceHeaders.orEmpty(),
             duplicatePolicy = matchedRuleDuplicatePolicy
         )
@@ -1071,22 +1098,23 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val tasksToAdd = mutableListOf<DownloadTask>()
 
         targetList.forEachIndexed { index, sub ->
-            val finalType = if (type == DownloadType.COVER) {
-                DownloadType.COVER
-            } else if (sub.isGif) {
-                DownloadType.GIF
-            } else {
-                type
-            }
+            val finalType = com.omni.downloader.engine.GifMediaPolicy.resolveMultiMediaDownloadType(type, sub.isGif)
 
             // 每个分集独立校验格式：根列表的 format ID 不一定存在于该分集中
             val chosenContainer = if (finalType == DownloadType.AUDIO_ONLY) audioFormat.ext
                 else _selectedVideoContainer.value.takeIf { it in setOf("mp4", "mkv", "webm", "auto") } ?: "mp4"
             val policy = (_qualityPolicy.value ?: QualitySelection(mode = QualityMode.MAX_HEIGHT,
                 maxHeight = format?.let { minOf(it.width, it.height) } ?: 0)).copy(container = chosenContainer)
-            val subFormat = if (sub.hasSourceQualityChoices()) {
+            val rawSubFormat = if (sub.hasSourceQualityChoices()) {
                 runCatching { com.omni.downloader.engine.QualitySelector.select(sub.availableVideoFormats, policy) }.getOrNull()
             } else sub.availableVideoFormats.firstOrNull()
+            val subFormat = com.omni.downloader.engine.GifMediaPolicy.resolveFormatForDownload(sub, finalType, rawSubFormat)
+            val subResolutionLabel = when (finalType) {
+                DownloadType.COVER -> strings.vmCoverOriginal
+                DownloadType.AUDIO_ONLY -> audioFormat.ext.uppercase()
+                DownloadType.GIF -> "GIF"
+                else -> subFormat?.resolutionLabel ?: resolutionLabel
+            }
             val task = DownloadTask(
                 id = UUID.randomUUID().toString().replace("-", "").take(12),
                 url = sub.url,
@@ -1094,7 +1122,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 author = sub.author.ifBlank { meta.author },
                 thumbnailUrl = sub.thumbnailUrl.ifBlank { meta.thumbnailUrl },
                 downloadType = finalType,
-                selectedResolution = resolutionLabel,
+                selectedResolution = subResolutionLabel,
                 audioFormat = audioFormat,
                 schemaVersion = 3,
                 qualitySelection = policy,
@@ -1102,14 +1130,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 mediaId = sub.mediaId, expectedDurationMs = subFormat?.sourceDurationMs?.takeIf { it > 0 } ?: sub.expectedDurationMs,
                 selectedWidth = if (sub.siteName == "哔哩哔哩") 0 else subFormat?.width ?: 0,
                 selectedHeight = if (sub.siteName == "哔哩哔哩") 0 else subFormat?.height ?: 0,
-                requireAudio = sub.availableAudioFormats.isNotEmpty(),
+                requireAudio = com.omni.downloader.engine.GifMediaPolicy.requiresAudio(sub, subFormat),
                 selectedVideoIsMuxed = subFormat?.let { !it.isVideoOnly && !it.isAudioOnly } ?: false,
                 collectionId = collectionId,
                 collectionTitle = if (isCollection) collectionTitle else null,
                 episodeIndex = if (isCollection) index + 1 else 0,
                 episodeTotal = if (isCollection) totalEpisodes else 0,
-                directMediaUrl = if (sub.siteName == "X (Twitter)" && subFormat?.isVideoOnly == false) subFormat.sourceUrl else DomesticMediaSource.url(sub, subFormat),
-                directMediaHeaders = DomesticMediaSource.headers(sub.siteName)
+                directMediaUrl = com.omni.downloader.engine.GifMediaPolicy.resolveDirectMediaUrl(sub, subFormat),
+                directMediaHeaders = DomesticMediaSource.headers(sub.siteName) + subFormat?.sourceHeaders.orEmpty()
             )
             tasksToAdd.add(task)
 

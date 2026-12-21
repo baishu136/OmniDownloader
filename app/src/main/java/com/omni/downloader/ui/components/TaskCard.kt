@@ -51,7 +51,10 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.produceState
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -96,14 +99,14 @@ fun TaskCard(
     val context = LocalContext.current
     val strings = LocalAppStrings.current
     val statusColors = LocalStatusColors.current
-    val mediaMime by produceState(initialValue = com.omni.downloader.engine.MediaFileType.mime(null, task.localFilePath, null, task.downloadType),
-        task.localFilePath, task.downloadType) {
-        if (task.localFilePath.isNotBlank()) value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-            resolveMediaMime(context, task.localFilePath, task.downloadType)
-        }
+    // Do not open every file through MediaStore as its row scrolls into view.
+    // Verify the actual bytes on demand, including for mislabeled legacy files.
+    val actionScope = rememberCoroutineScope()
+    var mediaMime by remember(task.id, task.localFilePath, task.downloadType) {
+        mutableStateOf(com.omni.downloader.engine.MediaFileType.mime(null, task.localFilePath, null, task.downloadType))
     }
     val isImageTask = mediaMime.startsWith("image/")
-    var showGifPreviewDialog by remember { mutableStateOf(false) }
+    var showGifPreviewDialog by remember(task.localFilePath) { mutableStateOf(false) }
     val copyableSourceUrl = remember(task.url) {
         task.url.trim().takeIf {
             it.startsWith("http://", ignoreCase = true) ||
@@ -243,10 +246,12 @@ fun TaskCard(
                             },
                             primary = true,
                             onClick = {
-                                if (isImageTask) {
-                                    showGifPreviewDialog = true
-                                } else {
-                                    openMediaFile(context, task.localFilePath, task.downloadType, strings)
+                                actionScope.launch {
+                                    openMediaFile(context, task.localFilePath, task.downloadType, strings) { mime ->
+                                        mediaMime = mime
+                                        showGifPreviewDialog = mime.startsWith("image/")
+                                        showGifPreviewDialog
+                                    }
                                 }
                             }
                         )
@@ -262,7 +267,7 @@ fun TaskCard(
                         TaskIconBtn(
                             icon = Icons.Outlined.Share,
                             contentDescription = strings.share,
-                            onClick = { shareMediaFile(context, task.localFilePath, task.title, task.downloadType, strings) }
+                            onClick = { actionScope.launch { shareMediaFile(context, task.localFilePath, task.title, task.downloadType, strings) } }
                         )
                         Spacer(modifier = Modifier.width(4.dp))
                         TaskIconBtn(
@@ -375,6 +380,9 @@ private fun TaskErrorSection(errorMessage: String) {
     var showErrorDetailDialog by remember { mutableStateOf(false) }
     val statusColors = LocalStatusColors.current
     val displayError = strings.localizeError(errorMessage)
+    val hasNumericPrefix = displayError.startsWith("错误 ") || displayError.startsWith("錯誤 ") ||
+        displayError.startsWith("Error ") || displayError.startsWith("エラー ")
+    val numericCode = remember(errorMessage) { com.omni.downloader.engine.MediaErrors.numericCodeOf(errorMessage) }
 
     Row(
         modifier = Modifier
@@ -386,7 +394,7 @@ private fun TaskErrorSection(errorMessage: String) {
         verticalAlignment = Alignment.CenterVertically
     ) {
         Text(
-            text = strings.errorPrefix.format(displayError),
+            text = if (hasNumericPrefix) displayError else strings.errorPrefix.format(displayError),
             style = MaterialTheme.typography.bodySmall,
             color = statusColors.error,
             maxLines = 2,
@@ -420,7 +428,7 @@ private fun TaskErrorSection(errorMessage: String) {
             },
             confirmButton = {
                 Button(shape = MaterialTheme.shapes.medium, onClick = {
-                    val clip = android.content.ClipData.newPlainText("ErrorLog", errorMessage)
+                    val clip = android.content.ClipData.newPlainText("ErrorLog", "[E$numericCode] $errorMessage")
                     (context.getSystemService(Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager)?.setPrimaryClip(clip)
                     Toast.makeText(context, strings.errorLogCopied, Toast.LENGTH_SHORT).show()
                     showErrorDetailDialog = false
@@ -545,17 +553,23 @@ private fun resolveMediaMime(context: Context, filePath: String, downloadType: D
     return com.omni.downloader.engine.MediaFileType.mime(header, filePath, declared, downloadType)
 }
 
-internal fun openMediaFile(context: Context, filePath: String, downloadType: DownloadType, strings: AppStrings) {
-    try {
+private suspend fun mediaUri(context: Context, filePath: String) = withContext(Dispatchers.IO) {
+    if (filePath.startsWith("content://")) android.net.Uri.parse(filePath)
+    else {
         val file = File(filePath)
-        if (!filePath.startsWith("content://") && !file.exists()) {
-            Toast.makeText(context, strings.fileMissing, Toast.LENGTH_SHORT).show()
-            return
-        }
+        if (!file.isFile) throw java.io.FileNotFoundException()
+        FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+    }
+}
 
-        val uri = if (filePath.startsWith("content://")) android.net.Uri.parse(filePath) else FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
-
-        val mimeType = resolveMediaMime(context, filePath, downloadType)
+internal suspend fun openMediaFile(
+    context: Context, filePath: String, downloadType: DownloadType, strings: AppStrings,
+    preview: (String) -> Boolean = { false }
+) {
+    try {
+        val mimeType = withContext(Dispatchers.IO) { resolveMediaMime(context, filePath, downloadType) }
+        if (preview(mimeType)) return
+        val uri = mediaUri(context, filePath)
 
         val intent = Intent(Intent.ACTION_VIEW).apply {
             setDataAndType(uri, mimeType)
@@ -564,6 +578,8 @@ internal fun openMediaFile(context: Context, filePath: String, downloadType: Dow
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
         context.startActivity(intent)
+    } catch (e: kotlinx.coroutines.CancellationException) {
+        throw e
     } catch (e: java.io.FileNotFoundException) {
         Toast.makeText(context, strings.fileMissing, Toast.LENGTH_SHORT).show()
     } catch (e: Exception) {
@@ -571,18 +587,12 @@ internal fun openMediaFile(context: Context, filePath: String, downloadType: Dow
     }
 }
 
-private fun shareMediaFile(context: Context, filePath: String, title: String, downloadType: DownloadType, strings: AppStrings) {
+private suspend fun shareMediaFile(context: Context, filePath: String, title: String, downloadType: DownloadType, strings: AppStrings) {
     try {
-        val file = File(filePath)
-        if (!filePath.startsWith("content://") && !file.exists()) {
-            Toast.makeText(context, strings.fileMissing, Toast.LENGTH_SHORT).show()
-            return
-        }
-
-        val uri = if (filePath.startsWith("content://")) android.net.Uri.parse(filePath) else FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+        val uri = mediaUri(context, filePath)
 
         val intent = Intent(Intent.ACTION_SEND).apply {
-            type = resolveMediaMime(context, filePath, downloadType)
+            type = withContext(Dispatchers.IO) { resolveMediaMime(context, filePath, downloadType) }
             putExtra(Intent.EXTRA_STREAM, uri)
             putExtra(Intent.EXTRA_TITLE, title)
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
@@ -590,6 +600,10 @@ private fun shareMediaFile(context: Context, filePath: String, title: String, do
         context.startActivity(Intent.createChooser(intent, strings.shareVideo).apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         })
+    } catch (e: kotlinx.coroutines.CancellationException) {
+        throw e
+    } catch (e: java.io.FileNotFoundException) {
+        Toast.makeText(context, strings.fileMissing, Toast.LENGTH_SHORT).show()
     } catch (e: Exception) {
         Toast.makeText(context, strings.shareFailed.format(e.message), Toast.LENGTH_SHORT).show()
     }

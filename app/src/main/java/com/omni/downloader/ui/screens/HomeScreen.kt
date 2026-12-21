@@ -732,17 +732,18 @@ internal fun HomePlatformChips() {
     )
     BoxWithConstraints(Modifier.fillMaxWidth().testTag("home_platforms")) {
         val width = with(density) { maxWidth.roundToPx() }
-        val labelSizes = remember(measurer, density, style, displayedPlatforms) {
-            displayedPlatforms.map { (name, _) -> measurer.measure(name, style, maxLines = 1).size }
-        }
-        val chipHeight = with(density) {
-            val contentHeight = maxOf(PlatformChipDotSize.roundToPx(), labelSizes.maxOf { it.height })
-            (contentHeight + 2 * PlatformChipVerticalPadding.roundToPx()).toDp()
-        }
-        val count = remember(width, labelSizes, density) {
+        // Only shape the labels needed to fill the first two rows at startup.
+        val (count, chipHeight) = remember(width, measurer, density, style, appStrings, expanded) {
             with(density) {
                 val chipInsets = 2 * (PlatformChipHorizontalPadding.roundToPx() + PlatformChipDotSize.roundToPx())
-                collapsedPlatformCount(width, labelSizes.map { it.width + chipInsets }, chipSpacing.roundToPx(), toggleWidth.roundToPx())
+                val sizes = displayedPlatforms.map { (name, _) ->
+                    lazy(LazyThreadSafetyMode.NONE) { measurer.measure(name, style, maxLines = 1).size }
+                }
+                val widths = sizes.asSequence().map { it.value.width + chipInsets }
+                val collapsed = collapsedPlatformCount(width, widths, chipSpacing.roundToPx(), toggleWidth.roundToPx())
+                val shown = if (expanded) sizes else sizes.take(collapsed)
+                val height = maxOf(PlatformChipDotSize.roundToPx(), shown.maxOfOrNull { it.value.height } ?: 0)
+                collapsed to (height + 2 * PlatformChipVerticalPadding.roundToPx()).toDp()
             }
         }
         val visiblePlatforms = if (expanded) displayedPlatforms else displayedPlatforms.take(count)

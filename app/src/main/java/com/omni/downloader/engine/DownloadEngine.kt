@@ -198,6 +198,13 @@ object DownloadEngine {
         var nativeFailure: String? = null
         val cleanUrl = UrlSniffer.sanitizeAndResolveUrl(rawUrl)
         val site = UrlSniffer.identifySite(cleanUrl)
+        if (UrlSniffer.isGifUrl(cleanUrl)) {
+            val name = cleanUrl.substringBefore('?').substringBefore('#').substringAfterLast('/').dropLast(4)
+            val source = FormatOption(formatId = "source-gif", resolutionLabel = "GIF", ext = "gif",
+                isVideoOnly = true, sourceUrl = cleanUrl)
+            return@withContext Result.success(VideoMetadata(url = cleanUrl, title = name.ifBlank { "GIF" },
+                siteName = site, isGif = true, availableVideoFormats = listOf(source)))
+        }
         if (site == LinkNormalizer.PLATFORM_WEIBO && LinkNormalizer.contentId(cleanUrl, site) == null) {
             return@withContext Result.failure(IllegalArgumentException("[NO_MEDIA] 请提供微博正文或视频页链接"))
         }
@@ -262,7 +269,11 @@ object DownloadEngine {
                 }
             }
             if (nativeFailure.orEmpty().contains("[BROWSER_ASSIST_REQUIRED]")) return@withContext domesticResult
-            if (nativeFailure.orEmpty().contains("[NO_MEDIA]") || nativeFailure.orEmpty().contains("[MEDIA_ID_MISMATCH]") || nativeFailure.orEmpty().contains("[AUTH_REQUIRED]") || nativeFailure.orEmpty().contains("[CHALLENGE_REQUIRED]")) return@withContext domesticResult
+            if (nativeFailure.orEmpty().containsAnyTag(
+                    "[NO_MEDIA]", "[MEDIA_ID_MISMATCH]", "[AUTH_REQUIRED]",
+                    "[CHALLENGE_REQUIRED]", "[RATE_LIMITED]", "[ACCESS_DENIED]", "[CONTENT_UNAVAILABLE]"
+                )
+            ) return@withContext domesticResult
         }
 
         // 3.5 Pixiv Ugoira 专用解析（帧资源 + MP4/GIF 导出）
@@ -370,16 +381,12 @@ object DownloadEngine {
 
             if (proxyUrl.isNotBlank()) {
                 try {
-                    val cleanProxy = proxyUrl.removePrefix("http://").removePrefix("socks5://").trim()
-                    val parts = cleanProxy.split(":")
-                    if (parts.size == 2) {
-                        val host = parts[0]
-                        val port = parts[1].toInt()
-                        val type = if (proxyUrl.startsWith("socks5://")) Proxy.Type.SOCKS else Proxy.Type.HTTP
-                        clientBuilder.proxy(Proxy(type, InetSocketAddress(host, port)))
+                    val cfg = ProxyConfiguration.parse(proxyUrl)
+                    if (cfg != null && cfg.scheme != "https") {
+                        clientBuilder.proxy(cfg.toProxy())
                     }
                 } catch (pe: Exception) {
-                    Log.w(TAG, "设置代理失败，降级为直连: ${pe.message}")
+                    Log.w(TAG, "设置代理失败，降级为默认代理策略: ${pe.message}")
                 }
             }
 
@@ -446,7 +453,11 @@ object DownloadEngine {
         if (UrlSniffer.identifySite(task.url) == "哔哩哔哩") BilibiliDirectExtractor.syncSession(context)
         val workspace = File(context.filesDir, "media_tasks/${task.id}").apply { mkdirs() }
         val ready = File(workspace, "ready.txt")
-        val signature = java.security.MessageDigest.getInstance("SHA-256").digest("${task.url}|${task.selectedVideoFormatId}|${task.downloadType}|${task.qualitySelection}|${task.selectedImageIds}".toByteArray()).joinToString("") { "%02x".format(it) }
+        val gifSig = if (task.downloadType == DownloadType.GIF) {
+            val s = com.omni.downloader.data.repository.SettingsRepository.getInstance(context)
+            "|gif=${s.gifFps.value}x${s.gifMaxWidth.value}x${s.gifMaxDurationSec.value}"
+        } else ""
+        val signature = java.security.MessageDigest.getInstance("SHA-256").digest("${task.url}|${task.selectedVideoFormatId}|${task.downloadType}|${task.qualitySelection}|${task.selectedImageIds}$gifSig".toByteArray()).joinToString("") { "%02x".format(it) }
         val record = if (ready.isFile) ready.readLines() else emptyList()
         val existing = record.getOrNull(1)?.let { File(workspace, it) }
         val staged = if (record.firstOrNull() == signature && existing?.isFile == true && existing.length() > 0 &&
@@ -469,6 +480,14 @@ object DownloadEngine {
                 if (task.downloadType in setOf(DownloadType.VIDEO_WITH_AUDIO, DownloadType.VIDEO_ONLY)) {
                     val targetContainer = task.qualitySelection.container.lowercase().takeIf { it in setOf("mp4", "mkv", "webm") }
                     val actualContainer = detectContainerFormat(source) ?: source.extension.lowercase()
+                    // The exporter derives both MIME and display name from the
+                    // extension, including on retry of previously staged files.
+                    if (actualContainer == "mp4" && !source.extension.equals("mp4", true) &&
+                        (targetContainer == null || targetContainer == "mp4")) {
+                        val corrected = File(source.parentFile, "${source.nameWithoutExtension}-video.mp4")
+                        check(source.renameTo(corrected)) { "[POSTPROCESS_FAILED] MP4 文件重命名失败" }
+                        source = corrected
+                    }
                     val needsRemux = targetContainer != null && !actualContainer.equals(targetContainer, ignoreCase = true)
                     if (needsRemux) {
                         onProgressUpdate(97f, "", "正在封装为 ${targetContainer!!.uppercase()}…", TaskStatus.PROCESSING)
@@ -487,7 +506,7 @@ object DownloadEngine {
                     }
                 }
                 MediaVerifier.verifyTask(source, task, context)?.let {
-                    if (task.downloadType == DownloadType.GIF) ready.delete()
+                    ready.delete()
                     error(it)
                 }
                 ready.writeText("$signature\n${source.relativeTo(workspace).path}")
@@ -502,12 +521,21 @@ object DownloadEngine {
     }
 
     internal suspend fun prepareGifOutput(context: Context, input: File): File {
-        val output = if (input.extension.equals("gif", true) && GifInspector.inspect(input) == null) {
+        val settings = com.omni.downloader.data.repository.SettingsRepository.getInstance(context)
+        val nativeGif = GifInspector.inspect(input) != null
+        val output = if (input.extension.equals("gif", true) && !nativeGif) {
             File(input.parentFile, "${input.nameWithoutExtension}-converted.gif")
         } else File(input.parentFile, "${input.nameWithoutExtension}.gif")
-        if (GifInspector.inspect(input) == null) {
+        if (!nativeGif) {
             check(input.canonicalFile != output.canonicalFile) { "[POSTPROCESS_FAILED] GIF 源文件格式错误" }
-            FFmpegExecutor.convertToGif(context, input, output).getOrThrow()
+            FFmpegExecutor.convertToGif(
+                context,
+                input,
+                output,
+                fps = settings.gifFps.value,
+                maxWidth = settings.gifMaxWidth.value,
+                maxDurationSec = settings.gifMaxDurationSec.value
+            ).getOrThrow()
         } else if (input.canonicalFile != output.canonicalFile) {
             input.copyTo(output, overwrite = true)
         }
@@ -611,7 +639,7 @@ object DownloadEngine {
                 val refreshed = refresh.getOrNull()
                 kotlinx.coroutines.currentCoroutineContext().ensureActive()
                 val media = refreshed?.let { root -> (root.multiMediaList.ifEmpty { listOf(root) }).firstOrNull { it.mediaId == task.mediaId } }
-                val source = media?.availableVideoFormats?.firstOrNull { it.formatId == task.selectedVideoFormatId && !it.isVideoOnly &&
+                val source = media?.availableVideoFormats?.firstOrNull { it.formatId == task.selectedVideoFormatId && GifMediaPolicy.canUseDirectXStream(it) &&
                     (task.selectedWidth <= 0 || it.width >= task.selectedWidth) && (task.selectedHeight <= 0 || it.height >= task.selectedHeight) }
                 if (source != null && source.sourceUrl.isNotBlank()) {
                     directResult = downloadDirectMediaStream(context, task, source.sourceUrl, proxyUrl, stagingDir, publicDir, directProgress, source.sourceHeaders)
@@ -669,14 +697,12 @@ object DownloadEngine {
             if (directResult.isSuccess) {
                 if (task.downloadType == DownloadType.GIF) {
                     val input = File(directResult.getOrThrow())
-                    val output = File(publicDir, "${input.nameWithoutExtension}.gif")
                     onProgressUpdate(92f, "", "正在转换 GIF…", TaskStatus.PROCESSING)
                     return@withContext try {
-                        FFmpegExecutor.convertToGif(context, input, output).getOrThrow()
+                        val output = prepareGifOutput(context, input)
                         Result.success(output.path)
                     } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
-                    catch (error: Exception) { output.delete(); Result.failure(error) }
-                    finally { input.delete() }
+                    catch (error: Exception) { Result.failure(error) }
                 }
                 return@withContext directResult
             }
@@ -834,14 +860,17 @@ object DownloadEngine {
                 }
             }
 
-            val stagedFile = findGeneratedFile(stagingDir, task.id, lastReportedPath)
+            var stagedFile = findGeneratedFile(stagingDir, task.id, lastReportedPath)
                 ?: findGeneratedFile(publicDir, task.id, lastReportedPath)
 
             if (task.downloadType == DownloadType.VIDEO_ONLY && stagedFile != null && MediaVerifier.probe(stagedFile)?.hasAudio == true) {
-                val muted = File(stagingDir, "muted_${task.id}.mp4")
-                FFmpegExecutor.stripAudio(context, stagedFile, muted).getOrThrow()
+                val targetExt = task.qualitySelection.container.lowercase().takeIf { it in setOf("mp4", "mkv", "webm") }
+                    ?: stagedFile.extension.lowercase().ifBlank { "mp4" }
+                val muted = File(stagingDir, "muted_${task.id}.$targetExt")
+                FFmpegExecutor.remuxToContainer(context, stagedFile, muted, stripAudio = true).getOrThrow()
                 check(MediaVerifier.probe(muted)?.hasAudio == false) { "[POSTPROCESS_FAILED] 仅视频成品仍包含音轨" }
-                muted.copyTo(stagedFile, overwrite = true); muted.delete()
+                if (muted.canonicalFile != stagedFile.canonicalFile) stagedFile.delete()
+                stagedFile = muted
             }
             val finalFile = if (stagedFile != null && stagedFile.exists()) {
                 if (task.downloadType == DownloadType.GIF) {
@@ -1062,11 +1091,15 @@ object DownloadEngine {
         val ffmpeg = FFmpegExecutor.getFFmpegBinary(context)
         if (ffmpeg != null) {
             val referer = getRefererForUrl(m3u8Url)
-            val cookieEnabled = com.omni.downloader.data.repository.SessionRepository.getInstance(context)
-                .isCookieEnabled(CookieRequestPolicy.platformFor(task.url, m3u8Url))
-            val cookie = if (!cookieEnabled) "" else try {
-                CookieManager.getInstance().getCookie(m3u8Url) ?: ""
-            } catch (_: Exception) { "" }
+            val platformKey = CookieRequestPolicy.platformFor(task.url, m3u8Url)
+            val sessions = com.omni.downloader.data.repository.SessionRepository.getInstance(context)
+            val cookieEnabled = sessions.isCookieEnabled(platformKey)
+            val cookie = if (!cookieEnabled) "" else {
+                sessions.cookieHeader(platformKey).orEmpty().ifBlank {
+                    com.omni.downloader.data.repository.CustomCookieRepository.getInstance(context)
+                        .cookieHeaderForUrl(m3u8Url).orEmpty()
+                }
+            }
 
             val headers = mutableMapOf("User-Agent" to "Mozilla/5.0 (Linux; Android 14; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Mobile Safari/537.36")
             if (referer.isNotBlank()) headers["Referer"] = referer
@@ -1081,10 +1114,10 @@ object DownloadEngine {
                 "-headers", headersText
             )
             if (proxyUrl.isNotBlank()) {
-                val cleanProxy = proxyUrl.trim()
-                if (cleanProxy.startsWith("http")) {
+                val cfg = runCatching { ProxyConfiguration.parse(proxyUrl) }.getOrNull()
+                if (cfg != null && cfg.scheme == "http") {
                     commands.add("-http_proxy")
-                    commands.add(cleanProxy)
+                    commands.add(cfg.url)
                 }
             }
             commands.addAll(listOf(
@@ -1206,16 +1239,12 @@ object DownloadEngine {
 
         if (proxyUrl.isNotBlank()) {
             try {
-                val cleanProxy = proxyUrl.removePrefix("http://").removePrefix("socks5://").trim()
-                val parts = cleanProxy.split(":")
-                if (parts.size == 2) {
-                    val host = parts[0]
-                    val port = parts[1].toInt()
-                    val type = if (proxyUrl.startsWith("socks5://")) Proxy.Type.SOCKS else Proxy.Type.HTTP
-                    clientBuilder.proxy(Proxy(type, InetSocketAddress(host, port)))
+                val cfg = ProxyConfiguration.parse(proxyUrl)
+                if (cfg != null && cfg.scheme != "https") {
+                    clientBuilder.proxy(cfg.toProxy())
                 }
             } catch (pe: Exception) {
-                Log.w(TAG, "设置代理失败，降级为直连: ${pe.message}")
+                Log.w(TAG, "设置代理失败，降级为默认代理策略: ${pe.message}")
             }
         }
 
@@ -1247,14 +1276,15 @@ object DownloadEngine {
                     reqBuilder.header("Referer", referer)
                 }
 
-                // 核心凭证注入：同步 WebView 累积的 Session Cookie，彻底防止防盗链 403 导致下载假文件
-                val cookieEnabled = com.omni.downloader.data.repository.SessionRepository.getInstance(context)
-                    .isCookieEnabled(CookieRequestPolicy.platformFor(task.url, targetUrl))
-                val cookie = if (!cookieEnabled) null else try {
-                    CookieManager.getInstance().getCookie(targetUrl) ?: (
-                        if (targetUrl.contains("greenvideo")) CookieManager.getInstance().getCookie("https://greenvideo.cc/") else null
-                    )
-                } catch (_: Exception) { null }
+                // 核心凭证注入：优先使用加密隔离的 SessionRepository / 自定义 Cookie 档案，禁止绕过账号隔离读取全局 WebView Cookie
+                val platformKey = CookieRequestPolicy.platformFor(task.url, targetUrl)
+                val sessions = com.omni.downloader.data.repository.SessionRepository.getInstance(context)
+                val cookieEnabled = sessions.isCookieEnabled(platformKey)
+                val cookie = if (!cookieEnabled) null else {
+                    sessions.cookieHeader(platformKey)?.takeIf { it.isNotBlank() }
+                        ?: com.omni.downloader.data.repository.CustomCookieRepository.getInstance(context)
+                            .cookieHeaderForUrl(targetUrl)?.takeIf { it.isNotBlank() }
+                }
                 if (!cookie.isNullOrBlank()) {
                     reqBuilder.header("Cookie", cookie)
                 }
@@ -1500,10 +1530,13 @@ object DownloadEngine {
         publicDir: File,
         onProgressUpdate: (Float, String, String, TaskStatus) -> Unit
     ): Result<String> {
+        val actualContainer = detectContainerFormat(source) ?: source.extension.lowercase()
         val ext = when (task.downloadType) {
             DownloadType.AUDIO_ONLY -> task.audioFormat.ext
             DownloadType.GIF -> "gif"
-            else -> task.qualitySelection.container.lowercase().takeIf { it in setOf("mp4", "mkv", "webm") } ?: "mp4"
+            else -> task.qualitySelection.container.lowercase().takeIf { it in setOf("mp4", "mkv", "webm") }
+                ?: actualContainer.takeIf { it in setOf("mp4", "mkv", "webm") }
+                ?: "mp4"
         }
         SafeFiles.ensureDir(stagingDir)
         SafeFiles.ensureDir(publicDir)
@@ -1516,10 +1549,21 @@ object DownloadEngine {
         try {
             if (cancelledTaskIds.contains(task.id)) throw IOException("下载已取消")
             onProgressUpdate(95f, "", "正在处理并保存媒体...", TaskStatus.PROCESSING)
-            val actualContainer = detectContainerFormat(source) ?: source.extension.lowercase()
             val needsContainerRemux = task.downloadType == DownloadType.VIDEO_WITH_AUDIO && !actualContainer.equals(ext, ignoreCase = true)
             val encodeGifVideo = task.downloadType in setOf(DownloadType.VIDEO_WITH_AUDIO, DownloadType.VIDEO_ONLY) && GifInspector.inspect(source) != null
-            val conversion = if (encodeGifVideo) FFmpegExecutor.gifToMp4(context, source, processed) else when (task.downloadType) {
+            val conversion = if (encodeGifVideo) {
+                if (ext == "mp4") {
+                    FFmpegExecutor.gifToMp4(context, source, processed)
+                } else {
+                    val gifTemp = File(stagingDir, "gif-encoded-${task.id}.mp4")
+                    try {
+                        FFmpegExecutor.gifToMp4(context, source, gifTemp).getOrThrow()
+                        FFmpegExecutor.remuxToContainer(context, gifTemp, processed, stripAudio = true)
+                    } finally {
+                        gifTemp.delete()
+                    }
+                }
+            } else when (task.downloadType) {
                 DownloadType.AUDIO_ONLY -> FFmpegExecutor.extractAudio(context, source, processed, task.audioFormat.ext, forceEncode = true)
                 DownloadType.VIDEO_ONLY -> FFmpegExecutor.remuxToContainer(context, source, processed, stripAudio = true)
                 DownloadType.GIF -> {
@@ -1538,6 +1582,11 @@ object DownloadEngine {
                 needsContainerRemux
             val output = if (needsProcessed) processed else source
             if (!output.exists() || output.length() == 0L) throw IOException("媒体处理未生成有效文件")
+            if (task.downloadType == DownloadType.GIF) {
+                MediaVerifier.verifyGif(output)?.let { error(it) }
+            } else if (task.downloadType in setOf(DownloadType.VIDEO_WITH_AUDIO, DownloadType.VIDEO_ONLY)) {
+                check(GifInspector.inspect(output) == null) { "[POSTPROCESS_FAILED] 视频成品实际仍为 GIF 格式" }
+            }
             if (!destination.createNewFile()) throw IOException("目标文件已存在，请重试")
             ownsDestination = true
             SafeFiles.safeCopy(output, destination, overwrite = true)
@@ -1577,8 +1626,12 @@ object DownloadEngine {
                 val appContext = context.applicationContext
                 ensureInitialized(appContext)
                 val status = YoutubeDL.getInstance().updateYoutubeDL(appContext, YoutubeDL.UpdateChannel._STABLE)
+                val archive = BundledEngineInstaller.archiveInfo(appContext)
+                if (!archive.ejsPresent) {
+                    Log.w(TAG, "引擎更新后未检测到 yt_dlp_ejs 组件，YouTube JS Challenge 可能受影响")
+                }
                 val label = status?.name ?: "规则引擎更新完成"
-                recordEngineUpdate(appContext, label)
+                recordEngineUpdate(appContext, if (archive.ejsPresent) label else "$label (MISSING_EJS)")
                 Result.success(label)
             } catch (e: Exception) {
                 val msg = formatDetailedError(e)
@@ -1602,8 +1655,12 @@ object DownloadEngine {
         try {
             ensureInitialized(appContext)
             val status = YoutubeDL.getInstance().updateYoutubeDL(appContext, YoutubeDL.UpdateChannel._STABLE)
+            val archive = BundledEngineInstaller.archiveInfo(appContext)
+            if (!archive.ejsPresent) {
+                Log.w(TAG, "引擎自动更新后未检测到 yt_dlp_ejs 组件")
+            }
             val label = status?.name ?: "ALREADY_UP_TO_DATE"
-            recordEngineUpdate(appContext, label)
+            recordEngineUpdate(appContext, if (archive.ejsPresent) label else "$label (MISSING_EJS)")
             Result.success(label)
         } catch (e: Exception) {
             val msg = formatDetailedError(e)
@@ -1935,7 +1992,7 @@ object DownloadEngine {
     private fun detectContainerFormat(file: File): String? {
         if (!file.exists() || file.length() < 12) return null
         return try {
-            val header = ByteArray(64)
+            val header = ByteArray(256)
             val read = file.inputStream().use { it.read(header) }
             if (read >= 12 &&
                 header[4] == 'f'.code.toByte() &&
@@ -1964,6 +2021,8 @@ object DownloadEngine {
             null
         }
     }
+
+    private fun String.containsAnyTag(vararg tags: String): Boolean = tags.any { this.contains(it) }
 
     private fun isGifMagic(file: File): Boolean {
         if (!file.exists() || file.length() < 6) return false
