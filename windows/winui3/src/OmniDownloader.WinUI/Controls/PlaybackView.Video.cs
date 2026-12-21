@@ -38,7 +38,8 @@ internal sealed partial class PlaybackView
     SemanticVolumeIcon? videoVolumeIcon, flyoutVolumeIcon, hudVolumeIcon;
     MpvEngine.VideoInfo? videoInfo;
     Button? tracksBtn;
-    Border? videoEpisodePillBorder, centerPlayBadge, videoBottomScrim, videoHudBorder;
+    Button? videoQueueButton;
+    Border? centerPlayBadge, videoBottomScrim, videoHudBorder;
     TextBlock? videoEpisodePillText, videoHudLabel;
     SemanticPlayPauseIcon? centerPlayIcon;
     Grid? videoTopBar;
@@ -167,16 +168,8 @@ internal sealed partial class PlaybackView
 
     void UpdateVideoHeader()
     {
-        if (videoEpisodePillBorder is null || videoEpisodePillText is null) return;
-        if (items.Count > 1)
-        {
+        if (videoEpisodePillText is not null)
             videoEpisodePillText.Text = $"{index + 1} / {items.Count}";
-            videoEpisodePillBorder.Visibility = Visibility.Visible;
-        }
-        else
-        {
-            videoEpisodePillBorder.Visibility = Visibility.Collapsed;
-        }
     }
 
     void SetTracks(List<(string Kind, string Id, string Name)> entries)
@@ -424,23 +417,18 @@ internal sealed partial class PlaybackView
             FontSize = 11.5,
             Foreground = new SolidColorBrush(Color.FromArgb(235, 255, 255, 255))
         };
-        videoEpisodePillBorder = new Border
-        {
-            Child = videoEpisodePillText,
-            Background = new SolidColorBrush(Color.FromArgb(38, 255, 255, 255)),
-            BorderBrush = new SolidColorBrush(Color.FromArgb(52, 255, 255, 255)),
-            BorderThickness = new Thickness(1),
-            CornerRadius = new CornerRadius(4),
-            Padding = new Thickness(7, 2, 7, 2),
-            VerticalAlignment = VerticalAlignment.Center,
-            Visibility = Visibility.Collapsed
-        };
+        videoQueueButton = OverlayBtn(Row(6, new SemanticQueueListIcon { IconSize = 15 }, videoEpisodePillText),
+            () => { }, "MediaPlaylist", "播放队列");
+        videoQueueButton.Width = double.NaN;
+        videoQueueButton.Padding = new Thickness(9, 0, 9, 0);
+        videoQueueButton.Flyout = playlist;
+        videoQueueButton.Visibility = items.Count > 1 ? Visibility.Visible : Visibility.Collapsed;
         var leftHeader = new Grid { ColumnSpacing = 8, VerticalAlignment = VerticalAlignment.Center };
         leftHeader.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         leftHeader.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        Grid.SetColumn(videoEpisodePillBorder, 1);
+        Grid.SetColumn(videoQueueButton, 1);
         leftHeader.Children.Add(topTitle);
-        leftHeader.Children.Add(videoEpisodePillBorder);
+        leftHeader.Children.Add(videoQueueButton);
 
         popoutBtn = OverlayBtn(new SemanticExportIcon { IconSize = 15 }, Popout, "MediaPopout", "弹出独立窗口");
         var topButtons = Row(4, popoutBtn, closeBtn);
@@ -584,8 +572,8 @@ internal sealed partial class PlaybackView
             thumbColor: Colors.White,
             isUpdating: () => updating);
 
-        videoVolumeIcon = new SemanticVolumeIcon();
-        flyoutVolumeIcon = new SemanticVolumeIcon { IconSize = 15, Foreground = new SolidColorBrush(Colors.White) };
+        videoVolumeIcon = new SemanticVolumeIcon { IsMuted = muted, VolumeLevel = volume.Value };
+        flyoutVolumeIcon = new SemanticVolumeIcon { IsMuted = muted, VolumeLevel = volume.Value, IconSize = 15, Foreground = new SolidColorBrush(Colors.White) };
         var volumePercentText = new TextBlock
         {
             Text = $"{volume.Value:0}%",
@@ -678,7 +666,7 @@ internal sealed partial class PlaybackView
         speedBtn.Padding = new Thickness(8, 0, 8, 0);
         var rates = new MenuFlyout();
         NativeShellHelper.ConfigureFlyout(rates);
-        foreach (var rate in new[] { .5, .75, 1, 1.25, 1.5, 2 })
+        foreach (var rate in new[] { .25, .5, .75, 1, 1.25, 1.5, 1.75, 2, 2.5, 3 })
         {
             var option = new ToggleMenuFlyoutItem { Text = $"{rate:0.##}×", IsChecked = rate == 1 };
             option.Click += (_, _) =>
@@ -806,13 +794,14 @@ internal sealed partial class PlaybackView
                 batch.End();
             }
         }
-        idle.Tick += (_, _) => { if (!hover && !menuOpen) Show(false); };
+        revealControls = () => Show(true);
+        idle.Tick += (_, _) => { if (!paused && !timeline.Dragging && !hover && !menuOpen) Show(false); };
         foreach (var area in new FrameworkElement[] { top, bottomScrim })
         {
             area.PointerEntered += (_, _) => { hover = true; Show(true); };
             area.PointerExited += (_, _) => { hover = false; Show(true); };
         }
-        foreach (var menu in new FlyoutBase[] { volumeFlyout, rates, tracks })
+        foreach (var menu in new FlyoutBase[] { volumeFlyout, rates, tracks, playlist })
         {
             menu.Opened += (_, _) => menuOpen = true;
             menu.Closed += (_, _) => { menuOpen = false; Show(true); };
@@ -882,12 +871,9 @@ internal sealed partial class PlaybackView
 
         PreviewKeyDown += (_, e) =>
         {
+            if (e.Handled || disposed || transitionClosing) return;
             switch (e.Key)
             {
-                case VirtualKey.Escape:
-                    if (previous != null) Fullscreen(); else Close();
-                    e.Handled = true;
-                    return;
                 case VirtualKey.F:
                     Fullscreen();
                     e.Handled = true;
@@ -899,34 +885,6 @@ internal sealed partial class PlaybackView
                     infoIcon.IsActive = showingInfo;
                     if (showingInfo) { UpdateDetails(); engine.RequestMetadata(); }
                     Motion.SetVisible(details, showingInfo, MotionProfile.Transient, -4);
-                    e.Handled = true;
-                    Show(true);
-                    return;
-                case VirtualKey.M:
-                    ToggleMute();
-                    ShowVolumeHudBanner();
-                    e.Handled = true;
-                    Show(true);
-                    return;
-                case VirtualKey.Space:
-                    Toggle();
-                    ShowCenterPlayBadge(paused);
-                    e.Handled = true;
-                    Show(true);
-                    return;
-                case VirtualKey.Left:
-                case VirtualKey.Right:
-                    var target = Math.Clamp(position + (e.Key == VirtualKey.Left ? -5 : 5), 0, duration);
-                    engine.Set("time-pos", target);
-                    AnimateVisualPulse(clock, 1.05f, 160);
-                    ShowTopToast(Time(target), 1000);
-                    e.Handled = true;
-                    Show(true);
-                    return;
-                case VirtualKey.Up:
-                case VirtualKey.Down:
-                    volume.Value = Math.Clamp(volume.Value + (e.Key == VirtualKey.Up ? 5 : -5), 0, 150);
-                    ShowVolumeHudBanner();
                     e.Handled = true;
                     Show(true);
                     return;

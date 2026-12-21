@@ -103,6 +103,7 @@ public sealed partial class FormatSelectorPanel : UserControl
     private readonly VideoMetadata _metadata;
 
     private int _selectedPartIndex;
+    private string? _partsLanguage;
     private bool _isCollectionMode;
     private readonly HashSet<int> _selectedEpisodes = new();
     private string _downloadType = "VIDEO_WITH_AUDIO";
@@ -428,8 +429,17 @@ public sealed partial class FormatSelectorPanel : UserControl
         if (hasMulti)
         {
             CollectionModeItem.Text = _services.Loc.T("下载合集 (%d)", _metadata.MultiMediaList.Count);
-            RenderSingleParts();
-            RenderCollectionCheckboxes();
+            SinglePartsPrompt.Text = _services.Loc.T(_metadata.SiteName == "哔哩哔哩"
+                ? "点击切换当前预览与下载的分P/分集："
+                : "点击切换当前预览与独立下载的视频：");
+            if (_partsLanguage != _services.Loc.CurrentLanguage)
+            {
+                _partsLanguage = _services.Loc.CurrentLanguage;
+                foreach (var chip in RealizedButtons(SinglePartsChipsPanel))
+                    SetPartLabel(chip, (int)chip.Tag);
+            }
+            SinglePartsChipsPanel.ItemsSource ??= _metadata.MultiMediaList;
+            UpdateEpisodesCountText();
         }
 
         ThumbPlaceholderIcon.Glyph = media.IsGif ? "\uEB9F" : "\uE714";
@@ -479,64 +489,67 @@ public sealed partial class FormatSelectorPanel : UserControl
         }
     }
 
-    private void RenderSingleParts()
+    // The selection belongs to the result, not to the small set of recycled controls.
+    private static IEnumerable<ToggleButton> RealizedButtons(ItemsRepeater list)
     {
-        SinglePartsPrompt.Text = _services.Loc.T(_metadata.SiteName == "哔哩哔哩"
-            ? "点击切换当前预览与下载的分P/分集："
-            : "点击切换当前预览与独立下载的视频：");
-
-        SinglePartsChipsPanel.Children.Clear();
-        for (var i = 0; i < _metadata.MultiMediaList.Count; i++)
-        {
-            var index = i;
-            var item = _metadata.MultiMediaList[i];
-            var tagName = item.Title.Contains(" - P", StringComparison.Ordinal) ? $"P{i + 1}" : _services.Loc.T("视频 %d", i + 1);
-            var label = string.IsNullOrWhiteSpace(item.DurationText) ? tagName : $"{tagName} {item.DurationText}";
-            var toggle = new ToggleButton
-            {
-                Content = label,
-                IsChecked = i == _selectedPartIndex
-            };
-            toggle.Click += (_, _) =>
-            {
-                _selectedPartIndex = index;
-                var cur = CurrentMedia();
-                _selectedFormatId = cur.AvailableVideoFormats.FirstOrDefault()?.FormatId ?? "best";
-                RenderMetadata();
-            };
-            SinglePartsChipsPanel.Children.Add(toggle);
-        }
+        for (var i = 0; i < VisualTreeHelper.GetChildrenCount(list); i++)
+            if (VisualTreeHelper.GetChild(list, i) is ToggleButton button && list.GetElementIndex(button) >= 0)
+                yield return button;
     }
 
-    private void RenderCollectionCheckboxes()
+    private void SetPartLabel(ToggleButton button, int index)
     {
-        EpisodesCheckListPanel.Children.Clear();
-        for (var i = 0; i < _metadata.MultiMediaList.Count; i++)
-        {
-            var idx = i;
-            var ep = _metadata.MultiMediaList[i];
-            var badge = ep.Title.Contains(" - P", StringComparison.Ordinal) ? $"P{i + 1}" : $"{i + 1}";
-            var dur = string.IsNullOrWhiteSpace(ep.DurationText) ? string.Empty : $" ({ep.DurationText})";
-            var cb = new CheckBox
-            {
-                Content = $"[{badge}] {ep.Title}{dur}",
-                IsChecked = _selectedEpisodes.Contains(idx)
-            };
-            cb.Checked += (_, _) =>
-            {
-                _selectedEpisodes.Add(idx);
-                UpdateEpisodesCountText();
-                UpdateActionButtonsText();
-            };
-            cb.Unchecked += (_, _) =>
-            {
-                _selectedEpisodes.Remove(idx);
-                UpdateEpisodesCountText();
-                UpdateActionButtonsText();
-            };
-            EpisodesCheckListPanel.Children.Add(cb);
-        }
+        var item = _metadata.MultiMediaList[index];
+        var label = item.Title.Contains(" - P", StringComparison.Ordinal) ? $"P{index + 1}" : _services.Loc.T("视频 %d", index + 1);
+        button.Content = string.IsNullOrWhiteSpace(item.DurationText) ? label : $"{label} {item.DurationText}";
+    }
+
+    private void PartPrepared(ItemsRepeater sender, ItemsRepeaterElementPreparedEventArgs args)
+    {
+        var button = (ToggleButton)args.Element;
+        button.Tag = args.Index;
+        SetPartLabel(button, args.Index);
+        button.IsChecked = args.Index == _selectedPartIndex;
+    }
+
+    private void PartClicked(object sender, RoutedEventArgs e)
+    {
+        if (sender is not ToggleButton { Tag: int index } button) return;
+        button.IsChecked = true;
+        if (_selectedPartIndex == index) return;
+        if (SinglePartsChipsPanel.TryGetElement(_selectedPartIndex) is ToggleButton previous)
+            previous.IsChecked = false;
+        _selectedPartIndex = index;
+        _selectedFormatId = CurrentMedia().AvailableVideoFormats.FirstOrDefault()?.FormatId ?? "best";
+        RenderMetadata();
+    }
+
+    private void EpisodePrepared(ItemsRepeater sender, ItemsRepeaterElementPreparedEventArgs args)
+    {
+        var index = args.Index;
+        var ep = _metadata.MultiMediaList[index];
+        var badge = ep.Title.Contains(" - P", StringComparison.Ordinal) ? $"P{index + 1}" : $"{index + 1}";
+        var dur = string.IsNullOrWhiteSpace(ep.DurationText) ? string.Empty : $" ({ep.DurationText})";
+        var cb = (CheckBox)args.Element;
+        cb.Tag = index;
+        cb.Content = $"[{badge}] {ep.Title}{dur}";
+        cb.IsChecked = _selectedEpisodes.Contains(index);
+    }
+
+    private void EpisodeChanged(object sender, RoutedEventArgs e)
+    {
+        if (sender is not CheckBox { Tag: int index } cb) return;
+        if (cb.IsChecked == true ? !_selectedEpisodes.Add(index) : !_selectedEpisodes.Remove(index)) return;
         UpdateEpisodesCountText();
+        UpdateActionButtonsText();
+    }
+
+    private void RefreshEpisodeSelection()
+    {
+        foreach (var cb in RealizedButtons(EpisodesCheckListPanel))
+            cb.IsChecked = _selectedEpisodes.Contains((int)cb.Tag);
+        UpdateEpisodesCountText();
+        UpdateActionButtonsText();
     }
 
     private void UpdateEpisodesCountText()
@@ -1175,6 +1188,7 @@ public sealed partial class FormatSelectorPanel : UserControl
 
     private void UpdateCollectionPanels()
     {
+        if (_isCollectionMode) EpisodesCheckListPanel.ItemsSource ??= _metadata.MultiMediaList;
         var incoming = _isCollectionMode ? (FrameworkElement)CollectionChecklistPanel : SinglePartsPanel;
         var gen = ++_modeSwapGen;
         PanelTransitionHelper.SwapViewsDirectional(
@@ -1192,8 +1206,7 @@ public sealed partial class FormatSelectorPanel : UserControl
     private void SelectAllEpisodes_Click(object sender, RoutedEventArgs e)
     {
         for (var i = 0; i < _metadata.MultiMediaList.Count; i++) _selectedEpisodes.Add(i);
-        RenderCollectionCheckboxes();
-        UpdateActionButtonsText();
+        RefreshEpisodeSelection();
     }
 
     private void InvertEpisodes_Click(object sender, RoutedEventArgs e)
@@ -1202,15 +1215,13 @@ public sealed partial class FormatSelectorPanel : UserControl
         {
             if (!_selectedEpisodes.Remove(i)) _selectedEpisodes.Add(i);
         }
-        RenderCollectionCheckboxes();
-        UpdateActionButtonsText();
+        RefreshEpisodeSelection();
     }
 
     private void SelectNoneEpisodes_Click(object sender, RoutedEventArgs e)
     {
         _selectedEpisodes.Clear();
-        RenderCollectionCheckboxes();
-        UpdateActionButtonsText();
+        RefreshEpisodeSelection();
     }
 
     private async void ApplyCollectionRule_Click(object sender, RoutedEventArgs e)

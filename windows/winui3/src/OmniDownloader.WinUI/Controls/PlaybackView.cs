@@ -32,13 +32,17 @@ internal sealed partial class PlaybackView : UserControl, IDisposable, IMediaTra
     readonly TextBlock title = new() { FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis };
     readonly TextBlock artist = new() { Opacity = .74, TextTrimming = TextTrimming.CharacterEllipsis };
     readonly TextBlock clock = new() { FontFamily = new FontFamily("Consolas"), FontSize = 12, VerticalAlignment = VerticalAlignment.Center };
-    readonly Slider seek = new() { Maximum = 1, MinWidth = 96 };
+    readonly Slider seek = new() { Maximum = 1, MinWidth = 96, StepFrequency = .01, IsThumbToolTipEnabled = false };
     readonly Slider volume = new() { Minimum = 0, Maximum = 150, Value = 100, Width = 148 };
     readonly Image cover = new() { Stretch = Stretch.Uniform, HorizontalAlignment = HorizontalAlignment.Stretch, VerticalAlignment = VerticalAlignment.Stretch };
     readonly SemanticPlayPauseIcon play = new(), miniPlay = new();
     readonly Button miniTitle = new() { MaxWidth = 230 };
     readonly bool audio;
-    readonly MenuFlyout playlist = new();
+    readonly Flyout playlist = new();
+    ListView? queueList;
+    readonly PlaybackTimeline timeline = new();
+    readonly Microsoft.UI.Dispatching.DispatcherQueueTimer seekTimer;
+    Action? revealControls;
     readonly MenuFlyout tracks = new();
     readonly Button closeBtn;
     readonly Button toggleBtn;
@@ -59,7 +63,10 @@ internal sealed partial class PlaybackView : UserControl, IDisposable, IMediaTra
     bool enterMorphActive, playbackThresholdReached, firstVideoFramePresented;
     bool transitionDeferredPlayback, transitionClosing, narrowClock;
     Microsoft.UI.Dispatching.DispatcherQueueTimer? videoResumeSafetyTimer;
-    double position, duration, cacheDuration, volumeBeforeMute = 100;
+    double position => timeline.Position;
+    double duration => timeline.Duration;
+    double cacheDuration, volumeBeforeMute = 100;
+    (int Position, int Duration) displayedSeconds = (-1, -1);
     FrameworkElement? transitionMediaLayer;
     readonly List<FrameworkElement> transitionChromeElements = new();
     readonly List<ChromeTransitionSpec> transitionChromeSpecs = new();
@@ -218,7 +225,18 @@ internal sealed partial class PlaybackView : UserControl, IDisposable, IMediaTra
         if (!string.IsNullOrEmpty(id)) Identify(b, id);
         if (!string.IsNullOrEmpty(tipKey))
         {
-            Localized.SetToolTip(b, tipKey);
+            var shortcut = id switch
+            {
+                "MediaNext" => "Ctrl + →",
+                "MediaPrevious" => "Ctrl + ←",
+                "MediaFullscreen" => "F",
+                "MediaVolume" => "↑ ↓  ·  M",
+                "MediaVolumeMute" => "M",
+                "MediaClose" => "Esc",
+                _ => null
+            };
+            if (shortcut is null) Localized.SetToolTip(b, tipKey);
+            else SetShortcutTip(b, tipKey, shortcut);
             Localized.SetName(b, tipKey);
         }
         AttachMediaControlMotion(b, hoverScale: 1.055f, pressScale: 0.91f);
@@ -273,7 +291,7 @@ internal sealed partial class PlaybackView : UserControl, IDisposable, IMediaTra
         this.items = items;
         index = start;
         audio = OmniDomainLogic.ResolveMediaViewKind(items[index]) == MediaViewKind.Audio;
-        NativeShellHelper.ConfigureFlyout(playlist);
+        ConfigurePlaylist();
         NativeShellHelper.ConfigureFlyout(tracks);
         Content = root;
         IsTabStop = true;
@@ -285,7 +303,7 @@ internal sealed partial class PlaybackView : UserControl, IDisposable, IMediaTra
             VerticalAlignment = VerticalAlignment.Center
         };
         Identify(toggleBtn, "MediaToggle");
-        Localized.SetToolTip(toggleBtn, "播放/暂停");
+        SetShortcutTip(toggleBtn, "播放/暂停", "Space  ·  K");
         Localized.SetName(toggleBtn, "播放/暂停");
         toggleBtn.Click += (_, _) => Toggle();
 
@@ -294,7 +312,17 @@ internal sealed partial class PlaybackView : UserControl, IDisposable, IMediaTra
         Identify(seek, "MediaSeek");
         Localized.SetName(seek, "播放进度");
 
+        var state = services.LocalState.Current;
+        volumeBeforeMute = state.PlaybackVolume is > 0 and <= 150 ? state.PlaybackVolume : 100;
+        muted = state.PlaybackMuted;
+        volume.Value = muted ? 0 : volumeBeforeMute;
         engine = new MpvEngine(DispatcherQueue, audio);
+        engine.Set("volume", volume.Value);
+        seekTimer = DispatcherQueue.CreateTimer();
+        seekTimer.Interval = TimeSpan.FromMilliseconds(85);
+        seekTimer.IsRepeating = false;
+        seekTimer.Tick += (_, _) => CommitSeek();
+        PreviewKeyDown += HandlePlaybackKey;
         PreviewKeyUp += (_, e) =>
         {
             if (e.Key == VirtualKey.Space) e.Handled = true;
@@ -303,11 +331,25 @@ internal sealed partial class PlaybackView : UserControl, IDisposable, IMediaTra
         else BuildVideo();
 
         engine.Changed += Changed;
-        seek.ValueChanged += (_, e) => { if (!updating) engine.Set("time-pos", e.NewValue); };
+        seek.AddHandler(PointerPressedEvent, new PointerEventHandler((_, _) => timeline.Dragging = true), true);
+        seek.AddHandler(PointerReleasedEvent, new PointerEventHandler(EndDrag), true);
+        seek.AddHandler(PointerCanceledEvent, new PointerEventHandler(EndDrag), true);
+        seek.AddHandler(PointerCaptureLostEvent, new PointerEventHandler(EndDrag), true);
+        seek.ValueChanged += (_, e) =>
+        {
+            if (!updating) RequestSeek(e.NewValue);
+        };
         volume.ValueChanged += (_, e) =>
         {
-            if (e.NewValue > 0) muted = false;
+            if (disposed || transitionClosing) return;
+            muted = e.NewValue <= 0;
+            if (!muted) volumeBeforeMute = e.NewValue;
             engine.Set("volume", e.NewValue);
+            services.LocalState.UpdateAndSave(s =>
+            {
+                s.PlaybackVolume = volumeBeforeMute;
+                s.PlaybackMuted = muted;
+            });
         };
         Loaded += FirstLoad;
     }
@@ -416,6 +458,7 @@ internal sealed partial class PlaybackView : UserControl, IDisposable, IMediaTra
         if (disposed) return;
         enterMorphActive = false;
         transitionClosing = true;
+        seekTimer.Stop();
         transitionDeferredPlayback = false;
         videoResumeSafetyTimer?.Stop();
         videoResumeSafetyTimer = null;
@@ -476,26 +519,14 @@ internal sealed partial class PlaybackView : UserControl, IDisposable, IMediaTra
     {
         if (duration > 0 && position >= duration - .15)
         {
-            engine.Set("time-pos", 0);
+            RequestSeek(0);
+            CommitSeek();
             paused = true;
         }
         engine.Command("set", "pause", paused ? "no" : "yes");
     }
 
-    void ToggleMute()
-    {
-        if (!muted)
-        {
-            volumeBeforeMute = volume.Value > 0 ? volume.Value : 100;
-            muted = true;
-            volume.Value = 0;
-        }
-        else
-        {
-            muted = false;
-            volume.Value = volumeBeforeMute > 0 ? volumeBeforeMute : 100;
-        }
-    }
+    void ToggleMute() => volume.Value = muted ? volumeBeforeMute : 0;
 
     void Step(int delta)
     {
@@ -548,11 +579,12 @@ internal sealed partial class PlaybackView : UserControl, IDisposable, IMediaTra
                 ResetVideoStageForLoad();
                 UpdateVideoHeader();
             }
-            position = duration = cacheDuration = 0;
-            UpdateSeekBufferRatio();
-            UpdateMiniProgressRatio();
-            UpdateVideoClockText();
-            UpdateAudioClockTexts();
+            seekTimer.Stop();
+            timeline.Reset();
+            cacheDuration = 0;
+            SyncTimeline();
+            if (queueList is not null) queueList.SelectedIndex = index;
+            if (popup is not null) popup.Title = title.Text;
             if (!audio) UpdateDetails();
             else SyncAudioPlaylistSelection();
 
@@ -587,42 +619,65 @@ internal sealed partial class PlaybackView : UserControl, IDisposable, IMediaTra
         catch (Exception ex) { AppServices.WriteCrashLog("Playback.Load", ex); }
     }
 
-    static string Time(double value) => TimeSpan.FromSeconds(Math.Clamp(value, 0, 359999)).ToString(value >= 3600 ? @"hh\:mm\:ss" : @"mm\:ss");
+    static string Time(double value)
+    {
+        var seconds = (int)Math.Clamp(value, 0, 359999);
+        return seconds >= 3600
+            ? $"{seconds / 3600:00}:{seconds / 60 % 60:00}:{seconds % 60:00}"
+            : $"{seconds / 60:00}:{seconds % 60:00}";
+    }
 
     void Changed(string key, double value)
     {
-        if (disposed) return;
+        if (disposed || transitionClosing) return;
         switch (key)
         {
             case "time-pos":
-                position = value;
+                if (!timeline.Report(value, Environment.TickCount64)) return;
                 break;
             case "duration":
-                duration = value;
+                timeline.SetDuration(value);
                 break;
             case "pause":
                 paused = value != 0;
                 play.IsPlaying = miniPlay.IsPlaying = !paused;
                 if (audio) OnAudioPlaybackPausedChanged();
+                else if (!enterMorphActive) revealControls?.Invoke();
                 return;
             case "demuxer-cache-duration":
                 cacheDuration = Math.Max(0, value);
                 UpdateSeekBufferRatio();
                 return;
-            case "eof-reached": if (value == 1 && !loop && index + 1 < items.Count) Step(1); return;
+            case "eof-reached":
+                if (value == 1 && !loop && index + 1 < items.Count &&
+                    (!timeline.IsSeeking(Environment.TickCount64) || position >= duration - .15)) Step(1);
+                return;
             case "error":
                 services.MainVm.Notify(services.Loc.T("播放失败"), InfoBarSeverity.Error);
                 return;
             default: return;
         }
+        SyncTimeline();
+    }
+
+    void SyncTimeline()
+    {
         updating = true;
-        seek.Maximum = Math.Max(1, duration);
-        seek.Value = Math.Clamp(position, 0, seek.Maximum);
-        updating = false;
+        try
+        {
+            if (seek.IsEnabled != (duration > 0)) seek.IsEnabled = duration > 0;
+            var maximum = duration > 0 ? duration : 1;
+            if (seek.Maximum != maximum) seek.Maximum = maximum;
+            if (!timeline.Dragging) seek.Value = position;
+        }
+        finally { updating = false; }
         UpdateSeekBufferRatio();
         UpdateMiniProgressRatio();
-        UpdateVideoClockText();
+        var seconds = ((int)position, (int)duration);
+        if (seconds == displayedSeconds) return;
+        displayedSeconds = seconds;
         if (audio) UpdateAudioClockTexts();
+        else UpdateVideoClockText();
     }
 
     void UpdateVideoClockText()
@@ -713,7 +768,7 @@ internal sealed partial class PlaybackView : UserControl, IDisposable, IMediaTra
             if (_hoverBubble is not null && _hoverLabel is not null && _formatTime is not null && _rootFrame is not null)
             {
                 ElementCompositionPreview.SetIsTranslationEnabled(_hoverBubble, true);
-                slider.PointerMoved += (_, e) => UpdateHoverBubble(e);
+                slider.AddHandler(UIElement.PointerMovedEvent, new PointerEventHandler((_, e) => UpdateHoverBubble(e)), true);
             }
             if (slider.IsLoaded) StyleSliderPartsOnce();
         }
@@ -741,7 +796,12 @@ internal sealed partial class PlaybackView : UserControl, IDisposable, IMediaTra
         {
             if (_trackHost is not null)
             {
-                try { ElementCompositionPreview.SetElementChildVisual(_trackHost, null); } catch { }
+                try
+                {
+                    ElementCompositionPreview.SetElementChildVisual(_trackHost, null);
+                    if (_trackHost.Parent is Panel panel) panel.Children.Remove(_trackHost);
+                }
+                catch { }
             }
             try { _bufferBrush?.Dispose(); } catch { }
             try { _previewBrush?.Dispose(); } catch { }
@@ -792,7 +852,8 @@ internal sealed partial class PlaybackView : UserControl, IDisposable, IMediaTra
         void UpdateHoverBubble(PointerRoutedEventArgs e)
         {
             if (_hoverBubble is null || _hoverLabel is null || _formatTime is null || _rootFrame is null) return;
-            var ratio = Math.Clamp(e.GetCurrentPoint(_slider).Position.X / Math.Max(1, _slider.ActualWidth), 0, 1);
+            var ratio = _dragging && _slider.Maximum > 0 ? _slider.Value / _slider.Maximum
+                : Math.Clamp(e.GetCurrentPoint(_slider).Position.X / Math.Max(1, _slider.ActualWidth), 0, 1);
             _hoverPreviewRatio = ratio;
             UpdateAuxiliaryTrackGeometry();
             _hoverLabel.Text = _formatTime(ratio);
@@ -1252,6 +1313,8 @@ internal sealed partial class PlaybackView : UserControl, IDisposable, IMediaTra
         if (disposed) return;
         disposed = true;
         Loaded -= FirstLoad;
+        seekTimer.Stop();
+        revealControls = null;
         miniTitle.Click -= Return;
         if (miniProgressHost is not null)
         {

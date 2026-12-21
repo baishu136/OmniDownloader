@@ -5,6 +5,16 @@ namespace OmniDownloader.WinUI.Tests;
 
 public class UiHangDiagnosticsTests
 {
+    [Theory]
+    [InlineData(349, 2000, false)]
+    [InlineData(350, 1500, true)]
+    [InlineData(900, 1499, false)]
+    [InlineData(3400, 3000, true)]
+    public void InputRecoveryWaitsForRoutingAndHonorsCooldown(long pending, long last, bool expected)
+    {
+        Assert.Equal(expected, UiHangPolicy.ShouldCheckClientInput(pending, last));
+    }
+
     [Fact]
     public void BreadcrumbBufferKeepsInsertionOrder()
     {

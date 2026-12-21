@@ -12,7 +12,6 @@ using OmniDownloader.WinUI.Core.Services;
 using OmniDownloader.WinUI.Helpers;
 using OmniDownloader.WinUI.Services;
 using Windows.UI;
-using VirtualKey = Windows.System.VirtualKey;
 
 namespace OmniDownloader.WinUI.Controls;
 
@@ -21,7 +20,6 @@ internal sealed partial class PlaybackView
     readonly TextBlock audioPosText = new() { FontFamily = new FontFamily("Consolas"), FontSize = 11.5, Text = "00:00" };
     readonly TextBlock audioDurText = new() { FontFamily = new FontFamily("Consolas"), FontSize = 11.5, Text = "00:00", HorizontalAlignment = HorizontalAlignment.Right };
     readonly TextBlock audioSpecText = new() { FontSize = 11.5, Opacity = 0.64, HorizontalAlignment = HorizontalAlignment.Center, TextAlignment = TextAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis, Visibility = Visibility.Collapsed };
-    readonly List<ToggleMenuFlyoutItem> playlistItems = new();
     Border? audioArtCard;
     Border? audioArtShadowHost;
     Grid? audioCoverClipBox;
@@ -79,42 +77,6 @@ internal sealed partial class PlaybackView
     {
         ActualThemeChanged += Audio_ActualThemeChanged;
         services.Loc.LanguageChanged += AudioLanguageChanged;
-
-        PreviewKeyDown += (_, e) =>
-        {
-            switch (e.Key)
-            {
-                case VirtualKey.Escape:
-                    e.Handled = true;
-                    Close();
-                    return;
-                case VirtualKey.Space:
-                    Toggle();
-                    e.Handled = true;
-                    return;
-                case VirtualKey.Left:
-                    engine.Set("time-pos", Math.Clamp(position - 5, 0, duration));
-                    AnimateVisualPulse(audioPosText, 1.08f, 160);
-                    e.Handled = true;
-                    return;
-                case VirtualKey.Right:
-                    engine.Set("time-pos", Math.Clamp(position + 5, 0, duration));
-                    AnimateVisualPulse(audioPosText, 1.08f, 160);
-                    e.Handled = true;
-                    return;
-                case VirtualKey.Up:
-                case VirtualKey.Down:
-                    volume.Value = Math.Clamp(volume.Value + (e.Key == VirtualKey.Up ? 5 : -5), 0, 150);
-                    audioVolumeIcon?.PulseVolumeChange();
-                    e.Handled = true;
-                    return;
-                case VirtualKey.M:
-                    ToggleMute();
-                    audioVolumeIcon?.PulseVolumeChange();
-                    e.Handled = true;
-                    return;
-            }
-        };
 
         // 三层氛围背景：底层主题/采样色底板 + 封面 1.28x 放大 GPU 高斯模糊层 + 亮度自适应渐变暗幕
         audioAmbientLayer = new Grid
@@ -360,26 +322,6 @@ internal sealed partial class PlaybackView
         };
 
         // 底部左右边角极简辅控：左下播放队列清单，右下音量 / 倍速 / 循环
-        playlistItems.Clear();
-        playlist.Items.Clear();
-        playlist.Placement = FlyoutPlacementMode.Top;
-        for (int i = 0; i < items.Count; i++)
-        {
-            int n = i;
-            var itemTitle = string.IsNullOrWhiteSpace(items[i].Title) ? Path.GetFileName(items[i].LocalFilePath) ?? $"#{i + 1}" : items[i].Title;
-            var option = new ToggleMenuFlyoutItem { Text = itemTitle, IsChecked = i == index };
-            option.Click += (_, _) =>
-            {
-                if (n != index)
-                {
-                    pendingStepDirection = n > index ? 1 : -1;
-                    Load(n);
-                }
-            };
-            playlistItems.Add(option);
-            playlist.Items.Add(option);
-        }
-
         audioQueueBtn = OverlayBtn(new SemanticQueueListIcon { IconSize = 16 }, () => { }, "MediaPlaylist", "播放队列");
         audioQueueBtn.Flyout = playlist;
         audioQueueCountText = new TextBlock
@@ -403,7 +345,7 @@ internal sealed partial class PlaybackView
         var bottomLeftRow = Row(6, audioQueueBtn, audioQueueCountPill);
         bottomLeftRow.HorizontalAlignment = HorizontalAlignment.Left;
 
-        audioVolumeIcon = new SemanticVolumeIcon { IconSize = 15, VolumeLevel = volume.Value };
+        audioVolumeIcon = new SemanticVolumeIcon { IconSize = 15, VolumeLevel = volume.Value, IsMuted = muted };
         volume.ValueChanged += (_, e) =>
         {
             if (audioVolumeIcon is not null)
@@ -413,7 +355,17 @@ internal sealed partial class PlaybackView
             }
         };
         audioVolBtn = OverlayBtn(audioVolumeIcon, () => { }, "MediaVolume", "音量");
-        var volFlyout = new Flyout { Content = volume };
+        var muteIcon = new SemanticVolumeIcon { IconSize = 15, VolumeLevel = volume.Value, IsMuted = muted };
+        var mute = OverlayBtn(muteIcon, ToggleMute, "MediaVolumeMute", "音量", size: 28);
+        var percent = new TextBlock { Text = $"{volume.Value:0}%", Width = 42, FontFamily = clock.FontFamily,
+            FontSize = 12, VerticalAlignment = VerticalAlignment.Center, TextAlignment = TextAlignment.Right };
+        volume.ValueChanged += (_, e) =>
+        {
+            muteIcon.VolumeLevel = e.NewValue;
+            muteIcon.IsMuted = e.NewValue <= 0;
+            percent.Text = $"{e.NewValue:0}%";
+        };
+        var volFlyout = new Flyout { Content = Row(6, mute, volume, percent) };
         NativeShellHelper.ConfigureFlyout(volFlyout);
         volFlyout.Opened += (_, _) => audioVolumeIcon?.PulseVolumeChange();
         audioVolBtn.Flyout = volFlyout;
@@ -896,10 +848,6 @@ internal sealed partial class PlaybackView
 
     void SyncAudioPlaylistSelection()
     {
-        for (int i = 0; i < playlistItems.Count; i++)
-        {
-            playlistItems[i].IsChecked = i == index;
-        }
         if (audioQueueCountText is not null)
         {
             audioQueueCountText.Text = $"{index + 1} / {items.Count}";

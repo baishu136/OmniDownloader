@@ -299,6 +299,7 @@ public sealed partial class HomePage : Page, ICachedWorkspacePage
             if (ReferenceEquals(current.Metadata, metadata)) return;
             current.SubmitRequested -= SubmitVideoTasks;
         }
+        using var timing = new UiHangWatchdog.WorkSample("format-options");
         var panel = new FormatSelectorPanel(AppServices.Current, metadata);
         panel.SubmitRequested += SubmitVideoTasks;
         FormatOptionsHost.Content = panel;

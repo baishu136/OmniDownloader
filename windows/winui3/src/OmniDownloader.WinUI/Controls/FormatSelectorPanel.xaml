@@ -300,7 +300,16 @@
                 <StackPanel x:Name="SinglePartsPanel" Spacing="6">
                     <TextBlock x:Name="SinglePartsPrompt" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="WrapWholeWords" />
                     <ScrollViewer HorizontalScrollMode="Enabled" HorizontalScrollBarVisibility="Auto" VerticalScrollMode="Disabled">
-                        <StackPanel x:Name="SinglePartsChipsPanel" Orientation="Horizontal" Spacing="6" Padding="0,2" />
+                        <ItemsRepeater x:Name="SinglePartsChipsPanel" Margin="0,2" ElementPrepared="PartPrepared">
+                            <ItemsRepeater.Layout>
+                                <StackLayout Orientation="Horizontal" Spacing="6" />
+                            </ItemsRepeater.Layout>
+                            <ItemsRepeater.ItemTemplate>
+                                <DataTemplate>
+                                    <ToggleButton Click="PartClicked" />
+                                </DataTemplate>
+                            </ItemsRepeater.ItemTemplate>
+                        </ItemsRepeater>
                     </ScrollViewer>
                 </StackPanel>
 
@@ -326,7 +335,16 @@
                     </Grid>
                     <Border Style="{StaticResource OmniCardInnerBorderStyle}" Padding="8">
                         <ScrollViewer MaxHeight="168">
-                            <StackPanel x:Name="EpisodesCheckListPanel" Spacing="4" />
+                            <ItemsRepeater x:Name="EpisodesCheckListPanel" ElementPrepared="EpisodePrepared">
+                                <ItemsRepeater.Layout>
+                                    <StackLayout Spacing="4" />
+                                </ItemsRepeater.Layout>
+                                <ItemsRepeater.ItemTemplate>
+                                    <DataTemplate>
+                                        <CheckBox Checked="EpisodeChanged" Unchecked="EpisodeChanged" />
+                                    </DataTemplate>
+                                </ItemsRepeater.ItemTemplate>
+                            </ItemsRepeater>
                         </ScrollViewer>
                     </Border>
                 </StackPanel>

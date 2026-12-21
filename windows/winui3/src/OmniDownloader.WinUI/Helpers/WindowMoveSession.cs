@@ -78,7 +78,9 @@ internal sealed class WindowMoveSession : IDisposable
 
     private IntPtr Process(IntPtr hwnd, uint message, IntPtr w, IntPtr l, UIntPtr id, UIntPtr data)
     {
-        if (message == WmEnterSizeMove)
+        if (message == ClientMouseInput.WmInput && w == IntPtr.Zero && _window is MainWindow)
+            ClientMouseInput.Observe(hwnd, l);
+        else if (message == WmEnterSizeMove)
         {
             BeginSession();
         }
@@ -186,6 +188,7 @@ internal sealed class WindowMoveSession : IDisposable
         if (_disposed) return;
         EndSession(invokeCompleted: false);
         _disposed = true;
+        ClientMouseInput.Stop(_hwnd);
         // 关闭路径同步落地一次，避免窗口销毁后 Composition 仍认为处于拖拽态。
         try { NativeShellHelper.SetWindowDraggingFrostedGlass(_window, _hwnd, false); }
         catch (Exception error) { Services.AppServices.WriteCrashLog("WindowMoveSession.Dispose", error); }

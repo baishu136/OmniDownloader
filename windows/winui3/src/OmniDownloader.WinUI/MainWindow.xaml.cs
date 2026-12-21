@@ -178,7 +178,7 @@ public sealed partial class MainWindow : Window
 
         RootGrid.ActualThemeChanged += RootGrid_ActualThemeChanged;
         RootGrid.PreviewKeyDown += RootGrid_PreviewKeyDown;
-        RootGrid.AddHandler(UIElement.PointerPressedEvent, new PointerEventHandler(OnPrewarmInput), true);
+        RootGrid.AddHandler(UIElement.PointerPressedEvent, new PointerEventHandler(OnClientPressed), true);
         RootGrid.AddHandler(UIElement.PointerWheelChangedEvent, new PointerEventHandler(OnPrewarmInput), true);
         Vm.ThemeAppearanceChanged += Vm_ThemeAppearanceChanged;
         Vm.NavigationRequested += Vm_NavigationRequested;
@@ -420,6 +420,13 @@ public sealed partial class MainWindow : Window
     }
 
     private void OnPrewarmInput(object sender, PointerRoutedEventArgs e) => MarkRecentInput();
+
+    private void OnClientPressed(object sender, PointerRoutedEventArgs e)
+    {
+        if (MainNavigationHost.IsHitTestVisible || WorkspaceContentHost.Content is not null)
+            UiHangWatchdog.EndClientPress();
+        MarkRecentInput();
+    }
 
     private void MarkRecentInput()
     {
@@ -1041,6 +1048,7 @@ public sealed partial class MainWindow : Window
         AppServices.Current.MainVm.SetWindowForeground(_workspaceWindowActive);
         if (!_workspaceWindowActive)
         {
+            UiHangWatchdog.CancelClientPress();
             TitleBarInteraction.ResetControls(TitleThemeToggleBtn, TitlePinBtn, TitleMiniModeBtn);
             return;
         }
@@ -1062,6 +1070,20 @@ public sealed partial class MainWindow : Window
     {
         if (!_inputRecoveryQueued && RootGrid.IsLoaded)
             _inputRecoveryQueued = DispatcherQueue.TryEnqueue(RecoverWindowInput);
+    }
+
+    internal bool RecoverDelayedClientInput()
+    {
+        if (_isClosed || _isExiting || _isClosingPromptOpen || !RootGrid.IsLoaded ||
+            !AppWindow.IsVisible || !_workspaceWindowActive || !SplashCompletion.IsCompleted ||
+            _onboardingOverlay is not null || WorkspaceContentHost.Content is not null ||
+            _workspaceMorph.IsAnimatingOrWaiting || RootGrid.XamlRoot is not { } root ||
+            Microsoft.UI.Xaml.Media.VisualTreeHelper.GetOpenPopupsForXamlRoot(root)
+                .Any(p => p.IsOpen && p.Child is not ToolTip)) return false;
+
+        RecoverWindowInput();
+        RootGrid.InvalidateMeasure();
+        return true;
     }
 
     private void RecoverWindowInput()
@@ -1140,7 +1162,7 @@ public sealed partial class MainWindow : Window
         AppServices.Current.RemoveWindowVisibility(this);
         RootGrid.ActualThemeChanged -= RootGrid_ActualThemeChanged;
         RootGrid.PreviewKeyDown -= RootGrid_PreviewKeyDown;
-        RootGrid.RemoveHandler(UIElement.PointerPressedEvent, new PointerEventHandler(OnPrewarmInput));
+        RootGrid.RemoveHandler(UIElement.PointerPressedEvent, new PointerEventHandler(OnClientPressed));
         RootGrid.RemoveHandler(UIElement.PointerWheelChangedEvent, new PointerEventHandler(OnPrewarmInput));
         RootGrid.Loaded -= RootGrid_Loaded;
         Vm.ThemeAppearanceChanged -= Vm_ThemeAppearanceChanged;
@@ -1235,6 +1257,7 @@ public sealed partial class MainWindow : Window
     private void RootGrid_Loaded(object sender, RoutedEventArgs e)
     {
         if (_isClosed) return;
+        if (_moveSession is not null) ClientMouseInput.Start(WinRT.Interop.WindowNative.GetWindowHandle(this));
         _ = ReleaseStartupCloakAfterCommitAsync();
         _attachedXamlRoot = RootGrid.XamlRoot;
         if (_attachedXamlRoot is not null)

@@ -189,11 +189,27 @@ internal sealed class MpvEngine : IDisposable
 
     void RunLoop(nint handle)
     {
-        long last = 0;
+        // Preserve the last sample when a seek ends while paused. A leading-edge-only
+        // throttle can leave the UI at the previous frame until playback resumes.
+        long nextPositionAt = 0;
+        double? pendingPosition = null;
         while (!stopping)
         {
-            var e = Marshal.PtrToStructure<Event>(mpv_wait_event(handle, -1));
+            var timeout = pendingPosition.HasValue ? Math.Max(0, nextPositionAt - Environment.TickCount64) / 1000d : -1;
+            var e = Marshal.PtrToStructure<Event>(mpv_wait_event(handle, timeout));
             if (stopping) break;
+            var now = Environment.TickCount64;
+            if (e.Id is 6 or 7) // start/end file
+            {
+                pendingPosition = null;
+                nextPositionAt = 0;
+            }
+            else if (pendingPosition is double latest && now >= nextPositionAt)
+            {
+                pendingPosition = null;
+                nextPositionAt = now + 100;
+                queue.TryEnqueue(() => { if (!stopping) Changed?.Invoke("time-pos", latest); });
+            }
             if ((Interlocked.Exchange(ref metadataRequested, 0) != 0 || e.Id == 8) && Metadata is not null)
                 PublishMetadata();
             if (e.Id == 8)
@@ -212,10 +228,17 @@ internal sealed class MpvEngine : IDisposable
             if (e.Id != 22 || e.Data == 0 || e.Key >= (ulong)Keys.Length) continue;
             var prop = Marshal.PtrToStructure<Property>(e.Data);
             if (prop.Data == 0 || prop.Format is not (3 or 5)) continue;
-            if (e.Key == 0 && Environment.TickCount64 - last < 100) continue;
-            if (e.Key == 0) last = Environment.TickCount64;
             var value = prop.Format == 3 ? Marshal.ReadInt32(prop.Data) : Marshal.PtrToStructure<double>(prop.Data);
             var key = Keys[e.Key];
+            if (key == "time-pos")
+            {
+                if (now < nextPositionAt)
+                {
+                    pendingPosition = value;
+                    continue;
+                }
+                nextPositionAt = now + 100;
+            }
             queue.TryEnqueue(() => { if (!stopping) Changed?.Invoke(key, value); });
         }
     }

@@ -65,6 +65,10 @@ public sealed class UiBreadcrumbBuffer
 /// </summary>
 public static class UiHangPolicy
 {
+    // A healthy dispatcher heartbeat does not prove XAML is still routing presses.
+    public static bool ShouldCheckClientInput(long pendingMs, long sinceLastCheckMs) =>
+        pendingMs >= 350 && sinceLastCheckMs >= 1500;
+
     /// <summary>常规判定阈值：连续 4.5 秒没有 UI 心跳即视为卡死。</summary>
     public const int NormalThresholdMs = 4500;
 

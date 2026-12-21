@@ -23,6 +23,8 @@ public sealed class MiniDownloadPreferences
 /// </summary>
 public sealed class LocalClientState
 {
+    public double PlaybackVolume { get; set; } = 100;
+    public bool PlaybackMuted { get; set; }
     public string Language { get; set; } = LocalizationService.ResolveSystemDefaultLanguage();
     public string Theme { get; set; } = "dark"; // auto | light | dark
     public string BackdropStyle { get; set; } = "acrylic"; // auto | solid | acrylic | aero | halftone

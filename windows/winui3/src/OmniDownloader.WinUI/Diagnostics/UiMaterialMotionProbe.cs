@@ -178,6 +178,55 @@ internal static class UiMaterialMotionProbe
         tiles = grid.Children.OfType<Button>().ToArray();
         await CheckTiles("light-rebuild", 1);
         root.Children.Remove(panel);
+
+        var collection = new FormatSelectorPanel(AppServices.Current, new VideoMetadata
+        {
+            MultiMediaList = Enumerable.Range(1, 1000).Select(i => new VideoMetadata { Title = $"Part {i}" }).ToList()
+        });
+        Grid.SetRowSpan(collection, 2);
+        root.Children.Add(collection);
+        await Task.Delay(450);
+        var parts = (ItemsRepeater)collection.FindName("SinglePartsChipsPanel");
+        var episodes = (ItemsRepeater)collection.FindName("EpisodesCheckListPanel");
+        Checks["parts-virtualized"] = parts.TryGetElement(0) is Microsoft.UI.Xaml.Controls.Primitives.ToggleButton { IsChecked: true } &&
+            parts.TryGetElement(999) is null && episodes.ItemsSource is null;
+        var mode = (SelectorBar)collection.FindName("ModeSelectorBar");
+        mode.SelectedItem = (SelectorBarItem)collection.FindName("CollectionModeItem");
+        await Task.Delay(500);
+        var first = (CheckBox)episodes.TryGetElement(0);
+        Checks["episodes-virtualized"] = first.IsChecked == true && episodes.TryGetElement(999) is null;
+        first.IsChecked = false;
+        Checks["episodes-selection"] = ((TextBlock)collection.FindName("EpisodesCountText")).Text.Contains("999");
+        mode.SelectedItem = (SelectorBarItem)collection.FindName("SingleModeItem");
+        await Task.Delay(450);
+        mode.SelectedItem = (SelectorBarItem)collection.FindName("CollectionModeItem");
+        await Task.Delay(450);
+        Checks["episodes-restored"] = episodes.TryGetElement(0) is CheckBox { IsChecked: false };
+        root.Children.Remove(collection);
+
+        // Requires an interactive foreground window. Background guide runs must not steal focus.
+        if (Environment.GetEnvironmentVariable("OMNI_INPUT_QA") != "1") return;
+        // Simulate a dropped routed press while normal dispatcher callbacks keep running.
+        var host = (Grid)root.FindName("MainNavigationHost");
+        UiHangWatchdog.Start(_window, _window.DispatcherQueue);
+        try
+        {
+            host.IsHitTestVisible = false;
+            UiHangWatchdog.BeginClientPress();
+            UiHangWatchdog.EndClientPress();
+            await Task.Delay(900);
+            Checks["routed-no-refresh"] = !host.IsHitTestVisible;
+            UiHangWatchdog.BeginClientPress();
+            await Task.Delay(240);
+            UiHangWatchdog.BeginClientPress();
+            await Task.Delay(800);
+            Checks["missing-press-recovered"] = host.IsHitTestVisible;
+        }
+        finally
+        {
+            host.IsHitTestVisible = true;
+            UiHangWatchdog.Stop();
+        }
     }
 
     private static async Task RunExpandAsync()

@@ -8,9 +8,9 @@ namespace OmniDownloader.WinUI.Helpers;
 
 /// <summary>
 /// 极轻量 UI 卡死看门狗：
-/// <para>独立后台线程每 2 秒向 UI 线程投递一次零分配心跳；连续 4.5 秒（模态拖动/文件选择器期间 15 秒）
+/// <para>独立后台线程每 450 毫秒向 UI 线程投递一次零分配心跳；连续 4.5 秒（模态拖动/文件选择器期间 15 秒）
 /// 收不到心跳即判定 UI 卡死，自动落盘面包屑轨迹与微型线程转储，便于一次定位根因。</para>
-/// <para>常态开销：一个后台线程每 2 秒醒来一次 + 一个入队回调；面包屑只在关键路径写入固定环形缓冲。</para>
+/// <para>常态开销：一个后台线程每 450 毫秒醒来一次 + 一个入队回调；面包屑只在关键路径写入固定环形缓冲。</para>
 /// </summary>
 internal static class UiHangWatchdog
 {
@@ -42,6 +42,63 @@ internal static class UiHangWatchdog
     private static IntPtr _adapterWindowHandle;
     private static uint _uiThreadId;
     private static long _lastHeartbeatTick;
+    private static long _pendingPress;
+    private static long _lastInputCheck;
+    private static MainWindow? _mainWindow;
+
+    internal static void BeginClientPress()
+    {
+        // Keep the oldest pending timestamp even when the user clicks repeatedly.
+        Interlocked.CompareExchange(ref _pendingPress, Environment.TickCount64, 0);
+    }
+
+    internal static void CancelClientPress() => Interlocked.Exchange(ref _pendingPress, 0);
+
+    internal static void EndClientPress()
+    {
+        var started = Interlocked.Exchange(ref _pendingPress, 0);
+        if (started == 0) return;
+        var elapsed = Environment.TickCount64 - started;
+        if (elapsed >= 250) Record("input-delayed", $"{elapsed}ms");
+#if PERFORMANCE_PROBE
+        else Record("input-routed", "client");
+#endif
+    }
+
+    private static void CheckClientInput(DispatcherQueue dispatcher, long now, bool modal)
+    {
+        var started = Volatile.Read(ref _pendingPress);
+        if (started == 0 || !UiHangPolicy.ShouldCheckClientInput(now - started, now - _lastInputCheck)) return;
+        if (modal || GetForegroundWindow() != _windowHandle || IsIconic(_windowHandle))
+        {
+            Interlocked.CompareExchange(ref _pendingPress, 0, started);
+            return;
+        }
+        _lastInputCheck = now;
+        // XAML input can lag while normal-priority dispatcher heartbeats continue.
+        // Wake the native loop too. Never synthesize a click or repeat its command.
+        PostMessageW(_windowHandle, WmNull, IntPtr.Zero, IntPtr.Zero);
+        dispatcher.TryEnqueue(DispatcherQueuePriority.High, () =>
+        {
+            if (Interlocked.CompareExchange(ref _pendingPress, 0, started) != started ||
+                !IsRunning || IsModalInteraction() || GetForegroundWindow() != _windowHandle) return;
+            try
+            {
+                if (_mainWindow?.RecoverDelayedClientInput() != true) return;
+                var detail = $"page={_currentPage} pendingMs={Environment.TickCount64 - started}";
+                Record("input-refresh", detail);
+                _ = Task.Run(() => AppendEventLine("input-refresh " + detail));
+            }
+            catch (Exception ex) { Record("input-refresh-failed", ex.GetType().Name); }
+        });
+    }
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr GetForegroundWindow();
+
+    [DllImport("user32.dll")]
+    private static extern bool IsIconic(IntPtr hwnd);
+
     private static long _hangStartedTick = -1;
     private static long _lastDumpTick = -1;
     private static long _lastNudgeTick = -1;
@@ -65,6 +122,9 @@ internal static class UiHangWatchdog
         if (Interlocked.Exchange(ref _running, 1) == 1) return;
 
         _dispatcher = dispatcher;
+        _mainWindow = window as MainWindow;
+        _lastInputCheck = 0;
+        Interlocked.Exchange(ref _pendingPress, 0);
         try { _windowHandle = WinRT.Interop.WindowNative.GetWindowHandle(window); } catch { _windowHandle = IntPtr.Zero; }
         _uiThreadId = GetCurrentThreadId();
         _startedTick = Environment.TickCount64;
@@ -101,6 +161,7 @@ internal static class UiHangWatchdog
         {
             try { thread.Join(500); } catch { }
         }
+        _mainWindow = null;
         _dispatcher = null;
         _adapterWindowHandle = IntPtr.Zero;
         _uiThreadId = 0;
@@ -180,10 +241,11 @@ internal static class UiHangWatchdog
         if (!enqueued) return;
 
         var now = Environment.TickCount64;
+        var modal = IsModalInteraction();
+        CheckClientInput(dispatcher, now, modal);
         if (now - _startedTick < StartupGraceMs) return;
 
         var silentMs = now - Volatile.Read(ref _lastHeartbeatTick);
-        var modal = IsModalInteraction();
 
         if (!modal && silentMs >= UiHangPolicy.DispatcherNudgeThresholdMs &&
             TryRecoverStalledDispatcher(now, modal))
