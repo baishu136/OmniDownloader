@@ -3,134 +3,672 @@ import Photos
 import UniformTypeIdentifiers
 import ffmpegkit
 
-@MainActor struct SettingsView:View{
-    @EnvironmentObject private var manager:DownloadManager
-    @AppStorage("com.omni.downloader.appearance") private var appearance="system"
-    @AppStorage("omni.language") private var language="system"
-    @AppStorage("omni.concurrent") private var concurrent=3
-    @ObservedObject private var preferences=CookieStore.shared
-    @ObservedObject private var sessions=PlatformSession.shared
-    @ObservedObject private var updates=AppUpdates.shared
-    @AppStorage("omni.update.automatic") private var automaticUpdates=true
-    @StateObject private var browser=PlatformBrowser()
-    @State private var page:Page?
-    @State private var selectedSite="YouTube"
-    @State private var count=0
-    @State private var importing=false
-    @State private var choosingFolder=false
-    @State private var folder=""
-    @State private var proxy=UserDefaults.standard.string(forKey:"omni.proxy") ?? ""
-    @State private var message=""
-    @State private var cacheSize=""
-    @State private var addingRelay=false
-    @State private var clearingAccount=false
-    @State private var clearingHistory=false
-    @State private var engineInfo=""
-    @State private var loginTask:Task<Void,Never>?
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    private enum Page:String,CaseIterable,Identifiable{
-        case appearance,downloads,proxy,relay,accounts,engine,about
-        var id:String{rawValue}
-        var title:String{switch self{case .appearance:return "外观与语言";case .downloads:return "下载与存储";case .proxy:return "网络代理";case .relay:return "中转站";case .accounts:return "账号";case .engine:return "下载引擎";case .about:return "关于"}}
-        var summary:String{switch self{case .appearance:return "主题模式、界面语言";case .downloads:return "保存目录、缓存与数据清理";case .proxy:return "HTTP 与 SOCKS 代理连接";case .relay:return "添加、管理和删除解析站点";case .accounts:return "Cookie 与登录管理";case .engine:return "运行状态与组件更新";case .about:return "应用版本与支持平台"}}
-        var icon:String{switch self{case .appearance:return "paintpalette";case .downloads:return "folder";case .proxy:return "globe";case .relay:return "server.rack";case .accounts:return "person.crop.circle";case .engine:return "icloud.and.arrow.down";case .about:return "info.circle"}}
+/// iOS 1.0 原生分组设置主页：全 NavigationLink 推入二级页，支持边缘侧滑返回与自动隐藏底栏。
+@MainActor
+struct SettingsView: View {
+    @EnvironmentObject private var manager: DownloadManager
+    @ObservedObject private var settings = AppSettings.shared
+    @ObservedObject private var rulesStore = DownloadRulesStore.shared
+    @ObservedObject private var updates = AppUpdates.shared
+    @AppStorage("omni.language") private var language = "system"
+
+    private func L(_ text: String) -> String { OmniLocalization.text(text, language: language) }
+
+    private var activeGifCount: Int {
+        manager.tasks.filter { $0.downloadType == .gif && [.pending, .downloading, .processing].contains($0.status) }.count
     }
-    private func L(_ text:String)->String{OmniLocalization.text(text,language:language)}
-    private var active:Bool{manager.tasks.contains{[.pending,.downloading,.processing].contains($0.status)}}
-    var body:some View{
-        ScrollView{
-            VStack(alignment:.leading,spacing:18){
-                OmniPageHeader(title:L(page?.title ?? "偏好设置"),back:page==nil ? nil:{withAnimation(reduceMotion ? nil:.easeInOut(duration:0.2)){page=nil;message=""}})
-                if let page=page{
-                    VStack(alignment:.leading,spacing:20){child(page)}.frame(maxWidth:.infinity,alignment:.leading).padding(20).omniCard(radius:24).transition(.opacity)
-                }else{
-                    VStack(spacing:4){ForEach(Page.allCases){item in
-                        Button{withAnimation(reduceMotion ? nil:.easeInOut(duration:0.2)){page=item;message=""};if item == .downloads{loadStorage()};if item == .accounts{reloadSession()};if item == .engine{inspectEngine()}}label:{
-                            HStack(spacing:22){OmniIcon(name:item.icon,size:24).foregroundColor(OmniPalette.primary).frame(width:30);VStack(alignment:.leading,spacing:5){Text(L(item.title)).font(.system(size:18));Text(L(item.summary)).font(.subheadline).foregroundColor(OmniPalette.secondary)};Spacer();OmniIcon(name:"chevron.right",size:20).foregroundColor(OmniPalette.secondary)}.padding(.vertical,21).contentShape(Rectangle())
-                        }.buttonStyle(OmniPressStyle()).accessibilityIdentifier("omni.settings."+item.rawValue)
-                    }}
+
+    var body: some View {
+        OmniNavigationContainer {
+            List {
+                // 外观与语言
+                Section {
+                    NavigationLink {
+                        AppearanceSettingsView()
+                    } label: {
+                        settingsRow(
+                            icon: "paintpalette.fill",
+                            tint: OmniPalette.primary,
+                            title: L("外观与语言"),
+                            subtitle: settings.accentColor == "system" ? L("主题模式、强调色与界面语言") : settings.accentColor
+                        )
+                    }
+                    .accessibilityIdentifier("omni.settings.appearance")
                 }
-                if !message.isEmpty{Text(message).font(.subheadline).foregroundColor(OmniPalette.secondary).padding(.vertical,8)}
-            }.padding(.horizontal,24).padding(.top,8).padding(.bottom,24)
-        }.background(OmniPalette.background).foregroundColor(OmniPalette.onSurface).tint(OmniPalette.primary)
-        .onChange(of:selectedSite){_ in reloadSession()}.onChange(of:sessions.revision){_ in reloadSession()}
-        .fileImporter(isPresented:$importing,allowedContentTypes:[.plainText,.text,.data]){result in do{try sessions.importFile(result.get(),site:selectedSite);reloadSession();message=L("会话已保存，请重新解析原链接")}catch{message=error.localizedDescription}}
-        .fileImporter(isPresented:$choosingFolder,allowedContentTypes:[.folder]){result in
-            do{let url=try result.get(),access=url.startAccessingSecurityScopedResource();defer{if access{url.stopAccessingSecurityScopedResource()}};guard access else{throw OmniPlatform.error("EXPORT_FAILED","无法访问保存目录")};let bookmark=try url.bookmarkData(options:[],includingResourceValuesForKeys:nil,relativeTo:nil);UserDefaults.standard.set(bookmark,forKey:"omni.folderBookmark");folder=url.lastPathComponent;message=L("保存目录已更新")}
-            catch{message=error.localizedDescription}
-        }
-        .sheet(isPresented:$browser.visible,onDismiss:{loginTask?.cancel();browser.close();reloadSession()}){PlatformBrowserSheet(browser:browser,login:true,onDone:{browser.visible=false})}
-        .sheet(isPresented:$addingRelay){AddRelaySiteSheet()}
-        .confirmationDialog(L("清除所选平台的登录状态？"),isPresented:$clearingAccount,titleVisibility:.visible){Button(L("清除会话"),role:.destructive){sessions.clear(selectedSite);reloadSession()};Button(L("取消"),role:.cancel){}}
-        .confirmationDialog(L("清空记录会保留已下载的文件"),isPresented:$clearingHistory,titleVisibility:.visible){Button(L("清空已完成记录"),role:.destructive){manager.clearCompletedTasks()};Button(L("清空所有记录"),role:.destructive){manager.clearHistory()};Button(L("取消"),role:.cancel){}}
-    }
-    @ViewBuilder private func child(_ item:Page)->some View{
-        switch item{
-        case .appearance:
-            Text(L("主题模式")).font(.headline)
-            Picker(L("主题模式"),selection:$appearance){Text(L("跟随系统")).tag("system");Text(L("浅色")).tag("light");Text(L("深色")).tag("dark")}.pickerStyle(.segmented)
-            Text(L("界面语言")).font(.headline)
-            Picker(L("界面语言"),selection:$language){Text(L("跟随系统")).tag("system");Text(OmniLocalization.text("简体中文")).tag("zh-CN");Text(OmniLocalization.text("繁體中文")).tag("zh-TW");Text("English").tag("en");Text(OmniLocalization.text("日本語")).tag("ja")}.pickerStyle(.menu)
-        case .downloads:
-            Text(L("保存目录")).font(.headline);Text(folder.isEmpty ? L("文件 → OmniDownloader → Downloads"):folder).font(.subheadline).foregroundColor(OmniPalette.secondary)
-            HStack{Button(L("选择保存目录")){choosingFolder=true};Spacer();Button(L("恢复默认")){UserDefaults.standard.removeObject(forKey:"omni.folderBookmark");folder=""}}
-            Divider();Toggle(L("自动保存到相册"),isOn:$preferences.autoSaveToAlbum)
-            Text(L("文件先保存到目录；相册权限不足时仍保留文件。")).font(.caption).foregroundColor(OmniPalette.secondary)
-            Picker(L("最大同时下载任务数"),selection:$concurrent){ForEach([1,2,3,5],id:\.self){Text("\($0)").tag($0)}}
-            Divider();HStack{Text(L("缓存"));Spacer();Text(cacheSize).foregroundColor(OmniPalette.secondary)}
-            Button(L("清理缓存")){clearCache()}.disabled(active)
-            Button(L("清空下载记录"),role:.destructive){clearingHistory=true}.disabled(active)
-        case .proxy:
-            TextField("http://127.0.0.1:7890",text:$proxy).textInputAutocapitalization(.never).disableAutocorrection(true).keyboardType(.URL).padding(14).background(OmniPalette.surfaceVariant.opacity(0.35),in:RoundedRectangle(cornerRadius:15))
-            Text(L("HTTP、HTTPS 与 SOCKS5；应用内代理需要 iOS 17 及以上。留空使用系统网络设置。")).font(.caption).foregroundColor(OmniPalette.secondary)
-            OmniAction(title:L("保存并应用"),icon:"checkmark",prominent:true){
-                let old=UserDefaults.standard.string(forKey:"omni.proxy") ?? "";UserDefaults.standard.set(proxy.trimmingCharacters(in:.whitespacesAndNewlines),forKey:"omni.proxy")
-                do{_ = try OmniNetwork.configuration();message=L("代理设置已保存，请重新解析原链接")}catch{UserDefaults.standard.set(old,forKey:"omni.proxy");message=error.localizedDescription}
+
+                // 下载与自动化
+                Section(header: Text(L("下载与工具"))) {
+                    NavigationLink {
+                        DownloadsSettingsView()
+                    } label: {
+                        settingsRow(
+                            icon: "folder.fill",
+                            tint: .blue,
+                            title: L("下载与存储"),
+                            subtitle: "\(settings.defaultVideoContainer.label) · \(settings.duplicatePolicy.label)"
+                        )
+                    }
+                    .accessibilityIdentifier("omni.settings.downloads")
+
+                    NavigationLink {
+                        DownloadRulesSettingsView()
+                    } label: {
+                        settingsRow(
+                            icon: "slider.horizontal.3",
+                            tint: .purple,
+                            title: L("下载规则"),
+                            subtitle: rulesStore.rulesEnabled
+                                ? OmniLocalization.fmt("已启用 · %d 条规则", rulesStore.rules.count)
+                                : L("导入或粘贴 JSON 自动匹配参数")
+                        )
+                    }
+                    .accessibilityIdentifier("omni.settings.rules")
+
+                    NavigationLink {
+                        GifToolsView()
+                    } label: {
+                        settingsRow(
+                            icon: "photo.stack.fill",
+                            tint: .orange,
+                            title: L("GIF 工具"),
+                            subtitle: activeGifCount > 0
+                                ? OmniLocalization.fmt("%d 个转换任务进行中", activeGifCount)
+                                : L("多文件本地视频批量转 GIF")
+                        )
+                    }
+                    .accessibilityIdentifier("omni.settings.gif")
+                }
+
+                // 网络与账号
+                Section(header: Text(L("网络与账号"))) {
+                    NavigationLink {
+                        ProxySettingsView()
+                    } label: {
+                        settingsRow(
+                            icon: "network",
+                            tint: .teal,
+                            title: L("网络代理"),
+                            subtitle: L("HTTP 与 SOCKS 代理连接")
+                        )
+                    }
+                    .accessibilityIdentifier("omni.settings.proxy")
+
+                    NavigationLink {
+                        RelaySettingsView()
+                    } label: {
+                        settingsRow(
+                            icon: "server.rack",
+                            tint: .indigo,
+                            title: L("中转站"),
+                            subtitle: L("添加、管理和删除解析站点")
+                        )
+                    }
+                    .accessibilityIdentifier("omni.settings.relay")
+
+                    NavigationLink {
+                        AccountsSettingsView()
+                    } label: {
+                        settingsRow(
+                            icon: "person.crop.circle.fill",
+                            tint: .pink,
+                            title: L("账号"),
+                            subtitle: L("Cookie 与登录管理")
+                        )
+                    }
+                    .accessibilityIdentifier("omni.settings.accounts")
+                }
+
+                // 引擎与关于
+                Section(header: Text(L("系统"))) {
+                    NavigationLink {
+                        EngineSettingsView()
+                    } label: {
+                        settingsRow(
+                            icon: "cpu.fill",
+                            tint: .green,
+                            title: L("下载引擎"),
+                            subtitle: updates.releaseURL != nil ? "\(L("发现新版本")) \(updates.version)" : L("运行状态与组件更新")
+                        )
+                    }
+                    .accessibilityIdentifier("omni.settings.engine")
+
+                    NavigationLink {
+                        AboutSettingsView()
+                    } label: {
+                        settingsRow(
+                            icon: "info.circle.fill",
+                            tint: .gray,
+                            title: L("关于"),
+                            subtitle: "v\(AppSettings.appVersionString)"
+                        )
+                    }
+                    .accessibilityIdentifier("omni.settings.about")
+                }
             }
-        case .relay:
-            if preferences.relaySites.isEmpty{Text(L("暂未配置中转站")).foregroundColor(OmniPalette.secondary)}
-            ForEach(preferences.relaySites){site in HStack{VStack(alignment:.leading,spacing:4){Text(site.name).font(.headline);Text(site.url).font(.caption).foregroundColor(OmniPalette.secondary).lineLimit(1)};Spacer();Button(role:.destructive){preferences.removeRelaySite(id:site.id)}label:{Image(systemName:"trash").frame(width:44,height:44)}.accessibilityLabel(L("删除")+site.name)}}
-            OmniAction(title:L("添加中转网站"),icon:"plus",prominent:true){addingRelay=true}
-        case .accounts:
-            Text(L("Cookie 与登录管理")).font(.headline)
-            Picker(L("平台"),selection:$selectedSite){ForEach(OmniPlatform.cookiePlatforms,id:\.self){Text(L($0)).tag($0)}}.pickerStyle(.menu)
-            Toggle(L("禁用 Cookie"),isOn:Binding(get:{!sessions.enabled(selectedSite)},set:{sessions.setEnabled(selectedSite,!$0)}))
-            Text(count>0 ? L("已保存")+" \(count) "+L("项 Cookie"):L("尚未导入会话")).font(.subheadline).foregroundColor(OmniPalette.secondary)
-            Text(L("禁用后新请求不使用会话，已保存会话继续保留。登录状态保存在本机钥匙串。")).font(.caption).foregroundColor(OmniPalette.secondary)
-            OmniAction(title:L("网页登录"),icon:"person.crop.circle",prominent:true,disabled:!sessions.enabled(selectedSite)){
-                guard let home=OmniPlatform.homes[selectedSite] else{return};browser.visible=true;loginTask=Task{do{try await browser.prepare(home,login:true);browser.present()}catch{browser.notice=error.localizedDescription}}
+            .listStyle(.insetGrouped)
+            .omniHideScrollBackground()
+            .background(OmniPalette.background.ignoresSafeArea())
+            .navigationTitle(L("偏好设置"))
+            .navigationBarTitleDisplayMode(.large)
+        }
+    }
+
+    private func settingsRow(icon: String, tint: Color, title: String, subtitle: String) -> some View {
+        HStack(spacing: 12) {
+            Image(systemName: icon)
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundColor(.white)
+                .frame(width: 28, height: 28)
+                .background(tint, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                    .font(.body)
+                    .foregroundColor(OmniPalette.onSurface)
+                Text(subtitle)
+                    .font(.caption)
+                    .foregroundColor(OmniPalette.secondary)
+                    .lineLimit(1)
             }
-            HStack{Button(L("导入 Cookies 文件")){importing=true};Spacer();Button(L("清除会话"),role:.destructive){clearingAccount=true}}
-        case .engine:
-            Text("FFmpeg · FFprobe · WebKit · URLSession").font(.headline)
-            Text(engineInfo.isEmpty ? L("正在检查组件…"):engineInfo).font(.caption.monospaced()).textSelection(.enabled)
-            Button(L("重新检查")){inspectEngine()}
-            Text(L("媒体组件随应用版本更新；不会下载并执行外部程序。")).font(.caption).foregroundColor(OmniPalette.secondary)
-            Toggle(OmniLocalization.text("自动检查应用更新"),isOn:$automaticUpdates)
-            Button(L(updates.checking ? "正在检查…":"检查应用更新")){Task{await updates.check(force:true)}}.disabled(updates.checking)
-            if !updates.message.isEmpty{Text(updates.message).font(.caption)}
-            if let url=updates.releaseURL{Link(L("查看 iOS 更新"),destination:url)}
-        case .about:
-            HStack{Text("OmniDownloader").font(.title2.bold());Spacer();Text("1.7.61").foregroundColor(OmniPalette.primary)}
-            Text(L("支持平台")).font(.headline);OmniPlatformChips()
-            Text("SwiftUI · WebKit · URLSession · FFmpegKit").font(.caption).foregroundColor(OmniPalette.secondary)
-            Link("GitHub",destination:URL(string:"https://github.com/baishu136/OmniDownloader")!)
-            Link(L("第三方组件与许可证"),destination:URL(string:"https://github.com/jaywcjlove/ffmpeg-kit/tree/0bd85df8f9693061f6f979414662baaf876a3e20")!)
         }
+        .padding(.vertical, 2)
     }
-    private func reloadSession(){count=sessions.count(selectedSite)}
-    private func loadStorage(){
-        if let bookmark=UserDefaults.standard.data(forKey:"omni.folderBookmark"){var stale=false;folder=(try? URL(resolvingBookmarkData:bookmark,options:[],relativeTo:nil,bookmarkDataIsStale:&stale).lastPathComponent) ?? ""}
-        let directory=FileManager.default.urls(for:.cachesDirectory,in:.userDomainMask)[0].appendingPathComponent("omni-transfers")
-        Task.detached{let files=FileManager.default.enumerator(at:directory,includingPropertiesForKeys:[.fileSizeKey]);var size:Int64=0
-            while let file=files?.nextObject() as? URL{size += Int64((try? file.resourceValues(forKeys:[.fileSizeKey]).fileSize) ?? 0)}
-            let label=ByteCountFormatter.string(fromByteCount:size,countStyle:.file);await MainActor.run{cacheSize=label}
-        }
-    }
-    private func clearCache(){guard !active else{return};let directory=FileManager.default.urls(for:.cachesDirectory,in:.userDomainMask)[0].appendingPathComponent("omni-transfers");try? FileManager.default.removeItem(at:directory);loadStorage();message=L("缓存已清理")}
-    private func inspectEngine(){Task.detached{let result=FFmpegKit.executeWithArguments(["-version"]);let line=result.getOutput().components(separatedBy:.newlines).first ?? "FFmpeg";await MainActor.run{engineInfo=line}}}
 }
 
+/// 下载与存储二级页（容器封装、重复策略、分类独立目录、相册保存、并发与缓存）。
+@MainActor
+private struct DownloadsSettingsView: View {
+    @EnvironmentObject private var manager: DownloadManager
+    @ObservedObject private var settings = AppSettings.shared
+    @ObservedObject private var preferences = CookieStore.shared
+    @AppStorage("omni.language") private var language = "system"
+    @State private var choosingCategory: AppSettings.DirectoryCategory?
+    @State private var cacheSize = ""
+    @State private var message = ""
+    @State private var clearingHistory = false
+
+    private func L(_ text: String) -> String { OmniLocalization.text(text, language: language) }
+    private var hasActive: Bool {
+        manager.tasks.contains { [.pending, .downloading, .processing].contains($0.status) }
+    }
+
+    var body: some View {
+        List {
+            // 默认封装与重复处理策略
+            Section(header: Text(L("下载行为"))) {
+                Picker(L("默认视频封装"), selection: $settings.defaultVideoContainer) {
+                    ForEach(VideoContainer.allCases) { item in
+                        Text(item.label).tag(item)
+                    }
+                }
+                .onChange(of: settings.defaultVideoContainer) { _ in OmniHaptics.selection() }
+
+                Picker(L("重复文件处理"), selection: $settings.duplicatePolicy) {
+                    ForEach(DuplicateFilePolicy.allCases) { policy in
+                        Text(policy.label).tag(policy)
+                    }
+                }
+                .onChange(of: settings.duplicatePolicy) { _ in OmniHaptics.selection() }
+
+                Picker(L("最大同时下载任务数"), selection: $settings.maxConcurrentDownloads) {
+                    ForEach([1, 2, 3, 5], id: \.self) { Text("\($0)").tag($0) }
+                }
+
+                Toggle(L("自动保存到相册"), isOn: $preferences.autoSaveToAlbum)
+            }
+
+            // 分类独立保存目录
+            Section(
+                header: Text(L("保存目录")),
+                footer: Text(L("文件先保存到指定目录；相册权限不足时仍保留原文件。"))
+            ) {
+                directoryRow(
+                    title: L("默认目录"),
+                    name: settings.defaultFolderName.isEmpty ? L("文件 → OmniDownloader → Downloads") : settings.defaultFolderName,
+                    category: .main,
+                    canReset: !settings.defaultFolderName.isEmpty
+                )
+
+                Toggle(L("视频 / 图片 / 音频跟随默认目录"), isOn: $settings.followDefaultDirectory)
+                    .onChange(of: settings.followDefaultDirectory) { _ in OmniHaptics.lightTap() }
+
+                if !settings.followDefaultDirectory {
+                    directoryRow(
+                        title: L("视频目录"),
+                        name: settings.videoFolderName.isEmpty ? L("未单独指定（使用默认）") : settings.videoFolderName,
+                        category: .video,
+                        canReset: !settings.videoFolderName.isEmpty
+                    )
+                    directoryRow(
+                        title: L("图片与 GIF 目录"),
+                        name: settings.imageFolderName.isEmpty ? L("未单独指定（使用默认）") : settings.imageFolderName,
+                        category: .image,
+                        canReset: !settings.imageFolderName.isEmpty
+                    )
+                    directoryRow(
+                        title: L("音频目录"),
+                        name: settings.audioFolderName.isEmpty ? L("未单独指定（使用默认）") : settings.audioFolderName,
+                        category: .audio,
+                        canReset: !settings.audioFolderName.isEmpty
+                    )
+                }
+            }
+
+            // 缓存与数据清理
+            Section(header: Text(L("存储与清理"))) {
+                HStack {
+                    Text(L("临时缓存"))
+                    Spacer()
+                    Text(cacheSize.isEmpty ? "…" : cacheSize)
+                        .foregroundColor(OmniPalette.secondary)
+                }
+                Button(L("清理缓存")) { clearCache() }
+                    .disabled(hasActive)
+                Button(L("清空下载记录"), role: .destructive) { clearingHistory = true }
+                    .disabled(hasActive)
+            }
+
+            if !message.isEmpty {
+                Section {
+                    Text(message)
+                        .font(.caption)
+                        .foregroundColor(OmniPalette.secondary)
+                }
+            }
+        }
+        .listStyle(.insetGrouped)
+        .omniHideScrollBackground()
+        .background(OmniPalette.background.ignoresSafeArea())
+        .navigationTitle(L("下载与存储"))
+        .navigationBarTitleDisplayMode(.inline)
+        .omniHideTabBarOnPush()
+        .onAppear(perform: loadStorage)
+        .fileImporter(
+            isPresented: Binding(get: { choosingCategory != nil }, set: { if !$0 { choosingCategory = nil } }),
+            allowedContentTypes: [.folder]
+        ) { result in
+            guard let category = choosingCategory else { return }
+            choosingCategory = nil
+            do {
+                let url = try result.get()
+                try settings.saveFolderBookmark(url, for: category)
+                OmniHaptics.success()
+                message = L("保存目录已更新")
+            } catch {
+                OmniHaptics.warning()
+                message = error.localizedDescription
+            }
+        }
+        .confirmationDialog(L("清空记录会保留已下载的文件"), isPresented: $clearingHistory, titleVisibility: .visible) {
+            Button(L("清空已完成记录"), role: .destructive) { manager.clearCompletedTasks() }
+            Button(L("清空所有记录"), role: .destructive) { manager.clearHistory() }
+            Button(L("取消"), role: .cancel) {}
+        }
+    }
+
+    private func directoryRow(title: String, name: String, category: AppSettings.DirectoryCategory, canReset: Bool) -> some View {
+        HStack {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title).font(.subheadline)
+                Text(name)
+                    .font(.caption)
+                    .foregroundColor(OmniPalette.secondary)
+                    .lineLimit(1)
+            }
+            Spacer()
+            if canReset {
+                Button(L("恢复默认")) {
+                    settings.clearFolderBookmark(for: category)
+                }
+                .font(.caption)
+                .foregroundColor(OmniPalette.secondary)
+                .buttonStyle(.borderless)
+            }
+            Button(L("选择")) {
+                choosingCategory = category
+            }
+            .font(.caption.weight(.semibold))
+            .buttonStyle(.borderless)
+        }
+    }
+
+    private func loadStorage() {
+        settings.refreshFolderNames()
+        let directory = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("omni-transfers")
+        Task.detached {
+            let files = FileManager.default.enumerator(at: directory, includingPropertiesForKeys: [.fileSizeKey])
+            var size: Int64 = 0
+            while let file = files?.nextObject() as? URL {
+                size += Int64((try? file.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0)
+            }
+            let label = ByteCountFormatter.string(fromByteCount: size, countStyle: .file)
+            await MainActor.run { cacheSize = label }
+        }
+    }
+
+    private func clearCache() {
+        guard !hasActive else { return }
+        let directory = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("omni-transfers")
+        try? FileManager.default.removeItem(at: directory)
+        loadStorage()
+        OmniHaptics.success()
+        message = L("缓存已清理")
+    }
+}
+
+/// 网络代理二级页。
+@MainActor
+private struct ProxySettingsView: View {
+    @AppStorage("omni.language") private var language = "system"
+    @State private var proxy = UserDefaults.standard.string(forKey: "omni.proxy") ?? ""
+    @State private var message = ""
+    private func L(_ text: String) -> String { OmniLocalization.text(text, language: language) }
+
+    var body: some View {
+        List {
+            Section(
+                header: Text(L("代理地址")),
+                footer: Text(L("HTTP、HTTPS 与 SOCKS5；应用内代理需要 iOS 17 及以上。留空使用系统网络设置。"))
+            ) {
+                TextField("http://127.0.0.1:7890", text: $proxy)
+                    .textInputAutocapitalization(.never)
+                    .disableAutocorrection(true)
+                    .keyboardType(.URL)
+                Button(L("保存并应用")) {
+                    let old = UserDefaults.standard.string(forKey: "omni.proxy") ?? ""
+                    UserDefaults.standard.set(proxy.trimmingCharacters(in: .whitespacesAndNewlines), forKey: "omni.proxy")
+                    do {
+                        _ = try OmniNetwork.configuration()
+                        OmniHaptics.success()
+                        message = L("代理设置已保存，请重新解析原链接")
+                    } catch {
+                        UserDefaults.standard.set(old, forKey: "omni.proxy")
+                        OmniHaptics.warning()
+                        message = error.localizedDescription
+                    }
+                }
+                .font(.body.weight(.semibold))
+            }
+            if !message.isEmpty {
+                Section {
+                    Text(message).font(.caption).foregroundColor(OmniPalette.secondary)
+                }
+            }
+        }
+        .listStyle(.insetGrouped)
+        .omniHideScrollBackground()
+        .background(OmniPalette.background.ignoresSafeArea())
+        .navigationTitle(L("网络代理"))
+        .navigationBarTitleDisplayMode(.inline)
+        .omniHideTabBarOnPush()
+    }
+}
+
+/// 备用中转站二级页。
+@MainActor
+private struct RelaySettingsView: View {
+    @ObservedObject private var preferences = CookieStore.shared
+    @AppStorage("omni.language") private var language = "system"
+    @State private var addingRelay = false
+    private func L(_ text: String) -> String { OmniLocalization.text(text, language: language) }
+
+    var body: some View {
+        List {
+            Section {
+                if preferences.relaySites.isEmpty {
+                    Text(L("暂未配置中转站"))
+                        .font(.subheadline)
+                        .foregroundColor(OmniPalette.secondary)
+                } else {
+                    ForEach(preferences.relaySites) { site in
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(site.name).font(.body.weight(.medium))
+                            Text(site.url).font(.caption).foregroundColor(OmniPalette.secondary).lineLimit(1)
+                        }
+                        .swipeActions(edge: .trailing) {
+                            Button(role: .destructive) {
+                                preferences.removeRelaySite(id: site.id)
+                            } label: {
+                                Label(L("删除"), systemImage: "trash")
+                            }
+                        }
+                    }
+                }
+            }
+            Section {
+                Button {
+                    addingRelay = true
+                } label: {
+                    Label(L("添加中转网站"), systemImage: "plus.circle.fill")
+                }
+            }
+        }
+        .listStyle(.insetGrouped)
+        .omniHideScrollBackground()
+        .background(OmniPalette.background.ignoresSafeArea())
+        .navigationTitle(L("中转站"))
+        .navigationBarTitleDisplayMode(.inline)
+        .omniHideTabBarOnPush()
+        .sheet(isPresented: $addingRelay) { AddRelaySiteSheet() }
+    }
+}
+
+/// 账号与 Cookie 管理二级页（内嵌内置平台登录与自定义 Cookie 多档案管理）。
+@MainActor
+private struct AccountsSettingsView: View {
+    @ObservedObject private var sessions = PlatformSession.shared
+    @StateObject private var browser = PlatformBrowser()
+    @AppStorage("omni.language") private var language = "system"
+    @State private var selectedSite = "YouTube"
+    @State private var count = 0
+    @State private var importing = false
+    @State private var clearingAccount = false
+    @State private var message = ""
+    @State private var loginTask: Task<Void, Never>?
+
+    private func L(_ text: String) -> String { OmniLocalization.text(text, language: language) }
+
+    var body: some View {
+        List {
+            Section(
+                header: Text(L("内置平台会话")),
+                footer: Text(L("禁用后新请求不使用会话，已保存会话继续保留。登录状态保存在本机钥匙串。"))
+            ) {
+                Picker(L("平台"), selection: $selectedSite) {
+                    ForEach(OmniPlatform.cookiePlatforms, id: \.self) { site in
+                        Text(L(site)).tag(site)
+                    }
+                }
+                Toggle(L("禁用 Cookie"), isOn: Binding(
+                    get: { !sessions.enabled(selectedSite) },
+                    set: { sessions.setEnabled(selectedSite, !$0) }
+                ))
+                HStack {
+                    Text(L("当前状态"))
+                    Spacer()
+                    Text(count > 0 ? "\(L("已保存")) \(count) \(L("项 Cookie"))" : L("尚未导入会话"))
+                        .font(.subheadline)
+                        .foregroundColor(OmniPalette.secondary)
+                }
+                Button {
+                    guard let home = OmniPlatform.homes[selectedSite] else { return }
+                    browser.visible = true
+                    loginTask = Task {
+                        do {
+                            try await browser.prepare(home, login: true)
+                            browser.present()
+                        } catch {
+                            browser.notice = error.localizedDescription
+                        }
+                    }
+                } label: {
+                    Label(L("网页登录"), systemImage: "safari")
+                }
+                .disabled(!sessions.enabled(selectedSite))
+
+                Button {
+                    importing = true
+                } label: {
+                    Label(L("导入 Cookies 文件"), systemImage: "doc.badge.plus")
+                }
+
+                if count > 0 {
+                    Button(L("清除会话"), role: .destructive) { clearingAccount = true }
+                }
+
+                if !message.isEmpty {
+                    Text(message).font(.caption).foregroundColor(OmniPalette.secondary)
+                }
+            }
+
+            // 对标 Android 1.0：多档案自定义 Cookie 管理器
+            CustomCookieSection()
+        }
+        .listStyle(.insetGrouped)
+        .omniHideScrollBackground()
+        .background(OmniPalette.background.ignoresSafeArea())
+        .navigationTitle(L("账号"))
+        .navigationBarTitleDisplayMode(.inline)
+        .omniHideTabBarOnPush()
+        .onAppear(perform: reloadSession)
+        .onChange(of: selectedSite) { _ in reloadSession() }
+        .onChange(of: sessions.revision) { _ in reloadSession() }
+        .fileImporter(isPresented: $importing, allowedContentTypes: [.plainText, .text, .data]) { result in
+            do {
+                try sessions.importFile(result.get(), site: selectedSite)
+                reloadSession()
+                OmniHaptics.success()
+                message = L("会话已保存，请重新解析原链接")
+            } catch {
+                OmniHaptics.warning()
+                message = error.localizedDescription
+            }
+        }
+        .sheet(isPresented: $browser.visible, onDismiss: {
+            loginTask?.cancel()
+            browser.close()
+            reloadSession()
+        }) {
+            PlatformBrowserSheet(browser: browser, login: true, onDone: { browser.visible = false })
+        }
+        .confirmationDialog(L("清除所选平台的登录状态？"), isPresented: $clearingAccount, titleVisibility: .visible) {
+            Button(L("清除会话"), role: .destructive) {
+                sessions.clear(selectedSite)
+                reloadSession()
+            }
+            Button(L("取消"), role: .cancel) {}
+        }
+    }
+
+    private func reloadSession() { count = sessions.count(selectedSite) }
+}
+
+/// 下载引擎与版本更新二级页（修正 FFprobe 文案为实际的 libavformat）。
+@MainActor
+private struct EngineSettingsView: View {
+    @ObservedObject private var settings = AppSettings.shared
+    @ObservedObject private var updates = AppUpdates.shared
+    @AppStorage("omni.language") private var language = "system"
+    @State private var engineInfo = ""
+    private func L(_ text: String) -> String { OmniLocalization.text(text, language: language) }
+
+    var body: some View {
+        List {
+            Section(
+                header: Text(L("媒体核心")),
+                footer: Text(L("媒体组件随应用版本更新；不会下载并执行外部程序。"))
+            ) {
+                Text("FFmpeg · libavformat · WebKit · URLSession")
+                    .font(.subheadline.weight(.semibold))
+                Text(engineInfo.isEmpty ? L("正在检查组件…") : engineInfo)
+                    .font(.caption.monospaced())
+                    .foregroundColor(OmniPalette.secondary)
+                    .textSelection(.enabled)
+                Button(L("重新检查")) { inspectEngine() }
+            }
+
+            Section(header: Text(L("应用更新"))) {
+                Toggle(L("自动检查应用更新"), isOn: $settings.autoCheckUpdates)
+                Button {
+                    Task { await updates.check(force: true) }
+                } label: {
+                    HStack {
+                        Text(L(updates.checking ? "正在检查…" : "检查应用更新"))
+                        if updates.checking {
+                            Spacer()
+                            ProgressView().scaleEffect(0.8)
+                        }
+                    }
+                }
+                .disabled(updates.checking)
+                if !updates.message.isEmpty {
+                    Text(updates.message).font(.caption).foregroundColor(OmniPalette.secondary)
+                }
+                if let url = updates.releaseURL {
+                    Link(L("查看 iOS 更新"), destination: url)
+                }
+            }
+        }
+        .listStyle(.insetGrouped)
+        .omniHideScrollBackground()
+        .background(OmniPalette.background.ignoresSafeArea())
+        .navigationTitle(L("下载引擎"))
+        .navigationBarTitleDisplayMode(.inline)
+        .omniHideTabBarOnPush()
+        .onAppear(perform: inspectEngine)
+    }
+
+    private func inspectEngine() {
+        Task.detached {
+            let result = FFmpegKit.executeWithArguments(["-version"])
+            let line = result.getOutput().components(separatedBy: .newlines).first ?? "FFmpeg"
+            await MainActor.run { engineInfo = line }
+        }
+    }
+}
+
+/// 关于页面（动态版本读取、22 平台顺序展示与开源组件链接）。
+@MainActor
+private struct AboutSettingsView: View {
+    @AppStorage("omni.language") private var language = "system"
+    private func L(_ text: String) -> String { OmniLocalization.text(text, language: language) }
+
+    var body: some View {
+        List {
+            Section {
+                HStack {
+                    Text("OmniDownloader")
+                        .font(.title3.bold())
+                    Spacer()
+                    Text("v\(AppSettings.appVersionString)")
+                        .font(.subheadline.monospaced().weight(.semibold))
+                        .foregroundColor(OmniPalette.onPrimaryContainer)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 4)
+                        .background(OmniPalette.primaryContainer, in: Capsule())
+                }
+                Text("SwiftUI · WebKit · URLSession · FFmpegKit")
+                    .font(.caption)
+                    .foregroundColor(OmniPalette.secondary)
+            }
+
+            Section(header: Text(L("支持平台"))) {
+                OmniPlatformChips(collapsible: false)
+                    .padding(.vertical, 4)
+            }
+
+            Section(header: Text(L("开源与许可"))) {
+                Link("GitHub", destination: URL(string: "https://github.com/baishu136/OmniDownloader")!)
+                Link(L("第三方组件与许可证"), destination: URL(string: "https://github.com/jaywcjlove/ffmpeg-kit/tree/0bd85df8f9693061f6f979414662baaf876a3e20")!)
+            }
+        }
+        .listStyle(.insetGrouped)
+        .omniHideScrollBackground()
+        .background(OmniPalette.background.ignoresSafeArea())
+        .navigationTitle(L("关于"))
+        .navigationBarTitleDisplayMode(.inline)
+        .omniHideTabBarOnPush()
+    }
+}
 
 struct AddRelaySiteSheet: View {
     @Environment(\.presentationMode) private var presentationMode
@@ -142,23 +680,20 @@ struct AddRelaySiteSheet: View {
     @State private var fetchWorkItem: DispatchWorkItem?
 
     var body: some View {
-        NavigationView {
+        OmniNavigationContainer {
             Form {
                 Section(
                     header: Text(OmniLocalization.text("输入网址后将自动检索网站名称，也可手动修改：")),
                     footer: Text(OmniLocalization.text("添加后可在首页便捷调用备用中转服务提取直链。"))
                 ) {
-                    // 1. 网址输入框 (置顶)
                     VStack(alignment: .leading, spacing: 6) {
                         HStack {
                             Text(OmniLocalization.text("网站完整网址"))
                                 .font(.system(size: 13, weight: .bold))
-                                .foregroundColor(.primary)
                             Spacer()
                             if isFetchingTitle {
                                 HStack(spacing: 4) {
-                                    ProgressView()
-                                        .scaleEffect(0.7)
+                                    ProgressView().scaleEffect(0.7)
                                     Text(OmniLocalization.text("正在检索名称..."))
                                         .font(.system(size: 11))
                                         .foregroundColor(OmniPalette.primary)
@@ -167,15 +702,12 @@ struct AddRelaySiteSheet: View {
                         }
 
                         HStack {
-                            Image(systemName: "link")
-                                .foregroundColor(.secondary)
+                            Image(systemName: "link").foregroundColor(.secondary)
                             TextField("https://...", text: $siteUrl)
                                 .autocapitalization(.none)
                                 .disableAutocorrection(true)
                                 .keyboardType(.URL)
-                                .onChange(of: siteUrl) { newValue in
-                                    handleUrlChanged(newValue)
-                                }
+                                .onChange(of: siteUrl) { newValue in handleUrlChanged(newValue) }
 
                             if !siteUrl.isEmpty {
                                 Button(action: triggerManualFetch) {
@@ -183,28 +715,24 @@ struct AddRelaySiteSheet: View {
                                         .foregroundColor(OmniPalette.primary)
                                         .font(.system(size: 13))
                                 }
-                                .buttonStyle(BorderlessButtonStyle())
+                                .buttonStyle(.borderless)
 
                                 Button(action: clearUrl) {
                                     Image(systemName: "xmark.circle.fill")
                                         .foregroundColor(.secondary)
                                         .font(.system(size: 14))
                                 }
-                                .buttonStyle(BorderlessButtonStyle())
+                                .buttonStyle(.borderless)
                             }
                         }
                     }
                     .padding(.vertical, 4)
 
-                    // 2. 网站名称输入框 (第二项)
                     VStack(alignment: .leading, spacing: 6) {
                         Text(OmniLocalization.text("网站名称"))
                             .font(.system(size: 13, weight: .bold))
-                            .foregroundColor(.primary)
-
                         HStack {
-                            Image(systemName: "globe")
-                                .foregroundColor(.secondary)
+                            Image(systemName: "globe").foregroundColor(.secondary)
                             TextField("例如：备用解析工具", text: $siteName)
                                 .onChange(of: siteName) { newValue in
                                     if !newValue.isEmpty && newValue != lastFetchedTitle {
@@ -220,29 +748,23 @@ struct AddRelaySiteSheet: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button(OmniLocalization.text("取消")) {
-                        presentationMode.wrappedValue.dismiss()
-                    }
+                    Button(OmniLocalization.text("取消")) { presentationMode.wrappedValue.dismiss() }
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button(OmniLocalization.text("确认添加")) {
-                        submitAdd()
-                    }
-                    .disabled(siteUrl.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || siteName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    Button(OmniLocalization.text("确认添加")) { submitAdd() }
+                        .disabled(siteUrl.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || siteName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }
             }
         }
+        .omniMediumLargeSheet()
     }
 
     private func handleUrlChanged(_ text: String) {
         fetchWorkItem?.cancel()
         let clean = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard clean.count >= 5 && clean.contains(".") else { return }
-
         let workItem = DispatchWorkItem {
-            Task {
-                await executeFetchTitle(url: clean)
-            }
+            Task { await executeFetchTitle(url: clean) }
         }
         self.fetchWorkItem = workItem
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.7, execute: workItem)
@@ -251,16 +773,12 @@ struct AddRelaySiteSheet: View {
     private func triggerManualFetch() {
         let clean = siteUrl.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !clean.isEmpty else { return }
-        Task {
-            await executeFetchTitle(url: clean)
-        }
+        Task { await executeFetchTitle(url: clean) }
     }
 
     private func clearUrl() {
         siteUrl = ""
-        if !isNameManuallyEdited {
-            siteName = ""
-        }
+        if !isNameManuallyEdited { siteName = "" }
         fetchWorkItem?.cancel()
         isFetchingTitle = false
     }
@@ -270,7 +788,6 @@ struct AddRelaySiteSheet: View {
         isFetchingTitle = true
         let title = await UrlSniffer.fetchWebTitle(from: url)
         isFetchingTitle = false
-
         if let title = title, !title.isEmpty {
             if !isNameManuallyEdited || siteName.isEmpty || siteName == lastFetchedTitle {
                 self.siteName = title
@@ -284,8 +801,8 @@ struct AddRelaySiteSheet: View {
         let name = siteName.trimmingCharacters(in: .whitespacesAndNewlines)
         let url = siteUrl.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !name.isEmpty && !url.isEmpty else { return }
-
         CookieStore.shared.addRelaySite(name: name, url: url)
+        OmniHaptics.success()
         presentationMode.wrappedValue.dismiss()
     }
 }

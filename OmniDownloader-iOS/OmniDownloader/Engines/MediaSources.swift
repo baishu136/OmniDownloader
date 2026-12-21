@@ -8,6 +8,7 @@ struct PostImageResource: Identifiable, Codable, Equatable {
     var height: Int = 0
     var original: Bool = true
     var animated: Bool = false
+    var previewUrl: String? = nil
     var label: String { width>0 && height>0 ? "\(width)×\(height)" : OmniLocalization.text("尺寸未知") }
 }
 struct ImagePost: Identifiable, Codable {
