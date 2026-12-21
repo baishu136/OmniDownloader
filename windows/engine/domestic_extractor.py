@@ -38,15 +38,9 @@ class DomesticDirectExtractor:
 
     @classmethod
     def _extract_sync(cls, raw_url: str, site: str) -> VideoMetadata:
+        from engine.platforms import PlatformEngine
         if site in ("抖音", "小红书", "快手"):
-            from engine.platforms import PlatformEngine
             return PlatformEngine._extract(raw_url, site)
-        if site == "抖音":
-            return cls._extract_douyin(raw_url)
-        elif site == "快手":
-            return cls._extract_kuaishou(raw_url)
-        elif site == "小红书":
-            return cls._extract_xiaohongshu(raw_url)
         raise ValueError(f"不支持的国内平台: {site}")
 
     @classmethod

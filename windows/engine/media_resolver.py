@@ -41,6 +41,7 @@ class MediaError(RuntimeError):
 
 def session(cookie_file=None, proxy=''):
     client = requests.Session()
+    client.trust_env = False
     from requests.adapters import HTTPAdapter
     from urllib3.util.retry import Retry
     retry = Retry(total=2, connect=2, read=1, status=1, backoff_factor=.4,
@@ -1564,7 +1565,8 @@ def main():
         else: result = resolve_x_video(args.url, args.cookies, args.proxy)
         print(json.dumps({'ok': True, 'result': result}, ensure_ascii=False))
     except Exception as error:
-        print(json.dumps({'ok': False, 'code': getattr(error, 'code', 'EXTRACTOR_CHANGED'), 'error': str(error)}, ensure_ascii=False))
+        from engine.media_errors import sanitize
+        print(json.dumps({'ok': False, 'code': getattr(error, 'code', 'EXTRACTOR_CHANGED'), 'error': sanitize(str(error))}, ensure_ascii=False))
         return 2
     return 0
 

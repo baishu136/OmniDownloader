@@ -233,7 +233,7 @@ def fetch_account_info(proxy_url: str = "", verify_online: bool = True) -> Dict[
         return _guest_account_payload(
             has_session=True,
             cookie_enabled=True,
-            verified=True,
+            verified=False,
             uid=str(cookie_map.get("DedeUserID") or ""),
             vip_text="凭据无效",
             status_text="当前凭据缺少 SESSDATA，请重新扫码或导入完整 Cookie",

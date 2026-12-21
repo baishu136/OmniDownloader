@@ -55,6 +55,8 @@ DOMAINS = {'YouTube': ('youtube.com',), 'X (Twitter)': ('x.com', 'twitter.com'),
 _LEGACY_PLATFORMS = ('YouTube', 'X (Twitter)', '小红书', '小黑盒', 'Pixiv', '抖音',
                      '哔哩哔哩', 'Instagram', 'Facebook', 'TikTok', '快手', '微博')
 DOMAINS['Reddit'] = ('reddit.com', 'redd.it')
+DOMAINS['Twitch'] = ('twitch.tv',)
+DOMAINS['Pinterest'] = ('pinterest.com',)
 
 
 def atomic_write(path, data):

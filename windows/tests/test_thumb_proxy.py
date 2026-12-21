@@ -25,16 +25,19 @@ def test_media_thumb_proxies_with_referer_and_converts_webp(monkeypatch):
 
     class FakeResp:
         ok = True
+        status_code = 200
         def __enter__(self): return self
         def __exit__(self, *args): pass
+        def close(self): pass
         def iter_content(self, size): yield webp_bytes
 
     class FakeSession:
         def __enter__(self): return self
         def __exit__(self, *args): pass
-        def get(self, url, headers=None, stream=True, timeout=None):
+        def get(self, url, headers=None, stream=True, timeout=None, allow_redirects=True):
             captured['url'] = url
             captured['headers'] = dict(headers or {})
+            captured['allow_redirects'] = allow_redirects
             return FakeResp()
 
     import engine.media_resolver as media_resolver
@@ -46,6 +49,7 @@ def test_media_thumb_proxies_with_referer_and_converts_webp(monkeypatch):
     assert resp.headers['content-type'].startswith('image/jpeg')
     assert resp.content.startswith(b'\xff\xd8\xff')
     assert captured['headers']['Referer'] == 'https://www.bilibili.com/'
+    assert captured['allow_redirects'] is False
 
 
 def test_media_thumb_falls_back_to_local_image_task(tmp_path, monkeypatch):

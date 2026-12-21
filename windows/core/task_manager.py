@@ -1041,7 +1041,11 @@ class TaskManager:
                     except Exception as e:
                         if cancel_ev.is_set() or not _is_current_attempt():
                             raise
-                        print(f"[TaskManager] 国内直连下载失败，降级通用引擎: {e}")
+                        from engine.auth_policy import NON_FALLBACK_ERROR_CODES
+                        from engine.media_errors import code as classify_error, sanitize
+                        if classify_error(e) in NON_FALLBACK_ERROR_CODES:
+                            raise
+                        print(f"[TaskManager] 国内直连下载失败，降级通用引擎: {sanitize(e)}")
                         final_path = await YtDlpEngine.download(working_task, on_progress, cancel_ev)
                 elif site == "TikTok" or TikTokDirectExtractor.is_supported(working_task.url):
                     try:
@@ -1049,7 +1053,11 @@ class TaskManager:
                     except Exception as e:
                         if cancel_ev.is_set() or not _is_current_attempt():
                             raise
-                        print(f"[TaskManager] TikTok 直连下载失败，降级通用引擎: {e}")
+                        from engine.auth_policy import NON_FALLBACK_ERROR_CODES
+                        from engine.media_errors import code as classify_error, sanitize
+                        if classify_error(e) in NON_FALLBACK_ERROR_CODES:
+                            raise
+                        print(f"[TaskManager] TikTok 直连下载失败，降级通用引擎: {sanitize(e)}")
                         final_path = await YtDlpEngine.download(working_task, on_progress, cancel_ev)
                 else:
                     final_path = await YtDlpEngine.download(working_task, on_progress, cancel_ev)

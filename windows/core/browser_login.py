@@ -25,7 +25,8 @@ LOGIN_URLS = {
     '哔哩哔哩': 'https://passport.bilibili.com/login',
     'Instagram': 'https://www.instagram.com/', 'Facebook': 'https://www.facebook.com/',
     'TikTok': 'https://www.tiktok.com/', '快手': 'https://www.kuaishou.com/',
-    '微博': 'https://weibo.com/', 'Reddit': 'https://www.reddit.com/login/'}
+    '微博': 'https://weibo.com/', 'Reddit': 'https://www.reddit.com/login/',
+    'Twitch': 'https://www.twitch.tv/login', 'Pinterest': 'https://www.pinterest.com/login/'}
 AUTH_NAMES = {
     'YouTube': {'SAPISID', '__Secure-1PAPISID', '__Secure-3PAPISID'},
     'X (Twitter)': {'auth_token'}, '小红书': {'web_session'}, 'Pixiv': {'PHPSESSID'},
@@ -33,7 +34,8 @@ AUTH_NAMES = {
     'Instagram': {'sessionid'}, 'Facebook': {'c_user'},
     'TikTok': {'sessionid', 'sessionid_ss'}, '微博': {'SUB'},
     '快手': {'kuaishou.server.web_st', 'kuaishou.server.webday7_st'},
-    '小黑盒': {'user_pkey', 'pkey'}, 'Reddit': {'reddit_session'}}
+    '小黑盒': {'user_pkey', 'pkey'}, 'Reddit': {'reddit_session'},
+    'Twitch': {'auth-token'}, 'Pinterest': {'_pinterest_sess'}}
 
 
 def cookie_text(platform, cookies):

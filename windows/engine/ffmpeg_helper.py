@@ -142,7 +142,8 @@ class FFmpegHelper:
                 pass
             raise
         if proc.returncode != 0:
-            err_msg = stderr.decode("utf-8", errors="ignore")
+            from engine.media_errors import sanitize
+            err_msg = sanitize(stderr.decode("utf-8", errors="ignore"))
             print(f"[FFmpeg Error] 命令执行失败: {err_msg[:300]}")
             return False
         return True

@@ -96,7 +96,13 @@ class YtDlpEngine:
         return cleaned
 
     @classmethod
-    def _build_ydl_opts(cls, proxy_url='', extra_headers=None):
+    def _build_ydl_opts(cls, proxy_url='', extra_headers=None, *, site='', client_plan=(), has_cookies=False):
+        from engine.auth_policy import (
+            build_youtube_extractor_args,
+            detect_local_pot_provider,
+            discover_js_runtimes,
+            read_configured_po_tokens,
+        )
         opts = {'quiet': True, 'no_warnings': False, 'ignoreerrors': False,
                 'socket_timeout': 25, 'logger': YtDlpSafeLogger(), 'retries': 2,
                 'fragment_retries': 2, 'concurrent_fragment_downloads': 4,
@@ -104,9 +110,19 @@ class YtDlpEngine:
         if get_ffmpeg_path(): opts['ffmpeg_location'] = get_ffmpeg_path()
         if proxy_url: opts['proxy'] = proxy_url.strip()
         if extra_headers: opts['http_headers'] = extra_headers
-        from engine.engine_override import resolve_deno_path
-        runtime = resolve_deno_path(Path(__file__).resolve().parents[1])
-        if runtime is not None: opts['js_runtimes'] = {'deno': {'path': str(runtime)}}
+        runtimes = discover_js_runtimes(Path(__file__).resolve().parents[1])
+        if runtimes: opts['js_runtimes'] = runtimes
+        if site == 'YouTube' or client_plan:
+            po_tokens = read_configured_po_tokens()
+            pot_provider = detect_local_pot_provider()
+            ext_args = build_youtube_extractor_args(
+                client_plan,
+                has_cookies=has_cookies,
+                po_tokens=po_tokens,
+                pot_provider=pot_provider,
+            )
+            if ext_args:
+                opts['extractor_args'] = ext_args
         return opts
 
     @staticmethod
@@ -132,6 +148,8 @@ class YtDlpEngine:
             if site == 'Pinterest':
                 from engine.media_resolver import resolve_site_video
                 info = resolve_site_video(url, site, ydl.params.get('cookiefile'), ydl.params.get('proxy', ''))
+            elif site == 'YouTube':
+                info = cls._resolve_youtube_with_fallback(url, ydl)
             else: info = ydl.extract_info(url, download=False)
         except yt_dlp.utils.DownloadError as exc:
             from engine.media_errors import code
@@ -156,15 +174,74 @@ class YtDlpEngine:
         return info
 
     @classmethod
+    def _resolve_youtube_with_fallback(cls, url, ydl):
+        """按 Cookie 匹配规则执行有界 YouTube 客户端回退与 PO Token 探测刷新。"""
+        from engine.auth_policy import (
+            YOUTUBE_ANON_CLIENT_PLANS,
+            YOUTUBE_AUTH_CLIENT_PLANS,
+            detect_local_pot_provider,
+            should_retry_youtube_client,
+            token_cache,
+        )
+        from engine.media_errors import code as classify_code
+
+        has_cookies = bool(ydl.params.get('cookiefile'))
+        plans = list(YOUTUBE_AUTH_CLIENT_PLANS if has_cookies else YOUTUBE_ANON_CLIENT_PLANS)[:3]
+        last_exc = None
+        for idx, plan in enumerate(plans):
+            if idx == 0:
+                engine_opts = dict(ydl.params)
+            else:
+                engine_opts = cls._build_ydl_opts(
+                    proxy_url=ydl.params.get('proxy', ''),
+                    site='YouTube',
+                    client_plan=plan,
+                    has_cookies=has_cookies,
+                )
+                if ydl.params.get('cookiefile'):
+                    engine_opts['cookiefile'] = ydl.params['cookiefile']
+                engine_opts['noplaylist'] = ydl.params.get('noplaylist', True)
+            try:
+                if idx == 0:
+                    return ydl.extract_info(url, download=False)
+                with yt_dlp.YoutubeDL(engine_opts) as fallback_ydl:
+                    return fallback_ydl.extract_info(url, download=False)
+            except yt_dlp.utils.DownloadError as exc:
+                last_exc = exc
+                err_text = str(exc)
+                if classify_code(err_text) == 'TOKEN_MISSING':
+                    token_cache.invalidate('yt_pot_provider_probe')
+                    detect_local_pot_provider(force_refresh=True)
+                if not should_retry_youtube_client(err_text):
+                    raise
+        # 登录态遇 PO Token / Bot-Check 时允许匿名回退一次，但不伪装成登录成功
+        if has_cookies and last_exc is not None and should_retry_youtube_client(str(last_exc)):
+            anon_opts = cls._build_ydl_opts(
+                proxy_url=ydl.params.get('proxy', ''),
+                site='YouTube',
+                client_plan=('tv_samsung', 'visionos', 'web'),
+                has_cookies=False,
+            )
+            anon_opts['noplaylist'] = ydl.params.get('noplaylist', True)
+            try:
+                with yt_dlp.YoutubeDL(anon_opts) as anon_ydl:
+                    return anon_ydl.extract_info(url, download=False)
+            except yt_dlp.utils.DownloadError:
+                pass
+        if last_exc is not None:
+            raise last_exc
+        raise RuntimeError('[MEDIA_UNCONFIRMED] 未取得 YouTube 媒体信息')
+
+    @classmethod
     async def extract(cls, raw_url, site_name=''):
         return await asyncio.to_thread(cls._extract_sync, raw_url, site_name)
 
     @classmethod
     def _extract_sync(cls, raw_url, site_name=''):
-        opts = cls._build_ydl_opts(config.proxy_url)
-        opts['noplaylist'] = False
-        if site_name == '网络视频': opts['playlistend'] = 100
         with cookie_file_for(site_name, raw_url) as cookie:
+            opts = cls._build_ydl_opts(config.proxy_url, site=site_name, has_cookies=bool(cookie))
+            opts['noplaylist'] = False
+            if site_name == '网络视频': opts['playlistend'] = 100
             if cookie: opts['cookiefile'] = cookie
             with yt_dlp.YoutubeDL(opts) as ydl:
                 info = cls._resolve(raw_url, site_name, ydl)
@@ -340,19 +417,27 @@ class YtDlpEngine:
                                           on_progress, cancel_event)
             ready.write_text(json.dumps({'signature': signature, 'file': source.name}), encoding='utf-8')
         if source is None:
-            opts = cls._build_ydl_opts(config.proxy_url)
-            opts.update(outtmpl=str(staging / 'media.%(ext)s'), windowsfilenames=True)
-            final_paths = []
-            def hook(data):
-                if cancel_event.is_set(): raise RuntimeError('[CANCELLED] 用户取消')
-                total = data.get('total_bytes') or data.get('total_bytes_estimate') or 0
-                on_progress(data.get('downloaded_bytes', 0) / total * 90 if total else 0, '', '', TaskStatus.DOWNLOADING)
-            def post_hook(data):
-                path = data.get('info_dict', {}).get('filepath')
-                if data.get('status') == 'finished' and path: final_paths.append(Path(path))
-            opts.update(progress_hooks=[hook], postprocessor_hooks=[post_hook])
-            selected, expected_duration, require_audio = None, 0, False
             with cookie_file_for(site, task.url) as cookie:
+                opts = cls._build_ydl_opts(config.proxy_url, site=site, has_cookies=bool(cookie))
+                opts.update(outtmpl=str(staging / 'media.%(ext)s'), windowsfilenames=True)
+                if getattr(task, 'write_subtitles', False):
+                    langs = [x.strip() for x in str(getattr(task, 'subtitle_langs', '') or 'zh-Hans,zh,en').split(',') if x.strip()]
+                    opts.update(
+                        writesubtitles=True,
+                        writeautomaticsub=True,
+                        subtitleslangs=langs or ['zh-Hans', 'zh', 'en'],
+                        subtitlesformat='srt/vtt/best',
+                    )
+                final_paths = []
+                def hook(data):
+                    if cancel_event.is_set(): raise RuntimeError('[CANCELLED] 用户取消')
+                    total = data.get('total_bytes') or data.get('total_bytes_estimate') or 0
+                    on_progress(data.get('downloaded_bytes', 0) / total * 90 if total else 0, '', '', TaskStatus.DOWNLOADING)
+                def post_hook(data):
+                    path = data.get('info_dict', {}).get('filepath')
+                    if data.get('status') == 'finished' and path: final_paths.append(Path(path))
+                opts.update(progress_hooks=[hook], postprocessor_hooks=[post_hook])
+                selected, expected_duration, require_audio = None, 0, False
                 if cookie: opts['cookiefile'] = cookie
                 with yt_dlp.YoutubeDL(opts) as ydl:
                     info = cls._resolve(task.url, site, ydl)
@@ -444,6 +529,12 @@ class YtDlpEngine:
                 raise RuntimeError('[CANCELLED] 用户取消')
             partial.replace(destination)
             source.unlink()
+            # 一并导出随视频拉取的字幕文件（.srt / .vtt / .ass）
+            if getattr(task, 'write_subtitles', False):
+                for sub_file in staging.glob('media*.srt'):
+                    shutil.copy2(sub_file, destination.with_name(destination.stem + sub_file.name[len('media'):]))
+                for sub_file in staging.glob('media*.vtt'):
+                    shutil.copy2(sub_file, destination.with_name(destination.stem + sub_file.name[len('media'):]))
         except OSError as exc: raise RuntimeError('[EXPORT_FAILED] 成品已保留，可以重试导出') from exc
         finally:
             try:

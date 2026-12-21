@@ -163,11 +163,13 @@ def test_native_hls_source_enumerates_manifest_before_download(media_server, mon
     source_url, directory = media_server
     subprocess.run([get_ffmpeg_path(), '-y', '-i', str(directory / 'fixture.mp4'), '-c', 'copy',
                     '-f', 'hls', '-hls_time', '1', str(directory / 'stream.m3u8')], check=True, capture_output=True)
+    from core.custom_cookies import custom_cookie_generation
     url = 'https://www.xiaoheihe.cn/app/bbs/link/fixture'
     monkeypatch.setattr(config, 'download_dir', str(directory / 'hls-export'))
     PlatformEngine._sources[url] = {'urls': [source_url.replace('fixture.mp4', 'stream.m3u8')],
         'formats': [FormatOption(formatId='native-source', resolutionLabel='HLS')], 'site': '小黑盒', 'frames': [],
-        'id': 'fixture', 'generation': sessions.status('小黑盒')['generation'], 'created': time.monotonic()}
+        'id': 'fixture', 'generation': sessions.status('小黑盒')['generation'],
+        'scope': (config.proxy_url, custom_cookie_generation(url)), 'created': time.monotonic()}
     task = DownloadTask(id=uuid.uuid4().hex, url=url, title='native-hls', downloadType=DownloadType.VIDEO_WITH_AUDIO,
                         selectedVideoFormatId='native-source', qualitySelection=QualitySelection(mode='EXACT_FORMAT'))
     result = asyncio.run(PlatformEngine.download(task, lambda *a: None, asyncio.Event()))

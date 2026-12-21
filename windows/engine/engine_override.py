@@ -91,13 +91,30 @@ def write_override_manifest(data: dict, state_dir: Optional[Path] = None, filena
 
 
 def resolve_deno_path(base_dir: Optional[Path] = None, state_dir: Optional[Path] = None) -> Optional[Path]:
-    """优先使用引擎覆盖目录的 deno.exe，再回退程序随附目录。"""
+    """优先使用引擎覆盖目录的 deno.exe，再依次回退 _MEIPASS、程序目录与系统 PATH。"""
+    import shutil
+
     override_deno = get_override_bin_dir(state_dir) / "deno.exe"
     if override_deno.is_file():
         return override_deno
-    root = Path(base_dir) if base_dir is not None else Path(__file__).resolve().parents[1]
-    bundled = root / "bin" / "deno.exe"
-    return bundled if bundled.is_file() else None
+
+    candidates = []
+    if base_dir is not None:
+        candidates.append(Path(base_dir) / "bin" / "deno.exe")
+    meipass = getattr(sys, "_MEIPASS", None)
+    if meipass:
+        candidates.append(Path(meipass) / "bin" / "deno.exe")
+    exe_dir = Path(sys.executable).resolve().parent
+    candidates.extend([
+        exe_dir / "bin" / "deno.exe",
+        exe_dir / "_internal" / "bin" / "deno.exe",
+        Path(__file__).resolve().parents[1] / "bin" / "deno.exe",
+    ])
+    for candidate in candidates:
+        if candidate.is_file():
+            return candidate
+    system_deno = shutil.which("deno")
+    return Path(system_deno) if system_deno else None
 
 
 BAD_VERSIONS_FILE = "bad_versions.json"

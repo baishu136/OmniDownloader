@@ -252,41 +252,61 @@ def _fetch_web_title_sync(raw_url: str, proxy_url: str = "") -> str:
 
     try:
         import requests
-        with requests.get(trimmed, headers=headers, proxies=proxies, timeout=6, stream=True, allow_redirects=True) as resp:
-            if not resp.ok:
+        from urllib.parse import urljoin
+        from engine.auth_policy import validate_public_http_url
+
+        current = validate_public_http_url(trimmed)
+        with requests.Session() as sess:
+            sess.trust_env = False
+            resp = None
+            for _ in range(4):
+                cand = sess.get(current, headers=headers, proxies=proxies, timeout=6, stream=True, allow_redirects=False)
+                if cand.status_code in (301, 302, 303, 307, 308):
+                    location = cand.headers.get("Location", "")
+                    cand.close()
+                    if not location:
+                        return _fallback_host()
+                    current = validate_public_http_url(urljoin(current, location))
+                    continue
+                resp = cand
+                break
+            if resp is None:
                 return _fallback_host()
-
-            raw_bytes = bytearray()
-            max_bytes = 64 * 1024
-            for chunk in resp.iter_content(chunk_size=4096):
-                raw_bytes.extend(chunk)
-                if len(raw_bytes) >= max_bytes:
-                    break
-                preview = raw_bytes.decode("utf-8", errors="ignore").lower()
-                if "</title>" in preview or "</head>" in preview:
-                    break
-
-            encoding = resp.encoding or "utf-8"
-            if not resp.encoding or resp.encoding.lower() == "iso-8859-1":
-                meta_match = re.search(r'charset=["\']?([a-zA-Z0-9_\-]+)', raw_bytes[:4096].decode("latin-1", errors="ignore"), re.I)
-                if meta_match:
-                    encoding = meta_match.group(1).strip()
-
-            try:
-                html_text = raw_bytes.decode(encoding, errors="replace")
-            except Exception:
-                html_text = raw_bytes.decode("utf-8", errors="replace")
-
-            title_match = re.search(r'<title[^>]*>(.*?)</title>', html_text, re.IGNORECASE | re.DOTALL)
-            if title_match:
-                extracted = title_match.group(1).strip()
-                clean_title = html.unescape(extracted)
-                clean_title = re.sub(r'[\r\n\t]+', ' ', clean_title).strip()
-                lower_t = clean_title.lower()
-                if not clean_title or any(bad in lower_t for bad in ["404 not found", "attention required", "just a moment", "security check", "robot check"]):
+            with resp:
+                if not resp.ok:
                     return _fallback_host()
-                return clean_title[:50]
-            return _fallback_host()
+
+                raw_bytes = bytearray()
+                max_bytes = 64 * 1024
+                for chunk in resp.iter_content(chunk_size=4096):
+                    raw_bytes.extend(chunk)
+                    if len(raw_bytes) >= max_bytes:
+                        break
+                    preview = raw_bytes.decode("utf-8", errors="ignore").lower()
+                    if "</title>" in preview or "</head>" in preview:
+                        break
+
+                encoding = resp.encoding or "utf-8"
+                if not resp.encoding or resp.encoding.lower() == "iso-8859-1":
+                    meta_match = re.search(r'charset=["\']?([a-zA-Z0-9_\-]+)', raw_bytes[:4096].decode("latin-1", errors="ignore"), re.I)
+                    if meta_match:
+                        encoding = meta_match.group(1).strip()
+
+                try:
+                    html_text = raw_bytes.decode(encoding, errors="replace")
+                except Exception:
+                    html_text = raw_bytes.decode("utf-8", errors="replace")
+
+                title_match = re.search(r'<title[^>]*>(.*?)</title>', html_text, re.IGNORECASE | re.DOTALL)
+                if title_match:
+                    extracted = title_match.group(1).strip()
+                    clean_title = html.unescape(extracted)
+                    clean_title = re.sub(r'[\r\n\t]+', ' ', clean_title).strip()
+                    lower_t = clean_title.lower()
+                    if not clean_title or any(bad in lower_t for bad in ["404 not found", "attention required", "just a moment", "security check", "robot check"]):
+                        return _fallback_host()
+                    return clean_title[:50]
+                return _fallback_host()
     except Exception:
         return _fallback_host()
 
@@ -448,19 +468,50 @@ async def media_thumb_proxy(url: str = '', platform: str = '', task_id: str = ''
                 candidates.append('https://' + clean_url[len('http://'):])
             with ctx as cookie:
                 with session(cookie, config.proxy_url) as client:
+                    from urllib.parse import urljoin, urlsplit
+                    from engine.auth_policy import validate_public_http_url
                     for candidate in candidates:
                         try:
-                            with client.get(candidate, headers=req_headers, stream=True, timeout=(8, 15)) as resp:
-                                if not resp.ok:
+                            current = validate_public_http_url(candidate)
+                            origin_host = (urlsplit(current).hostname or '').lower()
+                            resp = None
+                            req_client = None
+                            close_extra = False
+                            try:
+                                for _ in range(4):
+                                    target_host = (urlsplit(current).hostname or '').lower()
+                                    # 跨源重定向不再携带原始站点 Cookie
+                                    next_client = client if target_host == origin_host else session(None, config.proxy_url)
+                                    if close_extra and req_client is not None and req_client is not next_client:
+                                        req_client.close()
+                                    req_client = next_client
+                                    close_extra = req_client is not client
+                                    cand = req_client.get(current, headers=req_headers, stream=True, timeout=(8, 15), allow_redirects=False)
+                                    if cand.status_code in (301, 302, 303, 307, 308):
+                                        loc = cand.headers.get('Location', '')
+                                        cand.close()
+                                        if not loc:
+                                            break
+                                        current = validate_public_http_url(urljoin(current, loc))
+                                        continue
+                                    resp = cand
+                                    break
+                                if resp is None:
                                     continue
-                                data = bytearray()
-                                for chunk in resp.iter_content(65536):
-                                    data.extend(chunk)
-                                    if len(data) > 10 * 1024 * 1024:
-                                        raise ValueError('cover exceeds 10MB')
-                                normalized = _normalize_thumb_bytes_for_winui(bytes(data))
-                                if normalized is not None:
-                                    return normalized
+                                with resp:
+                                    if not resp.ok:
+                                        continue
+                                    data = bytearray()
+                                    for chunk in resp.iter_content(65536):
+                                        data.extend(chunk)
+                                        if len(data) > 10 * 1024 * 1024:
+                                            raise ValueError('cover exceeds 10MB')
+                                    normalized = _normalize_thumb_bytes_for_winui(bytes(data))
+                                    if normalized is not None:
+                                        return normalized
+                            finally:
+                                if close_extra and req_client is not None:
+                                    req_client.close()
                         except Exception:
                             continue
 
@@ -1978,6 +2029,12 @@ async def update_custom_cookie(cookie_id: str, req: CustomCookiePatchRequest, re
         return _custom_cookie_error(error)
     except OSError:
         raise HTTPException(500, '更新自定义 Cookie 失败，请检查应用数据目录权限') from None
+    if req.enabled is not None or req.content is not None:
+        platforms = set(entry.get('detected_platforms') or ())
+        if platforms:
+            for key, (_, post) in list(_image_previews.items()):
+                if post.get('platform') in platforms:
+                    _image_previews.pop(key, None)
     return {'ok': True, 'cookie': entry}
 
 

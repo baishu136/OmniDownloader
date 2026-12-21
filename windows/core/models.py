@@ -142,5 +142,9 @@ class DownloadTask(BaseModel):
     duplicate_policy: str = Field("rename", alias="duplicatePolicy")
     rule_snapshot: Optional[Dict[str, Any]] = Field(None, alias="ruleSnapshot")
 
+    # 可选字幕下载参数（默认为 False，向后兼容旧任务 JSON）
+    write_subtitles: bool = Field(False, alias="writeSubtitles")
+    subtitle_langs: str = Field("zh-Hans,zh,en", alias="subtitleLangs")
+
     class Config:
         populate_by_name = True

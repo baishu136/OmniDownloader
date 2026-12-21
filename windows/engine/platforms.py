@@ -25,7 +25,8 @@ HOSTS = {'微博': ('weibo.com', 'weibo.cn'), '哔哩哔哩': ('bilibili.com', *
          '小黑盒': ('xiaoheihe.cn', 'heybox.cn'), 'Pixiv': ('pixiv.net',),
          'TikTok': ('tiktok.com',), '快手': ('kuaishou.com', 'kwai.com', 'gifshow.com', 'chenzhongtech.com'),
          'Instagram': ('instagram.com', 'instagr.am'), 'Facebook': ('facebook.com', 'fb.watch', 'fb.me'),
-         'Pinterest': ('pinterest.com', 'pin.it'), 'Reddit': ('reddit.com', 'redd.it', 'i.redd.it', 'v.redd.it')}
+         'Pinterest': ('pinterest.com', 'pin.it'), 'Reddit': ('reddit.com', 'redd.it', 'i.redd.it', 'v.redd.it'),
+         'Twitch': ('twitch.tv',)}
 
 
 def platform(url):
@@ -63,9 +64,10 @@ def http(site, url=''):
     from engine.media_resolver import session as request_session
     from core.custom_cookies import cookie_jar_for_url
     session = request_session(proxy=config.proxy_url)
-    if site in DOMAINS: session.cookies.update(sessions.jar(site))
-    if url: session.cookies.update(cookie_jar_for_url(url, session.cookies))
-    if config.proxy_url: session.proxies.update({'http': config.proxy_url, 'https': config.proxy_url})
+    platform_enabled = True if site not in DOMAINS else sessions.is_enabled(site)
+    if platform_enabled:
+        if site in DOMAINS: session.cookies.update(sessions.jar(site))
+        if url: session.cookies.update(cookie_jar_for_url(url, session.cookies))
     return session
 
 
@@ -206,9 +208,11 @@ class PlatformEngine:
         if not frames:
             pairs = sorted(zip(formats, urls), key=lambda pair: (pair[0].width * pair[0].height, pair[0].fps), reverse=True)
             formats, urls = [f for f, _ in pairs], [u for _, u in pairs]
+        from core.custom_cookies import custom_cookie_generation
         generation = sessions.status(site)['generation']
+        cache_scope = (config.proxy_url, custom_cookie_generation(raw))
         cls._sources[raw] = {'urls': urls, 'formats': formats, 'site': site, 'frames': frames,
-                             'id': identifier, 'generation': generation, 'created': time.monotonic()}
+                             'id': identifier, 'generation': generation, 'scope': cache_scope, 'created': time.monotonic()}
         return VideoMetadata(url=raw, title=title, author=author, thumbnailUrl=thumbnail, siteName=site,
                              availableVideoFormats=formats, mediaId=identifier,
                              qualityWarning=result.get('quality_warning', '') if site == '抖音' else '',
@@ -222,9 +226,11 @@ class PlatformEngine:
         from engine.ytdlp_engine import YtDlpEngine, clean_media_title
         site = UrlSniffer.identify_site(task.url)
         if YtDlpEngine.has_ready(task): return await YtDlpEngine.download(task, progress, cancel)
+        from core.custom_cookies import custom_cookie_generation
         raw = normalize(task.url)
         snapshot = cls._sources.get(raw)
-        if not snapshot or time.monotonic() - snapshot['created'] > 600 or snapshot['generation'] != sessions.status(site)['generation']:
+        cache_scope = (config.proxy_url, custom_cookie_generation(raw))
+        if not snapshot or time.monotonic() - snapshot['created'] > 600 or snapshot['generation'] != sessions.status(site)['generation'] or snapshot.get('scope') != cache_scope:
             await cls.extract(raw, site); snapshot = cls._sources[raw]
         work = YtDlpEngine.workspace(task)
         work.mkdir(parents=True, exist_ok=True)

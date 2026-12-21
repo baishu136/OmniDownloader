@@ -260,6 +260,10 @@ def _smoke_test_staging(pkg_dir: Path, timeout: float = 8.0) -> tuple[bool, str]
             return False, "staging 中的 yt_dlp 缺少 YoutubeDL"
         if not str(getattr(getattr(yt_dlp, "version", None), "__version__", "") or "").strip():
             return False, "staging 中的 yt_dlp 缺少版本信息"
+        from engine.auth_policy import check_ejs_compatibility
+        ejs_ok, ejs_detail = check_ejs_compatibility(yt_dlp, yt_dlp_ejs)
+        if not ejs_ok:
+            return False, f"yt-dlp 与 yt-dlp-ejs 不兼容: {ejs_detail}"
         return True, ""
     except Exception as exc:  # noqa: BLE001
         return False, str(exc)[:400]

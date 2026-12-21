@@ -12,6 +12,7 @@ click==8.5.0
 clr-loader==0.3.1
 colorama==0.4.6
 fastapi==0.162.0
+gallery-dl==1.32.20
 h11==0.16.0
 httpcore==1.0.9
 httpx==0.28.1

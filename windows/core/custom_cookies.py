@@ -75,15 +75,15 @@ EXTRA_PLATFORM_DOMAINS: Dict[str, Tuple[str, ...]] = {
 # 已知登录键：每个平台一组或多组，组内全部命中即视为包含登录凭据。
 AUTH_KEY_GROUPS: Dict[str, Tuple[Tuple[str, ...], ...]] = {
     '哔哩哔哩': (('SESSDATA',),),
-    'YouTube': (('SAPISID',), ('__Secure-3PSID',), ('LOGIN_INFO',)),
+    'YouTube': (('SAPISID', '__Secure-3PSID'), ('__Secure-1PAPISID', '__Secure-1PSID'), ('LOGIN_INFO',)),
     'X (Twitter)': (('auth_token', 'ct0'),),
-    '抖音': (('sessionid',), ('ttwid',)),
-    'TikTok': (('sessionid',),),
+    '抖音': (('sessionid',), ('sessionid_ss',)),
+    'TikTok': (('sessionid',), ('sessionid_ss',)),
     'Pixiv': (('PHPSESSID',),),
     '小红书': (('web_session',),),
     'Instagram': (('sessionid',),),
     '微博': (('SUB',),),
-    '快手': (('passToken',),),
+    '快手': (('kuaishou.server.web_st',), ('kuaishou.server.webday7_st',), ('passToken',)),
     'Facebook': (('c_user', 'xs'),),
     'Reddit': (('reddit_session',),),
     'Twitch': (('auth-token',),),
@@ -845,6 +845,9 @@ def cookie_file_for(site_name: Any, url: Any = '', store: Optional[CustomCookieS
     from core.session_store import sessions  # 运行期解析，便于测试替换
 
     active = store_or_default(store)
+    if site_name in DOMAINS and not sessions.is_enabled(site_name):
+        yield None
+        return
     with sessions.cookie_file(site_name) as builtin:
         builtin_text = ''
         builtin_rows: List[dict] = []
@@ -862,11 +865,16 @@ def cookie_file_for(site_name: Any, url: Any = '', store: Optional[CustomCookieS
                 rows = active.entries(entry['id'])
             except (OSError, ValueError, RuntimeError):
                 rows = []
-        rows = [row for row in rows if not domain_covered(row['domain'], builtin_domains)]
+        rows = [
+            row for row in rows
+            if not (builtin_rows and domain_covered(row['domain'], builtin_domains))
+        ]
         if not rows:
             yield builtin
             return
-        text = (builtin_text + render_netscape(rows)) if builtin_text else render_netscape(rows)
+        # 单次重新渲染合并后的 Netscape 文件，避免重复头与缺换行粘连
+        merged_rows = list(builtin_rows) + list(rows)
+        text = render_netscape(merged_rows)
         path = temp_cookie_file(text, Path(builtin).parent if builtin else active.directory)
         try:
             yield path
