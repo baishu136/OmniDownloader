@@ -222,6 +222,27 @@ class AppStrings internal constructor(private val values: Array<String>) {
     val sessionManageGoogleHint: String get() = values[211]
     val requestWarningTitle: String get() = values[212]
     val requestWarningBody: String get() = values[213]
+    fun xRequestWarning(reason: String): String = when (reason) {
+        "RATE_LIMITED" -> when (this) {
+            ZhHantStrings -> "X 的請求配額已用完或服務暫時受限。請稍後手動重試，無需重新登入。任務不會自動重啟。"
+            EnStrings -> "X has limited requests or is temporarily unavailable. Wait and retry manually. You don’t need to sign in again. Tasks won’t restart automatically."
+            JaStrings -> "X のリクエスト上限に達したか、一時的に利用できません。再ログインは不要です。時間をおいて手動で再試行してください。タスクは自動再開しません。"
+            else -> "X 请求额度已用完或服务暂时受限。请稍后手动重试，无需重新登录。任务不会自动重启。"
+        }
+        "AUTH_REQUIRED" -> when (this) {
+            ZhHantStrings -> "X 拒絕了目前的存取要求。請確認帳號已登入且有權查看內容，再手動重試。"
+            EnStrings -> "X denied access. Check that you’re signed in and can view this content, then retry manually."
+            JaStrings -> "X がアクセスを拒否しました。ログイン状態と閲覧権限を確認してから手動で再試行してください。"
+            else -> "X 拒绝了本次访问。请确认账号已登录且有权查看该内容，再手动重试。"
+        }
+        "CHALLENGE_REQUIRED" -> when (this) {
+            ZhHantStrings -> "X 要求進行安全驗證。請先在 X 完成驗證，再手動重試。"
+            EnStrings -> "X requires a security check. Complete it on X, then retry manually."
+            JaStrings -> "X でセキュリティ認証を完了してから、手動で再試行してください。"
+            else -> "X 要求安全验证。请先在 X 完成验证，再手动重试。"
+        }
+        else -> requestWarningBody
+    }
     val requestWarningWait: String get() = values[214]
     val requestWarningConfirm: String get() = values[215]
     val requestWarningAccount: String get() = values[216]
@@ -241,6 +262,12 @@ class AppStrings internal constructor(private val values: Array<String>) {
     val googleSelectAll: String get() = values[230]
     val googleClearSelection: String get() = values[231]
     val googleLogoutTitle: String get() = values[232]
+    val alsoClearDownloads: String get() = when (this) {
+        ZhHantStrings -> "同時清除這些檔案仍關聯的平台 Cookie"
+        EnStrings -> "Also clear platform cookies still linked to these profiles"
+        JaStrings -> "これらのプロファイルに紐づくサイトの Cookie も削除する"
+        else -> "同时清除这些档案仍关联的平台 Cookie"
+    }
     val googleLogoutHint: String get() = values[233]
     val googleUnsupported: String get() = values[234]
     val googlePending: String get() = values[235]
@@ -290,6 +317,24 @@ class AppStrings internal constructor(private val values: Array<String>) {
     val disableCookie: String get() = values[279]
     val disableCookieHint: String get() = values[280]
     val cookieDisabledRetained: String get() = values[281]
+    val browserContinue: String get() = when (this) {
+        ZhHantStrings -> "在瀏覽器中繼續"
+        EnStrings -> "Continue in browser"
+        JaStrings -> "ブラウザで続行"
+        else -> "在浏览器中继续"
+    }
+    val loginBrowserUnavailable: String get() = when (this) {
+        ZhHantStrings -> "無法開啟瀏覽器，請安裝或啟用瀏覽器後重試。"
+        EnStrings -> "Unable to open a browser. Install or enable a browser and try again."
+        JaStrings -> "ブラウザを開けません。ブラウザをインストールまたは有効にしてください。"
+        else -> "无法打开浏览器，请安装或启用浏览器后重试。"
+    }
+    val renewSessionHint: String get() = when (this) {
+        ZhHantStrings -> "請重新登入或匯入有效的平台 Cookies。成功儲存後才會取代原有資料。"
+        EnStrings -> "Sign in again or import valid site cookies. Your previous session is kept until the new one is saved."
+        JaStrings -> "再ログインするか、有効なサイトの Cookie をインポートしてください。保存が成功するまで元の情報は保持されます。"
+        else -> "请重新登录或导入有效的平台 Cookies。新凭据保存成功后才会替换原记录。"
+    }
     val googleLoginHint: String get() = values[282]
     val imageDownloadPath: String get() = values[283]
     val followDefaultDownloadPath: String get() = values[284]
@@ -304,6 +349,18 @@ class AppStrings internal constructor(private val values: Array<String>) {
     val artistProgress: String get() = values[293]
     val stopAnalyzing: String get() = values[294]
     val continueAnalyzing: String get() = values[295]
+    fun bilibiliProfileTitle(author: String) = when (this) {
+        ZhHantStrings -> "$author 的圖片動態"
+        EnStrings -> "Image posts by $author"
+        JaStrings -> "$author の画像投稿"
+        else -> "$author 的图片动态"
+    }
+    fun bilibiliVisiblePosts(posts: Int, images: Int) = when (this) {
+        ZhHantStrings -> "目前可見 $posts 則圖片動態 · $images 張圖片"
+        EnStrings -> "Visible image posts: $posts · Images: $images"
+        JaStrings -> "表示可能な画像投稿 $posts 件 · 画像 $images 枚"
+        else -> "当前可见 $posts 条图片动态 · $images 张图片"
+    }
     val xProfileReading: String get() = values[296]
     val xProfileComplete: String get() = values[297]
     val xProfileIncomplete: String get() = values[298]
@@ -2144,11 +2201,11 @@ val ZhHansStrings = appStrings {
     sessionImported = "已导入"
     sessionNeedsAuth = "需重新验证"
     sessionImportSuccess = "会话已导入"
-    sessionImportFailed = "Cookies 文件无效或无法读取"
+    sessionImportFailed = "文件无法读取，或缺少该平台有效的登录 Cookie。原记录未更改。"
     sessionCleared = "会话已清除"
-    sessionManualClearHint = "已清除本机保存的下载凭据。内置浏览器可能仍保留网页登录状态；若通过 Google 等第三方账号登录，请手动退出 Google 和对应平台账号，避免再次自动登录原账号。"
+    sessionManualClearHint = "已清除软件保存的平台 Cookie。Google 和外部浏览器的登录状态保持不变。"
     sessionManageGoogle = "管理 Google 登录"
-    sessionManageGoogleHint = "请在 Google 页面中打开账号菜单，手动选择退出登录。此页面不会保存或导入会话；完成后返回对应平台手动退出账号或重新登录。"
+    sessionManageGoogleHint = "已有的共享登录可在账号菜单中退出。新的 Google 登录请使用系统浏览器。此页面不会导入 Cookie。"
     requestWarningTitle = "%s 请求警告"
     requestWarningBody = "平台返回限流、登录失效或验证要求，已停止当前请求。频繁重试可能使账号受到限制。请先检查账号或完成验证，了解后再手动重试；不会自动重启任务。"
     requestWarningWait = "平台指定可重试时间：%s。确认警告不会取消此等待时间。"
@@ -2156,7 +2213,7 @@ val ZhHansStrings = appStrings {
     requestWarningAccount = "账号管理"
     sessionReverify = "重新验证登录"
     googleAccountsTitle = "Google 登录档案"
-    googleAccountsHint = "每个档案仅登录一个 Google 账号，名称仅作本机备注。可单独或批量退出；旧共享登录请使用手动管理。"
+    googleAccountsHint = "档案名称仅作本机备注。平台 Cookie 单独加密保存，退出档案时默认保留。"
     googleAddAccount = "添加账号"
     googleAccountName = "档案名称或邮箱（本机备注）"
     googleCurrentAccount = "当前档案"
@@ -2170,20 +2227,20 @@ val ZhHansStrings = appStrings {
     googleSelectAll = "全选"
     googleClearSelection = "取消选择"
     googleLogoutTitle = "退出并清理所选档案？"
-    googleLogoutHint = "将清理所选档案内的网页登录状态，以及仍由这些档案保存的下载凭据。其他档案保留；不会移除手机系统账号或撤销服务器授权。"
+    googleLogoutHint = "仅退出所选本机档案。系统浏览器中的 Google 账号不受影响。"
     googleUnsupported = "请更新 Android System WebView 后使用独立登录档案。"
     googlePending = "清理未完成，可再次选择重试"
     googleOpenGoogle = "Google 账号页"
     googleOpenPlatform = "平台登录页"
     googleSavePlatform = "保存 %s 下载凭据"
     googleSaved = "下载凭据已关联到此档案"
-    googleCleanupFinished = "所选档案已退出并清理本机凭据"
+    googleCleanupFinished = "所选本机档案已退出"
     googleNoAccounts = "尚未添加独立登录档案"
     googleLegacyAccount = "共享网页登录（手动管理）"
     engineDiagnosticsTitle = "组件版本"
     engineDiagnosticsUnavailable = "无法读取"
     sessionLogin = "登录获取会话"
-    sessionLoginHint = "在内置浏览器完成登录后，点击“完成”"
+    sessionLoginHint = "检测到登录成功后会自动保存并关闭。若窗口未关闭，请确认登录成功后点击完成。"
     sessionLoginDone = "完成"
     browserCaptureAction = "用内置浏览器捕获"
     browserCaptureTitle = "浏览器媒体捕获"
@@ -2219,7 +2276,7 @@ val ZhHansStrings = appStrings {
     disableCookie = "禁用 Cookie"
     disableCookieHint = "仅影响 %s 的后续解析和新下载；已保存会话继续加密保留。"
     cookieDisabledRetained = "已禁用 · 会话保留"
-    googleLoginHint = "Google 可能拒绝内置浏览器登录；遇到此情况请使用上方 cookies.txt 文件导入。"
+    googleLoginHint = "请在浏览器中完成登录，再返回这里导入目标平台的 cookies.txt。应用不会自动读取浏览器里的 Google 登录信息。"
     imageDownloadPath = "图文下载路径"
     followDefaultDownloadPath = "跟随默认下载路径"
     followDefaultPathAction = "跟随默认路径"
@@ -2469,7 +2526,7 @@ val ZhHansStrings = appStrings {
     platformLabelIqiyi = "爱奇艺"
     platformLabelHuya = "虎牙"
     analyzeClipboard = "解析剪切板"
-    xLoginHint = "若提示出错或无法登录，可尝试切换手机/桌面版、使用邮箱或用户名登录，或在外部浏览器登录后通过“导入 Cookies 文件”导入。"
+    xLoginHint = "建议使用邮箱或用户名登录。若 X 提示出错，可在外部浏览器登录，再返回账号页导入 Cookies 文件。外部登录不会自动同步。"
     settingsGifTitle = "GIF"
     videoContainerLabel = "视频封装格式"
     videoContainerDesc = "默认输出 MP4、MKV、WebM 或自动"
@@ -2786,11 +2843,11 @@ val ZhHantStrings = appStrings {
     sessionImported = "已匯入"
     sessionNeedsAuth = "需重新驗證"
     sessionImportSuccess = "工作階段已匯入"
-    sessionImportFailed = "Cookies 檔案無效或無法讀取"
+    sessionImportFailed = "無法讀取檔案，或缺少該平台有效的登入 Cookie。原有資料未變更。"
     sessionCleared = "工作階段已清除"
-    sessionManualClearHint = "已清除本機儲存的下載憑證。內建瀏覽器可能仍保留網頁登入狀態；若透過 Google 等第三方帳號登入，請手動登出 Google 和對應平台帳號，避免再次自動登入原帳號。"
+    sessionManualClearHint = "已清除軟體儲存的平台 Cookie。Google 和外部瀏覽器的登入狀態維持不變。"
     sessionManageGoogle = "管理 Google 登入"
-    sessionManageGoogleHint = "請在 Google 頁面中開啟帳號選單，手動選擇登出。此頁面不會儲存或匯入工作階段；完成後返回對應平台手動登出帳號或重新登入。"
+    sessionManageGoogleHint = "現有的共用登入可在帳號選單登出。新的 Google 登入請使用系統瀏覽器。此頁面不會匯入 Cookie。"
     requestWarningTitle = "%s 請求警告"
     requestWarningBody = "平台回傳限流、登入失效或驗證要求，已停止目前請求。頻繁重試可能使帳號受到限制。請先檢查帳號或完成驗證，了解後再手動重試；不會自動重啟工作。"
     requestWarningWait = "平台指定可重試時間：%s。確認警告不會取消此等待時間。"
@@ -2798,7 +2855,7 @@ val ZhHantStrings = appStrings {
     requestWarningAccount = "帳號管理"
     sessionReverify = "重新驗證登入"
     googleAccountsTitle = "Google 登入檔案"
-    googleAccountsHint = "每個檔案僅登入一個 Google 帳號，名稱僅作本機備註。可單獨或批次登出；舊共用登入請使用手動管理。"
+    googleAccountsHint = "檔案名稱僅作本機備註。平台 Cookie 會單獨加密儲存，登出檔案時預設保留。"
     googleAddAccount = "新增帳號"
     googleAccountName = "檔案名稱或信箱（本機備註）"
     googleCurrentAccount = "目前檔案"
@@ -2812,20 +2869,20 @@ val ZhHantStrings = appStrings {
     googleSelectAll = "全選"
     googleClearSelection = "取消選取"
     googleLogoutTitle = "登出並清理所選檔案？"
-    googleLogoutHint = "將清理所選檔案內的網頁登入狀態，以及仍由這些檔案儲存的下載憑證。其他檔案保留；不會移除手機系統帳號或撤銷伺服器授權。"
+    googleLogoutHint = "僅登出所選本機檔案。系統瀏覽器中的 Google 帳號不受影響。"
     googleUnsupported = "請更新 Android System WebView 後使用獨立登入檔案。"
     googlePending = "清理未完成，可再次選取重試"
     googleOpenGoogle = "Google 帳號頁"
     googleOpenPlatform = "平台登入頁"
     googleSavePlatform = "儲存 %s 下載憑證"
     googleSaved = "下載憑證已關聯到此檔案"
-    googleCleanupFinished = "所選檔案已登出並清理本機憑證"
+    googleCleanupFinished = "所選本機檔案已登出"
     googleNoAccounts = "尚未新增獨立登入檔案"
     googleLegacyAccount = "共用網頁登入（手動管理）"
     engineDiagnosticsTitle = "組件版本"
     engineDiagnosticsUnavailable = "無法讀取"
     sessionLogin = "登入取得工作階段"
-    sessionLoginHint = "在內建瀏覽器完成登入後，點擊「完成」"
+    sessionLoginHint = "偵測到登入成功後會自動儲存並關閉。若視窗未關閉，請確認登入成功後點擊完成。"
     sessionLoginDone = "完成"
     browserCaptureAction = "用內建瀏覽器擷取"
     browserCaptureTitle = "瀏覽器媒體擷取"
@@ -2861,7 +2918,7 @@ val ZhHantStrings = appStrings {
     disableCookie = "停用 Cookie"
     disableCookieHint = "僅影響 %s 的後續解析與新下載；已儲存的工作階段仍會加密保留。"
     cookieDisabledRetained = "已停用 · 工作階段保留"
-    googleLoginHint = "Google 可能拒絕內建瀏覽器登入；遇到此情況請使用上方的 cookies.txt 檔案匯入。"
+    googleLoginHint = "請在瀏覽器中完成登入，再返回這裡匯入目標平台的 cookies.txt。應用程式不會自動讀取瀏覽器中的 Google 登入資訊。"
     imageDownloadPath = "圖文下載路徑"
     followDefaultDownloadPath = "跟隨預設下載路徑"
     followDefaultPathAction = "跟隨預設路徑"
@@ -3111,7 +3168,7 @@ val ZhHantStrings = appStrings {
     platformLabelIqiyi = "愛奇藝"
     platformLabelHuya = "虎牙"
     analyzeClipboard = "解析剪貼簿"
-    xLoginHint = "若提示出錯或無法登入，可嘗試切換手機/桌面版、使用電子郵件或使用者名稱登入，或在外部瀏覽器登入後透過「匯入 Cookies 檔案」匯入。"
+    xLoginHint = "建議使用電子郵件或使用者名稱登入。若 X 提示出錯，可在外部瀏覽器登入，再返回帳號頁匯入 Cookies 檔案。外部登入不會自動同步。"
     settingsGifTitle = "GIF"
     videoContainerLabel = "影片封裝格式"
     videoContainerDesc = "預設輸出 MP4、MKV、WebM 或自動"
@@ -3428,11 +3485,11 @@ val EnStrings = appStrings {
     sessionImported = "Imported"
     sessionNeedsAuth = "Needs re-authentication"
     sessionImportSuccess = "Session imported"
-    sessionImportFailed = "Invalid or unreadable cookies file"
+    sessionImportFailed = "Could not import. Check the file and its sign-in cookies for this site. Previous session unchanged."
     sessionCleared = "Session cleared"
-    sessionManualClearHint = "Saved download credentials have been cleared. The built-in browser may still be signed in. If you used Google or another sign-in provider, manually sign out of both the provider and the platform to prevent automatic sign-in to the previous account."
+    sessionManualClearHint = "Saved platform cookies were cleared. Google and external browser sessions are unchanged."
     sessionManageGoogle = "Manage Google sign-in"
-    sessionManageGoogleHint = "Open the account menu on Google's page and manually choose Sign out. This page does not save or import sessions. Then return to the platform to sign out or sign in again."
+    sessionManageGoogleHint = "Use the account menu to sign out of a shared session. Use your system browser for new Google sign-ins. This page never imports cookies."
     requestWarningTitle = "%s request warning"
     requestWarningBody = "The platform limited requests or requires sign-in or verification. The current request stopped. Frequent retries may restrict your account. Check your account or complete verification before retrying manually. Tasks will not restart automatically."
     requestWarningWait = "The platform allows retrying after %s. Acknowledging does not cancel this waiting period."
@@ -3440,7 +3497,7 @@ val EnStrings = appStrings {
     requestWarningAccount = "Manage accounts"
     sessionReverify = "Verify sign-in again"
     googleAccountsTitle = "Google sign-in profiles"
-    googleAccountsHint = "Use one Google account per profile. Names are local notes. Sign out of profiles individually or together; manage old shared sign-ins manually."
+    googleAccountsHint = "Profile names are local labels. Platform cookies are encrypted separately and kept by default when you sign out."
     googleAddAccount = "Add account"
     googleAccountName = "Profile name or email (local note)"
     googleCurrentAccount = "Current profile"
@@ -3454,20 +3511,20 @@ val EnStrings = appStrings {
     googleSelectAll = "Select all"
     googleClearSelection = "Clear selection"
     googleLogoutTitle = "Sign out and clear selected profiles?"
-    googleLogoutHint = "Clear browser sign-ins in the selected profiles and download credentials still owned by them. Other profiles stay intact. This does not remove system accounts or revoke server authorizations."
+    googleLogoutHint = "Sign out of the selected local profiles. Google accounts in your system browser are unaffected."
     googleUnsupported = "Update Android System WebView to use separate sign-in profiles."
     googlePending = "Cleanup pending; select again to retry"
     googleOpenGoogle = "Google account page"
     googleOpenPlatform = "Platform sign-in page"
     googleSavePlatform = "Save %s download credentials"
     googleSaved = "Download credentials linked to this profile"
-    googleCleanupFinished = "Selected profiles signed out and local credentials cleared"
+    googleCleanupFinished = "Signed out of the selected local profiles"
     googleNoAccounts = "No separate profiles yet"
     googleLegacyAccount = "Shared browser sign-in (manual)"
     engineDiagnosticsTitle = "Component versions"
     engineDiagnosticsUnavailable = "Unavailable"
     sessionLogin = "Sign in to capture session"
-    sessionLoginHint = "Complete sign-in in the built-in browser, then tap Done"
+    sessionLoginHint = "This window closes after a confirmed sign-in is saved. If it stays open, finish signing in and tap Done."
     sessionLoginDone = "Done"
     browserCaptureAction = "Capture in browser"
     browserCaptureTitle = "Browser media capture"
@@ -3503,7 +3560,7 @@ val EnStrings = appStrings {
     disableCookie = "Disable cookies"
     disableCookieHint = "Only affects future parsing and new downloads for %s; saved sessions stay encrypted."
     cookieDisabledRetained = "Disabled · session kept"
-    googleLoginHint = "Google may refuse sign-in in the built-in browser. If that happens, import cookies.txt above."
+    googleLoginHint = "Sign in using your browser, then return here to import cookies.txt for this platform. The app cannot read your Google session from the browser."
     imageDownloadPath = "Image download path"
     followDefaultDownloadPath = "Follow the default download path"
     followDefaultPathAction = "Use default path"
@@ -3753,7 +3810,7 @@ val EnStrings = appStrings {
     platformLabelIqiyi = "iQIYI"
     platformLabelHuya = "Huya"
     analyzeClipboard = "Analyze Clipboard"
-    xLoginHint = "If X shows an error or blocks sign-in, try switching mobile/desktop mode, signing in with email/username, or importing cookies.txt from a browser."
+    xLoginHint = "Use your email or username. If X shows an error, sign in with an external browser and import cookies.txt in Accounts. External sessions don’t sync automatically."
     settingsGifTitle = "GIF"
     videoContainerLabel = "Video container"
     videoContainerDesc = "Default output: MP4, MKV, WebM, or auto"
@@ -4070,11 +4127,11 @@ val JaStrings = appStrings {
     sessionImported = "読み込み済み"
     sessionNeedsAuth = "再認証が必要"
     sessionImportSuccess = "セッションを読み込みました"
-    sessionImportFailed = "Cookiesファイルが無効か読み取れません"
+    sessionImportFailed = "ファイルを読み取れないか、有効なログイン Cookie がありません。元の情報は変更されていません。"
     sessionCleared = "セッションを削除しました"
-    sessionManualClearHint = "保存済みのダウンロード認証情報を削除しました。内蔵ブラウザのログイン状態は残る場合があります。Googleなどでログインした場合は、以前のアカウントで自動ログインしないよう、Googleと対象サービスの両方から手動でログアウトしてください。"
+    sessionManualClearHint = "保存したサイトの Cookie を削除しました。Google と外部ブラウザのログイン状態は変わりません。"
     sessionManageGoogle = "Googleログインを管理"
-    sessionManageGoogleHint = "Googleのページでアカウントメニューを開き、手動でログアウトしてください。この画面ではセッションを保存・読み込みません。その後、対象サービスに戻ってログアウトまたは再ログインしてください。"
+    sessionManageGoogleHint = "既存の共有ログインはアカウントメニューからログアウトできます。新しい Google ログインには外部ブラウザを使用してください。ここでは Cookie を取り込みません。"
     requestWarningTitle = "%s リクエスト警告"
     requestWarningBody = "プラットフォームから制限、ログイン失効、または認証要求が返されたため、現在のリクエストを停止しました。頻繁な再試行はアカウント制限につながる可能性があります。認証を確認した後、手動で再試行してください。タスクは自動再開しません。"
     requestWarningWait = "再試行可能日時：%s。確認してもサーバー指定の待機時間は解除されません。"
@@ -4082,7 +4139,7 @@ val JaStrings = appStrings {
     requestWarningAccount = "アカウント管理"
     sessionReverify = "ログインを再確認"
     googleAccountsTitle = "Googleログインプロファイル"
-    googleAccountsHint = "各プロファイルでGoogleアカウントを1つだけ使用してください。名前は端末内のメモです。個別・一括ログアウトに対応し、従来の共有ログインは手動で管理します。"
+    googleAccountsHint = "名前は端末内のメモです。サイトの Cookie は別に暗号化され、通常はログアウト後も保持されます。"
     googleAddAccount = "アカウントを追加"
     googleAccountName = "名前またはメール（端末内のメモ）"
     googleCurrentAccount = "現在のプロファイル"
@@ -4096,20 +4153,20 @@ val JaStrings = appStrings {
     googleSelectAll = "すべて選択"
     googleClearSelection = "選択を解除"
     googleLogoutTitle = "選択したプロファイルからログアウトしますか？"
-    googleLogoutHint = "選択したプロファイルのブラウザログインと、そのプロファイルが保存したままのダウンロード認証情報を削除します。他のプロファイル、端末のシステムアカウント、サーバーの認可は変更しません。"
+    googleLogoutHint = "選択した端末内のプロファイルからログアウトします。外部ブラウザの Google アカウントには影響しません。"
     googleUnsupported = "個別プロファイルを使うにはAndroid System WebViewを更新してください。"
     googlePending = "削除未完了。再選択して再試行してください"
     googleOpenGoogle = "Googleアカウント"
     googleOpenPlatform = "サービスのログイン"
     googleSavePlatform = "%sのダウンロード認証情報を保存"
     googleSaved = "認証情報をこのプロファイルに関連付けました"
-    googleCleanupFinished = "選択したプロファイルをログアウトし認証情報を削除しました"
+    googleCleanupFinished = "選択したプロファイルからログアウトしました"
     googleNoAccounts = "個別プロファイルはまだありません"
     googleLegacyAccount = "共有ブラウザログイン（手動）"
     engineDiagnosticsTitle = "コンポーネントのバージョン"
     engineDiagnosticsUnavailable = "取得できません"
     sessionLogin = "ログインしてセッションを取得"
-    sessionLoginHint = "内蔵ブラウザでログインを完了してから「完了」を押してください"
+    sessionLoginHint = "ログインを確認すると保存して自動的に閉じます。画面が残る場合はログイン後に完了を押してください。"
     sessionLoginDone = "完了"
     browserCaptureAction = "内蔵ブラウザで取得"
     browserCaptureTitle = "ブラウザメディア取得"
@@ -4145,7 +4202,7 @@ val JaStrings = appStrings {
     disableCookie = "Cookieを無効化"
     disableCookieHint = "%s の今後の解析と新規ダウンロードにのみ影響します。保存済みセッションは暗号化されたまま保持されます。"
     cookieDisabledRetained = "無効 · セッション保持"
-    googleLoginHint = "Googleは内蔵ブラウザでのログインを拒否する場合があります。その場合は上のcookies.txtを読み込んでください。"
+    googleLoginHint = "ブラウザでログインした後、ここに戻り、対象サイトの cookies.txt を読み込んでください。アプリがブラウザ内の Google ログイン情報を読み取ることはありません。"
     imageDownloadPath = "画像のダウンロード先"
     followDefaultDownloadPath = "既定のダウンロード先に従う"
     followDefaultPathAction = "既定の保存先"
@@ -4395,7 +4452,7 @@ val JaStrings = appStrings {
     platformLabelIqiyi = "iQIYI"
     platformLabelHuya = "虎牙"
     analyzeClipboard = "クリップボードを解析"
-    xLoginHint = "エラーやログイン拒否が出る場合は、モバイル/デスクトップ表示の切り替え、メール・ユーザー名でのログイン、または外部ブラウザからの cookies.txt 読み込みをお試しください。"
+    xLoginHint = "メールまたはユーザー名でログインしてください。エラーが出たら外部ブラウザでログインし、アカウント画面で cookies.txt を読み込んでください。外部ログインは自動同期されません。"
     settingsGifTitle = "GIF"
     videoContainerLabel = "動画コンテナ"
     videoContainerDesc = "既定の出力形式: MP4 / MKV / WebM / 自動"

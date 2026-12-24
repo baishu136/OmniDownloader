@@ -61,6 +61,9 @@ internal object XPublicExtractor {
             }
         }
         val media = data.optJSONArray("mediaDetails") ?: error("[MEDIA_UNCONFIRMED] 未取得目标帖子的媒体信息")
+        if (media.length() > 0 && (0 until media.length()).all { media.optJSONObject(it)?.optString("type") == "photo" }) {
+            error("[NO_MEDIA] 该帖子仅包含图片")
+        }
         val entries = JSONArray()
         val requestedIndex = Regex("/video/(\\d+)").find(url)?.groupValues?.get(1)?.toIntOrNull()
         for (index in 0 until media.length()) {

@@ -66,8 +66,55 @@ enum NativeFFmpeg {
         guard actual.width>0,actual.height>0,actual.durationMs>0 else{throw OmniPlatform.error("POSTPROCESS_FAILED","MP4 成品无效")}
     }
     static func gif(_ source:URL,output:URL)async throws{
+        try await gif(source,output:output,fps:15,maxWidth:480,maxDurationSec:15)
+    }
+    static func gif(_ source:URL,output:URL,fps:Int,maxWidth:Int,maxDurationSec:Int)async throws{
+        let safeFps=min(30,max(5,fps))
+        let safeWidth=min(1080,max(240,maxWidth))
         let hls=source.pathExtension=="m3u8" ? ["-protocol_whitelist","file,crypto,data","-allowed_extensions","ALL"]:[]
-        try await run(hls+["-i",source.path,"-t","15","-filter_complex","[0:v]fps=15,scale='min(480,iw)':-1:flags=lanczos,split[a][b];[a]palettegen=stats_mode=diff[p];[b][p]paletteuse=dither=bayer:bayer_scale=5:diff_mode=rectangle","-an","-loop","0","-f","gif",output.path])
+        var durationArgs:[String]=[]
+        if maxDurationSec>0 { durationArgs=["-t","\(min(120,max(1,maxDurationSec)))"] }
+        do{
+            try await run(hls+["-i",source.path]+durationArgs+["-filter_complex","[0:v]fps=\(safeFps),scale='min(\(safeWidth),iw)':-1:flags=lanczos,split[a][b];[a]palettegen=max_colors=256:stats_mode=diff[p];[b][p]paletteuse=dither=bayer:bayer_scale=5:diff_mode=rectangle","-an","-loop","0","-f","gif",output.path])
+        }catch is CancellationError{
+            throw CancellationError()
+        }catch{
+            // 回退单 Pass 编码，兼容极少见调色板异常的视频流。
+            try await run(hls+["-i",source.path]+durationArgs+["-vf","fps=\(safeFps),scale='min(\(safeWidth),iw)':-1:flags=lanczos","-pix_fmt","rgb8","-an","-loop","0","-f","gif",output.path])
+        }
+    }
+    /// 将视频重新封装为目标容器（优先无损流复制，失败回退转码）。
+    static func remuxToContainer(_ source:URL,output:URL,targetContainer:VideoContainer,videoOnly:Bool)async throws{
+        guard targetContainer != .auto else{
+            if source != output{try? FileManager.default.removeItem(at:output);try FileManager.default.copyItem(at:source,to:output)}
+            return
+        }
+        let ext=targetContainer.rawValue
+        var copyArgs=["-i",source.path,"-map","0:v:0"]
+        if videoOnly{copyArgs += ["-an","-c:v","copy"]}
+        else{copyArgs += ["-map","0:a?","-c","copy"]}
+        if ext=="mp4"{copyArgs += ["-movflags","+faststart"]}
+        copyArgs.append(output.path)
+        do{
+            try await run(copyArgs)
+            return
+        }catch is CancellationError{
+            throw CancellationError()
+        }catch{
+            try? FileManager.default.removeItem(at:output)
+        }
+        var encodeArgs=["-i",source.path,"-map","0:v:0"]
+        if !videoOnly{encodeArgs += ["-map","0:a?"]}
+        if ext=="webm"{
+            encodeArgs += ["-c:v","libvpx-vp9","-crf","32","-b:v","0","-deadline","realtime","-cpu-used","4"]
+            encodeArgs += videoOnly ? ["-an"]:["-c:a","libopus","-b:a","128k"]
+        }else{
+            encodeArgs += ["-c:v","libx264","-pix_fmt","yuv420p","-preset","veryfast","-crf","23"]
+            encodeArgs += videoOnly ? ["-an"]:["-c:a","aac","-b:a","192k"]
+            if ext=="mp4"{encodeArgs += ["-movflags","+faststart"]}
+        }
+        encodeArgs.append(output.path)
+        try await run(encodeArgs)
     }
     static func audio(_ source:URL,output:URL,format:AudioFormat)async throws{
         let codec:[String]

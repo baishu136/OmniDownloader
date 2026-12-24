@@ -3,8 +3,13 @@ package com.omni.downloader.ui.components
 import androidx.activity.compose.BackHandler
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.AlertDialog
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.CancellationException
+import com.omni.downloader.data.repository.SessionPlatforms
 import android.annotation.SuppressLint
-import android.webkit.CookieManager
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -62,18 +67,25 @@ import kotlinx.coroutines.isActive
 internal fun PlatformLoginSheet(
     platform: String,
     onDismissRequest: () -> Unit,
-    onCookieCaptured: (String) -> Unit,
+    onCookieCaptured: suspend (String) -> Unit,
     initialUrl: String? = null,
     manageOnly: Boolean = false,
     googleProfile: com.omni.downloader.data.repository.GoogleBrowserProfile? = null,
     googleLabel: String? = null,
-    requireExplicitSave: Boolean = false
+    onImport: (() -> Unit)? = null
 ) {
     val strings = LocalAppStrings.current
     val config = remember(platform) { loginConfigFor(platform) }
-    val sessions=com.omni.downloader.data.repository.SessionRepository.getInstance(LocalContext.current)
-    val explicitSave=requireExplicitSave || googleProfile!=null ||
-        sessions.info(platform)?.status==com.omni.downloader.data.repository.SessionStatus.NEEDS_AUTH
+    val context = LocalContext.current
+    val xLogin = platform == SessionPlatforms.X
+    val externalOnly = !manageOnly && isGoogleAccountPage(initialUrl ?: config.startUrl)
+    var googlePrompt by rememberSaveable(platform) { mutableStateOf(false) }
+    var openedBrowser by rememberSaveable(platform) { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    val save by rememberUpdatedState(onCookieCaptured)
+    val dismiss by rememberUpdatedState(onDismissRequest)
+    var saving by remember { mutableStateOf(false) }
+    var failed by remember { mutableStateOf(false) }
     val startUrl=initialUrl ?: config.startUrl
     var loadProgress by remember { mutableFloatStateOf(0f) }
     var isLoading by remember { mutableStateOf(true) }
@@ -84,29 +96,81 @@ internal fun PlatformLoginSheet(
         manageOnly -> strings.sessionManageGoogleHint
         platform == com.omni.downloader.data.repository.SessionPlatforms.PIXIV -> strings.pixivLoginHint
         platform == com.omni.downloader.data.repository.SessionPlatforms.X -> strings.xLoginHint
-        else -> ""
+        else -> strings.sessionLoginHint
     }) }
     var currentHost by remember(platform,startUrl) { mutableStateOf(android.net.Uri.parse(startUrl).host.orEmpty()) }
-    BackHandler { if (browser?.goBack() != true) onDismissRequest() }
+    fun launchBrowser(googleAccount: Boolean = false) {
+        if (PlatformSignInBrowser.open(context, platform, googleAccount)) {
+            if (!googleAccount) openedBrowser = true
+        } else {
+            android.widget.Toast.makeText(context, strings.loginBrowserUnavailable, android.widget.Toast.LENGTH_LONG).show()
+        }
+    }
+    if (externalOnly || googlePrompt) {
+        val cancel = {
+            if (externalOnly || manageOnly) dismiss()
+            else { googlePrompt = false; openedBrowser = false }
+        }
+        val canImport = onImport != null && !manageOnly
+        val importFile = { dismiss(); onImport?.invoke(); Unit }
+        AlertDialog(
+            onDismissRequest = cancel, modifier = Modifier.testTag("google_external_login"),
+            title = { Text(if (manageOnly) strings.sessionManageGoogle else platform) },
+            text = { Column {
+                Text(if (manageOnly) strings.sessionManageGoogleHint else strings.googleLoginHint)
+                if (canImport) {
+                    if (openedBrowser) TextButton(onClick = { launchBrowser() }) { Text(strings.browserContinue) }
+                    else TextButton(onClick = importFile) { Text(strings.sessionImport) }
+                }
+            } },
+            confirmButton = {
+                if (openedBrowser && canImport) {
+                    Button(onClick = importFile, modifier = Modifier.testTag("browser_return_import")) {
+                        Text(strings.sessionImport)
+                    }
+                } else {
+                    Button(onClick = { launchBrowser(manageOnly) }, modifier = Modifier.testTag("browser_continue")) {
+                        Text(strings.browserContinue)
+                    }
+                }
+            },
+            dismissButton = { TextButton(onClick = cancel) { Text(strings.cancel) } }
+        )
+        if (externalOnly) return
+    }
+    BackHandler(enabled = !googlePrompt) { if (!saving && browser?.goBack() != true) dismiss() }
 
     fun captureIfLoggedIn(force: Boolean): Boolean {
         if(manageOnly) return false
-        if(explicitSave && !force) return false
+        if (saving || googlePrompt || (failed && !force)) return false
         if (captured) return true
-        val manager=googleProfile?.cookies ?: CookieManager.getInstance()
+        val manager = browser?.loginCookies() ?: return false
         val cookie = manager.getCookie(config.cookieUrl).orEmpty()
         if (!canCaptureLoginCookie(config, cookie, manual = force)) {
             if (force) notice = strings.sessionNotCaptured
             return false
         }
-        manager.flush()
-        captured = true
-        onCookieCaptured(cookie)
+        saving = true
+        scope.launch {
+            try {
+                save(cookie)
+            } catch (error: CancellationException) {
+                throw error
+            } catch (_: Exception) {
+                failed = true
+                notice = strings.sessionImportFailed
+                return@launch
+            } finally {
+                saving = false
+            }
+            captured = true
+            dismiss()
+        }
         return true
     }
 
-    LaunchedEffect(captured,manageOnly,explicitSave) {
-        if (manageOnly || explicitSave || captured || !config.automaticCapture || config.loginMarkers.isEmpty()) return@LaunchedEffect
+    LaunchedEffect(captured, manageOnly) {
+        if (manageOnly || captured || !config.automaticCapture || config.loginMarkers.isEmpty()) return@LaunchedEffect
         while (isActive && !captured) {
             if (captureIfLoggedIn(force = false)) return@LaunchedEffect
             delay(1000)
@@ -114,7 +178,7 @@ internal fun PlatformLoginSheet(
     }
 
     Dialog(
-        onDismissRequest = { if (browser?.goBack() != true) onDismissRequest() },
+        onDismissRequest = { if (!saving && browser?.goBack() != true) dismiss() },
         properties = DialogProperties(
             usePlatformDefaultWidth = false,
             dismissOnBackPress = true,
@@ -163,7 +227,7 @@ internal fun PlatformLoginSheet(
                             )
                         }
                     }
-                    IconButton(onClick = onDismissRequest) {
+                    IconButton(enabled = !saving, onClick = onDismissRequest) {
                         Icon(Icons.Outlined.Close, contentDescription = strings.cancel)
                     }
                 }
@@ -181,7 +245,7 @@ internal fun PlatformLoginSheet(
                 }
                 if (notice.isNotBlank()) Text(notice, Modifier.padding(start = 16.dp, end = 16.dp, bottom = 8.dp), style = MaterialTheme.typography.bodySmall)
                 if(googleProfile!=null) Row(Modifier.fillMaxWidth().padding(horizontal=12.dp)) {
-                    TextButton(onClick={browser?.navigate("https://accounts.google.com/")}){Text(strings.googleOpenGoogle)}
+                    TextButton(onClick={launchBrowser(googleAccount = true)}){Text(strings.googleOpenGoogle)}
                     TextButton(onClick={browser?.navigate(config.startUrl)}){Text(strings.googleOpenPlatform)}
                 }
                 AndroidView(
@@ -193,6 +257,8 @@ internal fun PlatformLoginSheet(
                             onNotice = { notice = it },
                             onLocation = { currentHost = android.net.Uri.parse(it).host.orEmpty() },
                             googleProfile = googleProfile,
+                            platformSignIn = !manageOnly,
+                            onGoogleSignIn = { googlePrompt = true },
                             strings = strings
                         ).also { browser = it }.container
                     },
@@ -207,8 +273,16 @@ internal fun PlatformLoginSheet(
                     horizontalArrangement = Arrangement.End,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Button(shape = MaterialTheme.shapes.medium,modifier=Modifier.testTag("session_login_done"), onClick = { if(manageOnly) onDismissRequest() else captureIfLoggedIn(force = true) }) {
-                        Text(if(manageOnly) strings.sessionLoginDone else if(googleProfile!=null || explicitSave) strings.googleSavePlatform.format(platform) else if (!config.automaticCapture) strings.iHaveLoggedIn else strings.sessionLoginDone)
+                    if (xLogin && !manageOnly) {
+                        TextButton(enabled = !saving, modifier = Modifier.weight(1f), onClick = {
+                            googlePrompt = true
+                            launchBrowser()
+                        }) {
+                            Text(strings.browserContinue)
+                        }
+                    }
+                    Button(enabled = !saving, shape = MaterialTheme.shapes.medium,modifier=Modifier.testTag("session_login_done"), onClick = { if(manageOnly) onDismissRequest() else captureIfLoggedIn(force = true) }) {
+                        Text(if(manageOnly) strings.sessionLoginDone else if (!config.automaticCapture) strings.iHaveLoggedIn else strings.sessionLoginDone)
                     }
                 }
             }

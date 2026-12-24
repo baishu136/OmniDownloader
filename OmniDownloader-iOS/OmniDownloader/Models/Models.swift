@@ -183,6 +183,8 @@ public struct DownloadTask: Identifiable, Codable, Equatable {
     public var selectedDynamicRange: String? = nil
     public var selectedCodec: String? = nil
     public var sourceReferer: String? = nil
+    public var duplicatePolicy: String? = nil
+    public var videoContainer: String? = nil
     
     public init(
         id: String = UUID().uuidString.replacingOccurrences(of: "-", with: "").prefix(12).lowercased(),
@@ -215,7 +217,9 @@ public struct DownloadTask: Identifiable, Codable, Equatable {
         selectedFPS: Int? = nil,
         selectedDynamicRange: String? = nil,
         selectedCodec: String? = nil,
-        sourceReferer: String? = nil
+        sourceReferer: String? = nil,
+        duplicatePolicy: String? = nil,
+        videoContainer: String? = nil
     ) {
         self.id = id
         self.url = url
@@ -242,6 +246,8 @@ public struct DownloadTask: Identifiable, Codable, Equatable {
         self.imagePlatform = imagePlatform; self.selectedImageIds = selectedImageIds; self.saveCover = saveCover
         self.selectedFPS=selectedFPS;self.selectedDynamicRange=selectedDynamicRange;self.selectedCodec=selectedCodec
         self.sourceReferer=sourceReferer
+        self.duplicatePolicy=duplicatePolicy
+        self.videoContainer=videoContainer
     }
 }
 

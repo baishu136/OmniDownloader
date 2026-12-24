@@ -11,6 +11,10 @@ enum ImagePostEngine {
         let original=UrlSniffer.extractFirstUrl(from:raw) ?? raw,url=await UrlSniffer.resolveRedirects(for:original)
         let site=OmniPlatform.detect(url),id=OmniPlatform.identifier(url)
         let scope=PlatformSession.shared.generation(site)
+        if let pluginPost = await OmniCoreService.shared.tryPluginImages(url, platform: site) {
+            MediaSources.shared.remember(pluginPost)
+            return pluginPost
+        }
         guard !id.isEmpty else{throw OmniPlatform.error("BROWSER_ASSIST_REQUIRED","尚未确认目标图文 ID")}
         var post:ImagePost
         if site=="Pixiv"{
@@ -25,8 +29,10 @@ enum ImagePostEngine {
             }else{
                 let pages=try await json("https://www.pixiv.net/ajax/illust/\(id)/pages",site:site)
                 let resources=(pages["body"] as? [[String:Any]] ?? []).enumerated().compactMap{index,item->PostImageResource? in
-                    guard let address=(item["urls"] as? [String:Any])?["original"] as? String,NativeMediaParser.safeURL(address) else{return nil}
-                    return PostImageResource(id:id+"-p\(index)",url:address,width:NativeMediaParser.number(item["width"]),height:NativeMediaParser.number(item["height"]))
+                    let urls=item["urls"] as? [String:Any]
+                    guard let address=urls?["original"] as? String,NativeMediaParser.safeURL(address) else{return nil}
+                    let preview=(urls?["regular"] as? String).flatMap{NativeMediaParser.safeURL($0) ? $0:nil}
+                    return PostImageResource(id:id+"-p\(index)",url:address,width:NativeMediaParser.number(item["width"]),height:NativeMediaParser.number(item["height"]),previewUrl:preview)
                 }
                 post=ImagePost(url:url,platform:site,contentId:id,title:body["title"] as? String ?? id,author:body["userName"] as? String ?? "",resources:resources)
             }

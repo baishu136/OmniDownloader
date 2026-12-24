@@ -17,7 +17,24 @@ class XRequestGuardTest {
         fun guard()=PixivRequestGuard(directory,{clock},{clock+=it},XNetwork.policy)
         guard().acquire("api");guard().acquire("media");assertEquals(10250L,clock)
         guard().acquire("image");guard().acquire("image");assertEquals(11500L,clock)
-        guard().acquire("api");assertEquals(12000L,clock)
+        guard().acquire("api");assertEquals(13000L,clock)
+    }
+    @Test fun lowQuotaSlowsOnlyApiAcrossInstancesAndHasABoundedDelay() {
+        var clock = 1_000_000L
+        val directory = temp.newFolder()
+        fun guard() = PixivRequestGuard(directory, {clock}, {clock += it}, XNetwork.policy)
+        guard().acquire("api")
+        guard().paceApi(10, 1080)
+        guard().paceApi(50, 1080)
+        guard().acquire("media")
+        assertEquals(1_000_250L, clock)
+        guard().acquire("api")
+        assertEquals(1_008_000L, clock)
+        guard().paceApi(1, 1900)
+        guard().acquire("api")
+        assertEquals(1_020_000L, clock)
+        assertNull(guard().warning())
+        assertFalse(XPublicPolicy.canTrySecondary("[NO_MEDIA] photos only"))
     }
     @Test fun serverResetPersistsAcrossInstancesAndDoesNotPausePixiv() {
         var clock=1_000_000L;val directory=temp.newFolder()

@@ -234,7 +234,7 @@ fun SettingsScreen(
     var selectedSessionPlatform by rememberSaveable { mutableStateOf(accountPlatforms.first()) }
     var importSessionPlatform by rememberSaveable { mutableStateOf(SessionPlatforms.YOUTUBE) }
     val sessionScope = rememberCoroutineScope()
-    var showPlatformLogin by remember { mutableStateOf(false) }
+    var loginPlatform by rememberSaveable { mutableStateOf<String?>(null) }
     var clearedSessionPlatform by remember { mutableStateOf<String?>(null) }
     var manageGooglePlatform by remember { mutableStateOf<String?>(null) }
     val requestedPlatform by viewModel.requestedSessionPlatform.collectAsStateWithLifecycle()
@@ -245,6 +245,9 @@ fun SettingsScreen(
             else if (platform in accountPlatforms) selectedSessionPlatform = platform
             viewModel.requestedSessionPlatform.value = null
         }
+    }
+    LaunchedEffect(tabActive, selectedPage, selectedSessionPlatform) {
+        if (tabActive && selectedPage == SettingsPage.ACCOUNTS) sessionRepository.refreshLocalStatus()
     }
     LaunchedEffect(selectedSessionPlatform) {
         if (selectedSessionPlatform !in accountPlatforms) selectedSessionPlatform = accountPlatforms.first()
@@ -260,7 +263,7 @@ fun SettingsScreen(
                         Toast.makeText(context, strings.sessionImportSuccess, Toast.LENGTH_SHORT).show()
                     }
                     .onFailure {
-                        Toast.makeText(context, strings.sessionImportFailed, Toast.LENGTH_SHORT).show()
+                        Toast.makeText(context, strings.sessionImportFailed, Toast.LENGTH_LONG).show()
                     }
             }
         }
@@ -342,6 +345,7 @@ fun SettingsScreen(
             if (page == SettingsPage.GIF) { GifSettingsPage(topPadding = toolbarHeight, bottomPadding = bottomInset, listState = pageListStates[index]); return@RetainedTabHost }
             if (page == SettingsPage.APPEARANCE) { AppearanceSettingsPage(viewModel, topPadding = toolbarHeight, bottomPadding = bottomInset, listState = pageListStates[index]); return@RetainedTabHost }
             if (page == SettingsPage.RULES) { DownloadRulesSettingsPage(topPadding = toolbarHeight, bottomPadding = bottomInset, listState = pageListStates[index]); return@RetainedTabHost }
+            if (page == SettingsPage.PLUGINS) { PluginsSettingsPage(proxyUrl = savedProxyUrl, topPadding = toolbarHeight, bottomPadding = bottomInset, listState = pageListStates[index]); return@RetainedTabHost }
             LazyColumn(
                 state = pageListStates[index],
                 modifier = Modifier.fillMaxSize().testTag("settings_page_" + page.name),
@@ -696,37 +700,37 @@ fun SettingsScreen(
                                 )
                             }
                             Spacer(modifier = Modifier.height(8.dp))
+                            OmniStatusPill(
+                                text = if (info?.cookieEnabled == false) strings.cookieDisabledRetained else when (status) {
+                                    SessionStatus.MISSING -> strings.sessionMissing
+                                    SessionStatus.IMPORTED -> strings.sessionImported
+                                    SessionStatus.NEEDS_AUTH -> strings.sessionNeedsAuth
+                                },
+                                color = if (info?.cookieEnabled == false) MaterialTheme.colorScheme.onSurfaceVariant else when (status) {
+                                    SessionStatus.MISSING -> MaterialTheme.colorScheme.onSurfaceVariant
+                                    SessionStatus.IMPORTED -> statusColors.success
+                                    SessionStatus.NEEDS_AUTH -> statusColors.warning
+                                }
+                            )
+                            Spacer(modifier = Modifier.height(8.dp))
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                OmniStatusPill(
-                                    text = if (info?.cookieEnabled == false) strings.cookieDisabledRetained else when (status) {
-                                        SessionStatus.MISSING -> strings.sessionMissing
-                                        SessionStatus.IMPORTED -> strings.sessionImported
-                                        SessionStatus.NEEDS_AUTH -> strings.sessionNeedsAuth
+                                OutlinedButton(shape = MaterialTheme.shapes.medium,
+                                    onClick = {
+                                        sessionRepository.clear(selectedSessionPlatform)
+                                        clearedSessionPlatform = selectedSessionPlatform
                                     },
-                                    color = if (info?.cookieEnabled == false) MaterialTheme.colorScheme.onSurfaceVariant else when (status) {
-                                        SessionStatus.MISSING -> MaterialTheme.colorScheme.onSurfaceVariant
-                                        SessionStatus.IMPORTED -> statusColors.success
-                                        SessionStatus.NEEDS_AUTH -> statusColors.warning
-                                    }
-                                )
-                                Spacer(modifier = Modifier.weight(1f))
-                                    OutlinedButton(shape = MaterialTheme.shapes.medium,
-                                        onClick = {
-                                            sessionRepository.clear(selectedSessionPlatform)
-                                            clearedSessionPlatform=selectedSessionPlatform
-                                        },
-                                        modifier = Modifier.height(36.dp).testTag("session_clear"),
-                                        contentPadding = PaddingValues(horizontal = 12.dp)
-                                    ) {
-                                        Text(strings.sessionClear, style = MaterialTheme.typography.labelLarge)
-                                    }
-                                    Spacer(modifier = Modifier.width(8.dp))
+                                    modifier = Modifier.weight(1f).heightIn(min = 40.dp).testTag("session_clear"),
+                                    contentPadding = PaddingValues(horizontal = 12.dp)
+                                ) {
+                                    Text(strings.sessionClear, style = MaterialTheme.typography.labelLarge)
+                                }
+                                Spacer(modifier = Modifier.width(8.dp))
                                 Button(shape = MaterialTheme.shapes.medium,
                                     onClick = { importSessionPlatform = selectedSessionPlatform; sessionPicker.launch(arrayOf("*/*")) },
-                                    modifier = Modifier.height(36.dp),
+                                    modifier = Modifier.weight(1f).heightIn(min = 40.dp),
                                     contentPadding = PaddingValues(horizontal = 12.dp)
                                 ) {
                                     Text(strings.sessionImport, style = MaterialTheme.typography.labelLarge)
@@ -734,11 +738,16 @@ fun SettingsScreen(
                             }
 
                             Spacer(modifier = Modifier.height(8.dp))
+                            if (status == SessionStatus.NEEDS_AUTH && info?.cookieEnabled != false) {
+                                Text(strings.renewSessionHint, style = MaterialTheme.typography.bodySmall,
+                                    color = statusColors.warning, modifier = Modifier.padding(vertical = 6.dp))
+                            }
                             if (selectedSessionPlatform == SessionPlatforms.YOUTUBE) {
-                                Text(strings.googleLoginHint, style = MaterialTheme.typography.bodySmall)
+                                Text(strings.googleLoginHint, style = MaterialTheme.typography.bodySmall,
+                                    modifier = Modifier.padding(bottom = 8.dp))
                             }
                             Button(shape = MaterialTheme.shapes.medium,
-                                onClick = { showPlatformLogin = true },
+                                onClick = { loginPlatform = selectedSessionPlatform },
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .height(40.dp),
@@ -750,13 +759,15 @@ fun SettingsScreen(
                                     modifier = Modifier.size(17.dp)
                                 )
                                 Spacer(modifier = Modifier.width(6.dp))
-                                Text(if(status==SessionStatus.NEEDS_AUTH)strings.sessionReverify else strings.sessionLogin, style = MaterialTheme.typography.labelLarge)
+                                Text(if (selectedSessionPlatform == SessionPlatforms.YOUTUBE) strings.browserContinue else if(status==SessionStatus.NEEDS_AUTH)strings.sessionReverify else strings.sessionLogin, style = MaterialTheme.typography.labelLarge)
                             }
                         }
                     }
 
                     item(key="settings_google_accounts") {
-                        com.omni.downloader.ui.components.GoogleAccountsCard(selectedSessionPlatform,onLegacy={manageGooglePlatform=selectedSessionPlatform})
+                        com.omni.downloader.ui.components.GoogleAccountsCard(selectedSessionPlatform,
+                            onLegacy = { manageGooglePlatform = selectedSessionPlatform },
+                            onImport = { importSessionPlatform = it; sessionPicker.launch(arrayOf("*/*")) })
                     }
 
                     item(key = "settings_custom_cookies") {
@@ -1395,25 +1406,18 @@ fun SettingsScreen(
         PlatformLoginSheet(platform=manageGooglePlatform!!,onDismissRequest={manageGooglePlatform=null},
             onCookieCaptured={},initialUrl="https://accounts.google.com/",manageOnly=true)
     }
-    if (tabActive && showPlatformLogin) {
-        PlatformLoginSheet(
-            platform = selectedSessionPlatform,
-            requireExplicitSave = sessionProfiles[selectedSessionPlatform]?.status != SessionStatus.MISSING,
-            onDismissRequest = { showPlatformLogin = false },
-            onCookieCaptured = { cookie ->
-                showPlatformLogin = false
-                val platform = selectedSessionPlatform
-                sessionScope.launch {
-                    sessionRepository.importCookieHeader(platform, cookie)
-                        .onSuccess {
-                            Toast.makeText(context, strings.sessionImportSuccess, Toast.LENGTH_SHORT).show()
-                        }
-                        .onFailure {
-                            Toast.makeText(context, strings.sessionImportFailed, Toast.LENGTH_SHORT).show()
-                        }
+    if (tabActive) loginPlatform?.let { platform ->
+        androidx.compose.runtime.key(platform) {
+            PlatformLoginSheet(
+                platform = platform,
+                onDismissRequest = { loginPlatform = null },
+                onImport = { importSessionPlatform = platform; sessionPicker.launch(arrayOf("*/*")) },
+                onCookieCaptured = { cookie ->
+                    sessionRepository.importCookieHeader(platform, cookie).getOrThrow()
+                    Toast.makeText(context, strings.sessionImportSuccess, Toast.LENGTH_SHORT).show()
                 }
-            }
-        )
+            )
+        }
     }
 
     if (tabActive && siteToDelete != null) {

@@ -34,6 +34,13 @@ object BilibiliDirectExtractor {
         .readTimeout(30, TimeUnit.SECONDS)
         .build()
 
+    internal val apiClient: OkHttpClient by lazy {
+        httpClient.newBuilder()
+            .followRedirects(false)
+            .followSslRedirects(false)
+            .build()
+    }
+
     private val BV_PATTERN = Pattern.compile("""(BV[a-zA-Z0-9]{10})|(av\d+)""", Pattern.CASE_INSENSITIVE)
     private val cookieMap = ConcurrentHashMap<String, String>()
     @Volatile private var cookiesFetchedAtMs: Long = 0L
@@ -140,10 +147,62 @@ object BilibiliDirectExtractor {
         }
     }
 
+    /** Use the same session as video requests, including the platform cookie switch. */
+    internal suspend fun buildDynamicCookieHeader(context: Context): String {
+        ensureCookies()
+        syncSession(context)
+        val sessions = com.omni.downloader.data.repository.SessionRepository.getInstance(context)
+        val merged = linkedMapOf<String, String>()
+        merged.putAll(cookieMap)
+        if (sessions.isCookieEnabled(LinkNormalizer.PLATFORM_BILIBILI)) {
+            mergeUserCookies(merged)
+            val customHeader = com.omni.downloader.data.repository.CustomCookieRepository.getInstance(context)
+                .cookieHeaderForUrl("https://api.bilibili.com/x/polymer/web-dynamic/v1/feed/space").orEmpty()
+            if (customHeader.isNotBlank()) {
+                customHeader.split(";").forEach { part ->
+                    val kv = part.split("=", limit = 2)
+                    val k = kv[0].trim()
+                    if (kv.size == 2 && k.isNotEmpty() && kv[1].trim().isNotEmpty() && !merged.containsKey(k)) {
+                        merged[k] = kv[1].trim()
+                    }
+                }
+            }
+        }
+        return merged.entries.joinToString("; ") { "${it.key}=${it.value}" }
+    }
+
+    internal suspend fun fetchWbiKey(cookieHeader: String, forceRefresh: Boolean = false): String? {
+        val now = System.currentTimeMillis()
+        if (!forceRefresh && cachedWbiKey.isNotBlank() && (now - wbiKeyFetchedAtMs) < WBI_KEY_TTL_MS) return cachedWbiKey
+        val navReq = Request.Builder()
+            .url("https://api.bilibili.com/x/web-interface/nav")
+            .header("User-Agent", PC_USER_AGENT)
+            .header("Referer", "https://www.bilibili.com/")
+            .apply { if (cookieHeader.isNotBlank()) header("Cookie", cookieHeader) }
+            .build()
+        val images = runCatching {
+            BiliHttp.read(apiClient, navReq) { response ->
+                if (!response.isSuccessful) null
+                else JSONObject(response.body?.string().orEmpty()).optJSONObject("data")?.optJSONObject("wbi_img")
+            }
+        }.getOrNull() ?: return null
+        return runCatching {
+            WbiSigner.key(images.optString("img_url"), images.optString("sub_url")).also {
+                cachedWbiKey = it
+                wbiKeyFetchedAtMs = System.currentTimeMillis()
+            }
+        }.getOrNull()
+    }
+
     private suspend fun getCookieHeader(): String {
         ensureCookies()
         val merged = linkedMapOf<String, String>()
         merged.putAll(cookieMap)
+        mergeUserCookies(merged)
+        return merged.entries.joinToString("; ") { "${it.key}=${it.value}" }
+    }
+
+    private fun mergeUserCookies(merged: MutableMap<String, String>) {
         val user = customUserCookie.trim()
         if (user.isNotEmpty()) {
             if (!user.contains("=") && !user.contains(";")) {
@@ -157,7 +216,6 @@ object BilibiliDirectExtractor {
                 }
             }
         }
-        return merged.entries.joinToString("; ") { "${it.key}=${it.value}" }
     }
 
     /**

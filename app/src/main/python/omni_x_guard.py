@@ -29,14 +29,16 @@ def kind(url):
 class XGuard(PixivGuard):
     state_name = 'x'
     label = 'X'
-    gaps = {'api': 2000, 'image': 1000, 'media': 250}
+    gaps = {'api': 3000, 'image': 1000, 'media': 250}
     global_gap = 250
 
     def defer(self, status, headers, challenge=False):
         headers = {k.lower(): v for k, v in headers.items()}
         wait = retry_after(headers.get('retry-after'), self.now())
-        try: wait = max(wait, int(headers.get('x-rate-limit-reset', 0)) * 1000 - self.now())
-        except (ValueError, TypeError): pass
+        # A quota window can be present even on an unrelated authentication failure.
+        if status == 429 or str(headers.get('x-rate-limit-remaining', '')).strip() == '0':
+            try: wait = max(wait, int(headers.get('x-rate-limit-reset', 0)) * 1000 - self.now())
+            except (ValueError, TypeError): pass
         self.block(status, str(max(0, (wait + 999) // 1000)), challenge)
 
     def headers(self, lane, status, headers):
@@ -47,8 +49,20 @@ class XGuard(PixivGuard):
             self.defer(401 if login else status, values)
             self.acquire(lane)
         # Let the last successful response finish; stop subsequent requests.
-        if lane == 'api' and 200 <= status < 300 and values.get('x-rate-limit-remaining') == '0':
-            self.defer(429, values)
+        if lane == 'api' and 200 <= status < 300:
+            try: remaining = int(values.get('x-rate-limit-remaining', ''))
+            except (ValueError, TypeError): return
+            if remaining == 0:
+                self.defer(429, values)
+            elif remaining > 0:
+                try: reset = int(values.get('x-rate-limit-reset', ''))
+                except (ValueError, TypeError): return
+                if 0 < reset <= 10_000_000_000:
+                    with self.locked() as state:
+                        at = self.now()
+                        gap = min(12_000, (reset * 1000 - at) // remaining)
+                        if gap > self.gaps['api']:
+                            state['api'] = max(state.get('api', 0), at + gap)
 
     def body(self, lane, data, content_type, headers):
         if lane != 'api': return

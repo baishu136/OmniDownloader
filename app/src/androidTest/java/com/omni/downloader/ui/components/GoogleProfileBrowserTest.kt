@@ -21,6 +21,24 @@ import java.util.concurrent.atomic.AtomicInteger
 
 /** Local pages and synthetic cookies; no Google or platform requests. */
 class GoogleProfileBrowserTest {
+    @Test fun browserLaunchUsesTrustedStartPagesWithoutSessionHeadersAndHandlesMissingProviders() {
+        val browser = PlatformSignInBrowser
+        val url = browser.entryPoint(SessionPlatforms.X, false)
+        val tab = browser.tabIntent(url, "com.android.chrome")
+        assertEquals("x.com", tab.data?.host)
+        assertEquals("com.android.chrome", tab.getPackage())
+        assertTrue(tab.hasExtra(androidx.browser.customtabs.CustomTabsIntent.EXTRA_SESSION))
+        // AndroidX may supply Accept-Language from the system locale.
+        val headers = tab.getBundleExtra(android.provider.Browser.EXTRA_HEADERS)?.keySet().orEmpty()
+        assertTrue(headers.toString(), headers.all { it.equals("Accept-Language", ignoreCase = true) })
+        assertEquals("accounts.google.com", browser.entryPoint(SessionPlatforms.YOUTUBE, false).host)
+        assertTrue(browser.fallbackIntent(url).selector!!.hasCategory(android.content.Intent.CATEGORY_APP_BROWSER))
+        assertTrue(browser.launch("browser", { assertEquals("browser", it) }, { fail() }))
+        assertTrue(browser.launch(null, { fail() }, {}))
+        assertTrue(browser.launch("browser", { throw android.content.ActivityNotFoundException() }, {}))
+        assertFalse(browser.launch("browser", { throw SecurityException() }, { throw SecurityException() }))
+    }
+
     @get:Rule val compose=createComposeRule()
     private class Page:AutoCloseable {
         val server=ServerSocket(0);val url="http://127.0.0.1:${server.localPort}/";val calls=AtomicInteger()
@@ -58,19 +76,101 @@ class GoogleProfileBrowserTest {
             }finally{compose.runOnIdle{controller.close()}}
         }}
     }
-    @Test fun privateCookieCaptureRequiresSaveAndReadsOnlySelectedProfile() {
-        compose.runOnIdle{assumeTrue(GoogleBrowserProfile.supported())}
-        GoogleAccountsTest.Fixture().use{fixture->Page().use{page->
-            val repo=fixture.accounts;runBlocking{repo.add("capture").getOrThrow()}
-            lateinit var profile:GoogleBrowserProfile;var ready=false;var header=""
-            compose.runOnIdle{profile=repo.browser(repo.state.value.accounts.single());profile.cookies.setCookie("https://www.youtube.com/","SID=private-profile-fixture; Path=/; Secure; HttpOnly"){ready=true}}
-            compose.waitUntil(5000){ready}
-            compose.setContent{MaterialTheme{PlatformLoginSheet(SessionPlatforms.YOUTUBE,{}, {header=it},initialUrl=page.url,googleProfile=profile,googleLabel="capture")}}
-            compose.waitUntil(10000){page.calls.get()>0};Thread.sleep(1200);compose.waitForIdle()
-            assertEquals("",header)
-            compose.onNodeWithTag("session_login_done").performClick()
-            assertTrue(header,header.contains("SID=private-profile-fixture"))
-            assertNull(fixture.sessions.cookieHeader(SessionPlatforms.YOUTUBE)) // Import is an explicit caller operation.
-        }}
+    @Test fun platformLoginSavesOnlyFreshCookiesAndClosesWithoutTouchingGoogle() {
+        compose.runOnIdle { assumeTrue(GoogleBrowserProfile.supported()) }
+        GoogleAccountsTest.Fixture().use { fixture -> Page().use { page ->
+            val repo = fixture.accounts
+            val id = runBlocking { repo.add("capture").getOrThrow() }
+            lateinit var profile: GoogleBrowserProfile
+            lateinit var temporary: android.webkit.CookieManager
+            val platform = SessionPlatforms.X
+            val origin = loginConfigFor(platform).cookieUrl
+            val google = "https://accounts.google.com/"
+            val savedCount = AtomicInteger()
+            val attempts = AtomicInteger()
+            val visible = androidx.compose.runtime.mutableStateOf(true)
+            val closed = AtomicInteger()
+            val writes = AtomicInteger()
+            compose.runOnIdle {
+                profile = repo.browser(repo.state.value.accounts.single())
+                temporary = androidx.webkit.ProfileStore.getInstance().getOrCreateProfile("omni_platform_login_0").cookieManager
+                profile.cookies.setCookie(google, "SID=google-fixture; Path=/; Secure; HttpOnly") { writes.incrementAndGet() }
+                temporary.setCookie(origin, "auth_token=old; Path=/; Secure; HttpOnly") { writes.incrementAndGet() }
+                temporary.setCookie(origin, "ct0=old; Path=/; Secure") { writes.incrementAndGet() }
+            }
+            compose.waitUntil(5000) { writes.get() == 3 }
+            compose.setContent { MaterialTheme {
+                if (visible.value) PlatformLoginSheet(platform, { visible.value = false; closed.incrementAndGet() }, { header ->
+                    attempts.incrementAndGet()
+                    repo.saveCredential(id, 0, platform, header).getOrThrow()
+                    savedCount.incrementAndGet()
+                }, initialUrl = page.url, googleProfile = profile, googleLabel = "capture")
+            } }
+            compose.waitUntil(15000) { page.calls.get() > 0 }
+            compose.runOnIdle {
+                assertNull(temporary.getCookie(origin))
+                assertEquals(0, closed.get())
+                temporary.setCookie(origin, "auth_token=fresh; Path=/; Secure; HttpOnly") {}
+                temporary.setCookie(origin, "ct0=ready; Path=/; Secure") {}
+            }
+            compose.waitUntil(20000) { closed.get() == 1 }
+            assertEquals(1, attempts.get())
+            compose.waitForIdle()
+            assertEquals(1, savedCount.get())
+            val saved = fixture.sessions.cookieHeader(platform).orEmpty()
+            assertTrue(saved.contains("auth_token=fresh"))
+            assertFalse(saved.contains("google-fixture"))
+            compose.runOnIdle {
+                assertTrue(profile.cookies.getCookie(google).orEmpty().contains("SID=google-fixture"))
+                assertNull(temporary.getCookie(origin))
+            }
+            runBlocking { repo.logout(setOf(id)).getOrThrow() }
+            assertEquals(saved, fixture.sessions.cookieHeader(platform))
+        } }
+    }
+
+    @Test fun cancelledLoginPreservesSavedSessionAndClosesTemporaryStorage() {
+        compose.runOnIdle { assumeTrue(GoogleBrowserProfile.supported()) }
+        GoogleAccountsTest.Fixture().use { fixture -> Page().use { page ->
+            val platform = SessionPlatforms.X
+            val origin = loginConfigFor(platform).cookieUrl
+            runBlocking { fixture.sessions.importCookieHeader(platform, "auth_token=saved; ct0=ok").getOrThrow() }
+            lateinit var controller: LoginBrowserController
+            val prompted = AtomicInteger()
+            compose.setContent {
+                AndroidView(modifier = Modifier.fillMaxSize(), factory = { context ->
+                    LoginBrowserController(context, platform, page.url, false, {}, {}, {},
+                        platformSignIn = true, onGoogleSignIn = { prompted.incrementAndGet() })
+                        .also { controller = it }.container
+                })
+            }
+            compose.waitUntil(15000) { page.calls.get() > 0 }
+            lateinit var jar: android.webkit.CookieManager
+            val ready = AtomicInteger()
+            compose.runOnIdle {
+                jar = requireNotNull(controller.loginCookies())
+                assertNull(jar.getCookie(origin))
+                jar.setCookie(origin, "guest_id=temporary; Path=/; Secure") { ready.incrementAndGet() }
+                controller.navigate(loginConfigFor(SessionPlatforms.YOUTUBE).startUrl)
+            }
+            compose.waitUntil(10000) { prompted.get() == 1 && ready.get() == 1 }
+            compose.runOnIdle {
+                assertFalse(isGoogleAccountPage(controller.root.url))
+                controller.close()
+                assertNull(controller.loginCookies())
+            }
+            compose.runOnIdle { assertNull(jar.getCookie(origin)) }
+            assertEquals("auth_token=saved; ct0=ok", fixture.sessions.cookieHeader(platform))
+        } }
+    }
+
+    @Test fun youtubeShowsSystemBrowserAndImportBeforeAnyWebView() {
+        val captured = AtomicInteger()
+        compose.setContent { MaterialTheme {
+            PlatformLoginSheet(SessionPlatforms.YOUTUBE, {}, { captured.incrementAndGet() })
+        } }
+        compose.onNodeWithTag("google_external_login").assertExists()
+        compose.onNodeWithTag("session_login_done").assertDoesNotExist()
+        assertEquals(0, captured.get())
     }
 }

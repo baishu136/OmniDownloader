@@ -8,7 +8,7 @@ import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 
 /** Change UA, UA Client Hints and the top-level viewport together, before loading. */
-internal class WebViewDesktopMode(private val web: WebView) {
+internal class WebViewDesktopMode(private val web: WebView, private val nativeMobile: Boolean = false) {
     private val originalAgent = web.settings.userAgentString
     private val originalMetadata = if (WebViewFeature.isFeatureSupported(WebViewFeature.USER_AGENT_METADATA))
         WebSettingsCompat.getUserAgentMetadata(web.settings) else null
@@ -17,7 +17,19 @@ internal class WebViewDesktopMode(private val web: WebView) {
         private set
 
     fun apply(enabled: Boolean) {
+        val wasDesktop = desktop
         desktop = enabled
+        if (nativeMobile && !enabled) {
+            script?.remove()
+            script = null
+            if (wasDesktop) {
+                web.settings.userAgentString = originalAgent
+                originalMetadata?.let { WebSettingsCompat.setUserAgentMetadata(web.settings, it) }
+            }
+            web.settings.useWideViewPort = true
+            web.settings.loadWithOverviewMode = false
+            return
+        }
         stripRequestedWithHeader(web)
         web.settings.apply {
             userAgentString = if (enabled) BrowserIdentity.desktopUserAgent(originalAgent) else BrowserIdentity.mobileUserAgent(originalAgent)

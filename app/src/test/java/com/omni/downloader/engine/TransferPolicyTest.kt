@@ -12,6 +12,11 @@ class TransferPolicyTest {
         assertEquals("4", normal.getOption("--concurrent-fragments")); assertEquals("1", safe.getOption("--concurrent-fragments"))
         assertEquals(normal.getOption("-f"), safe.getOption("-f"))
         assertTrue(normal.hasOption("--abort-on-unavailable-fragments"))
+        val x = YtDlpOptionsFactory.downloadRequest("https://x.com/i/status/123", LinkNormalizer.PLATFORM_X, "", plan, "a.%(ext)s")
+        assertEquals("1", x.getOption("--concurrent-fragments"))
+        assertEquals("1", x.getOption("--fragment-retries"))
+        assertEquals("0", x.getOption("--extractor-retries"))
+        assertEquals(normal.getOption("-f"), x.getOption("-f"))
     }
     @Test fun byteIntervalsAreContiguousCoverTheEntityAndNeverExceedFour() {
         for (size in listOf(1L, 2L, 7L, 1024L, 8L*1024*1024+1, 10_000_000_000L)) {

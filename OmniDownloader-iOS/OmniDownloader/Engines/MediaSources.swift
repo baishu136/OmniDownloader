@@ -8,6 +8,7 @@ struct PostImageResource: Identifiable, Codable, Equatable {
     var height: Int = 0
     var original: Bool = true
     var animated: Bool = false
+    var previewUrl: String? = nil
     var label: String { width>0 && height>0 ? "\(width)×\(height)" : OmniLocalization.text("尺寸未知") }
 }
 struct ImagePost: Identifiable, Codable {
@@ -154,7 +155,19 @@ enum DouyinQuality {
 enum MediaResolver {
     static func analyze(_ raw:String)async throws->VideoMetadata{
         let original=UrlSniffer.extractFirstUrl(from:raw) ?? raw
-        let url=await UrlSniffer.resolveRedirects(for:original),site=OmniPlatform.detect(url)
+        var url=await UrlSniffer.resolveRedirects(for:original)
+        var site=OmniPlatform.detect(url)
+        // 统一核心插件钩子（beforeAnalyze + JSON 声明式 / JavaScriptCore 跨端插件；异常严格隔离不破坏原生解析）
+        url = await OmniCoreService.shared.applyBeforeAnalyze(url, platform: site)
+        site = OmniPlatform.detect(url)
+        if let pluginVideo = await OmniCoreService.shared.tryPluginVideo(url, platform: site) {
+            MediaSources.shared.remember(pluginVideo)
+            return pluginVideo
+        }
+        if let pluginImages = await OmniCoreService.shared.tryPluginImages(url, platform: site) {
+            MediaSources.shared.remember(pluginImages)
+            throw MediaRouting.images(pluginImages)
+        }
         if site=="哔哩哔哩"{
             if URL(string:url)?.host=="t.bilibili.com" || url.contains("/opus/"){throw MediaRouting.images(try await ImagePostEngine.analyze(url))}
             let value=try await BilibiliExtractor.shared.extract(rawUrl:url);MediaSources.shared.remember(value);return value

@@ -98,6 +98,15 @@ internal class PixivRequestGuard(
             pause(minOf(wait,100L)) // Recheck cancellation and newly received cooldowns.
         }
     }
+    // Space metadata calls across the remaining window without stalling CDN transfers.
+    // Only extend the next admission, never shorten a delay set by another process.
+    fun paceApi(remaining: Long, resetSeconds: Long) = locked { state ->
+        val at = now()
+        if (remaining > 0 && resetSeconds in 1..10_000_000_000L) {
+            val gap = ((resetSeconds * 1000 - at) / remaining).coerceAtMost(12_000L)
+            if (gap > policy.apiGap) state.put("api", maxOf(state.optLong("api"), at + gap))
+        }
+    }
     fun block(status: Int, retry: String? = null, challenge: Boolean = false, resetAt: String? = null) = locked { state ->
         val at=now()
         val strikes=if(at-state.optLong("lastFailure")>24*60*60_000L) 1 else (state.optInt("strikes")+1).coerceIn(1,3)

@@ -5,6 +5,216 @@
 	};
 	"objectVersion" = "56";
 	"objects" = {
+		"F20000000000000000000001" = {
+			"isa" = "PBXBuildFile";
+			"fileRef" = "F10000000000000000000001";
+		};
+		"F20000000000000000000002" = {
+			"isa" = "PBXBuildFile";
+			"fileRef" = "F10000000000000000000002";
+		};
+		"F20000000000000000000003" = {
+			"isa" = "PBXBuildFile";
+			"fileRef" = "F10000000000000000000003";
+		};
+		"F20000000000000000000004" = {
+			"isa" = "PBXBuildFile";
+			"fileRef" = "F10000000000000000000004";
+		};
+		"F20000000000000000000005" = {
+			"isa" = "PBXBuildFile";
+			"fileRef" = "F10000000000000000000005";
+		};
+		"F20000000000000000000006" = {
+			"isa" = "PBXBuildFile";
+			"fileRef" = "F10000000000000000000006";
+		};
+		"F20000000000000000000007" = {
+			"isa" = "PBXBuildFile";
+			"fileRef" = "F10000000000000000000007";
+		};
+		"F20000000000000000000008" = {
+			"isa" = "PBXBuildFile";
+			"fileRef" = "F10000000000000000000008";
+		};
+		"F20000000000000000000009" = {
+			"isa" = "PBXBuildFile";
+			"fileRef" = "F10000000000000000000009";
+		};
+		"F2000000000000000000000A" = {
+			"isa" = "PBXBuildFile";
+			"fileRef" = "F1000000000000000000000A";
+		};
+		"F2000000000000000000000B" = {
+			"isa" = "PBXBuildFile";
+			"fileRef" = "F1000000000000000000000B";
+		};
+		"F2000000000000000000000C" = {
+			"isa" = "PBXBuildFile";
+			"fileRef" = "F1000000000000000000000C";
+		};
+		"F2000000000000000000000D" = {
+			"isa" = "PBXBuildFile";
+			"fileRef" = "F1000000000000000000000D";
+		};
+		"F2000000000000000000000E" = {
+			"isa" = "PBXBuildFile";
+			"fileRef" = "F1000000000000000000000E";
+		};
+		"F2000000000000000000000F" = {
+			"isa" = "PBXBuildFile";
+			"fileRef" = "F1000000000000000000000F";
+		};
+		"F20000000000000000000010" = {
+			"isa" = "PBXBuildFile";
+			"fileRef" = "F10000000000000000000010";
+		};
+		"F20000000000000000000011" = {
+			"isa" = "PBXBuildFile";
+			"fileRef" = "F10000000000000000000011";
+		};
+		"F20000000000000000000012" = {
+			"isa" = "PBXBuildFile";
+			"fileRef" = "F10000000000000000000012";
+		};
+		"F20000000000000000000013" = {
+			"isa" = "PBXBuildFile";
+			"fileRef" = "F10000000000000000000013";
+		};
+		"F20000000000000000000014" = {
+			"isa" = "PBXBuildFile";
+			"fileRef" = "F10000000000000000000014";
+		};
+		"F20000000000000000000015" = {
+			"isa" = "PBXBuildFile";
+			"fileRef" = "F10000000000000000000015";
+		};
+		"F10000000000000000000001" = {
+			"isa" = "PBXFileReference";
+			"lastKnownFileType" = "sourcecode.swift";
+			"path" = "OmniDownloader/Theme/OmniMotion.swift";
+			"sourceTree" = "<group>";
+		};
+		"F10000000000000000000002" = {
+			"isa" = "PBXFileReference";
+			"lastKnownFileType" = "sourcecode.swift";
+			"path" = "OmniDownloader/Theme/AccentPalette.swift";
+			"sourceTree" = "<group>";
+		};
+		"F10000000000000000000003" = {
+			"isa" = "PBXFileReference";
+			"lastKnownFileType" = "sourcecode.swift";
+			"path" = "OmniDownloader/Services/AppSettings.swift";
+			"sourceTree" = "<group>";
+		};
+		"F10000000000000000000004" = {
+			"isa" = "PBXFileReference";
+			"lastKnownFileType" = "sourcecode.swift";
+			"path" = "OmniDownloader/Engines/DuplicateFilePolicy.swift";
+			"sourceTree" = "<group>";
+		};
+		"F10000000000000000000005" = {
+			"isa" = "PBXFileReference";
+			"lastKnownFileType" = "sourcecode.swift";
+			"path" = "OmniDownloader/Engines/DownloadRules.swift";
+			"sourceTree" = "<group>";
+		};
+		"F10000000000000000000006" = {
+			"isa" = "PBXFileReference";
+			"lastKnownFileType" = "sourcecode.swift";
+			"path" = "OmniDownloader/Engines/ParsedResultRetention.swift";
+			"sourceTree" = "<group>";
+		};
+		"F10000000000000000000007" = {
+			"isa" = "PBXFileReference";
+			"lastKnownFileType" = "sourcecode.swift";
+			"path" = "OmniDownloader/Engines/ImagePreviewPolicy.swift";
+			"sourceTree" = "<group>";
+		};
+		"F10000000000000000000008" = {
+			"isa" = "PBXFileReference";
+			"lastKnownFileType" = "sourcecode.swift";
+			"path" = "OmniDownloader/Services/CustomCookieStore.swift";
+			"sourceTree" = "<group>";
+		};
+		"F10000000000000000000009" = {
+			"isa" = "PBXFileReference";
+			"lastKnownFileType" = "sourcecode.swift";
+			"path" = "OmniDownloader/Models/FormatSpecBadges.swift";
+			"sourceTree" = "<group>";
+		};
+		"F1000000000000000000000A" = {
+			"isa" = "PBXFileReference";
+			"lastKnownFileType" = "sourcecode.swift";
+			"path" = "OmniDownloader/Views/Settings/AppearanceSettingsView.swift";
+			"sourceTree" = "<group>";
+		};
+		"F1000000000000000000000B" = {
+			"isa" = "PBXFileReference";
+			"lastKnownFileType" = "sourcecode.swift";
+			"path" = "OmniDownloader/Views/Settings/DownloadRulesSettingsView.swift";
+			"sourceTree" = "<group>";
+		};
+		"F1000000000000000000000C" = {
+			"isa" = "PBXFileReference";
+			"lastKnownFileType" = "sourcecode.swift";
+			"path" = "OmniDownloader/Views/Settings/GifToolsView.swift";
+			"sourceTree" = "<group>";
+		};
+		"F1000000000000000000000D" = {
+			"isa" = "PBXFileReference";
+			"lastKnownFileType" = "sourcecode.swift";
+			"path" = "OmniDownloader/Views/Settings/CustomCookieSection.swift";
+			"sourceTree" = "<group>";
+		};
+		"F1000000000000000000000E" = {
+			"isa" = "PBXFileReference";
+			"lastKnownFileType" = "sourcecode.swift";
+			"path" = "OmniDownloader/Core/OmniCoreSpecs.swift";
+			"sourceTree" = "<group>";
+		};
+		"F1000000000000000000000F" = {
+			"isa" = "PBXFileReference";
+			"lastKnownFileType" = "sourcecode.swift";
+			"path" = "OmniDownloader/Core/OmniPluginModels.swift";
+			"sourceTree" = "<group>";
+		};
+		"F10000000000000000000010" = {
+			"isa" = "PBXFileReference";
+			"lastKnownFileType" = "sourcecode.swift";
+			"path" = "OmniDownloader/Core/OmniPluginStore.swift";
+			"sourceTree" = "<group>";
+		};
+		"F10000000000000000000011" = {
+			"isa" = "PBXFileReference";
+			"lastKnownFileType" = "sourcecode.swift";
+			"path" = "OmniDownloader/Core/OmniPluginRuntime.swift";
+			"sourceTree" = "<group>";
+		};
+		"F10000000000000000000012" = {
+			"isa" = "PBXFileReference";
+			"lastKnownFileType" = "sourcecode.swift";
+			"path" = "OmniDownloader/Core/OmniCoreService.swift";
+			"sourceTree" = "<group>";
+		};
+		"F10000000000000000000013" = {
+			"isa" = "PBXFileReference";
+			"lastKnownFileType" = "sourcecode.swift";
+			"path" = "OmniDownloader/Views/Settings/PluginsSettingsView.swift";
+			"sourceTree" = "<group>";
+		};
+		"F10000000000000000000014" = {
+			"isa" = "PBXFileReference";
+			"lastKnownFileType" = "folder";
+			"path" = "OmniDownloader/Resources/OmniCore";
+			"sourceTree" = "<group>";
+		};
+		"F10000000000000000000015" = {
+			"isa" = "PBXFileReference";
+			"lastKnownFileType" = "sourcecode.swift";
+			"path" = "OmniDownloaderTests/OmniCoreUnifiedTests.swift";
+			"sourceTree" = "<group>";
+		};
 		"222222223333444400000001" = {
 			"isa" = "PBXBuildFile";
 			"fileRef" = "111111112222333300000001";
@@ -285,6 +495,27 @@
 		"888888889999AAAA00000001" = {
 			"isa" = "PBXGroup";
 			"children" = (
+				"F10000000000000000000001",
+				"F10000000000000000000002",
+				"F10000000000000000000003",
+				"F10000000000000000000004",
+				"F10000000000000000000005",
+				"F10000000000000000000006",
+				"F10000000000000000000007",
+				"F10000000000000000000008",
+				"F10000000000000000000009",
+				"F1000000000000000000000A",
+				"F1000000000000000000000B",
+				"F1000000000000000000000C",
+				"F1000000000000000000000D",
+				"F1000000000000000000000E",
+				"F1000000000000000000000F",
+				"F10000000000000000000010",
+				"F10000000000000000000011",
+				"F10000000000000000000012",
+				"F10000000000000000000013",
+				"F10000000000000000000014",
+				"F10000000000000000000015",
 				"111111112222333300000001",
 				"111111112222333300000002",
 				"111111112222333300000003",
@@ -476,6 +707,7 @@
 				"7F9C79AD1BD5E2EE26D43594",
 				"C5A606EA51CBDE2B913AC04B",
 				"AA7077684D5A93DB9D598A61",
+				"F20000000000000000000014",
 			);
 			"runOnlyForDeploymentPostprocessing" = "0";
 		};
@@ -484,6 +716,25 @@
 			"buildActionMask" = "2147483647";
 			"files" = (
 				"222222223333444400000001",
+				"F20000000000000000000001",
+				"F20000000000000000000002",
+				"F20000000000000000000003",
+				"F20000000000000000000004",
+				"F20000000000000000000005",
+				"F20000000000000000000006",
+				"F20000000000000000000007",
+				"F20000000000000000000008",
+				"F20000000000000000000009",
+				"F2000000000000000000000A",
+				"F2000000000000000000000B",
+				"F2000000000000000000000C",
+				"F2000000000000000000000D",
+				"F2000000000000000000000E",
+				"F2000000000000000000000F",
+				"F20000000000000000000010",
+				"F20000000000000000000011",
+				"F20000000000000000000012",
+				"F20000000000000000000013",
 				"222222223333444400000003",
 				"222222223333444400000004",
 				"222222223333444400000005",
@@ -591,7 +842,7 @@
 				"CODE_SIGN_STYLE" = "Automatic";
 				"CODE_SIGNING_ALLOWED" = "NO";
 				"CODE_SIGNING_REQUIRED" = "NO";
-				"CURRENT_PROJECT_VERSION" = "118";
+				"CURRENT_PROJECT_VERSION" = "1";
 				"GENERATE_INFOPLIST_FILE" = "NO";
 				"INFOPLIST_FILE" = "OmniDownloader/App/Info.plist";
 				"IPHONEOS_DEPLOYMENT_TARGET" = "15.0";
@@ -600,7 +851,7 @@
 					"@executable_path/Frameworks",
 					"/usr/lib/swift",
 				);
-				"MARKETING_VERSION" = "1.7.61";
+				"MARKETING_VERSION" = "1.0";
 				"PRODUCT_BUNDLE_IDENTIFIER" = "com.omnidownloader.ios";
 				"PRODUCT_NAME" = "$(TARGET_NAME)";
 				"SWIFT_EMIT_LOC_STRINGS" = "YES";
@@ -618,7 +869,7 @@
 				"CODE_SIGN_STYLE" = "Automatic";
 				"CODE_SIGNING_ALLOWED" = "NO";
 				"CODE_SIGNING_REQUIRED" = "NO";
-				"CURRENT_PROJECT_VERSION" = "118";
+				"CURRENT_PROJECT_VERSION" = "1";
 				"GENERATE_INFOPLIST_FILE" = "NO";
 				"INFOPLIST_FILE" = "OmniDownloader/App/Info.plist";
 				"IPHONEOS_DEPLOYMENT_TARGET" = "15.0";
@@ -627,7 +878,7 @@
 					"@executable_path/Frameworks",
 					"/usr/lib/swift",
 				);
-				"MARKETING_VERSION" = "1.7.61";
+				"MARKETING_VERSION" = "1.0";
 				"PRODUCT_BUNDLE_IDENTIFIER" = "com.omnidownloader.ios";
 				"PRODUCT_NAME" = "$(TARGET_NAME)";
 				"SWIFT_EMIT_LOC_STRINGS" = "YES";
@@ -856,6 +1107,7 @@
 				"214000BEE83A9CB33D52EE6A",
 				"847A0484E4434F0B4CCF74C0",
 				"7A25AD0E68B3789842C26E7A",
+				"F20000000000000000000015",
 			);
 			"runOnlyForDeploymentPostprocessing" = "0";
 		};

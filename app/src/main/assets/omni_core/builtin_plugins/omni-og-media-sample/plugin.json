@@ -1,0 +1,22 @@
+{
+  "schema": "omni-plugin/v1",
+  "id": "omni-og-media-sample",
+  "name": "通用 OpenGraph 媒体探测脚本（JS 插件示例）",
+  "version": "1.0.0",
+  "author": "OmniDownloader",
+  "description": "跨三端 JS 插件标准模板（Windows / Android QuickJS / iOS JavaScriptCore 通用）：从网页 OpenGraph 标签提取视频或图片直链，可直接在线编辑脚本逻辑扩展任意小众站点。",
+  "kind": "js",
+  "enabled": false,
+  "priority": 140,
+  "platforms": ["*"],
+  "targets": ["windows", "android", "ios"],
+  "capabilities": ["extractVideo", "extractImages"],
+  "urlPatterns": [
+    "^https?://.+"
+  ],
+  "config": {
+    "acceptImageFallback": true,
+    "userAgent": ""
+  },
+  "entry": "index.js"
+}

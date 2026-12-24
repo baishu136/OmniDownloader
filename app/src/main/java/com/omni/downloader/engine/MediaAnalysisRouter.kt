@@ -34,6 +34,8 @@ class MediaAnalysisRouter<V, I>(
             // verify the same target; no mismatched response data is reused.
             val uncertainIdentity = hint == null && supportsImages(url) && code == MediaErrorCode.MEDIA_ID_MISMATCH
             if (error is CancellationException || (code !in setOf(MediaErrorCode.NO_MEDIA, MediaErrorCode.MEDIA_UNCONFIRMED) && !uncertainIdentity)) throw error
+            // B 站个人空间在图文解析失败（如暂无图片动态）时不得回退到视频解析报“未识别 BV/av”
+            if (first == MediaPage.IMAGES && BilibiliProfileInput.userId(url) != null) throw error
             val other = if (first == MediaPage.VIDEO) MediaPage.IMAGES else MediaPage.VIDEO
             if (other == MediaPage.IMAGES && !supportsImages(url)) throw error
             try {
@@ -72,6 +74,8 @@ class MediaAnalysisRouter<V, I>(
         /** Keep the working photo extractor's share URL, including host and
          * query context. Canonical video URLs can lose photo share metadata. */
         fun imageInput(originalUrl: String, resolvedUrl: String): String {
+            // b23.tv 等短链展开为 B 站空间主页时必须使用已展开地址，否则 BilibiliProfileInput 无法识别 UID
+            if (BilibiliProfileInput.userId(resolvedUrl) != null) return resolvedUrl
             val platform = LinkNormalizer.platformOf(originalUrl)
             return if (platform in imagePlatforms && platform == LinkNormalizer.platformOf(resolvedUrl)) originalUrl else resolvedUrl
         }
@@ -110,6 +114,7 @@ class MediaAnalysisRouter<V, I>(
                     else -> null
                 }
                 LinkNormalizer.PLATFORM_BILIBILI -> when {
+                    BilibiliProfileInput.userId(link.contentUrl) != null -> MediaPage.IMAGES
                     path.contains("/video/") || path.contains("/bangumi/") -> MediaPage.VIDEO
                     uri.host?.equals("t.bilibili.com", true) == true || path.contains("/opus/") -> MediaPage.IMAGES
                     else -> null

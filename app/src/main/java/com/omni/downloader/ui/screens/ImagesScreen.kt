@@ -102,7 +102,8 @@ internal fun androidx.compose.foundation.lazy.LazyListScope.homeImageItems(state
     state.post?.let { post ->
         item("home_image_title") {
             val strings = LocalAppStrings.current
-            Text(post.title, style = MaterialTheme.typography.titleMedium)
+            val title = if (post.route == "bilibili_profile") strings.bilibiliProfileTitle(post.author) else post.title
+            Text(title, style = MaterialTheme.typography.titleMedium)
             if(post.route=="pixiv_artist") {
                 val animations=remember(post.resources){post.resources.count { it.kind=="UGOIRA" }}
                 val stage = if(state.scanning) strings.statusAnalyzingShort else if(post.artistComplete) strings.statusCompletedShort else strings.statusIncompleteShort
@@ -114,15 +115,17 @@ internal fun androidx.compose.foundation.lazy.LazyListScope.homeImageItems(state
                     if(animations>0) ArtistAnimationFormat(state.animationFormat,state.onAnimationFormat)
                 }
             }
-            if (post.route == "x_profile") {
+            if (post.route == "x_profile" || post.route == "bilibili_profile") {
+                val tagPrefix = if (post.route == "x_profile") "x_profile" else "bilibili_profile"
                 val count = remember(post.resources) { post.resources.map { it.id.substringBefore(':') }.distinct().size }
                 Text(when {
                     state.scanning -> strings.xProfileReading.format(count, post.resources.size)
+                    post.profileComplete && post.route == "bilibili_profile" -> strings.bilibiliVisiblePosts(count, post.resources.size)
                     post.profileComplete -> strings.xProfileComplete.format(count, post.resources.size)
                     else -> strings.xProfileIncomplete.format(count)
-                }, style = MaterialTheme.typography.bodySmall, modifier = Modifier.testTag("x_profile_status"))
-                if (state.scanning) TextButton(onClick = state.onStop, modifier = Modifier.testTag("x_profile_stop")) { Text(strings.stopAnalyzing) }
-                else if (!post.profileComplete) TextButton(onClick = state.onContinue, modifier = Modifier.testTag("x_profile_continue")) { Text(strings.continueAnalyzing) }
+                }, style = MaterialTheme.typography.bodySmall, modifier = Modifier.testTag("${tagPrefix}_status"))
+                if (state.scanning) TextButton(onClick = state.onStop, modifier = Modifier.testTag("${tagPrefix}_stop")) { Text(strings.stopAnalyzing) }
+                else if (!post.profileComplete) TextButton(onClick = state.onContinue, modifier = Modifier.testTag("${tagPrefix}_continue")) { Text(strings.continueAnalyzing) }
             }
             Text(strings.selectedCount.format(state.selected.size, post.resources.size), Modifier.testTag("images_selection_count"))
         }
@@ -130,7 +133,7 @@ internal fun androidx.compose.foundation.lazy.LazyListScope.homeImageItems(state
             val strings = LocalAppStrings.current
             ImageSelectionActions(state.selected.isNotEmpty(),
             { state.onSelection(post.resources.map { it.id }.toSet()) }, { state.onSelection(emptySet()) }, state.onSave,
-            if (post.route == "x_profile") strings.zipByPost else if(post.route=="pixiv_artist") strings.zipByArtwork else strings.zipArchive,saving=state.saving) }
+            if (post.route == "x_profile" || post.route == "bilibili_profile") strings.zipByPost else if(post.route=="pixiv_artist") strings.zipByArtwork else strings.zipArchive,saving=state.saving) }
         val rows = (post.resources.size + columns - 1) / columns
         items(rows, key = { "home_photo_row:${post.resources[it * columns].id}" }, contentType = { "photo_row" }) { row ->
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {

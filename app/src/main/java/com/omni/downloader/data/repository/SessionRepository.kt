@@ -62,13 +62,23 @@ class SessionRepository private constructor(context: Context) {
         reload()
     }
 
+    // Prevent a surviving analytics cookie from masquerading as a session.
+    // Preserve older manually confirmed jars which never had known markers.
+    private fun StoredSession.liveRows(): List<NetscapeCookies.CookieRow> {
+        val domains = SessionPlatforms.domainsFor(platform)
+        val rows = NetscapeCookies.parse(netscape, domains)
+        if (rows.isEmpty() || PlatformSessionPolicy.usable(platform, rows)) return rows
+        val original = NetscapeCookies.parse(netscape, domains, now = 0L)
+        return if (PlatformSessionPolicy.usable(platform, original)) emptyList() else rows
+    }
+
     /** 供原生 OkHttp 使用的 Cookie 请求头；仅返回未过期项。 */
     fun cookieHeader(platform: String, url: String = "https://${SessionPlatforms.domainsFor(platform).firstOrNull() ?: "invalid"}/"): String? = synchronized(lock) {
         if (!isCookieEnabled(platform)) return@synchronized null
         val stored = readStored(platform) ?: return@synchronized null
         val uri = runCatching { java.net.URI(url) }.getOrNull() ?: return@synchronized null
         val host = uri.host?.lowercase() ?: return@synchronized null
-        val rows = NetscapeCookies.parse(stored.netscape, SessionPlatforms.domainsFor(platform)).filter { row ->
+        val rows = stored.liveRows().filter { row ->
             (host == row.domain || (row.includeSubdomains && host.endsWith(".${row.domain}"))) &&
                 (!row.secure || uri.scheme == "https") && (uri.path.orEmpty().ifBlank { "/" }).startsWith(row.path)
         }
@@ -82,7 +92,7 @@ class SessionRepository private constructor(context: Context) {
         val (identity,rows)=synchronized(lock){
             val enabled=isCookieEnabled(platform);val stored=if(enabled)readStored(platform) else null
             val identity="${stored?.generation ?: 0}:${prefs.getLong("cookie_revision_${platform.hashCode()}",0)}:$enabled"
-            identity to stored?.let{NetscapeCookies.parse(it.netscape,SessionPlatforms.domainsFor(platform))}.orEmpty()
+            identity to stored?.liveRows().orEmpty()
         }
         val provider:(String)->String? = {url->
             val uri=runCatching{java.net.URI(url)}.getOrNull();val host=uri?.host?.lowercase()
@@ -101,7 +111,7 @@ class SessionRepository private constructor(context: Context) {
 
     fun restoreBrowserCookies(platform: String, manager: android.webkit.CookieManager, onRestored: () -> Unit = {}) {
         if (!isCookieEnabled(platform)) { onRestored(); return }
-        val rows = synchronized(lock) { readStored(platform)?.takeIf{it.status!=SessionStatus.NEEDS_AUTH}?.let { NetscapeCookies.parse(it.netscape, SessionPlatforms.domainsFor(platform)) } }
+        val rows = synchronized(lock) { readStored(platform)?.takeIf{it.status!=SessionStatus.NEEDS_AUTH}?.liveRows() }
             .orEmpty()
             // 跳过 Cloudflare 临时风控令牌，避免旧的 host-only/短效 __cf_bm 被错误按长效域 Cookie 回填干扰登录。
             .filterNot { it.name.equals("__cf_bm", ignoreCase = true) }
@@ -128,28 +138,22 @@ class SessionRepository private constructor(context: Context) {
         withContext(Dispatchers.IO) {
             runCatching {
                 val text = appContext.contentResolver.openInputStream(uri)?.use { input ->
-                    val bytes = input.readBytes()
-                    require(bytes.size <= MAX_COOKIE_FILE_BYTES) { "Cookies 文件过大" }
-                    bytes.toString(Charsets.UTF_8)
+                    val output = java.io.ByteArrayOutputStream()
+                    val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
+                    while (true) {
+                        val count = input.read(buffer)
+                        if (count < 0) break
+                        require(output.size() + count <= MAX_COOKIE_FILE_BYTES) { "Cookies 文件过大" }
+                        output.write(buffer, 0, count)
+                    }
+                    output.toString("UTF-8")
                 } ?: error("无法读取 Cookies 文件")
 
                 val rows = NetscapeCookies.parse(text, SessionPlatforms.domainsFor(platform))
                 require(rows.isNotEmpty()) { "文件中没有该平台的有效 Cookie" }
 
-                val header = NetscapeCookies.header(rows)
-                require(header.isNotBlank()) { "Cookie 已全部过期" }
-
-                val stored = StoredSession(
-                    platform = platform,
-                    netscape = NetscapeCookies.serialize(rows),
-                    header = header,
-                    importedAt = System.currentTimeMillis(),
-                    status = SessionStatus.IMPORTED,
-                    generation = (readStored(platform)?.generation ?: 0) + 1
-                )
-                writeStored(stored)
-                reload()
-                _profiles.value.getValue(platform)
+                require(PlatformSessionPolicy.usable(platform, rows)) { "缺少有效的平台登录信息" }
+                replaceSession(platform, rows)
             }
         }
 
@@ -165,10 +169,6 @@ class SessionRepository private constructor(context: Context) {
     internal suspend fun importLinkedCookieHeader(platform:String,header:String,onStored:((String)->Unit)?):Result<SessionInfo> =
         withContext(Dispatchers.IO) {
             runCatching {
-                synchronized(lock) {
-                val keys=listOf(keyFor(platform),"owner_${platform.hashCode()}","cookie_revision_${platform.hashCode()}")
-                val previous=keys.associateWith{prefs.all[it]}
-                try {
                 val pairs = CookieHeaderParser.parse(header)
                 require(pairs.isNotEmpty()) { "未获取到有效 Cookie" }
                 val domain = SessionPlatforms.domainsFor(platform).firstOrNull()
@@ -186,25 +186,42 @@ class SessionRepository private constructor(context: Context) {
                         httpOnly = true
                     )
                 }
-                val stored = StoredSession(
-                    platform = platform,
-                    netscape = NetscapeCookies.serialize(rows),
-                    header = rows.joinToString("; ") { "${it.name}=${it.value}" },
-                    importedAt = System.currentTimeMillis(),
-                    status = SessionStatus.IMPORTED,
-                    generation = (readStored(platform)?.generation ?: 0) + 1
-                )
-                writeStored(stored,persist=onStored!=null)
-                onStored?.invoke(credentialOwnerId(platform)!!)
-                reload()
-                _profiles.value.getValue(platform)
-                } catch(error:Throwable) {
-                    prefs.edit().also{edit->previous.forEach{(key,value)->when(value){is String->edit.putString(key,value);is Long->edit.putLong(key,value);else->edit.remove(key)}}}.commit()
-                    reload();throw error
-                }
-                }
+                replaceSession(platform, rows, onStored)
             }
         }
+
+    /** Commit the replacement before closing the login window. Failed imports or
+     * profile updates leave the previous credential and its owner intact. */
+    private fun replaceSession(
+        platform: String, rows: List<NetscapeCookies.CookieRow>, onStored: ((String) -> Unit)? = null
+    ): SessionInfo = synchronized(lock) {
+        val keys = listOf(keyFor(platform), "owner_${platform.hashCode()}", "cookie_revision_${platform.hashCode()}",
+            "validation_${platform.hashCode()}")
+        val snapshot = prefs.all
+        val stored = StoredSession(
+            platform = platform,
+            netscape = NetscapeCookies.serialize(rows),
+            header = NetscapeCookies.header(rows),
+            importedAt = System.currentTimeMillis(),
+            status = SessionStatus.IMPORTED,
+            generation = (readStored(platform)?.generation ?: 0) + 1
+        )
+        try {
+            writeStored(stored, persist = true)
+            onStored?.invoke(checkNotNull(credentialOwnerId(platform)))
+        } catch (error: Throwable) {
+            val rollback = prefs.edit()
+            for (key in keys) when (val old = snapshot[key]) {
+                is String -> rollback.putString(key, old)
+                is Long -> rollback.putLong(key, old)
+                else -> rollback.remove(key)
+            }
+            rollback.commit()
+            throw error
+        }
+        reload()
+        _profiles.value.getValue(platform)
+    }
 
     fun clear(platform: String) = clearSession(platform, persist = false)
 
@@ -216,6 +233,17 @@ class SessionRepository private constructor(context: Context) {
             if(persist)check(edit.commit()){ "下载凭据清理失败，请重试" } else edit.apply()
         }
         reload()
+    }
+
+    // Replacement, clearing and disabling all advance this revision. An old
+    // request must not invalidate a newly signed-in account.
+    internal fun activeRevision(platform: String): Long? = synchronized(lock) {
+        if (!isCookieEnabled(platform) || !prefs.contains(keyFor(platform))) null
+        else prefs.getLong("cookie_revision_${platform.hashCode()}", 0L)
+    }
+
+    internal fun markNeedsAuthIfCurrent(platform: String, revision: Long) = synchronized(lock) {
+        if (activeRevision(platform) == revision) markStatus(platform, SessionStatus.NEEDS_AUTH)
     }
 
     fun markStatus(platform: String, status: SessionStatus) {
@@ -241,7 +269,7 @@ class SessionRepository private constructor(context: Context) {
         // Versions <= 1.7.1 saved domain cookies without their leading dot.
         // Re-serialize at the engine boundary, including already encrypted profiles;
         // never copy the legacy text or silently retry as an anonymous account.
-        val rows = NetscapeCookies.parse(stored.netscape, SessionPlatforms.domainsFor(platform))
+        val rows = stored.liveRows()
         require(rows.isNotEmpty()) { "[AUTH_REQUIRED] 已保存的会话没有有效 Cookie，请重新登录或导入" }
         val dir = File(appContext.cacheDir, "session").apply { mkdirs() }
         val file = File.createTempFile("cookies_${platform.hashCode()}_", ".txt", dir)
@@ -265,24 +293,22 @@ class SessionRepository private constructor(context: Context) {
     /** 启动时清理上次异常退出留下的临时 Cookie。 */
     fun cleanupStaleTempFiles() = cleanupTempFiles()
 
+    suspend fun refreshLocalStatus() = withContext(Dispatchers.IO) { reload() }
+
     private fun reload() {
-        val map = synchronized(lock) {
-            SessionPlatforms.all.associateWith { platform ->
+        synchronized(lock) {
+            _profiles.value = SessionPlatforms.all.associateWith { platform ->
                 val stored = readStored(platform)
-                SessionInfo(
-                    platform = platform,
-                    cookieEnabled = isCookieEnabled(platform),
-                    importedAt = stored?.importedAt ?: 0L,
-                    status = stored?.status ?: SessionStatus.MISSING,
-                    cookieCount = stored?.let {
-                        it.netscape.lineSequence().count { line ->
-                            line.isNotBlank() && (!line.startsWith("#") || line.startsWith("#HttpOnly_"))
-                        }
-                    } ?: 0
-                )
+                val rows = stored?.liveRows().orEmpty()
+                val status = when {
+                    stored == null -> SessionStatus.MISSING
+                    rows.isEmpty() -> SessionStatus.NEEDS_AUTH
+                    else -> stored.status
+                }
+                SessionInfo(platform = platform, cookieEnabled = isCookieEnabled(platform),
+                    importedAt = stored?.importedAt ?: 0L, status = status, cookieCount = rows.size)
             }
         }
-        _profiles.value = map
     }
 
     private fun readStored(platform: String): StoredSession? {
@@ -317,7 +343,7 @@ class SessionRepository private constructor(context: Context) {
         }
         val encrypted = SessionCrypto.encrypt(json.toString())
         val editor=prefs.edit().putString(keyFor(stored.platform), encrypted)
-        if(renewOwner) editor.putString("owner_${stored.platform.hashCode()}",java.util.UUID.randomUUID().toString())
+        if(renewOwner) editor.remove("validation_${stored.platform.hashCode()}").putString("owner_${stored.platform.hashCode()}",java.util.UUID.randomUUID().toString())
             .putLong("cookie_revision_${stored.platform.hashCode()}",prefs.getLong("cookie_revision_${stored.platform.hashCode()}",0)+1)
         if(persist) check(editor.commit()) {"会话凭据写入失败"} else editor.apply()
     }
@@ -375,7 +401,7 @@ object SessionPlatforms {
     val all = listOf(YOUTUBE, X, XHS, HEYBOX, PIXIV, "抖音", "哔哩哔哩", "Instagram", "Facebook", "TikTok", "快手", WEIBO, REDDIT)
 
     fun domainsFor(platform: String): Set<String> = when (platform) {
-        YOUTUBE -> setOf("youtube.com", "google.com", "youtu.be")
+        YOUTUBE -> setOf("youtube.com", "youtu.be")
         X -> setOf("x.com", "twitter.com")
         XHS -> setOf("xiaohongshu.com")
         HEYBOX -> setOf("xiaoheihe.cn", "heybox.cn", "heybox.com")
@@ -407,7 +433,7 @@ object NetscapeCookies {
         val value: String,
         val httpOnly: Boolean = false
     ) {
-        fun isExpired(now: Long): Boolean = expiresAt > 0 && expiresAt * 1000L < now
+        fun isExpired(now: Long): Boolean = expiresAt > 0 && expiresAt <= now / 1000L
 
         fun toNetscapeLine(): String {
             val prefix = if (httpOnly) "#HttpOnly_" else ""
@@ -445,9 +471,8 @@ object NetscapeCookies {
             val value = parts[6]
             if (name.isBlank()) return@forEach
 
-            val expiresAt = parts[4].trim().toLongOrNull() ?: 0L
-            // Netscape 的过期时间是秒，调用方传入毫秒
-            if (expiresAt > 0 && expiresAt * 1000L < now) return@forEach
+            val expiresAt = parts[4].trim().ifEmpty { "0" }.toLongOrNull() ?: return@forEach
+            if (expiresAt < 0 || (expiresAt > 0 && expiresAt <= now / 1000L)) return@forEach
 
             val row = CookieRow(
                 domain = domain,

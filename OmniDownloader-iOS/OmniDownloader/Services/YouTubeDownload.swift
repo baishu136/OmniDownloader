@@ -23,7 +23,7 @@ enum YouTubeDownload {
         let root = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("youtube-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: root) }
-        let config = URLSessionConfiguration.ephemeral
+        let config = try OmniNetwork.configuration()
         config.httpCookieStorage = nil; config.httpShouldSetCookies = false
         config.timeoutIntervalForRequest = 45; config.timeoutIntervalForResource = 1800
         let session = URLSession(configuration: config)

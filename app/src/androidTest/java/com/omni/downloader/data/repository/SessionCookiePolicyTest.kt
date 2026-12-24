@@ -11,6 +11,50 @@ import java.util.UUID
 
 /** Isolated encrypted fixture profiles. No real user profile/cookies are read or replaced. */
 class SessionCookiePolicyTest {
+    @Test fun importIsTransactionalAndLateErrorsCannotInvalidateReplacement(): Unit = runBlocking {
+        GoogleAccountsTest.Fixture().use { fixture ->
+            val file = File(fixture.root, "test.txt")
+            val sessions = fixture.sessions
+            val site = SessionPlatforms.X
+            suspend fun save(token: String, expires: Long) = with(file) {
+                writeText(".x.com\tTRUE\t/\tTRUE\t0\tct0\tfixture\n" +
+                    ".x.com\tTRUE\t/\tTRUE\t$expires\tauth_token\t$token\n")
+                sessions.importNetscapeFile(site, android.net.Uri.fromFile(this))
+            }
+            save("first", 0).getOrThrow()
+            val owner = sessions.credentialOwnerId(site)
+            val revision = sessions.activeRevision(site)!!
+            assertTrue(save("expired", 1).isFailure)
+            assertEquals(owner, sessions.credentialOwnerId(site))
+            assertEquals(revision, sessions.activeRevision(site))
+            assertTrue(sessions.cookieHeader(site)!!.contains("auth_token=first"))
+            assertTrue(sessions.importLinkedCookieHeader(site, "auth_token=failure; ct0=fixture") {
+                error("Simulated metadata write failure")
+            }.isFailure)
+            assertEquals(owner, sessions.credentialOwnerId(site))
+            assertEquals(revision, sessions.activeRevision(site))
+            assertTrue(sessions.cookieHeader(site)!!.contains("auth_token=first"))
+            save("replacement", 0).getOrThrow()
+            assertNotEquals(owner, sessions.credentialOwnerId(site))
+            assertTrue(sessions.cookieHeader(site)!!.contains("auth_token=replacement"))
+            sessions.markNeedsAuthIfCurrent(site, revision)
+            sessions.refreshLocalStatus()
+            assertEquals(SessionStatus.IMPORTED, sessions.info(site)!!.status)
+            sessions.markNeedsAuthIfCurrent(site, sessions.activeRevision(site)!!)
+            assertEquals(SessionStatus.NEEDS_AUTH, sessions.info(site)!!.status)
+            val expiry = System.currentTimeMillis() / 1000 + 2
+            save("third", expiry).getOrThrow()
+            assertEquals(SessionStatus.IMPORTED, sessions.info(site)!!.status)
+            kotlinx.coroutines.delay((expiry * 1000 - System.currentTimeMillis()).coerceAtLeast(0L) + 50)
+            sessions.refreshLocalStatus()
+            assertEquals(SessionStatus.NEEDS_AUTH, sessions.info(site)!!.status)
+            assertNull(sessions.cookieHeader(site))
+            assertNull(sessions.imageCookieProvider(site)("https://x.com/"))
+            assertTrue(runCatching { sessions.tempCookieFile(site) }.exceptionOrNull()
+                ?.message?.startsWith("[AUTH_REQUIRED]") == true)
+        }
+    }
+
     @Test fun galleryCookieSnapshotKeepsHostPathSecureAndDisableRules():Unit=runBlocking {
         GoogleAccountsTest.Fixture().use{fixture->
             val file=File(fixture.root,"cookie-scope.txt").apply{writeText("# Netscape HTTP Cookie File\n.pixiv.net\tTRUE\t/\tTRUE\t4102444800\troot\tfixture\nwww.pixiv.net\tFALSE\t/artworks/\tTRUE\t4102444800\tpage\tfixture\n")}

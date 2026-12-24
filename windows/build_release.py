@@ -1,6 +1,7 @@
 """Build versioned outputs without stopping or replacing a running older release."""
 import argparse
 import hashlib
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -39,10 +40,16 @@ def main():
         # when only that file's bytes change. Invalidate the generated EXE metadata.
         if not icon_stamp.exists() or icon_stamp.read_text() != icon_hash:
             (work / name / 'EXE-00.toc').unlink(missing_ok=True)
+        shared_core = BASE.parent / 'shared' / 'omni_core'
         command = [sys.executable, '-m', 'PyInstaller', '--noconfirm', '--windowed', '--name', name,
                    '--distpath', str(BASE / 'dist' / VERSION), '--workpath', str(BASE / 'build' / VERSION / kind),
                    '--specpath', str(BASE / 'build' / VERSION / kind), '--paths', str(BASE),
+                   '--paths', str(shared_core / 'python'),
                    '--add-data', f'{BASE / "bin"};bin',
+                   '--add-data', f'{shared_core / "specs"};omni_core/specs',
+                   '--add-data', f'{shared_core / "scripts"};omni_core/scripts',
+                   '--add-data', f'{shared_core / "builtin_plugins"};omni_core/builtin_plugins',
+                   '--collect-all', 'omni_shared_core', '--hidden-import', 'core.core_service', '--hidden-import', 'engine.plugin_adapter',
                    '--collect-all', 'yt_dlp_ejs', '--collect-all', 'yt_dlp', '--collect-all', 'websockets', '--copy-metadata', 'yt-dlp', '--copy-metadata', 'yt-dlp-ejs',
                    '--hidden-import', 'yt_dlp', '--hidden-import', 'core.rules', '--hidden-import', 'uvicorn.logging', '--hidden-import', 'uvicorn.loops.auto',
                    '--hidden-import', 'uvicorn.protocols.http.auto', '--hidden-import', 'uvicorn.protocols.websockets.auto',
@@ -60,7 +67,9 @@ def main():
             command += ['--exclude-module', 'pystray', '--exclude-module', 'webview', '--exclude-module', 'tkinter']
         if (BASE / 'app.ico').is_file(): command += ['--icon', str(BASE / 'app.ico'), '--add-data', f'{BASE / "app.ico"};.']
         command += [str(BASE / entry)]
-        subprocess.run(command, cwd=BASE, check=True)
+        build_env = os.environ.copy()
+        build_env['PYTHONPATH'] = str(shared_core / 'python') + os.pathsep + build_env.get('PYTHONPATH', '')
+        subprocess.run(command, cwd=BASE, env=build_env, check=True)
         icon_stamp.write_text(icon_hash)
         result = BASE / 'dist' / VERSION / name
         import shutil

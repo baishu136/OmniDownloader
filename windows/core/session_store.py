@@ -75,18 +75,25 @@ class Blob(ctypes.Structure):
 
 
 def protect(data, decrypt=False):
-    if os.name != 'nt':
-        raise RuntimeError('[ENGINE_UNAVAILABLE] 凭据存储需要Windows用户数据保护')
-    buffer = ctypes.create_string_buffer(data)
-    incoming = Blob(len(data), ctypes.cast(buffer, ctypes.POINTER(ctypes.c_ubyte)))
-    outgoing = Blob()
-    fn = ctypes.windll.crypt32.CryptUnprotectData if decrypt else ctypes.windll.crypt32.CryptProtectData
-    if not fn(ctypes.byref(incoming), None, None, None, None, 1, ctypes.byref(outgoing)):
-        raise ctypes.WinError()
+    """委托至统一核心 SecretBox（Windows 上保持 100% 兼容 DPAPI 密文格式，非 Windows 可插拔解耦）。"""
     try:
-        return ctypes.string_at(outgoing.data, outgoing.length)
-    finally:
-        ctypes.windll.kernel32.LocalFree(outgoing.data)
+        from core.core_service import ensure_omni_core_path
+        ensure_omni_core_path()
+        from omni_shared_core.host_bridge import get_secret_box
+        return get_secret_box().protect(data, decrypt=decrypt)
+    except ImportError:
+        if os.name != 'nt':
+            raise RuntimeError('[ENGINE_UNAVAILABLE] 凭据存储需要Windows用户数据保护')
+        buffer = ctypes.create_string_buffer(data)
+        incoming = Blob(len(data), ctypes.cast(buffer, ctypes.POINTER(ctypes.c_ubyte)))
+        outgoing = Blob()
+        fn = ctypes.windll.crypt32.CryptUnprotectData if decrypt else ctypes.windll.crypt32.CryptProtectData
+        if not fn(ctypes.byref(incoming), None, None, None, None, 1, ctypes.byref(outgoing)):
+            raise ctypes.WinError()
+        try:
+            return ctypes.string_at(outgoing.data, outgoing.length)
+        finally:
+            ctypes.windll.kernel32.LocalFree(outgoing.data)
 
 
 class SessionStore:

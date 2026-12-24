@@ -17,7 +17,6 @@ import com.omni.downloader.data.model.VideoMetadata
 import com.omni.downloader.data.repository.DownloadRulesRepository
 import com.omni.downloader.data.repository.SessionPlatforms
 import com.omni.downloader.data.repository.SessionRepository
-import com.omni.downloader.data.repository.SessionStatus
 import com.omni.downloader.data.repository.SettingsRepository
 import com.omni.downloader.data.repository.TaskRepository
 import com.omni.downloader.engine.DownloadEngine
@@ -226,11 +225,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         var resolvedUrl = target
         val profileHandle = com.omni.downloader.engine.XProfileInput.handle(target)
         val artistId = com.omni.downloader.engine.PixivArtistInput.userId(target)
-        val currentProfileScope = if(artistId!=null) com.omni.downloader.engine.PixivArtistExtractor.scope(getApplication(),proxyUrl.value)
-            else com.omni.downloader.engine.XProfileImages.scope(getApplication(), proxyUrl.value)
+        val bilibiliUid = com.omni.downloader.engine.BilibiliProfileInput.userId(target)
+        val currentProfileScope = when {
+            artistId != null -> com.omni.downloader.engine.PixivArtistExtractor.scope(getApplication(), proxyUrl.value)
+            bilibiliUid != null -> com.omni.downloader.engine.BilibiliProfileExtractor.scope(getApplication(), proxyUrl.value)
+            else -> com.omni.downloader.engine.XProfileImages.scope(getApplication(), proxyUrl.value)
+        }
         val previousProfile = imagePost.value?.takeIf { profileScope == currentProfileScope && when(it.route) {
             "x_profile" -> !it.profileComplete && com.omni.downloader.engine.XProfileInput.handle(it.url)?.lowercase() == profileHandle?.lowercase()
             "pixiv_artist" -> !it.artistComplete && it.artistUserId==artistId
+            "bilibili_profile" -> !it.profileComplete && it.profileUserId == bilibiliUid
             else -> false
         } }
         retainedVideo = null
@@ -249,6 +253,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
         showDestination(origin)
         analysisJob = launchAnalysis launch@{
+            var loginRevision: Long? = null
             try {
                 resolvedUrl = UrlSniffer.sanitizeAndResolveUrl(target)
                 currentCoroutineContext().ensureActive()
@@ -256,6 +261,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 // metadata parsing fails (short shares do not contain an ID).
                 showDestination(destination)
                 val site = com.omni.downloader.engine.LinkNormalizer.platformOf(resolvedUrl)
+                if (site in SessionPlatforms.all) {
+                    loginRevision = withContext(Dispatchers.IO) {
+                        SessionRepository.getInstance(getApplication()).activeRevision(site)
+                    }
+                }
                 val proxy = proxyUrl.value
                 val douyinScope = if (site == com.omni.downloader.engine.LinkNormalizer.PLATFORM_DOUYIN)
                     com.omni.downloader.engine.DouyinAutoResolver.scope(getApplication(), proxy) else null
@@ -274,8 +284,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                                 } else updateProgressiveMetadata(candidate)
                             }
                         } }).getOrThrow() },
-                    images = { url: String ->
+                    images = images@{ url: String ->
                         val imageUrl = MediaAnalysisRouter.imageInput(target, url)
+                        val resolvedBiliUid = com.omni.downloader.engine.BilibiliProfileInput.userId(url)
+                            ?: com.omni.downloader.engine.BilibiliProfileInput.userId(imageUrl)
                         val json = if (com.omni.downloader.engine.PixivArtistInput.userId(imageUrl)!=null) {
                             val collection=com.omni.downloader.engine.PixivArtistExtractor.fetch(getApplication(),imageUrl,proxy,previousProfile) { page ->
                                 withContext(Dispatchers.Main.immediate) { if(generation==analysisGeneration) {
@@ -284,6 +296,21 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                                 } }
                             }
                             com.omni.downloader.engine.XProfileImages.manifest(collection)
+                        } else if (resolvedBiliUid != null) {
+                            val biliUrl = com.omni.downloader.engine.BilibiliProfileInput.canonicalUrl(resolvedBiliUid)
+                            val biliScope = com.omni.downloader.engine.BilibiliProfileExtractor.scope(getApplication(), proxy)
+                            val resumeBili = previousProfile?.takeIf {
+                                profileScope == biliScope && it.route == "bilibili_profile" && !it.profileComplete && it.profileUserId == resolvedBiliUid
+                            }
+                            profileScope = biliScope
+                            return@images com.omni.downloader.engine.BilibiliProfileExtractor.fetch(getApplication(), biliUrl, proxy, resumeBili) { page ->
+                                withContext(Dispatchers.Main.immediate) {
+                                    if (generation == analysisGeneration) {
+                                        imagePost.value = page
+                                        _analysisStage.value = strings.vmImagesFound.format(page.resources.size)
+                                    }
+                                }
+                            }
                         } else if (com.omni.downloader.engine.XProfileInput.handle(imageUrl) != null) {
                             val collection = com.omni.downloader.engine.XProfileImages.fetch(getApplication(), imageUrl, proxy, processId, previousProfile) { page ->
                                 withContext(Dispatchers.Main.immediate) {
@@ -294,12 +321,21 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                                 }
                             }
                             com.omni.downloader.engine.XProfileImages.manifest(collection)
-                        } else com.omni.downloader.engine.SharedPython.run(getApplication(), "images", imageUrl, site, proxy, taskId = processId)
+                        } else {
+                            val pluginPost = runCatching {
+                                com.omni.downloader.core.OmniCoreService.getInstance(getApplication())
+                                    .tryPluginImages(getApplication(), imageUrl, site, proxy)
+                            }.getOrNull()
+                            if (pluginPost != null) {
+                                return@images pluginPost
+                            }
+                            com.omni.downloader.engine.SharedPython.run(getApplication(), "images", imageUrl, site, proxy, taskId = processId)
+                        }
                         val post = kotlinx.serialization.json.Json { ignoreUnknownKeys = true }
                             .decodeFromString<com.omni.downloader.data.model.ImagePost>(json.toString())
-                        check(post.route in setOf("x_profile","pixiv_artist") || post.resources.isNotEmpty()) { "[NO_MEDIA] ${strings.vmNoMediaResources}" }
+                        check(post.route in setOf("x_profile","pixiv_artist","bilibili_profile") || post.resources.isNotEmpty()) { "[NO_MEDIA] ${strings.vmNoMediaResources}" }
                         currentCoroutineContext().ensureActive()
-                        if (post.route !in setOf("x_profile","pixiv_artist")) com.omni.downloader.engine.ImagePostSnapshots.put(getApplication(), json)
+                        if (post.route !in setOf("x_profile","pixiv_artist","bilibili_profile")) com.omni.downloader.engine.ImagePostSnapshots.put(getApplication(), json)
                         post
                     }
                 )
@@ -346,7 +382,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 else { _errorDialogDetail.value = detail; _message.value = strings.vmAnalysisFailedDetail }
                 if (com.omni.downloader.engine.MediaErrors.codeOf(error) in setOf(MediaErrorCode.AUTH_REQUIRED, MediaErrorCode.CHALLENGE_REQUIRED)) {
                     val platform = UrlSniffer.identifySite(resolvedUrl)
-                    if (platform in SessionPlatforms.all) SessionRepository.getInstance(getApplication()).markStatus(platform, SessionStatus.NEEDS_AUTH)
+                    loginRevision?.let { revision ->
+                        withContext(Dispatchers.IO) {
+                            SessionRepository.getInstance(getApplication()).markNeedsAuthIfCurrent(platform, revision)
+                        }
+                    }
                 }
             } finally {
                 if (generation == analysisGeneration) {
@@ -450,13 +490,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val selected = post.resources.filter { it.id in ids }
         if (selected.isEmpty()) return
         val group = UUID.randomUUID().toString()
-        val posts = if (post.route == "x_profile") com.omni.downloader.engine.XProfileInput.posts(post.copy(resources = selected)) else listOf(post.copy(resources = selected))
+        val posts = when (post.route) {
+            "x_profile" -> com.omni.downloader.engine.XProfileInput.posts(post.copy(resources = selected))
+            "bilibili_profile" -> com.omni.downloader.engine.BilibiliProfileInput.posts(post.copy(resources = selected))
+            else -> listOf(post.copy(resources = selected))
+        }
         val plans = posts.flatMap { source ->
             val batches = if (archive) listOf(source.resources.map { it.id }) else source.resources.map { listOf(it.id) }
             batches.map { source to it }
         }
         if (plans.size > 500) { _message.value = strings.vmImageTaskLimit; return }
-        if (post.route == "x_profile") posts.forEach { source ->
+        if (post.route in setOf("x_profile", "bilibili_profile")) posts.forEach { source ->
             com.omni.downloader.engine.ImagePostSnapshots.put(getApplication(), com.omni.downloader.engine.XProfileImages.manifest(source))
         }
         val jobs = plans.mapIndexed { index, (source, batch) -> DownloadTask(
@@ -477,7 +521,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
     fun stopProfileAnalysis() {
-        if (imagePost.value?.route !in setOf("x_profile","pixiv_artist")) return
+        if (imagePost.value?.route !in setOf("x_profile","pixiv_artist","bilibili_profile")) return
         cancelMediaAnalysis()
         imageError.value = strings.vmAnalysisStopped
     }

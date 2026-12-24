@@ -12,7 +12,8 @@ enum NativeMediaPipeline {
     }
     static func cacheSignature(_ task:DownloadTask)->String{
         let cover=task.downloadType == .cover ? "|"+task.thumbnailUrl:""
-        return SHA256.hash(data:Data("\(task.url)|\(task.mediaId ?? "")|\(task.selectedVideoFormatId ?? "")|\(task.downloadType.rawValue)|\(task.audioFormat.rawValue)|\(task.selectedImageIds ?? [])\(cover)".utf8)).map{String(format:"%02x",$0)}.joined()
+        let container=task.videoContainer ?? ""
+        return SHA256.hash(data:Data("\(task.url)|\(task.mediaId ?? "")|\(task.selectedVideoFormatId ?? "")|\(task.downloadType.rawValue)|\(task.audioFormat.rawValue)|\(container)|\(task.selectedImageIds ?? [])\(cover)".utf8)).map{String(format:"%02x",$0)}.joined()
     }
     static func coverSource(_ task:DownloadTask,metadata:()async throws->VideoMetadata)async throws->String{
         try Task.checkCancellation()
@@ -31,7 +32,10 @@ enum NativeMediaPipeline {
         }
         if staged==nil{
             let site=task.imagePlatform ?? OmniPlatform.detect(task.url),scope=PlatformSession.shared.generation(site)
-            if [.image,.imageZip].contains(task.downloadType){staged=try await images(task,work:work,progress:progress)}
+            if task.downloadType == .gif && task.url.hasPrefix("file://"){
+                staged=try await localGif(task,work:work,progress:progress)
+            }
+            else if [.image,.imageZip].contains(task.downloadType){staged=try await images(task,work:work,progress:progress)}
             else if task.downloadType == .cover{staged=try await video(task,work:work,progress:progress)}
             else if site=="Pixiv"{
                 let post:ImagePost
@@ -41,7 +45,9 @@ enum NativeMediaPipeline {
             }
             else{staged=try await video(task,work:work,progress:progress)}
             try Task.checkCancellation()
-            guard scope==PlatformSession.shared.generation(site) else{throw OmniPlatform.error("SOURCE_EXPIRED","账号或网络已改变，请重新解析")}
+            if !(task.downloadType == .gif && task.url.hasPrefix("file://")){
+                guard scope==PlatformSession.shared.generation(site) else{throw OmniPlatform.error("SOURCE_EXPIRED","账号或网络已改变，请重新解析")}
+            }
             guard let file=staged else{throw OmniPlatform.error("POSTPROCESS_FAILED","没有生成成品")}
             try await NativeFFmpeg.verify(file,task:task)
             try JSONEncoder().encode(Ready(signature:signature,name:file.lastPathComponent)).write(to:ready,options:[.atomic,.completeFileProtectionUntilFirstUserAuthentication])
@@ -68,6 +74,17 @@ enum NativeMediaPipeline {
             if ["GIF87a","GIF89a"].contains(String(decoding:bytes,as:UTF8.self)){
                 let converted=work.appendingPathComponent("gif-encoded.mp4")
                 try await NativeFFmpeg.gifToVideo(source,output:converted);staged=converted
+            }
+            let targetContainer=task.videoContainer.map{VideoContainer.normalize($0)} ?? AppSettings.currentDefaultContainer()
+            let isVideoTask=[.videoWithAudio,.videoOnly,.auto].contains(task.downloadType)
+            if isVideoTask,targetContainer != .auto,let current=staged,
+               ["mp4","mkv","webm","mov","flv","ts"].contains(current.pathExtension.lowercased()),
+               current.pathExtension.lowercased() != targetContainer.rawValue{
+                progress(94,"正在封装为 \(targetContainer.rawValue.uppercased())…")
+                let remuxed=work.appendingPathComponent("container.\(targetContainer.rawValue)")
+                try? FileManager.default.removeItem(at:remuxed)
+                try await NativeFFmpeg.remuxToContainer(current,output:remuxed,targetContainer:targetContainer,videoOnly:task.downloadType == .videoOnly)
+                staged=remuxed
             }
         }
         guard let file=staged else{throw OmniPlatform.error("POSTPROCESS_FAILED","没有可导出的成品")}
@@ -219,9 +236,27 @@ enum NativeMediaPipeline {
         else{try await NativeFFmpeg.run(base+["-vf","pad=ceil(iw/2)*2:ceil(ih/2)*2","-vsync","vfr","-c:v","libx264","-pix_fmt","yuv420p","-movflags","+faststart",output.path])}
         return output
     }
+    private static func localGif(_ task:DownloadTask,work:URL,progress:@escaping(Float,String)->Void)async throws->URL{
+        guard let sourceURL=URL(string:task.url),FileManager.default.fileExists(atPath:sourceURL.path) else{
+            throw OmniPlatform.error("EXPORT_FAILED","本地视频文件已移动或不可读取")
+        }
+        let params=AppSettings.currentGifParams()
+        progress(15,"正在转换 GIF…")
+        let output=work.appendingPathComponent("local-output.gif")
+        try? FileManager.default.removeItem(at:output)
+        let header=try Data(contentsOf:sourceURL,options:.mappedIfSafe).prefix(6)
+        if ["GIF87a","GIF89a"].contains(String(decoding:header,as:UTF8.self)){
+            try FileManager.default.copyItem(at:sourceURL,to:output)
+        }else{
+            try await NativeFFmpeg.gif(sourceURL,output:output,fps:params.fps,maxWidth:params.maxWidth,maxDurationSec:params.maxDurationSec)
+        }
+        progress(90,"正在校验 GIF…")
+        return output
+    }
     private static func export(_ source:URL,task:DownloadTask)throws->URL{
         var destination:URL,access=false
-        if let bookmark=UserDefaults.standard.data(forKey:"omni.folderBookmark"){
+        let resolved=AppSettings.resolveExportBookmark(for:task.downloadType)
+        if let bookmark=resolved.data{
             var stale=false
             do{destination=try URL(resolvingBookmarkData:bookmark,options:[],relativeTo:nil,bookmarkDataIsStale:&stale);access=destination.startAccessingSecurityScopedResource();guard access,!stale else{throw OmniPlatform.error("EXPORT_FAILED","请在下载与存储中重新选择保存目录")}}
             catch{throw OmniPlatform.error("EXPORT_FAILED","保存目录无法访问，已保留成品；请重新选择目录后重试")}
@@ -231,8 +266,21 @@ enum NativeMediaPipeline {
             .trimmingCharacters(in:CharacterSet(charactersIn:". ").union(.whitespacesAndNewlines))
         let safePrefix=String(cleanedTitle.prefix(60))
         let name=(safePrefix.isEmpty || safePrefix=="." || safePrefix==".." ? "OmniDownloader":safePrefix)+"_"+task.id
-        var output=destination.appendingPathComponent(name+"."+source.pathExtension),index=1
-        while FileManager.default.fileExists(atPath:output.path){output=destination.appendingPathComponent(name+"_\(index)."+source.pathExtension);index+=1}
+        let ext=source.pathExtension
+        let baseURL=destination.appendingPathComponent(ext.isEmpty ? name:"\(name).\(ext)")
+        let policy=task.duplicatePolicy.map{DuplicateFilePolicy.fromKey($0)} ?? AppSettings.currentDuplicatePolicy()
+        let exists=FileManager.default.fileExists(atPath:baseURL.path)
+        if exists && policy == .skip{
+            return baseURL
+        }
+        if exists && policy == .overwrite{
+            do{
+                try? FileManager.default.removeItem(at:baseURL)
+                try FileManager.default.copyItem(at:source,to:baseURL)
+                return baseURL
+            }catch{throw OmniPlatform.error("EXPORT_FAILED","覆盖导出失败，已保留校验通过的成品，重试时无需重新下载")}
+        }
+        let output=DuplicateFilePolicy.uniqueURL(in:destination,baseName:name,ext:ext)
         do{try FileManager.default.copyItem(at:source,to:output)}catch{throw OmniPlatform.error("EXPORT_FAILED","导出失败，已保留校验通过的成品，重试时无需重新下载")}
         return output
     }

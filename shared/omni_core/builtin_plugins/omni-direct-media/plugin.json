@@ -1,0 +1,27 @@
+{
+  "schema": "omni-plugin/v1",
+  "id": "omni-direct-media",
+  "name": "直链媒体声明式解析器",
+  "version": "1.0.0",
+  "author": "OmniDownloader",
+  "description": "跨三端内置声明式插件示例：直接识别 .mp4 / .webm / .m3u8 / .mov / .gif 媒体直链。用户可启用、调整优先级或克隆修改匹配规则与自定义请求头。",
+  "kind": "declarative",
+  "enabled": false,
+  "priority": 180,
+  "platforms": ["*"],
+  "targets": ["windows", "android", "ios"],
+  "capabilities": ["extractVideo"],
+  "urlPatterns": [
+    "^https?://[^\\s?#]+\\.(?:mp4|webm|m4v|mov|m3u8|gif)(?:[?#].*)?$"
+  ],
+  "config": {
+    "defaultTitlePrefix": "直链媒体",
+    "customReferer": ""
+  },
+  "declarative": {
+    "mode": "direct_url",
+    "method": "GET",
+    "headers": {},
+    "defaultExt": "mp4"
+  }
+}

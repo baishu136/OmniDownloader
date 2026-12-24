@@ -189,7 +189,10 @@ class BatchDownloads(context: Context, private val scope: CoroutineScope,
         val proxy = settings.proxyUrl.value
         val deadline = if (LinkNormalizer.platformOf(original) == LinkNormalizer.PLATFORM_DOUYIN) DouyinResolutionBudget().deadlineNanos else null
         val recovered = UrlSniffer.resolveContent(original)
-        val url = if (deadline != null) DouyinResolution.redirectTarget(recovered) else when (recovered) {
+        val url = if (deadline != null) DouyinResolution.redirectTarget(recovered)
+        else if (LinkNormalizer.isShortLink(original) && LinkNormalizer.platformOf(original) == LinkNormalizer.PLATFORM_BILIBILI)
+            UrlSniffer.bilibiliRedirectTarget(recovered)
+        else when (recovered) {
             is LinkNormalizer.RedirectResult.Content -> recovered.url
             is LinkNormalizer.RedirectResult.LoginRequired -> error("[AUTH_REQUIRED] 请登录后单独解析此链接")
             is LinkNormalizer.RedirectResult.ChallengeRequired -> error("[CHALLENGE_REQUIRED] 请完成验证后重试")
@@ -200,10 +203,15 @@ class BatchDownloads(context: Context, private val scope: CoroutineScope,
                 refreshSources = true, resolutionDeadlineNanos = deadline).getOrThrow() },
             images = { link: String ->
                 val imageUrl = MediaAnalysisRouter.imageInput(original, link)
+                val resolvedBiliUid = BilibiliProfileInput.userId(link) ?: BilibiliProfileInput.userId(imageUrl)
                 val raw = if(PixivArtistInput.userId(imageUrl)!=null) {
                     val artist=PixivArtistExtractor.fetch(context,imageUrl,proxy)
                     check(artist.artistComplete){"[MEDIA_UNCONFIRMED] 画师尚未解析完，请在首页继续解析后保存"}
                     XProfileImages.manifest(artist).toString()
+                } else if (resolvedBiliUid != null) {
+                    val profile = BilibiliProfileExtractor.fetch(context, BilibiliProfileInput.canonicalUrl(resolvedBiliUid), proxy)
+                    check(profile.profileComplete) { "[MEDIA_UNCONFIRMED] B站主页尚未解析完，请在首页继续解析后分批保存" }
+                    XProfileImages.manifest(profile).toString()
                 } else if (XProfileInput.handle(imageUrl) != null) {
                     val profile = XProfileImages.fetch(context, imageUrl, proxy, pid)
                     check(profile.profileComplete) { "[MEDIA_UNCONFIRMED] 主页尚未解析完，请在首页继续解析后分批保存" }
@@ -231,8 +239,13 @@ class BatchDownloads(context: Context, private val scope: CoroutineScope,
                 com.omni.downloader.data.repository.SettingsRepository.getInstance(context).defaultVideoContainer.value)
             is Resolved.Images -> result.post.let { post ->
                 if(post.route=="pixiv_artist") return@let PixivArtistInput.tasks(post,post.resources.map { it.id }.toSet(),true,prefix="batch-${row.id}")
-                val posts = if (post.route == "x_profile") XProfileInput.posts(post) else listOf(post)
-                posts.map { source -> DownloadTask("batch-${row.id}-images${if (post.route == "x_profile") "-${source.contentId}" else ""}", source.url, source.title, source.author,
+                val isGroupedProfile = post.route == "x_profile" || post.route == "bilibili_profile"
+                val posts = when (post.route) {
+                    "x_profile" -> XProfileInput.posts(post)
+                    "bilibili_profile" -> BilibiliProfileInput.posts(post)
+                    else -> listOf(post)
+                }
+                posts.map { source -> DownloadTask("batch-${row.id}-images${if (isGroupedProfile) "-${source.contentId}" else ""}", source.url, source.title, source.author,
                     source.resources.first().url, DownloadType.IMAGE_ZIP, schemaVersion = 4,
                     mediaId = source.contentId, imagePlatform = source.platform, selectedImageIds = source.resources.map { it.id }) }
             }
@@ -249,6 +262,7 @@ class BatchDownloads(context: Context, private val scope: CoroutineScope,
                         val post = prepared.value.post
                         if(post.route=="pixiv_artist") PixivArtistInput.posts(post,post.resources.map { it.id }.toSet()).forEach { ImagePostSnapshots.put(context,XProfileImages.manifest(it)) }
                         else if (post.route == "x_profile") XProfileInput.posts(post).forEach { ImagePostSnapshots.put(context, XProfileImages.manifest(it)) }
+                        else if (post.route == "bilibili_profile") BilibiliProfileInput.posts(post).forEach { ImagePostSnapshots.put(context, XProfileImages.manifest(it)) }
                         else ImagePostSnapshots.put(context, org.json.JSONObject(prepared.value.manifest))
                     }
                     reservedTaskIds.addAll(ids)

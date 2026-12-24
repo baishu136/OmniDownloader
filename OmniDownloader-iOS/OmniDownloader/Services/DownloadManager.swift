@@ -74,11 +74,6 @@ extension Notification.Name { static let omniAnalyzeURL=Notification.Name("omniA
                         else{try await MediaSaver.shared.saveVideoToAlbum(fileUrl:output)}
                     }catch{self.update(task.id){$0.errorMessage=OmniLocalization.fmt("文件已保存，相册写入未完成：%@", error.localizedDescription)}}
                 }
-                if task.saveCover==true,!task.thumbnailUrl.isEmpty{
-                    guard !Task.isCancelled,self.generations[task.id]==generation else{return}
-                    let cover=DownloadTask(url:task.url,title:task.title+"_"+OmniLocalization.text("封面"),thumbnailUrl:task.thumbnailUrl,downloadType:.cover,mediaId:task.mediaId)
-                    self.addTask(cover)
-                }
             }catch{
                 guard self.generations[task.id]==generation else{return}
                 if Task.isCancelled || error is CancellationError{return}
@@ -108,7 +103,7 @@ extension Notification.Name { static let omniAnalyzeURL=Notification.Name("omniA
         let old=tasks[index],rows=metadata.multiMediaList.isEmpty ? [metadata]:metadata.multiMediaList
         guard let row=rows.first(where:{old.mediaId==nil || $0.mediaId==old.mediaId}),!row.availableVideoFormats.isEmpty else{return false}
         guard let format=row.availableVideoFormats.first(where:{MediaQuality.meets($0,old)}) else{return false}
-        var replacement=DownloadTask(id:old.id,url:row.url,title:old.title,author:row.author,thumbnailUrl:row.thumbnailUrl,downloadType:old.downloadType,selectedResolution:format.resolutionLabel,audioFormat:old.audioFormat,collectionId:old.collectionId,collectionTitle:old.collectionTitle,episodeIndex:old.episodeIndex,episodeTotal:old.episodeTotal,selectedVideoFormatId:format.formatId,mediaId:row.mediaId,expectedDurationMs:format.sourceDurationMs ?? row.expectedDurationMs,selectedWidth:format.width,selectedHeight:format.height,saveCover:old.saveCover ?? false,selectedFPS:old.selectedFPS,selectedDynamicRange:old.selectedDynamicRange,selectedCodec:old.selectedCodec,sourceReferer:old.sourceReferer)
+        var replacement=DownloadTask(id:old.id,url:row.url,title:old.title,author:row.author,thumbnailUrl:row.thumbnailUrl,downloadType:old.downloadType,selectedResolution:format.resolutionLabel,audioFormat:old.audioFormat,collectionId:old.collectionId,collectionTitle:old.collectionTitle,episodeIndex:old.episodeIndex,episodeTotal:old.episodeTotal,selectedVideoFormatId:format.formatId,mediaId:row.mediaId,expectedDurationMs:format.sourceDurationMs ?? row.expectedDurationMs,selectedWidth:format.width,selectedHeight:format.height,saveCover:old.saveCover ?? false,selectedFPS:old.selectedFPS,selectedDynamicRange:old.selectedDynamicRange,selectedCodec:old.selectedCodec,sourceReferer:old.sourceReferer,duplicatePolicy:old.duplicatePolicy,videoContainer:old.videoContainer)
         replacement.createdAt=old.createdAt;tasks[index]=replacement;pendingRetry=nil;saveTasks(force:true);pump();return true
     }
     public func deleteTask(id:String,deleteFile:Bool=true){
@@ -130,6 +125,38 @@ extension Notification.Name { static let omniAnalyzeURL=Notification.Name("omniA
     public func pauseAll(){for id in tasks.filter({[.pending,.downloading,.processing].contains($0.status)}).map(\.id){stop(id,status:.paused)}}
     public func resumeAll(){for id in tasks.filter({[.paused,.failed,.cancelled].contains($0.status)}).map(\.id){retryTask(id:id)}}
     public func cancelCollection(collectionId:String){for id in tasks.filter({$0.collectionId==collectionId}).map(\.id){cancelTask(id:id)}}
+    /// 批量导入本地视频至 GIF 转换队列（先拷贝至应用私有目录，避免临时权限失效）。
+    public func addLocalGifVideos(_ urls:[URL])->(added:Int,skipped:Int){
+        let root=NativeMediaPipeline.workRoot.appendingPathComponent("local-gif-sources",isDirectory:true)
+        try? FileManager.default.createDirectory(at:root,withIntermediateDirectories:true)
+        var added=0,skipped=0
+        var newTasks:[DownloadTask]=[]
+        var seen=Set<String>()
+        for url in urls{
+            guard seen.insert(url.standardizedFileURL.path).inserted else{continue}
+            let base=url.deletingPathExtension().lastPathComponent
+            let title=base.isEmpty ? OmniLocalization.text("本地视频转 GIF"):base
+            let alreadyActive=tasks.contains{
+                $0.downloadType == .gif && $0.title == title && $0.url.hasPrefix("file://") && [.pending,.downloading,.processing].contains($0.status)
+            }
+            if alreadyActive{skipped+=1;continue}
+            let access=url.startAccessingSecurityScopedResource()
+            defer{if access{url.stopAccessingSecurityScopedResource()}}
+            let ext=url.pathExtension.isEmpty ? "mp4":url.pathExtension
+            let id=String(UUID().uuidString.replacingOccurrences(of:"-",with:"").prefix(12)).lowercased()
+            let dest=root.appendingPathComponent("\(id).\(ext)")
+            do{
+                try? FileManager.default.removeItem(at:dest)
+                try FileManager.default.copyItem(at:url,to:dest)
+                newTasks.append(DownloadTask(id:id,url:dest.absoluteString,title:title,downloadType:.gif,selectedResolution:"GIF"))
+                added+=1
+            }catch{skipped+=1}
+        }
+        if !newTasks.isEmpty{addTasks(newTasks)}
+        return (added,skipped)
+    }
+    public func cancelActiveGifs(){for id in tasks.filter({$0.downloadType == .gif && [.pending,.downloading,.processing].contains($0.status)}).map(\.id){cancelTask(id:id)}}
+    public func retryFailedGifs(){for id in tasks.filter({$0.downloadType == .gif && [.failed,.cancelled,.paused].contains($0.status)}).map(\.id){retryTask(id:id)}}
     public func deleteCollection(collectionId:String,deleteFiles:Bool=true){for id in tasks.filter({$0.collectionId==collectionId}).map(\.id){deleteTask(id:id,deleteFile:deleteFiles)}}
     public func pauseCollection(collectionId:String){for id in tasks.filter({$0.collectionId==collectionId && [.pending,.downloading,.processing].contains($0.status)}).map(\.id){pauseTask(id:id)}}
     public func resumeCollection(collectionId:String){for id in tasks.filter({$0.collectionId==collectionId && [.paused,.failed,.cancelled,.waitingForAuth].contains($0.status)}).map(\.id){resumeTask(id:id)}}

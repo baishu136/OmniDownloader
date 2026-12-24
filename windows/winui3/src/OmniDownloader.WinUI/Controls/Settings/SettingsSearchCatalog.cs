@@ -63,6 +63,7 @@ internal static class SettingsSearchCatalog
         new("RowPrimaryParser", "engine", "组件与更新", "主要解析器偏好", "在智能混合、原生直连与 yt-dlp 引擎之间选择默认策略", "parser smart native ytdlp 解析器"),
         new("RowGpuToggle", "engine", "组件与更新", "GPU 硬件加速与偏好厂商", "启用 NVENC / AMF / QuickSync 视频转码并指定优先硬件后端", "gpu nvenc nvidia amd intel qsv hardware 显卡 硬件 加速", null),
         new("RowAutoCheckUpdates", "engine", "组件与更新", "应用与引擎自动更新", "配置启动时自动检查版本更新及 yt-dlp 更新通道", "update auto channel ytdlp stable nightly 更新 通道"),
+        new("GroupUnifiedCorePlugins", "engine", "组件与更新", "统一核心服务与插件", "管理跨端 JSON 声明式、JS 脚本、yt-dlp 与 Python 插件及可编辑核心规范", "plugin core spec json js ytdlp python 插件 核心 规范 编辑 扩展"),
         new("GroupManagedComponents", "engine", "组件与更新", "扩展组件管理", "管理 FFmpeg、yt-dlp 等内置与自定义扩展组件及商店安装", "component ffmpeg ytdlp aria2 deno 插件 组件 商店"),
 
         // 7. 关于

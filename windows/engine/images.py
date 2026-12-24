@@ -30,6 +30,29 @@ class ImageEngine:
     @staticmethod
     async def extract(url, platform):
         def run():
+            # 先尝试已启用的跨端图文插件（异常严格隔离，不影响内置 14 平台图文解析）
+            try:
+                from core.core_service import get_core_service
+                from engine.plugin_adapter import scoped_cookie_header
+
+                core_svc = get_core_service()
+                plugin_post, plugin_id, _ = core_svc.run_plugins_for(
+                    url=url,
+                    platform=platform,
+                    capability="extractImages",
+                    proxy=config.proxy_url,
+                    cookie_header_fn=scoped_cookie_header,
+                )
+                if isinstance(plugin_post, dict) and plugin_id and plugin_post.get("resources"):
+                    plugin_post.setdefault("platform", platform)
+                    plugin_post.setdefault("url", url)
+                    plugin_post.setdefault("contentId", f"plugin-{plugin_id}")
+                    plugin_post.setdefault("title", url)
+                    plugin_post.setdefault("author", "")
+                    ImageEngine.remember(plugin_post)
+                    return plugin_post
+            except Exception:
+                pass
             with cookie_file_for(platform, url) as cookie:
                 post = resolve_images(url, platform, cookie, config.proxy_url)
                 ImageEngine.remember(post)

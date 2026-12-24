@@ -37,7 +37,7 @@ class DesktopLoginBrowserTest {
                 server.accept().use { socket ->
                     socket.soTimeout = 2000
                     val reader = socket.getInputStream().bufferedReader()
-                    val path = reader.readLine()?.split(' ')?.getOrNull(1) ?: "/"
+                    val path = reader.readLine()?.split(' ')?.getOrNull(1) ?: return@use
                     val request = linkedMapOf<String, String>()
                     while (true) {
                         val line = reader.readLine() ?: break
@@ -55,7 +55,11 @@ class DesktopLoginBrowserTest {
                         write(html); flush()
                     }
                 }
-            } catch (_: SocketTimeoutException) { } catch (_: Exception) { if (!closed.get()) throw IllegalStateException("Fixture server failed") }
+            } catch (_: SocketTimeoutException) {
+            } catch (error: java.net.SocketException) {
+                // Reloading or closing the WebView can cancel a pending connection.
+                if (server.isClosed && !closed.get()) throw error
+            }
         }.apply { isDaemon = true; start() }
         override fun close() { closed.set(true); server.close(); thread.join(2000) }
     }
@@ -105,6 +109,36 @@ class DesktopLoginBrowserTest {
                 assertTrue(mobile.getInt("width") < 1280)
                 if (WebViewFeature.isFeatureSupported(WebViewFeature.USER_AGENT_METADATA)) assertTrue(mobile.getBoolean("mobile"))
             } finally { compose.runOnIdle { identity.close(); web.stopLoading(); web.destroy() } }
+        }
+    }
+
+    @Test fun xLoginStartsWithNativeMobileSettingsAndReturnsToThem() {
+        Fixture().use { fixture ->
+            lateinit var controller: LoginBrowserController
+            val pages = AtomicInteger()
+            compose.setContent {
+                AndroidView(modifier = Modifier.fillMaxSize(), factory = { context ->
+                    LoginBrowserController(context, "X (Twitter)", fixture.url + "/login", false,
+                        {}, { pages.incrementAndGet() }, {}).also { controller = it }.container
+                })
+            }
+            try {
+                compose.waitUntil(20000) { fixture.headers.containsKey("/login") && pages.get() > 0 }
+                compose.runOnIdle {
+                    val web = controller.root
+                    val original = android.webkit.WebSettings.getDefaultUserAgent(web.context)
+                    assertEquals(original, fixture.headers["/login"]!!["user-agent"])
+                    assertFalse(web.settings.loadWithOverviewMode)
+                    assertNotNull(controller.loginCookies())
+                    if (WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) {
+                        assertNotSame(CookieManager.getInstance(), controller.loginCookies())
+                    }
+                    controller.setDesktop(true)
+                    assertTrue(web.settings.userAgentString.contains("Windows"))
+                    controller.setDesktop(false)
+                    assertEquals(original, web.settings.userAgentString)
+                }
+            } finally { compose.runOnIdle { controller.close() } }
         }
     }
 

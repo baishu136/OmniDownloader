@@ -27,18 +27,26 @@ enum ReleaseVersion {
     private var lastCheck: Date { Date(timeIntervalSince1970: UserDefaults.standard.double(forKey: "omni.update.lastCheck")) }
     func check(force: Bool = false) async {
         guard !checking else { return }
-        guard force || (UserDefaults.standard.object(forKey: "omni.update.automatic") as? Bool ?? true) && Date().timeIntervalSince(lastCheck) > 21600 else { return }
+        guard force || (UserDefaults.standard.object(forKey: "omni.update.automatic") as? Bool ?? true) && Date().timeIntervalSince(lastCheck) > 86400 else { return }
         checking = true; defer { checking = false }
         do {
-            var request = URLRequest(url: URL(string: "https://api.github.com/repos/baishu136/OmniDownloader/releases?per_page=20")!)
+            var request = URLRequest(url: URL(string: "https://api.github.com/repos/baishu136/OmniDownloader/releases?per_page=30")!)
             request.timeoutInterval = 15; request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
-            let (data, response) = try await URLSession.shared.data(for: request)
+            let config = try OmniNetwork.configuration()
+            config.timeoutIntervalForRequest = 15; config.timeoutIntervalForResource = 20
+            let session = URLSession(configuration: config); defer { session.finishTasksAndInvalidate() }
+            let (data, response) = try await session.data(for: request)
             guard let response = response as? HTTPURLResponse, response.statusCode == 200 else { throw URLError(.badServerResponse) }
             guard let releases = try JSONSerialization.jsonObject(with: data) as? [[String: Any]] else { throw URLError(.cannotParseResponse) }
-            let current = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.7.61"
+            let current = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.0"
+            let isOneZeroSeries = current.hasPrefix("1.0")
             var found: (String, URL)?
             for item in releases where item["draft"] as? Bool != true && item["prerelease"] as? Bool != true {
-                guard let tag = item["tag_name"] as? String, ReleaseVersion.newer(tag, than: current),
+                guard let tag = item["tag_name"] as? String else { continue }
+                let cleanTag = tag.hasPrefix("v") ? String(tag.dropFirst()) : tag
+                // 避免 1.0 系列客户端误报旧版 1.7.x 多平台标签。
+                if isOneZeroSeries && cleanTag.hasPrefix("1.7.") { continue }
+                guard ReleaseVersion.newer(tag, than: current),
                       let url = URL(string: item["html_url"] as? String ?? ""), url.scheme == "https", url.host == "github.com",
                       url.path.hasPrefix("/baishu136/OmniDownloader/releases/tag/"),
                       let assets = item["assets"] as? [[String:Any]], assets.contains(where: { ($0["name"] as? String ?? "").lowercased().hasSuffix(".ipa") }) else { continue }

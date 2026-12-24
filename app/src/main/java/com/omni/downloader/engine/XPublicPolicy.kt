@@ -39,6 +39,7 @@ internal object XPublicPolicy {
     }
 
     fun canTrySecondary(message: String): Boolean = MediaErrors.classify(message) !in setOf(
+        MediaErrorCode.NO_MEDIA,
         MediaErrorCode.AUTH_REQUIRED, MediaErrorCode.CHALLENGE_REQUIRED, MediaErrorCode.ACCESS_DENIED,
         MediaErrorCode.RATE_LIMITED, MediaErrorCode.CONTENT_UNAVAILABLE, MediaErrorCode.MEDIA_ID_MISMATCH)
 }

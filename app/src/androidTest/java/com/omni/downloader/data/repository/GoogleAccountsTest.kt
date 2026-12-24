@@ -54,6 +54,18 @@ class GoogleAccountsTest {
             withContext(Dispatchers.Main){assertNull(repository.browser(reopened).cookies.getCookie("https://accounts.google.com/"))}
         }
     }
+    @Test fun defaultLogoutKeepsSavedPlatformSessionAndRejectsLateCallback():Unit=runBlocking {
+        withContext(Dispatchers.Main){assumeTrue(GoogleBrowserProfile.supported())}
+        Fixture().use { fixture ->
+            val repo = fixture.accounts
+            val id = repo.add("separate").getOrThrow()
+            repo.saveCredential(id, 0, SessionPlatforms.X, "auth_token=new; ct0=ok").getOrThrow()
+            repo.logout(setOf(id)).getOrThrow()
+            assertTrue(repo.saveCredential(id, 0, SessionPlatforms.X, "auth_token=stale").isFailure)
+            assertEquals("auth_token=new; ct0=ok", fixture.sessions.cookieHeader(SessionPlatforms.X))
+            assertTrue(repo.state.value.accounts.single().bindings.isEmpty())
+        }
+    }
     @Test fun multiLogoutClearsOnlySelectedBindingsAndPreservesRequestCooldowns():Unit=runBlocking {
         withContext(Dispatchers.Main){assumeTrue(GoogleBrowserProfile.supported())}
         Fixture().use{fixture->
@@ -63,7 +75,7 @@ class GoogleAccountsTest {
             repo.saveCredential(ids[2],0,SessionPlatforms.X,"auth_token=c-fixture").getOrThrow()
             val x=File(fixture.root,"network_guard/x.json").apply{parentFile!!.mkdirs();writeText("{\"until\":9999999999999}")}
             val pixiv=File(fixture.root,"network_guard/pixiv.json").apply{writeText("{\"until\":9999999999999}")}
-            repo.logout(setOf(ids[0],ids[2])).getOrThrow()
+            repo.logout(setOf(ids[0],ids[2]), clearDownloads = true).getOrThrow()
             assertNull(fixture.sessions.cookieHeader(SessionPlatforms.PIXIV));assertNull(fixture.sessions.cookieHeader(SessionPlatforms.X))
             assertEquals("SID=b-fixture",fixture.sessions.cookieHeader(SessionPlatforms.YOUTUBE))
             assertEquals("{\"until\":9999999999999}",x.readText());assertEquals(x.readText(),pixiv.readText())
@@ -82,7 +94,7 @@ class GoogleAccountsTest {
             fixture.sessions.markStatus(SessionPlatforms.PIXIV,SessionStatus.NEEDS_AUTH)
             assertEquals(owner,fixture.sessions.credentialOwnerId(SessionPlatforms.PIXIV))
             fixture.sessions.setCookieEnabled(SessionPlatforms.PIXIV,false)
-            repo.logout(setOf(id)).getOrThrow()
+            repo.logout(setOf(id), clearDownloads = true).getOrThrow()
             assertNull(fixture.sessions.credentialOwnerId(SessionPlatforms.PIXIV))
             assertTrue(repo.saveCredential(id,0,SessionPlatforms.PIXIV,"PHPSESSID=stale").isFailure)
             assertNull(fixture.sessions.credentialOwnerId(SessionPlatforms.PIXIV))

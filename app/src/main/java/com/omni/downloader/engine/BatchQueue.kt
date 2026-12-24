@@ -44,7 +44,7 @@ object BatchInput {
         require(text.length <= 100_000) { "文本过长，请分批添加" }
         val pattern = Regex("""https?://[^\s<>"'，。；、（）【】！？「」『』]+|(?<![A-Za-z0-9])(?:BV[A-Za-z0-9]{10}|av\d+)(?![A-Za-z0-9])""", RegexOption.IGNORE_CASE)
         // Keep raw redirect/query values after '=' intact, but separate pasted adjacent share URLs.
-        val clean = text.replace("\u200B", "").replace("\uFEFF", "")
+        val clean = LinkNormalizer.unescapeShareScheme(text).replace("\u200B", "").replace("\uFEFF", "")
             .replace(Regex("(?<!=)(?=https?://)", RegexOption.IGNORE_CASE), "\n")
         val links = pattern.findAll(clean).map { match ->
             val value = match.value.trimEnd('.', ',', ';', '!', ')', ']', '}')

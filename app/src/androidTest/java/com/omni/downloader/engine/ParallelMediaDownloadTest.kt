@@ -17,7 +17,7 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 
 class ParallelMediaDownloadTest {
-    private fun run(changed: Boolean) = runBlocking {
+    private fun run(changed: Boolean, xTransfer: Boolean = false) = runBlocking {
         val instrument = InstrumentationRegistry.getInstrumentation(); val context = instrument.targetContext
         val original = instrument.context.assets.open("verification.mp4").use { it.readBytes() }
         val freeSize = 9 * 1024 * 1024
@@ -46,6 +46,8 @@ class ParallelMediaDownloadTest {
                 try {
                     var offset = from
                     while (offset <= to) {
+                        // Drop the first response mid-stream to require a real If-Range resume.
+                        if (xTransfer && range == null && full.get() == 1 && offset >= 512 * 1024) break
                         val count = minOf(64*1024, to-offset+1)
                         if (!probe) Thread.sleep(3)
                         output.write(payload, offset, count); output.flush(); offset += count
@@ -62,10 +64,17 @@ class ParallelMediaDownloadTest {
             DownloadEngine.ensureInitialized(context).getOrThrow()
             val task = DownloadTask(id, "http://127.0.0.1:${server.localPort}/fixture.mp4", "parallel fixture", "", "", DownloadType.VIDEO_WITH_AUDIO,
                 selectedWidth = 320, selectedHeight = 180, requireAudio = true, expectedDurationMs = 1000)
-            val result = DownloadEngine.executeDownload(context, task) { _,_,_,_ -> }.getOrThrow()
+            val input = if (xTransfer) task.copy(url = "https://x.com/i/status/123", directMediaUrl = task.url) else task
+            val result = DownloadEngine.executeDownload(context, input) { _,_,_,_ -> }.getOrThrow()
             saved = Uri.parse(result)
             val output = context.contentResolver.openInputStream(saved!!)!!.use { it.readBytes() }
             assertArrayEquals(payload, output)
+            if (xTransfer) {
+                assertEquals(1, full.get())
+                assertEquals(1, ranges.get())
+                assertEquals(1, peak.get())
+                return@runBlocking
+            }
             assertTrue(ranges.get() >= if (changed) 1 else 2)
             if (changed) assertTrue(full.get() >= 2) else assertTrue("peak=${peak.get()}", peak.get() in 2..4)
         } finally {
@@ -75,6 +84,7 @@ class ParallelMediaDownloadTest {
             File(context.filesDir, "media_tasks/$id").deleteRecursively()
         }
     }
+    @Test fun xResumesSeriallyWithoutExtraConnections(): Unit = run(false, xTransfer = true)
     @Test fun parallelDownloadExportsTheExactPlayableFile(): Unit = run(false)
     @Test fun entityChangeFallsBackToSerialAndNeverExportsMixedBytes(): Unit = run(true)
 }

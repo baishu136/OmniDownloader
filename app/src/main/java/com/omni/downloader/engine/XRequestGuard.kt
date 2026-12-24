@@ -9,7 +9,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 
 /** All local accounts, public fallbacks and media share one X budget. */
 internal object XNetwork {
-    val policy=RequestGuardPolicy("x","X",apiGap=2000,mediaGap=250,imageGap=1000,globalGap=250)
+    val policy=RequestGuardPolicy("x","X",apiGap=3000,mediaGap=250,imageGap=1000,globalGap=250)
     @Volatile private var guard:PixivRequestGuard?=null
     private class Admission(val url:String){val used=AtomicBoolean()}
     fun initialize(directory:File){if(guard==null)synchronized(this){if(guard==null)guard=PixivRequestGuard(directory,policy=policy)}}
@@ -35,13 +35,18 @@ internal object XNetwork {
             if(admission==null || admission.url!=chain.request().url.toString() || !admission.used.compareAndSet(false,true)) active.acquire(lane){chain.call().isCanceled()}
             val response=chain.proceed(chain.request())
             val login=response.code in 300..399 && response.header("Location").orEmpty().let{it.contains("/i/flow/login") || it.contains("/account/access")}
+            val remaining = response.header("x-rate-limit-remaining")?.trim()?.toLongOrNull()
+            val reset = response.header("x-rate-limit-reset")?.trim()
             if(response.code==429 || (lane=="api" && response.code in setOf(401,403)) || login ||
                 (response.code==503 && response.header("Retry-After")!=null)) {
-                active.block(if(login)401 else response.code,response.header("Retry-After"),resetAt=response.header("x-rate-limit-reset"))
+                active.block(if(login)401 else response.code,response.header("Retry-After"),
+                    resetAt=reset.takeIf { response.code == 429 || remaining == 0L })
                 response.close();active.acquire(lane)
             }
-            if(lane=="api" && response.isSuccessful && response.header("x-rate-limit-remaining")=="0")
-                active.block(429,response.header("Retry-After"),resetAt=response.header("x-rate-limit-reset"))
+            if (lane == "api" && response.isSuccessful && remaining != null) {
+                if (remaining == 0L) active.block(429, response.header("Retry-After"), resetAt = reset)
+                else reset?.toLongOrNull()?.let { active.paceApi(remaining, it) }
+            }
             response
         })
     private fun inspectBody(response:Response,lane:String,active:PixivRequestGuard):Response {
@@ -54,7 +59,8 @@ internal object XNetwork {
             val challenge=type.contains("html",true) && listOf("cf-chl-","challenge-platform","verify you are human","complete a security check").any{it in body.lowercase()}
             val status=when {88 in codes->429;codes.any{it in setOf(32,64,89,326)}->401;else->0}
             if(challenge || status!=0) {
-                active.block(status,response.header("Retry-After"),challenge, response.header("x-rate-limit-reset"))
+                active.block(status,response.header("Retry-After"),challenge,
+                    response.header("x-rate-limit-reset").takeIf { status == 429 || response.header("x-rate-limit-remaining")?.trim() == "0" })
                 response.close();active.acquire(lane)
             }
         }

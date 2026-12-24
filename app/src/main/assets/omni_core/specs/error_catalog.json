@@ -1,0 +1,179 @@
+{
+  "schema": "omni-error-catalog/v1",
+  "version": 1,
+  "nonFallbackCodes": [
+    "AUTH_REQUIRED",
+    "CHALLENGE_REQUIRED",
+    "ACCESS_DENIED",
+    "RATE_LIMITED",
+    "CONTENT_UNAVAILABLE",
+    "NO_MEDIA",
+    "NETWORK_ERROR",
+    "PROXY_ERROR",
+    "CANCELLED"
+  ],
+  "fallbackCodes": [
+    "EXTRACTOR_CHANGED",
+    "MEDIA_UNCONFIRMED",
+    "MEDIA_ID_MISMATCH",
+    "QUALITY_UNAVAILABLE",
+    "BROWSER_ASSIST_REQUIRED"
+  ],
+  "errors": {
+    "EXPORT_FAILED": {
+      "numericCode": 5001,
+      "fallbackEligible": false,
+      "userHintZh": "成品导出失败，可更换目录后重试导出",
+      "matchers": [
+        "open failed: enoent", "no such file or directory", "filenotfounderror", "enoent",
+        "winerror 2", "winerror 3", "winerror 5", "winerror 32", "winerror 112", "winerror 206",
+        "no space left on device", "enospc", "permission denied", "read-only file system",
+        "file name too long", "系统找不到指定", "拒绝访问", "磁盘空间不足", "文件名或扩展名太长"
+      ]
+    },
+    "PREVIEW_ONLY": {
+      "numericCode": 2003,
+      "fallbackEligible": false,
+      "userHintZh": "当前仅取得试看内容，请确认目标视频的访问权益",
+      "matchers": []
+    },
+    "MEDIA_ID_MISMATCH": {
+      "numericCode": 2004,
+      "fallbackEligible": true,
+      "userHintZh": "平台未返回目标作品，已拒绝下载其他内容",
+      "matchers": []
+    },
+    "MEDIA_UNCONFIRMED": {
+      "numericCode": 2004,
+      "fallbackEligible": true,
+      "userHintZh": "本次未取得媒体，请重试或验证会话",
+      "matchers": ["no video could be found", "there is no video in this post"]
+    },
+    "BROWSER_ASSIST_REQUIRED": {
+      "numericCode": 2002,
+      "fallbackEligible": true,
+      "userHintZh": "请在内置浏览器打开并播放目标内容后捕获媒体",
+      "matchers": []
+    },
+    "ACCESS_DENIED": {
+      "numericCode": 2003,
+      "fallbackEligible": false,
+      "userHintZh": "当前账号没有目标内容的可用访问权限",
+      "matchers": ["isn't available to everyone", "can't be seen by certain audiences", "not available to everyone"]
+    },
+    "ACCESS_UNCONFIRMED": {
+      "numericCode": 2003,
+      "fallbackEligible": false,
+      "userHintZh": "当前无法确认完整内容的访问证据",
+      "matchers": []
+    },
+    "AUTH_REQUIRED": {
+      "numericCode": 2002,
+      "fallbackEligible": false,
+      "userHintZh": "需要登录后才能继续，请导入对应平台的会话",
+      "matchers": ["login", "log in", "sign in", "authentication", "cookies are needed", "http error 401", "需要登录", "请登录"]
+    },
+    "TOKEN_MISSING": {
+      "numericCode": 2002,
+      "fallbackEligible": false,
+      "userHintZh": "缺少或过期的平台验证令牌（如 PO Token/访客令牌），请刷新后重试",
+      "matchers": ["po token", "po_token", "client-integrity", "client integrity", "guest token", "gvs token", "sabr"]
+    },
+    "COOKIE_INVALID": {
+      "numericCode": 5010,
+      "fallbackEligible": false,
+      "userHintZh": "会话文件无效或无法读取，请重新登录或导入 Cookie",
+      "matchers": ["invalid netscape format", "does not look like a netscape", "failed to load cookies", "cookieloaderror", "http.cookiejar.loaderror"]
+    },
+    "CHALLENGE_REQUIRED": {
+      "numericCode": 2002,
+      "fallbackEligible": false,
+      "userHintZh": "平台要求完成验证码或人机验证",
+      "matchers": ["not a bot", "captcha", "challenge", "precondition failed", "412 client error", "verify you are human", "人机验证", "验证码"]
+    },
+    "RATE_LIMITED": {
+      "numericCode": 2003,
+      "fallbackEligible": false,
+      "userHintZh": "请求过于频繁，请稍后再试",
+      "matchers": ["429", "rate limit", "too many requests", "请求过于频繁", "限流"]
+    },
+    "PROXY_ERROR": {
+      "numericCode": 1004,
+      "fallbackEligible": false,
+      "userHintZh": "代理握手失败，请核对代理协议、端口和认证配置",
+      "matchers": ["tunnel connection failed", "unable to connect to proxy", "proxyerror", "https proxy", "socks proxy", "socks5", "proxy authentication"]
+    },
+    "NETWORK_ERROR": {
+      "numericCode": 1003,
+      "fallbackEligible": false,
+      "userHintZh": "网络连接失败，请检查网络或代理",
+      "matchers": ["timeout", "timed out", "connection", "proxy", "unexpected_eof", "unexpected eof", "eof occurred", "server disconnected"]
+    },
+    "SOURCE_EXPIRED": {
+      "numericCode": 1003,
+      "fallbackEligible": false,
+      "userHintZh": "媒体地址已过期，正在尝试重新解析",
+      "matchers": ["token expired", "signature expired"]
+    },
+    "QUALITY_UNAVAILABLE": {
+      "numericCode": 2006,
+      "fallbackEligible": true,
+      "userHintZh": "所选清晰度当前不可用",
+      "matchers": ["requested format", "所选清晰度", "格式不可用"]
+    },
+    "NO_MEDIA": {
+      "numericCode": 2004,
+      "fallbackEligible": false,
+      "userHintZh": "该内容不是受支持的媒体资源",
+      "matchers": []
+    },
+    "CONTENT_UNAVAILABLE": {
+      "numericCode": 2004,
+      "fallbackEligible": false,
+      "userHintZh": "内容不可用、已删除或无权访问",
+      "matchers": ["deleted", "unavailable", "404", "private video"]
+    },
+    "DEPENDENCY_MISSING": {
+      "numericCode": 4003,
+      "fallbackEligible": false,
+      "userHintZh": "缺少 JS 运行时或解析依赖组件，请检查并更新引擎",
+      "matchers": ["no supported javascript runtime", "ejs is not installed", "yt-dlp-ejs", "javascript runtime", "module not found", "no module named", "ffmpeg not found"]
+    },
+    "ENGINE_UNAVAILABLE": {
+      "numericCode": 4003,
+      "fallbackEligible": false,
+      "userHintZh": "下载引擎组件缺失或不兼容",
+      "matchers": []
+    },
+    "POSTPROCESS_FAILED": {
+      "numericCode": 2006,
+      "fallbackEligible": false,
+      "userHintZh": "下载完成但合并或转码失败",
+      "matchers": []
+    },
+    "PLUGIN_ERROR": {
+      "numericCode": 3011,
+      "fallbackEligible": true,
+      "userHintZh": "插件执行异常，已安全跳过并尝试备用解析器",
+      "matchers": []
+    },
+    "CANCELLED": {
+      "numericCode": 2006,
+      "fallbackEligible": false,
+      "userHintZh": "任务已取消",
+      "matchers": []
+    },
+    "EXTRACTOR_CHANGED": {
+      "numericCode": 2006,
+      "fallbackEligible": true,
+      "userHintZh": "平台页面结构已变化，解析规则需要更新",
+      "matchers": []
+    },
+    "UNKNOWN": {
+      "numericCode": 5099,
+      "fallbackEligible": false,
+      "userHintZh": "未知错误",
+      "matchers": []
+    }
+  }
+}

@@ -18,7 +18,8 @@ import kotlinx.coroutines.launch
 
 @Composable
 internal fun GoogleAccountsCard(platform:String,onLegacy:()->Unit,
-    repository:GoogleAccountRepository=GoogleAccountRepository.getInstance(LocalContext.current)) {
+    repository:GoogleAccountRepository=GoogleAccountRepository.getInstance(LocalContext.current),
+    onImport: ((String) -> Unit)? = null) {
     val strings=LocalAppStrings.current
     val state by repository.state.collectAsStateWithLifecycle();val scope=rememberCoroutineScope()
     val supported=remember{GoogleBrowserProfile.supported()}
@@ -76,19 +77,32 @@ internal fun GoogleAccountsCard(platform:String,onLegacy:()->Unit,
             try{repository.add(label).onSuccess{showAdd=false}.onFailure(::failure)}finally{busy=false}
         }},modifier=Modifier.testTag("google_add_confirm")){Text(strings.googleAddAccount)}},
         dismissButton={TextButton(enabled=!busy,onClick={showAdd=false}){Text(strings.cancel)}})
+    var clearDownloads by remember(confirm) { mutableStateOf(false) }
     if(confirm.isNotEmpty())AlertDialog(onDismissRequest={if(!busy)confirm=emptySet()},title={Text(strings.googleLogoutTitle)},
-        text={Text(state.accounts.filter{it.id in confirm}.joinToString("\n"){it.label}+"\n\n"+strings.googleLogoutHint)},
-        confirmButton={TextButton(enabled=!busy,onClick={val ids=confirm;busy=true;scope.launch{
-            try{repository.logout(ids).onSuccess{selected=selected-ids;confirm=emptySet();notice=strings.googleCleanupFinished}.onFailure{confirm=emptySet();failure(it)}}finally{busy=false}
+        text={Column {
+            Text(state.accounts.filter{it.id in confirm}.joinToString("\n"){it.label}+"\n\n"+strings.googleLogoutHint)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Checkbox(checked = clearDownloads, enabled = !busy, onCheckedChange = { clearDownloads = it },
+                    modifier = Modifier.testTag("google_clear_downloads"))
+                Text(strings.alsoClearDownloads)
+            }
+        }},
+        confirmButton={TextButton(enabled=!busy,onClick={val ids=confirm;val clear=clearDownloads;busy=true;scope.launch{
+            try{repository.logout(ids, clearDownloads = clear).onSuccess{selected=selected-ids;confirm=emptySet();notice=strings.googleCleanupFinished}.onFailure{confirm=emptySet();failure(it)}}finally{busy=false}
         }},modifier=Modifier.testTag("google_logout_confirm")){Text(strings.googleLogoutSelected.format(confirm.size))}},
         dismissButton={TextButton(enabled=!busy,onClick={confirm=emptySet()}){Text(strings.cancel)}})
     val shown=openAccount?.let{opened->state.accounts.firstOrNull{it.id==opened.id && it.epoch==opened.epoch && it.pendingEpoch==null && !it.signedOut}}
     if(shown!=null) {
         val profile=remember(shown.id,shown.epoch){runCatching{repository.browser(shown)}}
-        profile.onSuccess{browser->PlatformLoginSheet(platform=platform,onDismissRequest={openAccount=null},onCookieCaptured={header->
-            openAccount=null;busy=true;scope.launch{try{repository.saveCredential(shown.id,shown.epoch,platform,header)
-                .onSuccess{notice=strings.googleSaved}.onFailure(::failure)}finally{busy=false}}
-        },initialUrl="https://accounts.google.com/",googleProfile=browser,googleLabel=shown.label)}
+        profile.onSuccess { browser ->
+            PlatformLoginSheet(platform = platform, onDismissRequest = { openAccount = null },
+                onCookieCaptured = { header ->
+                    repository.saveCredential(shown.id, shown.epoch, platform, header).getOrThrow()
+                    notice = strings.googleSaved
+                },
+                onImport = onImport?.let { request -> { request(platform) } },
+                googleProfile = browser, googleLabel = shown.label)
+        }
         profile.exceptionOrNull()?.let{problem->LaunchedEffect(problem){openAccount=null;failure(problem)}}
     }
     if(error!=null)AlertDialog(onDismissRequest={error=null},text={Text(error.orEmpty())},confirmButton={TextButton(onClick={error=null}){Text(strings.sessionLoginDone)}})

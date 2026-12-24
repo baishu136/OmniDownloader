@@ -1,0 +1,56 @@
+{
+  "schema": "omni-core-manifest/v1",
+  "specVersion": 1,
+  "pluginSchemaVersion": 1,
+  "serviceName": "OmniUnifiedCore",
+  "editableSpecs": [
+    {
+      "id": "platforms",
+      "file": "platforms.json",
+      "title": "平台目录与路由规范",
+      "description": "统一维护三端支持平台顺序、域名/短链清单、认证 Cookie 标识与图文/主页匹配规则。"
+    },
+    {
+      "id": "error_catalog",
+      "file": "error_catalog.json",
+      "title": "统一错误码与回退边界",
+      "description": "定义跨端字符串错误码、四位数字错误码（1xxx-5xxx）与解析器可回退/不可回退边界。"
+    },
+    {
+      "id": "policies",
+      "file": "policies.json",
+      "title": "路由熔断与核心策略",
+      "description": "定义解析器熔断窗口、结果缓存时长、批量与图集上限、插件执行超时与请求保护默认参数。"
+    }
+  ],
+  "supportedPluginKinds": [
+    "declarative",
+    "js",
+    "webview_capture",
+    "ytdlp",
+    "python"
+  ],
+  "platformCapabilities": {
+    "windows": {
+      "runtime": "python+fastapi",
+      "pluginKinds": ["declarative", "js", "webview_capture", "ytdlp", "python"],
+      "jsEngines": ["deno", "node", "quickjs"],
+      "supportsSubprocess": true,
+      "supportsHotReload": true
+    },
+    "android": {
+      "runtime": "kotlin+youtubedl-android",
+      "pluginKinds": ["declarative", "js", "webview_capture", "ytdlp", "python"],
+      "jsEngines": ["quickjs"],
+      "supportsSubprocess": true,
+      "supportsHotReload": true
+    },
+    "ios": {
+      "runtime": "swift+javascriptcore+ffmpegkit",
+      "pluginKinds": ["declarative", "js", "webview_capture"],
+      "jsEngines": ["javascriptcore"],
+      "supportsSubprocess": false,
+      "supportsHotReload": true
+    }
+  }
+}

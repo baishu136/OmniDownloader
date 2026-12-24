@@ -172,12 +172,37 @@ def _native_first_sites(site: str) -> bool:
     return site in DOMESTIC_SITES
 
 
+def _builtin_enabled(name: str) -> bool:
+    try:
+        from core.core_service import get_core_service
+
+        return get_core_service().plugins.is_resolver_enabled(name)
+    except Exception:
+        return True
+
+
+def _builtin_priority(name: str, default: int = 100) -> int:
+    try:
+        from core.core_service import get_core_service
+
+        return get_core_service().plugins.resolver_priority(name, default)
+    except Exception:
+        return default
+
+
 def resolve_order(site: str, url: str, mode: str, resolvers: Optional[list[Resolver]] = None) -> list[Resolver]:
-    """按 primary_parser 计算本次应尝试的解析器顺序（已合并熔断状态）。"""
+    """按 primary_parser 与统一核心插件/解析器配置计算本次应尝试的解析器顺序（已合并熔断状态）。"""
     mode = normalize_mode(mode)
+    using_default = resolvers is None
     pool = resolvers if resolvers is not None else build_resolvers()
+    if using_default:
+        enabled_pool = [r for r in pool if _builtin_enabled(r.name)]
+        if enabled_pool:
+            pool = enabled_pool
     native = [r for r in pool if r.native and r.supports(url, site)]
     fallback = [r for r in pool if not r.native]
+    if using_default:
+        native.sort(key=lambda r: -_builtin_priority(r.name, 100))
 
     if mode == "native":
         primary, secondary = native, fallback
@@ -218,8 +243,46 @@ async def route(
     resolvers: Optional[list[Resolver]] = None,
     on_attempt: Optional[Callable[[str, str, float, Optional[BaseException]], None]] = None,
 ) -> tuple[object, str]:
-    """依次尝试解析器；不可回退错误立即抛出，可回退错误才继续降级。"""
+    """依次尝试启用的插件与内置解析器；不可回退错误立即抛出，可回退错误才继续降级。"""
     mode = normalize_mode(mode)
+
+    # 仅在默认解析链路中接入统一核心插件（单测显式传入自定义 resolvers 时保持纯行为）
+    if resolvers is None:
+        try:
+            import asyncio
+            from core.config import config
+            from core.core_service import get_core_service
+            from engine.plugin_adapter import plugin_video_to_metadata, scoped_cookie_header
+
+            core_svc = get_core_service()
+            # 1. beforeAnalyze 钩子（允许插件改写或标准化 URL）
+            pre_res, _, _ = await asyncio.to_thread(
+                core_svc.run_plugins_for,
+                url=url,
+                platform=site,
+                capability="beforeAnalyze",
+                proxy=config.proxy_url,
+                cookie_header_fn=scoped_cookie_header,
+            )
+            if isinstance(pre_res, dict) and str(pre_res.get("url") or "").startswith(("http://", "https://")):
+                url = str(pre_res["url"]).strip()
+
+            # 2. extractVideo 插件（高优先级用户/第三方声明式、JS、Python 插件）
+            plugin_res, plugin_id, _ = await asyncio.to_thread(
+                core_svc.run_plugins_for,
+                url=url,
+                platform=site,
+                capability="extractVideo",
+                proxy=config.proxy_url,
+                cookie_header_fn=scoped_cookie_header,
+            )
+            if isinstance(plugin_res, dict) and plugin_id:
+                meta = plugin_video_to_metadata(plugin_res, url, site)
+                return _apply_meta_url(meta, url), f"plugin:{plugin_id}"
+        except Exception:
+            # 插件异常严格隔离，绝不破坏内置解析链路
+            pass
+
     ordered = resolve_order(site, url, mode, resolvers)
     attempts: list[tuple[str, str, str]] = []
     last_error: Optional[BaseException] = None

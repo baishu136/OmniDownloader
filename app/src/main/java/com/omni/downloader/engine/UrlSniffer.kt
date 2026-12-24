@@ -34,7 +34,7 @@ object UrlSniffer {
      * 从杂乱的文本（例如系统剪贴板、第三方 App 分享文本）中提取出有效的首个 URL
      */
     fun extractUrl(rawText: String): String? {
-        val matcher = URL_REGEX.matcher(rawText)
+        val matcher = URL_REGEX.matcher(LinkNormalizer.unescapeShareScheme(rawText))
         if (matcher.find()) {
             var url = matcher.group(0)?.trim() ?: return null
             // 清理末尾常见的标点或中文符号
@@ -58,6 +58,24 @@ object UrlSniffer {
     /**
      * 规范化与清洗 URL（针对多平台短链跟随重定向、去除追踪参数等）
      */
+    internal fun bilibiliRedirectTarget(result: LinkNormalizer.RedirectResult): String {
+        val target = when (result) {
+            is LinkNormalizer.RedirectResult.Content -> result.url
+            is LinkNormalizer.RedirectResult.LoginRequired -> result.contentUrl
+                ?: error("[AUTH_REQUIRED] B站分享链接需要登录")
+            is LinkNormalizer.RedirectResult.ChallengeRequired -> result.contentUrl
+                ?: error("[CHALLENGE_REQUIRED] B站分享链接需要验证")
+            is LinkNormalizer.RedirectResult.Unavailable -> when (result.statusCode) {
+                404, 410 -> error("[CONTENT_UNAVAILABLE] B站分享链接已失效")
+                429 -> error("[RATE_LIMITED] B站请求过于频繁，请稍后重试")
+                else -> error("[NETWORK_ERROR] B站短链展开失败，请检查网络后重试")
+            }
+        }
+        val normalized = LinkNormalizer.normalize(target)
+        check(!normalized.isShortLink) { "[MEDIA_UNCONFIRMED] 未能展开 B站分享链接，请粘贴完整地址" }
+        return normalized.contentUrl
+    }
+
     suspend fun sanitizeAndResolveUrl(rawUrl: String): String = withContext(Dispatchers.IO) {
         val normalized = LinkNormalizer.normalize(rawUrl)
         if (!LinkNormalizer.isShortLink(normalized.contentUrl)) {
@@ -65,6 +83,9 @@ object UrlSniffer {
         }
 
         val result = resolveContent(rawUrl)
+        if (normalized.platform == LinkNormalizer.PLATFORM_BILIBILI) {
+            return@withContext bilibiliRedirectTarget(result)
+        }
         if (LinkNormalizer.isWeiboShortLink(normalized.contentUrl)) {
             val target = (result as? LinkNormalizer.RedirectResult.Content)?.url
             val link = target?.let(LinkNormalizer::normalize)

@@ -79,4 +79,68 @@ final class MobileParityTests:XCTestCase {
         XCTAssertEqual(covered[0].saveCover,false)
         XCTAssertEqual(DownloadManager.includingCovers(covered).count,2)
     }
+    func testIOSOneZeroAccentAndDuplicatePolicy()throws {
+        XCTAssertEqual(AccentPalette.normalize(nil),"system")
+        XCTAssertEqual(AccentPalette.normalize("ff00aabb"),"#00AABB")
+        XCTAssertEqual(AccentPalette.normalize("bad-hex"),"system")
+        XCTAssertTrue(AccentPalette.isValidHexInput("#3B5BDB"))
+        XCTAssertFalse(AccentPalette.isValidHexInput("#12345"))
+        XCTAssertEqual(DuplicateFilePolicy.fromKey("skip"),.skip)
+        XCTAssertEqual(DuplicateFilePolicy.fromKey("OVERWRITE"),.overwrite)
+        XCTAssertEqual(DuplicateFilePolicy.fromKey(nil),.rename)
+
+        let dir=FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString,isDirectory:true)
+        try FileManager.default.createDirectory(at:dir,withIntermediateDirectories:true)
+        defer{try? FileManager.default.removeItem(at:dir)}
+        let first=DuplicateFilePolicy.uniqueURL(in:dir,baseName:"clip",ext:"mp4")
+        XCTAssertEqual(first.lastPathComponent,"clip.mp4")
+        try Data("x".utf8).write(to:first)
+        let second=DuplicateFilePolicy.uniqueURL(in:dir,baseName:"clip",ext:"mp4")
+        XCTAssertEqual(second.lastPathComponent,"clip_1.mp4")
+    }
+    func testIOSOneZeroDownloadRuleEngineAndRetention()throws {
+        let json=#"{"id":"bili_hevc","name":"B站HEVC","enabled":true,"priority":200,"match":{"platforms":["哔哩哔哩"],"domains":["bilibili.com"]},"download":{"mode":"VIDEO_WITH_AUDIO","saveCover":true},"quality":{"strategy":"max_height","resolution":1080,"codec":"HEVC","container":"mkv"},"files":{"duplicatePolicy":"skip"},"execution":{"action":"confirm"}}"#
+        let parsed=try DownloadRuleEngine.parseImportedJSON(json)
+        XCTAssertEqual(parsed.count,1)
+        XCTAssertEqual(parsed[0].quality.codec,"hev1")
+        XCTAssertEqual(parsed[0].quality.container,"mkv")
+
+        var disabled=parsed[0];disabled.enabled=false
+        let f1080avc=FormatOption(formatId:"avc",resolutionLabel:"1080p",width:1920,height:1080,vcodec:"avc1.640028")
+        let f1080hevc=FormatOption(formatId:"hevc",resolutionLabel:"1080p",width:1920,height:1080,vcodec:"hev1.1.6.L120")
+        let f4k=FormatOption(formatId:"4k",resolutionLabel:"4K",width:3840,height:2160,vcodec:"hev1",dynamicRange:"HDR")
+        let meta=VideoMetadata(url:"https://www.bilibili.com/video/BV1xx411c7mD",title:"demo",siteName:"哔哩哔哩",availableVideoFormats:[f4k,f1080avc,f1080hevc])
+
+        XCTAssertNil(DownloadRuleEngine.plan(for:meta,rules:[disabled],rulesEnabled:true,activeRuleId:"auto"))
+        let plan=try XCTUnwrap(DownloadRuleEngine.plan(for:meta,rules:parsed,rulesEnabled:true,activeRuleId:"auto"))
+        XCTAssertEqual(plan.selectedFormat?.formatId,"hevc")
+        XCTAssertEqual(plan.container,.mkv)
+        XCTAssertEqual(plan.duplicatePolicy,.skip)
+        XCTAssertTrue(plan.saveCover)
+        XCTAssertTrue(DownloadRuleEngine.summaryTags(parsed[0]).contains("HEVC"))
+
+        // 保留策略与提前过期计算
+        let nowMs:Int64=1_750_000_000_000
+        let expiringMeta=VideoMetadata(url:meta.url,title:"exp",siteName:"哔哩哔哩",availableVideoFormats:[FormatOption(formatId:"1",resolutionLabel:"1080p",sourceUrl:"https://example.com/v.mp4?expires=1750000100")])
+        let entry=ParsedResultRetention.makeVideoEntry(expiringMeta,inputURL:"分享 \(meta.url)",scope:"s1",nowMs:nowMs)
+        XCTAssertTrue(entry.isValid(for:meta.url,scope:"s1",nowMs:nowMs+50_000))
+        XCTAssertFalse(entry.isValid(for:meta.url,scope:"s1",nowMs:nowMs+75_000))
+        XCTAssertFalse(entry.isValid(for:"https://example.com/other",scope:"s1",nowMs:nowMs))
+    }
+    func testIOSOneZeroPreviewPolicyBadgesAndPlatformOrder() {
+        XCTAssertEqual(ImagePreviewPolicy.thumbnailURL(for:"https://pbs.twimg.com/media/ABC.jpg?format=jpg&name=orig"),"https://pbs.twimg.com/media/ABC.jpg?format=jpg&name=small")
+        XCTAssertEqual(ImagePreviewPolicy.thumbnailURL(for:"https://wx1.sinaimg.cn/large/abc.jpg"),"https://wx1.sinaimg.cn/mw690/abc.jpg")
+        XCTAssertEqual(ImagePreviewPolicy.thumbnailURL(for:"https://i.pinimg.com/originals/aa/bb.jpg"),"https://i.pinimg.com/564x/aa/bb.jpg")
+        XCTAssertEqual(ImagePreviewPolicy.thumbnailURL(for:"https://i0.hdslb.com/bfs/abc.png"),"https://i0.hdslb.com/bfs/abc.png@640w_640h_0e.webp")
+
+        let hdr4k=FormatOption(formatId:"120-hdr",resolutionLabel:"4K HDR",width:3840,height:2160,fps:120,vcodec:"av01.0.12M.10",dynamicRange:"HDR10+")
+        let badges=FormatSpecBadges.premiumBadges(for:hdr4k)
+        XCTAssertTrue(badges.contains("4K"))
+        XCTAssertTrue(badges.contains("HDR10+"))
+        XCTAssertTrue(badges.contains("120FPS"))
+        XCTAssertEqual(FormatSpecBadges.audioPremiumBadges(for:.flac),["Hi-Res"])
+        XCTAssertEqual(OmniPlatform.all.count,22)
+        XCTAssertEqual(Array(OmniPlatform.all.prefix(5)),["YouTube","TikTok","Instagram","X (Twitter)","Facebook"])
+        XCTAssertEqual(OmniPlatform.all.last,"小黑盒")
+    }
 }

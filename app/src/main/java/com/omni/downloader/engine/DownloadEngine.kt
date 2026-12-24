@@ -196,8 +196,18 @@ object DownloadEngine {
             resolutionDeadlineNanos?.let { DouyinResolutionBudget(it) } ?: DouyinResolutionBudget() else null
         val processId = requestId ?: java.util.UUID.randomUUID().toString()
         var nativeFailure: String? = null
-        val cleanUrl = UrlSniffer.sanitizeAndResolveUrl(rawUrl)
-        val site = UrlSniffer.identifySite(cleanUrl)
+        var cleanUrl = UrlSniffer.sanitizeAndResolveUrl(rawUrl)
+        var site = UrlSniffer.identifySite(cleanUrl)
+
+        // 0. 统一核心插件钩子（beforeAnalyze + 声明式/QuickJS 跨端插件；异常严格隔离不破坏内置解析）
+        val omniCore = runCatching { com.omni.downloader.core.OmniCoreService.getInstance(context) }.getOrNull()
+        if (omniCore != null) {
+            cleanUrl = omniCore.applyBeforeAnalyze(context, cleanUrl, site, proxyUrl)
+            site = UrlSniffer.identifySite(cleanUrl)
+            omniCore.tryPluginVideo(context, cleanUrl, site, proxyUrl)?.let { pluginMeta ->
+                return@withContext Result.success(pluginMeta)
+            }
+        }
         if (UrlSniffer.isGifUrl(cleanUrl)) {
             val name = cleanUrl.substringBefore('?').substringBefore('#').substringAfterLast('/').dropLast(4)
             val source = FormatOption(formatId = "source-gif", resolutionLabel = "GIF", ext = "gif",
@@ -628,13 +638,14 @@ object DownloadEngine {
                 stagingDir = stagingDir,
                 publicDir = publicDir,
                 onProgressUpdate = directProgress,
-                requestHeaders = task.directMediaHeaders.filterKeys { !it.equals("Cookie", true) && !it.equals("Authorization", true) },
-                allowSlowRecovery = site == LinkNormalizer.PLATFORM_X && task.mediaId.isNotBlank()
+                requestHeaders = task.directMediaHeaders.filterKeys { !it.equals("Cookie", true) && !it.equals("Authorization", true) }
             )
 
 
-            if (directResult.isFailure && site == "X (Twitter)" && task.mediaId.isNotBlank() &&
-                (TransferPolicy.isSlow(directResult.exceptionOrNull()) || directResult.exceptionOrNull()?.message?.let { it.contains("403") || it.contains("410") || it.contains("过期") } == true)) {
+            // Refresh a stale CDN URL once. A slow but healthy transfer needs no extra API call.
+            if (directResult.isFailure && site == LinkNormalizer.PLATFORM_X && task.mediaId.isNotBlank() &&
+                generateSequence(directResult.exceptionOrNull()) { it.cause }.filterIsInstance<MediaHttpException>()
+                    .any { it.status == 403 || it.status == 410 }) {
                 val refresh = fetchVideoMetadata(context, task.url, proxyUrl, refreshSources = true)
                 val refreshed = refresh.getOrNull()
                 kotlinx.coroutines.currentCoroutineContext().ensureActive()
@@ -643,15 +654,13 @@ object DownloadEngine {
                     (task.selectedWidth <= 0 || it.width >= task.selectedWidth) && (task.selectedHeight <= 0 || it.height >= task.selectedHeight) }
                 if (source != null && source.sourceUrl.isNotBlank()) {
                     directResult = downloadDirectMediaStream(context, task, source.sourceUrl, proxyUrl, stagingDir, publicDir, directProgress, source.sourceHeaders)
-                } else if (TransferPolicy.isSlow(directResult.exceptionOrNull()) &&
-                    TransferPolicy.canContinueOriginal(refresh.exceptionOrNull()) && (refreshed == null || media != null)) {
-                    directResult = downloadDirectMediaStream(context, task, targetStreamUrl, proxyUrl, stagingDir, publicDir,
-                        directProgress, task.directMediaHeaders, useParallel = false)
+                } else if (refresh.isFailure) {
+                    directResult = Result.failure(requireNotNull(refresh.exceptionOrNull()))
                 }
             }
 
             // 如果首次下载失败且存在备用地址（如 selectedResolution 与 task.url 不一致），尝试备用地址
-            if (directResult.isFailure && task.directMediaUrl.isBlank()) {
+            if (directResult.isFailure && task.directMediaUrl.isBlank() && site != LinkNormalizer.PLATFORM_X) {
                 val fallbackUrl = when {
                     task.selectedResolution.startsWith("http") && task.url.isNotBlank() && task.url != task.selectedResolution -> task.url
                     !task.selectedResolution.startsWith("http") && cleanUrl.isNotBlank() && cleanUrl != targetStreamUrl -> cleanUrl
@@ -1056,7 +1065,7 @@ object DownloadEngine {
                 addOption("--no-mtime")
                 addOption("--retries", if(protectedX) "1" else "3")
                 addOption("--fragment-retries", if(protectedX) "1" else "3")
-                addOption("--concurrent-fragments", TransferPolicy.FRAGMENTS.toString())
+                addOption("--concurrent-fragments", if (protectedX) "1" else TransferPolicy.FRAGMENTS.toString())
                 addOption("--downloader", "native")
                 addOption("--abort-on-unavailable-fragments")
                 addOption("--paths", "temp:${stagingDir.absolutePath}")
@@ -1248,12 +1257,14 @@ object DownloadEngine {
             }
         }
 
-        val client = XNetwork.configure(clientBuilder).build()
+        val protectedX = UrlSniffer.identifySite(task.url) == LinkNormalizer.PLATFORM_X ||
+            XNetwork.kind(runCatching { java.net.URI(targetUrl).host.orEmpty() }.getOrDefault("")) != null
+        val client = XNetwork.configure(clientBuilder.retryOnConnectionFailure(!protectedX)).build()
         var retryCount = 0
-        val maxRetries = 3
+        val maxRetries = if (protectedX) 1 else 3
         var lastException: Exception? = null
         val slowWatch = if (allowSlowRecovery) SlowTransferWatch(SystemClock.elapsedRealtime()) else null
-        var parallelAllowed = useParallel
+        var parallelAllowed = useParallel && !protectedX
 
         while (retryCount <= maxRetries) {
             var openResponse: okhttp3.Response? = null

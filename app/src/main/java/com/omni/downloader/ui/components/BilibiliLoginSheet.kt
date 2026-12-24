@@ -3,7 +3,6 @@ package com.omni.downloader.ui.components
 import android.annotation.SuppressLint
 import android.graphics.Bitmap
 import android.view.ViewGroup
-import android.webkit.CookieManager
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
@@ -43,22 +42,19 @@ fun BilibiliLoginSheet(
     var captured by remember { mutableStateOf(false) }
     var identity by remember { mutableStateOf<WebViewDesktopMode?>(null) }
 
-    // 定时轮询 Cookie，确保用户登录一旦完成立即截获并退出
-    LaunchedEffect(captured) {
-        if (captured) return@LaunchedEffect
-        while (isActive && !captured) {
-            val cm = CookieManager.getInstance()
-            val c1 = cm.getCookie("https://www.bilibili.com") ?: ""
-            val c2 = cm.getCookie("https://bilibili.com") ?: ""
-            val c3 = cm.getCookie("https://passport.bilibili.com") ?: ""
-            val combined = listOf(c1, c2, c3).firstOrNull { it.contains("SESSDATA=") } ?: ""
-            if (combined.isNotEmpty()) {
-                captured = true
-                onCookieCaptured(combined)
-                return@LaunchedEffect
-            }
-            delay(1000)
-        }
+    val storage = remember { PlatformLoginStorage("哔哩哔哩") }
+    DisposableEffect(storage) { onDispose { storage.close() } }
+    fun capture() {
+        if (captured || !storage.ready) return
+        val config = loginConfigFor("哔哩哔哩")
+        val header = listOf(config.cookieUrl, "https://bilibili.com/", "https://passport.bilibili.com/")
+            .asSequence().map { storage.cookies.getCookie(it).orEmpty() }
+            .firstOrNull { canCaptureLoginCookie(config, it, manual = false) } ?: return
+        captured = true
+        onCookieCaptured(header)
+    }
+    LaunchedEffect(storage) {
+        while (isActive && !captured) { capture(); delay(1000) }
     }
 
     Dialog(
@@ -131,6 +127,7 @@ fun BilibiliLoginSheet(
                 AndroidView(
                     factory = { context ->
                         WebView(context).apply {
+                            storage.bind(this)
                             layoutParams = ViewGroup.LayoutParams(
                                 ViewGroup.LayoutParams.MATCH_PARENT,
                                 ViewGroup.LayoutParams.MATCH_PARENT
@@ -147,7 +144,7 @@ fun BilibiliLoginSheet(
                             val mode = WebViewDesktopMode(this).also { it.apply(true) }
                             identity = mode
                             val currentWebView = this
-                            CookieManager.getInstance().apply {
+                            storage.cookies.apply {
                                 setAcceptCookie(true)
                                 setAcceptThirdPartyCookies(currentWebView, true)
                             }
@@ -163,17 +160,7 @@ fun BilibiliLoginSheet(
                                     mode.onPageFinished()
                                     super.onPageFinished(view, url)
                                     isLoading = false
-                                    if (!captured) {
-                                        val cm = CookieManager.getInstance()
-                                        val c1 = cm.getCookie("https://www.bilibili.com") ?: ""
-                                        val c2 = cm.getCookie("https://bilibili.com") ?: ""
-                                        val c3 = cm.getCookie("https://passport.bilibili.com") ?: ""
-                                        val combined = listOf(c1, c2, c3).firstOrNull { it.contains("SESSDATA=") } ?: ""
-                                        if (combined.isNotEmpty()) {
-                                            captured = true
-                                            onCookieCaptured(combined)
-                                        }
-                                    }
+                                    capture()
                                 }
 
                                 override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
@@ -193,8 +180,7 @@ fun BilibiliLoginSheet(
                                 }
                             }
 
-                            com.omni.downloader.data.repository.SessionRepository.getInstance(context)
-                                .restoreBrowserCookies("哔哩哔哩") { loadUrl("https://passport.bilibili.com/login") }
+                            storage.prepare { loadUrl("https://passport.bilibili.com/login") }
                         }
                     },
                     onRelease = { identity?.close(); identity = null; it.stopLoading(); it.destroy() },

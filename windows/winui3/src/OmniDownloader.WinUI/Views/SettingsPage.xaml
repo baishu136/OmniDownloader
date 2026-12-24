@@ -1699,6 +1699,102 @@
                                 </settings:SettingsRow>
                             </settings:SettingsGroup>
 
+                            <settings:SettingsGroup x:Name="GroupUnifiedCorePlugins"
+                                                    Title="统一核心服务与插件"
+                                                    Description="{x:Bind Vm.UnifiedCoreSummaryText, Mode=OneWay}">
+                                <settings:SettingsGroup.HeaderContent>
+                                    <StackPanel Orientation="Horizontal" Spacing="6">
+                                        <Border CornerRadius="4" Padding="7,3" VerticalAlignment="Center" Background="{ThemeResource OmniTagSurfaceBrush}">
+                                            <TextBlock Text="{x:Bind Vm.UnifiedCoreBadge, Mode=OneWay}" FontSize="11.5" />
+                                        </Border>
+                                        <Button Click="CreateCorePlugin_Click" Style="{StaticResource OmniPrimaryButtonStyle}" Padding="10,4" FontSize="12" Content="新建/导入插件" />
+                                        <Button Click="EditCoreSpecs_Click" Padding="10,4" FontSize="12" Content="编辑核心规范" />
+                                        <Button Command="{x:Bind Vm.ReloadCorePluginsCommand}" Padding="10,4" FontSize="12" Content="热重载" />
+                                    </StackPanel>
+                                </settings:SettingsGroup.HeaderContent>
+
+                                <StackPanel Padding="16,12" Spacing="10">
+                                    <ItemsRepeater ItemsSource="{x:Bind Vm.CorePlugins, Mode=OneWay}">
+                                        <ItemsRepeater.Layout>
+                                            <StackLayout Spacing="8" />
+                                        </ItemsRepeater.Layout>
+                                        <ItemsRepeater.ItemTemplate>
+                                            <DataTemplate x:DataType="models:CorePluginItemDto">
+                                                <Border Padding="12,10"
+                                                        CornerRadius="6"
+                                                        Background="{ThemeResource OmniCardInnerSurfaceBrush}"
+                                                        BorderBrush="{ThemeResource OmniCardInnerBorderBrush}"
+                                                        BorderThickness="1">
+                                                    <Grid ColumnSpacing="10">
+                                                        <Grid.ColumnDefinitions>
+                                                            <ColumnDefinition Width="*" />
+                                                            <ColumnDefinition Width="Auto" />
+                                                        </Grid.ColumnDefinitions>
+                                                        <StackPanel Grid.Column="0" Spacing="3" VerticalAlignment="Center">
+                                                            <StackPanel Orientation="Horizontal" Spacing="6">
+                                                                <TextBlock Text="{x:Bind Name, Mode=OneWay}" FontSize="13.5" FontWeight="Medium" />
+                                                                <Border CornerRadius="4" Padding="6,1" Background="{ThemeResource OmniTagSurfaceBrush}">
+                                                                    <TextBlock Text="{x:Bind KindBadge, Mode=OneWay}" FontSize="11" />
+                                                                </Border>
+                                                                <TextBlock Text="{x:Bind Version, Mode=OneWay}" FontSize="11" VerticalAlignment="Center" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                                            </StackPanel>
+                                                            <TextBlock Text="{x:Bind Description, Mode=OneWay}" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" />
+                                                            <TextBlock Text="{x:Bind MetaLine, Mode=OneWay}" FontSize="11" Foreground="{ThemeResource TextFillColorTertiaryBrush}" />
+                                                        </StackPanel>
+                                                        <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                                                            <ToggleSwitch Tag="{x:Bind Id, Mode=OneWay}"
+                                                                          IsOn="{x:Bind Enabled, Mode=OneWay}"
+                                                                          MinWidth="0"
+                                                                          OnContent=""
+                                                                          OffContent=""
+                                                                          Toggled="CorePluginToggle_Toggled" />
+                                                            <Button Tag="{x:Bind Id, Mode=OneWay}" Click="EditCorePluginBtn_Click" Padding="8,5" FontSize="12" Content="编辑" />
+                                                            <Button Tag="{x:Bind Id, Mode=OneWay}" Click="TestCorePluginBtn_Click" Padding="8,5" FontSize="12" Content="测试" />
+                                                            <Button Tag="{x:Bind Id, Mode=OneWay}" Click="ExportCorePluginBtn_Click" Padding="8,5" FontSize="12" Content="复制JSON" />
+                                                            <Button Tag="{x:Bind Id, Mode=OneWay}" Click="DeleteCorePluginBtn_Click" Style="{StaticResource OmniDangerButtonStyle}" Padding="8,5" FontSize="12" Content="{x:Bind DeleteLabel, Mode=OneWay}" />
+                                                        </StackPanel>
+                                                    </Grid>
+                                                </Border>
+                                            </DataTemplate>
+                                        </ItemsRepeater.ItemTemplate>
+                                    </ItemsRepeater>
+
+                                    <TextBlock Text="内置解析器路由开关（保留全部原生与 yt-dlp 解析能力）" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" Margin="0,4,0,0" />
+                                    <ItemsRepeater ItemsSource="{x:Bind Vm.BuiltinResolvers, Mode=OneWay}">
+                                        <ItemsRepeater.Layout>
+                                            <StackLayout Spacing="6" />
+                                        </ItemsRepeater.Layout>
+                                        <ItemsRepeater.ItemTemplate>
+                                            <DataTemplate x:DataType="models:BuiltinResolverItemDto">
+                                                <Border Padding="10,8"
+                                                        CornerRadius="6"
+                                                        Background="{ThemeResource OmniCardInnerSurfaceBrush}"
+                                                        BorderBrush="{ThemeResource OmniCardInnerBorderBrush}"
+                                                        BorderThickness="1">
+                                                    <Grid ColumnSpacing="10">
+                                                        <Grid.ColumnDefinitions>
+                                                            <ColumnDefinition Width="*" />
+                                                            <ColumnDefinition Width="Auto" />
+                                                        </Grid.ColumnDefinitions>
+                                                        <StackPanel Grid.Column="0" Spacing="2">
+                                                            <TextBlock Text="{x:Bind Name, Mode=OneWay}" FontSize="13" FontWeight="Medium" />
+                                                            <TextBlock Text="{x:Bind Description, Mode=OneWay}" FontSize="11.5" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" />
+                                                        </StackPanel>
+                                                        <ToggleSwitch Grid.Column="1"
+                                                                      Tag="{x:Bind Id, Mode=OneWay}"
+                                                                      IsOn="{x:Bind Enabled, Mode=OneWay}"
+                                                                      MinWidth="0"
+                                                                      OnContent=""
+                                                                      OffContent=""
+                                                                      Toggled="BuiltinResolverToggle_Toggled" />
+                                                    </Grid>
+                                                </Border>
+                                            </DataTemplate>
+                                        </ItemsRepeater.ItemTemplate>
+                                    </ItemsRepeater>
+                                </StackPanel>
+                            </settings:SettingsGroup>
+
                             <settings:SettingsGroup x:Name="GroupManagedComponents"
                                                     loc:Localized.Title="核心引擎组件"
                                                     loc:Localized.Description="{x:Bind Vm.ComponentSummaryText, Mode=OneWay}">

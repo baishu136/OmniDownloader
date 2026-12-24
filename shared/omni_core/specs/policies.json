@@ -1,0 +1,49 @@
+{
+  "schema": "omni-policies/v1",
+  "version": 1,
+  "router": {
+    "primaryModes": ["smart", "native", "ytdlp"],
+    "defaultMode": "smart",
+    "breakerWindowSec": 600,
+    "breakerThreshold": 3,
+    "breakerOpenSec": 900,
+    "pluginDefaultPriority": 200,
+    "builtinDefaultPriority": 100,
+    "fallbackDefaultPriority": 50
+  },
+  "retention": {
+    "defaultTtlSeconds": 900,
+    "signatureLeadBufferSeconds": 30
+  },
+  "limits": {
+    "maxImagesPerPost": 200,
+    "maxImageBytes": 104857600,
+    "maxTaskImageTotalBytes": 1073741824,
+    "maxBatchLinks": 100,
+    "maxBatchTasks": 500,
+    "maxPluginTimeoutMs": 15000,
+    "maxPluginScriptBytes": 524288,
+    "maxSpecBytes": 1048576
+  },
+  "requestGuards": {
+    "x": {
+      "apiMinIntervalSec": 3.0,
+      "maxPaceSec": 12.0,
+      "cooldownOnRateLimitSec": 300
+    },
+    "pixiv": {
+      "apiMinIntervalSec": 1.2,
+      "imageMinIntervalSec": 0.4,
+      "cooldownOnRateLimitSec": 180
+    }
+  },
+  "pluginSecurity": {
+    "allowDeclarative": true,
+    "allowJs": true,
+    "allowWebviewCapture": true,
+    "allowYtdlpPlugins": true,
+    "allowPythonPlugins": true,
+    "injectCookiesOnlyForMatchedPlatform": true,
+    "sanitizeLogs": true
+  }
+}

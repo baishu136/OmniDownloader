@@ -225,8 +225,10 @@ public sealed partial class SettingsViewModel : ObservableObject
         var now = Environment.TickCount64;
         if (_loadingDiagnostics || (_lastDiagnostics is not null && now - _lastDiagnosticsLoadTickMs < 2500))
         {
+            _ = RefreshCorePluginsAsync();
             return Task.CompletedTask;
         }
+        _ = RefreshCorePluginsAsync();
         return CheckEngineDiagnosticsAsync();
     }
 

@@ -72,11 +72,12 @@ internal class GoogleAccountRepository(context:Context,private val sessions:Sess
         }.getOrThrow()
         Unit
     }}}
-    suspend fun logout(ids:Set<String>):Result<Unit> = withContext(NonCancellable+Dispatchers.IO){runCatching{mutex.withLock{
+    suspend fun logout(ids:Set<String>, clearDownloads:Boolean = false):Result<Unit> = withContext(NonCancellable+Dispatchers.IO){runCatching{mutex.withLock{
         require(ids.isNotEmpty() && ids.all{id->_state.value.accounts.any{it.id==id}})
         // Persist the new epoch first: a crash or late callback cannot revive it.
         persist(_state.value.copy(accounts=_state.value.accounts.map{account->if(account.id !in ids || account.pendingEpoch!=null)account else
-            account.copy(epoch=account.epoch+1,signedOut=true,pendingEpoch=account.epoch)}))
+            account.copy(epoch=account.epoch+1,signedOut=true,pendingEpoch=account.epoch,
+                bindings=if (clearDownloads) account.bindings else emptyMap())}))
         for(id in ids) {
             val account=_state.value.accounts.single{it.id==id}
             account.bindings.forEach{(platform,owner)->sessions.clearOwnedSession(platform,owner)}

@@ -16,14 +16,14 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 
 class XRequestGuardAndroidTest {
-    private class Fixture(private val status:(Int)->Int):AutoCloseable {
+    private class Fixture(private val headers:String="Retry-After: 3600", private val status:(Int)->Int):AutoCloseable {
         val server=ServerSocket(0).apply{soTimeout=300};val calls=AtomicInteger()
         val thread=Thread{while(!server.isClosed)try{server.accept().use{socket->
             socket.soTimeout=2000
             val reader=socket.getInputStream().bufferedReader();val first=reader.readLine()
             while(!reader.readLine().isNullOrEmpty()){}
             if(first!=null) {val code=status(calls.incrementAndGet());socket.getOutputStream().apply{
-                write("HTTP/1.1 $code Fixture\r\nContent-Length: 2\r\nContent-Type: application/json\r\nConnection: close\r\nRetry-After: 3600\r\n\r\n{}".toByteArray());flush()
+                write("HTTP/1.1 $code Fixture\r\nContent-Length: 2\r\nContent-Type: application/json\r\nConnection: close\r\n$headers\r\n\r\n{}".toByteArray());flush()
             }}
         }}catch(_:SocketTimeoutException){}catch(_:Exception){} }.apply{isDaemon=true;start()}
         override fun close(){server.close();thread.join(2000)}
@@ -32,6 +32,17 @@ class XRequestGuardAndroidTest {
     private fun client(guard:PixivRequestGuard)=XNetwork.configure(OkHttpClient.Builder().proxy(Proxy.NO_PROXY).dns(object:Dns{
         override fun lookup(hostname:String)=listOf(InetAddress.getByName("127.0.0.1"))
     }),guard).build()
+    @Test fun authErrorWithRemainingQuotaDoesNotImposeWindowReset():Unit=runBlocking {
+        val root=File(context.cacheDir,"x-auth-${UUID.randomUUID()}")
+        try { Fixture("x-rate-limit-remaining: 12\r\nx-rate-limit-reset: 1900"){401}.use { fixture ->
+            val guard = PixivRequestGuard(root, now = { 1_000_000L }, policy = XNetwork.policy)
+            val request = Request.Builder().url("http://api.x.com:${fixture.server.localPort}/fixture").build()
+            val error = runCatching { BiliHttp.read(client(guard),request){it.code} }.exceptionOrNull()!!
+            assertEquals(MediaErrorCode.AUTH_REQUIRED, MediaErrors.codeOf(error))
+            assertEquals(1_000_000L, guard.warning()!!.until)
+            assertEquals(1, fixture.calls.get())
+        } } finally { root.deleteRecursively() }
+    }
     @Test fun rateLimitBlocksApiImagesAndVideoBeforeAnotherConnection():Unit=runBlocking {
         val root=File(context.cacheDir,"x-http-${UUID.randomUUID()}")
         try{Fixture{429}.use{fixture->

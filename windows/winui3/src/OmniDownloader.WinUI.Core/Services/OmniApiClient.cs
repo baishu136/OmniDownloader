@@ -508,6 +508,43 @@ public sealed class OmniApiClient : IDisposable
     public Task<JsonElement> ClearRuleDedupIndexAsync(CancellationToken ct = default) =>
         SendJsonAsync<JsonElement>(HttpMethod.Post, "/api/rules/dedup/clear", null, ct);
 
+    // === 统一核心服务与三层插件管理 API ===
+    public Task<CoreServiceInfoDto> GetCoreInfoAsync(CancellationToken ct = default) =>
+        GetJsonAsync<CoreServiceInfoDto>("/api/core/info", ct);
+
+    public Task<CoreSpecListResponseDto> GetCoreSpecsAsync(CancellationToken ct = default) =>
+        GetJsonAsync<CoreSpecListResponseDto>("/api/core/specs", ct);
+
+    public Task<CoreSpecDetailDto> GetCoreSpecAsync(string specId, CancellationToken ct = default) =>
+        GetJsonAsync<CoreSpecDetailDto>($"/api/core/specs/{Uri.EscapeDataString(specId)}", ct);
+
+    public Task<CoreSpecDetailDto> SaveCoreSpecAsync(string specId, JsonElement data, CancellationToken ct = default) =>
+        SendJsonAsync<CoreSpecDetailDto>(HttpMethod.Put, $"/api/core/specs/{Uri.EscapeDataString(specId)}", new { data }, ct);
+
+    public Task<CoreSpecDetailDto> ResetCoreSpecAsync(string specId, CancellationToken ct = default) =>
+        SendJsonAsync<CoreSpecDetailDto>(HttpMethod.Post, $"/api/core/specs/{Uri.EscapeDataString(specId)}/reset", null, ct);
+
+    public Task<CorePluginsResponseDto> GetCorePluginsAsync(bool includeScript = false, CancellationToken ct = default) =>
+        GetJsonAsync<CorePluginsResponseDto>($"/api/plugins?include_script={(includeScript ? "true" : "false")}", ct);
+
+    public Task<string> ExportCorePluginTextAsync(string pluginId, CancellationToken ct = default) =>
+        _http.GetStringAsync(BuildRequestUri($"/api/plugins/{Uri.EscapeDataString(pluginId)}/export"), ct);
+
+    public Task<CorePluginItemDto> UpsertCorePluginAsync(JsonElement manifestPayload, CancellationToken ct = default) =>
+        SendJsonAsync<CorePluginItemDto>(HttpMethod.Post, "/api/plugins", manifestPayload, ct);
+
+    public Task<JsonElement> PatchCorePluginAsync(string pluginId, bool? enabled = null, int? priority = null, CancellationToken ct = default) =>
+        SendJsonAsync<JsonElement>(HttpMethod.Patch, $"/api/plugins/{Uri.EscapeDataString(pluginId)}", new { enabled, priority }, ct);
+
+    public Task<JsonElement> DeleteCorePluginAsync(string pluginId, CancellationToken ct = default) =>
+        SendJsonAsync<JsonElement>(HttpMethod.Delete, $"/api/plugins/{Uri.EscapeDataString(pluginId)}", null, ct);
+
+    public Task<CorePluginTestResultDto> TestCorePluginAsync(string pluginId, string url, string capability = "extractVideo", CancellationToken ct = default) =>
+        SendJsonAsync<CorePluginTestResultDto>(HttpMethod.Post, $"/api/plugins/{Uri.EscapeDataString(pluginId)}/test", new { url, capability }, ct);
+
+    public Task<JsonElement> ReloadCorePluginsAsync(CancellationToken ct = default) =>
+        SendJsonAsync<JsonElement>(HttpMethod.Post, "/api/plugins/reload", null, ct);
+
     /// <summary>
     /// 订阅 /api/events SSE 任务状态与进度实时推送流
     /// </summary>

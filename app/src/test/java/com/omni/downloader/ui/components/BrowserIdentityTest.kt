@@ -4,6 +4,19 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class BrowserIdentityTest {
+    @Test fun googleSignInIsDetectedByHostAndKeptOutOfPlatformCookieScopes() {
+        assertTrue(isGoogleAccountPage("https://accounts.google.com/o/oauth2/auth?state=fixture"))
+        assertTrue(isGoogleAccountPage("https://ACCOUNTS.GOOGLE.COM./signin"))
+        assertTrue(needsExternalGoogleSignIn("https://accounts.google.com/v3/signin/identifier", true))
+        assertFalse(needsExternalGoogleSignIn("https://accounts.google.com/Logout", true))
+        assertTrue(needsExternalGoogleSignIn("https://accounts.google.com/", false))
+        assertFalse(isGoogleAccountPage("https://accounts.google.com.evil.test/"))
+        assertFalse(isGoogleAccountPage("https://x.com/?redirect=https://accounts.google.com/"))
+        assertFalse(isGoogleAccountPage("https://accounts.google.com@x.com/"))
+        assertFalse(com.omni.downloader.data.repository.SessionPlatforms.domainsFor("YouTube").contains("google.com"))
+        assertFalse(canCaptureLoginCookie(loginConfigFor("Instagram"), "guest=anonymous", true))
+    }
+
     @Test fun pixivUsesLiveLoginEndpointAndRequiresExplicitSessionSave() {
         val config = loginConfigFor("Pixiv")
         assertEquals("https://accounts.pixiv.net/login", config.startUrl)
@@ -69,7 +82,20 @@ class BrowserIdentityTest {
     @Test fun automaticCookieDetectionUsesExactNames() {
         val config = loginConfigFor("X (Twitter)")
         assertFalse(canCaptureLoginCookie(config, "tracking=value_auth_token=not-auth", false))
-        assertTrue(canCaptureLoginCookie(config, "auth_token=fixture", false))
+        for (manual in listOf(true, false)) {
+            assertFalse(canCaptureLoginCookie(config, "guest_id=guest; ct0=fixture", manual))
+            assertFalse(canCaptureLoginCookie(config, "auth_token=fixture", manual))
+            assertTrue(canCaptureLoginCookie(config, "auth_token=fixture; ct0=ready", manual))
+        }
+    }
+    @Test fun xLoginDoesNotRetryDenialsOrRateLimits() {
+        val platform = "X (Twitter)"
+        val url = loginConfigFor(platform).startUrl
+        for (code in listOf(401, 403, 429, 503)) {
+            assertNull(LoginPageRecovery.httpErrorFallbackUrl(platform, url, code, 0))
+        }
+        assertNull(LoginPageRecovery.jsonPayloadFallbackUrl(platform, url, """{"error":{"message":"denied"}}""", 0))
+        assertEquals("https://x.com/login", LoginPageRecovery.httpErrorFallbackUrl(platform, url, 404, 0))
     }
     @Test fun startPagesAreDesktopLandingPages() {
         assertEquals("https://www.xiaohongshu.com/explore", loginConfigFor("小红书").startUrl)

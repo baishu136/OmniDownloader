@@ -4,9 +4,44 @@ import Security
 import CryptoKit
 import Network
 import WebKit
+import SwiftUI
 
 enum OmniPlatform {
-    static let all = ["哔哩哔哩", "抖音", "快手", "小红书", "微博", "YouTube", "西瓜视频", "TikTok", "X (Twitter)", "Instagram", "Facebook", "Reddit", "Twitch", "优酷", "爱奇艺", "AcFun", "虎牙", "TED", "Internet Archive", "Pinterest", "Pixiv", "小黑盒"]
+    /// 平台顺序与 Windows 1.0 / Android 1.0 PlatformCatalogDialog 完全一致（22 项）。
+    static let all = [
+        "YouTube", "TikTok", "Instagram", "X (Twitter)", "Facebook",
+        "Reddit", "Twitch", "Pinterest", "Pixiv", "TED",
+        "Internet Archive", "哔哩哔哩", "抖音", "快手", "小红书",
+        "微博", "西瓜视频", "优酷", "爱奇艺", "AcFun", "虎牙", "小黑盒"
+    ]
+    /// 平台圆点配色（严格对齐 Windows 1.0 / Android 1.0）。
+    static func dotColor(_ site: String) -> Color {
+        switch site {
+        case "YouTube": return Color(red: 1.0, green: 0.0, blue: 0.0)
+        case "TikTok": return Color(red: 0.0, green: 0xC2 / 255.0, blue: 0xD6 / 255.0)
+        case "Instagram": return Color(red: 0xE1 / 255.0, green: 0x30 / 255.0, blue: 0x6C / 255.0)
+        case "X (Twitter)": return Color(red: 0x1D / 255.0, green: 0xA1 / 255.0, blue: 0xF2 / 255.0)
+        case "Facebook": return Color(red: 0x18 / 255.0, green: 0x77 / 255.0, blue: 0xF2 / 255.0)
+        case "Reddit": return Color(red: 1.0, green: 0x45 / 255.0, blue: 0.0)
+        case "Twitch": return Color(red: 0x91 / 255.0, green: 0x46 / 255.0, blue: 1.0)
+        case "Pinterest": return Color(red: 0xE6 / 255.0, green: 0.0, blue: 0x23 / 255.0)
+        case "Pixiv": return Color(red: 0.0, green: 0x96 / 255.0, blue: 0xFA / 255.0)
+        case "TED": return Color(red: 0xE6 / 255.0, green: 0x2B / 255.0, blue: 0x1E / 255.0)
+        case "Internet Archive": return Color(red: 0x64 / 255.0, green: 0x74 / 255.0, blue: 0x8B / 255.0)
+        case "哔哩哔哩": return Color(red: 0xFB / 255.0, green: 0x72 / 255.0, blue: 0x99 / 255.0)
+        case "抖音": return OmniPalette.secondary
+        case "快手": return Color(red: 1.0, green: 0x50 / 255.0, blue: 0.0)
+        case "小红书": return Color(red: 1.0, green: 0x24 / 255.0, blue: 0x42 / 255.0)
+        case "微博": return Color(red: 0xE3 / 255.0, green: 0x4B / 255.0, blue: 0x53 / 255.0)
+        case "西瓜视频": return Color(red: 0x3B / 255.0, green: 0x5B / 255.0, blue: 0xDB / 255.0)
+        case "优酷": return Color(red: 0x22 / 255.0, green: 0x8B / 255.0, blue: 0xE6 / 255.0)
+        case "爱奇艺": return Color(red: 0.0, green: 0xBE / 255.0, blue: 0x06 / 255.0)
+        case "AcFun": return Color(red: 0xFD / 255.0, green: 0x4C / 255.0, blue: 0x5B / 255.0)
+        case "虎牙": return Color(red: 1.0, green: 0xA2 / 255.0, blue: 0.0)
+        case "小黑盒": return Color(red: 0x64 / 255.0, green: 0x74 / 255.0, blue: 0x8B / 255.0)
+        default: return OmniPalette.primary
+        }
+    }
     /// Cookie 与登录管理平台清单（已移除 Pinterest 登录服务）
     static let cookiePlatforms = all.filter { $0 != "Pinterest" }
     static let domains: [String: [String]] = [
@@ -131,11 +166,16 @@ final class PlatformSession: ObservableObject {
     }
     func clear(_ site: String) { if site=="YouTube"{YouTubeCookies.shared.clear()}else{SecItemDelete(query(site) as CFDictionary)};if site=="哔哩哔哩"{defaults.removeObject(forKey:"com.omni.downloader.bilibiliCookie")};changed(site) }
     func header(_ site: String, url: URL) -> String {
-        guard url.scheme=="https",let host=url.host,(OmniPlatform.domains[site] ?? []).contains(where:{OmniPlatform.owns(host,$0)}) else{return ""}
-        return ((try? cookies(site)) ?? []).filter { c in
-            let domain=c.domain.trimmingCharacters(in:CharacterSet(charactersIn:"."))
-            return (c.domain.hasPrefix(".") ? OmniPlatform.owns(host,domain):host==domain) && url.path.hasPrefix(c.path) && (c.expiresDate.map{$0>Date()} ?? true)
-        }.map{"\($0.name)=\($0.value)"}.joined(separator:"; ")
+        guard url.scheme=="https",let host=url.host else{return ""}
+        if (OmniPlatform.domains[site] ?? []).contains(where:{OmniPlatform.owns(host,$0)}) {
+            let builtIn = ((try? cookies(site)) ?? []).filter { c in
+                let domain=c.domain.trimmingCharacters(in:CharacterSet(charactersIn:"."))
+                return (c.domain.hasPrefix(".") ? OmniPlatform.owns(host,domain):host==domain) && url.path.hasPrefix(c.path) && (c.expiresDate.map{$0>Date()} ?? true)
+            }.map{"\($0.name)=\($0.value)"}.joined(separator:"; ")
+            if !builtIn.isEmpty { return builtIn }
+        }
+        // 内置平台会话为空时，回退至用户已启用的自定义 Cookie 档案（内置会话始终优先）。
+        return CustomCookieStore.matchingHeader(for: url)
     }
 }
 

@@ -15,6 +15,7 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.FrameLayout
 import com.omni.downloader.data.repository.SessionRepository
+import com.omni.downloader.data.repository.SessionPlatforms
 import kotlinx.coroutines.*
 
 /** A visible login browser and user-opened OAuth windows sharing the same browser identity. */
@@ -31,6 +32,8 @@ internal class LoginBrowserController(
     private val documentStartScript: String? = null,
     private val browserProfile: DouyinBrowserProfile? = null,
     private val googleProfile: com.omni.downloader.data.repository.GoogleBrowserProfile? = null,
+    private val platformSignIn: Boolean = platform == SessionPlatforms.X && googleProfile == null,
+    private val onGoogleSignIn: (() -> Unit)? = null,
     private val strings: com.omni.downloader.ui.localization.AppStrings = com.omni.downloader.ui.localization.ZhHansStrings
 ) {
     val container = FrameLayout(context)
@@ -40,6 +43,11 @@ internal class LoginBrowserController(
     private var unregisterGoogle:()->Unit={}
     private val work = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var proxyLease: WebViewProxyLease? = null
+    private val xLogin = platform == SessionPlatforms.X
+    private val temporary = if (platformSignIn) PlatformLoginStorage(platform) else null
+    private val cookies = temporary?.cookies ?: googleProfile?.cookies ?: browserProfile?.cookies ?: CookieManager.getInstance()
+    private var ready = false
+    fun loginCookies(): CookieManager? = cookies.takeIf { ready && !disposed }
     private var recoveryAttempts = 0
     var desktop = desktop
         private set
@@ -50,21 +58,43 @@ internal class LoginBrowserController(
     init {
         if(googleProfile!=null) unregisterGoogle=googleProfile.register{close()}
         container.addView(root)
-        val load = { if (!disposed) root.loadUrl(startUrl) }
-        if (browserProfile != null) work.launch {
+        val load = { if (!disposed) { ready = true; root.loadUrl(startUrl) } }
+        if (browserProfile != null || platformSignIn) work.launch {
             try {
                 proxyLease = WebViewProxyLease.acquire(com.omni.downloader.engine.NetworkProxy.configuredUrl, strings)
-                if (!disposed) browserProfile.restore(load)
+                if (!disposed) when {
+                    browserProfile != null -> browserProfile.restore(load)
+                    temporary != null -> temporary.prepare(load)
+                    else -> load()
+                }
+            } catch (error: TimeoutCancellationException) {
+                if (!disposed) { onProgress(100); onNotice(strings.webProxyUnsupported) }
             } catch (error: CancellationException) { throw error }
-            catch (error: Exception) { if (!disposed) onNotice(com.omni.downloader.engine.LogSanitizer.sanitize(error.message.orEmpty())) }
+            catch (error: Exception) { if (!disposed) { onProgress(100); onNotice(com.omni.downloader.engine.LogSanitizer.sanitize(error.message.orEmpty())) } }
         }
-        else if(googleProfile!=null) load()
+        else if(googleProfile!=null || isGoogleAccountPage(startUrl)) load()
         else SessionRepository.getInstance(context).restoreBrowserCookies(platform, load)
     }
 
+    private fun handOffGoogle(view: WebView?, url: String?): Boolean {
+        val notify = onGoogleSignIn ?: return false
+        if (disposed || view == null || !needsExternalGoogleSignIn(url, managing = !platformSignIn)) return false
+        view.post {
+            if (!disposed && identities.containsKey(view)) {
+                if (view !== root) closeWindow(view)
+                onProgress(100)
+                notify()
+            }
+        }
+        return true
+    }
+
     private fun newWebView(): WebView = WebView(container.context).apply {
-        browserProfile?.bind(this)
-        googleProfile?.bind(this)
+        when {
+            temporary != null -> temporary.bind(this)
+            browserProfile != null -> browserProfile.bind(this)
+            else -> googleProfile?.bind(this)
+        }
         layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
         settings.apply {
             javaScriptEnabled = true; domStorageEnabled = true; databaseEnabled = true
@@ -73,7 +103,7 @@ internal class LoginBrowserController(
             setSupportMultipleWindows(true)
             javaScriptCanOpenWindowsAutomatically = false
         }
-        val identity = WebViewDesktopMode(this).also { it.apply(desktop) }
+        val identity = WebViewDesktopMode(this, nativeMobile = xLogin).also { it.apply(desktop) }
         identities[this] = identity
         documentStartScript?.let { script ->
             if (androidx.webkit.WebViewFeature.isFeatureSupported(androidx.webkit.WebViewFeature.DOCUMENT_START_SCRIPT)) {
@@ -82,16 +112,18 @@ internal class LoginBrowserController(
             }
         }
         val current = this
-        (googleProfile?.cookies ?: browserProfile?.cookies ?: CookieManager.getInstance()).apply { setAcceptCookie(true); setAcceptThirdPartyCookies(current, true) }
+        cookies.apply { setAcceptCookie(true); setAcceptThirdPartyCookies(current, true) }
         webViewClient = object : WebViewClient() {
             override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
                 val url = request?.url?.toString() ?: return false
+                if (request.isForMainFrame && handOffGoogle(view, url)) return true
                 if (BrowserIdentity.permitsNavigation(url)) return false
                 onNotice(strings.loginNotice)
                 return true
             }
             override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
                 if (disposed) return
+                if (handOffGoogle(view, url)) { view?.stopLoading(); return }
                 if (view == active) onLocation(url.orEmpty())
                 identity.onPageStarted(); onProgress(0)
             }
@@ -99,7 +131,7 @@ internal class LoginBrowserController(
                 if (disposed) return
                 identity.onPageFinished(); onProgress(100); onPageFinished()
                 if (documentStartScript != null && view != null && identities.containsKey(view) && !captureScripts.containsKey(view)) view.evaluateJavascript(documentStartScript, null)
-                if (view == active && !url.isNullOrBlank()) {
+                if (!xLogin && view == active && !url.isNullOrBlank()) {
                     view.evaluateJavascript(RAW_JSON_PROBE_SCRIPT) { raw ->
                         if (disposed) return@evaluateJavascript
                         val text = parseJsStringResult(raw)
@@ -167,8 +199,8 @@ internal class LoginBrowserController(
         navigate(startUrl)
     }
     fun navigate(url:String) {
-        if (disposed) return
-        if(!BrowserIdentity.permitsNavigation(url))return
+        if (disposed || !ready) return
+        if (!BrowserIdentity.permitsNavigation(url) || handOffGoogle(root, url)) return
         recoveryAttempts = 0
         identities.keys.filter { it != root }.toList().forEach(::closeWindow)
         root.stopLoading()
@@ -187,6 +219,7 @@ internal class LoginBrowserController(
             identity.close(); container.removeView(view); view.stopLoading(); view.destroy()
         }
         identities.clear()
+        temporary?.close()
         captureScripts.clear()
     }
 

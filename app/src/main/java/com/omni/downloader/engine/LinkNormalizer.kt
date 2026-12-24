@@ -42,6 +42,12 @@ object LinkNormalizer {
     private const val MAX_REDIRECT_HOPS = 5
 
     private val URL_REGEX = Regex("""https?://[a-zA-Z0-9_\-.]+(?::[0-9]+)?(?:[/?#][^\s]*)?""", RegexOption.IGNORE_CASE)
+    private val escapedScheme = Regex("""(https?)\\://""", RegexOption.IGNORE_CASE)
+
+    // Some messaging apps escape the colon when copying Markdown share text.
+    internal fun unescapeShareScheme(text: String): String =
+        if ('\\' in text) escapedScheme.replace(text, "$1://") else text
+
     private val BV_REGEX = Regex("""[Bb][Vv][0-9A-Za-z]{8,}""")
     private val AV_REGEX = Regex("""(?i)(?<![A-Za-z0-9])av(\d+)""")
     private val WEIBO_POST_PATH = Regex("""/(?:status|detail|\d+)/([A-Za-z0-9]+)/?""")
@@ -66,7 +72,7 @@ object LinkNormalizer {
     /** 从分享文本中提取第一个 URL；纯 BV/av 输入按 B 站处理。 */
     fun normalize(input: String): NormalizedLink {
         val original = input.trim()
-        val rawUrl = URL_REGEX.find(original)?.value?.trimEnd('。', '，', '！', '；', ')', '）', ']')
+        val rawUrl = URL_REGEX.find(unescapeShareScheme(original))?.value?.trimEnd('。', '，', '！', '；', ')', '）', ']')
             ?: original.substringBefore(' ')
 
         val bv = BV_REGEX.find(rawUrl)?.value
@@ -261,6 +267,13 @@ object LinkNormalizer {
                     current = result.url
                     if (restrictToWeibo && !isWeiboShortLink(current) && platformOf(current) != PLATFORM_WEIBO) {
                         return@withContext RedirectResult.Unavailable(startUrl, null)
+                    }
+                    // A b23 redirect already identifies the space. Fetching the
+                    // HTML shell again can instead lead to a login/error page.
+                    if (isShortLink(startUrl) && platformOf(startUrl) == PLATFORM_BILIBILI) {
+                        BilibiliProfileInput.userId(current)?.let { uid ->
+                            return@withContext RedirectResult.Content(BilibiliProfileInput.canonicalUrl(uid))
+                        }
                     }
                     hops++
                     classifyPage(current)?.let { return@withContext it }

@@ -27,7 +27,7 @@ class ManualSessionClearTest {
         compose.runOnIdle {CookieManager.getInstance().apply {setAcceptCookie(true);setCookie(url,value){flush();ready.set(true)}}}
         compose.waitUntil(10000){ready.get()}
     }
-    @Test fun revalidationDoesNotAutoSaveOldCookieAndExplicitSaveUsesUpdatedCookie() {
+    @Test fun revalidationClearsOldCookieAndOnlyAutoSavesNewLogin() {
         val context=InstrumentationRegistry.getInstrumentation().targetContext
         val sessions=SessionRepository.getInstance(context)
         assumeTrue(sessions.info(SessionPlatforms.YOUTUBE)!!.status==SessionStatus.MISSING)
@@ -45,8 +45,13 @@ class ManualSessionClearTest {
             compose.waitUntil(10000){requests.get()>0};Thread.sleep(1500);compose.waitForIdle()
             assertEquals("Old SID must not close revalidation",0,captured.get())
             assertEquals(SessionStatus.NEEDS_AUTH,sessions.info(SessionPlatforms.YOUTUBE)!!.status)
-            setCookie("https://www.youtube.com/","SID=new-reverify-fixture; Path=/; Secure; HttpOnly")
-            compose.onNodeWithTag("session_login_done").performClick()
+            compose.runOnIdle {
+                val manager = if (androidx.webkit.WebViewFeature.isFeatureSupported(androidx.webkit.WebViewFeature.MULTI_PROFILE))
+                    androidx.webkit.ProfileStore.getInstance().getOrCreateProfile("omni_platform_login_0").cookieManager
+                else CookieManager.getInstance()
+                manager.setCookie("https://www.youtube.com/","SID=new-reverify-fixture; Path=/; Secure; HttpOnly") {}
+            }
+            compose.waitUntil(5000) { captured.get() == 1 }
             assertEquals(1,captured.get());assertTrue(header.contains("SID=new-reverify-fixture"))
             runBlocking{sessions.importCookieHeader(SessionPlatforms.YOUTUBE,header).getOrThrow()}
             assertEquals(SessionStatus.IMPORTED,sessions.info(SessionPlatforms.YOUTUBE)!!.status)
