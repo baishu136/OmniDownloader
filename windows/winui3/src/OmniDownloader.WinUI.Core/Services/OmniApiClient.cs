@@ -549,6 +549,34 @@ public sealed class OmniApiClient : IDisposable
         SendJsonAsync<JsonElement>(HttpMethod.Post, "/api/plugins/reload", null, ct);
 
     /// <summary>
+    /// 协商后端 V2 能力矩阵；连接旧版核心返回 404 时自动平滑降级到 V1 /api/core/info。
+    /// </summary>
+    public async Task<CoreCapabilitiesV2Dto> GetV2CapabilitiesAsync(CancellationToken ct = default)
+    {
+        try
+        {
+            return await GetJsonAsync<CoreCapabilitiesV2Dto>("/api/v2/capabilities", ct).ConfigureAwait(false);
+        }
+        catch (OmniApiException ex) when (ex.StatusCode == 404)
+        {
+            var v1Info = await GetJsonAsync<CoreServiceInfoDto>("/api/core/info", ct).ConfigureAwait(false);
+            return new CoreCapabilitiesV2Dto
+            {
+                ProtocolVersion = 1,
+                Target = v1Info.Target,
+                ApiVersions = new List<int> { 1 },
+                PluginSchemas = new List<string> { "omni-plugin/v1" },
+            };
+        }
+    }
+
+    public Task<CoreRuntimeStatusV2Dto> GetV2RuntimeStatusAsync(CancellationToken ct = default) =>
+        GetJsonAsync<CoreRuntimeStatusV2Dto>("/api/v2/runtime/status", ct);
+
+    public Task<JsonElement> CancelV2OperationAsync(string operationId, CancellationToken ct = default) =>
+        SendJsonAsync<JsonElement>(HttpMethod.Post, $"/api/v2/operations/{Uri.EscapeDataString(operationId)}/cancel", null, ct);
+
+    /// <summary>
     /// 订阅 /api/events SSE 任务状态与进度实时推送流
     /// </summary>
     public async IAsyncEnumerable<JsonDocument> ListenEventsAsync([EnumeratorCancellation] CancellationToken ct)

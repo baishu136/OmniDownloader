@@ -27,6 +27,7 @@ from .security import (
 )
 from .source_refs import SourceRefStore
 from .specs import SpecStore
+from .supervisor import ExtensionSupervisor
 from .ytdlp_plugin_bridge import YtDlpAndPythonPluginBridge
 
 
@@ -41,12 +42,16 @@ class OmniCoreService:
         state_dir: Optional[Path] = None,
         binary_resolver: Optional[BinaryResolver] = None,
         platform_host: Optional[PlatformHost] = None,
+        python_executor: Optional[Callable[..., Any]] = None,
+        worker_pool: Optional[Any] = None,
     ):
         self.target = target
         self.core_root = Path(core_root) if core_root else find_omni_core_root()
         self.state_dir = resolve_state_dir(state_dir)
         self.binary_resolver = binary_resolver or BinaryResolver()
         self.platform_host = platform_host or PlatformHost()
+        self._python_executor = python_executor
+        self.worker_pool = worker_pool
 
         self.specs = SpecStore(core_root=self.core_root, state_dir=self.state_dir)
         self.registry = PlatformRegistry(self.specs)
@@ -54,12 +59,29 @@ class OmniCoreService:
         self.breaker = CircuitBreaker(self.specs)
         self.http_broker = HostHttpBroker()
         self.source_refs = SourceRefStore()
+        self.supervisor = ExtensionSupervisor()
         self.js_runtime = JsPluginRuntime(
             core_root=self.core_root,
             binary_resolver=self.binary_resolver,
             http_broker=self.http_broker,
         )
         self.ytdlp_bridge = YtDlpAndPythonPluginBridge(self.plugins, state_dir=self.state_dir)
+
+    def shutdown(self) -> None:
+        """优雅关闭核心服务：取消在途监督操作、释放连接池并销毁全部隔离 Worker 进程。"""
+        try:
+            self.supervisor.cancel_all(reason="核心服务关闭")
+        except Exception:
+            pass
+        try:
+            self.http_broker.close()
+        except Exception:
+            pass
+        if self.worker_pool is not None and hasattr(self.worker_pool, "shutdown"):
+            try:
+                self.worker_pool.shutdown()
+            except Exception:
+                pass
 
     def info(self) -> dict[str, Any]:
         manifest = self.specs.get_spec("core_manifest")
@@ -269,7 +291,17 @@ class OmniCoreService:
             return res
 
         if kind == "python":
-            res = self.ytdlp_bridge.execute_python_hook(plugin, hook=capability, context=ctx)
+            if self._python_executor is not None:
+                res = self._python_executor(
+                    plugin,
+                    hook=capability,
+                    context=ctx,
+                    deadline=eff_deadline,
+                    cancel_token=cancel_token,
+                    timeout_ms=eff_deadline.remaining_ms(),
+                )
+            else:
+                res = self.ytdlp_bridge.execute_python_hook(plugin, hook=capability, context=ctx)
             if isinstance(res, dict):
                 res.setdefault("pluginId", plugin["id"])
             return res

@@ -1032,6 +1032,16 @@ class TaskManager:
                 elif working_task.download_type in (DownloadType.IMAGE, DownloadType.IMAGE_ZIP):
                     from engine.images import ImageEngine
                     final_path = await ImageEngine.download(working_task, on_progress, cancel_ev)
+                elif working_task.source_ref or str(working_task.provider_id or "").startswith("plugin:"):
+                    from engine.plugin_downloader import PluginDownloader
+                    try:
+                        final_path = await PluginDownloader.download(working_task, on_progress, cancel_ev)
+                    finally:
+                        if _is_current_attempt():
+                            if working_task.source_ref:
+                                live_task.source_ref = working_task.source_ref
+                            if working_task.plugin_version_snapshot is not None:
+                                live_task.plugin_version_snapshot = working_task.plugin_version_snapshot
                 elif site in ("抖音", "小红书", "快手", "小黑盒", "Pixiv"):
                     from engine.platforms import PlatformEngine
                     final_path = await PlatformEngine.download(working_task, on_progress, cancel_ev)

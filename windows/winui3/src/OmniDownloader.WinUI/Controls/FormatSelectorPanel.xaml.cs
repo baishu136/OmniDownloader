@@ -1112,6 +1112,8 @@ public sealed partial class FormatSelectorPanel : UserControl
                     DownloadType = _downloadType,
                     SelectedResolution = matchedEpFmt?.FormatId ?? "best",
                     SelectedVideoFormatId = matchedEpFmt?.FormatId ?? string.Empty,
+                    SourceRef = matchedEpFmt?.SourceRef ?? string.Empty,
+                    ProviderId = string.IsNullOrWhiteSpace(ep.ProviderId) ? _metadata.ProviderId : ep.ProviderId,
                     MediaId = ep.MediaId,
                     QualitySelection = policy,
                     AudioFormat = _audioFormat,
@@ -1127,6 +1129,8 @@ public sealed partial class FormatSelectorPanel : UserControl
         else
         {
             var policy = BuildPolicy(isBatchCollection: false);
+            var selectedFmt = media.AvailableVideoFormats.FirstOrDefault(f => f.FormatId == _selectedFormatId)
+                ?? media.AvailableAudioFormats.FirstOrDefault(f => f.FormatId == _selectedFormatId);
             tasks.Add(new CreateTaskItem
             {
                 Url = string.IsNullOrWhiteSpace(media.Url) ? _metadata.Url : media.Url,
@@ -1134,6 +1138,8 @@ public sealed partial class FormatSelectorPanel : UserControl
                 DownloadType = _downloadType,
                 SelectedResolution = policy.Mode == "EXACT_FORMAT" ? _selectedFormatId : "best",
                 SelectedVideoFormatId = policy.Mode == "EXACT_FORMAT" ? _selectedFormatId : string.Empty,
+                SourceRef = selectedFmt?.SourceRef ?? string.Empty,
+                ProviderId = string.IsNullOrWhiteSpace(media.ProviderId) ? _metadata.ProviderId : media.ProviderId,
                 MediaId = media.MediaId,
                 QualitySelection = policy,
                 AudioFormat = _audioFormat,

@@ -124,6 +124,12 @@ public sealed partial class SettingsPage : Page
         }
     }
 
+    protected override void OnNavigatedFrom(NavigationEventArgs e)
+    {
+        base.OnNavigatedFrom(e);
+        Vm.CancelPendingCorePluginRequests();
+    }
+
     private void AttachEvents()
     {
         if (_eventsAttached) return;

@@ -6,6 +6,17 @@ OmniDownloader Windows 桌面客户端入口 (pywebview + FastAPI 混合架构)
 import sys
 import os
 
+# 隔离 Python 插件 Worker 模式（兼容 PyInstaller 冻结态，必须在重定向 stdio 与加载 WebView/FastAPI 前立即分发）
+if "--plugin-worker" in sys.argv:
+    from pathlib import Path as _WorkerPath
+    _base = _WorkerPath(__file__).resolve().parent
+    if str(_base) not in sys.path:
+        sys.path.insert(0, str(_base))
+    from core.core_service import ensure_omni_core_path
+    ensure_omni_core_path()
+    from core.worker_pool import run_plugin_worker_stdio
+    raise SystemExit(run_plugin_worker_stdio())
+
 # 针对 Windows GUI / 无控制台独立窗口模式，保护标准流，杜绝 [Errno 22] Invalid argument
 if sys.stdout is None or not hasattr(sys.stdout, "write"):
     sys.stdout = open(os.devnull, "w", encoding="utf-8")
@@ -107,6 +118,11 @@ def main():
         webview.start(private_mode=False, storage_path=str(sessions.directory.parent / 'desktop-webview'))
     finally:
         print("[OmniApp] 窗口关闭，正在停止后台服务...")
+        try:
+            from core.core_service import reset_core_service
+            reset_core_service()
+        except Exception:
+            pass
         server_thread.stop()
 
 

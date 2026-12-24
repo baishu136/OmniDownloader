@@ -15,9 +15,10 @@ public sealed partial class SettingsViewModel
     public ObservableCollection<BuiltinResolverItemDto> BuiltinResolvers { get; } = new();
     public ObservableCollection<CoreSpecSummaryDto> CoreSpecs { get; } = new();
 
-    private string _unifiedCoreSummaryText = "统一核心服务 v1 · 支持 JSON 声明式 / 跨端 JS / yt-dlp / Python 插件";
-    private string _unifiedCoreBadge = "v1";
-    private bool _loadingCorePlugins;
+    private string _unifiedCoreSummaryText = "正在检测统一核心服务与扩展能力…";
+    private string _unifiedCoreBadge = "OmniCore";
+    private CancellationTokenSource? _refreshCorePluginsCts;
+    private long _refreshCorePluginsSeq;
 
     public string UnifiedCoreSummaryText
     {
@@ -31,14 +32,36 @@ public sealed partial class SettingsViewModel
         private set => SetProperty(ref _unifiedCoreBadge, value);
     }
 
+    public void CancelPendingCorePluginRequests()
+    {
+        Interlocked.Increment(ref _refreshCorePluginsSeq);
+        var prev = Interlocked.Exchange(ref _refreshCorePluginsCts, null);
+        if (prev is not null)
+        {
+            try { prev.Cancel(); } catch { }
+            try { prev.Dispose(); } catch { }
+        }
+    }
+
     public async Task RefreshCorePluginsAsync()
     {
-        if (_loadingCorePlugins || !_main.IsBackendConnected) return;
-        _loadingCorePlugins = true;
+        if (!_main.IsBackendConnected) return;
+        var seq = Interlocked.Increment(ref _refreshCorePluginsSeq);
+        var cts = new CancellationTokenSource();
+        var prev = Interlocked.Exchange(ref _refreshCorePluginsCts, cts);
+        if (prev is not null)
+        {
+            try { prev.Cancel(); } catch { }
+            try { prev.Dispose(); } catch { }
+        }
+        var ct = cts.Token;
+
         try
         {
-            var resp = await _services.ApiClient.GetCorePluginsAsync(includeScript: false);
-            var specsResp = await _services.ApiClient.GetCoreSpecsAsync();
+            var caps = await _services.ApiClient.GetV2CapabilitiesAsync(ct);
+            var resp = await _services.ApiClient.GetCorePluginsAsync(includeScript: false, ct);
+            var specsResp = await _services.ApiClient.GetCoreSpecsAsync(ct);
+            if (ct.IsCancellationRequested || seq != Volatile.Read(ref _refreshCorePluginsSeq)) return;
 
             CorePlugins.Clear();
             foreach (var p in resp.Plugins) CorePlugins.Add(p);
@@ -54,17 +77,21 @@ public sealed partial class SettingsViewModel
                 var jsText = resp.Info.JsRuntime?.Available == true
                     ? resp.Info.JsRuntime.Engine
                     : "未检测到";
-                UnifiedCoreBadge = $"Spec v{resp.Info.SpecVersion} · {resp.Info.EnabledPluginCount}/{resp.Info.PluginCount} 启用";
+                var protoTag = caps.ProtocolVersion >= 2 ? "API v2" : "API v1 兼容";
+                UnifiedCoreBadge = $"{protoTag} · Spec v{resp.Info.SpecVersion} · {resp.Info.EnabledPluginCount}/{resp.Info.PluginCount} 启用";
                 UnifiedCoreSummaryText = $"平台注册表 {resp.Info.PlatformCount} 站 · JS 运行时: {jsText} · 支持 JSON / JS / yt-dlp / Python 热重载";
             }
         }
+        catch (OperationCanceledException)
+        {
+            // 页面切换或更新的刷新请求已接管，静默丢弃旧请求结果
+        }
         catch (Exception ex)
         {
-            UnifiedCoreSummaryText = $"读取统一核心插件失败: {ex.Message}";
-        }
-        finally
-        {
-            _loadingCorePlugins = false;
+            if (seq == Volatile.Read(ref _refreshCorePluginsSeq))
+            {
+                UnifiedCoreSummaryText = $"读取统一核心插件失败: {ex.Message}";
+            }
         }
     }
 

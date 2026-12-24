@@ -269,3 +269,47 @@ public sealed class CorePluginTestResultDto
     [JsonPropertyName("result")]
     public JsonElement Result { get; set; }
 }
+
+/// <summary>OmniCore V2 能力协商响应模型（GET /api/v2/capabilities，支持旧核心 V1 降级）。</summary>
+public sealed class CoreCapabilitiesV2Dto
+{
+    [JsonPropertyName("protocolVersion")]
+    public int ProtocolVersion { get; set; } = 1;
+
+    [JsonPropertyName("target")]
+    public string Target { get; set; } = "windows";
+
+    [JsonPropertyName("apiVersions")]
+    public List<int> ApiVersions { get; set; } = new() { 1 };
+
+    [JsonPropertyName("pluginSchemas")]
+    public List<string> PluginSchemas { get; set; } = new() { "omni-plugin/v1" };
+
+    [JsonPropertyName("capabilities")]
+    public Dictionary<string, JsonElement> Capabilities { get; set; } = new();
+
+    [JsonIgnore]
+    public bool SupportsV2 => ProtocolVersion >= 2 || ApiVersions.Contains(2);
+}
+
+/// <summary>OmniCore V2 运行时诊断摘要（GET /api/v2/runtime/status）。</summary>
+public sealed class CoreRuntimeStatusV2Dto
+{
+    [JsonPropertyName("schemaVersion")]
+    public int SchemaVersion { get; set; } = 2;
+
+    [JsonPropertyName("pid")]
+    public int Pid { get; set; }
+
+    [JsonPropertyName("activeDownloads")]
+    public int ActiveDownloads { get; set; }
+
+    [JsonPropertyName("supervisor")]
+    public JsonElement? Supervisor { get; set; }
+
+    [JsonPropertyName("workerPool")]
+    public JsonElement? WorkerPool { get; set; }
+
+    [JsonPropertyName("sourceRefs")]
+    public JsonElement? SourceRefs { get; set; }
+}

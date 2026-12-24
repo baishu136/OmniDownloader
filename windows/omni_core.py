@@ -5,6 +5,17 @@ from __future__ import annotations
 import os
 import sys
 
+# 隔离 Python 插件 Worker 模式（兼容 PyInstaller 冻结态，必须在重定向 stdio 与加载 FastAPI 前立即分发）
+if "--plugin-worker" in sys.argv:
+    from pathlib import Path as _WorkerPath
+    _base = _WorkerPath(__file__).resolve().parent
+    if str(_base) not in sys.path:
+        sys.path.insert(0, str(_base))
+    from core.core_service import ensure_omni_core_path
+    ensure_omni_core_path()
+    from core.worker_pool import run_plugin_worker_stdio
+    raise SystemExit(run_plugin_worker_stdio())
+
 # 强制开启纯无头引擎模式（不暴露或挂载网页版界面），并防止无控制台句柄崩溃
 os.environ["OMNI_HEADLESS"] = "1"
 if sys.stdout is None or not hasattr(sys.stdout, "write"):
@@ -38,6 +49,11 @@ def main() -> None:
 
     def _core_shutdown() -> None:
         from core.browser_login import browser_login
+        try:
+            from core.core_service import reset_core_service
+            reset_core_service()
+        except Exception:
+            pass
         try:
             browser_login.shutdown()
         except Exception:

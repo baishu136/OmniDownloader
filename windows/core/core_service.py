@@ -54,7 +54,7 @@ def _build_windows_host() -> PlatformHost:
 
 
 def get_core_service(*, state_dir: Optional[Path] = None) -> OmniCoreService:
-    """获取当前进程的统一核心服务实例（支持通过 OMNI_STATE_DIR 或参数隔离）。"""
+    """获取当前进程的统一核心服务实例（支持通过 OMNI_STATE_DIR 或参数隔离，Windows 启用按需隔离 Worker 池）。"""
     global _service
     with _lock:
         if _service is not None and state_dir is None:
@@ -64,11 +64,16 @@ def get_core_service(*, state_dir: Optional[Path] = None) -> OmniCoreService:
         meipass = getattr(sys, "_MEIPASS", None)
         if meipass:
             extra_bins.insert(0, Path(meipass) / "bin")
+        from core.worker_pool import IsolatedPythonWorkerPool
+
+        worker_pool = IsolatedPythonWorkerPool(max_workers=2, memory_limit_mb=256)
         svc = OmniCoreService(
             target="windows",
             state_dir=state_dir,
             binary_resolver=BinaryResolver(extra_dirs=extra_bins),
             platform_host=_build_windows_host(),
+            python_executor=worker_pool.execute_python_hook,
+            worker_pool=worker_pool,
         )
         if state_dir is None:
             _service = svc
@@ -76,7 +81,10 @@ def get_core_service(*, state_dir: Optional[Path] = None) -> OmniCoreService:
 
 
 def reset_core_service() -> None:
-    """单测或状态目录切换时重置缓存的核心服务实例。"""
+    """单测或状态目录切换时重置缓存的核心服务实例并释放 Worker 池。"""
     global _service
     with _lock:
+        old = _service
         _service = None
+    if old is not None:
+        old.shutdown()

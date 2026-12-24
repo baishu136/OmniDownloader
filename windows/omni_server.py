@@ -3091,9 +3091,267 @@ async def reload_core_plugins(request: Request):
     return result
 
 
+# ==================== OmniCore V2 统一能力、操作与运行时兼容 API ====================
+class V2OperationCreateRequest(BaseModel):
+    capability: str
+    url: str = ""
+    platform: str = ""
+    pluginId: str = ""
+    deadlineMs: int = Field(15000, ge=200, le=120000)
+    idempotencyKey: Optional[str] = None
+    asyncMode: bool = False
+
+
+@app.get('/api/v2/capabilities')
+async def v2_capabilities():
+    from core.core_service import get_core_service
+    def _build():
+        svc = get_core_service()
+        caps = svc.get_capabilities()
+        caps['workerPool'] = svc.worker_pool.status() if svc.worker_pool is not None else {'activeWorkers': 0}
+        return caps
+    return await asyncio.to_thread(_build)
+
+
+@app.get('/api/v2/extensions')
+async def v2_list_extensions(include_script: bool = False):
+    from core.core_service import get_core_service
+    def _build():
+        svc = get_core_service()
+        listing = svc.list_plugins(include_script=include_script)
+        return {
+            'schemaVersion': 2,
+            'extensions': listing['plugins'],
+            'builtinResolvers': listing['builtinResolvers'],
+            'info': listing['info'],
+            'workerPool': svc.worker_pool.status() if svc.worker_pool is not None else {'activeWorkers': 0},
+        }
+    return await asyncio.to_thread(_build)
+
+
+_v2_bg_tasks: set[asyncio.Task] = set()
+
+
+class _V2EventStreamBuffer:
+    """有界 V2 SSE 事件缓冲：满载时优先丢弃最旧的非终态进度事件，确保终态事件不被覆盖。"""
+
+    def __init__(self, maxsize: int = 256):
+        from collections import deque
+        self._maxsize = max(4, int(maxsize))
+        self._items: deque[dict] = deque()
+        self._has_item = asyncio.Event()
+
+    def push(self, ev: dict) -> None:
+        if len(self._items) >= self._maxsize:
+            drop_idx = next((i for i, item in enumerate(self._items) if not item.get('terminal')), None)
+            if drop_idx is not None:
+                del self._items[drop_idx]
+            elif ev.get('terminal'):
+                self._items.popleft()
+            else:
+                return
+        self._items.append(ev)
+        self._has_item.set()
+
+    async def get(self, timeout: float = 15.0) -> dict:
+        while not self._items:
+            self._has_item.clear()
+            await asyncio.wait_for(self._has_item.wait(), timeout=timeout)
+        item = self._items.popleft()
+        if not self._items:
+            self._has_item.clear()
+        return item
+
+
+@app.get('/api/v2/operations')
+async def v2_list_operations(limit: int = 50):
+    from core.core_service import get_core_service
+    ops = await asyncio.to_thread(lambda: get_core_service().supervisor.list_operations(limit=limit))
+    return {'schemaVersion': 2, 'operations': ops}
+
+
+@app.post('/api/v2/operations')
+async def v2_create_operation(req: V2OperationCreateRequest, request: Request):
+    require_local_session_action(request)
+    from core.core_service import get_core_service
+    from engine.plugin_adapter import scoped_cookie_header
+
+    svc = get_core_service()
+    cap = str(req.capability or '').strip()
+    allowed_caps = {'normalizeUrl', 'beforeAnalyze', 'extractVideo', 'extractImages', 'testPlugin', 'getCapabilities'}
+    if cap not in allowed_caps:
+        raise HTTPException(400, f'[INVALID_INPUT] 不支持的 V2 操作能力: {cap}')
+
+    def _execute_body(cancel_token, deadline):
+        if cap == 'getCapabilities':
+            return svc.get_capabilities()
+        if cap == 'testPlugin':
+            if not req.pluginId:
+                raise ValueError('[INVALID_INPUT] testPlugin 操作必须提供 pluginId')
+            return svc.test_plugin(
+                req.pluginId,
+                url=req.url,
+                capability='extractVideo',
+                proxy=config.proxy_url,
+                cookie_resolver=scoped_cookie_header,
+                cancel_token=cancel_token,
+            )
+        if not req.url:
+            raise ValueError('[INVALID_INPUT] 缺少目标 url')
+        platform = req.platform or svc.registry.detect_platform(req.url)
+        hook_cap = 'beforeAnalyze' if cap == 'normalizeUrl' else cap
+        res, pid, attempts = svc.run_plugins_for(
+            url=req.url,
+            platform=platform,
+            capability=hook_cap,
+            proxy=config.proxy_url,
+            cookie_header_fn=scoped_cookie_header,
+            cancel_token=cancel_token,
+            total_budget_ms=deadline.remaining_ms(),
+        )
+        return {'matched': res is not None, 'pluginId': pid, 'platform': platform, 'result': res, 'attempts': attempts}
+
+    catalog = svc.specs.get_spec('error_catalog')
+    plugin_snap = None
+    if req.pluginId:
+        rec_p = svc.plugins.get_plugin_record(req.pluginId)
+        if rec_p:
+            plugin_snap = svc.supervisor.capture_plugin_snapshot(rec_p)
+
+    if req.asyncMode:
+        rec, _token, reused = svc.supervisor.create_operation(
+            capability=cap,
+            deadline_ms=req.deadlineMs,
+            provider_id=f'plugin:{req.pluginId}' if req.pluginId else None,
+            plugin_version_snapshot=plugin_snap,
+            idempotency_key=req.idempotencyKey,
+        )
+        initial_dict = svc.supervisor.get_operation(rec.operation_id) or rec.to_dict()
+        if not reused:
+            async def _bg():
+                await asyncio.to_thread(
+                    svc.supervisor.execute_existing_operation,
+                    rec.operation_id,
+                    _execute_body,
+                    resource_class='analyze',
+                    error_catalog=catalog,
+                )
+            bg_task = asyncio.create_task(_bg())
+            _v2_bg_tasks.add(bg_task)
+            bg_task.add_done_callback(_v2_bg_tasks.discard)
+        return initial_dict
+
+    rec = await asyncio.to_thread(
+        svc.supervisor.run_tracked,
+        capability=cap,
+        fn=_execute_body,
+        deadline_ms=req.deadlineMs,
+        provider_id=f'plugin:{req.pluginId}' if req.pluginId else None,
+        plugin_version_snapshot=plugin_snap,
+        idempotency_key=req.idempotencyKey,
+        error_catalog=catalog,
+    )
+    return svc.supervisor.get_operation(rec.operation_id) or rec.to_dict()
+
+
+@app.get('/api/v2/operations/{operation_id}')
+async def v2_get_operation(operation_id: str):
+    from core.core_service import get_core_service
+    op = get_core_service().supervisor.get_operation(operation_id)
+    if op is None:
+        raise HTTPException(404, f'操作不存在: {operation_id}')
+    return op
+
+
+@app.post('/api/v2/operations/{operation_id}/cancel')
+async def v2_cancel_operation(operation_id: str, request: Request):
+    require_local_session_action(request)
+    from core.core_service import get_core_service
+    op = await asyncio.to_thread(get_core_service().supervisor.cancel_operation, operation_id, reason='用户取消')
+    if op is None:
+        raise HTTPException(404, f'操作不存在: {operation_id}')
+    return op
+
+
+@app.get('/api/v2/runtime/status')
+async def v2_runtime_status():
+    from core.core_service import get_core_service
+    def _build():
+        svc = get_core_service()
+        return {
+            'schemaVersion': 2,
+            'pid': os.getpid(),
+            'target': svc.target,
+            'supervisor': svc.supervisor.status(),
+            'workerPool': svc.worker_pool.status() if svc.worker_pool is not None else {'activeWorkers': 0},
+            'sourceRefs': svc.source_refs.stats(),
+            'openBreakers': svc.breaker.snapshot(),
+            'activeDownloads': len([t for t in task_manager.tasks.values() if t.status in (TaskStatus.PENDING, TaskStatus.DOWNLOADING, TaskStatus.PROCESSING)]),
+        }
+    return await asyncio.to_thread(_build)
+
+
+@app.get('/api/v2/events')
+async def v2_event_stream(request: Request, since: int = 0):
+    from core.core_service import get_core_service
+    header_last = request.headers.get('last-event-id') or ''
+    start_seq = max(int(since or 0), int(header_last) if header_last.isdigit() else 0)
+    svc = get_core_service()
+    loop = asyncio.get_running_loop()
+    stream_buf = _V2EventStreamBuffer(maxsize=256)
+
+    def _on_event(ev: dict):
+        try:
+            loop.call_soon_threadsafe(stream_buf.push, ev)
+        except Exception:
+            pass
+
+    unsubscribe = svc.supervisor.add_event_listener(_on_event)
+
+    async def _gen():
+        last_sent_seq = start_seq
+        try:
+            # 1. 回放断线期间错过的事件序列并记录最高已发送序号
+            for old_ev in svc.supervisor.events_since(start_seq):
+                seq = int(old_ev.get('sequence') or 0)
+                if seq <= last_sent_seq:
+                    continue
+                last_sent_seq = seq
+                yield f"id: {seq}\ndata: {json.dumps(old_ev, ensure_ascii=False)}\n\n"
+            # 2. 持续推送实时 V2 事件，严格跳过回放阶段已下发的重复序号
+            while True:
+                if await request.is_disconnected():
+                    break
+                try:
+                    ev = await stream_buf.get(timeout=15.0)
+                    seq = int(ev.get('sequence') or 0)
+                    if seq > 0 and seq <= last_sent_seq:
+                        continue
+                    if seq > last_sent_seq:
+                        last_sent_seq = seq
+                    yield f"id: {seq}\ndata: {json.dumps(ev, ensure_ascii=False)}\n\n"
+                except asyncio.TimeoutError:
+                    hb = {'schemaVersion': 2, 'type': 'heartbeat', 'terminal': False, 'timestampMs': int(time.time() * 1000)}
+                    yield f"data: {json.dumps(hb, ensure_ascii=False)}\n\n"
+        finally:
+            unsubscribe()
+
+    return StreamingResponse(_gen(), media_type='text/event-stream')
+
+
 async def drain_persistence():
     """Stop producers before draining their serialized persistence writers."""
     from core.rules.store import rule_store
+    try:
+        from core.core_service import reset_core_service
+        reset_core_service()
+    except Exception:
+        pass
+    if _v2_bg_tasks:
+        pending_bg = list(_v2_bg_tasks)
+        for bg in pending_bg:
+            bg.cancel()
+        await asyncio.gather(*pending_bg, return_exceptions=True)
     try:
         from engine.profile_service import profile_service
         await profile_service.shutdown()
