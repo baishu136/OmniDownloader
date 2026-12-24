@@ -22,7 +22,10 @@
     "maxBatchLinks": 100,
     "maxBatchTasks": 500,
     "maxPluginTimeoutMs": 15000,
+    "maxAnalyzePluginBudgetMs": 25000,
     "maxPluginScriptBytes": 524288,
+    "maxPluginResponseBytes": 4194304,
+    "maxPluginRedirectHops": 5,
     "maxSpecBytes": 1048576
   },
   "requestGuards": {
@@ -43,6 +46,9 @@
     "allowWebviewCapture": true,
     "allowYtdlpPlugins": true,
     "allowPythonPlugins": true,
+    "allowUntrustedJsOnIOS": false,
+    "requireExplicitAuthorizationForImportedCode": true,
+    "requireSessionPermissionForCookies": true,
     "injectCookiesOnlyForMatchedPlatform": true,
     "sanitizeLogs": true
   }

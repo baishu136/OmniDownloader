@@ -72,7 +72,13 @@ class SessionRepository private constructor(context: Context) {
         return if (PlatformSessionPolicy.usable(platform, original)) emptyList() else rows
     }
 
-    /** 供原生 OkHttp 使用的 Cookie 请求头；仅返回未过期项。 */
+    private fun cookiePathMatches(reqPath: String, cookiePath: String): Boolean {
+        val cpath = cookiePath.ifBlank { "/" }
+        val rpath = reqPath.ifBlank { "/" }
+        return rpath == cpath || (cpath.endsWith("/") && rpath.startsWith(cpath)) || rpath.startsWith("$cpath/")
+    }
+
+    /** 供原生 OkHttp 使用的 Cookie 请求头；仅返回未过期项（遵守 RFC 6265 路径边界）。 */
     fun cookieHeader(platform: String, url: String = "https://${SessionPlatforms.domainsFor(platform).firstOrNull() ?: "invalid"}/"): String? = synchronized(lock) {
         if (!isCookieEnabled(platform)) return@synchronized null
         val stored = readStored(platform) ?: return@synchronized null
@@ -80,7 +86,7 @@ class SessionRepository private constructor(context: Context) {
         val host = uri.host?.lowercase() ?: return@synchronized null
         val rows = stored.liveRows().filter { row ->
             (host == row.domain || (row.includeSubdomains && host.endsWith(".${row.domain}"))) &&
-                (!row.secure || uri.scheme == "https") && (uri.path.orEmpty().ifBlank { "/" }).startsWith(row.path)
+                (!row.secure || uri.scheme == "https") && cookiePathMatches(uri.path.orEmpty(), row.path)
         }
         NetscapeCookies.header(rows).takeIf { it.isNotBlank() }
     }
@@ -98,7 +104,7 @@ class SessionRepository private constructor(context: Context) {
             val uri=runCatching{java.net.URI(url)}.getOrNull();val host=uri?.host?.lowercase()
             if(host==null)null else NetscapeCookies.header(rows.filter{row->
                 (host==row.domain || row.includeSubdomains && host.endsWith(".${row.domain}")) &&
-                    (!row.secure || uri.scheme=="https") && uri.path.orEmpty().ifBlank{"/"}.startsWith(row.path) &&
+                    (!row.secure || uri.scheme=="https") && cookiePathMatches(uri.path.orEmpty(), row.path) &&
                     (row.expiresAt==0L || row.expiresAt>System.currentTimeMillis()/1000)
             }).takeIf{it.isNotBlank()}
         }

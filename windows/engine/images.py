@@ -51,7 +51,10 @@ class ImageEngine:
                     plugin_post.setdefault("author", "")
                     ImageEngine.remember(plugin_post)
                     return plugin_post
-            except Exception:
+            except Exception as plugin_exc:
+                from engine.media_errors import code as err_code
+                if err_code(plugin_exc) == "CANCELLED":
+                    raise
                 pass
             with cookie_file_for(platform, url) as cookie:
                 post = resolve_images(url, platform, cookie, config.proxy_url)

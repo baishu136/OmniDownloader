@@ -279,8 +279,10 @@ async def route(
             if isinstance(plugin_res, dict) and plugin_id:
                 meta = plugin_video_to_metadata(plugin_res, url, site)
                 return _apply_meta_url(meta, url), f"plugin:{plugin_id}"
-        except Exception:
-            # 插件异常严格隔离，绝不破坏内置解析链路
+        except Exception as plugin_exc:
+            # 用户主动取消必须向上传播；其余插件异常严格隔离，绝不破坏内置解析链路
+            if error_code(plugin_exc) == "CANCELLED":
+                raise
             pass
 
     ordered = resolve_order(site, url, mode, resolvers)

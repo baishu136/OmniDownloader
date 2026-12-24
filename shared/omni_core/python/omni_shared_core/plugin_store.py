@@ -19,6 +19,7 @@ from .plugin_models import (
     normalize_plugin_manifest,
     validate_safe_relative_entry,
 )
+from .security import CODE_PLUGIN_KINDS, TRUST_LEVELS
 
 BUILTIN_RESOLVERS = (
     {
@@ -136,6 +137,16 @@ class PluginStore:
 
         record = copy.deepcopy(manifest)
         record["script"] = script_text or ""
+        # 信任等级由来源与宿主策略决定，防止未签名用户 JSON 伪造 trusted_builtin / verified_official
+        if source == "builtin":
+            record["trustLevel"] = "trusted_builtin"
+            record.setdefault("authorized", True)
+        else:
+            claimed = str(record.get("trustLevel") or "unverified_local").lower()
+            record["trustLevel"] = "blocked" if claimed == "blocked" else "unverified_local"
+            if record["trustLevel"] == "blocked":
+                record["enabled"] = False
+                record["authorized"] = False
         record["_meta"] = {
             "source": source,
             "builtin": source == "builtin",
@@ -171,12 +182,22 @@ class PluginStore:
 
             for pid, ov in plugin_overrides.items():
                 if pid in merged and isinstance(ov, dict):
+                    if isinstance(ov.get("trustLevel"), str) and ov["trustLevel"] in TRUST_LEVELS:
+                        if ov["trustLevel"] == "blocked" or merged[pid]["_meta"].get("source") == "builtin":
+                            merged[pid]["trustLevel"] = ov["trustLevel"]
+                    if isinstance(ov.get("authorized"), bool):
+                        merged[pid]["authorized"] = ov["authorized"]
                     if isinstance(ov.get("enabled"), bool):
                         merged[pid]["enabled"] = ov["enabled"]
                     if isinstance(ov.get("priority"), int):
                         merged[pid]["priority"] = max(0, min(1000, ov["priority"]))
                     if isinstance(ov.get("config"), dict):
                         merged[pid]["config"] = copy.deepcopy(ov["config"])
+                    if merged[pid].get("trustLevel") == "blocked":
+                        merged[pid]["enabled"] = False
+                        merged[pid]["authorized"] = False
+                    if merged[pid].get("kind") in CODE_PLUGIN_KINDS and merged[pid].get("authorized") is False:
+                        merged[pid]["enabled"] = False
 
             self._plugins = merged
             self._generation += 1
@@ -269,10 +290,30 @@ class PluginStore:
             rec = self._plugins.get(plugin_id)
             return copy.deepcopy(rec) if rec else None
 
-    def upsert_plugin(self, payload: dict[str, Any], *, create_only: bool = False, target: str = "windows") -> dict[str, Any]:
+    def upsert_plugin(
+        self,
+        payload: dict[str, Any],
+        *,
+        create_only: bool = False,
+        target: str = "windows",
+        source: str = "local_edit",
+    ) -> dict[str, Any]:
         manifest = normalize_plugin_manifest(payload)
         pid = manifest["id"]
         script_text = manifest.pop("script", None)
+
+        # 未验证本地插件不得自称官方/内置信任等级
+        if manifest.get("trustLevel") != "blocked":
+            manifest["trustLevel"] = "unverified_local"
+        if manifest.get("trustLevel") == "blocked":
+            manifest["enabled"] = False
+            manifest["authorized"] = False
+        elif source == "import" and manifest["kind"] in CODE_PLUGIN_KINDS:
+            # 外部导入的代码类插件默认禁用且未授权，必须由用户显式授权启用
+            manifest["enabled"] = False
+            manifest["authorized"] = False
+        elif manifest["kind"] in CODE_PLUGIN_KINDS and manifest.get("authorized") is False:
+            manifest["enabled"] = False
 
         with self._lock:
             if create_only and pid in self._plugins:
@@ -308,6 +349,10 @@ class PluginStore:
             self.reload()
             return self.get_plugin(pid, target=target)
 
+    def import_plugin(self, payload: dict[str, Any], *, target: str = "windows") -> dict[str, Any]:
+        """外部导入插件：未验证代码插件默认禁用且未授权，须用户显式授权后启用。"""
+        return self.upsert_plugin(payload, create_only=False, target=target, source="import")
+
     def patch_plugin(
         self,
         plugin_id: str,
@@ -315,15 +360,38 @@ class PluginStore:
         enabled: Optional[bool] = None,
         priority: Optional[int] = None,
         config: Optional[dict[str, Any]] = None,
+        authorized: Optional[bool] = None,
+        trust_level: Optional[str] = None,
         target: str = "windows",
     ) -> dict[str, Any]:
         with self._lock:
             if plugin_id not in self._plugins:
                 raise KeyError(f"插件不存在: {plugin_id}")
+            current = self._plugins[plugin_id]
             saved = self._load_state_file()
             ov = dict(saved["plugins"].get(plugin_id) or {})
+            if trust_level is not None:
+                tl = str(trust_level).strip().lower()
+                if tl not in TRUST_LEVELS:
+                    raise ValueError(f"[INVALID_INPUT] 无效的信任等级: {trust_level}")
+                if tl == "blocked":
+                    ov["trustLevel"] = "blocked"
+                    ov["enabled"] = False
+                    ov["authorized"] = False
+                elif tl == "unverified_local":
+                    ov["trustLevel"] = "unverified_local"
+            if authorized is not None:
+                ov["authorized"] = bool(authorized)
+                if not authorized:
+                    ov["enabled"] = False
             if enabled is not None:
+                effective_trust = ov.get("trustLevel") or current.get("trustLevel")
+                if enabled and effective_trust == "blocked":
+                    raise ValueError(f"[ACCESS_DENIED] 插件 {plugin_id} 已被封禁，无法启用")
                 ov["enabled"] = bool(enabled)
+                if enabled and authorized is None:
+                    # 用户显式启用视为授权运行
+                    ov["authorized"] = True
             if priority is not None:
                 ov["priority"] = max(0, min(1000, int(priority)))
             if config is not None:

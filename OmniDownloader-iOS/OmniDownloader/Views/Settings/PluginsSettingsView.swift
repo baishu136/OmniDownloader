@@ -33,6 +33,7 @@ struct PluginsSettingsView: View {
     @State private var editorText = ""
     @State private var editorError = ""
     @State private var editingSpecId: String?
+    @State private var editorIsImport = false
 
     @State private var testingPlugin: StoredOmniPlugin?
     @State private var testURL = ""
@@ -68,6 +69,7 @@ struct PluginsSettingsView: View {
                 HStack(spacing: 12) {
                     Button {
                         editingSpecId = nil
+                        editorIsImport = true
                         editorTitle = "新建 / 粘贴插件 (.omniplugin.json)"
                         editorText = iosNewPluginTemplate
                         editorError = ""
@@ -116,6 +118,7 @@ struct PluginsSettingsView: View {
                         HStack(spacing: 14) {
                             Button("编辑") {
                                 editingSpecId = nil
+                                editorIsImport = false
                                 editorTitle = "编辑插件 · \(stored.id)"
                                 editorText = (try? store.exportPluginJson(stored.id)) ?? "{}"
                                 editorError = ""
@@ -233,12 +236,18 @@ struct PluginsSettingsView: View {
                             do {
                                 if let specId = editingSpecId {
                                     try core.specs.saveOverride(specId, jsonText: editorText)
+                                    toast = "规范校验通过并已热生效"
+                                } else if editorIsImport {
+                                    let saved = try store.importPlugin(editorText)
+                                    toast = saved.manifest.enabled
+                                        ? "插件已导入并热生效"
+                                        : "代码插件已安全导入（默认禁用，请审核后手动开启）"
                                 } else {
                                     try store.upsertPlugin(editorText)
+                                    toast = "校验通过并已热生效"
                                 }
                                 refreshMeta()
                                 showEditor = false
-                                toast = "校验通过并已热生效"
                             } catch {
                                 editorError = error.localizedDescription
                             }

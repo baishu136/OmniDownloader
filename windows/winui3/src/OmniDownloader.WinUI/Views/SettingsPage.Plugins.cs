@@ -8,7 +8,7 @@ using Windows.ApplicationModel.DataTransfer;
 namespace OmniDownloader.WinUI.Views;
 
 /// <summary>
-/// 设置页统一核心服务、插件在线编辑器、沙盒测试与核心规范编辑交互。
+/// 设置页统一核心服务、插件在线编辑器、受控干跑测试与核心规范编辑交互。
 /// </summary>
 public sealed partial class SettingsPage
 {
@@ -51,7 +51,7 @@ public sealed partial class SettingsPage
     }
 
     private async void CreateCorePlugin_Click(object sender, RoutedEventArgs e) =>
-        await ShowCorePluginEditorDialogAsync("新建 / 导入跨端插件 (.omniplugin.json)", NewPluginTemplateJson);
+        await ShowCorePluginEditorDialogAsync("新建 / 导入跨端插件 (.omniplugin.json)", NewPluginTemplateJson, isImport: true);
 
     private async void EditCorePluginBtn_Click(object sender, RoutedEventArgs e)
     {
@@ -59,7 +59,7 @@ public sealed partial class SettingsPage
         try
         {
             var json = await Vm.ExportCorePluginJsonAsync(id);
-            await ShowCorePluginEditorDialogAsync($"编辑插件 · {id}", json);
+            await ShowCorePluginEditorDialogAsync($"编辑插件 · {id}", json, isImport: false);
         }
         catch (Exception ex)
         {
@@ -117,7 +117,7 @@ public sealed partial class SettingsPage
 
         var dialog = new ContentDialog
         {
-            Title = $"沙盒测试插件 · {id}",
+            Title = $"受控干跑测试插件 · {id}",
             Content = panel,
             PrimaryButtonText = "执行测试",
             CloseButtonText = "关闭",
@@ -234,7 +234,7 @@ public sealed partial class SettingsPage
         await AppServices.Current.Dialogs.ShowCustomDialogAsync(dialog);
     }
 
-    private async Task ShowCorePluginEditorDialogAsync(string title, string initialJson)
+    private async Task ShowCorePluginEditorDialogAsync(string title, string initialJson, bool isImport = false)
     {
         var editor = new TextBox
         {
@@ -257,7 +257,7 @@ public sealed partial class SettingsPage
         {
             Title = title,
             Content = panel,
-            PrimaryButtonText = "校验并保存",
+            PrimaryButtonText = isImport ? "校验并导入" : "校验并保存",
             CloseButtonText = "取消",
             DefaultButton = ContentDialogButton.Primary,
             XamlRoot = XamlRoot
@@ -268,7 +268,10 @@ public sealed partial class SettingsPage
             var deferral = args.GetDeferral();
             try
             {
-                await Vm.SaveCorePluginJsonAsync(editor.Text);
+                if (isImport)
+                    await Vm.ImportCorePluginJsonAsync(editor.Text);
+                else
+                    await Vm.SaveCorePluginJsonAsync(editor.Text);
             }
             catch (Exception ex)
             {

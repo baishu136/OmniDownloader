@@ -74,10 +74,29 @@ final class OmniCoreUnifiedTests: XCTestCase {
         })(globalThis);
         """
 
-        let runtime = OmniPluginRuntime(bootstrapReader: { bootstrapText })
+        let runtimeDefault = OmniPluginRuntime(bootstrapReader: { bootstrapText })
+        // iOS 安全门禁：默认拒绝运行未验证本地 JS 插件（防止 JavaScriptCore 无法中断的死循环）
+        do {
+            _ = try await runtimeDefault.executeJS(
+                plugin: saved.manifest,
+                hook: "extractVideo",
+                url: "https://example.com/watch/9",
+                platform: "网络视频",
+                contentId: "9",
+                allowPrivate: true,
+                httpOverride: { _, _, _, _ in (200, "<html></html>") }
+            )
+            XCTFail("默认策略必须拦截未验证本地 JS 插件")
+        } catch {
+            XCTAssertTrue(error.localizedDescription.contains("ACCESS_DENIED"))
+        }
+
+        // 受信任内置 / 显式授权调试模式下可正常在 JSC 执行跨端脚本
+        var trustedManifest = saved.manifest
+        trustedManifest.trustLevel = OmniPluginManifest.trustBuiltin
         let html = "<html><head><meta property=\"og:title\" content=\"JSC解析成功\"/><meta property=\"og:video\" content=\"https://cdn.example.com/ios.mp4\"/></head></html>"
-        let out = try await runtime.executeJS(
-            plugin: saved.manifest,
+        let out = try await runtimeDefault.executeJS(
+            plugin: trustedManifest,
             hook: "extractVideo",
             url: "https://example.com/watch/9",
             platform: "网络视频",
@@ -86,12 +105,41 @@ final class OmniCoreUnifiedTests: XCTestCase {
             httpOverride: { _, _, _, _ in (200, html) }
         )
         XCTAssertNotNil(out)
-        let meta = runtime.toVideoMetadata(out ?? [:], fallbackUrl: "https://example.com/watch/9", fallbackSite: "网络视频", pluginId: saved.id)
+        let meta = runtimeDefault.toVideoMetadata(out ?? [:], fallbackUrl: "https://example.com/watch/9", fallbackSite: "网络视频", pluginId: saved.id)
         XCTAssertNotNil(meta)
         XCTAssertTrue(meta?.title.contains("JSC解析成功") == true)
         XCTAssertEqual(meta?.availableVideoFormats.first?.sourceUrl, "https://cdn.example.com/ios.mp4")
 
-        // SSRF 阻断本地回环地址
-        XCTAssertThrowsError(try runtime.assertPublicHttpURL("http://127.0.0.1:58100/api/settings", allowPrivate: false))
+        // SSRF 阻断本地回环、IPv6 映射回环、非标准 IPv4 字面量、CGNAT 与内嵌凭据 URL
+        for bad in [
+            "http://127.0.0.1:58100/api/settings",
+            "http://127.1/secret",
+            "http://2130706433/secret",
+            "http://0x7f000001/secret",
+            "http://[::1]:58100/api/settings",
+            "http://[::ffff:127.0.0.1]/secret",
+            "http://100.64.0.1/cgnat",
+            "https://user:pass@example.com/p"
+        ] {
+            XCTAssertThrowsError(try runtimeDefault.assertPublicHttpURL(bad, allowPrivate: false), "Expected SSRF block for \(bad)")
+        }
+
+        // 外部导入未验证代码插件默认禁用且降级为 unverified_local；ReDoS 嵌套量词正则被拦截
+        let imported = try store.importPlugin("""
+        {
+          "schema": "omni-plugin/v1",
+          "id": "ios-imported-untrusted",
+          "name": "外部导入 JS",
+          "version": "1.0.0",
+          "kind": "js",
+          "enabled": true,
+          "trustLevel": "verified_official",
+          "script": "var OmniPlugin = {};"
+        }
+        """)
+        XCTAssertFalse(imported.manifest.enabled)
+        XCTAssertEqual(imported.manifest.authorized, false)
+        XCTAssertEqual(imported.manifest.trustLevel, OmniPluginManifest.trustUnverifiedLocal)
+        XCTAssertThrowsError(try OmniPluginManifest.assertSafeRegex("(a+)+$", fieldName: "test"))
     }
 }

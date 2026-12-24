@@ -106,6 +106,17 @@ public sealed partial class SettingsViewModel
         _main.Notify($"插件「{saved.Name}」已保存并热生效", InfoBarSeverity.Success);
     }
 
+    public async Task ImportCorePluginJsonAsync(string jsonText)
+    {
+        using var doc = JsonDocument.Parse(jsonText);
+        var saved = await _services.ApiClient.ImportCorePluginAsync(doc.RootElement.Clone());
+        await RefreshCorePluginsAsync();
+        var msg = saved.Enabled
+            ? $"插件「{saved.Name}」已导入并热生效"
+            : $"插件「{saved.Name}」已安全导入（未验证代码插件默认禁用，请审核后手动启用）";
+        _main.Notify(msg, saved.Enabled ? InfoBarSeverity.Success : InfoBarSeverity.Informational);
+    }
+
     public async Task DeleteOrResetCorePluginAsync(string pluginId)
     {
         try

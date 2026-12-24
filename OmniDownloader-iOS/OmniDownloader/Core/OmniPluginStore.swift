@@ -83,7 +83,9 @@ public final class OmniPluginStore: ObservableObject {
         resolverOverrides = state.resolvers
         var merged: [String: StoredOmniPlugin] = [:]
 
-        for manifest in builtinLoader() {
+        for var manifest in builtinLoader() {
+            manifest.trustLevel = OmniPluginManifest.trustBuiltin
+            manifest.authorized = true
             merged[manifest.id] = StoredOmniPlugin(manifest: manifest, builtin: true, overridden: false)
         }
 
@@ -100,6 +102,14 @@ public final class OmniPluginStore: ObservableObject {
                         manifest.script = scriptText
                     }
                 }
+                let effTrust = manifest.trustLevel == OmniPluginManifest.trustBlocked
+                    ? OmniPluginManifest.trustBlocked
+                    : OmniPluginManifest.trustUnverifiedLocal
+                manifest.trustLevel = effTrust
+                if effTrust == OmniPluginManifest.trustBlocked {
+                    manifest.enabled = false
+                    manifest.authorized = false
+                }
                 let wasBuiltin = merged[manifest.id]?.builtin == true
                 merged[manifest.id] = StoredOmniPlugin(manifest: manifest, builtin: wasBuiltin, overridden: wasBuiltin)
             }
@@ -108,8 +118,18 @@ public final class OmniPluginStore: ObservableObject {
         for (id, ov) in state.plugins {
             guard let existing = merged[id] else { continue }
             var m = existing.manifest
+            if ov.trustLevel == OmniPluginManifest.trustBlocked {
+                m.trustLevel = OmniPluginManifest.trustBlocked
+            }
+            if let auth = ov.authorized { m.authorized = auth }
             if let en = ov.enabled { m.enabled = en }
             if let pr = ov.priority { m.priority = max(0, min(1000, pr)) }
+            if m.trustLevel == OmniPluginManifest.trustBlocked {
+                m.enabled = false
+                m.authorized = false
+            } else if OmniPluginManifest.codePluginKinds.contains(m.kind), m.authorized == false {
+                m.enabled = false
+            }
             merged[id] = StoredOmniPlugin(manifest: m, builtin: existing.builtin, overridden: existing.overridden)
         }
 
@@ -148,8 +168,21 @@ public final class OmniPluginStore: ObservableObject {
     }
 
     @discardableResult
-    public func upsertPlugin(_ jsonText: String) throws -> StoredOmniPlugin {
+    public func upsertPlugin(_ jsonText: String, fromExternalImport: Bool = false) throws -> StoredOmniPlugin {
         var manifest = try OmniPluginManifest.parseAndValidate(jsonText)
+        let effTrust = manifest.trustLevel == OmniPluginManifest.trustBlocked
+            ? OmniPluginManifest.trustBlocked
+            : OmniPluginManifest.trustUnverifiedLocal
+        manifest.trustLevel = effTrust
+        if effTrust == OmniPluginManifest.trustBlocked {
+            manifest.enabled = false
+            manifest.authorized = false
+        } else if fromExternalImport && OmniPluginManifest.codePluginKinds.contains(manifest.kind) {
+            manifest.enabled = false
+            manifest.authorized = false
+        } else if OmniPluginManifest.codePluginKinds.contains(manifest.kind) && manifest.authorized == false {
+            manifest.enabled = false
+        }
         let folder = userDir.appendingPathComponent(manifest.id, isDirectory: true)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
 
@@ -190,6 +223,11 @@ public final class OmniPluginStore: ObservableObject {
         return saved
     }
 
+    @discardableResult
+    public func importPlugin(_ jsonText: String) throws -> StoredOmniPlugin {
+        try upsertPlugin(jsonText, fromExternalImport: true)
+    }
+
     public func setEnabled(_ id: String, enabled: Bool) {
         lock.lock()
         var state = readState()
@@ -198,8 +236,13 @@ public final class OmniPluginStore: ObservableObject {
             ov.enabled = enabled
             state.resolvers[id] = ov
         } else {
+            if enabled, pluginMap[id]?.manifest.trustLevel == OmniPluginManifest.trustBlocked {
+                lock.unlock()
+                return
+            }
             var ov = state.plugins[id] ?? PluginOverrideRecord()
             ov.enabled = enabled
+            if enabled { ov.authorized = true }
             state.plugins[id] = ov
         }
         writeState(state)

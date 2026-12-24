@@ -26,9 +26,18 @@ public final class OmniCoreService {
         breaker.reset()
     }
 
+    private func analyzeBudgetSec() -> TimeInterval {
+        let single = specs.pluginTimeoutSec()
+        return max(single, min(single * 2.0, 25.0))
+    }
+
     public func applyBeforeAnalyze(_ rawUrl: String, platform: String) async -> String {
         var current = rawUrl
+        let deadline = Date().addingTimeInterval(analyzeBudgetSec())
         for plugin in store.matchingPlugins(url: current, platform: platform, capability: "beforeAnalyze") {
+            if Task.isCancelled { break }
+            let remaining = deadline.timeIntervalSinceNow
+            guard remaining > 0 else { break }
             guard plugin.kind == "js", !breaker.isOpen(site: platform, resolverId: "plugin:\(plugin.id)") else { continue }
             do {
                 let res = try await runtime.executeJS(
@@ -37,14 +46,17 @@ public final class OmniCoreService {
                     url: current,
                     platform: platform,
                     contentId: specs.extractContentId(current, platform: platform),
-                    timeoutSec: specs.pluginTimeoutSec()
+                    timeoutSec: min(specs.pluginTimeoutSec(), remaining)
                 )
                 if let rewritten = res?["url"] as? String,
                    rewritten.hasPrefix("http://") || rewritten.hasPrefix("https://") {
                     current = rewritten
                 }
                 breaker.recordSuccess(site: platform, resolverId: "plugin:\(plugin.id)")
+            } catch is CancellationError {
+                break
             } catch {
+                if error.localizedDescription.contains("CANCELLED") { break }
                 breaker.recordFailure(site: platform, resolverId: "plugin:\(plugin.id)")
             }
         }
@@ -52,21 +64,26 @@ public final class OmniCoreService {
     }
 
     public func tryPluginVideo(_ url: String, platform: String) async -> VideoMetadata? {
+        let deadline = Date().addingTimeInterval(analyzeBudgetSec())
         for plugin in store.matchingPlugins(url: url, platform: platform, capability: "extractVideo") {
+            if Task.isCancelled { return nil }
+            let remaining = deadline.timeIntervalSinceNow
+            guard remaining > 0 else { return nil }
             guard ["declarative", "js"].contains(plugin.kind),
                   !breaker.isOpen(site: platform, resolverId: "plugin:\(plugin.id)") else { continue }
             let cid = specs.extractContentId(url, platform: platform)
+            let cap = min(specs.pluginTimeoutSec(), remaining)
             do {
                 let raw: [String: Any]?
                 if plugin.kind == "declarative" {
                     raw = try await runtime.executeDeclarative(
                         plugin: plugin, url: url, platform: platform, capability: "extractVideo",
-                        contentId: cid, timeoutSec: specs.pluginTimeoutSec()
+                        contentId: cid, timeoutSec: cap
                     )
                 } else {
                     raw = try await runtime.executeJS(
                         plugin: plugin, hook: "extractVideo", url: url, platform: platform,
-                        contentId: cid, timeoutSec: specs.pluginTimeoutSec()
+                        contentId: cid, timeoutSec: cap
                     )
                 }
                 if let raw, var meta = runtime.toVideoMetadata(raw, fallbackUrl: url, fallbackSite: platform, pluginId: plugin.id) {
@@ -74,7 +91,10 @@ public final class OmniCoreService {
                     breaker.recordSuccess(site: platform, resolverId: "plugin:\(plugin.id)")
                     return meta
                 }
+            } catch is CancellationError {
+                return nil
             } catch {
+                if error.localizedDescription.contains("CANCELLED") { return nil }
                 breaker.recordFailure(site: platform, resolverId: "plugin:\(plugin.id)")
             }
         }
@@ -82,21 +102,26 @@ public final class OmniCoreService {
     }
 
     func tryPluginImages(_ url: String, platform: String) async -> ImagePost? {
+        let deadline = Date().addingTimeInterval(analyzeBudgetSec())
         for plugin in store.matchingPlugins(url: url, platform: platform, capability: "extractImages") {
+            if Task.isCancelled { return nil }
+            let remaining = deadline.timeIntervalSinceNow
+            guard remaining > 0 else { return nil }
             guard ["declarative", "js"].contains(plugin.kind),
                   !breaker.isOpen(site: platform, resolverId: "plugin:\(plugin.id)") else { continue }
             let cid = specs.extractContentId(url, platform: platform)
+            let cap = min(specs.pluginTimeoutSec(), remaining)
             do {
                 let raw: [String: Any]?
                 if plugin.kind == "declarative" {
                     raw = try await runtime.executeDeclarative(
                         plugin: plugin, url: url, platform: platform, capability: "extractImages",
-                        contentId: cid, timeoutSec: specs.pluginTimeoutSec()
+                        contentId: cid, timeoutSec: cap
                     )
                 } else {
                     raw = try await runtime.executeJS(
                         plugin: plugin, hook: "extractImages", url: url, platform: platform,
-                        contentId: cid, timeoutSec: specs.pluginTimeoutSec()
+                        contentId: cid, timeoutSec: cap
                     )
                 }
                 if let raw, var post = runtime.toImagePost(raw, fallbackUrl: url, fallbackSite: platform, pluginId: plugin.id) {
@@ -104,7 +129,10 @@ public final class OmniCoreService {
                     breaker.recordSuccess(site: platform, resolverId: "plugin:\(plugin.id)")
                     return post
                 }
+            } catch is CancellationError {
+                return nil
             } catch {
+                if error.localizedDescription.contains("CANCELLED") { return nil }
                 breaker.recordFailure(site: platform, resolverId: "plugin:\(plugin.id)")
             }
         }

@@ -13,6 +13,7 @@ from typing import Any, Optional
 from .errors import sanitize
 from .host_bridge import resolve_state_dir
 from .plugin_store import PluginStore
+from .security import assert_plugin_authorized
 
 
 class YtDlpAndPythonPluginBridge:
@@ -44,6 +45,8 @@ class YtDlpAndPythonPluginBridge:
 
             for summary in self.store.list_plugins(target="windows", include_script=True):
                 if not summary.get("enabled"):
+                    continue
+                if summary.get("trustLevel") == "blocked" or summary.get("authorized") is False:
                     continue
                 kind = summary.get("kind")
                 script = str(summary.get("script") or "")
@@ -93,7 +96,8 @@ class YtDlpAndPythonPluginBridge:
             }
 
     def execute_python_hook(self, plugin: dict[str, Any], *, hook: str, context: dict[str, Any]) -> Optional[Any]:
-        """执行 Python Omni 插件的钩子函数（蛇形或驼峰命名均兼容）。"""
+        """执行 Python Omni 插件的钩子函数（蛇形或驼峰命名均兼容，带信任与授权校验）。"""
+        assert_plugin_authorized(plugin)
         script = str(plugin.get("script") or "")
         if not script.strip():
             return None

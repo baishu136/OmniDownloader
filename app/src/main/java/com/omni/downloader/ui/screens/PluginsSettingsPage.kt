@@ -115,12 +115,17 @@ internal fun PluginsSettingsPage(
                     runCatching {
                         val raw = context.contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
                             ?: error("无法读取所选文件")
-                        core.store.upsertPlugin(raw)
+                        core.store.importPlugin(raw)
                     }
                 }
                 res.onSuccess {
                     refreshTick++
-                    Toast.makeText(context, "已导入插件：${it.manifest.name}", Toast.LENGTH_SHORT).show()
+                    val tip = if (!it.manifest.enabled && it.manifest.kind in com.omni.downloader.core.OmniPluginManifest.CODE_PLUGIN_KINDS) {
+                        "已安全导入代码插件「${it.manifest.name}」（默认禁用，请审核后手动启用授权）"
+                    } else {
+                        "已导入插件：${it.manifest.name}"
+                    }
+                    Toast.makeText(context, tip, Toast.LENGTH_LONG).show()
                 }.onFailure { err ->
                     Toast.makeText(context, err.message ?: "导入失败", Toast.LENGTH_LONG).show()
                 }

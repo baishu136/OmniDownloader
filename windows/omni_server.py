@@ -2865,6 +2865,8 @@ class PluginPatchRequest(BaseModel):
     enabled: Optional[bool] = None
     priority: Optional[int] = None
     config: Optional[Dict[str, Any]] = None
+    authorized: Optional[bool] = None
+    trustLevel: Optional[str] = None
 
 
 class PluginTestRequest(BaseModel):
@@ -2875,20 +2877,21 @@ class PluginTestRequest(BaseModel):
 @app.get('/api/core/info')
 async def core_service_info():
     from core.core_service import get_core_service
-    return get_core_service().info()
+    return await asyncio.to_thread(get_core_service().info)
 
 
 @app.get('/api/core/specs')
 async def core_list_specs():
     from core.core_service import get_core_service
-    return {'specs': get_core_service().list_specs()}
+    specs = await asyncio.to_thread(get_core_service().list_specs)
+    return {'specs': specs}
 
 
 @app.get('/api/core/specs/{spec_id}')
 async def core_get_spec(spec_id: str):
     from core.core_service import get_core_service
     try:
-        return get_core_service().get_spec(spec_id)
+        return await asyncio.to_thread(get_core_service().get_spec, spec_id)
     except KeyError:
         raise HTTPException(404, f'核心规范不存在: {spec_id}') from None
 
@@ -2897,10 +2900,11 @@ async def core_get_spec(spec_id: str):
 async def core_save_spec(spec_id: str, req: CoreSpecSaveRequest, request: Request):
     require_local_session_action(request)
     from core.core_service import get_core_service
+    from engine.media_errors import sanitize
     try:
-        result = get_core_service().save_spec(spec_id, req.data)
+        result = await asyncio.to_thread(get_core_service().save_spec, spec_id, req.data)
     except ValueError as err:
-        raise HTTPException(400, str(err)) from None
+        raise HTTPException(400, sanitize(err)) from None
     except KeyError:
         raise HTTPException(404, f'核心规范不存在: {spec_id}') from None
     try:
@@ -2914,10 +2918,11 @@ async def core_save_spec(spec_id: str, req: CoreSpecSaveRequest, request: Reques
 async def core_reset_spec(spec_id: str, request: Request):
     require_local_session_action(request)
     from core.core_service import get_core_service
+    from engine.media_errors import sanitize
     try:
-        result = get_core_service().reset_spec(spec_id)
+        result = await asyncio.to_thread(get_core_service().reset_spec, spec_id)
     except ValueError as err:
-        raise HTTPException(400, str(err)) from None
+        raise HTTPException(400, sanitize(err)) from None
     try:
         await task_manager.broadcast_event({'type': 'plugins_updated', 'reason': f'spec_reset:{spec_id}'})
     except Exception:
@@ -2928,14 +2933,14 @@ async def core_reset_spec(spec_id: str, request: Request):
 @app.get('/api/plugins')
 async def list_core_plugins(include_script: bool = False):
     from core.core_service import get_core_service
-    return get_core_service().list_plugins(include_script=include_script)
+    return await asyncio.to_thread(get_core_service().list_plugins, include_script=include_script)
 
 
 @app.get('/api/plugins/{plugin_id}')
 async def get_core_plugin(plugin_id: str):
     from core.core_service import get_core_service
     try:
-        return get_core_plugin_safe(get_core_service(), plugin_id)
+        return await asyncio.to_thread(get_core_plugin_safe, get_core_service(), plugin_id)
     except KeyError:
         raise HTTPException(404, f'插件不存在: {plugin_id}') from None
 
@@ -2945,13 +2950,36 @@ def get_core_plugin_safe(core_svc, plugin_id: str):
 
 
 @app.post('/api/plugins')
-async def create_or_import_plugin(payload: Dict[str, Any], request: Request):
+async def create_or_import_plugin(payload: Dict[str, Any], request: Request, source: str = 'local_edit'):
     require_local_session_action(request)
     from core.core_service import get_core_service
+    from engine.media_errors import sanitize
+    eff_source = 'import' if str(source or '').strip().lower() == 'import' else 'local_edit'
     try:
-        item = get_core_service().upsert_plugin(payload, create_only=False)
+        item = await asyncio.to_thread(
+            get_core_service().upsert_plugin,
+            payload,
+            create_only=False,
+            source=eff_source,
+        )
     except ValueError as err:
-        raise HTTPException(400, str(err)) from None
+        raise HTTPException(400, sanitize(err)) from None
+    try:
+        await task_manager.broadcast_event({'type': 'plugins_updated', 'pluginId': item['id']})
+    except Exception:
+        pass
+    return item
+
+
+@app.post('/api/plugins/import')
+async def import_core_plugin(payload: Dict[str, Any], request: Request):
+    require_local_session_action(request)
+    from core.core_service import get_core_service
+    from engine.media_errors import sanitize
+    try:
+        item = await asyncio.to_thread(get_core_service().import_plugin, payload)
+    except ValueError as err:
+        raise HTTPException(400, sanitize(err)) from None
     try:
         await task_manager.broadcast_event({'type': 'plugins_updated', 'pluginId': item['id']})
     except Exception:
@@ -2963,12 +2991,13 @@ async def create_or_import_plugin(payload: Dict[str, Any], request: Request):
 async def update_core_plugin(plugin_id: str, payload: Dict[str, Any], request: Request):
     require_local_session_action(request)
     from core.core_service import get_core_service
+    from engine.media_errors import sanitize
     merged = dict(payload)
     merged['id'] = plugin_id
     try:
-        item = get_core_service().upsert_plugin(merged, create_only=False)
+        item = await asyncio.to_thread(get_core_service().upsert_plugin, merged, create_only=False)
     except ValueError as err:
-        raise HTTPException(400, str(err)) from None
+        raise HTTPException(400, sanitize(err)) from None
     try:
         await task_manager.broadcast_event({'type': 'plugins_updated', 'pluginId': item['id']})
     except Exception:
@@ -2980,17 +3009,21 @@ async def update_core_plugin(plugin_id: str, payload: Dict[str, Any], request: R
 async def patch_core_plugin(plugin_id: str, req: PluginPatchRequest, request: Request):
     require_local_session_action(request)
     from core.core_service import get_core_service
+    from engine.media_errors import sanitize
     try:
-        item = get_core_service().patch_plugin(
+        item = await asyncio.to_thread(
+            get_core_service().patch_plugin,
             plugin_id,
             enabled=req.enabled,
             priority=req.priority,
             config=req.config,
+            authorized=req.authorized,
+            trust_level=req.trustLevel,
         )
     except KeyError:
         raise HTTPException(404, f'插件或内置解析器不存在: {plugin_id}') from None
     except ValueError as err:
-        raise HTTPException(400, str(err)) from None
+        raise HTTPException(400, sanitize(err)) from None
     try:
         await task_manager.broadcast_event({'type': 'plugins_updated', 'pluginId': plugin_id})
     except Exception:
@@ -3003,7 +3036,7 @@ async def delete_core_plugin(plugin_id: str, request: Request):
     require_local_session_action(request)
     from core.core_service import get_core_service
     try:
-        res = get_core_service().delete_plugin(plugin_id)
+        res = await asyncio.to_thread(get_core_service().delete_plugin, plugin_id)
     except KeyError:
         raise HTTPException(404, f'插件不存在: {plugin_id}') from None
     try:
@@ -3017,7 +3050,7 @@ async def delete_core_plugin(plugin_id: str, request: Request):
 async def export_core_plugin(plugin_id: str):
     from core.core_service import get_core_service
     try:
-        return get_core_service().export_plugin(plugin_id)
+        return await asyncio.to_thread(get_core_service().export_plugin, plugin_id)
     except KeyError:
         raise HTTPException(404, f'插件不存在: {plugin_id}') from None
 
@@ -3026,6 +3059,7 @@ async def export_core_plugin(plugin_id: str):
 async def test_core_plugin(plugin_id: str, req: PluginTestRequest, request: Request):
     require_local_session_action(request)
     from core.core_service import get_core_service
+    from engine.media_errors import sanitize
     try:
         return await asyncio.to_thread(
             get_core_service().test_plugin,
@@ -3037,7 +3071,7 @@ async def test_core_plugin(plugin_id: str, req: PluginTestRequest, request: Requ
     except KeyError:
         raise HTTPException(404, f'插件不存在: {plugin_id}') from None
     except ValueError as err:
-        raise HTTPException(400, str(err)) from None
+        raise HTTPException(400, sanitize(err)) from None
 
 
 @app.post('/api/plugins/reload')
@@ -3046,7 +3080,7 @@ async def reload_core_plugins(request: Request):
     from core.core_service import get_core_service
     from engine import parser_router
     parser_router.reset_breakers()
-    result = get_core_service().reload()
+    result = await asyncio.to_thread(get_core_service().reload)
     try:
         await task_manager.broadcast_event({'type': 'plugins_updated', 'reason': 'reload'})
     except Exception:

@@ -1,57 +1,29 @@
-"""声明式 JSON 提取器执行引擎（三端语义一致，带 SSRF 防护与凭据隔离）。"""
+"""声明式 JSON 提取器执行引擎（三端语义一致，接入统一 Host HTTP Broker 与正则回溯保护）。"""
 
 from __future__ import annotations
 
-import ipaddress
 import json
 import re
-import socket
 import time
 from typing import Any, Callable, Optional
 from urllib.parse import quote, urlsplit
 
-import requests
-
 from .errors import sanitize
-
-MAX_RESPONSE_BYTES = 4 * 1024 * 1024
-DEFAULT_UA = (
-    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
-    "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+from .http_broker import (
+    DEFAULT_UA,
+    MAX_RESPONSE_BYTES,
+    HostHttpBroker,
+    assert_public_http_url,
+    get_default_http_broker,
 )
-
-
-def assert_public_http_url(url: str, *, allow_private: bool = False) -> str:
-    """阻止非 HTTP(S) 协议及私网/回环 SSRF 探测。"""
-    parsed = urlsplit(str(url or "").strip())
-    if parsed.scheme not in ("http", "https") or not parsed.hostname:
-        raise ValueError("[INVALID_INPUT] 仅支持有效的 HTTP/HTTPS 链接")
-    if allow_private:
-        return url
-    host = parsed.hostname.strip().lower().rstrip(".")
-    if host in ("localhost", "localhost.localdomain") or host.endswith(".local"):
-        raise ValueError("[ACCESS_DENIED] 插件禁止访问本地或内网地址")
-    try:
-        ip = ipaddress.ip_address(host)
-        if ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved or ip.is_multicast:
-            raise ValueError("[ACCESS_DENIED] 插件禁止访问私网 IP")
-        return url
-    except ValueError as err:
-        if "[ACCESS_DENIED]" in str(err):
-            raise
-    try:
-        infos = socket.getaddrinfo(host, parsed.port or (443 if parsed.scheme == "https" else 80), type=socket.SOCK_STREAM)
-        for info in infos:
-            ip_str = info[4][0]
-            ip = ipaddress.ip_address(ip_str)
-            if ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved or ip.is_multicast:
-                raise ValueError("[ACCESS_DENIED] 插件目标域名解析到私网地址")
-    except ValueError:
-        raise
-    except OSError:
-        # 代理场景下本地 DNS 可能不可达，交由外层 HTTP 代理处理
-        pass
-    return url
+from .security import (
+    MAX_REGEX_SCAN_CHARS,
+    CancelToken,
+    ExecutionDeadline,
+    assert_plugin_authorized,
+    assert_safe_regex,
+    host_matches_domain,
+)
 
 
 def _get_dot_path(data: Any, path: str) -> Any:
@@ -76,7 +48,8 @@ def _get_dot_path(data: Any, path: str) -> Any:
 def _first_regex(text: str, pattern: str) -> str:
     if not pattern:
         return ""
-    m = re.search(pattern, text, re.IGNORECASE | re.DOTALL)
+    safe_pat = assert_safe_regex(pattern, field_name="declarative.regex")
+    m = re.search(safe_pat, text[:MAX_REGEX_SCAN_CHARS], re.IGNORECASE | re.DOTALL)
     if not m:
         return ""
     return (m.group(1) if m.groups() else m.group(0)).strip()
@@ -100,6 +73,24 @@ def _guess_ext(url: str, default_ext: str = "mp4") -> str:
     return default_ext
 
 
+def _legacy_cookie_resolver(origin_url: str, cookie_header: str, *, allow_private: bool) -> Optional[Callable[[str, str], str]]:
+    """兼容旧调用签名：仅当目标跳与初始 URL 同域且使用 HTTPS（或测试 allow_private）时返回，禁止跨域泄露。"""
+    if not cookie_header:
+        return None
+    origin_host = (urlsplit(origin_url).hostname or "").lower()
+
+    def _resolve(_platform: str, target_url: str) -> str:
+        parsed = urlsplit(target_url)
+        if not allow_private and parsed.scheme != "https":
+            return ""
+        target_host = (parsed.hostname or "").lower()
+        if origin_host and target_host and host_matches_domain(target_host, origin_host):
+            return cookie_header
+        return ""
+
+    return _resolve
+
+
 def run_declarative_plugin(
     plugin: dict[str, Any],
     *,
@@ -109,11 +100,19 @@ def run_declarative_plugin(
     content_id: str = "",
     proxy: str = "",
     cookie_header: str = "",
+    cookie_resolver: Optional[Callable[[str, str], str]] = None,
     timeout_sec: float = 15.0,
+    deadline: Optional[ExecutionDeadline] = None,
+    cancel_token: Optional[CancelToken] = None,
     allow_private: bool = False,
+    http_broker: Optional[HostHttpBroker] = None,
     http_get: Optional[Callable[..., Any]] = None,
 ) -> Optional[dict[str, Any]]:
     """执行声明式插件，返回标准化视频或图文结果；未命中时返回 None。"""
+    assert_plugin_authorized(plugin)
+    eff_deadline = deadline or ExecutionDeadline(int(max(0.5, timeout_sec) * 1000))
+    eff_deadline.check(cancel_token, label=f"plugin:{plugin.get('id')}")
+
     decl = plugin.get("declarative") or {}
     mode = str(decl.get("mode") or "direct_url").lower()
     config = plugin.get("config") or {}
@@ -154,36 +153,39 @@ def run_declarative_plugin(
 
     ctx = {"url": url, "platform": platform, "contentId": content_id}
     req_url = _render_template(str(decl.get("requestUrl") or "{url}"), ctx)
-    assert_public_http_url(req_url, allow_private=allow_private)
-
-    headers = {"User-Agent": DEFAULT_UA}
+    headers: dict[str, str] = {}
     for k, v in (decl.get("headers") or {}).items():
         headers[str(k)] = _render_template(str(v), ctx)
-    if cookie_header:
-        headers["Cookie"] = cookie_header
-
     method = str(decl.get("method") or "GET").upper()
-    if http_get is not None:
-        resp_status, resp_text = http_get(req_url, method=method, headers=headers, timeout=timeout_sec)
-    else:
-        sess = requests.Session()
-        sess.trust_env = False
-        if proxy:
-            sess.proxies = {"http": proxy, "https": proxy}
-        try:
-            res = sess.request(method, req_url, headers=headers, timeout=(min(10.0, timeout_sec), timeout_sec), stream=True)
-            resp_status = res.status_code
-            chunks = bytearray()
-            for chunk in res.iter_content(65536):
-                chunks.extend(chunk)
-                if len(chunks) > MAX_RESPONSE_BYTES:
-                    raise ValueError("[PLUGIN_ERROR] 声明式插件响应体超过 4MB 限制")
-            resp_text = chunks.decode(res.encoding or "utf-8", errors="replace")
-        finally:
-            sess.close()
+
+    eff_resolver = cookie_resolver or _legacy_cookie_resolver(url, cookie_header, allow_private=allow_private)
+    broker = http_broker or get_default_http_broker()
+
+    def _compat_transport(m: str, u: str, h: dict[str, str], _body: Any, rem: float) -> dict[str, Any]:
+        assert http_get is not None
+        status_code, text = http_get(u, method=m, headers=h, timeout=rem)
+        return {"status": int(status_code), "url": u, "headers": {}, "body": str(text or "")}
+
+    resp = broker.request(
+        plugin=plugin,
+        url=req_url,
+        method=method,
+        headers=headers,
+        platform=platform,
+        proxy=proxy,
+        cookie_resolver=eff_resolver,
+        deadline=eff_deadline,
+        cancel_token=cancel_token,
+        allow_private=allow_private,
+        transport=_compat_transport if http_get is not None else None,
+    )
+    resp_status = int(resp["status"])
+    resp_text = str(resp["body"])
 
     if resp_status >= 400:
         raise RuntimeError(f"[PLUGIN_ERROR] 声明式插件请求失败 HTTP {resp_status}: {sanitize(req_url)}")
+
+    eff_deadline.check(cancel_token, label=f"plugin:{plugin.get('id')}")
 
     if mode == "http_json":
         payload = json.loads(resp_text)
@@ -251,10 +253,10 @@ def run_declarative_plugin(
     thumb = _first_regex(resp_text, str(decl.get("thumbnailRegex") or ""))
 
     if capability == "extractImages":
-        img_pat = str(decl.get("imageUrlRegex") or "").strip()
+        img_pat = assert_safe_regex(str(decl.get("imageUrlRegex") or "").strip(), field_name="declarative.imageUrlRegex")
         if not img_pat:
             return None
-        matches = re.findall(img_pat, resp_text, re.IGNORECASE)
+        matches = re.findall(img_pat, resp_text[:MAX_REGEX_SCAN_CHARS], re.IGNORECASE)
         seen: set[str] = set()
         resources = []
         for idx, m in enumerate(matches[:200]):

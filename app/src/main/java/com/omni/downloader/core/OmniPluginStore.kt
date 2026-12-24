@@ -49,7 +49,11 @@ class OmniPluginStore(
         val merged = LinkedHashMap<String, StoredOmniPlugin>()
 
         for (manifest in builtinLoader()) {
-            merged[manifest.id] = StoredOmniPlugin(manifest, builtin = true, overridden = false)
+            val trusted = manifest.copy(
+                trustLevel = OmniPluginManifest.TRUST_BUILTIN,
+                authorized = true,
+            )
+            merged[trusted.id] = StoredOmniPlugin(trusted, builtin = true, overridden = false)
         }
 
         userDir.listFiles()?.filter { it.isDirectory }?.sortedBy { it.name }?.forEach { folder ->
@@ -61,7 +65,17 @@ class OmniPluginStore(
                     val f = File(folder, rel).canonicalFile
                     if (f.path.startsWith(folder.canonicalPath + File.separator) && f.isFile) f.readText(Charsets.UTF_8) else ""
                 }
-                base.copy(script = script)
+                val effTrust = if (base.trustLevel == OmniPluginManifest.TRUST_BLOCKED) {
+                    OmniPluginManifest.TRUST_BLOCKED
+                } else {
+                    OmniPluginManifest.TRUST_UNVERIFIED_LOCAL
+                }
+                base.copy(
+                    script = script,
+                    trustLevel = effTrust,
+                    enabled = if (effTrust == OmniPluginManifest.TRUST_BLOCKED) false else base.enabled,
+                    authorized = if (effTrust == OmniPluginManifest.TRUST_BLOCKED) false else base.authorized,
+                )
             }.getOrNull() ?: return@forEach
             val wasBuiltin = merged[parsed.id]?.builtin == true
             merged[parsed.id] = StoredOmniPlugin(parsed, builtin = wasBuiltin, overridden = wasBuiltin)
@@ -70,10 +84,22 @@ class OmniPluginStore(
         for ((id, ov) in state.plugins) {
             val existing = merged[id] ?: continue
             val m = existing.manifest
+            val effTrust = when (ov.trustLevel) {
+                OmniPluginManifest.TRUST_BLOCKED -> OmniPluginManifest.TRUST_BLOCKED
+                else -> m.trustLevel
+            }
+            val effAuthorized = if (effTrust == OmniPluginManifest.TRUST_BLOCKED) false else (ov.authorized ?: m.authorized)
+            val effEnabled = when {
+                effTrust == OmniPluginManifest.TRUST_BLOCKED -> false
+                m.kind in OmniPluginManifest.CODE_PLUGIN_KINDS && effAuthorized == false -> false
+                else -> ov.enabled ?: m.enabled
+            }
             merged[id] = existing.copy(
                 manifest = m.copy(
-                    enabled = ov.enabled ?: m.enabled,
+                    enabled = effEnabled,
                     priority = (ov.priority ?: m.priority).coerceIn(0, 1000),
+                    authorized = effAuthorized,
+                    trustLevel = effTrust,
                 )
             )
         }
@@ -92,6 +118,7 @@ class OmniPluginStore(
             for (stored in plugins.values) {
                 val m = stored.manifest
                 if (!m.enabled || m.kind != "ytdlp") continue
+                if (m.trustLevel == OmniPluginManifest.TRUST_BLOCKED || m.authorized == false) continue
                 val code = m.script?.takeIf { it.isNotBlank() } ?: continue
                 val safe = "omni_p_" + m.id.map { if (it.isLetterOrDigit()) it else '_' }.joinToString("") + ".py"
                 val target = File(dir, safe)
@@ -139,8 +166,22 @@ class OmniPluginStore(
     }
 
     @Synchronized
-    fun upsertPlugin(jsonText: String): StoredOmniPlugin {
-        val manifest = OmniPluginManifest.parseAndValidate(jsonText)
+    fun upsertPlugin(jsonText: String, fromExternalImport: Boolean = false): StoredOmniPlugin {
+        val parsed = OmniPluginManifest.parseAndValidate(jsonText)
+        val effTrust = if (parsed.trustLevel == OmniPluginManifest.TRUST_BLOCKED) {
+            OmniPluginManifest.TRUST_BLOCKED
+        } else {
+            OmniPluginManifest.TRUST_UNVERIFIED_LOCAL
+        }
+        val manifest = when {
+            effTrust == OmniPluginManifest.TRUST_BLOCKED ->
+                parsed.copy(trustLevel = effTrust, enabled = false, authorized = false)
+            fromExternalImport && parsed.kind in OmniPluginManifest.CODE_PLUGIN_KINDS ->
+                parsed.copy(trustLevel = effTrust, enabled = false, authorized = false)
+            parsed.kind in OmniPluginManifest.CODE_PLUGIN_KINDS && parsed.authorized == false ->
+                parsed.copy(trustLevel = effTrust, enabled = false, authorized = false)
+            else -> parsed.copy(trustLevel = effTrust)
+        }
         val folder = File(userDir, manifest.id)
         folder.mkdirs()
 
@@ -173,17 +214,43 @@ class OmniPluginStore(
         return requireNotNull(plugins[manifest.id])
     }
 
+    /** 外部导入插件：未验证代码插件默认禁用且未授权，须用户显式授权启用。 */
+    @Synchronized
+    fun importPlugin(jsonText: String): StoredOmniPlugin = upsertPlugin(jsonText, fromExternalImport = true)
+
     @Synchronized
     fun setEnabled(pluginId: String, enabled: Boolean) {
         if (pluginId.startsWith("builtin:")) {
             setResolverEnabled(pluginId, enabled)
             return
         }
-        require(pluginId in plugins) { "插件不存在: $pluginId" }
+        val existing = plugins[pluginId] ?: throw IllegalArgumentException("插件不存在: $pluginId")
+        if (enabled && existing.manifest.trustLevel == OmniPluginManifest.TRUST_BLOCKED) {
+            throw com.omni.downloader.core.network.PluginPermissionException("[ACCESS_DENIED] 插件 $pluginId 已被封禁，无法启用")
+        }
         val st = readState()
         val next = st.plugins.toMutableMap()
         val prev = next[pluginId] ?: PluginOverrideRecord()
-        next[pluginId] = prev.copy(enabled = enabled)
+        next[pluginId] = prev.copy(
+            enabled = enabled,
+            authorized = if (enabled) true else prev.authorized,
+        )
+        writeState(st.copy(plugins = next))
+        reload()
+    }
+
+    @Synchronized
+    fun setTrustLevel(pluginId: String, trustLevel: String) {
+        require(pluginId in plugins) { "插件不存在: $pluginId" }
+        require(trustLevel in OmniPluginManifest.VALID_TRUST_LEVELS) { "[INVALID_INPUT] 无效的信任等级: $trustLevel" }
+        val st = readState()
+        val next = st.plugins.toMutableMap()
+        val prev = next[pluginId] ?: PluginOverrideRecord()
+        next[pluginId] = if (trustLevel == OmniPluginManifest.TRUST_BLOCKED) {
+            prev.copy(trustLevel = OmniPluginManifest.TRUST_BLOCKED, enabled = false, authorized = false)
+        } else {
+            prev.copy(trustLevel = trustLevel)
+        }
         writeState(st.copy(plugins = next))
         reload()
     }

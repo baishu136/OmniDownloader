@@ -1,4 +1,4 @@
-"""OmniCoreService：跨端统一底层核心服务门面（显式上下文注入，无硬编码隐式单例）。"""
+"""OmniCoreService：跨端统一底层核心服务门面（显式上下文注入，统一安全与期限治理）。"""
 
 from __future__ import annotations
 
@@ -11,16 +11,25 @@ from . import find_omni_core_root
 from .declarative_runner import run_declarative_plugin
 from .errors import code as classify_code, numeric_code, sanitize
 from .host_bridge import BinaryResolver, PlatformHost, resolve_state_dir
+from .http_broker import HostHttpBroker
 from .js_runtime import JsPluginRuntime
 from .plugin_store import PluginStore
 from .registry import PlatformRegistry
 from .router import CircuitBreaker
+from .security import (
+    CancelToken,
+    ExecutionDeadline,
+    PermissionDeniedError,
+    PluginCancelledError,
+    PluginTimeoutError,
+    assert_plugin_authorized,
+)
 from .specs import SpecStore
 from .ytdlp_plugin_bridge import YtDlpAndPythonPluginBridge
 
 
 class OmniCoreService:
-    """统一管理核心规范、平台注册表、三层插件引擎、熔断器与扩展钩子。"""
+    """统一管理核心规范、平台注册表、三层插件引擎、安全 HTTP 代理、熔断器与扩展钩子。"""
 
     def __init__(
         self,
@@ -41,7 +50,12 @@ class OmniCoreService:
         self.registry = PlatformRegistry(self.specs)
         self.plugins = PluginStore(core_root=self.core_root, state_dir=self.state_dir)
         self.breaker = CircuitBreaker(self.specs)
-        self.js_runtime = JsPluginRuntime(core_root=self.core_root, binary_resolver=self.binary_resolver)
+        self.http_broker = HostHttpBroker()
+        self.js_runtime = JsPluginRuntime(
+            core_root=self.core_root,
+            binary_resolver=self.binary_resolver,
+            http_broker=self.http_broker,
+        )
         self.ytdlp_bridge = YtDlpAndPythonPluginBridge(self.plugins, state_dir=self.state_dir)
 
     def info(self) -> dict[str, Any]:
@@ -51,6 +65,7 @@ class OmniCoreService:
         enabled_plugins = [p for p in all_plugins if p.get("enabled")]
         return {
             "serviceName": manifest.get("serviceName", "OmniUnifiedCore"),
+            "architectureVersion": "v2",
             "specVersion": manifest.get("specVersion", 1),
             "pluginSchemaVersion": manifest.get("pluginSchemaVersion", 1),
             "target": self.target,
@@ -104,8 +119,20 @@ class OmniCoreService:
     def get_plugin(self, plugin_id: str) -> dict[str, Any]:
         return self.plugins.get_plugin(plugin_id, target=self.target)
 
-    def upsert_plugin(self, payload: dict[str, Any], *, create_only: bool = False) -> dict[str, Any]:
-        item = self.plugins.upsert_plugin(payload, create_only=create_only, target=self.target)
+    def upsert_plugin(
+        self,
+        payload: dict[str, Any],
+        *,
+        create_only: bool = False,
+        source: str = "local_edit",
+    ) -> dict[str, Any]:
+        item = self.plugins.upsert_plugin(payload, create_only=create_only, target=self.target, source=source)
+        self.ytdlp_bridge.sync()
+        return item
+
+    def import_plugin(self, payload: dict[str, Any]) -> dict[str, Any]:
+        """外部导入插件：未验证代码插件默认禁用且未授权，防止导入即执行不可信代码。"""
+        item = self.plugins.import_plugin(payload, target=self.target)
         self.ytdlp_bridge.sync()
         return item
 
@@ -116,10 +143,20 @@ class OmniCoreService:
         enabled: Optional[bool] = None,
         priority: Optional[int] = None,
         config: Optional[dict[str, Any]] = None,
+        authorized: Optional[bool] = None,
+        trust_level: Optional[str] = None,
     ) -> dict[str, Any]:
         if plugin_id.startswith("builtin:"):
             return self.plugins.patch_builtin_resolver(plugin_id, enabled=enabled, priority=priority)
-        item = self.plugins.patch_plugin(plugin_id, enabled=enabled, priority=priority, config=config, target=self.target)
+        item = self.plugins.patch_plugin(
+            plugin_id,
+            enabled=enabled,
+            priority=priority,
+            config=config,
+            authorized=authorized,
+            trust_level=trust_level,
+            target=self.target,
+        )
         self.ytdlp_bridge.sync()
         return item
 
@@ -136,6 +173,11 @@ class OmniCoreService:
         limits = (self.specs.get_spec("policies") or {}).get("limits") or {}
         return int(limits.get("maxPluginTimeoutMs", 15000))
 
+    def _analyze_plugin_budget_ms(self) -> int:
+        limits = (self.specs.get_spec("policies") or {}).get("limits") or {}
+        single = int(limits.get("maxPluginTimeoutMs", 15000))
+        return int(limits.get("maxAnalyzePluginBudgetMs", max(single, min(single * 2, 25000))))
+
     def execute_plugin(
         self,
         plugin: dict[str, Any],
@@ -145,13 +187,20 @@ class OmniCoreService:
         capability: str,
         proxy: str = "",
         cookie_header: str = "",
+        cookie_resolver: Optional[Callable[[str, str], str]] = None,
         extra_context: Optional[dict[str, Any]] = None,
+        timeout_ms: Optional[int] = None,
+        deadline: Optional[ExecutionDeadline] = None,
+        cancel_token: Optional[CancelToken] = None,
         allow_private: bool = False,
         http_handler: Optional[Callable[[dict[str, Any]], dict[str, Any]]] = None,
     ) -> Optional[dict[str, Any]]:
+        assert_plugin_authorized(plugin)
         kind = str(plugin.get("kind") or "")
         content_id = self.registry.extract_content_id(url, platform)
-        timeout_ms = self._plugin_timeout_ms()
+        eff_timeout = int(timeout_ms) if timeout_ms is not None else self._plugin_timeout_ms()
+        eff_deadline = deadline or ExecutionDeadline(eff_timeout)
+        eff_deadline.check(cancel_token, label=f"plugin:{plugin.get('id')}")
 
         if kind == "declarative":
             return run_declarative_plugin(
@@ -162,8 +211,12 @@ class OmniCoreService:
                 content_id=content_id,
                 proxy=proxy,
                 cookie_header=cookie_header,
-                timeout_sec=timeout_ms / 1000.0,
+                cookie_resolver=cookie_resolver,
+                timeout_sec=eff_deadline.remaining_sec(),
+                deadline=eff_deadline,
+                cancel_token=cancel_token,
                 allow_private=allow_private,
+                http_broker=self.http_broker,
             )
 
         ctx = {
@@ -183,7 +236,10 @@ class OmniCoreService:
                 context=ctx,
                 proxy=proxy,
                 cookie_header=cookie_header,
-                timeout_ms=timeout_ms,
+                cookie_resolver=cookie_resolver,
+                timeout_ms=eff_deadline.remaining_ms(),
+                deadline=eff_deadline,
+                cancel_token=cancel_token,
                 allow_private=allow_private,
                 http_handler=http_handler,
             )
@@ -213,9 +269,17 @@ class OmniCoreService:
         proxy: str = "",
         cookie_header_fn: Optional[Callable[[str, str], str]] = None,
         extra_context: Optional[dict[str, Any]] = None,
+        cancel_token: Optional[CancelToken] = None,
+        total_budget_ms: Optional[int] = None,
         allow_private: bool = False,
     ) -> tuple[Optional[dict[str, Any]], Optional[str], list[dict[str, Any]]]:
-        """按优先级依次运行匹配插件，带熔断隔离；任一插件异常默认降级不破坏内置解析。"""
+        """按优先级依次运行匹配插件，受总耗时预算、熔断与取消边界保护。
+
+        关键边界：
+        - 绝不预取整段 Cookie 注入跨站请求，而是将 cookie_header_fn 作为逐跳回调交给 HostHttpBroker；
+        - 用户取消（CANCELLED）立即中止且绝不计入熔断器故障；
+        - 单次解析多插件共享总预算，防止连续失败叠加耗时。
+        """
         candidates = self.plugins.matching_plugins(
             url=url,
             platform=platform,
@@ -223,24 +287,42 @@ class OmniCoreService:
             target=self.target,
         )
         attempts: list[dict[str, Any]] = []
+        if not candidates:
+            return None, None, attempts
+
+        single_cap_ms = self._plugin_timeout_ms()
+        overall_deadline = ExecutionDeadline(
+            int(total_budget_ms) if total_budget_ms is not None else self._analyze_plugin_budget_ms()
+        )
+        catalog = self.specs.get_spec("error_catalog")
+
         for plugin in candidates:
             pid = plugin["id"]
             if plugin.get("kind") in ("ytdlp", "webview_capture"):
                 continue
+            if cancel_token is not None and cancel_token.is_cancelled:
+                attempts.append({"pluginId": pid, "status": "cancelled", "errorCode": "CANCELLED"})
+                raise PluginCancelledError(f"[CANCELLED] {cancel_token.reason}")
+            if overall_deadline.expired():
+                attempts.append({"pluginId": pid, "status": "budget_exhausted", "errorCode": "PLUGIN_ERROR"})
+                break
             if self.breaker.is_open(platform, f"plugin:{pid}"):
                 attempts.append({"pluginId": pid, "status": "circuit_open"})
                 continue
+
             started = time.monotonic()
+            plugin_deadline = overall_deadline.child(single_cap_ms)
             try:
-                cookie_header = cookie_header_fn(platform, url) if cookie_header_fn else ""
                 result = self.execute_plugin(
                     plugin,
                     url=url,
                     platform=platform,
                     capability=capability,
                     proxy=proxy,
-                    cookie_header=cookie_header,
+                    cookie_resolver=cookie_header_fn,
                     extra_context=extra_context,
+                    deadline=plugin_deadline,
+                    cancel_token=cancel_token,
                     allow_private=allow_private,
                 )
                 elapsed_ms = round((time.monotonic() - started) * 1000, 1)
@@ -249,13 +331,43 @@ class OmniCoreService:
                     attempts.append({"pluginId": pid, "status": "matched", "elapsedMs": elapsed_ms})
                     return result, pid, attempts
                 attempts.append({"pluginId": pid, "status": "skipped", "elapsedMs": elapsed_ms})
-            except Exception as exc:
+            except PluginCancelledError:
+                # 严禁将取消计入插件故障熔断
+                elapsed_ms = round((time.monotonic() - started) * 1000, 1)
+                attempts.append({"pluginId": pid, "status": "cancelled", "errorCode": "CANCELLED", "elapsedMs": elapsed_ms})
+                raise
+            except PermissionDeniedError as exc:
                 elapsed_ms = round((time.monotonic() - started) * 1000, 1)
                 self.breaker.record_failure(platform, f"plugin:{pid}")
                 attempts.append({
                     "pluginId": pid,
-                    "status": "error",
-                    "errorCode": classify_code(exc, catalog=self.specs.get_spec("error_catalog")),
+                    "status": "permission_denied",
+                    "errorCode": "ACCESS_DENIED",
+                    "error": sanitize(exc),
+                    "elapsedMs": elapsed_ms,
+                })
+            except PluginTimeoutError as exc:
+                elapsed_ms = round((time.monotonic() - started) * 1000, 1)
+                self.breaker.record_failure(platform, f"plugin:{pid}")
+                attempts.append({
+                    "pluginId": pid,
+                    "status": "timeout",
+                    "errorCode": "PLUGIN_ERROR",
+                    "error": sanitize(exc),
+                    "elapsedMs": elapsed_ms,
+                })
+            except Exception as exc:
+                elapsed_ms = round((time.monotonic() - started) * 1000, 1)
+                err_code = classify_code(exc, catalog=catalog)
+                if err_code == "CANCELLED":
+                    attempts.append({"pluginId": pid, "status": "cancelled", "errorCode": "CANCELLED", "elapsedMs": elapsed_ms})
+                    raise PluginCancelledError(sanitize(exc)) from exc
+                self.breaker.record_failure(platform, f"plugin:{pid}")
+                status_tag = "rate_limited" if err_code == "RATE_LIMITED" else "error"
+                attempts.append({
+                    "pluginId": pid,
+                    "status": status_tag,
+                    "errorCode": err_code,
                     "error": sanitize(exc),
                     "elapsedMs": elapsed_ms,
                 })
@@ -268,9 +380,11 @@ class OmniCoreService:
         url: str,
         capability: str = "extractVideo",
         proxy: str = "",
+        cookie_resolver: Optional[Callable[[str, str], str]] = None,
+        cancel_token: Optional[CancelToken] = None,
         allow_private: bool = False,
     ) -> dict[str, Any]:
-        """沙盒干跑测试单个插件，返回详细诊断结果（供三端编辑器实时调试）。"""
+        """受控干跑测试单个插件，返回详细诊断结果（敏感字段已脱敏）。"""
         rec = self.plugins.get_plugin_record(plugin_id)
         if not rec:
             raise KeyError(f"插件不存在: {plugin_id}")
@@ -293,6 +407,8 @@ class OmniCoreService:
                 platform=platform,
                 capability=capability,
                 proxy=proxy,
+                cookie_resolver=cookie_resolver,
+                cancel_token=cancel_token,
                 allow_private=allow_private,
             )
             return {

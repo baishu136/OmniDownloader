@@ -6,6 +6,16 @@ import copy
 import re
 from typing import Any, Optional
 
+from .security import (
+    CODE_PLUGIN_KINDS,
+    HIGH_PRIVILEGE_KINDS,
+    PLUGIN_PERMISSIONS,
+    TRUST_LEVELS,
+    assert_safe_regex,
+    default_permissions_for_kind,
+    normalize_allowed_domains,
+)
+
 PLUGIN_SCHEMA = "omni-plugin/v1"
 PLUGIN_ID_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{1,63}$")
 PLUGIN_KINDS = ("declarative", "js", "webview_capture", "ytdlp", "python")
@@ -111,11 +121,7 @@ def normalize_plugin_manifest(raw: Any) -> dict[str, Any]:
         pat_str = str(pat or "").strip()
         if not pat_str:
             continue
-        try:
-            re.compile(pat_str)
-        except re.error as exc:
-            raise ValueError(f"[INVALID_INPUT] urlPatterns 正则无效: {pat_str} ({exc})") from exc
-        validated_patterns.append(pat_str)
+        validated_patterns.append(assert_safe_regex(pat_str, field_name="urlPatterns"))
 
     config = raw.get("config")
     if config is None:
@@ -141,10 +147,7 @@ def normalize_plugin_manifest(raw: Any) -> dict[str, Any]:
         for regex_key in ("titleRegex", "authorRegex", "thumbnailRegex", "mediaUrlRegex", "imageUrlRegex"):
             val = str(declarative.get(regex_key) or "").strip()
             if val:
-                try:
-                    re.compile(val)
-                except re.error as exc:
-                    raise ValueError(f"[INVALID_INPUT] declarative.{regex_key} 正则无效: {exc}") from exc
+                assert_safe_regex(val, field_name=f"declarative.{regex_key}")
         declarative = copy.deepcopy(declarative)
         declarative["mode"] = mode
     else:
@@ -154,6 +157,36 @@ def normalize_plugin_manifest(raw: Any) -> dict[str, Any]:
         default_entry = "index.js" if kind in ("js", "webview_capture") else "extractor.py"
         entry = default_entry
 
+    # 权限最小化：未显式声明时按插件类型推导默认权限，绝不默认授予 session.request
+    raw_perms = raw.get("permissions")
+    if raw_perms is None:
+        norm_perms = default_permissions_for_kind(kind, declarative)
+    else:
+        if not isinstance(raw_perms, list):
+            raise ValueError("[INVALID_INPUT] permissions 必须是字符串数组")
+        norm_perms = []
+        for p in raw_perms:
+            ps = str(p or "").strip()
+            if not ps:
+                continue
+            if ps not in PLUGIN_PERMISSIONS:
+                raise ValueError(f"[INVALID_INPUT] 不支持的插件权限: {ps}")
+            if ps not in norm_perms:
+                norm_perms.append(ps)
+
+    raw_allowed_domains = raw.get("allowedDomains")
+    if raw_allowed_domains is not None and not isinstance(raw_allowed_domains, list):
+        raise ValueError("[INVALID_INPUT] allowedDomains 必须是字符串数组")
+    norm_allowed_domains = list(normalize_allowed_domains({"allowedDomains": raw_allowed_domains or []}))
+
+    raw_trust = str(raw.get("trustLevel") or "unverified_local").strip().lower()
+    if raw_trust not in TRUST_LEVELS:
+        raw_trust = "unverified_local"
+
+    # 未显式指定 enabled 时，代码类插件默认禁用（遵循最小权限原则）
+    default_enabled = False if kind in CODE_PLUGIN_KINDS else True
+    enabled = bool(raw.get("enabled", default_enabled))
+
     result: dict[str, Any] = {
         "schema": PLUGIN_SCHEMA,
         "id": plugin_id,
@@ -162,14 +195,20 @@ def normalize_plugin_manifest(raw: Any) -> dict[str, Any]:
         "author": str(raw.get("author") or "User").strip()[:80],
         "description": str(raw.get("description") or "").strip()[:500],
         "kind": kind,
-        "enabled": bool(raw.get("enabled", True)),
+        "enabled": enabled,
         "priority": priority,
         "platforms": platforms,
         "targets": norm_targets,
         "capabilities": norm_caps,
+        "permissions": norm_perms,
+        "allowedDomains": norm_allowed_domains,
+        "trustLevel": raw_trust,
+        "highPrivilege": kind in HIGH_PRIVILEGE_KINDS or "engine.invoke" in norm_perms,
         "urlPatterns": validated_patterns,
         "config": copy.deepcopy(config),
     }
+    if "authorized" in raw and isinstance(raw.get("authorized"), bool):
+        result["authorized"] = raw["authorized"]
     if entry:
         result["entry"] = entry
     if script is not None:
@@ -180,8 +219,12 @@ def normalize_plugin_manifest(raw: Any) -> dict[str, Any]:
 
 
 def matches_plugin(manifest: dict[str, Any], *, url: str, platform: str, capability: str, target: str) -> bool:
-    """判断插件是否命中当前端、能力、平台与 URL 模式。"""
+    """判断插件是否命中当前端、能力、平台与 URL 模式（同时校验信任与授权门禁）。"""
     if not manifest.get("enabled", False):
+        return False
+    if str(manifest.get("trustLevel") or "").lower() == "blocked":
+        return False
+    if manifest.get("kind") in CODE_PLUGIN_KINDS and manifest.get("authorized") is False:
         return False
     if target not in (manifest.get("targets") or []):
         return False

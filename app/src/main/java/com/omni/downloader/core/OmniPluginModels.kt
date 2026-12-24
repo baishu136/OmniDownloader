@@ -44,6 +44,10 @@ data class OmniPluginManifest(
     val platforms: List<String> = listOf("*"),
     val targets: List<String> = emptyList(),
     val capabilities: List<String> = emptyList(),
+    val permissions: List<String>? = null,
+    val allowedDomains: List<String> = emptyList(),
+    val trustLevel: String = TRUST_UNVERIFIED_LOCAL,
+    val authorized: Boolean? = null,
     val urlPatterns: List<String> = emptyList(),
     val config: Map<String, JsonElement> = emptyMap(),
     val entry: String = "",
@@ -70,11 +74,7 @@ data class OmniPluginManifest(
             }
         }
         val validPatterns = urlPatterns.map { it.trim() }.filter { it.isNotEmpty() }
-        validPatterns.forEach { pat ->
-            runCatching { Regex(pat) }.getOrElse {
-                throw IllegalArgumentException("[INVALID_INPUT] urlPatterns 正则无效: $pat (${it.message})")
-            }
-        }
+        validPatterns.forEach { pat -> assertSafeRegex(pat, "urlPatterns") }
         if (cleanKind == "declarative") {
             val d = declarative ?: throw IllegalArgumentException("[INVALID_INPUT] declarative 插件缺少 declarative 配置")
             require(d.mode.lowercase() in setOf("direct_url", "http_json", "http_html")) {
@@ -82,16 +82,26 @@ data class OmniPluginManifest(
             }
             listOf(d.titleRegex, d.authorRegex, d.thumbnailRegex, d.mediaUrlRegex, d.imageUrlRegex)
                 .filter { it.isNotBlank() }
-                .forEach { pat ->
-                    runCatching { Regex(pat) }.getOrElse {
-                        throw IllegalArgumentException("[INVALID_INPUT] 声明式正则无效: $pat")
-                    }
-                }
+                .forEach { pat -> assertSafeRegex(pat, "declarative.regex") }
         }
         val normTargets = targets.map { it.trim().lowercase() }.filter { it in VALID_TARGETS }
             .ifEmpty { defaultTargetsForKind(cleanKind) }
         val normCaps = capabilities.map { it.trim() }.filter { it in VALID_CAPABILITIES }
             .ifEmpty { defaultCapabilitiesForKind(cleanKind) }
+        val normPerms = if (permissions == null) {
+            defaultPermissionsForKind(cleanKind, declarative)
+        } else {
+            permissions.map { it.trim() }.filter { it.isNotEmpty() }.distinct().also { list ->
+                list.forEach { p ->
+                    require(p in VALID_PERMISSIONS) { "[INVALID_INPUT] 不支持的插件权限: $p" }
+                }
+            }
+        }
+        val normAllowedDomains = allowedDomains
+            .map { it.trim().lowercase().trim('.') }
+            .filter { it.isNotEmpty() && !it.contains('/') && !it.contains(':') && !it.contains(' ') }
+            .distinct()
+        val normTrust = trustLevel.trim().lowercase().takeIf { it in VALID_TRUST_LEVELS } ?: TRUST_UNVERIFIED_LOCAL
         return copy(
             id = cleanId,
             name = cleanName,
@@ -103,13 +113,37 @@ data class OmniPluginManifest(
             platforms = platforms.map { it.trim() }.filter { it.isNotEmpty() }.ifEmpty { listOf("*") },
             targets = normTargets,
             capabilities = normCaps,
+            permissions = normPerms,
+            allowedDomains = normAllowedDomains,
+            trustLevel = normTrust,
             urlPatterns = validPatterns,
             entry = cleanEntry,
         )
     }
 
+    val isHighPrivilege: Boolean
+        get() = kind in HIGH_PRIVILEGE_KINDS || "engine.invoke" in effectivePermissions()
+
+    fun effectivePermissions(): Set<String> =
+        permissions?.filter { it in VALID_PERMISSIONS }?.toSet()
+            ?: defaultPermissionsForKind(kind, declarative).toSet()
+
+    fun normalizedAllowedDomains(): List<String> =
+        allowedDomains.map { it.trim().lowercase().trim('.') }.filter { it.isNotEmpty() }.distinct()
+
+    fun assertAuthorized() {
+        if (trustLevel.equals(TRUST_BLOCKED, ignoreCase = true)) {
+            throw com.omni.downloader.core.network.PluginPermissionException("[ACCESS_DENIED] 插件 $id 已被封禁 (blocked)")
+        }
+        if (kind in CODE_PLUGIN_KINDS && authorized == false) {
+            throw com.omni.downloader.core.network.PluginPermissionException("[ACCESS_DENIED] 代码插件 $id 未经用户授权，禁止执行")
+        }
+    }
+
     fun matches(url: String, platform: String, capability: String, target: String = "android"): Boolean {
         if (!enabled) return false
+        if (trustLevel.equals(TRUST_BLOCKED, ignoreCase = true)) return false
+        if (kind in CODE_PLUGIN_KINDS && authorized == false) return false
         if (target !in targets) return false
         if (capability !in capabilities) return false
         if ("*" !in platforms && platform !in platforms) return false
@@ -123,9 +157,27 @@ data class OmniPluginManifest(
     companion object {
         const val SCHEMA_V1 = "omni-plugin/v1"
         const val MAX_SCRIPT_BYTES = 512 * 1024
+        const val MAX_REGEX_LENGTH = 256
+        const val MAX_REGEX_SCAN_CHARS = 512 * 1024
+        const val TRUST_BUILTIN = "trusted_builtin"
+        const val TRUST_VERIFIED_OFFICIAL = "verified_official"
+        const val TRUST_VERIFIED_THIRD_PARTY = "verified_third_party"
+        const val TRUST_UNVERIFIED_LOCAL = "unverified_local"
+        const val TRUST_BLOCKED = "blocked"
+
         val ID_REGEX = Regex("^[a-z0-9][a-z0-9._-]{1,63}$")
         val VALID_KINDS = setOf("declarative", "js", "webview_capture", "ytdlp", "python")
+        val CODE_PLUGIN_KINDS = setOf("js", "python", "ytdlp")
+        val HIGH_PRIVILEGE_KINDS = setOf("python", "ytdlp")
         val VALID_TARGETS = setOf("windows", "android", "ios")
+        val VALID_TRUST_LEVELS = setOf(
+            TRUST_BUILTIN, TRUST_VERIFIED_OFFICIAL, TRUST_VERIFIED_THIRD_PARTY, TRUST_UNVERIFIED_LOCAL, TRUST_BLOCKED
+        )
+        val VALID_PERMISSIONS = setOf(
+            "network", "network.domain", "session.request",
+            "storage.read", "storage.write", "media.process",
+            "browser.capture", "engine.invoke"
+        )
         val VALID_CAPABILITIES = setOf(
             "beforeAnalyze", "extractVideo", "extractImages", "extractProfile",
             "transformFormats", "beforeDownload", "webviewCapture"
@@ -135,6 +187,88 @@ data class OmniPluginManifest(
             ignoreUnknownKeys = true
             prettyPrint = true
             encodeDefaults = true
+        }
+
+        fun defaultPermissionsForKind(kind: String, declarative: OmniDeclarativeSpec? = null): List<String> = when (kind) {
+            "declarative" -> if ((declarative?.mode ?: "direct_url").equals("direct_url", true)) emptyList() else listOf("network")
+            "js" -> listOf("network")
+            "webview_capture" -> listOf("browser.capture")
+            "ytdlp", "python" -> listOf("engine.invoke", "network")
+            else -> emptyList()
+        }
+
+        fun assertSafeRegex(pattern: String, fieldName: String = "regex") {
+            val pat = pattern.trim()
+            if (pat.isEmpty()) return
+            require(pat.length <= MAX_REGEX_LENGTH) { "[INVALID_INPUT] $fieldName 长度超过 $MAX_REGEX_LENGTH 字符上限" }
+            val stack = ArrayDeque<BooleanArray>()
+            var quantCount = 0
+            var inCharClass = false
+            var lastClosedHadQuant = false
+            var i = 0
+            while (i < pat.length) {
+                val ch = pat[i]
+                if (ch == '\\') {
+                    if (i + 1 < pat.length && pat[i + 1] in '1'..'9' && stack.any { it[0] }) {
+                        throw IllegalArgumentException("[INVALID_INPUT] $fieldName 不允许在量词分组内使用反向引用")
+                    }
+                    i += 2
+                    lastClosedHadQuant = false
+                    continue
+                }
+                if (inCharClass) {
+                    if (ch == ']') inCharClass = false
+                    i++
+                    continue
+                }
+                when (ch) {
+                    '[' -> { inCharClass = true; lastClosedHadQuant = false; i++; continue }
+                    '(' -> {
+                        require(stack.size < 8) { "[INVALID_INPUT] $fieldName 分组嵌套超过 8 层上限" }
+                        stack.addLast(booleanArrayOf(false))
+                        lastClosedHadQuant = false
+                        i++
+                        continue
+                    }
+                    ')' -> {
+                        val popped = if (stack.isNotEmpty()) stack.removeLast() else null
+                        lastClosedHadQuant = popped?.get(0) == true
+                        if (lastClosedHadQuant && stack.isNotEmpty()) stack.last()[0] = true
+                        i++
+                        continue
+                    }
+                }
+                var isAmpQuant = false
+                var step = 1
+                if (ch == '+' || ch == '*') {
+                    isAmpQuant = true
+                    quantCount++
+                } else if (ch == '{') {
+                    val close = pat.indexOf('}', i + 1)
+                    if (close > i) {
+                        val inner = pat.substring(i + 1, close)
+                        if (inner.matches(Regex("^\\d+(?:,\\d*)?$"))) {
+                            quantCount++
+                            step = close - i + 1
+                            val parts = inner.split(',')
+                            val upper = if (parts.size == 2) parts[1].toIntOrNull() ?: 999 else parts[0].toInt()
+                            if (upper >= 2) isAmpQuant = true
+                        }
+                    }
+                }
+                require(quantCount <= 20) { "[INVALID_INPUT] $fieldName 量词数量超过 20 上限" }
+                if (isAmpQuant) {
+                    require(!lastClosedHadQuant) { "[INVALID_INPUT] $fieldName 包含嵌套量词，存在正则回溯风险" }
+                    if (stack.isNotEmpty()) stack.last()[0] = true
+                    lastClosedHadQuant = false
+                } else if (ch != '?') {
+                    lastClosedHadQuant = false
+                }
+                i += step
+            }
+            runCatching { Regex(pat) }.getOrElse {
+                throw IllegalArgumentException("[INVALID_INPUT] $fieldName 正则无效: ${it.message}")
+            }
         }
 
         fun defaultTargetsForKind(kind: String): List<String> = when (kind) {
@@ -182,7 +316,7 @@ data class BuiltinResolverState(
     val priority: Int,
 )
 
-/** 插件沙盒干跑测试结果。 */
+/** 插件受控干跑测试结果。 */
 data class OmniPluginTestResult(
     val ok: Boolean,
     val matched: Boolean,
@@ -197,6 +331,8 @@ data class OmniPluginTestResult(
 internal data class PluginOverrideRecord(
     val enabled: Boolean? = null,
     val priority: Int? = null,
+    val authorized: Boolean? = null,
+    val trustLevel: String? = null,
 )
 
 @Serializable

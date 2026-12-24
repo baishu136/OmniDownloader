@@ -105,6 +105,21 @@ public struct OmniDeclarativeSpec: Codable, Equatable {
 /// OmniPlugin v1 跨三端统一插件清单模型。
 public struct OmniPluginManifest: Codable, Equatable, Identifiable {
     public static let schemaV1 = "omni-plugin/v1"
+    public static let trustBuiltin = "trusted_builtin"
+    public static let trustVerifiedOfficial = "verified_official"
+    public static let trustVerifiedThirdParty = "verified_third_party"
+    public static let trustUnverifiedLocal = "unverified_local"
+    public static let trustBlocked = "blocked"
+    public static let validTrustLevels: Set<String> = [
+        trustBuiltin, trustVerifiedOfficial, trustVerifiedThirdParty, trustUnverifiedLocal, trustBlocked
+    ]
+    public static let validPermissions: Set<String> = [
+        "network", "network.domain", "session.request",
+        "storage.read", "storage.write", "media.process",
+        "browser.capture", "engine.invoke"
+    ]
+    public static let codePluginKinds: Set<String> = ["js", "python", "ytdlp"]
+    public static let highPrivilegeKinds: Set<String> = ["python", "ytdlp"]
     public static let validKinds: Set<String> = ["declarative", "js", "webview_capture", "ytdlp", "python"]
     public static let validTargets: Set<String> = ["windows", "android", "ios"]
     public static let validCapabilities: Set<String> = [
@@ -112,6 +127,8 @@ public struct OmniPluginManifest: Codable, Equatable, Identifiable {
         "transformFormats", "beforeDownload", "webviewCapture"
     ]
     public static let maxScriptBytes = 512 * 1024
+    public static let maxRegexLength = 256
+    public static let maxRegexScanChars = 512 * 1024
 
     public var schema: String
     public var id: String
@@ -125,11 +142,144 @@ public struct OmniPluginManifest: Codable, Equatable, Identifiable {
     public var platforms: [String]
     public var targets: [String]?
     public var capabilities: [String]?
+    public var permissions: [String]?
+    public var allowedDomains: [String]?
+    public var trustLevel: String?
+    public var authorized: Bool?
     public var urlPatterns: [String]?
     public var config: [String: OmniJsonValue]?
     public var entry: String?
     public var script: String?
     public var declarative: OmniDeclarativeSpec?
+
+    public static func defaultPermissions(for kind: String, declarative: OmniDeclarativeSpec? = nil) -> [String] {
+        switch kind {
+        case "declarative":
+            let mode = (declarative?.mode ?? "direct_url").lowercased()
+            return mode == "direct_url" ? [] : ["network"]
+        case "js": return ["network"]
+        case "webview_capture": return ["browser.capture"]
+        case "ytdlp", "python": return ["engine.invoke", "network"]
+        default: return []
+        }
+    }
+
+    public static func assertSafeRegex(_ pattern: String, fieldName: String = "regex") throws {
+        let pat = pattern.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !pat.isEmpty else { return }
+        guard pat.count <= maxRegexLength else {
+            throw OmniPlatform.error("INVALID_INPUT", "\(fieldName) 长度超过 \(maxRegexLength) 字符上限")
+        }
+        let chars = Array(pat)
+        var stack: [Bool] = []
+        var quantCount = 0
+        var inCharClass = false
+        var lastClosedHadQuant = false
+        var i = 0
+        while i < chars.count {
+            let ch = chars[i]
+            if ch == "\\" {
+                if i + 1 < chars.count, let ascii = chars[i + 1].asciiValue, ascii >= 49 && ascii <= 57, stack.contains(true) {
+                    throw OmniPlatform.error("INVALID_INPUT", "\(fieldName) 不允许在量词分组内使用反向引用")
+                }
+                i += 2
+                lastClosedHadQuant = false
+                continue
+            }
+            if inCharClass {
+                if ch == "]" { inCharClass = false }
+                i += 1
+                continue
+            }
+            if ch == "[" { inCharClass = true; lastClosedHadQuant = false; i += 1; continue }
+            if ch == "(" {
+                guard stack.count < 8 else {
+                    throw OmniPlatform.error("INVALID_INPUT", "\(fieldName) 分组嵌套超过 8 层上限")
+                }
+                stack.append(false)
+                lastClosedHadQuant = false
+                i += 1
+                continue
+            }
+            if ch == ")" {
+                let popped = stack.popLast() ?? false
+                lastClosedHadQuant = popped
+                if popped && !stack.isEmpty { stack[stack.count - 1] = true }
+                i += 1
+                continue
+            }
+            var isAmpQuant = false
+            var step = 1
+            if ch == "+" || ch == "*" {
+                isAmpQuant = true
+                quantCount += 1
+            } else if ch == "{" {
+                if let closeIdx = chars[(i + 1)...].firstIndex(of: "}") {
+                    let inner = String(chars[(i + 1)..<closeIdx])
+                    if inner.range(of: #"^\d+(?:,\d*)?$"#, options: .regularExpression) != nil {
+                        quantCount += 1
+                        step = closeIdx - i + 1
+                        let parts = inner.split(separator: ",", omittingEmptySubsequences: false)
+                        let upper: Int
+                        if parts.count == 2 {
+                            upper = parts[1].isEmpty ? 999 : (Int(parts[1]) ?? 999)
+                        } else {
+                            upper = Int(parts[0]) ?? 1
+                        }
+                        if upper >= 2 { isAmpQuant = true }
+                    }
+                }
+            }
+            guard quantCount <= 20 else {
+                throw OmniPlatform.error("INVALID_INPUT", "\(fieldName) 量词数量超过 20 上限")
+            }
+            if isAmpQuant {
+                if lastClosedHadQuant {
+                    throw OmniPlatform.error("INVALID_INPUT", "\(fieldName) 包含嵌套量词，存在正则回溯风险")
+                }
+                if !stack.isEmpty { stack[stack.count - 1] = true }
+                lastClosedHadQuant = false
+            } else if ch != "?" {
+                lastClosedHadQuant = false
+            }
+            i += step
+        }
+        guard (try? NSRegularExpression(pattern: pat)) != nil else {
+            throw OmniPlatform.error("INVALID_INPUT", "\(fieldName) 正则无效: \(pat)")
+        }
+    }
+
+    public var isHighPrivilege: Bool {
+        Self.highPrivilegeKinds.contains(kind) || effectivePermissions().contains("engine.invoke")
+    }
+
+    public func effectivePermissions() -> Set<String> {
+        if let perms = permissions {
+            return Set(perms.filter { Self.validPermissions.contains($0) })
+        }
+        return Set(Self.defaultPermissions(for: kind, declarative: declarative))
+    }
+
+    public func normalizedAllowedDomains() -> [String] {
+        var seen = Set<String>()
+        var out: [String] = []
+        for raw in allowedDomains ?? [] {
+            let d = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "."))
+            if !d.isEmpty, !d.contains("/"), !d.contains(":"), !d.contains(" "), seen.insert(d).inserted {
+                out.append(d)
+            }
+        }
+        return out
+    }
+
+    public func assertAuthorized() throws {
+        if (trustLevel ?? Self.trustUnverifiedLocal).lowercased() == Self.trustBlocked {
+            throw OmniPlatform.error("ACCESS_DENIED", "插件 \(id) 已被封禁 (blocked)")
+        }
+        if Self.codePluginKinds.contains(kind), authorized == false {
+            throw OmniPlatform.error("ACCESS_DENIED", "代码插件 \(id) 未经用户授权，禁止执行")
+        }
+    }
 
     public static func defaultTargets(for kind: String) -> [String] {
         switch kind {
@@ -175,9 +325,7 @@ public struct OmniPluginManifest: Codable, Equatable, Identifiable {
         }
         let cleanPatterns = (urlPatterns ?? []).map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
         for pat in cleanPatterns {
-            guard (try? NSRegularExpression(pattern: pat)) != nil else {
-                throw OmniPlatform.error("INVALID_INPUT", "urlPatterns 正则无效: \(pat)")
-            }
+            try Self.assertSafeRegex(pat, fieldName: "urlPatterns")
         }
         if cleanKind == "declarative" {
             guard let decl = declarative else {
@@ -187,15 +335,26 @@ public struct OmniPluginManifest: Codable, Equatable, Identifiable {
                 throw OmniPlatform.error("INVALID_INPUT", "不支持的 declarative.mode: \(decl.mode)")
             }
             for pat in [decl.titleRegex, decl.authorRegex, decl.thumbnailRegex, decl.mediaUrlRegex, decl.imageUrlRegex].compactMap({ $0 }).filter({ !$0.isEmpty }) {
-                guard (try? NSRegularExpression(pattern: pat)) != nil else {
-                    throw OmniPlatform.error("INVALID_INPUT", "声明式正则无效: \(pat)")
-                }
+                try Self.assertSafeRegex(pat, fieldName: "declarative.regex")
             }
         }
         let normTargets = (targets ?? []).map { $0.lowercased() }.filter { Self.validTargets.contains($0) }
         let finalTargets = normTargets.isEmpty ? Self.defaultTargets(for: cleanKind) : normTargets
         let normCaps = (capabilities ?? []).filter { Self.validCapabilities.contains($0) }
         let finalCaps = normCaps.isEmpty ? Self.defaultCapabilities(for: cleanKind) : normCaps
+        let finalPerms: [String]
+        if let rawPerms = permissions {
+            for p in rawPerms where !p.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                guard Self.validPermissions.contains(p) else {
+                    throw OmniPlatform.error("INVALID_INPUT", "不支持的插件权限: \(p)")
+                }
+            }
+            finalPerms = Array(NSOrderedSet(array: rawPerms.filter { Self.validPermissions.contains($0) })) as? [String] ?? []
+        } else {
+            finalPerms = Self.defaultPermissions(for: cleanKind, declarative: declarative)
+        }
+        let rawTrust = (trustLevel ?? Self.trustUnverifiedLocal).trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let finalTrust = Self.validTrustLevels.contains(rawTrust) ? rawTrust : Self.trustUnverifiedLocal
         let cleanPlatforms = platforms.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
 
         var copy = self
@@ -207,12 +366,17 @@ public struct OmniPluginManifest: Codable, Equatable, Identifiable {
         copy.platforms = cleanPlatforms.isEmpty ? ["*"] : cleanPlatforms
         copy.targets = finalTargets
         copy.capabilities = finalCaps
+        copy.permissions = finalPerms
+        copy.allowedDomains = copy.normalizedAllowedDomains()
+        copy.trustLevel = finalTrust
         copy.urlPatterns = cleanPatterns
         return copy
     }
 
     public func matches(url: String, platform: String, capability: String, target: String = "ios") -> Bool {
         guard enabled else { return false }
+        if (trustLevel ?? Self.trustUnverifiedLocal).lowercased() == Self.trustBlocked { return false }
+        if Self.codePluginKinds.contains(kind), authorized == false { return false }
         guard (targets ?? Self.defaultTargets(for: kind)).contains(target) else { return false }
         guard (capabilities ?? Self.defaultCapabilities(for: kind)).contains(capability) else { return false }
         if !platforms.contains("*") && !platforms.contains(platform) { return false }
@@ -285,6 +449,8 @@ public struct OmniPluginTestResult: Equatable {
 struct PluginOverrideRecord: Codable {
     var enabled: Bool?
     var priority: Int?
+    var authorized: Bool?
+    var trustLevel: String?
 }
 
 struct PluginStateFile: Codable {

@@ -533,6 +533,9 @@ public sealed class OmniApiClient : IDisposable
     public Task<CorePluginItemDto> UpsertCorePluginAsync(JsonElement manifestPayload, CancellationToken ct = default) =>
         SendJsonAsync<CorePluginItemDto>(HttpMethod.Post, "/api/plugins", manifestPayload, ct);
 
+    public Task<CorePluginItemDto> ImportCorePluginAsync(JsonElement manifestPayload, CancellationToken ct = default) =>
+        SendJsonAsync<CorePluginItemDto>(HttpMethod.Post, "/api/plugins/import", manifestPayload, ct);
+
     public Task<JsonElement> PatchCorePluginAsync(string pluginId, bool? enabled = null, int? priority = null, CancellationToken ct = default) =>
         SendJsonAsync<JsonElement>(HttpMethod.Patch, $"/api/plugins/{Uri.EscapeDataString(pluginId)}", new { enabled, priority }, ct);
 

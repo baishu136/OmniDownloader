@@ -165,16 +165,26 @@ final class PlatformSession: ObservableObject {
         changed(site)
     }
     func clear(_ site: String) { if site=="YouTube"{YouTubeCookies.shared.clear()}else{SecItemDelete(query(site) as CFDictionary)};if site=="哔哩哔哩"{defaults.removeObject(forKey:"com.omni.downloader.bilibiliCookie")};changed(site) }
+    private static func cookiePathMatches(_ reqPath: String, _ cookiePath: String) -> Bool {
+        let r = reqPath.isEmpty ? "/" : reqPath
+        let c = cookiePath.isEmpty ? "/" : cookiePath
+        return r == c || (c.hasSuffix("/") && r.hasPrefix(c)) || r.hasPrefix(c + "/")
+    }
     func header(_ site: String, url: URL) -> String {
         guard url.scheme=="https",let host=url.host else{return ""}
         if (OmniPlatform.domains[site] ?? []).contains(where:{OmniPlatform.owns(host,$0)}) {
+            if !enabled(site) { return "" }
             let builtIn = ((try? cookies(site)) ?? []).filter { c in
                 let domain=c.domain.trimmingCharacters(in:CharacterSet(charactersIn:"."))
-                return (c.domain.hasPrefix(".") ? OmniPlatform.owns(host,domain):host==domain) && url.path.hasPrefix(c.path) && (c.expiresDate.map{$0>Date()} ?? true)
+                return (c.domain.hasPrefix(".") ? OmniPlatform.owns(host,domain):host==domain) && Self.cookiePathMatches(url.path, c.path) && (c.expiresDate.map{$0>Date()} ?? true)
             }.map{"\($0.name)=\($0.value)"}.joined(separator:"; ")
             if !builtIn.isEmpty { return builtIn }
         }
-        // 内置平台会话为空时，回退至用户已启用的自定义 Cookie 档案（内置会话始终优先）。
+        // 内置平台会话为空时，回退至用户已启用的自定义 Cookie 档案（若目标域所属平台已禁用则不回退）。
+        if let matched = OmniPlatform.all.first(where: { (OmniPlatform.domains[$0] ?? []).contains { OmniPlatform.owns(host, $0) } }),
+           !enabled(matched) {
+            return ""
+        }
         return CustomCookieStore.matchingHeader(for: url)
     }
 }
