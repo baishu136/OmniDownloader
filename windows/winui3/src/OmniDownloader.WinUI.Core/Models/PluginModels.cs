@@ -84,9 +84,18 @@ public sealed class CoreSpecDetailDto
     public JsonElement Data { get; set; }
 }
 
-/// <summary>OmniPlugin v1 插件展示与编辑模型。</summary>
+/// <summary>OmniPlugin v1/v2 插件展示、无损序列化与编辑模型。</summary>
 public sealed class CorePluginItemDto
 {
+    [JsonPropertyName("schema")]
+    public string Schema { get; set; } = "omni-plugin/v1";
+
+    [JsonPropertyName("apiVersion")]
+    public int ApiVersion { get; set; } = 1;
+
+    [JsonPropertyName("minCoreVersion")]
+    public string MinCoreVersion { get; set; } = "1.0.0";
+
     [JsonPropertyName("id")]
     public string Id { get; set; } = string.Empty;
 
@@ -117,8 +126,60 @@ public sealed class CorePluginItemDto
     [JsonPropertyName("targets")]
     public List<string> Targets { get; set; } = new();
 
+    [JsonPropertyName("architectures")]
+    public List<string> Architectures { get; set; } = new() { "any" };
+
     [JsonPropertyName("capabilities")]
     public List<string> Capabilities { get; set; } = new();
+
+    [JsonPropertyName("permissions")]
+    public List<string> Permissions { get; set; } = new();
+
+    [JsonPropertyName("allowedDomains")]
+    public List<string> AllowedDomains { get; set; } = new();
+
+    [JsonPropertyName("dependencies")]
+    public List<string> Dependencies { get; set; } = new();
+
+    [JsonPropertyName("resourceProfile")]
+    public string ResourceProfile { get; set; } = "standard";
+
+    [JsonPropertyName("trustLevel")]
+    public string TrustLevel { get; set; } = "unverified_local";
+
+    [JsonPropertyName("authorized")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public bool? Authorized { get; set; }
+
+    [JsonPropertyName("highPrivilege")]
+    public bool HighPrivilege { get; set; }
+
+    [JsonPropertyName("artifacts")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public JsonElement? Artifacts { get; set; }
+
+    [JsonPropertyName("sha256")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Sha256 { get; set; }
+
+    [JsonPropertyName("signature")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Signature { get; set; }
+
+    [JsonPropertyName("urlPatterns")]
+    public List<string> UrlPatterns { get; set; } = new();
+
+    [JsonPropertyName("config")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public JsonElement? Config { get; set; }
+
+    [JsonPropertyName("entry")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Entry { get; set; }
+
+    [JsonPropertyName("declarative")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public JsonElement? Declarative { get; set; }
 
     [JsonPropertyName("builtin")]
     public bool Builtin { get; set; }
@@ -127,6 +188,7 @@ public sealed class CorePluginItemDto
     public bool Overridden { get; set; }
 
     [JsonPropertyName("script")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? Script { get; set; }
 
     [JsonIgnore]

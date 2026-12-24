@@ -1,0 +1,66 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "OmniCore V2 Unified Media Model",
+  "type": "object",
+  "required": ["schemaVersion", "providerId", "mediaId", "platform", "kind"],
+  "properties": {
+    "schemaVersion": { "const": 2 },
+    "providerId": { "type": "string", "minLength": 1 },
+    "providerVersion": { "type": "string" },
+    "mediaId": { "type": "string", "minLength": 1 },
+    "platform": { "type": "string", "minLength": 1 },
+    "kind": { "enum": ["video", "audio", "images", "profile"] },
+    "url": { "type": "string" },
+    "title": { "type": "string" },
+    "author": { "type": "string" },
+    "thumbnailUrl": { "type": "string" },
+    "durationMs": { "type": "integer", "minimum": 0 },
+    "durationText": { "type": "string" },
+    "isGif": { "type": "boolean" },
+    "formats": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["formatId", "container", "hasVideo", "hasAudio", "sourceRef"],
+        "properties": {
+          "formatId": {
+            "type": "string",
+            "minLength": 1,
+            "not": { "pattern": "^https?://" }
+          },
+          "qualityLabel": { "type": "string" },
+          "width": { "type": "integer", "minimum": 0 },
+          "height": { "type": "integer", "minimum": 0 },
+          "fps": { "type": "integer", "minimum": 0 },
+          "container": { "type": "string", "minLength": 1 },
+          "vcodec": { "type": "string" },
+          "acodec": { "type": "string" },
+          "dynamicRange": { "type": "string" },
+          "hasVideo": { "type": "boolean" },
+          "hasAudio": { "type": "boolean" },
+          "sizeBytes": { "type": ["integer", "null"], "minimum": 0 },
+          "sizeSource": { "enum": ["exact", "approx", "unknown"] },
+          "bitrateKbps": { "type": "number", "minimum": 0 },
+          "note": { "type": "string" },
+          "sourceRef": { "type": "string", "pattern": "^sr_[a-f0-9]{12,64}$" },
+          "audioSourceRef": { "type": ["string", "null"] }
+        }
+      }
+    },
+    "resources": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "sourceRef"],
+        "properties": {
+          "id": { "type": "string", "minLength": 1 },
+          "previewUrl": { "type": "string" },
+          "width": { "type": "integer", "minimum": 0 },
+          "height": { "type": "integer", "minimum": 0 },
+          "watermark": { "type": "string" },
+          "sourceRef": { "type": "string", "pattern": "^sr_[a-f0-9]{12,64}$" }
+        }
+      }
+    }
+  }
+}

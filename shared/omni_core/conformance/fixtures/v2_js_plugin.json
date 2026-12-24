@@ -1,0 +1,34 @@
+{
+  "schema": "omni-plugin/v2",
+  "apiVersion": 2,
+  "minCoreVersion": "1.0.0",
+  "id": "conformance-v2-js",
+  "name": "跨端一致性 V2 JS 扩展样本",
+  "version": "2.1.0",
+  "author": "OmniConformance",
+  "description": "验证 V2 全量扩展元数据在 Python / Kotlin / Swift / C# 往返导入导出零字段丢失",
+  "kind": "js",
+  "enabled": false,
+  "priority": 280,
+  "platforms": ["*"],
+  "targets": ["windows", "android", "ios"],
+  "architectures": ["any"],
+  "capabilities": ["beforeAnalyze", "extractVideo", "transformFormats"],
+  "permissions": ["network.domain"],
+  "allowedDomains": ["api.example.com", "cdn.example.com"],
+  "dependencies": ["ffmpeg"],
+  "resourceProfile": "low",
+  "trustLevel": "unverified_local",
+  "artifacts": {
+    "bundle": {
+      "url": "https://example.com/plugins/conformance-v2-js-2.1.0.omniplugin.json",
+      "sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+    }
+  },
+  "sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+  "signature": "sig-placeholder-unverified",
+  "urlPatterns": ["^https://video\\.example\\.com/watch/\\d+$"],
+  "config": { "preferHevc": true, "maxItems": 10 },
+  "entry": "index.js",
+  "script": "var OmniPlugin = { extractVideo: function(ctx) { return { title: 'V2 Demo', author: 'Tester', platform: ctx.platform, url: ctx.url, durationMs: 95000, formats: [{ formatId: '1080p-h264', qualityLabel: '1080p', width: 1920, height: 1080, fps: 60, ext: 'mp4', vcodec: 'h264', acodec: 'aac', dynamicRange: 'HDR', hasVideo: true, hasAudio: false, sizeBytes: 41943040, url: 'https://cdn.example.com/stream.mp4?token=secret123', httpHeaders: { Referer: 'https://video.example.com/', 'X-Secret-Token': 'abc' } }] }; } };"
+}

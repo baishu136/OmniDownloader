@@ -1,0 +1,44 @@
+{
+  "requiredPreservedFields": [
+    "schema",
+    "apiVersion",
+    "minCoreVersion",
+    "id",
+    "name",
+    "version",
+    "kind",
+    "priority",
+    "platforms",
+    "targets",
+    "architectures",
+    "capabilities",
+    "permissions",
+    "allowedDomains",
+    "dependencies",
+    "resourceProfile",
+    "trustLevel",
+    "artifacts",
+    "sha256",
+    "signature",
+    "urlPatterns",
+    "config"
+  ],
+  "v1DefaultExpectations": {
+    "apiVersion": 1,
+    "minCoreVersion": "1.0.0",
+    "architectures": ["any"],
+    "permissions": ["network"],
+    "resourceProfile": "standard"
+  },
+  "errorNumericCodes": {
+    "PROXY_ERROR": 1004,
+    "NETWORK_ERROR": 1003,
+    "AUTH_REQUIRED": 2002,
+    "ACCESS_DENIED": 2003,
+    "NO_MEDIA": 2004,
+    "PLUGIN_ERROR": 3011,
+    "DEPENDENCY_MISSING": 4003,
+    "EXPORT_FAILED": 5001,
+    "COOKIE_INVALID": 5010
+  }
+}

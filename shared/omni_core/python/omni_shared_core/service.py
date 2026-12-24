@@ -13,6 +13,7 @@ from .errors import code as classify_code, numeric_code, sanitize
 from .host_bridge import BinaryResolver, PlatformHost, resolve_state_dir
 from .http_broker import HostHttpBroker
 from .js_runtime import JsPluginRuntime
+from .operations import load_capabilities_contract
 from .plugin_store import PluginStore
 from .registry import PlatformRegistry
 from .router import CircuitBreaker
@@ -24,6 +25,7 @@ from .security import (
     PluginTimeoutError,
     assert_plugin_authorized,
 )
+from .source_refs import SourceRefStore
 from .specs import SpecStore
 from .ytdlp_plugin_bridge import YtDlpAndPythonPluginBridge
 
@@ -51,6 +53,7 @@ class OmniCoreService:
         self.plugins = PluginStore(core_root=self.core_root, state_dir=self.state_dir)
         self.breaker = CircuitBreaker(self.specs)
         self.http_broker = HostHttpBroker()
+        self.source_refs = SourceRefStore()
         self.js_runtime = JsPluginRuntime(
             core_root=self.core_root,
             binary_resolver=self.binary_resolver,
@@ -80,7 +83,21 @@ class OmniCoreService:
             "platformCount": len(self.registry.all_platforms()),
             "supportedPluginKinds": manifest.get("supportedPluginKinds", []),
             "openBreakers": self.breaker.snapshot(),
+            "sourceRefs": self.source_refs.stats(),
         }
+
+    def get_capabilities(self) -> dict[str, Any]:
+        """返回当前端能力协商矩阵（含 V2 标准能力协议版本与运行时探测状态）。"""
+        contract = load_capabilities_contract(self.core_root, target=self.target)
+        js_kind, js_path = self.js_runtime.detect_engine()
+        contract["apiVersions"] = [1, 2]
+        contract["pluginSchemas"] = ["omni-plugin/v1", "omni-plugin/v2"]
+        contract["runtime"] = {
+            "jsEngine": js_kind,
+            "jsAvailable": bool(js_path),
+            "platformCount": len(self.registry.all_platforms()),
+        }
+        return contract
 
     def reload(self) -> dict[str, Any]:
         self.specs.reload()

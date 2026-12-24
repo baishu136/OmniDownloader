@@ -1,0 +1,53 @@
+{
+  "schema": "omni-permissions/v2",
+  "version": 2,
+  "trustLevels": [
+    { "id": "trusted_builtin", "labelZh": "内置可信", "allowCodeByDefault": true, "allowIOSJs": true },
+    { "id": "verified_official", "labelZh": "官方签名验证", "allowCodeByDefault": true, "allowIOSJs": true },
+    { "id": "verified_third_party", "labelZh": "第三方签名验证", "allowCodeByDefault": false, "allowIOSJs": false },
+    { "id": "unverified_local", "labelZh": "未验证本地扩展", "allowCodeByDefault": false, "allowIOSJs": false },
+    { "id": "blocked", "labelZh": "已封禁", "allowCodeByDefault": false, "allowIOSJs": false }
+  ],
+  "permissions": {
+    "network": {
+      "risk": "medium",
+      "defaultGrantedFor": ["declarative:http_json", "declarative:http_html", "js", "python", "ytdlp"],
+      "descriptionZh": "允许经由宿主 HTTP Broker 发起受控公网 HTTP/HTTPS 请求（受逐跳 SSRF 与 4MB 响应限流保护）"
+    },
+    "network.domain": {
+      "risk": "low",
+      "defaultGrantedFor": [],
+      "descriptionZh": "仅允许经由宿主 HTTP Broker 访问清单 allowedDomains 声明的指定公网域名"
+    },
+    "session.request": {
+      "risk": "high",
+      "defaultGrantedFor": [],
+      "descriptionZh": "允许宿主 HTTP Broker 按实际目标域名与路径自动附加受控平台会话 Cookie（绝不暴露原始 Cookie 存储）"
+    },
+    "storage.read": {
+      "risk": "medium",
+      "defaultGrantedFor": [],
+      "descriptionZh": "允许读取宿主分配的受限工作目录内文件"
+    },
+    "storage.write": {
+      "risk": "medium",
+      "defaultGrantedFor": [],
+      "descriptionZh": "允许写入宿主分配的受限临时/输出目录"
+    },
+    "media.process": {
+      "risk": "medium",
+      "defaultGrantedFor": [],
+      "descriptionZh": "允许委托宿主 FFmpeg/媒体管线执行混流、转码或 GIF 处理"
+    },
+    "browser.capture": {
+      "risk": "medium",
+      "defaultGrantedFor": ["webview_capture"],
+      "descriptionZh": "允许在内置浏览器视图中声明受控媒体抓包钩子"
+    },
+    "engine.invoke": {
+      "risk": "critical",
+      "defaultGrantedFor": ["python", "ytdlp"],
+      "descriptionZh": "高权限标记：允许运行原生 Python 或 yt-dlp 引擎级扩展（Windows 在独立 Job Object Worker 进程执行）"
+    }
+  }
+}

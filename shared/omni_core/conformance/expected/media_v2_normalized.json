@@ -1,0 +1,41 @@
+{
+  "schemaVersion": 2,
+  "providerId": "plugin:conformance-v2-js",
+  "mediaId": "watch-42",
+  "platform": "网络视频",
+  "kind": "video",
+  "durationMs": 125000,
+  "durationText": "02:05",
+  "formatAssertions": [
+    {
+      "index": 0,
+      "formatIdMustNotStartWithHttp": true,
+      "expectedFormatId": "1080p-h264",
+      "width": 1920,
+      "height": 1080,
+      "fps": 60,
+      "container": "mp4",
+      "hasVideo": true,
+      "hasAudio": true,
+      "isVideoOnly": false,
+      "sizeBytes": 52428800,
+      "mustHaveSourceRef": true,
+      "mustHideSensitiveQueryInUi": true
+    },
+    {
+      "index": 1,
+      "formatIdMustNotStartWithHttp": true,
+      "width": 3840,
+      "height": 2160,
+      "fps": 30,
+      "container": "mp4",
+      "dynamicRange": "HDR",
+      "hasVideo": true,
+      "hasAudio": false,
+      "isVideoOnly": true,
+      "sizeBytes": 104857600,
+      "mustHaveSourceRef": true,
+      "mustHideSensitiveQueryInUi": true
+    }
+  ]
+}

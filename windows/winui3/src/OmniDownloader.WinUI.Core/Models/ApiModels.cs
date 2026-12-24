@@ -155,6 +155,12 @@ public sealed class FormatOption
     [JsonPropertyName("dimensionsVerified")]
     public bool DimensionsVerified { get; set; }
 
+    [JsonPropertyName("sourceRef")]
+    public string SourceRef { get; set; } = string.Empty;
+
+    [JsonPropertyName("audioSourceRef")]
+    public string AudioSourceRef { get; set; } = string.Empty;
+
     [JsonIgnore]
     public string DisplaySummary
     {
@@ -463,6 +469,9 @@ public sealed class VideoMetadata
     [JsonPropertyName("mediaId")]
     public string MediaId { get; set; } = string.Empty;
 
+    [JsonPropertyName("providerId")]
+    public string ProviderId { get; set; } = string.Empty;
+
     [JsonPropertyName("expectedDurationMs")]
     public long ExpectedDurationMs { get; set; }
 
@@ -586,6 +595,12 @@ public sealed class CreateTaskItem
     [JsonPropertyName("selectedVideoFormatId")]
     public string SelectedVideoFormatId { get; set; } = string.Empty;
 
+    [JsonPropertyName("sourceRef")]
+    public string SourceRef { get; set; } = string.Empty;
+
+    [JsonPropertyName("providerId")]
+    public string ProviderId { get; set; } = string.Empty;
+
     [JsonPropertyName("mediaId")]
     public string MediaId { get; set; } = string.Empty;
 
@@ -660,6 +675,12 @@ public sealed class DownloadTask
 
     [JsonPropertyName("selectedVideoFormatId")]
     public string SelectedVideoFormatId { get; set; } = string.Empty;
+
+    [JsonPropertyName("sourceRef")]
+    public string SourceRef { get; set; } = string.Empty;
+
+    [JsonPropertyName("providerId")]
+    public string ProviderId { get; set; } = string.Empty;
 
     [JsonPropertyName("mediaId")]
     public string MediaId { get; set; } = string.Empty;

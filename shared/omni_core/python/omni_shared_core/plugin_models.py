@@ -17,16 +17,23 @@ from .security import (
 )
 
 PLUGIN_SCHEMA = "omni-plugin/v1"
+PLUGIN_SCHEMA_V2 = "omni-plugin/v2"
+SUPPORTED_PLUGIN_SCHEMAS = (PLUGIN_SCHEMA, PLUGIN_SCHEMA_V2)
 PLUGIN_ID_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{1,63}$")
 PLUGIN_KINDS = ("declarative", "js", "webview_capture", "ytdlp", "python")
 PLUGIN_TARGETS = ("windows", "android", "ios")
+PLUGIN_RESOURCE_PROFILES = ("low", "standard", "high")
 PLUGIN_CAPABILITIES = (
     "beforeAnalyze",
+    "normalizeUrl",
+    "detectPlatform",
     "extractVideo",
+    "extractAudio",
     "extractImages",
     "extractProfile",
     "transformFormats",
     "beforeDownload",
+    "planDownload",
     "webviewCapture",
 )
 MAX_SCRIPT_BYTES = 512 * 1024
@@ -63,8 +70,48 @@ def normalize_plugin_manifest(raw: Any) -> dict[str, Any]:
         raise ValueError("[INVALID_INPUT] 插件清单必须是 JSON 对象")
 
     schema = str(raw.get("schema") or PLUGIN_SCHEMA).strip()
-    if schema != PLUGIN_SCHEMA:
-        raise ValueError(f"[INVALID_INPUT] 不支持的插件 schema: {schema}，仅支持 {PLUGIN_SCHEMA}")
+    if schema not in SUPPORTED_PLUGIN_SCHEMAS:
+        raise ValueError(f"[INVALID_INPUT] 不支持的插件 schema: {schema}，仅支持 {', '.join(SUPPORTED_PLUGIN_SCHEMAS)}")
+
+    default_api_ver = 2 if schema == PLUGIN_SCHEMA_V2 else 1
+    try:
+        api_version = int(raw.get("apiVersion", default_api_ver))
+    except (TypeError, ValueError) as exc:
+        raise ValueError("[INVALID_INPUT] apiVersion 必须是整数") from exc
+    if api_version not in (1, 2):
+        raise ValueError(f"[INVALID_INPUT] 不支持的 apiVersion: {api_version}")
+
+    min_core_version = str(raw.get("minCoreVersion") or "1.0.0").strip()[:40] or "1.0.0"
+
+    raw_archs = raw.get("architectures")
+    if raw_archs is None:
+        norm_archs = ["any"]
+    elif isinstance(raw_archs, list):
+        norm_archs = [str(a).strip().lower() for a in raw_archs if str(a or "").strip()] or ["any"]
+    else:
+        raise ValueError("[INVALID_INPUT] architectures 必须是字符串数组")
+
+    raw_deps = raw.get("dependencies")
+    if raw_deps is None:
+        norm_deps: list[str] = []
+    elif isinstance(raw_deps, list):
+        norm_deps = list(dict.fromkeys(str(d).strip() for d in raw_deps if str(d or "").strip()))
+    else:
+        raise ValueError("[INVALID_INPUT] dependencies 必须是字符串数组")
+
+    resource_profile = str(raw.get("resourceProfile") or "standard").strip().lower()
+    if resource_profile not in PLUGIN_RESOURCE_PROFILES:
+        resource_profile = "standard"
+
+    raw_artifacts = raw.get("artifacts")
+    if raw_artifacts is not None and not isinstance(raw_artifacts, dict):
+        raise ValueError("[INVALID_INPUT] artifacts 必须是 JSON 对象")
+
+    sha256_val = str(raw.get("sha256") or "").strip().lower()
+    if sha256_val and not re.fullmatch(r"[0-9a-f]{64}", sha256_val):
+        raise ValueError("[INVALID_INPUT] sha256 须为 64 位小写十六进制字符串")
+
+    signature_val = str(raw.get("signature") or "").strip()[:1024]
 
     plugin_id = str(raw.get("id") or "").strip().lower()
     if not PLUGIN_ID_RE.fullmatch(plugin_id):
@@ -188,7 +235,9 @@ def normalize_plugin_manifest(raw: Any) -> dict[str, Any]:
     enabled = bool(raw.get("enabled", default_enabled))
 
     result: dict[str, Any] = {
-        "schema": PLUGIN_SCHEMA,
+        "schema": schema,
+        "apiVersion": api_version,
+        "minCoreVersion": min_core_version,
         "id": plugin_id,
         "name": name,
         "version": version,
@@ -199,14 +248,23 @@ def normalize_plugin_manifest(raw: Any) -> dict[str, Any]:
         "priority": priority,
         "platforms": platforms,
         "targets": norm_targets,
+        "architectures": norm_archs,
         "capabilities": norm_caps,
         "permissions": norm_perms,
         "allowedDomains": norm_allowed_domains,
+        "dependencies": norm_deps,
+        "resourceProfile": resource_profile,
         "trustLevel": raw_trust,
         "highPrivilege": kind in HIGH_PRIVILEGE_KINDS or "engine.invoke" in norm_perms,
         "urlPatterns": validated_patterns,
         "config": copy.deepcopy(config),
     }
+    if raw_artifacts is not None:
+        result["artifacts"] = copy.deepcopy(raw_artifacts)
+    if sha256_val:
+        result["sha256"] = sha256_val
+    if signature_val:
+        result["signature"] = signature_val
     if "authorized" in raw and isinstance(raw.get("authorized"), bool):
         result["authorized"] = raw["authorized"]
     if entry:

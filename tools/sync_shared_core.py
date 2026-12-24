@@ -22,7 +22,7 @@ def _copy_tree(src: Path, dst: Path) -> int:
     if dst.exists():
         shutil.rmtree(dst)
     dst.mkdir(parents=True, exist_ok=True)
-    for sub in ("specs", "scripts", "builtin_plugins"):
+    for sub in ("specs", "scripts", "builtin_plugins", "contracts", "extension_specs"):
         sub_src = src / sub
         if not sub_src.is_dir():
             continue

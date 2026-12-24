@@ -142,4 +142,108 @@ final class OmniCoreUnifiedTests: XCTestCase {
         XCTAssertEqual(imported.manifest.trustLevel, OmniPluginManifest.trustUnverifiedLocal)
         XCTAssertThrowsError(try OmniPluginManifest.assertSafeRegex("(a+)+$", fieldName: "test"))
     }
+
+    func testV2ContractRoundtripAndSourceRefPrivacy() throws {
+        let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("omni_ios_v2_\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tmp) }
+
+        let store = OmniPluginStore(builtinLoader: { [] }, rootDir: tmp)
+        // V1 兼容默认推导校验
+        let v1 = try OmniPluginManifest.parseAndValidate("""
+        {
+          "schema": "omni-plugin/v1",
+          "id": "ios-v1-compat",
+          "name": "iOS V1 兼容测试",
+          "version": "1.0.0",
+          "kind": "declarative",
+          "enabled": true,
+          "priority": 200,
+          "platforms": ["*"],
+          "declarative": { "mode": "http_json", "requestUrl": "https://api.example.com/item", "mediaUrlPath": "url" }
+        }
+        """)
+        XCTAssertEqual(v1.apiVersion, 1)
+        XCTAssertEqual(v1.minCoreVersion, "1.0.0")
+        XCTAssertEqual(v1.architectures, ["any"])
+        XCTAssertEqual(v1.resourceProfile, "standard")
+        XCTAssertEqual(v1.effectivePermissions(), Set(["network"]))
+
+        let v2Json = """
+        {
+          "schema": "omni-plugin/v2",
+          "apiVersion": 2,
+          "minCoreVersion": "1.0.0",
+          "id": "ios-v2-roundtrip",
+          "name": "iOS V2 元数据往返测试",
+          "version": "2.1.0",
+          "kind": "declarative",
+          "enabled": true,
+          "priority": 260,
+          "platforms": ["*"],
+          "targets": ["windows", "android", "ios"],
+          "architectures": ["any"],
+          "capabilities": ["extractVideo", "transformFormats"],
+          "permissions": ["network.domain"],
+          "allowedDomains": ["api.example.com"],
+          "dependencies": ["ffmpeg"],
+          "resourceProfile": "low",
+          "artifacts": { "bundle": { "url": "https://example.com/p.omniplugin.json" } },
+          "sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+          "signature": "sig-ios-test",
+          "declarative": { "mode": "direct_url", "defaultExt": "mp4" }
+        }
+        """
+        _ = try store.importPlugin(v2Json)
+        let exported = try store.exportPluginJson("ios-v2-roundtrip")
+        let reparsed = try OmniPluginManifest.parseAndValidate(exported)
+        XCTAssertEqual(reparsed.schema, "omni-plugin/v2")
+        XCTAssertEqual(reparsed.apiVersion, 2)
+        XCTAssertEqual(reparsed.minCoreVersion, "1.0.0")
+        XCTAssertEqual(reparsed.architectures, ["any"])
+        XCTAssertEqual(reparsed.permissions, ["network.domain"])
+        XCTAssertEqual(reparsed.allowedDomains, ["api.example.com"])
+        XCTAssertEqual(reparsed.dependencies, ["ffmpeg"])
+        XCTAssertEqual(reparsed.resourceProfile, "low")
+        XCTAssertNotNil(reparsed.artifacts?["bundle"])
+        XCTAssertEqual(reparsed.sha256, "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef")
+        XCTAssertEqual(reparsed.signature, "sig-ios-test")
+
+        let runtime = OmniPluginRuntime(bootstrapReader: { "" })
+        let rawMedia: [String: Any] = [
+            "mediaId": "watch-42",
+            "title": "隐私与字段测试",
+            "duration": 125,
+            "formats": [
+                [
+                    "formatId": "https://cdn.example.com/bad-url-as-id.mp4?token=secret",
+                    "qualityLabel": "4K",
+                    "width": 3840,
+                    "height": 2160,
+                    "ext": "mp4",
+                    "hasVideo": true,
+                    "hasAudio": false,
+                    "sizeBytes": 104857600,
+                    "url": "https://cdn.example.com/bad-url-as-id.mp4?token=secret",
+                    "httpHeaders": ["Authorization": "Bearer secret"]
+                ]
+            ]
+        ]
+        let meta = runtime.toVideoMetadata(rawMedia, fallbackUrl: "https://video.example.com/watch/42", fallbackSite: "网络视频", pluginId: "ios-v2-roundtrip")
+        XCTAssertNotNil(meta)
+        XCTAssertEqual(meta?.expectedDurationMs, 125000)
+        XCTAssertEqual(meta?.durationText, "02:05")
+        let fmt = meta?.availableVideoFormats.first
+        XCTAssertNotNil(fmt)
+        XCTAssertFalse(fmt!.formatId.hasPrefix("http"))
+        XCTAssertEqual(fmt?.sizeBytes, 104857600)
+        XCTAssertEqual(fmt?.isVideoOnly, true)
+        XCTAssertNil(fmt?.sourceUrl)
+        XCTAssertNil(fmt?.sourceHeaders)
+        XCTAssertTrue(fmt?.sourceRef?.hasPrefix("sr_") == true)
+        let resolved = runtime.sourceRefs.resolve(fmt!.sourceRef!)
+        XCTAssertEqual(resolved?.headers["Authorization"], "Bearer secret")
+        // 验证确定性 TTL 过期后不可直接 resolve，但可取回 refreshRecipe
+        XCTAssertNil(runtime.sourceRefs.resolve(fmt!.sourceRef!, now: Date().timeIntervalSince1970 + 3600))
+        XCTAssertEqual(runtime.sourceRefs.peekRefreshRecipe(fmt!.sourceRef!)?["originalUrl"], "https://video.example.com/watch/42")
+    }
 }

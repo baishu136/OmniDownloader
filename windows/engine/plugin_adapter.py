@@ -97,43 +97,80 @@ def scoped_cookie_header(platform: str, url: str) -> str:
         return ""
 
 
-def plugin_video_to_metadata(result: dict[str, Any], fallback_url: str, fallback_site: str) -> VideoMetadata:
-    """将统一核心插件返回的视频字典转换为 Windows VideoMetadata 模型。"""
-    raw_formats = result.get("formats") or []
-    options: list[FormatOption] = []
-    for idx, fmt in enumerate(raw_formats):
-        if not isinstance(fmt, dict):
-            continue
-        stream_url = str(fmt.get("url") or "").strip()
-        fmt_id = stream_url or str(fmt.get("formatId") or f"plugin-{idx}")
-        label = str(fmt.get("qualityLabel") or fmt.get("resolutionLabel") or "默认").strip()
-        ext = str(fmt.get("ext") or "mp4").strip().lower()
+def plugin_video_to_metadata(
+    result: dict[str, Any],
+    fallback_url: str,
+    fallback_site: str,
+    *,
+    source_store=None,
+    plugin_version: str = "",
+) -> VideoMetadata:
+    """将统一核心插件返回的视频字典规范化为 V2 媒体来源模型并转换为 Windows VideoMetadata。
+
+    修复说明（R-04）：
+    - 严格映射到 models.py 真实字段（size_bytes / size_source / approximate_size / is_video_only /
+      is_audio_only / duration_text / expected_duration_ms / source_ref / provider_id）；
+    - 绝不将原始媒体直链写入 format_id，直链与请求头统一托管至 SourceRefStore。
+    """
+    from core.core_service import get_core_service
+    from omni_shared_core.source_refs import format_size_text, normalize_plugin_media_v2
+
+    store = source_store if source_store is not None else get_core_service().source_refs
+    plugin_id = str(result.get("pluginId") or "custom").strip()
+    v2 = normalize_plugin_media_v2(
+        result,
+        plugin_id=plugin_id,
+        plugin_version=plugin_version,
+        original_url=fallback_url,
+        platform=fallback_site,
+        source_store=store,
+    )
+
+    video_options: list[FormatOption] = []
+    audio_options: list[FormatOption] = []
+    for fmt in v2.get("formats") or []:
+        has_video = bool(fmt.get("hasVideo", True))
         has_audio = bool(fmt.get("hasAudio", True))
-        note = str(fmt.get("note") or f"插件: {result.get('pluginId', 'custom')}").strip()
-        options.append(
-            FormatOption(
-                format_id=fmt_id,
-                resolution_label=label,
-                ext=ext,
-                width=int(fmt.get("width") or 0),
-                height=int(fmt.get("height") or 0),
-                fps=int(fmt.get("fps") or 0),
-                vcodec=str(fmt.get("vcodec") or ""),
-                dynamic_range=str(fmt.get("dynamicRange") or "SDR"),
-                filesize_bytes=fmt.get("filesizeBytes"),
-                has_audio=has_audio,
-                note=note,
-            )
+        size_bytes = fmt.get("sizeBytes")
+        opt = FormatOption(
+            format_id=str(fmt["formatId"]),
+            resolution_label=str(fmt.get("qualityLabel") or "默认"),
+            ext=str(fmt.get("container") or "mp4"),
+            width=int(fmt.get("width") or 0),
+            height=int(fmt.get("height") or 0),
+            fps=int(fmt.get("fps") or 0),
+            approximate_size=format_size_text(size_bytes),
+            size_bytes=size_bytes,
+            size_source=str(fmt.get("sizeSource") or ("exact" if size_bytes else "unknown")),
+            is_video_only=has_video and not has_audio,
+            is_audio_only=has_audio and not has_video,
+            note=str(fmt.get("note") or f"插件: {plugin_id}"),
+            vcodec=str(fmt.get("vcodec") or ""),
+            acodec=str(fmt.get("acodec") or ""),
+            dynamic_range=str(fmt.get("dynamicRange") or ""),
+            video_bitrate_kbps=float(fmt.get("bitrateKbps") or 0),
+            source_ref=str(fmt.get("sourceRef") or ""),
+            audio_source_ref=str(fmt.get("audioSourceRef") or ""),
         )
-    if not options:
+        if opt.is_audio_only:
+            audio_options.append(opt)
+        else:
+            video_options.append(opt)
+
+    if not video_options and not audio_options:
         raise RuntimeError("[NO_MEDIA] 插件未返回任何可用格式")
+
     return VideoMetadata(
-        url=str(result.get("url") or fallback_url),
-        title=str(result.get("title") or fallback_url)[:240],
-        author=str(result.get("author") or ""),
-        thumbnail_url=str(result.get("thumbnailUrl") or ""),
-        duration=int(result.get("duration") or 0),
-        site_name=str(result.get("platform") or fallback_site or "网络视频"),
-        is_gif=bool(result.get("isGif", False)),
-        available_video_formats=options,
+        url=str(v2.get("url") or fallback_url),
+        title=str(v2.get("title") or fallback_url)[:240],
+        author=str(v2.get("author") or ""),
+        duration_text=str(v2.get("durationText") or ""),
+        thumbnail_url=str(v2.get("thumbnailUrl") or ""),
+        site_name=str(v2.get("platform") or fallback_site or "网络视频"),
+        is_gif=bool(v2.get("isGif", False)),
+        media_id=str(v2.get("mediaId") or ""),
+        provider_id=str(v2.get("providerId") or f"plugin:{plugin_id}"),
+        expected_duration_ms=int(v2.get("durationMs") or 0),
+        available_video_formats=video_options,
+        available_audio_formats=audio_options,
     )

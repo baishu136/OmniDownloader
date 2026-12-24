@@ -60,6 +60,8 @@ class FormatOption(BaseModel):
     dynamic_range: str = Field("", alias="dynamicRange")
     video_bitrate_kbps: float = Field(0, alias="videoBitrateKbps")
     dimensions_verified: bool = Field(False, alias="dimensionsVerified")
+    source_ref: str = Field("", alias="sourceRef")
+    audio_source_ref: str = Field("", alias="audioSourceRef")
 
     class Config:
         populate_by_name = True
@@ -75,6 +77,7 @@ class VideoMetadata(BaseModel):
     site_name: str = Field("", alias="siteName")  # 哔哩哔哩, YouTube, 抖音, TikTok, X (Twitter) 等
     is_gif: bool = Field(False, alias="isGif")
     media_id: str = Field("", alias="mediaId")
+    provider_id: str = Field("", alias="providerId")
     expected_duration_ms: int = Field(0, alias="expectedDurationMs")
     account_id: str = Field("", alias="accountId")
     account_name: str = Field("", alias="accountName")
@@ -117,6 +120,9 @@ class DownloadTask(BaseModel):
     schema_version: int = Field(3, alias="schemaVersion")
     quality_selection: Optional[QualitySelection] = Field(None, alias="qualitySelection")
     selected_video_format_id: str = Field("", alias="selectedVideoFormatId")
+    source_ref: str = Field("", alias="sourceRef")
+    provider_id: str = Field("", alias="providerId")
+    plugin_version_snapshot: Optional[Dict[str, Any]] = Field(None, alias="pluginVersionSnapshot")
     media_id: str = Field("", alias="mediaId")
     error_code: str = Field("", alias="errorCode")
     audio_format: AudioFormat = Field(AudioFormat.MP3, alias="audioFormat")

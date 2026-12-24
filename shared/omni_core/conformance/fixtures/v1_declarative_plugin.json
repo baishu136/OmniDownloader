@@ -1,0 +1,24 @@
+{
+  "schema": "omni-plugin/v1",
+  "id": "conformance-v1-decl",
+  "name": "跨端一致性 V1 声明式样本",
+  "version": "1.0.0",
+  "author": "OmniConformance",
+  "description": "验证旧版 V1 清单在三端无损加载并自动推导最小默认权限",
+  "kind": "declarative",
+  "enabled": true,
+  "priority": 240,
+  "platforms": ["*"],
+  "capabilities": ["extractVideo"],
+  "urlPatterns": ["^https://media\\.example\\.com/v/[a-z0-9]+$"],
+  "config": { "defaultTitlePrefix": "V1" },
+  "declarative": {
+    "mode": "http_json",
+    "method": "GET",
+    "requestUrl": "https://api.example.com/v1/info?url={encodedUrl}",
+    "titlePath": "data.title",
+    "authorPath": "data.author",
+    "mediaUrlPath": "data.stream.url",
+    "defaultExt": "mp4"
+  }
+}

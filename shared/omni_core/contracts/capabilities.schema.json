@@ -1,0 +1,136 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "OmniCore V2 Standard Capability Interfaces",
+  "schema": "omni-capabilities/v2",
+  "protocolVersion": 2,
+  "capabilities": {
+    "normalizeUrl": {
+      "protocolVersion": 2,
+      "targets": ["windows", "android", "ios"],
+      "requiredPermissions": [],
+      "resourceClass": "light",
+      "defaultTimeoutMs": 5000,
+      "cancellable": true,
+      "fallbackPolicy": "passthrough",
+      "legacyHook": "beforeAnalyze"
+    },
+    "detectPlatform": {
+      "protocolVersion": 2,
+      "targets": ["windows", "android", "ios"],
+      "requiredPermissions": [],
+      "resourceClass": "light",
+      "defaultTimeoutMs": 1000,
+      "cancellable": true,
+      "fallbackPolicy": "builtin_registry"
+    },
+    "extractVideo": {
+      "protocolVersion": 2,
+      "targets": ["windows", "android", "ios"],
+      "requiredPermissions": ["network"],
+      "resourceClass": "analyze",
+      "defaultTimeoutMs": 15000,
+      "cancellable": true,
+      "fallbackPolicy": "next_provider_on_eligible_error"
+    },
+    "extractAudio": {
+      "protocolVersion": 2,
+      "targets": ["windows", "android", "ios"],
+      "requiredPermissions": ["network"],
+      "resourceClass": "analyze",
+      "defaultTimeoutMs": 15000,
+      "cancellable": true,
+      "fallbackPolicy": "extractVideo_audio_track"
+    },
+    "extractImages": {
+      "protocolVersion": 2,
+      "targets": ["windows", "android", "ios"],
+      "requiredPermissions": ["network"],
+      "resourceClass": "analyze",
+      "defaultTimeoutMs": 15000,
+      "cancellable": true,
+      "fallbackPolicy": "builtin_images"
+    },
+    "extractProfile": {
+      "protocolVersion": 2,
+      "targets": ["windows", "android", "ios"],
+      "requiredPermissions": ["network"],
+      "resourceClass": "analyze",
+      "defaultTimeoutMs": 20000,
+      "cancellable": true,
+      "fallbackPolicy": "builtin_profile"
+    },
+    "transformFormats": {
+      "protocolVersion": 2,
+      "targets": ["windows", "android", "ios"],
+      "requiredPermissions": [],
+      "resourceClass": "light",
+      "defaultTimeoutMs": 5000,
+      "cancellable": true,
+      "fallbackPolicy": "keep_original_formats"
+    },
+    "planDownload": {
+      "protocolVersion": 2,
+      "targets": ["windows", "android", "ios"],
+      "requiredPermissions": [],
+      "resourceClass": "light",
+      "defaultTimeoutMs": 5000,
+      "cancellable": true,
+      "fallbackPolicy": "builtin_planner",
+      "legacyHook": "beforeDownload"
+    },
+    "executeDownload": {
+      "protocolVersion": 2,
+      "targets": ["windows", "android", "ios"],
+      "requiredPermissions": ["network", "storage.write"],
+      "resourceClass": "download",
+      "defaultTimeoutMs": 3600000,
+      "cancellable": true,
+      "fallbackPolicy": "non_fallback_on_auth_or_cancel"
+    },
+    "processMedia": {
+      "protocolVersion": 2,
+      "targets": ["windows", "android", "ios"],
+      "requiredPermissions": ["media.process", "storage.read", "storage.write"],
+      "resourceClass": "media",
+      "defaultTimeoutMs": 1800000,
+      "cancellable": true,
+      "fallbackPolicy": "fail_with_postprocess_code"
+    },
+    "verifyOutput": {
+      "protocolVersion": 2,
+      "targets": ["windows", "android", "ios"],
+      "requiredPermissions": ["storage.read"],
+      "resourceClass": "light",
+      "defaultTimeoutMs": 30000,
+      "cancellable": true,
+      "fallbackPolicy": "strict_never_skip"
+    },
+    "postProcess": {
+      "protocolVersion": 2,
+      "targets": ["windows", "android", "ios"],
+      "requiredPermissions": ["storage.read", "storage.write"],
+      "resourceClass": "media",
+      "defaultTimeoutMs": 120000,
+      "cancellable": true,
+      "fallbackPolicy": "keep_verified_output"
+    },
+    "cancelOperation": {
+      "protocolVersion": 2,
+      "targets": ["windows", "android", "ios"],
+      "requiredPermissions": [],
+      "resourceClass": "control",
+      "defaultTimeoutMs": 3000,
+      "cancellable": false,
+      "fallbackPolicy": "idempotent"
+    },
+    "getCapabilities": {
+      "protocolVersion": 2,
+      "targets": ["windows", "android", "ios"],
+      "requiredPermissions": [],
+      "resourceClass": "control",
+      "defaultTimeoutMs": 2000,
+      "cancellable": false,
+      "fallbackPolicy": "static_host_matrix"
+    }
+  }
+}

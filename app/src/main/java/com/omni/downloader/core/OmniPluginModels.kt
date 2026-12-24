@@ -33,6 +33,8 @@ data class OmniDeclarativeSpec(
 @Serializable
 data class OmniPluginManifest(
     val schema: String = SCHEMA_V1,
+    val apiVersion: Int = 1,
+    val minCoreVersion: String = "1.0.0",
     val id: String,
     val name: String,
     val version: String = "1.0.0",
@@ -43,11 +45,17 @@ data class OmniPluginManifest(
     val priority: Int = 200,
     val platforms: List<String> = listOf("*"),
     val targets: List<String> = emptyList(),
+    val architectures: List<String> = listOf("any"),
     val capabilities: List<String> = emptyList(),
     val permissions: List<String>? = null,
     val allowedDomains: List<String> = emptyList(),
+    val dependencies: List<String> = emptyList(),
+    val resourceProfile: String = "standard",
     val trustLevel: String = TRUST_UNVERIFIED_LOCAL,
     val authorized: Boolean? = null,
+    val artifacts: JsonObject? = null,
+    val sha256: String? = null,
+    val signature: String? = null,
     val urlPatterns: List<String> = emptyList(),
     val config: Map<String, JsonElement> = emptyMap(),
     val entry: String = "",
@@ -55,7 +63,13 @@ data class OmniPluginManifest(
     val declarative: OmniDeclarativeSpec? = null,
 ) {
     fun normalized(): OmniPluginManifest {
-        require(schema == SCHEMA_V1) { "[INVALID_INPUT] 不支持的插件 schema: $schema" }
+        require(schema in SUPPORTED_SCHEMAS) { "[INVALID_INPUT] 不支持的插件 schema: $schema" }
+        val cleanApiVersion = if (schema == SCHEMA_V2 && apiVersion == 1) 2 else apiVersion
+        require(cleanApiVersion in setOf(1, 2)) { "[INVALID_INPUT] 不支持的 apiVersion: $cleanApiVersion" }
+        val cleanSha = sha256?.trim()?.lowercase()?.takeIf { it.isNotEmpty() }
+        if (cleanSha != null) {
+            require(cleanSha.matches(Regex("^[0-9a-f]{64}$"))) { "[INVALID_INPUT] sha256 须为 64 位小写十六进制字符串" }
+        }
         val cleanId = id.trim().lowercase()
         require(ID_REGEX.matches(cleanId)) { "[INVALID_INPUT] 插件 id 须为 2-64 位小写字母、数字、点、横线或下划线" }
         val cleanName = name.trim()
@@ -101,8 +115,13 @@ data class OmniPluginManifest(
             .map { it.trim().lowercase().trim('.') }
             .filter { it.isNotEmpty() && !it.contains('/') && !it.contains(':') && !it.contains(' ') }
             .distinct()
+        val normArchs = architectures.map { it.trim().lowercase() }.filter { it.isNotEmpty() }.distinct().ifEmpty { listOf("any") }
+        val normDeps = dependencies.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+        val normProfile = resourceProfile.trim().lowercase().takeIf { it in VALID_RESOURCE_PROFILES } ?: "standard"
         val normTrust = trustLevel.trim().lowercase().takeIf { it in VALID_TRUST_LEVELS } ?: TRUST_UNVERIFIED_LOCAL
         return copy(
+            apiVersion = cleanApiVersion,
+            minCoreVersion = minCoreVersion.trim().ifEmpty { "1.0.0" }.take(40),
             id = cleanId,
             name = cleanName,
             version = version.trim().ifEmpty { "1.0.0" }.take(40),
@@ -112,10 +131,15 @@ data class OmniPluginManifest(
             priority = priority.coerceIn(0, 1000),
             platforms = platforms.map { it.trim() }.filter { it.isNotEmpty() }.ifEmpty { listOf("*") },
             targets = normTargets,
+            architectures = normArchs,
             capabilities = normCaps,
             permissions = normPerms,
             allowedDomains = normAllowedDomains,
+            dependencies = normDeps,
+            resourceProfile = normProfile,
             trustLevel = normTrust,
+            sha256 = cleanSha,
+            signature = signature?.trim()?.take(1024)?.takeIf { it.isNotEmpty() },
             urlPatterns = validPatterns,
             entry = cleanEntry,
         )
@@ -156,6 +180,9 @@ data class OmniPluginManifest(
 
     companion object {
         const val SCHEMA_V1 = "omni-plugin/v1"
+        const val SCHEMA_V2 = "omni-plugin/v2"
+        val SUPPORTED_SCHEMAS = setOf(SCHEMA_V1, SCHEMA_V2)
+        val VALID_RESOURCE_PROFILES = setOf("low", "standard", "high")
         const val MAX_SCRIPT_BYTES = 512 * 1024
         const val MAX_REGEX_LENGTH = 256
         const val MAX_REGEX_SCAN_CHARS = 512 * 1024
@@ -179,8 +206,9 @@ data class OmniPluginManifest(
             "browser.capture", "engine.invoke"
         )
         val VALID_CAPABILITIES = setOf(
-            "beforeAnalyze", "extractVideo", "extractImages", "extractProfile",
-            "transformFormats", "beforeDownload", "webviewCapture"
+            "beforeAnalyze", "normalizeUrl", "detectPlatform",
+            "extractVideo", "extractAudio", "extractImages", "extractProfile",
+            "transformFormats", "beforeDownload", "planDownload", "webviewCapture"
         )
 
         val jsonCodec = Json {

@@ -1,37 +1,74 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "title": "OmniPlugin Manifest v1",
+  "title": "OmniPlugin Manifest v1/v2",
   "type": "object",
   "required": ["schema", "id", "name", "version", "kind"],
   "properties": {
-    "schema": { "const": "omni-plugin/v1" },
+    "schema": { "enum": ["omni-plugin/v1", "omni-plugin/v2"] },
+    "apiVersion": { "type": "integer", "enum": [1, 2], "default": 1 },
+    "minCoreVersion": { "type": "string", "default": "1.0.0" },
     "id": { "type": "string", "pattern": "^[a-z0-9][a-z0-9._-]{1,63}$" },
     "name": { "type": "string", "minLength": 1, "maxLength": 120 },
     "version": { "type": "string", "minLength": 1, "maxLength": 40 },
     "author": { "type": "string", "maxLength": 80 },
     "description": { "type": "string", "maxLength": 500 },
     "kind": { "enum": ["declarative", "js", "webview_capture", "ytdlp", "python"] },
-    "enabled": { "type": "boolean", "default": true },
+    "enabled": { "type": "boolean" },
     "priority": { "type": "integer", "minimum": 0, "maximum": 1000, "default": 200 },
     "platforms": { "type": "array", "items": { "type": "string" }, "default": ["*"] },
     "targets": {
       "type": "array",
       "items": { "enum": ["windows", "android", "ios"] }
     },
+    "architectures": {
+      "type": "array",
+      "items": { "type": "string" },
+      "default": ["any"]
+    },
     "capabilities": {
       "type": "array",
       "items": {
         "enum": [
           "beforeAnalyze",
+          "normalizeUrl",
+          "detectPlatform",
           "extractVideo",
+          "extractAudio",
           "extractImages",
           "extractProfile",
           "transformFormats",
           "beforeDownload",
+          "planDownload",
           "webviewCapture"
         ]
       }
     },
+    "permissions": {
+      "type": "array",
+      "items": {
+        "enum": [
+          "network",
+          "network.domain",
+          "session.request",
+          "storage.read",
+          "storage.write",
+          "media.process",
+          "browser.capture",
+          "engine.invoke"
+        ]
+      }
+    },
+    "allowedDomains": { "type": "array", "items": { "type": "string" } },
+    "dependencies": { "type": "array", "items": { "type": "string" } },
+    "resourceProfile": { "enum": ["low", "standard", "high"], "default": "standard" },
+    "trustLevel": {
+      "enum": ["trusted_builtin", "verified_official", "verified_third_party", "unverified_local", "blocked"],
+      "default": "unverified_local"
+    },
+    "authorized": { "type": "boolean" },
+    "artifacts": { "type": "object" },
+    "sha256": { "type": "string" },
+    "signature": { "type": "string" },
     "urlPatterns": { "type": "array", "items": { "type": "string" } },
     "config": { "type": "object" },
     "entry": { "type": "string" },

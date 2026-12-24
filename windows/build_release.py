@@ -49,6 +49,8 @@ def main():
                    '--add-data', f'{shared_core / "specs"};omni_core/specs',
                    '--add-data', f'{shared_core / "scripts"};omni_core/scripts',
                    '--add-data', f'{shared_core / "builtin_plugins"};omni_core/builtin_plugins',
+                   '--add-data', f'{shared_core / "contracts"};omni_core/contracts',
+                   '--add-data', f'{shared_core / "extension_specs"};omni_core/extension_specs',
                    '--collect-all', 'omni_shared_core', '--hidden-import', 'core.core_service', '--hidden-import', 'engine.plugin_adapter',
                    '--collect-all', 'yt_dlp_ejs', '--collect-all', 'yt_dlp', '--collect-all', 'websockets', '--copy-metadata', 'yt-dlp', '--copy-metadata', 'yt-dlp-ejs',
                    '--hidden-import', 'yt_dlp', '--hidden-import', 'core.rules', '--hidden-import', 'uvicorn.logging', '--hidden-import', 'uvicorn.loops.auto',

@@ -109,6 +109,8 @@ class CreateTaskItem(BaseModel):
     selected_image_ids: List[str] = Field(default_factory=list, alias="selectedImageIds")
     quality_selection: Optional[QualitySelection] = Field(None, alias="qualitySelection")
     selected_video_format_id: str = Field("", alias="selectedVideoFormatId")
+    source_ref: str = Field("", alias="sourceRef")
+    provider_id: str = Field("", alias="providerId")
     media_id: str = Field("", alias="mediaId")
     audio_format: AudioFormat = Field(AudioFormat.MP3, alias="audioFormat")
     thumbnail_url: str = Field("", alias="thumbnailUrl")
@@ -832,6 +834,7 @@ async def create_download_tasks(req: BatchCreateTaskRequest):
             download_type=item.download_type,
             selected_resolution=item.selected_resolution,
             quality_selection=item.quality_selection, selected_video_format_id=item.selected_video_format_id, media_id=item.media_id,
+            source_ref=item.source_ref, provider_id=item.provider_id,
             image_platform=item.image_platform, selected_image_ids=item.selected_image_ids,
             audio_format=item.audio_format,
             thumbnail_url=item.thumbnail_url,

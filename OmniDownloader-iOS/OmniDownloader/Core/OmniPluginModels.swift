@@ -105,6 +105,9 @@ public struct OmniDeclarativeSpec: Codable, Equatable {
 /// OmniPlugin v1 跨三端统一插件清单模型。
 public struct OmniPluginManifest: Codable, Equatable, Identifiable {
     public static let schemaV1 = "omni-plugin/v1"
+    public static let schemaV2 = "omni-plugin/v2"
+    public static let supportedSchemas: Set<String> = [schemaV1, schemaV2]
+    public static let validResourceProfiles: Set<String> = ["low", "standard", "high"]
     public static let trustBuiltin = "trusted_builtin"
     public static let trustVerifiedOfficial = "verified_official"
     public static let trustVerifiedThirdParty = "verified_third_party"
@@ -123,14 +126,17 @@ public struct OmniPluginManifest: Codable, Equatable, Identifiable {
     public static let validKinds: Set<String> = ["declarative", "js", "webview_capture", "ytdlp", "python"]
     public static let validTargets: Set<String> = ["windows", "android", "ios"]
     public static let validCapabilities: Set<String> = [
-        "beforeAnalyze", "extractVideo", "extractImages", "extractProfile",
-        "transformFormats", "beforeDownload", "webviewCapture"
+        "beforeAnalyze", "normalizeUrl", "detectPlatform",
+        "extractVideo", "extractAudio", "extractImages", "extractProfile",
+        "transformFormats", "beforeDownload", "planDownload", "webviewCapture"
     ]
     public static let maxScriptBytes = 512 * 1024
     public static let maxRegexLength = 256
     public static let maxRegexScanChars = 512 * 1024
 
     public var schema: String
+    public var apiVersion: Int?
+    public var minCoreVersion: String?
     public var id: String
     public var name: String
     public var version: String
@@ -141,11 +147,17 @@ public struct OmniPluginManifest: Codable, Equatable, Identifiable {
     public var priority: Int
     public var platforms: [String]
     public var targets: [String]?
+    public var architectures: [String]?
     public var capabilities: [String]?
     public var permissions: [String]?
     public var allowedDomains: [String]?
+    public var dependencies: [String]?
+    public var resourceProfile: String?
     public var trustLevel: String?
     public var authorized: Bool?
+    public var artifacts: [String: OmniJsonValue]?
+    public var sha256: String?
+    public var signature: String?
     public var urlPatterns: [String]?
     public var config: [String: OmniJsonValue]?
     public var entry: String?
@@ -299,8 +311,19 @@ public struct OmniPluginManifest: Codable, Equatable, Identifiable {
     }
 
     public func normalized() throws -> OmniPluginManifest {
-        guard schema == Self.schemaV1 else {
+        guard Self.supportedSchemas.contains(schema) else {
             throw OmniPlatform.error("INVALID_INPUT", "不支持的插件 schema: \(schema)")
+        }
+        let defaultApiVer = schema == Self.schemaV2 ? 2 : 1
+        let finalApiVer = apiVersion ?? defaultApiVer
+        guard [1, 2].contains(finalApiVer) else {
+            throw OmniPlatform.error("INVALID_INPUT", "不支持的 apiVersion: \(finalApiVer)")
+        }
+        let cleanSha = sha256?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if let s = cleanSha, !s.isEmpty {
+            guard s.range(of: #"^[0-9a-f]{64}$"#, options: .regularExpression) != nil else {
+                throw OmniPlatform.error("INVALID_INPUT", "sha256 须为 64 位小写十六进制字符串")
+            }
         }
         let cleanId = id.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         guard cleanId.range(of: #"^[a-z0-9][a-z0-9._-]{1,63}$"#, options: .regularExpression) != nil else {
@@ -356,8 +379,15 @@ public struct OmniPluginManifest: Codable, Equatable, Identifiable {
         let rawTrust = (trustLevel ?? Self.trustUnverifiedLocal).trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         let finalTrust = Self.validTrustLevels.contains(rawTrust) ? rawTrust : Self.trustUnverifiedLocal
         let cleanPlatforms = platforms.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+        let normArchs = (architectures ?? []).map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }.filter { !$0.isEmpty }
+        let normDeps = (dependencies ?? []).map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+        let rawProfile = (resourceProfile ?? "standard").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let finalProfile = Self.validResourceProfiles.contains(rawProfile) ? rawProfile : "standard"
+        let cleanMinCore = (minCoreVersion ?? "1.0.0").trimmingCharacters(in: .whitespacesAndNewlines)
 
         var copy = self
+        copy.apiVersion = finalApiVer
+        copy.minCoreVersion = cleanMinCore.isEmpty ? "1.0.0" : String(cleanMinCore.prefix(40))
         copy.id = cleanId
         copy.name = cleanName
         copy.version = version.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "1.0.0" : String(version.prefix(40))
@@ -365,10 +395,19 @@ public struct OmniPluginManifest: Codable, Equatable, Identifiable {
         copy.priority = max(0, min(1000, priority))
         copy.platforms = cleanPlatforms.isEmpty ? ["*"] : cleanPlatforms
         copy.targets = finalTargets
+        copy.architectures = normArchs.isEmpty ? ["any"] : Array(NSOrderedSet(array: normArchs)) as? [String] ?? normArchs
         copy.capabilities = finalCaps
         copy.permissions = finalPerms
         copy.allowedDomains = copy.normalizedAllowedDomains()
+        copy.dependencies = Array(NSOrderedSet(array: normDeps)) as? [String] ?? normDeps
+        copy.resourceProfile = finalProfile
         copy.trustLevel = finalTrust
+        copy.sha256 = (cleanSha?.isEmpty == false) ? cleanSha : nil
+        if let sig = signature?.trimmingCharacters(in: .whitespacesAndNewlines), !sig.isEmpty {
+            copy.signature = String(sig.prefix(1024))
+        } else {
+            copy.signature = nil
+        }
         copy.urlPatterns = cleanPatterns
         return copy
     }
@@ -456,4 +495,190 @@ struct PluginOverrideRecord: Codable {
 struct PluginStateFile: Codable {
     var plugins: [String: PluginOverrideRecord] = [:]
     var resolvers: [String: PluginOverrideRecord] = [:]
+}
+
+/// 宿主托管的单个媒体来源记录（敏感直链、自定义请求头与刷新配方仅留在内存托管表内）。
+public struct OmniSourceRefRecord: Equatable {
+    public let sourceRef: String
+    public let providerId: String
+    public let mediaId: String
+    public let platform: String
+    public let originalUrl: String
+    public let formatId: String
+    public let mediaUrl: String
+    public let headers: [String: String]
+    public let container: String
+    public let width: Int
+    public let height: Int
+    public let fps: Int
+    public let hasVideo: Bool
+    public let hasAudio: Bool
+    public let sizeBytes: Int64?
+    public let expiresAt: TimeInterval
+    public let refreshRecipe: [String: String]
+
+    public func isExpired(now: TimeInterval = Date().timeIntervalSince1970) -> Bool {
+        expiresAt > 0 && now >= expiresAt
+    }
+}
+
+/// iOS 线程安全、有界 LRU + TTL 宿主媒体来源表。
+public final class OmniSourceRefStore {
+    private let lock = NSLock()
+    private let maxEntries: Int
+    private let defaultTtlSec: TimeInterval
+    private var records: [String: OmniSourceRefRecord] = [:]
+    private var order: [String] = []
+
+    public init(maxEntries: Int = 128, defaultTtlSec: TimeInterval = 900) {
+        self.maxEntries = max(16, maxEntries)
+        self.defaultTtlSec = max(30, defaultTtlSec)
+    }
+
+    public func register(
+        providerId: String,
+        mediaId: String,
+        platform: String,
+        originalUrl: String,
+        formatId: String,
+        mediaUrl: String,
+        headers: [String: String] = [:],
+        container: String = "mp4",
+        width: Int = 0,
+        height: Int = 0,
+        fps: Int = 0,
+        hasVideo: Bool = true,
+        hasAudio: Bool = true,
+        sizeBytes: Int64? = nil,
+        ttlSec: TimeInterval? = nil,
+        now: TimeInterval = Date().timeIntervalSince1970
+    ) -> String {
+        let ref = "sr_" + String(UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased().prefix(24))
+        let rec = OmniSourceRefRecord(
+            sourceRef: ref,
+            providerId: providerId,
+            mediaId: mediaId,
+            platform: platform,
+            originalUrl: originalUrl,
+            formatId: formatId,
+            mediaUrl: mediaUrl.trimmingCharacters(in: .whitespacesAndNewlines),
+            headers: headers,
+            container: container.lowercased(),
+            width: width,
+            height: height,
+            fps: fps,
+            hasVideo: hasVideo,
+            hasAudio: hasAudio,
+            sizeBytes: sizeBytes,
+            expiresAt: now + max(1, ttlSec ?? defaultTtlSec),
+            refreshRecipe: [
+                "originalUrl": originalUrl,
+                "platform": platform,
+                "providerId": providerId,
+                "mediaId": mediaId,
+                "formatId": formatId,
+            ]
+        )
+        lock.lock(); defer { lock.unlock() }
+        evictExpiredLocked(now: now)
+        records[ref] = rec
+        order.removeAll { $0 == ref }
+        order.append(ref)
+        while order.count > maxEntries {
+            let oldest = order.removeFirst()
+            records.removeValue(forKey: oldest)
+        }
+        return ref
+    }
+
+    public func resolve(
+        _ sourceRef: String,
+        allowExpired: Bool = false,
+        now: TimeInterval = Date().timeIntervalSince1970
+    ) -> OmniSourceRefRecord? {
+        let key = sourceRef.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !key.isEmpty else { return nil }
+        lock.lock(); defer { lock.unlock() }
+        guard let rec = records[key] else { return nil }
+        if !allowExpired && rec.isExpired(now: now) { return nil }
+        // 真 LRU：命中时刷新最近访问位置
+        if let idx = order.firstIndex(of: key) {
+            order.remove(at: idx)
+            order.append(key)
+        }
+        return rec
+    }
+
+    public func peekRefreshRecipe(_ sourceRef: String) -> [String: String]? {
+        resolve(sourceRef, allowExpired: true)?.refreshRecipe
+    }
+
+    @discardableResult
+    public func invalidate(_ sourceRef: String) -> Bool {
+        let key = sourceRef.trimmingCharacters(in: .whitespacesAndNewlines)
+        lock.lock(); defer { lock.unlock() }
+        order.removeAll { $0 == key }
+        return records.removeValue(forKey: key) != nil
+    }
+
+    @discardableResult
+    public func evictExpired(now: TimeInterval = Date().timeIntervalSince1970) -> Int {
+        lock.lock(); defer { lock.unlock() }
+        return evictExpiredLocked(now: now)
+    }
+
+    @discardableResult
+    private func evictExpiredLocked(now: TimeInterval) -> Int {
+        let graceSec: TimeInterval = 600
+        let stale = records.compactMap { (k, v) -> String? in
+            (v.expiresAt > 0 && now > v.expiresAt + graceSec) ? k : nil
+        }
+        for key in stale {
+            records.removeValue(forKey: key)
+            order.removeAll { $0 == key }
+        }
+        return stale.count
+    }
+
+    public func clear() {
+        lock.lock(); defer { lock.unlock() }
+        records.removeAll()
+        order.removeAll()
+    }
+
+    public static func isSensitiveMediaURL(_ rawUrl: String) -> Bool {
+        guard let comps = URLComponents(string: rawUrl.trimmingCharacters(in: .whitespacesAndNewlines)) else { return false }
+        if comps.user != nil || comps.password != nil { return true }
+        guard let items = comps.queryItems, !items.isEmpty else { return false }
+        let needles = ["token", "sign", "signature", "auth", "key", "sig", "secret", "expire", "sessdata", "cookie", "hdnts", "policy", "x-amz-"]
+        return items.contains { item in
+            let lk = item.name.lowercased()
+            return needles.contains { lk.contains($0) }
+        }
+    }
+
+    public static func sanitizeOpaqueFormatId(_ rawId: String?, prefix: String, index: Int) -> String {
+        let trimmed = (rawId ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmed.isEmpty, !trimmed.lowercased().hasPrefix("http://"), !trimmed.lowercased().hasPrefix("https://"), trimmed.count <= 120 {
+            return trimmed
+        }
+        return "\(prefix)-fmt-\(index)"
+    }
+
+    public static func formatDurationText(_ durationMs: Int64) -> String {
+        let sec = max(0, Int(durationMs / 1000))
+        guard sec > 0 else { return "" }
+        let h = sec / 3600
+        let m = (sec % 3600) / 60
+        let s = sec % 60
+        return h > 0 ? String(format: "%02d:%02d:%02d", h, m, s) : String(format: "%02d:%02d", m, s)
+    }
+
+    public static func formatSizeText(_ sizeBytes: Int64?) -> String {
+        guard let bytes = sizeBytes, bytes > 0 else { return "" }
+        if bytes >= 1024 * 1024 * 1024 { return String(format: "%.2f GB", Double(bytes) / (1024.0 * 1024.0 * 1024.0)) }
+        if bytes >= 1024 * 1024 { return String(format: "%.1f MB", Double(bytes) / (1024.0 * 1024.0)) }
+        if bytes >= 1024 { return "\(bytes / 1024) KB" }
+        return "\(bytes) B"
+    }
 }

@@ -1,0 +1,26 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "OmniCore V2 Unified Event Envelope",
+  "type": "object",
+  "required": ["schemaVersion", "eventId", "sequence", "type", "terminal", "timestampMs", "payload"],
+  "properties": {
+    "schemaVersion": { "const": 2 },
+    "eventId": { "type": "string", "minLength": 1 },
+    "sequence": { "type": "integer", "minimum": 1 },
+    "type": {
+      "enum": [
+        "operation_state",
+        "operation_progress",
+        "task_update",
+        "extensions_updated",
+        "runtime_status",
+        "heartbeat"
+      ]
+    },
+    "operationId": { "type": ["string", "null"] },
+    "taskId": { "type": ["string", "null"] },
+    "terminal": { "type": "boolean" },
+    "timestampMs": { "type": "integer" },
+    "payload": { "type": "object" }
+  }
+}

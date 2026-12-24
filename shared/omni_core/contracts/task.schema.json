@@ -1,0 +1,44 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "OmniCore V2 Unified Task Contract",
+  "type": "object",
+  "required": ["schemaVersion", "id", "url", "downloadType", "status"],
+  "properties": {
+    "schemaVersion": { "type": "integer", "minimum": 1 },
+    "id": { "type": "string", "minLength": 1 },
+    "operationId": { "type": "string" },
+    "parentTaskId": { "type": ["string", "null"] },
+    "url": { "type": "string", "minLength": 1 },
+    "title": { "type": "string" },
+    "author": { "type": "string" },
+    "platform": { "type": "string" },
+    "providerId": { "type": "string" },
+    "pluginVersionSnapshot": {
+      "type": ["object", "null"],
+      "properties": {
+        "pluginId": { "type": "string" },
+        "version": { "type": "string" },
+        "sha256": { "type": "string" },
+        "trustLevel": { "type": "string" }
+      }
+    },
+    "downloadType": {
+      "enum": ["VIDEO_WITH_AUDIO", "VIDEO_ONLY", "AUDIO_ONLY", "GIF", "COVER", "IMAGE", "IMAGE_ZIP", "AUTO"]
+    },
+    "selectedVideoFormatId": { "type": "string" },
+    "sourceRef": { "type": "string" },
+    "mediaId": { "type": "string" },
+    "status": {
+      "enum": ["PENDING", "DOWNLOADING", "PROCESSING", "WAITING_FOR_AUTH", "COMPLETED", "FAILED", "CANCELLED", "PAUSED", "ANALYZING"]
+    },
+    "operationState": {
+      "enum": ["QUEUED", "PREPARING", "RUNNING", "PROCESSING", "WAITING_FOR_AUTH", "COMPLETED", "FAILED", "CANCELLED"]
+    },
+    "progress": { "type": "number", "minimum": 0, "maximum": 100 },
+    "errorCode": { "type": "string" },
+    "numericCode": { "type": "integer" },
+    "errorMessage": { "type": "string" },
+    "localFilePath": { "type": "string" },
+    "createdAt": { "type": "integer" }
+  }
+}

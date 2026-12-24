@@ -42,7 +42,7 @@ def build():
         if source.is_file() and '__pycache__' not in source.parts and source.suffix != '.pyc':
             files[f'omni_shared_core/{source.relative_to(omni_core_py).as_posix()}'] = source.read_bytes()
 
-    for sub in ('specs', 'scripts', 'builtin_plugins'):
+    for sub in ('specs', 'scripts', 'builtin_plugins', 'contracts', 'extension_specs'):
         sub_dir = ROOT / 'shared/omni_core' / sub
         if sub_dir.is_dir():
             for source in sorted(sub_dir.rglob('*')):

@@ -277,7 +277,14 @@ async def route(
                 cookie_header_fn=scoped_cookie_header,
             )
             if isinstance(plugin_res, dict) and plugin_id:
-                meta = plugin_video_to_metadata(plugin_res, url, site)
+                rec = core_svc.plugins.get_plugin_record(plugin_id) or {}
+                meta = plugin_video_to_metadata(
+                    plugin_res,
+                    url,
+                    site,
+                    source_store=core_svc.source_refs,
+                    plugin_version=str(rec.get("version") or ""),
+                )
                 return _apply_meta_url(meta, url), f"plugin:{plugin_id}"
         except Exception as plugin_exc:
             # 用户主动取消必须向上传播；其余插件异常严格隔离，绝不破坏内置解析链路

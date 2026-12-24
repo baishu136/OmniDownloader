@@ -1,0 +1,49 @@
+{
+  "schema": "omni-runtime-profiles/v2",
+  "version": 2,
+  "androidProfiles": {
+    "power_saver": {
+      "jsPluginConcurrency": 1,
+      "analyzeConcurrency": 1,
+      "pluginHttpConcurrency": 3,
+      "mediaProcessConcurrency": 1,
+      "pluginCacheBudgetBytes": 8388608,
+      "globalActiveSlots": 3
+    },
+    "balanced": {
+      "jsPluginConcurrency": 2,
+      "analyzeConcurrency": 3,
+      "pluginHttpConcurrency": 6,
+      "mediaProcessConcurrency": 1,
+      "pluginCacheBudgetBytes": 16777216,
+      "globalActiveSlots": 6
+    },
+    "high_performance": {
+      "jsPluginConcurrency": 3,
+      "analyzeConcurrency": 4,
+      "pluginHttpConcurrency": 8,
+      "mediaProcessConcurrency": 2,
+      "pluginCacheBudgetBytes": 33554432,
+      "globalActiveSlots": 8
+    }
+  },
+  "windowsWorkerProfile": {
+    "maxWorkers": 2,
+    "idleTimeoutSec": 45,
+    "workerMemoryLimitMb": 256,
+    "defaultTaskTimeoutMs": 15000,
+    "maxAnalyzePluginBudgetMs": 25000,
+    "startWorkersOnDemand": true
+  },
+  "iosProfile": {
+    "allowUntrustedLocalJs": false,
+    "maxConcurrentDeclarative": 2,
+    "sourceRefMaxEntries": 128,
+    "sourceRefTtlSec": 900
+  },
+  "pluginResourceProfiles": {
+    "low": { "maxTimeoutMs": 8000, "maxResponseBytes": 2097152, "slotWeight": 1 },
+    "standard": { "maxTimeoutMs": 15000, "maxResponseBytes": 4194304, "slotWeight": 1 },
+    "high": { "maxTimeoutMs": 25000, "maxResponseBytes": 4194304, "slotWeight": 2 }
+  }
+}

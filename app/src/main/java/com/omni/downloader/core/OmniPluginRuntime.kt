@@ -90,6 +90,7 @@ class OmniPluginRuntime(
     private val qjsPathProvider: () -> File?,
     private val tempDirProvider: () -> File,
     val httpBroker: PluginHttpBroker = PluginHttpBroker(),
+    val sourceRefs: OmniSourceRefStore = OmniSourceRefStore(),
 ) {
     private val json = Json { ignoreUnknownKeys = true }
     @Volatile
@@ -588,38 +589,111 @@ class OmniPluginRuntime(
 
     fun toVideoMetadata(obj: JsonObject, fallbackUrl: String, fallbackSite: String, pluginId: String): VideoMetadata? {
         val arr = obj["formats"] as? JsonArray ?: return null
-        val options = arr.mapIndexedNotNull { idx, el ->
-            val f = el as? JsonObject ?: return@mapIndexedNotNull null
+        val mediaId = obj["mediaId"]?.jsonPrimitive?.contentOrNull?.ifBlank { "plugin:$pluginId" } ?: "plugin:$pluginId"
+        val resolvedUrl = obj["url"]?.jsonPrimitive?.contentOrNull?.ifBlank { fallbackUrl } ?: fallbackUrl
+        val resolvedSite = obj["platform"]?.jsonPrimitive?.contentOrNull?.ifBlank { fallbackSite } ?: fallbackSite
+        val providerId = obj["providerId"]?.jsonPrimitive?.contentOrNull?.ifBlank { "plugin:$pluginId" } ?: "plugin:$pluginId"
+        val rawDurationMs = obj["durationMs"]?.jsonPrimitive?.contentOrNull?.toLongOrNull()
+            ?: obj["expectedDurationMs"]?.jsonPrimitive?.contentOrNull?.toLongOrNull()
+            ?: obj["duration"]?.jsonPrimitive?.contentOrNull?.toDoubleOrNull()?.let { (it * 1000.0).toLong() }
+            ?: 0L
+        val durationText = obj["durationText"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
+            ?: OmniSourceRefStore.formatDurationText(rawDurationMs)
+
+        val videoOptions = mutableListOf<FormatOption>()
+        val audioOptions = mutableListOf<FormatOption>()
+        arr.forEachIndexed { idx, el ->
+            val f = el as? JsonObject ?: return@forEachIndexed
             val streamUrl = f["url"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
-            if (streamUrl.isEmpty()) return@mapIndexedNotNull null
-            val label = f["qualityLabel"]?.jsonPrimitive?.contentOrNull?.ifBlank { "默认" } ?: "默认"
-            val ext = f["ext"]?.jsonPrimitive?.contentOrNull?.ifBlank { "mp4" } ?: "mp4"
+            val existingRef = f["sourceRef"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
+            if (streamUrl.isEmpty() && existingRef.isEmpty()) return@forEachIndexed
+            val opaqueId = OmniSourceRefStore.sanitizeOpaqueFormatId(
+                f["formatId"]?.jsonPrimitive?.contentOrNull ?: f["format_id"]?.jsonPrimitive?.contentOrNull,
+                prefix = "plugin-$pluginId",
+                index = idx,
+                mediaUrl = streamUrl.ifEmpty { existingRef },
+            )
+            val width = f["width"]?.jsonPrimitive?.intOrNull ?: 0
+            val height = f["height"]?.jsonPrimitive?.intOrNull ?: 0
+            val fps = f["fps"]?.jsonPrimitive?.intOrNull ?: 0
+            val ext = (f["container"]?.jsonPrimitive?.contentOrNull ?: f["ext"]?.jsonPrimitive?.contentOrNull)?.ifBlank { "mp4" } ?: "mp4"
+            val hasVideo = f["hasVideo"]?.jsonPrimitive?.booleanOrNull ?: true
             val hasAudio = f["hasAudio"]?.jsonPrimitive?.booleanOrNull ?: true
+            val isVideoOnly = (f["isVideoOnly"]?.jsonPrimitive?.booleanOrNull == true) || (hasVideo && !hasAudio)
+            val isAudioOnly = (f["isAudioOnly"]?.jsonPrimitive?.booleanOrNull == true) || (hasAudio && !hasVideo)
+            val sizeBytes = f["sizeBytes"]?.jsonPrimitive?.contentOrNull?.toLongOrNull()
+                ?: f["filesizeBytes"]?.jsonPrimitive?.contentOrNull?.toLongOrNull()
+            val vcodec = f["vcodec"]?.jsonPrimitive?.contentOrNull.orEmpty()
+            val acodec = f["acodec"]?.jsonPrimitive?.contentOrNull.orEmpty()
+            val dynamicRange = f["dynamicRange"]?.jsonPrimitive?.contentOrNull.orEmpty()
+            val bitrateKbps = f["bitrateKbps"]?.jsonPrimitive?.contentOrNull?.toDoubleOrNull()
+                ?: f["videoBitrateKbps"]?.jsonPrimitive?.contentOrNull?.toDoubleOrNull() ?: 0.0
             val headers = (f["httpHeaders"] as? JsonObject)?.mapNotNull { (k, v) ->
                 v.jsonPrimitive.contentOrNull?.let { k to it }
             }?.toMap().orEmpty()
-            FormatOption(
-                formatId = f["formatId"]?.jsonPrimitive?.contentOrNull ?: "plugin-$pluginId-$idx",
+            val sref = if (existingRef.isNotEmpty() && sourceRefs.resolve(existingRef) != null) {
+                existingRef
+            } else {
+                sourceRefs.register(
+                    providerId = providerId,
+                    mediaId = mediaId,
+                    platform = resolvedSite,
+                    originalUrl = resolvedUrl,
+                    formatId = opaqueId,
+                    mediaUrl = streamUrl,
+                    headers = headers,
+                    container = ext,
+                    width = width,
+                    height = height,
+                    fps = fps,
+                    vcodec = vcodec,
+                    acodec = acodec,
+                    hasVideo = !isAudioOnly,
+                    hasAudio = !isVideoOnly,
+                    sizeBytes = sizeBytes,
+                )
+            }
+            val label = f["qualityLabel"]?.jsonPrimitive?.contentOrNull?.ifBlank {
+                if (height > 0) "${height}p" else if (isAudioOnly) "音频" else "默认"
+            } ?: "默认"
+            // 敏感签名链接与自定义请求头仅托管在 SourceRefStore，绝不进入 UI 状态
+            val uiSafeSourceUrl = if (streamUrl.isNotEmpty() && !OmniSourceRefStore.isSensitiveMediaUrl(streamUrl)) streamUrl else ""
+            val option = FormatOption(
+                formatId = opaqueId,
                 resolutionLabel = label,
-                width = f["width"]?.jsonPrimitive?.intOrNull ?: 0,
-                height = f["height"]?.jsonPrimitive?.intOrNull ?: 0,
-                fps = f["fps"]?.jsonPrimitive?.intOrNull ?: 0,
+                width = width,
+                height = height,
+                fps = fps,
                 ext = ext,
-                isVideoOnly = !hasAudio,
-                note = "插件: $pluginId",
-                sourceUrl = streamUrl,
-                sourceHeaders = headers,
+                approximateSize = OmniSourceRefStore.formatSizeText(sizeBytes),
+                sizeBytes = sizeBytes,
+                isVideoOnly = isVideoOnly,
+                isAudioOnly = isAudioOnly,
+                note = f["note"]?.jsonPrimitive?.contentOrNull?.ifBlank { "插件: $pluginId" } ?: "插件: $pluginId",
+                vcodec = vcodec,
+                acodec = acodec,
+                dynamicRange = dynamicRange,
+                sourceRef = sref,
+                sourceUrl = uiSafeSourceUrl,
+                sourceHeaders = emptyMap(),
+                videoBitrateKbps = bitrateKbps,
             )
+            if (isAudioOnly) audioOptions += option else videoOptions += option
         }
-        if (options.isEmpty()) return null
+        if (videoOptions.isEmpty() && audioOptions.isEmpty()) return null
         return VideoMetadata(
-            url = obj["url"]?.jsonPrimitive?.contentOrNull?.ifBlank { fallbackUrl } ?: fallbackUrl,
+            url = resolvedUrl,
             title = obj["title"]?.jsonPrimitive?.contentOrNull?.ifBlank { fallbackUrl } ?: fallbackUrl,
             author = obj["author"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+            durationText = durationText,
             thumbnailUrl = obj["thumbnailUrl"]?.jsonPrimitive?.contentOrNull.orEmpty(),
-            siteName = obj["platform"]?.jsonPrimitive?.contentOrNull?.ifBlank { fallbackSite } ?: fallbackSite,
-            isGif = obj["isGif"]?.jsonPrimitive?.booleanOrNull == true || options.all { it.ext.equals("gif", true) },
-            availableVideoFormats = options,
+            siteName = resolvedSite,
+            isGif = obj["isGif"]?.jsonPrimitive?.booleanOrNull == true || (videoOptions.isNotEmpty() && videoOptions.all { it.ext.equals("gif", true) }),
+            availableVideoFormats = videoOptions,
+            availableAudioFormats = audioOptions,
+            mediaId = mediaId,
+            providerId = providerId,
+            expectedDurationMs = rawDurationMs,
         )
     }
 

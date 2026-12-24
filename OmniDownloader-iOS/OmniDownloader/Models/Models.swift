@@ -58,9 +58,14 @@ public struct FormatOption: Identifiable, Codable, Equatable {
     public let approximateSize: String
     public let note: String
     public let isAudioOnly: Bool
+    public var isVideoOnly: Bool? = nil
+    public var sizeBytes: Int64? = nil
+    public var sourceRef: String? = nil
+    public var audioSourceRef: String? = nil
     public var sourceUrl: String? = nil
     public var sourceHeaders: [String:String]? = nil
     public var vcodec: String? = nil
+    public var acodec: String? = nil
     public var dynamicRange: String? = nil
     public var bitrateKbps: Double? = nil
     public var dimensionsVerified: Bool? = nil
@@ -77,9 +82,14 @@ public struct FormatOption: Identifiable, Codable, Equatable {
         approximateSize: String = "",
         note: String = "",
         isAudioOnly: Bool = false,
+        isVideoOnly: Bool? = nil,
+        sizeBytes: Int64? = nil,
+        sourceRef: String? = nil,
+        audioSourceRef: String? = nil,
         sourceUrl: String? = nil,
         sourceHeaders: [String:String]? = nil,
         vcodec: String? = nil,
+        acodec: String? = nil,
         dynamicRange: String? = nil,
         bitrateKbps: Double? = nil,
         audioSourceUrl: String? = nil
@@ -93,8 +103,12 @@ public struct FormatOption: Identifiable, Codable, Equatable {
         self.approximateSize = approximateSize
         self.note = note
         self.isAudioOnly = isAudioOnly
+        self.isVideoOnly = isVideoOnly
+        self.sizeBytes = sizeBytes
+        self.sourceRef = sourceRef
+        self.audioSourceRef = audioSourceRef
         self.sourceUrl = sourceUrl; self.sourceHeaders = sourceHeaders
-        self.vcodec = vcodec; self.dynamicRange = dynamicRange; self.bitrateKbps = bitrateKbps
+        self.vcodec = vcodec; self.acodec = acodec; self.dynamicRange = dynamicRange; self.bitrateKbps = bitrateKbps
         self.audioSourceUrl = audioSourceUrl
     }
 }
@@ -113,6 +127,7 @@ public struct VideoMetadata: Identifiable, Codable {
     public var availableAudioFormats: [FormatOption]
     public var multiMediaList: [VideoMetadata]
     public var mediaId: String? = nil
+    public var providerId: String? = nil
     public var expectedDurationMs: Int64? = nil
     public var referenceWidth: Int? = nil
     public var referenceHeight: Int? = nil
@@ -157,6 +172,7 @@ public struct DownloadTask: Identifiable, Codable, Equatable {
     public var thumbnailUrl: String
     public var downloadType: DownloadType
     public var selectedVideoFormatId: String?
+    public var sourceRef: String? = nil
     public var selectedResolution: String
     public var audioFormat: AudioFormat
     public var status: TaskStatus
@@ -173,6 +189,7 @@ public struct DownloadTask: Identifiable, Codable, Equatable {
     public var episodeIndex: Int
     public var episodeTotal: Int
     public var mediaId: String? = nil
+    public var providerId: String? = nil
     public var expectedDurationMs: Int64? = nil
     public var selectedWidth: Int? = nil
     public var selectedHeight: Int? = nil
@@ -207,7 +224,9 @@ public struct DownloadTask: Identifiable, Codable, Equatable {
         episodeIndex: Int = 0,
         episodeTotal: Int = 0,
         selectedVideoFormatId: String? = nil,
+        sourceRef: String? = nil,
         mediaId: String? = nil,
+        providerId: String? = nil,
         expectedDurationMs: Int64? = nil,
         selectedWidth: Int? = nil,
         selectedHeight: Int? = nil,
@@ -229,6 +248,7 @@ public struct DownloadTask: Identifiable, Codable, Equatable {
         self.downloadType = downloadType
         self.selectedResolution = selectedResolution
         self.selectedVideoFormatId = selectedVideoFormatId
+        self.sourceRef = sourceRef
         self.audioFormat = audioFormat
         self.status = status
         self.progress = progress
@@ -241,7 +261,7 @@ public struct DownloadTask: Identifiable, Codable, Equatable {
         self.collectionTitle = collectionTitle
         self.episodeIndex = episodeIndex
         self.episodeTotal = episodeTotal
-        self.mediaId = mediaId; self.expectedDurationMs = expectedDurationMs
+        self.mediaId = mediaId; self.providerId = providerId; self.expectedDurationMs = expectedDurationMs
         self.selectedWidth = selectedWidth; self.selectedHeight = selectedHeight
         self.imagePlatform = imagePlatform; self.selectedImageIds = selectedImageIds; self.saveCover = saveCover
         self.selectedFPS=selectedFPS;self.selectedDynamicRange=selectedDynamicRange;self.selectedCodec=selectedCodec

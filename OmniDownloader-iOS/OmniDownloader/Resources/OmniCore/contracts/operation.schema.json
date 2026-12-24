@@ -1,0 +1,50 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "OmniCore V2 Unified Operation Lifecycle Contract",
+  "type": "object",
+  "required": ["schemaVersion", "operationId", "capability", "state", "createdAtMs"],
+  "properties": {
+    "schemaVersion": { "const": 2 },
+    "operationId": { "type": "string", "minLength": 1 },
+    "parentOperationId": { "type": ["string", "null"] },
+    "childOperationIds": { "type": "array", "items": { "type": "string" } },
+    "taskId": { "type": ["string", "null"] },
+    "capability": { "type": "string", "minLength": 1 },
+    "providerId": { "type": ["string", "null"] },
+    "pluginVersionSnapshot": {
+      "type": ["object", "null"],
+      "properties": {
+        "pluginId": { "type": "string" },
+        "version": { "type": "string" },
+        "sha256": { "type": "string" },
+        "trustLevel": { "type": "string" }
+      }
+    },
+    "state": {
+      "enum": [
+        "QUEUED",
+        "PREPARING",
+        "RUNNING",
+        "PROCESSING",
+        "WAITING_FOR_AUTH",
+        "COMPLETED",
+        "FAILED",
+        "CANCELLED"
+      ]
+    },
+    "legacyTaskStatus": {
+      "enum": ["PENDING", "DOWNLOADING", "PROCESSING", "WAITING_FOR_AUTH", "COMPLETED", "FAILED", "CANCELLED"]
+    },
+    "deadlineMs": { "type": "integer", "minimum": 0 },
+    "leaseId": { "type": ["string", "null"] },
+    "idempotencyKey": { "type": ["string", "null"] },
+    "progress": { "type": "number", "minimum": 0, "maximum": 100 },
+    "errorCode": { "type": "string" },
+    "numericCode": { "type": "integer" },
+    "errorMessage": { "type": "string" },
+    "result": { "type": ["object", "null"] },
+    "createdAtMs": { "type": "integer" },
+    "updatedAtMs": { "type": "integer" },
+    "finishedAtMs": { "type": ["integer", "null"] }
+  }
+}

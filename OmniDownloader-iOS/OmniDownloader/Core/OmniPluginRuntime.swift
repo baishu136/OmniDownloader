@@ -170,6 +170,7 @@ public final class OmniPluginRuntime {
 
     /// 是否允许在 iOS 上运行未验证本地 JS 代码插件（默认 false，满足 Section 11 强制安全约束）。
     public var allowUntrustedLocalJS: Bool
+    public let sourceRefs: OmniSourceRefStore
 
     private let bootstrapReader: () -> String
     private let sessionLock = NSLock()
@@ -177,8 +178,13 @@ public final class OmniPluginRuntime {
     private var sharedAsyncSession: URLSession?
     private let noRedirectDelegate = NoRedirectSessionDelegate()
 
-    public init(allowUntrustedLocalJS: Bool = false, bootstrapReader: @escaping () -> String) {
+    public init(
+        allowUntrustedLocalJS: Bool = false,
+        sourceRefs: OmniSourceRefStore = OmniSourceRefStore(),
+        bootstrapReader: @escaping () -> String
+    ) {
         self.allowUntrustedLocalJS = allowUntrustedLocalJS
+        self.sourceRefs = sourceRefs
         self.bootstrapReader = bootstrapReader
     }
 
@@ -900,34 +906,109 @@ public final class OmniPluginRuntime {
 
     public func toVideoMetadata(_ dict: [String: Any], fallbackUrl: String, fallbackSite: String, pluginId: String) -> VideoMetadata? {
         guard let rows = dict["formats"] as? [[String: Any]], !rows.isEmpty else { return nil }
-        let options: [FormatOption] = rows.enumerated().compactMap { idx, f in
-            guard let streamUrl = f["url"] as? String, !streamUrl.isEmpty else { return nil }
-            let label = (f["qualityLabel"] as? String)?.isEmpty == false ? (f["qualityLabel"] as! String) : "默认"
-            let ext = (f["ext"] as? String)?.isEmpty == false ? (f["ext"] as! String) : "mp4"
-            let headers = f["httpHeaders"] as? [String: String]
-            return FormatOption(
-                formatId: (f["formatId"] as? String) ?? "plugin-\(pluginId)-\(idx)",
+        let resolvedUrl = (dict["url"] as? String)?.isEmpty == false ? (dict["url"] as! String) : fallbackUrl
+        let resolvedSite = (dict["platform"] as? String)?.isEmpty == false ? (dict["platform"] as! String) : fallbackSite
+        let mediaId = (dict["mediaId"] as? String)?.isEmpty == false ? (dict["mediaId"] as! String) : "plugin:\(pluginId)"
+        let providerId = (dict["providerId"] as? String)?.isEmpty == false ? (dict["providerId"] as! String) : "plugin:\(pluginId)"
+        let durationMs: Int64
+        if let ms = dict["durationMs"] as? Int64 { durationMs = ms }
+        else if let ms = dict["durationMs"] as? Int { durationMs = Int64(ms) }
+        else if let sec = dict["duration"] as? Double { durationMs = Int64(sec * 1000.0) }
+        else if let sec = dict["duration"] as? Int { durationMs = Int64(sec) * 1000 }
+        else { durationMs = 0 }
+        let durationText = (dict["durationText"] as? String)?.isEmpty == false
+            ? (dict["durationText"] as! String)
+            : OmniSourceRefStore.formatDurationText(durationMs)
+
+        var videoOptions: [FormatOption] = []
+        var audioOptions: [FormatOption] = []
+        for (idx, f) in rows.enumerated() {
+            let streamUrl = (f["url"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            let existingRef = (f["sourceRef"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            guard !streamUrl.isEmpty || !existingRef.isEmpty else { continue }
+            let opaqueId = OmniSourceRefStore.sanitizeOpaqueFormatId(
+                (f["formatId"] as? String) ?? (f["format_id"] as? String),
+                prefix: "plugin-\(pluginId)",
+                index: idx
+            )
+            let width = NativeMediaParser.number(f["width"])
+            let height = NativeMediaParser.number(f["height"])
+            let fps = NativeMediaParser.number(f["fps"])
+            let rawContainer = (f["container"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            let rawExt = (f["ext"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            let ext = !rawContainer.isEmpty ? rawContainer : (!rawExt.isEmpty ? rawExt : "mp4")
+            let hasVideo = (f["hasVideo"] as? Bool) ?? true
+            let hasAudio = (f["hasAudio"] as? Bool) ?? true
+            let isVideoOnly = ((f["isVideoOnly"] as? Bool) == true) || (hasVideo && !hasAudio)
+            let isAudioOnly = ((f["isAudioOnly"] as? Bool) == true) || (hasAudio && !hasVideo)
+            let sizeBytes: Int64? = (f["sizeBytes"] as? Int64)
+                ?? (f["sizeBytes"] as? Int).map { Int64($0) }
+                ?? (f["filesizeBytes"] as? Int64)
+                ?? (f["filesizeBytes"] as? Int).map { Int64($0) }
+            let headers = (f["httpHeaders"] as? [String: String]) ?? [:]
+            let sref: String
+            if !existingRef.isEmpty && sourceRefs.resolve(existingRef) != nil {
+                sref = existingRef
+            } else {
+                sref = sourceRefs.register(
+                    providerId: providerId,
+                    mediaId: mediaId,
+                    platform: resolvedSite,
+                    originalUrl: resolvedUrl,
+                    formatId: opaqueId,
+                    mediaUrl: streamUrl,
+                    headers: headers,
+                    container: ext,
+                    width: width,
+                    height: height,
+                    fps: fps,
+                    hasVideo: !isAudioOnly,
+                    hasAudio: !isVideoOnly,
+                    sizeBytes: sizeBytes
+                )
+            }
+            let label = (f["qualityLabel"] as? String)?.isEmpty == false
+                ? (f["qualityLabel"] as! String)
+                : (height > 0 ? "\(height)p" : (isAudioOnly ? "音频" : "默认"))
+            let uiSafeUrl: String? = (!streamUrl.isEmpty && !OmniSourceRefStore.isSensitiveMediaURL(streamUrl)) ? streamUrl : nil
+            let opt = FormatOption(
+                formatId: opaqueId,
                 resolutionLabel: label,
                 ext: ext,
-                width: NativeMediaParser.number(f["width"]),
-                height: NativeMediaParser.number(f["height"]),
-                fps: NativeMediaParser.number(f["fps"]),
-                note: "插件: \(pluginId)",
-                sourceUrl: streamUrl,
-                sourceHeaders: headers
+                width: width,
+                height: height,
+                fps: fps,
+                approximateSize: OmniSourceRefStore.formatSizeText(sizeBytes),
+                note: (f["note"] as? String)?.isEmpty == false ? (f["note"] as! String) : "插件: \(pluginId)",
+                isAudioOnly: isAudioOnly,
+                isVideoOnly: isVideoOnly,
+                sizeBytes: sizeBytes,
+                sourceRef: sref,
+                sourceUrl: uiSafeUrl,
+                sourceHeaders: nil,
+                vcodec: f["vcodec"] as? String,
+                acodec: f["acodec"] as? String,
+                dynamicRange: f["dynamicRange"] as? String,
+                bitrateKbps: (f["bitrateKbps"] as? Double) ?? (f["videoBitrateKbps"] as? Double)
             )
+            if isAudioOnly { audioOptions.append(opt) } else { videoOptions.append(opt) }
         }
-        guard !options.isEmpty else { return nil }
-        return VideoMetadata(
-            url: (dict["url"] as? String)?.isEmpty == false ? (dict["url"] as! String) : fallbackUrl,
+        guard !videoOptions.isEmpty || !audioOptions.isEmpty else { return nil }
+        var meta = VideoMetadata(
+            url: resolvedUrl,
             title: (dict["title"] as? String)?.isEmpty == false ? (dict["title"] as! String) : fallbackUrl,
             author: dict["author"] as? String ?? "",
+            durationText: durationText,
             thumbnailUrl: dict["thumbnailUrl"] as? String ?? "",
-            siteName: (dict["platform"] as? String)?.isEmpty == false ? (dict["platform"] as! String) : fallbackSite,
-            isGif: (dict["isGif"] as? Bool) == true || options.allSatisfy { $0.ext.lowercased() == "gif" },
-            availableVideoFormats: options,
-            mediaId: "plugin:\(pluginId)"
+            siteName: resolvedSite,
+            isGif: (dict["isGif"] as? Bool) == true || (!videoOptions.isEmpty && videoOptions.allSatisfy { $0.ext.lowercased() == "gif" }),
+            availableVideoFormats: videoOptions,
+            availableAudioFormats: audioOptions,
+            mediaId: mediaId,
+            expectedDurationMs: durationMs > 0 ? durationMs : nil
         )
+        meta.providerId = providerId
+        return meta
     }
 
     func toImagePost(_ dict: [String: Any], fallbackUrl: String, fallbackSite: String, pluginId: String) -> ImagePost? {

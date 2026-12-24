@@ -1,0 +1,51 @@
+{
+  "schema": "omni-dependencies/v2",
+  "version": 2,
+  "officialRegistryUrl": "https://raw.githubusercontent.com/baishu136/OmniDownloader-Components/main/registry.json",
+  "dependencies": {
+    "ffmpeg": {
+      "kind": "engine",
+      "targets": ["windows", "android", "ios"],
+      "required": true,
+      "registryIds": { "windows": "ffmpeg-win-x64" }
+    },
+    "ffprobe": {
+      "kind": "engine",
+      "targets": ["windows"],
+      "required": true,
+      "registryIds": { "windows": "ffprobe-win-x64" }
+    },
+    "yt-dlp": {
+      "kind": "engine",
+      "targets": ["windows", "android"],
+      "required": true
+    },
+    "yt-dlp-ejs": {
+      "kind": "component",
+      "targets": ["windows", "android"],
+      "required": false,
+      "registryIds": { "windows": "yt-dlp-ejs" }
+    },
+    "deno": {
+      "kind": "runtime",
+      "targets": ["windows"],
+      "required": false,
+      "registryIds": { "windows": "deno-runtime-win-x64" }
+    },
+    "quickjs": {
+      "kind": "runtime",
+      "targets": ["android"],
+      "required": false
+    },
+    "javascriptcore": {
+      "kind": "runtime",
+      "targets": ["ios"],
+      "required": true
+    },
+    "webview2": {
+      "kind": "runtime",
+      "targets": ["windows"],
+      "required": false
+    }
+  }
+}

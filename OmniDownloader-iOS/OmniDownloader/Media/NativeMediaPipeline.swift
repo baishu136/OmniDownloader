@@ -153,8 +153,11 @@ enum NativeMediaPipeline {
             let formats=metadata.availableVideoFormats
             let selected=formats.first{$0.formatId==task.selectedVideoFormatId && MediaQuality.meets($0,task)} ?? formats.first{MediaQuality.meets($0,task)}
             guard let selected=selected else{throw OmniPlatform.error("QUALITY_UNAVAILABLE","所选规格已不可用，请重新解析")}
-            let source=selected.sourceUrl ?? selected.formatId
-            var headers=selected.sourceHeaders ?? [:]
+            let resolvedRef = (selected.sourceRef ?? task.sourceRef).flatMap {
+                OmniCoreService.shared.runtime.sourceRefs.resolve($0)
+            }
+            let source = resolvedRef?.mediaUrl ?? selected.sourceUrl ?? selected.formatId
+            var headers = resolvedRef?.headers ?? selected.sourceHeaders ?? [:]
             if let referer=task.sourceReferer,NativeMediaParser.safeURL(referer){var origin=URLComponents(string:referer);origin?.path="/";origin?.query=nil;origin?.fragment=nil;headers["Referer"]=origin?.string}
             if let url=URL(string:source),selected.ext.lowercased()=="m3u8" || url.pathExtension.lowercased()=="m3u8" || source.contains(".m3u8?"){
                 let local=try await NativeHLS.prepare(url,site:site,taskId:task.id,directory:work.appendingPathComponent("hls"),headers:headers,progress:{progress($0*75,"正在下载分段媒体…")});input=local.video;audio=local.audio;hls=true
