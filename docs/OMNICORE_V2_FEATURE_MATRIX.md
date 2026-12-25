@@ -1,25 +1,23 @@
-# OmniCore V2 现有功能完整矩阵（修改前源码实查）
+# OmniCore V2 功能完整矩阵（升级前后对比与最终验收态）
 
 > 基线提交：`fdcd540445f643686bf3a19ef1c01dbd175a97d2`  
-> 图例：`✅ 已实现` / `⚠️ 部分实现或存在缺陷` / `❌ 当前平台未实现`
+> 图例：`✅ 完整保留并通过回归` / `🚀 V2 新增或补齐闭环` / `⚠️ 平台策略受限（已明确声明）` / `❌ 该平台未实现（基线即无）`
 
-| 功能域 | Windows (Core + WinUI 3) | Android (Kotlin + Python) | iOS (Swift + FFmpegKit) | Agent Harness / CLI | V2 回归保护要求 |
+| 功能域 | Windows (Core + WinUI 3) | Android (Kotlin + Python) | iOS (Swift + FFmpegKit) | Agent Harness / CLI | V2 最终验收状态 |
 |---|---|---|---|---|---|
-| **视频解析与下载** | ✅ `Bilibili` / `PlatformEngine` / `TikTok` / `yt-dlp`（1800+站） | ✅ Kotlin 直连 + `SharedPython` + `yt-dlp` | ✅ 原生提取器 + `WKWebView` + `YouTubeBrowser` | ✅ `/api/analyze` + `/api/download` | 严禁缩减平台与回退链 |
-| **音频提取与转码** | ✅ MP3/M4A/FLAC/OPUS (`FFmpegHelper`) | ✅ MP3/M4A/FLAC/OPUS (`FFmpegExecutor`) | ✅ MP3/M4A/FLAC/WAV/AAC/OPUS (`NativeFFmpeg`) | ✅ `--type AUDIO_ONLY` | 保留全部音轨与封装校验 |
-| **14 平台图文与图集 ZIP** | ✅ `omni_shared_core.media_resolver` + `ImageEngine` | ✅ `SharedPython` → `omni_shared_core.media_resolver` | ⚠️ 原生支持 Pixiv/B站/微博/X + `PlatformBrowser` 多站 | ⚠️ 后端支持，CLI 主推视频 | 保留魔数/完整性校验与 ZIP 清单 |
-| **合集与多 P 分集** | ✅ B站/yt-dlp 合集与按集规则筛选 | ✅ B站/yt-dlp 多媒体列表 | ✅ B站多 P/合集与批量队列 | ✅ | 保留分集映射与独立任务 |
-| **主页批量采集** | ✅ X / Pixiv (`ProfileService` 持久化断点续传) | ✅ X / Pixiv / B站空间动态（内存续页） | ❌ 暂未实现 | ❌ | 保留现有分页、游标与 RequestGuard |
-| **批量下载** | ✅ `BatchManager`（100 链接 / 500 任务 / 4 并发） | ✅ `BatchDownloads`（需补齐插件图文钩子） | ✅ `BatchDownloads.swift` | ❌ | 保留去重、分平台串行与限额 |
-| **小窗 / 快速下载** | ✅ `/api/quick-download` + `MiniWindow` | ❌ | ❌ | ❌ | 保留规则联动与智能选流 |
-| **画质选择与体积探测** | ✅ `/api/media/probe-size` + `QualitySelection` | ✅ `QualitySelector` + 4K/HDR 徽标 | ✅ `MediaQuality` + `FormatSpecBadges` + `NativeMP4Probe` | ✅ | 修复插件字段映射，严禁静默降画质 |
-| **Cookie 会话与禁用门控** | ✅ DPAPI 会话库 + 自定义 Cookie + 禁用同步阻断 | ✅ Keystore 会话库 + 自定义 Cookie + 禁用同步阻断 | ✅ Keychain 会话库 + `CustomCookieStore` | ❌ | V2 必须补齐插件级域名/路径隔离 |
-| **内置登录与抓包浏览器** | ✅ Edge 登录窗 + `BrowserAssistWindow` + B站扫码 | ✅ WebView + Custom Tabs + 透明抖音抓包 + 中转嗅探 | ✅ `PlatformBrowser` + `YouTubeBrowser` + `RelayBrowserSheet` | ❌ | 保留人工验证与会话隔离 |
-| **网络代理与连通性测速** | ✅ HTTP/HTTPS/SOCKS5 + `/api/network/proxy-test` | ✅ `NetworkProxy` + `HttpsProxyBridge` + 测速 | ✅ iOS 17+ `ProxyConfiguration` | ❌ | 插件 Broker 必须统一遵守代理配置 |
-| **下载规则系统** | ✅ `windows/core/rules/`（CRUD/Dry-Run/审批/去重/审计） | ✅ `DownloadRules.kt`（导入 JSON + 启停与选定规则） | ✅ `DownloadRules.swift`（导入 JSON + 4 级选流） | ❌ | 保持 `.omnirule.json` v1 100% 兼容 |
-| **任务生命周期与持久化** | ✅ `TaskManager`（代次隔离/动态并发/DPAPI 加密落盘/取消删盘） | ✅ `DownloadService`（前台服务/串行队列/SAF&MediaStore 导出） | ✅ `DownloadManager` + `BackgroundTransfer` + `NativeMediaPipeline` | ✅ `/api/tasks/*` | 禁止新增竞争队列；取消后零脏写回 |
-| **字幕 / 封面 / GIF / 混流 / 成品校验** | ✅ FFmpeg + GPU (NVENC/QSV/AMF) + `media_verifier` + 本地视频转 GIF | ✅ `FFmpegExecutor` + `LocalGifConverter` + `MediaVerifier` + `UgoiraProcessor` | ✅ `AVMuxer` + `NativeFFmpeg` + `NativeProbe.c` + 本地视频转 GIF | ✅ COVER | 保留硬编自动软回退与尺寸校验 |
-| **引擎更新与回滚** | ✅ `engine_updater` 双槽位热更新 + 冒烟 + 黑名单回滚 | ✅ `YoutubeDL.updateYoutubeDL` + `ejsPresent` 校验 | ✅ `AppUpdates` 版本检测 | ❌ | 保留双槽位与活动任务保护 |
-| **插件体系（V1 现状）** | ⚠️ 解析接入 `beforeAnalyze`/`extractVideo`/`extractImages`；**下载链路未打通、存在字段丢弃与 Cookie 越权** | ⚠️ 视频/单帖图文接入；**`BatchDownloads` 未接、OkHttp 泄漏、无全局预算** | ⚠️ 解析接入；**JSC 无执行终止保护、缺少不可信脚本默认封控** | ❌ | V2 全链路修复并向后兼容 V1 |
-| **组件仓库管理** | ✅ `ComponentRegistryService.cs`（对接 `OmniDownloader-Components`） | ❌ | ❌ | ❌ | V2 整合为统一扩展中心协议 |
-| **桌面特色交互** | ✅ 托盘 (`TrayIconManager`)、小窗 (`MiniWindow`)、内置 MPV 播放器 (`PlaybackView`)、四套材质 | ✅ 预测性返回、Shared Axis X 转场、Edge-to-Edge | ✅ Liquid Glass 主题、SwiftUI 动效 | ✅ REPL & JSON 输出 | 不削弱现有材质、动画与播放器能力 |
+| **视频解析与下载** | ✅ B站/国内/TikTok/yt-dlp + 🚀 插件全链路 | ✅ Kotlin直连/SharedPython/yt-dlp + 🚀 插件全链路 | ✅ 原生/WKWebView + 🚀 插件全链路 | ✅ `/api/analyze` + `/api/download` | 真实公开 B 站视频下载并经 `media_verifier` 校验通过 |
+| **音频提取与转码** | ✅ MP3/M4A/FLAC/OPUS + 🚀 `extractAudio` 接入 | ✅ MP3/M4A/FLAC/OPUS + 🚀 `extractAudio` 接入 | ✅ 原生音频 + 🚀 `extractAudio` 接入 | ✅ `--type AUDIO_ONLY` | 音轨完整，三端声明式/JS 均支持 |
+| **14 平台图文与图集 ZIP** | ✅ `media_resolver` + `ImageEngine` + 🚀 插件回退 | ✅ `SharedPython` + 🚀 插件图文/SSRF 过滤 | ✅ 原生图文 + 🚀 插件图文 | ✅ 后端完整保留 | 魔数/尺寸/ZIP 清单完整保留 |
+| **合集、多 P 与主页采集** | ✅ B站/yt-dlp 合集 + X/Pixiv 主页 + 🚀 `extractProfile` | ✅ X/Pixiv/B站动态主页 + 🚀 `extractProfile` | ✅ B站多P/合集 + 🚀 `extractProfile` | ✅ | 分集与分页游标完整保留 |
+| **批量下载** | ✅ `BatchManager` | ✅ `BatchDownloads`（🚀 修复 R-08，已接入插件图文与主页） | ✅ `BatchDownloads.swift` | ❌ | 去重、限额、串行策略无回归 |
+| **小窗 / 快速下载** | ✅ `/api/quick-download` + `MiniWindow` | ❌ | ❌ | ❌ | 完整保留 |
+| **画质选择与体积探测** | ✅ 修复 R-04 字段映射 + 🚀 `transformFormats`（防 URL 注入/去重） | ✅ 4K/HDR 标识 + 🚀 `transformFormats` | ✅ `MediaQuality` + 🚀 `transformFormats` | ✅ | 严禁 URL 作为 `formatId`，分辨率/音轨准确 |
+| **Cookie 会话与禁用门控** | ✅ DPAPI + 自定义 Cookie + 🚀 Host Broker 逐跳域/路径隔离 | ✅ Keystore + 🚀 `PluginHttpBroker` 逐跳域/路径隔离 | ✅ Keychain + 🚀 逐跳域隔离 | ❌ | 禁用 Cookie 后内置与插件通道同步彻底阻断 |
+| **内置登录与抓包浏览器** | ✅ Edge 登录窗 + `BrowserAssistWindow` + B站扫码 | ✅ WebView/Custom Tabs/抖音抓包 | ✅ `PlatformBrowser`/`YouTubeBrowser` | ❌ | 保留人工验证与会话隔离 |
+| **网络代理与连通性测速** | ✅ HTTP/HTTPS/SOCKS5 | ✅ `NetworkProxy` + 🚀 代理感知 DNS | ✅ iOS 17+ `ProxyConfiguration` | ❌ | 插件 Broker 遵守代理上下文 |
+| **下载规则与下载规划** | ✅ `windows/core/rules/` + 🚀 `planDownload`（白名单/防 CRLF） | ✅ `DownloadRules.kt` | ✅ `DownloadRules.swift` | ❌ | `.omnirule.json` 100% 兼容 |
+| **任务生命周期与持久化** | ✅ `TaskManager` + 🚀 `OperationRecord` 8 态终态不可逆 + `postProcess` 隔离 | ✅ `DownloadService` + 🚀 异步活跃计数同步 | ✅ `DownloadManager` | ✅ `/api/tasks/*` | 取消后零脏写回，旧任务历史完整保留 |
+| **字幕 / 封面 / GIF / 混流 / 校验** | ✅ FFmpeg/GPU + 🚀 `PluginDownloader` 真实混流与严格产物校验 | ✅ FFmpegExecutor/GIF/MediaVerifier | ✅ AVMuxer/NativeFFmpeg | ✅ COVER | 假媒体/HTML 拦截验证通过 |
+| **统一扩展中心与回滚** | 🚀 事务安装/签名持久化/防提权/不可变快照/原子回滚/崩溃恢复/组件仓库归一化 | 🚀 事务安装/不可变快照/原子回滚/崩溃恢复/封禁解封/快照锁定 | 🚀 事务安装/原子回滚/崩溃恢复/权限摘要/按需诊断 | ❌ | 全部三端通过并发、篡改、崩溃恢复测试 |
+| **移动端资源与生命周期管理** | 🚀 Job Object 按需 Worker（空闲 0 进程） | 🚀 动态资源预算 + 防死锁优先级调度 + CAS HTTP 合并 + 零初始化 | ⚠️ JSC 不可强制终止，默认拒绝未验证本地 JS | ❌ | 空闲扩展层内存/线程零冗余 |
+| **桌面特色交互** | ✅ 托盘、小窗、内置 MPV 播放器、四套材质 | ✅ 预测性返回、Shared Axis X、Edge-to-Edge | ✅ Liquid Glass、SwiftUI 动效 | ✅ REPL & JSON | 零画质与动效缩水 |
