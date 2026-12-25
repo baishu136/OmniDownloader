@@ -40,6 +40,8 @@ struct PluginsSettingsView: View {
     @State private var testCapability = "extractVideo"
     @State private var testBusy = false
     @State private var testResult: OmniPluginTestResult?
+    @State private var showDiagnostics = false
+    @State private var diagnostics: ExtensionDiagnosticsSnapshot?
     @State private var toast = ""
 
     private var core: OmniCoreService { OmniCoreService.shared }
@@ -50,7 +52,7 @@ struct PluginsSettingsView: View {
             Section(header: Text("统一核心状态")) {
                 VStack(alignment: .leading, spacing: 6) {
                     HStack {
-                        Text("OmniUnifiedCore v1")
+                        Text("OmniUnifiedCore v2")
                             .font(.headline)
                         Spacer()
                         Text("JavaScriptCore 就绪")
@@ -79,6 +81,13 @@ struct PluginsSettingsView: View {
                     }
                     Spacer()
                     Button {
+                        diagnostics = store.diagnosticsSnapshot()
+                        showDiagnostics = true
+                    } label: {
+                        Label("运行诊断", systemImage: "stethoscope")
+                    }
+                    Spacer()
+                    Button {
                         core.reload()
                         refreshMeta()
                         toast = "已热重载共享核心规范与全部插件"
@@ -96,7 +105,16 @@ struct PluginsSettingsView: View {
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(stored.manifest.name)
                                     .font(.subheadline.weight(.semibold))
-                                Text("\(stored.kindLabel) · v\(stored.manifest.version) · 优先级 \(stored.manifest.priority)")
+                                let trustLabel: String = {
+                                    switch stored.manifest.trustLevel ?? OmniPluginManifest.trustUnverifiedLocal {
+                                    case OmniPluginManifest.trustBuiltin: return "内置可信"
+                                    case OmniPluginManifest.trustVerifiedOfficial: return "官方验证"
+                                    case OmniPluginManifest.trustVerifiedThirdParty: return "三方验证"
+                                    case OmniPluginManifest.trustBlocked: return "已封禁"
+                                    default: return "本地未验证"
+                                    }
+                                }()
+                                Text("\(stored.kindLabel) · \(trustLabel) · v\(stored.manifest.version) · 优先级 \(stored.manifest.priority)")
                                     .font(.caption)
                                     .foregroundColor(stored.compatibleWithIOS ? OmniPalette.primary : .orange)
                             }
@@ -115,6 +133,12 @@ struct PluginsSettingsView: View {
                                 .lineLimit(2)
                         }
 
+                        let perms = (stored.manifest.permissions ?? []).isEmpty ? "无特权" : (stored.manifest.permissions ?? []).joined(separator: ", ")
+                        Text("权限：\(perms)")
+                            .font(.caption2)
+                            .foregroundColor(.secondary)
+                            .lineLimit(1)
+
                         HStack(spacing: 14) {
                             Button("编辑") {
                                 editingSpecId = nil
@@ -132,6 +156,18 @@ struct PluginsSettingsView: View {
                             }
                             .font(.caption.weight(.medium))
 
+                            if store.canRollback(stored.id) {
+                                Button("回滚") {
+                                    do {
+                                        let restored = try store.rollbackPlugin(stored.id)
+                                        toast = "已回滚 \(stored.id) 至 v\(restored.manifest.version)"
+                                    } catch {
+                                        toast = "回滚失败：\(error.localizedDescription)"
+                                    }
+                                }
+                                .font(.caption.weight(.medium))
+                            }
+
                             Button("复制 JSON") {
                                 if let exported = try? store.exportPluginJson(stored.id) {
                                     UIPasteboard.general.string = exported
@@ -139,6 +175,23 @@ struct PluginsSettingsView: View {
                                 }
                             }
                             .font(.caption.weight(.medium))
+
+                            if !stored.builtin {
+                                let isBlocked = stored.manifest.trustLevel == OmniPluginManifest.trustBlocked
+                                Button(isBlocked ? "解封" : "封禁") {
+                                    do {
+                                        let targetTrust = isBlocked
+                                            ? OmniPluginManifest.trustUnverifiedLocal
+                                            : OmniPluginManifest.trustBlocked
+                                        try store.setTrustLevel(stored.id, trustLevel: targetTrust)
+                                        toast = isBlocked ? "已解封 \(stored.id)" : "已封禁并停用 \(stored.id)"
+                                    } catch {
+                                        toast = error.localizedDescription
+                                    }
+                                }
+                                .font(.caption.weight(.medium))
+                                .foregroundColor(isBlocked ? OmniPalette.primary : .orange)
+                            }
 
                             Spacer()
 
@@ -308,6 +361,34 @@ struct PluginsSettingsView: View {
                 .toolbar {
                     ToolbarItem(placement: .cancellationAction) {
                         Button("关闭") { testingPlugin = nil }
+                    }
+                }
+            }
+        }
+        .sheet(isPresented: $showDiagnostics) {
+            NavigationStack {
+                List {
+                    if let d = diagnostics {
+                        Section(header: Text("扩展运行时快照（按需刷新）")) {
+                            LabeledContent("核心版本", value: d.hostCoreVersion)
+                            LabeledContent("已安装扩展", value: "\(d.totalPlugins)")
+                            LabeledContent("已启用 / 已封禁", value: "\(d.enabledPlugins) / \(d.blockedPlugins)")
+                            LabeledContent("运行中快照锁定", value: "\(d.pinnedSnapshotCount)")
+                            LabeledContent("启动恢复事务数", value: "\(d.recoveredOnBootCount)")
+                            LabeledContent("可回滚扩展", value: d.rollbackCapableIds.isEmpty ? "无" : d.rollbackCapableIds.joined(separator: ", "))
+                        }
+                    }
+                    Section {
+                        Button("刷新诊断快照") {
+                            diagnostics = store.diagnosticsSnapshot()
+                        }
+                    }
+                }
+                .navigationTitle("扩展运行诊断")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button("关闭") { showDiagnostics = false }
                     }
                 }
             }

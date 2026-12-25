@@ -16,8 +16,32 @@ public readonly record struct ComponentDownloadProgress(long BytesReceived, long
     public double Fraction => TotalBytes > 0 ? Math.Clamp((double)BytesReceived / TotalBytes, 0, 1) : 0;
 }
 
+/// <summary>组件兼容性检查结果。</summary>
+public sealed record ComponentCompatibilityResult(bool Compatible, string? Reason = null);
+
+/// <summary>组件版本历史条目。</summary>
+public sealed class ComponentVersionHistoryEntry
+{
+    public string Version { get; set; } = string.Empty;
+    public string EntryPoint { get; set; } = string.Empty;
+    public string Sha256 { get; set; } = string.Empty;
+    public DateTimeOffset InstalledAtUtc { get; set; } = DateTimeOffset.UtcNow;
+}
+
+/// <summary>组件活动版本指针与可回滚历史文档（持久化于 components/&lt;id&gt;/active.json）。</summary>
+public sealed class ComponentActiveState
+{
+    public string Id { get; set; } = string.Empty;
+    public string ActiveVersion { get; set; } = string.Empty;
+    public string ActiveEntryPoint { get; set; } = string.Empty;
+    public List<ComponentVersionHistoryEntry> History { get; set; } = new();
+}
+
+/// <summary>组件回滚结果。</summary>
+public sealed record ComponentRollbackResult(string Id, string FromVersion, string RolledBackToVersion, string EntryPoint);
+
 /// <summary>
-/// 组件仓库服务：registry.json 地址规范化、拉取缓存、关键词搜索、SHA-256 校验安装与本地导入。
+/// 组件仓库服务：registry.json 地址规范化、拉取缓存、关键词搜索、兼容性检查、SHA-256 事务暂存安装、版本回滚、中断恢复与本地导入。
 /// 所有网络与文件系统操作均可注入（测试使用假 HttpMessageHandler 与临时目录）。
 /// </summary>
 public sealed class ComponentRegistryService
@@ -38,6 +62,7 @@ public sealed class ComponentRegistryService
             "OmniDownloader",
             "components");
         _clock = clock ?? (() => DateTimeOffset.UtcNow);
+        RecoverInterruptedInstalls();
     }
 
     public string ComponentsRoot => _componentsRoot;
@@ -293,44 +318,285 @@ public sealed class ComponentRegistryService
                 .Split(new[] { '.', '-', '+' }, StringSplitOptions.RemoveEmptyEntries).ToList();
     }
 
-    // ---------------- 安装 ----------------
+    // ---------------- 安装、兼容性检查、事务回滚与中断恢复 ----------------
+
+    /// <summary>检查组件与当前宿主版本及 CPU 架构的兼容性。</summary>
+    public static ComponentCompatibilityResult CheckCompatibility(
+        ComponentRegistryItem item,
+        string hostAppVersion = "1.7.65",
+        string hostArch = "win-x64")
+    {
+        if (!string.IsNullOrWhiteSpace(item.MinAppVersion)
+            && CompareVersions(hostAppVersion, item.MinAppVersion) < 0)
+        {
+            return new ComponentCompatibilityResult(
+                false,
+                LocalizationService.Instance.T("组件要求应用版本 >= %s（当前 %s）", item.MinAppVersion, hostAppVersion));
+        }
+
+        var arch = (item.Arch ?? "any").Trim().ToLowerInvariant();
+        var host = (hostArch ?? "win-x64").Trim().ToLowerInvariant();
+        if (arch.Length > 0 && arch != "any" && arch != host)
+        {
+            return new ComponentCompatibilityResult(
+                false,
+                LocalizationService.Instance.T("组件架构 %s 与当前系统架构 %s 不兼容", item.Arch ?? string.Empty, hostArch ?? string.Empty));
+        }
+
+        return new ComponentCompatibilityResult(true);
+    }
 
     public string ResolveInstallRoot(string id, string version) =>
         Path.Combine(_componentsRoot, SanitizeSegment(id), SanitizeSegment(version));
 
+    private string ResolveActivePointerPath(string id) =>
+        Path.Combine(_componentsRoot, SanitizeSegment(id), "active.json");
+
+    /// <summary>启动或安装前恢复异常中断的切换事务（优先从 .replace-* 恢复缺失版本目录，再清理残留 .staging-* 与 .replace-*）。</summary>
+    public int RecoverInterruptedInstalls()
+    {
+        if (!Directory.Exists(_componentsRoot)) return 0;
+        var cleaned = 0;
+        IEnumerable<string> compDirs;
+        try
+        {
+            compDirs = Directory.EnumerateDirectories(_componentsRoot);
+        }
+        catch (Exception)
+        {
+            return 0;
+        }
+        foreach (var compDir in compDirs)
+        {
+            try
+            {
+                // 1. 先检查 .replace-__<version>__<guid> 备份目录：若对应版本目录在切换崩溃中丢失，则原子恢复
+                foreach (var bak in Directory.EnumerateDirectories(compDir, ".replace-*"))
+                {
+                    var name = Path.GetFileName(bak);
+                    var parts = name.Split("__", StringSplitOptions.RemoveEmptyEntries);
+                    if (parts.Length >= 2)
+                    {
+                        var origVerDir = Path.Combine(compDir, parts[1]);
+                        if (!Directory.Exists(origVerDir))
+                        {
+                            try
+                            {
+                                Directory.Move(bak, origVerDir);
+                                cleaned++;
+                                continue;
+                            }
+                            catch { }
+                        }
+                    }
+                    try { Directory.Delete(bak, recursive: true); cleaned++; } catch { }
+                }
+                // 2. 清理全部残留 .staging-* 暂存目录
+                foreach (var sub in Directory.EnumerateDirectories(compDir, ".staging-*"))
+                {
+                    try
+                    {
+                        Directory.Delete(sub, recursive: true);
+                        cleaned++;
+                    }
+                    catch { }
+                }
+            }
+            catch (UnauthorizedAccessException) { }
+            catch (IOException) { }
+        }
+        return cleaned;
+    }
+
+    public ComponentActiveState? GetComponentVersionHistory(string id)
+    {
+        var path = ResolveActivePointerPath(id);
+        if (!File.Exists(path)) return null;
+        try
+        {
+            return JsonSerializer.Deserialize<ComponentActiveState>(File.ReadAllText(path), JsonOptions);
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    /// <summary>将已安装组件原子回滚至上一个或指定的历史版本（要求目标版本入口文件完整存在）。</summary>
+    public ComponentRollbackResult RollbackComponent(string id, string? targetVersion = null)
+    {
+        var state = GetComponentVersionHistory(id)
+            ?? throw new OmniCodedException(OmniErrorCode.ComponentUnavailable, LocalizationService.Instance.T("该组件暂无可回滚的历史版本"));
+
+        ComponentVersionHistoryEntry? candidate = null;
+        for (var i = state.History.Count - 1; i >= 0; i--)
+        {
+            var h = state.History[i];
+            if (!string.IsNullOrWhiteSpace(targetVersion))
+            {
+                if (string.Equals(h.Version, targetVersion, StringComparison.OrdinalIgnoreCase))
+                {
+                    candidate = h;
+                    break;
+                }
+            }
+            else if (!string.Equals(h.Version, state.ActiveVersion, StringComparison.OrdinalIgnoreCase))
+            {
+                candidate = h;
+                break;
+            }
+        }
+
+        if (candidate is null || string.IsNullOrWhiteSpace(candidate.EntryPoint) || !File.Exists(candidate.EntryPoint))
+        {
+            throw new OmniCodedException(OmniErrorCode.ComponentEntryMissing, LocalizationService.Instance.T("未找到可恢复的历史版本文件"));
+        }
+
+        var prevVersion = state.ActiveVersion;
+        state.ActiveVersion = candidate.Version;
+        state.ActiveEntryPoint = candidate.EntryPoint;
+        WriteActivePointerAtomic(id, state);
+        return new ComponentRollbackResult(id, prevVersion, candidate.Version, candidate.EntryPoint);
+    }
+
+    private void RecordCommittedVersion(ComponentRegistryItem item, string installedEntry)
+    {
+        var state = GetComponentVersionHistory(item.Id) ?? new ComponentActiveState { Id = item.Id };
+        state.History.RemoveAll(h => string.Equals(h.Version, item.Version, StringComparison.OrdinalIgnoreCase));
+        state.History.Add(new ComponentVersionHistoryEntry
+        {
+            Version = item.Version,
+            EntryPoint = installedEntry,
+            Sha256 = item.Sha256.Trim().ToLowerInvariant(),
+            InstalledAtUtc = _clock()
+        });
+        if (state.History.Count > 5)
+        {
+            var evicted = state.History.Take(state.History.Count - 5).ToList();
+            state.History.RemoveRange(0, state.History.Count - 5);
+            var activeEntryDir = Path.GetDirectoryName(installedEntry) ?? string.Empty;
+            var keptDirs = new HashSet<string>(
+                state.History.Select(h => Path.GetDirectoryName(h.EntryPoint) ?? string.Empty),
+                StringComparer.OrdinalIgnoreCase);
+            foreach (var old in evicted)
+            {
+                var oldDir = Path.GetDirectoryName(old.EntryPoint);
+                if (!string.IsNullOrWhiteSpace(oldDir)
+                    && !string.Equals(oldDir, activeEntryDir, StringComparison.OrdinalIgnoreCase)
+                    && !keptDirs.Contains(oldDir)
+                    && Directory.Exists(oldDir))
+                {
+                    try { Directory.Delete(oldDir, recursive: true); } catch { }
+                }
+            }
+        }
+        state.ActiveVersion = item.Version;
+        state.ActiveEntryPoint = installedEntry;
+        WriteActivePointerAtomic(item.Id, state);
+    }
+
+    private void WriteActivePointerAtomic(string id, ComponentActiveState state)
+    {
+        var pointerPath = ResolveActivePointerPath(id);
+        Directory.CreateDirectory(Path.GetDirectoryName(pointerPath)!);
+        var tmp = pointerPath + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        try
+        {
+            File.WriteAllText(tmp, JsonSerializer.Serialize(state, new JsonSerializerOptions { WriteIndented = true }));
+            File.Move(tmp, pointerPath, overwrite: true);
+        }
+        finally
+        {
+            TryDelete(tmp);
+        }
+    }
+
     /// <summary>
-    /// 下载并安装组件：先落临时文件并强制校验 sha256，按 urls 顺序回退；校验失败立即删除并抛错。
-    /// .zip / .whl 自动解压，随后校验 entryPoint 是否存在。
+    /// 事务性下载并安装组件：兼容性检查 -> 独立暂存目录下载与 SHA-256 校验 -> 解压与入口健康检查 -> 原子切换至不可变版本目录与活动指针。
+    /// 任何一步校验失败均立即清理暂存目录，绝不破坏已安装的旧活动版本。
     /// </summary>
     public async Task<string> DownloadAndInstallAsync(
         ComponentRegistryItem item,
         IProgress<ComponentDownloadProgress>? progress = null,
-        CancellationToken ct = default)
+        CancellationToken ct = default,
+        string? hostAppVersion = null,
+        string? hostArch = null)
     {
         if (!item.IsDownloadable)
         {
             throw new OmniCodedException(OmniErrorCode.ComponentUnavailable, LocalizationService.Instance.T("该组件当前不可下载（占位或缺少 sha256/urls）"));
         }
 
-        var targetRoot = ResolveInstallRoot(item.Id, item.Version);
-        Directory.CreateDirectory(targetRoot);
+        var compat = CheckCompatibility(item, hostAppVersion ?? "1.7.65", hostArch ?? "win-x64");
+        if (!compat.Compatible)
+        {
+            throw new OmniCodedException(OmniErrorCode.ComponentUnavailable, compat.Reason ?? LocalizationService.Instance.T("组件与当前环境不兼容"));
+        }
+
+        var compDir = Path.Combine(_componentsRoot, SanitizeSegment(item.Id));
+        var baseTargetRoot = ResolveInstallRoot(item.Id, item.Version);
+        // 若同版本目录已存在，改落内容寻址不可变目录 <version>__<sha8>，绝不覆盖或删除可能被运行中进程占用的旧版本目录
+        var shaPrefix = item.Sha256.Trim().Length >= 8 ? item.Sha256.Trim()[..8].ToLowerInvariant() : Guid.NewGuid().ToString("N")[..8];
+        var targetRoot = Directory.Exists(baseTargetRoot)
+            ? Path.Combine(compDir, $"{SanitizeSegment(item.Version)}__{shaPrefix}")
+            : baseTargetRoot;
+        Directory.CreateDirectory(compDir);
         string? installedEntry = null;
         Exception? lastError = null;
 
         foreach (var url in item.Urls)
         {
             ct.ThrowIfCancellationRequested();
-            var temp = Path.Combine(targetRoot, ".download-" + Guid.NewGuid().ToString("N") + ".tmp");
+            var stageRoot = Path.Combine(compDir, ".staging-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(stageRoot);
+            var temp = Path.Combine(stageRoot, ".download-" + Guid.NewGuid().ToString("N") + ".tmp");
             try
             {
                 await DownloadWithHashAsync(url, temp, item.Sha256, item.SizeBytes, progress, ct).ConfigureAwait(false);
-                installedEntry = await ExtractAsync(temp, url, item, targetRoot, ct).ConfigureAwait(false);
+                var stagedEntry = await ExtractAsync(temp, url, item, stageRoot, ct).ConfigureAwait(false);
+                if (stagedEntry is null)
+                {
+                    throw new OmniCodedException(OmniErrorCode.ComponentEntryMissing, LocalizationService.Instance.T("组件包内未找到入口文件：%s", item.EntryPoint));
+                }
+
+                // 原子切换暂存目录至版本目录，保留同组件其它历史版本目录供回滚与运行中任务使用
+                var relEntry = Path.GetRelativePath(stageRoot, stagedEntry);
+                if (Directory.Exists(targetRoot))
+                {
+                    var targetLeaf = Path.GetFileName(targetRoot);
+                    var oldBackup = Path.Combine(compDir, $".replace-__{targetLeaf}__{Guid.NewGuid():N}");
+                    Directory.Move(targetRoot, oldBackup);
+                    try
+                    {
+                        Directory.Move(stageRoot, targetRoot);
+                    }
+                    catch
+                    {
+                        if (!Directory.Exists(targetRoot) && Directory.Exists(oldBackup)) Directory.Move(oldBackup, targetRoot);
+                        throw;
+                    }
+                    finally
+                    {
+                        try { if (Directory.Exists(oldBackup)) Directory.Delete(oldBackup, recursive: true); } catch { }
+                    }
+                }
+                else
+                {
+                    Directory.Move(stageRoot, targetRoot);
+                }
+
+                installedEntry = Path.Combine(targetRoot, relEntry);
+                RecordCommittedVersion(item, installedEntry);
                 break;
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
                 lastError = ex;
                 TryDelete(temp);
+            }
+            finally
+            {
+                try { if (Directory.Exists(stageRoot)) Directory.Delete(stageRoot, recursive: true); } catch { }
             }
         }
 

@@ -90,6 +90,123 @@ public sealed partial class SettingsPage
         await Vm.DeleteOrResetCorePluginAsync(id);
     }
 
+    private async void ShowExtensionDiagnostics_Click(object sender, RoutedEventArgs e)
+    {
+        var outputBox = new TextBox
+        {
+            IsReadOnly = true,
+            AcceptsReturn = true,
+            TextWrapping = TextWrapping.NoWrap,
+            Height = 360,
+            FontFamily = new FontFamily("Consolas"),
+            FontSize = 12,
+            Text = "正在按需采样扩展中心与运行时诊断快照…"
+        };
+        ScrollViewer.SetVerticalScrollBarVisibility(outputBox, ScrollBarVisibility.Auto);
+        ScrollViewer.SetHorizontalScrollBarVisibility(outputBox, ScrollBarVisibility.Auto);
+
+        async Task RefreshDiagAsync()
+        {
+            try { outputBox.Text = await Vm.GetExtensionDiagnosticsJsonAsync(); }
+            catch (Exception ex) { outputBox.Text = $"诊断采集失败: {ex.Message}"; }
+        }
+
+        _ = RefreshDiagAsync();
+        var dialog = new ContentDialog
+        {
+            Title = "OmniCore V2 运行诊断（按需采样，关闭即停）",
+            Content = new StackPanel { Spacing = 8, MinWidth = 600, Children = { outputBox } },
+            PrimaryButtonText = "刷新快照",
+            CloseButtonText = "关闭",
+            XamlRoot = XamlRoot
+        };
+        dialog.PrimaryButtonClick += async (_, args) =>
+        {
+            args.Cancel = true;
+            var d = args.GetDeferral();
+            try { await RefreshDiagAsync(); }
+            finally { d.Complete(); }
+        };
+        await AppServices.Current.Dialogs.ShowCustomDialogAsync(dialog);
+    }
+
+    private async void ManageCorePluginVersionsBtn_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is not Button { Tag: string id }) return;
+        var item = Vm.CorePlugins.FirstOrDefault(p => string.Equals(p.Id, id, StringComparison.OrdinalIgnoreCase));
+        if (item is null) return;
+
+        var infoText = new TextBlock { FontSize = 12.5, TextWrapping = TextWrapping.Wrap };
+        var versionsBox = new ComboBox { MinWidth = 280, PlaceholderText = "选择要回滚的历史版本" };
+        var statusText = new TextBlock { FontSize = 12, TextWrapping = TextWrapping.Wrap };
+
+        var permList = item.Permissions.Count > 0 ? string.Join(", ", item.Permissions) : "最小默认权限";
+        var domainList = item.AllowedDomains.Count > 0 ? string.Join(", ", item.AllowedDomains) : "未限制";
+        infoText.Text = $"信任等级: {item.TrustBadge} ({item.TrustLevel})\n声明权限: {permList}\n许可域名: {domainList}";
+
+        try
+        {
+            var hist = await Vm.GetCorePluginVersionsAsync(id);
+            foreach (var v in hist.Versions.Where(v => v.CanRollback))
+            {
+                versionsBox.Items.Add(v.Version);
+            }
+            if (versionsBox.Items.Count > 0) versionsBox.SelectedIndex = 0;
+            else statusText.Text = $"当前活动版本 v{item.Version}（尚无更早可回滚历史快照）";
+        }
+        catch (Exception ex)
+        {
+            statusText.Text = $"读取版本历史失败: {ex.Message}";
+        }
+
+        var currentTrust = item.TrustLevel;
+        var trustBtn = new Button
+        {
+            Content = currentTrust == "blocked" ? "解除封禁（恢复未验证本地）" : "安全封禁并撤销运行中操作"
+        };
+        trustBtn.Click += async (_, _) =>
+        {
+            try
+            {
+                var nextTrust = currentTrust == "blocked" ? "unverified_local" : "blocked";
+                await Vm.SetCorePluginTrustAsync(id, nextTrust, revokeActive: nextTrust == "blocked");
+                currentTrust = nextTrust;
+                trustBtn.Content = currentTrust == "blocked" ? "解除封禁（恢复未验证本地）" : "安全封禁并撤销运行中操作";
+                statusText.Text = $"已切换信任等级至 {nextTrust}";
+            }
+            catch (Exception ex)
+            {
+                statusText.Text = $"更新信任等级失败: {ex.Message}";
+            }
+        };
+
+        var panel = new StackPanel { Spacing = 10, MinWidth = 480 };
+        panel.Children.Add(infoText);
+        panel.Children.Add(versionsBox);
+        panel.Children.Add(trustBtn);
+        panel.Children.Add(statusText);
+
+        var dialog = new ContentDialog
+        {
+            Title = $"版本回滚与权限治理 · {item.Name}",
+            Content = panel,
+            PrimaryButtonText = versionsBox.Items.Count > 0 ? "回滚至所选版本" : string.Empty,
+            IsPrimaryButtonEnabled = versionsBox.Items.Count > 0,
+            CloseButtonText = "关闭",
+            XamlRoot = XamlRoot
+        };
+        dialog.PrimaryButtonClick += async (_, args) =>
+        {
+            var ver = versionsBox.SelectedItem?.ToString();
+            if (string.IsNullOrWhiteSpace(ver)) return;
+            var d = args.GetDeferral();
+            try { await Vm.RollbackCorePluginAsync(id, ver); }
+            catch (Exception ex) { args.Cancel = true; statusText.Text = $"回滚失败: {ex.Message}"; }
+            finally { d.Complete(); }
+        };
+        await AppServices.Current.Dialogs.ShowCustomDialogAsync(dialog);
+    }
+
     private async void TestCorePluginBtn_Click(object sender, RoutedEventArgs e)
     {
         if (sender is not Button { Tag: string id }) return;

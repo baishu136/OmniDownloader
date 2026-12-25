@@ -1709,6 +1709,7 @@
                                         </Border>
                                         <Button Click="CreateCorePlugin_Click" Style="{StaticResource OmniPrimaryButtonStyle}" Padding="10,4" FontSize="12" Content="新建/导入插件" />
                                         <Button Click="EditCoreSpecs_Click" Padding="10,4" FontSize="12" Content="编辑核心规范" />
+                                        <Button Click="ShowExtensionDiagnostics_Click" Padding="10,4" FontSize="12" Content="运行诊断" />
                                         <Button Command="{x:Bind Vm.ReloadCorePluginsCommand}" Padding="10,4" FontSize="12" Content="热重载" />
                                     </StackPanel>
                                 </settings:SettingsGroup.HeaderContent>
@@ -1749,6 +1750,7 @@
                                                                           OffContent=""
                                                                           Toggled="CorePluginToggle_Toggled" />
                                                             <Button Tag="{x:Bind Id, Mode=OneWay}" Click="EditCorePluginBtn_Click" Padding="8,5" FontSize="12" Content="编辑" />
+                                                            <Button Tag="{x:Bind Id, Mode=OneWay}" Click="ManageCorePluginVersionsBtn_Click" Padding="8,5" FontSize="12" Content="版本/权限" />
                                                             <Button Tag="{x:Bind Id, Mode=OneWay}" Click="TestCorePluginBtn_Click" Padding="8,5" FontSize="12" Content="测试" />
                                                             <Button Tag="{x:Bind Id, Mode=OneWay}" Click="ExportCorePluginBtn_Click" Padding="8,5" FontSize="12" Content="复制JSON" />
                                                             <Button Tag="{x:Bind Id, Mode=OneWay}" Click="DeleteCorePluginBtn_Click" Style="{StaticResource OmniDangerButtonStyle}" Padding="8,5" FontSize="12" Content="{x:Bind DeleteLabel, Mode=OneWay}" />

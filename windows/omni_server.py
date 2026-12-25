@@ -3119,6 +3119,10 @@ async def v2_list_extensions(include_script: bool = False):
     def _build():
         svc = get_core_service()
         listing = svc.list_plugins(include_script=include_script)
+        for p in listing['plugins']:
+            ver_info = svc.list_extension_versions(str(p.get('id') or ''))
+            p['canRollback'] = bool(ver_info.get('canRollback', False))
+            p['versionCount'] = len(ver_info.get('versions') or [])
         return {
             'schemaVersion': 2,
             'extensions': listing['plugins'],
@@ -3127,6 +3131,106 @@ async def v2_list_extensions(include_script: bool = False):
             'workerPool': svc.worker_pool.status() if svc.worker_pool is not None else {'activeWorkers': 0},
         }
     return await asyncio.to_thread(_build)
+
+
+class V2ExtensionInstallRequest(BaseModel):
+    manifest: dict
+    source: str = 'import'
+    preserveUserConfig: bool = True
+
+
+class V2ExtensionRollbackRequest(BaseModel):
+    targetVersion: Optional[str] = None
+
+
+class V2ExtensionTrustRequest(BaseModel):
+    trustLevel: str
+    revokeActive: bool = False
+
+
+class V2RegistryNormalizeRequest(BaseModel):
+    document: dict
+    installedVersions: Optional[dict[str, str]] = None
+
+
+@app.get('/api/v2/extensions/diagnostics')
+async def v2_extension_diagnostics():
+    from core.core_service import get_core_service
+    def _build():
+        svc = get_core_service()
+        diag = svc.extension_diagnostics()
+        diag['activeDownloads'] = len([t for t in task_manager.tasks.values() if t.status in (TaskStatus.PENDING, TaskStatus.DOWNLOADING, TaskStatus.PROCESSING)])
+        return diag
+    return await asyncio.to_thread(_build)
+
+
+@app.post('/api/v2/extensions/registry/normalize')
+async def v2_normalize_registry(req: V2RegistryNormalizeRequest, request: Request):
+    require_local_session_action(request)
+    from core.core_service import get_core_service
+    return await asyncio.to_thread(
+        lambda: get_core_service().normalize_registry_feed(req.document, installed_versions=req.installedVersions)
+    )
+
+
+@app.post('/api/v2/extensions/install')
+async def v2_install_extension(req: V2ExtensionInstallRequest, request: Request):
+    require_local_session_action(request)
+    from core.core_service import get_core_service
+    from engine.media_errors import sanitize
+    try:
+        return await asyncio.to_thread(
+            lambda: get_core_service().install_extension_tx(
+                req.manifest,
+                source=req.source,
+                preserve_user_config=req.preserveUserConfig,
+            )
+        )
+    except ValueError as exc:
+        raise HTTPException(400, sanitize(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(500, sanitize(exc)) from exc
+
+
+@app.get('/api/v2/extensions/{plugin_id}/versions')
+async def v2_extension_versions(plugin_id: str):
+    from core.core_service import get_core_service
+    return await asyncio.to_thread(lambda: get_core_service().list_extension_versions(plugin_id))
+
+
+@app.post('/api/v2/extensions/{plugin_id}/rollback')
+async def v2_rollback_extension(plugin_id: str, req: V2ExtensionRollbackRequest, request: Request):
+    require_local_session_action(request)
+    from core.core_service import get_core_service
+    from engine.media_errors import sanitize
+    try:
+        return await asyncio.to_thread(
+            lambda: get_core_service().rollback_extension(plugin_id, target_version=req.targetVersion)
+        )
+    except KeyError as exc:
+        raise HTTPException(404, sanitize(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(400, sanitize(exc)) from exc
+
+
+@app.post('/api/v2/extensions/{plugin_id}/trust')
+async def v2_set_extension_trust(plugin_id: str, req: V2ExtensionTrustRequest, request: Request):
+    require_local_session_action(request)
+    from core.core_service import get_core_service
+    from engine.media_errors import sanitize
+    try:
+        return await asyncio.to_thread(
+            lambda: get_core_service().set_extension_trust(
+                plugin_id,
+                trust_level=req.trustLevel,
+                revoke_active=req.revokeActive,
+            )
+        )
+    except KeyError as exc:
+        raise HTTPException(404, sanitize(exc)) from exc
+    except ValueError as exc:
+        code = 403 if 'ACCESS_DENIED' in str(exc) else 400
+        raise HTTPException(code, sanitize(exc)) from exc
 
 
 _v2_bg_tasks: set[asyncio.Task] = set()

@@ -10,6 +10,7 @@ from typing import Any, Callable, Optional
 from . import find_omni_core_root
 from .declarative_runner import run_declarative_plugin
 from .errors import code as classify_code, numeric_code, sanitize
+from .extension_tx import ExtensionTransactionManager, normalize_registry_feed
 from .host_bridge import BinaryResolver, PlatformHost, resolve_state_dir
 from .http_broker import HostHttpBroker
 from .js_runtime import JsPluginRuntime
@@ -66,6 +67,99 @@ class OmniCoreService:
             http_broker=self.http_broker,
         )
         self.ytdlp_bridge = YtDlpAndPythonPluginBridge(self.plugins, state_dir=self.state_dir)
+        self.tx_manager = ExtensionTransactionManager(
+            self.plugins,
+            core_root=self.core_root,
+            state_dir=self.state_dir,
+            target=self.target,
+            pinned_snapshots_fn=self.supervisor.pinned_snapshots,
+            cancel_plugin_ops_fn=self._cancel_ops_for_plugin,
+            dependency_probe_fn=self._probe_dependencies,
+        )
+
+    def _cancel_ops_for_plugin(self, plugin_id: str, reason: str) -> int:
+        count = 0
+        for op in self.supervisor.list_operations(limit=200):
+            if op.get("state") in ("COMPLETED", "FAILED", "CANCELLED"):
+                continue
+            snap = op.get("pluginVersionSnapshot") or {}
+            prov = str(op.get("providerId") or "")
+            if prov == f"plugin:{plugin_id}" or snap.get("pluginId") == plugin_id:
+                self.supervisor.cancel_operation(str(op["operationId"]), reason=reason)
+                count += 1
+        return count
+
+    def _probe_dependencies(self) -> dict[str, Optional[str]]:
+        deps: dict[str, Optional[str]] = {}
+        ffmpeg_path = self.binary_resolver.find("ffmpeg")
+        ffprobe_path = self.binary_resolver.find("ffprobe")
+        deps["ffmpeg"] = "available" if ffmpeg_path else None
+        deps["ffprobe"] = "available" if ffprobe_path else None
+        js_kind, js_path = self.js_runtime.detect_engine()
+        deps["deno"] = "available" if (js_kind == "deno" and js_path) else None
+        deps["quickjs"] = "available" if (js_kind == "quickjs" and js_path) else None
+        try:
+            import yt_dlp  # type: ignore
+            deps["yt-dlp"] = str(getattr(yt_dlp, "version", None).__version__ if hasattr(getattr(yt_dlp, "version", None), "__version__") else "available")
+        except Exception:
+            deps["yt-dlp"] = None
+        try:
+            import yt_dlp_ejs  # type: ignore
+            deps["yt-dlp-ejs"] = str(getattr(yt_dlp_ejs, "__version__", "available"))
+        except Exception:
+            deps["yt-dlp-ejs"] = None
+        return deps
+
+    # --- 阶段 5：统一扩展中心事务安装、回滚、信任撤销与诊断 ---
+    def install_extension_tx(
+        self,
+        payload: dict[str, Any],
+        *,
+        source: str = "import",
+        preserve_user_config: bool = True,
+        trusted_hmac_keys: Optional[dict[str, tuple[str, str]]] = None,
+        available_deps: Optional[dict[str, Optional[str]]] = None,
+    ) -> dict[str, Any]:
+        res = self.tx_manager.install_or_update(
+            payload,
+            source=source,
+            preserve_user_config=preserve_user_config,
+            trusted_hmac_keys=trusted_hmac_keys,
+            available_deps=available_deps,
+        )
+        self.ytdlp_bridge.sync()
+        return res
+
+    def rollback_extension(self, plugin_id: str, *, target_version: Optional[str] = None) -> dict[str, Any]:
+        res = self.tx_manager.rollback(plugin_id, target_version=target_version)
+        self.ytdlp_bridge.sync()
+        return res
+
+    def list_extension_versions(self, plugin_id: str) -> dict[str, Any]:
+        return self.tx_manager.list_versions(plugin_id)
+
+    def set_extension_trust(self, plugin_id: str, *, trust_level: str, revoke_active: bool = False) -> dict[str, Any]:
+        res = self.tx_manager.set_trust_and_revoke(plugin_id, trust_level=trust_level, revoke_active=revoke_active)
+        self.ytdlp_bridge.sync()
+        return res
+
+    def normalize_registry_feed(self, doc: dict[str, Any], *, installed_versions: Optional[dict[str, str]] = None) -> dict[str, Any]:
+        inst = dict(installed_versions or {})
+        for p in self.plugins.list_plugins(target=self.target):
+            inst.setdefault(str(p.get("id") or ""), str(p.get("version") or ""))
+        return normalize_registry_feed(doc, host_target=self.target, installed_versions=inst)
+
+    def extension_diagnostics(self) -> dict[str, Any]:
+        return {
+            "schemaVersion": 2,
+            "info": self.info(),
+            "supervisor": self.supervisor.status(),
+            "pinnedSnapshots": self.supervisor.pinned_snapshots(),
+            "workerPool": self.worker_pool.status() if self.worker_pool is not None else {"activeWorkers": 0},
+            "sourceRefs": self.source_refs.stats(),
+            "openBreakers": self.breaker.snapshot(),
+            "tx": self.tx_manager.diagnostics(),
+        }
 
     def shutdown(self) -> None:
         """优雅关闭核心服务：取消在途监督操作、释放连接池并销毁全部隔离 Worker 进程。"""
@@ -200,7 +294,7 @@ class OmniCoreService:
         return item
 
     def delete_plugin(self, plugin_id: str) -> dict[str, Any]:
-        res = self.plugins.delete_plugin(plugin_id)
+        res = self.tx_manager.safe_delete_or_reset(plugin_id)
         self.ytdlp_bridge.sync()
         return res
 

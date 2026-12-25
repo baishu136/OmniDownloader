@@ -576,6 +576,73 @@ public sealed class OmniApiClient : IDisposable
     public Task<JsonElement> CancelV2OperationAsync(string operationId, CancellationToken ct = default) =>
         SendJsonAsync<JsonElement>(HttpMethod.Post, $"/api/v2/operations/{Uri.EscapeDataString(operationId)}/cancel", null, ct);
 
+    /// <summary>V2 事务性安装/更新扩展（含兼容性、依赖与 SHA-256 校验）；若连接旧版 V1 核心返回 404 则自动降级 V1 导入接口。</summary>
+    public async Task<CorePluginItemDto> InstallExtensionTxAsync(JsonElement manifestPayload, string source = "import", CancellationToken ct = default)
+    {
+        try
+        {
+            var resp = await SendJsonAsync<JsonElement>(
+                HttpMethod.Post,
+                "/api/v2/extensions/install",
+                new { manifest = manifestPayload, source, preserveUserConfig = true },
+                ct).ConfigureAwait(false);
+            if (resp.TryGetProperty("plugin", out var pluginEl))
+            {
+                return JsonSerializer.Deserialize<CorePluginItemDto>(pluginEl.GetRawText(), JsonOptions)
+                    ?? new CorePluginItemDto();
+            }
+        }
+        catch (OmniApiException ex) when (ex.StatusCode == 404)
+        {
+            return source == "import"
+                ? await ImportCorePluginAsync(manifestPayload, ct).ConfigureAwait(false)
+                : await UpsertCorePluginAsync(manifestPayload, ct).ConfigureAwait(false);
+        }
+        return source == "import"
+            ? await ImportCorePluginAsync(manifestPayload, ct).ConfigureAwait(false)
+            : await UpsertCorePluginAsync(manifestPayload, ct).ConfigureAwait(false);
+    }
+
+    public async Task<ExtensionVersionsResponseDto> GetExtensionVersionsAsync(string pluginId, CancellationToken ct = default)
+    {
+        try
+        {
+            return await GetJsonAsync<ExtensionVersionsResponseDto>(
+                $"/api/v2/extensions/{Uri.EscapeDataString(pluginId)}/versions",
+                ct).ConfigureAwait(false);
+        }
+        catch (OmniApiException ex) when (ex.StatusCode == 404)
+        {
+            return new ExtensionVersionsResponseDto { PluginId = pluginId };
+        }
+    }
+
+    public Task<ExtensionRollbackResponseDto> RollbackExtensionAsync(string pluginId, string? targetVersion = null, CancellationToken ct = default) =>
+        SendJsonAsync<ExtensionRollbackResponseDto>(
+            HttpMethod.Post,
+            $"/api/v2/extensions/{Uri.EscapeDataString(pluginId)}/rollback",
+            new { targetVersion },
+            ct);
+
+    public Task<ExtensionTrustResponseDto> SetExtensionTrustAsync(string pluginId, string trustLevel, bool revokeActive = true, CancellationToken ct = default) =>
+        SendJsonAsync<ExtensionTrustResponseDto>(
+            HttpMethod.Post,
+            $"/api/v2/extensions/{Uri.EscapeDataString(pluginId)}/trust",
+            new { trustLevel, revokeActive },
+            ct);
+
+    public async Task<JsonElement> GetExtensionDiagnosticsAsync(CancellationToken ct = default)
+    {
+        try
+        {
+            return await GetJsonAsync<JsonElement>("/api/v2/extensions/diagnostics", ct).ConfigureAwait(false);
+        }
+        catch (OmniApiException ex) when (ex.StatusCode == 404)
+        {
+            return await GetJsonAsync<JsonElement>("/api/core/info", ct).ConfigureAwait(false);
+        }
+    }
+
     /// <summary>
     /// 订阅 /api/events SSE 任务状态与进度实时推送流
     /// </summary>

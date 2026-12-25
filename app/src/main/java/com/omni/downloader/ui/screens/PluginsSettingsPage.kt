@@ -86,6 +86,8 @@ internal fun PluginsSettingsPage(
     var platformCount by remember { mutableIntStateOf(0) }
     var jsReady by remember { mutableStateOf(false) }
     var schedulerTierLabel by remember { mutableStateOf("均衡") }
+    var rollbackableIds by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var diagnosticsText by remember { mutableStateOf<String?>(null) }
 
     var editorTitle by remember { mutableStateOf<String?>(null) }
     var editorText by remember { mutableStateOf("") }
@@ -120,22 +122,24 @@ internal fun PluginsSettingsPage(
         val svc = ensureCoreIo()
         val snap = withContext(Dispatchers.IO) {
             svc.lifecycle.applyBudget(svc, context)
+            val allPlugins = svc.store.listPlugins()
             Triple(
-                svc.store.listPlugins(),
+                allPlugins,
                 svc.store.listBuiltinResolvers(),
                 svc.specs.listEditableSpecs(),
-            ) to Triple(
+            ) to (Triple(
                 svc.specs.platformOrder().size,
                 svc.runtime.isJsRuntimeAvailable(),
                 svc.scheduler.snapshot().profileTier.displayLabel,
-            )
+            ) to allPlugins.filter { svc.store.canRollback(it.manifest.id) }.map { it.manifest.id }.toSet())
         }
         plugins = snap.first.first
         resolvers = snap.first.second
         specs = snap.first.third
-        platformCount = snap.second.first
-        jsReady = snap.second.second
-        schedulerTierLabel = snap.second.third
+        platformCount = snap.second.first.first
+        jsReady = snap.second.first.second
+        schedulerTierLabel = snap.second.first.third
+        rollbackableIds = snap.second.second
     }
 
     LaunchedEffect(refreshTick) {
@@ -150,7 +154,7 @@ internal fun PluginsSettingsPage(
                         val svc = ensureCoreIo()
                         val raw = context.contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
                             ?: error("无法读取所选文件")
-                        svc.store.importPlugin(raw).also { svc.runtime.httpBroker.clearResponseCache() }
+                        svc.store.installPluginTx(raw, fromExternalImport = true).also { svc.runtime.httpBroker.clearResponseCache() }
                     }
                 }
                 res.onSuccess {
@@ -217,6 +221,26 @@ internal fun PluginsSettingsPage(
                     }
                     IconButton(onClick = {
                         scope.launch {
+                            val txt = withContext(Dispatchers.IO) {
+                                val svc = ensureCoreIo()
+                                val s = svc.scheduler.snapshot()
+                                val (cCount, cBytes) = svc.runtime.httpBroker.responseCacheStats()
+                                buildString {
+                                    appendLine("调度档位: ${s.profileTier.displayLabel} (${s.profileTier.key})")
+                                    appendLine("全局槽位: ${s.globalActive}/${s.globalLimit} (等待 ${s.waitingCount})")
+                                    appendLine("累计授权: ${s.totalGranted} · 取消: ${s.totalCancelled} · 超时: ${s.totalTimedOut}")
+                                    appendLine("HTTP 公开缓存: $cCount 条 / ${cBytes / 1024} KB (预算 ${s.pluginCacheBudgetBytes / (1024 * 1024)} MB)")
+                                    appendLine("托管 SourceRef: ${svc.runtime.sourceRefs.size()} 条")
+                                    appendLine("锁定快照: ${svc.store.pinnedSnapshots().size} · 启动恢复事务: ${svc.store.recoveredInterruptedCount}")
+                                }
+                            }
+                            diagnosticsText = txt
+                        }
+                    }) {
+                        Icon(Icons.Outlined.Tune, contentDescription = "运行诊断")
+                    }
+                    IconButton(onClick = {
+                        scope.launch {
                             val res = withContext(Dispatchers.IO) {
                                 runCatching { ensureCoreIo().reload() }
                             }
@@ -247,11 +271,28 @@ internal fun PluginsSettingsPage(
                     Column(modifier = Modifier.weight(1f)) {
                         Text(m.name, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         Spacer(Modifier.height(2.dp))
+                        val trustLabel = when (m.trustLevel) {
+                            com.omni.downloader.core.OmniPluginManifest.TRUST_BUILTIN -> "内置可信"
+                            com.omni.downloader.core.OmniPluginManifest.TRUST_VERIFIED_OFFICIAL -> "官方验证"
+                            com.omni.downloader.core.OmniPluginManifest.TRUST_VERIFIED_THIRD_PARTY -> "三方验证"
+                            com.omni.downloader.core.OmniPluginManifest.TRUST_BLOCKED -> "已封禁"
+                            else -> "本地未验证"
+                        }
                         Text(
-                            "${stored.kindLabel} · v${m.version} · 优先级 ${m.priority}",
+                            "${stored.kindLabel} · $trustLabel · v${m.version} · 优先级 ${m.priority}",
                             style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.primary,
+                            color = if (m.trustLevel == com.omni.downloader.core.OmniPluginManifest.TRUST_BLOCKED) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
                         )
+                        val perms = m.effectivePermissions()
+                        if (perms.isNotEmpty()) {
+                            Text(
+                                "权限: ${perms.joinToString(", ")}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
                         if (m.description.isNotBlank()) {
                             Spacer(Modifier.height(2.dp))
                             Text(m.description, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
@@ -305,6 +346,50 @@ internal fun PluginsSettingsPage(
                         Icon(Icons.Outlined.PlayArrow, contentDescription = null, modifier = Modifier.size(15.dp))
                         Spacer(Modifier.width(4.dp))
                         Text("测试")
+                    }
+                    if (m.id in rollbackableIds) {
+                        OutlinedButton(onClick = {
+                            scope.launch {
+                                val res = withContext(Dispatchers.IO) {
+                                    runCatching {
+                                        val svc = ensureCoreIo()
+                                        svc.store.rollbackPlugin(m.id).also { svc.runtime.httpBroker.clearResponseCache() }
+                                    }
+                                }
+                                refreshTick++
+                                val tip = res.fold(
+                                    onSuccess = { "已回滚至 v${it.manifest.version}" },
+                                    onFailure = { it.message ?: "回滚失败" },
+                                )
+                                Toast.makeText(context, tip, Toast.LENGTH_SHORT).show()
+                            }
+                        }) {
+                            Text("回滚")
+                        }
+                    }
+                    if (!stored.builtin) {
+                        val isBlocked = m.trustLevel == com.omni.downloader.core.OmniPluginManifest.TRUST_BLOCKED
+                        OutlinedButton(onClick = {
+                            scope.launch {
+                                val nextTrust = if (isBlocked) {
+                                    com.omni.downloader.core.OmniPluginManifest.TRUST_UNVERIFIED_LOCAL
+                                } else {
+                                    com.omni.downloader.core.OmniPluginManifest.TRUST_BLOCKED
+                                }
+                                val res = withContext(Dispatchers.IO) {
+                                    runCatching {
+                                        val svc = ensureCoreIo()
+                                        svc.store.setTrustLevel(m.id, nextTrust)
+                                        svc.runtime.httpBroker.clearResponseCache()
+                                    }
+                                }
+                                refreshTick++
+                                val tip = res.exceptionOrNull()?.message ?: if (isBlocked) "已解除封禁" else "已安全封禁该扩展"
+                                Toast.makeText(context, tip, Toast.LENGTH_SHORT).show()
+                            }
+                        }) {
+                            Text(if (isBlocked) "解封" else "封禁")
+                        }
                     }
                     IconButton(onClick = {
                         scope.launch {
@@ -444,7 +529,7 @@ internal fun PluginsSettingsPage(
                                 val svc = ensureCoreIo()
                                 if (specId != null) svc.specs.saveOverride(specId, currentText)
                                 else {
-                                    svc.store.upsertPlugin(currentText)
+                                    svc.store.installPluginTx(currentText, fromExternalImport = false)
                                     svc.runtime.httpBroker.clearResponseCache()
                                 }
                             }
@@ -490,6 +575,20 @@ internal fun PluginsSettingsPage(
                         editorError = null
                     }) { Text("关闭") }
                 }
+            },
+        )
+    }
+
+    // 按需运行诊断弹窗（仅打开时采样一次，关闭即释放，零后台轮询）
+    diagnosticsText?.let { text ->
+        AlertDialog(
+            onDismissRequest = { diagnosticsText = null },
+            title = { Text("OmniCore V2 运行诊断", style = MaterialTheme.typography.titleMedium) },
+            text = {
+                Text(text.trim(), style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace)
+            },
+            confirmButton = {
+                TextButton(onClick = { diagnosticsText = null }) { Text("关闭") }
             },
         )
     }

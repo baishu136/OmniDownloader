@@ -713,6 +713,12 @@ public sealed partial class ComponentMarketplaceDialog : ContentDialog
         DetailActionBtn.IsEnabled = vm.CanInstall;
         DetailActionBtn.Style = vm.ActionStyle;
         DetailActionBtn.Tag = vm;
+        var history = _registry.GetComponentVersionHistory(vm.Entry.Id);
+        var hasRollback = history is not null && history.History.Any(h =>
+            !string.Equals(h.Version, history.ActiveVersion, StringComparison.OrdinalIgnoreCase)
+            && File.Exists(h.EntryPoint));
+        DetailRollbackBtn.Visibility = hasRollback ? Visibility.Visible : Visibility.Collapsed;
+        DetailRollbackBtn.Tag = vm;
         DetailProgress.Visibility = vm.ProgressVisibility;
         DetailProgress.Value = vm.Progress;
         DetailHint.Text = vm.Entry.State switch
@@ -744,6 +750,36 @@ public sealed partial class ComponentMarketplaceDialog : ContentDialog
         PanelTransitionHelper.SetEdgeClipVisible(DetailConfirmBar, false, edge: EdgeAnchor.Bottom, cornerRadius: 6f, slideDistance: 8f);
         if (_pendingInstall is { } vm) _ = InstallAsync(vm);
         _pendingInstall = null;
+    }
+
+    private async void DetailRollbackBtn_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is not Button { Tag: MarketplaceItemVm vm }) return;
+        try
+        {
+            var rb = _registry.RollbackComponent(vm.Entry.Id);
+            var state = _services.LocalState.Current;
+            var existing = state.CustomComponents.FirstOrDefault(c =>
+                string.Equals(c.Id, vm.Entry.Id, StringComparison.OrdinalIgnoreCase)
+                || string.Equals(c.PackageId, vm.Entry.Id, StringComparison.OrdinalIgnoreCase));
+            if (existing is not null)
+            {
+                existing.Version = rb.RolledBackToVersion;
+                existing.InstalledPath = rb.EntryPoint;
+                existing.EntryPoint = rb.EntryPoint;
+                _services.LocalState.Save();
+            }
+            _services.MainVm.SettingsVm.RebuildManagedComponents();
+            await ReloadAsync(forceRefresh: false);
+            RebuildRepoTabs();
+            DetailHint.Text = _services.Loc.T("已从 v%s 回滚至 v%s", rb.FromVersion, rb.RolledBackToVersion);
+            DetailRollbackBtn.Visibility = Visibility.Collapsed;
+        }
+        catch (Exception ex)
+        {
+            RepoError.Message = ex.Message;
+            RepoError.IsOpen = true;
+        }
     }
 
     private void CancelDetailInstall_Click(object sender, RoutedEventArgs e)

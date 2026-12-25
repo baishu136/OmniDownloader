@@ -137,24 +137,30 @@ class OmniCoreService private constructor(
             if (overall.isExpired()) break
             if (breaker.isOpen(platform, "plugin:${plugin.id}")) continue
             val res = runCatching {
-                val obj = runtime.executeJs(
-                    plugin = plugin,
-                    hook = "beforeAnalyze",
-                    url = current,
-                    platform = platform,
-                    contentId = specs.extractContentId(current, platform),
-                    proxyUrl = proxyUrl,
-                    cookieResolver = cookieResolver,
-                    timeoutMs = specs.pluginTimeoutMs(),
-                    deadline = overall.child(specs.pluginTimeoutMs()),
-                    cancelToken = cancelToken,
-                    priority = priority,
-                )
-                val rewritten = obj?.get("url")?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
-                if (rewritten.startsWith("http://") || rewritten.startsWith("https://")) {
-                    current = rewritten
+                val pinOwner = "beforeAnalyze:${plugin.id}:${System.nanoTime()}"
+                store.pinRunningVersion(pinOwner, plugin.id, plugin.version)
+                try {
+                    val obj = runtime.executeJs(
+                        plugin = plugin,
+                        hook = "beforeAnalyze",
+                        url = current,
+                        platform = platform,
+                        contentId = specs.extractContentId(current, platform),
+                        proxyUrl = proxyUrl,
+                        cookieResolver = cookieResolver,
+                        timeoutMs = specs.pluginTimeoutMs(),
+                        deadline = overall.child(specs.pluginTimeoutMs()),
+                        cancelToken = cancelToken,
+                        priority = priority,
+                    )
+                    val rewritten = obj?.get("url")?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
+                    if (rewritten.startsWith("http://") || rewritten.startsWith("https://")) {
+                        current = rewritten
+                    }
+                    breaker.recordSuccess(platform, "plugin:${plugin.id}")
+                } finally {
+                    store.unpinRunningVersion(pinOwner)
                 }
-                breaker.recordSuccess(platform, "plugin:${plugin.id}")
             }
             res.onFailure { err ->
                 if (err is PluginCancelledException || err is kotlinx.coroutines.CancellationException) {
@@ -325,34 +331,42 @@ class OmniCoreService private constructor(
         deadline: PluginExecutionDeadline,
         cancelToken: PluginCancelToken?,
         priority: TaskPriority = TaskPriority.USER_ANALYZE,
-    ): JsonObject? = when (plugin.kind) {
-        "declarative" -> runtime.executeDeclarative(
-            plugin = plugin,
-            url = url,
-            platform = platform,
-            capability = capability,
-            contentId = contentId,
-            proxyUrl = proxyUrl,
-            cookieResolver = cookieResolver,
-            timeoutMs = specs.pluginTimeoutMs(),
-            deadline = deadline,
-            cancelToken = cancelToken,
-            priority = priority,
-        )
-        "js" -> runtime.executeJs(
-            plugin = plugin,
-            hook = capability,
-            url = url,
-            platform = platform,
-            contentId = contentId,
-            proxyUrl = proxyUrl,
-            cookieResolver = cookieResolver,
-            timeoutMs = specs.pluginTimeoutMs(),
-            deadline = deadline,
-            cancelToken = cancelToken,
-            priority = priority,
-        )
-        else -> null
+    ): JsonObject? {
+        val pinOwner = "exec:${plugin.id}:${System.nanoTime()}"
+        store.pinRunningVersion(pinOwner, plugin.id, plugin.version)
+        return try {
+            when (plugin.kind) {
+                "declarative" -> runtime.executeDeclarative(
+                    plugin = plugin,
+                    url = url,
+                    platform = platform,
+                    capability = capability,
+                    contentId = contentId,
+                    proxyUrl = proxyUrl,
+                    cookieResolver = cookieResolver,
+                    timeoutMs = specs.pluginTimeoutMs(),
+                    deadline = deadline,
+                    cancelToken = cancelToken,
+                    priority = priority,
+                )
+                "js" -> runtime.executeJs(
+                    plugin = plugin,
+                    hook = capability,
+                    url = url,
+                    platform = platform,
+                    contentId = contentId,
+                    proxyUrl = proxyUrl,
+                    cookieResolver = cookieResolver,
+                    timeoutMs = specs.pluginTimeoutMs(),
+                    deadline = deadline,
+                    cancelToken = cancelToken,
+                    priority = priority,
+                )
+                else -> null
+            }
+        } finally {
+            store.unpinRunningVersion(pinOwner)
+        }
     }
 
     companion object {

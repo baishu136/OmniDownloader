@@ -128,20 +128,44 @@ public sealed partial class SettingsViewModel
     public async Task SaveCorePluginJsonAsync(string jsonText)
     {
         using var doc = JsonDocument.Parse(jsonText);
-        var saved = await _services.ApiClient.UpsertCorePluginAsync(doc.RootElement.Clone());
+        var saved = await _services.ApiClient.InstallExtensionTxAsync(doc.RootElement.Clone(), source: "local_edit");
         await RefreshCorePluginsAsync();
-        _main.Notify($"插件「{saved.Name}」已保存并热生效", InfoBarSeverity.Success);
+        _main.Notify($"插件「{saved.Name}」已通过事务校验并热生效 (v{saved.Version})", InfoBarSeverity.Success);
     }
 
     public async Task ImportCorePluginJsonAsync(string jsonText)
     {
         using var doc = JsonDocument.Parse(jsonText);
-        var saved = await _services.ApiClient.ImportCorePluginAsync(doc.RootElement.Clone());
+        var saved = await _services.ApiClient.InstallExtensionTxAsync(doc.RootElement.Clone(), source: "import");
         await RefreshCorePluginsAsync();
         var msg = saved.Enabled
-            ? $"插件「{saved.Name}」已导入并热生效"
+            ? $"插件「{saved.Name}」已通过完整性校验并导入 (v{saved.Version})"
             : $"插件「{saved.Name}」已安全导入（未验证代码插件默认禁用，请审核后手动启用）";
         _main.Notify(msg, saved.Enabled ? InfoBarSeverity.Success : InfoBarSeverity.Informational);
+    }
+
+    public Task<ExtensionVersionsResponseDto> GetCorePluginVersionsAsync(string pluginId) =>
+        _services.ApiClient.GetExtensionVersionsAsync(pluginId);
+
+    public async Task RollbackCorePluginAsync(string pluginId, string? targetVersion = null)
+    {
+        var rb = await _services.ApiClient.RollbackExtensionAsync(pluginId, targetVersion);
+        await RefreshCorePluginsAsync();
+        _main.Notify($"插件 {pluginId} 已从 v{rb.FromVersion} 回滚至 v{rb.RolledBackTo}", InfoBarSeverity.Success);
+    }
+
+    public async Task SetCorePluginTrustAsync(string pluginId, string trustLevel, bool revokeActive = true)
+    {
+        var res = await _services.ApiClient.SetExtensionTrustAsync(pluginId, trustLevel, revokeActive);
+        await RefreshCorePluginsAsync();
+        var note = res.CancelledActiveOperations > 0 ? $"（已中止 {res.CancelledActiveOperations} 个在途操作）" : string.Empty;
+        _main.Notify($"已更新 {pluginId} 信任等级为 {trustLevel}{note}", InfoBarSeverity.Informational);
+    }
+
+    public async Task<string> GetExtensionDiagnosticsJsonAsync()
+    {
+        var diag = await _services.ApiClient.GetExtensionDiagnosticsAsync();
+        return JsonSerializer.Serialize(diag, new JsonSerializerOptions { WriteIndented = true });
     }
 
     public async Task DeleteOrResetCorePluginAsync(string pluginId)

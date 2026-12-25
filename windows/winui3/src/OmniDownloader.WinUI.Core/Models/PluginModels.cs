@@ -191,6 +191,12 @@ public sealed class CorePluginItemDto
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? Script { get; set; }
 
+    [JsonPropertyName("canRollback")]
+    public bool CanRollback { get; set; }
+
+    [JsonPropertyName("versionCount")]
+    public int VersionCount { get; set; }
+
     [JsonIgnore]
     public string KindBadge => Kind switch
     {
@@ -203,7 +209,17 @@ public sealed class CorePluginItemDto
     };
 
     [JsonIgnore]
-    public string MetaLine => $"{KindBadge} · 优先级 {Priority} · {string.Join("/", Targets)}";
+    public string TrustBadge => TrustLevel switch
+    {
+        "trusted_builtin" => "内置可信",
+        "verified_official" => "官方验证",
+        "verified_third_party" => "三方验证",
+        "blocked" => "已封禁",
+        _ => "本地未验证"
+    };
+
+    [JsonIgnore]
+    public string MetaLine => $"{KindBadge} · {TrustBadge} · v{Version} · 优先级 {Priority} · {string.Join("/", Targets)}";
 
     [JsonIgnore]
     public string DeleteLabel => Builtin ? "重置" : "删除";
@@ -312,4 +328,68 @@ public sealed class CoreRuntimeStatusV2Dto
 
     [JsonPropertyName("sourceRefs")]
     public JsonElement? SourceRefs { get; set; }
+}
+
+/// <summary>V2 扩展版本历史条目（GET /api/v2/extensions/{id}/versions）。</summary>
+public sealed class ExtensionVersionItemDto
+{
+    [JsonPropertyName("version")]
+    public string Version { get; set; } = string.Empty;
+
+    [JsonPropertyName("sha256")]
+    public string Sha256 { get; set; } = string.Empty;
+
+    [JsonPropertyName("trustLevel")]
+    public string TrustLevel { get; set; } = "unverified_local";
+
+    [JsonPropertyName("installedAtMs")]
+    public long InstalledAtMs { get; set; }
+
+    [JsonPropertyName("active")]
+    public bool Active { get; set; }
+
+    [JsonPropertyName("pinnedByRunningTask")]
+    public bool PinnedByRunningTask { get; set; }
+
+    [JsonPropertyName("canRollback")]
+    public bool CanRollback { get; set; }
+}
+
+public sealed class ExtensionVersionsResponseDto
+{
+    [JsonPropertyName("pluginId")]
+    public string PluginId { get; set; } = string.Empty;
+
+    [JsonPropertyName("activeVersion")]
+    public string ActiveVersion { get; set; } = string.Empty;
+
+    [JsonPropertyName("canRollback")]
+    public bool CanRollback { get; set; }
+
+    [JsonPropertyName("versions")]
+    public List<ExtensionVersionItemDto> Versions { get; set; } = new();
+}
+
+public sealed class ExtensionRollbackResponseDto
+{
+    [JsonPropertyName("txId")]
+    public string TxId { get; set; } = string.Empty;
+
+    [JsonPropertyName("pluginId")]
+    public string PluginId { get; set; } = string.Empty;
+
+    [JsonPropertyName("fromVersion")]
+    public string FromVersion { get; set; } = string.Empty;
+
+    [JsonPropertyName("rolledBackTo")]
+    public string RolledBackTo { get; set; } = string.Empty;
+}
+
+public sealed class ExtensionTrustResponseDto
+{
+    [JsonPropertyName("trustLevel")]
+    public string TrustLevel { get; set; } = string.Empty;
+
+    [JsonPropertyName("cancelledActiveOperations")]
+    public int CancelledActiveOperations { get; set; }
 }

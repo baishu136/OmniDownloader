@@ -172,7 +172,7 @@ class PluginStore:
 
             if self.user_dir.is_dir():
                 for child in sorted(self.user_dir.iterdir()):
-                    if child.is_dir():
+                    if child.is_dir() and not child.name.startswith("."):
                         item = self._read_plugin_dir(child, source="user")
                         if item:
                             if item["id"] in merged:
@@ -180,11 +180,24 @@ class PluginStore:
                                 item["_meta"]["overridden"] = True
                             merged[item["id"]] = item
 
+            from .extension_tx import compute_payload_sha256
             for pid, ov in plugin_overrides.items():
                 if pid in merged and isinstance(ov, dict):
-                    if isinstance(ov.get("trustLevel"), str) and ov["trustLevel"] in TRUST_LEVELS:
-                        if ov["trustLevel"] == "blocked" or merged[pid]["_meta"].get("source") == "builtin":
-                            merged[pid]["trustLevel"] = ov["trustLevel"]
+                    ov_trust = ov.get("trustLevel")
+                    if isinstance(ov_trust, str) and ov_trust in TRUST_LEVELS:
+                        if ov_trust == "blocked" or ov_trust == "unverified_local" or merged[pid]["_meta"].get("source") == "builtin":
+                            merged[pid]["trustLevel"] = ov_trust
+                    v_trust = ov.get("verifiedTrustLevel")
+                    v_sha = str(ov.get("verifiedSha256") or "").strip().lower()
+                    if (
+                        isinstance(v_trust, str)
+                        and v_trust in ("verified_official", "verified_third_party")
+                        and len(v_sha) == 64
+                        and merged[pid].get("trustLevel") != "blocked"
+                    ):
+                        actual_sha = compute_payload_sha256(merged[pid], merged[pid].get("script") or "")
+                        if actual_sha == v_sha:
+                            merged[pid]["trustLevel"] = v_trust
                     if isinstance(ov.get("authorized"), bool):
                         merged[pid]["authorized"] = ov["authorized"]
                     if isinstance(ov.get("enabled"), bool):
@@ -374,6 +387,10 @@ class PluginStore:
                 tl = str(trust_level).strip().lower()
                 if tl not in TRUST_LEVELS:
                     raise ValueError(f"[INVALID_INPUT] 无效的信任等级: {trust_level}")
+                if tl in ("trusted_builtin", "verified_official", "verified_third_party"):
+                    raise ValueError(
+                        f"[ACCESS_DENIED] 禁止通过普通接口直接提权至 {tl}，已验证信任等级仅能通过签名校验安装授予"
+                    )
                 if tl == "blocked":
                     ov["trustLevel"] = "blocked"
                     ov["enabled"] = False
