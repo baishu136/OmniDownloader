@@ -19,10 +19,13 @@ sealed interface ParsedContent<out V, out I> {
 class MediaAnalysisRouter<V, I>(
     private val video: suspend (String) -> V,
     private val images: suspend (String) -> I,
+    private val supportsCustomImages: (String) -> Boolean = { false },
 ) {
+    private fun canResolveImages(url: String): Boolean = supportsImages(url) || supportsCustomImages(url)
+
     suspend fun analyze(url: String, origin: MediaPage, onHint: (MediaPage) -> Unit = {}): ParsedContent<V, I> {
         val hint = knownPage(url)
-        val first = hint ?: if (origin == MediaPage.IMAGES && !supportsImages(url)) MediaPage.VIDEO else origin
+        val first = hint ?: if (origin == MediaPage.IMAGES && !canResolveImages(url)) MediaPage.VIDEO else origin
         if (hint != null && hint != origin) onHint(hint)
         return try {
             resolve(first, url)
@@ -32,12 +35,12 @@ class MediaAnalysisRouter<V, I>(
             // On shared video/photo paths one extractor may not find the
             // target in its own state schema. The alternative must independently
             // verify the same target; no mismatched response data is reused.
-            val uncertainIdentity = hint == null && supportsImages(url) && code == MediaErrorCode.MEDIA_ID_MISMATCH
+            val uncertainIdentity = hint == null && canResolveImages(url) && code == MediaErrorCode.MEDIA_ID_MISMATCH
             if (error is CancellationException || (code !in setOf(MediaErrorCode.NO_MEDIA, MediaErrorCode.MEDIA_UNCONFIRMED) && !uncertainIdentity)) throw error
             // B 站个人空间在图文解析失败（如暂无图片动态）时不得回退到视频解析报“未识别 BV/av”
             if (first == MediaPage.IMAGES && BilibiliProfileInput.userId(url) != null) throw error
             val other = if (first == MediaPage.VIDEO) MediaPage.IMAGES else MediaPage.VIDEO
-            if (other == MediaPage.IMAGES && !supportsImages(url)) throw error
+            if (other == MediaPage.IMAGES && !canResolveImages(url)) throw error
             try {
                 resolve(other, url)
             } catch (second: Exception) {

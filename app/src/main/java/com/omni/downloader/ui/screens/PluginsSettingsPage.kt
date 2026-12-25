@@ -76,7 +76,8 @@ internal fun PluginsSettingsPage(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val core = remember(context) { OmniCoreService.getInstance(context) }
+    // 绝不在 Composition 主线程同步初始化 OmniCoreService，首次进入按需在 Dispatchers.IO 加载
+    var core by remember { mutableStateOf(OmniCoreService.getInstanceIfInitialized()) }
 
     var refreshTick by remember { mutableIntStateOf(0) }
     var plugins by remember { mutableStateOf<List<StoredOmniPlugin>>(emptyList()) }
@@ -84,6 +85,7 @@ internal fun PluginsSettingsPage(
     var specs by remember { mutableStateOf<List<CoreSpecSummary>>(emptyList()) }
     var platformCount by remember { mutableIntStateOf(0) }
     var jsReady by remember { mutableStateOf(false) }
+    var schedulerTierLabel by remember { mutableStateOf("均衡") }
 
     var editorTitle by remember { mutableStateOf<String?>(null) }
     var editorText by remember { mutableStateOf("") }
@@ -95,17 +97,49 @@ internal fun PluginsSettingsPage(
     var testCapability by remember { mutableStateOf("extractVideo") }
     var testResult by remember { mutableStateOf<OmniPluginTestResult?>(null) }
     var testingBusy by remember { mutableStateOf(false) }
+    var activeTestCancel by remember { mutableStateOf<com.omni.downloader.core.network.PluginCancelToken?>(null) }
 
-    fun reloadSnapshot() {
-        plugins = core.store.listPlugins()
-        resolvers = core.store.listBuiltinResolvers()
-        specs = core.specs.listEditableSpecs()
-        platformCount = core.specs.platformOrder().size
-        jsReady = core.runtime.isJsRuntimeAvailable()
+    DisposableEffect(Unit) {
+        onDispose {
+            activeTestCancel?.cancel("已离开插件管理页")
+            activeTestCancel = null
+            val appCtx = context.applicationContext
+            OmniCoreService.getInstanceIfInitialized()?.onPluginEditorClosed(
+                context = appCtx,
+                ioDispatcher = { work ->
+                    kotlinx.coroutines.CoroutineScope(Dispatchers.IO).launch { work() }
+                },
+            )
+        }
+    }
+
+    suspend fun ensureCoreIo(): OmniCoreService =
+        core ?: withContext(Dispatchers.IO) { OmniCoreService.getInstance(context) }.also { core = it }
+
+    suspend fun reloadSnapshotIo() {
+        val svc = ensureCoreIo()
+        val snap = withContext(Dispatchers.IO) {
+            svc.lifecycle.applyBudget(svc, context)
+            Triple(
+                svc.store.listPlugins(),
+                svc.store.listBuiltinResolvers(),
+                svc.specs.listEditableSpecs(),
+            ) to Triple(
+                svc.specs.platformOrder().size,
+                svc.runtime.isJsRuntimeAvailable(),
+                svc.scheduler.snapshot().profileTier.displayLabel,
+            )
+        }
+        plugins = snap.first.first
+        resolvers = snap.first.second
+        specs = snap.first.third
+        platformCount = snap.second.first
+        jsReady = snap.second.second
+        schedulerTierLabel = snap.second.third
     }
 
     LaunchedEffect(refreshTick) {
-        withContext(Dispatchers.IO) { reloadSnapshot() }
+        reloadSnapshotIo()
     }
 
     val importPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
@@ -113,9 +147,10 @@ internal fun PluginsSettingsPage(
             scope.launch {
                 val res = withContext(Dispatchers.IO) {
                     runCatching {
+                        val svc = ensureCoreIo()
                         val raw = context.contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
                             ?: error("无法读取所选文件")
-                        core.store.importPlugin(raw)
+                        svc.store.importPlugin(raw).also { svc.runtime.httpBroker.clearResponseCache() }
                     }
                 }
                 res.onSuccess {
@@ -144,16 +179,16 @@ internal fun PluginsSettingsPage(
             OmniCard {
                 Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Column(modifier = Modifier.weight(1f)) {
-                        Text("OmniUnifiedCore v1", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                        Text("OmniUnifiedCore v2", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                         Spacer(Modifier.height(2.dp))
                         Text(
-                            "共享平台表 $platformCount 站 · QuickJS ${if (jsReady) "就绪" else "待初始化"} · 已启用 ${plugins.count { it.manifest.enabled }}/${plugins.size}",
+                            "共享平台表 $platformCount 站 · QuickJS ${if (jsReady) "就绪" else "待初始化"} · 调度档位 $schedulerTierLabel · 已启用 ${plugins.count { it.manifest.enabled }}/${plugins.size}",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
                     OmniStatusPill(
-                        text = if (jsReady) "三层兼容" else "声明式",
+                        text = if (jsReady) "$schedulerTierLabel · 三层兼容" else "$schedulerTierLabel · 声明式",
                         color = MaterialTheme.colorScheme.primary,
                     )
                 }
@@ -181,9 +216,14 @@ internal fun PluginsSettingsPage(
                         Text("导入文件", maxLines = 1)
                     }
                     IconButton(onClick = {
-                        core.reload()
-                        refreshTick++
-                        Toast.makeText(context, "已热重载核心规范与全部插件", Toast.LENGTH_SHORT).show()
+                        scope.launch {
+                            val res = withContext(Dispatchers.IO) {
+                                runCatching { ensureCoreIo().reload() }
+                            }
+                            refreshTick++
+                            val tip = res.exceptionOrNull()?.message ?: "已热重载核心规范与全部插件"
+                            Toast.makeText(context, tip, Toast.LENGTH_SHORT).show()
+                        }
                     }) {
                         Icon(Icons.Outlined.Refresh, contentDescription = "热重载")
                     }
@@ -220,24 +260,45 @@ internal fun PluginsSettingsPage(
                     Switch(
                         checked = m.enabled,
                         onCheckedChange = { on ->
-                            core.store.setEnabled(m.id, on)
-                            refreshTick++
+                            scope.launch {
+                                val res = withContext(Dispatchers.IO) {
+                                    runCatching {
+                                        val svc = ensureCoreIo()
+                                        svc.store.setEnabled(m.id, on)
+                                        svc.runtime.httpBroker.clearResponseCache()
+                                    }
+                                }
+                                refreshTick++
+                                res.onFailure { err ->
+                                    Toast.makeText(context, err.message ?: "更新插件状态失败", Toast.LENGTH_LONG).show()
+                                }
+                            }
                         },
                     )
                 }
                 Spacer(Modifier.height(8.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     OutlinedButton(onClick = {
-                        editingSpecId = null
-                        editorTitle = "编辑插件 · ${m.id}"
-                        editorText = core.store.exportPluginJson(m.id)
-                        editorError = null
+                        scope.launch {
+                            val res = withContext(Dispatchers.IO) { runCatching { ensureCoreIo().store.exportPluginJson(m.id) } }
+                            res.onSuccess { exported ->
+                                editingSpecId = null
+                                editorTitle = "编辑插件 · ${m.id}"
+                                editorText = exported
+                                editorError = null
+                            }.onFailure { err ->
+                                Toast.makeText(context, err.message ?: "读取插件配置失败", Toast.LENGTH_SHORT).show()
+                            }
+                        }
                     }) {
                         Icon(Icons.Outlined.Code, contentDescription = null, modifier = Modifier.size(15.dp))
                         Spacer(Modifier.width(4.dp))
                         Text("编辑")
                     }
                     OutlinedButton(onClick = {
+                        activeTestCancel?.cancel("切换测试插件")
+                        activeTestCancel = null
+                        testingBusy = false
                         testingPlugin = stored
                         testResult = null
                     }) {
@@ -246,17 +307,32 @@ internal fun PluginsSettingsPage(
                         Text("测试")
                     }
                     IconButton(onClick = {
-                        val exported = core.store.exportPluginJson(m.id)
-                        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                        cm.setPrimaryClip(ClipData.newPlainText("omniplugin", exported))
-                        Toast.makeText(context, "已复制可移植 JSON（可导入 Windows / iOS）", Toast.LENGTH_SHORT).show()
+                        scope.launch {
+                            val res = withContext(Dispatchers.IO) { runCatching { ensureCoreIo().store.exportPluginJson(m.id) } }
+                            res.onSuccess { exported ->
+                                val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                                cm.setPrimaryClip(ClipData.newPlainText("omniplugin", exported))
+                                Toast.makeText(context, "已复制可移植 JSON（可导入 Windows / iOS）", Toast.LENGTH_SHORT).show()
+                            }.onFailure { err ->
+                                Toast.makeText(context, err.message ?: "导出失败", Toast.LENGTH_SHORT).show()
+                            }
+                        }
                     }) {
                         Icon(Icons.Outlined.ContentCopy, contentDescription = "复制 JSON")
                     }
                     IconButton(onClick = {
-                        core.store.deleteOrReset(m.id)
-                        refreshTick++
-                        Toast.makeText(context, if (stored.builtin) "已重置内置插件" else "已删除插件", Toast.LENGTH_SHORT).show()
+                        scope.launch {
+                            val res = withContext(Dispatchers.IO) {
+                                runCatching {
+                                    val svc = ensureCoreIo()
+                                    svc.store.deleteOrReset(m.id)
+                                    svc.runtime.httpBroker.clearResponseCache()
+                                }
+                            }
+                            refreshTick++
+                            val msg = res.exceptionOrNull()?.message ?: if (stored.builtin) "已重置内置插件" else "已删除插件"
+                            Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                        }
                     }) {
                         Icon(Icons.Outlined.DeleteOutline, contentDescription = if (stored.builtin) "重置" else "删除")
                     }
@@ -283,10 +359,17 @@ internal fun PluginsSettingsPage(
                     }
                     Spacer(Modifier.width(8.dp))
                     OutlinedButton(onClick = {
-                        editingSpecId = spec.id
-                        editorTitle = "编辑核心规范 · ${spec.file}"
-                        editorText = core.specs.getSpecText(spec.id)
-                        editorError = null
+                        scope.launch {
+                            val res = withContext(Dispatchers.IO) { runCatching { ensureCoreIo().specs.getSpecText(spec.id) } }
+                            res.onSuccess { txt ->
+                                editingSpecId = spec.id
+                                editorTitle = "编辑核心规范 · ${spec.file}"
+                                editorText = txt
+                                editorError = null
+                            }.onFailure { err ->
+                                Toast.makeText(context, err.message ?: "读取规范失败", Toast.LENGTH_SHORT).show()
+                            }
+                        }
                     }) {
                         Icon(Icons.Outlined.Tune, contentDescription = null, modifier = Modifier.size(15.dp))
                         Spacer(Modifier.width(4.dp))
@@ -315,8 +398,13 @@ internal fun PluginsSettingsPage(
                     Switch(
                         checked = res.enabled,
                         onCheckedChange = { on ->
-                            core.store.setEnabled(res.id, on)
-                            refreshTick++
+                            scope.launch {
+                                val r = withContext(Dispatchers.IO) { runCatching { ensureCoreIo().store.setEnabled(res.id, on) } }
+                                refreshTick++
+                                r.onFailure { err ->
+                                    Toast.makeText(context, err.message ?: "更新解析器状态失败", Toast.LENGTH_SHORT).show()
+                                }
+                            }
                         },
                     )
                 }
@@ -327,7 +415,11 @@ internal fun PluginsSettingsPage(
     // 在线编辑 JSON（插件或核心规范）对话框
     if (editorTitle != null) {
         AlertDialog(
-            onDismissRequest = { editorTitle = null },
+            onDismissRequest = {
+                editorTitle = null
+                editorText = ""
+                editorError = null
+            },
             title = { Text(editorTitle.orEmpty(), style = MaterialTheme.typography.titleMedium) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -345,15 +437,26 @@ internal fun PluginsSettingsPage(
             confirmButton = {
                 TextButton(onClick = {
                     val specId = editingSpecId
-                    runCatching {
-                        if (specId != null) core.specs.saveOverride(specId, editorText)
-                        else core.store.upsertPlugin(editorText)
-                    }.onSuccess {
-                        editorTitle = null
-                        refreshTick++
-                        Toast.makeText(context, "校验通过并已热生效", Toast.LENGTH_SHORT).show()
-                    }.onFailure { err ->
-                        editorError = err.message ?: "校验失败"
+                    val currentText = editorText
+                    scope.launch {
+                        val res = withContext(Dispatchers.IO) {
+                            runCatching {
+                                val svc = ensureCoreIo()
+                                if (specId != null) svc.specs.saveOverride(specId, currentText)
+                                else {
+                                    svc.store.upsertPlugin(currentText)
+                                    svc.runtime.httpBroker.clearResponseCache()
+                                }
+                            }
+                        }
+                        res.onSuccess {
+                            editorTitle = null
+                            editorText = ""
+                            refreshTick++
+                            Toast.makeText(context, "校验通过并已热生效", Toast.LENGTH_SHORT).show()
+                        }.onFailure { err ->
+                            editorError = err.message ?: "校验失败"
+                        }
                     }
                 }) { Text("校验并保存") }
             },
@@ -362,14 +465,30 @@ internal fun PluginsSettingsPage(
                     if (editingSpecId != null) {
                         TextButton(onClick = {
                             val specId = editingSpecId ?: return@TextButton
-                            core.specs.resetOverride(specId)
-                            editorText = core.specs.getSpecText(specId)
-                            editorError = null
-                            refreshTick++
-                            Toast.makeText(context, "已恢复默认规范", Toast.LENGTH_SHORT).show()
+                            scope.launch {
+                                val res = withContext(Dispatchers.IO) {
+                                    runCatching {
+                                        val svc = ensureCoreIo()
+                                        svc.specs.resetOverride(specId)
+                                        svc.specs.getSpecText(specId)
+                                    }
+                                }
+                                res.onSuccess { resetText ->
+                                    editorText = resetText
+                                    editorError = null
+                                    refreshTick++
+                                    Toast.makeText(context, "已恢复默认规范", Toast.LENGTH_SHORT).show()
+                                }.onFailure { err ->
+                                    editorError = err.message ?: "重置失败"
+                                }
+                            }
                         }) { Text("恢复默认") }
                     }
-                    TextButton(onClick = { editorTitle = null }) { Text("关闭") }
+                    TextButton(onClick = {
+                        editorTitle = null
+                        editorText = ""
+                        editorError = null
+                    }) { Text("关闭") }
                 }
             },
         )
@@ -378,7 +497,13 @@ internal fun PluginsSettingsPage(
     // 插件 URL 沙盒干跑测试对话框
     testingPlugin?.let { target ->
         AlertDialog(
-            onDismissRequest = { testingPlugin = null },
+            onDismissRequest = {
+                activeTestCancel?.cancel("用户关闭测试弹窗")
+                activeTestCancel = null
+                testingBusy = false
+                testingPlugin = null
+                testResult = null
+            },
             title = { Text("测试插件 · ${target.manifest.name}", style = MaterialTheme.typography.titleMedium) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -417,18 +542,33 @@ internal fun PluginsSettingsPage(
                 TextButton(
                     enabled = !testingBusy && testUrl.isNotBlank(),
                     onClick = {
+                        activeTestCancel?.cancel("重启测试")
+                        val tok = com.omni.downloader.core.network.PluginCancelToken()
+                        val targetId = target.manifest.id
+                        activeTestCancel = tok
                         testingBusy = true
                         scope.launch {
-                            testResult = withContext(Dispatchers.IO) {
-                                core.testPlugin(context, target.manifest.id, testUrl.trim(), testCapability, proxyUrl)
+                            val result = withContext(Dispatchers.IO) {
+                                val svc = ensureCoreIo()
+                                svc.testPlugin(context, targetId, testUrl.trim(), testCapability, proxyUrl, cancelToken = tok)
                             }
-                            testingBusy = false
+                            if (activeTestCancel === tok && testingPlugin?.manifest?.id == targetId) {
+                                testResult = result
+                                activeTestCancel = null
+                                testingBusy = false
+                            }
                         }
                     },
                 ) { Text("执行测试") }
             },
             dismissButton = {
-                TextButton(onClick = { testingPlugin = null }) { Text("关闭") }
+                TextButton(onClick = {
+                    activeTestCancel?.cancel("用户关闭测试弹窗")
+                    activeTestCancel = null
+                    testingBusy = false
+                    testingPlugin = null
+                    testResult = null
+                }) { Text("关闭") }
             },
         )
     }

@@ -322,11 +322,28 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                             }
                             com.omni.downloader.engine.XProfileImages.manifest(collection)
                         } else {
-                            val pluginPost = runCatching {
+                            val cancelTok = com.omni.downloader.core.network.PluginCancelToken()
+                            val jobHandle = currentCoroutineContext()[kotlinx.coroutines.Job]?.invokeOnCompletion {
+                                cancelTok.cancel("图文解析已取消")
+                            }
+                            val pluginPost = try {
                                 com.omni.downloader.core.OmniCoreService.getInstance(getApplication())
-                                    .tryPluginImages(getApplication(), imageUrl, site, proxy)
-                            }.getOrNull()
+                                    .tryPluginImages(getApplication(), imageUrl, site, proxy, cancelToken = cancelTok)
+                            } catch (ce: CancellationException) {
+                                throw ce
+                            } catch (pce: com.omni.downloader.core.network.PluginCancelledException) {
+                                throw CancellationException(pce.message)
+                            } catch (_: Exception) {
+                                null
+                            } finally {
+                                jobHandle?.dispose()
+                            }
                             if (pluginPost != null) {
+                                currentCoroutineContext().ensureActive()
+                                com.omni.downloader.engine.ImagePostSnapshots.put(
+                                    getApplication(),
+                                    com.omni.downloader.engine.XProfileImages.manifest(pluginPost),
+                                )
                                 return@images pluginPost
                             }
                             com.omni.downloader.engine.SharedPython.run(getApplication(), "images", imageUrl, site, proxy, taskId = processId)
@@ -337,7 +354,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         currentCoroutineContext().ensureActive()
                         if (post.route !in setOf("x_profile","pixiv_artist","bilibili_profile")) com.omni.downloader.engine.ImagePostSnapshots.put(getApplication(), json)
                         post
-                    }
+                    },
+                    supportsCustomImages = { link ->
+                        runCatching {
+                            val linkSite = UrlSniffer.identifySite(link)
+                            com.omni.downloader.core.OmniCoreService.getInstance(getApplication())
+                                .hasMatchingPlugin(link, linkSite, "extractImages")
+                        }.getOrDefault(false)
+                    },
                 )
                 val content = router.analyze(resolvedUrl, origin, ::showDestination)
                 currentCoroutineContext().ensureActive()
@@ -956,6 +980,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             schemaVersion = 3,
             qualitySelection = qualityFor(type, format, audioFormat),
             selectedVideoFormatId = exactFormatId(format),
+            sourceRef = format?.sourceRef.orEmpty(),
+            providerId = currentMeta.providerId,
             selectedVideoIsMuxed = format?.let { !it.isVideoOnly && !it.isAudioOnly } ?: false,
             mediaId = currentMeta.mediaId,
             expectedDurationMs = format?.sourceDurationMs?.takeIf { it > 0 } ?: currentMeta.expectedDurationMs,
@@ -1171,6 +1197,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 schemaVersion = 3,
                 qualitySelection = policy,
                 selectedVideoFormatId = if (sub.siteName == "哔哩哔哩") "" else exactFormatId(subFormat),
+                sourceRef = subFormat?.sourceRef.orEmpty(),
+                providerId = sub.providerId.ifBlank { meta.providerId },
                 mediaId = sub.mediaId, expectedDurationMs = subFormat?.sourceDurationMs?.takeIf { it > 0 } ?: sub.expectedDurationMs,
                 selectedWidth = if (sub.siteName == "哔哩哔哩") 0 else subFormat?.width ?: 0,
                 selectedHeight = if (sub.siteName == "哔哩哔哩") 0 else subFormat?.height ?: 0,

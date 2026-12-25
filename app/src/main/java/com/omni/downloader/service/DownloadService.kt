@@ -81,6 +81,15 @@ class DownloadService : Service() {
         createNotificationChannel()
     }
 
+    private fun syncActiveDownloadsToCore() {
+        val count = (if (isProcessing) 1 else 0) + taskQueue.size
+        val core = com.omni.downloader.core.OmniCoreService.getInstanceIfInitialized() ?: return
+        val appCtx = applicationContext
+        serviceScope.launch {
+            runCatching { core.lifecycle.setActiveDownloads(count, core, appCtx) }
+        }
+    }
+
     @Synchronized
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         lastCommandId = startId
@@ -103,6 +112,7 @@ class DownloadService : Service() {
                     startForeground(NOTIFICATION_ID, buildProgressNotification(task, 0f, uiStrings.notifQueued))
                     if (currentRunningTaskId == taskId || taskQueue.any { it.id == taskId }) return START_NOT_STICKY
                     taskQueue.offer(task)
+                    syncActiveDownloadsToCore()
                     processNextTask()
                 } else settleIdle()
             }
@@ -115,6 +125,7 @@ class DownloadService : Service() {
                     currentRunningTaskId = null
                 }
                 repository.updateTaskProgress(taskId, 0f, "", "", TaskStatus.CANCELLED)
+                syncActiveDownloadsToCore()
                 settleIdle()
             }
             ACTION_CANCEL_ALL -> {
@@ -124,6 +135,7 @@ class DownloadService : Service() {
                     currentRunningTaskId = null
                 }
                 taskQueue.clear()
+                syncActiveDownloadsToCore()
                 // 保留工作协程的占用状态，等待取消退出后再启动新任务。
                 settleIdle()
             }
@@ -142,6 +154,7 @@ class DownloadService : Service() {
         acquireWakeLock()
         isProcessing = true
         currentRunningTaskId = next.id
+        syncActiveDownloadsToCore()
         val generation = ++taskGeneration
         startForeground(NOTIFICATION_ID, buildProgressNotification(next, 0f, uiStrings.notifPreparing))
 
@@ -218,6 +231,7 @@ class DownloadService : Service() {
                     isProcessing = false
                     currentRunningTaskId = null
                     runningJob = null
+                    syncActiveDownloadsToCore()
                     serviceScope.launch { synchronized(this@DownloadService) { processNextTask() } }
                 }
             }
@@ -304,6 +318,7 @@ class DownloadService : Service() {
         currentRunningTaskId = null
         taskGeneration++
         interrupted?.let(DownloadEngine::cancelTask)
+        com.omni.downloader.core.OmniCoreService.getInstanceIfInitialized()?.lifecycle?.setActiveDownloads(0, null)
         serviceScope.cancel()
         releaseWakeLock()
     }

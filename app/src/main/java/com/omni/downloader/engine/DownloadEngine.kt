@@ -46,6 +46,7 @@ object DownloadEngine {
     private val initMutex = Mutex()
     private val updateMutex = Mutex()
     private val activeHttpCalls = ConcurrentHashMap<String, Call>()
+    private val activePluginCancels = ConcurrentHashMap<String, com.omni.downloader.core.network.PluginCancelToken>()
     private val activeRangeJobs = ConcurrentHashMap<String, kotlinx.coroutines.Job>()
     private val cancelledTaskIds = ConcurrentHashMap.newKeySet<String>()
     @Volatile
@@ -199,13 +200,27 @@ object DownloadEngine {
         var cleanUrl = UrlSniffer.sanitizeAndResolveUrl(rawUrl)
         var site = UrlSniffer.identifySite(cleanUrl)
 
-        // 0. 统一核心插件钩子（beforeAnalyze + 声明式/QuickJS 跨端插件；异常严格隔离不破坏内置解析）
+        // 0. 统一核心插件钩子（beforeAnalyze + 声明式/QuickJS 跨端插件；透传取消令牌，异常严格隔离不破坏内置解析）
         val omniCore = runCatching { com.omni.downloader.core.OmniCoreService.getInstance(context) }.getOrNull()
         if (omniCore != null) {
-            cleanUrl = omniCore.applyBeforeAnalyze(context, cleanUrl, site, proxyUrl)
-            site = UrlSniffer.identifySite(cleanUrl)
-            omniCore.tryPluginVideo(context, cleanUrl, site, proxyUrl)?.let { pluginMeta ->
-                return@withContext Result.success(pluginMeta)
+            val pluginCancel = com.omni.downloader.core.network.PluginCancelToken()
+            activePluginCancels[processId] = pluginCancel
+            val jobHandle = kotlinx.coroutines.currentCoroutineContext()[kotlinx.coroutines.Job]?.invokeOnCompletion {
+                pluginCancel.cancel("元数据解析已取消")
+            }
+            try {
+                cleanUrl = omniCore.applyBeforeAnalyze(context, cleanUrl, site, proxyUrl, cancelToken = pluginCancel)
+                site = UrlSniffer.identifySite(cleanUrl)
+                omniCore.tryPluginVideo(context, cleanUrl, site, proxyUrl, cancelToken = pluginCancel)?.let { pluginMeta ->
+                    return@withContext Result.success(pluginMeta)
+                }
+            } catch (ce: kotlinx.coroutines.CancellationException) {
+                throw ce
+            } catch (pce: com.omni.downloader.core.network.PluginCancelledException) {
+                throw kotlinx.coroutines.CancellationException(pce.message)
+            } finally {
+                jobHandle?.dispose()
+                activePluginCancels.remove(processId, pluginCancel)
             }
         }
         if (UrlSniffer.isGifUrl(cleanUrl)) {
@@ -596,6 +611,21 @@ object DownloadEngine {
             )
         }
 
+        // 0.25 统一插件托管媒体来源（SourceRefStore）专属安全下载通道：
+        // - 严禁按 task.url 注入原平台 Cookie（仅在插件拥有 session.request 且跳域匹配时按跳注入）；
+        // - 建连前 DNS SSRF 防护 + 禁用自动重定向 + 手工逐跳（≤5 跳）校验；
+        // - 显式透传取消信号，绝不吞 CancellationException；分离轨不触发临时相册扫描或二次转码。
+        if (task.sourceRef.isNotBlank() || task.providerId.startsWith("plugin:")) {
+            return@withContext executePluginSourceDownload(
+                context = context,
+                task = task,
+                proxyUrl = proxyUrl,
+                stagingDir = stagingDir,
+                publicDir = publicDir,
+                onProgressUpdate = onProgressUpdate,
+            )
+        }
+
         // 国内平台先复用任务中的完整媒体源，所有导出类型走同一下载/后处理链。
         if (DomesticDirectExtractor.isSupported(site)) {
             val result = DomesticDirectExtractor.download(
@@ -938,11 +968,13 @@ object DownloadEngine {
     }
 
     fun cancelMetadata(requestId: String) {
+        activePluginCancels.remove(requestId)?.cancel("用户取消解析")
         SharedPython.cancel(requestId)
         runCatching { YoutubeDL.getInstance().destroyProcessById(requestId) }
     }
 
     fun cancelTask(taskId: String) {
+        activePluginCancels.remove(taskId)?.cancel("用户取消下载")
         activeRangeJobs.remove(taskId)?.cancel()
         SharedPython.cancel(taskId)
         cancelledTaskIds.add(taskId)
@@ -953,6 +985,364 @@ object DownloadEngine {
         try {
             YoutubeDL.getInstance().destroyProcessById(taskId)
         } catch (ignored: Exception) {
+        }
+    }
+
+    /**
+     * 插件 SourceRef 专属安全流下载器（纯 JVM 可直接测试）：
+     * - 禁用自动重定向 + 建连前 PUBLIC_ONLY_DNS 防御内网探测与 DNS Rebinding；
+     * - 手工逐跳（≤5 跳）校验公网 URL，严禁按 task.url 注入原平台 Cookie（仅在显式提供受控 cookieResolver 时按跳解析）；
+     * - 拦截插件返回的 HLS/M3U8 指向私网地址，并支持 PluginCancelToken 即时中止。
+     */
+    internal fun downloadPluginRawStream(
+        url: String,
+        destFile: File,
+        httpBroker: com.omni.downloader.core.network.PluginHttpBroker,
+        headers: Map<String, String> = emptyMap(),
+        cookieResolver: ((String) -> String)? = null,
+        proxyUrl: String = "",
+        taskId: String = "",
+        cancelToken: com.omni.downloader.core.network.PluginCancelToken? = null,
+        allowPrivate: Boolean = false,
+        onProgress: (downloaded: Long, total: Long) -> Unit = { _, _ -> },
+    ): File {
+        val maxHops = com.omni.downloader.core.network.PluginHttpBroker.MAX_REDIRECT_HOPS
+        val forbiddenHeaders = setOf("cookie", "cookie2", "authorization", "proxy-authorization", "host")
+        val cleanHeaders = LinkedHashMap<String, String>()
+        headers.forEach { (k, v) ->
+            val key = k.trim()
+            if (key.isNotEmpty() && key.lowercase(Locale.ROOT) !in forbiddenHeaders) {
+                cleanHeaders[key] = v
+            }
+        }
+
+        val clientBuilder = httpBroker.newDerivedClientBuilder()
+            .followRedirects(false)
+            .followSslRedirects(false)
+            .cookieJar(okhttp3.CookieJar.NO_COOKIES)
+            .connectTimeout(20, TimeUnit.SECONDS)
+            .readTimeout(60, TimeUnit.SECONDS)
+            .writeTimeout(60, TimeUnit.SECONDS)
+        val parsedProxy = proxyUrl.takeIf { it.isNotBlank() }?.let {
+            runCatching { ProxyConfiguration.parse(it) }.getOrNull()
+        }
+        val useDirectProxy = parsedProxy != null && !parsedProxy.scheme.equals("https", ignoreCase = true)
+        val useGlobalProxy = !useDirectProxy && NetworkProxy.configuredUrl.isNotBlank()
+        if (!allowPrivate && !useDirectProxy && !useGlobalProxy) {
+            clientBuilder.dns(com.omni.downloader.core.network.PluginHttpBroker.PUBLIC_ONLY_DNS)
+        }
+        if (useDirectProxy) {
+            clientBuilder.proxy(parsedProxy!!.toProxy())
+        } else if (useGlobalProxy) {
+            clientBuilder.proxySelector(NetworkProxy)
+        }
+        val client = clientBuilder.build()
+
+        var currentUrl = url.trim()
+        val partial = File(destFile.parentFile, "${destFile.name}.part")
+        SafeFiles.ensureDir(destFile.parentFile)
+
+        try {
+            for (hop in 0..maxHops) {
+                cancelToken?.throwIfCancelled()
+                if (taskId.isNotBlank() && cancelledTaskIds.contains(taskId)) {
+                    throw kotlinx.coroutines.CancellationException("下载已取消")
+                }
+                currentUrl = httpBroker.assertPublicHttpUrl(currentUrl, allowPrivate)
+                if (UrlSniffer.isM3u8Url(currentUrl)) {
+                    // 已前置校验公网 URL（私网直接抛 ACCESS_DENIED）；公网 .m3u8 不额外发起无界请求，直接按不支持格式拒绝
+                    throw IllegalStateException("[UNSUPPORTED_FORMAT] 插件直链通道暂不支持直接代理外部 HLS/M3U8 切片流")
+                }
+
+                val reqBuilder = Request.Builder()
+                    .url(currentUrl)
+                    .header("User-Agent", "Mozilla/5.0 (Linux; Android 14; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36")
+                cleanHeaders.forEach { (k, v) -> reqBuilder.header(k, v) }
+                if (cookieResolver != null) {
+                    val scopedCookie = cookieResolver(currentUrl).trim()
+                    if (scopedCookie.isNotEmpty()) {
+                        reqBuilder.header("Cookie", scopedCookie)
+                    }
+                }
+
+                val call = client.newCall(reqBuilder.build())
+                if (taskId.isNotBlank()) activeHttpCalls[taskId] = call
+                val unregister = cancelToken?.register { call.cancel() } ?: {}
+                try {
+                    call.execute().use { resp ->
+                        val code = resp.code
+                        val location = resp.header("Location").orEmpty().trim()
+                        if (code in setOf(301, 302, 303, 307, 308) && location.isNotEmpty()) {
+                            if (hop >= maxHops) {
+                                throw IOException("[NETWORK_ERROR] 插件媒体直链重定向超过 $maxHops 跳上限")
+                            }
+                            currentUrl = java.net.URI(currentUrl).resolve(location).toString()
+                            return@use null
+                        }
+                        if (code >= 400) {
+                            throw MediaHttpException(code, "插件媒体直链返回 HTTP $code")
+                        }
+                        val contentType = resp.header("Content-Type").orEmpty().lowercase(Locale.ROOT)
+                        if (contentType.contains("mpegurl")) {
+                            throw IllegalStateException("[UNSUPPORTED_FORMAT] 插件直链通道暂不支持外部 M3U8 播放列表")
+                        }
+                        val body = resp.body ?: throw IOException("[NO_MEDIA] 插件媒体响应体为空")
+                        val total = body.contentLength()
+                        var downloaded = 0L
+                        var checkedMagic = false
+                        body.byteStream().use { input ->
+                            SafeFiles.openOutputStream(partial, append = false).use { out ->
+                                val buf = ByteArray(64 * 1024)
+                                var n: Int
+                                while (input.read(buf).also { n = it } != -1) {
+                                    cancelToken?.throwIfCancelled()
+                                    if (taskId.isNotBlank() && cancelledTaskIds.contains(taskId)) {
+                                        throw kotlinx.coroutines.CancellationException("下载已取消")
+                                    }
+                                    if (!checkedMagic && n > 0) {
+                                        checkedMagic = true
+                                        val head = String(buf, 0, minOf(n, 32), Charsets.ISO_8859_1).trimStart()
+                                        if (head.startsWith("#EXTM3U", ignoreCase = true)) {
+                                            throw IllegalStateException("[UNSUPPORTED_FORMAT] 插件直链返回了 M3U8 播放列表而非媒体文件")
+                                        }
+                                    }
+                                    out.write(buf, 0, n)
+                                    downloaded += n
+                                    onProgress(downloaded, total)
+                                }
+                                out.flush()
+                            }
+                        }
+                        if (downloaded <= 0L) {
+                            throw IOException("[NO_MEDIA] 下载到的插件媒体为空")
+                        }
+                        if (destFile.exists()) destFile.delete()
+                        if (!partial.renameTo(destFile)) {
+                            SafeFiles.safeCopy(partial, destFile, overwrite = true)
+                            partial.delete()
+                        }
+                        return destFile
+                    }
+                } finally {
+                    unregister()
+                    if (taskId.isNotBlank()) activeHttpCalls.remove(taskId, call)
+                }
+            }
+            throw IOException("[NETWORK_ERROR] 插件媒体直链重定向超过 $maxHops 跳上限")
+        } catch (err: Throwable) {
+            partial.delete()
+            if (cancelToken?.isCancelled == true && err !is kotlinx.coroutines.CancellationException) {
+                throw kotlinx.coroutines.CancellationException(cancelToken.reason)
+            }
+            throw err
+        }
+    }
+
+    private fun uniquePluginOutputFile(publicDir: File, title: String, ext: String): File {
+        SafeFiles.ensureDir(publicDir)
+        val base = SafeFiles.sanitizeFileName(title, "video")
+        val cleanExt = ext.trimStart('.').ifBlank { "mp4" }
+        var candidate = File(publicDir, "$base.$cleanExt")
+        var idx = 1
+        while (candidate.exists()) {
+            candidate = File(publicDir, "${base}_$idx.$cleanExt")
+            idx++
+        }
+        return candidate
+    }
+
+    private suspend fun executePluginSourceDownload(
+        context: Context,
+        task: DownloadTask,
+        proxyUrl: String,
+        stagingDir: File,
+        publicDir: File,
+        onProgressUpdate: (progress: Float, speed: String, eta: String, status: TaskStatus) -> Unit,
+    ): Result<String> {
+        val omniCore = com.omni.downloader.core.OmniCoreService.getInstance(context)
+        val cancelTok = com.omni.downloader.core.network.PluginCancelToken()
+        activePluginCancels[task.id] = cancelTok
+        val jobHandle = kotlinx.coroutines.currentCoroutineContext()[kotlinx.coroutines.Job]?.invokeOnCompletion {
+            cancelTok.cancel("下载任务已取消")
+        }
+
+        fun cookieResolverForPlugin(rec: com.omni.downloader.core.SourceRefRecord): ((String) -> String)? {
+            val pid = rec.providerId.removePrefix("plugin:")
+            val manifest = omniCore.store.getPlugin(pid)?.manifest ?: return null
+            if ("session.request" !in manifest.effectivePermissions()) return null
+            return omniCore.cookieResolverFor(context, rec.platform)
+        }
+
+        suspend fun runOnce(rec: com.omni.downloader.core.SourceRefRecord): String {
+            kotlinx.coroutines.currentCoroutineContext().ensureActive()
+            if (cancelledTaskIds.contains(task.id) || cancelTok.isCancelled) {
+                throw kotlinx.coroutines.CancellationException("下载已取消")
+            }
+            val scopedCookieResolver = cookieResolverForPlugin(rec)
+            val extHint = rec.container.lowercase(Locale.ROOT).ifBlank { "mp4" }
+            val rawVideo = File(stagingDir, "plugin_video_${task.id}.$extHint")
+            val rawAudio = File(stagingDir, "plugin_audio_${task.id}.m4a")
+            var outputFile: File? = null
+
+            try {
+                if (rec.audioUrl.isNotBlank() && task.downloadType == DownloadType.AUDIO_ONLY) {
+                    downloadPluginRawStream(
+                        url = rec.audioUrl,
+                        destFile = rawAudio,
+                        httpBroker = omniCore.runtime.httpBroker,
+                        headers = rec.headers,
+                        cookieResolver = scopedCookieResolver,
+                        proxyUrl = proxyUrl,
+                        taskId = task.id,
+                        cancelToken = cancelTok,
+                        onProgress = { dl, tot ->
+                            val pct = if (tot > 0L) (dl.toFloat() / tot * 85f).coerceIn(5f, 85f) else 35f
+                            onProgressUpdate(pct, "", "正在下载插件音频…", TaskStatus.DOWNLOADING)
+                        },
+                    )
+                    kotlinx.coroutines.currentCoroutineContext().ensureActive()
+                    onProgressUpdate(90f, "", "正在转码导出音频…", TaskStatus.PROCESSING)
+                    val out = uniquePluginOutputFile(publicDir, task.title, task.audioFormat.ext)
+                    outputFile = out
+                    FFmpegExecutor.extractAudio(context, rawAudio, out, task.audioFormat.ext).getOrThrow()
+                    check(out.isFile && out.length() > 0L) { "[POSTPROCESS_FAILED] 插件音频成品为空" }
+                    return out.path
+                }
+
+                // 下载主视频轨（或单流媒体）
+                val videoSpan = if (rec.audioUrl.isNotBlank() && task.downloadType == DownloadType.VIDEO_WITH_AUDIO) 68f else 85f
+                downloadPluginRawStream(
+                    url = rec.mediaUrl,
+                    destFile = rawVideo,
+                    httpBroker = omniCore.runtime.httpBroker,
+                    headers = rec.headers,
+                    cookieResolver = scopedCookieResolver,
+                    proxyUrl = proxyUrl,
+                    taskId = task.id,
+                    cancelToken = cancelTok,
+                    onProgress = { dl, tot ->
+                        val pct = if (tot > 0L) (5f + dl.toFloat() / tot * videoSpan).coerceIn(5f, 5f + videoSpan) else 25f
+                        onProgressUpdate(pct, "", "正在下载插件媒体…", TaskStatus.DOWNLOADING)
+                    },
+                )
+                kotlinx.coroutines.currentCoroutineContext().ensureActive()
+
+                if (rec.audioUrl.isNotBlank() && task.downloadType == DownloadType.VIDEO_WITH_AUDIO) {
+                    downloadPluginRawStream(
+                        url = rec.audioUrl,
+                        destFile = rawAudio,
+                        httpBroker = omniCore.runtime.httpBroker,
+                        headers = rec.headers,
+                        cookieResolver = scopedCookieResolver,
+                        proxyUrl = proxyUrl,
+                        taskId = task.id,
+                        cancelToken = cancelTok,
+                        onProgress = { dl, tot ->
+                            val pct = if (tot > 0L) (73f + dl.toFloat() / tot * 15f).coerceIn(73f, 88f) else 80f
+                            onProgressUpdate(pct, "", "正在下载插件音轨…", TaskStatus.DOWNLOADING)
+                        },
+                    )
+                    kotlinx.coroutines.currentCoroutineContext().ensureActive()
+                    if (cancelledTaskIds.contains(task.id) || cancelTok.isCancelled) {
+                        throw kotlinx.coroutines.CancellationException("下载已取消")
+                    }
+                    val targetExt = task.qualitySelection.container.lowercase(Locale.ROOT)
+                        .takeIf { it in setOf("mp4", "mkv", "webm") } ?: "mp4"
+                    val out = uniquePluginOutputFile(publicDir, task.title, targetExt)
+                    outputFile = out
+                    onProgressUpdate(92f, "", "正在合并插件音视频轨…", TaskStatus.PROCESSING)
+                    FFmpegExecutor.mergeVideoAndAudio(context, rawVideo, rawAudio, out).getOrThrow()
+                    check(out.isFile && out.length() > 0L) { "[POSTPROCESS_FAILED] 插件音视频混流成品为空" }
+                    return out.path
+                }
+
+                // 单轨交付（GIF / AUDIO_ONLY / VIDEO_ONLY / VIDEO_WITH_AUDIO 无独立音轨）
+                if (task.downloadType == DownloadType.GIF) {
+                    onProgressUpdate(90f, "", "正在处理 GIF 动图…", TaskStatus.PROCESSING)
+                    val gifFile = prepareGifOutput(context, rawVideo)
+                    try {
+                        val out = uniquePluginOutputFile(publicDir, task.title, "gif")
+                        outputFile = out
+                        SafeFiles.safeCopy(gifFile, out, overwrite = true)
+                        return out.path
+                    } finally {
+                        if (gifFile.canonicalFile != rawVideo.canonicalFile) {
+                            gifFile.delete()
+                        }
+                    }
+                }
+                if (task.downloadType == DownloadType.AUDIO_ONLY) {
+                    onProgressUpdate(90f, "", "正在提取插件音轨…", TaskStatus.PROCESSING)
+                    val out = uniquePluginOutputFile(publicDir, task.title, task.audioFormat.ext)
+                    outputFile = out
+                    FFmpegExecutor.extractAudio(context, rawVideo, out, task.audioFormat.ext).getOrThrow()
+                    check(out.isFile && out.length() > 0L) { "[POSTPROCESS_FAILED] 插件音频成品为空" }
+                    return out.path
+                }
+                val targetExt = task.qualitySelection.container.lowercase(Locale.ROOT)
+                    .takeIf { it in setOf("mp4", "mkv", "webm") } ?: extHint
+                val out = uniquePluginOutputFile(publicDir, task.title, targetExt)
+                outputFile = out
+                if (task.downloadType == DownloadType.VIDEO_ONLY) {
+                    onProgressUpdate(90f, "", "正在剥离音轨…", TaskStatus.PROCESSING)
+                    FFmpegExecutor.stripAudio(context, rawVideo, out).getOrThrow()
+                } else if (!rawVideo.extension.equals(targetExt, ignoreCase = true)) {
+                    onProgressUpdate(90f, "", "正在封装容器…", TaskStatus.PROCESSING)
+                    FFmpegExecutor.remuxToContainer(context, rawVideo, out, stripAudio = false).getOrThrow()
+                } else {
+                    SafeFiles.safeCopy(rawVideo, out, overwrite = true)
+                }
+                check(out.isFile && out.length() > 0L) { "[POSTPROCESS_FAILED] 插件下载成品为空" }
+                return out.path
+            } catch (err: Throwable) {
+                outputFile?.delete()
+                throw err
+            } finally {
+                rawVideo.delete()
+                rawAudio.delete()
+            }
+        }
+
+        return try {
+            var sourceRec = if (task.sourceRef.isNotBlank()) omniCore.runtime.sourceRefs.resolve(task.sourceRef) else null
+            if (sourceRec == null) {
+                onProgressUpdate(2f, "", "插件媒体来源已过期，正在重新解析…", TaskStatus.DOWNLOADING)
+                sourceRec = omniCore.refreshPluginSource(context, task, proxyUrl, cancelToken = cancelTok)
+            }
+            if (sourceRec == null || sourceRec.mediaUrl.isBlank()) {
+                return Result.failure(IllegalStateException("[SOURCE_EXPIRED] 插件媒体来源已失效且刷新失败"))
+            }
+            try {
+                Result.success(runOnce(sourceRec))
+            } catch (ce: kotlinx.coroutines.CancellationException) {
+                throw ce
+            } catch (pce: com.omni.downloader.core.network.PluginCancelledException) {
+                throw kotlinx.coroutines.CancellationException(pce.message)
+            } catch (perm: com.omni.downloader.core.network.PluginPermissionException) {
+                // 安全权限/SSRF 拦截绝不重试
+                Result.failure(perm)
+            } catch (err: Exception) {
+                val expiredHttp = generateSequence(err as Throwable) { it.cause }
+                    .filterIsInstance<MediaHttpException>()
+                    .any { it.status in setOf(401, 403, 410) }
+                if (expiredHttp && !cancelledTaskIds.contains(task.id) && !cancelTok.isCancelled) {
+                    onProgressUpdate(5f, "", "媒体直链失效，正在通过插件刷新…", TaskStatus.DOWNLOADING)
+                    val refreshed = omniCore.refreshPluginSource(context, task, proxyUrl, cancelToken = cancelTok)
+                    if (refreshed != null && refreshed.mediaUrl.isNotBlank()) {
+                        return Result.success(runOnce(refreshed))
+                    }
+                }
+                Result.failure(err)
+            }
+        } catch (ce: kotlinx.coroutines.CancellationException) {
+            throw ce
+        } catch (pce: com.omni.downloader.core.network.PluginCancelledException) {
+            throw kotlinx.coroutines.CancellationException(pce.message)
+        } catch (err: Exception) {
+            Result.failure(err)
+        } finally {
+            jobHandle?.dispose()
+            activePluginCancels.remove(task.id, cancelTok)
         }
     }
 

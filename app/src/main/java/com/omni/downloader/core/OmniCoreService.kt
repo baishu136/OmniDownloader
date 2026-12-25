@@ -1,10 +1,15 @@
 package com.omni.downloader.core
 
 import android.content.Context
+import com.omni.downloader.core.lifecycle.RuntimeLifecycle
 import com.omni.downloader.core.network.PluginCancelToken
 import com.omni.downloader.core.network.PluginCancelledException
 import com.omni.downloader.core.network.PluginExecutionDeadline
 import com.omni.downloader.core.network.PluginHttpBroker
+import com.omni.downloader.core.scheduler.ExtensionScheduler
+import com.omni.downloader.core.scheduler.ResourceBudgetPolicy
+import com.omni.downloader.core.scheduler.TaskPriority
+import com.omni.downloader.data.model.DownloadTask
 import com.omni.downloader.data.model.ImagePost
 import com.omni.downloader.data.model.VideoMetadata
 import com.omni.downloader.data.repository.SessionPlatforms
@@ -18,12 +23,14 @@ import java.net.URI
 
 /**
  * Android 端统一底层核心服务门面：
- * 对齐 Windows / iOS 共享规范、三层插件引擎、Host HTTP Broker 与取消/熔断边界。
+ * 对齐 Windows / iOS 共享规范、三层插件引擎、Host HTTP Broker、动态资源调度器与运行时生命周期管理。
  */
 class OmniCoreService private constructor(
     val specs: OmniCoreSpecs,
     val store: OmniPluginStore,
     val runtime: OmniPluginRuntime,
+    val scheduler: ExtensionScheduler = ExtensionScheduler(),
+    val lifecycle: RuntimeLifecycle = RuntimeLifecycle(),
 ) {
     val breaker = OmniCircuitBreaker(specs)
 
@@ -32,6 +39,46 @@ class OmniCoreService private constructor(
         store.reload()
         breaker.reset()
         runtime.clearBootstrapCache()
+        runtime.httpBroker.clearResponseCache()
+    }
+
+    fun onPluginEditorClosed(context: Context? = null, ioDispatcher: ((() -> Unit) -> Unit)? = null) {
+        lifecycle.onPluginEditorClosed(this, context?.cacheDir, ioDispatcher = ioDispatcher)
+    }
+
+    /** 检查是否存在已启用且匹配指定链接与能力的插件（供 MediaAnalysisRouter 识别自定义站点图文插件）。 */
+    fun hasMatchingPlugin(url: String, platform: String, capability: String): Boolean {
+        val kindSet = setOf("declarative", "js")
+        return store.matchingPlugins(url, platform, capability).any { it.kind in kindSet }
+    }
+
+    /**
+     * 当托管的 SourceRef 失效或缺失时，依据刷新配方或原链接通过插件重新解析并返回最新直链记录。
+     */
+    fun refreshPluginSource(
+        context: Context?,
+        task: DownloadTask,
+        proxyUrl: String,
+        cancelToken: PluginCancelToken? = null,
+    ): SourceRefRecord? {
+        val recipe = if (task.sourceRef.isNotBlank()) runtime.sourceRefs.peekRefreshRecipe(task.sourceRef) else null
+        val originalUrl = recipe?.get("originalUrl")?.takeIf { it.isNotBlank() } ?: task.url
+        val platform = recipe?.get("platform")?.takeIf { it.isNotBlank() } ?: specs.detectPlatform(originalUrl)
+        val wantedFmt = recipe?.get("formatId")?.takeIf { it.isNotBlank() } ?: task.selectedVideoFormatId
+        val refreshedMeta = tryPluginVideo(
+            context = context,
+            url = originalUrl,
+            platform = platform,
+            proxyUrl = proxyUrl,
+            cancelToken = cancelToken,
+            priority = TaskPriority.ACTIVE_DOWNLOAD,
+        ) ?: return null
+        val allFormats = refreshedMeta.availableVideoFormats + refreshedMeta.availableAudioFormats
+        val chosen = allFormats.firstOrNull { wantedFmt.isNotBlank() && it.formatId == wantedFmt }
+            ?: allFormats.firstOrNull()
+            ?: return null
+        if (chosen.sourceRef.isBlank()) return null
+        return runtime.sourceRefs.resolve(chosen.sourceRef)
     }
 
     /**
@@ -76,10 +123,12 @@ class OmniCoreService private constructor(
         platform: String,
         proxyUrl: String,
         cancelToken: PluginCancelToken? = null,
+        priority: TaskPriority = TaskPriority.USER_ANALYZE,
     ): String {
         var current = rawUrl
         val candidates = store.matchingPlugins(current, platform, "beforeAnalyze")
         if (candidates.isEmpty()) return current
+        if (context != null) lifecycle.applyBudget(this, context)
         val overall = PluginExecutionDeadline(analyzeBudgetMs())
         val cookieResolver = cookieResolverFor(context, platform)
         for (plugin in candidates) {
@@ -99,6 +148,7 @@ class OmniCoreService private constructor(
                     timeoutMs = specs.pluginTimeoutMs(),
                     deadline = overall.child(specs.pluginTimeoutMs()),
                     cancelToken = cancelToken,
+                    priority = priority,
                 )
                 val rewritten = obj?.get("url")?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
                 if (rewritten.startsWith("http://") || rewritten.startsWith("https://")) {
@@ -122,9 +172,11 @@ class OmniCoreService private constructor(
         platform: String,
         proxyUrl: String,
         cancelToken: PluginCancelToken? = null,
+        priority: TaskPriority = TaskPriority.USER_ANALYZE,
     ): VideoMetadata? {
         val candidates = store.matchingPlugins(url, platform, "extractVideo")
         if (candidates.isEmpty()) return null
+        if (context != null) lifecycle.applyBudget(this, context)
         val overall = PluginExecutionDeadline(analyzeBudgetMs())
         val cookieResolver = cookieResolverFor(context, platform)
         for (plugin in candidates) {
@@ -144,6 +196,7 @@ class OmniCoreService private constructor(
                     cookieResolver = cookieResolver,
                     deadline = overall.child(specs.pluginTimeoutMs()),
                     cancelToken = cancelToken,
+                    priority = priority,
                 )
                 obj?.let { runtime.toVideoMetadata(it, url, platform, plugin.id) }
             }
@@ -168,9 +221,11 @@ class OmniCoreService private constructor(
         platform: String,
         proxyUrl: String,
         cancelToken: PluginCancelToken? = null,
+        priority: TaskPriority = TaskPriority.USER_ANALYZE,
     ): ImagePost? {
         val candidates = store.matchingPlugins(url, platform, "extractImages")
         if (candidates.isEmpty()) return null
+        if (context != null) lifecycle.applyBudget(this, context)
         val overall = PluginExecutionDeadline(analyzeBudgetMs())
         val cookieResolver = cookieResolverFor(context, platform)
         for (plugin in candidates) {
@@ -190,6 +245,7 @@ class OmniCoreService private constructor(
                     cookieResolver = cookieResolver,
                     deadline = overall.child(specs.pluginTimeoutMs()),
                     cancelToken = cancelToken,
+                    priority = priority,
                 )
                 obj?.let { runtime.toImagePost(it, url, platform, plugin.id) }
             }
@@ -220,6 +276,7 @@ class OmniCoreService private constructor(
             ok = false, matched = false, pluginId = pluginId, platform = "",
             elapsedMs = 0, summary = "插件不存在: $pluginId"
         )
+        if (context != null) lifecycle.applyBudget(this, context)
         val platform = specs.detectPlatform(url)
         val started = System.currentTimeMillis()
         if (stored.manifest.kind == "ytdlp") {
@@ -240,6 +297,7 @@ class OmniCoreService private constructor(
                 cookieResolver = cookieResolverFor(context, platform),
                 deadline = PluginExecutionDeadline(specs.pluginTimeoutMs()),
                 cancelToken = cancelToken,
+                priority = TaskPriority.BACKGROUND_PREFETCH,
             )
             val elapsed = System.currentTimeMillis() - started
             if (obj == null) {
@@ -266,6 +324,7 @@ class OmniCoreService private constructor(
         cookieResolver: (String) -> String,
         deadline: PluginExecutionDeadline,
         cancelToken: PluginCancelToken?,
+        priority: TaskPriority = TaskPriority.USER_ANALYZE,
     ): JsonObject? = when (plugin.kind) {
         "declarative" -> runtime.executeDeclarative(
             plugin = plugin,
@@ -278,6 +337,7 @@ class OmniCoreService private constructor(
             timeoutMs = specs.pluginTimeoutMs(),
             deadline = deadline,
             cancelToken = cancelToken,
+            priority = priority,
         )
         "js" -> runtime.executeJs(
             plugin = plugin,
@@ -290,6 +350,7 @@ class OmniCoreService private constructor(
             timeoutMs = specs.pluginTimeoutMs(),
             deadline = deadline,
             cancelToken = cancelToken,
+            priority = priority,
         )
         else -> null
     }
@@ -298,12 +359,27 @@ class OmniCoreService private constructor(
         @Volatile
         private var instance: OmniCoreService? = null
 
+        /** 仅在核心已初始化时返回实例；未启用/未使用插件时返回 null，严禁触发额外初始化。 */
+        fun getInstanceIfInitialized(): OmniCoreService? = instance
+
         fun getInstance(context: Context): OmniCoreService {
             return instance ?: synchronized(this) {
                 instance ?: run {
                     val appCtx = context.applicationContext
                     val specs = OmniCoreSpecs.fromContext(appCtx)
                     val store = OmniPluginStore.fromContext(appCtx)
+                    val profilesJson = runCatching {
+                        appCtx.assets.open("omni_core/extension_specs/runtime_profiles.json")
+                            .bufferedReader(Charsets.UTF_8).use { it.readText() }
+                    }.getOrNull()
+                    val policy = ResourceBudgetPolicy.fromRuntimeProfilesJson(profilesJson)
+                    val lifecycle = RuntimeLifecycle(policy = policy, appContext = appCtx)
+                    val initialBudget = policy.evaluate(lifecycle.sampleSnapshot(appCtx))
+                    val scheduler = ExtensionScheduler(initialBudget = initialBudget)
+                    val broker = PluginHttpBroker(
+                        scheduler = scheduler,
+                        initialCacheBudgetBytes = initialBudget.pluginCacheBudgetBytes,
+                    )
                     val runtime = OmniPluginRuntime(
                         bootstrapReader = {
                             appCtx.assets.open("omni_core/scripts/omni_bridge_bootstrap.js")
@@ -311,13 +387,20 @@ class OmniCoreService private constructor(
                         },
                         qjsPathProvider = { File(appCtx.applicationInfo.nativeLibraryDir, "libqjs.so") },
                         tempDirProvider = { appCtx.cacheDir },
+                        httpBroker = broker,
+                        scheduler = scheduler,
                     )
-                    OmniCoreService(specs, store, runtime).also { instance = it }
+                    OmniCoreService(specs, store, runtime, scheduler, lifecycle).also { instance = it }
                 }
             }
         }
 
-        internal fun createForTest(specs: OmniCoreSpecs, store: OmniPluginStore, runtime: OmniPluginRuntime): OmniCoreService =
-            OmniCoreService(specs, store, runtime)
+        internal fun createForTest(
+            specs: OmniCoreSpecs,
+            store: OmniPluginStore,
+            runtime: OmniPluginRuntime,
+            scheduler: ExtensionScheduler = runtime.scheduler ?: ExtensionScheduler(),
+            lifecycle: RuntimeLifecycle = RuntimeLifecycle(),
+        ): OmniCoreService = OmniCoreService(specs, store, runtime, scheduler, lifecycle)
     }
 }

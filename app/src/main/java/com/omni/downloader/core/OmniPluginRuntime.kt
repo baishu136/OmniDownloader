@@ -7,6 +7,9 @@ import com.omni.downloader.core.network.PluginExecutionDeadline
 import com.omni.downloader.core.network.PluginHttpBroker
 import com.omni.downloader.core.network.PluginPermissionException
 import com.omni.downloader.core.network.PluginTimeoutException
+import com.omni.downloader.core.scheduler.ExtensionScheduler
+import com.omni.downloader.core.scheduler.ResourceCategory
+import com.omni.downloader.core.scheduler.TaskPriority
 import com.omni.downloader.data.model.FormatOption
 import com.omni.downloader.data.model.ImagePost
 import com.omni.downloader.data.model.ImageResource
@@ -91,6 +94,7 @@ class OmniPluginRuntime(
     private val tempDirProvider: () -> File,
     val httpBroker: PluginHttpBroker = PluginHttpBroker(),
     val sourceRefs: OmniSourceRefStore = OmniSourceRefStore(),
+    val scheduler: ExtensionScheduler? = null,
 ) {
     private val json = Json { ignoreUnknownKeys = true }
     @Volatile
@@ -138,12 +142,55 @@ class OmniPluginRuntime(
         deadline: PluginExecutionDeadline? = null,
         cancelToken: PluginCancelToken? = null,
         allowPrivate: Boolean = false,
+        priority: TaskPriority = TaskPriority.USER_ANALYZE,
         httpOverride: ((String, String, Map<String, String>) -> Pair<Int, String>)? = null,
     ): JsonObject? {
         plugin.assertAuthorized()
         val effDeadline = deadline ?: PluginExecutionDeadline(timeoutMs)
         effDeadline.check(cancelToken, "plugin:${plugin.id}")
+        val lease = scheduler?.acquire(
+            category = ResourceCategory.ANALYZE,
+            priority = priority,
+            deadline = effDeadline,
+            cancelToken = cancelToken,
+            timeoutMs = effDeadline.remainingMs(),
+        )
+        try {
+            return executeDeclarativeUnlocked(
+                plugin = plugin,
+                url = url,
+                platform = platform,
+                capability = capability,
+                contentId = contentId,
+                proxyUrl = proxyUrl,
+                cookieHeader = cookieHeader,
+                cookieResolver = cookieResolver,
+                effDeadline = effDeadline,
+                cancelToken = cancelToken,
+                allowPrivate = allowPrivate,
+                priority = priority,
+                httpOverride = httpOverride,
+            )
+        } finally {
+            lease?.release()
+        }
+    }
 
+    private fun executeDeclarativeUnlocked(
+        plugin: OmniPluginManifest,
+        url: String,
+        platform: String,
+        capability: String,
+        contentId: String,
+        proxyUrl: String,
+        cookieHeader: String,
+        cookieResolver: ((String) -> String)?,
+        effDeadline: PluginExecutionDeadline,
+        cancelToken: PluginCancelToken?,
+        allowPrivate: Boolean,
+        priority: TaskPriority,
+        httpOverride: ((String, String, Map<String, String>) -> Pair<Int, String>)?,
+    ): JsonObject? {
         val decl = plugin.declarative ?: return null
         val mode = decl.mode.lowercase()
         val defaultExt = decl.defaultExt.ifBlank { "mp4" }
@@ -190,6 +237,7 @@ class OmniPluginRuntime(
             deadline = effDeadline,
             cancelToken = cancelToken,
             allowPrivate = allowPrivate,
+            priority = priority,
             transportOverride = httpOverride?.let { fn ->
                 { m, u, h, _ ->
                     val (code, text) = fn(u, m, h)
@@ -362,6 +410,7 @@ class OmniPluginRuntime(
         deadline: PluginExecutionDeadline? = null,
         cancelToken: PluginCancelToken? = null,
         allowPrivate: Boolean = false,
+        priority: TaskPriority = TaskPriority.USER_ANALYZE,
         httpOverride: ((String, String, Map<String, String>) -> Pair<Int, String>)? = null,
     ): JsonObject? {
         plugin.assertAuthorized()
@@ -373,6 +422,54 @@ class OmniPluginRuntime(
         val scriptBody = plugin.script?.takeIf { it.isNotBlank() }
             ?: throw IllegalArgumentException("[PLUGIN_ERROR] JS 插件 ${plugin.id} 缺少脚本内容")
 
+        val jsLease = scheduler?.acquire(
+            category = ResourceCategory.JS_PLUGIN,
+            priority = priority,
+            deadline = effDeadline,
+            cancelToken = cancelToken,
+            timeoutMs = effDeadline.remainingMs(),
+        )
+        try {
+            effDeadline.check(cancelToken, "plugin:${plugin.id}")
+            return executeJsWithLease(
+                qjs = qjs,
+                scriptBody = scriptBody,
+                plugin = plugin,
+                hook = hook,
+                url = url,
+                platform = platform,
+                contentId = contentId,
+                proxyUrl = proxyUrl,
+                cookieHeader = cookieHeader,
+                cookieResolver = cookieResolver,
+                effDeadline = effDeadline,
+                cancelToken = cancelToken,
+                allowPrivate = allowPrivate,
+                priority = priority,
+                httpOverride = httpOverride,
+            )
+        } finally {
+            jsLease?.release()
+        }
+    }
+
+    private fun executeJsWithLease(
+        qjs: File,
+        scriptBody: String,
+        plugin: OmniPluginManifest,
+        hook: String,
+        url: String,
+        platform: String,
+        contentId: String,
+        proxyUrl: String,
+        cookieHeader: String,
+        cookieResolver: ((String) -> String)?,
+        effDeadline: PluginExecutionDeadline,
+        cancelToken: PluginCancelToken?,
+        allowPrivate: Boolean,
+        priority: TaskPriority,
+        httpOverride: ((String, String, Map<String, String>) -> Pair<Int, String>)?,
+    ): JsonObject? {
         val ctxJson = buildJsonObject {
             put("url", url)
             put("platform", platform)
@@ -440,12 +537,21 @@ class OmniPluginRuntime(
 
             var resultObj: JsonObject? = null
             var rpcCount = 0
+            var stdoutBudget = MAX_STDOUT_CHARS
+            var stdoutOverflow = false
             try {
                 val reader = BufferedReader(InputStreamReader(proc.inputStream, Charsets.UTF_8))
                 val writer = BufferedWriter(OutputStreamWriter(proc.outputStream, Charsets.UTF_8))
                 while (true) {
                     cancelToken?.throwIfCancelled()
-                    val line = reader.readLine() ?: break
+                    val (line, exceeded) = readBoundedLine(reader, stdoutBudget)
+                    if (exceeded) {
+                        stdoutOverflow = true
+                        if (proc.isAlive) proc.destroyForcibly()
+                        break
+                    }
+                    if (line == null) break
+                    stdoutBudget -= (line.length + 1)
                     if (line.startsWith(RPC_PREFIX)) {
                         rpcCount++
                         val reply = if (rpcCount > MAX_RPC_CALLS) {
@@ -454,7 +560,7 @@ class OmniPluginRuntime(
                             val req = json.parseToJsonElement(line.removePrefix(RPC_PREFIX)).jsonObject
                             val op = req["op"]?.jsonPrimitive?.contentOrNull.orEmpty()
                             val payload = req["payload"] as? JsonObject ?: JsonObject(emptyMap())
-                            handleRpc(plugin, op, payload, proxyUrl, effResolver, effDeadline, cancelToken, allowPrivate, httpOverride)
+                            handleRpc(plugin, op, payload, proxyUrl, effResolver, effDeadline, cancelToken, allowPrivate, priority, httpOverride)
                         }
                         val writeOk = runCatching {
                             writer.write(reply.toString())
@@ -486,6 +592,9 @@ class OmniPluginRuntime(
             if (cancelToken?.isCancelled == true) {
                 throw PluginCancelledException("[CANCELLED] ${cancelToken.reason}")
             }
+            if (stdoutOverflow) {
+                throw IllegalStateException("[PLUGIN_ERROR] JS 插件 ${plugin.id} 标准输出超过 8MB 上限，已强制终止")
+            }
             if (timedOut.get() && resultObj == null) {
                 throw PluginTimeoutException("[PLUGIN_ERROR] JS 插件 ${plugin.id} 执行超时 (${effDeadline.totalMs}ms)")
             }
@@ -510,6 +619,7 @@ class OmniPluginRuntime(
         deadline: PluginExecutionDeadline,
         cancelToken: PluginCancelToken?,
         allowPrivate: Boolean,
+        priority: TaskPriority,
         httpOverride: ((String, String, Map<String, String>) -> Pair<Int, String>)?,
     ): JsonObject = runCatching {
         deadline.check(cancelToken, "plugin:${plugin.id}")
@@ -533,6 +643,7 @@ class OmniPluginRuntime(
                     deadline = deadline,
                     cancelToken = cancelToken,
                     allowPrivate = allowPrivate,
+                    priority = priority,
                     transportOverride = httpOverride?.let { fn ->
                         { m, u, h, _ ->
                             val (code, text) = fn(u, m, h)
@@ -605,6 +716,7 @@ class OmniPluginRuntime(
         arr.forEachIndexed { idx, el ->
             val f = el as? JsonObject ?: return@forEachIndexed
             val streamUrl = f["url"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
+            val audioUrl = (f["audioUrl"]?.jsonPrimitive?.contentOrNull ?: f["audio_url"]?.jsonPrimitive?.contentOrNull)?.trim().orEmpty()
             val existingRef = f["sourceRef"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
             if (streamUrl.isEmpty() && existingRef.isEmpty()) return@forEachIndexed
             val opaqueId = OmniSourceRefStore.sanitizeOpaqueFormatId(
@@ -641,6 +753,7 @@ class OmniPluginRuntime(
                     originalUrl = resolvedUrl,
                     formatId = opaqueId,
                     mediaUrl = streamUrl,
+                    audioUrl = audioUrl,
                     headers = headers,
                     container = ext,
                     width = width,
@@ -697,16 +810,31 @@ class OmniPluginRuntime(
         )
     }
 
-    fun toImagePost(obj: JsonObject, fallbackUrl: String, fallbackSite: String, pluginId: String): ImagePost? {
+    fun toImagePost(
+        obj: JsonObject,
+        fallbackUrl: String,
+        fallbackSite: String,
+        pluginId: String,
+        allowPrivate: Boolean = false,
+    ): ImagePost? {
         val arr = obj["resources"] as? JsonArray ?: return null
         val resources = arr.mapIndexedNotNull { idx, el ->
             val item = el as? JsonObject ?: return@mapIndexedNotNull null
             val src = item["url"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
             if (src.isEmpty()) return@mapIndexedNotNull null
+            // 强制逐条校验插件返回的图片原图/预览图 URL，防止恶意插件把内网/回环地址塞给下游图片下载器（SSRF）
+            val safeSrc = runCatching { httpBroker.assertPublicHttpUrl(src, allowPrivate) }.getOrNull()
+                ?: return@mapIndexedNotNull null
+            val rawPreview = item["previewUrl"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
+            val safePreview = if (rawPreview.isNotEmpty()) {
+                runCatching { httpBroker.assertPublicHttpUrl(rawPreview, allowPrivate) }.getOrDefault(safeSrc)
+            } else {
+                safeSrc
+            }
             ImageResource(
                 id = item["id"]?.jsonPrimitive?.contentOrNull ?: "p${idx + 1}",
-                url = src,
-                previewUrl = item["previewUrl"]?.jsonPrimitive?.contentOrNull ?: src,
+                url = safeSrc,
+                previewUrl = safePreview,
                 width = item["width"]?.jsonPrimitive?.intOrNull ?: 0,
                 height = item["height"]?.jsonPrimitive?.intOrNull ?: 0,
                 watermark = item["watermark"]?.jsonPrimitive?.contentOrNull ?: "original",
@@ -728,7 +856,26 @@ class OmniPluginRuntime(
         private const val RPC_PREFIX = "__OMNI_RPC__:"
         private const val RESULT_PREFIX = "__OMNI_RESULT__:"
         private const val MAX_STDERR_CHARS = 65536
+        // 4M UTF-16 chars ≈ 8MB 堆占用，避免恶意无换行超长 stdout 导致 OOM
+        private const val MAX_STDOUT_CHARS = 4 * 1024 * 1024
         private const val MAX_RPC_CALLS = 64
+
+        /** 有界逐字符读取一行，防止恶意插件输出无换行的超大 stdout 引发 OOM；恰好读满预算后遇到 EOF 不误判超限。 */
+        private fun readBoundedLine(reader: BufferedReader, maxChars: Int): Pair<String?, Boolean> {
+            var ch = reader.read()
+            if (ch == -1) return null to false
+            if (maxChars <= 0) return null to true
+            val sb = StringBuilder()
+            while (ch != -1) {
+                if (ch == '\n'.code) break
+                if (ch != '\r'.code) {
+                    if (sb.length >= maxChars) return null to true
+                    sb.append(ch.toChar())
+                }
+                ch = reader.read()
+            }
+            return sb.toString() to false
+        }
 
         private val QJS_SHIM = """
             globalThis.__omni_host_call = function(op, payloadJson) {

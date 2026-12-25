@@ -19,6 +19,8 @@ object BatchTaskFactory {
                 thumbnailUrl = meta.thumbnailUrl, downloadType = options.type, audioFormat = options.audio,
                 schemaVersion = 3, qualitySelection = policy, selectedResolution = format?.resolutionLabel ?: "best",
                 selectedVideoFormatId = format?.takeUnless { it.isSynthetic || it.formatId.lowercase() in setOf("best", "gif", "1080", "720", "480", "360") }?.formatId.orEmpty(),
+                sourceRef = format?.sourceRef.orEmpty(),
+                providerId = meta.providerId,
                 selectedVideoIsMuxed = format?.let { !it.isVideoOnly && !it.isAudioOnly } ?: false,
                 mediaId = meta.mediaId, expectedDurationMs = format?.sourceDurationMs?.takeIf { it > 0 } ?: meta.expectedDurationMs,
                 selectedWidth = format?.width ?: 0, selectedHeight = format?.height ?: 0,

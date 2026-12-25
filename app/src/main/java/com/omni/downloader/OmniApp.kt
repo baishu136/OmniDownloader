@@ -83,10 +83,43 @@ class OmniApp : Application(), ImageLoaderFactory {
             level >= ComponentCallbacks2.TRIM_MEMORY_BACKGROUND) {
             imageLoaderInstance?.memoryCache?.clear()
         }
+        // 仅在 OmniCoreService 已初始化时按压力回收可恢复缓存与缩放并发；未启用插件时零额外初始化开销
+        // 主线程仅执行微秒级内存裁剪与档位降频，Socket 关闭与磁盘扫描统一下发至 appScope IO 线程
+        com.omni.downloader.core.OmniCoreService.getInstanceIfInitialized()?.let { core ->
+            core.lifecycle.onTrimMemory(
+                level = level,
+                context = this,
+                coreProvider = { core },
+                ioDispatcher = { block -> appScope.launch(Dispatchers.IO) { block() } },
+            )
+        }
     }
 
     override fun onCreate() {
         super.onCreate()
+        // 轻量前后台计数回调：不持有任何 Activity 引用，仅通知已初始化的扩展生命周期调度器
+        val startedActivities = java.util.concurrent.atomic.AtomicInteger(0)
+        registerActivityLifecycleCallbacks(object : ActivityLifecycleCallbacks {
+            override fun onActivityStarted(activity: android.app.Activity) {
+                if (startedActivities.incrementAndGet() == 1) {
+                    com.omni.downloader.core.OmniCoreService.getInstanceIfInitialized()?.let { core ->
+                        core.lifecycle.setForeground(true, core, this@OmniApp)
+                    }
+                }
+            }
+            override fun onActivityStopped(activity: android.app.Activity) {
+                if (startedActivities.updateAndGet { (it - 1).coerceAtLeast(0) } == 0) {
+                    com.omni.downloader.core.OmniCoreService.getInstanceIfInitialized()?.let { core ->
+                        core.lifecycle.setForeground(false, core, this@OmniApp)
+                    }
+                }
+            }
+            override fun onActivityCreated(a: android.app.Activity, b: android.os.Bundle?) {}
+            override fun onActivityResumed(a: android.app.Activity) {}
+            override fun onActivityPaused(a: android.app.Activity) {}
+            override fun onActivitySaveInstanceState(a: android.app.Activity, outState: android.os.Bundle) {}
+            override fun onActivityDestroyed(a: android.app.Activity) {}
+        })
         com.omni.downloader.engine.PixivNetwork.initialize(java.io.File(filesDir,"network_guard"))
         com.omni.downloader.engine.XNetwork.initialize(java.io.File(filesDir,"network_guard"))
         com.omni.downloader.engine.RequestProtectionNotices.initialize(java.io.File(filesDir,"network_guard"))

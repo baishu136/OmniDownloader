@@ -216,9 +216,47 @@ class BatchDownloads(context: Context, private val scope: CoroutineScope,
                     val profile = XProfileImages.fetch(context, imageUrl, proxy, pid)
                     check(profile.profileComplete) { "[MEDIA_UNCONFIRMED] 主页尚未解析完，请在首页继续解析后分批保存" }
                     XProfileImages.manifest(profile).toString()
-                } else SharedPython.run(context, "images", imageUrl, UrlSniffer.identifySite(link), proxy, taskId = pid).toString()
+                } else {
+                    val site = UrlSniffer.identifySite(link)
+                    val cancelTok = com.omni.downloader.core.network.PluginCancelToken()
+                    val jobHandle = currentCoroutineContext()[kotlinx.coroutines.Job]?.invokeOnCompletion {
+                        cancelTok.cancel("批量图文解析已取消")
+                    }
+                    val pluginPost = try {
+                        com.omni.downloader.core.OmniCoreService.getInstance(context)
+                            .tryPluginImages(
+                                context = context,
+                                url = imageUrl,
+                                platform = site,
+                                proxyUrl = proxy,
+                                cancelToken = cancelTok,
+                                priority = com.omni.downloader.core.scheduler.TaskPriority.BATCH_TASK,
+                            )
+                    } catch (ce: CancellationException) {
+                        throw ce
+                    } catch (pce: com.omni.downloader.core.network.PluginCancelledException) {
+                        throw CancellationException(pce.message)
+                    } catch (_: Exception) {
+                        null
+                    } finally {
+                        jobHandle?.dispose()
+                    }
+                    if (pluginPost != null) {
+                        XProfileImages.manifest(pluginPost).toString()
+                    } else {
+                        SharedPython.run(context, "images", imageUrl, site, proxy, taskId = pid).toString()
+                    }
+                }
                 Resolved.Images(json.decodeFromString<ImagePost>(raw), raw)
-            })
+            },
+            supportsCustomImages = { link ->
+                runCatching {
+                    val site = UrlSniffer.identifySite(link)
+                    com.omni.downloader.core.OmniCoreService.getInstance(context)
+                        .hasMatchingPlugin(link, site, "extractImages")
+                }.getOrDefault(false)
+            },
+        )
         return when (val result = router.analyze(url, MediaPage.VIDEO)) {
             is ParsedContent.Video -> Resolved.Video(result.metadata)
             is ParsedContent.Images -> result.post.also { require(it.post.resources.isNotEmpty()) { "该作品没有可下载图片" } }
