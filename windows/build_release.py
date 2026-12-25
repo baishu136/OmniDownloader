@@ -63,11 +63,14 @@ def main():
                    '--hidden-import', 'engine.profile_inputs', '--hidden-import', 'engine.request_guard',
                    '--hidden-import', 'engine.proxy_test', '--hidden-import', 'engine.local_gif',
                    '--hidden-import', 'engine.image_verifier', '--hidden-import', 'engine.http_range',
-                   '--hidden-import', 'engine.batch_preparation', '--collect-all', 'gallery_dl']
+                   '--hidden-import', 'engine.batch_preparation', '--hidden-import', 'engine.auto_browser_crawler',
+                   '--collect-all', 'gallery_dl']
         if kind != 'core':
             command += ['--add-data', f'{BASE / "web"};web']
         else:
-            command += ['--exclude-module', 'pystray', '--exclude-module', 'webview', '--exclude-module', 'tkinter']
+            # OmniDownloader_Core 必须携带 target-capture.js 以支持全平台无头自动探测（如抖音高清补全）
+            command += ['--add-data', f'{BASE / "web" / "static" / "target-capture.js"};web/static',
+                        '--exclude-module', 'pystray', '--exclude-module', 'webview', '--exclude-module', 'tkinter']
         if (BASE / 'app.ico').is_file(): command += ['--icon', str(BASE / 'app.ico'), '--add-data', f'{BASE / "app.ico"};.']
         command += [str(BASE / entry)]
         build_env = os.environ.copy()

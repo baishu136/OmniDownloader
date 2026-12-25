@@ -18,19 +18,9 @@ internal object XPublicExtractor {
         val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(35)
         val identifier = Regex("/status/(\\d+)").find(url)?.groupValues?.get(1)
             ?: error("[MEDIA_ID_MISMATCH] 需要单条 X 帖子链接")
-        // Same token expression as upstream TwitterIE; evaluate only a validated numeric ID.
-        val quickJs = File(context.applicationInfo.nativeLibraryDir, "libqjs.so")
-        val jsBuilder = ProcessBuilder(quickJs.path, "-e",
-            "console.log(((Number('$identifier') / 1e15) * Math.PI).toString(36).replace(/(0+|\\.)/g, ''))")
-        jsBuilder.environment()["LD_LIBRARY_PATH"] = File(context.noBackupFilesDir, "youtubedl-android/packages/python/usr/lib").path
-        jsBuilder.redirectErrorStream(true)
-        val process = jsBuilder.start()
-        val token = try {
-            check(process.waitFor(8, TimeUnit.SECONDS)) { "[ENGINE_UNAVAILABLE] JS 运行时超时" }
-            process.inputStream.bufferedReader().readText().trim().also {
-                check(process.exitValue() == 0 && it.matches(Regex("[1-9a-z]+"))) { "[ENGINE_UNAVAILABLE] JS 运行时未返回有效签名" }
-            }
-        } finally { process.destroy() }
+        // 与上游 TwitterIE 一致的数学公式，纯 Kotlin 计算避免拉起外部 libqjs.so 子进程
+        val token = computeSyndicationToken(identifier)
+        check(token.matches(Regex("[1-9a-z]+"))) { "[ENGINE_UNAVAILABLE] X 公开接口签名计算异常" }
         val request = Request.Builder().url("https://cdn.syndication.twimg.com/tweet-result?id=$identifier&token=$token")
             .header("User-Agent", "Googlebot").build()
         val data = confirmedStatus(identifier) { attempt ->
@@ -113,6 +103,23 @@ internal object XPublicExtractor {
         check(entries.length() > 0) { "[MEDIA_UNCONFIRMED] 官方公开接口未提供指定媒体的 MP4，需验证会话或重试" }
         return if (entries.length() == 1) entries.getJSONObject(0) else JSONObject().put("_type", "playlist")
             .put("id", identifier).put("title", identifier).put("entries", entries)
+    }
+
+    /** 纯 Kotlin 实现与 TwitterIE 一致的 syndication token 算法，避免外部进程依赖。 */
+    internal fun computeSyndicationToken(identifier: String): String {
+        val value = (identifier.toDouble() / 1e15) * Math.PI
+        val digits = "0123456789abcdefghijklmnopqrstuvwxyz"
+        val intPart = value.toLong()
+        val sb = StringBuilder(intPart.toString(36))
+        var frac = value - intPart
+        repeat(11) {
+            if (frac <= 0.0) return@repeat
+            frac *= 36.0
+            val d = frac.toInt().coerceIn(0, 35)
+            sb.append(digits[d])
+            frac -= d
+        }
+        return sb.toString().replace("0", "").replace(".", "")
     }
 
     internal fun confirmedStatus(identifier: String, fetch: (Int) -> JSONObject): JSONObject =

@@ -390,6 +390,21 @@ async def route(
             if index == len(ordered) - 1:
                 break
 
+    # 全平台无头自动探测爬取兜底（仅默认链路且启用自动探测时，取代手动进入浏览器捕获）
+    if resolvers is None and last_error is not None and is_fallback_eligible(last_error):
+        try:
+            import asyncio
+            from engine.auto_browser_crawler import crawl_video_metadata, is_enabled as auto_crawl_enabled
+            if auto_crawl_enabled():
+                auto_meta = await asyncio.to_thread(crawl_video_metadata, url, site)
+                if core_svc is not None and scoped_cookie_header is not None:
+                    auto_meta = await asyncio.to_thread(_apply_transform_formats, auto_meta, url, site, core_svc, scoped_cookie_header)
+                return _apply_meta_url(auto_meta, url), "auto_browser"
+        except Exception as auto_exc:
+            if error_code(auto_exc) in ("AUTH_REQUIRED", "CHALLENGE_REQUIRED", "CANCELLED"):
+                raise auto_exc
+            last_error = auto_exc
+
     message = sanitize(last_error) if last_error is not None else "所有解析器均未返回可用媒体"
     raise ParserRouteError(
         message,

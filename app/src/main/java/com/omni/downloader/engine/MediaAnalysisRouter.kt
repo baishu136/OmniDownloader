@@ -104,7 +104,7 @@ class MediaAnalysisRouter<V, I>(
                 }
                 LinkNormalizer.PLATFORM_INSTAGRAM -> when {
                     path.contains("/p/") -> MediaPage.IMAGES
-                    path.contains("/reel/") || path.contains("/tv/") -> MediaPage.VIDEO
+                    path.contains("/reel/") || path.contains("/reels/") || path.contains("/tv/") -> MediaPage.VIDEO
                     else -> null
                 }
                 LinkNormalizer.PLATFORM_REDDIT -> when {
@@ -112,7 +112,7 @@ class MediaAnalysisRouter<V, I>(
                     else -> null
                 }
                 LinkNormalizer.PLATFORM_DOUYIN -> when {
-                    path.contains("/note/") -> MediaPage.IMAGES
+                    path.contains("/note/") || path.contains("/slides/") -> MediaPage.IMAGES
                     path.contains("/video/") -> MediaPage.VIDEO
                     else -> null
                 }

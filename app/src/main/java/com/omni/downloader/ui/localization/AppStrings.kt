@@ -704,6 +704,7 @@ class AppStrings internal constructor(private val values: Array<String>) {
     val engineAutoUpdatedMsg: String get() = values[636]
     val copySourceLink: String get() = values[637]
     val sourceLinkCopied: String get() = values[638]
+    val localTranscodeBadge: String get() = values[639]
 }
 
 private class AppStringsBuilder {
@@ -1346,6 +1347,7 @@ private class AppStringsBuilder {
     lateinit var engineAutoUpdatedMsg: String
     lateinit var copySourceLink: String
     lateinit var sourceLinkCopied: String
+    lateinit var localTranscodeBadge: String
 
     fun build(): AppStrings = AppStrings(arrayOf(
         navHome,
@@ -1986,7 +1988,8 @@ private class AppStringsBuilder {
         engineUpdateNever,
         engineAutoUpdatedMsg,
         copySourceLink,
-        sourceLinkCopied
+        sourceLinkCopied,
+        localTranscodeBadge
     ))
 }
 
@@ -2633,6 +2636,7 @@ val ZhHansStrings = appStrings {
     engineAutoUpdatedMsg = "下载引擎已自动更新：%s"
     copySourceLink = "复制源链接"
     sourceLinkCopied = "已复制源链接"
+    localTranscodeBadge = "本地转码"
 }
 
 val ZhHantStrings = appStrings {
@@ -3275,6 +3279,7 @@ val ZhHantStrings = appStrings {
     engineAutoUpdatedMsg = "下載引擎已自動更新：%s"
     copySourceLink = "複製來源連結"
     sourceLinkCopied = "已複製來源連結"
+    localTranscodeBadge = "本機轉碼"
 }
 
 val EnStrings = appStrings {
@@ -3917,6 +3922,7 @@ val EnStrings = appStrings {
     engineAutoUpdatedMsg = "Download engine auto-updated: %s"
     copySourceLink = "Copy source link"
     sourceLinkCopied = "Source link copied"
+    localTranscodeBadge = "Local transcode"
 }
 
 val JaStrings = appStrings {
@@ -4559,6 +4565,7 @@ val JaStrings = appStrings {
     engineAutoUpdatedMsg = "エンジンを自動更新しました: %s"
     copySourceLink = "元リンクをコピー"
     sourceLinkCopied = "元リンクをコピーしました"
+    localTranscodeBadge = "ローカル変換"
 }
 fun resolveAppStrings(languagePreference: String): AppStrings {
     return when (languagePreference) {

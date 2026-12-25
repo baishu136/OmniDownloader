@@ -585,7 +585,7 @@ struct HomeView: View {
                         } catch is CancellationError {
                             throw CancellationError()
                         } catch {
-                            native.qualityWarning = "已保留当前可用源；更高画质尚未确认，可在浏览器验证后重试。"
+                            native.qualityWarning = L("已保留当前可用源；更高画质尚未确认，可在浏览器验证后重试。")
                         }
                     }
                     result = .video(native)

@@ -231,7 +231,7 @@ object UgoiraProcessor {
         safeTitle: String,
         publicDir: File
     ): File {
-        val target = File(publicDir, "$safeTitle.zip")
+        val target = uniqueOutputFile(publicDir, safeTitle, "zip")
         ZipOutputStream(SafeFiles.openOutputStream(target)).use { zip ->
             frames.forEach { frame ->
                 val base = frame.file.substringAfterLast('/')
@@ -273,13 +273,13 @@ object UgoiraProcessor {
         onProgressUpdate(72f, "", "正在编码 Ugoira MP4...", TaskStatus.PROCESSING)
         val concat = File(framesDir.parentFile, "concat.txt")
         concat.writeText(buildConcatContent(frames, framesDir))
-        val target = File(publicDir, "$safeTitle.mp4")
+        val target = uniqueOutputFile(publicDir, safeTitle, "mp4")
         val ffmpeg = FFmpegExecutor.getFFmpegBinary(context) ?: return null
 
         val base = listOf(
             ffmpeg.absolutePath, "-y",
             "-f", "concat", "-safe", "0", "-i", concat.absolutePath,
-            "-vsync", "vfr", "-t", String.format(Locale.US, "%.3f", (totalDurationMs(frames) + 1) / 1000.0),
+            "-fps_mode", "vfr", "-t", String.format(Locale.US, "%.3f", (totalDurationMs(frames) + 1) / 1000.0),
             "-vf", "pad=ceil(iw/2)*2:ceil(ih/2)*2",
             "-pix_fmt", "yuv420p",
             "-movflags", "+faststart"
@@ -303,7 +303,7 @@ object UgoiraProcessor {
         onProgressUpdate(72f, "", "正在编码 Ugoira GIF...", TaskStatus.PROCESSING)
         val concat = File(framesDir.parentFile, "concat.txt")
         concat.writeText(buildConcatContent(frames, framesDir))
-        val target = File(publicDir, "$safeTitle.gif")
+        val target = uniqueOutputFile(publicDir, safeTitle, "gif")
         val ffmpeg = FFmpegExecutor.getFFmpegBinary(context) ?: return null
         val palette = SafeFiles.createTempFile(SafeFiles.ensureCacheDir(context), "omni-ugoira-palette-", ".png")
         val durationSec = String.format(Locale.US, "%.3f", totalDurationMs(frames) / 1000.0)
@@ -311,7 +311,7 @@ object UgoiraProcessor {
 
         val commonOutput = listOf(
             // 排除 concat 末尾重复帧，避免每轮循环把末帧时长重复一次。
-            "-vsync", "vfr", "-t", durationSec, "-loop", "0",
+            "-fps_mode", "vfr", "-t", durationSec, "-loop", "0",
             "-final_delay", finalDelay, "-c:v", "gif", "-f", "gif"
         )
         return try {
@@ -369,5 +369,16 @@ object UgoiraProcessor {
         } finally {
             palette.delete()
         }
+    }
+
+    /** 在目标目录生成不覆写既有成品的唯一输出文件路径。 */
+    private fun uniqueOutputFile(dir: File, safeTitle: String, ext: String): File {
+        var candidate = File(dir, "$safeTitle.$ext")
+        var counter = 1
+        while (candidate.exists()) {
+            candidate = File(dir, "$safeTitle ($counter).$ext")
+            counter++
+        }
+        return candidate
     }
 }

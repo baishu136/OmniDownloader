@@ -428,10 +428,10 @@ class PluginDownloader:
                 raise RuntimeError(f"[POSTPROCESS_FAILED] 提取纯画面 ({target_container}) 失败")
             return out
 
-        # 容器一致则直接交付，不一致且 FFmpeg 可用时做无损重封装
+        # 容器一致则直接交付，不一致且 FFmpeg 可用时做带回退的容器重封装
         if video_path.suffix.lstrip(".").lower() != target_container and FFmpegHelper.is_available():
             out = workspace / f"output.{target_container}"
-            ok = await FFmpegHelper._run_command(["-y", "-i", str(video_path), "-c", "copy", str(out)])
+            ok = await FFmpegHelper.remux_container(str(video_path), str(out))
             if not ok or not out.is_file() or out.stat().st_size <= 0:
                 raise RuntimeError(f"[POSTPROCESS_FAILED] 重封装为 {target_container} 失败")
             return out

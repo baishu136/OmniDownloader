@@ -36,9 +36,9 @@
   }
   function pageID(){
     const u=new URL(location.href),p=u.pathname;
-    const patterns={'抖音':/\/(?:video|note|share\/video|share\/note)\/(\d+)/,'快手':/\/(?:short-video|photo)\/([a-zA-Z0-9]+)/,
-      '小红书':/\/(?:explore|discovery\/item)\/([a-zA-Z0-9]+)/,'X (Twitter)':/\/status\/(\d+)/,'TikTok':/\/video\/(\d+)/,
-      'Instagram':/\/(?:p|reel)\/([a-zA-Z0-9_-]+)/,'Pinterest':/\/pin\/(\d+)/,'Pixiv':/\/artworks\/(\d+)/,'哔哩哔哩':/\/(?:opus|video)\/(BV[a-zA-Z0-9]+|\d+)/};
+    const patterns={'抖音':/\/(?:share\/)?(?:video|note|slides|share_video|shipin)\/(\d+)/,'快手':/\/(?:short-video|photo)\/([A-Za-z0-9_-]+)/,
+      '小红书':/\/(?:explore|discovery\/item)\/([a-zA-Z0-9]+)/,'X (Twitter)':/\/status\/(\d+)/,'TikTok':/\/(?:share\/)?(?:video|photo)\/(\d+)/,
+      'Instagram':/\/(?:p|reels?|tv)\/([a-zA-Z0-9_-]+)/,'Pinterest':/\/pin\/(\d+)/,'Pixiv':/\/artworks\/(\d+)/,'哔哩哔哩':/\/(?:opus|video)\/(BV[a-zA-Z0-9]+|\d+)/};
     if(target.site==='Facebook')return u.searchParams.get('v')||p.match(/\/(?:videos|reel)\/(\d+)/)?.[1]||'';
     if(target.site==='小黑盒')return u.searchParams.get('link_id')||p.match(/\/(?:app\/bbs\/link|bbs\/link)\/(\d+)/)?.[1]||'';
     return p.match(patterns[target.site]||/$a/)?.[1]||'';

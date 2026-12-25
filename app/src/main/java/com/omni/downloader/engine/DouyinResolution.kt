@@ -12,9 +12,9 @@ internal class DouyinResolutionBudget(
 ) {
     fun remainingMillis() = ((deadlineNanos - clock()) / 1_000_000).coerceAtLeast(0)
     companion object {
-        const val TOTAL_MILLIS = 15_000L
+        const val TOTAL_MILLIS = 24_000L
         const val NATIVE_MILLIS = 3_500L
-        const val DETAIL_MILLIS = 1_200L
+        const val DETAIL_MILLIS = 500L
         const val PROBE_MILLIS = 1_500L
     }
 }
@@ -28,16 +28,28 @@ internal object DouyinResolution {
                 ?: error("[AUTH_REQUIRED] 抖音分享页要求登录，请完成后重试")
             is LinkNormalizer.RedirectResult.ChallengeRequired -> result.contentUrl
                 ?: error("[CHALLENGE_REQUIRED] 抖音分享页要求验证，请完成后重试")
-            is LinkNormalizer.RedirectResult.Unavailable -> if (result.statusCode in setOf(404, 410))
-                error("[CONTENT_UNAVAILABLE] 抖音分享链接已不可用")
-                else error("[NETWORK_ERROR] 抖音分享链接未能在时间预算内展开，请检查网络后重试")
+            is LinkNormalizer.RedirectResult.Unavailable -> when (result.statusCode) {
+                404, 410 -> error("[CONTENT_UNAVAILABLE] 抖音分享链接已不可用")
+                429 -> error("[RATE_LIMITED] 抖音分享链接请求过于频繁，请稍后重试")
+                200 -> error("[CHALLENGE_REQUIRED] 抖音短链未返回跳转目标（HTTP 200），请更新会话或稍后重试")
+                else -> error("[NETWORK_ERROR] 抖音分享链接未能在时间预算内展开（HTTP ${result.statusCode ?: "超时"}），请检查网络后重试")
+            }
         }
         check(LinkNormalizer.platformOf(target) == LinkNormalizer.PLATFORM_DOUYIN) { "[MEDIA_ID_MISMATCH] 分享链接跳转到了其他平台" }
         check(LinkNormalizer.contentId(target, LinkNormalizer.PLATFORM_DOUYIN) != null) {
-            "[NETWORK_ERROR] 抖音分享链接尚未返回目标作品地址，请重试"
+            val diag = runCatching {
+                val u = java.net.URI(target)
+                "${u.host.orEmpty()}${u.path.orEmpty().take(48)}"
+            }.getOrDefault("")
+            "[MEDIA_UNCONFIRMED] 抖音分享链接尚未返回目标作品地址（终点：$diag），请粘贴完整作品页链接后重试"
         }
         return LinkNormalizer.normalize(target).contentUrl
     }
+
+    private fun hasDirectSharePlayUrl(metadata: VideoMetadata?): Boolean =
+        metadata?.availableVideoFormats?.any {
+            it.sourceUrl.contains("aweme.snssdk.com/aweme/v1/play/") && it.sourceUrl.contains("video_id=")
+        } == true
 
     suspend fun resolve(
         url: String,
@@ -61,7 +73,6 @@ internal object DouyinResolution {
             check(candidate.mediaId == LinkNormalizer.contentId(url, LinkNormalizer.PLATFORM_DOUYIN) &&
                 candidate.siteName == LinkNormalizer.PLATFORM_DOUYIN) { "[MEDIA_ID_MISMATCH] 解析结果不属于目标作品" }
             metadata = DouyinQualityPolicy.merge(metadata, candidate)
-            onPreview(metadata!!.copy(qualityWarning = "正在补全可用画质，可先选择下载。"))
         }
         val finished = withTimeoutOrNull(budget.remainingMillis()) {
             gate.withLock {
@@ -75,17 +86,12 @@ internal object DouyinResolution {
                         MediaErrorCode.NO_MEDIA, MediaErrorCode.MEDIA_ID_MISMATCH,
                         MediaErrorCode.CONTENT_UNAVAILABLE, MediaErrorCode.RATE_LIMITED)) return@withLock
 
-                // Keep the same-target detail route, but never put it before the first usable result.
-                metadata?.let { initial ->
-                    val extra = withTimeoutOrNull(minOf(DouyinResolutionBudget.DETAIL_MILLIS, budget.remainingMillis())) {
-                        enrich(initial)
-                    }
-                    if (extra != null) accept(extra)
-                }
-
-                suspend fun enhance() {
+                // 若原生分享页已拿到 aweme/v1/play/ video_id，跳过必然受 ARM 平台校验返空的 16s 桌面 WebView，
+                // 直接进入并发多档直探实现 1–2 秒极速出流；仅原生页未返回可播源时才启用 WebView 兜底。
+                val useDirectShareFastPath = hasDirectSharePlayUrl(metadata)
+                if (!useDirectShareFastPath && DouyinQualityPolicy.needsPage(metadata)) {
                     checkedPage = true
-                    onPhase("正在自动补全画质…")
+                    onPhase("正在读取视频信息…")
                     val page = try { capture { accept(it) } }
                     catch (cancelled: CancellationException) { throw cancelled }
                     catch (_: Exception) { DouyinPageResult(DouyinPageStatus.UNAVAILABLE) }
@@ -95,25 +101,19 @@ internal object DouyinResolution {
                         page.item?.let { accept(DouyinVideoParser.parseItem(it, url)) }
                     }
                 }
-                if (DouyinQualityPolicy.needsPage(metadata)) enhance()
-                metadata?.let {
-                    onPhase("正在核对视频尺寸…")
-                    val measured = withTimeoutOrNull(minOf(DouyinResolutionBudget.PROBE_MILLIS, budget.remainingMillis())) {
-                        confirm(it, minOf(DouyinResolutionBudget.PROBE_MILLIS, budget.remainingMillis()))
-                    }
-                    if (measured != null) metadata = measured
-                    else probeTimedOut = true
-                    currentCoroutineContext().ensureActive(); validate()
-                }
-                // A measured rendition can be smaller than its advertised dimensions.
-                if (!checkedPage && DouyinQualityPolicy.needsPage(metadata)) {
-                    enhance()
-                    metadata?.let { candidate ->
-                        val measured = withTimeoutOrNull(minOf(DouyinResolutionBudget.PROBE_MILLIS, budget.remainingMillis())) {
-                            confirm(candidate, minOf(DouyinResolutionBudget.PROBE_MILLIS, budget.remainingMillis()))
+                metadata?.let { current ->
+                    val topFmt = current.availableVideoFormats.firstOrNull()
+                    val needsProbe = useDirectShareFastPath || topFmt == null || topFmt.width <= 0 || topFmt.height <= 0 ||
+                        minOf(topFmt.width, topFmt.height) <= 720 || DouyinQualityPolicy.needsPage(current)
+                    if (needsProbe) {
+                        onPhase("正在核对视频尺寸…")
+                        val probeWindow = minOf(4_500L, budget.remainingMillis().coerceAtLeast(DouyinResolutionBudget.PROBE_MILLIS))
+                        val measured = withTimeoutOrNull(probeWindow) {
+                            confirm(current, probeWindow)
                         }
                         if (measured != null) metadata = measured
                         else probeTimedOut = true
+                        currentCoroutineContext().ensureActive(); validate()
                     }
                 }
             }
@@ -125,22 +125,30 @@ internal object DouyinResolution {
             MediaErrors.codeOf(it) in setOf(MediaErrorCode.NO_MEDIA, MediaErrorCode.MEDIA_ID_MISMATCH,
                 MediaErrorCode.CONTENT_UNAVAILABLE, MediaErrorCode.RATE_LIMITED)
         } ?: Exception(when (status) {
-            DouyinPageStatus.AUTH_REQUIRED -> "[AUTH_REQUIRED] 平台要求登录，请在内置浏览器完成后重试"
-            DouyinPageStatus.CHALLENGE_REQUIRED -> "[CHALLENGE_REQUIRED] 平台要求验证，请在内置浏览器完成后重试"
-            else -> "[BROWSER_ASSIST_REQUIRED] 自动提取未取得目标视频，可在应用前台重试或打开浏览器验证"
+            DouyinPageStatus.CONTENT_UNAVAILABLE -> "[CONTENT_UNAVAILABLE] 该抖音作品不可访问或已下架"
+            DouyinPageStatus.AUTH_REQUIRED -> "[AUTH_REQUIRED] 平台要求登录，请在账号设置中更新会话后重试"
+            DouyinPageStatus.CHALLENGE_REQUIRED -> "[CHALLENGE_REQUIRED] 平台要求验证，请更新会话或稍后重试"
+            else -> "[BROWSER_ASSIST_REQUIRED] 自动探测未取得目标视频，请检查会话状态后重试"
         }))
+        val fastPathComplete = hasDirectSharePlayUrl(best) && !probeTimedOut &&
+            best.availableVideoFormats.any { it.dimensionsVerified && it.width > 0 && it.height > 0 }
         val warning = when {
             timedOut || status == DouyinPageStatus.TIMEOUT -> "高清补全未完成，已保留当前可用源；可稍后重试。"
             status in setOf(DouyinPageStatus.AUTH_REQUIRED, DouyinPageStatus.CHALLENGE_REQUIRED) ->
                 "平台要求登录或验证，已保留当前可用源；更高画质尚未确认。"
-            DouyinQualityPolicy.needsPage(best) -> "已保留当前可用源；更高画质尚未确认，可稍后重试。"
+            !fastPathComplete && DouyinQualityPolicy.needsPage(best) -> "已保留当前可用源；更高画质尚未确认，可稍后重试。"
             probeTimedOut -> "尺寸核对未完成，已保留平台提供的视频源。"
             else -> ""
         }
         val top = best.availableVideoFormats.firstOrNull()
+        val pageEvidence = "DOUYIN_PAGE_${if (timedOut) "TIMEOUT" else if (checkedPage) status.name else "NOT_NEEDED"}"
+        SafeLog.i(
+            "DouyinResolution",
+            "resolved evidence=$pageEvidence formats=${best.availableVideoFormats.size} top=${top?.width ?: 0}x${top?.height ?: 0} ref=${best.referenceWidth}x${best.referenceHeight} probeTimedOut=$probeTimedOut"
+        )
         return Result.success(best.copy(qualityWarning = warning,
             qualityEvidence = "本次最高规格：${top?.resolutionLabel.orEmpty()} · " +
                 if (top?.dimensionsVerified == true) "尺寸已实测" else "平台标注，尺寸暂未实测",
-            accessEvidence = best.accessEvidence + "DOUYIN_PAGE_${if (timedOut) "TIMEOUT" else if (checkedPage) status.name else "NOT_NEEDED"}"))
+            accessEvidence = best.accessEvidence + pageEvidence))
     }
 }

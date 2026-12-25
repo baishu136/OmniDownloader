@@ -85,18 +85,37 @@ public sealed class BackendProcessManager : IDisposable
 
     private string _statusNoteKey = string.Empty;
     private object[] _statusNoteArgs = Array.Empty<object>();
+    private BackendConnectionMode _mode = BackendConnectionMode.Disconnected;
+    private string _activeBaseUrl = "http://127.0.0.1:58000";
+    private string _connectedVersion = string.Empty;
+    private bool _isOutdatedBackend;
+    private string _lastStatusNote = string.Empty;
 
-    public BackendConnectionMode Mode { get; private set; } = BackendConnectionMode.Disconnected;
-    public string ActiveBaseUrl { get; private set; } = "http://127.0.0.1:58000";
-    public string ConnectedVersion { get; private set; } = string.Empty;
-    public bool IsOutdatedBackend { get; private set; }
-    public string LastStatusNote { get; private set; } = string.Empty;
+    public BackendConnectionMode Mode { get { lock (_lock) return _mode; } private set { lock (_lock) _mode = value; } }
+    public string ActiveBaseUrl { get { lock (_lock) return _activeBaseUrl; } private set { lock (_lock) _activeBaseUrl = value; } }
+    public string ConnectedVersion { get { lock (_lock) return _connectedVersion; } private set { lock (_lock) _connectedVersion = value; } }
+    public bool IsOutdatedBackend { get { lock (_lock) return _isOutdatedBackend; } private set { lock (_lock) _isOutdatedBackend = value; } }
+    public string LastStatusNote { get { lock (_lock) return _lastStatusNote; } private set { lock (_lock) _lastStatusNote = value; } }
 
     private void SetStatusNote(string key, params object[] args)
     {
-        _statusNoteKey = key;
-        _statusNoteArgs = args ?? Array.Empty<object>();
-        LastStatusNote = LocalizationService.Instance.T(key, _statusNoteArgs);
+        var safeArgs = args ?? Array.Empty<object>();
+        string formatted;
+        if ((key == "已连接旧版引擎 v%s (建议更新或重连本地核心)" || key == "已连接旧版服务 v%s (缺少 1.7.63+ 普通浏览器登录修复)")
+            && safeArgs.Length == 1 && safeArgs[0] is null)
+        {
+            formatted = LocalizationService.Instance.T(key, LocalizationService.Instance.T("未知"));
+        }
+        else
+        {
+            formatted = LocalizationService.Instance.T(key, safeArgs);
+        }
+        lock (_lock)
+        {
+            _statusNoteKey = key;
+            _statusNoteArgs = safeArgs;
+            _lastStatusNote = formatted;
+        }
     }
 
     /// <summary>
@@ -104,16 +123,31 @@ public sealed class BackendProcessManager : IDisposable
     /// </summary>
     public string GetLocalizedStatusNote()
     {
-        if (string.IsNullOrWhiteSpace(_statusNoteKey))
+        string key;
+        object[] args;
+        string last;
+        lock (_lock)
         {
-            return LastStatusNote;
+            key = _statusNoteKey;
+            args = _statusNoteArgs;
+            last = _lastStatusNote;
         }
-        if (_statusNoteKey == "已连接旧版服务 v%s (缺少 1.7.63+ 普通浏览器登录修复)" && _statusNoteArgs.Length == 1 && _statusNoteArgs[0] is null)
+        if (string.IsNullOrWhiteSpace(key))
         {
-            return LocalizationService.Instance.T(_statusNoteKey, LocalizationService.Instance.T("未知"));
+            return last;
         }
-        LastStatusNote = LocalizationService.Instance.T(_statusNoteKey, _statusNoteArgs);
-        return LastStatusNote;
+        string formatted;
+        if ((key == "已连接旧版引擎 v%s (建议更新或重连本地核心)" || key == "已连接旧版服务 v%s (缺少 1.7.63+ 普通浏览器登录修复)")
+            && args.Length == 1 && args[0] is null)
+        {
+            formatted = LocalizationService.Instance.T(key, LocalizationService.Instance.T("未知"));
+        }
+        else
+        {
+            formatted = LocalizationService.Instance.T(key, args);
+        }
+        lock (_lock) { _lastStatusNote = formatted; }
+        return formatted;
     }
 
     public async Task<bool> EnsureConnectedAsync(

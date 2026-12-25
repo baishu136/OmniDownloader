@@ -715,6 +715,9 @@ class LoginJob:
                     authenticated = bool(names & AUTH_NAMES.get(self.platform, set()))
                     if self.platform == 'YouTube':
                         authenticated = authenticated and bool(names & {'SID', '__Secure-1PSID', '__Secure-3PSID'})
+                    elif self.platform == 'X (Twitter)':
+                        # 与 Android 端及 custom_cookies 保持一致：X GraphQL 需要同时具备 auth_token 与 ct0
+                        authenticated = authenticated and ('ct0' in names)
                     if not names or (self.platform in AUTH_NAMES and not authenticated):
                         self.error = ValueError('[PARTITIONED_AUTH_UNSUPPORTED] 该浏览器会话依赖分区 Cookie，当前 HTTP 引擎无法使用' if skipped else '[LOGIN_REQUIRED] 尚未取得目标平台登录凭据，请在登录窗口中返回该平台后重试')
                         self.capture.clear(); browser.reopen(); self.update(phase='WAITING_LOGIN'); self.finished.set()

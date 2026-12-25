@@ -207,8 +207,9 @@ async def get_relay_sites():
 
 
 @app.post("/api/relay-sites")
-async def add_relay_site(req: AddRelaySiteRequest):
+async def add_relay_site(req: AddRelaySiteRequest, request: Request):
     """添加备用中转网站"""
+    require_local_session_action(request)
     name = req.name.strip()
     url = req.url.strip()
     if not name or not url:
@@ -218,15 +219,17 @@ async def add_relay_site(req: AddRelaySiteRequest):
 
 
 @app.delete("/api/relay-sites/{site_id}")
-async def delete_relay_site(site_id: str):
+async def delete_relay_site(site_id: str, request: Request):
     """删除指定的备用中转网站"""
+    require_local_session_action(request)
     config.remove_relay_site(site_id)
     return {"status": "success", "relaySites": config.relay_sites}
 
 
 @app.post("/api/relay-sites/confirm-tip")
-async def confirm_relay_compat_tip():
+async def confirm_relay_compat_tip(request: Request):
     """标记已阅读第三方兼容性与免责声明提示"""
+    require_local_session_action(request)
     config.confirm_relay_compat_tip()
     return {"status": "success", "hasShownRelayCompatTip": True}
 
@@ -343,14 +346,34 @@ async def image_preview(token: str, index: int):
     post = saved[1]
     if index < 0 or index >= len(post['resources']): raise HTTPException(404, '图片不存在')
     def fetch():
+        from engine.auth_policy import validate_public_http_url
         item = post['resources'][index]
+        current_url = str(item['url'])
+        origin_host = (urllib.parse.urlparse(current_url).hostname or '').lower()
+        req_headers = dict(item.get('headers') or {})
         with cookie_file_for(post['platform'], post.get('url', '')) as cookie:
             with session(cookie, config.proxy_url) as client:
-                with client.get(item['url'], headers=item['headers'], stream=True, timeout=(12, 25)) as response:
-                    check_response(response); data = bytearray()
-                    for chunk in response.iter_content(65536):
-                        data.extend(chunk)
-                        if len(data) > 12 * 1024 * 1024: raise ValueError('预览超过12MB，请直接保存原图')
+                data = bytearray()
+                for _ in range(5):
+                    validate_public_http_url(current_url)
+                    cur_host = (urllib.parse.urlparse(current_url).hostname or '').lower()
+                    # 跨源重定向时剥离会话 Cookie 与自定义认证头，防止向第三方/异域外泄凭据
+                    if cur_host != origin_host and not cur_host.endswith('.' + origin_host):
+                        client.cookies.clear()
+                        req_headers.pop('Cookie', None)
+                        req_headers.pop('cookie', None)
+                        req_headers.pop('Authorization', None)
+                    with client.get(current_url, headers=req_headers, stream=True, allow_redirects=False, timeout=(12, 25)) as response:
+                        if response.status_code in (301, 302, 303, 307, 308) and response.headers.get('Location'):
+                            current_url = urllib.parse.urljoin(current_url, response.headers['Location'])
+                            continue
+                        check_response(response)
+                        for chunk in response.iter_content(65536):
+                            data.extend(chunk)
+                            if len(data) > 12 * 1024 * 1024: raise ValueError('预览超过12MB，请直接保存原图')
+                        break
+                else:
+                    raise ValueError('预览重定向次数过多')
         extension = image_extension(bytes(data[:64]))
         return Response(bytes(data), media_type={'jpg':'image/jpeg','png':'image/png','gif':'image/gif','webp':'image/webp','avif':'image/avif'}[extension], headers={'Cache-Control':'private, max-age=300','X-Content-Type-Options':'nosniff'})
     try: return await asyncio.to_thread(fetch)
@@ -454,8 +477,9 @@ def _extract_local_task_thumb_bytes(task_id: str) -> tuple[bytes, str] | None:
 
 
 @app.get('/api/media/thumb')
-async def media_thumb_proxy(url: str = '', platform: str = '', task_id: str = ''):
+async def media_thumb_proxy(request: Request, url: str = '', platform: str = '', task_id: str = ''):
     """安全代理并归一化视频/图集封面缩略图：复用后端代理、Cookie 与防盗链请求头，并将非通用格式转为 JPEG/PNG。"""
+    require_local_session_action(request)
     clean_url = (url or '').strip()
     if clean_url.startswith('//'):
         clean_url = 'https:' + clean_url
@@ -652,15 +676,15 @@ class ProbeFormatSizeRequest(BaseModel):
     model_config = {"populate_by_name": True}
 
 
-_FORMAT_PROBE_SEMAPHORE = asyncio.Semaphore(2)
+_FORMAT_PROBE_SEMAPHORE = asyncio.Semaphore(4)
 
 
 @app.post("/api/media/probe-size")
 async def probe_selected_format_size(req: ProbeFormatSizeRequest):
-    """按需为当前选中的单一格式做轻量级字节大小探测：屏蔽分段播放清单，支持 B 站分 P 与仅含粗估/缺音轨的按需补查。"""
+    """按需为当前选中的单一格式做轻量级字节大小探测：屏蔽分段播放清单，支持 B 站分 P、直连缓存精确命中与并发补查。"""
     from engine.size_helper import is_segmented_stream, probe_remote_content_length
     from engine.bilibili_extractor import BilibiliDirectExtractor
-    from engine.platforms import PlatformEngine
+    from engine.platforms import PlatformEngine, normalize as normalize_platform_url
     from engine.ytdlp_engine import YtDlpEngine
     from engine.url_sniffer import UrlSniffer
 
@@ -682,14 +706,37 @@ async def probe_selected_format_size(req: ProbeFormatSizeRequest):
     known_audio_approx: Optional[int] = None
     needs_audio = (req.download_type or "").upper() == "VIDEO_WITH_AUDIO"
 
-    # 1. 优先复用平台提取器内存缓存
-    if (cached_plat := PlatformEngine._sources.get(clean_url)):
+    # 1. 优先复用平台提取器内存缓存（同时兼容原始与标准化 URL 键）
+    cached_plat = PlatformEngine._sources.get(clean_url)
+    if not cached_plat:
+        try:
+            cached_plat = PlatformEngine._sources.get(normalize_platform_url(clean_url))
+        except Exception:
+            cached_plat = None
+    if cached_plat:
         plat_formats = cached_plat.get("formats") or []
         plat_urls = cached_plat.get("urls") or []
+        plat_site = str(cached_plat.get("site") or "")
+        plat_referer = str(cached_plat.get("referer") or clean_url)
+        if plat_site == "抖音":
+            stream_headers = {"Referer": "https://www.douyin.com/"}
+        elif plat_site == "小红书":
+            stream_headers = {"Referer": "https://www.xiaohongshu.com/"}
+        elif plat_site == "快手":
+            stream_headers = {"Referer": "https://www.kuaishou.com/"}
+        elif plat_referer.startswith(("http://", "https://")):
+            stream_headers = {"Referer": plat_referer}
         for idx, opt in enumerate(plat_formats):
             if str(opt.format_id) == fmt_id and idx < len(plat_urls):
                 stream_url = plat_urls[idx]
                 stream_ext = str(getattr(opt, "ext", "") or "")
+                opt_size = getattr(opt, "size_bytes", None)
+                opt_src = str(getattr(opt, "size_source", "") or "")
+                if opt_size and int(opt_size) > 0:
+                    if opt_src == "exact":
+                        known_video_exact = int(opt_size)
+                    else:
+                        known_video_approx = int(opt_size)
                 break
         if not stream_url and plat_urls and not fmt_id:
             stream_url = plat_urls[0]
@@ -779,30 +826,37 @@ async def probe_selected_format_size(req: ProbeFormatSizeRequest):
 
     if need_probe_video or need_probe_audio:
         async with _FORMAT_PROBE_SEMAPHORE:
+            jobs = []
             if need_probe_video:
-                p_bytes, p_src = await asyncio.to_thread(
+                jobs.append(("v", asyncio.to_thread(
                     probe_remote_content_length,
                     stream_url,
                     stream_headers,
-                    3.5,
+                    2.2,
                     fmt_id,
                     stream_protocol,
                     stream_ext,
-                )
-                if p_bytes and p_src == "exact":
-                    v_bytes, v_src = p_bytes, p_src
+                )))
             if need_probe_audio:
-                pa_bytes, pa_src = await asyncio.to_thread(
+                jobs.append(("a", asyncio.to_thread(
                     probe_remote_content_length,
                     audio_url,
                     stream_headers,
-                    3.0,
+                    2.0,
                     "audio",
                     audio_protocol,
                     audio_ext,
-                )
-                if pa_bytes and pa_src == "exact":
-                    a_bytes, a_src = pa_bytes, pa_src
+                )))
+            results = await asyncio.gather(*(coro for _, coro in jobs), return_exceptions=True)
+            for (kind, _), res in zip(jobs, results):
+                if isinstance(res, Exception) or not isinstance(res, tuple):
+                    continue
+                p_bytes, p_src = res
+                if p_bytes and p_src == "exact":
+                    if kind == "v":
+                        v_bytes, v_src = p_bytes, p_src
+                    else:
+                        a_bytes, a_src = p_bytes, p_src
 
     if v_bytes is None and known_video_approx:
         v_bytes, v_src = known_video_approx, "approx"
@@ -1409,8 +1463,9 @@ async def cancel_task(task_id: str):
 
 
 @app.delete("/api/tasks/{task_id}")
-async def delete_task(task_id: str, deleteFile: bool = False):
+async def delete_task(task_id: str, request: Request, deleteFile: bool = False):
     """删除任务记录（勾选同时删除本地文件时先确认磁盘删除成功，失败则返回原因并保留记录）"""
+    require_local_session_action(request)
     res = await task_manager.delete_task(task_id, delete_file=deleteFile)
     if not res.get("deleted"):
         code_status = 404 if res.get("status") == "not_found" else 409
@@ -1420,14 +1475,16 @@ async def delete_task(task_id: str, deleteFile: bool = False):
 
 @app.post("/api/tasks/clear")
 @app.delete("/api/tasks/clear")
-async def clear_tasks(clearAll: bool = False, mode: Optional[Literal["finished", "active", "all"]] = None):
+async def clear_tasks(request: Request, clearAll: bool = False, mode: Optional[Literal["finished", "active", "all"]] = None):
     """按作用域清空下载记录：finished 仅清已结束记录；active 仅终止未完成任务并清理临时产物；all 终止并清理全部记录（保留已完成文件）。"""
+    require_local_session_action(request)
     return await task_manager.clear_all_tasks(clear_only_finished=not clearAll, mode=mode)
 
 
 @app.post("/api/tasks/{task_id}/open")
-async def open_file(task_id: str):
+async def open_file(task_id: str, request: Request):
     """在 Windows 资源管理器中高亮定位文件"""
+    require_local_session_action(request)
     ok = task_manager.open_file_in_explorer(task_id)
     if not ok:
         raise HTTPException(status_code=404, detail="文件不存在或尚未下载完成")
@@ -1565,8 +1622,9 @@ async def download_task_file(task_id: str):
 
 
 @app.post("/api/open-folder")
-async def open_download_folder():
+async def open_download_folder(request: Request):
     """打开下载保存主目录"""
+    require_local_session_action(request)
     ok = task_manager.open_download_folder()
     return {"status": "success" if ok else "failed"}
 
@@ -1596,24 +1654,43 @@ async def get_gpu_hardware_status(refresh: bool = False):
 @app.post("/api/settings")
 async def update_settings(req: UpdateSettingsRequest, request: Request):
     require_local_session_action(request)
-    """更新配置"""
-    if req.download_dir is not None:
-        config.download_dir = req.download_dir
-        os.makedirs(config.download_dir, exist_ok=True)
+    """更新配置（先校验目录合法性与可创建性，避免失败后污染内存配置）"""
+    def _validate_and_prepare_dir(raw_path: str, allow_empty: bool = False) -> str:
+        clean_dir = (raw_path or "").strip()
+        if not clean_dir:
+            if allow_empty:
+                return ""
+            raise HTTPException(400, "保存目录路径不能为空")
+        if "\x00" in clean_dir:
+            raise HTTPException(400, "保存目录路径无效")
+        try:
+            resolved = Path(clean_dir).expanduser()
+            if not resolved.is_absolute():
+                raise HTTPException(400, "保存目录必须为绝对路径")
+            os.makedirs(resolved, exist_ok=True)
+            if not resolved.is_dir():
+                raise HTTPException(400, "指定保存路径不是有效目录")
+            return str(resolved)
+        except HTTPException:
+            raise
+        except OSError as exc:
+            raise HTTPException(400, f"保存目录不可用或无写入权限: {exc}") from None
+
+    validated_download_dir = _validate_and_prepare_dir(req.download_dir, allow_empty=False) if req.download_dir is not None else None
+    validated_video_dir = _validate_and_prepare_dir(req.video_download_dir, allow_empty=True) if req.video_download_dir is not None else None
+    validated_image_dir = _validate_and_prepare_dir(req.image_download_dir, allow_empty=True) if req.image_download_dir is not None else None
+    validated_audio_dir = _validate_and_prepare_dir(req.audio_download_dir, allow_empty=True) if req.audio_download_dir is not None else None
+
+    if validated_download_dir is not None:
+        config.download_dir = validated_download_dir
     if req.follow_default_dir is not None:
         config.follow_default_dir = bool(req.follow_default_dir)
-    if req.video_download_dir is not None:
-        config.video_download_dir = req.video_download_dir.strip()
-        if config.video_download_dir:
-            os.makedirs(config.video_download_dir, exist_ok=True)
-    if req.image_download_dir is not None:
-        config.image_download_dir = req.image_download_dir.strip()
-        if config.image_download_dir:
-            os.makedirs(config.image_download_dir, exist_ok=True)
-    if req.audio_download_dir is not None:
-        config.audio_download_dir = req.audio_download_dir.strip()
-        if config.audio_download_dir:
-            os.makedirs(config.audio_download_dir, exist_ok=True)
+    if validated_video_dir is not None:
+        config.video_download_dir = validated_video_dir
+    if validated_image_dir is not None:
+        config.image_download_dir = validated_image_dir
+    if validated_audio_dir is not None:
+        config.audio_download_dir = validated_audio_dir
     if req.show_recent_tasks_on_home is not None:
         config.show_recent_tasks_on_home = bool(req.show_recent_tasks_on_home)
     if req.enable_web_service is not None:
@@ -1733,8 +1810,9 @@ async def get_client_status():
 
 
 @app.post("/api/system/activate-page")
-async def activate_client_page():
+async def activate_client_page(request: Request):
     """向所有已打开的浏览器页面下发 focus_page 唤醒/置顶通知"""
+    require_local_session_action(request)
     count = task_manager.get_active_client_count()
     if count > 0:
         await task_manager.broadcast_event({"type": "focus_page"})
@@ -1905,7 +1983,12 @@ async def import_session(req: SessionImportRequest, request: Request):
     require_local_session_action(request)
     from core.session_store import sessions
     try: return sessions.import_text(req.platform, req.cookies, expected_generation=req.expectedGeneration)
-    except (ValueError, OSError) as exc: raise HTTPException(400, "会话导入失败，请检查文件格式及Windows用户环境") from exc
+    except ValueError as exc:
+        msg = str(exc)
+        if msg.startswith("[SOURCE_EXPIRED]"):
+            raise HTTPException(400, msg) from exc
+        raise HTTPException(400, "会话导入失败，请检查文件格式及Windows用户环境") from exc
+    except OSError as exc: raise HTTPException(400, "会话导入失败，请检查文件格式及Windows用户环境") from exc
 
 
 @app.delete("/api/sessions/{platform}")
@@ -2684,9 +2767,15 @@ async def clear_rule_dedup_index(request: Request):
 @app.post('/api/browser-assist/open')
 async def open_assist(req: BrowserAssistRequest, request: Request):
     require_local_session_action(request)
-    from engine.browser_assist import browser_assist
-    try: return await asyncio.to_thread(browser_assist.open, req.url)
-    except (RuntimeError, ValueError) as exc: raise HTTPException(400, str(exc))
+    from engine.auto_browser_crawler import crawl_video_metadata
+    from engine.platforms import platform
+    from engine.media_errors import sanitize
+    clean_url = UrlSniffer.extract_url(req.url) or req.url.strip()
+    try:
+        meta = await asyncio.to_thread(crawl_video_metadata, clean_url, platform(clean_url))
+        return {"opened": False, "autoCrawled": True, "metadata": meta.model_dump(by_alias=True)}
+    except Exception as exc:
+        raise HTTPException(400, sanitize(exc))
 
 
 @app.get('/api/browser-assist/candidates')
@@ -2714,7 +2803,15 @@ class ProxyTestRequest(BaseModel):
 class LocalGifRequest(BaseModel):
     sourcePath: str = Field(..., alias="sourcePath")
     outputDir: str = Field("", alias="outputDir")
-    maxDuration: int = Field(15, ge=1, le=120, alias="maxDuration")
+    maxDuration: int = Field(15, ge=0, le=120, alias="maxDuration")
+    fps: int = Field(15, ge=5, le=30, alias="fps")
+    maxWidth: int = Field(480, ge=160, le=1920, alias="maxWidth")
+    model_config = {"populate_by_name": True}
+
+
+class LocalGifToMp4Request(BaseModel):
+    sourcePath: str = Field(..., alias="sourcePath")
+    outputDir: str = Field("", alias="outputDir")
     model_config = {"populate_by_name": True}
 
 
@@ -2750,7 +2847,40 @@ async def local_video_to_gif(req: LocalGifRequest, request: Request):
     try:
         return await convert_local_video_to_gif(
             req.sourcePath, output_dir=req.outputDir, max_duration=req.maxDuration,
+            fps=req.fps, max_width=req.maxWidth,
             cancel_event=cancel_event)
+    except LocalGifError as error:
+        raise HTTPException(400, str(error)) from None
+    finally:
+        cancel_event.set()
+        watcher.cancel()
+        try:
+            await watcher
+        except (asyncio.CancelledError, Exception):
+            pass
+
+
+@app.post('/api/local/gif-to-mp4')
+async def local_gif_to_mp4(req: LocalGifToMp4Request, request: Request):
+    """将本地 GIF 动图真编码转换为 H.264 MP4 视频。"""
+    require_local_session_action(request)
+    from engine.local_gif import convert_local_gif_to_mp4, LocalGifError
+    cancel_event = asyncio.Event()
+
+    async def watch_disconnect():
+        try:
+            while not cancel_event.is_set():
+                if await request.is_disconnected():
+                    cancel_event.set()
+                    return
+                await asyncio.sleep(0.25)
+        except Exception:
+            pass
+
+    watcher = asyncio.create_task(watch_disconnect())
+    try:
+        return await convert_local_gif_to_mp4(
+            req.sourcePath, output_dir=req.outputDir, cancel_event=cancel_event)
     except LocalGifError as error:
         raise HTTPException(400, str(error)) from None
     finally:

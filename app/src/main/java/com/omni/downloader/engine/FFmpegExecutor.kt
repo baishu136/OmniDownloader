@@ -68,8 +68,9 @@ object FFmpegExecutor {
         if (copyRes.isSuccess && outputFile.isFile && outputFile.length() > 0) return@withContext Result.success(Unit)
         outputFile.delete()
 
-        if (isMp4Family(outputFile)) {
-            val audioFixCmd = listOf(
+        val ext = outputFile.extension.lowercase()
+        if (isMp4Family(outputFile) || ext == "mkv") {
+            val audioFixCmd = mutableListOf(
                 ffmpeg.absolutePath,
                 "-y",
                 "-i", videoFile.absolutePath,
@@ -78,14 +79,39 @@ object FFmpegExecutor {
                 "-map", "1:a:0",
                 "-c:v", "copy",
                 "-c:a", "aac",
-                "-b:a", "192k",
-                "-movflags", "+faststart",
-                outputFile.absolutePath
+                "-b:a", "192k"
             )
+            if (isMp4Family(outputFile)) audioFixCmd += listOf("-movflags", "+faststart")
+            audioFixCmd += outputFile.absolutePath
             val audioFixRes = executeCommand(context, audioFixCmd)
             if (audioFixRes.isSuccess && outputFile.isFile && outputFile.length() > 0) return@withContext Result.success(Unit)
             outputFile.delete()
             return@withContext Result.failure(audioFixRes.exceptionOrNull() ?: copyRes.exceptionOrNull() ?: Exception("[POSTPROCESS_FAILED] 音视频混流失败"))
+        }
+        if (ext == "webm") {
+            val opusFixCmd = listOf(
+                ffmpeg.absolutePath, "-y",
+                "-i", videoFile.absolutePath, "-i", audioFile.absolutePath,
+                "-map", "0:v:0", "-map", "1:a:0",
+                "-c:v", "copy", "-c:a", "libopus", "-b:a", "160k",
+                outputFile.absolutePath
+            )
+            val opusRes = executeCommand(context, opusFixCmd)
+            if (opusRes.isSuccess && outputFile.isFile && outputFile.length() > 0) return@withContext Result.success(Unit)
+            outputFile.delete()
+
+            val fullWebmCmd = listOf(
+                ffmpeg.absolutePath, "-y",
+                "-i", videoFile.absolutePath, "-i", audioFile.absolutePath,
+                "-map", "0:v:0", "-map", "1:a:0",
+                "-c:v", "libvpx-vp9", "-crf", "32", "-b:v", "0",
+                "-c:a", "libopus", "-b:a", "160k",
+                outputFile.absolutePath
+            )
+            val fullRes = executeCommand(context, fullWebmCmd)
+            if (fullRes.isSuccess && outputFile.isFile && outputFile.length() > 0) return@withContext Result.success(Unit)
+            outputFile.delete()
+            return@withContext Result.failure(fullRes.exceptionOrNull() ?: opusRes.exceptionOrNull() ?: copyRes.exceptionOrNull() ?: Exception("[POSTPROCESS_FAILED] WebM 混流失败"))
         }
         copyRes
     }
@@ -236,6 +262,84 @@ object FFmpegExecutor {
     }
 
     /**
+     * 本地 FFmpeg 规格转换：按目标分辨率与编码（HEVC / H.264 / VP9）转码输出，兼顾画质与体积；
+     * 若 HEVC (libx265) 在低内存设备上失败，自动降级回退至 libx264 保障任务成功。
+     */
+    suspend fun transcodeVideo(
+        context: Context,
+        inputFile: File,
+        outputFile: File,
+        targetWidth: Int = 0,
+        targetHeight: Int = 0,
+        targetCodec: String = "",
+        stripAudio: Boolean = false
+    ): Result<Unit> = withContext(Dispatchers.IO) {
+        val targetExt = outputFile.extension.lowercase()
+        require(targetExt in setOf("mp4", "mkv", "webm")) { "[POSTPROCESS_FAILED] 不支持的封装格式: $targetExt" }
+        val ffmpeg = getFFmpegBinary(context)
+            ?: return@withContext Result.failure(Exception("未能找到 FFmpeg 核心执行组件"))
+        SafeFiles.ensureDir(outputFile.parentFile)
+        outputFile.delete()
+
+        val evenW = if (targetWidth > 0) ((targetWidth + 1) / 2) * 2 else 0
+        val evenH = if (targetHeight > 0) ((targetHeight + 1) / 2) * 2 else 0
+        val vf = if (evenW > 0 && evenH > 0) {
+            "scale=$evenW:$evenH:force_original_aspect_ratio=decrease:flags=lanczos,pad=ceil(iw/2)*2:ceil(ih/2)*2,setsar=1"
+        } else {
+            "pad=ceil(iw/2)*2:ceil(ih/2)*2,setsar=1"
+        }
+
+        val codecNorm = targetCodec.lowercase()
+        val wantHevc = targetExt != "webm" && (codecNorm == "hevc" || codecNorm == "h265")
+        val attempts = mutableListOf<List<String>>()
+
+        fun buildCmd(videoCodec: String): List<String> {
+            val cmd = mutableListOf(ffmpeg.absolutePath, "-y", "-i", inputFile.absolutePath, "-map", "0:v:0")
+            if (!stripAudio) cmd += listOf("-map", "0:a?")
+            cmd += listOf("-vf", vf, "-threads", "4")
+            when (videoCodec) {
+                "libvpx-vp9" -> {
+                    cmd += listOf("-c:v", "libvpx-vp9", "-crf", "32", "-b:v", "0", "-deadline", "realtime", "-cpu-used", "4")
+                    if (stripAudio) cmd += "-an" else cmd += listOf("-c:a", "libopus", "-b:a", "128k")
+                }
+                "libx265" -> {
+                    cmd += listOf("-c:v", "libx265", "-pix_fmt", "yuv420p", "-preset", "veryfast", "-crf", "26")
+                    if (targetExt == "mp4") cmd += listOf("-tag:v", "hvc1", "-movflags", "+faststart")
+                    if (stripAudio) cmd += "-an" else cmd += listOf("-c:a", "aac", "-b:a", "192k")
+                }
+                else -> {
+                    cmd += listOf("-c:v", "libx264", "-pix_fmt", "yuv420p", "-preset", "veryfast", "-crf", "22")
+                    if (targetExt == "mp4") cmd += listOf("-movflags", "+faststart")
+                    if (stripAudio) cmd += "-an" else cmd += listOf("-c:a", "aac", "-b:a", "192k")
+                }
+            }
+            cmd += outputFile.absolutePath
+            return cmd
+        }
+
+        if (targetExt == "webm") {
+            attempts += buildCmd("libvpx-vp9")
+        } else if (wantHevc) {
+            attempts += buildCmd("libx265")
+            attempts += buildCmd("libx264")
+        } else {
+            attempts += buildCmd("libx264")
+        }
+
+        var lastError: Throwable? = null
+        for ((idx, cmd) in attempts.withIndex()) {
+            val res = executeCommand(context, cmd)
+            if (res.isSuccess && outputFile.isFile && outputFile.length() > 0) {
+                return@withContext Result.success(Unit)
+            }
+            lastError = res.exceptionOrNull()
+            outputFile.delete()
+            Log.w(TAG, "本地规格转码第 ${idx + 1}/${attempts.size} 步未成功 ($targetCodec -> $targetExt): ${lastError?.message}")
+        }
+        Result.failure(Exception("[POSTPROCESS_FAILED] 本地 FFmpeg 规格转换失败: ${lastError?.message.orEmpty()}", lastError))
+    }
+
+    /**
      * 抽取音频并导出
      */
     suspend fun extractAudio(
@@ -248,25 +352,42 @@ object FFmpegExecutor {
         val ffmpeg = getFFmpegBinary(context)
             ?: return@withContext Result.failure(Exception("未能找到 FFmpeg 核心执行组件"))
 
-        val commands = when (format.lowercase()) {
+        val fmt = format.lowercase()
+        val commands = when (fmt) {
             "m4a", "aac" -> listOf(
-                ffmpeg.absolutePath,
-                "-y",
-                "-i", rawAudioFile.absolutePath,
-                "-vn",
+                ffmpeg.absolutePath, "-y", "-i", rawAudioFile.absolutePath, "-vn",
                 "-c:a", if (forceEncode) "aac" else "copy"
-            ) + (if (forceEncode) listOf("-b:a", "192k") else emptyList()) + outputFile.absolutePath
+            ) + (if (forceEncode) listOf("-b:a", "256k") else emptyList()) + outputFile.absolutePath
+            "flac" -> listOf(
+                ffmpeg.absolutePath, "-y", "-i", rawAudioFile.absolutePath, "-vn",
+                "-c:a", "flac", outputFile.absolutePath
+            )
+            "opus" -> listOf(
+                ffmpeg.absolutePath, "-y", "-i", rawAudioFile.absolutePath, "-vn",
+                "-c:a", "libopus", "-b:a", "192k", outputFile.absolutePath
+            )
+            "mp3" -> listOf(
+                ffmpeg.absolutePath, "-y", "-i", rawAudioFile.absolutePath, "-vn",
+                "-c:a", "libmp3lame", "-q:a", "0", outputFile.absolutePath
+            )
             else -> listOf(
-                ffmpeg.absolutePath,
-                "-y",
-                "-i", rawAudioFile.absolutePath,
-                "-vn",
-                "-q:a", "0",
-                outputFile.absolutePath
+                ffmpeg.absolutePath, "-y", "-i", rawAudioFile.absolutePath, "-vn",
+                "-q:a", "0", outputFile.absolutePath
             )
         }
 
-        executeCommand(context, commands)
+        val primary = executeCommand(context, commands)
+        if (primary.isSuccess && outputFile.isFile && outputFile.length() > 0) return@withContext primary
+        // 当源流为 Hi-Res FLAC 或杜比 E-AC-3 无法直拷入 m4a/aac 时，自动降级重编码为高码率 AAC
+        if (fmt in setOf("m4a", "aac") && !forceEncode) {
+            outputFile.delete()
+            val fallback = listOf(
+                ffmpeg.absolutePath, "-y", "-i", rawAudioFile.absolutePath, "-vn",
+                "-c:a", "aac", "-b:a", "256k", outputFile.absolutePath
+            )
+            return@withContext executeCommand(context, fallback)
+        }
+        primary
     }
 
     /** Decode GIF frames and encode a real H.264 MP4; never just change the extension. */
@@ -277,7 +398,7 @@ object FFmpegExecutor {
             require(isMp4Family(output)) { "[POSTPROCESS_FAILED] gifToMp4 仅支持 MP4 系容器，请先输出 MP4 再转封装: ${output.extension}" }
             val ffmpeg = getFFmpegBinary(context) ?: error("[ENGINE_UNAVAILABLE] FFmpeg")
             executeCommand(context, listOf(ffmpeg.path, "-y", "-ignore_loop", "1", "-i", input.path,
-                "-vf", "pad=ceil(iw/2)*2:ceil(ih/2)*2,setsar=1", "-vsync", "vfr", "-an", "-c:v", "libx264",
+                "-vf", "pad=ceil(iw/2)*2:ceil(ih/2)*2,setsar=1", "-fps_mode", "vfr", "-an", "-c:v", "libx264",
                 "-preset", "veryfast", "-profile:v", "baseline", "-threads", "2",
                 "-pix_fmt", "yuv420p", "-movflags", "+faststart", "-f", "mp4", output.path)).getOrThrow()
             val prefix = ByteArray(12)

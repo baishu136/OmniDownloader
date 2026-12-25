@@ -273,17 +273,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 val router = MediaAnalysisRouter(
                     video = { url: String -> DownloadEngine.fetchVideoMetadata(getApplication(), url, proxy, processId,
                         onPhase = { if (generation == analysisGeneration) _analysisStage.value = it },
-                        resolutionDeadlineNanos = douyinBudget?.deadlineNanos,
-                        onPreview = { candidate -> withContext(Dispatchers.Main.immediate) {
-                            if (!autoDownload && generation == analysisGeneration &&
-                                (douyinScope == null || douyinScope == com.omni.downloader.engine.DouyinAutoResolver.scope(getApplication(), proxy))) {
-                                if (!previewShown) {
-                                    showDestination(MediaPage.VIDEO)
-                                    applyVideoMetadata(candidate, target, false, null)
-                                    previewShown = true
-                                } else updateProgressiveMetadata(candidate)
-                            }
-                        } }).getOrThrow() },
+                        resolutionDeadlineNanos = douyinBudget?.deadlineNanos).getOrThrow() },
                     images = images@{ url: String ->
                         val imageUrl = MediaAnalysisRouter.imageInput(target, url)
                         val resolvedBiliUid = com.omni.downloader.engine.BilibiliProfileInput.userId(url)
@@ -990,7 +980,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             requireAudio = com.omni.downloader.engine.GifMediaPolicy.requiresAudio(currentMeta, format),
             directMediaUrl = com.omni.downloader.engine.GifMediaPolicy.resolveDirectMediaUrl(currentMeta, format),
             directMediaHeaders = DomesticMediaSource.headers(currentMeta.siteName) + format?.sourceHeaders.orEmpty(),
-            duplicatePolicy = matchedRuleDuplicatePolicy
+            duplicatePolicy = matchedRuleDuplicatePolicy,
+            transcodeWidth = format?.localTranscodeWidth ?: 0,
+            transcodeHeight = format?.localTranscodeHeight ?: 0,
+            transcodeCodec = format?.localTranscodeCodec.orEmpty()
         )
 
         repository.addTask(task)
@@ -1089,6 +1082,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         if (format == null || format.isSynthetic) return ""
         val id = format.formatId.trim()
         if (id.isBlank()) return ""
+        if (id.startsWith("local_transcode:")) return ""
         if (id.lowercase() in setOf("best", "gif", "1080", "720", "480", "360")) return ""
         return id
     }
@@ -1209,7 +1203,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 episodeIndex = if (isCollection) index + 1 else 0,
                 episodeTotal = if (isCollection) totalEpisodes else 0,
                 directMediaUrl = com.omni.downloader.engine.GifMediaPolicy.resolveDirectMediaUrl(sub, subFormat),
-                directMediaHeaders = DomesticMediaSource.headers(sub.siteName) + subFormat?.sourceHeaders.orEmpty()
+                directMediaHeaders = DomesticMediaSource.headers(sub.siteName) + subFormat?.sourceHeaders.orEmpty(),
+                transcodeWidth = subFormat?.localTranscodeWidth ?: 0,
+                transcodeHeight = subFormat?.localTranscodeHeight ?: 0,
+                transcodeCodec = subFormat?.localTranscodeCodec.orEmpty()
             )
             tasksToAdd.add(task)
 

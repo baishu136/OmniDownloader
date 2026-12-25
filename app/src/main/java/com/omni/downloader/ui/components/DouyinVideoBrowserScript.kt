@@ -46,8 +46,9 @@ internal object DouyinVideoBrowserScript {
             playback();
             const item=items[0];
             const rates=items.flatMap(entry=>variants(entry.video)).slice(0,128).map(variant=>{
-              const rate={bit_rate:variant.bit_rate || variant.bitRate || 0,gear_name:variant.gear_name || variant.gearName || '',fps:variant.fps || 0,
-                codec_type:variant.codec_type || variant.codecType || '',dynamic_range:variant.dynamic_range || variant.dynamicRange || ''};
+              const isH265 = variant.is_h265 ?? variant.isH265;
+              const rate={bit_rate:variant.bit_rate || variant.bitRate || 0,gear_name:variant.gear_name || variant.gearName || '',fps:variant.FPS || variant.fps || 0,
+                codec_type:variant.codec_type || variant.codecType || (isH265===1?'hevc':isH265===0?'h264':''),dynamic_range:variant.dynamic_range || variant.dynamicRange || ''};
               for(const [key,address] of addresses(variant)){
                 const normal=key.replace(/^playAddr/,'play_addr').replace('H264','_h264').replace('H265','_h265');
                 rate[normal]={...address,url_list:urls(address).filter(http).slice(0,8)};
@@ -59,6 +60,15 @@ internal object DouyinVideoBrowserScript {
           };
           let rendered=null;
           try {rendered=JSON.parse(decodeURIComponent(document.getElementById('RENDER_DATA')?.textContent || '{}'));}catch(_){}
+          try {
+            const chunks = Array.isArray(window.__pace_f || self.__pace_f) ? (window.__pace_f || self.__pace_f) : [];
+            for (const entry of chunks) {
+              const txt = Array.isArray(entry) ? entry.find(x => typeof x === 'string') : (typeof entry === 'string' ? entry : '');
+              if (!txt || txt.length > 4194304 || !txt.includes(target)) continue;
+              const idx = [txt.indexOf('{'), txt.indexOf('[')].filter(i => i >= 0).sort((a,b)=>a-b)[0];
+              if (idx !== undefined) { try { find(JSON.parse(txt.slice(idx))); } catch(_) {} }
+            }
+          } catch(_) {}
           find(window.__omniCapturedVideos); find(window.__omniCapturedVideo); find(window._ROUTER_DATA); find(rendered);
           playback();
           if(items.length)finish();

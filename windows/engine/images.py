@@ -69,7 +69,15 @@ class ImageEngine:
                     raise
                 pass
             with cookie_file_for(platform, url) as cookie:
-                post = resolve_images(url, platform, cookie, config.proxy_url)
+                try:
+                    post = resolve_images(url, platform, cookie, config.proxy_url)
+                except Exception as exc:
+                    from engine.media_errors import code as err_code
+                    from engine.auto_browser_crawler import crawl_images, is_enabled as auto_crawl_enabled
+                    if err_code(exc) in ('BROWSER_ASSIST_REQUIRED', 'MEDIA_UNCONFIRMED', 'EXTRACTOR_CHANGED') and auto_crawl_enabled():
+                        post = crawl_images(url, platform)
+                    else:
+                        raise
                 ImageEngine.remember(post)
                 return post
         return await asyncio.to_thread(run)

@@ -32,9 +32,10 @@ internal object XPublicPolicy {
     fun shouldTryPublic(message: String): Boolean {
         val code = MediaErrors.classify(message)
         if (code in setOf(MediaErrorCode.AUTH_REQUIRED, MediaErrorCode.CHALLENGE_REQUIRED, MediaErrorCode.ACCESS_DENIED,
-                MediaErrorCode.CONTENT_UNAVAILABLE, MediaErrorCode.MEDIA_ID_MISMATCH, MediaErrorCode.RATE_LIMITED)) return false
+                MediaErrorCode.CONTENT_UNAVAILABLE, MediaErrorCode.MEDIA_ID_MISMATCH)) return false
+        // 对齐 Windows 端：GraphQL/主接口遇 429 限流时允许切无 Cookie 隔离的官方公开 syndication 接口兜底
         return code in setOf(MediaErrorCode.NO_MEDIA, MediaErrorCode.MEDIA_UNCONFIRMED, MediaErrorCode.EXTRACTOR_CHANGED,
-            MediaErrorCode.NETWORK_ERROR) || listOf("502", "503", "remote end closed",
+            MediaErrorCode.NETWORK_ERROR, MediaErrorCode.RATE_LIMITED) || listOf("502", "503", "429", "remote end closed",
             "unexpected_eof", "server disconnected", "syndication endpoint returned empty json response").any { it in message.lowercase() }
     }
 

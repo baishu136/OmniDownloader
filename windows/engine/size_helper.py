@@ -136,7 +136,7 @@ def _parse_content_range_total(header_value: str) -> Optional[int]:
 def probe_remote_content_length(
     stream_url: str,
     headers: Optional[Dict[str, str]] = None,
-    timeout: float = 3.5,
+    timeout: float = 2.2,
     cache_key_extra: str = "",
     protocol: str = "",
     ext: str = "",

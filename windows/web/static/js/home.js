@@ -752,20 +752,10 @@ function renderSheet() {
   }
 
   const evEl = $('sheet-quality-evidence');
-  if (media.qualityEvidence) {
-    evEl.textContent = media.qualityEvidence;
-    evEl.hidden = false;
-  } else {
-    evEl.hidden = true;
-  }
+  if (evEl) evEl.hidden = true;
 
   const warnEl = $('sheet-quality-warning');
-  if (media.qualityWarning) {
-    warnEl.textContent = media.qualityWarning;
-    warnEl.hidden = false;
-  } else {
-    warnEl.hidden = true;
-  }
+  if (warnEl) warnEl.hidden = true;
 
   selectType(state.type);
   renderFormats(media.availableVideoFormats || []);
@@ -1148,58 +1138,17 @@ async function submitDownload(allEpisodes = false) {
   }
 }
 
-/* ---------- 浏览器辅助 ---------- */
+/* ---------- 自动探测爬取（已取消手动进入浏览器流程） ---------- */
 async function openBrowserAssist() {
-  const url = $('input-url').value.trim();
-  try {
-    await post('/api/browser-assist/open', { url });
-    toast('请在新窗口完成验证并播放目标内容，再返回读取媒体');
-  } catch (e) {
-    toast(e.message || '无法打开浏览器辅助', 'error');
-  }
+  return analyzeUrl();
 }
 
 async function capturePlayedMedia() {
-  try {
-    const data = await get('/api/browser-assist/candidates');
-    if (!Array.isArray(data) || !data.length) {
-      toast('尚未发现可保存的已播放源；blob 或加密媒体不适用', 'warning');
-      return;
-    }
-    const source = data[0];
-    let host = source.url;
-    try { host = new URL(source.url).hostname; } catch (e) { /* keep */ }
-    const ok = await confirmDialog({
-      title: t('保存已播放媒体'),
-      message: `${source.title || t('未命名媒体')}\n${source.width}×${source.height} · ${host}`,
-      confirmText: t('开始下载'),
-      danger: false,
-    });
-    if (!ok) return;
-    await post('/api/download', {
-      tasks: [{
-        url: source.url,
-        title: source.title || t('已播放媒体'),
-        downloadType: 'VIDEO_WITH_AUDIO',
-        selectedResolution: 'best',
-        qualitySelection: { mode: 'BEST_AVAILABLE' },
-      }],
-    });
-    toast('已加入下载队列');
-    document.dispatchEvent(new CustomEvent('omni:navigate', { detail: { page: 'tasks' } }));
-  } catch (e) {
-    toast(e.message || '读取已播放媒体失败', 'error');
-  }
+  return analyzeUrl();
 }
 
 async function captureBrowserImages() {
-  try {
-    const data = await post('/api/browser-assist/images');
-    hideError();
-    showPost(data);
-  } catch (e) {
-    toast(e.message || '提取图文失败', 'error');
-  }
+  return analyzeImagePost();
 }
 
 /* ---------- 首页正在下载 / 最近任务（最多展示 2 条，对齐 HomeActiveTasksSection） ---------- */

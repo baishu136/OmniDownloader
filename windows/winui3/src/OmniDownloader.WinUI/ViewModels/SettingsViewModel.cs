@@ -1415,11 +1415,11 @@ public sealed partial class SettingsViewModel : ObservableObject
 
     public async Task LoadAllAsync()
     {
-        await LoadInitialAsync().ConfigureAwait(false);
-        await LoadSelectedSessionPolicyAsync().ConfigureAwait(false);
-        await LoadBilibiliAccountAsync().ConfigureAwait(false);
-        await LoadCustomCookiesAsync().ConfigureAwait(false);
-        await CheckEngineDiagnosticsAsync().ConfigureAwait(false);
+        await LoadInitialAsync();
+        await LoadSelectedSessionPolicyAsync();
+        await LoadBilibiliAccountAsync();
+        await LoadCustomCookiesAsync();
+        await CheckEngineDiagnosticsAsync();
     }
 
     public async Task RefreshRelaySitesAsync()
@@ -2466,7 +2466,7 @@ public sealed partial class SettingsViewModel : ObservableObject
     {
         if (!_main.IsBackendConnected)
         {
-            ApplyGpuStatusTexts(null);
+            _main.RunOnUi(() => ApplyGpuStatusTexts(null));
             return;
         }
         try
@@ -2487,7 +2487,7 @@ public sealed partial class SettingsViewModel : ObservableObject
         if (_loadingDiagnostics) return;
         _loadingDiagnostics = true;
         var routeEpoch = _main.RouteEpoch;
-        EngineStatusSummary = _services.Loc.T("正在探测本机引擎环境...");
+        _main.RunOnUi(() => EngineStatusSummary = _services.Loc.T("正在探测本机引擎环境..."));
         try
         {
             var d = await _services.ApiClient.GetDiagnosticsAsync();

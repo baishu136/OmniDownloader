@@ -745,7 +745,7 @@ struct AddRelaySiteSheet: View {
                             .font(.system(size: 13, weight: .bold))
                         HStack {
                             Image(systemName: "globe").foregroundColor(.secondary)
-                            TextField("例如：备用解析工具", text: $siteName)
+                            TextField(OmniLocalization.text("例如：备用解析工具"), text: $siteName)
                                 .onChange(of: siteName) { newValue in
                                     if !newValue.isEmpty && newValue != lastFetchedTitle {
                                         isNameManuallyEdited = true

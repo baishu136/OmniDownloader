@@ -182,6 +182,7 @@ internal fun tileSizeText(
     alternatives: List<FormatOption> = emptyList(),
     strings: AppStrings = ZhHansStrings
 ): String {
+    if (format.isLocalTranscode) return strings.localTranscodeBadge
     val shown = referenceFormat(format, alternatives)
     return when {
         shown.approximateSize.isNotBlank() -> shown.approximateSize

@@ -292,10 +292,10 @@ public sealed partial class BilibiliLoginWindow : Window
             }
 
             await _services.ApiClient.ImportSessionAsync("哔哩哔哩", netscape);
-            try { await _services.ApiClient.SetSessionEnabledAsync("哔哩哔哩", true); } catch { }
-            await _services.MainVm.SettingsVm.LoadAllAsync();
-
             _pollTimer?.Stop();
+            try { await _services.ApiClient.SetSessionEnabledAsync("哔哩哔哩", true); } catch { }
+            try { await _services.MainVm.SettingsVm.LoadAllAsync(); } catch { }
+
             _services.MainVm.Notify("B站凭据已通过内置网页自动保存，可重新解析验证超清画质", InfoBarSeverity.Success);
             if (!_isClosed)
             {

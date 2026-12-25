@@ -39,6 +39,8 @@ import com.omni.downloader.core.OmniPluginTestResult
 import com.omni.downloader.core.StoredOmniPlugin
 import com.omni.downloader.ui.design.OmniCard
 import com.omni.downloader.ui.design.OmniStatusPill
+import com.omni.downloader.ui.localization.LocalAppStrings
+import com.omni.downloader.ui.localization.pluginText
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -75,6 +77,7 @@ internal fun PluginsSettingsPage(
     listState: LazyListState = rememberLazyListState(),
 ) {
     val context = LocalContext.current
+    val strings = LocalAppStrings.current
     val scope = rememberCoroutineScope()
     // 绝不在 Composition 主线程同步初始化 OmniCoreService，首次进入按需在 Dispatchers.IO 加载
     var core by remember { mutableStateOf(OmniCoreService.getInstanceIfInitialized()) }
@@ -85,7 +88,7 @@ internal fun PluginsSettingsPage(
     var specs by remember { mutableStateOf<List<CoreSpecSummary>>(emptyList()) }
     var platformCount by remember { mutableIntStateOf(0) }
     var jsReady by remember { mutableStateOf(false) }
-    var schedulerTierLabel by remember { mutableStateOf("均衡") }
+    var schedulerTierLabel by remember { mutableStateOf(strings.pluginText("均衡")) }
     var rollbackableIds by remember { mutableStateOf<Set<String>>(emptySet()) }
     var diagnosticsText by remember { mutableStateOf<String?>(null) }
 
@@ -153,20 +156,20 @@ internal fun PluginsSettingsPage(
                     runCatching {
                         val svc = ensureCoreIo()
                         val raw = context.contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
-                            ?: error("无法读取所选文件")
+                            ?: error(strings.pluginText("无法读取所选文件"))
                         svc.store.installPluginTx(raw, fromExternalImport = true).also { svc.runtime.httpBroker.clearResponseCache() }
                     }
                 }
                 res.onSuccess {
                     refreshTick++
                     val tip = if (!it.manifest.enabled && it.manifest.kind in com.omni.downloader.core.OmniPluginManifest.CODE_PLUGIN_KINDS) {
-                        "已安全导入代码插件「${it.manifest.name}」（默认禁用，请审核后手动启用授权）"
+                        strings.pluginText("已安全导入代码插件「%s」（默认禁用，请审核后手动启用授权）", it.manifest.name)
                     } else {
-                        "已导入插件：${it.manifest.name}"
+                        strings.pluginText("已导入插件：%s", it.manifest.name)
                     }
                     Toast.makeText(context, tip, Toast.LENGTH_LONG).show()
                 }.onFailure { err ->
-                    Toast.makeText(context, err.message ?: "导入失败", Toast.LENGTH_LONG).show()
+                    Toast.makeText(context, err.message ?: strings.pluginText("导入失败"), Toast.LENGTH_LONG).show()
                 }
             }
         }
@@ -186,13 +189,20 @@ internal fun PluginsSettingsPage(
                         Text("OmniUnifiedCore v2", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                         Spacer(Modifier.height(2.dp))
                         Text(
-                            "共享平台表 $platformCount 站 · QuickJS ${if (jsReady) "就绪" else "待初始化"} · 调度档位 $schedulerTierLabel · 已启用 ${plugins.count { it.manifest.enabled }}/${plugins.size}",
+                            strings.pluginText(
+                                "共享平台表 %d 站 · QuickJS %s · 调度档位 %s · 已启用 %d/%d",
+                                platformCount,
+                                strings.pluginText(if (jsReady) "就绪" else "待初始化"),
+                                schedulerTierLabel,
+                                plugins.count { it.manifest.enabled },
+                                plugins.size,
+                            ),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
                     OmniStatusPill(
-                        text = if (jsReady) "$schedulerTierLabel · 三层兼容" else "$schedulerTierLabel · 声明式",
+                        text = strings.pluginText(if (jsReady) "%s · 三层兼容" else "%s · 声明式", schedulerTierLabel),
                         color = MaterialTheme.colorScheme.primary,
                     )
                 }
@@ -201,7 +211,7 @@ internal fun PluginsSettingsPage(
                     FilledTonalButton(
                         onClick = {
                             editingSpecId = null
-                            editorTitle = "新建 / 粘贴插件 (.omniplugin.json)"
+                            editorTitle = strings.pluginText("新建 / 粘贴插件 (.omniplugin.json)")
                             editorText = ANDROID_NEW_PLUGIN_TEMPLATE
                             editorError = null
                         },
@@ -209,7 +219,7 @@ internal fun PluginsSettingsPage(
                     ) {
                         Icon(Icons.Outlined.Add, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(4.dp))
-                        Text("新建/粘贴", maxLines = 1)
+                        Text(strings.pluginText("新建/粘贴"), maxLines = 1)
                     }
                     OutlinedButton(
                         onClick = { importPicker.launch(arrayOf("application/json", "text/plain", "*/*")) },
@@ -217,7 +227,7 @@ internal fun PluginsSettingsPage(
                     ) {
                         Icon(Icons.Outlined.UploadFile, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(4.dp))
-                        Text("导入文件", maxLines = 1)
+                        Text(strings.pluginText("导入文件"), maxLines = 1)
                     }
                     IconButton(onClick = {
                         scope.launch {
@@ -226,18 +236,18 @@ internal fun PluginsSettingsPage(
                                 val s = svc.scheduler.snapshot()
                                 val (cCount, cBytes) = svc.runtime.httpBroker.responseCacheStats()
                                 buildString {
-                                    appendLine("调度档位: ${s.profileTier.displayLabel} (${s.profileTier.key})")
-                                    appendLine("全局槽位: ${s.globalActive}/${s.globalLimit} (等待 ${s.waitingCount})")
-                                    appendLine("累计授权: ${s.totalGranted} · 取消: ${s.totalCancelled} · 超时: ${s.totalTimedOut}")
-                                    appendLine("HTTP 公开缓存: $cCount 条 / ${cBytes / 1024} KB (预算 ${s.pluginCacheBudgetBytes / (1024 * 1024)} MB)")
-                                    appendLine("托管 SourceRef: ${svc.runtime.sourceRefs.size()} 条")
-                                    appendLine("锁定快照: ${svc.store.pinnedSnapshots().size} · 启动恢复事务: ${svc.store.recoveredInterruptedCount}")
+                                    appendLine("Tier: ${s.profileTier.displayLabel} (${s.profileTier.key})")
+                                    appendLine("Slots: ${s.globalActive}/${s.globalLimit} (waiting ${s.waitingCount})")
+                                    appendLine("Granted: ${s.totalGranted} · Cancelled: ${s.totalCancelled} · TimedOut: ${s.totalTimedOut}")
+                                    appendLine("HTTP Cache: $cCount / ${cBytes / 1024} KB (budget ${s.pluginCacheBudgetBytes / (1024 * 1024)} MB)")
+                                    appendLine("SourceRefs: ${svc.runtime.sourceRefs.size()}")
+                                    appendLine("Pinned Snapshots: ${svc.store.pinnedSnapshots().size} · Recovered: ${svc.store.recoveredInterruptedCount}")
                                 }
                             }
                             diagnosticsText = txt
                         }
                     }) {
-                        Icon(Icons.Outlined.Tune, contentDescription = "运行诊断")
+                        Icon(Icons.Outlined.Tune, contentDescription = strings.pluginText("运行诊断"))
                     }
                     IconButton(onClick = {
                         scope.launch {
@@ -245,11 +255,11 @@ internal fun PluginsSettingsPage(
                                 runCatching { ensureCoreIo().reload() }
                             }
                             refreshTick++
-                            val tip = res.exceptionOrNull()?.message ?: "已热重载核心规范与全部插件"
+                            val tip = res.exceptionOrNull()?.message ?: strings.pluginText("已热重载核心规范与全部插件")
                             Toast.makeText(context, tip, Toast.LENGTH_SHORT).show()
                         }
                     }) {
-                        Icon(Icons.Outlined.Refresh, contentDescription = "热重载")
+                        Icon(Icons.Outlined.Refresh, contentDescription = strings.pluginText("热重载"))
                     }
                 }
             }
@@ -258,7 +268,7 @@ internal fun PluginsSettingsPage(
         // 插件列表
         item(key = "plugins_section_title") {
             Text(
-                "已安装插件（兼容 JSON 声明式 / QuickJS / yt-dlp）",
+                strings.pluginText("已安装插件（兼容 JSON 声明式 / QuickJS / yt-dlp）"),
                 style = MaterialTheme.typography.labelLarge,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(horizontal = 4.dp),
@@ -271,22 +281,24 @@ internal fun PluginsSettingsPage(
                     Column(modifier = Modifier.weight(1f)) {
                         Text(m.name, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         Spacer(Modifier.height(2.dp))
-                        val trustLabel = when (m.trustLevel) {
-                            com.omni.downloader.core.OmniPluginManifest.TRUST_BUILTIN -> "内置可信"
-                            com.omni.downloader.core.OmniPluginManifest.TRUST_VERIFIED_OFFICIAL -> "官方验证"
-                            com.omni.downloader.core.OmniPluginManifest.TRUST_VERIFIED_THIRD_PARTY -> "三方验证"
-                            com.omni.downloader.core.OmniPluginManifest.TRUST_BLOCKED -> "已封禁"
-                            else -> "本地未验证"
-                        }
+                        val trustLabel = strings.pluginText(
+                            when (m.trustLevel) {
+                                com.omni.downloader.core.OmniPluginManifest.TRUST_BUILTIN -> "内置可信"
+                                com.omni.downloader.core.OmniPluginManifest.TRUST_VERIFIED_OFFICIAL -> "官方验证"
+                                com.omni.downloader.core.OmniPluginManifest.TRUST_VERIFIED_THIRD_PARTY -> "三方验证"
+                                com.omni.downloader.core.OmniPluginManifest.TRUST_BLOCKED -> "已封禁"
+                                else -> "本地未验证"
+                            }
+                        )
                         Text(
-                            "${stored.kindLabel} · $trustLabel · v${m.version} · 优先级 ${m.priority}",
+                            strings.pluginText("%s · %s · v%s · 优先级 %d", stored.kindLabel, trustLabel, m.version, m.priority),
                             style = MaterialTheme.typography.labelSmall,
                             color = if (m.trustLevel == com.omni.downloader.core.OmniPluginManifest.TRUST_BLOCKED) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
                         )
                         val perms = m.effectivePermissions()
                         if (perms.isNotEmpty()) {
                             Text(
-                                "权限: ${perms.joinToString(", ")}",
+                                strings.pluginText("权限：%s", perms.joinToString(", ")),
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = 1,
@@ -311,7 +323,7 @@ internal fun PluginsSettingsPage(
                                 }
                                 refreshTick++
                                 res.onFailure { err ->
-                                    Toast.makeText(context, err.message ?: "更新插件状态失败", Toast.LENGTH_LONG).show()
+                                    Toast.makeText(context, err.message ?: strings.pluginText("更新插件状态失败"), Toast.LENGTH_LONG).show()
                                 }
                             }
                         },
@@ -324,20 +336,20 @@ internal fun PluginsSettingsPage(
                             val res = withContext(Dispatchers.IO) { runCatching { ensureCoreIo().store.exportPluginJson(m.id) } }
                             res.onSuccess { exported ->
                                 editingSpecId = null
-                                editorTitle = "编辑插件 · ${m.id}"
+                                editorTitle = strings.pluginText("编辑插件 · %s", m.id)
                                 editorText = exported
                                 editorError = null
                             }.onFailure { err ->
-                                Toast.makeText(context, err.message ?: "读取插件配置失败", Toast.LENGTH_SHORT).show()
+                                Toast.makeText(context, err.message ?: strings.pluginText("读取插件配置失败"), Toast.LENGTH_SHORT).show()
                             }
                         }
                     }) {
                         Icon(Icons.Outlined.Code, contentDescription = null, modifier = Modifier.size(15.dp))
                         Spacer(Modifier.width(4.dp))
-                        Text("编辑")
+                        Text(strings.pluginText("编辑"))
                     }
                     OutlinedButton(onClick = {
-                        activeTestCancel?.cancel("切换测试插件")
+                        activeTestCancel?.cancel("switch_plugin")
                         activeTestCancel = null
                         testingBusy = false
                         testingPlugin = stored
@@ -345,7 +357,7 @@ internal fun PluginsSettingsPage(
                     }) {
                         Icon(Icons.Outlined.PlayArrow, contentDescription = null, modifier = Modifier.size(15.dp))
                         Spacer(Modifier.width(4.dp))
-                        Text("测试")
+                        Text(strings.pluginText("测试"))
                     }
                     if (m.id in rollbackableIds) {
                         OutlinedButton(onClick = {
@@ -358,13 +370,13 @@ internal fun PluginsSettingsPage(
                                 }
                                 refreshTick++
                                 val tip = res.fold(
-                                    onSuccess = { "已回滚至 v${it.manifest.version}" },
-                                    onFailure = { it.message ?: "回滚失败" },
+                                    onSuccess = { strings.pluginText("已回滚至 v%s", it.manifest.version) },
+                                    onFailure = { it.message ?: strings.pluginText("回滚失败") },
                                 )
                                 Toast.makeText(context, tip, Toast.LENGTH_SHORT).show()
                             }
                         }) {
-                            Text("回滚")
+                            Text(strings.pluginText("回滚"))
                         }
                     }
                     if (!stored.builtin) {
@@ -384,11 +396,11 @@ internal fun PluginsSettingsPage(
                                     }
                                 }
                                 refreshTick++
-                                val tip = res.exceptionOrNull()?.message ?: if (isBlocked) "已解除封禁" else "已安全封禁该扩展"
+                                val tip = res.exceptionOrNull()?.message ?: strings.pluginText(if (isBlocked) "已解除封禁" else "已安全封禁该扩展")
                                 Toast.makeText(context, tip, Toast.LENGTH_SHORT).show()
                             }
                         }) {
-                            Text(if (isBlocked) "解封" else "封禁")
+                            Text(strings.pluginText(if (isBlocked) "解封" else "封禁"))
                         }
                     }
                     IconButton(onClick = {
@@ -397,13 +409,13 @@ internal fun PluginsSettingsPage(
                             res.onSuccess { exported ->
                                 val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
                                 cm.setPrimaryClip(ClipData.newPlainText("omniplugin", exported))
-                                Toast.makeText(context, "已复制可移植 JSON（可导入 Windows / iOS）", Toast.LENGTH_SHORT).show()
+                                Toast.makeText(context, strings.pluginText("已复制可移植 JSON（可导入 Windows / iOS）"), Toast.LENGTH_SHORT).show()
                             }.onFailure { err ->
-                                Toast.makeText(context, err.message ?: "导出失败", Toast.LENGTH_SHORT).show()
+                                Toast.makeText(context, err.message ?: strings.pluginText("导出失败"), Toast.LENGTH_SHORT).show()
                             }
                         }
                     }) {
-                        Icon(Icons.Outlined.ContentCopy, contentDescription = "复制 JSON")
+                        Icon(Icons.Outlined.ContentCopy, contentDescription = strings.pluginText("复制 JSON"))
                     }
                     IconButton(onClick = {
                         scope.launch {
@@ -415,11 +427,11 @@ internal fun PluginsSettingsPage(
                                 }
                             }
                             refreshTick++
-                            val msg = res.exceptionOrNull()?.message ?: if (stored.builtin) "已重置内置插件" else "已删除插件"
+                            val msg = res.exceptionOrNull()?.message ?: strings.pluginText(if (stored.builtin) "已重置内置插件" else "已删除插件")
                             Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
                         }
                     }) {
-                        Icon(Icons.Outlined.DeleteOutline, contentDescription = if (stored.builtin) "重置" else "删除")
+                        Icon(Icons.Outlined.DeleteOutline, contentDescription = strings.pluginText(if (stored.builtin) "重置" else "删除"))
                     }
                 }
             }
@@ -428,7 +440,7 @@ internal fun PluginsSettingsPage(
         // 可编辑共享核心规范
         item(key = "specs_section_title") {
             Text(
-                "可编辑共享核心规范（JSON 热覆写）",
+                strings.pluginText("可编辑共享核心规范（JSON 热覆写）"),
                 style = MaterialTheme.typography.labelLarge,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(horizontal = 4.dp),
@@ -448,17 +460,17 @@ internal fun PluginsSettingsPage(
                             val res = withContext(Dispatchers.IO) { runCatching { ensureCoreIo().specs.getSpecText(spec.id) } }
                             res.onSuccess { txt ->
                                 editingSpecId = spec.id
-                                editorTitle = "编辑核心规范 · ${spec.file}"
+                                editorTitle = strings.pluginText("编辑核心规范 · %s", spec.file)
                                 editorText = txt
                                 editorError = null
                             }.onFailure { err ->
-                                Toast.makeText(context, err.message ?: "读取规范失败", Toast.LENGTH_SHORT).show()
+                                Toast.makeText(context, err.message ?: strings.pluginText("读取规范失败"), Toast.LENGTH_SHORT).show()
                             }
                         }
                     }) {
                         Icon(Icons.Outlined.Tune, contentDescription = null, modifier = Modifier.size(15.dp))
                         Spacer(Modifier.width(4.dp))
-                        Text(if (spec.overridden) "已自定义" else "编辑")
+                        Text(strings.pluginText(if (spec.overridden) "已自定义" else "编辑"))
                     }
                 }
             }
@@ -467,7 +479,7 @@ internal fun PluginsSettingsPage(
         // 内置解析器路由开关
         item(key = "resolvers_section_title") {
             Text(
-                "内置解析器路由开关（保留全部原生与 yt-dlp 能力）",
+                strings.pluginText("内置解析器路由开关（保留全部原生与 yt-dlp 能力）"),
                 style = MaterialTheme.typography.labelLarge,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(horizontal = 4.dp),
@@ -487,7 +499,7 @@ internal fun PluginsSettingsPage(
                                 val r = withContext(Dispatchers.IO) { runCatching { ensureCoreIo().store.setEnabled(res.id, on) } }
                                 refreshTick++
                                 r.onFailure { err ->
-                                    Toast.makeText(context, err.message ?: "更新解析器状态失败", Toast.LENGTH_SHORT).show()
+                                    Toast.makeText(context, err.message ?: strings.pluginText("更新解析器状态失败"), Toast.LENGTH_SHORT).show()
                                 }
                             }
                         },
@@ -538,12 +550,12 @@ internal fun PluginsSettingsPage(
                             editorTitle = null
                             editorText = ""
                             refreshTick++
-                            Toast.makeText(context, "校验通过并已热生效", Toast.LENGTH_SHORT).show()
+                            Toast.makeText(context, strings.pluginText("校验通过并已热生效"), Toast.LENGTH_SHORT).show()
                         }.onFailure { err ->
-                            editorError = err.message ?: "校验失败"
+                            editorError = err.message ?: strings.pluginText("校验失败")
                         }
                     }
-                }) { Text("校验并保存") }
+                }) { Text(strings.pluginText("校验并保存")) }
             },
             dismissButton = {
                 Row {
@@ -562,18 +574,18 @@ internal fun PluginsSettingsPage(
                                     editorText = resetText
                                     editorError = null
                                     refreshTick++
-                                    Toast.makeText(context, "已恢复默认规范", Toast.LENGTH_SHORT).show()
+                                    Toast.makeText(context, strings.pluginText("已恢复默认规范"), Toast.LENGTH_SHORT).show()
                                 }.onFailure { err ->
-                                    editorError = err.message ?: "重置失败"
+                                    editorError = err.message ?: strings.pluginText("重置失败")
                                 }
                             }
-                        }) { Text("恢复默认") }
+                        }) { Text(strings.pluginText("恢复默认")) }
                     }
                     TextButton(onClick = {
                         editorTitle = null
                         editorText = ""
                         editorError = null
-                    }) { Text("关闭") }
+                    }) { Text(strings.pluginText("关闭")) }
                 }
             },
         )
@@ -583,12 +595,12 @@ internal fun PluginsSettingsPage(
     diagnosticsText?.let { text ->
         AlertDialog(
             onDismissRequest = { diagnosticsText = null },
-            title = { Text("OmniCore V2 运行诊断", style = MaterialTheme.typography.titleMedium) },
+            title = { Text(strings.pluginText("OmniCore V2 运行诊断"), style = MaterialTheme.typography.titleMedium) },
             text = {
                 Text(text.trim(), style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace)
             },
             confirmButton = {
-                TextButton(onClick = { diagnosticsText = null }) { Text("关闭") }
+                TextButton(onClick = { diagnosticsText = null }) { Text(strings.pluginText("关闭")) }
             },
         )
     }
@@ -597,19 +609,19 @@ internal fun PluginsSettingsPage(
     testingPlugin?.let { target ->
         AlertDialog(
             onDismissRequest = {
-                activeTestCancel?.cancel("用户关闭测试弹窗")
+                activeTestCancel?.cancel("closed")
                 activeTestCancel = null
                 testingBusy = false
                 testingPlugin = null
                 testResult = null
             },
-            title = { Text("测试插件 · ${target.manifest.name}", style = MaterialTheme.typography.titleMedium) },
+            title = { Text(strings.pluginText("测试插件 · %s", target.manifest.name), style = MaterialTheme.typography.titleMedium) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(
                         value = testUrl,
                         onValueChange = { testUrl = it },
-                        label = { Text("输入测试链接") },
+                        label = { Text(strings.pluginText("输入测试链接")) },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth(),
                     )
@@ -618,7 +630,7 @@ internal fun PluginsSettingsPage(
                             FilterChip(
                                 selected = testCapability == cap,
                                 onClick = { testCapability = cap },
-                                label = { Text(if (cap == "extractVideo") "视频解析" else "图文解析") },
+                                label = { Text(strings.pluginText(if (cap == "extractVideo") "视频解析" else "图文解析")) },
                             )
                         }
                     }
@@ -627,7 +639,7 @@ internal fun PluginsSettingsPage(
                     }
                     testResult?.let { r ->
                         Text(
-                            "${if (r.ok) "成功" else "失败"} (${r.elapsedMs}ms) · ${r.summary}",
+                            "${strings.pluginText(if (r.ok) "成功" else "失败")} (${r.elapsedMs}ms) · ${r.summary}",
                             style = MaterialTheme.typography.bodySmall,
                             color = if (r.ok) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
                         )
@@ -641,7 +653,7 @@ internal fun PluginsSettingsPage(
                 TextButton(
                     enabled = !testingBusy && testUrl.isNotBlank(),
                     onClick = {
-                        activeTestCancel?.cancel("重启测试")
+                        activeTestCancel?.cancel("restart")
                         val tok = com.omni.downloader.core.network.PluginCancelToken()
                         val targetId = target.manifest.id
                         activeTestCancel = tok
@@ -658,16 +670,16 @@ internal fun PluginsSettingsPage(
                             }
                         }
                     },
-                ) { Text("执行测试") }
+                ) { Text(strings.pluginText("执行测试")) }
             },
             dismissButton = {
                 TextButton(onClick = {
-                    activeTestCancel?.cancel("用户关闭测试弹窗")
+                    activeTestCancel?.cancel("closed")
                     activeTestCancel = null
                     testingBusy = false
                     testingPlugin = null
                     testResult = null
-                }) { Text("关闭") }
+                }) { Text(strings.pluginText("关闭")) }
             },
         )
     }

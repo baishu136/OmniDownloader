@@ -353,7 +353,7 @@
                     <TextBlock x:Name="DetailHint" Grid.Column="0" VerticalAlignment="Center"
                                Style="{StaticResource CaptionTextBlockStyle}"
                                Foreground="{ThemeResource TextFillColorTertiaryBrush}" TextWrapping="Wrap" />
-                    <Button x:Name="DetailRollbackBtn" Grid.Column="1" Content="回滚上一版本" Visibility="Collapsed" Click="DetailRollbackBtn_Click" />
+                    <Button x:Name="DetailRollbackBtn" Grid.Column="1" locui:Localized.Content="回滚上一版本" Visibility="Collapsed" Click="DetailRollbackBtn_Click" />
                     <Button x:Name="DetailActionBtn" Grid.Column="2" Click="DetailActionBtn_Click" />
                 </Grid>
             </StackPanel>

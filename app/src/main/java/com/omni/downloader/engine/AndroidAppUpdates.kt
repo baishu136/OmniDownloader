@@ -197,16 +197,34 @@ internal object AndroidAppUpdates {
 
         _state.value = AppUpdateState.Downloading(update, 0f, 0L, update.sizeBytes.coerceAtLeast(0L))
 
-        val request = Request.Builder().url(update.downloadUrl)
-            .header("Accept", "application/octet-stream")
-            .build()
+        var currentUrl = update.downloadUrl
+        val noRedirectClient = downloadClient.newBuilder().followRedirects(false).followSslRedirects(false).build()
         try {
-            downloadClient.newCall(request).execute().use { response ->
-                if (!response.isSuccessful) throw IOException("APK download HTTP ${response.code}")
-                if (!isTrustedDownloadUrl(response.request.url.toString())) {
+            var response: okhttp3.Response? = null
+            for (hop in 0 until 5) {
+                require(isTrustedDownloadUrl(currentUrl)) { "Untrusted update redirect URL" }
+                val request = Request.Builder().url(currentUrl)
+                    .header("Accept", "application/octet-stream")
+                    .build()
+                val resp = noRedirectClient.newCall(request).execute()
+                if (resp.code in setOf(301, 302, 303, 307, 308)) {
+                    val loc = resp.header("Location")
+                    val resolved = loc?.let { resp.request.url.resolve(it)?.toString() }
+                    resp.close()
+                    if (resolved.isNullOrBlank()) throw IOException("Empty update redirect location")
+                    currentUrl = resolved
+                    continue
+                }
+                response = resp
+                break
+            }
+            val finalResponse = response ?: throw IOException("Too many update redirects")
+            finalResponse.use { resp ->
+                if (!resp.isSuccessful) throw IOException("APK download HTTP ${resp.code}")
+                if (!isTrustedDownloadUrl(resp.request.url.toString())) {
                     throw IOException("Untrusted update redirect URL")
                 }
-                val body = response.body ?: throw IOException("Empty APK response")
+                val body = resp.body ?: throw IOException("Empty APK response")
                 val declaredTotal = body.contentLength().takeIf { it > 0 } ?: update.sizeBytes.coerceAtLeast(0L)
                 if (declaredTotal > MAX_APK_BYTES) throw IOException("APK exceeds size safety limit")
 
@@ -238,8 +256,12 @@ internal object AndroidAppUpdates {
                 if (downloaded <= 0L) throw IOException("Downloaded APK is empty")
                 if (!hasZipMagic(part)) throw IOException("Downloaded file is not a valid APK")
 
+                // 强制校验 Release 提供的 SHA-256，防止缺失摘要被绕过完整性校验
+                if (update.sha256.isBlank()) {
+                    throw IOException("Release metadata missing required APK SHA-256")
+                }
                 val actualSha256 = digest.digest().joinToString("") { "%02x".format(it) }
-                if (update.sha256.isNotBlank() && !actualSha256.equals(update.sha256, ignoreCase = true)) {
+                if (!actualSha256.equals(update.sha256, ignoreCase = true)) {
                     throw IOException("APK SHA-256 mismatch")
                 }
 
@@ -272,12 +294,14 @@ internal object AndroidAppUpdates {
             file.delete()
             return null
         }
-        if (update.sha256.isNotBlank()) {
-            val actual = runCatching { computeSha256(file) }.getOrNull()
-            if (actual == null || !actual.equals(update.sha256, ignoreCase = true)) {
-                file.delete()
-                return null
-            }
+        if (update.sha256.isBlank()) {
+            file.delete()
+            return null
+        }
+        val actual = runCatching { computeSha256(file) }.getOrNull()
+        if (actual == null || !actual.equals(update.sha256, ignoreCase = true)) {
+            file.delete()
+            return null
         }
         return if (runCatching { verifyPackageIdentity(context, file) }.isSuccess) file else {
             file.delete()
@@ -285,11 +309,36 @@ internal object AndroidAppUpdates {
         }
     }
 
+    @Suppress("DEPRECATION")
+    private fun signingDigests(info: android.content.pm.PackageInfo): Set<String> {
+        val sigs: Array<android.content.pm.Signature> = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P) {
+            val signingInfo = info.signingInfo ?: return emptySet()
+            if (signingInfo.hasMultipleSigners()) signingInfo.apkContentsSigners else signingInfo.signingCertificateHistory
+        } else {
+            info.signatures ?: emptyArray()
+        }
+        return sigs.map { sig ->
+            MessageDigest.getInstance("SHA-256").digest(sig.toByteArray()).joinToString("") { "%02x".format(it) }
+        }.toSet()
+    }
+
+    @Suppress("DEPRECATION")
     private fun verifyPackageIdentity(context: Context, apkFile: File) {
-        val info = context.packageManager.getPackageArchiveInfo(apkFile.absolutePath, 0)
+        val flags = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P) {
+            android.content.pm.PackageManager.GET_SIGNING_CERTIFICATES
+        } else {
+            android.content.pm.PackageManager.GET_SIGNATURES
+        }
+        val info = context.packageManager.getPackageArchiveInfo(apkFile.absolutePath, flags)
             ?: throw IOException("Unable to parse downloaded APK")
         if (info.packageName != context.packageName) {
             throw IOException("APK package mismatch: ${info.packageName}")
+        }
+        val installed = context.packageManager.getPackageInfo(context.packageName, flags)
+        val installedSigs = signingDigests(installed)
+        val apkSigs = signingDigests(info)
+        if (installedSigs.isNotEmpty() && apkSigs.isNotEmpty() && (installedSigs intersect apkSigs).isEmpty()) {
+            throw IOException("APK signing certificate mismatch")
         }
     }
 

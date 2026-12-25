@@ -115,13 +115,29 @@ class SessionRepository private constructor(context: Context) {
     fun restoreBrowserCookies(platform: String, onRestored: () -> Unit = {}) =
         restoreBrowserCookies(platform, android.webkit.CookieManager.getInstance(), onRestored)
 
-    fun restoreBrowserCookies(platform: String, manager: android.webkit.CookieManager, onRestored: () -> Unit = {}) {
+    fun restoreBrowserCookies(
+        platform: String,
+        manager: android.webkit.CookieManager,
+        onRestored: () -> Unit = {}
+    ) = restoreBrowserCookies(platform, manager, emptyList(), onRestored)
+
+    fun restoreBrowserCookies(
+        platform: String,
+        manager: android.webkit.CookieManager,
+        extraRows: List<NetscapeCookies.CookieRow>,
+        onRestored: () -> Unit = {}
+    ) {
         if (!isCookieEnabled(platform)) { onRestored(); return }
-        val rows = synchronized(lock) { readStored(platform)?.takeIf{it.status!=SessionStatus.NEEDS_AUTH}?.liveRows() }
+        val builtinRows = synchronized(lock) { readStored(platform)?.takeIf { it.status != SessionStatus.NEEDS_AUTH }?.liveRows() }
             .orEmpty()
             // 跳过 Cloudflare 临时风控令牌，避免旧的 host-only/短效 __cf_bm 被错误按长效域 Cookie 回填干扰登录。
             .filterNot { it.name.equals("__cf_bm", ignoreCase = true) }
-        BrowserCookieRestorer.restore(rows, manager, onRestored)
+        val merged = linkedMapOf<String, NetscapeCookies.CookieRow>()
+        // 先放入自定义 Cookie，再用内置平台会话覆盖同键，确保内置会话始终优先（与 PC 端一致）。
+        extraRows.filterNot { it.name.equals("__cf_bm", ignoreCase = true) }
+            .forEach { merged["${it.domain}|${it.path}|${it.name}"] = it }
+        builtinRows.forEach { merged["${it.domain}|${it.path}|${it.name}"] = it }
+        BrowserCookieRestorer.restore(merged.values.toList(), manager, onRestored)
     }
 
     fun recordAccountValidation(platform: String, accountId: String, accountName: String, verified: Boolean) {

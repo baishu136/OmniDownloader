@@ -231,38 +231,119 @@ class FFmpegHelper:
             use_hwaccel_decode=False,
         )
 
+    @staticmethod
+    def _is_mp4_family(path: str) -> bool:
+        return Path(path).suffix.lower() in (".mp4", ".m4v", ".mov")
+
     @classmethod
     async def merge_video_and_audio(cls, video_path: str, audio_path: str, output_path: str) -> bool:
         """
-        音视频轨合并 (Dash 混流)
-        使用 -c copy 毫秒级无损合并并添加 faststart 标记
+        音视频轨合并 (DASH 混流)
+        优先 -c copy 毫秒级无损合并；仅 MP4/MOV 注入 faststart；
+        容器不兼容时按目标容器自动降级重编码音频或完整转码。
         """
-        Path(output_path).parent.mkdir(parents=True, exist_ok=True)
-        args = [
-            "-y",
-            "-i", video_path,
-            "-i", audio_path,
-            "-c", "copy",
-            "-movflags", "+faststart",
-            output_path
-        ]
-        return await cls._run_command(args)
+        out = Path(output_path)
+        out.parent.mkdir(parents=True, exist_ok=True)
+        ext = out.suffix.lower()
+        faststart = ["-movflags", "+faststart"] if cls._is_mp4_family(output_path) else []
+
+        # 1) 无损直拷
+        if await cls._run_command(["-y", "-i", video_path, "-i", audio_path, "-c", "copy", *faststart, output_path]):
+            return True
+        out.unlink(missing_ok=True)
+
+        # 2) 仅重编码音轨适配目标容器
+        audio_args = ["-c:a", "libopus", "-b:a", "160k"] if ext == ".webm" else ["-c:a", "aac", "-b:a", "192k"]
+        if await cls._run_command(["-y", "-i", video_path, "-i", audio_path, "-c:v", "copy", *audio_args, *faststart, output_path]):
+            return True
+        out.unlink(missing_ok=True)
+
+        # 3) 目标容器不兼容视频编码时的兜底转码
+        if ext == ".webm":
+            ok = await cls._run_command([
+                "-y", "-i", video_path, "-i", audio_path,
+                "-c:v", "libvpx-vp9", "-crf", "32", "-b:v", "0",
+                "-c:a", "libopus", "-b:a", "160k", output_path,
+            ])
+        else:
+            ok = await cls._encode_h264_with_fallback(
+                ["-i", video_path, "-i", audio_path],
+                output_path,
+                extra_output_args=["-c:a", "aac", "-b:a", "192k", *faststart],
+                allow_hardware=True,
+                use_hwaccel_decode=False,
+            )
+        if not ok:
+            out.unlink(missing_ok=True)
+        return ok
 
     @classmethod
     async def strip_audio(cls, video_path: str, output_path: str) -> bool:
-        """纯视频画面提取（去声轨）"""
+        """纯视频画面提取（去声轨），按目标容器过滤 faststart 并在不兼容时回退转码。"""
         from engine.gif_media import inspect_gif
-        Path(output_path).parent.mkdir(parents=True, exist_ok=True)
-        if inspect_gif(video_path): return await cls.gif_to_video(video_path, output_path)
-        args = [
-            "-y",
-            "-i", video_path,
-            "-an",
-            "-c:v", "copy",
-            "-movflags", "+faststart",
-            output_path
-        ]
-        return await cls._run_command(args)
+        out = Path(output_path)
+        out.parent.mkdir(parents=True, exist_ok=True)
+        if inspect_gif(video_path):
+            return await cls.gif_to_video(video_path, output_path)
+        ext = out.suffix.lower()
+        faststart = ["-movflags", "+faststart"] if cls._is_mp4_family(output_path) else []
+        if await cls._run_command(["-y", "-i", video_path, "-an", "-c:v", "copy", *faststart, output_path]):
+            return True
+        out.unlink(missing_ok=True)
+        if ext == ".webm":
+            ok = await cls._run_command([
+                "-y", "-i", video_path, "-an",
+                "-c:v", "libvpx-vp9", "-crf", "32", "-b:v", "0", output_path,
+            ])
+        else:
+            ok = await cls._encode_h264_with_fallback(
+                ["-i", video_path],
+                output_path,
+                extra_output_args=["-an", *faststart],
+                allow_hardware=True,
+                use_hwaccel_decode=False,
+            )
+        if not ok:
+            out.unlink(missing_ok=True)
+        return ok
+
+    @classmethod
+    async def remux_container(cls, input_path: str, output_path: str) -> bool:
+        """
+        将单文件媒体安全转封装为目标容器（mp4/mkv/webm）：
+        先尝试无损 -c copy，失败时降级仅重编音频，再失败时按目标容器转码。
+        """
+        out = Path(output_path)
+        out.parent.mkdir(parents=True, exist_ok=True)
+        ext = out.suffix.lower()
+        faststart = ["-movflags", "+faststart"] if cls._is_mp4_family(output_path) else []
+
+        if await cls._run_command(["-y", "-i", input_path, "-c", "copy", *faststart, output_path]):
+            return True
+        out.unlink(missing_ok=True)
+
+        audio_args = ["-c:a", "libopus", "-b:a", "160k"] if ext == ".webm" else ["-c:a", "aac", "-b:a", "192k"]
+        if await cls._run_command(["-y", "-i", input_path, "-c:v", "copy", *audio_args, *faststart, output_path]):
+            return True
+        out.unlink(missing_ok=True)
+
+        if ext == ".webm":
+            ok = await cls._run_command([
+                "-y", "-i", input_path,
+                "-c:v", "libvpx-vp9", "-crf", "32", "-b:v", "0",
+                "-c:a", "libopus", "-b:a", "160k", output_path,
+            ])
+        else:
+            ok = await cls._encode_h264_with_fallback(
+                ["-i", input_path],
+                output_path,
+                extra_output_args=["-c:a", "aac", "-b:a", "192k", *faststart],
+                allow_hardware=True,
+                use_hwaccel_decode=False,
+            )
+        if not ok:
+            out.unlink(missing_ok=True)
+        return ok
 
     @classmethod
     async def extract_audio(cls, input_path: str, output_path: str, audio_format: str = "mp3") -> bool:
@@ -286,33 +367,50 @@ class FFmpegHelper:
         from engine.gif_media import inspect_gif, verify_gif
         from engine.media_verifier import probe
         verify_gif(source)
-        if Path(source).resolve() == Path(output).resolve(): return False
-        Path(output).parent.mkdir(parents=True, exist_ok=True)
+        out_path = Path(output)
+        if Path(source).resolve() == out_path.resolve(): return False
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        ext = out_path.suffix.lower() or ".mp4"
         meta = inspect_gif(source)
         # NVENC/QSV 硬件编码存在最小分辨率门限；极小尺寸直接走软件路径以免触发无意义的硬件重试
         allow_hw = bool(meta and meta.get("width", 0) >= 160 and meta.get("height", 0) >= 120)
-        success = await cls._encode_h264_with_fallback(
-            ['-ignore_loop', '1', '-i', source],
-            output,
-            vf_prefix='pad=ceil(iw/2)*2:ceil(ih/2)*2',
-            extra_output_args=['-vsync', 'vfr', '-an', '-movflags', '+faststart', '-f', 'mp4'],
-            vfr_no_bframes=False,
-            allow_hardware=allow_hw,
-            use_hwaccel_decode=False,
-        )
-        if success:
+        if ext == ".webm":
+            success = await cls._run_command([
+                "-y", "-ignore_loop", "1", "-i", source,
+                "-vf", "pad=ceil(iw/2)*2:ceil(ih/2)*2",
+                "-fps_mode", "vfr", "-an",
+                "-c:v", "libvpx-vp9", "-crf", "30", "-b:v", "0", "-pix_fmt", "yuv420p",
+                output,
+            ])
+        else:
+            extra = ["-fps_mode", "vfr", "-an"]
+            if cls._is_mp4_family(output):
+                extra += ["-movflags", "+faststart", "-f", "mp4"]
+            success = await cls._encode_h264_with_fallback(
+                ['-ignore_loop', '1', '-i', source],
+                output,
+                vf_prefix='pad=ceil(iw/2)*2:ceil(ih/2)*2',
+                extra_output_args=extra,
+                vfr_no_bframes=False,
+                allow_hardware=allow_hw,
+                use_hwaccel_decode=False,
+            )
+        if success and out_path.is_file() and out_path.stat().st_size > 0:
             info = probe(output)
             if info['width'] > 0 and info['height'] > 0 and info['duration'] > 0:
+                if not cls._is_mp4_family(output):
+                    return True
                 with open(output, 'rb') as file:
                     if file.read(12)[4:8] == b'ftyp': return True
-        Path(output).unlink(missing_ok=True)
+        out_path.unlink(missing_ok=True)
         return False
 
     @classmethod
-    async def convert_to_gif(cls, video_path: str, output_path: str, max_duration: int = 15) -> bool:
+    async def convert_to_gif(cls, video_path: str, output_path: str, max_duration: int = 15,
+                             fps: int = 15, max_width: int = 480) -> bool:
         """
         将视频转换为高画质 GIF 动图
-        使用调色板分析 (palettegen / paletteuse) 消除色斑
+        使用调色板分析 (palettegen / paletteuse) 消除色斑，支持自定义帧率、宽度与时长上限。
         """
         from engine.gif_media import inspect_gif, verify_gif
         import tempfile
@@ -328,12 +426,18 @@ class FFmpegHelper:
                 verify_gif(output)
                 return True
             except (RuntimeError, OSError): return False
+        safe_fps = max(5, min(30, int(fps or 15)))
+        safe_width = max(160, min(1920, int(max_width or 480)))
+        limit = int(max_duration) if max_duration is not None else 15
         handle, palette_temp = tempfile.mkstemp(prefix='gif-palette-', suffix='.png', dir=output.parent)
         os.close(handle)
-        scale = "fps=15,scale='min(480,iw)':-1:flags=lanczos"
+        scale = f"fps={safe_fps},scale='min({safe_width},iw)':-1:flags=lanczos"
         try:
             output.unlink(missing_ok=True)
-            common = ['-y', '-t', str(max_duration), '-i', str(source)]
+            common = ['-y']
+            if limit > 0:
+                common += ['-t', str(min(120, limit))]
+            common += ['-i', str(source)]
             palette = await cls._run_command(common + ['-vf', scale + ',palettegen=stats_mode=diff',
                 '-frames:v', '1', '-update', '1', palette_temp])
             success = False

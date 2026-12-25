@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
-from typing import Tuple
+from typing import Any, Tuple
 
 from core.config import config
 from core.rules.schema import resolve_safe_subpath, sanitize_filename_segment

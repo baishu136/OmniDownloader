@@ -24,16 +24,26 @@ public class UrlSniffer {
         
         let site=OmniPlatform.detect(urlString)
         guard site != "通用媒体",OmniPlatform.identifier(urlString).isEmpty else{return urlString}
-        do{
-            let config=try OmniNetwork.configuration();config.timeoutIntervalForRequest=7;config.timeoutIntervalForResource=7
-            let session=URLSession(configuration:config,delegate:OmniNetwork.RedirectGuard(site),delegateQueue:nil)
-            defer{session.finishTasksAndInvalidate()}
-            var request=OmniNetwork.request(url,site:site);request.httpMethod="HEAD"
-            let(_,response)=try await session.data(for:request)
-            if let final=response.url,NativeMediaParser.safeURL(final.absoluteString),final != url{return final.absoluteString}
-            if Task.isCancelled{return urlString}
-            if let final=try? await OmniNetwork.data(url,site:site,timeout:7).1.url{return final.absoluteString}
-        }catch{}
+        do {
+            // 优先直接发 GET 展开短链，避免部分国内短链对 HEAD 返回异常/无 ID 页面后跳过 GET 兜底
+            if let final = try? await OmniNetwork.data(url, site: site, timeout: 7).1.url,
+               NativeMediaParser.safeURL(final.absoluteString),
+               !OmniPlatform.identifier(final.absoluteString).isEmpty || final != url {
+                return final.absoluteString
+            }
+            if Task.isCancelled { return urlString }
+            let config = try OmniNetwork.configuration()
+            config.timeoutIntervalForRequest = 7
+            config.timeoutIntervalForResource = 7
+            let session = URLSession(configuration: config, delegate: OmniNetwork.RedirectGuard(site), delegateQueue: nil)
+            defer { session.finishTasksAndInvalidate() }
+            var request = OmniNetwork.request(url, site: site)
+            request.httpMethod = "HEAD"
+            let (_, response) = try await session.data(for: request)
+            if let final = response.url, NativeMediaParser.safeURL(final.absoluteString), final != url {
+                return final.absoluteString
+            }
+        } catch {}
         return urlString
     }
 

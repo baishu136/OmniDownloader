@@ -258,26 +258,20 @@ object BilibiliDirectExtractor {
 
             ensureCookies()
 
-            // 1. 获取视频元数据
-            val viewApiUrl = if (inputBvid.startsWith("BV", ignoreCase = true)) {
-                "https://api.bilibili.com/x/web-interface/view?bvid=$inputBvid"
-            } else {
-                "https://api.bilibili.com/x/web-interface/view?aid=${inputBvid.substring(2)}"
-            }
-
-            val viewRequest = Request.Builder()
-                .url(viewApiUrl)
-                .header("User-Agent", PC_USER_AGENT)
-                .header("Referer", "https://www.bilibili.com")
-                .header("Cookie", getCookieHeader())
-                .build()
-
-            val viewBody = BiliHttp.read(httpClient, viewRequest) { it.body?.string().orEmpty() }
-            val viewJson = JSONObject(viewBody)
+            // 1. 获取视频元数据（含 HTTP 412 刷新 buvid 与 -352/-412 WBI view 降级）
+            val viewJson = fetchViewInfo(inputBvid)
 
             if (viewJson.optInt("code", -1) != 0) {
                 val msg = viewJson.optString("message", "获取视频信息失败")
-                return@withContext Result.failure(Exception("B站接口反馈: $msg"))
+                val code = viewJson.optInt("code", -1)
+                val tag = when (code) {
+                    -101 -> "AUTH_REQUIRED"
+                    -352, -412 -> "CHALLENGE_REQUIRED"
+                    -403 -> "ACCESS_DENIED"
+                    -404, 62002 -> "CONTENT_UNAVAILABLE"
+                    else -> "EXTRACTOR_CHANGED"
+                }
+                return@withContext Result.failure(Exception("[$tag] B站接口反馈: $msg"))
             }
 
             val data = viewJson.getJSONObject("data")
@@ -420,11 +414,23 @@ object BilibiliDirectExtractor {
                         for (e in 0 until episodes.length()) {
                             val ep = episodes.optJSONObject(e) ?: continue
                             val epBvid = ep.optString("bvid", bvid)
+                            val epCid = ep.optLong("cid", 0L).takeIf { it > 0L }
+                                ?: ep.optJSONObject("page")?.optLong("cid", 0L)
+                                ?: 0L
                             val epTitle = ep.optString("title", "分集")
                             val arcObj = ep.optJSONObject("arc")
                             val epDuration = arcObj?.optInt("duration", 0) ?: ep.optJSONObject("page")?.optInt("duration", 0) ?: 0
                             val epPic = arcObj?.optString("pic", pic) ?: pic
                             val finalPic = if (epPic.startsWith("//")) "https:$epPic" else epPic
+                            // 按各分集真实时长重算预估文件体积，避免合集全部分集照搬首集大小
+                            val epFormats = if (epDuration > 0) {
+                                videoFormats.map { fmt ->
+                                    if (fmt.videoBitrateKbps > 0.0) {
+                                        val estBytes = ((fmt.videoBitrateKbps * 1000.0 * epDuration) / 8.0).toLong()
+                                        fmt.copy(approximateSize = formatBytes(estBytes))
+                                    } else fmt
+                                }
+                            } else videoFormats
 
                             multiMediaList.add(
                                 VideoMetadata(
@@ -432,9 +438,11 @@ object BilibiliDirectExtractor {
                                     title = "[$seasonTitle] $epTitle",
                                     author = owner,
                                     durationText = formatDuration(epDuration),
+                                    mediaId = if (epCid > 0L) "$epBvid:$epCid" else epBvid,
+                                    expectedDurationMs = epDuration.toLong() * 1000,
                                     thumbnailUrl = finalPic,
                                     siteName = "哔哩哔哩",
-                                    availableVideoFormats = videoFormats,
+                                    availableVideoFormats = epFormats,
                                     availableAudioFormats = audioFormats
                                 )
                             )
@@ -512,23 +520,8 @@ object BilibiliDirectExtractor {
             onProgressUpdate(0f, "", "正在获取高清直链...", TaskStatus.DOWNLOADING)
             ensureCookies()
 
-            // 1. 获取对应分P的 cid 与真实标题
-            val viewApiUrl = if (bvid.startsWith("BV", ignoreCase = true)) {
-                "https://api.bilibili.com/x/web-interface/view?bvid=$bvid"
-            } else {
-                "https://api.bilibili.com/x/web-interface/view?aid=${bvid.substring(2)}"
-            }
-
-            val viewRequest = (
-                Request.Builder()
-                    .url(viewApiUrl)
-                    .header("User-Agent", PC_USER_AGENT)
-                    .header("Referer", "https://www.bilibili.com")
-                    .header("Cookie", getCookieHeader())
-                    .build()
-            )
-
-            val viewJson = BiliHttp.read(httpClient, viewRequest) { JSONObject(it.body?.string().orEmpty()) }
+            // 1. 获取对应分P的 cid 与真实标题（支持 412 刷 buvid 与 WBI view 降级）
+            val viewJson = fetchViewInfo(bvid)
             if (viewJson.optInt("code", -1) != 0) {
                 return@withContext Result.failure(Exception("获取视频元数据失败: ${viewJson.optString("message")}"))
             }
@@ -991,6 +984,66 @@ object BilibiliDirectExtractor {
         if (signedResp.optInt("code") !in setOf(-352, -412)) return signedResp
         val refreshed = wbiKey(forceRefresh = true) ?: return signedResp
         return get("https://api.bilibili.com/x/player/wbi/playurl?" + WbiSigner.query(params, refreshed, (System.currentTimeMillis() + 500) / 1000), allow412Refresh = false)
+    }
+
+    /** 获取 B 站视频详情：支持 HTTP 412 刷新 buvid 重试与 -352/-412 WBI view 签名降级。 */
+    private suspend fun fetchViewInfo(inputBvid: String): JSONObject {
+        val params = if (inputBvid.startsWith("BV", ignoreCase = true)) {
+            mapOf("bvid" to inputBvid)
+        } else {
+            mapOf("aid" to inputBvid.substring(2))
+        }
+        val query = params.entries.joinToString("&") { "${it.key}=${it.value}" }
+        val primaryUrl = "https://api.bilibili.com/x/web-interface/view?$query"
+
+        suspend fun getJson(target: String, allow412Refresh: Boolean = true): JSONObject {
+            val req = Request.Builder()
+                .url(target)
+                .header("User-Agent", PC_USER_AGENT)
+                .header("Referer", "https://www.bilibili.com")
+                .header("Cookie", getCookieHeader())
+                .build()
+            val parsed: JSONObject? = BiliHttp.read(apiClient, req) { response ->
+                when (response.code) {
+                    401 -> error("[AUTH_REQUIRED] B站详情接口要求有效登录会话（HTTP 401）")
+                    403 -> error("[ACCESS_DENIED] B站详情接口拒绝访问（HTTP 403）")
+                    412 -> {
+                        if (allow412Refresh) null
+                        else error("[CHALLENGE_REQUIRED] B站详情接口触发风控校验（HTTP 412），请登录或稍后重试")
+                    }
+                    429 -> error("[RATE_LIMITED] B站详情接口请求过于频繁（HTTP 429）")
+                    else -> {
+                        if (!response.isSuccessful) error("[NETWORK_ERROR] B站详情接口 HTTP ${response.code}")
+                        val body = response.body?.string().orEmpty()
+                        runCatching { JSONObject(body) }.getOrElse {
+                            error("[EXTRACTOR_CHANGED] B站详情接口返回非 JSON 响应（HTTP ${response.code}）")
+                        }
+                    }
+                }
+            }
+            if (parsed == null) {
+                ensureCookies(forceRefresh = true)
+                return getJson(target, allow412Refresh = false)
+            }
+            return parsed
+        }
+
+        var primary = getJson(primaryUrl)
+        if (primary.optInt("code") == -412) {
+            ensureCookies(forceRefresh = true)
+            primary = getJson(primaryUrl, allow412Refresh = false)
+        }
+        if (primary.optInt("code") !in setOf(-352, -412)) return primary
+        val cookieHeader = getCookieHeader()
+        val key = fetchWbiKey(cookieHeader) ?: return primary
+        val wbiUrl = "https://api.bilibili.com/x/web-interface/wbi/view?" +
+            WbiSigner.query(params, key, (System.currentTimeMillis() + 500) / 1000)
+        val signedResp = getJson(wbiUrl, allow412Refresh = false)
+        if (signedResp.optInt("code") !in setOf(-352, -412)) return signedResp
+        val refreshed = fetchWbiKey(cookieHeader, forceRefresh = true) ?: return signedResp
+        val retryUrl = "https://api.bilibili.com/x/web-interface/wbi/view?" +
+            WbiSigner.query(params, refreshed, (System.currentTimeMillis() + 500) / 1000)
+        return getJson(retryUrl, allow412Refresh = false)
     }
 
     private fun validatePlayback(json: JSONObject) {

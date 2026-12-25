@@ -150,27 +150,56 @@ class TikTokDirectExtractor:
         await asyncio.to_thread(_download)
 
         try:
+            raw_container = str(getattr(task, "video_container", "") or "").strip().lower()
+            target_ext = f".{raw_container}" if raw_container in ("mp4", "mkv", "webm") else ".mp4"
             if task.download_type == DownloadType.AUDIO_ONLY:
                 final_file, dup_action = resolve_task_export_target(task, clean_title, f".{task.audio_format.value}")
                 if dup_action != "skip":
                     on_progress(92.0, "", "正在抽取音频并转码...", TaskStatus.PROCESSING)
-                    await FFmpegHelper.extract_audio(str(temp_file), str(final_file), task.audio_format.value)
+                    ok = await FFmpegHelper.extract_audio(str(temp_file), str(final_file), task.audio_format.value)
+                    if not ok or not final_file.is_file() or final_file.stat().st_size <= 0:
+                        final_file.unlink(missing_ok=True)
+                        raise RuntimeError("[POSTPROCESS_FAILED] 音频提取或转码失败")
+                    if FFmpegHelper.is_available():
+                        from engine.media_verifier import verify
+                        verify(final_file, require_audio=True)
             elif task.download_type == DownloadType.VIDEO_ONLY:
-                final_file, dup_action = resolve_task_export_target(task, f"{clean_title}_mute", ".mp4")
+                final_file, dup_action = resolve_task_export_target(task, f"{clean_title}_mute", target_ext)
                 if dup_action != "skip":
                     on_progress(92.0, "", "正在消除视频音频...", TaskStatus.PROCESSING)
-                    await FFmpegHelper.strip_audio(str(temp_file), str(final_file))
+                    ok = await FFmpegHelper.strip_audio(str(temp_file), str(final_file))
+                    if not ok or not final_file.is_file() or final_file.stat().st_size <= 0:
+                        final_file.unlink(missing_ok=True)
+                        raise RuntimeError("[POSTPROCESS_FAILED] 移除视频音轨失败")
+                    if FFmpegHelper.is_available():
+                        from engine.media_verifier import probe
+                        if probe(final_file).get("audio"):
+                            final_file.unlink(missing_ok=True)
+                            raise RuntimeError("[POSTPROCESS_FAILED] 仅视频成品仍包含音轨")
             elif task.download_type == DownloadType.GIF:
                 final_file, dup_action = resolve_task_export_target(task, clean_title, ".gif")
                 if dup_action != "skip":
                     on_progress(92.0, "", "正在渲染生成动图 GIF...", TaskStatus.PROCESSING)
-                    await FFmpegHelper.convert_to_gif(str(temp_file), str(final_file))
+                    ok = await FFmpegHelper.convert_to_gif(str(temp_file), str(final_file))
+                    if not ok or not final_file.is_file() or final_file.stat().st_size <= 0:
+                        final_file.unlink(missing_ok=True)
+                        raise RuntimeError("[POSTPROCESS_FAILED] 视频转 GIF 失败")
             else:
                 if cancel_event.is_set() or not is_current_attempt_active():
                     raise asyncio.CancelledError("下载被取消")
-                final_file, dup_action = resolve_task_export_target(task, clean_title, ".mp4")
+                final_file, dup_action = resolve_task_export_target(task, clean_title, target_ext)
                 if dup_action != "skip":
-                    temp_file.replace(final_file)
+                    if target_ext != ".mp4":
+                        on_progress(92.0, "", "正在封装容器...", TaskStatus.PROCESSING)
+                        ok = await FFmpegHelper.remux_container(str(temp_file), str(final_file))
+                        if not ok or not final_file.is_file() or final_file.stat().st_size <= 0:
+                            final_file.unlink(missing_ok=True)
+                            raise RuntimeError(f"[POSTPROCESS_FAILED] 转封装为 {target_ext.lstrip('.')} 失败")
+                    else:
+                        temp_file.replace(final_file)
+                    if FFmpegHelper.is_available():
+                        from engine.media_verifier import verify
+                        verify(final_file)
 
             on_progress(100.0, "", "下载完成", TaskStatus.COMPLETED)
             return str(final_file)

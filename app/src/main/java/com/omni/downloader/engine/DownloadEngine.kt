@@ -247,8 +247,22 @@ object DownloadEngine {
             }
         }
 
-        // 1. 哔哩哔哩优先走原生直连解析 (免 Python 依赖，毫秒级，100% 成功率)
-        if (site == "哔哩哔哩") {
+        // 注入同平台 Cookie 解析器供短链展开复用（仅发往同平台域）
+        if (UrlSniffer.cookieResolver == null) {
+            val appCtx = context.applicationContext
+            UrlSniffer.cookieResolver = { platform, targetUrl ->
+                val sessions = com.omni.downloader.data.repository.SessionRepository.getInstance(appCtx)
+                if (!sessions.isCookieEnabled(platform)) null
+                else {
+                    sessions.cookieHeader(platform)?.takeIf { it.isNotBlank() }
+                        ?: com.omni.downloader.data.repository.CustomCookieRepository.getInstance(appCtx)
+                            .cookieHeaderForUrl(targetUrl)?.takeIf { it.isNotBlank() }
+                }
+            }
+        }
+        // 1. 哔哩哔哩优先走原生直连解析 (免 Python 依赖，毫秒级)；番剧 /bangumi/ 交由通用引擎处理
+        val isBiliBangumi = cleanUrl.contains("/bangumi/", ignoreCase = true)
+        if (site == "哔哩哔哩" && !isBiliBangumi) {
             BilibiliDirectExtractor.syncSession(context)
             val directResult = BilibiliDirectExtractor.extract(context, cleanUrl)
             if (directResult.isSuccess) {
@@ -831,6 +845,7 @@ object DownloadEngine {
             onProgressUpdate(0f, "", "准备下载...", TaskStatus.DOWNLOADING)
 
             var lastReportedPath = ""
+            var safeFallbackFile: File? = null
 
             try {
                 YoutubeDL.getInstance().execute(
@@ -889,24 +904,16 @@ object DownloadEngine {
 
                     val safeFile = safeStagingDir.listFiles()?.filter { it.isFile && it.length() > 0 }?.maxByOrNull { it.lastModified() }
                     if (safeFile != null) {
-                        val cleanTitle = SafeFiles.sanitizeFileName(task.title, "video_${System.currentTimeMillis()}")
-                        val safeFinal = File(publicDir, "$cleanTitle.${safeFile.extension}")
-                        SafeFiles.safeCopy(safeFile, safeFinal, overwrite = true)
-                        if (safeFile.canonicalFile != safeFinal.canonicalFile) {
-                            safeFile.delete()
-                        }
-                        try {
-                            android.media.MediaScannerConnection.scanFile(context, arrayOf(safeFinal.absolutePath), null, null)
-                        } catch (ignored: Exception) {}
-                        onProgressUpdate(100f, "", "", TaskStatus.COMPLETED)
-                        return@withContext Result.success(safeFinal.absolutePath)
+                        // 不提前跳过后续 VIDEO_ONLY 剥音轨 / GIF 转换 / 统一导出，交回主流水线处理
+                        safeFallbackFile = safeFile
                     }
                 } else {
                     throw firstEx
                 }
             }
 
-            var stagedFile = findGeneratedFile(stagingDir, task.id, lastReportedPath)
+            var stagedFile = safeFallbackFile
+                ?: findGeneratedFile(stagingDir, task.id, lastReportedPath)
                 ?: findGeneratedFile(publicDir, task.id, lastReportedPath)
 
             if (task.downloadType == DownloadType.VIDEO_ONLY && stagedFile != null && MediaVerifier.probe(stagedFile)?.hasAudio == true) {
@@ -1956,7 +1963,14 @@ object DownloadEngine {
         var ownsDestination = false
         try {
             if (cancelledTaskIds.contains(task.id)) throw IOException("下载已取消")
-            onProgressUpdate(95f, "", "正在处理并保存媒体...", TaskStatus.PROCESSING)
+            val needsLocalTranscode = task.downloadType in setOf(DownloadType.VIDEO_WITH_AUDIO, DownloadType.VIDEO_ONLY) &&
+                (task.transcodeWidth > 0 || task.transcodeHeight > 0 || task.transcodeCodec.isNotBlank())
+            onProgressUpdate(
+                95f,
+                "",
+                if (needsLocalTranscode) "正在导出 ${ext.uppercase()}..." else "正在处理并保存媒体...",
+                TaskStatus.PROCESSING
+            )
             val needsContainerRemux = task.downloadType == DownloadType.VIDEO_WITH_AUDIO && !actualContainer.equals(ext, ignoreCase = true)
             val encodeGifVideo = task.downloadType in setOf(DownloadType.VIDEO_WITH_AUDIO, DownloadType.VIDEO_ONLY) && GifInspector.inspect(source) != null
             val conversion = if (encodeGifVideo) {
@@ -1971,6 +1985,16 @@ object DownloadEngine {
                         gifTemp.delete()
                     }
                 }
+            } else if (needsLocalTranscode) {
+                FFmpegExecutor.transcodeVideo(
+                    context = context,
+                    inputFile = source,
+                    outputFile = processed,
+                    targetWidth = task.transcodeWidth,
+                    targetHeight = task.transcodeHeight,
+                    targetCodec = task.transcodeCodec,
+                    stripAudio = task.downloadType == DownloadType.VIDEO_ONLY
+                )
             } else when (task.downloadType) {
                 DownloadType.AUDIO_ONLY -> FFmpegExecutor.extractAudio(context, source, processed, task.audioFormat.ext, forceEncode = true)
                 DownloadType.VIDEO_ONLY -> FFmpegExecutor.remuxToContainer(context, source, processed, stripAudio = true)
@@ -1986,6 +2010,7 @@ object DownloadEngine {
             conversion.getOrThrow()
             if (cancelledTaskIds.contains(task.id)) throw IOException("下载已取消")
             val needsProcessed = encodeGifVideo ||
+                needsLocalTranscode ||
                 task.downloadType in setOf(DownloadType.AUDIO_ONLY, DownloadType.VIDEO_ONLY, DownloadType.GIF) ||
                 needsContainerRemux
             val output = if (needsProcessed) processed else source
@@ -2423,6 +2448,17 @@ object DownloadEngine {
                     probe.contains("matroska") -> "mkv"
                     else -> null
                 }
+            }
+            // 识别 FLV 与 MPEG-TS（防止 TS/FLV 伪装为 .mp4 跳过转封装）
+            if (read >= 3 &&
+                header[0] == 'F'.code.toByte() &&
+                header[1] == 'L'.code.toByte() &&
+                header[2] == 'V'.code.toByte()
+            ) {
+                return "flv"
+            }
+            if (read >= 189 && header[0] == 0x47.toByte() && header[188] == 0x47.toByte()) {
+                return "ts"
             }
             null
         } catch (_: Exception) {

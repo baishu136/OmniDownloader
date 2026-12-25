@@ -1,6 +1,6 @@
 package com.omni.downloader.engine
 
-internal enum class DouyinPageStatus { FOUND, EMPTY, AUTH_REQUIRED, CHALLENGE_REQUIRED, UNAVAILABLE, TIMEOUT, SCOPE_CHANGED }
+internal enum class DouyinPageStatus { FOUND, EMPTY, AUTH_REQUIRED, CHALLENGE_REQUIRED, CONTENT_UNAVAILABLE, UNAVAILABLE, TIMEOUT, SCOPE_CHANGED }
 internal data class DouyinPageResult(val status: DouyinPageStatus, val item: String? = null)
 
 /** Android foreground adapter; absence means no background activity is started. */

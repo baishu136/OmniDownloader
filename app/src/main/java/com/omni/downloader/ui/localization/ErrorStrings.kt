@@ -24,6 +24,18 @@ private val errorCodeCopies = mapOf(
     "SOURCE_EXPIRED" to listOf("媒體來源連結已過期或帳號已變更，請回到首頁重新解析", "Media source URL expired or session changed; re-analyze from Home", "メディアURLの有効期限切れかセッション変更が発生しました。再解析してください"),
     "POSTPROCESS_FAILED" to listOf("影音合併或轉碼處理失敗，請確認儲存空間後重試", "Video/audio merging or transcoding failed; check free storage and retry", "結合または変換処理に失敗しました。空き容量を確認して再試行してください"),
     "EXPORT_FAILED" to listOf("目標檔案或下載資料夾無法寫入，請檢查權限與儲存空間", "Unable to export to the download folder; check permissions and storage space", "保存先フォルダへの書き出しに失敗しました。権限と空き容量を確認してください"),
+    "PREVIEW_ONLY" to listOf("目前僅取得試看內容，請確認目標影片的充電或會員權益", "Only a preview clip is available; verify account entitlement for the full video", "プレビューのみ取得されました。アカウントの視聴権限を確認してください"),
+    "TOKEN_MISSING" to listOf("請求缺少必要驗證權杖，請重新整理或登入後重試", "Required authentication token is missing; refresh or sign in and retry", "必要な認証トークンが不足しています。再ログインまたは再試行してください"),
+    "PROXY_ERROR" to listOf("代理連線失敗或設定無效，請檢查代理位址與連接埠", "Proxy connection failed or invalid proxy settings; check proxy host and port", "プロキシ接続に失敗しました。プロキシ設定を確認してください"),
+    "DEPENDENCY_MISSING" to listOf("缺少必要解析或轉碼元件，請檢查引擎狀態後重試", "A required parser or transcoding component is missing; check engine status", "必要な解析・変換コンポーネントが不足しています。エンジン状態を確認してください"),
+    "PLUGIN_ERROR" to listOf("擴充插件執行失敗，請檢查插件設定或停用後重試", "Plugin execution failed; check plugin settings or disable it and retry", "プラグインの実行に失敗しました。設定を確認するか無効にして再試行してください"),
+    "INVALID_INPUT" to listOf("輸入內容或檔案格式無效，請檢查後重試", "Invalid input or file format; check your input and retry", "入力内容またはファイル形式が無効です。確認して再試行してください"),
+    "UNSUPPORTED_FORMAT" to listOf("目前不支援此媒體或容器格式", "This media or container format is not supported", "このメディアまたはコンテナ形式はサポートされていません"),
+    "INTEGRITY_FAILED" to listOf("檔案雜湊或簽章完整性校驗失敗，已拒絕套用", "File integrity or signature verification failed; operation rejected", "ファイルの整合性または署名検証に失敗しました"),
+    "INCOMPATIBLE_EXTENSION" to listOf("此擴充與目前應用程式版本或環境不相容", "This extension is incompatible with the current app version or environment", "この拡張機能は現在のアプリバージョンまたは環境と互換性がありません"),
+    "HEALTH_CHECK_FAILED" to listOf("擴充或引擎自檢未通過，已自動保留原狀態", "Health check failed; previous working state was preserved", "ヘルスチェックに失敗したため、元の状態を保持しました"),
+    "ROLLBACK_UNAVAILABLE" to listOf("目前沒有可供回滾的歷史版本快照", "No previous snapshot is available for rollback", "ロールバック可能な履歴スナップショットがありません"),
+    "CANCELLED" to listOf("操作已取消", "Operation cancelled", "操作がキャンセルされました"),
     "UNKNOWN" to listOf("解析或下載未能成功，請稍後重試", "Operation failed; please try again later", "処理に失敗しました。しばらくして再試行してください"),
 )
 

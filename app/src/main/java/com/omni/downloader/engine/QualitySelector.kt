@@ -22,7 +22,7 @@ object QualitySelector {
     }
 
     fun sorted(formats: Collection<FormatOption>): List<FormatOption> {
-        val unique = formats.distinctBy { listOf(it.formatId, it.width, it.height, it.fps, it.vcodec, it.acodec, it.dynamicRange) }
+        val unique = formats.distinctBy { listOf(it.formatId, it.width, it.height, it.fps, it.vcodec, it.acodec, it.dynamicRange, it.isLocalTranscode) }
         fun rangeRank(f: FormatOption) = when { f.dynamicRange.isBlank() -> 0; f.dynamicRange.equals("SDR", true) -> 1; else -> 2 }
         fun family(f: FormatOption) = when (val codec = f.vcodec.lowercase().substringBefore('.')) {
             "avc1", "h264", "avc" -> "avc"; "hvc1", "hev1", "h265", "hevc" -> "hevc"; "av01", "av1" -> "av1"; else -> codec
@@ -30,7 +30,9 @@ object QualitySelector {
         fun key(f: FormatOption) = listOf(f.width, f.height, f.fps, f.isUpscaled, rangeRank(f), family(f))
         val codecOrder = unique.map(::key).distinct().withIndex().associate { it.value to it.index }
         return unique.sortedWith(compareByDescending<FormatOption> { it.width.toLong() * it.height }
-            .thenByDescending { min(it.width, it.height) }.thenByDescending { it.fps }.thenBy { it.isUpscaled }
+            .thenByDescending { min(it.width, it.height) }
+            .thenBy { it.isLocalTranscode }
+            .thenByDescending { it.fps }.thenBy { it.isUpscaled }
             .thenByDescending(::rangeRank).thenByDescending { it.dimensionsVerified }
             .thenBy { codecOrder[key(it)] ?: 0 }.thenByDescending { it.videoBitrateKbps })
     }
@@ -52,6 +54,9 @@ object QualitySelector {
             edge > 0 && edge <= quality.maxHeight && (quality.mode != QualityMode.TARGET_TIER || quality.allowLowerQuality || edge == quality.maxHeight)
         }
         if (candidates.any { !it.isUpscaled }) candidates = candidates.filter { !it.isUpscaled }
+        if (quality.mode != QualityMode.EXACT_FORMAT && candidates.any { !it.isLocalTranscode }) {
+            candidates = candidates.filter { !it.isLocalTranscode }
+        }
         return sorted(candidates).firstOrNull() ?: error("[QUALITY_UNAVAILABLE] 当前没有满足画质条件的真实视频流")
     }
 }

@@ -955,7 +955,7 @@ class TaskManager:
         if attempt_gen is None:
             attempt_gen = self._generations().setdefault(task_id, 1)
 
-        cancel_ev = self.cancel_events.get(task_id, asyncio.Event())
+        cancel_ev = self.cancel_events.setdefault(task_id, asyncio.Event())
 
         def _is_current_attempt() -> bool:
             return (
@@ -1012,7 +1012,13 @@ class TaskManager:
                         live_task.speed_text = speed
                         live_task.eta_text = eta
                         live_task.status = status
-                        asyncio.create_task(self.broadcast_task_update(live_task))
+                        bg = getattr(self, "_bg_broadcast_tasks", None)
+                        if bg is None:
+                            bg = set()
+                            self._bg_broadcast_tasks = bg
+                        t = asyncio.create_task(self.broadcast_task_update(live_task))
+                        bg.add(t)
+                        t.add_done_callback(lambda done: (bg.discard(done), done.exception() if not done.cancelled() else None))
 
                     try:
                         loop.call_soon_threadsafe(_apply_and_broadcast)

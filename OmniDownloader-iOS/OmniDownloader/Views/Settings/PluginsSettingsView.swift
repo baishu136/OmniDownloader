@@ -25,6 +25,7 @@ private let iosNewPluginTemplate = """
 /// iOS 统一核心服务与三层插件管理界面（与 Windows / Android .omniplugin.json 互通）。
 struct PluginsSettingsView: View {
     @ObservedObject private var store = OmniCoreService.shared.store
+    @AppStorage("omni.language") private var language = "system"
     @State private var specs: [CoreSpecSummary] = []
     @State private var platformCount: Int = 22
 
@@ -45,24 +46,31 @@ struct PluginsSettingsView: View {
     @State private var toast = ""
 
     private var core: OmniCoreService { OmniCoreService.shared }
+    private func L(_ text: String) -> String { OmniLocalization.text(text, language: language) }
 
     var body: some View {
         List {
             // 核心概览
-            Section(header: Text("统一核心状态")) {
+            Section(header: Text(L("统一核心状态"))) {
                 VStack(alignment: .leading, spacing: 6) {
                     HStack {
                         Text("OmniUnifiedCore v2")
                             .font(.headline)
                         Spacer()
-                        Text("JavaScriptCore 就绪")
+                        Text(L("JavaScriptCore 就绪"))
                             .font(.caption.weight(.medium))
                             .padding(.horizontal, 8)
                             .padding(.vertical, 3)
                             .background(OmniPalette.primary.opacity(0.14), in: Capsule())
                             .foregroundColor(OmniPalette.primary)
                     }
-                    Text("共享平台表 \(platformCount) 站 · 已启用 \(store.plugins.filter { $0.manifest.enabled }.count)/\(store.plugins.count) 插件 · 兼容 JSON 声明式 / JS / 网页抓包")
+                    Text(OmniLocalization.fmt(
+                        "共享平台表 %d 站 · 已启用 %d/%d 插件 · 兼容 JSON 声明式 / JS / 网页抓包",
+                        platformCount,
+                        store.plugins.filter { $0.manifest.enabled }.count,
+                        store.plugins.count,
+                        language: language
+                    ))
                         .font(.caption)
                         .foregroundColor(.secondary)
                 }
@@ -72,33 +80,33 @@ struct PluginsSettingsView: View {
                     Button {
                         editingSpecId = nil
                         editorIsImport = true
-                        editorTitle = "新建 / 粘贴插件 (.omniplugin.json)"
+                        editorTitle = L("新建 / 粘贴插件 (.omniplugin.json)")
                         editorText = iosNewPluginTemplate
                         editorError = ""
                         showEditor = true
                     } label: {
-                        Label("新建/粘贴插件", systemImage: "plus.circle.fill")
+                        Label(L("新建/粘贴插件"), systemImage: "plus.circle.fill")
                     }
                     Spacer()
                     Button {
                         diagnostics = store.diagnosticsSnapshot()
                         showDiagnostics = true
                     } label: {
-                        Label("运行诊断", systemImage: "stethoscope")
+                        Label(L("运行诊断"), systemImage: "stethoscope")
                     }
                     Spacer()
                     Button {
                         core.reload()
                         refreshMeta()
-                        toast = "已热重载共享核心规范与全部插件"
+                        toast = L("已热重载共享核心规范与全部插件")
                     } label: {
-                        Label("热重载", systemImage: "arrow.clockwise")
+                        Label(L("热重载"), systemImage: "arrow.clockwise")
                     }
                 }
             }
 
             // 插件列表
-            Section(header: Text("已安装插件")) {
+            Section(header: Text(L("已安装插件"))) {
                 ForEach(store.plugins) { stored in
                     VStack(alignment: .leading, spacing: 8) {
                         HStack {
@@ -107,14 +115,18 @@ struct PluginsSettingsView: View {
                                     .font(.subheadline.weight(.semibold))
                                 let trustLabel: String = {
                                     switch stored.manifest.trustLevel ?? OmniPluginManifest.trustUnverifiedLocal {
-                                    case OmniPluginManifest.trustBuiltin: return "内置可信"
-                                    case OmniPluginManifest.trustVerifiedOfficial: return "官方验证"
-                                    case OmniPluginManifest.trustVerifiedThirdParty: return "三方验证"
-                                    case OmniPluginManifest.trustBlocked: return "已封禁"
-                                    default: return "本地未验证"
+                                    case OmniPluginManifest.trustBuiltin: return L("内置可信")
+                                    case OmniPluginManifest.trustVerifiedOfficial: return L("官方验证")
+                                    case OmniPluginManifest.trustVerifiedThirdParty: return L("三方验证")
+                                    case OmniPluginManifest.trustBlocked: return L("已封禁")
+                                    default: return L("本地未验证")
                                     }
                                 }()
-                                Text("\(stored.kindLabel) · \(trustLabel) · v\(stored.manifest.version) · 优先级 \(stored.manifest.priority)")
+                                Text(OmniLocalization.fmt(
+                                    "%s · %s · v%s · 优先级 %d",
+                                    stored.kindLabel, trustLabel, stored.manifest.version, stored.manifest.priority,
+                                    language: language
+                                ))
                                     .font(.caption)
                                     .foregroundColor(stored.compatibleWithIOS ? OmniPalette.primary : .orange)
                             }
@@ -133,58 +145,58 @@ struct PluginsSettingsView: View {
                                 .lineLimit(2)
                         }
 
-                        let perms = (stored.manifest.permissions ?? []).isEmpty ? "无特权" : (stored.manifest.permissions ?? []).joined(separator: ", ")
-                        Text("权限：\(perms)")
+                        let perms = (stored.manifest.permissions ?? []).isEmpty ? L("无特权") : (stored.manifest.permissions ?? []).joined(separator: ", ")
+                        Text(OmniLocalization.fmt("权限：%s", perms, language: language))
                             .font(.caption2)
                             .foregroundColor(.secondary)
                             .lineLimit(1)
 
                         HStack(spacing: 14) {
-                            Button("编辑") {
+                            Button(L("编辑")) {
                                 editingSpecId = nil
                                 editorIsImport = false
-                                editorTitle = "编辑插件 · \(stored.id)"
+                                editorTitle = OmniLocalization.fmt("编辑插件 · %s", stored.id, language: language)
                                 editorText = (try? store.exportPluginJson(stored.id)) ?? "{}"
                                 editorError = ""
                                 showEditor = true
                             }
                             .font(.caption.weight(.medium))
 
-                            Button("测试") {
+                            Button(L("测试")) {
                                 testingPlugin = stored
                                 testResult = nil
                             }
                             .font(.caption.weight(.medium))
 
                             if store.canRollback(stored.id) {
-                                Button("回滚") {
+                                Button(L("回滚")) {
                                     do {
                                         let restored = try store.rollbackPlugin(stored.id)
-                                        toast = "已回滚 \(stored.id) 至 v\(restored.manifest.version)"
+                                        toast = OmniLocalization.fmt("已回滚 %s 至 v%s", stored.id, restored.manifest.version, language: language)
                                     } catch {
-                                        toast = "回滚失败：\(error.localizedDescription)"
+                                        toast = OmniLocalization.fmt("回滚失败：%s", error.localizedDescription, language: language)
                                     }
                                 }
                                 .font(.caption.weight(.medium))
                             }
 
-                            Button("复制 JSON") {
+                            Button(L("复制 JSON")) {
                                 if let exported = try? store.exportPluginJson(stored.id) {
                                     UIPasteboard.general.string = exported
-                                    toast = "已复制可移植 JSON（可导入 Windows / Android）"
+                                    toast = L("已复制可移植 JSON（可导入 Windows / Android）")
                                 }
                             }
                             .font(.caption.weight(.medium))
 
                             if !stored.builtin {
                                 let isBlocked = stored.manifest.trustLevel == OmniPluginManifest.trustBlocked
-                                Button(isBlocked ? "解封" : "封禁") {
+                                Button(L(isBlocked ? "解封" : "封禁")) {
                                     do {
                                         let targetTrust = isBlocked
                                             ? OmniPluginManifest.trustUnverifiedLocal
                                             : OmniPluginManifest.trustBlocked
                                         try store.setTrustLevel(stored.id, trustLevel: targetTrust)
-                                        toast = isBlocked ? "已解封 \(stored.id)" : "已封禁并停用 \(stored.id)"
+                                        toast = OmniLocalization.fmt(isBlocked ? "已解封 %s" : "已封禁并停用 %s", stored.id, language: language)
                                     } catch {
                                         toast = error.localizedDescription
                                     }
@@ -195,9 +207,9 @@ struct PluginsSettingsView: View {
 
                             Spacer()
 
-                            Button(stored.builtin ? "重置" : "删除", role: .destructive) {
+                            Button(L(stored.builtin ? "重置" : "删除"), role: .destructive) {
                                 store.deleteOrReset(stored.id)
-                                toast = stored.builtin ? "已重置内置插件" : "已删除插件"
+                                toast = L(stored.builtin ? "已重置内置插件" : "已删除插件")
                             }
                             .font(.caption)
                         }
@@ -208,11 +220,11 @@ struct PluginsSettingsView: View {
             }
 
             // 可编辑核心规范
-            Section(header: Text("可编辑共享核心规范 (JSON)")) {
+            Section(header: Text(L("可编辑共享核心规范 (JSON)"))) {
                 ForEach(specs) { spec in
                     Button {
                         editingSpecId = spec.id
-                        editorTitle = "编辑规范 · \(spec.file)"
+                        editorTitle = OmniLocalization.fmt("编辑规范 · %s", spec.file, language: language)
                         editorText = core.specs.getSpecText(spec.id)
                         editorError = ""
                         showEditor = true
@@ -228,7 +240,7 @@ struct PluginsSettingsView: View {
                                     .lineLimit(2)
                             }
                             Spacer()
-                            Text(spec.overridden ? "已自定义" : "默认")
+                            Text(L(spec.overridden ? "已自定义" : "默认"))
                                 .font(.caption)
                                 .foregroundColor(spec.overridden ? OmniPalette.primary : .secondary)
                         }
@@ -237,7 +249,7 @@ struct PluginsSettingsView: View {
             }
 
             // 内置解析器开关
-            Section(header: Text("内置解析器路由开关")) {
+            Section(header: Text(L("内置解析器路由开关"))) {
                 ForEach(store.builtinResolvers) { res in
                     Toggle(isOn: Binding(
                         get: { res.enabled },
@@ -257,7 +269,7 @@ struct PluginsSettingsView: View {
                 }
             }
         }
-        .navigationTitle("核心服务与插件")
+        .navigationTitle(L("核心服务与插件"))
         .navigationBarTitleDisplayMode(.inline)
         .onAppear { refreshMeta() }
         .sheet(isPresented: $showEditor) {
@@ -282,22 +294,22 @@ struct PluginsSettingsView: View {
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
                     ToolbarItem(placement: .cancellationAction) {
-                        Button("关闭") { showEditor = false }
+                        Button(L("关闭")) { showEditor = false }
                     }
                     ToolbarItem(placement: .primaryAction) {
-                        Button("校验并保存") {
+                        Button(L("校验并保存")) {
                             do {
                                 if let specId = editingSpecId {
                                     try core.specs.saveOverride(specId, jsonText: editorText)
-                                    toast = "规范校验通过并已热生效"
+                                    toast = L("规范校验通过并已热生效")
                                 } else if editorIsImport {
                                     let saved = try store.importPlugin(editorText)
-                                    toast = saved.manifest.enabled
+                                    toast = L(saved.manifest.enabled
                                         ? "插件已导入并热生效"
-                                        : "代码插件已安全导入（默认禁用，请审核后手动开启）"
+                                        : "代码插件已安全导入（默认禁用，请审核后手动开启）")
                                 } else {
                                     try store.upsertPlugin(editorText)
-                                    toast = "校验通过并已热生效"
+                                    toast = L("校验通过并已热生效")
                                 }
                                 refreshMeta()
                                 showEditor = false
@@ -308,7 +320,7 @@ struct PluginsSettingsView: View {
                     }
                     if let specId = editingSpecId {
                         ToolbarItem(placement: .bottomBar) {
-                            Button("恢复默认规范", role: .destructive) {
+                            Button(L("恢复默认规范"), role: .destructive) {
                                 core.specs.resetOverride(specId)
                                 editorText = core.specs.getSpecText(specId)
                                 refreshMeta()
@@ -321,16 +333,16 @@ struct PluginsSettingsView: View {
         .sheet(item: $testingPlugin) { plugin in
             NavigationStack {
                 Form {
-                    Section(header: Text("测试输入")) {
-                        TextField("输入测试链接…", text: $testURL)
+                    Section(header: Text(L("测试输入"))) {
+                        TextField(L("输入测试链接…"), text: $testURL)
                             .autocorrectionDisabled(true)
                             .textInputAutocapitalization(.never)
                             .keyboardType(.URL)
-                        Picker("能力钩子", selection: $testCapability) {
-                            Text("视频解析 (extractVideo)").tag("extractVideo")
-                            Text("图文解析 (extractImages)").tag("extractImages")
+                        Picker(L("能力钩子"), selection: $testCapability) {
+                            Text(L("视频解析 (extractVideo)")).tag("extractVideo")
+                            Text(L("图文解析 (extractImages)")).tag("extractImages")
                         }
-                        Button(testBusy ? "测试中…" : "执行沙盒测试") {
+                        Button(L(testBusy ? "测试中…" : "执行沙盒测试")) {
                             testBusy = true
                             Task {
                                 testResult = await core.testPlugin(id: plugin.id, url: testURL.trimmingCharacters(in: .whitespacesAndNewlines), capability: testCapability)
@@ -341,7 +353,7 @@ struct PluginsSettingsView: View {
                     }
 
                     if let res = testResult {
-                        Section(header: Text("测试结果 (\(res.elapsedMs)ms)")) {
+                        Section(header: Text(OmniLocalization.fmt("测试结果 (%dms)", res.elapsedMs, language: language))) {
                             Text(res.summary)
                                 .font(.caption)
                                 .foregroundColor(res.ok ? OmniPalette.primary : .red)
@@ -356,11 +368,11 @@ struct PluginsSettingsView: View {
                         }
                     }
                 }
-                .navigationTitle("测试 · \(plugin.manifest.name)")
+                .navigationTitle(OmniLocalization.fmt("测试 · %s", plugin.manifest.name, language: language))
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
                     ToolbarItem(placement: .cancellationAction) {
-                        Button("关闭") { testingPlugin = nil }
+                        Button(L("关闭")) { testingPlugin = nil }
                     }
                 }
             }
@@ -369,26 +381,26 @@ struct PluginsSettingsView: View {
             NavigationStack {
                 List {
                     if let d = diagnostics {
-                        Section(header: Text("扩展运行时快照（按需刷新）")) {
-                            LabeledContent("核心版本", value: d.hostCoreVersion)
-                            LabeledContent("已安装扩展", value: "\(d.totalPlugins)")
-                            LabeledContent("已启用 / 已封禁", value: "\(d.enabledPlugins) / \(d.blockedPlugins)")
-                            LabeledContent("运行中快照锁定", value: "\(d.pinnedSnapshotCount)")
-                            LabeledContent("启动恢复事务数", value: "\(d.recoveredOnBootCount)")
-                            LabeledContent("可回滚扩展", value: d.rollbackCapableIds.isEmpty ? "无" : d.rollbackCapableIds.joined(separator: ", "))
+                        Section(header: Text(L("扩展运行时快照（按需刷新）"))) {
+                            LabeledContent(L("核心版本"), value: d.hostCoreVersion)
+                            LabeledContent(L("已安装扩展"), value: "\(d.totalPlugins)")
+                            LabeledContent(L("已启用 / 已封禁"), value: "\(d.enabledPlugins) / \(d.blockedPlugins)")
+                            LabeledContent(L("运行中快照锁定"), value: "\(d.pinnedSnapshotCount)")
+                            LabeledContent(L("启动恢复事务数"), value: "\(d.recoveredOnBootCount)")
+                            LabeledContent(L("可回滚扩展"), value: d.rollbackCapableIds.isEmpty ? L("无") : d.rollbackCapableIds.joined(separator: ", "))
                         }
                     }
                     Section {
-                        Button("刷新诊断快照") {
+                        Button(L("刷新诊断快照")) {
                             diagnostics = store.diagnosticsSnapshot()
                         }
                     }
                 }
-                .navigationTitle("扩展运行诊断")
+                .navigationTitle(L("扩展运行诊断"))
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
                     ToolbarItem(placement: .cancellationAction) {
-                        Button("关闭") { showDiagnostics = false }
+                        Button(L("关闭")) { showDiagnostics = false }
                     }
                 }
             }

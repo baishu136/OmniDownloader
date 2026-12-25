@@ -638,33 +638,6 @@ fun FormatSelectorSheet(
 
                 Spacer(modifier = Modifier.height(12.dp))
 
-                if (currentMedia.qualityEvidence.isNotBlank()) {
-                    Text(
-                        currentMedia.qualityEvidence,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Spacer(Modifier.height(8.dp))
-                }
-                if (currentMedia.qualityWarning.isNotBlank()) {
-                    Text(
-                        currentMedia.qualityWarning,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.error
-                    )
-                    Spacer(Modifier.height(8.dp))
-                }
-                if (currentMedia.siteName == "抖音" && onRequestBrowserQuality != null) {
-                    OutlinedButton(
-                        shape = MaterialTheme.shapes.medium,
-                        onClick = onRequestBrowserQuality,
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Text(strings.browserMoreQuality)
-                    }
-                    Spacer(Modifier.height(8.dp))
-                }
-
                 // 2. 封装容器宽栏与提示文字（固定在顶部）
                 AnimatedContent(
                     targetState = selectedType,

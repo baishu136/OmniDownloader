@@ -61,41 +61,48 @@ class UrlSniffer:
         if not short: return clean
         def resolve():
             session = http(site)
-            if site == '哔哩哔哩' or photo_share:
-                from engine.media_resolver import check_response, content_id
-                current = clean
-                for _ in range(5):
-                    resp = session.get(current, timeout=15, allow_redirects=False, stream=True)
-                    try:
-                        status = resp.status_code
-                        location = resp.headers.get('Location', '')
-                        if status in (301, 302, 303, 307, 308) and location:
-                            target = urljoin(current, location)
-                            target_path = urlsplit(target).path.lower()
-                            if '/login' in target_path:
-                                raise RuntimeError('[AUTH_REQUIRED] 请验证会话后重新解析原内容页')
-                            if any(x in target_path for x in ('captcha', 'challenge')):
-                                raise RuntimeError('[CHALLENGE_REQUIRED] 请在浏览器完成验证')
-                            # The target's structured parser can use its scoped session;
-                            # do not force an anonymous HTML fetch after resolving a share.
-                            target_site = platform(target)
-                            if photo_share and target_site in ('微博', 'TikTok', 'Reddit') and content_id(target, target_site):
-                                return normalize(target)
-                            current = target
-                            continue
-                        cur_host = (urlsplit(current).hostname or '').lower()
-                        if status >= 400:
-                            # 短链已成功跳离任意 B 站短链域并落到具体 bilibili.com 作品地址时，目标 HTML 页的 403/412 不应阻断后续 API 解析
-                            if cur_host != host and platform(current) == '哔哩哔哩':
-                                return normalize(current)
-                            if status == 412:
-                                raise RuntimeError('[CHALLENGE_REQUIRED] B站短链解析触发风控校验（HTTP 412），请先扫码登录或稍后重试')
-                            check_response(resp)
-                        return normalize(resp.url or current)
-                    finally:
-                        resp.close()
-                raise RuntimeError('[NETWORK_ERROR] 页面跳转次数过多')
-            return normalize(page(session, clean).url)
+            from engine.media_resolver import check_response, content_id
+            current = clean
+            for _ in range(5):
+                resp = session.get(current, timeout=15, allow_redirects=False, stream=True)
+                try:
+                    status = resp.status_code
+                    location = resp.headers.get('Location', '')
+                    if status in (301, 302, 303, 307, 308) and location:
+                        target = urljoin(current, location)
+                        target_parts = urlsplit(target)
+                        target_host = (target_parts.hostname or '').lower()
+                        target_path = target_parts.path.lower()
+                        if '/login' in target_path:
+                            raise RuntimeError('[AUTH_REQUIRED] 请验证会话后重新解析原内容页')
+                        if any(x in target_path for x in ('captcha', 'challenge')):
+                            raise RuntimeError('[CHALLENGE_REQUIRED] 请在浏览器完成验证')
+                        # 短链 302 Location 已明确携带目标平台作品 ID 且脱离短链域时立即早停，
+                        # 避免多余抓取完整 HTML 触发二次重定向回首页或风控拦截页。
+                        target_site = platform(target)
+                        target_is_short = (
+                            target_host in BILIBILI_SHORT_HOSTS
+                            or target_host in ('v.douyin.com', 'v.kuaishou.com', 'xhslink.com', 'xhslink.cn',
+                                               't.co', 't.cn', 'pin.it', 'fb.watch', 'fb.me', 'instagr.am',
+                                               'redd.it', 'vm.tiktok.com', 'vt.tiktok.com')
+                            or (target_site == 'TikTok' and target_path.startswith('/t/'))
+                        )
+                        if not target_is_short and target_site not in ('未知平台', '通用媒体', '其他') and content_id(target, target_site):
+                            return normalize(target)
+                        current = target
+                        continue
+                    cur_host = (urlsplit(current).hostname or '').lower()
+                    if status >= 400:
+                        # 短链已成功跳离任意 B 站短链域并落到具体 bilibili.com 作品地址时，目标 HTML 页的 403/412 不应阻断后续 API 解析
+                        if site == '哔哩哔哩' and cur_host != host and platform(current) == '哔哩哔哩':
+                            return normalize(current)
+                        if site == '哔哩哔哩' and status == 412:
+                            raise RuntimeError('[CHALLENGE_REQUIRED] B站短链解析触发风控校验（HTTP 412），请先扫码登录或稍后重试')
+                        check_response(resp)
+                    return normalize(resp.url or current)
+                finally:
+                    resp.close()
+            raise RuntimeError('[NETWORK_ERROR] 页面跳转次数过多')
         return await asyncio.to_thread(resolve)
 
     @classmethod

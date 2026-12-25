@@ -88,17 +88,7 @@
     window.omniSettingsPage('root',false);
   }
   function qualityEvidence(){
-    const render=window.renderAnalyzeResult;
-    if(!render)return;
-    window.renderAnalyzeResult=function(data){
-      render(data);
-      const anchor=$('meta-access');if(!anchor)return;
-      $('omni-quality-evidence')?.remove();
-      const note=document.createElement('p');note.id='omni-quality-evidence';note.className='omni-engine-status';
-      note.textContent=[data.qualityEvidence,data.qualityWarning].filter(Boolean).join(' · ');
-      if(data.qualityWarning)note.style.color='var(--omni-error,#ba1a1a)';
-      anchor.after(note);
-    };
+    $('omni-quality-evidence')?.remove();
   }
   async function languages(){
     const dictionaries=await (await fetch('/static/strings.json')).json();

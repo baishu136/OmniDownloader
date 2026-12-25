@@ -117,7 +117,10 @@ object LinkNormalizer {
                 PLATFORM_GENERIC
             }
         return when {
-            hostMatches(host, "bilibili.com") || hostMatches(host, "b23.tv") -> PLATFORM_BILIBILI
+            hostMatches(host, "bilibili.com") || hostMatches(host, "b23.tv") ||
+                hostMatches(host, "bili2233.cn") || hostMatches(host, "b22.top") ||
+                hostMatches(host, "bili22.cn") || hostMatches(host, "bili23.cn") ||
+                hostMatches(host, "bili33.cn") || hostMatches(host, "acg.tv") -> PLATFORM_BILIBILI
             hostMatches(host, "youtube.com") || hostMatches(host, "youtu.be") ||
                 hostMatches(host, "youtube-nocookie.com") -> PLATFORM_YOUTUBE
             hostMatches(host, "x.com") || hostMatches(host, "twitter.com") || host == "t.co" -> PLATFORM_X
@@ -132,21 +135,29 @@ object LinkNormalizer {
             hostMatches(host, "pinterest.com") || host == "pin.it" -> PLATFORM_PINTEREST
             hostMatches(host, "pixiv.net") -> PLATFORM_PIXIV
             hostMatches(host, "weibo.com") || hostMatches(host, "weibo.cn") -> PLATFORM_WEIBO
-            hostMatches(host, "reddit.com") || host == "redd.it" || host == "i.redd.it" -> PLATFORM_REDDIT
+            hostMatches(host, "reddit.com") || host == "redd.it" || host == "i.redd.it" || host == "v.redd.it" -> PLATFORM_REDDIT
             hostMatches(host, "xiaoheihe.cn") || hostMatches(host, "heybox.cn") -> PLATFORM_HEYBOX
             else -> PLATFORM_GENERIC
         }
     }
 
     fun isShortLink(url: String): Boolean {
-        val host = hostOf(url) ?: return false
+        val uri = runCatching { URI(url) }.getOrNull()
+        val host = uri?.host?.lowercase(Locale.ROOT) ?: hostOf(url) ?: return false
+        val path = uri?.path.orEmpty().lowercase(Locale.ROOT)
         return when {
-            hostMatches(host, "b23.tv") -> true
+            hostMatches(host, "b23.tv") || hostMatches(host, "bili2233.cn") ||
+                hostMatches(host, "b22.top") || hostMatches(host, "bili22.cn") ||
+                hostMatches(host, "bili23.cn") || hostMatches(host, "bili33.cn") ||
+                hostMatches(host, "acg.tv") -> true
             hostMatches(host, "v.douyin.com") -> true
             hostMatches(host, "v.kuaishou.com") -> true
             hostMatches(host, "xhslink.com") || hostMatches(host, "xhslink.cn") -> true
             hostMatches(host, "vm.tiktok.com") || hostMatches(host, "vt.tiktok.com") -> true
-            host == "pin.it" || host == "fb.watch" || host == "fb.me" || host == "t.co" || host == "t.cn" || host == "redd.it" -> true
+            hostMatches(host, "tiktok.com") && path.startsWith("/t/") -> true
+            hostMatches(host, "reddit.com") && Regex("^/(?:r|u|user)/[^/]+/s/[a-z0-9_-]+").containsMatchIn(path) -> true
+            host == "pin.it" || host == "fb.watch" || host == "fb.me" || host == "t.co" || host == "t.cn" ||
+                host == "redd.it" || host == "v.redd.it" || host == "instagr.am" -> true
             else -> false
         }
     }
@@ -198,18 +209,21 @@ object LinkNormalizer {
                 val media = m.groupValues.getOrNull(2).orEmpty()
                 if (media.isBlank()) status else "$status:video$media"
             }
-            PLATFORM_DOUYIN -> Regex("/(?:video|note|collection|mix)/(\\d+)").find(path)?.groupValues?.get(1)
-                ?: query["modal_id"] ?: query["mix_id"]
-            PLATFORM_TIKTOK -> Regex("/video/(\\d+)").find(path)?.groupValues?.get(1)
-            PLATFORM_KUAISHOU -> Regex("/(?:short-video|photo)/([^/?]+)").find(path)?.groupValues?.get(1)
+            PLATFORM_DOUYIN -> Regex("/(?:share/)?(?:video|note|slides|share_video|shipin|collection|mix)/(\\d+)").find(path)?.groupValues?.get(1)
+                ?: query["modal_id"] ?: query["mix_id"] ?: query["item_ids"] ?: query["aweme_id"]
+            PLATFORM_TIKTOK -> Regex("/(?:share/)?(?:video|photo)/(\\d+)").find(path)?.groupValues?.get(1)
+            PLATFORM_KUAISHOU -> Regex("/(?:short-video|photo)/([A-Za-z0-9_-]+)").find(path)?.groupValues?.get(1)
             PLATFORM_XHS -> Regex("/(?:explore|discovery/item|item)/([0-9a-zA-Z]+)").find(path)?.groupValues?.get(1)
-            PLATFORM_INSTAGRAM -> Regex("/(?:p|reel|tv)/([^/]+)").find(path)?.groupValues?.get(1)
+            PLATFORM_INSTAGRAM -> Regex("/(?:p|reels?|tv)/([^/]+)").find(path)?.groupValues?.get(1)
+            PLATFORM_FACEBOOK -> query["v"] ?: query["fbid"] ?: query["story_fbid"] ?: query["set"]
+                ?: Regex("/(?:videos|reel|reels|posts|share/v|share/r|share/p)/([A-Za-z0-9_.-]+)").find(path)?.groupValues?.get(1)
             PLATFORM_PINTEREST -> Regex("/pin/(?:[^/]+--)?(\\d+)").find(path)?.groupValues?.get(1)
             PLATFORM_PIXIV -> Regex("/artworks/(\\d+)").find(path)?.groupValues?.get(1)
+                ?: query["illust_id"]?.takeIf { it.all(Char::isDigit) && it.isNotEmpty() }
             PLATFORM_WEIBO -> weiboContentId(uri)
             PLATFORM_REDDIT -> Regex("/(?:comments|gallery)/([A-Za-z0-9]+)").find(path)?.groupValues?.get(1)
-                ?: if (uri.host.equals("i.redd.it", true)) path.trimStart('/').substringBefore('.').takeIf { it.isNotBlank() } else null
-            PLATFORM_HEYBOX -> Regex("/(?:a|app/bbs/link)/([0-9a-zA-Z]+)").find(path)?.groupValues?.get(1)
+                ?: if (uri.host.equals("i.redd.it", true) || uri.host.equals("v.redd.it", true)) path.trimStart('/').substringBefore('.').takeIf { it.isNotBlank() } else null
+            PLATFORM_HEYBOX -> Regex("/(?:a|app/bbs/link|bbs/link)/([0-9a-zA-Z_-]+)").find(path)?.groupValues?.get(1)
                 ?: query["link_id"]
             else -> null
         }
@@ -251,7 +265,10 @@ object LinkNormalizer {
                         HopResult.Login(current)
                     } else if (code == 403) {
                         HopResult.Challenge(current)
-                    } else if (code == 404 || code == 410) {
+                    } else if (code == 404 || code == 410 || code == 429 || code >= 500) {
+                        HopResult.Unavailable(current, code)
+                    } else if (isShortLink(current)) {
+                        // 短链域名本身返回 200 且无 Location（常见为反爬空壳/JS 拦截页），不可当成成功内容页
                         HopResult.Unavailable(current, code)
                     } else {
                         HopResult.Content(current)
@@ -268,15 +285,22 @@ object LinkNormalizer {
                     if (restrictToWeibo && !isWeiboShortLink(current) && platformOf(current) != PLATFORM_WEIBO) {
                         return@withContext RedirectResult.Unavailable(startUrl, null)
                     }
-                    // A b23 redirect already identifies the space. Fetching the
-                    // HTML shell again can instead lead to a login/error page.
-                    if (isShortLink(startUrl) && platformOf(startUrl) == PLATFORM_BILIBILI) {
-                        BilibiliProfileInput.userId(current)?.let { uid ->
-                            return@withContext RedirectResult.Content(BilibiliProfileInput.canonicalUrl(uid))
-                        }
-                    }
                     hops++
                     classifyPage(current)?.let { return@withContext it }
+                    // 短链在 302 Location 中已明确携带目标作品或空间 ID 时立即早停，
+                    // 避免多余抓取目标页 HTML 触发二次重定向回首页/风控页丢失 ID。
+                    if (isShortLink(startUrl)) {
+                        val targetPlatform = platformOf(current)
+                        if (targetPlatform == PLATFORM_BILIBILI) {
+                            BilibiliProfileInput.userId(current)?.let { uid ->
+                                return@withContext RedirectResult.Content(BilibiliProfileInput.canonicalUrl(uid))
+                            }
+                        }
+                        if (!isShortLink(current) && targetPlatform != PLATFORM_GENERIC &&
+                            contentId(current, targetPlatform) != null) {
+                            return@withContext RedirectResult.Content(current)
+                        }
+                    }
                 }
                 is HopResult.Content -> return@withContext RedirectResult.Content(current)
                 is HopResult.Login -> return@withContext RedirectResult.LoginRequired(
@@ -364,8 +388,14 @@ object LinkNormalizer {
                 rebuild(uri, "www.bilibili.com", path, query)
 
             platform == PLATFORM_DOUYIN && (host == "iesdouyin.com" || host == "www.iesdouyin.com") -> {
-                val id = Regex("/(?:share/)?(?:video|note)/(\\d+)").find(path)?.groupValues?.get(1)
-                if (id != null) "https://www.douyin.com/video/$id" else url
+                val match = Regex("/(?:share/)?(video|note|slides|share_video|shipin)/(\\d+)").find(path)
+                val kind = match?.groupValues?.get(1)?.lowercase(Locale.ROOT)
+                val id = match?.groupValues?.get(2)
+                when {
+                    id == null -> url
+                    kind == "note" || kind == "slides" -> "https://www.douyin.com/note/$id"
+                    else -> "https://www.douyin.com/video/$id"
+                }
             }
 
             platform == PLATFORM_X && (host == "mobile.twitter.com" || host == "twitter.com") ->
@@ -408,8 +438,10 @@ object LinkNormalizer {
             PLATFORM_YOUTUBE -> setOf("v", "list", "index", "t", "start", "lb")
             PLATFORM_DOUYIN -> setOf("modal_id", "mix_id", "item_ids", "aweme_id", "video_id", "collection_id", "region")
             PLATFORM_KUAISHOU -> setOf("photoid", "fid", "sharetoken")
+            PLATFORM_FACEBOOK -> setOf("v", "fbid", "story_fbid", "id", "set", "multi_permalinks")
+            PLATFORM_PIXIV -> setOf("illust_id", "mode")
             PLATFORM_X, PLATFORM_TIKTOK, PLATFORM_INSTAGRAM,
-            PLATFORM_FACEBOOK, PLATFORM_PINTEREST, PLATFORM_PIXIV, PLATFORM_WEIBO -> emptySet()
+            PLATFORM_PINTEREST, PLATFORM_WEIBO -> emptySet()
             else -> null
         }
 

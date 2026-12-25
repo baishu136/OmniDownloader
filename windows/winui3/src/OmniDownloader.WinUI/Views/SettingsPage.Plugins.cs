@@ -51,36 +51,38 @@ public sealed partial class SettingsPage
     }
 
     private async void CreateCorePlugin_Click(object sender, RoutedEventArgs e) =>
-        await ShowCorePluginEditorDialogAsync("新建 / 导入跨端插件 (.omniplugin.json)", NewPluginTemplateJson, isImport: true);
+        await ShowCorePluginEditorDialogAsync(AppServices.Current.Loc.T("新建 / 导入跨端插件 (.omniplugin.json)"), NewPluginTemplateJson, isImport: true);
 
     private async void EditCorePluginBtn_Click(object sender, RoutedEventArgs e)
     {
         if (sender is not Button { Tag: string id }) return;
+        var loc = AppServices.Current.Loc;
         try
         {
             var json = await Vm.ExportCorePluginJsonAsync(id);
-            await ShowCorePluginEditorDialogAsync($"编辑插件 · {id}", json, isImport: false);
+            await ShowCorePluginEditorDialogAsync(loc.T("编辑插件 · %s", id), json, isImport: false);
         }
         catch (Exception ex)
         {
-            AppServices.Current.MainVm.Notify($"读取插件源码失败: {ex.Message}", InfoBarSeverity.Error);
+            AppServices.Current.MainVm.Notify("读取插件源码失败：%s", InfoBarSeverity.Error, loc.TranslateBackendText(ex.Message));
         }
     }
 
     private async void ExportCorePluginBtn_Click(object sender, RoutedEventArgs e)
     {
         if (sender is not Button { Tag: string id }) return;
+        var loc = AppServices.Current.Loc;
         try
         {
             var json = await Vm.ExportCorePluginJsonAsync(id);
             var pkg = new DataPackage();
             pkg.SetText(json);
             Clipboard.SetContent(pkg);
-            AppServices.Current.MainVm.Notify($"已复制 {id} 的可移植 .omniplugin.json，可直接粘贴至 Android / iOS 导入", InfoBarSeverity.Success);
+            AppServices.Current.MainVm.Notify("已复制 %s 的可移植 .omniplugin.json，可直接粘贴至 Android / iOS 导入", InfoBarSeverity.Success, id);
         }
         catch (Exception ex)
         {
-            AppServices.Current.MainVm.Notify($"导出失败: {ex.Message}", InfoBarSeverity.Error);
+            AppServices.Current.MainVm.Notify("导出失败：%s", InfoBarSeverity.Error, loc.TranslateBackendText(ex.Message));
         }
     }
 
@@ -92,6 +94,7 @@ public sealed partial class SettingsPage
 
     private async void ShowExtensionDiagnostics_Click(object sender, RoutedEventArgs e)
     {
+        var loc = AppServices.Current.Loc;
         var outputBox = new TextBox
         {
             IsReadOnly = true,
@@ -100,7 +103,7 @@ public sealed partial class SettingsPage
             Height = 360,
             FontFamily = new FontFamily("Consolas"),
             FontSize = 12,
-            Text = "正在按需采样扩展中心与运行时诊断快照…"
+            Text = loc.T("正在按需采样扩展中心与运行时诊断快照…")
         };
         ScrollViewer.SetVerticalScrollBarVisibility(outputBox, ScrollBarVisibility.Auto);
         ScrollViewer.SetHorizontalScrollBarVisibility(outputBox, ScrollBarVisibility.Auto);
@@ -108,16 +111,16 @@ public sealed partial class SettingsPage
         async Task RefreshDiagAsync()
         {
             try { outputBox.Text = await Vm.GetExtensionDiagnosticsJsonAsync(); }
-            catch (Exception ex) { outputBox.Text = $"诊断采集失败: {ex.Message}"; }
+            catch (Exception ex) { outputBox.Text = loc.T("诊断采集失败：%s", loc.TranslateBackendText(ex.Message)); }
         }
 
         _ = RefreshDiagAsync();
         var dialog = new ContentDialog
         {
-            Title = "OmniCore V2 运行诊断（按需采样，关闭即停）",
+            Title = loc.T("OmniCore V2 运行诊断（按需采样，关闭即停）"),
             Content = new StackPanel { Spacing = 8, MinWidth = 600, Children = { outputBox } },
-            PrimaryButtonText = "刷新快照",
-            CloseButtonText = "关闭",
+            PrimaryButtonText = loc.T("刷新快照"),
+            CloseButtonText = loc.T("关闭"),
             XamlRoot = XamlRoot
         };
         dialog.PrimaryButtonClick += async (_, args) =>
@@ -135,14 +138,15 @@ public sealed partial class SettingsPage
         if (sender is not Button { Tag: string id }) return;
         var item = Vm.CorePlugins.FirstOrDefault(p => string.Equals(p.Id, id, StringComparison.OrdinalIgnoreCase));
         if (item is null) return;
+        var loc = AppServices.Current.Loc;
 
         var infoText = new TextBlock { FontSize = 12.5, TextWrapping = TextWrapping.Wrap };
-        var versionsBox = new ComboBox { MinWidth = 280, PlaceholderText = "选择要回滚的历史版本" };
+        var versionsBox = new ComboBox { MinWidth = 280, PlaceholderText = loc.T("选择要回滚的历史版本") };
         var statusText = new TextBlock { FontSize = 12, TextWrapping = TextWrapping.Wrap };
 
-        var permList = item.Permissions.Count > 0 ? string.Join(", ", item.Permissions) : "最小默认权限";
-        var domainList = item.AllowedDomains.Count > 0 ? string.Join(", ", item.AllowedDomains) : "未限制";
-        infoText.Text = $"信任等级: {item.TrustBadge} ({item.TrustLevel})\n声明权限: {permList}\n许可域名: {domainList}";
+        var permList = item.Permissions.Count > 0 ? string.Join(", ", item.Permissions) : loc.T("最小默认权限");
+        var domainList = item.AllowedDomains.Count > 0 ? string.Join(", ", item.AllowedDomains) : loc.T("未限制");
+        infoText.Text = loc.T("信任等级：%s (%s)\n声明权限：%s\n许可域名：%s", loc.T(item.TrustBadge), item.TrustLevel, permList, domainList);
 
         try
         {
@@ -152,17 +156,17 @@ public sealed partial class SettingsPage
                 versionsBox.Items.Add(v.Version);
             }
             if (versionsBox.Items.Count > 0) versionsBox.SelectedIndex = 0;
-            else statusText.Text = $"当前活动版本 v{item.Version}（尚无更早可回滚历史快照）";
+            else statusText.Text = loc.T("当前活动版本 v%s（尚无更早可回滚历史快照）", item.Version);
         }
         catch (Exception ex)
         {
-            statusText.Text = $"读取版本历史失败: {ex.Message}";
+            statusText.Text = loc.T("读取版本历史失败：%s", loc.TranslateBackendText(ex.Message));
         }
 
         var currentTrust = item.TrustLevel;
         var trustBtn = new Button
         {
-            Content = currentTrust == "blocked" ? "解除封禁（恢复未验证本地）" : "安全封禁并撤销运行中操作"
+            Content = loc.T(currentTrust == "blocked" ? "解除封禁（恢复未验证本地）" : "安全封禁并撤销运行中操作")
         };
         trustBtn.Click += async (_, _) =>
         {
@@ -171,12 +175,12 @@ public sealed partial class SettingsPage
                 var nextTrust = currentTrust == "blocked" ? "unverified_local" : "blocked";
                 await Vm.SetCorePluginTrustAsync(id, nextTrust, revokeActive: nextTrust == "blocked");
                 currentTrust = nextTrust;
-                trustBtn.Content = currentTrust == "blocked" ? "解除封禁（恢复未验证本地）" : "安全封禁并撤销运行中操作";
-                statusText.Text = $"已切换信任等级至 {nextTrust}";
+                trustBtn.Content = loc.T(currentTrust == "blocked" ? "解除封禁（恢复未验证本地）" : "安全封禁并撤销运行中操作");
+                statusText.Text = loc.T("已切换信任等级至 %s", nextTrust);
             }
             catch (Exception ex)
             {
-                statusText.Text = $"更新信任等级失败: {ex.Message}";
+                statusText.Text = loc.T("更新信任等级失败：%s", loc.TranslateBackendText(ex.Message));
             }
         };
 
@@ -188,11 +192,11 @@ public sealed partial class SettingsPage
 
         var dialog = new ContentDialog
         {
-            Title = $"版本回滚与权限治理 · {item.Name}",
+            Title = loc.T("版本回滚与权限治理 · %s", item.Name),
             Content = panel,
-            PrimaryButtonText = versionsBox.Items.Count > 0 ? "回滚至所选版本" : string.Empty,
+            PrimaryButtonText = versionsBox.Items.Count > 0 ? loc.T("回滚至所选版本") : string.Empty,
             IsPrimaryButtonEnabled = versionsBox.Items.Count > 0,
-            CloseButtonText = "关闭",
+            CloseButtonText = loc.T("关闭"),
             XamlRoot = XamlRoot
         };
         dialog.PrimaryButtonClick += async (_, args) =>
@@ -201,7 +205,7 @@ public sealed partial class SettingsPage
             if (string.IsNullOrWhiteSpace(ver)) return;
             var d = args.GetDeferral();
             try { await Vm.RollbackCorePluginAsync(id, ver); }
-            catch (Exception ex) { args.Cancel = true; statusText.Text = $"回滚失败: {ex.Message}"; }
+            catch (Exception ex) { args.Cancel = true; statusText.Text = loc.T("回滚失败：%s", loc.TranslateBackendText(ex.Message)); }
             finally { d.Complete(); }
         };
         await AppServices.Current.Dialogs.ShowCustomDialogAsync(dialog);
@@ -210,7 +214,8 @@ public sealed partial class SettingsPage
     private async void TestCorePluginBtn_Click(object sender, RoutedEventArgs e)
     {
         if (sender is not Button { Tag: string id }) return;
-        var urlBox = new TextBox { PlaceholderText = "输入测试链接（例如 https://example.com/demo.mp4）" };
+        var loc = AppServices.Current.Loc;
+        var urlBox = new TextBox { PlaceholderText = loc.T("输入测试链接（例如 https://example.com/demo.mp4）") };
         var capCombo = new ComboBox { SelectedIndex = 0, MinWidth = 160 };
         capCombo.Items.Add("extractVideo");
         capCombo.Items.Add("extractImages");
@@ -224,7 +229,7 @@ public sealed partial class SettingsPage
             Height = 200,
             FontFamily = new FontFamily("Consolas"),
             FontSize = 12,
-            PlaceholderText = "点击「执行测试」查看插件解析结果或诊断信息"
+            PlaceholderText = loc.T("点击「执行测试」查看插件解析结果或诊断信息")
         };
 
         var panel = new StackPanel { Spacing = 10, MinWidth = 520 };
@@ -234,10 +239,10 @@ public sealed partial class SettingsPage
 
         var dialog = new ContentDialog
         {
-            Title = $"受控干跑测试插件 · {id}",
+            Title = loc.T("受控干跑测试插件 · %s", id),
             Content = panel,
-            PrimaryButtonText = "执行测试",
-            CloseButtonText = "关闭",
+            PrimaryButtonText = loc.T("执行测试"),
+            CloseButtonText = loc.T("关闭"),
             DefaultButton = ContentDialogButton.Primary,
             XamlRoot = XamlRoot
         };
@@ -254,7 +259,7 @@ public sealed partial class SettingsPage
             }
             catch (Exception ex)
             {
-                outputBox.Text = $"测试异常: {ex.Message}";
+                outputBox.Text = loc.T("测试异常：%s", loc.TranslateBackendText(ex.Message));
             }
             finally
             {
@@ -267,6 +272,7 @@ public sealed partial class SettingsPage
 
     private async void EditCoreSpecs_Click(object sender, RoutedEventArgs e)
     {
+        var loc = AppServices.Current.Loc;
         var specCombo = new ComboBox { MinWidth = 240 };
         specCombo.Items.Add("platforms");
         specCombo.Items.Add("error_catalog");
@@ -292,11 +298,11 @@ public sealed partial class SettingsPage
             try
             {
                 editor.Text = await Vm.LoadCoreSpecJsonAsync(sid);
-                statusText.Text = $"已加载 {sid}.json（支持直接编辑后热重载，校验不通过会自动拦截）";
+                statusText.Text = loc.T("已加载 %s.json（支持直接编辑后热重载，校验不通过会自动拦截）", sid);
             }
             catch (Exception ex)
             {
-                statusText.Text = $"加载失败: {ex.Message}";
+                statusText.Text = loc.T("加载失败：%s", loc.TranslateBackendText(ex.Message));
             }
         }
 
@@ -305,7 +311,7 @@ public sealed partial class SettingsPage
 
         var header = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
         header.Children.Add(specCombo);
-        var resetBtn = new Button { Content = "恢复默认" };
+        var resetBtn = new Button { Content = loc.T("恢复默认") };
         resetBtn.Click += async (_, _) =>
         {
             var sid = specCombo.SelectedItem?.ToString() ?? "platforms";
@@ -321,10 +327,10 @@ public sealed partial class SettingsPage
 
         var dialog = new ContentDialog
         {
-            Title = "编辑三端共享核心规范 (JSON)",
+            Title = loc.T("编辑三端共享核心规范 (JSON)"),
             Content = panel,
-            PrimaryButtonText = "校验并保存",
-            CloseButtonText = "关闭",
+            PrimaryButtonText = loc.T("校验并保存"),
+            CloseButtonText = loc.T("关闭"),
             DefaultButton = ContentDialogButton.Primary,
             XamlRoot = XamlRoot
         };
@@ -340,7 +346,7 @@ public sealed partial class SettingsPage
             catch (Exception ex)
             {
                 args.Cancel = true;
-                statusText.Text = $"保存失败: {ex.Message}";
+                statusText.Text = loc.T("保存失败：%s", loc.TranslateBackendText(ex.Message));
             }
             finally
             {
@@ -353,6 +359,7 @@ public sealed partial class SettingsPage
 
     private async Task ShowCorePluginEditorDialogAsync(string title, string initialJson, bool isImport = false)
     {
+        var loc = AppServices.Current.Loc;
         var editor = new TextBox
         {
             Text = initialJson,
@@ -374,8 +381,8 @@ public sealed partial class SettingsPage
         {
             Title = title,
             Content = panel,
-            PrimaryButtonText = isImport ? "校验并导入" : "校验并保存",
-            CloseButtonText = "取消",
+            PrimaryButtonText = loc.T(isImport ? "校验并导入" : "校验并保存"),
+            CloseButtonText = loc.T("取消"),
             DefaultButton = ContentDialogButton.Primary,
             XamlRoot = XamlRoot
         };
@@ -393,7 +400,7 @@ public sealed partial class SettingsPage
             catch (Exception ex)
             {
                 args.Cancel = true;
-                errText.Text = $"校验或保存失败: {ex.Message}";
+                errText.Text = loc.T("校验或保存失败：%s", loc.TranslateBackendText(ex.Message));
             }
             finally
             {

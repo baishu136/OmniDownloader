@@ -170,6 +170,8 @@ public sealed partial class FormatSelectorPanel : UserControl
             _selectedEpisodes.Add(i);
         }
 
+        _selectedPartIndex = ResolveInitialPartIndex(metadata);
+
         _suppressSelectionEvents = true;
         try
         {
@@ -419,11 +421,6 @@ public sealed partial class FormatSelectorPanel : UserControl
             BiliAccessText.Visibility = Visibility.Collapsed;
         }
 
-        QualityWarningBar.Message = media.QualityWarning;
-        QualityWarningBar.IsOpen = !string.IsNullOrWhiteSpace(media.QualityWarning);
-        QualityEvidenceText.Text = media.QualityEvidence;
-        QualityEvidenceText.Visibility = string.IsNullOrWhiteSpace(media.QualityEvidence) ? Visibility.Collapsed : Visibility.Visible;
-
         var hasMulti = _metadata.MultiMediaList.Count > 1;
         CollectionSection.Visibility = hasMulti ? Visibility.Visible : Visibility.Collapsed;
         if (hasMulti)
@@ -497,10 +494,72 @@ public sealed partial class FormatSelectorPanel : UserControl
                 yield return button;
     }
 
+    private static bool IsBilibiliPartTitle(string? title)
+    {
+        if (string.IsNullOrWhiteSpace(title)) return false;
+        if (title.Contains(" - P", StringComparison.Ordinal)) return true;
+        return System.Text.RegularExpressions.Regex.IsMatch(title.TrimStart(), @"^P\d+(?:\s|$)");
+    }
+
+    /// <summary>
+    /// 依据当前解析结果的 MediaId / Url（含 B 站 BV/av 与 ?p=N）在分集列表中精准定位初始单视频索引，
+    /// 避免粘贴合集或分 P 中任意单集链接时总是误选第 1 集。
+    /// </summary>
+    private static int ResolveInitialPartIndex(VideoMetadata metadata)
+    {
+        var items = metadata.MultiMediaList;
+        if (items.Count <= 1) return 0;
+
+        // 1) 优先精确匹配 MediaId（如 BVxxx:cid）
+        if (!string.IsNullOrWhiteSpace(metadata.MediaId))
+        {
+            for (var i = 0; i < items.Count; i++)
+            {
+                if (string.Equals(items[i].MediaId, metadata.MediaId, StringComparison.OrdinalIgnoreCase))
+                    return i;
+            }
+        }
+
+        // 2) B 站按 (BV/av, p) 规范键精准匹配（未带 ?p= 时默认 p=1）
+        static string? BiliKey(string? raw)
+        {
+            if (string.IsNullOrWhiteSpace(raw)) return null;
+            var idMatch = System.Text.RegularExpressions.Regex.Match(raw, @"(BV[0-9A-Za-z]{10}|av\d+)", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+            if (!idMatch.Success) return null;
+            var pMatch = System.Text.RegularExpressions.Regex.Match(raw, @"[?&]p=(\d+)", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+            var page = pMatch.Success && int.TryParse(pMatch.Groups[1].Value, out var p) && p > 0 ? p : 1;
+            return $"{idMatch.Groups[1].Value.ToLowerInvariant()}:p{page}";
+        }
+
+        var targetBili = BiliKey(metadata.Url);
+        if (targetBili is not null)
+        {
+            for (var i = 0; i < items.Count; i++)
+            {
+                if (string.Equals(BiliKey(items[i].Url), targetBili, StringComparison.Ordinal))
+                    return i;
+            }
+        }
+
+        // 3) 通用 URL 精确匹配（去除尾部斜杠）
+        var targetUrl = (metadata.Url ?? string.Empty).Trim().TrimEnd('/');
+        if (!string.IsNullOrEmpty(targetUrl))
+        {
+            for (var i = 0; i < items.Count; i++)
+            {
+                var itemUrl = (items[i].Url ?? string.Empty).Trim().TrimEnd('/');
+                if (string.Equals(itemUrl, targetUrl, StringComparison.OrdinalIgnoreCase))
+                    return i;
+            }
+        }
+
+        return 0;
+    }
+
     private void SetPartLabel(ToggleButton button, int index)
     {
         var item = _metadata.MultiMediaList[index];
-        var label = item.Title.Contains(" - P", StringComparison.Ordinal) ? $"P{index + 1}" : _services.Loc.T("视频 %d", index + 1);
+        var label = IsBilibiliPartTitle(item.Title) ? $"P{index + 1}" : _services.Loc.T("视频 %d", index + 1);
         button.Content = string.IsNullOrWhiteSpace(item.DurationText) ? label : $"{label} {item.DurationText}";
     }
 
@@ -528,7 +587,7 @@ public sealed partial class FormatSelectorPanel : UserControl
     {
         var index = args.Index;
         var ep = _metadata.MultiMediaList[index];
-        var badge = ep.Title.Contains(" - P", StringComparison.Ordinal) ? $"P{index + 1}" : $"{index + 1}";
+        var badge = IsBilibiliPartTitle(ep.Title) ? $"P{index + 1}" : $"{index + 1}";
         var dur = string.IsNullOrWhiteSpace(ep.DurationText) ? string.Empty : $" ({ep.DurationText})";
         var cb = (CheckBox)args.Element;
         cb.Tag = index;

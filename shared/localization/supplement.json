@@ -103,7 +103,7 @@
   },
   "B站账号安全登录": {
     "zh-CN": "B站账号安全登录",
-    "zh-TW": "B站賬號安全登錄",
+    "zh-TW": "B站帳號安全登錄",
     "en": "Bilibili account sign-in",
     "ja": "Bilibili アカウントにログイン"
   },
@@ -559,7 +559,7 @@
   },
   "下载、批量下载和任务进度与客户端共用同一服务。关闭客户端后网页下载继续运行。": {
     "zh-CN": "下载、批量下载和任务进度与客户端共用同一服务。关闭客户端后网页下载继续运行。",
-    "zh-TW": "下載、批量下載和任務進度與客戶端共用同一服務。關閉客戶端后網頁下載繼續運行。",
+    "zh-TW": "下載、批量下載和任務進度與客戶端共用同一服務。關閉客戶端後網頁下載繼續運行。",
     "en": "Single and batch downloads share the client service and progress. Browser downloads continue after closing the client.",
     "ja": "単一・一括ダウンロードはクライアントとサービス・進捗を共有します。クライアントを閉じても Web のダウンロードは継続します。"
   },
@@ -631,7 +631,7 @@
   },
   "下载并合成完成的视频或提取的音频封面将自动存入系统相册专属的“OmniDownloader”相簿。": {
     "zh-CN": "下载并合成完成的视频或提取的音频封面将自动存入系统相册专属的“OmniDownloader”相簿。",
-    "zh-TW": "下載并合成完成的視頻或提取的音訊封面將自動存入系統相冊專屬的“OmniDownloader”相簿。",
+    "zh-TW": "下載並合成完成的視頻或提取的音訊封面將自動存入系統相冊專屬的“OmniDownloader”相簿。",
     "en": "Completed videos and extracted audio covers are saved to the OmniDownloader album in Photos.",
     "ja": "完成した動画と抽出音声のカバーを写真の OmniDownloader アルバムに保存します。"
   },
@@ -937,7 +937,7 @@
   },
   "保存会话并关闭": {
     "zh-CN": "保存会话并关闭",
-    "zh-TW": "保存會話并關閉",
+    "zh-TW": "保存會話並關閉",
     "en": "Save session and close",
     "ja": "セッションを保存して閉じる"
   },
@@ -991,7 +991,7 @@
   },
   "保存目录与并发任务数": {
     "zh-CN": "保存目录与并发任务数",
-    "zh-TW": "保存目錄與并發任務數",
+    "zh-TW": "保存目錄與並發任務數",
     "en": "Save folder and concurrent downloads",
     "ja": "保存先と同時ダウンロード数"
   },
@@ -1015,7 +1015,7 @@
   },
   "保存连接设置并重连": {
     "zh-CN": "保存连接设置并重连",
-    "zh-TW": "保存連接設置并重連",
+    "zh-TW": "保存連接設置並重連",
     "en": "Save connection and reconnect",
     "ja": "接続設定を保存して再接続"
   },
@@ -1111,7 +1111,7 @@
   },
   "关于 OmniDownloader": {
     "zh-CN": "关于 OmniDownloader",
-    "zh-TW": "關于 OmniDownloader",
+    "zh-TW": "關於 OmniDownloader",
     "en": "About OmniDownloader",
     "ja": "OmniDownloader について"
   },
@@ -1166,7 +1166,7 @@
   },
   "凭据已保存，实际画质取决于账号权益与内容": {
     "zh-CN": "凭据已保存，实际画质取决于账号权益与内容",
-    "zh-TW": "憑據已保存，實際畫質取決于賬號權益與內容",
+    "zh-TW": "憑據已保存，實際畫質取決於帳號權益與內容",
     "en": "Credentials saved; quality depends on account access and content",
     "ja": "認証情報を保存しました。画質はアカウント権限とコンテンツによって異なります"
   },
@@ -1587,7 +1587,7 @@
   },
   "后台运行共享下载服务，开机不自动打开网页或客户端": {
     "zh-CN": "后台运行共享下载服务，开机不自动打开网页或客户端",
-    "zh-TW": "后臺運行共享下載服務，開機不自動打開網頁或客戶端",
+    "zh-TW": "後臺運行共享下載服務，開機不自動打開網頁或客戶端",
     "en": "Run the shared service in the background without opening the browser or client on startup",
     "ja": "起動時にブラウザーやクライアントを開かず、共有サービスをバックグラウンドで実行"
   },
@@ -1617,7 +1617,7 @@
   },
   "哔哩哔哩账号登录 (Cookie / SESSDATA)": {
     "zh-CN": "哔哩哔哩账号登录 (Cookie / SESSDATA)",
-    "zh-TW": "嗶哩嗶哩賬號登錄 (Cookie / SESSDATA)",
+    "zh-TW": "嗶哩嗶哩帳號登錄 (Cookie / SESSDATA)",
     "en": "Bilibili sign-in (Cookie / SESSDATA)",
     "ja": "Bilibili ログイン（Cookie / SESSDATA）"
   },
@@ -1719,7 +1719,7 @@
   },
   "在首页解析视频后即可开始下载": {
     "zh-CN": "在首页解析视频后即可开始下载",
-    "zh-TW": "在首頁解析視頻后即可開始下載",
+    "zh-TW": "在首頁解析視頻後即可開始下載",
     "en": "Analyze a video on the home page to download",
     "ja": "ホームで動画を解析するとダウンロードできます"
   },
@@ -1731,7 +1731,7 @@
   },
   "基于 SwiftUI + AVFoundation 纯原生构建，原生支持 Bilibili DASH 硬件极速混流。": {
     "zh-CN": "基于 SwiftUI + AVFoundation 纯原生构建，原生支持 Bilibili DASH 硬件极速混流。",
-    "zh-TW": "基于 SwiftUI + AVFoundation 純原生構建，原生支持 Bilibili DASH 硬件極速混流。",
+    "zh-TW": "基於 SwiftUI + AVFoundation 純原生構建，原生支持 Bilibili DASH 硬件極速混流。",
     "en": "Built with SwiftUI and AVFoundation, with native Bilibili DASH merging.",
     "ja": "SwiftUI と AVFoundation を使用し、Bilibili DASH のネイティブ結合に対応します。"
   },
@@ -1887,7 +1887,7 @@
   },
   "媒体组件随应用版本更新；不会下载并执行外部程序。": {
     "zh-CN": "媒体组件随应用版本更新；不会下载并执行外部程序。",
-    "zh-TW": "媒體組件隨應用版本更新；不會下載并執行外部程序。",
+    "zh-TW": "媒體組件隨應用版本更新；不會下載並執行外部程序。",
     "en": "Media components update with the app; external programs are never downloaded or executed.",
     "ja": "メディア部品はアプリと一緒に更新され、外部プログラムはダウンロード・実行しません。"
   },
@@ -1971,7 +1971,7 @@
   },
   "将使用本地 FFmpeg 自动生成调色板并导出高质量动图 GIF 文件。": {
     "zh-CN": "将使用本地 FFmpeg 自动生成调色板并导出高质量动图 GIF 文件。",
-    "zh-TW": "將使用本地 FFmpeg 自動生成調色板并導出高質量動圖 GIF 文件。",
+    "zh-TW": "將使用本地 FFmpeg 自動生成調色板並導出高質量動圖 GIF 文件。",
     "en": "Local FFmpeg creates a palette and exports an actual GIF file.",
     "ja": "ローカル FFmpeg でパレットを生成して GIF ファイルを出力します。"
   },
@@ -2439,7 +2439,7 @@
   },
   "并发越高占用网络带宽越多（建议 2~5）": {
     "zh-CN": "并发越高占用网络带宽越多（建议 2~5）",
-    "zh-TW": "并發越高占用網絡帶寬越多（建議 2~5）",
+    "zh-TW": "並發越高占用網絡帶寬越多（建議 2~5）",
     "en": "More concurrent tasks use more bandwidth (2–5 recommended)",
     "ja": "同時実行数が多いほど帯域を使用します（推奨 2～5）"
   },
@@ -3371,7 +3371,7 @@
   },
   "检测到旧版后台服务": {
     "zh-CN": "检测到旧版后台服务",
-    "zh-TW": "檢測到舊版后臺服務",
+    "zh-TW": "檢測到舊版後臺服務",
     "en": "Older service detected",
     "ja": "古いサービスを検出"
   },
@@ -3573,7 +3573,7 @@
   },
   "正在无损合并音视频...": {
     "zh-CN": "正在无损合并音视频...",
-    "zh-TW": "正在無損合并音視頻...",
+    "zh-TW": "正在無損合併音視頻...",
     "en": "Merging video and audio losslessly...",
     "ja": "映像と音声を無劣化で結合中..."
   },
@@ -3930,7 +3930,7 @@
   },
   "添加后可在首页便捷调用备用中转服务提取直链。": {
     "zh-CN": "添加后可在首页便捷调用备用中转服务提取直链。",
-    "zh-TW": "添加后可在首頁便捷調用備用中轉服務提取直鏈。",
+    "zh-TW": "添加後可在首頁便捷調用備用中轉服務提取直鏈。",
     "en": "Added relays are available from the home page to extract direct links.",
     "ja": "追加した中継サイトはホームから利用して直接リンクを抽出できます。"
   },
@@ -4243,7 +4243,7 @@
   "确定删除合集「%s」的全部 %d 条任务记录？": {
     "zh-CN": "确定删除合集「%s」的全部 %d 条任务记录？",
     "zh-TW": "確定刪除合輯「%s」的全部 %d 筆任務紀錄？",
-    "en": "Delete all %d task records in collection \"%s\"?",
+    "en": "Delete all task records in collection \"%s\" (%d)?",
     "ja": "コレクション「%s」の全 %d 件のタスク履歴を削除しますか？"
   },
   "确定清空全部批次解析记录吗？（已加入下载队列的任务和本地文件不会被删除）": {
@@ -4302,7 +4302,7 @@
   },
   "禁用后新请求不使用会话，已保存会话继续保留。登录状态保存在本机钥匙串。": {
     "zh-CN": "禁用后新请求不使用会话，已保存会话继续保留。登录状态保存在本机钥匙串。",
-    "zh-TW": "禁用后新請求不使用會話，已保存會話繼續保留。登錄狀態保存在本機鑰匙串。",
+    "zh-TW": "禁用後新請求不使用會話，已保存會話繼續保留。登錄狀態保存在本機鑰匙串。",
     "en": "Disable sessions for new requests while keeping credentials in the local Keychain.",
     "ja": "新しいリクエストでセッションを使用しません。認証情報はローカルキーチェーンに保持します。"
   },
@@ -4422,7 +4422,7 @@
   },
   "粘贴多条链接或导入 TXT，按顺序解析后加入现有下载队列。单次最多 100 条。": {
     "zh-CN": "粘贴多条链接或导入 TXT，按顺序解析后加入现有下载队列。单次最多 100 条。",
-    "zh-TW": "粘貼多條鏈接或導入 TXT，按順序解析后加入現有下載隊列。單次最多 100 條。",
+    "zh-TW": "粘貼多條鏈接或導入 TXT，按順序解析後加入現有下載隊列。單次最多 100 條。",
     "en": "Paste links or import TXT. Up to 100 links are analyzed in order and added to the download queue.",
     "ja": "リンクを貼り付けるか TXT を読み込みます。最大 100 件を順番に解析してキューに追加します。"
   },
@@ -4440,7 +4440,7 @@
   },
   "粘贴视频链接并解析，即可开始下载。": {
     "zh-CN": "粘贴视频链接并解析，即可开始下载。",
-    "zh-TW": "粘貼視頻鏈接并解析，即可開始下載。",
+    "zh-TW": "粘貼視頻鏈接並解析，即可開始下載。",
     "en": "Paste and analyze a video link to download.",
     "ja": "動画リンクを貼り付けて解析するとダウンロードできます。"
   },
@@ -4927,7 +4927,7 @@
   },
   "账号与 Cookie 会话": {
     "zh-CN": "账号与 Cookie 会话",
-    "zh-TW": "賬號與 Cookie 會話",
+    "zh-TW": "帳號與 Cookie 會話",
     "en": "Accounts and cookie sessions",
     "ja": "アカウントと Cookie セッション"
   },
@@ -4963,7 +4963,7 @@
   },
   "输入目标网页地址并按回车前往...": {
     "zh-CN": "输入目标网页地址并按回车前往...",
-    "zh-TW": "輸入目標網頁地址并按回車前往...",
+    "zh-TW": "輸入目標網頁地址並按回車前往...",
     "en": "Enter a page URL and press Enter...",
     "ja": "ページの URL を入力して Enter を押してください..."
   },
@@ -5275,7 +5275,7 @@
   },
   "验证并重试": {
     "zh-CN": "验证并重试",
-    "zh-TW": "驗證并重試",
+    "zh-TW": "驗證並重試",
     "en": "Verify and retry",
     "ja": "認証して再試行"
   },
@@ -6460,5 +6460,1391 @@
     "zh-TW": "暫停剪貼簿自動下載",
     "en": "Pause Clipboard Auto-Download",
     "ja": "クリップボード自動ダウンロードを一時停止"
+  },
+  "回滚上一版本": {
+    "zh-CN": "回滚上一版本",
+    "zh-TW": "回滾上一版本",
+    "en": "Roll back to previous version",
+    "ja": "前のバージョンへロールバック"
+  },
+  "已从 v%s 回滚至 v%s": {
+    "zh-CN": "已从 v%s 回滚至 v%s",
+    "zh-TW": "已從 v%s 回滾至 v%s",
+    "en": "Rolled back from v%s to v%s",
+    "ja": "v%s から v%s にロールバックしました"
+  },
+  "已热重载共享核心规范与全部插件": {
+    "zh-CN": "已热重载共享核心规范与全部插件",
+    "zh-TW": "已熱重載共用核心規範與全部插件",
+    "en": "Reloaded shared core specs and all plugins",
+    "ja": "共有コア仕様と全プラグインをホットリロードしました"
+  },
+  "未找到可恢复的历史版本文件": {
+    "zh-CN": "未找到可恢复的历史版本文件",
+    "zh-TW": "未找到可恢復的歷史版本檔案",
+    "en": "No restorable previous version file found",
+    "ja": "復元可能な履歴バージョンファイルが見つかりません"
+  },
+  "管理跨端 JSON 声明式、JS 脚本、yt-dlp 与 Python 插件及可编辑核心规范": {
+    "zh-CN": "管理跨端 JSON 声明式、JS 脚本、yt-dlp 与 Python 插件及可编辑核心规范",
+    "zh-TW": "管理跨端 JSON 宣告式、JS 腳本、yt-dlp 與 Python 插件及可編輯核心規範",
+    "en": "Manage cross-platform JSON declarative, JS, yt-dlp & Python plugins and editable core specs",
+    "ja": "クロスプラットフォームの JSON 宣言型・JS・yt-dlp・Python プラグインと編集可能コア仕様を管理"
+  },
+  "组件与当前环境不兼容": {
+    "zh-CN": "组件与当前环境不兼容",
+    "zh-TW": "元件與目前環境不相容",
+    "en": "Component is incompatible with the current environment",
+    "ja": "コンポーネントは現在の環境と互換性がありません"
+  },
+  "组件架构 %s 与当前系统架构 %s 不兼容": {
+    "zh-CN": "组件架构 %s 与当前系统架构 %s 不兼容",
+    "zh-TW": "元件架構 %s 與目前系統架構 %s 不相容",
+    "en": "Component architecture %s is incompatible with system architecture %s",
+    "ja": "コンポーネントのアーキテクチャ %s はシステム %s と互換性がありません"
+  },
+  "组件要求应用版本 >= %s（当前 %s）": {
+    "zh-CN": "组件要求应用版本 >= %s（当前 %s）",
+    "zh-TW": "元件要求應用程式版本 >= %s（目前 %s）",
+    "en": "Component requires app version >= %s (current %s)",
+    "ja": "コンポーネントにはアプリバージョン %s 以上が必要です（現在 %s）"
+  },
+  "统一核心服务与插件": {
+    "zh-CN": "统一核心服务与插件",
+    "zh-TW": "統一核心服務與插件",
+    "en": "Unified Core Service & Plugins",
+    "ja": "統合コアサービスとプラグイン"
+  },
+  "该组件暂无可回滚的历史版本": {
+    "zh-CN": "该组件暂无可回滚的历史版本",
+    "zh-TW": "該元件暫無可回滾的歷史版本",
+    "en": "No previous version available to roll back",
+    "ja": "このコンポーネントにはロールバック可能な履歴バージョンがありません"
+  },
+  "新建/导入插件": {
+    "zh-CN": "新建/导入插件",
+    "zh-TW": "新建/匯入插件",
+    "en": "New / Import Plugin",
+    "ja": "プラグイン作成/読込"
+  },
+  "编辑核心规范": {
+    "zh-CN": "编辑核心规范",
+    "zh-TW": "編輯核心規範",
+    "en": "Edit Core Specs",
+    "ja": "コア仕様を編集"
+  },
+  "运行诊断": {
+    "zh-CN": "运行诊断",
+    "zh-TW": "執行診斷",
+    "en": "Run Diagnostics",
+    "ja": "診断を実行"
+  },
+  "热重载": {
+    "zh-CN": "热重载",
+    "zh-TW": "熱重載",
+    "en": "Hot Reload",
+    "ja": "ホットリロード"
+  },
+  "版本/权限": {
+    "zh-CN": "版本/权限",
+    "zh-TW": "版本/權限",
+    "en": "Versions / Perms",
+    "ja": "バージョン/権限"
+  },
+  "测试": {
+    "zh-CN": "测试",
+    "zh-TW": "測試",
+    "en": "Test",
+    "ja": "テスト"
+  },
+  "复制 JSON": {
+    "zh-CN": "复制 JSON",
+    "zh-TW": "複製 JSON",
+    "en": "Copy JSON",
+    "ja": "JSON をコピー"
+  },
+  "内置解析器路由开关（保留全部原生与 yt-dlp 解析能力）": {
+    "zh-CN": "内置解析器路由开关（保留全部原生与 yt-dlp 解析能力）",
+    "zh-TW": "內建解析器路由開關（保留全部原生與 yt-dlp 解析能力）",
+    "en": "Built-in resolver routing switches (preserves all native and yt-dlp capabilities)",
+    "ja": "内蔵リゾルバのルーティング切替（ネイティブおよび yt-dlp 機能をすべて維持）"
+  },
+  "正在检测统一核心服务与扩展能力…": {
+    "zh-CN": "正在检测统一核心服务与扩展能力…",
+    "zh-TW": "正在偵測統一核心服務與擴充能力…",
+    "en": "Checking unified core service and extensions…",
+    "ja": "統合コアサービスと拡張機能を確認中…"
+  },
+  "未检测到": {
+    "zh-CN": "未检测到",
+    "zh-TW": "未偵測到",
+    "en": "Not detected",
+    "ja": "未検出"
+  },
+  "API v1 兼容": {
+    "zh-CN": "API v1 兼容",
+    "zh-TW": "API v1 相容",
+    "en": "API v1 compat",
+    "ja": "API v1 互換"
+  },
+  "%s · Spec v%s · %d/%d 启用": {
+    "zh-CN": "%s · Spec v%s · %d/%d 启用",
+    "zh-TW": "%s · Spec v%s · %d/%d 啟用",
+    "en": "%s · Spec v%s · %d/%d enabled",
+    "ja": "%s · Spec v%s · %d/%d 有効"
+  },
+  "平台注册表 %d 站 · JS 运行时：%s · 支持 JSON / JS / yt-dlp / Python 热重载": {
+    "zh-CN": "平台注册表 %d 站 · JS 运行时：%s · 支持 JSON / JS / yt-dlp / Python 热重载",
+    "zh-TW": "平台註冊表 %d 站 · JS 執行時：%s · 支援 JSON / JS / yt-dlp / Python 熱重載",
+    "en": "Platform registry: %d sites · JS runtime: %s · Hot-reload JSON / JS / yt-dlp / Python",
+    "ja": "プラットフォーム登録 %d 件 · JS ランタイム: %s · JSON / JS / yt-dlp / Python ホットリロード対応"
+  },
+  "读取统一核心插件失败：%s": {
+    "zh-CN": "读取统一核心插件失败：%s",
+    "zh-TW": "讀取統一核心插件失敗：%s",
+    "en": "Failed to load unified core plugins: %s",
+    "ja": "統合コアプラグインの読み込みに失敗しました：%s"
+  },
+  "重载插件失败：%s": {
+    "zh-CN": "重载插件失败：%s",
+    "zh-TW": "重載插件失敗：%s",
+    "en": "Failed to reload plugins: %s",
+    "ja": "プラグインの再読み込みに失敗しました：%s"
+  },
+  "已启用 %s": {
+    "zh-CN": "已启用 %s",
+    "zh-TW": "已啟用 %s",
+    "en": "Enabled %s",
+    "ja": "%s を有効にしました"
+  },
+  "已停用 %s": {
+    "zh-CN": "已停用 %s",
+    "zh-TW": "已停用 %s",
+    "en": "Disabled %s",
+    "ja": "%s を無効にしました"
+  },
+  "更新插件状态失败：%s": {
+    "zh-CN": "更新插件状态失败：%s",
+    "zh-TW": "更新插件狀態失敗：%s",
+    "en": "Failed to update plugin state: %s",
+    "ja": "プラグイン状態の更新に失敗しました：%s"
+  },
+  "插件「%s」已通过事务校验并热生效 (v%s)": {
+    "zh-CN": "插件「%s」已通过事务校验并热生效 (v%s)",
+    "zh-TW": "插件「%s」已通過交易校驗並熱生效 (v%s)",
+    "en": "Plugin \"%s\" validated and hot-applied (v%s)",
+    "ja": "プラグイン「%s」を検証して即時反映しました (v%s)"
+  },
+  "插件「%s」已通过完整性校验并导入 (v%s)": {
+    "zh-CN": "插件「%s」已通过完整性校验并导入 (v%s)",
+    "zh-TW": "插件「%s」已通過完整性校驗並匯入 (v%s)",
+    "en": "Plugin \"%s\" verified and imported (v%s)",
+    "ja": "プラグイン「%s」を検証してインポートしました (v%s)"
+  },
+  "插件「%s」已安全导入（未验证代码插件默认禁用，请审核后手动启用）": {
+    "zh-CN": "插件「%s」已安全导入（未验证代码插件默认禁用，请审核后手动启用）",
+    "zh-TW": "插件「%s」已安全匯入（未驗證程式碼插件預設停用，請審核後手動啟用）",
+    "en": "Plugin \"%s\" imported safely (unverified code plugin disabled by default; review before enabling)",
+    "ja": "プラグイン「%s」を安全にインポートしました（未検証コードプラグインは既定で無効です）"
+  },
+  "插件 %s 已从 v%s 回滚至 v%s": {
+    "zh-CN": "插件 %s 已从 v%s 回滚至 v%s",
+    "zh-TW": "插件 %s 已從 v%s 回滾至 v%s",
+    "en": "Rolled back plugin %s from v%s to v%s",
+    "ja": "プラグイン %s を v%s から v%s にロールバックしました"
+  },
+  "（已中止 %d 个在途操作）": {
+    "zh-CN": "（已中止 %d 个在途操作）",
+    "zh-TW": "（已中止 %d 個進行中操作）",
+    "en": " (%d in-flight operations cancelled)",
+    "ja": "（進行中の操作 %d 件を中止しました）"
+  },
+  "已更新 %s 信任等级为 %s%s": {
+    "zh-CN": "已更新 %s 信任等级为 %s%s",
+    "zh-TW": "已更新 %s 信任等級為 %s%s",
+    "en": "Updated trust level of %s to %s%s",
+    "ja": "%s の信頼レベルを %s に更新しました%s"
+  },
+  "已清理/重置插件 %s": {
+    "zh-CN": "已清理/重置插件 %s",
+    "zh-TW": "已清理/重設插件 %s",
+    "en": "Removed or reset plugin %s",
+    "ja": "プラグイン %s を削除・リセットしました"
+  },
+  "操作失败：%s": {
+    "zh-CN": "操作失败：%s",
+    "zh-TW": "操作失敗：%s",
+    "en": "Operation failed: %s",
+    "ja": "操作に失敗しました：%s"
+  },
+  "核心规范 %s.json 已保存并热重载": {
+    "zh-CN": "核心规范 %s.json 已保存并热重载",
+    "zh-TW": "核心規範 %s.json 已儲存並熱重載",
+    "en": "Core spec %s.json saved and hot-reloaded",
+    "ja": "コア仕様 %s.json を保存し再読み込みしました"
+  },
+  "核心规范 %s.json 已恢复默认": {
+    "zh-CN": "核心规范 %s.json 已恢复默认",
+    "zh-TW": "核心規範 %s.json 已恢復預設",
+    "en": "Restored default core spec %s.json",
+    "ja": "コア仕様 %s.json を既定値に戻しました"
+  },
+  "新建 / 导入跨端插件 (.omniplugin.json)": {
+    "zh-CN": "新建 / 导入跨端插件 (.omniplugin.json)",
+    "zh-TW": "新建 / 匯入跨端插件 (.omniplugin.json)",
+    "en": "New / Import Cross-Platform Plugin (.omniplugin.json)",
+    "ja": "クロスプラットフォームプラグインの作成・インポート (.omniplugin.json)"
+  },
+  "编辑插件 · %s": {
+    "zh-CN": "编辑插件 · %s",
+    "zh-TW": "編輯插件 · %s",
+    "en": "Edit Plugin · %s",
+    "ja": "プラグイン編集 · %s"
+  },
+  "读取插件源码失败：%s": {
+    "zh-CN": "读取插件源码失败：%s",
+    "zh-TW": "讀取插件原始碼失敗：%s",
+    "en": "Failed to read plugin source: %s",
+    "ja": "プラグインソースの読み込みに失敗しました：%s"
+  },
+  "已复制 %s 的可移植 .omniplugin.json，可直接粘贴至 Android / iOS 导入": {
+    "zh-CN": "已复制 %s 的可移植 .omniplugin.json，可直接粘贴至 Android / iOS 导入",
+    "zh-TW": "已複製 %s 的可攜式 .omniplugin.json，可直接貼上至 Android / iOS 匯入",
+    "en": "Copied portable .omniplugin.json for %s (paste into Android / iOS to import)",
+    "ja": "%s の移植可能な .omniplugin.json をコピーしました（Android / iOS へ貼り付けてインポート可能）"
+  },
+  "导出失败：%s": {
+    "zh-CN": "导出失败：%s",
+    "zh-TW": "匯出失敗：%s",
+    "en": "Export failed: %s",
+    "ja": "エクスポートに失敗しました：%s"
+  },
+  "正在按需采样扩展中心与运行时诊断快照…": {
+    "zh-CN": "正在按需采样扩展中心与运行时诊断快照…",
+    "zh-TW": "正在按需取樣擴充中心與執行時診斷快照…",
+    "en": "Sampling extension hub and runtime diagnostics snapshot…",
+    "ja": "拡張機能とランタイムの診断スナップショットを取得中…"
+  },
+  "诊断采集失败：%s": {
+    "zh-CN": "诊断采集失败：%s",
+    "zh-TW": "診斷擷取失敗：%s",
+    "en": "Failed to collect diagnostics: %s",
+    "ja": "診断の取得に失敗しました：%s"
+  },
+  "OmniCore V2 运行诊断（按需采样，关闭即停）": {
+    "zh-CN": "OmniCore V2 运行诊断（按需采样，关闭即停）",
+    "zh-TW": "OmniCore V2 執行診斷（按需取樣，關閉即停）",
+    "en": "OmniCore V2 Runtime Diagnostics (on-demand)",
+    "ja": "OmniCore V2 実行診断（オンデマンド取得）"
+  },
+  "刷新快照": {
+    "zh-CN": "刷新快照",
+    "zh-TW": "重新整理快照",
+    "en": "Refresh Snapshot",
+    "ja": "スナップショット更新"
+  },
+  "选择要回滚的历史版本": {
+    "zh-CN": "选择要回滚的历史版本",
+    "zh-TW": "選擇要回滾的歷史版本",
+    "en": "Select a previous version to roll back",
+    "ja": "ロールバックする履歴バージョンを選択"
+  },
+  "最小默认权限": {
+    "zh-CN": "最小默认权限",
+    "zh-TW": "最小預設權限",
+    "en": "Minimal default permissions",
+    "ja": "最小限の既定権限"
+  },
+  "未限制": {
+    "zh-CN": "未限制",
+    "zh-TW": "未限制",
+    "en": "Unrestricted",
+    "ja": "制限なし"
+  },
+  "信任等级：%s (%s)\n声明权限：%s\n许可域名：%s": {
+    "zh-CN": "信任等级：%s (%s)\n声明权限：%s\n许可域名：%s",
+    "zh-TW": "信任等級：%s (%s)\n宣告權限：%s\n許可網域：%s",
+    "en": "Trust level: %s (%s)\nDeclared permissions: %s\nAllowed domains: %s",
+    "ja": "信頼レベル：%s (%s)\n宣言権限：%s\n許可ドメイン：%s"
+  },
+  "当前活动版本 v%s（尚无更早可回滚历史快照）": {
+    "zh-CN": "当前活动版本 v%s（尚无更早可回滚历史快照）",
+    "zh-TW": "目前使用版本 v%s（尚無更早可回滾歷史快照）",
+    "en": "Active version v%s (no earlier rollback snapshots)",
+    "ja": "現在のバージョン v%s（ロールバック可能な履歴スナップショットはありません）"
+  },
+  "读取版本历史失败：%s": {
+    "zh-CN": "读取版本历史失败：%s",
+    "zh-TW": "讀取版本歷史失敗：%s",
+    "en": "Failed to read version history: %s",
+    "ja": "バージョン履歴の読み込みに失敗しました：%s"
+  },
+  "解除封禁（恢复未验证本地）": {
+    "zh-CN": "解除封禁（恢复未验证本地）",
+    "zh-TW": "解除封鎖（恢復未驗證本機）",
+    "en": "Unblock (restore local unverified)",
+    "ja": "ブロック解除（未検証ローカルへ戻す）"
+  },
+  "安全封禁并撤销运行中操作": {
+    "zh-CN": "安全封禁并撤销运行中操作",
+    "zh-TW": "安全封鎖並撤銷執行中操作",
+    "en": "Block and revoke active operations",
+    "ja": "安全にブロックして実行中の操作を中止"
+  },
+  "已切换信任等级至 %s": {
+    "zh-CN": "已切换信任等级至 %s",
+    "zh-TW": "已切換信任等級至 %s",
+    "en": "Trust level switched to %s",
+    "ja": "信頼レベルを %s に切り替えました"
+  },
+  "更新信任等级失败：%s": {
+    "zh-CN": "更新信任等级失败：%s",
+    "zh-TW": "更新信任等級失敗：%s",
+    "en": "Failed to update trust level: %s",
+    "ja": "信頼レベルの更新に失敗しました：%s"
+  },
+  "版本回滚与权限治理 · %s": {
+    "zh-CN": "版本回滚与权限治理 · %s",
+    "zh-TW": "版本回滾與權限治理 · %s",
+    "en": "Version Rollback & Trust · %s",
+    "ja": "バージョンロールバックと権限 · %s"
+  },
+  "回滚至所选版本": {
+    "zh-CN": "回滚至所选版本",
+    "zh-TW": "回滾至所選版本",
+    "en": "Roll Back to Selected",
+    "ja": "選択バージョンへ戻す"
+  },
+  "回滚失败：%s": {
+    "zh-CN": "回滚失败：%s",
+    "zh-TW": "回滾失敗：%s",
+    "en": "Rollback failed: %s",
+    "ja": "ロールバックに失敗しました：%s"
+  },
+  "输入测试链接（例如 https://example.com/demo.mp4）": {
+    "zh-CN": "输入测试链接（例如 https://example.com/demo.mp4）",
+    "zh-TW": "輸入測試連結（例如 https://example.com/demo.mp4）",
+    "en": "Enter test URL (e.g. https://example.com/demo.mp4)",
+    "ja": "テスト URL を入力（例：https://example.com/demo.mp4）"
+  },
+  "点击「执行测试」查看插件解析结果或诊断信息": {
+    "zh-CN": "点击「执行测试」查看插件解析结果或诊断信息",
+    "zh-TW": "點擊「執行測試」檢視插件解析結果或診斷資訊",
+    "en": "Click \"Run Test\" to inspect plugin output or diagnostics",
+    "ja": "「テスト実行」をクリックして解析結果や診断情報を確認"
+  },
+  "受控干跑测试插件 · %s": {
+    "zh-CN": "受控干跑测试插件 · %s",
+    "zh-TW": "受控乾跑測試插件 · %s",
+    "en": "Dry-Run Test Plugin · %s",
+    "ja": "プラグインのサンドボックステスト · %s"
+  },
+  "执行测试": {
+    "zh-CN": "执行测试",
+    "zh-TW": "執行測試",
+    "en": "Run Test",
+    "ja": "テスト実行"
+  },
+  "测试异常：%s": {
+    "zh-CN": "测试异常：%s",
+    "zh-TW": "測試異常：%s",
+    "en": "Test error: %s",
+    "ja": "テストエラー：%s"
+  },
+  "已加载 %s.json（支持直接编辑后热重载，校验不通过会自动拦截）": {
+    "zh-CN": "已加载 %s.json（支持直接编辑后热重载，校验不通过会自动拦截）",
+    "zh-TW": "已載入 %s.json（支援直接編輯後熱重載，校驗不通過會自動攔截）",
+    "en": "Loaded %s.json (edits hot-reload after schema validation)",
+    "ja": "%s.json を読み込みました（編集後に検証・ホットリロードされます）"
+  },
+  "加载失败：%s": {
+    "zh-CN": "加载失败：%s",
+    "zh-TW": "載入失敗：%s",
+    "en": "Load failed: %s",
+    "ja": "読み込みに失敗しました：%s"
+  },
+  "恢复默认": {
+    "zh-CN": "恢复默认",
+    "zh-TW": "恢復預設",
+    "en": "Restore Default",
+    "ja": "既定に戻す"
+  },
+  "编辑三端共享核心规范 (JSON)": {
+    "zh-CN": "编辑三端共享核心规范 (JSON)",
+    "zh-TW": "編輯三端共用核心規範 (JSON)",
+    "en": "Edit Cross-Platform Core Specs (JSON)",
+    "ja": "共有コア仕様を編集 (JSON)"
+  },
+  "校验并保存": {
+    "zh-CN": "校验并保存",
+    "zh-TW": "校驗並儲存",
+    "en": "Validate & Save",
+    "ja": "検証して保存"
+  },
+  "校验并导入": {
+    "zh-CN": "校验并导入",
+    "zh-TW": "校驗並匯入",
+    "en": "Validate & Import",
+    "ja": "検証してインポート"
+  },
+  "保存失败：%s": {
+    "zh-CN": "保存失败：%s",
+    "zh-TW": "儲存失敗：%s",
+    "en": "Save failed: %s",
+    "ja": "保存に失敗しました：%s"
+  },
+  "校验或保存失败：%s": {
+    "zh-CN": "校验或保存失败：%s",
+    "zh-TW": "校驗或儲存失敗：%s",
+    "en": "Validation or save failed: %s",
+    "ja": "検証または保存に失敗しました：%s"
+  },
+  "FFmpeg 转换 GIF 动图失败": {
+    "zh-CN": "FFmpeg 转换 GIF 动图失败",
+    "zh-TW": "FFmpeg 轉換 GIF 動圖失敗",
+    "en": "FFmpeg failed to convert video to GIF",
+    "ja": "FFmpeg による GIF 変換に失敗しました"
+  },
+  "GIF 文件头校验失败": {
+    "zh-CN": "GIF 文件头校验失败",
+    "zh-TW": "GIF 檔案標頭校驗失敗",
+    "en": "GIF file header validation failed",
+    "ja": "GIF ファイルヘッダの検証に失敗しました"
+  },
+  "Python 插件隔离 Worker 输出超过 8MB 上限，已强制终止": {
+    "zh-CN": "Python 插件隔离 Worker 输出超过 8MB 上限，已强制终止",
+    "zh-TW": "Python 插件隔離 Worker 輸出超過 8MB 上限，已強制終止",
+    "en": "Python plugin worker output exceeded the 8MB limit and was terminated",
+    "ja": "Python プラグインワーカーの出力が 8MB 上限を超えたため強制終了しました"
+  },
+  "testPlugin 操作必须提供 pluginId": {
+    "zh-CN": "testPlugin 操作必须提供 pluginId",
+    "zh-TW": "testPlugin 操作必須提供 pluginId",
+    "en": "pluginId is required for testPlugin",
+    "ja": "testPlugin 操作には pluginId が必要です"
+  },
+  "下载到的媒体文件为空": {
+    "zh-CN": "下载到的媒体文件为空",
+    "zh-TW": "下載到的媒體檔案為空",
+    "en": "Downloaded media file is empty",
+    "ja": "ダウンロードされたメディアファイルが空です"
+  },
+  "不支持的动图导出格式": {
+    "zh-CN": "不支持的动图导出格式",
+    "zh-TW": "不支援的動圖匯出格式",
+    "en": "Unsupported animated image export format",
+    "ja": "未対応のアニメーション出力形式です"
+  },
+  "不支持的请求保护平台": {
+    "zh-CN": "不支持的请求保护平台",
+    "zh-TW": "不支援的請求保護平台",
+    "en": "Unsupported request-guard platform",
+    "ja": "未対応のリクエスト保護プラットフォームです"
+  },
+  "仅支持有效的 HTTP/HTTPS 公网地址": {
+    "zh-CN": "仅支持有效的 HTTP/HTTPS 公网地址",
+    "zh-TW": "僅支援有效的 HTTP/HTTPS 公網位址",
+    "en": "Only valid public HTTP/HTTPS URLs are supported",
+    "ja": "有効な公開 HTTP/HTTPS URL のみ対応しています"
+  },
+  "会话已变化，请重新打开登录窗口": {
+    "zh-CN": "会话已变化，请重新打开登录窗口",
+    "zh-TW": "工作階段已變化，請重新開啟登入視窗",
+    "en": "Session changed; please reopen the sign-in window",
+    "ja": "セッションが変更されました。ログインウィンドウを開き直してください"
+  },
+  "会话正在由另一窗口使用": {
+    "zh-CN": "会话正在由另一窗口使用",
+    "zh-TW": "工作階段正由另一視窗使用",
+    "en": "Session is currently in use by another window",
+    "ja": "セッションは別のウィンドウで使用中です"
+  },
+  "凭据存储需要Windows用户数据保护": {
+    "zh-CN": "凭据存储需要Windows用户数据保护",
+    "zh-TW": "憑證儲存需要 Windows 使用者資料保護",
+    "en": "Credential storage requires Windows DPAPI protection",
+    "ja": "認証情報の保存には Windows ユーザーデータ保護が必要です"
+  },
+  "刷新后的媒体来源不可用": {
+    "zh-CN": "刷新后的媒体来源不可用",
+    "zh-TW": "重新整理後的媒體來源不可用",
+    "en": "Refreshed media source is unavailable",
+    "ja": "更新後のメディアソースを利用できません"
+  },
+  "启动项路径不在许可目录内": {
+    "zh-CN": "启动项路径不在许可目录内",
+    "zh-TW": "啟動項路徑不在許可目錄內",
+    "en": "Startup target path is outside allowed directories",
+    "ja": "スタートアップパスが許可ディレクトリ外です"
+  },
+  "图片成品为空": {
+    "zh-CN": "图片成品为空",
+    "zh-TW": "圖片成品為空",
+    "en": "Output image file is empty",
+    "ja": "出力画像ファイルが空です"
+  },
+  "地址不允许携带内嵌账号密码": {
+    "zh-CN": "地址不允许携带内嵌账号密码",
+    "zh-TW": "位址不允許攜帶內嵌帳號密碼",
+    "en": "URLs with embedded credentials are not allowed",
+    "ja": "認証情報が埋め込まれた URL は許可されていません"
+  },
+  "媒体来源已过期，正在通过插件刷新": {
+    "zh-CN": "媒体来源已过期，正在通过插件刷新",
+    "zh-TW": "媒體來源已過期，正在透過插件重新整理",
+    "en": "Media source expired; refreshing via plugin",
+    "ja": "メディアソースが期限切れのためプラグインで更新中"
+  },
+  "媒体直链失效，正在重新解析": {
+    "zh-CN": "媒体直链失效，正在重新解析",
+    "zh-TW": "媒體直接連結失效，正在重新解析",
+    "en": "Direct media link expired; re-analyzing",
+    "ja": "直接リンクが無効のため再解析中"
+  },
+  "媒体直链重定向次数超过上限": {
+    "zh-CN": "媒体直链重定向次数超过上限",
+    "zh-TW": "媒體直接連結重新導向次數超過上限",
+    "en": "Direct media link exceeded redirect limit",
+    "ja": "直接リンクのリダイレクト回数が上限を超えました"
+  },
+  "开机启动状态未能保存": {
+    "zh-CN": "开机启动状态未能保存",
+    "zh-TW": "開機啟動狀態未能儲存",
+    "en": "Failed to save launch-at-startup state",
+    "ja": "スタートアップ設定を保存できませんでした"
+  },
+  "提取音频需要 FFmpeg 组件": {
+    "zh-CN": "提取音频需要 FFmpeg 组件",
+    "zh-TW": "擷取音訊需要 FFmpeg 元件",
+    "en": "Audio extraction requires FFmpeg",
+    "ja": "音声抽出には FFmpeg コンポーネントが必要です"
+  },
+  "插件下载成品为空": {
+    "zh-CN": "插件下载成品为空",
+    "zh-TW": "插件下載成品為空",
+    "en": "Plugin download produced an empty file",
+    "ja": "プラグインのダウンロード結果が空です"
+  },
+  "插件媒体来源已失效且未能重新解析": {
+    "zh-CN": "插件媒体来源已失效且未能重新解析",
+    "zh-TW": "插件媒體來源已失效且未能重新解析",
+    "en": "Plugin media source expired and re-analysis failed",
+    "ja": "プラグインのメディアソースが失効し再解析に失敗しました"
+  },
+  "插件未返回任何可用格式": {
+    "zh-CN": "插件未返回任何可用格式",
+    "zh-TW": "插件未傳回任何可用格式",
+    "en": "Plugin returned no usable formats",
+    "ja": "プラグインから利用可能な形式が返されませんでした"
+  },
+  "插件隔离 Worker 池已关闭": {
+    "zh-CN": "插件隔离 Worker 池已关闭",
+    "zh-TW": "插件隔離 Worker 池已關閉",
+    "en": "Isolated plugin worker pool is shut down",
+    "ja": "プラグインワーカープールは停止しています"
+  },
+  "无法解析目标域名": {
+    "zh-CN": "无法解析目标域名",
+    "zh-TW": "無法解析目標網域",
+    "en": "Unable to resolve target domain",
+    "ja": "対象ドメインを解決できません"
+  },
+  "未取得 YouTube 媒体信息": {
+    "zh-CN": "未取得 YouTube 媒体信息",
+    "zh-TW": "未取得 YouTube 媒體資訊",
+    "en": "Could not retrieve YouTube media info",
+    "ja": "YouTube のメディア情報を取得できませんでした"
+  },
+  "正在下载插件媒体": {
+    "zh-CN": "正在下载插件媒体",
+    "zh-TW": "正在下載插件媒體",
+    "en": "Downloading plugin media",
+    "ja": "プラグインメディアをダウンロード中"
+  },
+  "正在导出成品": {
+    "zh-CN": "正在导出成品",
+    "zh-TW": "正在匯出成品",
+    "en": "Exporting output file",
+    "ja": "出力ファイルを書き出し中"
+  },
+  "正在封装与校验媒体": {
+    "zh-CN": "正在封装与校验媒体",
+    "zh-TW": "正在封裝與校驗媒體",
+    "en": "Muxing and verifying media",
+    "ja": "メディアの格納と検証中"
+  },
+  "正在封装容器...": {
+    "zh-CN": "正在封装容器...",
+    "zh-TW": "正在封裝容器...",
+    "en": "Muxing container...",
+    "ja": "コンテナに格納中..."
+  },
+  "浏览器状态正在清理": {
+    "zh-CN": "浏览器状态正在清理",
+    "zh-TW": "瀏覽器狀態正在清理",
+    "en": "Cleaning up browser session state",
+    "ja": "ブラウザの状態をクリーンアップ中"
+  },
+  "目标域名解析到内网或保留地址": {
+    "zh-CN": "目标域名解析到内网或保留地址",
+    "zh-TW": "目標網域解析到內網或保留位址",
+    "en": "Target domain resolves to a private or reserved address",
+    "ja": "対象ドメインがプライベートまたは予約済みアドレスに解決されました"
+  },
+  "禁止访问内网或保留地址": {
+    "zh-CN": "禁止访问内网或保留地址",
+    "zh-TW": "禁止存取內網或保留位址",
+    "en": "Access to private or reserved addresses is blocked",
+    "ja": "プライベートまたは予約済みアドレスへのアクセスは禁止されています"
+  },
+  "禁止访问本地回环地址": {
+    "zh-CN": "禁止访问本地回环地址",
+    "zh-TW": "禁止存取本機迴環位址",
+    "en": "Access to localhost/loopback addresses is blocked",
+    "ja": "ループバックアドレスへのアクセスは禁止されています"
+  },
+  "窗口位置参数无效": {
+    "zh-CN": "窗口位置参数无效",
+    "zh-TW": "視窗位置參數無效",
+    "en": "Invalid window position parameters",
+    "ja": "ウィンドウ位置パラメータが無効です"
+  },
+  "缺少图片完整性校验组件": {
+    "zh-CN": "缺少图片完整性校验组件",
+    "zh-TW": "缺少圖片完整性校驗元件",
+    "en": "Missing image integrity verification component",
+    "ja": "画像整合性検証コンポーネントが不足しています"
+  },
+  "缺少目标 url": {
+    "zh-CN": "缺少目标 url",
+    "zh-TW": "缺少目標 url",
+    "en": "Target URL is required",
+    "ja": "対象 URL が指定されていません"
+  },
+  "视频转 GIF 需要 FFmpeg 组件": {
+    "zh-CN": "视频转 GIF 需要 FFmpeg 组件",
+    "zh-TW": "影片轉 GIF 需要 FFmpeg 元件",
+    "en": "Video-to-GIF conversion requires FFmpeg",
+    "ja": "動画の GIF 変換には FFmpeg が必要です"
+  },
+  "解压后的 yt_dlp_ejs 目录结构不完整": {
+    "zh-CN": "解压后的 yt_dlp_ejs 目录结构不完整",
+    "zh-TW": "解壓後的 yt_dlp_ejs 目錄結構不完整",
+    "en": "Extracted yt_dlp_ejs directory structure is incomplete",
+    "ja": "展開された yt_dlp_ejs のディレクトリ構造が不完全です"
+  },
+  "解析任务不存在": {
+    "zh-CN": "解析任务不存在",
+    "zh-TW": "解析任務不存在",
+    "en": "Analysis job not found",
+    "ja": "解析ジョブが見つかりません"
+  },
+  "音频提取或转码失败": {
+    "zh-CN": "音频提取或转码失败",
+    "zh-TW": "音訊擷取或轉碼失敗",
+    "en": "Audio extraction or transcoding failed",
+    "ja": "音声の抽出または変換に失敗しました"
+  },
+  "移除视频音轨失败": {
+    "zh-CN": "移除视频音轨失败",
+    "zh-TW": "移除影片音軌失敗",
+    "en": "Failed to strip audio track",
+    "ja": "音声トラックの除去に失敗しました"
+  },
+  "视频转 GIF 失败": {
+    "zh-CN": "视频转 GIF 失败",
+    "zh-TW": "影片轉 GIF 失敗",
+    "en": "Failed to convert video to GIF",
+    "ja": "動画の GIF 変換に失敗しました"
+  },
+  "无法探测输出媒体流信息": {
+    "zh-CN": "无法探测输出媒体流信息",
+    "zh-TW": "無法探測輸出媒體串流資訊",
+    "en": "Unable to probe output media streams",
+    "ja": "出力メディアのストリーム情報を取得できません"
+  },
+  "FFmpeg 将 GIF 转换为 MP4 失败": {
+    "zh-CN": "FFmpeg 将 GIF 转换为 MP4 失败",
+    "zh-TW": "FFmpeg 將 GIF 轉換為 MP4 失敗",
+    "en": "FFmpeg failed to convert GIF to MP4",
+    "ja": "FFmpeg による GIF から MP4 への変換に失敗しました"
+  },
+  "保存目录路径不能为空": {
+    "zh-CN": "保存目录路径不能为空",
+    "zh-TW": "儲存目錄路徑不能為空",
+    "en": "Download directory path cannot be empty",
+    "ja": "保存先フォルダのパスは空にできません"
+  },
+  "保存目录路径无效": {
+    "zh-CN": "保存目录路径无效",
+    "zh-TW": "儲存目錄路徑無效",
+    "en": "Invalid download directory path",
+    "ja": "保存先フォルダのパスが無効です"
+  },
+  "保存目录必须为绝对路径": {
+    "zh-CN": "保存目录必须为绝对路径",
+    "zh-TW": "儲存目錄必須為絕對路徑",
+    "en": "Download directory must be an absolute path",
+    "ja": "保存先フォルダは絶対パスで指定してください"
+  },
+  "指定保存路径不是有效目录": {
+    "zh-CN": "指定保存路径不是有效目录",
+    "zh-TW": "指定儲存路徑不是有效目錄",
+    "en": "Specified path is not a valid directory",
+    "ja": "指定されたパスは有効なフォルダではありません"
+  },
+  "核心服务与插件": {
+    "zh-CN": "核心服务与插件",
+    "zh-TW": "核心服務與插件",
+    "en": "Core Service & Plugins",
+    "ja": "コアサービスとプラグイン"
+  },
+  "管理跨端 JSON/JS 插件与可编辑核心规范": {
+    "zh-CN": "管理跨端 JSON/JS 插件与可编辑核心规范",
+    "zh-TW": "管理跨端 JSON/JS 插件與可編輯核心規範",
+    "en": "Manage cross-platform JSON/JS plugins and editable core specs",
+    "ja": "クロスプラットフォームの JSON/JS プラグインとコア仕様を管理"
+  },
+  "统一核心状态": {
+    "zh-CN": "统一核心状态",
+    "zh-TW": "統一核心狀態",
+    "en": "Unified Core Status",
+    "ja": "統合コアステータス"
+  },
+  "JavaScriptCore 就绪": {
+    "zh-CN": "JavaScriptCore 就绪",
+    "zh-TW": "JavaScriptCore 就緒",
+    "en": "JavaScriptCore Ready",
+    "ja": "JavaScriptCore 準備完了"
+  },
+  "共享平台表 %d 站 · 已启用 %d/%d 插件 · 兼容 JSON 声明式 / JS / 网页抓包": {
+    "zh-CN": "共享平台表 %d 站 · 已启用 %d/%d 插件 · 兼容 JSON 声明式 / JS / 网页抓包",
+    "zh-TW": "共用平台表 %d 站 · 已啟用 %d/%d 插件 · 相容 JSON 宣告式 / JS / 網頁擷取",
+    "en": "Shared registry: %d sites · %d/%d plugins enabled · JSON / JS / Web capture",
+    "ja": "共有サイト表 %d 件 · %d/%d プラグイン有効 · JSON / JS / ウェブキャプチャ対応"
+  },
+  "新建 / 粘贴插件 (.omniplugin.json)": {
+    "zh-CN": "新建 / 粘贴插件 (.omniplugin.json)",
+    "zh-TW": "新建 / 貼上插件 (.omniplugin.json)",
+    "en": "New / Paste Plugin (.omniplugin.json)",
+    "ja": "新規作成 / 貼り付け (.omniplugin.json)"
+  },
+  "新建/粘贴插件": {
+    "zh-CN": "新建/粘贴插件",
+    "zh-TW": "新建/貼上插件",
+    "en": "New / Paste Plugin",
+    "ja": "プラグイン作成/貼付"
+  },
+  "已安装插件": {
+    "zh-CN": "已安装插件",
+    "zh-TW": "已安裝插件",
+    "en": "Installed Plugins",
+    "ja": "インストール済みプラグイン"
+  },
+  "内置可信": {
+    "zh-CN": "内置可信",
+    "zh-TW": "內建可信",
+    "en": "Built-in Trusted",
+    "ja": "内蔵・信頼済み"
+  },
+  "官方验证": {
+    "zh-CN": "官方验证",
+    "zh-TW": "官方驗證",
+    "en": "Official Verified",
+    "ja": "公式検証済み"
+  },
+  "三方验证": {
+    "zh-CN": "三方验证",
+    "zh-TW": "三方驗證",
+    "en": "Third-party Verified",
+    "ja": "サードパーティ検証済み"
+  },
+  "已封禁": {
+    "zh-CN": "已封禁",
+    "zh-TW": "已封鎖",
+    "en": "Blocked",
+    "ja": "ブロック済み"
+  },
+  "本地未验证": {
+    "zh-CN": "本地未验证",
+    "zh-TW": "本機未驗證",
+    "en": "Local Unverified",
+    "ja": "ローカル未検証"
+  },
+  "%s · %s · v%s · 优先级 %d": {
+    "zh-CN": "%s · %s · v%s · 优先级 %d",
+    "zh-TW": "%s · %s · v%s · 優先級 %d",
+    "en": "%s · %s · v%s · Priority %d",
+    "ja": "%s · %s · v%s · 優先度 %d"
+  },
+  "无特权": {
+    "zh-CN": "无特权",
+    "zh-TW": "無特權",
+    "en": "None",
+    "ja": "なし"
+  },
+  "权限：%s": {
+    "zh-CN": "权限：%s",
+    "zh-TW": "權限：%s",
+    "en": "Permissions: %s",
+    "ja": "権限：%s"
+  },
+  "回滚": {
+    "zh-CN": "回滚",
+    "zh-TW": "回滾",
+    "en": "Rollback",
+    "ja": "ロールバック"
+  },
+  "已回滚 %s 至 v%s": {
+    "zh-CN": "已回滚 %s 至 v%s",
+    "zh-TW": "已回滾 %s 至 v%s",
+    "en": "Rolled back %s to v%s",
+    "ja": "%s を v%s にロールバックしました"
+  },
+  "已复制可移植 JSON（可导入 Windows / Android）": {
+    "zh-CN": "已复制可移植 JSON（可导入 Windows / Android）",
+    "zh-TW": "已複製可攜式 JSON（可匯入 Windows / Android）",
+    "en": "Copied portable JSON (importable on Windows / Android)",
+    "ja": "移植可能な JSON をコピーしました（Windows / Android へインポート可能）"
+  },
+  "解封": {
+    "zh-CN": "解封",
+    "zh-TW": "解封",
+    "en": "Unblock",
+    "ja": "解除"
+  },
+  "封禁": {
+    "zh-CN": "封禁",
+    "zh-TW": "封鎖",
+    "en": "Block",
+    "ja": "ブロック"
+  },
+  "已解封 %s": {
+    "zh-CN": "已解封 %s",
+    "zh-TW": "已解封 %s",
+    "en": "Unblocked %s",
+    "ja": "%s のブロックを解除しました"
+  },
+  "已封禁并停用 %s": {
+    "zh-CN": "已封禁并停用 %s",
+    "zh-TW": "已封鎖並停用 %s",
+    "en": "Blocked and disabled %s",
+    "ja": "%s をブロックして無効化しました"
+  },
+  "已重置内置插件": {
+    "zh-CN": "已重置内置插件",
+    "zh-TW": "已重設內建插件",
+    "en": "Built-in plugin reset",
+    "ja": "内蔵プラグインをリセットしました"
+  },
+  "已删除插件": {
+    "zh-CN": "已删除插件",
+    "zh-TW": "已刪除插件",
+    "en": "Plugin deleted",
+    "ja": "プラグインを削除しました"
+  },
+  "可编辑共享核心规范 (JSON)": {
+    "zh-CN": "可编辑共享核心规范 (JSON)",
+    "zh-TW": "可編輯共用核心規範 (JSON)",
+    "en": "Editable Shared Core Specs (JSON)",
+    "ja": "編集可能な共有コア仕様 (JSON)"
+  },
+  "编辑规范 · %s": {
+    "zh-CN": "编辑规范 · %s",
+    "zh-TW": "編輯規範 · %s",
+    "en": "Edit Spec · %s",
+    "ja": "仕様を編集 · %s"
+  },
+  "已自定义": {
+    "zh-CN": "已自定义",
+    "zh-TW": "已自訂",
+    "en": "Customized",
+    "ja": "カスタム済み"
+  },
+  "内置解析器路由开关": {
+    "zh-CN": "内置解析器路由开关",
+    "zh-TW": "內建解析器路由開關",
+    "en": "Built-in Resolver Routing Switches",
+    "ja": "内蔵リゾルバルーティング切替"
+  },
+  "规范校验通过并已热生效": {
+    "zh-CN": "规范校验通过并已热生效",
+    "zh-TW": "規範校驗通過並已熱生效",
+    "en": "Spec validated and applied immediately",
+    "ja": "仕様の検証に合格し即時反映しました"
+  },
+  "插件已导入并热生效": {
+    "zh-CN": "插件已导入并热生效",
+    "zh-TW": "插件已匯入並熱生效",
+    "en": "Plugin imported and applied immediately",
+    "ja": "プラグインをインポートして即時反映しました"
+  },
+  "代码插件已安全导入（默认禁用，请审核后手动开启）": {
+    "zh-CN": "代码插件已安全导入（默认禁用，请审核后手动开启）",
+    "zh-TW": "程式碼插件已安全匯入（預設停用，請審核後手動開啟）",
+    "en": "Code plugin imported safely (disabled by default; review before enabling)",
+    "ja": "コードプラグインを安全にインポートしました（既定で無効、確認後に有効化してください）"
+  },
+  "校验通过并已热生效": {
+    "zh-CN": "校验通过并已热生效",
+    "zh-TW": "校驗通過並已熱生效",
+    "en": "Validated and applied immediately",
+    "ja": "検証に合格し即時反映しました"
+  },
+  "恢复默认规范": {
+    "zh-CN": "恢复默认规范",
+    "zh-TW": "恢復預設規範",
+    "en": "Restore Default Spec",
+    "ja": "既定の仕様に戻す"
+  },
+  "测试输入": {
+    "zh-CN": "测试输入",
+    "zh-TW": "測試輸入",
+    "en": "Test Input",
+    "ja": "テスト入力"
+  },
+  "输入测试链接…": {
+    "zh-CN": "输入测试链接…",
+    "zh-TW": "輸入測試連結…",
+    "en": "Enter test URL…",
+    "ja": "テスト URL を入力…"
+  },
+  "能力钩子": {
+    "zh-CN": "能力钩子",
+    "zh-TW": "能力鉤子",
+    "en": "Capability Hook",
+    "ja": "機能フック"
+  },
+  "视频解析 (extractVideo)": {
+    "zh-CN": "视频解析 (extractVideo)",
+    "zh-TW": "影片解析 (extractVideo)",
+    "en": "Video Extraction (extractVideo)",
+    "ja": "動画解析 (extractVideo)"
+  },
+  "图文解析 (extractImages)": {
+    "zh-CN": "图文解析 (extractImages)",
+    "zh-TW": "圖文解析 (extractImages)",
+    "en": "Image Extraction (extractImages)",
+    "ja": "画像解析 (extractImages)"
+  },
+  "测试中…": {
+    "zh-CN": "测试中…",
+    "zh-TW": "測試中…",
+    "en": "Testing…",
+    "ja": "テスト中…"
+  },
+  "执行沙盒测试": {
+    "zh-CN": "执行沙盒测试",
+    "zh-TW": "執行沙盒測試",
+    "en": "Run Sandbox Test",
+    "ja": "サンドボックステストを実行"
+  },
+  "测试结果 (%dms)": {
+    "zh-CN": "测试结果 (%dms)",
+    "zh-TW": "測試結果 (%dms)",
+    "en": "Test Result (%dms)",
+    "ja": "テスト結果 (%dms)"
+  },
+  "测试 · %s": {
+    "zh-CN": "测试 · %s",
+    "zh-TW": "測試 · %s",
+    "en": "Test · %s",
+    "ja": "テスト · %s"
+  },
+  "扩展运行时快照（按需刷新）": {
+    "zh-CN": "扩展运行时快照（按需刷新）",
+    "zh-TW": "擴充執行時快照（按需重新整理）",
+    "en": "Extension Runtime Snapshot (on-demand)",
+    "ja": "拡張ランタイムスナップショット（手動更新）"
+  },
+  "核心版本": {
+    "zh-CN": "核心版本",
+    "zh-TW": "核心版本",
+    "en": "Core Version",
+    "ja": "コアバージョン"
+  },
+  "已安装扩展": {
+    "zh-CN": "已安装扩展",
+    "zh-TW": "已安裝擴充",
+    "en": "Installed Extensions",
+    "ja": "インストール済み拡張"
+  },
+  "已启用 / 已封禁": {
+    "zh-CN": "已启用 / 已封禁",
+    "zh-TW": "已啟用 / 已封鎖",
+    "en": "Enabled / Blocked",
+    "ja": "有効 / ブロック済み"
+  },
+  "运行中快照锁定": {
+    "zh-CN": "运行中快照锁定",
+    "zh-TW": "執行中快照鎖定",
+    "en": "Pinned Active Snapshots",
+    "ja": "実行中ロック済みスナップショット"
+  },
+  "启动恢复事务数": {
+    "zh-CN": "启动恢复事务数",
+    "zh-TW": "啟動恢復交易數",
+    "en": "Recovered Transactions on Boot",
+    "ja": "起動時の復元トランザクション数"
+  },
+  "可回滚扩展": {
+    "zh-CN": "可回滚扩展",
+    "zh-TW": "可回滾擴充",
+    "en": "Rollback-Capable Extensions",
+    "ja": "ロールバック可能な拡張"
+  },
+  "刷新诊断快照": {
+    "zh-CN": "刷新诊断快照",
+    "zh-TW": "重新整理診斷快照",
+    "en": "Refresh Diagnostics Snapshot",
+    "ja": "診断スナップショットを更新"
+  },
+  "扩展运行诊断": {
+    "zh-CN": "扩展运行诊断",
+    "zh-TW": "擴充執行診斷",
+    "en": "Extension Diagnostics",
+    "ja": "拡張機能の実行診断"
+  },
+  "已保留当前可用源；更高画质尚未确认，可在浏览器验证后重试。": {
+    "zh-CN": "已保留当前可用源；更高画质尚未确认，可在浏览器验证后重试。",
+    "zh-TW": "已保留目前可用來源；更高畫質尚未確認，可在瀏覽器驗證後重試。",
+    "en": "Kept the current playable source; higher quality is unconfirmed. Verify in browser and retry.",
+    "ja": "現在の再生可能なソースを保持しました。より高い画質は未確認のため、ブラウザで認証後に再試行してください。"
+  },
+  "例如：备用解析工具": {
+    "zh-CN": "例如：备用解析工具",
+    "zh-TW": "例如：備用解析工具",
+    "en": "e.g., Fallback Parser",
+    "ja": "例：予備解析ツール"
+  },
+  "正在校验 GIF…": {
+    "zh-CN": "正在校验 GIF…",
+    "zh-TW": "正在校驗 GIF…",
+    "en": "Verifying GIF…",
+    "ja": "GIF を検証中…"
+  },
+  "本地视频文件已移动或不可读取": {
+    "zh-CN": "本地视频文件已移动或不可读取",
+    "zh-TW": "本機影片檔案已移動或無法讀取",
+    "en": "Local video file was moved or is unreadable",
+    "ja": "ローカル動画ファイルが移動されたか読み取れません"
+  },
+  "覆盖导出失败，已保留校验通过的成品，重试时无需重新下载": {
+    "zh-CN": "覆盖导出失败，已保留校验通过的成品，重试时无需重新下载",
+    "zh-TW": "覆蓋匯出失敗，已保留校驗通過的成品，重試時無需重新下載",
+    "en": "Overwrite export failed; verified output was preserved so retry skips re-downloading",
+    "ja": "上書き書き出しに失敗しましたが、検証済みファイルは保持されているため再ダウンロード不要で再試行できます"
+  },
+  "Cookie 内容为空或超过 2 MB 上限": {
+    "zh-CN": "Cookie 内容为空或超过 2 MB 上限",
+    "zh-TW": "Cookie 內容為空或超過 2 MB 上限",
+    "en": "Cookie content is empty or exceeds the 2 MB limit",
+    "ja": "Cookie の内容が空か 2 MB の上限を超えています"
+  },
+  "Header 格式必须同时填写目标站点域名/链接": {
+    "zh-CN": "Header 格式必须同时填写目标站点域名/链接",
+    "zh-TW": "Header 格式必須同時填寫目標站點網域/連結",
+    "en": "Header format requires specifying the target site domain or URL",
+    "ja": "Header 形式では対象サイトのドメインまたは URL の指定が必要です"
+  },
+  "无法写入钥匙串": {
+    "zh-CN": "无法写入钥匙串",
+    "zh-TW": "無法寫入鑰匙圈",
+    "en": "Failed to write to Keychain",
+    "ja": "キーチェーンへの書き込みに失敗しました"
+  },
+  "无法更新钥匙串": {
+    "zh-CN": "无法更新钥匙串",
+    "zh-TW": "無法更新鑰匙圈",
+    "en": "Failed to update Keychain",
+    "ja": "キーチェーンの更新に失敗しました"
+  },
+  "未发现有效或未过期的 Cookie 条目": {
+    "zh-CN": "未发现有效或未过期的 Cookie 条目",
+    "zh-TW": "未發現有效或未過期的 Cookie 項目",
+    "en": "No valid or unexpired Cookie entries found",
+    "ja": "有効または期限内の Cookie エントリが見つかりません"
+  },
+  "请使用 UTF-8 文本文件": {
+    "zh-CN": "请使用 UTF-8 文本文件",
+    "zh-TW": "請使用 UTF-8 文字檔案",
+    "en": "Please use a UTF-8 text file",
+    "ja": "UTF-8 テキストファイルを使用してください"
+  },
+  "JSON 文件超过 512 KB 安全上限": {
+    "zh-CN": "JSON 文件超过 512 KB 安全上限",
+    "zh-TW": "JSON 檔案超過 512 KB 安全上限",
+    "en": "JSON file exceeds the 512 KB safety limit",
+    "ja": "JSON ファイルが 512 KB の安全上限を超えています"
+  },
+  "JSON 格式无法解析": {
+    "zh-CN": "JSON 格式无法解析",
+    "zh-TW": "JSON 格式無法解析",
+    "en": "Unable to parse JSON format",
+    "ja": "JSON 形式を解析できません"
+  },
+  "仅支持规则对象、规则数组或包含 rules 的 JSON": {
+    "zh-CN": "仅支持规则对象、规则数组或包含 rules 的 JSON",
+    "zh-TW": "僅支援規則物件、規則陣列或包含 rules 的 JSON",
+    "en": "Only a rule object, rule array, or JSON containing \"rules\" is supported",
+    "ja": "ルールオブジェクト、ルール配列、または rules を含む JSON のみ対応しています"
+  },
+  "无法读取 UTF-8 JSON 文件": {
+    "zh-CN": "无法读取 UTF-8 JSON 文件",
+    "zh-TW": "無法讀取 UTF-8 JSON 檔案",
+    "en": "Unable to read UTF-8 JSON file",
+    "ja": "UTF-8 JSON ファイルを読み込めません"
+  },
+  "未找到有效规则": {
+    "zh-CN": "未找到有效规则",
+    "zh-TW": "未找到有效規則",
+    "en": "No valid rules found",
+    "ja": "有効なルールが見つかりません"
+  },
+  "规则 JSON 为空": {
+    "zh-CN": "规则 JSON 为空",
+    "zh-TW": "規則 JSON 為空",
+    "en": "Rule JSON is empty",
+    "ja": "ルール JSON が空です"
+  },
+  "规则 JSON 超过 512 KB 上限": {
+    "zh-CN": "规则 JSON 超过 512 KB 上限",
+    "zh-TW": "規則 JSON 超過 512 KB 上限",
+    "en": "Rule JSON exceeds the 512 KB limit",
+    "ja": "ルール JSON が 512 KB の上限を超えています"
+  },
+  "declarative 插件缺少 declarative 配置对象": {
+    "zh-CN": "declarative 插件缺少 declarative 配置对象",
+    "zh-TW": "declarative 插件缺少 declarative 設定物件",
+    "en": "Declarative plugin is missing its \"declarative\" config object",
+    "ja": "declarative プラグインに declarative 設定オブジェクトがありません"
+  },
+  "error_catalog.json 必须包含非空 errors 映射": {
+    "zh-CN": "error_catalog.json 必须包含非空 errors 映射",
+    "zh-TW": "error_catalog.json 必須包含非空 errors 對應",
+    "en": "error_catalog.json must contain a non-empty \"errors\" map",
+    "ja": "error_catalog.json には空でない errors マップが必要です"
+  },
+  "maxPluginTimeoutMs 必须在 500 到 120000 之间": {
+    "zh-CN": "maxPluginTimeoutMs 必须在 500 到 120000 之间",
+    "zh-TW": "maxPluginTimeoutMs 必須在 500 到 120000 之間",
+    "en": "maxPluginTimeoutMs must be between 500 and 120000",
+    "ja": "maxPluginTimeoutMs は 500 から 120000 の範囲である必要があります"
+  },
+  "platforms.json 必须包含非空 platforms 数组": {
+    "zh-CN": "platforms.json 必须包含非空 platforms 数组",
+    "zh-TW": "platforms.json 必須包含非空 platforms 陣列",
+    "en": "platforms.json must contain a non-empty \"platforms\" array",
+    "ja": "platforms.json には空でない platforms 配列が必要です"
+  },
+  "policies.json 必须包含 router 与 limits 对象": {
+    "zh-CN": "policies.json 必须包含 router 与 limits 对象",
+    "zh-TW": "policies.json 必須包含 router 與 limits 物件",
+    "en": "policies.json must contain \"router\" and \"limits\" objects",
+    "ja": "policies.json には router と limits オブジェクトが必要です"
+  },
+  "sha256 须为 64 位小写十六进制字符串": {
+    "zh-CN": "sha256 须为 64 位小写十六进制字符串",
+    "zh-TW": "sha256 須為 64 位小寫十六進位字串",
+    "en": "sha256 must be a 64-character lowercase hexadecimal string",
+    "ja": "sha256 は 64 文字の小文字 16 進数文字列である必要があります"
+  },
+  "仅支持有效的 HTTP/HTTPS 链接": {
+    "zh-CN": "仅支持有效的 HTTP/HTTPS 链接",
+    "zh-TW": "僅支援有效的 HTTP/HTTPS 連結",
+    "en": "Only valid HTTP/HTTPS URLs are supported",
+    "ja": "有効な HTTP/HTTPS URL のみ対応しています"
+  },
+  "保存插件失败": {
+    "zh-CN": "保存插件失败",
+    "zh-TW": "儲存插件失敗",
+    "en": "Failed to save plugin",
+    "ja": "プラグインの保存に失敗しました"
+  },
+  "历史版本清单缺失或损坏": {
+    "zh-CN": "历史版本清单缺失或损坏",
+    "zh-TW": "歷史版本清單缺失或損壞",
+    "en": "Version history manifest is missing or corrupted",
+    "ja": "履歴バージョンマニフェストが欠落または破損しています"
+  },
+  "历史版本脚本路径越界": {
+    "zh-CN": "历史版本脚本路径越界",
+    "zh-TW": "歷史版本腳本路徑越界",
+    "en": "Previous version script path escapes sandbox",
+    "ja": "履歴バージョンのスクリプトパスが範囲外です"
+  },
+  "回滚后加载插件失败": {
+    "zh-CN": "回滚后加载插件失败",
+    "zh-TW": "回滾後載入插件失敗",
+    "en": "Failed to load plugin after rollback",
+    "ja": "ロールバック後のプラグイン読み込みに失敗しました"
+  },
+  "声明式插件响应不是合法 JSON": {
+    "zh-CN": "声明式插件响应不是合法 JSON",
+    "zh-TW": "宣告式插件回應不是合法 JSON",
+    "en": "Declarative plugin response is not valid JSON",
+    "ja": "宣言型プラグインの応答が有効な JSON ではありません"
+  },
+  "平台条目缺少 id、name 或 hosts": {
+    "zh-CN": "平台条目缺少 id、name 或 hosts",
+    "zh-TW": "平台項目缺少 id、name 或 hosts",
+    "en": "Platform entry is missing id, name, or hosts",
+    "ja": "プラットフォーム項目に id、name、または hosts がありません"
+  },
+  "插件 JSON 编码无效": {
+    "zh-CN": "插件 JSON 编码无效",
+    "zh-TW": "插件 JSON 編碼無效",
+    "en": "Invalid plugin JSON encoding",
+    "ja": "プラグインの JSON エンコードが無効です"
+  },
+  "插件 id 须为 2-64 位小写字母、数字、点、横线或下划线": {
+    "zh-CN": "插件 id 须为 2-64 位小写字母、数字、点、横线或下划线",
+    "zh-TW": "插件 id 須為 2-64 位小寫字母、數字、點、橫線或底線",
+    "en": "Plugin id must be 2–64 lowercase letters, digits, dots, hyphens, or underscores",
+    "ja": "プラグイン ID は 2〜64 文字の小文字英数字・ドット・ハイフン・アンダースコアである必要があります"
+  },
+  "插件名称不能为空且不超过 120 字": {
+    "zh-CN": "插件名称不能为空且不超过 120 字",
+    "zh-TW": "插件名稱不能為空且不超過 120 字",
+    "en": "Plugin name cannot be empty and must not exceed 120 characters",
+    "ja": "プラグイン名は空にできず、120 文字以内である必要があります"
+  },
+  "插件响应体超过 4MB 限制": {
+    "zh-CN": "插件响应体超过 4MB 限制",
+    "zh-TW": "插件回應主體超過 4MB 限制",
+    "en": "Plugin response body exceeds the 4 MB limit",
+    "ja": "プラグインの応答サイズが 4MB 上限を超えています"
+  },
+  "插件目标域名解析到私网或回环地址": {
+    "zh-CN": "插件目标域名解析到私网或回环地址",
+    "zh-TW": "插件目標網域解析到私網或迴環位址",
+    "en": "Plugin target domain resolved to a private or loopback address",
+    "ja": "プラグインの対象ドメインがプライベートまたはループバックアドレスに解決されました"
+  },
+  "插件禁止访问包含内嵌账号密码的 URL": {
+    "zh-CN": "插件禁止访问包含内嵌账号密码的 URL",
+    "zh-TW": "插件禁止存取包含內嵌帳號密碼的 URL",
+    "en": "Plugins cannot access URLs containing embedded credentials",
+    "ja": "プラグインは認証情報が埋め込まれた URL にアクセスできません"
+  },
+  "插件禁止访问本地或内网地址": {
+    "zh-CN": "插件禁止访问本地或内网地址",
+    "zh-TW": "插件禁止存取本機或內網位址",
+    "en": "Plugins cannot access local or private network addresses",
+    "ja": "プラグインはローカルまたはプライベートネットワークにアクセスできません"
+  },
+  "插件禁止访问私网或回环 IP": {
+    "zh-CN": "插件禁止访问私网或回环 IP",
+    "zh-TW": "插件禁止存取私網或迴環 IP",
+    "en": "Plugins cannot access private or loopback IP addresses",
+    "ja": "プラグインはプライベートまたはループバック IP にアクセスできません"
+  },
+  "插件网络请求超时": {
+    "zh-CN": "插件网络请求超时",
+    "zh-TW": "插件網路請求逾時",
+    "en": "Plugin network request timed out",
+    "ja": "プラグインのネットワークリクエストがタイムアウトしました"
+  },
+  "插件脚本超过 512KB 上限": {
+    "zh-CN": "插件脚本超过 512KB 上限",
+    "zh-TW": "插件腳本超過 512KB 上限",
+    "en": "Plugin script exceeds the 512 KB limit",
+    "ja": "プラグインスクリプトが 512KB の上限を超えています"
+  },
+  "无法初始化 JavaScriptCore": {
+    "zh-CN": "无法初始化 JavaScriptCore",
+    "zh-TW": "無法初始化 JavaScriptCore",
+    "en": "Failed to initialize JavaScriptCore",
+    "ja": "JavaScriptCore の初期化に失敗しました"
+  },
+  "暂存清单 UTF-8 解码失败": {
+    "zh-CN": "暂存清单 UTF-8 解码失败",
+    "zh-TW": "暫存清單 UTF-8 解碼失敗",
+    "en": "Failed to decode staged manifest as UTF-8",
+    "ja": "ステージングマニフェストの UTF-8 デコードに失敗しました"
+  },
+  "缺少 omni_bridge_bootstrap.js 引导脚本": {
+    "zh-CN": "缺少 omni_bridge_bootstrap.js 引导脚本",
+    "zh-TW": "缺少 omni_bridge_bootstrap.js 引導腳本",
+    "en": "Missing omni_bridge_bootstrap.js bootstrap script",
+    "ja": "omni_bridge_bootstrap.js ブートストラップスクリプトが見つかりません"
+  },
+  "规范内容必须是合法 JSON 对象": {
+    "zh-CN": "规范内容必须是合法 JSON 对象",
+    "zh-TW": "規範內容必須是合法 JSON 物件",
+    "en": "Spec content must be a valid JSON object",
+    "ja": "仕様内容は有効な JSON オブジェクトである必要があります"
+  },
+  "规范文件超过 1MB 上限": {
+    "zh-CN": "规范文件超过 1MB 上限",
+    "zh-TW": "規範檔案超過 1MB 上限",
+    "en": "Spec file exceeds the 1 MB limit",
+    "ja": "仕様ファイルが 1MB の上限を超えています"
+  },
+  "非法插件脚本路径": {
+    "zh-CN": "非法插件脚本路径",
+    "zh-TW": "非法插件腳本路徑",
+    "en": "Invalid plugin script path",
+    "ja": "無効なプラグインスクリプトパスです"
+  },
+  "正在下载插件媒体…": {
+    "zh-CN": "正在下载插件媒体…",
+    "zh-TW": "正在下載插件媒體…",
+    "en": "Downloading plugin media…",
+    "ja": "プラグインメディアをダウンロード中…"
+  },
+  "正在下载插件音轨…": {
+    "zh-CN": "正在下载插件音轨…",
+    "zh-TW": "正在下載插件音軌…",
+    "en": "Downloading plugin audio track…",
+    "ja": "プラグイン音声トラックをダウンロード中…"
+  },
+  "正在下载插件音频…": {
+    "zh-CN": "正在下载插件音频…",
+    "zh-TW": "正在下載插件音訊…",
+    "en": "Downloading plugin audio…",
+    "ja": "プラグイン音声をダウンロード中…"
+  },
+  "正在剥离音轨…": {
+    "zh-CN": "正在剥离音轨…",
+    "zh-TW": "正在移除音軌…",
+    "en": "Stripping audio track…",
+    "ja": "音声トラックを除去中…"
+  },
+  "正在合并插件音视频轨…": {
+    "zh-CN": "正在合并插件音视频轨…",
+    "zh-TW": "正在合併插件影音軌…",
+    "en": "Merging plugin video and audio tracks…",
+    "ja": "プラグイン映像・音声トラックを結合中…"
+  },
+  "正在处理 GIF 动图…": {
+    "zh-CN": "正在处理 GIF 动图…",
+    "zh-TW": "正在處理 GIF 動圖…",
+    "en": "Processing GIF animation…",
+    "ja": "GIF アニメーションを処理中…"
+  },
+  "正在封装容器…": {
+    "zh-CN": "正在封装容器…",
+    "zh-TW": "正在封裝容器…",
+    "en": "Muxing container…",
+    "ja": "コンテナに格納中…"
+  },
+  "正在提取插件音轨…": {
+    "zh-CN": "正在提取插件音轨…",
+    "zh-TW": "正在擷取插件音軌…",
+    "en": "Extracting plugin audio track…",
+    "ja": "プラグイン音声トラックを抽出中…"
+  },
+  "正在转码导出音频…": {
+    "zh-CN": "正在转码导出音频…",
+    "zh-TW": "正在轉碼匯出音訊…",
+    "en": "Transcoding and exporting audio…",
+    "ja": "音声を変換して書き出し中…"
+  },
+  "无": {
+    "zh-CN": "无",
+    "zh-TW": "無",
+    "en": "None",
+    "ja": "なし"
   }
 }

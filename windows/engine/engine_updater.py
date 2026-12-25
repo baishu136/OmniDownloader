@@ -123,6 +123,14 @@ def is_bad_version(version: str, state_dir: Optional[Path] = None) -> bool:
     return bool(clean) and clean in read_bad_versions(state_dir)
 
 
+def _updater_proxies(proxy_url: str = "") -> dict:
+    """显式配置代理时使用配置代理；未配置时传入 None 映射以禁用环境变量隐式代理。"""
+    clean = str(proxy_url or "").strip()
+    if clean:
+        return _proxies(clean)
+    return {"http": None, "https": None}
+
+
 def _fetch_nightly_release(proxy_url: str = "") -> dict:
     resp = requests.get(
         NIGHTLY_RELEASE_API,
@@ -130,7 +138,7 @@ def _fetch_nightly_release(proxy_url: str = "") -> dict:
             "Accept": "application/vnd.github+json",
             "User-Agent": "OmniDownloader-Updater",
         },
-        proxies=_proxies(proxy_url),
+        proxies=_updater_proxies(proxy_url),
         timeout=12,
     )
     resp.raise_for_status()
@@ -145,9 +153,13 @@ def _fetch_sha2_sums(url: str, proxy_url: str = "") -> dict[str, str]:
     resp = requests.get(
         url,
         headers={"User-Agent": "OmniDownloader-Updater"},
-        proxies=_proxies(proxy_url),
+        proxies=_updater_proxies(proxy_url),
         timeout=12,
     )
+    final_url = getattr(resp, "url", None) or url
+    final_parsed = urlsplit(final_url)
+    if final_parsed.scheme != "https" or final_parsed.hostname not in _ALLOWED_DOWNLOAD_HOSTS:
+        raise ValueError("SHA2-256SUMS 重定向至不被允许的主机")
     resp.raise_for_status()
     sums: dict[str, str] = {}
     for line in resp.text.splitlines():
@@ -444,15 +456,22 @@ def _safe_extract_wheel(wheel_path: Path, target_dir: Path) -> None:
 
 def _download_verified_wheel(wheel_meta: dict, dest_path: Path, proxy_url: str = "") -> None:
     url = str(wheel_meta["url"])
+    parsed = urlsplit(url)
+    if parsed.scheme != "https" or parsed.hostname not in _ALLOWED_DOWNLOAD_HOSTS:
+        raise ValueError("更新包下载地址不被允许")
     expected = str(wheel_meta["sha256"]).lower()
     hasher = hashlib.sha256()
     with requests.get(
         url,
         headers={"User-Agent": "OmniDownloader-Updater"},
-        proxies=_proxies(proxy_url),
+        proxies=_updater_proxies(proxy_url),
         stream=True,
         timeout=30,
     ) as resp:
+        final_url = getattr(resp, "url", None) or url
+        final_parsed = urlsplit(final_url)
+        if final_parsed.scheme != "https" or final_parsed.hostname not in _ALLOWED_DOWNLOAD_HOSTS:
+            raise ValueError("更新包重定向至不被允许的主机")
         resp.raise_for_status()
         dest_path.parent.mkdir(parents=True, exist_ok=True)
         with open(dest_path, "wb") as fp:

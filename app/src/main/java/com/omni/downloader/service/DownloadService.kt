@@ -94,6 +94,12 @@ class DownloadService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         lastCommandId = startId
         val action = intent?.action
+        if (action == null) {
+            // Android 12+ 防止通过 startForegroundService 拉起但 intent 为空时触发 ForegroundServiceDidNotStartInTimeException
+            if (!isProcessing) showAnalysisNotification()
+            settleIdle()
+            return START_NOT_STICKY
+        }
         when (action) {
             ACTION_ANALYSIS_START -> {
                 intent.getStringExtra(EXTRA_TASK_ID)?.let { analyses.add(it) }
@@ -106,7 +112,11 @@ class DownloadService : Service() {
             }
             ACTION_START_TASK -> {
                 if (!isProcessing) showAnalysisNotification()
-                val taskId = intent.getStringExtra(EXTRA_TASK_ID) ?: return START_NOT_STICKY
+                val taskId = intent.getStringExtra(EXTRA_TASK_ID)
+                if (taskId.isNullOrBlank()) {
+                    settleIdle()
+                    return START_NOT_STICKY
+                }
                 val task = repository.getTask(taskId)
                 if (task != null && task.status in setOf(TaskStatus.PENDING, TaskStatus.DOWNLOADING, TaskStatus.PROCESSING)) {
                     startForeground(NOTIFICATION_ID, buildProgressNotification(task, 0f, uiStrings.notifQueued))
@@ -170,6 +180,7 @@ class DownloadService : Service() {
             var lastReportedSpeed = ""
 
             val result = DownloadEngine.executeDownload(applicationContext, next, proxy) { progress, speed, eta, status ->
+                var pendingNotification: android.app.Notification? = null
                 synchronized(this@DownloadService) {
                     if (currentRunningTaskId != next.id || taskGeneration != generation) return@executeDownload
                     val now = android.os.SystemClock.elapsedRealtime()
@@ -187,7 +198,7 @@ class DownloadService : Service() {
                         repository.updateTaskProgress(next.id, progress, speed, eta, status)
                     }
 
-                    // 2. 系统通知 Binder 节流：状态转换立即更新；同状态内至少间隔 800ms，彻底消除 IPC 造成的全局掉帧
+                    // 2. 系统通知 Binder 节流：状态转换立即更新；同状态内至少间隔 800ms，且将 notify() 放到锁外执行避免阻塞主线程
                     if ((status == TaskStatus.DOWNLOADING || status == TaskStatus.PROCESSING) &&
                         (isStatusChanged || now - lastNotificationTime >= 800)) {
                         lastNotificationTime = now
@@ -196,9 +207,10 @@ class DownloadService : Service() {
                         } else {
                             "$speed ${if (eta.isNotEmpty()) uiStrings.notifRemaining.format(eta) else ""}"
                         }
-                        notificationManager.notify(NOTIFICATION_ID, buildProgressNotification(next, progress, statusText, status))
+                        pendingNotification = buildProgressNotification(next, progress, statusText, status)
                     }
                 }
+                pendingNotification?.let { notificationManager.notify(NOTIFICATION_ID, it) }
             }
 
             synchronized(this@DownloadService) {

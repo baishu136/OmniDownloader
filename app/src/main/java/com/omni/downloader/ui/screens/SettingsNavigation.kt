@@ -52,6 +52,7 @@ import com.omni.downloader.ui.design.HierarchyTransitionState
 import com.omni.downloader.ui.design.OmniMotion
 import com.omni.downloader.ui.localization.AppStrings
 import com.omni.downloader.ui.localization.LocalAppStrings
+import com.omni.downloader.ui.localization.pluginText
 
 internal enum class SettingsPage {
     ROOT, GIF, APPEARANCE, DOWNLOADS, RULES, PLUGINS, NETWORK, RELAY, ACCOUNTS, ENGINE, ABOUT;
@@ -62,7 +63,7 @@ internal enum class SettingsPage {
         APPEARANCE -> s.settingsAppearanceTitle
         DOWNLOADS -> s.settingsDownloadsTitle
         RULES -> s.settingsRulesTitle
-        PLUGINS -> "核心服务与插件"
+        PLUGINS -> s.pluginText("核心服务与插件")
         NETWORK -> s.settingsNetworkTitle
         RELAY -> s.settingsRelayTitle
         ACCOUNTS -> s.settingsAccountsTitle
@@ -75,7 +76,7 @@ internal enum class SettingsPage {
         APPEARANCE -> s.settingsAppearanceSummary
         DOWNLOADS -> s.settingsDownloadsSummary
         RULES -> s.settingsRulesSummary
-        PLUGINS -> "管理跨端 JSON/JS/yt-dlp 插件与可编辑核心规范"
+        PLUGINS -> s.pluginText("管理跨端 JSON/JS/yt-dlp 插件与可编辑核心规范")
         NETWORK -> s.settingsNetworkSummary
         RELAY -> s.settingsRelaySummary
         ACCOUNTS -> s.settingsAccountsSummary

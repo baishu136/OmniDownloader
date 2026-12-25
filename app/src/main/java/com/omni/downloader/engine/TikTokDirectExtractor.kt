@@ -128,24 +128,56 @@ object TikTokDirectExtractor {
             val duration = data.optInt("duration", 0)
             val cover = data.optString("cover", data.optString("origin_cover", ""))
 
-            val playUrl = data.optString("play", "")
-            val wmPlayUrl = data.optString("wmplay", "")
-            val musicUrl = data.optString("music", "")
+            val images = data.optJSONArray("images")
+            if (images != null && images.length() > 0) {
+                return@withContext Result.failure(Exception("[NO_MEDIA] 该 TikTok 链接为图文帖，请使用图文解析提取原图"))
+            }
 
-            val finalVideoUrl = if (playUrl.isNotEmpty()) playUrl else wmPlayUrl
+            val hdPlayUrl = data.optString("hdplay", "").trim()
+            val playUrl = data.optString("play", "").trim()
+            val wmPlayUrl = data.optString("wmplay", "").trim()
+            val musicUrl = data.optString("music", "").trim()
+
+            val finalVideoUrl = when {
+                hdPlayUrl.isNotEmpty() -> hdPlayUrl
+                playUrl.isNotEmpty() -> playUrl
+                else -> wmPlayUrl
+            }
             if (finalVideoUrl.isEmpty()) {
                 return@withContext Result.failure(Exception("未能从 TikTok 接口提取到有效视频流"))
             }
 
             val videoFormats = mutableListOf<FormatOption>()
-            videoFormats.add(
-                FormatOption(
-                    formatId = finalVideoUrl,
-                    resolutionLabel = if (playUrl.isNotEmpty()) "原画 (无水印)" else "原画 (标清)",
-                    ext = "mp4",
-                    note = "极速直连原画"
+            if (hdPlayUrl.isNotEmpty()) {
+                videoFormats.add(
+                    FormatOption(
+                        formatId = hdPlayUrl,
+                        resolutionLabel = "高清原画 (无水印)",
+                        ext = "mp4",
+                        note = "极速直连高清"
+                    )
                 )
-            )
+            }
+            if (playUrl.isNotEmpty() && playUrl != hdPlayUrl) {
+                videoFormats.add(
+                    FormatOption(
+                        formatId = playUrl,
+                        resolutionLabel = "原画 (无水印)",
+                        ext = "mp4",
+                        note = "极速直连原画"
+                    )
+                )
+            }
+            if (videoFormats.isEmpty()) {
+                videoFormats.add(
+                    FormatOption(
+                        formatId = finalVideoUrl,
+                        resolutionLabel = "原画 (标清)",
+                        ext = "mp4",
+                        note = "极速直连"
+                    )
+                )
+            }
 
             val audioFormats = mutableListOf<FormatOption>()
             if (musicUrl.isNotEmpty()) {

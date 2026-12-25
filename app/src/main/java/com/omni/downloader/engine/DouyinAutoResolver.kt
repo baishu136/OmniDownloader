@@ -14,7 +14,12 @@ internal object DouyinAutoResolver {
     private data class Entry(val metadata: VideoMetadata, val at: Long, val ttl: Long)
     private val cache = linkedMapOf<String, Entry>()
     private val gate = Mutex()
-    fun scope(context: Context, proxy: String) = "$proxy|${NetworkProxy.configuredUrl}|${SessionRepository.getInstance(context).requestGeneration(LinkNormalizer.PLATFORM_DOUYIN)}"
+    fun scope(context: Context, proxy: String): String {
+        val customRev = com.omni.downloader.data.repository.CustomCookieRepository.getInstance(context).profiles.value
+            .filter { it.enabled && (LinkNormalizer.PLATFORM_DOUYIN in it.detectedPlatforms || it.domains.any { d -> d == "douyin.com" || d.endsWith(".douyin.com") }) }
+            .joinToString(",") { "${it.id}:${it.updatedAt}" }
+        return "$proxy|${NetworkProxy.configuredUrl}|${SessionRepository.getInstance(context).requestGeneration(LinkNormalizer.PLATFORM_DOUYIN)}|$customRev"
+    }
 
     fun invalidate(url: String) {
         val id = LinkNormalizer.contentId(url, LinkNormalizer.PLATFORM_DOUYIN) ?: return
@@ -44,7 +49,19 @@ internal object DouyinAutoResolver {
                 candidate(DouyinVideoParser.parseItem(item, url))
             } },
             confirm = { metadata, millis -> kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                DomesticDirectExtractor.confirmDouyinMetadata(metadata, verifyHighest = true, budgetMillis = millis, remember = false)
+                val hasSharePlay = metadata.availableVideoFormats.any {
+                    it.sourceUrl.contains("aweme.snssdk.com/aweme/v1/play/") && it.sourceUrl.contains("video_id=")
+                }
+                val resolved = if (hasSharePlay) {
+                    // 四档（原画 4K / 1080P / 基础 720P / 540P）一次性全并发直探，避免串行等待
+                    DomesticDirectExtractor.probeShareHdFallback(metadata, budgetMillis = minOf(3_800L, millis.coerceAtLeast(2_200L)))
+                } else {
+                    val probed = DomesticDirectExtractor.confirmDouyinMetadata(metadata, verifyHighest = true, budgetMillis = millis, remember = false)
+                    if (DouyinQualityPolicy.needsPage(probed)) {
+                        DomesticDirectExtractor.probeShareHdFallback(probed, budgetMillis = minOf(3_200L, millis.coerceAtLeast(2_000L)))
+                    } else probed
+                }
+                LocalTranscodeOptions.augmentFormats(resolved)
             } },
             validate = ::validate, onPhase = onPhase, onPreview = onPreview,
             enrich = enrich)

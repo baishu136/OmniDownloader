@@ -233,15 +233,23 @@ def content_id(url, platform):
             if match:
                 return match[1]
         return ''
-    pattern = {'抖音': r'/(?:video|note)/(\d+)', 'Pixiv': r'/artworks/(\d+)',
+    pattern = {'抖音': r'/(?:share/)?(?:video|note|slides|share_video|shipin)/(\d+)', 'Pixiv': r'/artworks/(\d+)',
                '小红书': r'/(?:explore|discovery/item|item)/([a-zA-Z0-9]+)',
                'X (Twitter)': r'/status/(\d+)', 'Pinterest': r'/pin/(?:[^/]*--)?(\d+)',
-               '快手': r'/(?:short-video|photo)/([a-zA-Z0-9]+)',
-               'Instagram': r'/(?:p|reel|tv)/([A-Za-z0-9_-]+)',
-               'TikTok': r'/@[^/]+/(?:photo|video)/(\d+)(?:/|$)'}[platform]
+               '快手': r'/(?:short-video|photo)/([A-Za-z0-9_-]+)',
+               'Instagram': r'/(?:p|reels?|tv)/([A-Za-z0-9_-]+)',
+               'TikTok': r'/(?:@[^/]+/|share/)(?:photo|video)/(\d+)(?:/|$)'}.get(platform)
+    if not pattern:
+        return ''
     match = re.search(pattern, path)
     if match: return match[1]
-    if platform == '抖音': return (parse_qs(parsed.query).get('modal_id') or [''])[0]
+    if platform == '抖音':
+        qs = parse_qs(parsed.query)
+        for key in ('modal_id', 'item_ids', 'aweme_id', 'mix_id'):
+            vals = qs.get(key)
+            if vals and vals[0]:
+                return vals[0]
+        return ''
     return ''
 
 
@@ -337,6 +345,46 @@ def find_douyin_item(value, identifier, depth=0):
     return None
 
 
+_DOUYIN_UNAVAILABLE_REASONS = {
+    'status_audit_not_pass', 'status_deleted', 'not_exist', 'delete', 'deleted',
+    'status_self_see', 'status_reviewing', 'status_private', 'private', 'filter_delete',
+}
+
+
+def douyin_filter_reason(data, identifier):
+    """识别抖音 SSR/detail 中明确标明作品下架、审核未通过或仅自己可见的 filter_list / filter_detail。"""
+    if not isinstance(data, dict):
+        return ''
+    stack = [data]
+    visited = 0
+    while stack and visited < 512:
+        node = stack.pop()
+        visited += 1
+        if isinstance(node, dict):
+            fd = node.get('filter_detail')
+            if isinstance(fd, dict):
+                aid = str(fd.get('aweme_id') or fd.get('awemeId') or '')
+                reason = str(fd.get('filter_reason') or '').strip()
+                if reason and (not aid or aid == identifier):
+                    return reason
+            fl = node.get('filter_list')
+            if isinstance(fl, list):
+                for entry in fl:
+                    if isinstance(entry, dict):
+                        aid = str(entry.get('aweme_id') or entry.get('awemeId') or '')
+                        reason = str(entry.get('filter_reason') or '').strip()
+                        if reason and (not aid or aid == identifier):
+                            return reason
+            for v in node.values():
+                if isinstance(v, (dict, list)):
+                    stack.append(v)
+        elif isinstance(node, list):
+            for v in node:
+                if isinstance(v, (dict, list)):
+                    stack.append(v)
+    return ''
+
+
 def douyin_page_item(response, identifier):
     if content_id(response.url, '抖音') != identifier:
         raise MediaError('MEDIA_ID_MISMATCH', '抖音跳转到了其他作品')
@@ -346,7 +394,12 @@ def douyin_page_item(response, identifier):
         if match:
             try: data = json.loads(unquote(html.unescape(match[1])))
             except ValueError: pass
-    return find_douyin_item(data, identifier)
+    item = find_douyin_item(data, identifier)
+    if item is None:
+        reason = douyin_filter_reason(data, identifier)
+        if reason in _DOUYIN_UNAVAILABLE_REASONS:
+            raise MediaError('CONTENT_UNAVAILABLE', f'该抖音作品不可访问或已下架（{reason}）')
+    return item
 
 
 def douyin_target(client, url):
@@ -384,7 +437,7 @@ def douyin_target(client, url):
                     target.setdefault('video', {}).setdefault('bit_rate', []).extend((item.get('video') or {}).get('bit_rate') or [])
                 item = target
     except (requests.RequestException, ValueError): pass
-    if item is None: raise MediaError('BROWSER_ASSIST_REQUIRED', '抖音分享页仅返回作品ID，未提供目标详情；请在内置浏览器完成验证并打开目标作品后提取')
+    if item is None: raise MediaError('BROWSER_ASSIST_REQUIRED', '抖音分享页未返回完整详情，正在切换自动页面探测')
     return response.url, identifier, item
 
 
@@ -568,42 +621,40 @@ def sparse_mp4_dimensions(read_at):
     return walk(0)
 
 
-def probe_original_mp4(client, url):
-    # A long original may have several MiB of moov metadata after a >4GiB
-    # mdat. Follow 64-bit box offsets instead of requiring the complete moov.
-    deadline, blocks, total, requests_made = time.monotonic() + 12, {}, None, 0
+def probe_original_mp4_info(client, url):
+    """快速探测 MP4 真实宽高与精确字节大小（128KB 首块、低延迟上限）。"""
+    deadline, blocks, total, requests_made = time.monotonic() + 4.5, {}, None, 0
+    chunk_size = 131072
     with requests.Session() as probe:
         probe.headers.update({k: v for k, v in client.headers.items() if k.lower() not in ('cookie', 'authorization')})
         probe.proxies.update(client.proxies)
         probe.verify, probe.trust_env = client.verify, client.trust_env
         def block(start):
             nonlocal total, requests_made
-            if len(blocks) >= 8 or start < 0 or (total is not None and start >= total): return None
-            for _ in range(2):
-                remaining = deadline - time.monotonic()
-                if remaining <= 0 or requests_made >= 12: return None
-                requests_made += 1
-                try:
-                    with probe.get(url, headers={'Range': f'bytes={start}-{start + 65535}', 'Accept-Encoding': 'identity'},
-                                   stream=True, timeout=(min(4, remaining), min(4, remaining))) as response:
-                        if response.status_code in (408, 500, 502, 503, 504): continue
-                        if response.status_code == 206:
-                            match = re.fullmatch(r'bytes (\d+)-(\d+)/(\d+|\*)', response.headers.get('Content-Range', ''))
-                            if not match: return None
-                            a, b = int(match[1]), int(match[2])
-                            length = int(match[3]) if match[3] != '*' else None
-                            if a != start or b < a or b - a >= 65536 or (length is not None and (b >= length or total not in (None, length))): return None
-                            if length is not None: total = length
-                        elif response.status_code == 200 and start == 0:
-                            length = response.headers.get('Content-Length', '')
-                            if length.isdigit(): total = int(length)
-                        else: return None
-                        data = response.raw.read(65536, decode_content=False)
-                        if not data: return None
-                        blocks[start] = data
-                        return data
-                except (requests.RequestException, Urllib3HttpError, OSError): pass
-            return None
+            if len(blocks) >= 5 or start < 0 or (total is not None and start >= total): return None
+            remaining = deadline - time.monotonic()
+            if remaining <= 0 or requests_made >= 6: return None
+            requests_made += 1
+            try:
+                with probe.get(url, headers={'Range': f'bytes={start}-{start + chunk_size - 1}', 'Accept-Encoding': 'identity'},
+                               stream=True, timeout=(min(2.5, remaining), min(2.5, remaining))) as response:
+                    if response.status_code == 206:
+                        match = re.fullmatch(r'bytes (\d+)-(\d+)/(\d+|\*)', response.headers.get('Content-Range', ''))
+                        if not match: return None
+                        a, b = int(match[1]), int(match[2])
+                        length = int(match[3]) if match[3] != '*' else None
+                        if a != start or b < a or b - a >= chunk_size or (length is not None and (b >= length or total not in (None, length))): return None
+                        if length is not None: total = length
+                    elif response.status_code == 200 and start == 0:
+                        length = response.headers.get('Content-Length', '')
+                        if length.isdigit(): total = int(length)
+                    else: return None
+                    data = response.raw.read(chunk_size, decode_content=False)
+                    if not data: return None
+                    blocks[start] = data
+                    return data
+            except (requests.RequestException, Urllib3HttpError, OSError):
+                return None
         def read_at(offset, count):
             if offset < 0 or not 1 <= count <= 16: return None
             output = bytearray()
@@ -616,7 +667,13 @@ def probe_original_mp4(client, url):
                 if size <= 0: return None
                 output.extend(data[at - start:at - start + size])
             return bytes(output)
-        return sparse_mp4_dimensions(read_at)
+        dims = sparse_mp4_dimensions(read_at)
+        return {'width': dims[0] if dims else 0, 'height': dims[1] if dims else 0, 'sizeBytes': total}
+
+
+def probe_original_mp4(client, url):
+    info = probe_original_mp4_info(client, url)
+    return (info['width'], info['height']) if info['width'] and info['height'] else None
 
 
 def xhs_video_formats(note, client=None):
@@ -690,7 +747,7 @@ def kuaishou_atlas(text, url):
             resources.append(resource(source, identifier, '快手', size.get('w'), size.get('h'), True, f'p{index}'))
         if not resources: raise MediaError('NO_MEDIA', '目标快手作品没有图集，请使用视频下载')
         return url, identifier, photo.get('caption') or identifier, photo.get('userName') or '', resources
-    raise MediaError('BROWSER_ASSIST_REQUIRED', '快手未返回目标图集详情，请在浏览器完成验证后重新解析')
+    raise MediaError('BROWSER_ASSIST_REQUIRED', '快手静态页未返回目标图集详情，正在切换自动页面探测')
 
 
 def resolve_kuaishou_images(client, url):
@@ -1637,22 +1694,62 @@ def resolve_images(url, platform, cookie_file=None, proxy=''):
         client.close()
 
 
+def _douyin_playback_url(url):
+    """将抖音旧分享页带水印地址 /aweme/v1/playwm/ 规范化为无水印 /aweme/v1/play/。"""
+    try:
+        parts = urlsplit(url)
+        host = (parts.hostname or '').lower()
+        if parts.scheme in ('https', 'http') and host == 'aweme.snssdk.com' and parts.path == '/aweme/v1/playwm/' and 'video_id=' in parts.query:
+            return url.replace('/aweme/v1/playwm/', '/aweme/v1/play/', 1)
+    except ValueError:
+        pass
+    return url
+
+
 def douyin_video_formats(item):
     video = item.get('video') or {}
-    variants = [(rate.get(key) or {}, rate.get('gear_name') or '', rate.get('bit_rate') or 0)
-                for rate in video.get('bit_rate') or []
-                for key in ('play_addr', 'play_addr_265', 'play_addr_h264', 'play_addr_h265')]
-    variants += [(video.get(key) or {}, key, 0) for key in ('play_addr', 'play_addr_h264', 'play_addr_265', 'play_addr_h265')]
-    formats, seen = [], set()
-    for address, name, bitrate in variants:
-        for url in address.get('url_list') or []:
-            if not isinstance(url, str) or urlsplit(url).scheme not in ('https', 'http') or url in seen: continue
+    variants = [(rate.get(key) or {}, rate.get('gear_name') or rate.get('gearName') or '', rate.get('bit_rate') or rate.get('bitRate') or 0, rate)
+                for rate in (video.get('bit_rate') or video.get('bitRateList') or [])
+                if isinstance(rate, dict)
+                for key in ('play_addr', 'play_addr_265', 'play_addr_h264', 'play_addr_h265', 'playAddr', 'playAddrH264', 'playAddrH265')]
+    variants += [(video.get(key) or {}, key, 0, {}) for key in ('play_addr', 'play_addr_h264', 'play_addr_265', 'play_addr_h265', 'playAddr')]
+    formats, seen, seen_uri = [], set(), set()
+    for address, name, bitrate, rate in variants:
+        if not isinstance(address, dict): continue
+        raw_urls = [u for u in (address.get('url_list') or address.get('urlList') or []) if isinstance(u, str) and urlsplit(u).scheme in ('https', 'http')]
+        if not raw_urls: continue
+        # 同一 play_addr.uri 下通常给出多个 CDN 镜像，优先选直连 CDN 域名避免重复档位
+        raw_urls.sort(key=lambda u: (0 if any(d in (urlsplit(u).hostname or '').lower() for d in ('douyinvod.com', 'bytecdn', 'zjcdn')) else 1))
+        uri_key = str(address.get('uri') or '').strip()
+        w = int(address.get('width') or 0)
+        h = int(address.get('height') or 0)
+        fps = int(rate.get('FPS') or rate.get('fps') or 0)
+        is_h265 = rate.get('is_h265') if 'is_h265' in rate else rate.get('isH265')
+        codec = str(address.get('codec_type') or address.get('codecType') or rate.get('codec_type') or rate.get('codecType') or '').strip()
+        if not codec:
+            if is_h265 == 1 or '265' in str(name).lower() or 'hevc' in str(name).lower(): codec = 'hevc'
+            elif is_h265 == 0 or '264' in str(name).lower(): codec = 'h264'
+            else: codec = 'unknown'
+        data_size = int(address.get('data_size') or address.get('dataSize') or 0)
+        kbps = (float(bitrate or 0) / 1000.0) if bitrate else 0.0
+        dyn = str(address.get('dynamic_range') or address.get('dynamicRange') or rate.get('dynamic_range') or '').strip()
+        picked = False
+        for raw_url in raw_urls:
+            url = _douyin_playback_url(raw_url)
+            if url in seen: continue
+            if uri_key:
+                dedup = (uri_key, w, h, codec)
+                if dedup in seen_uri: break
+                seen_uri.add(dedup)
             seen.add(url)
-            formats.append(dict(format_id=url, url=url, ext='mp4', vcodec='hevc' if '265' in name else 'unknown', acodec='unknown',
-                                width=address.get('width') or 0,
-                                height=address.get('height') or 0, tbr=bitrate / 1000,
-                                format_note=name, http_headers={'Referer': 'https://www.douyin.com/'}))
-    return sorted(formats, key=lambda f: (f['width'] * f['height'], f['tbr']), reverse=True)
+            formats.append(dict(format_id=url, url=url, ext='mp4', vcodec=codec, acodec='unknown',
+                                width=w, height=h, fps=fps, tbr=kbps, bitrateKbps=kbps,
+                                sizeBytes=data_size if data_size > 0 else None,
+                                dynamicRange=dyn, format_note=name,
+                                http_headers={'Referer': 'https://www.douyin.com/'}))
+            picked = True
+            if uri_key: break
+    return sorted(formats, key=lambda f: (f['width'] * f['height'], f['tbr'], f['fps']), reverse=True)
 
 
 def resolve_site_video(url, platform, cookie_file=None, proxy=''):
@@ -1676,7 +1773,7 @@ def resolve_site_video(url, platform, cookie_file=None, proxy=''):
             if item.get('images') or (item.get('image_post_info') or {}).get('images'):
                 raise MediaError('NO_MEDIA', '这是图文作品，请使用图文下载页')
             formats = douyin_video_formats(item)
-            if not formats: raise MediaError('MEDIA_UNCONFIRMED', '目标作品未提供视频流，请在内置浏览器验证后提取')
+            if not formats: raise MediaError('MEDIA_UNCONFIRMED', '目标作品未提供视频流，正在切换自动页面探测')
             return dict(id=identifier, title=item.get('desc') or identifier, uploader=(item.get('author') or {}).get('nickname') or '',
                         webpage_url=canonical, duration=(item.get('duration') or (item.get('video') or {}).get('duration') or 0) / 1000,
                         formats=formats, extractor='OmniDouyin')

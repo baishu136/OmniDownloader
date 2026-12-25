@@ -12,6 +12,15 @@ import java.util.regex.Pattern
 object UrlSniffer {
     private val contentRedirects = ContentRedirectCache()
 
+    private const val DESKTOP_UA =
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
+    private const val MOBILE_UA =
+        "Mozilla/5.0 (iPhone; CPU iPhone OS 16_6 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/16.6 Mobile/15E148 Safari/604.1"
+
+    /** 可选的同平台 Cookie 查询器（由上层会话仓库注入，仅用于同平台域的短链展开，不跨域外泄）。 */
+    @Volatile
+    var cookieResolver: (suspend (platform: String, url: String) -> String?)? = null
+
     private val URL_REGEX = Pattern.compile(
         """https?://[a-zA-Z0-9_\-.]+(?::[0-9]+)?(?:[/?#][^\s]*)?""",
         Pattern.CASE_INSENSITIVE
@@ -76,13 +85,13 @@ object UrlSniffer {
         return normalized.contentUrl
     }
 
-    suspend fun sanitizeAndResolveUrl(rawUrl: String): String = withContext(Dispatchers.IO) {
+    suspend fun sanitizeAndResolveUrl(rawUrl: String, cookieHeader: String? = null): String = withContext(Dispatchers.IO) {
         val normalized = LinkNormalizer.normalize(rawUrl)
         if (!LinkNormalizer.isShortLink(normalized.contentUrl)) {
             return@withContext normalized.contentUrl
         }
 
-        val result = resolveContent(rawUrl)
+        val result = resolveContent(rawUrl, cookieHeader)
         if (normalized.platform == LinkNormalizer.PLATFORM_BILIBILI) {
             return@withContext bilibiliRedirectTarget(result)
         }
@@ -111,7 +120,7 @@ object UrlSniffer {
      * 带状态的链接恢复：调用方据此区分“可解析”“需要登录”“需要验证”“不可用”，
      * 而不是把所有失败都当成 Unsupported URL。
      */
-    suspend fun resolveContent(rawUrl: String): LinkNormalizer.RedirectResult = withContext(Dispatchers.IO) {
+    suspend fun resolveContent(rawUrl: String, cookieHeader: String? = null): LinkNormalizer.RedirectResult = withContext(Dispatchers.IO) {
         val normalized = LinkNormalizer.normalize(rawUrl)
         if (!LinkNormalizer.isShortLink(normalized.contentUrl)) {
             return@withContext LinkNormalizer.RedirectResult.Content(normalized.contentUrl)
@@ -120,19 +129,21 @@ object UrlSniffer {
         contentRedirects.get(normalized.contentUrl, proxy)?.let {
             return@withContext LinkNormalizer.RedirectResult.Content(it)
         }
-        val userAgent = if (normalized.platform == LinkNormalizer.PLATFORM_XHS ||
-            normalized.platform == LinkNormalizer.PLATFORM_BILIBILI ||
+        // 小红书公开分享页使用桌面 UA 易直接跳转 /login，故与抖音/快手等统一使用完整移动 Safari UA
+        val userAgent = if (normalized.platform == LinkNormalizer.PLATFORM_BILIBILI ||
             normalized.platform == LinkNormalizer.PLATFORM_PINTEREST || LinkNormalizer.isWeiboShortLink(normalized.contentUrl)
         ) {
-            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
+            DESKTOP_UA
         } else {
-            "Mozilla/5.0 (iPhone; CPU iPhone OS 16_6 like Mac OS X) AppleWebKit/605.1.15"
+            MOBILE_UA
         }
+        val effectiveCookie = cookieHeader?.takeIf { it.isNotBlank() }
+            ?: runCatching { cookieResolver?.invoke(normalized.platform, normalized.contentUrl) }.getOrNull()
         val result = if (normalized.platform == LinkNormalizer.PLATFORM_DOUYIN) {
-            kotlinx.coroutines.withTimeoutOrNull(4_000) {
-                LinkNormalizer.resolveRedirects(normalized.contentUrl, noRedirectClient, userAgent)
+            kotlinx.coroutines.withTimeoutOrNull(5_000) {
+                LinkNormalizer.resolveRedirects(normalized.contentUrl, noRedirectClient, userAgent, effectiveCookie)
             } ?: LinkNormalizer.RedirectResult.Unavailable(normalized.contentUrl, null)
-        } else LinkNormalizer.resolveRedirects(normalized.contentUrl, noRedirectClient, userAgent)
+        } else LinkNormalizer.resolveRedirects(normalized.contentUrl, noRedirectClient, userAgent, effectiveCookie)
         result.also { resolved ->
             if (resolved is LinkNormalizer.RedirectResult.Content && !isDirectMediaUrl(resolved.url) &&
                 !LinkNormalizer.isShortLink(resolved.url) && NetworkProxy.configuredUrl == proxy)

@@ -68,6 +68,13 @@ class TaskRepository internal constructor(
                 decoded
             } catch (e: Exception) {
                 com.omni.downloader.engine.SafeLog.e("TaskRepository", "任务记录读写失败", e)
+                // 与 Windows 端对齐：读取/解码失败时先将原始磁盘文件备份为 .corrupt.<ts>.bak，防止后续写盘静默覆写丢失历史记录
+                runCatching {
+                    if (storageFile.isFile && storageFile.length() > 0L) {
+                        val backupCorrupt = File(storageFile.path + ".corrupt.${System.currentTimeMillis()}.bak")
+                        storageFile.copyTo(backupCorrupt, overwrite = true)
+                    }
+                }
                 emptyList()
             }
             synchronized(lock) {

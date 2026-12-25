@@ -59,8 +59,15 @@ data class FormatOption(
     val sourceDurationMs: Long = 0,
     // Platform bitrate ranks otherwise unknown renditions before sparse probing.
     val videoBitrateKbps: Double = 0.0,
-    val dimensionsVerified: Boolean = false
-)
+    val dimensionsVerified: Boolean = false,
+    // 本地 FFmpeg 规格转换目标参数（大于 0 或非空时在下载源视频后本地转码输出）
+    val localTranscodeWidth: Int = 0,
+    val localTranscodeHeight: Int = 0,
+    val localTranscodeCodec: String = ""
+) {
+    val isLocalTranscode: Boolean
+        get() = localTranscodeWidth > 0 || localTranscodeHeight > 0 || localTranscodeCodec.isNotBlank()
+}
 
 /**
  * 质量意图。保存用户“想要什么”，而不是某一次解析的具体格式 ID。
@@ -202,7 +209,11 @@ data class DownloadTask(
     val imagePlatform: String = "",
     val selectedImageIds: List<String> = emptyList(),
     // 命中下载规则时覆盖默认重复文件策略（rename / skip / overwrite；留空则沿用全局设置）
-    val duplicatePolicy: String = ""
+    val duplicatePolicy: String = "",
+    // 本地 FFmpeg 规格转换目标参数（下载源视频后由 FFmpeg 按目标尺寸/编码重编码输出）
+    val transcodeWidth: Int = 0,
+    val transcodeHeight: Int = 0,
+    val transcodeCodec: String = ""
 )
 
 @Serializable data class ImageResource(

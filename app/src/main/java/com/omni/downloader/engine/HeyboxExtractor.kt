@@ -42,7 +42,36 @@ object HeyboxExtractor {
         RegexOption.IGNORE_CASE
     )
 
-    private val mediaCache = ConcurrentHashMap<String, List<String>>()
+    private data class CachedMedia(val urls: List<String>, val expiresAtMs: Long)
+
+    private const val MEDIA_CACHE_TTL_MS = 15 * 60 * 1000L
+    private const val MEDIA_CACHE_MAX_SIZE = 64
+    private val mediaCache = ConcurrentHashMap<String, CachedMedia>()
+
+    private fun cacheKey(pageUrl: String, cookie: String?): String {
+        val proxyScope = NetworkProxy.configuredUrl.orEmpty()
+        val cookieHash = cookie?.takeIf { it.isNotBlank() }?.hashCode() ?: 0
+        return "$pageUrl|$proxyScope|$cookieHash"
+    }
+
+    private fun putCachedMedia(key: String, urls: List<String>) {
+        val now = System.currentTimeMillis()
+        mediaCache.entries.removeIf { it.value.expiresAtMs <= now }
+        if (mediaCache.size >= MEDIA_CACHE_MAX_SIZE) {
+            val oldest = mediaCache.entries.minByOrNull { it.value.expiresAtMs }?.key
+            if (oldest != null) mediaCache.remove(oldest)
+        }
+        mediaCache[key] = CachedMedia(urls, now + MEDIA_CACHE_TTL_MS)
+    }
+
+    private fun getCachedMedia(key: String): List<String>? {
+        val entry = mediaCache[key] ?: return null
+        if (entry.expiresAtMs <= System.currentTimeMillis()) {
+            mediaCache.remove(key)
+            return null
+        }
+        return entry.urls
+    }
 
     suspend fun extract(context: Context, rawUrl: String): Result<VideoMetadata> =
         withContext(Dispatchers.IO) {
@@ -70,7 +99,7 @@ object HeyboxExtractor {
                         )
                     )
                 }
-                mediaCache[pageUrl] = mediaUrls
+                putCachedMedia(cacheKey(pageUrl, cookie), mediaUrls)
 
                 val formats = mediaUrls.mapIndexed { index, url ->
                     val isHls = url.lowercase(Locale.ROOT).contains(".m3u8")
@@ -119,7 +148,7 @@ object HeyboxExtractor {
         val cookie = SessionRepository.getInstance(context).cookieHeader(SessionPlatforms.HEYBOX)
 
         val mediaUrl = task.directMediaUrl.ifBlank {
-            val cached = mediaCache[pageUrl]?.firstOrNull()
+            val cached = getCachedMedia(cacheKey(pageUrl, cookie))?.firstOrNull()
             cached ?: runCatching { extract(context, pageUrl).getOrThrow() }
                 .getOrNull()
                 ?.availableVideoFormats

@@ -8,8 +8,13 @@ object DomesticMediaSource {
     fun url(metadata: VideoMetadata, selected: FormatOption? = null): String {
         if (metadata.siteName !in setOf("抖音", "快手", "小红书", "小黑盒")) return ""
         val formats = metadata.availableVideoFormats
-        return formats.firstOrNull { it.formatId == selected?.formatId && it.formatId.startsWith("http") }?.formatId
-            ?: formats.firstOrNull { it.formatId.startsWith("http") }?.formatId
+        fun FormatOption.httpSource(): String? =
+            sourceUrl.takeIf { it.startsWith("http") } ?: formatId.takeIf { it.startsWith("http") }
+        val matched = selected?.let { sel ->
+            formats.firstOrNull { it.formatId == sel.formatId }?.httpSource() ?: sel.httpSource()
+        }
+        return matched
+            ?: formats.firstNotNullOfOrNull { it.httpSource() }
             ?: ""
     }
 

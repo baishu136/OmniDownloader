@@ -24,7 +24,6 @@ public sealed partial class HomePage : Page, ICachedWorkspacePage
 {
     public HomeViewModel Vm => AppServices.Current.MainVm.HomeVm;
 
-    private BrowserAssistWindow? _assistWindow;
     private long _formatVisibilityCallbackToken;
     private bool _vmEventsHooked;
     private bool? _isNarrowLayout;
@@ -102,7 +101,6 @@ public sealed partial class HomePage : Page, ICachedWorkspacePage
         }
         Vm.VideoAnalyzedOptionsRequested += Vm_VideoAnalyzedOptionsRequested;
         Vm.PropertyChanged += Vm_PropertyChanged;
-        Vm.BuiltInBrowserAssistRequested += Vm_BuiltInBrowserAssistRequested;
         Vm.ImageViewerRequested += Vm_ImageViewerRequested;
         Vm.InputPastedFromClipboard += Vm_InputPastedFromClipboard;
         AppServices.Current.Loc.LanguageChanged += Loc_LanguageChanged;
@@ -115,7 +113,6 @@ public sealed partial class HomePage : Page, ICachedWorkspacePage
         _vmEventsHooked = false;
         Vm.VideoAnalyzedOptionsRequested -= Vm_VideoAnalyzedOptionsRequested;
         Vm.PropertyChanged -= Vm_PropertyChanged;
-        Vm.BuiltInBrowserAssistRequested -= Vm_BuiltInBrowserAssistRequested;
         Vm.ImageViewerRequested -= Vm_ImageViewerRequested;
         Vm.InputPastedFromClipboard -= Vm_InputPastedFromClipboard;
         AppServices.Current.Loc.LanguageChanged -= Loc_LanguageChanged;
@@ -441,26 +438,6 @@ public sealed partial class HomePage : Page, ICachedWorkspacePage
             AppServices.Current.MainVm.Notify(ex.Message, InfoBarSeverity.Error);
         }
         finally { panel.SetSubmitting(false); }
-    }
-
-    private void Vm_BuiltInBrowserAssistRequested(object? sender, string url)
-    {
-        if (_assistWindow is not null)
-        {
-            try
-            {
-                _assistWindow.ActivateAndNavigateIfNeeded(url);
-                return;
-            }
-            catch
-            {
-                _assistWindow = null;
-            }
-        }
-
-        _assistWindow = new BrowserAssistWindow(AppServices.Current, url);
-        _assistWindow.Closed += (_, _) => _assistWindow = null;
-        _assistWindow.Activate();
     }
 
     private void Vm_ImageViewerRequested(object? sender, (ImagePost Post, int StartIndex) args)

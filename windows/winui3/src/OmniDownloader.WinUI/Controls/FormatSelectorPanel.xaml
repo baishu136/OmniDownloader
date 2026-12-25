@@ -284,10 +284,6 @@
             </StackPanel>
         </Grid>
 
-        <!-- 画质说明与警告 -->
-        <InfoBar x:Name="QualityWarningBar" IsOpen="False" IsClosable="False" Severity="Warning" />
-        <TextBlock x:Name="QualityEvidenceText" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="WrapWholeWords" Visibility="Collapsed" />
-
         <!-- 2. 合集与单集模式切换（多P时显示） -->
         <StackPanel x:Name="CollectionSection" Spacing="8" Visibility="Collapsed">
             <SelectorBar locui:Motion.AnimatedSelectorBar="True" x:Name="ModeSelectorBar" SelectionChanged="ModeSelectorBar_SelectionChanged">

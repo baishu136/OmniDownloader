@@ -396,7 +396,6 @@ public sealed partial class HomeViewModel : ObservableObject
         : _services.Loc.T("最近任务");
 
     public event EventHandler<VideoMetadata>? VideoAnalyzedOptionsRequested;
-    public event EventHandler<string>? BuiltInBrowserAssistRequested;
     public event EventHandler<(ImagePost Post, int StartIndex)>? ImageViewerRequested;
 
     public bool IsCopyFileComponentEnabled => ComponentCatalog.IsCopyFileEnabled(_services.LocalState.Current);
@@ -1290,40 +1289,14 @@ public sealed partial class HomeViewModel : ObservableObject
     [RelayCommand]
     private async Task OpenBrowserAssistAsync()
     {
-        var url = InputUrl.Trim();
-        try
-        {
-            await _services.ApiClient.OpenBrowserAssistAsync(url);
-            _main.Notify("请在新窗口完成验证并播放目标内容，再返回读取媒体", InfoBarSeverity.Informational);
-        }
-        catch (OmniApiException ex) when (ex.ErrorCode == "BROWSER_ASSIST_REQUIRED" || ex.Message.Contains("BROWSER_ASSIST_REQUIRED"))
-        {
-            // 当连接的后端为无 pywebview 的独立服务模式时，自动降级为 WinUI 3 内置 WebView2 辅助窗口
-            BuiltInBrowserAssistRequested?.Invoke(this, url);
-        }
-        catch (Exception ex)
-        {
-            _main.Notify(OmniErrorCatalog.Format(OmniErrorCatalog.ResolveCode(ex, null, OmniErrorCode.BrowserAssistRequired), ex.Message), InfoBarSeverity.Error);
-        }
+        // 已取消所有平台手动进入浏览器的辅助提取流程，统一改为后台自动探测爬取
+        await AnalyzeOrCancelAsync();
     }
 
     [RelayCommand]
     private async Task CapturePlayedMediaAsync()
     {
-        try
-        {
-            var list = await _services.ApiClient.GetBrowserAssistCandidatesAsync();
-            if (list.Count == 0)
-            {
-                _main.Notify("尚未发现可保存的已播放源；blob 或加密媒体不适用", InfoBarSeverity.Warning);
-                return;
-            }
-            await ConfirmAndDownloadAssistVideoAsync(list[0]);
-        }
-        catch (Exception ex)
-        {
-            _main.Notify(OmniErrorCatalog.Format(OmniErrorCatalog.ResolveCode(ex, null, OmniErrorCode.CreateTaskFailed), ex.Message), InfoBarSeverity.Error);
-        }
+        await AnalyzeOrCancelAsync();
     }
 
     public async Task<bool> ConfirmAndDownloadAssistVideoAsync(BrowserAssistCandidate source)
@@ -1380,16 +1353,7 @@ public sealed partial class HomeViewModel : ObservableObject
     [RelayCommand]
     private async Task CaptureBrowserImagesAsync()
     {
-        try
-        {
-            var post = await _services.ApiClient.CaptureBrowserAssistImagesAsync();
-            HasAnalyzeError = false;
-            LoadImagePost(post);
-        }
-        catch (Exception ex)
-        {
-            _main.Notify(OmniErrorCatalog.Format(OmniErrorCatalog.ResolveCode(ex, null, OmniErrorCode.Unclassified), ex.Message), InfoBarSeverity.Error);
-        }
+        await AnalyzeOrCancelAsync();
     }
 
     public async Task OpenRelaySiteWithConfirmAsync(RelaySite site)

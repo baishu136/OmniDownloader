@@ -1700,17 +1700,17 @@
                             </settings:SettingsGroup>
 
                             <settings:SettingsGroup x:Name="GroupUnifiedCorePlugins"
-                                                    Title="统一核心服务与插件"
+                                                    loc:Localized.Title="统一核心服务与插件"
                                                     Description="{x:Bind Vm.UnifiedCoreSummaryText, Mode=OneWay}">
                                 <settings:SettingsGroup.HeaderContent>
                                     <StackPanel Orientation="Horizontal" Spacing="6">
                                         <Border CornerRadius="4" Padding="7,3" VerticalAlignment="Center" Background="{ThemeResource OmniTagSurfaceBrush}">
                                             <TextBlock Text="{x:Bind Vm.UnifiedCoreBadge, Mode=OneWay}" FontSize="11.5" />
                                         </Border>
-                                        <Button Click="CreateCorePlugin_Click" Style="{StaticResource OmniPrimaryButtonStyle}" Padding="10,4" FontSize="12" Content="新建/导入插件" />
-                                        <Button Click="EditCoreSpecs_Click" Padding="10,4" FontSize="12" Content="编辑核心规范" />
-                                        <Button Click="ShowExtensionDiagnostics_Click" Padding="10,4" FontSize="12" Content="运行诊断" />
-                                        <Button Command="{x:Bind Vm.ReloadCorePluginsCommand}" Padding="10,4" FontSize="12" Content="热重载" />
+                                        <Button Click="CreateCorePlugin_Click" Style="{StaticResource OmniPrimaryButtonStyle}" Padding="10,4" FontSize="12" loc:Localized.Content="新建/导入插件" />
+                                        <Button Click="EditCoreSpecs_Click" Padding="10,4" FontSize="12" loc:Localized.Content="编辑核心规范" />
+                                        <Button Click="ShowExtensionDiagnostics_Click" Padding="10,4" FontSize="12" loc:Localized.Content="运行诊断" />
+                                        <Button Command="{x:Bind Vm.ReloadCorePluginsCommand}" Padding="10,4" FontSize="12" loc:Localized.Content="热重载" />
                                     </StackPanel>
                                 </settings:SettingsGroup.HeaderContent>
 
@@ -1749,10 +1749,10 @@
                                                                           OnContent=""
                                                                           OffContent=""
                                                                           Toggled="CorePluginToggle_Toggled" />
-                                                            <Button Tag="{x:Bind Id, Mode=OneWay}" Click="EditCorePluginBtn_Click" Padding="8,5" FontSize="12" Content="编辑" />
-                                                            <Button Tag="{x:Bind Id, Mode=OneWay}" Click="ManageCorePluginVersionsBtn_Click" Padding="8,5" FontSize="12" Content="版本/权限" />
-                                                            <Button Tag="{x:Bind Id, Mode=OneWay}" Click="TestCorePluginBtn_Click" Padding="8,5" FontSize="12" Content="测试" />
-                                                            <Button Tag="{x:Bind Id, Mode=OneWay}" Click="ExportCorePluginBtn_Click" Padding="8,5" FontSize="12" Content="复制JSON" />
+                                                            <Button Tag="{x:Bind Id, Mode=OneWay}" Click="EditCorePluginBtn_Click" Padding="8,5" FontSize="12" loc:Localized.Content="编辑" />
+                                                            <Button Tag="{x:Bind Id, Mode=OneWay}" Click="ManageCorePluginVersionsBtn_Click" Padding="8,5" FontSize="12" loc:Localized.Content="版本/权限" />
+                                                            <Button Tag="{x:Bind Id, Mode=OneWay}" Click="TestCorePluginBtn_Click" Padding="8,5" FontSize="12" loc:Localized.Content="测试" />
+                                                            <Button Tag="{x:Bind Id, Mode=OneWay}" Click="ExportCorePluginBtn_Click" Padding="8,5" FontSize="12" loc:Localized.Content="复制 JSON" />
                                                             <Button Tag="{x:Bind Id, Mode=OneWay}" Click="DeleteCorePluginBtn_Click" Style="{StaticResource OmniDangerButtonStyle}" Padding="8,5" FontSize="12" Content="{x:Bind DeleteLabel, Mode=OneWay}" />
                                                         </StackPanel>
                                                     </Grid>
@@ -1761,7 +1761,7 @@
                                         </ItemsRepeater.ItemTemplate>
                                     </ItemsRepeater>
 
-                                    <TextBlock Text="内置解析器路由开关（保留全部原生与 yt-dlp 解析能力）" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" Margin="0,4,0,0" />
+                                    <TextBlock loc:Localized.Text="内置解析器路由开关（保留全部原生与 yt-dlp 解析能力）" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" Margin="0,4,0,0" />
                                     <ItemsRepeater ItemsSource="{x:Bind Vm.BuiltinResolvers, Mode=OneWay}">
                                         <ItemsRepeater.Layout>
                                             <StackLayout Spacing="6" />

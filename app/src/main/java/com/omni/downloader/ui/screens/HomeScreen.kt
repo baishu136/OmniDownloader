@@ -309,20 +309,6 @@ fun HomeScreen(
             },
             dismissButton = {
                 Row {
-                    if (errorDialogDetail?.contains("BROWSER_ASSIST_REQUIRED") == true ||
-                        (com.omni.downloader.engine.LinkNormalizer.platformOf(inputUrl) == "抖音" &&
-                            errorDialogDetail.orEmpty().let { "MEDIA_UNCONFIRMED" in it || "AUTH_REQUIRED" in it || "CHALLENGE_REQUIRED" in it })) {
-                        TextButton(
-                            onClick = {
-                                viewModel.dismissErrorDialog()
-                                mediaCaptureUrl = inputUrl
-                                continueAfterVerification = true
-                                showMediaCapture = true
-                            }
-                        ) {
-                            Text(strings.browserCaptureAction)
-                        }
-                    }
                     TextButton(
                         onClick = {
                             if (errorDialogDetail.orEmpty().let { "AUTH_REQUIRED" in it || "CHALLENGE_REQUIRED" in it }) {
@@ -337,28 +323,6 @@ fun HomeScreen(
                         else strings.setProxy)
                     }
                 }
-            }
-        )
-    }
-
-    // 浏览器辅助捕获（分享页为 SPA、后台无法直接取流时）
-    if (isActive && showMediaCapture) {
-        val captureUrl = mediaCaptureUrl.ifBlank { inputUrl }
-        if (com.omni.downloader.engine.LinkNormalizer.platformOf(captureUrl) == com.omni.downloader.engine.LinkNormalizer.PLATFORM_DOUYIN) {
-            com.omni.downloader.ui.components.DouyinVideoBrowser(captureUrl,
-                onDismiss = { showMediaCapture = false },
-                onCaptured = { item, url -> showMediaCapture = false; viewModel.acceptBrowserVideo(item, url) },
-                autoContinue = continueAfterVerification)
-        } else MediaCaptureDialog(
-            startUrl = captureUrl,
-            onDismissRequest = { showMediaCapture = false },
-            onCaptured = { directUrl ->
-                showMediaCapture = false
-                viewModel.startDirectDownload(
-                    context = context,
-                    directUrl = directUrl,
-                    title = strings.browserCaptureTitle
-                )
             }
         )
     }
@@ -383,12 +347,7 @@ fun HomeScreen(
             onDownloadSelectedMultiMedia = { indices, saveCover -> viewModel.startDownloadSelectedMultiMedia(context, indices, saveCover) },
             onSaveCoverDirectly = { viewModel.downloadCoverDirectly(context) },
             onDismiss = { viewModel.dismissFormatSheet() },
-            onRequestBrowserQuality = {
-                continueAfterVerification = false
-                mediaCaptureUrl = metadata?.let { it.multiMediaList.getOrNull(selectedMultiMediaIndex)?.url ?: it.url }.orEmpty()
-                viewModel.dismissFormatSheet()
-                showMediaCapture = true
-            }
+            onRequestBrowserQuality = null
         )
     }
 

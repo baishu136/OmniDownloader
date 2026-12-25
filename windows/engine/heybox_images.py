@@ -226,7 +226,7 @@ def images_from_heybox_response(text, response_url, requested_id, *, resource, M
     if not images:
         if has_video:
             raise MediaError('NO_MEDIA', '这是小黑盒视频帖子，请使用视频下载')
-        raise MediaError('BROWSER_ASSIST_REQUIRED', '小黑盒分享页未返回公开图文或视频，请在内置浏览器打开目标帖子后提取')
+        raise MediaError('BROWSER_ASSIST_REQUIRED', '小黑盒静态页未返回公开图文或视频，将自动切换页面探测')
     if len(images) > 200:
         raise MediaError('NO_MEDIA', '单条小黑盒图文的图片数超过当前处理上限')
 

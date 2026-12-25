@@ -35,6 +35,7 @@ public sealed class WorkspaceLoginPanel : UserControl, IDisposable
     private bool _disposed, _capturing, _initialNavigationSettled;
     private int _loadingStateGen;
     private string? _generation;
+    private string? _lastPollErrorSignature;
 
     public WorkspaceLoginPanel(string platform)
     {
@@ -234,8 +235,14 @@ public sealed class WorkspaceLoginPanel : UserControl, IDisposable
             var cookies = await _web.CoreWebView2.CookieManager.GetCookiesAsync(null);
             if (_disposed) return;
             var now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
-            var valid = cookies.Where(c => !string.IsNullOrWhiteSpace(c.Value) &&
-                (c.IsSession || c.Expires > now) && policy.Domains.Any(d =>
+            static bool HasValidExpiry(CoreWebView2Cookie c, long nowSec) =>
+                c.IsSession || (!double.IsNaN(c.Expires) && !double.IsInfinity(c.Expires) && c.Expires > nowSec);
+            var valid = cookies.Where(c =>
+                !string.IsNullOrWhiteSpace(c.Domain) &&
+                !string.IsNullOrWhiteSpace(c.Name) &&
+                !string.IsNullOrWhiteSpace(c.Value) &&
+                HasValidExpiry(c, now) &&
+                policy.Domains.Any(d =>
                     c.Domain.TrimStart('.').Equals(d, StringComparison.OrdinalIgnoreCase) ||
                     c.Domain.EndsWith("." + d, StringComparison.OrdinalIgnoreCase))).ToList();
             bool Has(string name) => valid.Any(c => c.Name == name);
@@ -254,27 +261,63 @@ public sealed class WorkspaceLoginPanel : UserControl, IDisposable
             var text = new StringBuilder("# Netscape HTTP Cookie File\n");
             foreach (var c in valid)
             {
-                var path = string.IsNullOrEmpty(c.Path) ? "/" : c.Path;
+                var path = string.IsNullOrEmpty(c.Path) ? "/" : (c.Path.StartsWith('/') ? c.Path : "/" + c.Path);
                 if ((c.Domain + path + c.Name + c.Value).IndexOfAny(['\t', '\r', '\n', '\0']) >= 0) continue;
+                var expiresText = "0";
+                if (!c.IsSession)
+                {
+                    var clamped = Math.Clamp((long)Math.Floor(c.Expires), now + 1, 253402300799L);
+                    expiresText = clamped.ToString(CultureInfo.InvariantCulture);
+                }
                 text.Append(c.IsHttpOnly ? "#HttpOnly_" : "").Append(c.Domain).Append('\t')
                     .Append(c.Domain.StartsWith('.') ? "TRUE" : "FALSE").Append('\t').Append(path).Append('\t')
                     .Append(c.IsSecure ? "TRUE" : "FALSE").Append('\t')
-                    .Append(c.IsSession ? "0" : ((long)c.Expires).ToString(CultureInfo.InvariantCulture))
+                    .Append(expiresText)
                     .Append('\t').Append(c.Name).Append('\t').Append(c.Value).Append('\n');
             }
-            await AppServices.Current.ApiClient.ImportSessionAsync(_platform, text.ToString(), expectedGeneration: _generation);
+            var imported = await AppServices.Current.ApiClient.ImportSessionAsync(_platform, text.ToString(), expectedGeneration: _generation);
             if (_disposed) return;
-            await AppServices.Current.MainVm.SettingsVm.LoadAllAsync();
-            if (!_disposed) AppServices.Current.CloseWorkspace();
+            // 会话已成功落盘：立即停止轮询并推进 generation，防止后续刷新异常导致重复提交旧 generation 触发 SOURCE_EXPIRED。
+            _generation = imported.Generation;
+            _lastPollErrorSignature = null;
+            _timer.Stop();
+            try
+            {
+                await AppServices.Current.MainVm.SettingsVm.LoadSelectedSessionPolicyAsync();
+                if (_platform == "哔哩哔哩")
+                {
+                    await AppServices.Current.MainVm.SettingsVm.LoadInitialAsync();
+                    await AppServices.Current.MainVm.SettingsVm.LoadBilibiliAccountAsync();
+                }
+            }
+            catch (Exception refreshEx)
+            {
+                AppServices.WriteCrashLog("WorkspaceLogin.Refresh", refreshEx);
+            }
+            if (!_disposed)
+            {
+                AppServices.Current.MainVm.Notify("已保存 %d 项 Cookie 并关闭登录窗口；请重新解析验证账号。", InfoBarSeverity.Success, imported.CookieCount);
+                AppServices.Current.CloseWorkspace();
+            }
         }
         catch (Exception ex)
         {
-            if (!_disposed && manual)
+            var isSourceExpired = ex.Message.Contains("SOURCE_EXPIRED", StringComparison.OrdinalIgnoreCase);
+            if (isSourceExpired)
+            {
+                _timer.Stop();
+            }
+            if (!_disposed && (manual || isSourceExpired))
             {
                 _status.Text = AppServices.Current.Loc.TranslateBackendText(ex.Message);
                 PanelTransitionHelper.PlayHorizontalShake(_status, 220);
             }
-            AppServices.WriteCrashLog("WorkspaceLogin.Capture", ex);
+            var sig = $"{ex.GetType().FullName}:{ex.Message}";
+            if (manual || !string.Equals(_lastPollErrorSignature, sig, StringComparison.Ordinal))
+            {
+                _lastPollErrorSignature = sig;
+                AppServices.WriteCrashLog("WorkspaceLogin.Capture", ex);
+            }
         }
         finally { _capturing = false; }
     }

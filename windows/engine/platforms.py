@@ -154,7 +154,7 @@ class PlatformEngine:
                 source = item['url']; w, h = item.get('width') or 0, item.get('height') or 0
                 identity = hashlib.sha256(source.encode()).hexdigest()[:20]
                 urls.append(source)
-                kbps = float(item.get('bitrateKbps') or 0)
+                kbps = float(item.get('bitrateKbps') or item.get('tbr') or 0)
                 sz_bytes, sz_src, sz_text = resolve_format_size_fields(
                     exact_bytes=item.get('sizeBytes') or item.get('size'),
                     bitrate_kbps=kbps,
@@ -167,52 +167,126 @@ class PlatformEngine:
         elif site == '快手':
             from engine.kuaishou import parse_page
             from engine.media_resolver import UA
+            from engine.auto_browser_crawler import crawl_video_raw, is_enabled as auto_crawl_enabled
+            from engine.media_errors import code as err_code
             session.headers['User-Agent'] = UA
-            response = page(session, raw)
-            info = parse_page(response.text, response.url)
+            try:
+                response = page(session, raw)
+                info = parse_page(response.text, response.url)
+            except Exception as ks_exc:
+                if err_code(ks_exc) in ('BROWSER_ASSIST_REQUIRED', 'MEDIA_UNCONFIRMED', 'EXTRACTOR_CHANGED') and auto_crawl_enabled():
+                    crawled = crawl_video_raw(raw, site, cancel=cancelled)
+                    info = {
+                        'id': crawled.get('id') or 'ks',
+                        'title': crawled.get('title') or '快手视频',
+                        'thumbnail': crawled.get('thumbnail') or '',
+                        'duration_ms': int(round(float(crawled.get('duration') or 0) * 1000)),
+                        'formats': [
+                            dict(url=f['url'], width=int(f.get('width') or 0), height=int(f.get('height') or 0),
+                                 fps=int(f.get('fps') or 0), vcodec=f.get('vcodec') or 'unknown',
+                                 sizeBytes=f.get('sizeBytes'), bitrateKbps=float(f.get('bitrateKbps') or 0))
+                            for f in crawled.get('formats') or []
+                        ],
+                    }
+                else:
+                    raise
             identifier, title, thumbnail = info['id'], info['title'], info['thumbnail']
             author = ''
+            from engine.size_helper import resolve_format_size_fields
+            dur_sec = float(info.get('duration_ms') or 0) / 1000.0
             formats, urls = [], []
             for item in info['formats']:
                 source, w, h = item['url'], item['width'], item['height']
                 identity = hashlib.sha256(f"{urlsplit(source).netloc}{urlsplit(source).path}|{w}|{h}|{item['vcodec']}".encode()).hexdigest()[:16]
                 urls.append(source)
+                kbps = float(item.get('bitrateKbps') or 0)
+                sz_bytes, sz_src, sz_text = resolve_format_size_fields(
+                    exact_bytes=item.get('sizeBytes'),
+                    bitrate_kbps=kbps,
+                    duration_sec=dur_sec,
+                )
                 formats.append(FormatOption(formatId='ks_' + identity, resolutionLabel=label(w, h) if w or h else '平台视频源（尺寸未知）',
-                                            width=w, height=h, fps=item['fps'], vcodec=item['vcodec']))
+                                            width=w, height=h, fps=item['fps'], vcodec=item['vcodec'],
+                                            videoBitrateKbps=kbps, sizeBytes=sz_bytes, sizeSource=sz_src, approximateSize=sz_text))
         elif site == '小红书':
             from engine.media_resolver import xhs_target, xhs_video_formats
-            canonical, identifier, item = xhs_target(session, raw)
-            streams = xhs_video_formats(item, session)
+            from engine.auto_browser_crawler import crawl_video_raw, is_enabled as auto_crawl_enabled
+            from engine.media_errors import code as err_code
+            try:
+                canonical, identifier, item = xhs_target(session, raw)
+                streams = xhs_video_formats(item, session)
+                if not streams:
+                    raise RuntimeError('[MEDIA_UNCONFIRMED] 当前会话未取得笔记视频')
+                title, author = item.get('title') or item.get('desc') or identifier, (item.get('user') or {}).get('nickname') or ''
+                thumbnail = ((item.get('imageList') or [{}])[0]).get('urlDefault') or ''
+            except Exception as xhs_exc:
+                if err_code(xhs_exc) in ('BROWSER_ASSIST_REQUIRED', 'MEDIA_UNCONFIRMED', 'EXTRACTOR_CHANGED') and auto_crawl_enabled():
+                    crawled = crawl_video_raw(raw, site, cancel=cancelled)
+                    identifier = str(crawled.get('id') or 'xhs')
+                    title = str(crawled.get('title') or identifier)
+                    author = str(crawled.get('uploader') or '')
+                    thumbnail = str(crawled.get('thumbnail') or '')
+                    streams = [
+                        dict(url=f['url'], width=int(f.get('width') or 0), height=int(f.get('height') or 0),
+                             vcodec=f.get('vcodec') or '', note=f.get('format_note') or '自动探测流',
+                             sizeBytes=f.get('sizeBytes'), bitrateKbps=float(f.get('bitrateKbps') or 0))
+                        for f in crawled.get('formats') or []
+                    ]
+                else:
+                    raise
+            from engine.size_helper import resolve_format_size_fields
             formats, urls = [], []
             for v in streams:
                 source = v['url']
                 if source in urls: continue
                 w, h = v['width'], v['height']; urls.append(source)
                 identity = hashlib.sha256(source.encode()).hexdigest()[:20]
-                formats.append(FormatOption(formatId='xhs_' + identity, resolutionLabel=label(w, h), width=w, height=h, vcodec=v['vcodec'], note=v['note']))
+                sz_bytes, sz_src, sz_text = resolve_format_size_fields(exact_bytes=v.get('sizeBytes') or v.get('size'))
+                formats.append(FormatOption(formatId='xhs_' + identity, resolutionLabel=label(w, h) if (w or h) else '源视频（尺寸未知）',
+                                            width=w, height=h, vcodec=v.get('vcodec') or '', note=v.get('note') or '',
+                                            sizeBytes=sz_bytes, sizeSource=sz_src, approximateSize=sz_text))
             if not urls: raise RuntimeError('[MEDIA_UNCONFIRMED] 当前会话未取得笔记视频')
-            title, author = item.get('title') or item.get('desc') or identifier, (item.get('user') or {}).get('nickname') or ''
-            thumbnail = ((item.get('imageList') or [{}])[0]).get('urlDefault') or ''
         elif site == '小黑盒':
+            from engine.auto_browser_crawler import crawl_video_raw, is_enabled as auto_crawl_enabled
             response = page(session, raw)
             identifier = (parse_qs(urlsplit(raw).query).get('link_id') or [None])[0] or urlsplit(response.url).path.rsplit('/', 1)[-1]
             urls = []
             for m in re.finditer(r'<(?:video|source)\b[^>]*\bsrc=["\']([^"\']+)["\']', response.text, re.I):
                 url = urljoin(response.url, html.unescape(m[1]))
                 if re.search(r'\.(mp4|m3u8)(?:\?|$)', url, re.I): urls.append(url)
-            if not urls: raise RuntimeError('[BROWSER_ASSIST_REQUIRED] 分享页没有公开媒体，请在内置浏览器打开并播放目标内容')
             title_match = re.search(r'<title[^>]*>(.*?)</title>', response.text, re.S | re.I)
             title, author, thumbnail = html.unescape(title_match[1]).strip() if title_match else identifier, '', ''
-            formats = [FormatOption(formatId=str(i), resolutionLabel=f'媒体 {i + 1}') for i in range(len(urls))]
+            if not urls:
+                if auto_crawl_enabled():
+                    crawled = crawl_video_raw(raw, site, cancel=cancelled)
+                    urls = [f['url'] for f in crawled.get('formats') or [] if f.get('url')]
+                    title = str(crawled.get('title') or title or identifier)
+                    author = str(crawled.get('uploader') or '')
+                    thumbnail = str(crawled.get('thumbnail') or '')
+                    formats = [
+                        FormatOption(
+                            formatId=str(i),
+                            resolutionLabel=label(int(f.get('width') or 0), int(f.get('height') or 0)) if (f.get('width') or f.get('height')) else f'媒体 {i + 1}',
+                            width=int(f.get('width') or 0),
+                            height=int(f.get('height') or 0),
+                        )
+                        for i, f in enumerate(crawled.get('formats') or [])
+                        if f.get('url')
+                    ]
+                else:
+                    raise RuntimeError('[MEDIA_UNCONFIRMED] 小黑盒分享页没有公开媒体')
+            else:
+                formats = [FormatOption(formatId=str(i), resolutionLabel=f'媒体 {i + 1}') for i in range(len(urls))]
         else: raise ValueError('平台不支持')
         if not frames:
-            pairs = sorted(zip(formats, urls), key=lambda pair: (pair[0].width * pair[0].height, pair[0].fps), reverse=True)
+            pairs = sorted(zip(formats, urls), key=lambda pair: (pair[0].width * pair[0].height, pair[0].video_bitrate_kbps, pair[0].fps), reverse=True)
             formats, urls = [f for f, _ in pairs], [u for _, u in pairs]
         from core.custom_cookies import custom_cookie_generation
         generation = sessions.status(site)['generation']
         cache_scope = (config.proxy_url, custom_cookie_generation(raw))
         cls._sources[raw] = {'urls': urls, 'formats': formats, 'site': site, 'frames': frames,
-                             'id': identifier, 'generation': generation, 'scope': cache_scope, 'created': time.monotonic()}
+                             'id': identifier, 'generation': generation, 'scope': cache_scope,
+                             'referer': raw, 'created': time.monotonic()}
         return VideoMetadata(url=raw, title=title, author=author, thumbnailUrl=thumbnail, siteName=site,
                              availableVideoFormats=formats, mediaId=identifier,
                              qualityWarning=result.get('quality_warning', '') if site == '抖音' else '',

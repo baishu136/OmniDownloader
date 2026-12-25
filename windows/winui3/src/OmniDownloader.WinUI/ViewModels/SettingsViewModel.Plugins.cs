@@ -74,12 +74,13 @@ public sealed partial class SettingsViewModel
 
             if (resp.Info is not null)
             {
+                var loc = _services.Loc;
                 var jsText = resp.Info.JsRuntime?.Available == true
                     ? resp.Info.JsRuntime.Engine
-                    : "未检测到";
-                var protoTag = caps.ProtocolVersion >= 2 ? "API v2" : "API v1 兼容";
-                UnifiedCoreBadge = $"{protoTag} · Spec v{resp.Info.SpecVersion} · {resp.Info.EnabledPluginCount}/{resp.Info.PluginCount} 启用";
-                UnifiedCoreSummaryText = $"平台注册表 {resp.Info.PlatformCount} 站 · JS 运行时: {jsText} · 支持 JSON / JS / yt-dlp / Python 热重载";
+                    : loc.T("未检测到");
+                var protoTag = caps.ProtocolVersion >= 2 ? "API v2" : loc.T("API v1 兼容");
+                UnifiedCoreBadge = loc.T("%s · Spec v%s · %d/%d 启用", protoTag, resp.Info.SpecVersion, resp.Info.EnabledPluginCount, resp.Info.PluginCount);
+                UnifiedCoreSummaryText = loc.T("平台注册表 %d 站 · JS 运行时：%s · 支持 JSON / JS / yt-dlp / Python 热重载", resp.Info.PlatformCount, jsText);
             }
         }
         catch (OperationCanceledException)
@@ -90,7 +91,7 @@ public sealed partial class SettingsViewModel
         {
             if (seq == Volatile.Read(ref _refreshCorePluginsSeq))
             {
-                UnifiedCoreSummaryText = $"读取统一核心插件失败: {ex.Message}";
+                UnifiedCoreSummaryText = _services.Loc.T("读取统一核心插件失败：%s", _services.Loc.TranslateBackendText(ex.Message));
             }
         }
     }
@@ -106,7 +107,7 @@ public sealed partial class SettingsViewModel
         }
         catch (Exception ex)
         {
-            _main.Notify($"重载插件失败: {ex.Message}", InfoBarSeverity.Error);
+            _main.Notify("重载插件失败：%s", InfoBarSeverity.Error, _services.Loc.TranslateBackendText(ex.Message));
         }
     }
 
@@ -116,11 +117,11 @@ public sealed partial class SettingsViewModel
         {
             await _services.ApiClient.PatchCorePluginAsync(pluginId, enabled: enabled);
             await RefreshCorePluginsAsync();
-            _main.Notify(enabled ? $"已启用 {pluginId}" : $"已停用 {pluginId}", InfoBarSeverity.Informational);
+            _main.Notify(enabled ? "已启用 %s" : "已停用 %s", InfoBarSeverity.Informational, pluginId);
         }
         catch (Exception ex)
         {
-            _main.Notify($"更新插件状态失败: {ex.Message}", InfoBarSeverity.Error);
+            _main.Notify("更新插件状态失败：%s", InfoBarSeverity.Error, _services.Loc.TranslateBackendText(ex.Message));
             await RefreshCorePluginsAsync();
         }
     }
@@ -130,7 +131,7 @@ public sealed partial class SettingsViewModel
         using var doc = JsonDocument.Parse(jsonText);
         var saved = await _services.ApiClient.InstallExtensionTxAsync(doc.RootElement.Clone(), source: "local_edit");
         await RefreshCorePluginsAsync();
-        _main.Notify($"插件「{saved.Name}」已通过事务校验并热生效 (v{saved.Version})", InfoBarSeverity.Success);
+        _main.Notify("插件「%s」已通过事务校验并热生效 (v%s)", InfoBarSeverity.Success, saved.Name, saved.Version);
     }
 
     public async Task ImportCorePluginJsonAsync(string jsonText)
@@ -138,10 +139,14 @@ public sealed partial class SettingsViewModel
         using var doc = JsonDocument.Parse(jsonText);
         var saved = await _services.ApiClient.InstallExtensionTxAsync(doc.RootElement.Clone(), source: "import");
         await RefreshCorePluginsAsync();
-        var msg = saved.Enabled
-            ? $"插件「{saved.Name}」已通过完整性校验并导入 (v{saved.Version})"
-            : $"插件「{saved.Name}」已安全导入（未验证代码插件默认禁用，请审核后手动启用）";
-        _main.Notify(msg, saved.Enabled ? InfoBarSeverity.Success : InfoBarSeverity.Informational);
+        if (saved.Enabled)
+        {
+            _main.Notify("插件「%s」已通过完整性校验并导入 (v%s)", InfoBarSeverity.Success, saved.Name, saved.Version);
+        }
+        else
+        {
+            _main.Notify("插件「%s」已安全导入（未验证代码插件默认禁用，请审核后手动启用）", InfoBarSeverity.Informational, saved.Name);
+        }
     }
 
     public Task<ExtensionVersionsResponseDto> GetCorePluginVersionsAsync(string pluginId) =>
@@ -151,15 +156,17 @@ public sealed partial class SettingsViewModel
     {
         var rb = await _services.ApiClient.RollbackExtensionAsync(pluginId, targetVersion);
         await RefreshCorePluginsAsync();
-        _main.Notify($"插件 {pluginId} 已从 v{rb.FromVersion} 回滚至 v{rb.RolledBackTo}", InfoBarSeverity.Success);
+        _main.Notify("插件 %s 已从 v%s 回滚至 v%s", InfoBarSeverity.Success, pluginId, rb.FromVersion, rb.RolledBackTo);
     }
 
     public async Task SetCorePluginTrustAsync(string pluginId, string trustLevel, bool revokeActive = true)
     {
         var res = await _services.ApiClient.SetExtensionTrustAsync(pluginId, trustLevel, revokeActive);
         await RefreshCorePluginsAsync();
-        var note = res.CancelledActiveOperations > 0 ? $"（已中止 {res.CancelledActiveOperations} 个在途操作）" : string.Empty;
-        _main.Notify($"已更新 {pluginId} 信任等级为 {trustLevel}{note}", InfoBarSeverity.Informational);
+        var note = res.CancelledActiveOperations > 0
+            ? _services.Loc.T("（已中止 %d 个在途操作）", res.CancelledActiveOperations)
+            : string.Empty;
+        _main.Notify("已更新 %s 信任等级为 %s%s", InfoBarSeverity.Informational, pluginId, trustLevel, note);
     }
 
     public async Task<string> GetExtensionDiagnosticsJsonAsync()
@@ -174,11 +181,11 @@ public sealed partial class SettingsViewModel
         {
             await _services.ApiClient.DeleteCorePluginAsync(pluginId);
             await RefreshCorePluginsAsync();
-            _main.Notify($"已清理/重置插件 {pluginId}", InfoBarSeverity.Informational);
+            _main.Notify("已清理/重置插件 %s", InfoBarSeverity.Informational, pluginId);
         }
         catch (Exception ex)
         {
-            _main.Notify($"操作失败: {ex.Message}", InfoBarSeverity.Error);
+            _main.Notify("操作失败：%s", InfoBarSeverity.Error, _services.Loc.TranslateBackendText(ex.Message));
         }
     }
 
@@ -203,13 +210,13 @@ public sealed partial class SettingsViewModel
         using var doc = JsonDocument.Parse(jsonText);
         await _services.ApiClient.SaveCoreSpecAsync(specId, doc.RootElement.Clone());
         await RefreshCorePluginsAsync();
-        _main.Notify($"核心规范 {specId}.json 已保存并热重载", InfoBarSeverity.Success);
+        _main.Notify("核心规范 %s.json 已保存并热重载", InfoBarSeverity.Success, specId);
     }
 
     public async Task ResetCoreSpecAsync(string specId)
     {
         await _services.ApiClient.ResetCoreSpecAsync(specId);
         await RefreshCorePluginsAsync();
-        _main.Notify($"核心规范 {specId}.json 已恢复默认", InfoBarSeverity.Informational);
+        _main.Notify("核心规范 %s.json 已恢复默认", InfoBarSeverity.Informational, specId);
     }
 }

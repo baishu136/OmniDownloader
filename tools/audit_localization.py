@@ -28,7 +28,7 @@ def android_tables():
     return result
 
 
-def owned_ui_keys(include_native=True):
+def web_ui_keys():
     keys = set()
 
     class WebCopy(HTMLParser):
@@ -53,29 +53,43 @@ def owned_ui_keys(include_native=True):
         for quote, raw_val in re.findall(r"(?:^|[^\w.$])(?:t|toast)\(\s*(['\"])((?:\\.|(?!\1)[^\\\n])+)\1", text):
             value = _unescape(raw_val)
             if HAN.search(value): keys.add(value)
-    for path in ((ROOT / 'windows/winui3/src/OmniDownloader.WinUI').rglob('*.xaml') if include_native else []):
+    return keys - BRANDS - NATIVE_LANGUAGE_NAMES
+
+
+def winui_ui_keys():
+    keys = set()
+
+    def _unescape(raw: str) -> str:
+        return (raw.replace('\\\\', '\\').replace('\\n', '\n')
+                   .replace('\\r', '\r').replace('\\t', '\t')
+                   .replace('\\"', '"').replace("\\'", "'"))
+
+    for path in (ROOT / 'windows/winui3/src/OmniDownloader.WinUI').rglob('*.xaml'):
         if not path.is_file() or {'bin', 'obj'} & set(path.parts): continue
         for element in ET.parse(path).iter():
             for attribute, value in element.attrib.items():
                 if 'Localized.' in attribute and HAN.search(value): keys.add(value)
-    for path in ((ROOT / 'windows/winui3/src').rglob('*.cs') if include_native else []):
+    for path in (ROOT / 'windows/winui3/src').rglob('*.cs'):
         if not path.is_file() or {'bin', 'obj'} & set(path.parts): continue
         text = path.read_text('utf-8')
         for raw_val in re.findall(r'(?:\bLoc\.T|\.T|\bT|\.Format|Notify)\(\s*"((?:\\.|[^"\\\n])+)"', text):
             value = _unescape(raw_val)
             if HAN.search(value): keys.add(value)
-    if include_native:
-        # These tables pass keys indirectly to Loc.T. Skip IDs and search-only keywords.
-        ui = ROOT / 'windows/winui3/src/OmniDownloader.WinUI'
-        for file, fields in (
-            ('Views/SettingsPage.xaml.cs', slice(1, 3)),
-            ('Controls/Settings/SettingsSearchCatalog.cs', slice(2, 5)),
-        ):
-            text = (ui / file).read_text('utf-8')
-            literal = r'"((?:\\.|[^"\\])*)"'
-            row = r'\bnew\s*\(\s*' + r'\s*,\s*'.join([literal] * fields.stop)
-            for values in re.findall(row, text):
-                keys.update(_unescape(v) for v in values[fields] if HAN.search(v))
+    ui = ROOT / 'windows/winui3/src/OmniDownloader.WinUI'
+    for file, fields in (
+        ('Views/SettingsPage.xaml.cs', slice(1, 3)),
+        ('Controls/Settings/SettingsSearchCatalog.cs', slice(2, 5)),
+    ):
+        text = (ui / file).read_text('utf-8')
+        literal = r'"((?:\\.|[^"\\])*)"'
+        row = r'\bnew\s*\(\s*' + r'\s*,\s*'.join([literal] * fields.stop)
+        for values in re.findall(row, text):
+            keys.update(_unescape(v) for v in values[fields] if HAN.search(v))
+    return keys - BRANDS - NATIVE_LANGUAGE_NAMES
+
+
+def ios_ui_keys():
+    keys = set()
     for path in (ROOT / 'OmniDownloader-iOS/OmniDownloader').rglob('*.swift'):
         text = path.read_text('utf-8')
         for value in re.findall(r'(?:L|OmniLocalization\.text|OmniLocalization\.fmt|Text|Button|Toggle|Label|Section|navigationTitle|alert)\(\s*"([^"\n\\]+)"', text):
@@ -85,13 +99,19 @@ def owned_ui_keys(include_native=True):
         for value in re.findall(r'YouTubeCookies\.failure\(\s*"([^"\n\\]+)"', text):
             body = re.sub(r'^\[[A-Z0-9_]+\]\s*', '', value).strip()
             if HAN.search(body): keys.add(body)
-        # Catch localized literals inside ternary expressions e.g. OmniLocalization.text(cond ? "A" : "B")
         for line in text.splitlines():
             if any(tok in line for tok in ('OmniLocalization.text(', 'OmniLocalization.fmt(', 'OmniPlatform.error(')):
                 for value in re.findall(r'"([^"\n\\]+)"', line):
                     if HAN.search(value) and not value.startswith('['):
                         keys.add(value)
     return keys - BRANDS - NATIVE_LANGUAGE_NAMES
+
+
+def owned_ui_keys(include_native=True):
+    keys = web_ui_keys() | ios_ui_keys()
+    if include_native:
+        keys |= winui_ui_keys()
+    return keys
 
 
 def owned_progress_keys(include_windows=True):
@@ -108,29 +128,35 @@ def owned_progress_keys(include_windows=True):
     return keys
 
 
+def _ordered_placeholders(text: str):
+    return [tok for tok in TOKENS.findall(text) if tok != '%%']
+
+
 def audit():
     errors = []
-    static_keys = owned_ui_keys()
+    web_only = web_ui_keys()
+    winui_only = winui_ui_keys()
+    ios_only = ios_ui_keys()
+    static_keys = web_only | winui_only | ios_only
     progress_keys = owned_progress_keys()
-    keys = static_keys | progress_keys
-    shared_ui_keys = owned_ui_keys(include_native=False)
-    web_keys = shared_ui_keys | progress_keys
-    mobile_keys = shared_ui_keys | owned_progress_keys(include_windows=False)
+    winui_required = winui_only | web_only | progress_keys
+    web_required = web_only | progress_keys
+    ios_required = ios_only | owned_progress_keys(include_windows=False)
     counts = {}
     for relative in CATALOGS:
         catalog = json.loads((ROOT / relative).read_text('utf-8'))
         counts[relative] = len(catalog['zh-CN'])
         for language in LANGUAGES:
-            # Native-only features need translations in their own shipped
-            # catalog, not unrelated iOS/Web source changes.
-            required = keys if '/winui3/' in relative else web_keys if '/web/' in relative else mobile_keys
+            # 按平台精确匹配各自发版字典，避免把 iOS/WinUI 专属键误报到 Web 端
+            required = winui_required if '/winui3/' in relative else web_required if '/web/' in relative else ios_required
             missing = required - set(catalog[language])
             errors.extend(f'{relative} [{language}] missing: {key}' for key in sorted(missing))
             for source, translated in catalog[language].items():
                 if not translated: errors.append(f'{relative} [{language}] empty: {source}')
                 if language == 'en' and source not in NATIVE_LANGUAGE_NAMES and re.search(r'[\u3400-\u9fff\u3040-\u30ff]', translated):
                     errors.append(f'{relative} [en] foreign script: {source}')
-                if sorted(TOKENS.findall(source)) != sorted(TOKENS.findall(translated)):
+                # 严格按顺序比对占位符（防止 %s 与 %d 互换导致格式化错位或 iOS 崩溃）
+                if _ordered_placeholders(source) != _ordered_placeholders(translated):
                     errors.append(f'{relative} [{language}] placeholders: {source}')
         for language, expected in zip(LANGUAGES, [('视频', '纯画面', '音频', 'GIF'), ('視頻', '純畫面', '音訊', 'GIF'), ('Video', 'Video only', 'Audio', 'GIF'), ('動画', '映像のみ', '音声', 'GIF')]):
             if tuple(catalog[language][key] for key in ('视频', '纯画面', '音频', 'GIF')) != expected:
@@ -140,10 +166,10 @@ def audit():
         if set(table) != set(tables['zh-CN']): errors.append(f'Android [{language}] fields differ')
         for field, value in table.items():
             if language == 'en' and not field.startswith('language') and re.search(r'[\u3400-\u9fff\u3040-\u30ff]', value): errors.append(f'Android [en] foreign script: {field}')
-            if sorted(TOKENS.findall(tables['zh-CN'][field])) != sorted(TOKENS.findall(value)):
+            if _ordered_placeholders(tables['zh-CN'][field]) != _ordered_placeholders(value):
                 errors.append(f'Android [{language}] placeholders: {field}')
     return {'ownedUiKeys': len(static_keys), 'ownedProgressKeys': len(progress_keys), 'androidFieldsPerLanguage': len(tables['en']), 'catalogs': counts, 'errors': errors,
-            'scope': 'Static application UI keys, locale fields and format placeholders. Media metadata, native language names, brands and raw diagnostic details retain their original language. Runtime/manual review is separate.'}
+            'scope': 'Static application UI keys, locale fields and ordered format placeholders. Media metadata, native language names, brands and raw diagnostic details retain their original language. Runtime/manual review is separate.'}
 
 
 if __name__ == '__main__':

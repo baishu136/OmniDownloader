@@ -7,6 +7,8 @@ import com.omni.downloader.data.model.FormatOption
 import com.omni.downloader.data.model.TaskStatus
 import com.omni.downloader.data.model.VideoMetadata
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Cookie
@@ -178,12 +180,15 @@ object DomesticDirectExtractor {
                     if (cacheResult) rememberMetadata(parsed)
                     return Result.success(parsed)
                 }
+                DouyinVideoParser.detectUnavailableReason(html, requestedId)?.let { reason ->
+                    return Result.failure(Exception("[CONTENT_UNAVAILABLE] 该抖音作品不可访问或已下架（$reason）"))
+                }
                 if (html.contains("_$" + "jsvmprt") && html.contains("byted_acrawler"))
                     return Result.failure(Exception("[BROWSER_ASSIST_REQUIRED] 抖音页面需要执行网页脚本，尝试自动加载目标页面"))
             }
         }
 
-        return Result.failure(Exception("[BROWSER_ASSIST_REQUIRED] 抖音未返回目标作品详情，请在内置浏览器打开目标作品后提取"))
+        return Result.failure(Exception("[BROWSER_ASSIST_REQUIRED] 抖音静态页未返回目标作品详情，正在切换自动探测"))
     }
 
     private data class DouyinPage(val code: Int, val url: String, val html: String)
@@ -237,7 +242,8 @@ object DomesticDirectExtractor {
         val formats = metadata.availableVideoFormats.map { format ->
             val playbackOutro = runCatching { java.net.URI(format.sourceUrl).path.contains("/playwm/") }.getOrDefault(false)
             val key = DomesticSourceRecovery.resourceKey(format.sourceUrl)
-            if (format.dimensionsVerified || (format.width > 0 && format.height > 0 && !playbackOutro && key !in topKeys)) return@map format
+            val hasExactMetadata = format.width > 0 && format.height > 0 && (format.sizeBytes ?: 0L) > 0L
+            if (format.dimensionsVerified || (hasExactMetadata && !playbackOutro) || (format.width > 0 && format.height > 0 && !playbackOutro && key !in topKeys)) return@map format
             val cacheKey = "${metadata.mediaId}|$scope|${format.sourceUrl}"
             val cached = synchronized(douyinProbes) { douyinProbes[cacheKey] }
                 ?.takeIf { System.nanoTime() - it.at < TimeUnit.MINUTES.toNanos(5) }?.info
@@ -252,11 +258,171 @@ object DomesticDirectExtractor {
                     } }
             } ?: return@map format
             confirmedSources[key] = info
+            val sizeBytesVal = info.fileBytes?.takeIf { it > 0L } ?: format.sizeBytes
+            val sizeText = sizeBytesVal?.let { com.omni.downloader.core.OmniSourceRefStore.formatSizeText(it) }
+                ?.takeIf { it.isNotEmpty() } ?: format.approximateSize
             format.copy(width = info.width, height = info.height, resolutionLabel = QualitySelector.label(info.width, info.height),
+                sizeBytes = sizeBytesVal, approximateSize = sizeText,
                 sourceDurationMs = info.durationMs ?: 0, dimensionsVerified = true)
         }
         return metadata.copy(availableVideoFormats = QualitySelector.sorted(formats)).also { if (remember) rememberMetadata(it) }
     }
+
+    /** 零浏览器全并发直探原画（4K/2K）、1080P、基础 720P 与 540P：一次并发测出全部真实尺寸与精确体积。 */
+    internal suspend fun probeShareHdFallback(metadata: VideoMetadata, budgetMillis: Long = 3_800L): VideoMetadata =
+        coroutineScope {
+            val baseFormat = metadata.availableVideoFormats.firstOrNull {
+                it.sourceUrl.contains("aweme.snssdk.com/aweme/v1/play/") && it.sourceUrl.contains("video_id=")
+            } ?: return@coroutineScope metadata
+            val basePlayUrl = baseFormat.sourceUrl
+            val headers = DomesticMediaSource.headers("抖音")
+
+            val best = metadata.availableVideoFormats.firstOrNull() ?: baseFormat
+            val bestPixels = best.width.toLong() * best.height
+            val bestShortEdge = minOf(best.width, best.height)
+            val refPixels = metadata.referenceWidth.toLong() * metadata.referenceHeight
+            val refShortEdge = minOf(metadata.referenceWidth, metadata.referenceHeight)
+
+            val needBaseProbe = !baseFormat.dimensionsVerified || baseFormat.width <= 0 || baseFormat.height <= 0 || (baseFormat.sizeBytes ?: 0L) <= 0L
+            val want1080 = bestShortEdge < 1080
+            val wantDefault = ((refShortEdge > 1080 || refPixels > 1920L * 1080L) && bestPixels < refPixels) ||
+                (refPixels == 0L && bestShortEdge <= 1080)
+            val want540 = metadata.availableVideoFormats.none { it.width > 0 && it.height > 0 && minOf(it.width, it.height) in 480..600 }
+
+            val existingUrls = metadata.availableVideoFormats.map { it.sourceUrl }.toSet()
+            val hd1080Url = if (want1080) DouyinVideoParser.upgradeSharePlayUrl(basePlayUrl, "1080p")
+                ?.takeUnless { it in existingUrls } else null
+            val defaultUrl = if (wantDefault) DouyinVideoParser.upgradeSharePlayUrl(basePlayUrl, "default")
+                ?.takeUnless { it in existingUrls } else null
+            val sd540Url = if (want540) DouyinVideoParser.upgradeSharePlayUrl(basePlayUrl, "540p")
+                ?.takeUnless { it in existingUrls } else null
+            if (!needBaseProbe && hd1080Url == null && defaultUrl == null && sd540Url == null) {
+                return@coroutineScope metadata
+            }
+
+            val baseJob = if (needBaseProbe) {
+                async(Dispatchers.IO) {
+                    HttpMp4Probe.probe(basePlayUrl, httpClient, headers, budgetMillis)
+                }
+            } else null
+            val hd1080Job = hd1080Url?.let { target ->
+                async(Dispatchers.IO) {
+                    target to HttpMp4Probe.probe(target, httpClient, headers, budgetMillis)
+                }
+            }
+            val defaultJob = defaultUrl?.let { target ->
+                async(Dispatchers.IO) {
+                    target to HttpMp4Probe.probe(target, httpClient, headers, budgetMillis)
+                }
+            }
+            val sd540Job = sd540Url?.let { target ->
+                async(Dispatchers.IO) {
+                    target to HttpMp4Probe.probe(target, httpClient, headers, budgetMillis)
+                }
+            }
+
+            val baseInfo = baseJob?.await()
+            val hd1080Res = hd1080Job?.await()
+            val defaultRes = defaultJob?.await()
+            val sd540Res = sd540Job?.await()
+
+            val updatedExisting = metadata.availableVideoFormats.map { fmt ->
+                if (fmt.sourceUrl == basePlayUrl && baseInfo != null && baseInfo.width > 0 && baseInfo.height > 0) {
+                    val sz = baseInfo.fileBytes?.takeIf { it > 0L } ?: fmt.sizeBytes
+                    val szText = sz?.let { com.omni.downloader.core.OmniSourceRefStore.formatSizeText(it) }
+                        ?.takeIf { it.isNotEmpty() } ?: fmt.approximateSize
+                    fmt.copy(
+                        width = baseInfo.width,
+                        height = baseInfo.height,
+                        resolutionLabel = QualitySelector.label(baseInfo.width, baseInfo.height),
+                        sizeBytes = sz,
+                        approximateSize = szText,
+                        sourceDurationMs = baseInfo.durationMs ?: fmt.sourceDurationMs,
+                        dimensionsVerified = true
+                    )
+                } else fmt
+            }
+
+            val baseShortAfter = updatedExisting.firstOrNull { it.sourceUrl == basePlayUrl }
+                ?.let { minOf(it.width, it.height) }?.takeIf { it > 0 } ?: bestShortEdge
+            val added = mutableListOf<FormatOption>()
+
+            fun isDuplicate(width: Int, height: Int, fileBytes: Long?): Boolean {
+                val all = updatedExisting + added
+                return all.any { it.width == width && it.height == height && (it.sizeBytes ?: 0L) == (fileBytes ?: 0L) }
+            }
+
+            var ceilingPixels = updatedExisting.maxOfOrNull { it.width.toLong() * it.height } ?: bestPixels
+            hd1080Res?.let { (url, info) ->
+                if (info != null && info.width > 0 && info.height > 0 && !isDuplicate(info.width, info.height, info.fileBytes)) {
+                    val sz = info.fileBytes?.takeIf { it > 0L }
+                    added += FormatOption(
+                        formatId = url,
+                        sourceUrl = url,
+                        width = info.width,
+                        height = info.height,
+                        resolutionLabel = QualitySelector.label(info.width, info.height),
+                        sizeBytes = sz,
+                        approximateSize = com.omni.downloader.core.OmniSourceRefStore.formatSizeText(sz),
+                        sourceDurationMs = info.durationMs ?: 0L,
+                        dimensionsVerified = true,
+                        note = "1080p",
+                        sourceHeaders = headers
+                    )
+                    ceilingPixels = maxOf(ceilingPixels, info.width.toLong() * info.height)
+                }
+            }
+
+            // 仅当 ratio=default 实测像素严格高于现有及 1080P 档位时才加入原画（4K/2K）档位，避免对 1080P 原片重复挂载大母带
+            defaultRes?.let { (url, info) ->
+                if (info != null && info.width > 0 && info.height > 0) {
+                    val pixels = info.width.toLong() * info.height
+                    if (pixels > ceilingPixels && !isDuplicate(info.width, info.height, info.fileBytes)) {
+                        val sz = info.fileBytes?.takeIf { it > 0L }
+                        added += FormatOption(
+                            formatId = url,
+                            sourceUrl = url,
+                            width = info.width,
+                            height = info.height,
+                            resolutionLabel = QualitySelector.label(info.width, info.height),
+                            sizeBytes = sz,
+                            approximateSize = com.omni.downloader.core.OmniSourceRefStore.formatSizeText(sz),
+                            sourceDurationMs = info.durationMs ?: 0L,
+                            dimensionsVerified = true,
+                            note = "原画",
+                            sourceHeaders = headers
+                        )
+                    }
+                }
+            }
+
+            sd540Res?.let { (url, info) ->
+                if (info != null && info.width > 0 && info.height > 0 &&
+                    (baseShortAfter <= 0 || minOf(info.width, info.height) < baseShortAfter) &&
+                    !isDuplicate(info.width, info.height, info.fileBytes)
+                ) {
+                    val sz = info.fileBytes?.takeIf { it > 0L }
+                    added += FormatOption(
+                        formatId = url,
+                        sourceUrl = url,
+                        width = info.width,
+                        height = info.height,
+                        resolutionLabel = QualitySelector.label(info.width, info.height),
+                        sizeBytes = sz,
+                        approximateSize = com.omni.downloader.core.OmniSourceRefStore.formatSizeText(sz),
+                        sourceDurationMs = info.durationMs ?: 0L,
+                        dimensionsVerified = true,
+                        note = "540p",
+                        sourceHeaders = headers
+                    )
+                }
+            }
+
+            metadata.copy(
+                availableVideoFormats = QualitySelector.sorted(added + updatedExisting)
+                    .distinctBy { listOf(it.sourceUrl, it.localTranscodeWidth, it.localTranscodeHeight, it.localTranscodeCodec) }
+            )
+        }
 
     /**
      * 快手无水印直接解析
@@ -270,13 +436,17 @@ object DomesticDirectExtractor {
         repeat(6) {
             val uri = java.net.URI(current)
             val host = uri.host.orEmpty().lowercase(java.util.Locale.ROOT)
-            if (uri.scheme !in setOf("http", "https") || !(host == "kuaishou.com" || host.endsWith(".kuaishou.com")))
+            val ksFirstParty = host == "kuaishou.com" || host.endsWith(".kuaishou.com")
+            val ksKnownHost = ksFirstParty || host == "kwai.com" || host.endsWith(".kwai.com") ||
+                host == "gifshow.com" || host.endsWith(".gifshow.com") ||
+                host == "chenzhongtech.com" || host.endsWith(".chenzhongtech.com")
+            if (uri.scheme !in setOf("http", "https") || !ksKnownHost)
                 return Result.failure(Exception("[MEDIA_ID_MISMATCH] 快手跳转到了非平台内容地址"))
             val path = uri.path.orEmpty().lowercase()
             if (path.contains("/login")) return Result.failure(Exception("[AUTH_REQUIRED] 请登录快手后重新解析原链接"))
             if (path.contains("/captcha") || path.contains("/verify")) return Result.failure(Exception("[CHALLENGE_REQUIRED] 请在快手浏览器完成验证"))
             val request = Request.Builder().url(current).header("User-Agent", DESKTOP_UA).header("Referer", "https://www.kuaishou.com/")
-            if (uri.scheme == "https" && !cookieHeader.isNullOrBlank()) request.header("Cookie", cookieHeader)
+            if (ksFirstParty && uri.scheme == "https" && !cookieHeader.isNullOrBlank()) request.header("Cookie", cookieHeader)
             client.newCall(request.build()).execute().use { response ->
                 if (response.code in setOf(301, 302, 303, 307, 308)) {
                     current = response.header("Location")?.let { response.request.url.resolve(it)?.toString() }
@@ -310,7 +480,8 @@ object DomesticDirectExtractor {
         repeat(6) {
             val uri = java.net.URI(current)
             val host = uri.host.orEmpty().lowercase(java.util.Locale.ROOT)
-            val firstParty = host == "xiaohongshu.com" || host.endsWith(".xiaohongshu.com")
+            val firstParty = host == "xiaohongshu.com" || host.endsWith(".xiaohongshu.com") ||
+                host == "rednote.com" || host.endsWith(".rednote.com")
             val shortLink = host in setOf("xhslink.cn", "xhslink.com") || host.endsWith(".xhslink.cn") || host.endsWith(".xhslink.com")
             if (uri.scheme !in setOf("http", "https") || (!firstParty && !shortLink)) {
                 return Result.failure(Exception("[MEDIA_ID_MISMATCH] 小红书链接跳转到了非平台地址"))

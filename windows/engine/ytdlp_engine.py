@@ -460,8 +460,8 @@ class YtDlpEngine:
                         if task.download_type == DownloadType.VIDEO_WITH_AUDIO and selected.get('acodec') == 'none' and not audio_tracks and not gif_source:
                             raise RuntimeError('[NO_AUDIO] 目标未提供音轨，请选择仅视频')
                         if task.download_type == DownloadType.VIDEO_ONLY and not gif_source:
-                            opts.update(format=fid, postprocessors=[{'key': 'FFmpegVideoRemuxer', 'preferedformat': 'mp4'}],
-                                        postprocessor_args={'VideoRemuxer': ['-an']})
+                            # 直接拉取目标纯视频/源流，统一在下方按目标容器执行一次 strip_audio，避免锁死 MP4 与双重拷贝
+                            opts['format'] = fid
                         else:
                             opts['format'] = fid if selected.get('acodec') != 'none' or not audio_tracks else f'{fid}+bestaudio'
                             opts['merge_output_format'] = 'mkv' if intent.get('container') == 'auto' else intent.get('container', 'mp4')
@@ -474,22 +474,37 @@ class YtDlpEngine:
                     paths += [Path(f['filepath']) for f in result.get('requested_downloads', []) if f.get('filepath')]
                     source = next((p for p in reversed(paths) if p.is_file() and p.parent.resolve() == staging.resolve()), None)
                     if not source: raise RuntimeError('[POSTPROCESS_FAILED] 引擎未返回已完成媒体文件')
+            explicit_container = str((intent or {}).get('container') or getattr(task, 'video_container', '') or '').strip().lower()
+            target_container = explicit_container if explicit_container in ('mp4', 'mkv', 'webm') else ''
             if task.download_type == DownloadType.VIDEO_ONLY:
-                muted = staging / 'muted.mp4'
+                mute_ext = target_container or (source.suffix.lstrip('.').lower() if source.suffix.lstrip('.').lower() in ('mp4', 'mkv', 'webm') else 'mp4')
+                muted = staging / f'muted.{mute_ext}'
                 if not asyncio.run(FFmpegHelper.strip_audio(str(source), str(muted))): raise RuntimeError('[POSTPROCESS_FAILED] 移除音轨失败')
                 if probe_output(muted)['audio']: raise RuntimeError('[POSTPROCESS_FAILED] 仅视频成品仍包含音轨')
                 source = muted
+            elif task.download_type == DownloadType.VIDEO_WITH_AUDIO and target_container:
+                # 单文件一体流未触发 yt-dlp Merger 时，按用户显式选择的容器补做转封装
+                from engine.gif_media import inspect_gif
+                if inspect_gif(source) is None and source.suffix.lstrip('.').lower() != target_container:
+                    remuxed = staging / f'remuxed.{target_container}'
+                    if not asyncio.run(FFmpegHelper.remux_container(str(source), str(remuxed))):
+                        raise RuntimeError(f'[POSTPROCESS_FAILED] 重封装为 {target_container} 失败')
+                    source = remuxed
             if task.download_type == DownloadType.GIF:
                 target = staging / 'result.gif'
                 if not asyncio.run(FFmpegHelper.convert_to_gif(str(source), str(target))): raise RuntimeError('[POSTPROCESS_FAILED] GIF转换失败')
                 source = target
             else:
-                verify(source, selected, expected_duration, require_audio and task.download_type == DownloadType.VIDEO_WITH_AUDIO)
+                need_audio = (task.download_type == DownloadType.AUDIO_ONLY) or (require_audio and task.download_type == DownloadType.VIDEO_WITH_AUDIO)
+                verify(source, selected, expected_duration, need_audio)
             ready.write_text(json.dumps({'signature': signature, 'file': source.name}), encoding='utf-8')
         if task.download_type in (DownloadType.VIDEO_WITH_AUDIO, DownloadType.VIDEO_ONLY):
             from engine.gif_media import inspect_gif
             if inspect_gif(source) is not None:
-                target = staging / 'animated-source.mp4'
+                gif_out_ext = str((intent or {}).get('container') or getattr(task, 'video_container', '') or '').strip().lower()
+                if gif_out_ext not in ('mp4', 'mkv', 'webm'):
+                    gif_out_ext = 'mp4'
+                target = staging / f'animated-source.{gif_out_ext}'
                 if not asyncio.run(FFmpegHelper.gif_to_video(str(source), str(target))):
                     raise RuntimeError('[POSTPROCESS_FAILED] GIF 转 MP4 失败，原文件已保留')
                 source = target

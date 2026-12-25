@@ -111,7 +111,17 @@ object StorageExporter {
                     ?: throw IOException("无法写入目标文件")
                 out.use { output -> input.copyTo(output) }
             }
-            val copied = context.contentResolver.openInputStream(uri)?.use { input ->
+            // 优先通过 ParcelFileDescriptor.statSize / OpenableColumns.SIZE 毫秒级校验导出字节数，避免多 GB 视频双倍全盘读取
+            val copied = runCatching {
+                context.contentResolver.openFileDescriptor(uri, "r")?.use { pfd ->
+                    pfd.statSize.takeIf { it >= 0L }
+                }
+            }.getOrNull() ?: runCatching {
+                context.contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.SIZE), null, null, null)?.use { cursor ->
+                    val col = cursor.getColumnIndex(android.provider.OpenableColumns.SIZE)
+                    if (col >= 0 && cursor.moveToFirst() && !cursor.isNull(col)) cursor.getLong(col).takeIf { it >= 0L } else null
+                }
+            }.getOrNull() ?: context.contentResolver.openInputStream(uri)?.use { input ->
                 val buffer = ByteArray(65536); var total = 0L
                 while (true) { val n = input.read(buffer); if (n < 0) break; total += n }
                 total
