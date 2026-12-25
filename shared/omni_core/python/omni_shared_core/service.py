@@ -415,6 +415,7 @@ class OmniCoreService:
         cancel_token: Optional[CancelToken] = None,
         total_budget_ms: Optional[int] = None,
         allow_private: bool = False,
+        exclude_ids: Optional[set[str]] = None,
     ) -> tuple[Optional[dict[str, Any]], Optional[str], list[dict[str, Any]]]:
         """按优先级依次运行匹配插件，受总耗时预算、熔断与取消边界保护。
 
@@ -429,6 +430,8 @@ class OmniCoreService:
             capability=capability,
             target=self.target,
         )
+        if exclude_ids:
+            candidates = [p for p in candidates if p["id"] not in exclude_ids]
         attempts: list[dict[str, Any]] = []
         if not candidates:
             return None, None, attempts
@@ -515,6 +518,294 @@ class OmniCoreService:
                     "elapsedMs": elapsed_ms,
                 })
         return None, None, attempts
+
+    def normalize_url(
+        self,
+        *,
+        url: str,
+        platform: str = "",
+        proxy: str = "",
+        cookie_header_fn: Optional[Callable[[str, str], str]] = None,
+        cancel_token: Optional[CancelToken] = None,
+        total_budget_ms: Optional[int] = None,
+        allow_private: bool = False,
+    ) -> tuple[str, list[dict[str, Any]]]:
+        """标准能力 normalizeUrl（兼容 legacy beforeAnalyze 钩子），按优先级链式标准化 URL（含防 SSRF 改写校验）。"""
+        from .http_broker import assert_public_http_url
+
+        current = str(url or "").strip()
+        eff_platform = platform or self.registry.detect_platform(current)
+        all_attempts: list[dict[str, Any]] = []
+        seen_ids: set[str] = set()
+        for cap in ("normalizeUrl", "beforeAnalyze"):
+            candidates = [
+                p for p in self.plugins.matching_plugins(url=current, platform=eff_platform, capability=cap, target=self.target)
+                if p["id"] not in seen_ids
+            ]
+            if not candidates:
+                continue
+            res, pid, attempts = self.run_plugins_for(
+                url=current,
+                platform=eff_platform,
+                capability=cap,
+                proxy=proxy,
+                cookie_header_fn=cookie_header_fn,
+                cancel_token=cancel_token,
+                total_budget_ms=total_budget_ms,
+                allow_private=allow_private,
+                exclude_ids=seen_ids,
+            )
+            all_attempts.extend(attempts)
+            if pid:
+                seen_ids.add(pid)
+            if isinstance(res, dict):
+                cand = str(res.get("url") or res.get("normalizedUrl") or "").strip()
+                if cand.startswith(("http://", "https://")):
+                    try:
+                        assert_public_http_url(cand, allow_private=allow_private)
+                        current = cand
+                        eff_platform = self.registry.detect_platform(current)
+                    except Exception:
+                        all_attempts.append({"pluginId": pid or "", "status": "ssrf_blocked", "errorCode": "ACCESS_DENIED"})
+        return current, all_attempts
+
+    def detect_platform(
+        self,
+        url: str,
+        *,
+        proxy: str = "",
+        cookie_header_fn: Optional[Callable[[str, str], str]] = None,
+        cancel_token: Optional[CancelToken] = None,
+        total_budget_ms: Optional[int] = None,
+        allow_private: bool = False,
+    ) -> str:
+        """标准能力 detectPlatform：优先使用共享平台注册表，仅在未识别时按需调用 detectPlatform 插件。"""
+        builtin = self.registry.detect_platform(url)
+        if builtin and builtin not in ("网络视频", "未知平台", "其他", "unknown", "other"):
+            return builtin
+        budget = min(2000, self._plugin_timeout_ms())
+        if total_budget_ms is not None:
+            budget = min(budget, max(100, int(total_budget_ms)))
+        res, _, _ = self.run_plugins_for(
+            url=url,
+            platform=builtin or "其他",
+            capability="detectPlatform",
+            proxy=proxy,
+            cookie_header_fn=cookie_header_fn,
+            cancel_token=cancel_token,
+            total_budget_ms=budget,
+            allow_private=allow_private,
+        )
+        if isinstance(res, dict):
+            cand = str(res.get("platform") or res.get("siteName") or "").strip()
+            if cand and len(cand) <= 64:
+                return cand
+        return builtin
+
+    def extract_audio(
+        self,
+        *,
+        url: str,
+        platform: str,
+        proxy: str = "",
+        cookie_header_fn: Optional[Callable[[str, str], str]] = None,
+        cancel_token: Optional[CancelToken] = None,
+        total_budget_ms: Optional[int] = None,
+        allow_private: bool = False,
+    ) -> tuple[Optional[dict[str, Any]], Optional[str], list[dict[str, Any]]]:
+        """标准能力 extractAudio：按优先级运行音频专用插件。"""
+        return self.run_plugins_for(
+            url=url,
+            platform=platform,
+            capability="extractAudio",
+            proxy=proxy,
+            cookie_header_fn=cookie_header_fn,
+            cancel_token=cancel_token,
+            total_budget_ms=total_budget_ms,
+            allow_private=allow_private,
+        )
+
+    def extract_profile(
+        self,
+        *,
+        url: str,
+        platform: str,
+        proxy: str = "",
+        cookie_header_fn: Optional[Callable[[str, str], str]] = None,
+        cancel_token: Optional[CancelToken] = None,
+        total_budget_ms: Optional[int] = None,
+        allow_private: bool = False,
+    ) -> tuple[Optional[dict[str, Any]], Optional[str], list[dict[str, Any]]]:
+        """标准能力 extractProfile：按优先级运行主页/合集提取插件。"""
+        return self.run_plugins_for(
+            url=url,
+            platform=platform,
+            capability="extractProfile",
+            proxy=proxy,
+            cookie_header_fn=cookie_header_fn,
+            cancel_token=cancel_token,
+            total_budget_ms=total_budget_ms,
+            allow_private=allow_private,
+        )
+
+    def transform_formats(
+        self,
+        *,
+        url: str,
+        platform: str,
+        formats: list[dict[str, Any]],
+        proxy: str = "",
+        cookie_header_fn: Optional[Callable[[str, str], str]] = None,
+        cancel_token: Optional[CancelToken] = None,
+        total_budget_ms: Optional[int] = None,
+        allow_private: bool = False,
+    ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+        """标准能力 transformFormats：允许插件过滤/重排/标注格式选项，严禁 URL 注入 formatId、重复 formatId 或清空合法列表。"""
+        if not formats:
+            return [], []
+        candidates = self.plugins.matching_plugins(url=url, platform=platform, capability="transformFormats", target=self.target)
+        if not candidates:
+            return list(formats), []
+        orig_by_id = {str(f.get("formatId") or ""): f for f in formats if isinstance(f, dict) and f.get("formatId")}
+        budget = min(5000, self._plugin_timeout_ms())
+        if total_budget_ms is not None:
+            budget = min(budget, max(100, int(total_budget_ms)))
+        res, _, attempts = self.run_plugins_for(
+            url=url,
+            platform=platform,
+            capability="transformFormats",
+            proxy=proxy,
+            cookie_header_fn=cookie_header_fn,
+            extra_context={"formats": copy.deepcopy(formats)},
+            cancel_token=cancel_token,
+            total_budget_ms=budget,
+            allow_private=allow_private,
+        )
+        if not isinstance(res, dict) or not isinstance(res.get("formats"), list):
+            return list(formats), attempts
+        transformed: list[dict[str, Any]] = []
+        seen_fids: set[str] = set()
+        for item in res["formats"]:
+            if not isinstance(item, dict):
+                continue
+            fid = str(item.get("formatId") or "").strip()
+            if not fid or fid.startswith(("http://", "https://")) or fid not in orig_by_id or fid in seen_fids:
+                continue
+            seen_fids.add(fid)
+            merged = dict(orig_by_id[fid])
+            for safe_key in ("resolutionLabel", "note", "ext", "container", "dynamicRange", "recommended"):
+                if safe_key in item and item[safe_key] is not None:
+                    merged[safe_key] = item[safe_key]
+            transformed.append(merged)
+        return (transformed if transformed else list(formats)), attempts
+
+    def plan_download(
+        self,
+        *,
+        url: str,
+        platform: str,
+        plan: dict[str, Any],
+        proxy: str = "",
+        cookie_header_fn: Optional[Callable[[str, str], str]] = None,
+        cancel_token: Optional[CancelToken] = None,
+        total_budget_ms: Optional[int] = None,
+        allow_private: bool = False,
+    ) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+        """标准能力 planDownload（兼容 beforeDownload）：仅合入白名单安全字段，拦截凭据头与 CRLF 注入。"""
+        import re as _re
+
+        eff = dict(plan or {})
+        all_attempts: list[dict[str, Any]] = []
+        seen_ids: set[str] = set()
+        budget = min(5000, self._plugin_timeout_ms())
+        if total_budget_ms is not None:
+            budget = min(budget, max(100, int(total_budget_ms)))
+        header_name_re = _re.compile(r"^[A-Za-z0-9-]+$")
+        for cap in ("planDownload", "beforeDownload"):
+            candidates = [
+                p for p in self.plugins.matching_plugins(url=url, platform=platform, capability=cap, target=self.target)
+                if p["id"] not in seen_ids
+            ]
+            if not candidates:
+                continue
+            res, pid, attempts = self.run_plugins_for(
+                url=url,
+                platform=platform,
+                capability=cap,
+                proxy=proxy,
+                cookie_header_fn=cookie_header_fn,
+                extra_context={"plan": copy.deepcopy(eff)},
+                cancel_token=cancel_token,
+                total_budget_ms=budget,
+                allow_private=allow_private,
+                exclude_ids=seen_ids,
+            )
+            all_attempts.extend(attempts)
+            if pid:
+                seen_ids.add(pid)
+            if not isinstance(res, dict):
+                continue
+            for key in ("title", "filename", "container", "downloadType", "preferredQuality"):
+                val = res.get(key)
+                if isinstance(val, str) and val.strip():
+                    cleaned = val.replace("\r", "").replace("\n", "").replace("\x00", "").strip()
+                    if cleaned:
+                        eff[key] = cleaned[:200]
+            if isinstance(res.get("headers"), dict):
+                safe_headers = dict(eff.get("headers") or {})
+                for hk, hv in res["headers"].items():
+                    hk_raw = str(hk or "").strip()
+                    hv_raw = str(hv or "").strip()
+                    if not hk_raw or not header_name_re.fullmatch(hk_raw):
+                        continue
+                    if any(ch in hv_raw for ch in ("\r", "\n", "\x00")):
+                        continue
+                    hkl = hk_raw.lower()
+                    if hkl in ("cookie", "authorization", "proxy-authorization", "host"):
+                        continue
+                    safe_headers[hk_raw] = hv_raw[:1024]
+                eff["headers"] = safe_headers
+        return eff, all_attempts
+
+    def post_process(
+        self,
+        *,
+        url: str,
+        platform: str,
+        artifact: dict[str, Any],
+        proxy: str = "",
+        cookie_header_fn: Optional[Callable[[str, str], str]] = None,
+        cancel_token: Optional[CancelToken] = None,
+        total_budget_ms: Optional[int] = None,
+        allow_private: bool = False,
+    ) -> tuple[Optional[dict[str, Any]], list[dict[str, Any]]]:
+        """标准能力 postProcess（只读元数据/通知钩子，异常严格隔离，绝不影响已校验成品状态）。"""
+        candidates = self.plugins.matching_plugins(url=url, platform=platform, capability="postProcess", target=self.target)
+        if not candidates:
+            return None, []
+        safe_artifact = {
+            k: artifact.get(k)
+            for k in ("taskId", "title", "platform", "downloadType", "fileName", "fileSizeBytes", "extension")
+            if k in (artifact or {})
+        }
+        budget = min(10000, self._plugin_timeout_ms())
+        if total_budget_ms is not None:
+            budget = min(budget, max(100, int(total_budget_ms)))
+        try:
+            res, _, attempts = self.run_plugins_for(
+                url=url,
+                platform=platform,
+                capability="postProcess",
+                proxy=proxy,
+                cookie_header_fn=cookie_header_fn,
+                extra_context={"artifact": safe_artifact},
+                cancel_token=cancel_token,
+                total_budget_ms=budget,
+                allow_private=allow_private,
+            )
+            return (res if isinstance(res, dict) else None), attempts
+        except Exception as exc:
+            return None, [{"status": "isolated_error", "error": sanitize(exc)}]
 
     def test_plugin(
         self,

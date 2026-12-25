@@ -208,7 +208,7 @@ data class OmniPluginManifest(
         val VALID_CAPABILITIES = setOf(
             "beforeAnalyze", "normalizeUrl", "detectPlatform",
             "extractVideo", "extractAudio", "extractImages", "extractProfile",
-            "transformFormats", "beforeDownload", "planDownload", "webviewCapture"
+            "transformFormats", "beforeDownload", "planDownload", "postProcess", "webviewCapture"
         )
 
         val jsonCodec = Json {

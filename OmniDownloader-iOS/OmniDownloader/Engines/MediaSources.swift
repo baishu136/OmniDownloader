@@ -157,12 +157,13 @@ enum MediaResolver {
         let original=UrlSniffer.extractFirstUrl(from:raw) ?? raw
         var url=await UrlSniffer.resolveRedirects(for:original)
         var site=OmniPlatform.detect(url)
-        // 统一核心插件钩子（beforeAnalyze + JSON 声明式 / JavaScriptCore 跨端插件；异常严格隔离不破坏原生解析）
+        // 统一核心插件钩子（normalizeUrl/beforeAnalyze + detectPlatform + extractVideo/Audio/Images/Profile + transformFormats）
         url = await OmniCoreService.shared.applyBeforeAnalyze(url, platform: site)
-        site = OmniPlatform.detect(url)
+        site = await OmniCoreService.shared.detectPlatformWithPlugins(url, builtinSite: OmniPlatform.detect(url))
         if let pluginVideo = await OmniCoreService.shared.tryPluginVideo(url, platform: site) {
-            MediaSources.shared.remember(pluginVideo)
-            return pluginVideo
+            let transformed = await OmniCoreService.shared.applyTransformFormats(url, platform: site, meta: pluginVideo)
+            MediaSources.shared.remember(transformed)
+            return transformed
         }
         if let pluginImages = await OmniCoreService.shared.tryPluginImages(url, platform: site) {
             MediaSources.shared.remember(pluginImages)
@@ -170,7 +171,9 @@ enum MediaResolver {
         }
         if site=="哔哩哔哩"{
             if URL(string:url)?.host=="t.bilibili.com" || url.contains("/opus/"){throw MediaRouting.images(try await ImagePostEngine.analyze(url))}
-            let value=try await BilibiliExtractor.shared.extract(rawUrl:url);MediaSources.shared.remember(value);return value
+            let rawValue=try await BilibiliExtractor.shared.extract(rawUrl:url)
+            let value=await OmniCoreService.shared.applyTransformFormats(url, platform: site, meta: rawValue)
+            MediaSources.shared.remember(value);return value
         }
         if site=="抖音"{return try await DomesticExtractor.shared.extract(rawUrl:url)}
         if site=="X (Twitter)"{

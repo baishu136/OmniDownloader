@@ -128,7 +128,7 @@ public struct OmniPluginManifest: Codable, Equatable, Identifiable {
     public static let validCapabilities: Set<String> = [
         "beforeAnalyze", "normalizeUrl", "detectPlatform",
         "extractVideo", "extractAudio", "extractImages", "extractProfile",
-        "transformFormats", "beforeDownload", "planDownload", "webviewCapture"
+        "transformFormats", "beforeDownload", "planDownload", "postProcess", "webviewCapture"
     ]
     public static let maxScriptBytes = 512 * 1024
     public static let maxRegexLength = 256

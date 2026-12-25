@@ -95,6 +95,7 @@ class OmniPluginRuntime(
     val httpBroker: PluginHttpBroker = PluginHttpBroker(),
     val sourceRefs: OmniSourceRefStore = OmniSourceRefStore(),
     val scheduler: ExtensionScheduler? = null,
+    internal val jsInvokeOverride: ((OmniPluginManifest, String, JsonObject) -> JsonObject?)? = null,
 ) {
     private val json = Json { ignoreUnknownKeys = true }
     @Volatile
@@ -196,14 +197,15 @@ class OmniPluginRuntime(
         val defaultExt = decl.defaultExt.ifBlank { "mp4" }
 
         if (mode == "direct_url") {
-            if (capability != "extractVideo") return null
+            if (capability !in setOf("extractVideo", "extractAudio")) return null
             assertPublicHttpUrl(url, allowPrivate)
             val ext = guessExt(url, defaultExt)
             val filePart = runCatching { URI(url).path.substringAfterLast('/') }.getOrDefault("media").ifBlank { "media" }
             val prefix = (plugin.config["defaultTitlePrefix"] as? JsonPrimitive)?.contentOrNull?.trim().orEmpty()
             val title = if (prefix.isNotEmpty()) "$prefix · $filePart" else filePart
+            val isAudio = capability == "extractAudio" || ext in setOf("mp3", "m4a", "flac", "opus", "wav", "ogg", "aac")
             return buildJsonObject {
-                put("kind", "video")
+                put("kind", if (isAudio) "audio" else "video")
                 put("title", title.take(240))
                 put("author", plugin.name)
                 put("thumbnailUrl", "")
@@ -212,11 +214,11 @@ class OmniPluginRuntime(
                 put("pluginId", plugin.id)
                 put("formats", JsonArray(listOf(buildJsonObject {
                     put("formatId", "plugin-${plugin.id}-direct")
-                    put("qualityLabel", "直链原画")
+                    put("qualityLabel", if (isAudio) "直链音频" else "直链原画")
                     put("ext", ext)
                     put("url", url)
                     put("hasAudio", ext != "gif")
-                    put("hasVideo", true)
+                    put("hasVideo", !isAudio)
                 })))
             }
         }
@@ -272,7 +274,7 @@ class OmniPluginRuntime(
         val author = (getDotPath(root, decl.authorPath) as? JsonPrimitive)?.contentOrNull.orEmpty()
         val thumb = (getDotPath(root, decl.thumbnailPath) as? JsonPrimitive)?.contentOrNull.orEmpty()
 
-        if (capability == "extractImages") {
+        if (capability in setOf("extractImages", "extractProfile")) {
             val imgs = getDotPath(root, decl.imagesPath) as? JsonArray ?: return null
             val resources = imgs.take(200).mapIndexedNotNull { idx, item ->
                 val src = when (item) {
@@ -305,8 +307,10 @@ class OmniPluginRuntime(
 
         val mediaUrl = (getDotPath(root, decl.mediaUrlPath) as? JsonPrimitive)?.contentOrNull?.trim().orEmpty()
         if (!mediaUrl.startsWith("http://") && !mediaUrl.startsWith("https://")) return null
+        val ext = guessExt(mediaUrl, defaultExt)
+        val isAudio = capability == "extractAudio" || ext in setOf("mp3", "m4a", "flac", "opus", "wav", "ogg", "aac")
         return buildJsonObject {
-            put("kind", "video")
+            put("kind", if (isAudio) "audio" else "video")
             put("title", title)
             put("author", author)
             put("thumbnailUrl", thumb)
@@ -315,11 +319,11 @@ class OmniPluginRuntime(
             put("pluginId", plugin.id)
             put("formats", JsonArray(listOf(buildJsonObject {
                 put("formatId", "plugin-${plugin.id}-json")
-                put("qualityLabel", "插件解析")
-                put("ext", guessExt(mediaUrl, defaultExt))
+                put("qualityLabel", if (isAudio) "插件音频" else "插件解析")
+                put("ext", ext)
                 put("url", mediaUrl)
-                put("hasAudio", true)
-                put("hasVideo", true)
+                put("hasAudio", ext != "gif")
+                put("hasVideo", !isAudio)
             })))
         }
     }
@@ -343,7 +347,7 @@ class OmniPluginRuntime(
         val author = firstRegex(scanBody, decl.authorRegex)
         val thumb = firstRegex(scanBody, decl.thumbnailRegex)
 
-        if (capability == "extractImages") {
+        if (capability in setOf("extractImages", "extractProfile")) {
             if (decl.imageUrlRegex.isBlank()) return null
             OmniPluginManifest.assertSafeRegex(decl.imageUrlRegex, "declarative.imageUrlRegex")
             val seen = LinkedHashSet<String>()
@@ -375,8 +379,10 @@ class OmniPluginRuntime(
 
         val mediaUrl = firstRegex(scanBody, decl.mediaUrlRegex)
         if (!mediaUrl.startsWith("http://") && !mediaUrl.startsWith("https://")) return null
+        val ext = guessExt(mediaUrl, defaultExt)
+        val isAudio = capability == "extractAudio" || ext in setOf("mp3", "m4a", "flac", "opus", "wav", "ogg", "aac")
         return buildJsonObject {
-            put("kind", "video")
+            put("kind", if (isAudio) "audio" else "video")
             put("title", title)
             put("author", author)
             put("thumbnailUrl", thumb)
@@ -385,11 +391,11 @@ class OmniPluginRuntime(
             put("pluginId", plugin.id)
             put("formats", JsonArray(listOf(buildJsonObject {
                 put("formatId", "plugin-${plugin.id}-html")
-                put("qualityLabel", "插件解析")
-                put("ext", guessExt(mediaUrl, defaultExt))
+                put("qualityLabel", if (isAudio) "插件音频" else "插件解析")
+                put("ext", ext)
                 put("url", mediaUrl)
-                put("hasAudio", true)
-                put("hasVideo", true)
+                put("hasAudio", ext != "gif")
+                put("hasVideo", !isAudio)
             })))
         }
     }
@@ -406,6 +412,7 @@ class OmniPluginRuntime(
         proxyUrl: String,
         cookieHeader: String = "",
         cookieResolver: ((String) -> String)? = null,
+        extraContext: Map<String, JsonElement> = emptyMap(),
         timeoutMs: Long,
         deadline: PluginExecutionDeadline? = null,
         cancelToken: PluginCancelToken? = null,
@@ -416,6 +423,19 @@ class OmniPluginRuntime(
         plugin.assertAuthorized()
         val effDeadline = deadline ?: PluginExecutionDeadline(timeoutMs)
         effDeadline.check(cancelToken, "plugin:${plugin.id}")
+
+        jsInvokeOverride?.let { overrideFn ->
+            val ctxObj = buildJsonObject {
+                put("url", url)
+                put("platform", platform)
+                put("contentId", contentId)
+                put("capability", hook)
+                put("host", "android")
+                put("config", JsonObject(plugin.config))
+                extraContext.forEach { (k, v) -> put(k, v) }
+            }
+            return overrideFn(plugin, hook, ctxObj)
+        }
 
         val qjs = qjsPathProvider()?.takeIf { it.isFile }
             ?: throw IllegalStateException("[DEPENDENCY_MISSING] 未检测到 QuickJS (libqjs.so)")
@@ -442,6 +462,7 @@ class OmniPluginRuntime(
                 proxyUrl = proxyUrl,
                 cookieHeader = cookieHeader,
                 cookieResolver = cookieResolver,
+                extraContext = extraContext,
                 effDeadline = effDeadline,
                 cancelToken = cancelToken,
                 allowPrivate = allowPrivate,
@@ -464,6 +485,7 @@ class OmniPluginRuntime(
         proxyUrl: String,
         cookieHeader: String,
         cookieResolver: ((String) -> String)?,
+        extraContext: Map<String, JsonElement>,
         effDeadline: PluginExecutionDeadline,
         cancelToken: PluginCancelToken?,
         allowPrivate: Boolean,
@@ -477,6 +499,7 @@ class OmniPluginRuntime(
             put("capability", hook)
             put("host", "android")
             put("config", JsonObject(plugin.config))
+            extraContext.forEach { (k, v) -> put(k, v) }
         }.toString()
 
         val bundle = buildString {

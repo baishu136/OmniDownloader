@@ -428,14 +428,15 @@ public final class OmniPluginRuntime {
         let defaultExt = (decl.defaultExt ?? "mp4").isEmpty ? "mp4" : (decl.defaultExt ?? "mp4")
 
         if mode == "direct_url" {
-            guard capability == "extractVideo" else { return nil }
+            guard capability == "extractVideo" || capability == "extractAudio" else { return nil }
             let parsedURL = try assertPublicHttpURL(url, allowPrivate: allowPrivate)
             let ext = guessExt(parsedURL, fallback: defaultExt)
             let last = parsedURL.lastPathComponent.isEmpty ? "media" : parsedURL.lastPathComponent
             let prefix = plugin.config?["defaultTitlePrefix"]?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
             let title = prefix.isEmpty ? last : "\(prefix) · \(last)"
+            let isAudio = capability == "extractAudio" || ["mp3", "m4a", "flac", "opus", "wav", "ogg", "aac"].contains(ext)
             return [
-                "kind": "video",
+                "kind": isAudio ? "audio" : "video",
                 "title": String(title.prefix(240)),
                 "author": plugin.name,
                 "thumbnailUrl": "",
@@ -444,11 +445,11 @@ public final class OmniPluginRuntime {
                 "pluginId": plugin.id,
                 "formats": [[
                     "formatId": "plugin-\(plugin.id)-direct",
-                    "qualityLabel": "直链原画",
+                    "qualityLabel": isAudio ? "直链音频" : "直链原画",
                     "ext": ext,
                     "url": url,
                     "hasAudio": ext != "gif",
-                    "hasVideo": true,
+                    "hasVideo": !isAudio,
                 ]]
             ]
         }
@@ -484,7 +485,7 @@ public final class OmniPluginRuntime {
             let author = getDotPath(root, decl.authorPath ?? "") as? String ?? ""
             let thumb = getDotPath(root, decl.thumbnailPath ?? "") as? String ?? ""
 
-            if capability == "extractImages" {
+            if capability == "extractImages" || capability == "extractProfile" {
                 guard let arr = getDotPath(root, decl.imagesPath ?? "") as? [Any], !arr.isEmpty else { return nil }
                 var resources: [[String: Any]] = []
                 for (idx, item) in arr.prefix(200).enumerated() {
@@ -504,10 +505,11 @@ public final class OmniPluginRuntime {
             guard let media = getDotPath(root, decl.mediaUrlPath ?? "") as? String,
                   media.hasPrefix("http://") || media.hasPrefix("https://") else { return nil }
             let ext = URL(string: media).map { guessExt($0, fallback: defaultExt) } ?? defaultExt
+            let isAudio = capability == "extractAudio" || ["mp3", "m4a", "flac", "opus", "wav", "ogg", "aac"].contains(ext)
             return [
-                "kind": "video", "title": title, "author": author, "thumbnailUrl": thumb,
+                "kind": isAudio ? "audio" : "video", "title": title, "author": author, "thumbnailUrl": thumb,
                 "platform": platform.isEmpty ? "网络视频" : platform, "url": url, "pluginId": plugin.id,
-                "formats": [["formatId": "plugin-\(plugin.id)-json", "qualityLabel": "插件解析", "ext": ext, "url": media, "hasAudio": true, "hasVideo": true]]
+                "formats": [["formatId": "plugin-\(plugin.id)-json", "qualityLabel": isAudio ? "插件音频" : "插件解析", "ext": ext, "url": media, "hasAudio": ext != "gif", "hasVideo": !isAudio]]
             ]
         }
 
@@ -519,7 +521,7 @@ public final class OmniPluginRuntime {
         let author = firstRegex(scanBody, decl.authorRegex ?? "")
         let thumb = firstRegex(scanBody, decl.thumbnailRegex ?? "")
 
-        if capability == "extractImages" {
+        if capability == "extractImages" || capability == "extractProfile" {
             let pat = decl.imageUrlRegex ?? ""
             guard !pat.isEmpty else { return nil }
             try OmniPluginManifest.assertSafeRegex(pat, fieldName: "declarative.imageUrlRegex")
@@ -545,10 +547,11 @@ public final class OmniPluginRuntime {
         let media = firstRegex(scanBody, decl.mediaUrlRegex ?? "")
         guard media.hasPrefix("http://") || media.hasPrefix("https://") else { return nil }
         let ext = URL(string: media).map { guessExt($0, fallback: defaultExt) } ?? defaultExt
+        let isAudio = capability == "extractAudio" || ["mp3", "m4a", "flac", "opus", "wav", "ogg", "aac"].contains(ext)
         return [
-            "kind": "video", "title": title, "author": author, "thumbnailUrl": thumb,
+            "kind": isAudio ? "audio" : "video", "title": title, "author": author, "thumbnailUrl": thumb,
             "platform": platform.isEmpty ? "网络视频" : platform, "url": url, "pluginId": plugin.id,
-            "formats": [["formatId": "plugin-\(plugin.id)-html", "qualityLabel": "插件解析", "ext": ext, "url": media, "hasAudio": true, "hasVideo": true]]
+            "formats": [["formatId": "plugin-\(plugin.id)-html", "qualityLabel": isAudio ? "插件音频" : "插件解析", "ext": ext, "url": media, "hasAudio": ext != "gif", "hasVideo": !isAudio]]
         ]
     }
 
@@ -559,6 +562,7 @@ public final class OmniPluginRuntime {
         url: String,
         platform: String,
         contentId: String,
+        extraContext: [String: Any] = [:],
         timeoutSec: TimeInterval = 15,
         allowPrivate: Bool = false,
         httpOverride: HttpOverride? = nil
@@ -622,7 +626,7 @@ public final class OmniPluginRuntime {
                         throw OmniPlatform.error("PLUGIN_ERROR", "JS 插件加载失败: \(ex)")
                     }
 
-                    let ctxObj: [String: Any] = [
+                    var ctxObj: [String: Any] = [
                         "url": url,
                         "platform": platform,
                         "contentId": contentId,
@@ -630,6 +634,9 @@ public final class OmniPluginRuntime {
                         "host": "ios",
                         "config": (plugin.config ?? [:]).mapValues(\.anyValue),
                     ]
+                    for (k, v) in extraContext {
+                        ctxObj[k] = v
+                    }
                     let ctxData = try JSONSerialization.data(withJSONObject: ctxObj)
                     let ctxStr = String(data: ctxData, encoding: .utf8) ?? "{}"
 

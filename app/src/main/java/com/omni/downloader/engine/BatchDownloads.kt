@@ -223,15 +223,22 @@ class BatchDownloads(context: Context, private val scope: CoroutineScope,
                         cancelTok.cancel("批量图文解析已取消")
                     }
                     val pluginPost = try {
-                        com.omni.downloader.core.OmniCoreService.getInstance(context)
-                            .tryPluginImages(
-                                context = context,
-                                url = imageUrl,
-                                platform = site,
-                                proxyUrl = proxy,
-                                cancelToken = cancelTok,
-                                priority = com.omni.downloader.core.scheduler.TaskPriority.BATCH_TASK,
-                            )
+                        val coreSvc = com.omni.downloader.core.OmniCoreService.getInstance(context)
+                        coreSvc.tryPluginImages(
+                            context = context,
+                            url = imageUrl,
+                            platform = site,
+                            proxyUrl = proxy,
+                            cancelToken = cancelTok,
+                            priority = com.omni.downloader.core.scheduler.TaskPriority.BATCH_TASK,
+                        ) ?: coreSvc.tryPluginProfile(
+                            context = context,
+                            url = imageUrl,
+                            platform = site,
+                            proxyUrl = proxy,
+                            cancelToken = cancelTok,
+                            priority = com.omni.downloader.core.scheduler.TaskPriority.BATCH_TASK,
+                        )
                     } catch (ce: CancellationException) {
                         throw ce
                     } catch (pce: com.omni.downloader.core.network.PluginCancelledException) {

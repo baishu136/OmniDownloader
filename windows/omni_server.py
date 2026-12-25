@@ -3100,6 +3100,7 @@ class V2OperationCreateRequest(BaseModel):
     deadlineMs: int = Field(15000, ge=200, le=120000)
     idempotencyKey: Optional[str] = None
     asyncMode: bool = False
+    extra: Optional[dict] = None
 
 
 @app.get('/api/v2/capabilities')
@@ -3282,7 +3283,12 @@ async def v2_create_operation(req: V2OperationCreateRequest, request: Request):
 
     svc = get_core_service()
     cap = str(req.capability or '').strip()
-    allowed_caps = {'normalizeUrl', 'beforeAnalyze', 'extractVideo', 'extractImages', 'testPlugin', 'getCapabilities'}
+    allowed_caps = {
+        'normalizeUrl', 'beforeAnalyze', 'detectPlatform',
+        'extractVideo', 'extractAudio', 'extractImages', 'extractProfile',
+        'transformFormats', 'planDownload', 'beforeDownload', 'postProcess',
+        'testPlugin', 'getCapabilities',
+    }
     if cap not in allowed_caps:
         raise HTTPException(400, f'[INVALID_INPUT] 不支持的 V2 操作能力: {cap}')
 
@@ -3303,11 +3309,65 @@ async def v2_create_operation(req: V2OperationCreateRequest, request: Request):
         if not req.url:
             raise ValueError('[INVALID_INPUT] 缺少目标 url')
         platform = req.platform or svc.registry.detect_platform(req.url)
-        hook_cap = 'beforeAnalyze' if cap == 'normalizeUrl' else cap
+        if cap in ('normalizeUrl', 'beforeAnalyze'):
+            norm_url, attempts = svc.normalize_url(
+                url=req.url,
+                platform=platform,
+                proxy=config.proxy_url,
+                cookie_header_fn=scoped_cookie_header,
+                cancel_token=cancel_token,
+                total_budget_ms=deadline.remaining_ms(),
+            )
+            return {'matched': norm_url != req.url, 'url': norm_url, 'platform': platform, 'attempts': attempts}
+        if cap == 'detectPlatform':
+            detected = svc.detect_platform(
+                req.url,
+                proxy=config.proxy_url,
+                cookie_header_fn=scoped_cookie_header,
+                cancel_token=cancel_token,
+                total_budget_ms=deadline.remaining_ms(),
+            )
+            return {'matched': bool(detected), 'platform': detected}
+        if cap == 'transformFormats':
+            raw_formats = list((req.extra or {}).get('formats') or []) if isinstance(getattr(req, 'extra', None), dict) else []
+            out_formats, attempts = svc.transform_formats(
+                url=req.url,
+                platform=platform,
+                formats=raw_formats,
+                proxy=config.proxy_url,
+                cookie_header_fn=scoped_cookie_header,
+                cancel_token=cancel_token,
+                total_budget_ms=deadline.remaining_ms(),
+            )
+            return {'matched': True, 'platform': platform, 'formats': out_formats, 'attempts': attempts}
+        if cap in ('planDownload', 'beforeDownload'):
+            raw_plan = dict((req.extra or {}).get('plan') or {}) if isinstance(getattr(req, 'extra', None), dict) else {}
+            planned, attempts = svc.plan_download(
+                url=req.url,
+                platform=platform,
+                plan=raw_plan,
+                proxy=config.proxy_url,
+                cookie_header_fn=scoped_cookie_header,
+                cancel_token=cancel_token,
+                total_budget_ms=deadline.remaining_ms(),
+            )
+            return {'matched': bool(attempts), 'platform': platform, 'plan': planned, 'attempts': attempts}
+        if cap == 'postProcess':
+            raw_art = dict((req.extra or {}).get('artifact') or {}) if isinstance(getattr(req, 'extra', None), dict) else {}
+            res, attempts = svc.post_process(
+                url=req.url,
+                platform=platform,
+                artifact=raw_art,
+                proxy=config.proxy_url,
+                cookie_header_fn=scoped_cookie_header,
+                cancel_token=cancel_token,
+                total_budget_ms=deadline.remaining_ms(),
+            )
+            return {'matched': res is not None, 'platform': platform, 'result': res, 'attempts': attempts}
         res, pid, attempts = svc.run_plugins_for(
             url=req.url,
             platform=platform,
-            capability=hook_cap,
+            capability=cap,
             proxy=config.proxy_url,
             cookie_header_fn=scoped_cookie_header,
             cancel_token=cancel_token,

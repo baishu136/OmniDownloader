@@ -34,6 +34,7 @@ PLUGIN_CAPABILITIES = (
     "transformFormats",
     "beforeDownload",
     "planDownload",
+    "postProcess",
     "webviewCapture",
 )
 MAX_SCRIPT_BYTES = 512 * 1024

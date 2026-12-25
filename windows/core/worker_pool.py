@@ -160,8 +160,16 @@ class _WindowsJobGuard:
 
 # -------------------- Worker 子进程入口函数 --------------------
 def run_plugin_worker_stdio() -> int:
-    """在独立 Worker 进程中运行单个 Python 插件钩子（通过 stdin/stdout 传输 JSON）。"""
+    """在独立 Worker 进程中运行单个 Python 插件钩子（通过 UTF-8 stdin/stdout 传输 JSON，规避 -I 忽略 PYTHONIOENCODING 导致的 GBK 乱码）。"""
     import importlib.util
+
+    try:
+        if hasattr(sys.stdin, "reconfigure"):
+            sys.stdin.reconfigure(encoding="utf-8", errors="replace")
+        if hasattr(sys.stdout, "reconfigure"):
+            sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    except Exception:
+        pass
 
     raw = sys.stdin.read()
     if not raw.strip():

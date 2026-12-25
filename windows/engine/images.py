@@ -43,6 +43,18 @@ class ImageEngine:
                     proxy=config.proxy_url,
                     cookie_header_fn=scoped_cookie_header,
                 )
+                if not (isinstance(plugin_post, dict) and plugin_id and plugin_post.get("resources")):
+                    prof_post, prof_id, _ = core_svc.extract_profile(
+                        url=url,
+                        platform=platform,
+                        proxy=config.proxy_url,
+                        cookie_header_fn=scoped_cookie_header,
+                    )
+                    if isinstance(prof_post, dict) and prof_id:
+                        resources = prof_post.get("resources") or prof_post.get("images")
+                        if isinstance(resources, list) and resources:
+                            plugin_post = dict(prof_post, resources=resources)
+                            plugin_id = prof_id
                 if isinstance(plugin_post, dict) and plugin_id and plugin_post.get("resources"):
                     plugin_post.setdefault("platform", platform)
                     plugin_post.setdefault("url", url)

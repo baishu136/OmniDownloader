@@ -126,7 +126,10 @@ class OmniCoreService private constructor(
         priority: TaskPriority = TaskPriority.USER_ANALYZE,
     ): String {
         var current = rawUrl
-        val candidates = store.matchingPlugins(current, platform, "beforeAnalyze")
+        val candidates = (
+            store.matchingPlugins(current, platform, "normalizeUrl") +
+                store.matchingPlugins(current, platform, "beforeAnalyze")
+            ).distinctBy { it.id }
         if (candidates.isEmpty()) return current
         if (context != null) lifecycle.applyBudget(this, context)
         val overall = PluginExecutionDeadline(analyzeBudgetMs())
@@ -136,13 +139,14 @@ class OmniCoreService private constructor(
             cancelToken?.throwIfCancelled()
             if (overall.isExpired()) break
             if (breaker.isOpen(platform, "plugin:${plugin.id}")) continue
+            val hookName = if ("normalizeUrl" in plugin.capabilities) "normalizeUrl" else "beforeAnalyze"
             val res = runCatching {
                 val pinOwner = "beforeAnalyze:${plugin.id}:${System.nanoTime()}"
                 store.pinRunningVersion(pinOwner, plugin.id, plugin.version)
                 try {
                     val obj = runtime.executeJs(
                         plugin = plugin,
-                        hook = "beforeAnalyze",
+                        hook = hookName,
                         url = current,
                         platform = platform,
                         contentId = specs.extractContentId(current, platform),
@@ -153,9 +157,12 @@ class OmniCoreService private constructor(
                         cancelToken = cancelToken,
                         priority = priority,
                     )
-                    val rewritten = obj?.get("url")?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
+                    val rewritten = (obj?.get("url") ?: obj?.get("normalizedUrl"))?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
                     if (rewritten.startsWith("http://") || rewritten.startsWith("https://")) {
-                        current = rewritten
+                        // 安全边界（B3）：禁止 normalizeUrl 将公网链接改写为内网/回环地址实施 SSRF
+                        if (runCatching { runtime.assertPublicHttpUrl(rewritten) }.isSuccess) {
+                            current = rewritten
+                        }
                     }
                     breaker.recordSuccess(platform, "plugin:${plugin.id}")
                 } finally {
@@ -170,6 +177,209 @@ class OmniCoreService private constructor(
             }
         }
         return current
+    }
+
+    /** 标准能力 detectPlatform：内置未识别时按需调用 detectPlatform 插件补充站点识别。 */
+    fun detectPlatformWithPlugins(
+        context: Context?,
+        url: String,
+        builtinSite: String,
+        proxyUrl: String,
+        cancelToken: PluginCancelToken? = null,
+    ): String {
+        if (builtinSite.isNotBlank() && builtinSite !in setOf("网络视频", "未知平台", "其他", "unknown", "other")) {
+            return builtinSite
+        }
+        val candidates = store.matchingPlugins(url, builtinSite.ifBlank { "其他" }, "detectPlatform")
+        if (candidates.isEmpty()) return builtinSite
+        if (context != null) lifecycle.applyBudget(this, context)
+        val overall = PluginExecutionDeadline(minOf(2_000L, specs.pluginTimeoutMs()))
+        val cookieResolver = cookieResolverFor(context, builtinSite)
+        for (plugin in candidates) {
+            if (plugin.kind != "js") continue
+            cancelToken?.throwIfCancelled()
+            if (overall.isExpired()) break
+            val res = runCatching {
+                executeSingle(
+                    plugin = plugin,
+                    url = url,
+                    platform = builtinSite.ifBlank { "其他" },
+                    capability = "detectPlatform",
+                    contentId = specs.extractContentId(url, builtinSite),
+                    proxyUrl = proxyUrl,
+                    cookieResolver = cookieResolver,
+                    deadline = overall,
+                    cancelToken = cancelToken,
+                    priority = TaskPriority.USER_ANALYZE,
+                )
+            }.getOrNull()
+            val detected = (res?.get("platform") ?: res?.get("siteName"))?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
+            if (detected.isNotEmpty() && detected.length <= 64) {
+                return detected
+            }
+        }
+        return builtinSite
+    }
+
+    /** 标准能力 extractAudio：按优先级尝试音频提取插件。 */
+    fun tryPluginAudio(
+        context: Context?,
+        url: String,
+        platform: String,
+        proxyUrl: String,
+        cancelToken: PluginCancelToken? = null,
+        priority: TaskPriority = TaskPriority.USER_ANALYZE,
+    ): VideoMetadata? {
+        val candidates = store.matchingPlugins(url, platform, "extractAudio")
+        if (candidates.isEmpty()) return null
+        if (context != null) lifecycle.applyBudget(this, context)
+        val overall = PluginExecutionDeadline(analyzeBudgetMs())
+        val cookieResolver = cookieResolverFor(context, platform)
+        for (plugin in candidates) {
+            if (plugin.kind !in setOf("declarative", "js")) continue
+            cancelToken?.throwIfCancelled()
+            if (overall.isExpired()) break
+            if (breaker.isOpen(platform, "plugin:${plugin.id}")) continue
+            val result = runCatching {
+                val obj = executeSingle(
+                    plugin = plugin,
+                    url = url,
+                    platform = platform,
+                    capability = "extractAudio",
+                    contentId = specs.extractContentId(url, platform),
+                    proxyUrl = proxyUrl,
+                    cookieResolver = cookieResolver,
+                    deadline = overall.child(specs.pluginTimeoutMs()),
+                    cancelToken = cancelToken,
+                    priority = priority,
+                )
+                obj?.let { runtime.toVideoMetadata(it, url, platform, plugin.id) }
+            }
+            result.onSuccess { meta ->
+                if (meta != null) {
+                    breaker.recordSuccess(platform, "plugin:${plugin.id}")
+                    return meta
+                }
+            }.onFailure { err ->
+                if (err is PluginCancelledException || err is kotlinx.coroutines.CancellationException) throw err
+                breaker.recordFailure(platform, "plugin:${plugin.id}")
+            }
+        }
+        return null
+    }
+
+    /** 标准能力 extractProfile：按优先级尝试主页/合集提取插件，返回标准化 ImagePost。 */
+    fun tryPluginProfile(
+        context: Context?,
+        url: String,
+        platform: String,
+        proxyUrl: String,
+        cancelToken: PluginCancelToken? = null,
+        priority: TaskPriority = TaskPriority.USER_ANALYZE,
+    ): ImagePost? {
+        val candidates = store.matchingPlugins(url, platform, "extractProfile")
+        if (candidates.isEmpty()) return null
+        if (context != null) lifecycle.applyBudget(this, context)
+        val overall = PluginExecutionDeadline(analyzeBudgetMs())
+        val cookieResolver = cookieResolverFor(context, platform)
+        for (plugin in candidates) {
+            if (plugin.kind !in setOf("declarative", "js")) continue
+            cancelToken?.throwIfCancelled()
+            if (overall.isExpired()) break
+            if (breaker.isOpen(platform, "plugin:${plugin.id}")) continue
+            val result = runCatching {
+                val obj = executeSingle(
+                    plugin = plugin,
+                    url = url,
+                    platform = platform,
+                    capability = "extractProfile",
+                    contentId = specs.extractContentId(url, platform),
+                    proxyUrl = proxyUrl,
+                    cookieResolver = cookieResolver,
+                    deadline = overall.child(specs.pluginTimeoutMs()),
+                    cancelToken = cancelToken,
+                    priority = priority,
+                )
+                obj?.let { runtime.toImagePost(it, url, platform, plugin.id) }
+            }
+            result.onSuccess { post ->
+                if (post != null) {
+                    breaker.recordSuccess(platform, "plugin:${plugin.id}")
+                    return post
+                }
+            }.onFailure { err ->
+                if (err is PluginCancelledException || err is kotlinx.coroutines.CancellationException) throw err
+                breaker.recordFailure(platform, "plugin:${plugin.id}")
+            }
+        }
+        return null
+    }
+
+    /** 标准能力 transformFormats：将 formats 序列化传入 JS 上下文，安全重排/标注已解析格式，拦截 URL 注入与重复 formatId。 */
+    fun applyTransformFormats(
+        context: Context?,
+        url: String,
+        platform: String,
+        meta: VideoMetadata,
+        proxyUrl: String,
+        cancelToken: PluginCancelToken? = null,
+    ): VideoMetadata {
+        if (meta.availableVideoFormats.isEmpty()) return meta
+        val candidates = store.matchingPlugins(url, platform, "transformFormats")
+        if (candidates.isEmpty()) return meta
+        if (context != null) lifecycle.applyBudget(this, context)
+        val overall = PluginExecutionDeadline(minOf(5_000L, specs.pluginTimeoutMs()))
+        val cookieResolver = cookieResolverFor(context, platform)
+        val byId = meta.availableVideoFormats.associateBy { it.formatId }
+        val formatsPayload = kotlinx.serialization.json.JsonArray(
+            meta.availableVideoFormats.map { f ->
+                kotlinx.serialization.json.buildJsonObject {
+                    put("formatId", kotlinx.serialization.json.JsonPrimitive(f.formatId))
+                    put("resolutionLabel", kotlinx.serialization.json.JsonPrimitive(f.resolutionLabel))
+                    put("ext", kotlinx.serialization.json.JsonPrimitive(f.ext))
+                    put("width", kotlinx.serialization.json.JsonPrimitive(f.width))
+                    put("height", kotlinx.serialization.json.JsonPrimitive(f.height))
+                    put("fps", kotlinx.serialization.json.JsonPrimitive(f.fps))
+                    put("vcodec", kotlinx.serialization.json.JsonPrimitive(f.vcodec))
+                    put("acodec", kotlinx.serialization.json.JsonPrimitive(f.acodec))
+                }
+            }
+        )
+        for (plugin in candidates) {
+            if (plugin.kind != "js") continue
+            cancelToken?.throwIfCancelled()
+            if (overall.isExpired()) break
+            val res = runCatching {
+                executeSingle(
+                    plugin = plugin,
+                    url = url,
+                    platform = platform,
+                    capability = "transformFormats",
+                    contentId = specs.extractContentId(url, platform),
+                    proxyUrl = proxyUrl,
+                    cookieResolver = cookieResolver,
+                    extraContext = mapOf("formats" to formatsPayload),
+                    deadline = overall,
+                    cancelToken = cancelToken,
+                    priority = TaskPriority.USER_ANALYZE,
+                )
+            }.getOrNull() ?: continue
+            val arr = (res["formats"] as? kotlinx.serialization.json.JsonArray) ?: continue
+            val rebuilt = mutableListOf<com.omni.downloader.data.model.FormatOption>()
+            val seenFids = HashSet<String>()
+            for (el in arr) {
+                val item = el as? JsonObject ?: continue
+                val fid = item["formatId"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
+                if (fid.isEmpty() || fid.startsWith("http://") || fid.startsWith("https://") || !seenFids.add(fid)) continue
+                val orig = byId[fid] ?: continue
+                val nextLabel = item["resolutionLabel"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() } ?: orig.resolutionLabel
+                rebuilt.add(orig.copy(resolutionLabel = nextLabel))
+            }
+            if (rebuilt.isNotEmpty()) {
+                return meta.copy(availableVideoFormats = rebuilt)
+            }
+        }
+        return meta
     }
 
     fun tryPluginVideo(
@@ -328,6 +538,7 @@ class OmniCoreService private constructor(
         contentId: String,
         proxyUrl: String,
         cookieResolver: (String) -> String,
+        extraContext: Map<String, kotlinx.serialization.json.JsonElement> = emptyMap(),
         deadline: PluginExecutionDeadline,
         cancelToken: PluginCancelToken?,
         priority: TaskPriority = TaskPriority.USER_ANALYZE,
@@ -357,6 +568,7 @@ class OmniCoreService private constructor(
                     contentId = contentId,
                     proxyUrl = proxyUrl,
                     cookieResolver = cookieResolver,
+                    extraContext = extraContext,
                     timeoutMs = specs.pluginTimeoutMs(),
                     deadline = deadline,
                     cancelToken = cancelToken,

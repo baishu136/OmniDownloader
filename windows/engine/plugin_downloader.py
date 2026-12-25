@@ -53,6 +53,15 @@ def _refresh_plugin_source(
         allow_private=allow_private,
         cancel_token=cancel_token,
     )
+    if not (isinstance(plugin_res, dict) and plugin_id):
+        plugin_res, plugin_id, _ = core_svc.extract_audio(
+            url=original_url,
+            platform=platform,
+            proxy=config.proxy_url,
+            cookie_header_fn=scoped_cookie_header,
+            allow_private=allow_private,
+            cancel_token=cancel_token,
+        )
     if cancel_token is not None and cancel_token.is_cancelled:
         raise RuntimeError("[CANCELLED] 用户取消")
     if not isinstance(plugin_res, dict) or not plugin_id:

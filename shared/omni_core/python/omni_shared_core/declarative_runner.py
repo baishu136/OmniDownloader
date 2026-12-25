@@ -119,7 +119,7 @@ def run_declarative_plugin(
     default_ext = str(decl.get("defaultExt") or "mp4")
 
     if mode == "direct_url":
-        if capability != "extractVideo":
+        if capability not in ("extractVideo", "extractAudio"):
             return None
         assert_public_http_url(url, allow_private=allow_private)
         ext = _guess_ext(url, default_ext)
@@ -129,8 +129,9 @@ def run_declarative_plugin(
         headers = dict(decl.get("headers") or {})
         if config.get("customReferer"):
             headers["Referer"] = str(config["customReferer"])
+        is_audio = capability == "extractAudio" or ext in ("mp3", "m4a", "flac", "opus", "wav", "ogg", "aac")
         return {
-            "kind": "video",
+            "kind": "audio" if is_audio else "video",
             "title": title[:240],
             "author": str(plugin.get("name") or ""),
             "thumbnailUrl": "",
@@ -140,11 +141,11 @@ def run_declarative_plugin(
             "formats": [
                 {
                     "formatId": f"plugin-{plugin['id']}-direct",
-                    "qualityLabel": "直链原画",
+                    "qualityLabel": "直链音频" if is_audio else "直链原画",
                     "ext": ext,
                     "url": url,
                     "hasAudio": ext != "gif",
-                    "hasVideo": True,
+                    "hasVideo": not is_audio,
                     "httpHeaders": headers,
                 }
             ],
@@ -193,7 +194,7 @@ def run_declarative_plugin(
         author = str(_get_dot_path(payload, str(decl.get("authorPath") or "")) or "")
         thumb = str(_get_dot_path(payload, str(decl.get("thumbnailPath") or "")) or "")
 
-        if capability == "extractImages":
+        if capability in ("extractImages", "extractProfile"):
             raw_imgs = _get_dot_path(payload, str(decl.get("imagesPath") or ""))
             if not isinstance(raw_imgs, list) or not raw_imgs:
                 return None
@@ -225,8 +226,10 @@ def run_declarative_plugin(
         media_url = str(_get_dot_path(payload, str(decl.get("mediaUrlPath") or "")) or "").strip()
         if not media_url.startswith(("http://", "https://")):
             return None
+        ext = _guess_ext(media_url, default_ext)
+        is_audio = capability == "extractAudio" or ext in ("mp3", "m4a", "flac", "opus", "wav", "ogg", "aac")
         return {
-            "kind": "video",
+            "kind": "audio" if is_audio else "video",
             "title": title,
             "author": author,
             "thumbnailUrl": thumb,
@@ -236,11 +239,11 @@ def run_declarative_plugin(
             "formats": [
                 {
                     "formatId": f"plugin-{plugin['id']}-json",
-                    "qualityLabel": "插件解析",
-                    "ext": _guess_ext(media_url, default_ext),
+                    "qualityLabel": "插件音频" if is_audio else "插件解析",
+                    "ext": ext,
                     "url": media_url,
-                    "hasAudio": True,
-                    "hasVideo": True,
+                    "hasAudio": ext != "gif",
+                    "hasVideo": not is_audio,
                     "httpHeaders": dict(decl.get("headers") or {}),
                 }
             ],
@@ -252,7 +255,7 @@ def run_declarative_plugin(
     author = _first_regex(resp_text, str(decl.get("authorRegex") or ""))
     thumb = _first_regex(resp_text, str(decl.get("thumbnailRegex") or ""))
 
-    if capability == "extractImages":
+    if capability in ("extractImages", "extractProfile"):
         img_pat = assert_safe_regex(str(decl.get("imageUrlRegex") or "").strip(), field_name="declarative.imageUrlRegex")
         if not img_pat:
             return None
@@ -282,8 +285,10 @@ def run_declarative_plugin(
     media_url = _first_regex(resp_text, str(decl.get("mediaUrlRegex") or ""))
     if not media_url.startswith(("http://", "https://")):
         return None
+    ext = _guess_ext(media_url, default_ext)
+    is_audio = capability == "extractAudio" or ext in ("mp3", "m4a", "flac", "opus", "wav", "ogg", "aac")
     return {
-        "kind": "video",
+        "kind": "audio" if is_audio else "video",
         "title": title,
         "author": author,
         "thumbnailUrl": thumb,
@@ -293,11 +298,11 @@ def run_declarative_plugin(
         "formats": [
             {
                 "formatId": f"plugin-{plugin['id']}-html",
-                "qualityLabel": "插件解析",
-                "ext": _guess_ext(media_url, default_ext),
+                "qualityLabel": "插件音频" if is_audio else "插件解析",
+                "ext": ext,
                 "url": media_url,
-                "hasAudio": True,
-                "hasVideo": True,
+                "hasAudio": ext != "gif",
+                "hasVideo": not is_audio,
                 "httpHeaders": dict(decl.get("headers") or {}),
             }
         ],

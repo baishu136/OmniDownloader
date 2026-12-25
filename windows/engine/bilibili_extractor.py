@@ -196,7 +196,9 @@ class BilibiliDirectExtractor:
 
     @classmethod
     def _get_thread_session(cls) -> requests.Session:
-        """按线程复用 Keep-Alive 连接池，代理变更时自动重建，兼顾线程安全与 TLS 复用性能。"""
+        """按线程复用 Keep-Alive 连接池，代理变更时自动重建；若外部显式替换 cls.session.get/request 则兼容走 cls.session。"""
+        if "get" in cls.session.__dict__ or "request" in cls.session.__dict__:
+            return cls.session
         proxy = cls._normalized_proxy()
         cached = getattr(cls._thread_local, "session", None)
         cached_proxy = getattr(cls._thread_local, "proxy", None)
@@ -521,7 +523,8 @@ class BilibiliDirectExtractor:
         from engine.wbi import key
 
         cache_key = f"bili_wbi_key|{cls._normalized_proxy()}"
-        if not force_refresh:
+        custom_session = "get" in cls.session.__dict__ or "request" in cls.session.__dict__
+        if not force_refresh and not custom_session:
             cached = token_cache.get(cache_key)
             if isinstance(cached, str) and cached:
                 return cached

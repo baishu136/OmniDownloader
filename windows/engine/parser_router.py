@@ -235,6 +235,59 @@ def _apply_meta_url(meta: object, url: str) -> object:
     return meta
 
 
+def _apply_transform_formats(meta: object, url: str, site: str, core_svc, cookie_header_fn) -> object:
+    """将统一核心 transformFormats 能力接入解析产物（兼容内置与插件解析结果，异常安全回退保留原格式）。"""
+    try:
+        from core.config import config
+
+        vfmts = list(getattr(meta, "available_video_formats", None) or [])
+        if not vfmts:
+            return meta
+        serialized = [
+            {
+                "formatId": f.format_id,
+                "resolutionLabel": f.resolution_label,
+                "ext": f.ext,
+                "width": f.width,
+                "height": f.height,
+                "fps": f.fps,
+                "vcodec": f.vcodec,
+                "acodec": f.acodec,
+                "dynamicRange": f.dynamic_range,
+                "note": f.note,
+                "sizeBytes": f.size_bytes,
+            }
+            for f in vfmts
+        ]
+        transformed, _ = core_svc.transform_formats(
+            url=url,
+            platform=site,
+            formats=serialized,
+            proxy=config.proxy_url,
+            cookie_header_fn=cookie_header_fn,
+        )
+        if transformed:
+            by_id = {f.format_id: f for f in vfmts}
+            rebuilt = []
+            for item in transformed:
+                orig = by_id.get(str(item.get("formatId") or ""))
+                if orig is None:
+                    continue
+                updates = {}
+                if item.get("resolutionLabel"):
+                    updates["resolution_label"] = str(item["resolutionLabel"])
+                if item.get("note") is not None:
+                    updates["note"] = str(item["note"])
+                if item.get("dynamicRange") is not None:
+                    updates["dynamic_range"] = str(item["dynamicRange"])
+                rebuilt.append(orig.model_copy(update=updates) if updates else orig)
+            if rebuilt:
+                meta.available_video_formats = rebuilt
+    except Exception:
+        pass
+    return meta
+
+
 async def route(
     url: str,
     site: str,
@@ -247,27 +300,35 @@ async def route(
     mode = normalize_mode(mode)
 
     # 仅在默认解析链路中接入统一核心插件（单测显式传入自定义 resolvers 时保持纯行为）
+    core_svc = None
+    scoped_cookie_header = None
     if resolvers is None:
         try:
             import asyncio
             from core.config import config
             from core.core_service import get_core_service
-            from engine.plugin_adapter import plugin_video_to_metadata, scoped_cookie_header
+            from engine.plugin_adapter import plugin_video_to_metadata, scoped_cookie_header as _scoped_cookie
 
             core_svc = get_core_service()
-            # 1. beforeAnalyze 钩子（允许插件改写或标准化 URL）
-            pre_res, _, _ = await asyncio.to_thread(
-                core_svc.run_plugins_for,
+            scoped_cookie_header = _scoped_cookie
+            # 1. normalizeUrl / beforeAnalyze 钩子（允许插件改写或标准化 URL）
+            url, _ = await asyncio.to_thread(
+                core_svc.normalize_url,
                 url=url,
                 platform=site,
-                capability="beforeAnalyze",
                 proxy=config.proxy_url,
                 cookie_header_fn=scoped_cookie_header,
             )
-            if isinstance(pre_res, dict) and str(pre_res.get("url") or "").startswith(("http://", "https://")):
-                url = str(pre_res["url"]).strip()
+            # 1b. detectPlatform 钩子（仅内置未识别时补充自定义站点识别）
+            if not site or site in ("网络视频", "未知平台", "其他", "unknown", "other"):
+                site = await asyncio.to_thread(
+                    core_svc.detect_platform,
+                    url,
+                    proxy=config.proxy_url,
+                    cookie_header_fn=scoped_cookie_header,
+                )
 
-            # 2. extractVideo 插件（高优先级用户/第三方声明式、JS、Python 插件）
+            # 2. extractVideo 插件，未命中时尝试 extractAudio 专用插件
             plugin_res, plugin_id, _ = await asyncio.to_thread(
                 core_svc.run_plugins_for,
                 url=url,
@@ -276,6 +337,14 @@ async def route(
                 proxy=config.proxy_url,
                 cookie_header_fn=scoped_cookie_header,
             )
+            if not (isinstance(plugin_res, dict) and plugin_id):
+                plugin_res, plugin_id, _ = await asyncio.to_thread(
+                    core_svc.extract_audio,
+                    url=url,
+                    platform=site,
+                    proxy=config.proxy_url,
+                    cookie_header_fn=scoped_cookie_header,
+                )
             if isinstance(plugin_res, dict) and plugin_id:
                 rec = core_svc.plugins.get_plugin_record(plugin_id) or {}
                 meta = plugin_video_to_metadata(
@@ -285,6 +354,7 @@ async def route(
                     source_store=core_svc.source_refs,
                     plugin_version=str(rec.get("version") or ""),
                 )
+                meta = await asyncio.to_thread(_apply_transform_formats, meta, url, site, core_svc, scoped_cookie_header)
                 return _apply_meta_url(meta, url), f"plugin:{plugin_id}"
         except Exception as plugin_exc:
             # 用户主动取消必须向上传播；其余插件异常严格隔离，绝不破坏内置解析链路
@@ -303,6 +373,9 @@ async def route(
             record_success(site, resolver.name)
             if on_attempt is not None:
                 on_attempt(resolver.name, mode, time.monotonic() - started, None)
+            if core_svc is not None and scoped_cookie_header is not None:
+                import asyncio
+                meta = await asyncio.to_thread(_apply_transform_formats, meta, url, site, core_svc, scoped_cookie_header)
             return _apply_meta_url(meta, url), resolver.name
         except Exception as exc:  # noqa: BLE001 - 需要按错误码决定是否回退
             elapsed = time.monotonic() - started

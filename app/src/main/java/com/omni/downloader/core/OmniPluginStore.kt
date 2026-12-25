@@ -78,11 +78,12 @@ class OmniPluginStore(
     @Synchronized
     fun recoverIncompleteTransactions(): Int {
         var count = 0
-        // 1. 先检查 .{id}.bak.* 备份目录：若对应活动目录在切换中途崩溃缺失，则原子移回恢复
-        userDir.listFiles { f -> f.isDirectory && f.name.startsWith(".") && f.name.contains(".bak.") }
+        // 1. 先检查 .{id}.bak.* / .{id}.rbbak.* 备份目录：按标记切分，兼容含点号插件 ID（如 com.demo.ext）
+        userDir.listFiles { f -> f.isDirectory && f.name.startsWith(".") && (f.name.contains(".bak.") || f.name.contains(".rbbak.")) }
             ?.sortedBy { it.name }
             ?.forEach { bak ->
-                val pid = bak.name.removePrefix(".").substringBefore(".")
+                val raw = bak.name.removePrefix(".")
+                val pid = if (raw.contains(".rbbak.")) raw.substringBefore(".rbbak.") else raw.substringBefore(".bak.")
                 val activeDir = File(userDir, pid)
                 if (pid.isNotEmpty() && !activeDir.exists() && File(bak, "plugin.json").isFile) {
                     if (bak.renameTo(activeDir)) {

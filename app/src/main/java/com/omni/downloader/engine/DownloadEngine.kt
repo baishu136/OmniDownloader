@@ -210,9 +210,12 @@ object DownloadEngine {
             }
             try {
                 cleanUrl = omniCore.applyBeforeAnalyze(context, cleanUrl, site, proxyUrl, cancelToken = pluginCancel)
-                site = UrlSniffer.identifySite(cleanUrl)
-                omniCore.tryPluginVideo(context, cleanUrl, site, proxyUrl, cancelToken = pluginCancel)?.let { pluginMeta ->
-                    return@withContext Result.success(pluginMeta)
+                site = omniCore.detectPlatformWithPlugins(context, cleanUrl, UrlSniffer.identifySite(cleanUrl), proxyUrl, cancelToken = pluginCancel)
+                val pluginHit = omniCore.tryPluginVideo(context, cleanUrl, site, proxyUrl, cancelToken = pluginCancel)
+                    ?: omniCore.tryPluginAudio(context, cleanUrl, site, proxyUrl, cancelToken = pluginCancel)
+                if (pluginHit != null) {
+                    val transformed = omniCore.applyTransformFormats(context, cleanUrl, site, pluginHit, proxyUrl, cancelToken = pluginCancel)
+                    return@withContext Result.success(transformed)
                 }
             } catch (ce: kotlinx.coroutines.CancellationException) {
                 throw ce
@@ -249,7 +252,9 @@ object DownloadEngine {
             BilibiliDirectExtractor.syncSession(context)
             val directResult = BilibiliDirectExtractor.extract(context, cleanUrl)
             if (directResult.isSuccess) {
-                return@withContext directResult
+                return@withContext directResult.map { m ->
+                    omniCore?.applyTransformFormats(context, cleanUrl, site, m, proxyUrl) ?: m
+                }
             }
             val err = directResult.exceptionOrNull() ?: Exception("B站视频信息解析失败")
             Log.e(TAG, "B站原生解析异常: ${err.message}", err)
@@ -260,7 +265,9 @@ object DownloadEngine {
         if (site == "TikTok" || TikTokDirectExtractor.isSupported(cleanUrl)) {
             val tiktokResult = TikTokDirectExtractor.extract(cleanUrl)
             if (tiktokResult.isSuccess) {
-                return@withContext tiktokResult
+                return@withContext tiktokResult.map { m ->
+                    omniCore?.applyTransformFormats(context, cleanUrl, site, m, proxyUrl) ?: m
+                }
             }
             Log.w(TAG, "TikTok 原生解析未命中，将降级尝试通用规则引擎: ${tiktokResult.exceptionOrNull()?.message}")
         }

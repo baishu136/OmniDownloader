@@ -112,7 +112,9 @@ def extract_video(ctx):
 
 def test_plugin_downloader_real_download_and_expired_source_ref_refresh(tmp_path, monkeypatch):
     """端到端真实下载插件托管的 SourceRef 媒体（含 403 过期自动刷新 + 魔数校验 + 原子导出）。"""
+    from core.config import config as app_config
     monkeypatch.setenv("OMNI_STATE_DIR", str(tmp_path / "state"))
+    monkeypatch.setattr(app_config, "download_dir", str(tmp_path))
     core_service.reset_core_service()
 
     # 合法 1x1 GIF89a 样本（同时验证自定义请求头与 403 过期后自动刷新机制）
@@ -181,8 +183,10 @@ def test_plugin_downloader_real_download_and_expired_source_ref_refresh(tmp_path
         out_dir = tmp_path / "downloads"
         out_dir.mkdir(parents=True, exist_ok=True)
         from core.config import config as app_config
+        from core.rules import output_helper
         monkeypatch.setattr(app_config, "download_dir", str(out_dir))
         monkeypatch.setattr(app_config, "resolve_download_dir", lambda _dt: str(out_dir))
+        monkeypatch.setattr(output_helper, "config", app_config)
         task = DownloadTask(
             id="plugdl01",
             url=f"http://127.0.0.1:{port}/fresh.gif",
@@ -319,7 +323,9 @@ def test_plugin_downloader_ffmpeg_mux_audio_extract_and_strict_verify(tmp_path, 
     if not ffmpeg:
         pytest.skip("环境无 FFmpeg，跳过真实混流测试")
 
+    from core.config import config as app_config
     monkeypatch.setenv("OMNI_STATE_DIR", str(tmp_path / "state"))
+    monkeypatch.setattr(app_config, "download_dir", str(tmp_path))
     core_service.reset_core_service()
 
     # 1. 用真实 FFmpeg 生成 1 秒纯画面视频轨和 1 秒纯音频轨
@@ -375,8 +381,10 @@ def test_plugin_downloader_ffmpeg_mux_audio_extract_and_strict_verify(tmp_path, 
         out_dir = tmp_path / "out"
         out_dir.mkdir(parents=True, exist_ok=True)
         from core.config import config as app_config
+        from core.rules import output_helper
         monkeypatch.setattr(app_config, "download_dir", str(out_dir))
         monkeypatch.setattr(app_config, "resolve_download_dir", lambda _dt: str(out_dir))
+        monkeypatch.setattr(output_helper, "config", app_config)
 
         ref_mux = svc.source_refs.register(
             provider_id="plugin:av-test",

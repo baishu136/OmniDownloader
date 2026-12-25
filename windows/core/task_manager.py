@@ -1025,6 +1025,33 @@ class TaskManager:
             try:
                 site = UrlSniffer.identify_site(working_task.url)
 
+                # 阶段 6：planDownload / beforeDownload 标准能力接入（无匹配插件时零开销，仅合入白名单安全字段）
+                try:
+                    from core.core_service import get_core_service
+                    from engine.plugin_adapter import scoped_cookie_header
+
+                    _svc = get_core_service()
+                    _planned, _ = await asyncio.to_thread(
+                        _svc.plan_download,
+                        url=working_task.url,
+                        platform=site,
+                        plan={
+                            "title": working_task.title,
+                            "downloadType": working_task.download_type.value,
+                            "selectedResolution": working_task.selected_resolution,
+                        },
+                        proxy=config.proxy_url,
+                        cookie_header_fn=scoped_cookie_header,
+                    )
+                    if isinstance(_planned, dict):
+                        new_title = str(_planned.get("title") or _planned.get("filename") or "").strip()
+                        if new_title:
+                            working_task.title = new_title
+                            if _is_current_attempt():
+                                live_task.title = new_title
+                except Exception:
+                    pass
+
                 if working_task.download_type == DownloadType.COVER and working_task.thumbnail_url:
                     # The selected image is sufficient; unavailable video streams
                     # must not prevent saving an already resolved cover.
@@ -1087,6 +1114,30 @@ class TaskManager:
                 if final_path and os.path.exists(final_path):
                     size = os.path.getsize(final_path)
                     live_task.file_size_text = f"{size / (1024 * 1024):.1f} MB"
+                    # 阶段 6：postProcess 标准能力接入（失败严格隔离，绝不降级已校验成品的 COMPLETED 状态）
+                    try:
+                        from core.core_service import get_core_service
+                        from engine.plugin_adapter import scoped_cookie_header
+
+                        _pp_svc = get_core_service()
+                        await asyncio.to_thread(
+                            _pp_svc.post_process,
+                            url=working_task.url,
+                            platform=site,
+                            artifact={
+                                "taskId": live_task.id,
+                                "title": live_task.title,
+                                "platform": site,
+                                "downloadType": live_task.download_type.value,
+                                "fileName": Path(final_path).name,
+                                "fileSizeBytes": size,
+                                "extension": Path(final_path).suffix.lstrip("."),
+                            },
+                            proxy=config.proxy_url,
+                            cookie_header_fn=scoped_cookie_header,
+                        )
+                    except BaseException:
+                        pass
                 self._register_task_in_dedup_index(live_task, status="COMPLETED", local_file_path=final_path)
             except asyncio.CancelledError:
                 if _is_current_attempt():

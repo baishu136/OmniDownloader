@@ -403,7 +403,8 @@ class ExtensionTransactionManager:
                         continue
                     name = child.name
                     if ".bak." in name or ".rbbak." in name:
-                        pid = name[1:].split(".", 1)[0]
+                        marker = ".rbbak." if ".rbbak." in name else ".bak."
+                        pid = name[1:].split(marker, 1)[0]
                         active_dir = self.store.user_dir / pid
                         if pid and not active_dir.exists() and (child / "plugin.json").is_file():
                             child.replace(active_dir)
@@ -531,6 +532,14 @@ class ExtensionTransactionManager:
                 kept.append(item)
             else:
                 vdir = self._version_dir(plugin_id, v)
+                item_path = str(item.get("path") or "").strip()
+                if item_path:
+                    try:
+                        cand = Path(item_path).resolve()
+                        cand.relative_to((self.versions_root / plugin_id).resolve())
+                        vdir = cand
+                    except Exception:
+                        pass
                 if vdir.is_dir():
                     shutil.rmtree(vdir, ignore_errors=True)
                 removed.append(v)
