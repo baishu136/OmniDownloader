@@ -37,7 +37,7 @@ public sealed partial class SettingsPage : Page
     private string _activeCategory = "general";
     private int _catAnimGen;
     private int _backdropCols = 4;
-    private int _themeCols = 3;
+    private int _namingCols = 2;
     private string? _pendingHighlightTarget;
     private string? _pendingAutoExpandName;
     private Brush? _gifDropDefaultBorderBrush;
@@ -58,6 +58,7 @@ public sealed partial class SettingsPage : Page
 
     public bool NegateBool(bool value) => !value;
     public Visibility CollapsedWhenTrue(bool value) => value ? Visibility.Collapsed : Visibility.Visible;
+    public Visibility VisibleWhenNonEmpty(string? value) => string.IsNullOrWhiteSpace(value) ? Visibility.Collapsed : Visibility.Visible;
 
     private void OnPageActualThemeChanged(FrameworkElement sender, object args)
     {
@@ -254,6 +255,7 @@ public sealed partial class SettingsPage : Page
             }
             else if (key == "naming")
             {
+                UpdateNamingGridColumns();
                 _ = NamingVm.LoadOverviewIfStaleAsync();
             }
             else if (key == "engine")
@@ -645,34 +647,39 @@ public sealed partial class SettingsPage : Page
         {
             UpdateAppearanceGridColumns();
         }
+        if (_loadedPanels.Contains("naming"))
+        {
+            UpdateNamingGridColumns();
+        }
     }
 
     private void PanelAppearance_SizeChanged(object sender, SizeChangedEventArgs e) => UpdateAppearanceGridColumns();
     private void BackdropTilesHost_SizeChanged(object sender, SizeChangedEventArgs e) => UpdateAppearanceGridColumns();
+    private void PanelNaming_SizeChanged(object sender, SizeChangedEventArgs e) => UpdateNamingGridColumns();
+
+    private void UpdateNamingGridColumns()
+    {
+        if (FindName(nameof(PanelNaming)) is not Grid grid) return;
+        if (FindName(nameof(GroupNamingRules)) is not FrameworkElement rulesGroup) return;
+        if (FindName(nameof(GroupNamingDefault)) is not FrameworkElement defaultGroup) return;
+
+        var width = grid.ActualWidth > 0 ? grid.ActualWidth : ContentStage.ActualWidth - 48;
+        var targetCols = width >= 680 ? 2 : 1;
+        if (_namingCols == targetCols && grid.ColumnDefinitions.Count == targetCols) return;
+
+        _namingCols = targetCols;
+        grid.ColumnDefinitions.Clear();
+        for (var c = 0; c < targetCols; c++)
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+
+        Grid.SetRow(rulesGroup, 0);
+        Grid.SetColumn(rulesGroup, 0);
+        Grid.SetRow(defaultGroup, targetCols == 1 ? 1 : 0);
+        Grid.SetColumn(defaultGroup, targetCols == 1 ? 0 : 1);
+    }
 
     private void UpdateAppearanceGridColumns()
     {
-        if (FindName(nameof(ThemePreviewPanel)) is Grid themeGrid)
-        {
-            var tw = themeGrid.ActualWidth > 0 ? themeGrid.ActualWidth : ContentStage.ActualWidth - 76;
-            var targetThemeCols = tw < 420 ? 1 : 3;
-            if (_themeCols != targetThemeCols || themeGrid.ColumnDefinitions.Count != targetThemeCols)
-            {
-                _themeCols = targetThemeCols;
-                themeGrid.ColumnDefinitions.Clear();
-                for (var c = 0; c < targetThemeCols; c++)
-                    themeGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-
-                var themeBtns = new[] { ThemeBtnAuto, ThemeBtnLight, ThemeBtnDark };
-                for (var i = 0; i < themeBtns.Length; i++)
-                {
-                    if (themeBtns[i] is null) continue;
-                    Grid.SetRow(themeBtns[i], targetThemeCols == 1 ? i : 0);
-                    Grid.SetColumn(themeBtns[i], targetThemeCols == 1 ? 0 : i);
-                }
-            }
-        }
-
         if (FindName(nameof(BackdropTilesHost)) is Grid backdropGrid)
         {
             var bw = backdropGrid.ActualWidth > 0 ? backdropGrid.ActualWidth : ContentStage.ActualWidth - 76;
@@ -696,9 +703,17 @@ public sealed partial class SettingsPage : Page
     }
 
     // ==================== 外观联动与选区高亮 ====================
-    private void ThemePreviewCard_Click(object sender, RoutedEventArgs e)
+    private static string NormalizeThemeTag(string? raw) => (raw ?? "auto").Trim().ToLowerInvariant() switch
     {
-        if (sender is Button { Tag: string tag })
+        "light" => "light",
+        "dark" => "dark",
+        _ => "auto"
+    };
+
+    private void ThemeModeCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_syncingControls || Localized.IsRefreshingSelection) return;
+        if (sender is ComboBox { SelectedItem: ComboBoxItem { Tag: string tag } })
         {
             Vm.SelectedTheme = tag;
             UpdateAppearanceSelectionAndContext();
@@ -759,20 +774,18 @@ public sealed partial class SettingsPage : Page
         var normalBorder = Application.Current.Resources.TryGetValue("OmniCardBorderBrush", out var nb) && nb is Brush nbb
             ? nbb : new SolidColorBrush(Color.FromArgb(40, 128, 128, 128));
 
-        var curTheme = (Vm.SelectedTheme ?? "auto").Trim().ToLowerInvariant();
-        var themeMap = new (string Key, Button? Btn, FontIcon? Check)[]
+        var curTheme = NormalizeThemeTag(Vm.SelectedTheme);
+        if (FindName(nameof(ThemeModeCombo)) is ComboBox themeCombo)
         {
-            ("auto", FindName(nameof(ThemeBtnAuto)) as Button, FindName(nameof(ThemeCheckAuto)) as FontIcon),
-            ("light", FindName(nameof(ThemeBtnLight)) as Button, FindName(nameof(ThemeCheckLight)) as FontIcon),
-            ("dark", FindName(nameof(ThemeBtnDark)) as Button, FindName(nameof(ThemeCheckDark)) as FontIcon)
-        };
-        foreach (var (key, btn, check) in themeMap)
-        {
-            if (btn is null) continue;
-            var sel = string.Equals(curTheme, key, StringComparison.OrdinalIgnoreCase);
-            btn.BorderBrush = sel ? accentBrush : normalBorder;
-            btn.BorderThickness = new Thickness(sel ? 1.5 : 1);
-            if (check is not null) check.Visibility = sel ? Visibility.Visible : Visibility.Collapsed;
+            _syncingControls = true;
+            try
+            {
+                SelectComboByTag(themeCombo, curTheme);
+            }
+            finally
+            {
+                _syncingControls = false;
+            }
         }
 
         var curBackdrop = BackdropStyleLogic.NormalizeVisibleStyle(Vm.SelectedBackdropStyle);
@@ -822,6 +835,8 @@ public sealed partial class SettingsPage : Page
             if (AutoStartToggle is not null && AutoStartToggle.IsOn != Vm.AutoStartWithWindows)
                 AutoStartToggle.IsOn = Vm.AutoStartWithWindows;
 
+            if (_loadedPanels.Contains("appearance") && FindName(nameof(ThemeModeCombo)) is ComboBox themeCombo)
+                SelectComboByTag(themeCombo, NormalizeThemeTag(Vm.SelectedTheme));
             if (_loadedPanels.Contains("engine") && FindName(nameof(GpuVendorCombo)) is ComboBox gpuCombo)
                 SelectComboByTag(gpuCombo, Vm.GpuPreferredVendor);
             if (_loadedPanels.Contains("accounts") && FindName(nameof(SessionPlatformCombo)) is ComboBox sessCombo)
@@ -831,6 +846,8 @@ public sealed partial class SettingsPage : Page
             {
                 Localized.RefreshComboSelection(LanguageCombo);
                 Localized.RefreshComboSelection(CloseBehaviorCombo);
+                if (_loadedPanels.Contains("appearance") && FindName(nameof(ThemeModeCombo)) is ComboBox themeCb)
+                    Localized.RefreshComboSelection(themeCb);
                 if (_loadedPanels.Contains("engine") && FindName(nameof(GpuVendorCombo)) is ComboBox gpuCb)
                     Localized.RefreshComboSelection(gpuCb);
             }
@@ -1430,6 +1447,20 @@ public sealed partial class SettingsPage : Page
 
     private void AboutPlatformsCard_Clicked(object sender, RoutedEventArgs e) =>
         Vm.ShowPlatformCatalogCommand.Execute(null);
+
+    private void AboutOpenGitHub_Click(object sender, RoutedEventArgs e) =>
+        _ = LaunchExternalUrlAsync("https://github.com/baishu136/OmniDownloader");
+
+    private void AboutOpenAfdian_Click(object sender, RoutedEventArgs e) =>
+        _ = LaunchExternalUrlAsync("https://afdian.com/a/BaiShu123987");
+
+    private static async Task LaunchExternalUrlAsync(string url)
+    {
+        if (PublicLinkPolicy.ToLaunchUri(url) is Uri uri)
+        {
+            await Launcher.LaunchUriAsync(uri);
+        }
+    }
 
     // ==================== 下载规则（三类 JSON 管理） ====================
     private bool _syncingRulesCategory;

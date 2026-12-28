@@ -62,7 +62,7 @@ internal static class SettingsSearchCatalog
         // 5. 平台与登录
         new("GroupCookieStatus", "accounts", "平台与登录", "Cookie 状态", "查看各平台 Cookie 状态，支持清除、禁用与导入本地 Cookie 文件", "cookie status 状态 平台 youtube bilibili cookie 清除 禁用 导入", "GroupCookieStatus"),
         new("SessionRepositoryExpander", "accounts", "平台与登录", "多平台 Cookie 会话隔离", "通过内置 Edge 登录或导入 cookies.txt 管理指定平台会话", "session platform edge cookie browser cookies.txt 会话 隔离 登录", "SessionRepositoryExpander"),
-        new("GroupCustomCookies", "accounts", "平台与登录", "自定义站点 Cookie 档案", "为任意站点通过内置网页登录一键抓取、导入文件或粘贴 Cookie", "custom cookie seal webview capture paste dpapi 自定义 抓取 粘贴", "GroupCustomCookies"),
+        new("GroupCustomCookies", "accounts", "平台与登录", "自定义cookies", "为任意站点通过内置网页登录一键抓取、导入文件或粘贴 Cookie", "custom cookie seal webview capture paste dpapi 自定义 抓取 粘贴 cookies", "GroupCustomCookies"),
         new("BilibiliLoginExpander", "accounts", "平台与登录", "哔哩哔哩账号登录与高画质", "支持扫码、内置网页登录或输入 SESSDATA 解锁 4K 与大会员画质", "bilibili sessdata qr login 4k 哔哩哔哩 B站 大会员 扫码", "BilibiliLoginExpander"),
 
         // 6. 组件与更新
@@ -75,7 +75,9 @@ internal static class SettingsSearchCatalog
 
         // 7. 关于
         new("RowAppVersion", "about", "关于", "版本与运行信息", "查看当前客户端版本号与本地安全凭据说明", "about version 版本 关于"),
-        new("RowPlatformCatalog", "about", "关于", "支持的平台与解析器目录", "浏览 yt-dlp 与原生支持的上千个媒体站点目录", "catalog sites platforms 支持平台 目录 1600")
+        new("RowPlatformCatalog", "about", "关于", "支持的平台与解析器目录", "浏览 yt-dlp 与原生支持的上千个媒体站点目录", "catalog sites platforms 支持平台 目录 1600"),
+        new("RowAboutGitHub", "about", "关于", "GitHub", "项目开源仓库", "github repo source code 开源 仓库"),
+        new("RowAboutAfdian", "about", "关于", "爱发电", "赞助支持", "afdian sponsor donate 爱发电 赞助")
     ];
 
     internal static List<SettingsSearchMatch> Search(string? query, LocalizationService loc)

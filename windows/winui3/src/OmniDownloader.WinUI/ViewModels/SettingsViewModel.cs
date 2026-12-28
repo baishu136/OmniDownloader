@@ -161,7 +161,7 @@ public sealed partial class SettingsViewModel : ObservableObject
     private bool _isSelectedPlatformCookieDisabled;
     private string _sessionStatusBadge = "未导入";
     private string _sessionPolicySummary = string.Empty;
-    private string _browserLoginStatusText = "使用独立 Edge 窗口登录。Google 登录后请返回目标平台，再点击「保存会话并关闭」；已保存不等于账号已验证。";
+    private string _browserLoginStatusText = string.Empty;
     private bool _isBrowserLoginBusy;
     private CancellationTokenSource? _loginPollCts;
     private bool _isRefreshingCookieStatuses;
@@ -967,7 +967,7 @@ public sealed partial class SettingsViewModel : ObservableObject
         _autoCheckAppUpdates = services.LocalState.Current.AutoCheckAppUpdates;
         _autoUpdateEngine = services.LocalState.Current.AutoUpdateEngine;
         _sessionStatusBadge = _services.Loc.T("未导入");
-        _browserLoginStatusText = _services.Loc.T("使用独立 Edge 窗口登录。Google 登录后请返回目标平台，再点击「保存会话并关闭」；已保存不等于账号已验证。");
+        _browserLoginStatusText = string.Empty;
         _engineStatusSummary = _services.Loc.T("点击下方按钮探测运行环境");
         _engineReadyBadge = _services.Loc.T("未探测");
         ApplyBilibiliAccount(null);
@@ -987,7 +987,7 @@ public sealed partial class SettingsViewModel : ObservableObject
             RebuildManagedComponents();
             if (!_isBrowserLoginBusy)
             {
-                BrowserLoginStatusText = _services.Loc.T("使用独立 Edge 窗口登录。Google 登录后请返回目标平台，再点击「保存会话并关闭」；已保存不等于账号已验证。");
+                BrowserLoginStatusText = string.Empty;
             }
             ApplyBilibiliAccount(_lastBilibiliAccount);
             _ = LoadSelectedSessionPolicyAsync();
@@ -1918,7 +1918,7 @@ public sealed partial class SettingsViewModel : ObservableObject
             "ERROR" => !string.IsNullOrWhiteSpace(st.ErrorMessage)
                 ? st.ErrorMessage
                 : loc.T("登录捕获未完成（%s），原有凭据已保留。", string.IsNullOrWhiteSpace(st.ErrorCode) ? "CAPTURE_FAILED" : st.ErrorCode),
-            _ => loc.T("使用独立 Edge 窗口登录。Google 登录后请返回目标平台，再点击「保存会话并关闭」；已保存不等于账号已验证。")
+            _ => string.Empty
         };
         if (st.SkippedPartitionedCookies > 0)
         {

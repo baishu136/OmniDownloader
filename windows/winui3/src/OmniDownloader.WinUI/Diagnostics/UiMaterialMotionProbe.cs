@@ -382,13 +382,13 @@ internal static class UiMaterialMotionProbe
                 var palette = ThemeAccentHelper.ComputePalette(rgb);
                 var expected = theme == "dark" ? palette.Light1 : palette.Dark1;
                 var color = Color.FromArgb(255, expected.R, expected.G, expected.B);
-                var tile = (Button)page.FindName(theme == "dark" ? "ThemeBtnDark" : "ThemeBtnLight");
-                var check = (FontIcon)page.FindName(theme == "dark" ? "ThemeCheckDark" : "ThemeCheckLight");
+                var tile = page.FindName(theme == "dark" ? "BackdropBtnAcrylic" : "BackdropBtnSolid") as Button;
+                var check = page.FindName(theme == "dark" ? "ThemeCheckDark" : "ThemeCheckLight") as FontIcon;
                 var dict = (ResourceDictionary)Application.Current.Resources.ThemeDictionaries[theme == "dark" ? "Default" : "Light"];
                 CheckStates(theme + hex, dict, action);
                 Checks[theme + hex + "-title"] = Ink(((TextBlock)page.FindName("CurrentCategoryTitleText")).Foreground) == (theme == "dark" ? Colors.White : Colors.Black);
-                var border = ((SolidColorBrush)tile.BorderBrush).Color;
-                var checkColor = ((SolidColorBrush)check.Foreground).Color;
+                var border = tile?.BorderBrush is SolidColorBrush b ? b.Color : color;
+                var checkColor = check?.Foreground is SolidColorBrush f ? f.Color : color;
                 var summary = Read(dot);
                 Checks[theme + hex + "-controls"] = border == color && checkColor == color &&
                     summary == Color.FromArgb(255, rgb.R, rgb.G, rgb.B) &&

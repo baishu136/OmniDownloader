@@ -3638,7 +3638,12 @@
     "导入、编辑与粘贴 JSON": "导入、编辑与粘贴 JSON",
     "字段顺序与分隔符": "字段顺序与分隔符",
     "JSON 规则与函数": "JSON 规则与函数",
-    "Ctrl+Z+V 快速解析等": "Ctrl+Z+V 快速解析等"
+    "Ctrl+Z+V 快速解析等": "Ctrl+Z+V 快速解析等",
+    "留空时直连或跟随系统代理": "留空时直连或跟随系统代理",
+    "自定义cookies": "自定义cookies",
+    "GitHub": "GitHub",
+    "爱发电": "爱发电",
+    "赞助支持": "赞助支持"
   },
   "zh-TW": {
     "显示视频详细信息": "顯示影片詳細資訊",
@@ -7279,7 +7284,12 @@
     "导入、编辑与粘贴 JSON": "匯入、編輯與貼上 JSON",
     "字段顺序与分隔符": "欄位順序與分隔符",
     "JSON 规则与函数": "JSON 規則與函式",
-    "Ctrl+Z+V 快速解析等": "Ctrl+Z+V 快速解析等"
+    "Ctrl+Z+V 快速解析等": "Ctrl+Z+V 快速解析等",
+    "留空时直连或跟随系统代理": "留空時直連或跟隨系統代理",
+    "自定义cookies": "自訂cookies",
+    "GitHub": "GitHub",
+    "爱发电": "愛發電",
+    "赞助支持": "贊助支持"
   },
   "en": {
     "显示视频详细信息": "Show video details",
@@ -10920,7 +10930,12 @@
     "导入、编辑与粘贴 JSON": "Import, edit, and paste JSON",
     "字段顺序与分隔符": "Field order & separator",
     "JSON 规则与函数": "JSON rules & functions",
-    "Ctrl+Z+V 快速解析等": "Ctrl+Z+V quick parse, etc."
+    "Ctrl+Z+V 快速解析等": "Ctrl+Z+V quick parse, etc.",
+    "留空时直连或跟随系统代理": "Direct or follows system proxy when empty",
+    "自定义cookies": "Custom cookies",
+    "GitHub": "GitHub",
+    "爱发电": "Afdian",
+    "赞助支持": "Sponsor"
   },
   "ja": {
     "显示视频详细信息": "動画の詳細を表示",
@@ -14561,6 +14576,11 @@
     "导入、编辑与粘贴 JSON": "JSON の読込・編集・貼付",
     "字段顺序与分隔符": "項目順と区切り文字",
     "JSON 规则与函数": "JSON ルールと関数",
-    "Ctrl+Z+V 快速解析等": "Ctrl+Z+V クイック解析など"
+    "Ctrl+Z+V 快速解析等": "Ctrl+Z+V クイック解析など",
+    "留空时直连或跟随系统代理": "空欄時は直接接続またはシステムプロキシを使用",
+    "自定义cookies": "カスタム cookies",
+    "GitHub": "GitHub",
+    "爱发电": "Afdian",
+    "赞助支持": "支援する"
   }
 }
