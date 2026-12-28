@@ -8,12 +8,58 @@ import json
 import base64
 import asyncio
 from typing import Optional, Tuple
-import requests
+from urllib.parse import parse_qsl, urljoin, urlsplit
 
-URL_REGEX = re.compile(
-    r"https?://(?:(?!https?://)[a-zA-Z0-9_\-.])+(?::[0-9]+)?(?:[/?#](?:(?!https?://)[^\s])*)?",
-    re.IGNORECASE
-)
+# Adjacent shares are common on mobile. Preserve a literal URL used as a query value.
+_URL = r"""https?://(?:(?!(?<!=)https?://)[^\s<>"'“”‘’，。；、（）【】！？「」『』])+"""
+URL_REGEX = re.compile(_URL, re.I)
+_SHARE_REGEX = re.compile(_URL + r'|(?<![A-Za-z0-9])(?:BV[A-Za-z0-9]{10}|av[0-9]+)(?![A-Za-z0-9])', re.I)
+_MEDIA_HOSTS = ('dl.snapcdn.app', 'video.twimg.com', 'byteoversea.com', 'ibytedtos.com',
+                'tiktokcdn.com', 'douyinvod.com', 'snssdk.com', 'yximgs.com', 'xhscdn.com',
+                'fbcdn.net', 'twcdn.net')
+_API_PATHS = ('/api/', '/ajax/', '/extract/', '/video-tool', 'cnsimpleextract', 'dodownload', 'getdownloadinfo')
+
+
+def share_links(text, include_ids=False):
+    text = re.sub(r'(https?)\\://', r'\1://', text.replace('\u200b', '').replace('\ufeff', ''), flags=re.I)
+    for match in (_SHARE_REGEX if include_ids else URL_REGEX).finditer(text):
+        value = match[0].rstrip("]},;!?")
+        if value.endswith(')'):
+            excess = max(0, value.count(')') - value.count('('))
+            value = value[:max(len(value.rstrip(')')), len(value) - excess)]
+        if value[:2].lower() == 'av':
+            value = value.lower()
+        elif value[:2].lower() == 'bv':
+            value = 'BV' + value[2:]
+        if value:
+            yield value
+
+
+def is_share_url(url):
+    from core.platform_hosts import is_bilibili_short_host
+    parts = urlsplit(url)
+    host = (parts.hostname or '').lower()
+    if is_bilibili_short_host(host) or host in {
+        'v.douyin.com', 'v.kuaishou.com', 'xhslink.com', 'xhslink.cn', 't.co', 'pin.it',
+        'fb.watch', 'fb.me', 'instagr.am', 't.cn', 'vm.tiktok.com', 'vt.tiktok.com', 'redd.it',
+    }:
+        return True
+    if host == 'tiktok.com' or host.endswith('.tiktok.com'):
+        return parts.path.startswith('/t/')
+    if host == 'reddit.com' or host.endswith('.reddit.com'):
+        return bool(re.match(r'^/(?:r|u|user)/[^/]+/s/[A-Za-z0-9_-]+', parts.path, re.I))
+    return False
+
+
+def _http_parts(url):
+    try:
+        parts = urlsplit(url)
+        if parts.scheme in ('http', 'https') and parts.hostname and parts.username is None:
+            return parts
+    except ValueError:
+        pass
+    return None
+
 
 MOBILE_UA = "Mozilla/5.0 (iPhone; CPU iPhone OS 16_6 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/16.6 Mobile/15E148 Safari/604.1"
 DESKTOP_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
@@ -25,17 +71,7 @@ class UrlSniffer:
     @classmethod
     def extract_url(cls, raw_text: str) -> Optional[str]:
         """从剪贴板或杂乱文本中提取首个合法 URL 并清理标点"""
-        if not raw_text:
-            return None
-        match = URL_REGEX.search(raw_text)
-        if match:
-            url = match.group(0).strip()
-            # 清理末尾常见的中英文及日文标点或括号
-            trailing_chars = ")]}。，！；,?>\"'”’）】」』、"
-            while url and url[-1] in trailing_chars:
-                url = url[:-1]
-            return url
-        return None
+        return next(share_links(raw_text or ''), None)
 
     @classmethod
     def identify_site(cls, url: str) -> str:
@@ -48,62 +84,65 @@ class UrlSniffer:
         """
         规范化并解析 URL（包含短链跟随重定向）
         """
-        from engine.platforms import normalize, http, page, platform
-        from core.platform_hosts import BILIBILI_SHORT_HOSTS
+        from engine.platforms import normalize, http, platform
         clean = normalize(raw_url.strip())
-        from urllib.parse import urljoin, urlsplit
-        parts = urlsplit(clean)
-        host = (parts.hostname or '').lower()
+        if not is_share_url(clean):
+            return clean
         site = platform(clean)
-        reddit_share = host == 'redd.it' or (site == 'Reddit' and bool(re.search(r'^/(?:r|u|user)/[^/]+/s/[A-Za-z0-9_-]+', parts.path.lower())))
-        photo_share = host in ('t.cn', 'vm.tiktok.com', 'vt.tiktok.com') or (site == 'TikTok' and parts.path.startswith('/t/')) or reddit_share
-        short = photo_share or host in BILIBILI_SHORT_HOSTS or host in ('v.douyin.com', 'v.kuaishou.com', 'xhslink.com', 'xhslink.cn', 't.co', 'pin.it', 'fb.watch', 'fb.me', 'instagr.am')
-        if not short: return clean
-        def resolve():
-            session = http(site)
+        def resolve(session):
             from engine.media_resolver import check_response, content_id
             current = clean
+            visited = set()
             for _ in range(5):
+                if current in visited:
+                    raise RuntimeError('[NETWORK_ERROR] 短链循环跳转，请粘贴作品完整地址')
+                visited.add(current)
                 resp = session.get(current, timeout=15, allow_redirects=False, stream=True)
                 try:
                     status = resp.status_code
                     location = resp.headers.get('Location', '')
                     if status in (301, 302, 303, 307, 308) and location:
                         target = urljoin(current, location)
-                        target_parts = urlsplit(target)
+                        target_parts = _http_parts(target)
+                        if not target_parts:
+                            raise ValueError('[NO_MEDIA] 无效的短链跳转地址')
                         target_host = (target_parts.hostname or '').lower()
                         target_path = target_parts.path.lower()
-                        if '/login' in target_path:
+                        if '/login' in target_path or '/signin' in target_path or target_host.startswith('passport.'):
                             raise RuntimeError('[AUTH_REQUIRED] 请验证会话后重新解析原内容页')
-                        if any(x in target_path for x in ('captcha', 'challenge')):
+                        if any(x in target_path for x in ('captcha', 'challenge', '/verify')):
                             raise RuntimeError('[CHALLENGE_REQUIRED] 请在浏览器完成验证')
                         # 短链 302 Location 已明确携带目标平台作品 ID 且脱离短链域时立即早停，
                         # 避免多余抓取完整 HTML 触发二次重定向回首页或风控拦截页。
                         target_site = platform(target)
-                        target_is_short = (
-                            target_host in BILIBILI_SHORT_HOSTS
-                            or target_host in ('v.douyin.com', 'v.kuaishou.com', 'xhslink.com', 'xhslink.cn',
-                                               't.co', 't.cn', 'pin.it', 'fb.watch', 'fb.me', 'instagr.am',
-                                               'redd.it', 'vm.tiktok.com', 'vt.tiktok.com')
-                            or (target_site == 'TikTok' and target_path.startswith('/t/'))
-                        )
-                        if not target_is_short and target_site not in ('未知平台', '通用媒体', '其他') and content_id(target, target_site):
+                        target_is_short = is_share_url(target)
+                        if not target_is_short and target_site == '哔哩哔哩':
+                            from engine.bilibili_extractor import BilibiliDirectExtractor
+                            if (BilibiliDirectExtractor.extract_bvid(target)
+                                    or re.search(r'/bangumi/play/(?:ep|ss)\d+/?$', target_path)):
+                                return normalize(target)
+                        if not target_is_short and content_id(target, target_site):
                             return normalize(target)
                         current = target
                         continue
-                    cur_host = (urlsplit(current).hostname or '').lower()
                     if status >= 400:
-                        # 短链已成功跳离任意 B 站短链域并落到具体 bilibili.com 作品地址时，目标 HTML 页的 403/412 不应阻断后续 API 解析
-                        if site == '哔哩哔哩' and cur_host != host and platform(current) == '哔哩哔哩':
-                            return normalize(current)
                         if site == '哔哩哔哩' and status == 412:
                             raise RuntimeError('[CHALLENGE_REQUIRED] B站短链解析触发风控校验（HTTP 412），请先扫码登录或稍后重试')
                         check_response(resp)
+                    if 300 <= status < 400 or is_share_url(current):
+                        raise RuntimeError('[MEDIA_UNCONFIRMED] 短链未跳转至作品，请粘贴完整地址')
                     return normalize(resp.url or current)
                 finally:
                     resp.close()
             raise RuntimeError('[NETWORK_ERROR] 页面跳转次数过多')
-        return await asyncio.to_thread(resolve)
+        def run():
+            session = http(site)
+            try:
+                return resolve(session)
+            finally:
+                if hasattr(session, 'close'):
+                    session.close()
+        return await asyncio.to_thread(run)
 
     @classmethod
     def unpack_direct_media_url(cls, raw_url: str, default_title: str = "中转下载视频") -> Tuple[str, str]:
@@ -113,12 +152,8 @@ class UrlSniffer:
         """
         trimmed = raw_url.strip()
         try:
-            token_idx = trimmed.find("token=")
-            if token_idx != -1:
-                token_val = trimmed[token_idx + 6:]
-                amp_idx = token_val.find("&")
-                if amp_idx != -1:
-                    token_val = token_val[:amp_idx]
+            token_val = next((value for key, value in parse_qsl(urlsplit(trimmed).query) if key == 'token'), '')
+            if token_val:
                 if token_val.startswith("eyJ") and "." in token_val:
                     parts = token_val.split(".")
                     if len(parts) >= 2:
@@ -132,7 +167,7 @@ class UrlSniffer:
                         real_url = data.get("url", "")
                         filename = data.get("filename", "")
                         title = filename.rsplit(".", 1)[0] if filename else default_title
-                        if real_url and real_url.startswith("http"):
+                        if real_url and _http_parts(real_url):
                             if cls.is_m3u8_url(real_url) and ("snapcdn" in trimmed or "get?token" in trimmed):
                                 return trimmed, title
                             return real_url, title
@@ -143,50 +178,23 @@ class UrlSniffer:
     @classmethod
     def is_m3u8_url(cls, url: str) -> bool:
         """判断是否属于 M3U8 (HLS 分片索引流)"""
-        lower = url.lower()
-        return (
-            lower.endswith(".m3u8") or ".m3u8?" in lower or
-            "/hls/" in lower or "format=m3u8" in lower or
-            ".m3u8/" in lower
-        )
+        parts = _http_parts(url)
+        if not parts:
+            return False
+        path = parts.path.lower()
+        return (path.endswith('.m3u8') or '/hls/' in path or '.m3u8/' in path
+                or ('format', 'm3u8') in parse_qsl(parts.query.lower()))
 
     @classmethod
     def is_direct_media_url(cls, url: str) -> bool:
-        """判断是否属于网络媒体直链"""
-        lower = url.lower()
-
-        # 核心防御：严禁将网站内部的 API 接口调用误判为媒体直链（防止向仅支持 POST 的接口发 GET 导致 405 报错）
-        is_api_route = (
-            "/api/" in lower or "/ajax/" in lower or
-            "/extract/" in lower or "/video-tool" in lower or
-            "cnsimpleextract" in lower or "dodownload" in lower or
-            "getdownloadinfo" in lower
-        )
-        is_explicit_media_ext = (
-            lower.endswith(".mp4") or ".mp4?" in lower or
-            lower.endswith(".m4a") or ".m4a?" in lower or
-            lower.endswith(".mp3") or ".mp3?" in lower or
-            lower.endswith(".webm") or ".webm?" in lower or
-            lower.endswith(".flv") or ".flv?" in lower or
-            lower.endswith(".m3u8") or ".m3u8?" in lower
-        )
-
-        if is_api_route and not is_explicit_media_ext:
+        parts = _http_parts(url)
+        if not parts:
             return False
-
-        return is_explicit_media_ext or any(domain in lower for domain in [
-            "dl.snapcdn.app",
-            "video.twimg.com",
-            "snapany.com/api/download",
-            "googlevideo.com/videoplayback",
-            "byteoversea.com",
-            "ibytedtos.com",
-            "tiktokcdn.com",
-            "douyinvod.com",
-            "snssdk.com",
-            "yximgs.com",
-            "xhscdn.com",
-            "fbcdn.net",
-            "twcdn.net"
-        ])
-
+        path, host = parts.path.lower(), parts.hostname.lower()
+        if path.endswith(('.mp4', '.m4a', '.mp3', '.webm', '.flv', '.m3u8')):
+            return True
+        if any(marker in path for marker in _API_PATHS):
+            return False
+        if host == 'googlevideo.com' or host.endswith('.googlevideo.com'):
+            return path.rstrip('/') == '/videoplayback'
+        return any(host == domain or host.endswith('.' + domain) for domain in _MEDIA_HOSTS)

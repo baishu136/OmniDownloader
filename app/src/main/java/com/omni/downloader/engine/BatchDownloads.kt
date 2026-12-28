@@ -280,8 +280,37 @@ class BatchDownloads(context: Context, private val scope: CoroutineScope,
         val prepared = preparation.await(item.url)
         val row = drafts?.draft?.value?.batchTasks?.get(item.url)?.let { item.copy(id = it.rowId) } ?: item
         val tasks = when (val result = prepared.value) {
-            is Resolved.Video -> BatchTaskFactory.videos(row, result.metadata, options,
-                com.omni.downloader.data.repository.SettingsRepository.getInstance(context).defaultVideoContainer.value)
+            is Resolved.Video -> {
+                val rulesRepo = DownloadRulesRepository.getInstance(context)
+                val ruleCtx = RuleMatchContext(
+                    url = result.metadata.url.ifBlank { item.url },
+                    originalUrl = item.url,
+                    platform = result.metadata.siteName.ifBlank { UrlSniffer.identifySite(item.url) },
+                    mediaType = if (result.metadata.isGif) "gif" else "video",
+                    title = result.metadata.title,
+                    author = result.metadata.author,
+                    durationSec = DownloadRuleEngine.parseDurationSeconds(
+                        durationText = result.metadata.durationText,
+                        expectedDurationMs = result.metadata.expectedDurationMs
+                    )
+                )
+                val matchedBatchRule = DownloadRuleEngine.match(
+                    rules = rulesRepo.rules.value,
+                    rulesEnabled = rulesRepo.rulesEnabled.value,
+                    activeRuleId = rulesRepo.activeRuleIdFor(RuleCategory.BATCH),
+                    context = ruleCtx,
+                    category = RuleCategory.BATCH
+                )
+                val batchPlan = matchedBatchRule?.let { DownloadRuleEngine.planForVideo(result.metadata, it) }
+                val effectiveOptions = if (batchPlan != null) {
+                    options.copy(type = batchPlan.downloadType, audio = batchPlan.audioFormat)
+                } else {
+                    options
+                }
+                val preferredContainer = batchPlan?.container
+                    ?: com.omni.downloader.data.repository.SettingsRepository.getInstance(context).defaultVideoContainer.value
+                BatchTaskFactory.videos(row, result.metadata, effectiveOptions, preferredContainer)
+            }
             is Resolved.Images -> result.post.let { post ->
                 if(post.route=="pixiv_artist") return@let PixivArtistInput.tasks(post,post.resources.map { it.id }.toSet(),true,prefix="batch-${row.id}")
                 val isGroupedProfile = post.route == "x_profile" || post.route == "bilibili_profile"
@@ -311,7 +340,15 @@ class BatchDownloads(context: Context, private val scope: CoroutineScope,
                         else ImagePostSnapshots.put(context, org.json.JSONObject(prepared.value.manifest))
                     }
                     reservedTaskIds.addAll(ids)
-                    repository.addTasks(tasks.filter { repository.getTask(it.id) == null })
+                    val namingRepo = com.omni.downloader.data.repository.NamingRulesRepository.getInstance(context)
+                    val newTasks = tasks.filter { repository.getTask(it.id) == null }.map { rawTask ->
+                        val platform = when (val r = prepared.value) {
+                            is Resolved.Video -> r.metadata.siteName
+                            is Resolved.Images -> r.post.platform
+                        }
+                        namingRepo.applyToTask(rawTask, platform = platform)
+                    }
+                    repository.addTasks(newTasks)
                     drafts?.update { it.copy(batchTasks = it.batchTasks + (item.url to BatchLinkTasks(row.id, ids))) }
                 }
             }

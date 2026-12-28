@@ -705,6 +705,34 @@ class AppStrings internal constructor(private val values: Array<String>) {
     val copySourceLink: String get() = values[637]
     val sourceLinkCopied: String get() = values[638]
     val localTranscodeBadge: String get() = values[639]
+    val googleSignedInGoPlatform: String get() = values[640]
+    val xSyncingSessionHint: String get() = values[641]
+    val rulesCatCollection: String get() = values[642]
+    val rulesCatBatch: String get() = values[643]
+    val rulesCatQuickParse: String get() = values[644]
+    val rulesEditJson: String get() = values[645]
+    val rulesEditJsonTitle: String get() = values[646]
+    val rulesEditJsonHint: String get() = values[647]
+    val rulesEditSaved: String get() = values[648]
+    val rulesCatEmptyHint: String get() = values[649]
+    val settingsNamingTitle: String get() = values[650]
+    val settingsNamingSummary: String get() = values[651]
+    val namingDefaultTitle: String get() = values[652]
+    val namingDefaultDesc: String get() = values[653]
+    val namingSeparatorLabel: String get() = values[654]
+    val namingPreviewTitle: String get() = values[655]
+    val namingJsonTitle: String get() = values[656]
+    val namingJsonDesc: String get() = values[657]
+    val namingResetCounter: String get() = values[658]
+    val namingCounterResetDone: String get() = values[659]
+    val namingFunctionDocs: String get() = values[660]
+    val namingEmptyHint: String get() = values[661]
+    val namingActiveTitle: String get() = values[662]
+    val namingDragHint: String get() = values[663]
+    val namingCandidateTitle: String get() = values[664]
+    val namingCandidateHint: String get() = values[665]
+    val namingActiveEmptyHint: String get() = values[666]
+    val namingRemoveItem: String get() = values[667]
 }
 
 private class AppStringsBuilder {
@@ -1348,6 +1376,34 @@ private class AppStringsBuilder {
     lateinit var copySourceLink: String
     lateinit var sourceLinkCopied: String
     lateinit var localTranscodeBadge: String
+    lateinit var googleSignedInGoPlatform: String
+    lateinit var xSyncingSessionHint: String
+    lateinit var rulesCatCollection: String
+    lateinit var rulesCatBatch: String
+    lateinit var rulesCatQuickParse: String
+    lateinit var rulesEditJson: String
+    lateinit var rulesEditJsonTitle: String
+    lateinit var rulesEditJsonHint: String
+    lateinit var rulesEditSaved: String
+    lateinit var rulesCatEmptyHint: String
+    lateinit var settingsNamingTitle: String
+    lateinit var settingsNamingSummary: String
+    lateinit var namingDefaultTitle: String
+    lateinit var namingDefaultDesc: String
+    lateinit var namingSeparatorLabel: String
+    lateinit var namingPreviewTitle: String
+    lateinit var namingJsonTitle: String
+    lateinit var namingJsonDesc: String
+    lateinit var namingResetCounter: String
+    lateinit var namingCounterResetDone: String
+    lateinit var namingFunctionDocs: String
+    lateinit var namingEmptyHint: String
+    lateinit var namingActiveTitle: String
+    lateinit var namingDragHint: String
+    lateinit var namingCandidateTitle: String
+    lateinit var namingCandidateHint: String
+    lateinit var namingActiveEmptyHint: String
+    lateinit var namingRemoveItem: String
 
     fun build(): AppStrings = AppStrings(arrayOf(
         navHome,
@@ -1989,7 +2045,35 @@ private class AppStringsBuilder {
         engineAutoUpdatedMsg,
         copySourceLink,
         sourceLinkCopied,
-        localTranscodeBadge
+        localTranscodeBadge,
+        googleSignedInGoPlatform,
+        xSyncingSessionHint,
+        rulesCatCollection,
+        rulesCatBatch,
+        rulesCatQuickParse,
+        rulesEditJson,
+        rulesEditJsonTitle,
+        rulesEditJsonHint,
+        rulesEditSaved,
+        rulesCatEmptyHint,
+        settingsNamingTitle,
+        settingsNamingSummary,
+        namingDefaultTitle,
+        namingDefaultDesc,
+        namingSeparatorLabel,
+        namingPreviewTitle,
+        namingJsonTitle,
+        namingJsonDesc,
+        namingResetCounter,
+        namingCounterResetDone,
+        namingFunctionDocs,
+        namingEmptyHint,
+        namingActiveTitle,
+        namingDragHint,
+        namingCandidateTitle,
+        namingCandidateHint,
+        namingActiveEmptyHint,
+        namingRemoveItem
     ))
 }
 
@@ -2206,9 +2290,9 @@ val ZhHansStrings = appStrings {
     sessionImportSuccess = "会话已导入"
     sessionImportFailed = "文件无法读取，或缺少该平台有效的登录 Cookie。原记录未更改。"
     sessionCleared = "会话已清除"
-    sessionManualClearHint = "已清除软件保存的平台 Cookie。Google 和外部浏览器的登录状态保持不变。"
+    sessionManualClearHint = "已彻底清除该平台的会话、自定义 Cookie 匹配项及内置浏览器域数据。其他平台与 Google 独立档案不受影响。"
     sessionManageGoogle = "管理 Google 登录"
-    sessionManageGoogleHint = "已有的共享登录可在账号菜单中退出。新的 Google 登录请使用系统浏览器。此页面不会导入 Cookie。"
+    sessionManageGoogleHint = "可在内置浏览器中管理、切换或退出 Google 账号。此页面不会自动导入平台下载 Cookie。"
     requestWarningTitle = "%s 请求警告"
     requestWarningBody = "平台返回限流、登录失效或验证要求，已停止当前请求。频繁重试可能使账号受到限制。请先检查账号或完成验证，了解后再手动重试；不会自动重启任务。"
     requestWarningWait = "平台指定可重试时间：%s。确认警告不会取消此等待时间。"
@@ -2216,7 +2300,7 @@ val ZhHansStrings = appStrings {
     requestWarningAccount = "账号管理"
     sessionReverify = "重新验证登录"
     googleAccountsTitle = "Google 登录档案"
-    googleAccountsHint = "档案名称仅作本机备注。平台 Cookie 单独加密保存，退出档案时默认保留。"
+    googleAccountsHint = "可创建多个独立 Google 登录档案并随时切换。平台 Cookie 单独加密保存，退出或删除档案时默认一并清除。"
     googleAddAccount = "添加账号"
     googleAccountName = "档案名称或邮箱（本机备注）"
     googleCurrentAccount = "当前档案"
@@ -2279,7 +2363,7 @@ val ZhHansStrings = appStrings {
     disableCookie = "禁用 Cookie"
     disableCookieHint = "仅影响 %s 的后续解析和新下载；已保存会话继续加密保留。"
     cookieDisabledRetained = "已禁用 · 会话保留"
-    googleLoginHint = "请在浏览器中完成登录，再返回这里导入目标平台的 cookies.txt。应用不会自动读取浏览器里的 Google 登录信息。"
+    googleLoginHint = "可直接使用内置浏览器登录 Google 并切换多个 Google 档案，完成后自动保存目标平台会话。"
     imageDownloadPath = "图文下载路径"
     followDefaultDownloadPath = "跟随默认下载路径"
     followDefaultPathAction = "跟随默认路径"
@@ -2529,7 +2613,7 @@ val ZhHansStrings = appStrings {
     platformLabelIqiyi = "爱奇艺"
     platformLabelHuya = "虎牙"
     analyzeClipboard = "解析剪切板"
-    xLoginHint = "建议使用邮箱或用户名登录。若 X 提示出错，可在外部浏览器登录，再返回账号页导入 Cookies 文件。外部登录不会自动同步。"
+    xLoginHint = "X 服务端限制在内置浏览器中使用 Google 快捷登录，请改用邮箱/用户名和密码登录，或点左下角导入 Cookies 文件。"
     settingsGifTitle = "GIF"
     videoContainerLabel = "视频封装格式"
     videoContainerDesc = "默认输出 MP4、MKV、WebM 或自动"
@@ -2594,20 +2678,20 @@ val ZhHansStrings = appStrings {
     gifRetryFailed = "重试失败 (%d)"
     confirm = "确定"
     settingsRulesTitle = "下载规则"
-    settingsRulesSummary = "导入 JSON 规则，管理开关与当前生效规则"
+    settingsRulesSummary = "JSON 下载规则"
     rulesEnableTitle = "启用下载规则"
-    rulesEnableDesc = "开启后，解析视频时自动应用下方选中的规则"
-    rulesImportTitle = "导入 JSON 规则"
-    rulesImportHint = "仅支持粘贴或导入 JSON（兼容 PC 端 .omnirule.json、单条对象或规则数组）"
+    rulesEnableDesc = ""
+    rulesImportTitle = "导入 JSON"
+    rulesImportHint = ""
     rulesImportFile = "导入文件"
     rulesPasteJson = "粘贴 JSON"
     rulesImportSuccess = "已导入 %d 条规则"
     rulesImportFailed = "规则 JSON 解析失败"
-    rulesAutoMatchTitle = "自动按优先级匹配"
-    rulesAutoMatchDesc = "根据链接、平台、标题与时长匹配优先级最高的已启用规则"
+    rulesAutoMatchTitle = "自动匹配"
+    rulesAutoMatchDesc = ""
     rulesActiveBadge = "生效中"
     rulesAutoDownloadBadge = "自动下载"
-    rulesEmptyHint = "暂无下载规则，请通过上方导入文件或粘贴 JSON 添加。"
+    rulesEmptyHint = "暂无规则"
     rulesDeleteTitle = "删除规则"
     rulesDeleteMessage = "确定删除规则「%s」吗？"
     vmRuleMatched = "已命中规则：%s"
@@ -2637,6 +2721,34 @@ val ZhHansStrings = appStrings {
     copySourceLink = "复制源链接"
     sourceLinkCopied = "已复制源链接"
     localTranscodeBadge = "本地转码"
+    googleSignedInGoPlatform = "Google 账号已登录，请点击下方按钮前往 %s 完成授权并保存会话。"
+    xSyncingSessionHint = "已检测到 X 登录凭证，正在进入首页同步正式安全令牌，请稍候自动保存…"
+    rulesCatCollection = "合集下载规则"
+    rulesCatBatch = "批量下载规则"
+    rulesCatQuickParse = "快速解析下载规则"
+    rulesEditJson = "编辑 JSON"
+    rulesEditJsonTitle = "编辑规则 JSON · %s"
+    rulesEditJsonHint = ""
+    rulesEditSaved = "已保存"
+    rulesCatEmptyHint = "暂无规则"
+    settingsNamingTitle = "命名规则"
+    settingsNamingSummary = "默认命名与 JSON 命名规则"
+    namingDefaultTitle = "默认命名"
+    namingDefaultDesc = ""
+    namingSeparatorLabel = "分隔符"
+    namingPreviewTitle = "实时预览"
+    namingJsonTitle = "命名规则"
+    namingJsonDesc = ""
+    namingResetCounter = "重置计数"
+    namingCounterResetDone = "计数器已重置"
+    namingFunctionDocs = "函数参考"
+    namingEmptyHint = "暂无规则"
+    namingActiveTitle = "已选顺序"
+    namingDragHint = "拖动排序"
+    namingCandidateTitle = "候选"
+    namingCandidateHint = "点击添加，缺失项跳过"
+    namingActiveEmptyHint = "点击下方候选添加"
+    namingRemoveItem = "移回候选"
 }
 
 val ZhHantStrings = appStrings {
@@ -2849,9 +2961,9 @@ val ZhHantStrings = appStrings {
     sessionImportSuccess = "工作階段已匯入"
     sessionImportFailed = "無法讀取檔案，或缺少該平台有效的登入 Cookie。原有資料未變更。"
     sessionCleared = "工作階段已清除"
-    sessionManualClearHint = "已清除軟體儲存的平台 Cookie。Google 和外部瀏覽器的登入狀態維持不變。"
+    sessionManualClearHint = "已徹底清除該平台的會話、自訂 Cookie 符合項目及內建瀏覽器網域資料。其他平台與 Google 獨立檔案不受影響。"
     sessionManageGoogle = "管理 Google 登入"
-    sessionManageGoogleHint = "現有的共用登入可在帳號選單登出。新的 Google 登入請使用系統瀏覽器。此頁面不會匯入 Cookie。"
+    sessionManageGoogleHint = "可在內建瀏覽器中管理、切換或登出 Google 帳號。此頁面不會自動匯入平台下載 Cookie。"
     requestWarningTitle = "%s 請求警告"
     requestWarningBody = "平台回傳限流、登入失效或驗證要求，已停止目前請求。頻繁重試可能使帳號受到限制。請先檢查帳號或完成驗證，了解後再手動重試；不會自動重啟工作。"
     requestWarningWait = "平台指定可重試時間：%s。確認警告不會取消此等待時間。"
@@ -2859,7 +2971,7 @@ val ZhHantStrings = appStrings {
     requestWarningAccount = "帳號管理"
     sessionReverify = "重新驗證登入"
     googleAccountsTitle = "Google 登入檔案"
-    googleAccountsHint = "檔案名稱僅作本機備註。平台 Cookie 會單獨加密儲存，登出檔案時預設保留。"
+    googleAccountsHint = "可建立多個獨立 Google 登入檔案並隨時切換。平台 Cookie 會單獨加密儲存，登出或刪除檔案時預設一併清除。"
     googleAddAccount = "新增帳號"
     googleAccountName = "檔案名稱或信箱（本機備註）"
     googleCurrentAccount = "目前檔案"
@@ -2922,7 +3034,7 @@ val ZhHantStrings = appStrings {
     disableCookie = "停用 Cookie"
     disableCookieHint = "僅影響 %s 的後續解析與新下載；已儲存的工作階段仍會加密保留。"
     cookieDisabledRetained = "已停用 · 工作階段保留"
-    googleLoginHint = "請在瀏覽器中完成登入，再返回這裡匯入目標平台的 cookies.txt。應用程式不會自動讀取瀏覽器中的 Google 登入資訊。"
+    googleLoginHint = "可直接使用內建瀏覽器登入 Google 並切換多個 Google 檔案，完成後自動儲存目標平台會話。"
     imageDownloadPath = "圖文下載路徑"
     followDefaultDownloadPath = "跟隨預設下載路徑"
     followDefaultPathAction = "跟隨預設路徑"
@@ -3172,7 +3284,7 @@ val ZhHantStrings = appStrings {
     platformLabelIqiyi = "愛奇藝"
     platformLabelHuya = "虎牙"
     analyzeClipboard = "解析剪貼簿"
-    xLoginHint = "建議使用電子郵件或使用者名稱登入。若 X 提示出錯，可在外部瀏覽器登入，再返回帳號頁匯入 Cookies 檔案。外部登入不會自動同步。"
+    xLoginHint = "X 伺服器限制在內建瀏覽器中使用 Google 快速登入，請改用電子郵件／使用者名稱與密碼登入，或點左下角匯入 Cookies 檔案。"
     settingsGifTitle = "GIF"
     videoContainerLabel = "影片封裝格式"
     videoContainerDesc = "預設輸出 MP4、MKV、WebM 或自動"
@@ -3237,20 +3349,20 @@ val ZhHantStrings = appStrings {
     gifRetryFailed = "重試失敗 (%d)"
     confirm = "確定"
     settingsRulesTitle = "下載規則"
-    settingsRulesSummary = "匯入 JSON 規則，管理開關與目前生效規則"
+    settingsRulesSummary = "JSON 下載規則"
     rulesEnableTitle = "啟用下載規則"
-    rulesEnableDesc = "開啟後，解析影片時自動套用下方選取的規則"
-    rulesImportTitle = "匯入 JSON 規則"
-    rulesImportHint = "僅支援貼上或匯入 JSON（相容 PC 端 .omnirule.json、單筆物件或規則陣列）"
+    rulesEnableDesc = ""
+    rulesImportTitle = "匯入 JSON"
+    rulesImportHint = ""
     rulesImportFile = "匯入檔案"
     rulesPasteJson = "貼上 JSON"
     rulesImportSuccess = "已匯入 %d 條規則"
     rulesImportFailed = "規則 JSON 解析失敗"
-    rulesAutoMatchTitle = "自動依優先順序比對"
-    rulesAutoMatchDesc = "依連結、平台、標題與時長比對優先順序最高的已啟用規則"
+    rulesAutoMatchTitle = "自動比對"
+    rulesAutoMatchDesc = ""
     rulesActiveBadge = "生效中"
     rulesAutoDownloadBadge = "自動下載"
-    rulesEmptyHint = "尚無下載規則，請透過上方匯入檔案或貼上 JSON 新增。"
+    rulesEmptyHint = "尚無規則"
     rulesDeleteTitle = "刪除規則"
     rulesDeleteMessage = "確定刪除規則「%s」嗎？"
     vmRuleMatched = "已套用規則：%s"
@@ -3280,6 +3392,34 @@ val ZhHantStrings = appStrings {
     copySourceLink = "複製來源連結"
     sourceLinkCopied = "已複製來源連結"
     localTranscodeBadge = "本機轉碼"
+    googleSignedInGoPlatform = "Google 帳號已登入，請點擊下方按鈕前往 %s 完成授權並儲存會話。"
+    xSyncingSessionHint = "已偵測到 X 登入憑證，正在進入首頁同步正式安全權杖，請稍候自動儲存…"
+    rulesCatCollection = "合集下載規則"
+    rulesCatBatch = "批次下載規則"
+    rulesCatQuickParse = "快速解析下載規則"
+    rulesEditJson = "編輯 JSON"
+    rulesEditJsonTitle = "編輯規則 JSON · %s"
+    rulesEditJsonHint = ""
+    rulesEditSaved = "已儲存"
+    rulesCatEmptyHint = "尚無規則"
+    settingsNamingTitle = "命名規則"
+    settingsNamingSummary = "預設命名與 JSON 命名規則"
+    namingDefaultTitle = "預設命名"
+    namingDefaultDesc = ""
+    namingSeparatorLabel = "分隔符"
+    namingPreviewTitle = "即時預覽"
+    namingJsonTitle = "命名規則"
+    namingJsonDesc = ""
+    namingResetCounter = "重設計數"
+    namingCounterResetDone = "計數器已重設"
+    namingFunctionDocs = "函式參考"
+    namingEmptyHint = "尚無規則"
+    namingActiveTitle = "已選順序"
+    namingDragHint = "拖動排序"
+    namingCandidateTitle = "候選"
+    namingCandidateHint = "點擊新增，缺失項略過"
+    namingActiveEmptyHint = "點擊下方候選新增"
+    namingRemoveItem = "移回候選"
 }
 
 val EnStrings = appStrings {
@@ -3492,9 +3632,9 @@ val EnStrings = appStrings {
     sessionImportSuccess = "Session imported"
     sessionImportFailed = "Could not import. Check the file and its sign-in cookies for this site. Previous session unchanged."
     sessionCleared = "Session cleared"
-    sessionManualClearHint = "Saved platform cookies were cleared. Google and external browser sessions are unchanged."
+    sessionManualClearHint = "Platform cookies, matching custom entries, and in-app browser cookies for this platform were cleared. Other platforms and Google profiles are untouched."
     sessionManageGoogle = "Manage Google sign-in"
-    sessionManageGoogleHint = "Use the account menu to sign out of a shared session. Use your system browser for new Google sign-ins. This page never imports cookies."
+    sessionManageGoogleHint = "Manage, switch, or sign out of Google accounts directly in the built-in browser. This page does not import download cookies."
     requestWarningTitle = "%s request warning"
     requestWarningBody = "The platform limited requests or requires sign-in or verification. The current request stopped. Frequent retries may restrict your account. Check your account or complete verification before retrying manually. Tasks will not restart automatically."
     requestWarningWait = "The platform allows retrying after %s. Acknowledging does not cancel this waiting period."
@@ -3502,7 +3642,7 @@ val EnStrings = appStrings {
     requestWarningAccount = "Manage accounts"
     sessionReverify = "Verify sign-in again"
     googleAccountsTitle = "Google sign-in profiles"
-    googleAccountsHint = "Profile names are local labels. Platform cookies are encrypted separately and kept by default when you sign out."
+    googleAccountsHint = "Create and switch between multiple isolated Google browser profiles. Platform cookies are encrypted separately and cleared by default on sign-out or deletion."
     googleAddAccount = "Add account"
     googleAccountName = "Profile name or email (local note)"
     googleCurrentAccount = "Current profile"
@@ -3565,7 +3705,7 @@ val EnStrings = appStrings {
     disableCookie = "Disable cookies"
     disableCookieHint = "Only affects future parsing and new downloads for %s; saved sessions stay encrypted."
     cookieDisabledRetained = "Disabled · session kept"
-    googleLoginHint = "Sign in using your browser, then return here to import cookies.txt for this platform. The app cannot read your Google session from the browser."
+    googleLoginHint = "Sign in to Google directly inside the built-in browser and switch between multiple Google profiles to save platform sessions."
     imageDownloadPath = "Image download path"
     followDefaultDownloadPath = "Follow the default download path"
     followDefaultPathAction = "Use default path"
@@ -3815,7 +3955,7 @@ val EnStrings = appStrings {
     platformLabelIqiyi = "iQIYI"
     platformLabelHuya = "Huya"
     analyzeClipboard = "Analyze Clipboard"
-    xLoginHint = "Use your email or username. If X shows an error, sign in with an external browser and import cookies.txt in Accounts. External sessions don’t sync automatically."
+    xLoginHint = "X blocks Google Sign-In inside embedded WebViews. Sign in with email/username and password, or import a Cookies file below."
     settingsGifTitle = "GIF"
     videoContainerLabel = "Video container"
     videoContainerDesc = "Default output: MP4, MKV, WebM, or auto"
@@ -3880,20 +4020,20 @@ val EnStrings = appStrings {
     gifRetryFailed = "Retry failed (%d)"
     confirm = "Confirm"
     settingsRulesTitle = "Download rules"
-    settingsRulesSummary = "Import JSON rules, toggle rules, and choose the active rule"
+    settingsRulesSummary = "JSON download rules"
     rulesEnableTitle = "Enable download rules"
-    rulesEnableDesc = "Apply the selected rule automatically when video metadata is parsed"
-    rulesImportTitle = "Import JSON rules"
-    rulesImportHint = "Paste or import JSON only (supports .omnirule.json, single rule object, or rule array)"
+    rulesEnableDesc = ""
+    rulesImportTitle = "Import JSON"
+    rulesImportHint = ""
     rulesImportFile = "Import file"
     rulesPasteJson = "Paste JSON"
     rulesImportSuccess = "Imported %d rule(s)"
     rulesImportFailed = "Failed to parse rule JSON"
-    rulesAutoMatchTitle = "Auto-match by priority"
-    rulesAutoMatchDesc = "Pick the highest-priority enabled rule matching URL, platform, title, and duration"
+    rulesAutoMatchTitle = "Auto-match"
+    rulesAutoMatchDesc = ""
     rulesActiveBadge = "Active"
     rulesAutoDownloadBadge = "Auto-download"
-    rulesEmptyHint = "No rules yet. Import a JSON file or paste JSON above to get started."
+    rulesEmptyHint = "No rules yet"
     rulesDeleteTitle = "Delete rule"
     rulesDeleteMessage = "Delete rule \"%s\"?"
     vmRuleMatched = "Rule matched: %s"
@@ -3923,6 +4063,34 @@ val EnStrings = appStrings {
     copySourceLink = "Copy source link"
     sourceLinkCopied = "Source link copied"
     localTranscodeBadge = "Local transcode"
+    googleSignedInGoPlatform = "Google is signed in. Tap below to open %s and finish saving its session."
+    xSyncingSessionHint = "X sign-in detected. Opening the X home feed to finish syncing the session token…"
+    rulesCatCollection = "Collection Rules"
+    rulesCatBatch = "Batch Rules"
+    rulesCatQuickParse = "Quick Parse Rules"
+    rulesEditJson = "Edit JSON"
+    rulesEditJsonTitle = "Edit Rule JSON · %s"
+    rulesEditJsonHint = ""
+    rulesEditSaved = "Saved"
+    rulesCatEmptyHint = "No rules yet"
+    settingsNamingTitle = "Naming Rules"
+    settingsNamingSummary = "Default naming & JSON rules"
+    namingDefaultTitle = "Default Naming"
+    namingDefaultDesc = ""
+    namingSeparatorLabel = "Separator"
+    namingPreviewTitle = "Live Preview"
+    namingJsonTitle = "Naming Rules"
+    namingJsonDesc = ""
+    namingResetCounter = "Reset Counters"
+    namingCounterResetDone = "Counters reset"
+    namingFunctionDocs = "Functions"
+    namingEmptyHint = "No rules yet"
+    namingActiveTitle = "Active Order"
+    namingDragHint = "Drag to reorder"
+    namingCandidateTitle = "Candidates"
+    namingCandidateHint = "Tap to add; missing skipped"
+    namingActiveEmptyHint = "Tap a candidate below"
+    namingRemoveItem = "Remove to candidates"
 }
 
 val JaStrings = appStrings {
@@ -4135,9 +4303,9 @@ val JaStrings = appStrings {
     sessionImportSuccess = "セッションを読み込みました"
     sessionImportFailed = "ファイルを読み取れないか、有効なログイン Cookie がありません。元の情報は変更されていません。"
     sessionCleared = "セッションを削除しました"
-    sessionManualClearHint = "保存したサイトの Cookie を削除しました。Google と外部ブラウザのログイン状態は変わりません。"
+    sessionManualClearHint = "このプラットフォームの保存済み Cookie、一致するカスタム設定、内蔵ブラウザのドメイン Cookie を完全に削除しました。他サイトや Google プロファイルには影響しません。"
     sessionManageGoogle = "Googleログインを管理"
-    sessionManageGoogleHint = "既存の共有ログインはアカウントメニューからログアウトできます。新しい Google ログインには外部ブラウザを使用してください。ここでは Cookie を取り込みません。"
+    sessionManageGoogleHint = "内蔵ブラウザ内で Google アカウントの管理・切替・ログアウトを行えます。この画面では Cookie を自動取得しません。"
     requestWarningTitle = "%s リクエスト警告"
     requestWarningBody = "プラットフォームから制限、ログイン失効、または認証要求が返されたため、現在のリクエストを停止しました。頻繁な再試行はアカウント制限につながる可能性があります。認証を確認した後、手動で再試行してください。タスクは自動再開しません。"
     requestWarningWait = "再試行可能日時：%s。確認してもサーバー指定の待機時間は解除されません。"
@@ -4145,7 +4313,7 @@ val JaStrings = appStrings {
     requestWarningAccount = "アカウント管理"
     sessionReverify = "ログインを再確認"
     googleAccountsTitle = "Googleログインプロファイル"
-    googleAccountsHint = "名前は端末内のメモです。サイトの Cookie は別に暗号化され、通常はログアウト後も保持されます。"
+    googleAccountsHint = "複数の独立した Google プロファイルを作成して切り替えられます。サイトの Cookie は個別に暗号化保存され、ログアウト・削除時は既定で同時に消去されます。"
     googleAddAccount = "アカウントを追加"
     googleAccountName = "名前またはメール（端末内のメモ）"
     googleCurrentAccount = "現在のプロファイル"
@@ -4208,7 +4376,7 @@ val JaStrings = appStrings {
     disableCookie = "Cookieを無効化"
     disableCookieHint = "%s の今後の解析と新規ダウンロードにのみ影響します。保存済みセッションは暗号化されたまま保持されます。"
     cookieDisabledRetained = "無効 · セッション保持"
-    googleLoginHint = "ブラウザでログインした後、ここに戻り、対象サイトの cookies.txt を読み込んでください。アプリがブラウザ内の Google ログイン情報を読み取ることはありません。"
+    googleLoginHint = "内蔵ブラウザでそのまま Google ログインし、複数の Google プロファイルを切り替えて対象サイトのセッションを保存できます。"
     imageDownloadPath = "画像のダウンロード先"
     followDefaultDownloadPath = "既定のダウンロード先に従う"
     followDefaultPathAction = "既定の保存先"
@@ -4458,7 +4626,7 @@ val JaStrings = appStrings {
     platformLabelIqiyi = "iQIYI"
     platformLabelHuya = "虎牙"
     analyzeClipboard = "クリップボードを解析"
-    xLoginHint = "メールまたはユーザー名でログインしてください。エラーが出たら外部ブラウザでログインし、アカウント画面で cookies.txt を読み込んでください。外部ログインは自動同期されません。"
+    xLoginHint = "X の仕様により内蔵ブラウザでの Google ログインは制限されています。メール・ユーザー名とパスワードでログインするか、左下から Cookies ファイルをインポートしてください。"
     settingsGifTitle = "GIF"
     videoContainerLabel = "動画コンテナ"
     videoContainerDesc = "既定の出力形式: MP4 / MKV / WebM / 自動"
@@ -4523,20 +4691,20 @@ val JaStrings = appStrings {
     gifRetryFailed = "失敗を再試行 (%d)"
     confirm = "確定"
     settingsRulesTitle = "ダウンロードルール"
-    settingsRulesSummary = "JSON ルールの取り込み・有効化・適用ルールを管理"
-    rulesEnableTitle = "ダウンロードルールを有効にする"
-    rulesEnableDesc = "オンにすると動画解析時に下の選択ルールを自動適用します"
-    rulesImportTitle = "JSON ルールを取り込み"
-    rulesImportHint = "JSON の貼り付けまたはファイル読み込みのみ対応（.omnirule.json・単一オブジェクト・配列）"
+    settingsRulesSummary = "JSON ダウンロードルール"
+    rulesEnableTitle = "ダウンロードルール"
+    rulesEnableDesc = ""
+    rulesImportTitle = "JSON 取り込み"
+    rulesImportHint = ""
     rulesImportFile = "ファイル読込"
     rulesPasteJson = "JSON を貼付"
     rulesImportSuccess = "%d 件のルールを取り込みました"
     rulesImportFailed = "ルール JSON の解析に失敗しました"
-    rulesAutoMatchTitle = "優先度で自動一致"
-    rulesAutoMatchDesc = "URL・プラットフォーム・タイトル・再生時間から最優先ルールを自動選択"
+    rulesAutoMatchTitle = "自動一致"
+    rulesAutoMatchDesc = ""
     rulesActiveBadge = "適用中"
     rulesAutoDownloadBadge = "自動保存"
-    rulesEmptyHint = "ルールがありません。上から JSON ファイル読込または貼り付けで追加してください。"
+    rulesEmptyHint = "ルールがありません"
     rulesDeleteTitle = "ルールを削除"
     rulesDeleteMessage = "ルール「%s」を削除しますか？"
     vmRuleMatched = "ルール適用: %s"
@@ -4566,6 +4734,34 @@ val JaStrings = appStrings {
     copySourceLink = "元リンクをコピー"
     sourceLinkCopied = "元リンクをコピーしました"
     localTranscodeBadge = "ローカル変換"
+    googleSignedInGoPlatform = "Google にログインしました。下のボタンから %s に移動して認証を完了してください。"
+    xSyncingSessionHint = "X のログインを検出しました。ホーム画面で正式なセッショントークンを同期しています…"
+    rulesCatCollection = "コレクションルール"
+    rulesCatBatch = "一括ルール"
+    rulesCatQuickParse = "クイック解析ルール"
+    rulesEditJson = "JSON を編集"
+    rulesEditJsonTitle = "ルール JSON を編集 · %s"
+    rulesEditJsonHint = ""
+    rulesEditSaved = "保存しました"
+    rulesCatEmptyHint = "ルールがありません"
+    settingsNamingTitle = "命名ルール"
+    settingsNamingSummary = "既定の命名と JSON ルール"
+    namingDefaultTitle = "既定の命名"
+    namingDefaultDesc = ""
+    namingSeparatorLabel = "区切り文字"
+    namingPreviewTitle = "プレビュー"
+    namingJsonTitle = "命名ルール"
+    namingJsonDesc = ""
+    namingResetCounter = "連番リセット"
+    namingCounterResetDone = "リセットしました"
+    namingFunctionDocs = "関数一覧"
+    namingEmptyHint = "ルールがありません"
+    namingActiveTitle = "選択済み"
+    namingDragHint = "ドラッグで並替"
+    namingCandidateTitle = "候補"
+    namingCandidateHint = "タップで追加・欠損はスキップ"
+    namingActiveEmptyHint = "下の候補から追加"
+    namingRemoveItem = "候補に戻す"
 }
 fun resolveAppStrings(languagePreference: String): AppStrings {
     return when (languagePreference) {

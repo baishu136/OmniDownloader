@@ -12,6 +12,10 @@ internal object LoginPageRecovery {
 
     fun httpErrorFallbackUrl(platform: String, failedUrl: String, statusCode: Int, attempts: Int): String? {
         if (attempts > 0 || statusCode < 400) return null
+        // 拒绝访问/鉴权失败/限流/服务过载均不得自动重定向重试，避免放大站点风控或触发账号锁定
+        if (statusCode in setOf(401, 403, 429, 503)) return null
+        // 仅在目标平台自身域出错时才执行回退，严禁劫持 accounts.google.com 等第三方 OAuth 弹窗
+        if (!isPlatformHost(platform, failedUrl)) return null
         val path = runCatching { URI(failedUrl).path.orEmpty() }.getOrDefault("")
         return when (platform) {
             "Instagram" -> if (path != "/") "https://www.instagram.com/" else null
@@ -36,6 +40,7 @@ internal object LoginPageRecovery {
 
     fun jsonPayloadFallbackUrl(platform: String, currentUrl: String, bodyText: String, attempts: Int): String? {
         if (platform == "X (Twitter)") return null
+        if (!isPlatformHost(platform, currentUrl)) return null
         if (attempts > 0 || !looksLikeRawErrorJsonPayload(bodyText)) return null
         val fallback = when (platform) {
             "快手" -> KUAISHOU_PASSPORT_URL

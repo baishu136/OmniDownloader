@@ -230,11 +230,14 @@ fun SettingsScreen(
     // ==================== 平台会话 ====================
     val sessionRepository = remember { SessionRepository.getInstance(context) }
     val sessionProfiles by sessionRepository.profiles.collectAsStateWithLifecycle()
+    val googleRepository = remember { com.omni.downloader.data.repository.GoogleAccountRepository.getInstance(context) }
+    val googleState by googleRepository.state.collectAsStateWithLifecycle()
     val accountPlatforms = remember { SessionPlatforms.all.filterNot { it == "哔哩哔哩" } }
     var selectedSessionPlatform by rememberSaveable { mutableStateOf(accountPlatforms.first()) }
     var importSessionPlatform by rememberSaveable { mutableStateOf(SessionPlatforms.YOUTUBE) }
     val sessionScope = rememberCoroutineScope()
     var loginPlatform by rememberSaveable { mutableStateOf<String?>(null) }
+    var activeLoginGoogle by remember { mutableStateOf<com.omni.downloader.data.repository.GoogleLoginAccount?>(null) }
     var clearedSessionPlatform by remember { mutableStateOf<String?>(null) }
     var manageGooglePlatform by remember { mutableStateOf<String?>(null) }
     val requestedPlatform by viewModel.requestedSessionPlatform.collectAsStateWithLifecycle()
@@ -345,6 +348,7 @@ fun SettingsScreen(
             if (page == SettingsPage.GIF) { GifSettingsPage(topPadding = toolbarHeight, bottomPadding = bottomInset, listState = pageListStates[index]); return@RetainedTabHost }
             if (page == SettingsPage.APPEARANCE) { AppearanceSettingsPage(viewModel, topPadding = toolbarHeight, bottomPadding = bottomInset, listState = pageListStates[index]); return@RetainedTabHost }
             if (page == SettingsPage.RULES) { DownloadRulesSettingsPage(topPadding = toolbarHeight, bottomPadding = bottomInset, listState = pageListStates[index]); return@RetainedTabHost }
+            if (page == SettingsPage.NAMING) { NamingRulesSettingsPage(topPadding = toolbarHeight, bottomPadding = bottomInset, listState = pageListStates[index]); return@RetainedTabHost }
             if (page == SettingsPage.PLUGINS) { PluginsSettingsPage(proxyUrl = savedProxyUrl, topPadding = toolbarHeight, bottomPadding = bottomInset, listState = pageListStates[index]); return@RetainedTabHost }
             LazyColumn(
                 state = pageListStates[index],
@@ -719,8 +723,11 @@ fun SettingsScreen(
                             ) {
                                 OutlinedButton(shape = MaterialTheme.shapes.medium,
                                     onClick = {
-                                        sessionRepository.clear(selectedSessionPlatform)
-                                        clearedSessionPlatform = selectedSessionPlatform
+                                        val targetPlatform = selectedSessionPlatform
+                                        sessionScope.launch {
+                                            sessionRepository.clearPlatformCompletely(targetPlatform)
+                                            clearedSessionPlatform = targetPlatform
+                                        }
                                     },
                                     modifier = Modifier.weight(1f).heightIn(min = 40.dp).testTag("session_clear"),
                                     contentPadding = PaddingValues(horizontal = 12.dp)
@@ -742,12 +749,26 @@ fun SettingsScreen(
                                 Text(strings.renewSessionHint, style = MaterialTheme.typography.bodySmall,
                                     color = statusColors.warning, modifier = Modifier.padding(vertical = 6.dp))
                             }
-                            if (selectedSessionPlatform == SessionPlatforms.YOUTUBE) {
-                                Text(strings.googleLoginHint, style = MaterialTheme.typography.bodySmall,
-                                    modifier = Modifier.padding(bottom = 8.dp))
-                            }
                             Button(shape = MaterialTheme.shapes.medium,
-                                onClick = { loginPlatform = selectedSessionPlatform },
+                                onClick = {
+                                    val target = selectedSessionPlatform
+                                    if (com.omni.downloader.ui.components.supportsGoogleLogin(target) &&
+                                        com.omni.downloader.data.repository.GoogleBrowserProfile.supported()
+                                    ) {
+                                        sessionScope.launch {
+                                            googleRepository.ensureActive().onSuccess { acc ->
+                                                activeLoginGoogle = acc
+                                                loginPlatform = target
+                                            }.onFailure {
+                                                activeLoginGoogle = null
+                                                loginPlatform = target
+                                            }
+                                        }
+                                    } else {
+                                        activeLoginGoogle = null
+                                        loginPlatform = target
+                                    }
+                                },
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .height(40.dp),
@@ -759,7 +780,7 @@ fun SettingsScreen(
                                     modifier = Modifier.size(17.dp)
                                 )
                                 Spacer(modifier = Modifier.width(6.dp))
-                                Text(if (selectedSessionPlatform == SessionPlatforms.YOUTUBE) strings.browserContinue else if(status==SessionStatus.NEEDS_AUTH)strings.sessionReverify else strings.sessionLogin, style = MaterialTheme.typography.labelLarge)
+                                Text(if (status == SessionStatus.NEEDS_AUTH) strings.sessionReverify else strings.sessionLogin, style = MaterialTheme.typography.labelLarge)
                             }
                         }
                     }
@@ -792,7 +813,14 @@ fun SettingsScreen(
                                         style = MaterialTheme.typography.bodyLarge,
                                         fontWeight = FontWeight.Medium
                                     )
-                                    if (savedBilibiliCookie.isNotEmpty()) {
+                                    if (sessionProfiles["哔哩哔哩"]?.cookieEnabled == false) {
+                                        Spacer(modifier = Modifier.height(2.dp))
+                                        Text(
+                                            text = strings.cookieDisabledRetained,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    } else if (savedBilibiliCookie.isNotEmpty()) {
                                         Spacer(modifier = Modifier.height(2.dp))
                                         Text(
                                             text = strings.bilibiliCookieActive,
@@ -801,6 +829,22 @@ fun SettingsScreen(
                                         )
                                     }
                                 }
+                            }
+
+                            Spacer(modifier = Modifier.height(10.dp))
+                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                Column(Modifier.weight(1f)) {
+                                    Text(strings.disableCookie, style = MaterialTheme.typography.titleSmall)
+                                    Text(
+                                        strings.disableCookieHint.format(platformDisplayName("哔哩哔哩", strings)),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                androidx.compose.material3.Switch(
+                                    checked = sessionProfiles["哔哩哔哩"]?.cookieEnabled == false,
+                                    onCheckedChange = { disabled -> sessionRepository.setCookieEnabled("哔哩哔哩", !disabled) }
+                                )
                             }
 
                             Spacer(modifier = Modifier.height(10.dp))
@@ -841,7 +885,9 @@ fun SettingsScreen(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.End
                             ) {
-                                if (savedBilibiliCookie.isNotEmpty()) {
+                                val hasBilibiliSession = savedBilibiliCookie.isNotEmpty() ||
+                                    (sessionProfiles["哔哩哔哩"]?.status ?: SessionStatus.MISSING) != SessionStatus.MISSING
+                                if (hasBilibiliSession) {
                                     OutlinedButton(shape = MaterialTheme.shapes.medium,
                                         onClick = {
                                             bilibiliCookieInput = ""
@@ -1397,25 +1443,79 @@ fun SettingsScreen(
     }
 
     if (tabActive && clearedSessionPlatform != null) {
-        AlertDialog(onDismissRequest={clearedSessionPlatform=null},modifier=Modifier.testTag("session_clear_hint"),
-            title={Text(strings.sessionCleared)},text={Text(strings.sessionManualClearHint)},
-            confirmButton={TextButton(onClick={clearedSessionPlatform=null},modifier=Modifier.testTag("session_clear_done")){Text(strings.sessionLoginDone)}},
-            dismissButton={TextButton(onClick={manageGooglePlatform=clearedSessionPlatform;clearedSessionPlatform=null},modifier=Modifier.testTag("session_manage_google")){Text(strings.sessionManageGoogle)}})
+        val clearedName = clearedSessionPlatform!!
+        val showManageGoogle = com.omni.downloader.ui.components.supportsGoogleLogin(clearedName)
+        AlertDialog(
+            onDismissRequest = { clearedSessionPlatform = null },
+            modifier = Modifier.testTag("session_clear_hint"),
+            title = { Text(strings.sessionCleared) },
+            text = { Text(strings.sessionManualClearHint) },
+            confirmButton = {
+                TextButton(
+                    onClick = { clearedSessionPlatform = null },
+                    modifier = Modifier.testTag("session_clear_done")
+                ) { Text(strings.sessionLoginDone) }
+            },
+            dismissButton = if (showManageGoogle) {
+                {
+                    TextButton(
+                        onClick = { manageGooglePlatform = clearedName; clearedSessionPlatform = null },
+                        modifier = Modifier.testTag("session_manage_google")
+                    ) { Text(strings.sessionManageGoogle) }
+                }
+            } else null
+        )
     }
     if (tabActive && manageGooglePlatform != null) {
-        PlatformLoginSheet(platform=manageGooglePlatform!!,onDismissRequest={manageGooglePlatform=null},
-            onCookieCaptured={},initialUrl="https://accounts.google.com/",manageOnly=true)
+        PlatformLoginSheet(
+            platform = manageGooglePlatform!!,
+            onDismissRequest = { manageGooglePlatform = null },
+            initialUrl = "https://accounts.google.com/",
+            manageOnly = true
+        )
     }
     if (tabActive) loginPlatform?.let { platform ->
+        val boundGoogle = activeLoginGoogle?.let { opened ->
+            googleState.accounts.firstOrNull {
+                it.id == opened.id && it.epoch == opened.epoch && it.pendingEpoch == null && !it.signedOut
+            }
+        }
+        val boundProfile = remember(boundGoogle?.id, boundGoogle?.epoch) {
+            boundGoogle?.let { acc -> runCatching { googleRepository.browser(acc) }.getOrNull() }
+        }
         androidx.compose.runtime.key(platform) {
             PlatformLoginSheet(
                 platform = platform,
-                onDismissRequest = { loginPlatform = null },
+                onDismissRequest = { loginPlatform = null; activeLoginGoogle = null },
                 onImport = { importSessionPlatform = platform; sessionPicker.launch(arrayOf("*/*")) },
-                onCookieCaptured = { cookie ->
-                    sessionRepository.importCookieHeader(platform, cookie).getOrThrow()
+                onDomainCookiesCaptured = { domainHeaders ->
+                    if (boundGoogle != null && boundProfile != null) {
+                        googleRepository.saveDomainCredentials(boundGoogle.id, boundGoogle.epoch, platform, domainHeaders).getOrThrow()
+                    } else {
+                        sessionRepository.importDomainCookies(platform, domainHeaders).getOrThrow()
+                    }
                     Toast.makeText(context, strings.sessionImportSuccess, Toast.LENGTH_SHORT).show()
-                }
+                },
+                googleProfile = boundProfile,
+                googleLabel = boundGoogle?.label,
+                googleAccounts = if (com.omni.downloader.ui.components.supportsGoogleLogin(platform)) googleState.accounts else emptyList(),
+                activeGoogleAccountId = boundGoogle?.id,
+                onSwitchGoogleAccount = if (com.omni.downloader.ui.components.supportsGoogleLogin(platform) &&
+                    com.omni.downloader.data.repository.GoogleBrowserProfile.supported()
+                ) { nextId ->
+                    sessionScope.launch {
+                        googleRepository.open(nextId).onSuccess { activeLoginGoogle = it }
+                    }
+                } else null,
+                onAddGoogleAccount = if (com.omni.downloader.ui.components.supportsGoogleLogin(platform) &&
+                    com.omni.downloader.data.repository.GoogleBrowserProfile.supported()
+                ) { newName ->
+                    sessionScope.launch {
+                        googleRepository.add(newName).onSuccess { createdId ->
+                            googleRepository.open(createdId).onSuccess { activeLoginGoogle = it }
+                        }
+                    }
+                } else null
             )
         }
     }

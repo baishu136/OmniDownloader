@@ -40,6 +40,10 @@ fun BilibiliLoginSheet(
     var loadProgress by remember { mutableFloatStateOf(0f) }
     var isLoading by remember { mutableStateOf(true) }
     var captured by remember { mutableStateOf(false) }
+    var currentUrl by remember { mutableStateOf("https://passport.bilibili.com/login") }
+    var homeSyncTriggered by remember { mutableStateOf(false) }
+    var settleTicks by remember { mutableIntStateOf(0) }
+    var webViewRef by remember { mutableStateOf<WebView?>(null) }
     var identity by remember { mutableStateOf<WebViewDesktopMode?>(null) }
 
     val storage = remember { PlatformLoginStorage("哔哩哔哩") }
@@ -47,14 +51,35 @@ fun BilibiliLoginSheet(
     fun capture() {
         if (captured || !storage.ready) return
         val config = loginConfigFor("哔哩哔哩")
-        val header = listOf(config.cookieUrl, "https://bilibili.com/", "https://passport.bilibili.com/")
-            .asSequence().map { storage.cookies.getCookie(it).orEmpty() }
-            .firstOrNull { canCaptureLoginCookie(config, it, manual = false) } ?: return
+        val merged = linkedMapOf<String, String>()
+        listOf("https://www.bilibili.com/", "https://bilibili.com/", "https://api.bilibili.com/", "https://passport.bilibili.com/")
+            .forEach { url ->
+                val raw = runCatching { storage.cookies.getCookie(url).orEmpty() }.getOrDefault("")
+                com.omni.downloader.data.repository.CookieHeaderParser.parse(raw).forEach { (k, v) ->
+                    if (!com.omni.downloader.data.repository.SessionCookieHygiene.isTransientWafCookie(k)) {
+                        merged.putIfAbsent(k, v)
+                    }
+                }
+            }
+        if (merged.isEmpty()) return
+        val header = merged.entries.joinToString("; ") { "${it.key}=${it.value}" }
+        if (!canCaptureLoginCookie(config, header, manual = false)) return
+        val readiness = platformSessionReadiness("哔哩哔哩", listOf("bilibili.com" to header), currentUrl)
+        if (readiness == XSessionReadiness.NOT_LOGGED_IN) return
+        if (readiness == XSessionReadiness.SETTLING) {
+            settleTicks++
+            if (settleTicks == 3 && !homeSyncTriggered) {
+                homeSyncTriggered = true
+                webViewRef?.loadUrl("https://www.bilibili.com/")
+            }
+            return
+        }
+        runCatching { storage.cookies.flush() }
         captured = true
         onCookieCaptured(header)
     }
     LaunchedEffect(storage) {
-        while (isActive && !captured) { capture(); delay(1000) }
+        while (isActive && !captured) { capture(); delay(1500) }
     }
 
     Dialog(
@@ -136,10 +161,13 @@ fun BilibiliLoginSheet(
                                 javaScriptEnabled = true
                                 domStorageEnabled = true
                                 databaseEnabled = true
+                                allowFileAccess = false
+                                allowContentAccess = false
                                 useWideViewPort = true
                                 loadWithOverviewMode = true
-                                mixedContentMode = WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
+                                mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
                             }
+                            webViewRef = this
 
                             val mode = WebViewDesktopMode(this).also { it.apply(true) }
                             identity = mode
@@ -152,6 +180,7 @@ fun BilibiliLoginSheet(
                             webViewClient = object : WebViewClient() {
                                 override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
                                     super.onPageStarted(view, url, favicon)
+                                    if (!url.isNullOrBlank()) currentUrl = url
                                     mode.onPageStarted()
                                     isLoading = true
                                 }
@@ -159,6 +188,7 @@ fun BilibiliLoginSheet(
                                 override fun onPageFinished(view: WebView?, url: String?) {
                                     mode.onPageFinished()
                                     super.onPageFinished(view, url)
+                                    if (!url.isNullOrBlank()) currentUrl = url
                                     isLoading = false
                                     capture()
                                 }
@@ -183,7 +213,7 @@ fun BilibiliLoginSheet(
                             storage.prepare { loadUrl("https://passport.bilibili.com/login") }
                         }
                     },
-                    onRelease = { identity?.close(); identity = null; it.stopLoading(); it.destroy() },
+                    onRelease = { identity?.close(); identity = null; webViewRef = null; it.stopLoading(); it.destroy() },
                     update = {},
                     modifier = Modifier
                         .fillMaxWidth()

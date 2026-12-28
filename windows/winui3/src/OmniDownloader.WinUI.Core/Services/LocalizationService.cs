@@ -169,7 +169,7 @@ public sealed partial class LocalizationService : ObservableObject
     public string NavTasks => T("任务");
     public string NavRules => T("下载规则");
     public string NavSettings => T("设置");
-    public string NavHelp => T("使用帮助");
+    public string NavPlugins => T("插件");
     public string HomePlaceholder => T("粘贴视频链接或分享文本...");
     public string BtnPasteAnalyze => T("解析剪切板");
     public string BtnAnalyze => T("立即解析");

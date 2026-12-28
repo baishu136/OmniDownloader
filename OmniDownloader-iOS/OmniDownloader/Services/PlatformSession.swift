@@ -61,22 +61,25 @@ enum OmniPlatform {
     static func identifier(_ text: String) -> String {
         let site = detect(text)
         if let parts=URLComponents(string:text){
+            if site=="抖音", let id=parts.queryItems?.first(where: { ["modal_id","aweme_id"].contains($0.name) })?.value,
+               !id.isEmpty, id.allSatisfy(\.isNumber), !parts.path.contains("/video/"), !parts.path.contains("/note/") { return id }
             if site=="小黑盒",let id=parts.queryItems?.first(where:{$0.name=="link_id"})?.value,id.allSatisfy(\.isNumber){return id}
             if site=="Facebook",let id=parts.queryItems?.first(where:{$0.name=="v"})?.value,id.allSatisfy(\.isNumber){return id}
             if site=="哔哩哔哩",parts.host=="t.bilibili.com",let id=parts.path.split(separator:"/").first,id.allSatisfy(\.isNumber){return String(id)}
         }
         let patterns: [String: String] = ["微博":#"/(?:status|detail|[0-9]+)/([a-zA-Z0-9]+)"#, "抖音":#"/(?:video|note|share/video|share/note)/(\d+)"#,
-            "X (Twitter)":#"/status/(\d+)"#, "小红书":#"/(?:explore|discovery/item)/([a-zA-Z0-9]+)"#,
+            "X (Twitter)":#"/status/(\d+)"#, "小红书":#"/(?:explore|discovery/item|item)/([a-zA-Z0-9]+)"#,
             "快手":#"/(?:short-video|photo)/([a-zA-Z0-9]+)"#, "Pixiv":#"/artworks/(\d+)"#,
-            "哔哩哔哩":#"/(?:video|opus)/(BV[a-zA-Z0-9]+|\d+)"#, "Instagram":#"/(?:p|reel)/([a-zA-Z0-9_-]+)"#,
-            "TikTok":#"/video/(\d+)"#, "Pinterest":#"/pin/(\d+)"#, "Facebook":#"/(?:videos|reel)/(\d+)"#, "小黑盒":#"/(?:app/bbs/link|bbs/link)/(\d+)"#]
+            "哔哩哔哩":#"/(?:video|opus|dynamic)/(BV[a-zA-Z0-9]{10}|av[0-9]+|\d+)"#, "Instagram":#"/(?:p|reel)/([a-zA-Z0-9_-]+)"#,
+            "TikTok":#"/(?:video|photo)/(\d+)"#, "Pinterest":#"/pin/(\d+)"#, "Facebook":#"/(?:videos|reel)/(\d+)"#, "小黑盒":#"/(?:app/bbs/link|bbs/link)/(\d+)"#]
         if site == "YouTube", let parts = URLComponents(string: text) {
             return parts.queryItems?.first(where: {$0.name == "v"})?.value ?? URL(string:text)?.lastPathComponent ?? ""
         }
+        let path = URLComponents(string: text)?.path ?? ""
         guard let pattern = patterns[site], let regex = try? NSRegularExpression(pattern: pattern),
-              let match = regex.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)),
-              let range = Range(match.range(at: 1), in: text) else { return "" }
-        return String(text[range])
+              let match = regex.firstMatch(in: path, range: NSRange(path.startIndex..., in: path)),
+              let range = Range(match.range(at: 1), in: path) else { return "" }
+        return String(path[range])
     }
     static func error(_ code: String, _ message: String) -> NSError { NSError(domain:"OmniDownloader",code:1,userInfo:[NSLocalizedDescriptionKey:"[\(code)] \(OmniLocalization.text(message))"]) }
     static func formatError(_ error: Error) -> String {

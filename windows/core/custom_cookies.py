@@ -48,10 +48,8 @@ ONLINE_UNVERIFIED = 'UNVERIFIED'
 # 内置会话平台之外的常见站点；顺序即 UI 展示优先级（DOMAINS 在前）。
 EXTRA_PLATFORM_DOMAINS: Dict[str, Tuple[str, ...]] = {
     'Vimeo': ('vimeo.com',),
-    'Twitch': ('twitch.tv',),
     'Niconico': ('nicovideo.jp',),
     'SoundCloud': ('soundcloud.com',),
-    'Reddit': ('reddit.com', 'redd.it'),
     'Dailymotion': ('dailymotion.com',),
     'Pinterest': ('pinterest.com', 'pin.it'),
     'LinkedIn': ('linkedin.com',),
@@ -65,10 +63,7 @@ EXTRA_PLATFORM_DOMAINS: Dict[str, Tuple[str, ...]] = {
     'Spotify': ('spotify.com',),
     '知乎': ('zhihu.com',),
     '豆瓣': ('douban.com',),
-    'AcFun': ('acfun.cn',),
-    '爱奇艺': ('iqiyi.com',),
     '腾讯视频': ('v.qq.com',),
-    '优酷': ('youku.com',),
     '芒果TV': ('mgtv.com',),
 }
 
@@ -87,6 +82,9 @@ AUTH_KEY_GROUPS: Dict[str, Tuple[Tuple[str, ...], ...]] = {
     'Facebook': (('c_user', 'xs'),),
     'Reddit': (('reddit_session',),),
     'Twitch': (('auth-token',),),
+    '优酷': (('P_pck_rm',), ('yktk',), ('P_sck',)),
+    '爱奇艺': (('P00001',),),
+    'AcFun': (('acPasstoken',), ('auth_key',)),
     'Niconico': (('user_session',),),
     'SoundCloud': (('oauth_token',),),
     'Dailymotion': (('SESSION',),),

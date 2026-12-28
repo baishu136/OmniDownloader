@@ -210,6 +210,9 @@ data class DownloadTask(
     val selectedImageIds: List<String> = emptyList(),
     // 命中下载规则时覆盖默认重复文件策略（rename / skip / overwrite；留空则沿用全局设置）
     val duplicatePolicy: String = "",
+    // 独立命名规则预解析结果（入队时一次性固化，计数器严格每任务仅消费一次）
+    val outputFileName: String = "",
+    val outputSubdir: String = "",
     // 本地 FFmpeg 规格转换目标参数（下载源视频后由 FFmpeg 按目标尺寸/编码重编码输出）
     val transcodeWidth: Int = 0,
     val transcodeHeight: Int = 0,

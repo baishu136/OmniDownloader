@@ -31,7 +31,8 @@ internal static class SettingsSearchCatalog
         new("RowAutoStart", "general", "常规", "开机自动启动", "随 Windows 登录自动后台启动客户端", "startup boot autostart 开机 自启"),
         new("RowCloseBehavior", "general", "常规", "关闭主窗口行为", "控制点击右上角关闭按钮时退出或隐藏到托盘", "close tray exit minimize 托盘 退出 关闭"),
         new("RowHomeRecent", "general", "常规", "在首页显示最近下载任务", "在首页下方展示近期任务卡片以便快速预览与操作", "home recent tasks 首页 最近任务"),
-        new("RowOnboarding", "general", "常规", "首次使用引导", "重新查看功能介绍、外观设置与常用使用技巧", "onboarding guide 引导 新手"),
+        new("RowOnboarding", "general", "常规", "首次使用引导", "重新设置语言、外观、保存目录和网络代理", "onboarding guide 引导 新手"),
+        new("GroupKeyboardShortcuts", "general", "常规", "快捷键", "Ctrl+Z+V 快速解析等", "shortcut hotkey keyboard ctrl+z+v 快捷键 热键 快速解析 剪贴板"),
 
         // 2. 外观
         new("GroupTheme", "appearance", "外观", "主题模式", "支持跟随系统、浅色与深色模式，并即时平滑切换", "theme dark light system 主题 深色 浅色 跟随系统"),
@@ -44,6 +45,12 @@ internal static class SettingsSearchCatalog
         new("RowDefaultDownloadDir", "downloads", "下载与输出", "默认保存目录", "设置视频、图片及音频默认输出根目录", "download dir folder path 保存 目录 路径"),
         new("RowFollowDefaultDir", "downloads", "下载与输出", "各媒体分类独立目录", "开启后可分别为视频、图片与音频配置单独保存目录", "video image audio directory folder 分类 独立 目录"),
         new("RowMaxConcurrent", "downloads", "下载与输出", "最大并发下载任务数", "限制同时进行的下载队列数量（1–10）", "concurrent max tasks queue 并发 队列 同时下载"),
+
+        new("GroupRulesMaster", "rules", "下载规则", "下载规则", "规则开关与剪贴板监听", "rules json collection batch quick parse clipboard 规则 下载规则 合集 批量 快速解析 剪贴板"),
+        new("GroupRulesJson", "rules", "下载规则", "JSON 规则", "导入、编辑与粘贴 JSON", "import edit paste json rule 导入 编辑 粘贴 json 规则"),
+
+        new("GroupNamingDefault", "naming", "命名规则", "默认命名", "字段顺序与分隔符", "naming filename default order author title url 命名 默认命名 文件名 优先级 UP主 链接"),
+        new("GroupNamingRules", "naming", "命名规则", "命名规则", "JSON 规则与函数", "naming rule json function counter seq collection 命名规则 函数 递增 计数器 合集"),
 
         // 3.5 视频转 GIF
         new("GroupGifConvert", "gif", "视频转 GIF", "本地视频转 GIF", "批量将本地视频转换为 GIF 动图，支持文件选择、拖放与粘贴文件", "gif video convert batch paste drop local 视频转gif 动图 转换 批量 粘贴 拖放", "GroupGifConvert"),
@@ -63,7 +70,7 @@ internal static class SettingsSearchCatalog
         new("RowPrimaryParser", "engine", "组件与更新", "主要解析器偏好", "在智能混合、原生直连与 yt-dlp 引擎之间选择默认策略", "parser smart native ytdlp 解析器"),
         new("RowGpuToggle", "engine", "组件与更新", "GPU 硬件加速与偏好厂商", "启用 NVENC / AMF / QuickSync 视频转码并指定优先硬件后端", "gpu nvenc nvidia amd intel qsv hardware 显卡 硬件 加速", null),
         new("RowAutoCheckUpdates", "engine", "组件与更新", "应用与引擎自动更新", "配置启动时自动检查版本更新及 yt-dlp 更新通道", "update auto channel ytdlp stable nightly 更新 通道"),
-        new("GroupUnifiedCorePlugins", "engine", "组件与更新", "统一核心服务与插件", "管理跨端 JSON 声明式、JS 脚本、yt-dlp 与 Python 插件及可编辑核心规范", "plugin core spec json js ytdlp python 插件 核心 规范 编辑 扩展"),
+        new("GroupUnifiedCorePlugins", "plugins", "插件", "统一核心服务与插件", "管理跨端 JSON 声明式、JS 脚本、yt-dlp 与 Python 插件及可编辑核心规范", "plugin core spec json js ytdlp python 插件 核心 规范 编辑 扩展"),
         new("GroupManagedComponents", "engine", "组件与更新", "扩展组件管理", "管理 FFmpeg、yt-dlp 等内置与自定义扩展组件及商店安装", "component ffmpeg ytdlp aria2 deno 插件 组件 商店"),
 
         // 7. 关于

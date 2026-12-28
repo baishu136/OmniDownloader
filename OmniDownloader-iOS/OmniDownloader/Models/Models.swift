@@ -193,6 +193,7 @@ public struct DownloadTask: Identifiable, Codable, Equatable {
     public var expectedDurationMs: Int64? = nil
     public var selectedWidth: Int? = nil
     public var selectedHeight: Int? = nil
+    public var maximumShortEdge: Int? = nil
     public var imagePlatform: String? = nil
     public var selectedImageIds: [String]? = nil
     public var saveCover: Bool? = nil

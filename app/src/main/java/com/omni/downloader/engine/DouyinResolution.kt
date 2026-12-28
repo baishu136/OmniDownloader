@@ -14,7 +14,7 @@ internal class DouyinResolutionBudget(
     companion object {
         const val TOTAL_MILLIS = 24_000L
         const val NATIVE_MILLIS = 3_500L
-        const val DETAIL_MILLIS = 500L
+        const val DETAIL_MILLIS = 1_200L
         const val PROBE_MILLIS = 1_500L
     }
 }
@@ -36,6 +36,7 @@ internal object DouyinResolution {
             }
         }
         check(LinkNormalizer.platformOf(target) == LinkNormalizer.PLATFORM_DOUYIN) { "[MEDIA_ID_MISMATCH] 分享链接跳转到了其他平台" }
+        check(!LinkNormalizer.isShortLink(target)) { "[NETWORK_ERROR] 抖音短链未能展开，请粘贴完整作品页链接后重试" }
         check(LinkNormalizer.contentId(target, LinkNormalizer.PLATFORM_DOUYIN) != null) {
             val diag = runCatching {
                 val u = java.net.URI(target)
@@ -68,11 +69,22 @@ internal object DouyinResolution {
         var status = DouyinPageStatus.UNAVAILABLE
         var checkedPage = false
         var probeTimedOut = false
+        val targetId = LinkNormalizer.contentId(url, LinkNormalizer.PLATFORM_DOUYIN)
+        val terminalErrors = setOf(MediaErrorCode.NO_MEDIA, MediaErrorCode.MEDIA_ID_MISMATCH,
+            MediaErrorCode.CONTENT_UNAVAILABLE, MediaErrorCode.RATE_LIMITED, MediaErrorCode.AUTH_REQUIRED,
+            MediaErrorCode.CHALLENGE_REQUIRED, MediaErrorCode.ACCESS_DENIED)
+        fun verify(candidate: VideoMetadata) {
+            check(candidate.mediaId == targetId && candidate.siteName == LinkNormalizer.PLATFORM_DOUYIN) {
+                "[MEDIA_ID_MISMATCH] 解析结果不属于目标作品"
+            }
+        }
         suspend fun accept(candidate: VideoMetadata) {
-            currentCoroutineContext().ensureActive(); validate()
-            check(candidate.mediaId == LinkNormalizer.contentId(url, LinkNormalizer.PLATFORM_DOUYIN) &&
-                candidate.siteName == LinkNormalizer.PLATFORM_DOUYIN) { "[MEDIA_ID_MISMATCH] 解析结果不属于目标作品" }
-            metadata = DouyinQualityPolicy.merge(metadata, candidate)
+            currentCoroutineContext().ensureActive()
+            validate()
+            verify(candidate)
+            val merged = DouyinQualityPolicy.merge(metadata, candidate)
+            metadata = merged
+            onPreview(merged.copy(qualityWarning = "正在补全可用画质，可先选择下载。"))
         }
         val finished = withTimeoutOrNull(budget.remainingMillis()) {
             gate.withLock {
@@ -82,14 +94,20 @@ internal object DouyinResolution {
                 nativeError = first?.exceptionOrNull()
                 if (nativeError is CancellationException) throw nativeError as CancellationException
                 first?.getOrNull()?.let { accept(it) }
-                if (metadata == null && MediaErrors.codeOf(nativeError ?: Exception()) in setOf(
-                        MediaErrorCode.NO_MEDIA, MediaErrorCode.MEDIA_ID_MISMATCH,
-                        MediaErrorCode.CONTENT_UNAVAILABLE, MediaErrorCode.RATE_LIMITED)) return@withLock
+                if (metadata == null && nativeError?.let { MediaErrors.codeOf(it) in terminalErrors } == true) return@withLock
 
-                // 若原生分享页已拿到 aweme/v1/play/ video_id，跳过必然受 ARM 平台校验返空的 16s 桌面 WebView，
-                // 直接进入并发多档直探实现 1–2 秒极速出流；仅原生页未返回可播源时才启用 WebView 兜底。
-                val useDirectShareFastPath = hasDirectSharePlayUrl(metadata)
-                if (!useDirectShareFastPath && DouyinQualityPolicy.needsPage(metadata)) {
+                // Direct play URLs already expose the rendition probe. Avoid redundant detail/page loads.
+                if (!hasDirectSharePlayUrl(metadata)) {
+                    metadata?.let { initial ->
+                        val extra = withTimeoutOrNull(minOf(DouyinResolutionBudget.DETAIL_MILLIS, budget.remainingMillis())) {
+                            try { enrich(initial) }
+                            catch (cancelled: CancellationException) { throw cancelled }
+                            catch (_: Exception) { null }
+                        }
+                        if (extra != null) accept(extra)
+                    }
+                }
+                suspend fun enhance() {
                     checkedPage = true
                     onPhase("正在读取视频信息…")
                     val page = try { capture { accept(it) } }
@@ -101,20 +119,32 @@ internal object DouyinResolution {
                         page.item?.let { accept(DouyinVideoParser.parseItem(it, url)) }
                     }
                 }
-                metadata?.let { current ->
-                    val topFmt = current.availableVideoFormats.firstOrNull()
-                    val needsProbe = useDirectShareFastPath || topFmt == null || topFmt.width <= 0 || topFmt.height <= 0 ||
-                        minOf(topFmt.width, topFmt.height) <= 720 || DouyinQualityPolicy.needsPage(current)
-                    if (needsProbe) {
-                        onPhase("正在核对视频尺寸…")
-                        val probeWindow = minOf(4_500L, budget.remainingMillis().coerceAtLeast(DouyinResolutionBudget.PROBE_MILLIS))
-                        val measured = withTimeoutOrNull(probeWindow) {
-                            confirm(current, probeWindow)
-                        }
-                        if (measured != null) metadata = measured
-                        else probeTimedOut = true
-                        currentCoroutineContext().ensureActive(); validate()
+                suspend fun probe() {
+                    val current = metadata ?: return
+                    val direct = hasDirectSharePlayUrl(current)
+                    val limit = if (direct) 4_500L else DouyinResolutionBudget.PROBE_MILLIS
+                    val window = minOf(limit, budget.remainingMillis())
+                    onPhase("正在核对视频尺寸…")
+                    val measured = withTimeoutOrNull(window) {
+                        try { confirm(current, window) }
+                        catch (cancelled: CancellationException) { throw cancelled }
+                        catch (_: java.io.IOException) { null }
                     }
+                    currentCoroutineContext().ensureActive()
+                    validate()
+                    if (measured == null) probeTimedOut = true
+                    else {
+                        verify(measured)
+                        if (measured.availableVideoFormats.isNotEmpty()) metadata = measured
+                    }
+                }
+                if (!hasDirectSharePlayUrl(metadata) && DouyinQualityPolicy.needsPage(metadata)) enhance()
+                probe()
+                // A measured rendition can be smaller than advertised. Only request the page once.
+                if (!checkedPage && !hasDirectSharePlayUrl(metadata) && DouyinQualityPolicy.needsPage(metadata)) {
+                    val before = metadata
+                    enhance()
+                    if (metadata != before) probe()
                 }
             }
             true
@@ -122,8 +152,7 @@ internal object DouyinResolution {
         val timedOut = finished == null
         currentCoroutineContext().ensureActive(); validate()
         val best = metadata ?: return Result.failure(nativeError?.takeIf {
-            MediaErrors.codeOf(it) in setOf(MediaErrorCode.NO_MEDIA, MediaErrorCode.MEDIA_ID_MISMATCH,
-                MediaErrorCode.CONTENT_UNAVAILABLE, MediaErrorCode.RATE_LIMITED)
+            MediaErrors.codeOf(it) in terminalErrors
         } ?: Exception(when (status) {
             DouyinPageStatus.CONTENT_UNAVAILABLE -> "[CONTENT_UNAVAILABLE] 该抖音作品不可访问或已下架"
             DouyinPageStatus.AUTH_REQUIRED -> "[AUTH_REQUIRED] 平台要求登录，请在账号设置中更新会话后重试"
@@ -142,10 +171,6 @@ internal object DouyinResolution {
         }
         val top = best.availableVideoFormats.firstOrNull()
         val pageEvidence = "DOUYIN_PAGE_${if (timedOut) "TIMEOUT" else if (checkedPage) status.name else "NOT_NEEDED"}"
-        SafeLog.i(
-            "DouyinResolution",
-            "resolved evidence=$pageEvidence formats=${best.availableVideoFormats.size} top=${top?.width ?: 0}x${top?.height ?: 0} ref=${best.referenceWidth}x${best.referenceHeight} probeTimedOut=$probeTimedOut"
-        )
         return Result.success(best.copy(qualityWarning = warning,
             qualityEvidence = "本次最高规格：${top?.resolutionLabel.orEmpty()} · " +
                 if (top?.dimensionsVerified == true) "尺寸已实测" else "平台标注，尺寸暂未实测",

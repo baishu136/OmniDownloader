@@ -267,11 +267,18 @@ class RuleStore:
             self._save_rules_unlocked()
             return [r.model_copy(deep=True) for r in self._rules]
 
-    def export_bundle(self, rule_ids: Optional[List[str]] = None) -> Dict[str, Any]:
+    def export_bundle(
+        self,
+        rule_ids: Optional[List[str]] = None,
+        category: Optional[str] = None,
+    ) -> Dict[str, Any]:
         self._ensure_loaded()
         with self._lock:
             if rule_ids:
                 targets = [r for r in self._rules if r.id in set(rule_ids)]
+            elif category:
+                cat_key = category.strip().lower()
+                targets = [r for r in self._rules if r.category.value == cat_key]
             else:
                 targets = list(self._rules)
             return export_rules_bundle(targets)

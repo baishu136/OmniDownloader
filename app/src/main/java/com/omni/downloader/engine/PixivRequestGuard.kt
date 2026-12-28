@@ -126,6 +126,14 @@ internal class PixivRequestGuard(
         if(state.optString("warningId")==id)state.put("warningPending",false)
         Unit
     }
+    /** 仅在用户更新/清除/切换平台凭据后解除旧的 AUTH_REQUIRED 拦截标记，绝不跳过 429 限流或人机验证冷却。 */
+    fun clearAuthWarning()=locked{state->
+        if(state.optString("reason")=="AUTH_REQUIRED") {
+            state.put("warningPending",false)
+            if(state.optLong("until")<=now()) state.put("until",0L)
+        }
+        Unit
+    }
 }
 
 internal data class RequestGuardPolicy(val id:String="pixiv",val label:String="Pixiv",val apiGap:Long=2000,

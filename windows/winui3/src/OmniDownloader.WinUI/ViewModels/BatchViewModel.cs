@@ -165,7 +165,7 @@ public sealed partial class BatchViewModel : ObservableObject
 
     public ObservableCollection<string> DraftLinks { get; } = new();
     public ObservableCollection<BatchJobViewItem> Jobs { get; } = new();
-    public ObservableCollection<RuleSelectorChoice> QuickRuleChoices => _main.RulesVm.QuickRuleChoices;
+    public ObservableCollection<RuleSelectorChoice> QuickRuleChoices => _main.RulesVm.BatchRuleChoices;
 
     public LocalizationService Loc => _services.Loc;
     public bool HasDraftLinks => DraftLinks.Count > 0;
@@ -322,7 +322,7 @@ public sealed partial class BatchViewModel : ObservableObject
 
         var ruleMode = SelectedRuleMode;
         var ruleId = SelectedRuleId;
-        if (!_main.RulesVm.TryValidateAndNormalizeRuleSelection(ref ruleMode, ref ruleId, out var ruleErr))
+        if (!_main.RulesVm.TryValidateAndNormalizeRuleSelection(ref ruleMode, ref ruleId, out var ruleErr, RuleCategories.Batch))
         {
             SelectedRuleMode = ruleMode;
             SelectedRuleId = ruleId;

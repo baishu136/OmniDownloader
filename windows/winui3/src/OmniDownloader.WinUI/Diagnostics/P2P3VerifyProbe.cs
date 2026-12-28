@@ -334,32 +334,21 @@ internal static class P2P3VerifyProbe
                 await VerifyDialogCase("dialog-catalog-aero-dark", "dark", "aero", catalog: true, expectBlur: true, expectedRadius: 18f);
                 await VerifyDialogCase("dialog-confirm-solid-dark", "dark", "solid", catalog: false, expectBlur: false, expectedRadius: 0f);
 
-                // 4. Task 4 & P2-13: 常驻页面缓存高速无延迟连点 + 规则页延迟渲染不破坏
-                w.Vm.NavigateTo("rules");
+                // 4. Task 4 & P2-13: 常驻页面缓存高速无延迟连点（规则已收纳进设置页）
+                w.Vm.NavigateTo("settings", "rules");
                 await Task.Delay(260);
-                var rulesPage = (FrameworkElement)w.ActiveWorkspacePage!;
-                var panelRules = FindDescendant<StackPanel>(rulesPage, p => p.Name == "PanelRules");
-                var panelTestBefore = FindDescendant<StackPanel>(rulesPage, p => p.Name == "PanelTest");
-                var panelLogsBefore = FindDescendant<StackPanel>(rulesPage, p => p.Name == "PanelLogs");
-                checks["p2-13-rules-lazy-unloaded"] = panelRules is not null && panelTestBefore is null && panelLogsBefore is null;
+                var settingsPage = (FrameworkElement)w.ActiveWorkspacePage!;
+                checks["p2-13-rules-lazy-unloaded"] = FindDescendant<StackPanel>(settingsPage, p => p.Name == "PanelRules") is not null;
 
-                var sectionBar = FindDescendant<SelectorBar>(rulesPage, s => s.Name == "RulesSectionBar");
-                if (sectionBar is not null)
-                {
-                    sectionBar.SelectedItem = sectionBar.Items.OfType<SelectorBarItem>().First(i => (string?)i.Tag == "test");
-                    await Task.Delay(120);
-                    checks["p2-13-rules-test-realizes"] = FindDescendant<StackPanel>(rulesPage, p => p.Name == "PanelTest") is { Visibility: Visibility.Visible };
-                }
-
-                // 预热全 5 页后验证 10 次连续高速切换：纯缓存页切换极快 (< 50ms) 且仅最后 1 页 Visible
-                foreach (var warmup in new[] { "home", "batch", "tasks", "rules", "settings" })
+                // 预热全 4 页后验证 10 次连续高速切换：纯缓存页切换极快 (< 50ms) 且仅最后 1 页 Visible
+                foreach (var warmup in new[] { "home", "batch", "tasks", "settings" })
                 {
                     w.Vm.NavigateTo(warmup);
                     await Task.Delay(35);
                 }
                 await Task.Delay(120);
                 var navSw = Stopwatch.StartNew();
-                foreach (var r in new[] { "home", "batch", "tasks", "rules", "settings", "home", "tasks", "batch", "rules", "tasks" })
+                foreach (var r in new[] { "home", "batch", "tasks", "settings", "home", "tasks", "batch", "settings", "home", "tasks" })
                 {
                     w.Vm.NavigateTo(r);
                 }

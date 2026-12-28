@@ -123,6 +123,7 @@ class OmniApp : Application(), ImageLoaderFactory {
         com.omni.downloader.engine.PixivNetwork.initialize(java.io.File(filesDir,"network_guard"))
         com.omni.downloader.engine.XNetwork.initialize(java.io.File(filesDir,"network_guard"))
         com.omni.downloader.engine.RequestProtectionNotices.initialize(java.io.File(filesDir,"network_guard"))
+        com.omni.downloader.engine.DomesticDirectExtractor.init(this)
         try {
             appVersion = packageManager.getPackageInfo(packageName, 0).versionName ?: "1.0"
         } catch (_: Exception) {}

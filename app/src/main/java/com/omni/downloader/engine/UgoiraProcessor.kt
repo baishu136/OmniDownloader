@@ -106,16 +106,18 @@ object UgoiraProcessor {
             }
 
             val exportType = resolveExportType(task)
-            val safeTitle = task.title
-                .replace(Regex("""[\\/:*?"<>|]"""), "_")
-                .trim()
-                .ifBlank { "ugoira_$artworkId" }
-                .take(60)
+            val safeTitle = SafeFiles.resolveOutputBaseName(
+                task.outputFileName,
+                task.title,
+                "ugoira_$artworkId",
+                maxUtf8Bytes = 150
+            )
+            val targetDir = SafeFiles.resolveOutputDir(publicDir, task.outputSubdir)
 
             val finalFile = when (exportType) {
-                ExportType.ZIP -> exportZip(framesDir, frames, artworkId, safeTitle, publicDir)
-                ExportType.GIF -> encodeGif(context, framesDir, frames, safeTitle, publicDir, onProgressUpdate)
-                ExportType.MP4 -> encodeMp4(context, framesDir, frames, safeTitle, publicDir, onProgressUpdate)
+                ExportType.ZIP -> exportZip(framesDir, frames, artworkId, safeTitle, targetDir)
+                ExportType.GIF -> encodeGif(context, framesDir, frames, safeTitle, targetDir, onProgressUpdate)
+                ExportType.MP4 -> encodeMp4(context, framesDir, frames, safeTitle, targetDir, onProgressUpdate)
             }
 
             if (finalFile == null || !finalFile.exists() || finalFile.length() <= 0) {

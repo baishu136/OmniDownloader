@@ -213,28 +213,23 @@
                                 Value="{x:Bind Vm.ActiveTasksCount, Mode=OneWay}" />
                         </NavigationViewItem.InfoBadge>
                     </NavigationViewItem>
-                    <NavigationViewItem x:Name="NavRules" Content="{x:Bind Vm.Loc.NavRules, Mode=OneWay}" Tag="rules" locui:Motion.NavHoverSpread="True">
-                        <NavigationViewItem.Icon>
-                            <FontIcon Glyph="&#xE71C;" />
-                        </NavigationViewItem.Icon>
-                        <NavigationViewItem.InfoBadge>
-                            <InfoBadge
-                                locui:Motion.BadgeMotion="True"
-                                Value="{x:Bind Vm.RulesVm.PendingConfirmCount, Mode=OneWay}" />
-                        </NavigationViewItem.InfoBadge>
-                    </NavigationViewItem>
                 </NavigationView.MenuItems>
 
                 <NavigationView.FooterMenuItems>
-                    <NavigationViewItem x:Name="NavHelp" Content="{x:Bind Vm.Loc.NavHelp, Mode=OneWay}" Tag="help" SelectsOnInvoked="False" Tapped="NavHelp_Tapped" locui:Motion.NavHoverSpread="True">
+                    <NavigationViewItem x:Name="NavPlugins" Content="{x:Bind Vm.Loc.NavPlugins, Mode=OneWay}" Tag="plugins" SizeChanged="NavAnchorItem_SizeChanged" locui:Motion.NavHoverSpread="True">
                         <NavigationViewItem.Icon>
-                            <FontIcon Glyph="&#xE897;" />
+                            <FontIcon Glyph="&#xEA86;" />
                         </NavigationViewItem.Icon>
                     </NavigationViewItem>
                     <NavigationViewItem x:Name="NavSettings" Content="{x:Bind Vm.Loc.NavSettings, Mode=OneWay}" Tag="settings" SizeChanged="NavAnchorItem_SizeChanged" locui:Motion.NavHoverSpread="True">
                         <NavigationViewItem.Icon>
                             <FontIcon Glyph="&#xE713;" />
                         </NavigationViewItem.Icon>
+                        <NavigationViewItem.InfoBadge>
+                            <InfoBadge
+                                locui:Motion.BadgeMotion="True"
+                                Value="{x:Bind Vm.RulesVm.PendingConfirmCount, Mode=OneWay}" />
+                        </NavigationViewItem.InfoBadge>
                     </NavigationViewItem>
                 </NavigationView.FooterMenuItems>
 

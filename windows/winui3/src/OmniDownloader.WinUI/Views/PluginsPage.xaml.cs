@@ -3,15 +3,44 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
 using OmniDownloader.WinUI.Services;
+using OmniDownloader.WinUI.Helpers;
+using OmniDownloader.WinUI.ViewModels;
 using Windows.ApplicationModel.DataTransfer;
 
 namespace OmniDownloader.WinUI.Views;
 
-/// <summary>
-/// 设置页统一核心服务、插件在线编辑器、受控干跑测试与核心规范编辑交互。
-/// </summary>
-public sealed partial class SettingsPage
+public sealed partial class PluginsPage : Page, ICachedWorkspacePage
 {
+    private MainViewModel Main => AppServices.Current.MainVm;
+    public SettingsViewModel Vm => Main.SettingsVm;
+
+    public PluginsPage()
+    {
+        InitializeComponent();
+        Loaded += (_, _) =>
+        {
+            Localized.RegisterRoot(this);
+            Main.PropertyChanged += Main_PropertyChanged;
+        };
+        Unloaded += (_, _) => Main.PropertyChanged -= Main_PropertyChanged;
+    }
+
+    private void Main_PropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName == nameof(MainViewModel.SelectedNavKey) && Main.SelectedNavKey != "plugins")
+            Vm.CancelPendingCorePluginRequests();
+        if (e.PropertyName == nameof(MainViewModel.IsBackendConnected) && Main.SelectedNavKey == "plugins" && Main.IsBackendConnected)
+            _ = Vm.RefreshCorePluginsAsync();
+    }
+
+    public void OnCacheActivated(bool isFirstActivation) { }
+
+    public void OnNavigationSettled()
+    {
+        Localized.RefreshTree(this);
+        if (Main.SelectedNavKey == "plugins") _ = Vm.RefreshCorePluginsAsync();
+    }
+
     private const string NewPluginTemplateJson = """
 {
   "schema": "omni-plugin/v1",

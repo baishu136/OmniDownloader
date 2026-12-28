@@ -54,7 +54,7 @@ def main():
                    '--collect-all', 'omni_shared_core', '--hidden-import', 'core.core_service', '--hidden-import', 'core.worker_pool',
                    '--hidden-import', 'engine.plugin_adapter', '--hidden-import', 'engine.plugin_downloader',
                    '--collect-all', 'yt_dlp_ejs', '--collect-all', 'yt_dlp', '--collect-all', 'websockets', '--copy-metadata', 'yt-dlp', '--copy-metadata', 'yt-dlp-ejs',
-                   '--hidden-import', 'yt_dlp', '--hidden-import', 'core.rules', '--hidden-import', 'uvicorn.logging', '--hidden-import', 'uvicorn.loops.auto',
+                   '--hidden-import', 'yt_dlp', '--hidden-import', 'core.rules', '--hidden-import', 'core.naming', '--hidden-import', 'uvicorn.logging', '--hidden-import', 'uvicorn.loops.auto',
                    '--hidden-import', 'uvicorn.protocols.http.auto', '--hidden-import', 'uvicorn.protocols.websockets.auto',
                    '--hidden-import', 'engine.weibo_images', '--hidden-import', 'engine.tiktok_images',
                    '--hidden-import', 'engine.reddit_images', '--hidden-import', 'engine.youtube_images',

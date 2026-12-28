@@ -175,6 +175,7 @@ public sealed partial class MainViewModel : ObservableObject
     public BatchViewModel BatchVm { get; }
     public TasksViewModel TasksVm { get; }
     public RulesViewModel RulesVm { get; }
+    public NamingRulesViewModel NamingVm { get; }
     public SettingsViewModel SettingsVm { get; }
 
     public Microsoft.UI.Xaml.Visibility ActiveTasksBadgeVisibility =>
@@ -213,6 +214,7 @@ public sealed partial class MainViewModel : ObservableObject
         _services.Notifications.SuppressWhenForeground = () => _isMainWindowForeground && _isMainWindowVisible;
         // RulesVm 必须在 HomeVm / BatchVm 之前构建，供两者构造函数安全订阅规则目录变更通知
         RulesVm = new RulesViewModel(services, this);
+        NamingVm = new NamingRulesViewModel(services, this);
         HomeVm = new HomeViewModel(services, this);
         MiniVm = new MiniModeViewModel(services, this);
         BatchVm = new BatchViewModel(services, this);
@@ -777,10 +779,16 @@ public sealed partial class MainViewModel : ObservableObject
                 return;
             }
 
+            if (eventType == "naming_updated")
+            {
+                _ = NamingVm.LoadOverviewAsync();
+                return;
+            }
+
             if (eventType == "rule_confirm_required")
             {
                 _ = RulesVm.LoadOverviewAsync();
-                Notify("剪贴板或批量任务命中需要确认的下载规则，请前往「下载规则」页确认入队", InfoBarSeverity.Informational);
+                Notify("剪贴板或批量任务命中需要确认的下载规则，请前往「设置 → 下载规则」确认入队", InfoBarSeverity.Informational);
                 if (RulesVm.ClipboardShowTrayNotice)
                 {
                     RaiseTrayBalloon(

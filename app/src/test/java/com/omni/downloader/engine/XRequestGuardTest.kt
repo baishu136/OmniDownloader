@@ -52,4 +52,21 @@ class XRequestGuardTest {
             assertFalse(XPublicPolicy.canTrySecondary("[$code] refused"))
         }
     }
+
+    @Test fun clearAuthWarningClearsOnlyAuthBlockAndPreservesRateLimit() {
+        var clock = 1_000_000L
+        val directory = temp.newFolder()
+        val x = PixivRequestGuard(directory, { clock }, { clock += it }, XNetwork.policy)
+        x.block(401)
+        assertNotNull(x.warning())
+        x.clearAuthWarning()
+        assertNull(x.warning())
+        x.acquire("api")
+
+        x.block(429, "60", resetAt = "5000")
+        x.clearAuthWarning()
+        assertNotNull(x.warning())
+        assertEquals(MediaErrorCode.RATE_LIMITED,
+            MediaErrors.codeOf(runCatching { x.acquire("api") }.exceptionOrNull()!!))
+    }
 }

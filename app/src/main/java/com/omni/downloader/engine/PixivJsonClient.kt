@@ -12,8 +12,9 @@ internal class PixivJsonClient(
 ) {
     suspend fun get(url: String, knownRestrictedArtwork: Boolean = false, retry: Boolean = true): Result<JSONObject> {
         val request = Request.Builder().url(url)
-            .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36")
+            .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/136.0.0.0 Safari/537.36")
             .header("Referer", "https://www.pixiv.net/").header("Accept", "application/json")
+            .header("Accept-Language", "zh-CN,zh;q=0.9,en;q=0.8")
         cookieForUrl(url)?.takeIf { it.isNotBlank() }?.let { request.header("Cookie", it) }
         return runCatching {
             BiliHttp.read(client,request.build()) { response ->

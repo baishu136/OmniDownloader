@@ -22,6 +22,7 @@ import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.AccountCircle
 import androidx.compose.material.icons.outlined.CloudDownload
 import androidx.compose.material.icons.outlined.Dns
+import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Language
@@ -55,7 +56,7 @@ import com.omni.downloader.ui.localization.LocalAppStrings
 import com.omni.downloader.ui.localization.pluginText
 
 internal enum class SettingsPage {
-    ROOT, GIF, APPEARANCE, DOWNLOADS, RULES, PLUGINS, NETWORK, RELAY, ACCOUNTS, ENGINE, ABOUT;
+    ROOT, GIF, APPEARANCE, DOWNLOADS, RULES, NAMING, PLUGINS, NETWORK, RELAY, ACCOUNTS, ENGINE, ABOUT;
 
     fun title(s: AppStrings): String = when (this) {
         GIF -> s.settingsGifTitle
@@ -63,6 +64,7 @@ internal enum class SettingsPage {
         APPEARANCE -> s.settingsAppearanceTitle
         DOWNLOADS -> s.settingsDownloadsTitle
         RULES -> s.settingsRulesTitle
+        NAMING -> s.settingsNamingTitle
         PLUGINS -> s.pluginText("核心服务与插件")
         NETWORK -> s.settingsNetworkTitle
         RELAY -> s.settingsRelayTitle
@@ -76,6 +78,7 @@ internal enum class SettingsPage {
         APPEARANCE -> s.settingsAppearanceSummary
         DOWNLOADS -> s.settingsDownloadsSummary
         RULES -> s.settingsRulesSummary
+        NAMING -> s.settingsNamingSummary
         PLUGINS -> s.pluginText("管理跨端 JSON/JS/yt-dlp 插件与可编辑核心规范")
         NETWORK -> s.settingsNetworkSummary
         RELAY -> s.settingsRelaySummary
@@ -90,6 +93,7 @@ internal enum class SettingsPage {
         APPEARANCE -> Icons.Outlined.Palette
         DOWNLOADS -> Icons.Outlined.Folder
         RULES -> Icons.Outlined.Tune
+        NAMING -> Icons.Outlined.Edit
         PLUGINS -> Icons.Outlined.Extension
         NETWORK -> Icons.Outlined.Language
         RELAY -> Icons.Outlined.Dns

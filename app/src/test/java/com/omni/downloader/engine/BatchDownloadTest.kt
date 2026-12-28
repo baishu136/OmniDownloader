@@ -147,6 +147,33 @@ class BatchDownloadTest {
         queue.run()
         assertEquals(listOf("partial", "interrupted"), calls)
     }
+    @Test fun biliPageAliasAndBatchQualityAreEvaluatedPerPart() {
+        val base = "https://www.bilibili.com/video/BV1xx411c7mD"
+        val adaptive = FormatOption("bili_auto_best", "auto", height = 99999, isSynthetic = true)
+        val dash = FormatOption("bili_80_12", "1080p", 1920, 1080, isVideoOnly = true)
+        val first = video("$base?p=1", "first").copy(siteName = "哔哩哔哩",
+            availableVideoFormats = listOf(adaptive, dash), expectedDurationMs = 10000)
+        val second = first.copy(url = "$base?p=2", mediaId = "second", expectedDurationMs = 20000)
+        val meta = second.copy(multiMediaList = listOf(first, second))
+        val row = BatchItem("parts", "$base?page=2")
+        val single = BatchTaskFactory.videos(row, meta, BatchOptions()).single()
+        assertEquals("second", single.mediaId)
+        assertEquals(20000L, single.expectedDurationMs)
+        val all = BatchTaskFactory.videos(row, meta, BatchOptions(allEpisodes = true))
+        assertEquals(listOf("first", "second"), all.map { it.mediaId })
+        assertTrue(all.all { it.selectedVideoFormatId.isEmpty() && it.selectedWidth == 0 && it.selectedHeight == 0 })
+        assertEquals(null, MediaSelection.identity("$base?p=0"))
+    }
+
+    @Test fun biliPartEstimatesUseIndividualDurationAndHandleUnknownSize() {
+        val first = BilibiliDirectExtractor.estimatePartSize(1024.0, 8192L)
+        val second = BilibiliDirectExtractor.estimatePartSize(1024.0, 16384L)
+        assertTrue(first.startsWith("1") && first.endsWith(" MB"))
+        assertTrue(second.startsWith("2") && second.endsWith(" MB"))
+        assertEquals("", BilibiliDirectExtractor.estimatePartSize(1024.0, 0L))
+        assertTrue(BilibiliDirectExtractor.estimatePartSize(100000.0, 100000000L).endsWith(" TB"))
+    }
+
     @Test fun defaultsToRequestedEpisodeAndExpandedJobsKeepStableIdentity() {
         val base = "https://www.bilibili.com/video/BV1xx411c7mD"
         val first = video("$base?p=1", "one");val second = video("$base?p=2", "two")

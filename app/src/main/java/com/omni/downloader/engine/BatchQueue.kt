@@ -42,12 +42,7 @@ object BatchInput {
     }
     fun links(text: String): List<String> {
         require(text.length <= 100_000) { "文本过长，请分批添加" }
-        val pattern = Regex("""https?://[^\s<>"'，。；、（）【】！？「」『』]+|(?<![A-Za-z0-9])(?:BV[A-Za-z0-9]{10}|av\d+)(?![A-Za-z0-9])""", RegexOption.IGNORE_CASE)
-        // Keep raw redirect/query values after '=' intact, but separate pasted adjacent share URLs.
-        val clean = LinkNormalizer.unescapeShareScheme(text).replace("\u200B", "").replace("\uFEFF", "")
-            .replace(Regex("(?<!=)(?=https?://)", RegexOption.IGNORE_CASE), "\n")
-        val links = pattern.findAll(clean).map { match ->
-            val value = match.value.trimEnd('.', ',', ';', '!', ')', ']', '}')
+        val links = LinkNormalizer.shareLinks(text, includeIds = true).map { value ->
             val normalizedCase = if (value.contains("://")) value.substringBefore("://").lowercase() + "://" + value.substringAfter("://")
                 else if (value.startsWith("bv", true)) "BV" + value.substring(2) else value.lowercase()
             LinkNormalizer.normalize(normalizedCase).contentUrl

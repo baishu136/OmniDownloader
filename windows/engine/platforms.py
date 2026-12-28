@@ -7,7 +7,7 @@ from pathlib import Path
 import re
 import tempfile
 import time
-from urllib.parse import parse_qs, urlencode, urljoin, urlsplit, urlunsplit
+from urllib.parse import parse_qs, unquote, urlencode, urljoin, urlsplit, urlunsplit
 import zipfile
 import requests
 from core.config import config
@@ -19,14 +19,15 @@ from engine.ffmpeg_helper import FFmpegHelper
 from engine.media_verifier import verify
 from engine.quality import label
 
-HOSTS = {'微博': ('weibo.com', 'weibo.cn'), '哔哩哔哩': ('bilibili.com', *sorted(BILIBILI_SHORT_HOSTS)), 'YouTube': ('youtube.com', 'youtu.be'),
+HOSTS = {'微博': ('weibo.com', 'weibo.cn'), '哔哩哔哩': ('bilibili.com', *sorted(BILIBILI_SHORT_HOSTS)), 'YouTube': ('youtube.com', 'youtu.be', 'youtube-nocookie.com'),
          'X (Twitter)': ('x.com', 'twitter.com', 't.co'), '抖音': ('douyin.com', 'iesdouyin.com'),
          '小红书': ('xiaohongshu.com', 'xhslink.com', 'xhslink.cn', 'rednote.com'),
          '小黑盒': ('xiaoheihe.cn', 'heybox.cn'), 'Pixiv': ('pixiv.net',),
          'TikTok': ('tiktok.com',), '快手': ('kuaishou.com', 'kwai.com', 'gifshow.com', 'chenzhongtech.com'),
          'Instagram': ('instagram.com', 'instagr.am'), 'Facebook': ('facebook.com', 'fb.watch', 'fb.me'),
          'Pinterest': ('pinterest.com', 'pin.it'), 'Reddit': ('reddit.com', 'redd.it', 'i.redd.it', 'v.redd.it'),
-         'Twitch': ('twitch.tv',)}
+         'Twitch': ('twitch.tv',), '西瓜视频': ('ixigua.com',), '优酷': ('youku.com',),
+         '爱奇艺': ('iqiyi.com', 'iq.com'), 'AcFun': ('acfun.cn',)}
 
 
 def platform(url):
@@ -35,16 +36,22 @@ def platform(url):
 
 
 def normalize(url):
-    if re.fullmatch(r'(?i)BV[a-z0-9]{10}', url): return f'https://www.bilibili.com/video/{url}'
+    if re.fullmatch(r'(?i)(?:BV[a-z0-9]{10}|av[0-9]+)', url):
+        identifier = ('BV' if url[:2].lower() == 'bv' else 'av') + url[2:]
+        return f'https://www.bilibili.com/video/{identifier}'
     parts = urlsplit(url)
     if parts.scheme not in ('http', 'https') or not parts.hostname: raise ValueError('需要有效HTTP(S)链接')
     if platform(url) == '快手' and (parts.hostname == 'chenzhongtech.com' or parts.hostname.endswith('.chenzhongtech.com')):
         match = re.search(r'/photo/([a-zA-Z0-9]+)', parts.path)
         if match: return f'https://www.kuaishou.com/short-video/{match[1]}'
     if platform(url) == '小红书' and parts.path == '/login':
-        target = parse_qs(parts.query).get('redirectPath', [''])[0]
+        # Decode the wrapper once, keeping literal '+' in the signed target.
+        target = next((unquote(pair.partition('=')[2]) for pair in parts.query.split('&')
+                       if pair.partition('=')[0] in ('redirectPath', 'redirect_path', 'redirect_uri')), '')
         if target.startswith('/') and not target.startswith('//'): target = urljoin('https://www.xiaohongshu.com', target)
-        if platform(target) != '小红书' or not re.search(r'/(explore|discovery/item)/[a-z0-9]+', urlsplit(target).path):
+        dest = urlsplit(target)
+        if (dest.scheme not in ('http', 'https') or dest.username is not None or platform(target) != '小红书'
+                or not re.search(r'/(explore|discovery/item|item)/[a-zA-Z0-9]+', dest.path)):
             raise ValueError('[AUTH_REQUIRED] 登录页没有合法内容地址')
         return urlunsplit(urlsplit(target)._replace(scheme='https'))
     if platform(url) == '微博':

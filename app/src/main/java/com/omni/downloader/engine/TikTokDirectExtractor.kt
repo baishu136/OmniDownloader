@@ -31,7 +31,7 @@ object TikTokDirectExtractor {
     private const val TAG = "TikTokExtractor"
 
     private const val MOBILE_UA =
-        "Mozilla/5.0 (iPhone; CPU iPhone OS 16_6 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/16.6 Mobile/15E148 Safari/604.1"
+        "Mozilla/5.0 (iPhone; CPU iPhone OS 18_3 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.3 Mobile/15E148 Safari/604.1"
 
     private val httpClient = OkHttpClient.Builder().proxySelector(NetworkProxy)
         .followRedirects(true)
@@ -262,15 +262,15 @@ object TikTokDirectExtractor {
             return@withContext Result.failure(Exception("未找到有效的 TikTok 下载地址"))
         }
 
-        val cleanTitle = SafeFiles.sanitizeFileName(task.title, "TikTok_${task.id}")
+        val cleanTitle = SafeFiles.resolveOutputBaseName(task.outputFileName, task.title, "TikTok_${task.id}")
         val ext = if (isAudio) "mp3" else "mp4"
         SafeFiles.ensureDir(stagingDir)
-        SafeFiles.ensureDir(publicDir)
+        val targetDir = SafeFiles.resolveOutputDir(publicDir, task.outputSubdir)
         val tempFile = File(stagingDir, "tiktok_${task.id}.$ext")
-        var finalFile = File(publicDir, "$cleanTitle.$ext")
+        var finalFile = File(targetDir, "$cleanTitle.$ext")
         var counter = 1
         while (finalFile.exists()) {
-            finalFile = File(publicDir, "${cleanTitle}_$counter.$ext")
+            finalFile = File(targetDir, "${cleanTitle}_$counter.$ext")
             counter++
         }
 

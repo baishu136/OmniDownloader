@@ -756,7 +756,7 @@ internal static class UiMaterialMotionProbe
                         {
                             "batch" => "BatchPage",
                             "tasks" => "TasksPage",
-                            "rules" => "RulesPage",
+                            "rules" => "SettingsPage",
                             "settings" => "SettingsPage",
                             _ => "HomePage"
                         };

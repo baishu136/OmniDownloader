@@ -181,7 +181,7 @@ public sealed partial class FormatSelectorPanel : UserControl
 
             SelectComboByTag(DownloadTypeCombo, _downloadType, fallbackIndex: 0);
             ContainerCombo.SelectedIndex = 0;
-            CollectionRuleCombo.ItemsSource = _services.MainVm.RulesVm.QuickRuleChoices;
+            CollectionRuleCombo.ItemsSource = _services.MainVm.RulesVm.CollectionRuleChoices;
             if (CollectionRuleCombo.Items.Count > 0) CollectionRuleCombo.SelectedIndex = 0;
         }
         finally
@@ -247,12 +247,12 @@ public sealed partial class FormatSelectorPanel : UserControl
     private void SyncCollectionRuleSelection()
     {
         if (CollectionRuleCombo is null) return;
-        var choices = _services.MainVm.RulesVm.QuickRuleChoices;
+        var choices = _services.MainVm.RulesVm.CollectionRuleChoices;
         if (choices.Count == 0) return;
 
         var mode = _selectedCollectionRuleMode;
         var ruleId = _selectedCollectionRuleId;
-        if (!_services.MainVm.RulesVm.TryValidateAndNormalizeRuleSelection(ref mode, ref ruleId, out _))
+        if (!_services.MainVm.RulesVm.TryValidateAndNormalizeRuleSelection(ref mode, ref ruleId, out _, RuleCategories.Collection))
         {
             _selectedCollectionRuleMode = mode;
             _selectedCollectionRuleId = ruleId;
@@ -1300,7 +1300,7 @@ public sealed partial class FormatSelectorPanel : UserControl
             _services.MainVm.Notify(_services.Loc.T("当前已选择“不使用规则”，请手动勾选分集后下载"), InfoBarSeverity.Informational);
             return;
         }
-        if (!_services.MainVm.RulesVm.TryValidateAndNormalizeRuleSelection(ref ruleMode, ref ruleId, out var ruleErr))
+        if (!_services.MainVm.RulesVm.TryValidateAndNormalizeRuleSelection(ref ruleMode, ref ruleId, out var ruleErr, RuleCategories.Collection))
         {
             _selectedCollectionRuleMode = ruleMode;
             _selectedCollectionRuleId = ruleId;
@@ -1320,7 +1320,7 @@ public sealed partial class FormatSelectorPanel : UserControl
                 clientSource: "winui_collection");
             if (!resp.Matched || resp.Results.Count == 0)
             {
-                _services.MainVm.Notify(_services.Loc.T("当前合集未匹配到启用规则，可手动勾选分集或先在「下载规则」配置规则"), InfoBarSeverity.Informational);
+                _services.MainVm.Notify(_services.Loc.T("当前合集未匹配到启用规则，可手动勾选分集或先在「设置 → 下载规则」配置规则"), InfoBarSeverity.Informational);
                 return;
             }
             var item = resp.Results[0];

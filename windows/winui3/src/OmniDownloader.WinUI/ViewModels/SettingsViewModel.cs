@@ -108,7 +108,7 @@ public sealed partial class PlatformCookieStatusItem : ObservableObject
 }
 
 /// <summary>
-/// 设置页面 ViewModel：管理外观、语言、自定义主题色、连接配置、下载存储、网络代理、中转站、12 平台 Cookie 会话、组件管理与平台目录
+/// 设置页面 ViewModel：管理外观、语言、自定义主题色、连接配置、下载存储、网络代理、中转站、17 平台 Cookie 会话、组件管理与平台目录
 /// </summary>
 public sealed partial class SettingsViewModel : ObservableObject
 {
@@ -122,10 +122,15 @@ public sealed partial class SettingsViewModel : ObservableObject
     {
         "YouTube", "X (Twitter)", "小红书", "小黑盒", "Pixiv",
         "抖音", "哔哩哔哩", "Instagram", "Facebook",
-        "TikTok", "快手", "微博"
+        "TikTok", "快手", "微博",
+        "Reddit", "Twitch", "优酷", "爱奇艺", "AcFun"
     };
 
-    public IReadOnlyList<string> SessionPlatforms => SupportedSessionPlatforms;
+    /// <summary>通用会话登录下拉列表：哔哩哔哩已有独立专用登录卡片，不在此重复展示。</summary>
+    public static readonly IReadOnlyList<string> GenericSessionLoginPlatforms =
+        SupportedSessionPlatforms.Where(p => !string.Equals(p, "哔哩哔哩", StringComparison.Ordinal)).ToArray();
+
+    public IReadOnlyList<string> SessionPlatforms => GenericSessionLoginPlatforms;
     public ObservableCollection<SessionPlatformOption> SessionPlatformOptions { get; } = new();
     public ObservableCollection<PlatformCookieStatusItem> PlatformCookieStatuses { get; } = new();
     public GifConversionViewModel GifVm { get; }
@@ -166,6 +171,7 @@ public sealed partial class SettingsViewModel : ObservableObject
     private string _bilibiliCookieInput = string.Empty;
     private bool _hasBilibiliSession;
     private bool _isBilibiliLoggedIn;
+    private bool _isBilibiliCookieDisabled;
     private string _bilibiliAccountBadge = string.Empty;
     private string _bilibiliAccountSummary = string.Empty;
     private BilibiliAccountInfo? _lastBilibiliAccount;
@@ -225,10 +231,8 @@ public sealed partial class SettingsViewModel : ObservableObject
         var now = Environment.TickCount64;
         if (_loadingDiagnostics || (_lastDiagnostics is not null && now - _lastDiagnosticsLoadTickMs < 2500))
         {
-            _ = RefreshCorePluginsAsync();
             return Task.CompletedTask;
         }
-        _ = RefreshCorePluginsAsync();
         return CheckEngineDiagnosticsAsync();
     }
 
@@ -622,7 +626,11 @@ public sealed partial class SettingsViewModel : ObservableObject
         get => _selectedSessionPlatform;
         set
         {
-            if (SetProperty(ref _selectedSessionPlatform, value))
+            var normalized = string.Equals(value, "哔哩哔哩", StringComparison.Ordinal) ||
+                             string.IsNullOrWhiteSpace(value)
+                ? GenericSessionLoginPlatforms[0]
+                : value;
+            if (SetProperty(ref _selectedSessionPlatform, normalized))
             {
                 StopLoginStatusPolling();
                 _ = LoadSelectedSessionPolicyAsync();
@@ -639,6 +647,7 @@ public sealed partial class SettingsViewModel : ObservableObject
     public string BilibiliCookieInput { get => _bilibiliCookieInput; set => SetProperty(ref _bilibiliCookieInput, value); }
     public bool HasBilibiliSession { get => _hasBilibiliSession; set => SetProperty(ref _hasBilibiliSession, value); }
     public bool IsBilibiliLoggedIn { get => _isBilibiliLoggedIn; set => SetProperty(ref _isBilibiliLoggedIn, value); }
+    public bool IsBilibiliCookieDisabled { get => _isBilibiliCookieDisabled; set => SetProperty(ref _isBilibiliCookieDisabled, value); }
     public string BilibiliAccountBadge { get => _bilibiliAccountBadge; set => SetProperty(ref _bilibiliAccountBadge, value); }
     public string BilibiliAccountSummary { get => _bilibiliAccountSummary; set => SetProperty(ref _bilibiliAccountSummary, value); }
 
@@ -1055,7 +1064,7 @@ public sealed partial class SettingsViewModel : ObservableObject
     private void RebuildSessionPlatformOptions()
     {
         SessionPlatformOptions.Clear();
-        foreach (var key in SupportedSessionPlatforms)
+        foreach (var key in GenericSessionLoginPlatforms)
         {
             SessionPlatformOptions.Add(new SessionPlatformOption
             {
@@ -1956,6 +1965,11 @@ public sealed partial class SettingsViewModel : ObservableObject
     {
         _lastSessionsSnapshot = all.ToList();
         var snapshots = PlatformCookieStatusLogic.BuildSnapshots(SupportedSessionPlatforms, all);
+        var biliSnap = snapshots.FirstOrDefault(s => string.Equals(s.Key, "哔哩哔哩", StringComparison.Ordinal));
+        if (biliSnap is not null)
+        {
+            IsBilibiliCookieDisabled = !biliSnap.Enabled;
+        }
         var importedCount = snapshots.Count(s => s.DotKind == PlatformCookieDotKind.Imported);
         CookieStatusSummaryText = _services.Loc.T("已导入 %d / %d", importedCount, snapshots.Count);
 
@@ -2231,7 +2245,7 @@ public sealed partial class SettingsViewModel : ObservableObject
         else if (!info.CookieEnabled)
         {
             badge = _services.Loc.T("Cookie 已停用");
-            summary = _services.Loc.T("已停用哔哩哔哩 Cookie（请在上方会话管理恢复启用）");
+            summary = _services.Loc.T("已停用：新解析与新下载使用匿名请求，已保存会话仍保留");
         }
         else if (info.Verified)
         {
@@ -2248,6 +2262,7 @@ public sealed partial class SettingsViewModel : ObservableObject
         {
             HasBilibiliSession = hasSession;
             IsBilibiliLoggedIn = loggedIn;
+            if (info is not null) IsBilibiliCookieDisabled = !info.CookieEnabled;
             BilibiliAccountBadge = badge;
             BilibiliAccountSummary = summary;
         }

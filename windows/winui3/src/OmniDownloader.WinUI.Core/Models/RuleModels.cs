@@ -138,11 +138,46 @@ public sealed class RuleExecutionConfigDto
     public int MaxTasks { get; set; } = 100;
 }
 
+public static class RuleCategories
+{
+    public const string Collection = "collection";
+    public const string Batch = "batch";
+    public const string QuickParse = "quick_parse";
+
+    public static readonly IReadOnlyList<string> All = new[] { Collection, Batch, QuickParse };
+
+    public static string Normalize(string? raw)
+    {
+        var key = (raw ?? string.Empty).Trim().ToLowerInvariant();
+        return key switch
+        {
+            Collection or "合集" or "合集下载规则" => Collection,
+            Batch or "批量" or "批量下载规则" => Batch,
+            _ => QuickParse
+        };
+    }
+
+    public static string DisplayKey(string? category) => Normalize(category) switch
+    {
+        Collection => "合集下载规则",
+        Batch => "批量下载规则",
+        _ => "快速解析下载规则"
+    };
+
+    public static List<string> DefaultTriggers(string? category) => Normalize(category) switch
+    {
+        Collection => new() { "collection" },
+        Batch => new() { "batch" },
+        _ => new() { "manual", "clipboard" }
+    };
+}
+
 public sealed class DownloadRuleDto
 {
     private static readonly JsonSerializerOptions PrettyOptions = new()
     {
-        WriteIndented = true
+        WriteIndented = true,
+        Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping
     };
 
     [JsonPropertyName("id")]
@@ -154,6 +189,9 @@ public sealed class DownloadRuleDto
     [JsonPropertyName("description")]
     public string Description { get; set; } = string.Empty;
 
+    [JsonPropertyName("category")]
+    public string Category { get; set; } = RuleCategories.QuickParse;
+
     [JsonPropertyName("enabled")]
     public bool Enabled { get; set; } = true;
 
@@ -164,7 +202,7 @@ public sealed class DownloadRuleDto
     public bool ImportedUntrusted { get; set; }
 
     [JsonPropertyName("triggers")]
-    public List<string> Triggers { get; set; } = new() { "manual", "collection", "batch", "clipboard" };
+    public List<string> Triggers { get; set; } = new() { "manual", "clipboard" };
 
     [JsonPropertyName("match")]
     public RuleMatchConfigDto Match { get; set; } = new();

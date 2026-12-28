@@ -249,49 +249,65 @@ def build_output_plan(
     episode_index: int = 0,
     resolution_label: str = "",
     ext: str = "mp4",
+    url: str = "",
+    episode_total: int = 0,
 ) -> Tuple[str, str, str]:
     """
-    计算安全输出目录相对路径、最终清洗文件基名与完整预览路径：
+    计算安全输出目录相对路径与命名规则预览路径（文件命名已与下载规则分离，统一委托给 naming_engine）：
     返回 (output_dir_override, filename_override, preview_full_path)。
+    注意：filename_override 留空以便 TaskManager 在真正入队时按命名规则一次性消费计数器并固化快照。
     """
-    base_root = Path(config.resolve_download_dir(download_type)).resolve()
-    variables = {
-        "platform": platform or "unknown",
-        "author": author or "unknown",
-        "title": title or "media",
-        "id": media_id or "id",
-        "mediaId": media_id or "id",
-        "collectionTitle": collection_title or title or "collection",
-        "episodeIndex": f"{episode_index:02d}" if episode_index > 0 else "",
-        "resolution": resolution_label or "",
-        "ext": ext or "mp4",
-    }
+    from core.naming import naming_engine
 
+    base_root = Path(config.resolve_download_dir(download_type)).resolve()
+    named = naming_engine.resolve(
+        title=title or "media",
+        author=author or "",
+        url=url or "",
+        platform=platform or "",
+        media_id=media_id or "",
+        download_type=download_type,
+        collection_title=collection_title or "",
+        episode_index=episode_index,
+        episode_total=episode_total,
+        resolution_label=resolution_label or "",
+        ext=ext or "mp4",
+        is_collection=bool(collection_title or episode_total > 1),
+        system_fallback="media",
+        consume_counter=False,
+    )
+
+    # 下载规则不再接管文件命名；仅保留历史规则可选 categoryDir 兼容
     sub_segments: List[str] = []
     if rule.files.category_dir:
+        variables = {
+            "platform": platform or "unknown",
+            "author": author or "unknown",
+            "title": title or "media",
+            "id": media_id or "id",
+            "mediaId": media_id or "id",
+            "collectionTitle": collection_title or title or "collection",
+            "episodeIndex": f"{episode_index:02d}" if episode_index > 0 else "",
+            "resolution": resolution_label or "",
+            "ext": ext or "mp4",
+        }
         rendered_cat = render_template_string(rule.files.category_dir, variables, is_filename=False)
         if rendered_cat.strip("/\\ "):
             sub_segments.append(rendered_cat.strip("/\\ "))
 
-    if rule.files.collection_subfolder and collection_title:
-        col_tpl = rule.files.collection_dir_template or "{collectionTitle}"
-        rendered_col = render_template_string(col_tpl, variables, is_filename=False)
-        col_clean = sanitize_filename_segment(rendered_col, default="collection", max_len=80)
-        if col_clean:
-            sub_segments.append(col_clean)
+    if sub_segments:
+        resolved_dir = resolve_safe_subpath(base_root, "/".join(sub_segments))
+        output_dir_override = str(resolved_dir)
+    elif named.get("outputDirOverride"):
+        resolved_dir = Path(named["outputDirOverride"])
+        output_dir_override = named["outputDirOverride"]
+    else:
+        resolved_dir = base_root
+        output_dir_override = ""
 
-    rel_dir_expr = "/".join(sub_segments)
-    resolved_dir = resolve_safe_subpath(base_root, rel_dir_expr) if rel_dir_expr else base_root
-
-    filename_tpl = rule.files.filename_template or "{title}"
-    # 若属于合集且模板只是默认 {title} 而未体现序号，保持清晰且避免冲突
-    file_base = render_template_string(filename_tpl, variables, is_filename=True)
-    if download_type == DownloadType.COVER.value and not file_base.endswith("_cover"):
-        file_base = f"{file_base}_cover"
-
+    file_base = named["filename"]
     preview_path = str(resolved_dir / f"{file_base}.{ext.lstrip('.') or 'mp4'}")
-    output_dir_override = str(resolved_dir) if rel_dir_expr else ""
-    return output_dir_override, file_base, preview_path
+    return output_dir_override, "", preview_path
 
 
 def quality_signature_for_rule(rule: DownloadRule, download_type: str) -> str:

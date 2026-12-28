@@ -14,6 +14,45 @@ final class MobileParityTests:XCTestCase {
         for _ in 0..<5{await Task.yield()}
         XCTAssertTrue(batch.rows.isEmpty);XCTAssertFalse(batch.running)
     }
+    func testAdjacentSharesPreserveSignedQueryAndMixedCaseIds() {
+        let first = "https://example.org/share?url=https://cdn.example/a(b)?token=a%3Db+c"
+        let second = "https://b23.tv/demo"
+        let text = "复制「" + first + second + "」，打开 AV123 av123"
+        XCTAssertEqual(UrlSniffer.extractFirstUrl(from: text), first)
+        XCTAssertEqual(BatchInput.links(text), [first, second, "https://www.bilibili.com/video/av123"])
+        XCTAssertEqual(UrlSniffer.extractFirstUrl(from: "(https://cdn.example/a(b))"), "https://cdn.example/a(b)")
+    }
+
+    func testXhsRelativeTargetKeepsSignatureAndRejectsForeignDomains() {
+        let login = "https://www.xiaohongshu.com/login?redirectPath="
+        let wrapped = login + "%2Fexplore%2Fabc%3Fxsec_token%3Da%253Db+c"
+        let foreign = login + "https%3A%2F%2Fexample.org%2Fexplore%2Fabc"
+        XCTAssertEqual(UrlSniffer.extractFirstUrl(from: wrapped), "https://www.xiaohongshu.com/explore/abc?xsec_token=a%3Db+c")
+        XCTAssertEqual(UrlSniffer.extractFirstUrl(from: foreign), foreign)
+    }
+
+    func testOnlyMediaPathsAndActualCdnHostsAreDirect() {
+        for value in ["https://example.org/watch?file=movie.mp4", "https://video.twimg.com.example.org/page",
+                      "file:///clip.webm", "https://example.org/view#foo.m3u8"] {
+            XCTAssertFalse(UrlSniffer.isDirectMediaUrl(urlString: value))
+            XCTAssertFalse(UrlSniffer.isM3u8Url(urlString: value))
+        }
+        XCTAssertTrue(UrlSniffer.isDirectMediaUrl(urlString: "https://cdn.example/clip.WEBM#t=3"))
+        XCTAssertTrue(UrlSniffer.isM3u8Url(urlString: "https://cdn.example/clip.m3u8#t=3"))
+        XCTAssertEqual(OmniPlatform.identifier("https://www.tiktok.com/@user/photo/12345"), "12345")
+        XCTAssertTrue(OmniPlatform.identifier("https://www.tiktok.com/?next=/video/12345").isEmpty)
+    }
+
+    func testArchiveIdsAndPartBounds() throws {
+        let url = "https://www.bilibili.com/video/BV1xx411c7mD"
+        XCTAssertEqual(try BilibiliExtractor.requestedPage(url + "?page=2", count: 2), 2)
+        for number in ["", "0", "-1", "3", "2a"] {
+            XCTAssertThrowsError(try BilibiliExtractor.requestedPage(url + "?p=" + number, count: 2))
+        }
+        XCTAssertNil(BilibiliExtractor.shared.extractBvid(from: "https://www.bilibili.com/foo?codec=av01"))
+        XCTAssertEqual(BilibiliExtractor.shared.extractBvid(from: "https://www.bilibili.com/foo?aid=123"), "av123")
+    }
+
     func testSharingTextDeduplicatesAndKeepsSignedURL() {
         XCTAssertEqual(BatchInput.links("分享 https://example.com/a.mp4?a=b%2Fc， https://example.com/a.mp4?a=b%2Fc BV1xx411c7mD"),["https://example.com/a.mp4?a=b%2Fc","https://www.bilibili.com/video/BV1xx411c7mD"])
         XCTAssertTrue(BatchInput.links("javascript:alert(1)").isEmpty)
@@ -58,6 +97,34 @@ final class MobileParityTests:XCTestCase {
         XCTAssertTrue(XPublicResponse.retryable(eof))
         XCTAssertFalse(XPublicResponse.retryable(URLError(.serverCertificateUntrusted)))
     }
+    @MainActor func testBilibiliBatchResolvesEachPartWithinSavedQualityLimit() throws {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".json")
+        let batch = BatchDownloads(file: file)
+        let url = "https://www.bilibili.com/video/BV1xx411c7mD?p="
+        let first = VideoMetadata(url: url + "1", title: "P1", siteName: "哔哩哔哩",
+                                  mediaId: "BV1xx411c7mD.11", expectedDurationMs: 10000)
+        let hd = FormatOption(formatId: "bili:hd", resolutionLabel: "720p", width: 1280, height: 720)
+        var current = VideoMetadata(url: url + "2", title: "P2", siteName: "哔哩哔哩",
+                                    availableVideoFormats: [hd], mediaId: "BV1xx411c7mD.22", expectedDurationMs: 20000)
+        current.multiMediaList = [first, current]
+        batch.maxHeight = 720
+        let tasks = try batch.makeTasks(.video(current), group: "group")
+        XCTAssertEqual(tasks.map(\.url), [first.url, current.url])
+        XCTAssertEqual(tasks.first?.mediaId, first.mediaId)
+        XCTAssertEqual(tasks.first?.expectedDurationMs, 10000)
+        XCTAssertNil(tasks.first?.selectedVideoFormatId)
+        XCTAssertEqual(tasks.last?.selectedVideoFormatId, hd.formatId)
+        let saved = try JSONEncoder().encode(XCTUnwrap(tasks.first))
+        let restored = try JSONDecoder().decode(DownloadTask.self, from: saved)
+        XCTAssertEqual(restored.maximumShortEdge, 720)
+        XCTAssertTrue(MediaQuality.meets(hd, restored))
+        XCTAssertTrue(MediaQuality.meets(FormatOption(formatId: "sd", resolutionLabel: "480p", width: 480, height: 854), restored))
+        XCTAssertFalse(MediaQuality.meets(FormatOption(formatId: "full", resolutionLabel: "1080p", width: 1920, height: 1080), restored))
+        XCTAssertFalse(MediaQuality.meets(FormatOption(formatId: "unknown", resolutionLabel: "?"), restored))
+        batch.allEpisodes = false
+        XCTAssertEqual(try batch.makeTasks(.video(current), group: "single").map(\.url), [current.url])
+    }
+
     @MainActor func testBatchImagesAndQualityUseExistingTaskModel()throws {
         let file=FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString+".json")
         defer{try? FileManager.default.removeItem(at:file)}

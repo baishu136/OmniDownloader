@@ -38,12 +38,76 @@ UNSAFE_COMMAND_PATTERN = re.compile(
 )
 
 
+class RuleCategory(str, Enum):
+    """下载规则三大分类：合集 / 批量 / 快速解析"""
+    COLLECTION = "collection"
+    BATCH = "batch"
+    QUICK_PARSE = "quick_parse"
+
+
 class RuleTrigger(str, Enum):
     """规则触发入口枚举"""
     MANUAL = "manual"
     COLLECTION = "collection"
     BATCH = "batch"
     CLIPBOARD = "clipboard"
+
+
+def category_for_trigger(trigger: RuleTrigger) -> RuleCategory:
+    """将底层触发入口映射到三大规则分类。"""
+    if trigger == RuleTrigger.COLLECTION:
+        return RuleCategory.COLLECTION
+    if trigger == RuleTrigger.BATCH:
+        return RuleCategory.BATCH
+    return RuleCategory.QUICK_PARSE
+
+
+def infer_category_from_triggers(triggers: Optional[List[Any]]) -> RuleCategory:
+    """兼容旧版未声明 category 字段的规则 JSON，按 triggers 自动归类。"""
+    values = {str(getattr(t, "value", t)).strip().lower() for t in (triggers or []) if t}
+    if values == {"collection"}:
+        return RuleCategory.COLLECTION
+    if values == {"batch"}:
+        return RuleCategory.BATCH
+    if "collection" in values and "batch" not in values and "manual" not in values and "clipboard" not in values:
+        return RuleCategory.COLLECTION
+    if "batch" in values and "collection" not in values and "manual" not in values and "clipboard" not in values:
+        return RuleCategory.BATCH
+    return RuleCategory.QUICK_PARSE
+
+
+def default_triggers_for_category(category: RuleCategory) -> List[RuleTrigger]:
+    """根据规则分类生成默认触发入口列表。"""
+    if category == RuleCategory.COLLECTION:
+        return [RuleTrigger.COLLECTION]
+    if category == RuleCategory.BATCH:
+        return [RuleTrigger.BATCH]
+    return [RuleTrigger.MANUAL, RuleTrigger.CLIPBOARD]
+
+
+def normalize_rule_category(raw: Any, default: Optional[RuleCategory] = None) -> RuleCategory:
+    """规范化外部分类值（兼容旧名称与中文标签）。"""
+    text = str(getattr(raw, "value", raw) or "").strip().lower()
+    mapping = {
+        "collection": RuleCategory.COLLECTION,
+        "合集": RuleCategory.COLLECTION,
+        "合集下载规则": RuleCategory.COLLECTION,
+        "batch": RuleCategory.BATCH,
+        "批量": RuleCategory.BATCH,
+        "批量下载规则": RuleCategory.BATCH,
+        "quick_parse": RuleCategory.QUICK_PARSE,
+        "quickparse": RuleCategory.QUICK_PARSE,
+        "quick": RuleCategory.QUICK_PARSE,
+        "clipboard": RuleCategory.QUICK_PARSE,
+        "manual": RuleCategory.QUICK_PARSE,
+        "快速解析": RuleCategory.QUICK_PARSE,
+        "快速解析下载规则": RuleCategory.QUICK_PARSE,
+    }
+    if text in mapping:
+        return mapping[text]
+    if default is not None:
+        return default
+    return RuleCategory.QUICK_PARSE
 
 
 class RuleExecutionAction(str, Enum):
@@ -281,14 +345,13 @@ class DownloadRule(BaseModel):
     id: str = Field(default_factory=lambda: f"rule_{uuid.uuid4().hex[:10]}")
     name: str = Field(..., min_length=1, max_length=100)
     description: str = Field("", max_length=400)
+    category: RuleCategory = Field(RuleCategory.QUICK_PARSE)
     enabled: bool = True
     priority: int = Field(100, ge=0, le=99999)
     imported_untrusted: bool = Field(False, alias="importedUntrusted")
     triggers: List[RuleTrigger] = Field(
         default_factory=lambda: [
             RuleTrigger.MANUAL,
-            RuleTrigger.COLLECTION,
-            RuleTrigger.BATCH,
             RuleTrigger.CLIPBOARD,
         ]
     )
@@ -303,6 +366,25 @@ class DownloadRule(BaseModel):
     updated_at: int = Field(default_factory=lambda: int(time.time() * 1000), alias="updatedAt")
 
     model_config = {"populate_by_name": True}
+
+    @model_validator(mode="before")
+    @classmethod
+    def _migrate_category_and_triggers(cls, data: Any) -> Any:
+        if not isinstance(data, dict):
+            return data
+        copied = dict(data)
+        raw_cat = copied.get("category")
+        raw_triggers = copied.get("triggers")
+        if raw_cat is not None and str(raw_cat).strip():
+            cat = normalize_rule_category(raw_cat)
+            copied["category"] = cat.value
+            # 显式声明 category 时同步归一化 triggers，避免用户在 JSON 编辑中仅改 category 导致匹配失效
+            copied["triggers"] = [t.value for t in default_triggers_for_category(cat)]
+        else:
+            inferred = infer_category_from_triggers(raw_triggers if isinstance(raw_triggers, list) else None)
+            copied["category"] = inferred.value
+            copied["triggers"] = [t.value for t in default_triggers_for_category(inferred)]
+        return copied
 
     @field_validator("id")
     @classmethod
@@ -366,9 +448,14 @@ class RuleBundle(BaseModel):
     model_config = {"populate_by_name": True}
 
 
-def parse_and_validate_rule_json(raw_text: str) -> Tuple[List[DownloadRule], List[str]]:
+def parse_and_validate_rule_json(
+    raw_text: str,
+    *,
+    default_category: Optional[RuleCategory | str] = None,
+) -> Tuple[List[DownloadRule], List[str]]:
     """
     校验并解析外部/编辑器传入的规则 JSON（兼容单条规则 JSON 与 RuleBundle 包）。
+    当传入 default_category 且某条规则未显式指定 category 时，默认归入该分类。
     返回 (validated_rules, warnings)。
     """
     if raw_text is None or not str(raw_text).strip():
@@ -384,17 +471,35 @@ def parse_and_validate_rule_json(raw_text: str) -> Tuple[List[DownloadRule], Lis
     if contains_sensitive_data(parsed):
         raise ValueError("规则 JSON 中禁止包含 Cookie、Token、鉴权头或命令注入片段")
 
+    fallback_cat = (
+        normalize_rule_category(default_category)
+        if default_category is not None and str(default_category).strip()
+        else None
+    )
+
+    def _inject_default_category(item: Any) -> Any:
+        if fallback_cat is None or not isinstance(item, dict):
+            return item
+        if item.get("category") and str(item.get("category")).strip():
+            return item
+        copied = dict(item)
+        copied["category"] = fallback_cat.value
+        return copied
+
     warnings: List[str] = []
     if isinstance(parsed, dict) and "rules" in parsed:
         version = int(parsed.get("schemaVersion") or 1)
         if version > RULE_SCHEMA_VERSION:
             warnings.append(f"规则文件版本 v{version} 高于当前客户端支持版本 v{RULE_SCHEMA_VERSION}，已尝试兼容解析")
-        bundle = RuleBundle.model_validate(parsed)
+        patched = dict(parsed)
+        if isinstance(patched.get("rules"), list):
+            patched["rules"] = [_inject_default_category(item) for item in patched["rules"]]
+        bundle = RuleBundle.model_validate(patched)
         rules = bundle.rules
     elif isinstance(parsed, list):
-        rules = [DownloadRule.model_validate(item) for item in parsed]
+        rules = [DownloadRule.model_validate(_inject_default_category(item)) for item in parsed]
     elif isinstance(parsed, dict):
-        rules = [DownloadRule.model_validate(parsed)]
+        rules = [DownloadRule.model_validate(_inject_default_category(parsed))]
     else:
         raise ValueError("规则 JSON 根节点必须为对象或规则数组")
 
@@ -472,6 +577,7 @@ RULE_SCHEMA_DOCS: List[Dict[str, str]] = [
     {"field": "schemaVersion", "type": "integer", "desc": "协议版本，当前固定为 1，兼容未来移动端与 Agent Edition"},
     {"field": "name / description", "type": "string", "desc": "规则名称（必填）与说明"},
     {"field": "enabled / priority", "type": "boolean / integer", "desc": "是否启用及优先级数字（数值越小优先级越高，默认 100）"},
+    {"field": "category", "type": "string", "desc": "规则分类：collection（合集下载规则）、batch（批量下载规则）、quick_parse（快速解析下载规则）"},
     {"field": "triggers", "type": "string[]", "desc": "触发入口：manual（手动）、collection（合集）、batch（批量）、clipboard（剪贴板）"},
     {"field": "match.platforms", "type": "string[]", "desc": "平台名称筛选（无需枚举白名单，自动对接所有解析器提供的站点名）"},
     {"field": "match.domains / urlPatterns", "type": "string[]", "desc": "域名列表（如 bilibili.com）及 URL 匹配列表"},
@@ -487,6 +593,6 @@ RULE_SCHEMA_DOCS: List[Dict[str, str]] = [
     {"field": "download.saveCover / imageArchiveMode", "type": "bool / string", "desc": "是否同时保存封面；图文规则默认 original（逐张）或 zip"},
     {"field": "quality.strategy / resolution / codec / minFps / dynamicRange", "type": "mixed", "desc": "质量策略（best / target_resolution）、目标高度（如 2160）、编码（auto/av01/hev1/avc1/vp9）、最小帧率、HDR/SDR"},
     {"field": "quality.container / audioFormat / fallback", "type": "string", "desc": "封装容器、音频格式（mp3/m4a/flac/opus）及回退策略（best_available / closest_lower / exact_or_fail）"},
-    {"field": "files.filenameTemplate / categoryDir / collectionSubfolder / duplicatePolicy", "type": "mixed", "desc": "命名模板（如 '{author}-{title}'）、相对分类目录、合集独立子目录与重名处理（rename / skip / overwrite）"},
+    {"field": "files.duplicatePolicy", "type": "string", "desc": "重名文件处理：rename | skip | overwrite（文件命名模板已独立至「命名规则」naming_rules.json）"},
     {"field": "execution.action / maxTasks", "type": "string / int", "desc": "执行动作：auto_download | parse_only | confirm | ignore；单次最大任务数限制"},
 ]

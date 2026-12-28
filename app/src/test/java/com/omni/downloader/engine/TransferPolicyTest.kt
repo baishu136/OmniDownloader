@@ -18,6 +18,37 @@ class TransferPolicyTest {
         assertEquals("0", x.getOption("--extractor-retries"))
         assertEquals(normal.getOption("-f"), x.getOption("-f"))
     }
+    @Test fun highRiskPlatformsCapMetadataAndDownloadRetriesAndFragments() {
+        val plan = YtDlpOptionsFactory.DownloadFormatPlan(DownloadType.VIDEO_WITH_AUDIO, selectedFormatId = "best", maxHeight = 1080)
+        for (platform in listOf(
+            LinkNormalizer.PLATFORM_INSTAGRAM,
+            LinkNormalizer.PLATFORM_FACEBOOK,
+            LinkNormalizer.PLATFORM_TIKTOK,
+            LinkNormalizer.PLATFORM_REDDIT,
+            LinkNormalizer.PLATFORM_PINTEREST
+        )) {
+            val meta = YtDlpOptionsFactory.metadataRequest("https://example.org/p", platform, "", allowPlaylist = false)
+            assertEquals("$platform metadata retries", "1", meta.getOption("--retries"))
+            assertEquals("$platform metadata extractor-retries", "1", meta.getOption("--extractor-retries"))
+
+            val dl = YtDlpOptionsFactory.downloadRequest("https://example.org/p", platform, "", plan, "a.%(ext)s")
+            assertEquals("$platform fragments", "2", dl.getOption("--concurrent-fragments"))
+            assertEquals("$platform retries", "2", dl.getOption("--retries"))
+            assertEquals("$platform fragment-retries", "2", dl.getOption("--fragment-retries"))
+            assertEquals("$platform extractor-retries", "0", dl.getOption("--extractor-retries"))
+
+            val dlSafe = YtDlpOptionsFactory.downloadRequest("https://example.org/p", platform, "", plan, "a.%(ext)s", safeTransport = true)
+            assertEquals("$platform safe fragments", "1", dlSafe.getOption("--concurrent-fragments"))
+        }
+        val ytMeta = YtDlpOptionsFactory.metadataRequest("https://www.youtube.com/watch?v=abc", LinkNormalizer.PLATFORM_YOUTUBE, "", allowPlaylist = false)
+        assertEquals("1", ytMeta.getOption("--retries"))
+        assertEquals("1", ytMeta.getOption("--extractor-retries"))
+        val ytDl = YtDlpOptionsFactory.downloadRequest("https://www.youtube.com/watch?v=abc", LinkNormalizer.PLATFORM_YOUTUBE, "", plan, "a.%(ext)s")
+        assertEquals("4", ytDl.getOption("--concurrent-fragments"))
+        assertEquals("3", ytDl.getOption("--retries"))
+        assertEquals("3", ytDl.getOption("--fragment-retries"))
+        assertEquals("1", ytDl.getOption("--extractor-retries"))
+    }
     @Test fun byteIntervalsAreContiguousCoverTheEntityAndNeverExceedFour() {
         for (size in listOf(1L, 2L, 7L, 1024L, 8L*1024*1024+1, 10_000_000_000L)) {
             val parts = TransferPolicy.parts(size)

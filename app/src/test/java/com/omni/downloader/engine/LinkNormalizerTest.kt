@@ -10,12 +10,82 @@ import org.junit.Test
 class LinkNormalizerTest {
 
     @Test
+    fun shortLinksRemainOnTheirOriginalHostUntilRedirect() {
+        listOf("vm.tiktok.com/a", "vt.tiktok.com/b", "www.tiktok.com/t/demo", "v.douyin.com/share").forEach {
+            val url = "https://$it?key=a%3Db+c"
+            val link = LinkNormalizer.normalize(url)
+            assertEquals(url, link.contentUrl)
+            assertTrue(link.isShortLink)
+        }
+        assertEquals("https://www.tiktok.com/@creator/photo/123", LinkNormalizer.normalize("https://m.tiktok.com/@creator/photo/123?si=test").contentUrl)
+    }
+
+    @Test
+    fun singleAndBatchKeepSignedNestedValuesAndBalancedParentheses() {
+        val first = "https://example.com/go?url=https://cdn.test/a(b)?token=a%3Db+c"
+        val second = "https://b23.tv/test"
+        val text = "复制「" + first.replaceFirst("https:", "https\\:") + second + "」，打开"
+        assertEquals(first, UrlSniffer.extractUrl(text))
+        assertEquals(first, LinkNormalizer.normalize(text).contentUrl)
+        assertEquals(listOf(first, second), BatchInput.links(text))
+        assertEquals("https://example.org/a(b)", UrlSniffer.extractUrl("(https://example.org/a(b))"))
+    }
+
+    @Test
+    fun queryAndFragmentDoNotTurnPagesIntoDirectMedia() {
+        listOf("https://example.com/watch?file=movie.mp4", "https://notgooglevideo.com/videoplayback",
+            "https://video.twimg.com.fake.example/video", "https://example.org/page#foo.m3u8",
+            "file:///abc.mp4", "https://example.com/page?next=https://video.twimg.com/play").forEach {
+            assertFalse(UrlSniffer.isDirectMediaUrl(it))
+            assertFalse(UrlSniffer.isM3u8Url(it))
+        }
+        assertTrue(UrlSniffer.isDirectMediaUrl("https://r1.googlevideo.com/videoplayback?id=test"))
+        assertTrue(UrlSniffer.isDirectMediaUrl("https://cdn.example/clip.WEBM#t=2"))
+        assertTrue(UrlSniffer.isM3u8Url("https://cdn.example/clip.M3U8#t=2"))
+        assertFalse(UrlSniffer.isM3u8Url("https://cdn.example/api?otherformat=m3u8"))
+    }
+
+    @Test
+    fun relativeXhsWrapperIsDecodedOnceAndStaysOnPlatform() {
+        val login = "https://www.xiaohongshu.com/login?redirectPath="
+        assertEquals("https://www.xiaohongshu.com/explore/abc?xsec_token=a%3Db+c",
+            LinkNormalizer.normalize(login + "%2Fexplore%2Fabc%3Fxsec_token%3Da%253Db+c").contentUrl)
+        for (target in listOf("%2F%2Fevil.test%2Fexplore%2Fabc", "https%3A%2F%2Fevil.test%2Fexplore%2Fabc")) {
+            assertEquals(login + target, LinkNormalizer.normalize(login + target).contentUrl)
+        }
+    }
+
+    @Test
+    fun singleDouyinModalIsNotAMix() {
+        val url = "https://www.douyin.com/user/abc?modal_id=12345"
+        assertFalse(LinkNormalizer.isCollectionUrl(url))
+        assertEquals("12345", LinkNormalizer.contentId(url))
+        assertTrue(LinkNormalizer.isCollectionUrl("$url&mix_id=789"))
+        assertTrue(LinkNormalizer.isCollectionUrl("https://www.douyin.com/?collection_id=12345"))
+    }
+
+    @Test
+    fun biliIdentityUsesOnlyValidArchiveAndPart() {
+        val url = "https://www.bilibili.com/video/BV1xx411c7mD"
+        assertEquals("BV1xx411c7mD:p2", LinkNormalizer.contentId("$url?page=2"))
+        assertEquals("av123:p1", LinkNormalizer.contentId("https://www.bilibili.com/foo?aid=123"))
+        assertEquals(null, LinkNormalizer.contentId("https://www.bilibili.com/foo?codec=av01"))
+        for (p in listOf("0", "-1", "2a", "", "9999999999999")) assertEquals(null, LinkNormalizer.contentId("$url?p=$p"))
+    }
+
+    @Test
     fun platformDetectionUsesHostNotSubstring() {
         // netflix.com 包含 "x.com"，旧实现会误判为 X
         assertEquals(LinkNormalizer.PLATFORM_GENERIC, LinkNormalizer.platformOf("https://www.netflix.com/watch/1"))
         assertEquals(LinkNormalizer.PLATFORM_X, LinkNormalizer.platformOf("https://x.com/user/status/1"))
         assertEquals(LinkNormalizer.PLATFORM_X, LinkNormalizer.platformOf("https://twitter.com/user/status/1"))
         assertEquals(LinkNormalizer.PLATFORM_BILIBILI, LinkNormalizer.platformOf("BV1xx411c7mD"))
+        assertEquals(LinkNormalizer.PLATFORM_TWITCH, LinkNormalizer.platformOf("https://www.twitch.tv/videos/123456"))
+        assertEquals(LinkNormalizer.PLATFORM_XIGUA, LinkNormalizer.platformOf("https://www.ixigua.com/7123456789"))
+        assertEquals(LinkNormalizer.PLATFORM_YOUKU, LinkNormalizer.platformOf("https://v.youku.com/v_show/id_XMTIz.html"))
+        assertEquals(LinkNormalizer.PLATFORM_IQIYI, LinkNormalizer.platformOf("https://www.iqiyi.com/v_12345.html"))
+        assertEquals(LinkNormalizer.PLATFORM_IQIYI, LinkNormalizer.platformOf("https://www.iq.com/play/12345"))
+        assertEquals(LinkNormalizer.PLATFORM_ACFUN, LinkNormalizer.platformOf("https://www.acfun.cn/v/ac12345"))
     }
 
     @Test

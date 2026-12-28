@@ -57,6 +57,10 @@ final class MediaSources {
 enum MediaQuality {
     static func meets(_ format:FormatOption,_ task:DownloadTask)->Bool{
         if task.downloadType == .audioOnly{return true}
+        if let limit = task.maximumShortEdge, limit > 0 {
+            let edge = min(format.width, format.height)
+            guard edge > 0, edge <= limit else { return false }
+        }
         let area=(task.selectedWidth ?? 0)*(task.selectedHeight ?? 0)
         guard format.width*format.height>=area,format.fps>=(task.selectedFPS ?? 0) else{return false}
         if let range=task.selectedDynamicRange,!range.isEmpty,range != "SDR",format.dynamicRange != range{return false}

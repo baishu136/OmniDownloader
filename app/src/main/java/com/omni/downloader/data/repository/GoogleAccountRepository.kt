@@ -63,16 +63,63 @@ internal class GoogleAccountRepository(context:Context,private val sessions:Sess
         val account=old.copy(signedOut=false)
         persist(_state.value.copy(accounts=_state.value.accounts.map{if(it.id==id)account else it},currentId=id));account
     }}}
-    suspend fun saveCredential(id:String,epoch:Int,platform:String,header:String):Result<Unit> = withContext(Dispatchers.IO){runCatching{mutex.withLock{
-        val account=_state.value.accounts.singleOrNull{it.id==id} ?: error("档案已移除")
-        check(account.epoch==epoch && account.pendingEpoch==null && !account.signedOut){"档案已退出，请重新登录后保存"}
-        sessions.importLinkedCookieHeader(platform,header){owner->
-            val updated=account.copy(bindings=account.bindings+(platform to owner))
-            persist(_state.value.copy(accounts=_state.value.accounts.map{if(it.id==id)updated else it}))
-        }.getOrThrow()
-        Unit
-    }}}
-    suspend fun logout(ids:Set<String>, clearDownloads:Boolean = false):Result<Unit> = withContext(NonCancellable+Dispatchers.IO){runCatching{mutex.withLock{
+    /** 获取当前可用 Google 档案；若尚无档案则自动创建一个默认档案，便于多档案直接切换。 */
+    suspend fun ensureActive(defaultLabel: String = "Google 1"): Result<GoogleLoginAccount> = withContext(Dispatchers.IO) {
+        runCatching {
+            mutex.withLock {
+                val state = _state.value
+                val existing = state.accounts.firstOrNull { it.id == state.currentId && it.pendingEpoch == null }
+                    ?: state.accounts.firstOrNull { it.pendingEpoch == null }
+                if (existing != null) {
+                    val opened = existing.copy(signedOut = false)
+                    persist(state.copy(accounts = state.accounts.map { if (it.id == opened.id) opened else it }, currentId = opened.id))
+                    opened
+                } else {
+                    val base = defaultLabel.trim().ifBlank { "Google 1" }.take(80)
+                    val uniqueName = if (state.accounts.none { it.label.equals(base, true) }) base
+                    else generateSequence(2) { it + 1 }.map { "$base ($it)" }.first { candidate -> state.accounts.none { it.label.equals(candidate, true) } }
+                    val created = GoogleLoginAccount(UUID.randomUUID().toString(), uniqueName)
+                    persist(state.copy(accounts = state.accounts + created, currentId = created.id))
+                    created
+                }
+            }
+        }
+    }
+    suspend fun saveCredential(id:String,epoch:Int,platform:String,header:String):Result<Unit> =
+        saveDomainCredentials(id, epoch, platform, listOf((SessionPlatforms.domainsFor(platform).firstOrNull() ?: "") to header))
+
+    suspend fun saveDomainCredentials(
+        id: String,
+        epoch: Int,
+        platform: String,
+        domainHeaders: List<Pair<String, String>>
+    ): Result<Unit> = withContext(Dispatchers.IO) {
+        runCatching {
+            mutex.withLock {
+                val account = _state.value.accounts.singleOrNull { it.id == id } ?: error("档案已移除")
+                check(account.epoch == epoch && account.pendingEpoch == null && !account.signedOut) { "档案已退出，请重新登录后保存" }
+                sessions.importLinkedDomainCookies(platform, domainHeaders) { owner ->
+                    val updated = account.copy(bindings = account.bindings + (platform to owner))
+                    persist(_state.value.copy(accounts = _state.value.accounts.map { if (it.id == id) updated else it }))
+                }.getOrThrow()
+                Unit
+            }
+        }
+    }
+    /** 单平台会话被手动移除时，同步解绑各 Google 档案上已失效的平台凭据记录。 */
+    suspend fun unlinkPlatform(platform: String) = withContext(NonCancellable + Dispatchers.IO) {
+        runCatching {
+            mutex.withLock {
+                val state = _state.value
+                if (state.accounts.none { platform in it.bindings }) return@withLock
+                val updated = state.accounts.map { acc ->
+                    if (platform in acc.bindings) acc.copy(bindings = acc.bindings - platform) else acc
+                }
+                persist(state.copy(accounts = updated))
+            }
+        }
+    }
+    suspend fun logout(ids:Set<String>, clearDownloads:Boolean = true):Result<Unit> = withContext(NonCancellable+Dispatchers.IO){runCatching{mutex.withLock{
         require(ids.isNotEmpty() && ids.all{id->_state.value.accounts.any{it.id==id}})
         // Persist the new epoch first: a crash or late callback cannot revive it.
         persist(_state.value.copy(accounts=_state.value.accounts.map{account->if(account.id !in ids || account.pendingEpoch!=null)account else
@@ -86,6 +133,26 @@ internal class GoogleAccountRepository(context:Context,private val sessions:Sess
             persist(_state.value.copy(accounts=_state.value.accounts.map{if(it.id==id)completed else it}))
         }
     }}}
+    /** 彻底删除选中的 Google 档案，销毁对应 WebView Profile 容器，并按需清理绑定平台凭据。 */
+    suspend fun delete(ids: Set<String>, clearDownloads: Boolean = true): Result<Unit> = withContext(NonCancellable + Dispatchers.IO) {
+        runCatching {
+            mutex.withLock {
+                require(ids.isNotEmpty() && ids.all { id -> _state.value.accounts.any { it.id == id } })
+                val targets = _state.value.accounts.filter { it.id in ids }
+                for (account in targets) {
+                    if (clearDownloads) {
+                        account.bindings.forEach { (platform, owner) -> sessions.clearOwnedSession(platform, owner) }
+                    }
+                    val cleanTarget = account.copy(pendingEpoch = account.pendingEpoch ?: account.epoch)
+                    withContext(Dispatchers.Main.immediate) { GoogleBrowserProfile.clear(context, cleanTarget) }
+                }
+                val remaining = _state.value.accounts.filterNot { it.id in ids }
+                val nextCurrent = _state.value.currentId?.takeIf { cur -> remaining.any { it.id == cur } }
+                    ?: remaining.firstOrNull()?.id
+                persist(GoogleAccountsState(accounts = remaining, currentId = nextCurrent))
+            }
+        }
+    }
     fun readError():String?=loadError?.let{"Google 登录档案读取失败，请重新检查本机数据"}
     fun browser(account:GoogleLoginAccount):GoogleBrowserProfile {
         check(_state.value.accounts.any{it.id==account.id && it.epoch==account.epoch && it.pendingEpoch==null && !it.signedOut}){"档案已退出，请重新打开"}

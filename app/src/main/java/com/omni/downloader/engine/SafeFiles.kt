@@ -109,6 +109,76 @@ internal object SafeFiles {
         return truncated
     }
 
+    /**
+     * 清洗可选元数据字段（如 UP主、合集名、编码等）；若原始值为空或仅含非法/分隔符/点号则直接返回空串，绝不填入占位文本。
+     */
+    fun sanitizeOptionalSegment(
+        name: String,
+        maxUtf8Bytes: Int = DEFAULT_MAX_NAME_BYTES
+    ): String {
+        val raw = name.trim()
+        if (raw.isEmpty() || raw.matches(Regex("""^[\s\\/:*?"<>|\u0000-\u001F.]+$"""))) {
+            return ""
+        }
+        val cleaned = raw
+            .replace(Regex("""[\\/:*?"<>|\u0000\r\n\t]"""), "_")
+            .filter { ch -> Character.isDefined(ch) && !Character.isISOControl(ch) }
+            .trim()
+            .trim('.')
+            .trim()
+        if (cleaned.isEmpty() || cleaned == "." || cleaned == "..") return ""
+        val builder = StringBuilder()
+        var usedBytes = 0
+        var i = 0
+        while (i < cleaned.length) {
+            val cp = cleaned.codePointAt(i)
+            val charCount = Character.charCount(cp)
+            val piece = cleaned.substring(i, i + charCount)
+            val pieceBytes = piece.toByteArray(Charsets.UTF_8).size
+            if (usedBytes + pieceBytes > maxUtf8Bytes) break
+            builder.append(piece)
+            usedBytes += pieceBytes
+            i += charCount
+        }
+        val truncated = builder.toString().trim().trim('.').trim()
+        return if (truncated == "." || truncated == "..") "" else truncated
+    }
+
+    /**
+     * 安全拼接命名规则生成的子目录（拦截 `..`、盘符及越界路径），不存在时自动创建。
+     */
+    fun resolveOutputDir(publicDir: File, subdir: String): File {
+        val base = ensureDir(publicDir) ?: publicDir
+        val cleanSub = subdir.trim()
+            .replace('\\', '/')
+            .split('/')
+            .map { it.trim() }
+            .filter { it.isNotEmpty() && it != "." && it != ".." && !it.contains(':') }
+            .joinToString(File.separator) { sanitizeFileName(it, "folder", 90) }
+        if (cleanSub.isEmpty()) return base
+        val target = File(base, cleanSub)
+        val baseCanon = runCatching { base.canonicalPath }.getOrDefault(base.absolutePath)
+        val targetCanon = runCatching { target.canonicalPath }.getOrDefault(target.absolutePath)
+        return if (targetCanon == baseCanon || targetCanon.startsWith(baseCanon + File.separator)) {
+            ensureDir(target) ?: base
+        } else {
+            base
+        }
+    }
+
+    /**
+     * 优先采用入队时固化的命名结果，为空时回退至安全清洗后的原始标题。
+     */
+    fun resolveOutputBaseName(
+        outputFileName: String,
+        title: String,
+        fallback: String,
+        maxUtf8Bytes: Int = DEFAULT_MAX_NAME_BYTES
+    ): String {
+        val candidate = outputFileName.trim().ifBlank { title }
+        return sanitizeFileName(candidate, fallback, maxUtf8Bytes)
+    }
+
     private fun sanitizeFallback(fallback: String, maxUtf8Bytes: Int): String {
         val clean = fallback
             .replace(Regex("""[\\/:*?"<>|\u0000\r\n\t]"""), "_")

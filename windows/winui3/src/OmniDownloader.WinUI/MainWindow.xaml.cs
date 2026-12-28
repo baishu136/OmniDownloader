@@ -27,7 +27,7 @@ public sealed partial class MainWindow : Window
         ["home"] = typeof(HomePage),
         ["batch"] = typeof(BatchPage),
         ["tasks"] = typeof(TasksPage),
-        ["rules"] = typeof(RulesPage),
+        ["plugins"] = typeof(PluginsPage),
         ["settings"] = typeof(SettingsPage)
     };
 
@@ -39,6 +39,8 @@ public sealed partial class MainWindow : Window
     private bool _isExiting;
     private bool _isClosingPromptOpen;
     private bool _onboardingAutoChecked;
+    private readonly ShortcutChordTracker _shortcutTracker = new();
+    private KeyEventHandler? _globalKeyUpHandler;
     private bool _isAlwaysOnTop;
     private TrayIconManager? _trayIcon;
     private ClipboardWatcherService? _clipboardWatcher;
@@ -178,6 +180,8 @@ public sealed partial class MainWindow : Window
 
         RootGrid.ActualThemeChanged += RootGrid_ActualThemeChanged;
         RootGrid.PreviewKeyDown += RootGrid_PreviewKeyDown;
+        _globalKeyUpHandler = new KeyEventHandler(RootGrid_PreviewKeyUp);
+        RootGrid.AddHandler(UIElement.PreviewKeyUpEvent, _globalKeyUpHandler, true);
         RootGrid.AddHandler(UIElement.PointerPressedEvent, new PointerEventHandler(OnClientPressed), true);
         RootGrid.AddHandler(UIElement.PointerWheelChangedEvent, new PointerEventHandler(OnPrewarmInput), true);
         Vm.ThemeAppearanceChanged += Vm_ThemeAppearanceChanged;
@@ -434,31 +438,152 @@ public sealed partial class MainWindow : Window
             _idlePrewarmDeferredUntilMs = Math.Max(_idlePrewarmDeferredUntilMs, Environment.TickCount64 + 450);
     }
 
+    private void RootGrid_PreviewKeyUp(object sender, KeyRoutedEventArgs e)
+    {
+        _shortcutTracker.OnKeyUp(
+            isZ: e.Key == Windows.System.VirtualKey.Z,
+            isV: e.Key == Windows.System.VirtualKey.V);
+    }
+
     private void RootGrid_PreviewKeyDown(object sender, KeyRoutedEventArgs e)
     {
         MarkRecentInput();
-        if (e.Key != Windows.System.VirtualKey.Escape || _isClosed || _isExiting) return;
-        if (WorkspaceContentHost.Visibility != Visibility.Visible || WorkspaceContentHost.Content is not FrameworkElement active) return;
-        if (RootGrid.XamlRoot is { } xamlRoot &&
-            Microsoft.UI.Xaml.Media.VisualTreeHelper.GetOpenPopupsForXamlRoot(xamlRoot).Any(p => p.Child is not ToolTip))
+        if (_isClosed || _isExiting) return;
+
+        var key = e.Key;
+        var isPotentialShortcutKey = key is Windows.System.VirtualKey.Z
+            or Windows.System.VirtualKey.V
+            or Windows.System.VirtualKey.Escape
+            or Windows.System.VirtualKey.F5
+            or Windows.System.VirtualKey.R
+            or Windows.System.VirtualKey.M
+            or Windows.System.VirtualKey.L
+            or Windows.System.VirtualKey.K
+            or Windows.System.VirtualKey.Number1
+            or Windows.System.VirtualKey.Number2
+            or Windows.System.VirtualKey.Number3
+            or Windows.System.VirtualKey.Number4
+            or (Windows.System.VirtualKey)188;
+        if (!isPotentialShortcutKey) return;
+
+        var ctrlDown = Microsoft.UI.Input.InputKeyboardSource
+            .GetKeyStateForCurrentThread(Windows.System.VirtualKey.Control)
+            .HasFlag(Windows.UI.Core.CoreVirtualKeyStates.Down);
+        var altDown = Microsoft.UI.Input.InputKeyboardSource
+            .GetKeyStateForCurrentThread(Windows.System.VirtualKey.Menu)
+            .HasFlag(Windows.UI.Core.CoreVirtualKeyStates.Down);
+        var shiftDown = Microsoft.UI.Input.InputKeyboardSource
+            .GetKeyStateForCurrentThread(Windows.System.VirtualKey.Shift)
+            .HasFlag(Windows.UI.Core.CoreVirtualKeyStates.Down);
+
+        var isTextInputFocused = key == Windows.System.VirtualKey.V && ctrlDown &&
+            RootGrid.XamlRoot is { } focusRoot &&
+            FocusManager.GetFocusedElement(focusRoot) is TextBox or PasswordBox or RichEditBox;
+
+        // Ctrl+Z+V 快速解析剪贴板（保留文本框内正常 Ctrl+Z 撤销与松开 Z 后的 Ctrl+V 粘贴）
+        if (_shortcutTracker.ProcessKeyDown(
+                isZ: key == Windows.System.VirtualKey.Z,
+                isV: key == Windows.System.VirtualKey.V,
+                ctrlDown: ctrlDown,
+                altDown: altDown,
+                shiftDown: shiftDown,
+                isRepeat: e.KeyStatus.WasKeyDown,
+                isTextInputFocused: isTextInputFocused,
+                nowMs: Environment.TickCount64))
         {
+            e.Handled = true;
+            _ = Vm.HomeVm.QuickParseClipboardAsync();
             return;
         }
 
-        if (active is Controls.PlaybackView player)
+        if (key == Windows.System.VirtualKey.Escape)
         {
-            if (player.HandleWindowEscape()) e.Handled = true;
+            if (WorkspaceContentHost.Visibility != Visibility.Visible || WorkspaceContentHost.Content is not FrameworkElement active) return;
+            if (RootGrid.XamlRoot is { } escRoot &&
+                Microsoft.UI.Xaml.Media.VisualTreeHelper.GetOpenPopupsForXamlRoot(escRoot).Any(p => p.Child is not ToolTip)) return;
+
+            if (active is Controls.PlaybackView player)
+            {
+                if (player.HandleWindowEscape()) e.Handled = true;
+                return;
+            }
+            if (active is Controls.NativeImageGalleryView gallery)
+            {
+                if (gallery.HandleWindowEscape()) e.Handled = true;
+                return;
+            }
+            if (_workspaceMorph.IsAnimatingOrWaiting)
+            {
+                CloseWorkspace();
+                e.Handled = true;
+            }
             return;
         }
-        if (active is Controls.NativeImageGalleryView gallery)
+
+        var hasOpenPopup = RootGrid.XamlRoot is { } popupRoot &&
+            Microsoft.UI.Xaml.Media.VisualTreeHelper.GetOpenPopupsForXamlRoot(popupRoot).Any(p => p.Child is not ToolTip);
+
+        // 有弹窗/菜单打开时不触发页面跳转类快捷键，避免打断表单输入
+        if (hasOpenPopup || altDown) return;
+
+        if ((e.Key == Windows.System.VirtualKey.F5 && !ctrlDown && !shiftDown) ||
+            (ctrlDown && !shiftDown && e.Key == Windows.System.VirtualKey.R))
         {
-            if (gallery.HandleWindowEscape()) e.Handled = true;
-            return;
-        }
-        if (_workspaceMorph.IsAnimatingOrWaiting)
-        {
-            CloseWorkspace();
             e.Handled = true;
+            switch (_committedNavKey)
+            {
+                case "tasks": _ = Vm.RefreshTasksAsync(); break;
+                case "batch": _ = Vm.BatchVm.RefreshBatchesAsync(); break;
+                case "plugins": _ = Vm.SettingsVm.RefreshCorePluginsAsync(); break;
+                case "settings" when Vm.SettingsVm.CurrentCategory == "naming": _ = Vm.NamingVm.LoadOverviewAsync(); break;
+                case "settings": _ = Vm.RulesVm.LoadOverviewAsync(); break;
+                default: _ = Vm.RefreshTasksAsync(); break;
+            }
+            return;
+        }
+
+        if (!ctrlDown) return;
+
+        if (shiftDown && e.Key == Windows.System.VirtualKey.M)
+        {
+            e.Handled = true;
+            TitleMiniModeBtn_Click(this, new RoutedEventArgs());
+            return;
+        }
+
+        if (shiftDown) return;
+
+        switch (e.Key)
+        {
+            case Windows.System.VirtualKey.L:
+            case Windows.System.VirtualKey.K:
+                e.Handled = true;
+                Vm.NavigateTo("home");
+                if (_cachedPages.TryGetValue("home", out var hp) && hp is HomePage homePage)
+                {
+                    homePage.FocusUrlInput();
+                }
+                break;
+            case Windows.System.VirtualKey.Number1:
+                e.Handled = true;
+                Vm.NavigateTo("home");
+                break;
+            case Windows.System.VirtualKey.Number2:
+                e.Handled = true;
+                Vm.NavigateTo("batch");
+                break;
+            case Windows.System.VirtualKey.Number3:
+                e.Handled = true;
+                Vm.NavigateTo("tasks");
+                break;
+            case Windows.System.VirtualKey.Number4:
+                e.Handled = true;
+                Vm.NavigateTo("plugins");
+                break;
+            case (Windows.System.VirtualKey)188: // Ctrl+,
+                e.Handled = true;
+                Vm.NavigateTo("settings");
+                break;
         }
     }
 
@@ -1048,6 +1173,7 @@ public sealed partial class MainWindow : Window
         AppServices.Current.MainVm.SetWindowForeground(_workspaceWindowActive);
         if (!_workspaceWindowActive)
         {
+            _shortcutTracker.Reset();
             UiHangWatchdog.CancelClientPress();
             TitleBarInteraction.ResetControls(TitleThemeToggleBtn, TitlePinBtn, TitleMiniModeBtn);
             return;
@@ -1162,6 +1288,11 @@ public sealed partial class MainWindow : Window
         AppServices.Current.RemoveWindowVisibility(this);
         RootGrid.ActualThemeChanged -= RootGrid_ActualThemeChanged;
         RootGrid.PreviewKeyDown -= RootGrid_PreviewKeyDown;
+        if (_globalKeyUpHandler is not null)
+        {
+            RootGrid.RemoveHandler(UIElement.PreviewKeyUpEvent, _globalKeyUpHandler);
+            _globalKeyUpHandler = null;
+        }
         RootGrid.RemoveHandler(UIElement.PointerPressedEvent, new PointerEventHandler(OnClientPressed));
         RootGrid.RemoveHandler(UIElement.PointerWheelChangedEvent, new PointerEventHandler(OnPrewarmInput));
         RootGrid.Loaded -= RootGrid_Loaded;
@@ -1287,7 +1418,7 @@ public sealed partial class MainWindow : Window
         if (_splash is null) _ = ReleaseInitialSurfaceAsync();
     }
 
-    private static readonly string[] IdlePrewarmOrder = ["tasks", "batch", "settings", "rules"];
+    private static readonly string[] IdlePrewarmOrder = ["tasks", "batch", "settings", "plugins"];
     private Microsoft.UI.Dispatching.DispatcherQueueTimer? _idlePrewarmTimer;
     private int _idlePrewarmIndex;
     private bool _idlePrewarmStarted;
@@ -1719,7 +1850,7 @@ public sealed partial class MainWindow : Window
 
     private void NavAnchorItem_SizeChanged(object sender, SizeChangedEventArgs e)
     {
-        if (!_isClosed && string.Equals(_visualAnchorNavKey, "settings", StringComparison.Ordinal))
+        if (!_isClosed && sender is NavigationViewItem { Tag: string key } && _visualAnchorNavKey == key)
         {
             ScheduleNavPillUpdate(animate: false);
         }
@@ -1797,7 +1928,7 @@ public sealed partial class MainWindow : Window
         "home" => 0,
         "batch" => 1,
         "tasks" => 2,
-        "rules" => 3,
+        "plugins" => 3,
         "settings" => 4,
         _ => 0
     };
@@ -1845,7 +1976,7 @@ public sealed partial class MainWindow : Window
         {
             "batch" => new BatchPage(),
             "tasks" => new TasksPage(),
-            "rules" => new RulesPage(),
+            "plugins" => new PluginsPage(),
             "settings" => new SettingsPage(),
             _ => new HomePage()
         };
@@ -1886,9 +2017,17 @@ public sealed partial class MainWindow : Window
         UiHangWatchdog.Record("nav", source + ":" + key + (settingsCategory is null ? "" : "/" + settingsCategory));
         if (!PageRoutes.ContainsKey(key))
         {
-            SetNavSelectionItemWithoutEvent(ResolveNavItem(_committedNavKey));
-            TriggerImmediateNavPillUpdate(_committedNavKey, animate: false);
-            return;
+            if (string.Equals(key, "rules", StringComparison.OrdinalIgnoreCase))
+            {
+                key = "settings";
+                settingsCategory = "rules";
+            }
+            else
+            {
+                SetNavSelectionItemWithoutEvent(ResolveNavItem(_committedNavKey));
+                TriggerImmediateNavPillUpdate(_committedNavKey, animate: false);
+                return;
+            }
         }
 
         if (source is "invoked" or "sidebar")
@@ -2407,7 +2546,7 @@ public sealed partial class MainWindow : Window
     {
         "batch" => NavBatch,
         "tasks" => NavTasks,
-        "rules" => NavRules,
+        "plugins" => NavPlugins,
         "settings" => NavSettings,
         _ => NavHome
     };
@@ -2453,56 +2592,6 @@ public sealed partial class MainWindow : Window
         catch
         {
             return false;
-        }
-    }
-
-    private async void NavHelp_Tapped(object sender, TappedRoutedEventArgs e)
-    {
-        try
-        {
-            var loc = AppServices.Current.Loc;
-            var guideContent = new StackPanel { Spacing = 10 };
-            foreach (var line in new[]
-            {
-                "1. 在首页粘贴主流视频或图文分享文本，按回车或点击「立即解析」，即可选择 4K/8K 清晰度、纯音频或无水印图文；",
-                "2. 点击标题栏右侧的「窗口置顶」可让下载器保持在其他窗口上方；",
-                "3. 如需登录解锁高画质或受限内容，可前往「设置 → 账号与 Cookie」完成内置浏览器登录或导入 Cookie；",
-                "4. 批量下载支持粘贴最多 100 条去重链接或导入 TXT 文件，应用数据与凭据加密存储于 %LOCALAPPDATA%\\OmniDownloader。"
-            })
-            {
-                guideContent.Children.Add(new TextBlock
-                {
-                    Text = loc.T(line),
-                    TextWrapping = TextWrapping.Wrap,
-                    LineHeight = 21
-                });
-            }
-
-            var dialog = new ContentDialog
-            {
-                Title = loc.T("帮助与快捷指南"),
-                Content = new ScrollViewer
-                {
-                    Content = guideContent,
-                    MaxHeight = 420,
-                    VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
-                    HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled
-                },
-                PrimaryButtonText = loc.T("查看支持平台目录"),
-                CloseButtonText = loc.T("关闭"),
-                DefaultButton = ContentDialogButton.Close
-            };
-
-            var result = await AppServices.Current.Dialogs.ShowCustomDialogAsync(dialog);
-            if (result != ContentDialogResult.Primary) return;
-
-            // 帮助弹窗已完整关闭且 DialogService 串行门控已释放，此处再串行打开平台目录，
-            // 避免两个 ContentDialog 同时打开触发 WinUI 3 异常
-            await AppServices.Current.Dialogs.ShowCustomDialogAsync(new PlatformCatalogDialog(AppServices.Current));
-        }
-        catch (Exception ex)
-        {
-            AppServices.WriteCrashLog("NavHelp_Tapped", ex);
         }
     }
 

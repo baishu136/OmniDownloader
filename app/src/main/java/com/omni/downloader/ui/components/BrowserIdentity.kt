@@ -9,9 +9,11 @@ internal object BrowserIdentity {
         "gifshow.com", "kwai.com", "ksapisrv.com",
         "bilibili.com", "x.com", "twitter.com", "pixiv.net", "xiaoheihe.cn", "heybox.cn", "pinterest.com",
         "instagram.com", "facebook.com", "tiktok.com", "xhslink.cn", "xhslink.com", "b23.tv",
-        "t.co", "pin.it", "fb.watch", "fb.me", "rednote.com", "chenzhongtech.com")
+        "t.co", "pin.it", "fb.watch", "fb.me", "rednote.com", "chenzhongtech.com",
+        "youku.com", "iqiyi.com", "iq.com", "acfun.cn")
 
-    fun prefersDesktop(platform: String) = platform != "YouTube" && platform != "Instagram" && platform != "X (Twitter)"
+    fun prefersDesktop(platform: String) =
+        platform != "YouTube" && platform != "Instagram" && platform != "Facebook" && platform != "X (Twitter)" && platform != "Twitch"
     fun prefersDesktopUrl(url: String): Boolean = runCatching {
         val host = URI(url).host?.lowercase() ?: return false
         desktopHosts.any { host == it || host.endsWith(".$it") }

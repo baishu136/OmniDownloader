@@ -9,7 +9,7 @@ from typing import Any, Callable, Dict, List, Optional, Set, Tuple
 from urllib.parse import urlsplit
 
 from core.platform_hosts import BILIBILI_SHORT_HOSTS
-from core.rules.schema import DownloadRule, RuleTrigger
+from core.rules.schema import DownloadRule, RuleTrigger, category_for_trigger
 
 
 @dataclass
@@ -140,8 +140,8 @@ def match_rule_pre_parse(
     """
     if not rule.enabled:
         return False, "规则已禁用"
-    if trigger not in rule.triggers:
-        return False, f"规则未包含触发入口 {trigger.value}"
+    if category_for_trigger(trigger) != rule.category and trigger not in rule.triggers:
+        return False, f"规则分类 ({rule.category.value}) 与触发入口 {trigger.value} 不匹配"
 
     urls = [url]
     if rule.match.domains and not _match_domain(rule.match.domains, urls):
@@ -185,8 +185,8 @@ def match_rule_post_parse(
         failures.append("规则已禁用")
         return False, failures, warnings
 
-    if ctx.trigger not in rule.triggers:
-        failures.append(f"未配置触发入口 {ctx.trigger.value}")
+    if ctx.trigger not in rule.triggers and category_for_trigger(ctx.trigger) != rule.category:
+        failures.append(f"规则分类 ({rule.category.value}) 与触发入口 {ctx.trigger.value} 不匹配")
 
     m = rule.match
     all_urls = [u for u in [ctx.url, ctx.original_url, *ctx.extra_urls] if u]

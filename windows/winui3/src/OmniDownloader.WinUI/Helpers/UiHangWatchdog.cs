@@ -100,6 +100,7 @@ internal static class UiHangWatchdog
     private static extern bool IsIconic(IntPtr hwnd);
 
     private static long _hangStartedTick = -1;
+    private static long _syncStallPeakMs;
     private static long _lastDumpTick = -1;
     private static long _lastNudgeTick = -1;
     private static long _startedTick;
@@ -256,6 +257,7 @@ internal static class UiHangWatchdog
 
         if (UiHangPolicy.ShouldCapture(silentMs, modal))
         {
+            Volatile.Write(ref _syncStallPeakMs, 0);
             if (Interlocked.CompareExchange(ref _hangStartedTick, Volatile.Read(ref _lastHeartbeatTick), -1) == -1)
             {
                 Record("ui-hang", $"silent={silentMs}ms modal={modal}");
@@ -270,14 +272,25 @@ internal static class UiHangWatchdog
         var started = Interlocked.Exchange(ref _hangStartedTick, -1);
         if (started >= 0)
         {
+            Volatile.Write(ref _syncStallPeakMs, 0);
             var durationMs = Math.Max(0, now - started);
             Record("ui-hang-recovered", $"{durationMs}ms");
             AppendEventLine($"ui-hang-recovered durationMs={durationMs} silentMs={silentMs} modal={modal}");
         }
         else if (silentMs >= 1200)
         {
-            Record("sync-stall-recovered", $"{silentMs}ms");
-            AppendEventLine($"sync-stall-recovered silentMs={silentMs} modal={modal}");
+            // 仍在静默期内（心跳未推进），仅记录峰值，等待心跳真正恢复后再写 sync-stall-recovered
+            var prev = Volatile.Read(ref _syncStallPeakMs);
+            if (silentMs > prev) Volatile.Write(ref _syncStallPeakMs, silentMs);
+        }
+        else
+        {
+            var peak = Interlocked.Exchange(ref _syncStallPeakMs, 0);
+            if (peak >= 1200)
+            {
+                Record("sync-stall-recovered", $"{peak}ms");
+                AppendEventLine($"sync-stall-recovered peakSilentMs={peak} silentMs={silentMs} modal={modal}");
+            }
         }
     }
 
@@ -312,7 +325,8 @@ internal static class UiHangWatchdog
         var dumpOk = TryWriteDump(dumpPath, out var dumpBytes, out var dumpError);
         if (dumpOk) Interlocked.Increment(ref _dumpCount);
         Volatile.Write(ref _lastDumpTick, Environment.TickCount64);
-        Record("ui-hang-dump", $"{name} ok={dumpOk} bytes={dumpBytes}");
+        if (dumpOk) Record("ui-hang-dump", $"{name} ok=True bytes={dumpBytes}");
+        else Record("ui-hang-log", $"{name} dump={dumpError ?? "none"}");
 
         var text = BuildEvidenceText(stamp, silentMs, modal, dumpOk, dumpBytes, dumpError);
         try { File.WriteAllText(logPath, text, Encoding.UTF8); } catch { }
@@ -363,6 +377,13 @@ internal static class UiHangWatchdog
     private static bool TryWriteDump(string path, out long bytes, out string? error)
     {
         bytes = 0;
+        // 进程内调用 MiniDumpWriteDump(GetCurrentProcess) 会挂起所有线程，在 DWrite/D3D/RTSS 等锁场景下会把
+        // 数秒的瞬时卡顿放大为 20–70 秒的彻底假死。默认仅记录零阻塞文本证据；按需设置 OMNI_ENABLE_HANG_DUMP=1 开启。
+        if (!string.Equals(Environment.GetEnvironmentVariable("OMNI_ENABLE_HANG_DUMP"), "1", StringComparison.Ordinal))
+        {
+            error = "skipped(in-process-dump-disabled)";
+            return false;
+        }
         error = null;
         try
         {

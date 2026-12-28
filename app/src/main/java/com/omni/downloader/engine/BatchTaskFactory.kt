@@ -11,8 +11,14 @@ object BatchTaskFactory {
         return selected.mapIndexed { index, meta ->
             val policy = QualitySelection(container = if (options.type == DownloadType.AUDIO_ONLY) options.audio.ext else videoContainer)
             val formats = meta.availableVideoFormats.filter { !it.isAudioOnly }
-            val selectedFormat = if (formats.any { it.height > 0 && !it.isSynthetic }) QualitySelector.select(formats, policy) else formats.firstOrNull()
-            val format = GifMediaPolicy.resolveFormatForDownload(meta, options.type, selectedFormat)
+            // The DASH format list belongs to the parsed part. Other parts can have different codecs and tiers.
+            val adaptiveBili = metadata.multiMediaList.isNotEmpty() && meta.siteName == LinkNormalizer.PLATFORM_BILIBILI
+            val selectedFormat = when {
+                adaptiveBili -> formats.firstOrNull { it.formatId == "bili_auto_best" }
+                formats.any { it.height > 0 && !it.isSynthetic } -> QualitySelector.select(formats, policy)
+                else -> formats.firstOrNull()
+            }
+            val format = if (adaptiveBili) selectedFormat else GifMediaPolicy.resolveFormatForDownload(meta, options.type, selectedFormat)
             val identity = meta.mediaId.ifBlank { MediaSelection.identity(meta.url) ?: "index:$index" }
             val key = java.security.MessageDigest.getInstance("SHA-256").digest(identity.toByteArray()).take(8).joinToString("") { "%02x".format(it) }
             DownloadTask(id = "batch-${item.id}-$key", url = meta.url, title = meta.title, author = meta.author,
@@ -23,7 +29,8 @@ object BatchTaskFactory {
                 providerId = meta.providerId,
                 selectedVideoIsMuxed = format?.let { !it.isVideoOnly && !it.isAudioOnly } ?: false,
                 mediaId = meta.mediaId, expectedDurationMs = format?.sourceDurationMs?.takeIf { it > 0 } ?: meta.expectedDurationMs,
-                selectedWidth = format?.width ?: 0, selectedHeight = format?.height ?: 0,
+                selectedWidth = if (adaptiveBili) 0 else format?.width ?: 0,
+                selectedHeight = if (adaptiveBili) 0 else format?.height ?: 0,
                 requireAudio = GifMediaPolicy.requiresAudio(meta, format),
                 directMediaUrl = GifMediaPolicy.resolveDirectMediaUrl(meta, format),
                 directMediaHeaders = DomesticMediaSource.headers(meta.siteName) + format?.sourceHeaders.orEmpty(),

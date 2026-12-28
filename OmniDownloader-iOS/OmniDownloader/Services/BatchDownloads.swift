@@ -3,16 +3,8 @@ import Combine
 
 enum BatchInput {
     static func links(_ text:String)->[String] {
-        let pattern = #"https?://[^\s<>\"“”]+|\bBV[a-zA-Z0-9]{10}\b"#
-        guard let regex = try? NSRegularExpression(pattern:pattern,options:.caseInsensitive) else{return []}
-        var seen=Set<String>()
-        return regex.matches(in:text,range:NSRange(text.startIndex...,in:text)).compactMap { match -> String? in
-            guard let range=Range(match.range,in:text) else{return nil}
-            var value=String(text[range]).trimmingCharacters(in:CharacterSet(charactersIn:"，。；、）)]}"))
-            if value.hasPrefix("BV"){value="https://www.bilibili.com/video/"+value}
-            guard NativeMediaParser.safeURL(value),seen.insert(value).inserted else{return nil}
-            return value
-        }
+        var seen = Set<String>()
+        return UrlSniffer.batchLinks(from: text).filter { NativeMediaParser.safeURL($0) && seen.insert($0).inserted }
     }
 }
 
@@ -107,8 +99,26 @@ struct BatchEntry:Identifiable,Codable {
                 let kind=mode == .auto ? DownloadType.videoWithAudio:mode
                 let formats=MediaQuality.sorted(value.availableVideoFormats.filter{!$0.isAudioOnly && (maxHeight==0 || ($0.width>0 && $0.height>0 && min($0.width,$0.height)<=maxHeight))})
                 let selected=kind == .audioOnly ? value.availableAudioFormats.first ?? formats.first:formats.first
-                guard selected != nil || kind == .cover || (kind == .gif && value.isGif) else{throw OmniPlatform.error("FORMAT_NOT_AVAILABLE","没有符合所选画质的媒体源")}
-                return DownloadTask(url:value.url,title:value.title,author:value.author,thumbnailUrl:value.thumbnailUrl,downloadType:kind,selectedResolution:selected?.resolutionLabel ?? OmniLocalization.text("原始"),audioFormat:audioFormat,collectionId:group,collectionTitle:metadata.title,episodeIndex:index+1,episodeTotal:values.count,selectedVideoFormatId:selected?.formatId,mediaId:value.mediaId,expectedDurationMs:value.expectedDurationMs,selectedWidth:selected?.width,selectedHeight:selected?.height,saveCover:saveCover,selectedFPS:selected?.fps,selectedDynamicRange:selected?.dynamicRange,selectedCodec:selected?.vcodec)
+                // Bilibili returns playable streams for the requested part only. The pipeline
+                // resolves the remaining parts by their own media IDs just before transferring.
+                let deferredPart = values.count > 1 && value.siteName == "哔哩哔哩"
+                    && OmniPlatform.detect(value.url) == value.siteName && value.mediaId?.isEmpty == false
+                    && value.availableVideoFormats.isEmpty && value.availableAudioFormats.isEmpty
+                guard selected != nil || deferredPart || kind == .cover || (kind == .gif && value.isGif) else {
+                    throw OmniPlatform.error("FORMAT_NOT_AVAILABLE","没有符合所选画质的媒体源")
+                }
+                let limit: Int? = maxHeight > 0 && kind != .audioOnly && kind != .cover ? maxHeight : nil
+                let resolution = selected?.resolutionLabel ?? limit.map { "≤ \($0)p" } ?? OmniLocalization.text("原始")
+                var task = DownloadTask(
+                    url: value.url, title: value.title, author: value.author, thumbnailUrl: value.thumbnailUrl,
+                    downloadType: kind, selectedResolution: resolution, audioFormat: audioFormat,
+                    collectionId: group, collectionTitle: metadata.title, episodeIndex: index + 1, episodeTotal: values.count,
+                    selectedVideoFormatId: selected?.formatId, mediaId: value.mediaId, expectedDurationMs: value.expectedDurationMs,
+                    selectedWidth: selected?.width, selectedHeight: selected?.height, saveCover: saveCover,
+                    selectedFPS: selected?.fps, selectedDynamicRange: selected?.dynamicRange, selectedCodec: selected?.vcodec
+                )
+                task.maximumShortEdge = limit
+                return task
             }
             MediaSources.shared.remember(metadata);return output
         }

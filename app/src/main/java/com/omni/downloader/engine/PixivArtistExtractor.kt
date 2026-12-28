@@ -69,7 +69,11 @@ internal object PixivArtistExtractor {
         suspend fun get(path: String,restricted: Boolean=false): Any {
             currentCoroutineContext().ensureActive()
             val target="https://www.pixiv.net$path"
-            val request=Request.Builder().url(target).header("User-Agent","Mozilla/5.0").header("Referer","https://www.pixiv.net/users/$user")
+            val request=Request.Builder().url(target)
+                .header("User-Agent","Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/136.0.0.0 Safari/537.36")
+                .header("Accept","application/json")
+                .header("Accept-Language","zh-CN,zh;q=0.9,en;q=0.8")
+                .header("Referer","https://www.pixiv.net/users/$user")
             SessionRepository.getInstance(context).cookieHeader("Pixiv",target)?.let { request.header("Cookie",it) }
             val root=BiliHttp.read(client,request.build()) { response ->
                 val code=when { response.code==429 -> "RATE_LIMITED";response.code in 300..399 || response.code in setOf(401,403) || (restricted && response.code==404) -> "AUTH_REQUIRED";response.code in setOf(404,410) -> "CONTENT_UNAVAILABLE";else -> "NETWORK_ERROR" }
@@ -97,17 +101,15 @@ internal object PixivArtistExtractor {
             val query=batch.joinToString("&") { "ids%5B%5D=$it" }
             val response=get("/ajax/user/$user/profile/illusts?$query&work_category=illustManga&is_first_page=0&lang=zh") as JSONObject
             val works=response.optJSONObject("works") ?: error("[EXTRACTOR_CHANGED] 画师作品列表缺失")
-            for(pair in batch.chunked(2)) {
-                val loaded=coroutineScope { pair.map { id -> async {
-                    try {
-                        val work=works.optJSONObject(id) ?: error("[CONTENT_UNAVAILABLE] 作品 $id 未返回，解析尚未完成")
-                        require(work.optString("id")==id && work.optString("userId")==user) { "[MEDIA_ID_MISMATCH] 返回了其他画师作品" }
-                        val type=work.optInt("illustType",-1)
-                        val body=get("/ajax/illust/$id/${if(type==2)"ugoira_meta" else "pages"}?lang=zh",work.optInt("xRestrict")>0)
-                        Result.success(resources(id,user,work,body))
-                    } catch(cancelled: CancellationException){throw cancelled} catch(error: Exception){Result.failure(error)}
-                } }.awaitAll() }
-                pair.zip(loaded).forEach { (id,value) -> currentCoroutineContext().ensureActive();result=PixivArtistInput.merge(result!!,id,value.getOrThrow());onPage(result!!) }
+            // 逐个串行拉取作品详情，避免与 PixivRequestGuard 2s 节流叠加产生突发并发请求
+            for(id in batch) {
+                currentCoroutineContext().ensureActive()
+                val work=works.optJSONObject(id) ?: error("[CONTENT_UNAVAILABLE] 作品 $id 未返回，解析尚未完成")
+                require(work.optString("id")==id && work.optString("userId")==user) { "[MEDIA_ID_MISMATCH] 返回了其他画师作品" }
+                val type=work.optInt("illustType",-1)
+                val body=get("/ajax/illust/$id/${if(type==2)"ugoira_meta" else "pages"}?lang=zh",work.optInt("xRestrict")>0)
+                result=PixivArtistInput.merge(result!!,id,resources(id,user,work,body))
+                onPage(result!!)
             }
         }
         result!!

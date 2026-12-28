@@ -57,8 +57,15 @@ class SessionRepository private constructor(context: Context) {
             if (isCookieEnabled(platform) == enabled) return
             prefs.edit().putBoolean("cookie_enabled_${platform.hashCode()}", enabled)
                 .putLong("cookie_revision_${platform.hashCode()}", prefs.getLong("cookie_revision_${platform.hashCode()}", 0) + 1)
-                .remove("validation_${platform.hashCode()}").apply()
+                .remove("validation_${platform.hashCode()}").commit()
         }
+        if (!enabled) {
+            cleanupTempFilesForPlatform(platform)
+            invalidateRuntimeCaches(platform, clearDeviceCookies = false)
+        } else if (platform == "哔哩哔哩") {
+            com.omni.downloader.engine.BilibiliDirectExtractor.syncSession(appContext)
+        }
+        clearGuardAuthWarning(platform)
         reload()
     }
 
@@ -67,8 +74,10 @@ class SessionRepository private constructor(context: Context) {
     private fun StoredSession.liveRows(): List<NetscapeCookies.CookieRow> {
         val domains = SessionPlatforms.domainsFor(platform)
         val rows = NetscapeCookies.parse(netscape, domains)
+            .filterNot { SessionCookieHygiene.isTransientWafCookie(it.name) }
         if (rows.isEmpty() || PlatformSessionPolicy.usable(platform, rows)) return rows
         val original = NetscapeCookies.parse(netscape, domains, now = 0L)
+            .filterNot { SessionCookieHygiene.isTransientWafCookie(it.name) }
         return if (PlatformSessionPolicy.usable(platform, original)) emptyList() else rows
     }
 
@@ -130,11 +139,11 @@ class SessionRepository private constructor(context: Context) {
         if (!isCookieEnabled(platform)) { onRestored(); return }
         val builtinRows = synchronized(lock) { readStored(platform)?.takeIf { it.status != SessionStatus.NEEDS_AUTH }?.liveRows() }
             .orEmpty()
-            // 跳过 Cloudflare 临时风控令牌，避免旧的 host-only/短效 __cf_bm 被错误按长效域 Cookie 回填干扰登录。
-            .filterNot { it.name.equals("__cf_bm", ignoreCase = true) }
+            // 跳过 Cloudflare 等短效/TLS 绑定风控令牌，避免被按长效域 Cookie 回填干扰登录。
+            .filterNot { SessionCookieHygiene.isTransientWafCookie(it.name) }
         val merged = linkedMapOf<String, NetscapeCookies.CookieRow>()
         // 先放入自定义 Cookie，再用内置平台会话覆盖同键，确保内置会话始终优先（与 PC 端一致）。
-        extraRows.filterNot { it.name.equals("__cf_bm", ignoreCase = true) }
+        extraRows.filterNot { SessionCookieHygiene.isTransientWafCookie(it.name) }
             .forEach { merged["${it.domain}|${it.path}|${it.name}"] = it }
         builtinRows.forEach { merged["${it.domain}|${it.path}|${it.name}"] = it }
         BrowserCookieRestorer.restore(merged.values.toList(), manager, onRestored)
@@ -172,6 +181,7 @@ class SessionRepository private constructor(context: Context) {
                 } ?: error("无法读取 Cookies 文件")
 
                 val rows = NetscapeCookies.parse(text, SessionPlatforms.domainsFor(platform))
+                    .filterNot { SessionCookieHygiene.isTransientWafCookie(it.name) }
                 require(rows.isNotEmpty()) { "文件中没有该平台的有效 Cookie" }
 
                 require(PlatformSessionPolicy.usable(platform, rows)) { "缺少有效的平台登录信息" }
@@ -189,28 +199,61 @@ class SessionRepository private constructor(context: Context) {
 
     /** The owner token and callback are committed under the credential lock. */
     internal suspend fun importLinkedCookieHeader(platform:String,header:String,onStored:((String)->Unit)?):Result<SessionInfo> =
-        withContext(Dispatchers.IO) {
-            runCatching {
-                val pairs = CookieHeaderParser.parse(header)
-                require(pairs.isNotEmpty()) { "未获取到有效 Cookie" }
-                val domain = SessionPlatforms.domainsFor(platform).firstOrNull()
-                    ?: error("未知平台")
-                val expiresAt = System.currentTimeMillis() / 1000 + 365L * 24 * 3600
-                val rows = pairs.map { (name, value) ->
-                    NetscapeCookies.CookieRow(
-                        domain = domain,
+        importLinkedDomainCookies(
+            platform = platform,
+            domainHeaders = listOf((SessionPlatforms.domainsFor(platform).firstOrNull() ?: "") to header),
+            onStored = onStored
+        )
+
+    /** 按域名归属批量导入内置浏览器捕获的多域 Cookie；严格过滤非目标平台域（绝不混入 google.com）。 */
+    internal suspend fun importDomainCookies(
+        platform: String,
+        domainHeaders: List<Pair<String, String>>
+    ): Result<SessionInfo> = importLinkedDomainCookies(platform, domainHeaders, null)
+
+    internal suspend fun importLinkedDomainCookies(
+        platform: String,
+        domainHeaders: List<Pair<String, String>>,
+        onStored: ((String) -> Unit)?
+    ): Result<SessionInfo> = withContext(Dispatchers.IO) {
+        runCatching {
+            val allowed = SessionPlatforms.domainsFor(platform)
+            require(allowed.isNotEmpty()) { "未知平台" }
+            val expiresAt = System.currentTimeMillis() / 1000 + 365L * 24 * 3600
+            val dedup = linkedMapOf<String, NetscapeCookies.CookieRow>()
+            for ((rawDomain, header) in domainHeaders) {
+                val host = rawDomain.trim().trimStart('.').lowercase()
+                val matchedDomain = allowed.firstOrNull { host == it || host.endsWith(".$it") } ?: continue
+                for ((name, value) in CookieHeaderParser.parse(header)) {
+                    // 跳过 Cloudflare 等短效/TLS 绑定风控令牌，避免被写成 1 年期域 Cookie 导致非 WebView TLS 403
+                    if (SessionCookieHygiene.isTransientWafCookie(name)) continue
+                    val row = NetscapeCookies.CookieRow(
+                        domain = matchedDomain,
                         includeSubdomains = true,
                         path = "/",
                         secure = true,
                         expiresAt = expiresAt,
                         name = name,
                         value = value,
-                        httpOnly = true
+                        httpOnly = !SessionCookieHygiene.isJsReadableCsrfCookie(name)
                     )
+                    dedup["$matchedDomain|/|$name"] = row
                 }
-                replaceSession(platform, rows, onStored)
             }
+            val rows = dedup.values.toList()
+            require(rows.isNotEmpty()) { "未获取到有效 Cookie" }
+            require(PlatformSessionPolicy.usable(platform, rows)) { "缺少有效的平台登录信息" }
+            val saved = replaceSession(platform, rows, onStored)
+            if (platform == "哔哩哔哩") {
+                val biliHeader = NetscapeCookies.header(rows)
+                if (biliHeader.isNotBlank()) {
+                    SettingsRepository.getInstance(appContext).setBilibiliCookie(biliHeader)
+                }
+                com.omni.downloader.engine.BilibiliDirectExtractor.syncSession(appContext)
+            }
+            saved
         }
+    }
 
     /** Commit the replacement before closing the login window. Failed imports or
      * profile updates leave the previous credential and its owner intact. */
@@ -241,11 +284,23 @@ class SessionRepository private constructor(context: Context) {
             rollback.commit()
             throw error
         }
+        clearGuardAuthWarning(platform)
         reload()
         _profiles.value.getValue(platform)
     }
 
-    fun clear(platform: String) = clearSession(platform, persist = false)
+    fun clear(platform: String) = clearSession(platform, persist = true)
+
+    /** 彻底清除单个平台的全部登录态：密文、临时文件、自定义档案匹配项、内存缓存、Google 绑定与 WebView 域 Cookie。 */
+    suspend fun clearPlatformCompletely(platform: String): Int {
+        clearSession(platform, persist = true)
+        val clearedCustom = withContext(Dispatchers.IO) {
+            CustomCookieRepository.getInstance(appContext).clearPlatformCookies(platform)
+        }
+        runCatching { GoogleAccountRepository.getInstance(appContext).unlinkPlatform(platform) }
+        runCatching { WebViewCookieCleaner.clearPlatformCookies(appContext, platform) }
+        return clearedCustom
+    }
 
     private fun clearSession(platform:String,persist:Boolean) {
         if (platform == "哔哩哔哩") SettingsRepository.getInstance(appContext).clearBilibiliCookie()
@@ -254,7 +309,46 @@ class SessionRepository private constructor(context: Context) {
                 .putLong("cookie_revision_${platform.hashCode()}", prefs.getLong("cookie_revision_${platform.hashCode()}", 0) + 1)
             if(persist)check(edit.commit()){ "下载凭据清理失败，请重试" } else edit.apply()
         }
+        cleanupTempFilesForPlatform(platform)
+        invalidateRuntimeCaches(platform, clearDeviceCookies = true)
+        clearGuardAuthWarning(platform)
         reload()
+    }
+
+    private fun cleanupTempFilesForPlatform(platform: String) {
+        runCatching {
+            val dir = File(appContext.cacheDir, "session")
+            if (!dir.isDirectory) return
+            val hash = platform.hashCode().toString()
+            dir.listFiles()?.forEach { f ->
+                if (f.name.startsWith("cookies_${hash}_") || f.name.startsWith("cookies_custom_${hash}_")) {
+                    f.delete()
+                }
+            }
+        }
+    }
+
+    private fun clearGuardAuthWarning(platform: String) {
+        val guardId = when (platform) {
+            SessionPlatforms.X -> "x"
+            SessionPlatforms.PIXIV -> "pixiv"
+            else -> return
+        }
+        runCatching { com.omni.downloader.engine.RequestProtectionNotices.clearAuthWarning(guardId) }
+    }
+
+    private fun invalidateRuntimeCaches(platform: String, clearDeviceCookies: Boolean) {
+        runCatching {
+            when (platform) {
+                "哔哩哔哩" -> com.omni.downloader.engine.BilibiliDirectExtractor.invalidateSessionState(clearDeviceCookies)
+                "抖音" -> {
+                    com.omni.downloader.engine.DomesticDirectExtractor.clearPlatformState(platform)
+                    com.omni.downloader.engine.DouyinAutoResolver.clearAll()
+                }
+                "快手", SessionPlatforms.XHS -> com.omni.downloader.engine.DomesticDirectExtractor.clearPlatformState(platform)
+                SessionPlatforms.HEYBOX -> com.omni.downloader.engine.HeyboxExtractor.clearCache()
+            }
+        }
     }
 
     // Replacement, clearing and disabling all advance this revision. An old
@@ -291,7 +385,7 @@ class SessionRepository private constructor(context: Context) {
         // Versions <= 1.7.1 saved domain cookies without their leading dot.
         // Re-serialize at the engine boundary, including already encrypted profiles;
         // never copy the legacy text or silently retry as an anonymous account.
-        val rows = stored.liveRows()
+        val rows = stored.liveRows().filterNot { SessionCookieHygiene.isTransientWafCookie(it.name) }
         require(rows.isNotEmpty()) { "[AUTH_REQUIRED] 已保存的会话没有有效 Cookie，请重新登录或导入" }
         val dir = File(appContext.cacheDir, "session").apply { mkdirs() }
         val file = File.createTempFile("cookies_${platform.hashCode()}_", ".txt", dir)
@@ -419,16 +513,24 @@ object SessionPlatforms {
     const val PIXIV = "Pixiv"
     const val WEIBO = "微博"
     const val REDDIT = "Reddit"
+    const val TWITCH = "Twitch"
+    const val YOUKU = "优酷"
+    const val IQIYI = "爱奇艺"
+    const val ACFUN = "AcFun"
 
-    val all = listOf(YOUTUBE, X, XHS, HEYBOX, PIXIV, "抖音", "哔哩哔哩", "Instagram", "Facebook", "TikTok", "快手", WEIBO, REDDIT)
+    val all = listOf(
+        YOUTUBE, X, XHS, HEYBOX, PIXIV,
+        "抖音", "哔哩哔哩", "Instagram", "Facebook", "TikTok", "快手", WEIBO,
+        REDDIT, TWITCH, YOUKU, IQIYI, ACFUN
+    )
 
     fun domainsFor(platform: String): Set<String> = when (platform) {
         YOUTUBE -> setOf("youtube.com", "youtu.be")
         X -> setOf("x.com", "twitter.com")
-        XHS -> setOf("xiaohongshu.com")
+        XHS -> setOf("xiaohongshu.com", "rednote.com")
         HEYBOX -> setOf("xiaoheihe.cn", "heybox.cn", "heybox.com")
         PIXIV -> setOf("pixiv.net")
-        "抖音" -> setOf("douyin.com")
+        "抖音" -> setOf("douyin.com", "iesdouyin.com")
         "哔哩哔哩" -> setOf("bilibili.com")
         "Instagram" -> setOf("instagram.com")
         "Facebook" -> setOf("facebook.com")
@@ -436,6 +538,10 @@ object SessionPlatforms {
         "快手" -> setOf("kuaishou.com", "gifshow.com", "kwai.com", "chenzhongtech.com")
         WEIBO -> setOf("weibo.com", "weibo.cn")
         REDDIT -> setOf("reddit.com", "redd.it")
+        TWITCH -> setOf("twitch.tv")
+        YOUKU -> setOf("youku.com")
+        IQIYI -> setOf("iqiyi.com", "iq.com")
+        ACFUN -> setOf("acfun.cn")
         else -> emptySet()
     }
 }
@@ -522,6 +628,16 @@ object NetscapeCookies {
 
     private fun domainMatches(domain: String, allowed: Set<String>): Boolean =
         allowed.any { item -> domain == item || domain.endsWith(".$item") }
+}
+
+/** Cookie 清理与安全属性规范：集中过滤短效 TLS 绑定 WAF 令牌并校正前端可读 CSRF 令牌的 HttpOnly 属性。 */
+object SessionCookieHygiene {
+    private val transientWafNames = setOf("__cf_bm", "cf_clearance", "__cfduid", "_cfuvid")
+    private val jsReadableCsrfNames = setOf("ct0", "bili_jct", "csrftoken", "csrf_token", "tt_csrf_token", "xsrf-token", "_csrf")
+
+    fun isTransientWafCookie(name: String): Boolean = name.trim().lowercase() in transientWafNames
+
+    fun isJsReadableCsrfCookie(name: String): Boolean = name.trim().lowercase() in jsReadableCsrfNames
 }
 
 /** 解析 `name=value; name2=value2` 形式的 Cookie 请求头。 */

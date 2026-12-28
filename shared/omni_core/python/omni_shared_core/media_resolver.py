@@ -629,7 +629,7 @@ def probe_original_mp4_info(client, url):
         probe.headers.update({k: v for k, v in client.headers.items() if k.lower() not in ('cookie', 'authorization')})
         probe.proxies.update(client.proxies)
         probe.verify, probe.trust_env = client.verify, client.trust_env
-        def block(start):
+        def block(start, retry=True):
             nonlocal total, requests_made
             if len(blocks) >= 5 or start < 0 or (total is not None and start >= total): return None
             remaining = deadline - time.monotonic()
@@ -638,6 +638,10 @@ def probe_original_mp4_info(client, url):
             try:
                 with probe.get(url, headers={'Range': f'bytes={start}-{start + chunk_size - 1}', 'Accept-Encoding': 'identity'},
                                stream=True, timeout=(min(2.5, remaining), min(2.5, remaining))) as response:
+                    # One transient retry within the same deadline and request budget.
+                    if retry and response.status_code in (502, 503, 504) and not response.headers.get('Retry-After'):
+                        response.close()
+                        return block(start, retry=False)
                     if response.status_code == 206:
                         match = re.fullmatch(r'bytes (\d+)-(\d+)/(\d+|\*)', response.headers.get('Content-Range', ''))
                         if not match: return None
@@ -653,6 +657,8 @@ def probe_original_mp4_info(client, url):
                     if not data: return None
                     blocks[start] = data
                     return data
+            except (requests.Timeout, requests.ConnectionError):
+                return block(start, retry=False) if retry else None
             except (requests.RequestException, Urllib3HttpError, OSError):
                 return None
         def read_at(offset, count):

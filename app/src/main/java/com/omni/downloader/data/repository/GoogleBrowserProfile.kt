@@ -36,16 +36,27 @@ internal class GoogleBrowserProfile private constructor(val name:String,val cook
             return GoogleBrowserProfile(current,store.getOrCreateProfile(current).cookieManager)
         }
         suspend fun clear(context:Context,account:GoogleLoginAccount) {
-            check(supported()){ "请更新 Android System WebView 后重试清理独立登录档案" }
-            val target=name(context,account,requireNotNull(account.pendingEpoch))
-            closers[target]?.toList()?.forEach{it()}
-            val store=ProfileStore.getInstance()
-            if(target !in store.allProfileNames)return
-            try{store.deleteProfile(target)}catch(_:IllegalStateException){
-                val profile=store.getOrCreateProfile(target)
-                withTimeout(10000){suspendCancellableCoroutine<Unit>{ready->
-                    profile.cookieManager.removeAllCookies{profile.cookieManager.flush();if(ready.isActive)ready.resume(Unit)}
-                }}
+            val targetEpoch = account.pendingEpoch ?: account.epoch
+            clearByName(context, name(context, account, targetEpoch))
+        }
+
+        suspend fun clearByName(context: Context, target: String) {
+            if (!supported()) return
+            closers[target]?.toList()?.forEach { it() }
+            val store = ProfileStore.getInstance()
+            if (target !in store.allProfileNames) return
+            try {
+                store.deleteProfile(target)
+            } catch (_: IllegalStateException) {
+                val profile = store.getOrCreateProfile(target)
+                withTimeout(10000) {
+                    suspendCancellableCoroutine<Unit> { ready ->
+                        profile.cookieManager.removeAllCookies {
+                            profile.cookieManager.flush()
+                            if (ready.isActive) ready.resume(Unit)
+                        }
+                    }
+                }
                 profile.webStorage.deleteAllData()
             }
         }

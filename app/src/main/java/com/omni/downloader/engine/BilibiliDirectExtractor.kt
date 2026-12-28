@@ -20,12 +20,11 @@ import java.io.IOException
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
-import java.util.regex.Pattern
 
 object BilibiliDirectExtractor {
 
     private const val TAG = "BilibiliExtractor"
-    private const val PC_USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
+    private const val PC_USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/136.0.0.0 Safari/537.36"
 
     private val httpClient = OkHttpClient.Builder().proxySelector(NetworkProxy)
         .followRedirects(true)
@@ -41,7 +40,7 @@ object BilibiliDirectExtractor {
             .build()
     }
 
-    private val BV_PATTERN = Pattern.compile("""(BV[a-zA-Z0-9]{10})|(av\d+)""", Pattern.CASE_INSENSITIVE)
+
     private val cookieMap = ConcurrentHashMap<String, String>()
     @Volatile private var cookiesFetchedAtMs: Long = 0L
     @Volatile private var cachedWbiKey: String = ""
@@ -58,6 +57,17 @@ object BilibiliDirectExtractor {
             sessions.cookieHeader("哔哩哔哩").orEmpty().ifBlank {
                 com.omni.downloader.data.repository.SettingsRepository.getInstance(context).bilibiliCookie.value
             }
+    }
+
+    /** 禁用或移除 B 站 Cookie 时立即清空内存凭证与 WBI 缓存，防止继续沿用旧会话。 */
+    fun invalidateSessionState(clearDeviceCookies: Boolean = false) {
+        customUserCookie = ""
+        cachedWbiKey = ""
+        wbiKeyFetchedAtMs = 0L
+        if (clearDeviceCookies) {
+            cookieMap.clear()
+            cookiesFetchedAtMs = 0L
+        }
     }
 
     private data class Account(val id: String = "", val name: String = "", val verified: Boolean = false, val checkedAt: Long = System.currentTimeMillis())
@@ -221,10 +231,11 @@ object BilibiliDirectExtractor {
     /**
      * 判断是否是 Bilibili 链接并尝试提取 BV 号
      */
-    fun extractBvid(url: String): String? {
-        val matcher = BV_PATTERN.matcher(url)
-        return if (matcher.find()) matcher.group(0) else null
-    }
+    fun extractBvid(url: String): String? = LinkNormalizer.biliArchiveId(url)
+
+    private fun requestedPage(url: String, count: Int): Int =
+        LinkNormalizer.biliPage(url)?.takeIf { it <= count.coerceAtLeast(1) }
+            ?: error("[CONTENT_UNAVAILABLE] 指定的分P不存在")
 
     /**
      * 原生秒级直接解析 B 站视频元数据与清晰度列表
@@ -283,11 +294,12 @@ object BilibiliDirectExtractor {
             val pic = data.optString("pic", "")
             val duration = data.optInt("duration", 0)
             val owner = data.optJSONObject("owner")?.optString("name", "B站UP主") ?: "B站UP主"
-            val requestedPage = Regex("[?&]p=(\\d+)").find(resolvedUrl)?.groupValues?.get(1)?.toIntOrNull() ?: 1
             val sourcePages = data.optJSONArray("pages")
             val sourcePageCount = sourcePages?.length() ?: 0
-            require(requestedPage >= 1 && (if (sourcePageCount > 0) requestedPage <= sourcePageCount else requestedPage == 1)) { "指定的分P不存在" }
-            val cid = sourcePages?.optJSONObject(requestedPage - 1)?.optLong("cid", 0) ?: data.optLong("cid", 0)
+            val requestedPage = requestedPage(resolvedUrl, sourcePageCount)
+            val cid = if (sourcePageCount > 0) sourcePages?.optJSONObject(requestedPage - 1)?.optLong("cid") ?: 0L
+                else data.optLong("cid", 0)
+            check(cid > 0) { "[MEDIA_UNCONFIRMED] 未取得分P编号" }
 
             // 2. 获取清晰度格式 (qn=120, fnval=4048 支持 4K/1080P/HDR 等全清晰度流)
             val playApiUrl = "https://api.bilibili.com/x/player/playurl?bvid=$bvid&cid=$cid&qn=120&fnval=4048&fnver=0&fourk=1"
@@ -297,7 +309,8 @@ object BilibiliDirectExtractor {
             val videoFormats = mutableListOf<FormatOption>()
             val audioFormats = mutableListOf<FormatOption>()
 
-            val expectedPartMs = (sourcePages?.optJSONObject(requestedPage - 1)?.optLong("duration") ?: duration.toLong()) * 1000
+            val partDuration = sourcePages?.optJSONObject(requestedPage - 1)?.optInt("duration") ?: duration
+            val expectedPartMs = partDuration.toLong() * 1000
             val returnedMs = playJson.optJSONObject("data")?.optLong("timelength") ?: 0
             if (expectedPartMs > 0 && returnedMs > 0 && returnedMs + 2000 < expectedPartMs) error("[PREVIEW_ONLY] 平台返回时长短于目标分P，不能作为完整成品")
             val playData = playJson.optJSONObject("data")
@@ -305,7 +318,6 @@ object BilibiliDirectExtractor {
 
             if (dash != null) {
                 val videos = dash.optJSONArray("video")
-                val seenHeights = mutableSetOf<Int>()
 
                 if (videos != null) {
                     for (i in 0 until videos.length()) {
@@ -316,11 +328,8 @@ object BilibiliDirectExtractor {
                         val codecs = v.optString("codecs", "")
 
                         if (h > 0) {
-                            seenHeights.add(h)
                             val label = QualitySelector.label(v.optInt("width"), h)
-                            val estSize = if (duration > 0 && bandwidth > 0) {
-                                formatBytes((bandwidth * duration) / 8)
-                            } else ""
+                            val estSize = estimatePartSize(bandwidth / 1000.0, expectedPartMs)
 
                             val codecNote = when {
                                 codecs.startsWith("avc", ignoreCase = true) -> "AVC"
@@ -422,16 +431,6 @@ object BilibiliDirectExtractor {
                             val epDuration = arcObj?.optInt("duration", 0) ?: ep.optJSONObject("page")?.optInt("duration", 0) ?: 0
                             val epPic = arcObj?.optString("pic", pic) ?: pic
                             val finalPic = if (epPic.startsWith("//")) "https:$epPic" else epPic
-                            // 按各分集真实时长重算预估文件体积，避免合集全部分集照搬首集大小
-                            val epFormats = if (epDuration > 0) {
-                                videoFormats.map { fmt ->
-                                    if (fmt.videoBitrateKbps > 0.0) {
-                                        val estBytes = ((fmt.videoBitrateKbps * 1000.0 * epDuration) / 8.0).toLong()
-                                        fmt.copy(approximateSize = formatBytes(estBytes))
-                                    } else fmt
-                                }
-                            } else videoFormats
-
                             multiMediaList.add(
                                 VideoMetadata(
                                     url = "https://www.bilibili.com/video/$epBvid",
@@ -442,7 +441,7 @@ object BilibiliDirectExtractor {
                                     expectedDurationMs = epDuration.toLong() * 1000,
                                     thumbnailUrl = finalPic,
                                     siteName = "哔哩哔哩",
-                                    availableVideoFormats = epFormats,
+                                    availableVideoFormats = videoFormats,
                                     availableAudioFormats = audioFormats
                                 )
                             )
@@ -468,19 +467,28 @@ object BilibiliDirectExtractor {
                 videoFormats
             }
 
-            val updatedMultiMediaList = if (multiMediaList.isNotEmpty()) {
-                multiMediaList.map { it.copy(availableVideoFormats = finalVideoFormats, accountId = account.id, accountName = account.name, accountVerifiedAt = account.checkedAt) }
-            } else {
-                multiMediaList
+            // A DASH response describes one part. Reuse estimates only for equal durations.
+            val formatsByDuration = mutableMapOf<Long, List<FormatOption>>(expectedPartMs to finalVideoFormats)
+            val updatedMultiMediaList = multiMediaList.map { episode ->
+                val formats = formatsByDuration.getOrPut(episode.expectedDurationMs) {
+                    finalVideoFormats.map { format ->
+                        if (format.isSynthetic) format else format.copy(
+                            approximateSize = estimatePartSize(format.videoBitrateKbps, episode.expectedDurationMs),
+                            sizeBytes = null
+                        )
+                    }
+                }
+                episode.copy(availableVideoFormats = formats, accountId = account.id,
+                    accountName = account.name, accountVerifiedAt = account.checkedAt)
             }
 
             val finalTitle = if (updatedMultiMediaList.size > 1) "$title (共${updatedMultiMediaList.size}集)" else title
             val meta = VideoMetadata(
                 url = "https://www.bilibili.com/video/$bvid" +
-                    (Regex("[?&]p=(\\d+)").find(resolvedUrl)?.groupValues?.get(1)?.let { "?p=$it" } ?: ""),
+                    (if (requestedPage > 1) "?p=$requestedPage" else ""),
                 title = finalTitle,
                 author = owner,
-                durationText = formatDuration(duration),
+                durationText = formatDuration(partDuration),
                 thumbnailUrl = if (pic.startsWith("//")) "https:$pic" else pic,
                 siteName = "哔哩哔哩",
                 availableVideoFormats = finalVideoFormats,
@@ -490,7 +498,7 @@ object BilibiliDirectExtractor {
                 exclusiveType = if (exclusive == true) "UPOWER" else if (exclusive == false) "REGULAR" else "UNKNOWN",
                 accessEvidence = listOf("accountVerified=${account.verified}", "exclusive=$exclusive", "playurl.code=0", "dash=true", "expectedMs=$expectedPartMs", "returnedMs=$returnedMs"),
                 mediaId = "$bvid:$cid",
-                expectedDurationMs = (sourcePages?.optJSONObject(requestedPage - 1)?.optLong("duration") ?: duration.toLong()) * 1000,
+                expectedDurationMs = expectedPartMs,
                 multiMediaList = updatedMultiMediaList
             )
 
@@ -534,24 +542,17 @@ object BilibiliDirectExtractor {
 
             // 匹配分P
             val pages = dataObj.optJSONArray("pages")
-            val pageMatch = Regex("""[?&]p=(\d+)""").find(task.url)
-            val pageNum = pageMatch?.groupValues?.get(1)?.toIntOrNull()
-
-            if (pageNum != null && pages != null) {
-                for (i in 0 until pages.length()) {
-                    val p = pages.optJSONObject(i) ?: continue
-                    if (p.optInt("page") == pageNum) {
-                        cid = p.optLong("cid", cid)
-                        val part = p.optString("part", "")
-                        realTitle = if (part.isNotBlank()) "$realTitle - P$pageNum $part" else "$realTitle - P$pageNum"
-                        break
-                    }
-                }
-            } else if (task.title.isNotBlank()) {
-                realTitle = task.title
-            }
-
-            val selectedPart = pages?.optJSONObject((pageNum ?: 1) - 1)
+            val pageNum = requestedPage(task.url, pages?.length() ?: 0)
+            val selectedPart = pages?.optJSONObject(pageNum - 1)
+            check((pages?.length() ?: 0) == 0 || selectedPart != null) { "[MEDIA_UNCONFIRMED] 未取得分P编号" }
+            if (selectedPart != null) {
+                cid = selectedPart.optLong("cid")
+                val part = selectedPart.optString("part", "")
+                if ((pages?.length() ?: 0) > 1) {
+                    realTitle = if (part.isNotBlank()) "$realTitle - P$pageNum $part" else "$realTitle - P$pageNum"
+                } else if (task.title.isNotBlank()) realTitle = task.title
+            } else if (task.title.isNotBlank()) realTitle = task.title
+            check(cid > 0) { "[MEDIA_UNCONFIRMED] 未取得分P编号" }
             val expectedPartMs = (selectedPart?.optLong("duration") ?: dataObj.optLong("duration")) * 1000
             if (task.mediaId.isNotBlank() && task.mediaId !in setOf("$bvid:$cid", "av${dataObj.optLong("aid")}:$cid")) error("[MEDIA_ID_MISMATCH] 目标分P发生变化")
             val reqHeight = task.qualitySelection.maxHeight.takeIf { it > 0 } ?: extractHeightFromResolution(task.selectedResolution)
@@ -576,7 +577,12 @@ object BilibiliDirectExtractor {
             stagingDir.mkdirs()
             publicDir.mkdirs()
 
-            val cleanTitle = sanitizeFileName(realTitle)
+            val cleanTitle = SafeFiles.resolveOutputBaseName(
+                task.outputFileName,
+                realTitle,
+                fallback = "video_${System.currentTimeMillis()}",
+                maxUtf8Bytes = 180
+            )
 
             // 处理 VIDEO_WITH_AUDIO 完整音画下载
             if (task.downloadType == DownloadType.VIDEO_WITH_AUDIO) {
@@ -685,7 +691,8 @@ object BilibiliDirectExtractor {
                     source = mergedFile,
                     publicDir = publicDir,
                     primaryName = "$cleanTitle.mp4",
-                    fallbackName = "bili_${bvid}_${System.currentTimeMillis()}.mp4"
+                    fallbackName = "bili_${bvid}_${System.currentTimeMillis()}.mp4",
+                    subdir = task.outputSubdir
                 )
                 mergedFile.delete()
 
@@ -727,7 +734,8 @@ object BilibiliDirectExtractor {
                     source = mergedFile,
                     publicDir = publicDir,
                     primaryName = "$cleanTitle.mp4",
-                    fallbackName = "bili_${bvid}_${System.currentTimeMillis()}.mp4"
+                    fallbackName = "bili_${bvid}_${System.currentTimeMillis()}.mp4",
+                    subdir = task.outputSubdir
                 )
                 tempVideo.delete()
                 mergedFile.delete()
@@ -771,7 +779,8 @@ object BilibiliDirectExtractor {
                     source = actualStaging,
                     publicDir = publicDir,
                     primaryName = "$cleanTitle.$actualExt",
-                    fallbackName = "bili_${bvid}_${System.currentTimeMillis()}.$actualExt"
+                    fallbackName = "bili_${bvid}_${System.currentTimeMillis()}.$actualExt",
+                    subdir = task.outputSubdir
                 )
                 tempAudio.delete()
                 actualStaging.delete()
@@ -869,14 +878,15 @@ object BilibiliDirectExtractor {
         source: File,
         publicDir: File,
         primaryName: String,
-        fallbackName: String
+        fallbackName: String,
+        subdir: String = ""
     ): File {
-        SafeFiles.ensureDir(publicDir)
-        var finalPublicFile = File(publicDir, primaryName)
+        val targetDir = SafeFiles.resolveOutputDir(publicDir, subdir)
+        var finalPublicFile = File(targetDir, primaryName)
         try {
             SafeFiles.safeCopy(source, finalPublicFile, overwrite = true)
         } catch (e: Exception) {
-            finalPublicFile = File(publicDir, fallbackName)
+            finalPublicFile = File(targetDir, fallbackName)
             SafeFiles.safeCopy(source, finalPublicFile, overwrite = true)
         }
         try {
@@ -1100,9 +1110,14 @@ object BilibiliDirectExtractor {
         return 0
     }
 
+    internal fun estimatePartSize(kbps: Double, durationMs: Long): String {
+        if (!kbps.isFinite() || kbps <= 0 || durationMs <= 0) return ""
+        return formatBytes((kbps * durationMs / 8.0).toLong())
+    }
+
     private fun formatBytes(bytes: Long): String {
         if (bytes <= 0) return "0 B"
-        val units = arrayOf("B", "KB", "MB", "GB")
+        val units = arrayOf("B", "KB", "MB", "GB", "TB", "PB", "EB")
         val digitGroups = (Math.log10(bytes.toDouble()) / Math.log10(1024.0)).toInt()
         return String.format(Locale.getDefault(), "%.1f %s", bytes / Math.pow(1024.0, digitGroups.toDouble()), units[digitGroups])
     }

@@ -64,11 +64,26 @@ data class RuleExecutionConfig(
     val action: String = "confirm"
 )
 
+object RuleCategory {
+    const val COLLECTION = "collection"
+    const val BATCH = "batch"
+    const val QUICK_PARSE = "quick_parse"
+
+    val all = listOf(COLLECTION, BATCH, QUICK_PARSE)
+
+    fun normalize(raw: String?): String = when (raw?.trim()?.lowercase(Locale.ROOT).orEmpty()) {
+        COLLECTION, "合集", "合集下载规则" -> COLLECTION
+        BATCH, "批量", "批量下载规则" -> BATCH
+        else -> QUICK_PARSE
+    }
+}
+
 @Serializable
 data class DownloadRule(
     val id: String = "",
     val name: String = "",
     val description: String = "",
+    val category: String = RuleCategory.QUICK_PARSE,
     val enabled: Boolean = true,
     val priority: Int = 100,
     val match: RuleMatchConfig = RuleMatchConfig(),
@@ -116,17 +131,34 @@ object DownloadRuleEngine {
         encodeDefaults = true
     }
 
+    private val prettyCodec = Json {
+        ignoreUnknownKeys = true
+        isLenient = false
+        encodeDefaults = true
+        prettyPrint = true
+    }
+
     fun encodeRules(rules: List<DownloadRule>): String = jsonCodec.encodeToString(rules)
+
+    fun encodeSingleRule(rule: DownloadRule): String = prettyCodec.encodeToString(rule)
 
     fun decodeStoredRules(raw: String): List<DownloadRule> {
         if (raw.isBlank()) return emptyList()
-        return runCatching { jsonCodec.decodeFromString<List<DownloadRule>>(raw) }.getOrDefault(emptyList())
+        return runCatching { jsonCodec.decodeFromString<List<DownloadRule>>(raw) }
+            .getOrDefault(emptyList())
+            .map { it.copy(category = RuleCategory.normalize(it.category)) }
     }
 
     /**
      * 严格解析用户粘贴或导入的 JSON（支持单条规则对象、规则数组、或 { "rules": [...] } 包装对象）。
+     * 当 JSON 未显式声明 category 时，自动归入 defaultCategory（默认为 quick_parse）。
      */
-    fun parseImportedJson(rawText: String, existingIds: Set<String> = emptySet(), nowMs: Long = System.currentTimeMillis()): Result<List<DownloadRule>> = runCatching {
+    fun parseImportedJson(
+        rawText: String,
+        existingIds: Set<String> = emptySet(),
+        nowMs: Long = System.currentTimeMillis(),
+        defaultCategory: String? = null
+    ): Result<List<DownloadRule>> = runCatching {
         require(rawText.toByteArray(Charsets.UTF_8).size <= MAX_JSON_BYTES) { "JSON 超过 512 KB 安全上限" }
         val text = rawText.trim().removePrefix("\uFEFF")
         require(text.isNotEmpty()) { "JSON 内容为空" }
@@ -148,11 +180,48 @@ object DownloadRuleEngine {
         require(items.size <= MAX_IMPORT_COUNT) { "单次最多导入 $MAX_IMPORT_COUNT 条规则" }
 
         val usedIds = existingIds.toMutableSet()
+        val fallbackCat = defaultCategory?.let { RuleCategory.normalize(it) }
         items.mapIndexed { idx, obj ->
             val decoded = runCatching { jsonCodec.decodeFromString<DownloadRule>(obj.toString()) }
                 .getOrElse { throw IllegalArgumentException("第 ${idx + 1} 条规则字段类型无效: ${it.message.orEmpty().take(100)}") }
-            normalizeAndValidate(decoded, idx + 1, usedIds, nowMs)
+            val explicitCat = obj["category"]?.toString()?.trim()?.trim('"').orEmpty()
+            val resolvedCat = when {
+                explicitCat.isNotBlank() && explicitCat != "null" -> RuleCategory.normalize(explicitCat)
+                fallbackCat != null -> fallbackCat
+                else -> RuleCategory.normalize(decoded.category)
+            }
+            normalizeAndValidate(decoded.copy(category = resolvedCat), idx + 1, usedIds, nowMs)
         }
+    }
+
+    /** 校验并更新单条规则 JSON（保留原 ID，允许用户在 JSON 内调整 category）。 */
+    fun parseEditedRuleJson(
+        rawText: String,
+        existingRule: DownloadRule,
+        nowMs: Long = System.currentTimeMillis()
+    ): Result<DownloadRule> = runCatching {
+        require(rawText.toByteArray(Charsets.UTF_8).size <= MAX_JSON_BYTES) { "JSON 超过 512 KB 安全上限" }
+        val text = rawText.trim().removePrefix("\uFEFF")
+        require(text.isNotEmpty()) { "JSON 内容为空" }
+        val root = runCatching { jsonCodec.parseToJsonElement(text) }
+            .getOrElse { throw IllegalArgumentException("JSON 语法无效: ${it.message.orEmpty().take(120)}") }
+        val obj = root as? JsonObject ?: throw IllegalArgumentException("编辑模式请保持为单条规则 JSON 对象")
+        require(obj["rules"] == null) { "编辑模式请保持为单条规则 JSON 对象" }
+        val decoded = runCatching { jsonCodec.decodeFromString<DownloadRule>(obj.toString()) }
+            .getOrElse { throw IllegalArgumentException("规则字段类型无效: ${it.message.orEmpty().take(100)}") }
+        val explicitCat = obj["category"]?.toString()?.trim()?.trim('"').orEmpty()
+        val resolvedCat = if (explicitCat.isNotBlank() && explicitCat != "null") {
+            RuleCategory.normalize(explicitCat)
+        } else {
+            RuleCategory.normalize(existingRule.category)
+        }
+        val normalized = normalizeAndValidate(
+            decoded.copy(id = existingRule.id, category = resolvedCat),
+            index = 1,
+            usedIds = mutableSetOf(),
+            nowMs = nowMs
+        )
+        normalized.copy(id = existingRule.id)
     }
 
     private fun normalizeAndValidate(
@@ -209,6 +278,7 @@ object DownloadRuleEngine {
             id = finalId,
             name = cleanName,
             description = rule.description.trim().take(200),
+            category = RuleCategory.normalize(rule.category),
             priority = rule.priority.coerceIn(-9999, 9999),
             match = rule.match.copy(
                 platforms = rule.match.platforms.map { it.trim() }.filter { it.isNotEmpty() },
@@ -261,19 +331,23 @@ object DownloadRuleEngine {
         }
     }
 
-    /** 根据设置中的全局开关与当前指定规则 ID 匹配唯一生效规则。 */
+    /** 根据设置中的全局开关、规则分类与当前指定规则 ID 匹配唯一生效规则。 */
     fun match(
         rules: List<DownloadRule>,
         rulesEnabled: Boolean,
         activeRuleId: String,
-        context: RuleMatchContext
+        context: RuleMatchContext,
+        category: String = RuleCategory.QUICK_PARSE
     ): DownloadRule? {
         if (!rulesEnabled || rules.isEmpty()) return null
+        val targetCat = RuleCategory.normalize(category)
+        val scoped = rules.filter { it.enabled && RuleCategory.normalize(it.category) == targetCat }
+        if (scoped.isEmpty()) return null
         if (activeRuleId.isNotBlank() && activeRuleId != ACTIVE_AUTO) {
-            val picked = rules.firstOrNull { it.id == activeRuleId } ?: return null
+            val picked = scoped.firstOrNull { it.id == activeRuleId } ?: return null
             return if (matchesContext(picked, context)) picked else null
         }
-        return rules
+        return scoped
             .sortedByDescending { it.priority }
             .firstOrNull { matchesContext(it, context) }
     }

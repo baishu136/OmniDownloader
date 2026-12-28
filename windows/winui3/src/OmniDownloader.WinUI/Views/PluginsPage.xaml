@@ -1,0 +1,111 @@
+<Page
+    x:Class="OmniDownloader.WinUI.Views.PluginsPage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:controls="using:OmniDownloader.WinUI.Controls"
+    xmlns:settings="using:OmniDownloader.WinUI.Controls.Settings"
+    xmlns:loc="using:OmniDownloader.WinUI.Helpers"
+    xmlns:locui="using:OmniDownloader.WinUI.Helpers"
+    xmlns:vm="using:OmniDownloader.WinUI.ViewModels"
+    xmlns:models="using:OmniDownloader.WinUI.Core.Models"
+    NavigationCacheMode="Required">
+    <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollMode="Disabled"
+                  loc:Motion.AutoHideScrollBar="True" loc:NativeShellHelper.IsWorkspaceMainScroller="True">
+        <StackPanel MaxWidth="1040" Padding="24,18,24,28" Spacing="16">
+            <Grid ColumnSpacing="12">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <TextBlock loc:Localized.Text="插件" Style="{StaticResource OmniPageTitleStyle}" />
+                <Border Grid.Column="1" CornerRadius="5" Padding="8,4" VerticalAlignment="Center" Background="{ThemeResource OmniTagSurfaceBrush}">
+                    <TextBlock Text="{x:Bind Vm.UnifiedCoreBadge, Mode=OneWay}" FontSize="12" />
+                </Border>
+            </Grid>
+
+            <settings:WrapPanel HorizontalSpacing="8" VerticalSpacing="6">
+                <Button Click="CreateCorePlugin_Click" Style="{StaticResource OmniPrimaryButtonStyle}" Padding="12,6" loc:Localized.Content="新建/导入插件" />
+                <Button Click="EditCoreSpecs_Click" Padding="12,6" loc:Localized.Content="编辑核心规范" />
+                <Button Click="ShowExtensionDiagnostics_Click" Padding="12,6" loc:Localized.Content="运行诊断" />
+                <Button Command="{x:Bind Vm.ReloadCorePluginsCommand}" Padding="12,6" loc:Localized.Content="热重载" />
+            </settings:WrapPanel>
+            <TextBlock Text="{x:Bind Vm.UnifiedCoreSummaryText, Mode=OneWay}" FontSize="13"
+                       TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+            <ItemsRepeater ItemsSource="{x:Bind Vm.CorePlugins, Mode=OneWay}">
+                <ItemsRepeater.Layout>
+                    <StackLayout Spacing="8" />
+                </ItemsRepeater.Layout>
+                <ItemsRepeater.ItemTemplate>
+                    <DataTemplate x:DataType="models:CorePluginItemDto">
+                        <Border Padding="12,10"
+                                CornerRadius="6"
+                                Background="{ThemeResource OmniCardInnerSurfaceBrush}"
+                                BorderBrush="{ThemeResource OmniCardInnerBorderBrush}"
+                                BorderThickness="1">
+                            <StackPanel Spacing="8">
+                                <StackPanel Spacing="3" VerticalAlignment="Center">
+                                    <StackPanel Orientation="Horizontal" Spacing="6">
+                                        <TextBlock Text="{x:Bind Name, Mode=OneWay}" FontSize="13.5" FontWeight="Medium" />
+                                        <Border CornerRadius="4" Padding="6,1" Background="{ThemeResource OmniTagSurfaceBrush}">
+                                            <TextBlock Text="{x:Bind KindBadge, Mode=OneWay}" FontSize="11" />
+                                        </Border>
+                                        <TextBlock Text="{x:Bind Version, Mode=OneWay}" FontSize="11" VerticalAlignment="Center" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                    </StackPanel>
+                                    <TextBlock Text="{x:Bind Description, Mode=OneWay}" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" />
+                                    <TextBlock Text="{x:Bind MetaLine, Mode=OneWay}" TextWrapping="Wrap" FontSize="11" Foreground="{ThemeResource TextFillColorTertiaryBrush}" />
+                                </StackPanel>
+                                <settings:WrapPanel HorizontalSpacing="6" VerticalSpacing="5">
+                                    <ToggleSwitch Tag="{x:Bind Id, Mode=OneWay}"
+                                                  IsOn="{x:Bind Enabled, Mode=OneWay}"
+                                                  MinWidth="0"
+                                                  OnContent=""
+                                                  OffContent=""
+                                                  Toggled="CorePluginToggle_Toggled" />
+                                    <Button Tag="{x:Bind Id, Mode=OneWay}" Click="EditCorePluginBtn_Click" Padding="8,5" FontSize="12" loc:Localized.Content="编辑" />
+                                    <Button Tag="{x:Bind Id, Mode=OneWay}" Click="ManageCorePluginVersionsBtn_Click" Padding="8,5" FontSize="12" loc:Localized.Content="版本/权限" />
+                                    <Button Tag="{x:Bind Id, Mode=OneWay}" Click="TestCorePluginBtn_Click" Padding="8,5" FontSize="12" loc:Localized.Content="测试" />
+                                    <Button Tag="{x:Bind Id, Mode=OneWay}" Click="ExportCorePluginBtn_Click" Padding="8,5" FontSize="12" loc:Localized.Content="复制 JSON" />
+                                    <Button Tag="{x:Bind Id, Mode=OneWay}" Click="DeleteCorePluginBtn_Click" Style="{StaticResource OmniDangerButtonStyle}" Padding="8,5" FontSize="12" Content="{x:Bind DeleteLabel, Mode=OneWay}" />
+                                </settings:WrapPanel>
+                            </StackPanel>
+                        </Border>
+                    </DataTemplate>
+                </ItemsRepeater.ItemTemplate>
+            </ItemsRepeater>
+
+            <TextBlock loc:Localized.Text="内置解析器路由开关" FontSize="16" FontWeight="SemiBold" Margin="0,4,0,0" />
+            <ItemsRepeater ItemsSource="{x:Bind Vm.BuiltinResolvers, Mode=OneWay}">
+                <ItemsRepeater.Layout>
+                    <StackLayout Spacing="6" />
+                </ItemsRepeater.Layout>
+                <ItemsRepeater.ItemTemplate>
+                    <DataTemplate x:DataType="models:BuiltinResolverItemDto">
+                        <Border Padding="10,8"
+                                CornerRadius="6"
+                                Background="{ThemeResource OmniCardInnerSurfaceBrush}"
+                                BorderBrush="{ThemeResource OmniCardInnerBorderBrush}"
+                                BorderThickness="1">
+                            <Grid ColumnSpacing="10">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Grid.Column="0" Spacing="2">
+                                    <TextBlock Text="{x:Bind Name, Mode=OneWay}" FontSize="13" FontWeight="Medium" />
+                                    <TextBlock Text="{x:Bind Description, Mode=OneWay}" FontSize="11.5" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" />
+                                </StackPanel>
+                                <ToggleSwitch Grid.Column="1"
+                                              Tag="{x:Bind Id, Mode=OneWay}"
+                                              IsOn="{x:Bind Enabled, Mode=OneWay}"
+                                              MinWidth="0"
+                                              OnContent=""
+                                              OffContent=""
+                                              Toggled="BuiltinResolverToggle_Toggled" />
+                            </Grid>
+                        </Border>
+                    </DataTemplate>
+                </ItemsRepeater.ItemTemplate>
+            </ItemsRepeater>
+        </StackPanel>
+    </ScrollViewer>
+</Page>

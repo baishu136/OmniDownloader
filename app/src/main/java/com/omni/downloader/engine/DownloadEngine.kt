@@ -394,6 +394,8 @@ object DownloadEngine {
         title: String,
         proxyUrl: String = "",
         publicDir: File = getDownloadDir(context),
+        outputFileName: String = "",
+        outputSubdir: String = "",
         onProgressUpdate: ((progress: Float, speed: String, eta: String, status: TaskStatus) -> Unit)? = null
     ): Result<String> = withContext(Dispatchers.IO) {
         if (coverUrl.isBlank()) {
@@ -406,7 +408,7 @@ object DownloadEngine {
             val sourceUrl = XiaohongshuImageSource.downloadUrl(coverUrl)
             val requestBuilder = Request.Builder()
                 .url(sourceUrl)
-                .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36")
+                .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/136.0.0.0 Safari/537.36")
 
             // 根据目标地址配置防盗链 Referer
             if (coverUrl.contains("bilibili.com") || coverUrl.contains("hdslb.com")) {
@@ -452,13 +454,19 @@ object DownloadEngine {
                 else -> "jpg"
             }
 
-            SafeFiles.ensureDir(publicDir)
-            val cleanTitle = SafeFiles.sanitizeFileName(title, "Cover_${System.currentTimeMillis()}", 160)
+            val targetDir = SafeFiles.resolveOutputDir(publicDir, outputSubdir)
+            val coverBase = if (outputFileName.isNotBlank()) {
+                val safe = SafeFiles.sanitizeFileName(outputFileName, "Cover_${System.currentTimeMillis()}", 160)
+                if (safe.endsWith("_cover")) safe else "${safe}_cover"
+            } else {
+                val cleanTitle = SafeFiles.sanitizeFileName(title, "Cover_${System.currentTimeMillis()}", 160)
+                "${cleanTitle}_cover"
+            }
 
-            var destFile = File(publicDir, "${cleanTitle}_cover.$ext")
+            var destFile = File(targetDir, "$coverBase.$ext")
             var counter = 1
             while (destFile.exists()) {
-                destFile = File(publicDir, "${cleanTitle}_cover_$counter.$ext")
+                destFile = File(targetDir, "${coverBase}_$counter.$ext")
                 counter++
             }
 
@@ -628,6 +636,8 @@ object DownloadEngine {
                 title = task.title,
                 proxyUrl = proxyUrl,
                 publicDir = publicDir,
+                outputFileName = task.outputFileName,
+                outputSubdir = task.outputSubdir,
                 onProgressUpdate = onProgressUpdate
             )
         }
@@ -665,8 +675,7 @@ object DownloadEngine {
         val isDirectStream = (task.directMediaUrl.isNotBlank() || task.selectedResolution == "中转直链" ||
                 task.selectedResolution.startsWith("http") ||
                 UrlSniffer.isDirectMediaUrl(cleanUrl) ||
-                cleanUrl.contains("snapcdn.app") ||
-                cleanUrl.contains("twimg.com")) && !(site == LinkNormalizer.PLATFORM_X && proxyUrl.startsWith("https://", true))
+                UrlSniffer.matchesHost(cleanUrl, "snapcdn.app", "twimg.com")) && !(site == LinkNormalizer.PLATFORM_X && proxyUrl.startsWith("https://", true))
 
         if (isDirectStream) {
             val targetStreamUrl = if (task.directMediaUrl.isNotBlank()) {
@@ -928,9 +937,33 @@ object DownloadEngine {
             val finalFile = if (stagedFile != null && stagedFile.exists()) {
                 if (task.downloadType == DownloadType.GIF) {
                     onProgressUpdate(95f, "", "正在转换为 GIF 动图 (FFmpeg)...", TaskStatus.PROCESSING)
-                    prepareGifOutput(context, stagedFile)
+                    val gifOut = prepareGifOutput(context, stagedFile)
+                    if (task.outputFileName.isNotBlank() || task.outputSubdir.isNotBlank()) {
+                        val targetDir = SafeFiles.resolveOutputDir(publicDir, task.outputSubdir)
+                        val base = SafeFiles.resolveOutputBaseName(task.outputFileName, task.title, gifOut.nameWithoutExtension)
+                        var dest = File(targetDir, "$base.gif")
+                        var idx = 1
+                        while (dest.exists() && dest.canonicalFile != gifOut.canonicalFile) {
+                            dest = File(targetDir, "${base}_${idx++}.gif")
+                        }
+                        runCatching {
+                            SafeFiles.safeCopy(gifOut, dest, overwrite = true)
+                            if (gifOut.canonicalFile != dest.canonicalFile) gifOut.delete()
+                            dest
+                        }.getOrDefault(gifOut)
+                    } else gifOut
                 } else {
-                    val dest = File(publicDir, stagedFile.name)
+                    val targetDir = SafeFiles.resolveOutputDir(publicDir, task.outputSubdir)
+                    val dest = if (task.outputFileName.isNotBlank()) {
+                        val ext = stagedFile.extension.ifBlank { "mp4" }
+                        val base = SafeFiles.resolveOutputBaseName(task.outputFileName, task.title, stagedFile.nameWithoutExtension)
+                        var candidate = File(targetDir, "$base.$ext")
+                        var idx = 1
+                        while (candidate.exists()) candidate = File(targetDir, "${base}_${idx++}.$ext")
+                        candidate
+                    } else {
+                        File(targetDir, stagedFile.name)
+                    }
                     try {
                         SafeFiles.safeCopy(stagedFile, dest, overwrite = true)
                         if (stagedFile.canonicalFile != dest.canonicalFile) {
@@ -1152,14 +1185,14 @@ object DownloadEngine {
         }
     }
 
-    private fun uniquePluginOutputFile(publicDir: File, title: String, ext: String): File {
-        SafeFiles.ensureDir(publicDir)
-        val base = SafeFiles.sanitizeFileName(title, "video")
+    private fun uniquePluginOutputFile(publicDir: File, task: DownloadTask, ext: String): File {
+        val targetDir = SafeFiles.resolveOutputDir(publicDir, task.outputSubdir)
+        val base = SafeFiles.resolveOutputBaseName(task.outputFileName, task.title, "video")
         val cleanExt = ext.trimStart('.').ifBlank { "mp4" }
-        var candidate = File(publicDir, "$base.$cleanExt")
+        var candidate = File(targetDir, "$base.$cleanExt")
         var idx = 1
         while (candidate.exists()) {
-            candidate = File(publicDir, "${base}_$idx.$cleanExt")
+            candidate = File(targetDir, "${base}_$idx.$cleanExt")
             idx++
         }
         return candidate
@@ -1216,7 +1249,7 @@ object DownloadEngine {
                     )
                     kotlinx.coroutines.currentCoroutineContext().ensureActive()
                     onProgressUpdate(90f, "", "正在转码导出音频…", TaskStatus.PROCESSING)
-                    val out = uniquePluginOutputFile(publicDir, task.title, task.audioFormat.ext)
+                    val out = uniquePluginOutputFile(publicDir, task, task.audioFormat.ext)
                     outputFile = out
                     FFmpegExecutor.extractAudio(context, rawAudio, out, task.audioFormat.ext).getOrThrow()
                     check(out.isFile && out.length() > 0L) { "[POSTPROCESS_FAILED] 插件音频成品为空" }
@@ -1262,7 +1295,7 @@ object DownloadEngine {
                     }
                     val targetExt = task.qualitySelection.container.lowercase(Locale.ROOT)
                         .takeIf { it in setOf("mp4", "mkv", "webm") } ?: "mp4"
-                    val out = uniquePluginOutputFile(publicDir, task.title, targetExt)
+                    val out = uniquePluginOutputFile(publicDir, task, targetExt)
                     outputFile = out
                     onProgressUpdate(92f, "", "正在合并插件音视频轨…", TaskStatus.PROCESSING)
                     FFmpegExecutor.mergeVideoAndAudio(context, rawVideo, rawAudio, out).getOrThrow()
@@ -1275,7 +1308,7 @@ object DownloadEngine {
                     onProgressUpdate(90f, "", "正在处理 GIF 动图…", TaskStatus.PROCESSING)
                     val gifFile = prepareGifOutput(context, rawVideo)
                     try {
-                        val out = uniquePluginOutputFile(publicDir, task.title, "gif")
+                        val out = uniquePluginOutputFile(publicDir, task, "gif")
                         outputFile = out
                         SafeFiles.safeCopy(gifFile, out, overwrite = true)
                         return out.path
@@ -1287,7 +1320,7 @@ object DownloadEngine {
                 }
                 if (task.downloadType == DownloadType.AUDIO_ONLY) {
                     onProgressUpdate(90f, "", "正在提取插件音轨…", TaskStatus.PROCESSING)
-                    val out = uniquePluginOutputFile(publicDir, task.title, task.audioFormat.ext)
+                    val out = uniquePluginOutputFile(publicDir, task, task.audioFormat.ext)
                     outputFile = out
                     FFmpegExecutor.extractAudio(context, rawVideo, out, task.audioFormat.ext).getOrThrow()
                     check(out.isFile && out.length() > 0L) { "[POSTPROCESS_FAILED] 插件音频成品为空" }
@@ -1295,7 +1328,7 @@ object DownloadEngine {
                 }
                 val targetExt = task.qualitySelection.container.lowercase(Locale.ROOT)
                     .takeIf { it in setOf("mp4", "mkv", "webm") } ?: extHint
-                val out = uniquePluginOutputFile(publicDir, task.title, targetExt)
+                val out = uniquePluginOutputFile(publicDir, task, targetExt)
                 outputFile = out
                 if (task.downloadType == DownloadType.VIDEO_ONLY) {
                     onProgressUpdate(90f, "", "正在剥离音轨…", TaskStatus.PROCESSING)
@@ -1954,12 +1987,12 @@ object DownloadEngine {
                 ?: "mp4"
         }
         SafeFiles.ensureDir(stagingDir)
-        SafeFiles.ensureDir(publicDir)
-        val title = SafeFiles.sanitizeFileName(task.title, "OmniVideo_${task.id}")
+        val targetDir = SafeFiles.resolveOutputDir(publicDir, task.outputSubdir)
+        val title = SafeFiles.resolveOutputBaseName(task.outputFileName, task.title, "OmniVideo_${task.id}")
         val processed = File(stagingDir, "processed_${task.id}.$ext")
-        var destination = File(publicDir, "$title.$ext")
+        var destination = File(targetDir, "$title.$ext")
         var counter = 1
-        while (destination.exists()) destination = File(publicDir, "${title}_${counter++}.$ext")
+        while (destination.exists()) destination = File(targetDir, "${title}_${counter++}.$ext")
         var ownsDestination = false
         try {
             if (cancelledTaskIds.contains(task.id)) throw IOException("下载已取消")
@@ -2347,7 +2380,7 @@ object DownloadEngine {
         val maxHeight = quality.maxHeight.takeIf { it > 0 }
             ?: extractHeightFromResolution(task.selectedResolution)
         // 直链任务的 format ID 来自另一套提取器，不能直接套用
-        val exactFormatId = if (UrlSniffer.isDirectMediaUrl(task.url) || task.url.contains("twimg.com")) {
+        val exactFormatId = if (UrlSniffer.isDirectMediaUrl(task.url) || UrlSniffer.matchesHost(task.url, "twimg.com")) {
             ""
         } else {
             task.selectedVideoFormatId

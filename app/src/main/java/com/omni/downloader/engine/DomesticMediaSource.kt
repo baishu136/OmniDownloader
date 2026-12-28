@@ -9,13 +9,13 @@ object DomesticMediaSource {
         if (metadata.siteName !in setOf("抖音", "快手", "小红书", "小黑盒")) return ""
         val formats = metadata.availableVideoFormats
         fun FormatOption.httpSource(): String? =
-            sourceUrl.takeIf { it.startsWith("http") } ?: formatId.takeIf { it.startsWith("http") }
-        val matched = selected?.let { sel ->
-            formats.firstOrNull { it.formatId == sel.formatId }?.httpSource() ?: sel.httpSource()
+            sequenceOf(sourceUrl, formatId).firstOrNull { it.startsWith("https://", true) || it.startsWith("http://", true) }
+        // A selection from another episode may describe a quality, never a source URL.
+        if (selected != null) {
+            formats.firstOrNull { it.formatId == selected.formatId }?.httpSource()?.let { return it }
+            formats.firstOrNull { it.resolutionLabel == selected.resolutionLabel }?.httpSource()?.let { return it }
         }
-        return matched
-            ?: formats.firstNotNullOfOrNull { it.httpSource() }
-            ?: ""
+        return formats.firstNotNullOfOrNull { it.httpSource() }.orEmpty()
     }
 
     fun headers(site: String): Map<String, String> {

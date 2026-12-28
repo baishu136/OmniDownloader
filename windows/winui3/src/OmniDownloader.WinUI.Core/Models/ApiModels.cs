@@ -1466,7 +1466,7 @@ public sealed class TaskGroupEntry
 public static class OmniDomainLogic
 {
     private static readonly Regex ShareLinkRegex = new(
-        @"https?://(?:(?!https?://)[^\s""'<>])+|\bBV[0-9A-Za-z]{10}\b",
+        @"https?://(?:(?!(?<!=)https?://)[^\s""'<>“”‘’，。；、（）【】！？「」『』])+|(?<![A-Za-z0-9])(?:BV[0-9A-Za-z]{10}|av[0-9]+)(?![A-Za-z0-9])",
         RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
     /// <summary>
@@ -1479,6 +1479,8 @@ public static class OmniDomainLogic
     {
         if (string.IsNullOrWhiteSpace(rawText)) return Array.Empty<string>();
 
+        rawText = rawText.Replace("\u200B", "").Replace("\uFEFF", "")
+            .Replace(@"\://", "://");
         var candidates = manualLineMode
             ? rawText.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries)
                 .Select(s => s.Trim())
@@ -1489,7 +1491,14 @@ public static class OmniDomainLogic
 
         foreach (var raw in candidates)
         {
-            var cleaned = raw.TrimEnd('。', '，', ',', '！', '!', '？', '?', '；', ';', ')', ']', '}', '’', '"');
+            var cleaned = raw.TrimEnd('。', '，', ',', '！', '!', '？', '?', '；', ';', ']', '}', '’', '"');
+            if (cleaned.EndsWith(')'))
+            {
+                int excess = cleaned.Count(c => c == ')') - cleaned.Count(c => c == '(');
+                while (excess-- > 0 && cleaned.EndsWith(')')) cleaned = cleaned[..^1];
+            }
+            if (Regex.IsMatch(cleaned, @"^(?:BV[0-9A-Za-z]{10}|av[0-9]+)$", RegexOptions.IgnoreCase))
+                cleaned = (cleaned.StartsWith("av", StringComparison.OrdinalIgnoreCase) ? "av" : "BV") + cleaned[2..];
             if (string.IsNullOrWhiteSpace(cleaned) || !seen.Add(cleaned)) continue;
             result.Add(cleaned);
         }

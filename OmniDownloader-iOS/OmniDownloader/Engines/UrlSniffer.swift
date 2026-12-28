@@ -3,25 +3,75 @@ import Foundation
 /// 链接嗅探与重定向解析工具
 public class UrlSniffer {
     
-    private static let urlRegex = try! NSRegularExpression(
-        pattern: #"https?://[a-zA-Z0-9._~:/?#\[\]@!$&'()*+,;=%-]+"#,
+    private static let urlPattern = #"https?://(?:(?!(?<!=)https?://)[^\s<>"'“”‘’，。；、（）【】！？「」『』])+"#
+    private static let urlRegex = try! NSRegularExpression(pattern: urlPattern, options: .caseInsensitive)
+    private static let batchRegex = try! NSRegularExpression(
+        pattern: urlPattern + #"|(?<![A-Za-z0-9])(?:BV[0-9A-Za-z]{10}|av[0-9]+)(?![A-Za-z0-9])"#,
         options: .caseInsensitive
     )
-    
-    /// 从用户粘贴的包含文本、中文或表情的杂乱内容中精确提取出有效的 HTTP(S) 链接
-    public static func extractFirstUrl(from text: String) -> String? {
-        let nsString = text as NSString
-        let matches = urlRegex.matches(in: text, options: [], range: NSRange(location: 0, length: nsString.length))
-        guard let first = matches.first else { return nil }
-        return nsString.substring(with: first.range)
+
+    private static func shareText(_ text: String) -> String {
+        text.replacingOccurrences(of: "\u{200B}", with: "")
+            .replacingOccurrences(of: "\u{FEFF}", with: "")
+            .replacingOccurrences(of: #"\://"#, with: "://")
     }
-    
+
+    private static func cleanShare(_ raw: String) -> String {
+        var value = raw
+        while let last = value.last, "]},;!?".contains(last) { value.removeLast() }
+        if value.last == ")" {
+            var excess = value.filter { $0 == ")" }.count - value.filter { $0 == "(" }.count
+            while excess > 0 && value.last == ")" {
+                value.removeLast()
+                excess -= 1
+            }
+        }
+        if value.lowercased().hasPrefix("bv") { return "https://www.bilibili.com/video/BV" + String(value.dropFirst(2)) }
+        if value.lowercased().hasPrefix("av") { return "https://www.bilibili.com/video/" + value.lowercased() }
+        if let separator = value.range(of: "://") {
+            value = value[..<separator.lowerBound].lowercased() + String(value[separator.lowerBound...])
+        }
+        return xhsTarget(value) ?? value
+    }
+
+    // URLComponents decodes the wrapper once without interpreting '+' as a space.
+    private static func xhsTarget(_ value: String) -> String? {
+        guard let parts = httpComponents(value), parts.path == "/login" || parts.path == "/signin",
+              OmniPlatform.detect(value) == "小红书",
+              let raw = parts.queryItems?.first(where: { ["redirectPath", "redirect_path", "redirect_uri"].contains($0.name) })?.value
+        else { return nil }
+        let target = raw.hasPrefix("/") && !raw.hasPrefix("//") ? "https://www.xiaohongshu.com" + raw : raw
+        guard let content = httpComponents(target), OmniPlatform.detect(target) == "小红书",
+              content.path.range(of: #"^/(?:explore|discovery/item|item)/[a-zA-Z0-9]+/?$"#, options: .regularExpression) != nil
+        else { return nil }
+        return target
+    }
+
+    static func batchLinks(from text: String) -> [String] {
+        let input = shareText(text)
+        let source = input as NSString
+        return batchRegex.matches(in: input, range: NSRange(location: 0, length: source.length))
+            .map { cleanShare(source.substring(with: $0.range)) }
+    }
+
+    public static func extractFirstUrl(from text: String) -> String? {
+        let input = shareText(text)
+        let source = input as NSString
+        let range = NSRange(location: 0, length: source.length)
+        if let match = urlRegex.firstMatch(in: input, range: range) {
+            return cleanShare(source.substring(with: match.range))
+        }
+        guard let match = batchRegex.firstMatch(in: input, range: range), match.range == range else { return nil }
+        return cleanShare(input)
+    }
+
     /// 解析短链（如 b23.tv, v.douyin.com, ksh.com 等）并获取最终重定向的目标真实地址
     public static func resolveRedirects(for urlString: String) async -> String {
         guard let url = URL(string: urlString.trimmingCharacters(in: .whitespacesAndNewlines)) else {
             return urlString
         }
         
+        if let target = xhsTarget(urlString) { return target }
         let site=OmniPlatform.detect(urlString)
         guard site != "通用媒体",OmniPlatform.identifier(urlString).isEmpty else{return urlString}
         do {
@@ -29,7 +79,7 @@ public class UrlSniffer {
             if let final = try? await OmniNetwork.data(url, site: site, timeout: 7).1.url,
                NativeMediaParser.safeURL(final.absoluteString),
                !OmniPlatform.identifier(final.absoluteString).isEmpty || final != url {
-                return final.absoluteString
+                return xhsTarget(final.absoluteString) ?? final.absoluteString
             }
             if Task.isCancelled { return urlString }
             let config = try OmniNetwork.configuration()
@@ -41,7 +91,7 @@ public class UrlSniffer {
             request.httpMethod = "HEAD"
             let (_, response) = try await session.data(for: request)
             if let final = response.url, NativeMediaParser.safeURL(final.absoluteString), final != url {
-                return final.absoluteString
+                return xhsTarget(final.absoluteString) ?? final.absoluteString
             }
         } catch {}
         return urlString
@@ -120,11 +170,7 @@ public class UrlSniffer {
     public static func unpackDirectMediaUrl(rawUrl: String, defaultTitle: String = "") -> (url: String, title: String) {
         let fallbackTitle = defaultTitle.isEmpty ? OmniLocalization.text("中转下载视频") : defaultTitle
         let trimmed = rawUrl.trimmingCharacters(in: .whitespacesAndNewlines)
-        if let tokenRange = trimmed.range(of: "token=") {
-            var tokenVal = String(trimmed[tokenRange.upperBound...])
-            if let ampIdx = tokenVal.firstIndex(of: "&") {
-                tokenVal = String(tokenVal[..<ampIdx])
-            }
+        if let tokenVal = httpComponents(trimmed)?.queryItems?.first(where: { $0.name == "token" })?.value {
             if tokenVal.hasPrefix("eyJ") && tokenVal.contains(".") {
                 let parts = tokenVal.split(separator: ".")
                 if parts.count >= 2 {
@@ -140,7 +186,7 @@ public class UrlSniffer {
                         let realUrl = json["url"] as? String ?? ""
                         let filename = json["filename"] as? String ?? ""
                         let title = filename.isEmpty ? fallbackTitle : (filename as NSString).deletingPathExtension
-                        if !realUrl.isEmpty && realUrl.lowercased().hasPrefix("http") {
+                        if httpComponents(realUrl) != nil {
                             if isM3u8Url(urlString: realUrl) && (trimmed.contains("snapcdn") || trimmed.contains("get?token")) {
                                 return (trimmed, title)
                             }
@@ -153,37 +199,32 @@ public class UrlSniffer {
         return (trimmed, fallbackTitle)
     }
 
-    /// 判断是否属于 M3U8 流
-    public static func isM3u8Url(urlString: String) -> Bool {
-        let lower = urlString.lowercased()
-        return lower.hasSuffix(".m3u8") || lower.contains(".m3u8?") ||
-               lower.contains("/hls/") || lower.contains("format=m3u8") ||
-               lower.contains(".m3u8/")
+    private static func httpComponents(_ text: String) -> URLComponents? {
+        guard let parts = URLComponents(string: text),
+              let scheme = parts.scheme?.lowercased(), scheme == "https" || scheme == "http",
+              let host = parts.host, !host.isEmpty, parts.user == nil else { return nil }
+        return parts
     }
 
-    /// 判断是否属于有效网络媒体直链 (严格排除 API 接口)
+    public static func isM3u8Url(urlString: String) -> Bool {
+        guard let parts = httpComponents(urlString) else { return false }
+        let path = parts.percentEncodedPath.lowercased()
+        return path.hasSuffix(".m3u8") || path.contains("/hls/") || path.contains(".m3u8/") ||
+            parts.queryItems?.contains { $0.name.lowercased() == "format" && $0.value?.lowercased() == "m3u8" } == true
+    }
+
     public static func isDirectMediaUrl(urlString: String) -> Bool {
-        let lower = urlString.lowercased()
-        let isApiRoute = lower.contains("/api/") || lower.contains("/ajax/") ||
-                         lower.contains("/extract/") || lower.contains("/video-tool") ||
-                         lower.contains("cnsimpleextract") || lower.contains("dodownload") ||
-                         lower.contains("getdownloadinfo")
-        let isExplicitMediaExt = lower.hasSuffix(".mp4") || lower.contains(".mp4?") ||
-                                 lower.hasSuffix(".m4a") || lower.contains(".m4a?") ||
-                                 lower.hasSuffix(".mp3") || lower.contains(".mp3?") ||
-                                 lower.hasSuffix(".webm") || lower.contains(".webm?") ||
-                                 lower.hasSuffix(".flv") || lower.contains(".flv?") ||
-                                 lower.hasSuffix(".m3u8") || lower.contains(".m3u8?")
-
-        if isApiRoute && !isExplicitMediaExt {
-            return false
+        guard let parts = httpComponents(urlString), let host = parts.host?.lowercased() else { return false }
+        let path = parts.percentEncodedPath.lowercased()
+        if [".mp4", ".m4a", ".mp3", ".webm", ".flv", ".m3u8"].contains(where: { path.hasSuffix($0) }) { return true }
+        let api = ["/api/", "/ajax/", "/extract/", "/video-tool", "cnsimpleextract", "dodownload", "getdownloadinfo"]
+        if api.contains(where: { path.contains($0) }) { return false }
+        if OmniPlatform.owns(host, "googlevideo.com") {
+            return path == "/videoplayback" || path == "/videoplayback/"
         }
-
-        return isExplicitMediaExt || [
-            "dl.snapcdn.app", "video.twimg.com", "snapany.com/api/download",
-            "googlevideo.com/videoplayback", "byteoversea.com", "ibytedtos.com",
-            "tiktokcdn.com", "douyinvod.com", "snssdk.com", "yximgs.com",
-            "xhscdn.com", "fbcdn.net", "twcdn.net"
-        ].contains { lower.contains($0) }
+        return [
+            "dl.snapcdn.app", "video.twimg.com", "byteoversea.com", "ibytedtos.com",
+            "tiktokcdn.com", "douyinvod.com", "snssdk.com", "yximgs.com", "xhscdn.com", "fbcdn.net", "twcdn.net"
+        ].contains { OmniPlatform.owns(host, $0) }
     }
 }

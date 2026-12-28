@@ -88,7 +88,8 @@ internal fun CustomCookieSection() {
                 onClick = {
                     scope.launch {
                         verifyingAll = true
-                        profiles.forEach { profile ->
+                        profiles.forEachIndexed { idx, profile ->
+                            if (idx > 0) kotlinx.coroutines.delay(350)
                             busyIds = busyIds + profile.id
                             repository.verifyOnline(profile.id)
                             busyIds = busyIds - profile.id
@@ -391,47 +392,111 @@ private fun CustomCookieBrowserDialog(
                 AndroidView(
                     modifier = Modifier.weight(1f).fillMaxWidth(),
                     factory = { ctx ->
-                        val web = android.webkit.WebView(ctx)
+                        val hostBox = android.widget.FrameLayout(ctx)
+                        val views = mutableListOf<android.webkit.WebView>()
+                        val zoomScripts = mutableMapOf<android.webkit.WebView, androidx.webkit.ScriptHandler>()
                         val cm = if (multiSupported) {
-                            WebViewCompat.setProfile(web, profileName)
                             ProfileStore.getInstance().getOrCreateProfile(profileName).cookieManager
                         } else CookieManager.getInstance()
-                        web.settings.apply {
-                            javaScriptEnabled = true
-                            domStorageEnabled = true
-                            databaseEnabled = true
-                            allowFileAccess = false
-                            allowContentAccess = false
-                        }
-                        cm.setAcceptCookie(true)
-                        cm.setAcceptThirdPartyCookies(web, true)
-                        WebViewDesktopMode.stripRequestedWithHeader(web)
-                        web.webViewClient = object : android.webkit.WebViewClient() {
-                            override fun onPageFinished(view: android.webkit.WebView?, url: String?) {
-                                loading = false
-                                if (!url.isNullOrBlank()) currentUrl = url
+
+                        fun createChildWeb(): android.webkit.WebView {
+                            val web = android.webkit.WebView(ctx)
+                            if (multiSupported) WebViewCompat.setProfile(web, profileName)
+                            web.layoutParams = android.widget.FrameLayout.LayoutParams(
+                                android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+                                android.view.ViewGroup.LayoutParams.MATCH_PARENT
+                            )
+                            web.settings.apply {
+                                javaScriptEnabled = true
+                                domStorageEnabled = true
+                                databaseEnabled = true
+                                loadWithOverviewMode = true
+                                textZoom = 100
+                                allowFileAccess = false
+                                allowContentAccess = false
+                                setSupportMultipleWindows(true)
+                                javaScriptCanOpenWindowsAutomatically = true
                             }
-                            override fun shouldOverrideUrlLoading(
-                                view: android.webkit.WebView?,
-                                request: android.webkit.WebResourceRequest?
-                            ): Boolean {
-                                val next = request?.url ?: return false
-                                val scheme = next.scheme?.lowercase().orEmpty()
-                                return scheme != "https" && scheme != "http"
+                            WebViewDesktopMode.enableZoomAndTouch(web)
+                            if (androidx.webkit.WebViewFeature.isFeatureSupported(androidx.webkit.WebViewFeature.DOCUMENT_START_SCRIPT)) {
+                                zoomScripts[web] = WebViewCompat.addDocumentStartJavaScript(
+                                    web,
+                                    WebViewDesktopMode.MOBILE_ZOOM_SCRIPT,
+                                    setOf("*")
+                                )
                             }
-                        }
-                        web.webChromeClient = object : android.webkit.WebChromeClient() {
-                            override fun onProgressChanged(view: android.webkit.WebView?, newProgress: Int) {
-                                progress = newProgress / 100f
-                                loading = newProgress < 100
+                            cm.setAcceptCookie(true)
+                            cm.setAcceptThirdPartyCookies(web, true)
+                            WebViewDesktopMode.stripRequestedWithHeader(web)
+                            web.webViewClient = object : android.webkit.WebViewClient() {
+                                override fun onPageFinished(view: android.webkit.WebView?, url: String?) {
+                                    loading = false
+                                    if (!url.isNullOrBlank()) currentUrl = url
+                                    view?.evaluateJavascript(WebViewDesktopMode.MOBILE_ZOOM_SCRIPT, null)
+                                    runCatching { cm.flush() }
+                                }
+                                override fun shouldOverrideUrlLoading(
+                                    view: android.webkit.WebView?,
+                                    request: android.webkit.WebResourceRequest?
+                                ): Boolean {
+                                    val next = request?.url ?: return false
+                                    val scheme = next.scheme?.lowercase().orEmpty()
+                                    return scheme != "https" && scheme != "http"
+                                }
                             }
+                            web.webChromeClient = object : android.webkit.WebChromeClient() {
+                                override fun onProgressChanged(view: android.webkit.WebView?, newProgress: Int) {
+                                    progress = newProgress / 100f
+                                    loading = newProgress < 100
+                                }
+                                override fun onCreateWindow(
+                                    view: android.webkit.WebView?,
+                                    isDialog: Boolean,
+                                    isUserGesture: Boolean,
+                                    resultMsg: android.os.Message?
+                                ): Boolean {
+                                    if (views.size >= 4) return false
+                                    val transport = resultMsg?.obj as? android.webkit.WebView.WebViewTransport ?: return false
+                                    val child = createChildWeb()
+                                    views += child
+                                    hostBox.addView(child)
+                                    transport.webView = child
+                                    resultMsg.sendToTarget()
+                                    return true
+                                }
+                                override fun onCloseWindow(window: android.webkit.WebView?) {
+                                    if (window != null && views.size > 1 && views.remove(window)) {
+                                        zoomScripts.remove(window)?.remove()
+                                        runCatching { cm.flush() }
+                                        hostBox.removeView(window)
+                                        window.stopLoading()
+                                        window.destroy()
+                                    }
+                                }
+                            }
+                            return web
                         }
-                        web.loadUrl(startUrl)
-                        web
+
+                        val root = createChildWeb()
+                        views += root
+                        hostBox.addView(root)
+                        hostBox.tag = views to zoomScripts
+                        root.loadUrl(startUrl)
+                        hostBox
                     },
-                    onRelease = { view ->
-                        view.stopLoading()
-                        view.destroy()
+                    onRelease = { container ->
+                        @Suppress("UNCHECKED_CAST")
+                        val pair = container.tag as? Pair<MutableList<android.webkit.WebView>, MutableMap<android.webkit.WebView, androidx.webkit.ScriptHandler>>
+                        val views = pair?.first
+                        val zoomScripts = pair?.second
+                        views?.toList()?.forEach { w ->
+                            zoomScripts?.remove(w)?.remove()
+                            container.removeView(w)
+                            w.stopLoading()
+                            w.destroy()
+                        }
+                        zoomScripts?.clear()
+                        views?.clear()
                     }
                 )
                 Row(
@@ -449,7 +514,14 @@ private fun CustomCookieBrowserDialog(
                             val currentHost = runCatching { Uri.parse(currentUrl).host?.lowercase().orEmpty() }.getOrDefault("")
                             val sameSite = startHost.isNotEmpty() && (currentHost == startHost || currentHost.endsWith(".$startHost"))
                             val targetCookieUrl = if (sameSite) currentUrl else startUrl
-                            val header = cm.getCookie(targetCookieUrl).orEmpty().ifBlank { cm.getCookie(startUrl).orEmpty() }
+                            val rawHeader = cm.getCookie(targetCookieUrl).orEmpty().ifBlank { cm.getCookie(startUrl).orEmpty() }
+                            val cleanedPairs = linkedMapOf<String, String>()
+                            com.omni.downloader.data.repository.CookieHeaderParser.parse(rawHeader).forEach { (k, v) ->
+                                if (!com.omni.downloader.data.repository.SessionCookieHygiene.isTransientWafCookie(k)) {
+                                    cleanedPairs.putIfAbsent(k, v)
+                                }
+                            }
+                            val header = cleanedPairs.entries.joinToString("; ") { "${it.key}=${it.value}" }
                             if (header.isBlank()) {
                                 Toast.makeText(context, strings.sessionNotCaptured, Toast.LENGTH_SHORT).show()
                             } else {

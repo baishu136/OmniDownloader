@@ -32,12 +32,22 @@ object DomesticDirectExtractor {
     private const val DESKTOP_UA =
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/132.0.0.0 Safari/537.36"
 
+    @Volatile
+    private var appContext: Context? = null
+
+    fun init(context: Context) {
+        appContext = context.applicationContext
+    }
+
+    private val sessionCookies = mutableListOf<Cookie>()
+
     private val httpClient = OkHttpClient.Builder().proxySelector(NetworkProxy)
         .addNetworkInterceptor { chain ->
             val request = chain.request()
             val url = request.url.toString()
             val platform = CookieRequestPolicy.platformFor(url, url)
             val repository = com.omni.downloader.data.repository.SessionRepository.currentOrNull()
+                ?: appContext?.let { com.omni.downloader.data.repository.SessionRepository.getInstance(it) }
             val next = request.newBuilder()
             if (repository != null && !repository.isCookieEnabled(platform)) next.removeHeader("Cookie")
             else repository?.cookieHeader(platform, url)?.let { saved ->
@@ -50,15 +60,22 @@ object DomesticDirectExtractor {
             chain.proceed(next.build())
         }
         .cookieJar(object : CookieJar {
-            private val sessionCookies = mutableListOf<Cookie>()
-            @Synchronized
             override fun saveFromResponse(url: HttpUrl, cookies: List<Cookie>) {
-                sessionCookies.removeAll { old -> old.expiresAt <= System.currentTimeMillis() || cookies.any { it.name == old.name && it.domain == old.domain && it.path == old.path } }
-                sessionCookies.addAll(cookies)
+                synchronized(sessionCookies) {
+                    sessionCookies.removeAll { old -> old.expiresAt <= System.currentTimeMillis() || cookies.any { it.name == old.name && it.domain == old.domain && it.path == old.path } }
+                    sessionCookies.addAll(cookies)
+                }
             }
-            @Synchronized
-            override fun loadForRequest(url: HttpUrl): List<Cookie> =
-                sessionCookies.filter { it.expiresAt > System.currentTimeMillis() && it.matches(url) }
+            override fun loadForRequest(url: HttpUrl): List<Cookie> {
+                val targetUrl = url.toString()
+                val platform = CookieRequestPolicy.platformFor(targetUrl, targetUrl)
+                val repository = com.omni.downloader.data.repository.SessionRepository.currentOrNull()
+                    ?: appContext?.let { com.omni.downloader.data.repository.SessionRepository.getInstance(it) }
+                if (repository != null && !repository.isCookieEnabled(platform)) return emptyList()
+                return synchronized(sessionCookies) {
+                    sessionCookies.filter { it.expiresAt > System.currentTimeMillis() && it.matches(url) }
+                }
+            }
         })
         .followRedirects(true)
         .followSslRedirects(true)
@@ -74,9 +91,13 @@ object DomesticDirectExtractor {
     private fun cachePut(key: String, info: DirectStreamInfo) {
         synchronized(directStreamCache) { directStreamCache[key] = info }
     }
-    private fun cacheGet(key: String): DirectStreamInfo? = synchronized(directStreamCache) {
+    private fun cacheGet(key: String, site: String = ""): DirectStreamInfo? = synchronized(directStreamCache) {
         val entry = directStreamCache[key] ?: return@synchronized null
-        if (System.currentTimeMillis() - entry.createdAtMs >= STREAM_CACHE_TTL_MS || entry.proxyScope != NetworkProxy.configuredUrl) {
+        val expectedSession = if (site.isNotBlank()) metadataScope(site) else entry.sessionScope
+        if (System.currentTimeMillis() - entry.createdAtMs >= STREAM_CACHE_TTL_MS ||
+            entry.proxyScope != NetworkProxy.configuredUrl ||
+            (site.isNotBlank() && entry.sessionScope != expectedSession)
+        ) {
             directStreamCache.remove(key)
             return@synchronized null
         }
@@ -84,7 +105,33 @@ object DomesticDirectExtractor {
     }
     private data class MetadataEntry(val value: VideoMetadata, val time: Long, val scope: String)
     private val metadataCache = linkedMapOf<String, MetadataEntry>()
-    internal fun metadataScope(site: String) = "${NetworkProxy.configuredUrl}|${com.omni.downloader.data.repository.SessionRepository.currentOrNull()?.requestGeneration(site)}"
+    internal fun metadataScope(site: String): String {
+        val repo = com.omni.downloader.data.repository.SessionRepository.currentOrNull()
+            ?: appContext?.let { com.omni.downloader.data.repository.SessionRepository.getInstance(it) }
+        return "${NetworkProxy.configuredUrl}|${repo?.requestGeneration(site)}"
+    }
+
+    /** 单平台移除或禁用 Cookie 时，立即清除对应平台的内存 CookieJar、直链缓存与元数据缓存。 */
+    internal fun clearPlatformState(platform: String) {
+        val domains = com.omni.downloader.data.repository.SessionPlatforms.domainsFor(platform)
+        if (domains.isNotEmpty()) {
+            synchronized(sessionCookies) {
+                sessionCookies.removeAll { c ->
+                    val d = c.domain.trimStart('.').lowercase()
+                    domains.any { allowed -> d == allowed || d.endsWith(".$allowed") }
+                }
+            }
+        }
+        synchronized(directStreamCache) {
+            directStreamCache.entries.removeAll { (_, info) -> info.siteName == platform || info.siteName.isBlank() }
+        }
+        synchronized(this) {
+            metadataCache.entries.removeAll { (_, entry) -> entry.value.siteName == platform }
+        }
+        if (platform == LinkNormalizer.PLATFORM_DOUYIN) {
+            synchronized(douyinProbes) { douyinProbes.clear() }
+        }
+    }
 
     @Synchronized internal fun rememberMetadata(metadata: VideoMetadata, expectedScope: String? = null) {
         if (metadata.siteName !in DomesticSourceRecovery.platforms) return
@@ -102,7 +149,9 @@ object DomesticDirectExtractor {
         val videoUrl: String,
         val headers: Map<String, String> = emptyMap(),
         val createdAtMs: Long = System.currentTimeMillis(),
-        val proxyScope: String = NetworkProxy.configuredUrl
+        val proxyScope: String = NetworkProxy.configuredUrl,
+        val siteName: String = "",
+        val sessionScope: String = ""
     )
 
     /**
@@ -461,7 +510,12 @@ object DomesticDirectExtractor {
                         return Result.failure(Exception("[CHALLENGE_REQUIRED] 请在快手浏览器完成验证"))
                     val metadata = KuaishouNoteParser.parse(html, current)
                     val headers = mapOf("User-Agent" to DESKTOP_UA, "Referer" to "https://www.kuaishou.com/")
-                    val stream = DirectStreamInfo(metadata.availableVideoFormats.first().formatId, headers)
+                    val stream = DirectStreamInfo(
+                        videoUrl = metadata.availableVideoFormats.first().formatId,
+                        headers = headers,
+                        siteName = LinkNormalizer.PLATFORM_KUAISHOU,
+                        sessionScope = metadataScope(LinkNormalizer.PLATFORM_KUAISHOU)
+                    )
                     cachePut(current, stream); cachePut(rawUrl, stream)
                     return Result.success(metadata)
                 }
@@ -537,7 +591,12 @@ object DomesticDirectExtractor {
                     }
                     val headers = mapOf("User-Agent" to MOBILE_UA, "Referer" to "https://www.xiaohongshu.com/")
                     rememberMetadata(metadata)
-                    val stream = DirectStreamInfo(metadata.availableVideoFormats.first().formatId, headers)
+                    val stream = DirectStreamInfo(
+                        videoUrl = metadata.availableVideoFormats.first().formatId,
+                        headers = headers,
+                        siteName = LinkNormalizer.PLATFORM_XHS,
+                        sessionScope = metadataScope(LinkNormalizer.PLATFORM_XHS)
+                    )
                     cachePut(current, stream)
                     cachePut(rawUrl, stream)
                     return Result.success(metadata)
@@ -575,9 +634,10 @@ object DomesticDirectExtractor {
         onProgressUpdate: (progress: Float, speed: String, eta: String, status: TaskStatus) -> Unit,
         proxyUrl: String = ""
     ): Result<String> = withContext(Dispatchers.IO) {
+        init(context)
         val cleanUrl = UrlSniffer.sanitizeAndResolveUrl(task.url)
         val site = UrlSniffer.identifySite(cleanUrl)
-        val cached = cacheGet(cleanUrl) ?: cacheGet(task.url)
+        val cached = cacheGet(cleanUrl, site) ?: cacheGet(task.url, site)
         val mediaUrl = task.directMediaUrl.ifBlank {
             task.selectedResolution.takeIf { it.startsWith("http") }
                 ?: cached?.videoUrl?.takeIf { it.isNotBlank() }

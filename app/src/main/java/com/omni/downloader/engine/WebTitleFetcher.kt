@@ -20,7 +20,7 @@ object WebTitleFetcher {
 
     private const val MAX_HEAD_BYTES = 64 * 1024L // 最多只读前 64KB
     private const val USER_AGENT =
-        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/136.0.0.0 Safari/537.36"
 
     private val httpClient = OkHttpClient.Builder().proxySelector(NetworkProxy)
         .followRedirects(true)

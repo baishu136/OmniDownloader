@@ -14,6 +14,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.ContentPaste
 import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.UploadFile
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -30,16 +31,12 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.omni.downloader.data.repository.DownloadRulesRepository
 import com.omni.downloader.engine.DownloadRule
 import com.omni.downloader.engine.DownloadRuleEngine
+import com.omni.downloader.engine.RuleCategory
 import com.omni.downloader.ui.design.OmniCard
 import com.omni.downloader.ui.design.OmniStatusPill
 import com.omni.downloader.ui.localization.LocalAppStrings
 import kotlinx.coroutines.launch
 
-/**
- * 下载规则设置页：
- * 仅支持粘贴或导入 JSON（兼容 PC 端 .omnirule.json / 规则数组 / 单条规则对象），
- * 并集中管理全局启用开关与当前生效规则。
- */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun DownloadRulesSettingsPage(
@@ -52,15 +49,23 @@ internal fun DownloadRulesSettingsPage(
     val repository = remember(context) { DownloadRulesRepository.getInstance(context) }
     val rulesEnabled by repository.rulesEnabled.collectAsStateWithLifecycle()
     val rules by repository.rules.collectAsStateWithLifecycle()
-    val activeRuleId by repository.activeRuleId.collectAsStateWithLifecycle()
+    val activeRuleIds by repository.activeRuleIds.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
 
+    var selectedCategory by remember { mutableStateOf(RuleCategory.QUICK_PARSE) }
     var showPasteDialog by remember { mutableStateOf(false) }
+    var editingRule by remember { mutableStateOf<DownloadRule?>(null) }
     var deletingRule by remember { mutableStateOf<DownloadRule?>(null) }
+
+    val filteredRules = remember(rules, selectedCategory) {
+        rules.filter { RuleCategory.normalize(it.category) == selectedCategory }
+            .sortedByDescending { it.priority }
+    }
+    val activeRuleId = activeRuleIds[selectedCategory] ?: DownloadRuleEngine.ACTIVE_AUTO
 
     val filePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
         if (uri != null) scope.launch {
-            repository.importJsonUri(uri)
+            repository.importJsonUri(uri, selectedCategory)
                 .onSuccess { count -> Toast.makeText(context, strings.rulesImportSuccess.format(count), Toast.LENGTH_SHORT).show() }
                 .onFailure { err -> Toast.makeText(context, err.message ?: strings.rulesImportFailed, Toast.LENGTH_LONG).show() }
         }
@@ -74,18 +79,13 @@ internal fun DownloadRulesSettingsPage(
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp + topPadding, bottom = 24.dp + bottomPadding),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        // 全局启用开关
         item(key = "rules_toggle_card") {
             OmniCard {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(strings.rulesEnableTitle, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                        Spacer(Modifier.height(2.dp))
-                        Text(strings.rulesEnableDesc, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
+                    Text(strings.rulesEnableTitle, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
                     Switch(
                         checked = rulesEnabled,
                         onCheckedChange = repository::setRulesEnabled,
@@ -95,12 +95,33 @@ internal fun DownloadRulesSettingsPage(
             }
         }
 
-        // 仅支持粘贴/导入 JSON
-        item(key = "rules_import_card") {
+        item(key = "rules_category_and_import") {
             OmniCard {
-                Text(strings.rulesImportTitle, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-                Spacer(Modifier.height(4.dp))
-                Text(strings.rulesImportHint, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    listOf(
+                        RuleCategory.COLLECTION to strings.rulesCatCollection,
+                        RuleCategory.BATCH to strings.rulesCatBatch,
+                        RuleCategory.QUICK_PARSE to strings.rulesCatQuickParse
+                    ).forEach { (cat, label) ->
+                        val count = rules.count { RuleCategory.normalize(it.category) == cat }
+                        FilterChip(
+                            selected = selectedCategory == cat,
+                            onClick = { selectedCategory = cat },
+                            label = {
+                                Text(
+                                    text = if (count > 0) "$label ($count)" else label,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            },
+                            modifier = Modifier.testTag("rules_cat_$cat")
+                        )
+                    }
+                }
                 Spacer(Modifier.height(10.dp))
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedButton(
@@ -125,25 +146,21 @@ internal fun DownloadRulesSettingsPage(
             }
         }
 
-        // 自动匹配模式选项（有规则时显示）
-        if (rules.isNotEmpty()) {
-            item(key = "rules_auto_mode") {
+        if (filteredRules.isNotEmpty()) {
+            item(key = "rules_auto_mode_$selectedCategory") {
                 val isAuto = activeRuleId == DownloadRuleEngine.ACTIVE_AUTO
                 OmniCard(
                     modifier = Modifier
-                        .clickable { repository.setActiveRuleId(DownloadRuleEngine.ACTIVE_AUTO) }
+                        .clickable { repository.setActiveRuleId(selectedCategory, DownloadRuleEngine.ACTIVE_AUTO) }
                         .testTag("rules_active_auto")
                 ) {
                     Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                         RadioButton(
                             selected = isAuto,
-                            onClick = { repository.setActiveRuleId(DownloadRuleEngine.ACTIVE_AUTO) }
+                            onClick = { repository.setActiveRuleId(selectedCategory, DownloadRuleEngine.ACTIVE_AUTO) }
                         )
                         Spacer(Modifier.width(6.dp))
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(strings.rulesAutoMatchTitle, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Medium)
-                            Text(strings.rulesAutoMatchDesc, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
+                        Text(strings.rulesAutoMatchTitle, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
                         if (rulesEnabled && isAuto) {
                             OmniStatusPill(text = strings.rulesActiveBadge, color = MaterialTheme.colorScheme.primary)
                         }
@@ -152,25 +169,25 @@ internal fun DownloadRulesSettingsPage(
             }
         }
 
-        if (rules.isEmpty()) {
-            item(key = "rules_empty") {
+        if (filteredRules.isEmpty()) {
+            item(key = "rules_empty_$selectedCategory") {
                 OmniCard {
-                    Text(strings.rulesEmptyHint, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(strings.rulesCatEmptyHint, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
         } else {
-            items(rules, key = { it.id }) { rule ->
+            items(filteredRules, key = { it.id }) { rule ->
                 val isSelected = activeRuleId == rule.id
                 val tags = remember(rule) { summarizeRule(rule, strings) }
                 OmniCard(
                     modifier = Modifier
-                        .clickable { repository.setActiveRuleId(rule.id) }
+                        .clickable { repository.setActiveRuleId(selectedCategory, rule.id) }
                         .testTag("rule_card_${rule.id}")
                 ) {
                     Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
                         RadioButton(
                             selected = isSelected,
-                            onClick = { repository.setActiveRuleId(rule.id) }
+                            onClick = { repository.setActiveRuleId(selectedCategory, rule.id) }
                         )
                         Spacer(Modifier.width(4.dp))
                         Column(modifier = Modifier.weight(1f)) {
@@ -194,7 +211,7 @@ internal fun DownloadRulesSettingsPage(
                                         modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
                                     )
                                 }
-                                if (rulesEnabled && isSelected) {
+                                if (rulesEnabled && rule.enabled && isSelected) {
                                     OmniStatusPill(text = strings.rulesActiveBadge, color = MaterialTheme.colorScheme.primary)
                                 }
                             }
@@ -229,9 +246,26 @@ internal fun DownloadRulesSettingsPage(
                                     }
                                 }
                             }
-                        }
-                        IconButton(onClick = { deletingRule = rule }) {
-                            Icon(Icons.Outlined.DeleteOutline, contentDescription = strings.delete, tint = MaterialTheme.colorScheme.error)
+                            Spacer(Modifier.height(6.dp))
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.End
+                            ) {
+                                Switch(
+                                    checked = rule.enabled,
+                                    onCheckedChange = { enabled -> repository.setRuleEnabled(rule.id, enabled) }
+                                )
+                                Spacer(Modifier.width(4.dp))
+                                TextButton(onClick = { editingRule = rule }) {
+                                    Icon(Icons.Outlined.Edit, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text(strings.rulesEditJson)
+                                }
+                                IconButton(onClick = { deletingRule = rule }) {
+                                    Icon(Icons.Outlined.DeleteOutline, contentDescription = strings.delete, tint = MaterialTheme.colorScheme.error)
+                                }
+                            }
                         }
                     }
                 }
@@ -240,6 +274,9 @@ internal fun DownloadRulesSettingsPage(
     }
 
     if (showPasteDialog) {
+        val placeholderTemplate = remember(selectedCategory) {
+            """{"name":"示例规则","category":"$selectedCategory","match":{"platforms":["哔哩哔哩"]},"quality":{"strategy":"max_height","resolution":1080,"container":"mp4"}}"""
+        }
         var input by remember { mutableStateOf("") }
         var errorText by remember { mutableStateOf<String?>(null) }
         AlertDialog(
@@ -247,11 +284,10 @@ internal fun DownloadRulesSettingsPage(
             title = { Text(strings.rulesPasteJson) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(strings.rulesImportHint, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     OutlinedTextField(
                         value = input,
                         onValueChange = { input = it; errorText = null },
-                        placeholder = { Text("{\"name\":\"B站1080p\",\"match\":{\"platforms\":[\"哔哩哔哩\"]},\"quality\":{\"strategy\":\"max_height\",\"resolution\":1080,\"container\":\"mp4\"}}") },
+                        placeholder = { Text(placeholderTemplate) },
                         textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
                         minLines = 6,
                         maxLines = 12,
@@ -267,7 +303,7 @@ internal fun DownloadRulesSettingsPage(
                 Button(
                     shape = MaterialTheme.shapes.medium,
                     onClick = {
-                        repository.importJsonText(input)
+                        repository.importJsonText(input, selectedCategory)
                             .onSuccess { count ->
                                 showPasteDialog = false
                                 Toast.makeText(context, strings.rulesImportSuccess.format(count), Toast.LENGTH_SHORT).show()
@@ -279,6 +315,48 @@ internal fun DownloadRulesSettingsPage(
             },
             dismissButton = {
                 TextButton(onClick = { showPasteDialog = false }) { Text(strings.cancel) }
+            }
+        )
+    }
+
+    editingRule?.let { target ->
+        var input by remember(target.id) { mutableStateOf(DownloadRuleEngine.encodeSingleRule(target)) }
+        var errorText by remember(target.id) { mutableStateOf<String?>(null) }
+        AlertDialog(
+            onDismissRequest = { editingRule = null },
+            title = { Text(strings.rulesEditJsonTitle.format(target.name)) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = input,
+                        onValueChange = { input = it; errorText = null },
+                        textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                        minLines = 8,
+                        maxLines = 16,
+                        isError = errorText != null,
+                        modifier = Modifier.fillMaxWidth().testTag("rules_edit_json_input")
+                    )
+                    errorText?.let {
+                        Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    shape = MaterialTheme.shapes.medium,
+                    onClick = {
+                        repository.updateRuleJson(target.id, input)
+                            .onSuccess {
+                                editingRule = null
+                                Toast.makeText(context, strings.rulesEditSaved, Toast.LENGTH_SHORT).show()
+                            }
+                            .onFailure { err -> errorText = err.message ?: strings.rulesImportFailed }
+                    },
+                    modifier = Modifier.testTag("rules_edit_json_confirm")
+                ) { Text(strings.confirm) }
+            },
+            dismissButton = {
+                TextButton(onClick = { editingRule = null }) { Text(strings.cancel) }
             }
         )
     }

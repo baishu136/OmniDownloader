@@ -11,7 +11,7 @@ import asyncio
 import threading
 from pathlib import Path
 from typing import Optional, List, Dict, Any, Callable
-from urllib.parse import parse_qsl, urlsplit, urlunsplit
+from urllib.parse import parse_qs, parse_qsl, urlsplit, urlunsplit
 import requests
 
 from core.models import VideoMetadata, FormatOption, DownloadTask, DownloadType, TaskStatus
@@ -19,7 +19,29 @@ from core.config import config
 from engine.ffmpeg_helper import FFmpegHelper
 
 PC_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
-BV_PATTERN = re.compile(r"(BV[a-zA-Z0-9]{10})|(av\d+)", re.IGNORECASE)
+BV_PATTERN = re.compile(r"BV[a-zA-Z0-9]{10}|av[0-9]+", re.IGNORECASE)
+
+
+def _selected_part(url, identifier, data):
+    """Use the same archive and part for metadata, size probes and downloads."""
+    query = parse_qs(urlsplit(url).query, keep_blank_values=True)
+    raw = query.get('p', query.get('page', ['1']))[0]
+    pages = data.get('pages') or [data]
+    if not re.fullmatch(r'[0-9]{1,9}', raw) or not 1 <= int(raw) <= len(pages):
+        raise ValueError('[CONTENT_UNAVAILABLE] 指定的分P不存在')
+    number = int(raw)
+    part = pages[number - 1]
+    if not part.get('cid'):
+        raise ValueError('[MEDIA_UNCONFIRMED] 未取得分P编号')
+    if identifier.startswith('BV') and data.get('bvid') and data['bvid'] != identifier:
+        raise ValueError('[MEDIA_ID_MISMATCH] 作品编号已改变')
+    if identifier.startswith('av'):
+        if data.get('aid') and str(data['aid']) != identifier[2:]:
+            raise ValueError('[MEDIA_ID_MISMATCH] 作品编号已改变')
+        identifier = data.get('bvid') or ''
+        if not re.fullmatch(r'BV[A-Za-z0-9]{10}', identifier):
+            raise ValueError('[MEDIA_UNCONFIRMED] 未取得对应的 BV 号')
+    return identifier, number, part
 
 
 def sanitize_filename(name: str) -> str:
@@ -338,8 +360,17 @@ class BilibiliDirectExtractor:
     @classmethod
     def extract_bvid(cls, url: str) -> Optional[str]:
         """从 URL 中识别提取 BV 号或 av 号"""
-        match = BV_PATTERN.search(url)
-        return match.group(0) if match else None
+        parts = urlsplit(url)
+        # Ignore codec strings (av01) and unrelated identifiers in tracking parameters.
+        for segment in parts.path.split('/'):
+            if BV_PATTERN.fullmatch(segment):
+                return ('BV' if segment[:2].lower() == 'bv' else 'av') + segment[2:]
+        query = parse_qs(parts.query)
+        bv = query.get('bvid', [''])[0]
+        if re.fullmatch(r'(?i)BV[a-z0-9]{10}', bv):
+            return 'BV' + bv[2:]
+        aid = query.get('aid', [''])[0]
+        return 'av' + aid if re.fullmatch(r'[0-9]+', aid) else None
 
     @classmethod
     async def extract(cls, raw_url: str) -> VideoMetadata:
@@ -366,6 +397,8 @@ class BilibiliDirectExtractor:
         _validate_api_response(resp_json, '信息')
 
         data = resp_json["data"]
+        bvid, target_p, part = _selected_part(raw_url, bvid, data)
+        cid = part['cid']
         account = cls._verify_account(headers)
         exclusive = data.get('is_upower_exclusive', (data.get('rights') or {}).get('is_upower_exclusive'))
         if exclusive == 1 and not account['verified']: raise RuntimeError('[AUTH_REQUIRED] 充电专属需要验证对应权益账号')
@@ -375,14 +408,6 @@ class BilibiliDirectExtractor:
             pic = "https:" + pic
         duration = data.get("duration", 0)
         owner = data.get("owner", {}).get("name", "B站UP主")
-        pages = data.get("pages", [])
-
-        # 解析用户指定的特定分P或默认第一P
-        cid = pages[0].get("cid", 0) if pages else data.get("cid", 0)
-        p_match = re.search(r"[?&]p=(\d+)", raw_url)
-        target_p = int(p_match.group(1)) if p_match else 1
-        if pages and target_p <= len(pages):
-            cid = pages[target_p - 1].get("cid", cid)
 
         # 2. 获取清晰度列表 (DASH playurl)
         play_api = f"https://api.bilibili.com/x/player/playurl?bvid={bvid}&cid={cid}&qn=120&fnval=4048&fnver=0&fourk=1"
@@ -396,7 +421,7 @@ class BilibiliDirectExtractor:
         accept_desc = play_data.get("accept_description", [])
 
         # Real DASH candidates; dimensions and codec are separate from Bilibili qn.
-        part_duration_sec = float((pages[target_p - 1].get("duration") if pages and target_p <= len(pages) else duration) or duration or 0)
+        part_duration_sec = float(part.get("duration") or 0)
         dash = play_data.get("dash") or {}
         streams = dash.get("video", [])
         audio_streams = dash.get("audio", [])
@@ -419,21 +444,21 @@ class BilibiliDirectExtractor:
                 "audio": audio_urls,
             }
 
-        expected_part = (pages[target_p-1].get('duration', 0) if pages else duration) * 1000
+        expected_part = int(part_duration_sec * 1000)
         returned = play_data.get('timelength', 0)
         if expected_part and returned and returned + 2000 < expected_part: raise RuntimeError('[PREVIEW_ONLY] 平台返回时长短于目标分P')
         multi_list = collection_items(data, bvid, owner, pic, video_formats, account, raw_video_streams=streams, raw_audio_streams=audio_streams)
         final_title = f"{title} (共{len(multi_list)}集)" if multi_list else title
         return VideoMetadata(
             url=canonical_url,
-            mediaId=f"{bvid}:{cid}", expectedDurationMs=int((pages[target_p-1].get("duration", 0) if pages else duration) * 1000),
+            mediaId=f"{bvid}:{cid}", expectedDurationMs=expected_part,
             accessState=access_state(None if exclusive is None else exclusive == 1, account['verified'], bool(streams), False, expected_part, returned),
             accountId=account['id'], accountName=account['name'], accountVerifiedAt=account['checkedAt'],
             exclusiveType='UPOWER' if exclusive == 1 else 'REGULAR' if exclusive == 0 else 'UNKNOWN',
             accessEvidence=[f"accountVerified={account['verified']}", f"exclusive={exclusive}", "playurl.code=0", "dash=true", f"expectedMs={expected_part}", f"returnedMs={returned}"],
             title=final_title,
             author=owner,
-            durationText=format_duration(duration),
+            durationText=format_duration(int(part_duration_sec) or duration),
             thumbnailUrl=pic,
             siteName="哔哩哔哩",
             availableVideoFormats=video_formats,
@@ -459,12 +484,8 @@ class BilibiliDirectExtractor:
             if view.get("code", 0) != 0:
                 return None
             data = view.get("data") or {}
-            pages = data.get("pages") or []
-            p_match = re.search(r"[?&]p=(\d+)", raw_url)
-            target_p = int(p_match.group(1)) if p_match else 1
-            cid = pages[target_p - 1].get("cid", 0) if (pages and 1 <= target_p <= len(pages)) else data.get("cid", 0)
-            if not cid:
-                return None
+            bvid, target_p, part = _selected_part(raw_url, bvid, data)
+            cid = part['cid']
             play_api = f"https://api.bilibili.com/x/player/playurl?bvid={bvid}&cid={cid}&qn=120&fnval=4048&fnver=0&fourk=1"
             play_resp = cls._playinfo(play_api, headers)
             if play_resp.get("code", 0) != 0:
@@ -613,14 +634,17 @@ class BilibiliDirectExtractor:
         }
         view = await asyncio.to_thread(cls._view_info, bvid, headers)
         _validate_api_response(view, '信息')
-        data = view['data']; pages = data.get('pages') or []
+        data = view['data']
         if data.get('is_upower_exclusive', (data.get('rights') or {}).get('is_upower_exclusive')) == 1 and not (await asyncio.to_thread(cls._verify_account, headers))['verified']: raise RuntimeError('[AUTH_REQUIRED] 充电专属需要验证对应权益账号')
-        match = re.search(r'[?&]p=(\d+)', task.url); number = int(match[1]) if match else 1
-        if number < 1 or (pages and number > len(pages)): raise ValueError('[MEDIA_ID_MISMATCH] 分P不存在')
-        part = pages[number - 1] if pages else data
-        cid = part.get('cid')
+        original_id = bvid
+        bvid, _, part = _selected_part(task.url, bvid, data)
+        cid = part['cid']
         actual_id = f'{bvid}:{cid}'
-        if task.media_id and task.media_id != actual_id: raise ValueError('[MEDIA_ID_MISMATCH] 分P身份已改变')
+        valid_ids = {actual_id, f'{original_id}:{cid}'}
+        if data.get('aid'):
+            valid_ids.add(f"av{data['aid']}:{cid}")
+        if task.media_id and task.media_id not in valid_ids:
+            raise ValueError('[MEDIA_ID_MISMATCH] 分P身份已改变')
         api = f'https://api.bilibili.com/x/player/playurl?bvid={bvid}&cid={cid}&qn=120&fnval=4048&fnver=0&fourk=1'
         response = await asyncio.to_thread(lambda: cls._expand(cls._playinfo(api, headers), api, headers))
         dash = (response.get('data') or {}).get('dash') or {}

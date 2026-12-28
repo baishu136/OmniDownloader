@@ -417,6 +417,49 @@ class TaskManager:
         clean_t = re.sub(r'https?://\S+', '', title).strip('-_ \t\r\n')
         final_title = clean_t if clean_t else title
 
+        # 统一应用独立「命名规则」（一次性固化文件名并安全消费递增计数器，重下/改规则不影响已有任务）
+        resolved_filename = filename_override or ""
+        resolved_output_dir = output_dir_override or ""
+        if not resolved_filename:
+            try:
+                from core.naming import naming_engine
+                from engine.url_sniffer import UrlSniffer
+
+                site_name = image_platform or UrlSniffer.identify_site(url)
+                codec_hint = ""
+                if quality_selection is not None:
+                    c = str(getattr(quality_selection, "codec_preference", "") or "")
+                    codec_hint = "" if c.lower() in ("", "auto") else c.upper()
+                ext_hint = (
+                    audio_format.value if download_type == DownloadType.AUDIO_ONLY
+                    else ("gif" if download_type == DownloadType.GIF
+                          else ("jpg" if download_type == DownloadType.COVER
+                                else ("zip" if download_type == DownloadType.IMAGE_ZIP
+                                      else (getattr(quality_selection, "container", "mp4") if quality_selection else "mp4"))))
+                )
+                named = naming_engine.resolve(
+                    title=final_title,
+                    author=author,
+                    url=url,
+                    platform=site_name,
+                    media_id=media_id,
+                    download_type=download_type.value if hasattr(download_type, "value") else str(download_type),
+                    collection_title=collection_title or "",
+                    episode_index=episode_index,
+                    episode_total=episode_total,
+                    resolution_label=selected_resolution,
+                    codec=codec_hint,
+                    ext=ext_hint,
+                    is_collection=bool(collection_id or collection_title or episode_total > 1),
+                    system_fallback=final_title or f"OmniMedia_{task_id}",
+                    consume_counter=True,
+                )
+                resolved_filename = named.get("filename") or ""
+                if not resolved_output_dir and named.get("outputDirOverride"):
+                    resolved_output_dir = named["outputDirOverride"]
+            except Exception as naming_exc:
+                print(f"[TaskManager] 应用命名规则失败，已回退系统默认名: {naming_exc}")
+
         task = DownloadTask(
             id=task_id,
             url=url,
@@ -435,8 +478,8 @@ class TaskManager:
             episodeIndex=episode_index,
             episodeTotal=episode_total,
             clientSource=client_source,
-            outputDirOverride=output_dir_override or "",
-            filenameOverride=filename_override or "",
+            outputDirOverride=resolved_output_dir,
+            filenameOverride=resolved_filename,
             duplicatePolicy=duplicate_policy or "rename",
             ruleSnapshot=rule_snapshot,
             schemaVersion=schema_version,

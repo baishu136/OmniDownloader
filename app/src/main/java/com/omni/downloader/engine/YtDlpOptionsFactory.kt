@@ -32,6 +32,29 @@ object YtDlpOptionsFactory {
     )
 
     private val PSEUDO_FORMAT_IDS = setOf("best", "1080", "720", "480", "360", "gif")
+    private val STRICT_RISK_PLATFORMS = setOf(
+        LinkNormalizer.PLATFORM_INSTAGRAM,
+        LinkNormalizer.PLATFORM_FACEBOOK,
+        LinkNormalizer.PLATFORM_TIKTOK,
+        LinkNormalizer.PLATFORM_REDDIT,
+        LinkNormalizer.PLATFORM_PINTEREST
+    )
+    private val AUTH_CONSERVATIVE_METADATA_PLATFORMS = STRICT_RISK_PLATFORMS + setOf(
+        LinkNormalizer.PLATFORM_YOUTUBE,
+        LinkNormalizer.PLATFORM_XHS,
+        LinkNormalizer.PLATFORM_DOUYIN,
+        LinkNormalizer.PLATFORM_KUAISHOU,
+        LinkNormalizer.PLATFORM_WEIBO,
+        LinkNormalizer.PLATFORM_TWITCH,
+        LinkNormalizer.PLATFORM_XIGUA,
+        LinkNormalizer.PLATFORM_YOUKU,
+        LinkNormalizer.PLATFORM_IQIYI,
+        LinkNormalizer.PLATFORM_ACFUN
+    )
+    private const val DESKTOP_CHROME_UA =
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/136.0.0.0 Safari/537.36"
+    private const val MOBILE_SAFARI_UA =
+        "Mozilla/5.0 (iPhone; CPU iPhone OS 18_3 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.3 Mobile/15E148 Safari/604.1"
 
     /**
      * @param allowPlaylist 合集/播放列表 URL 必须允许展开 entries；
@@ -59,6 +82,13 @@ object YtDlpOptionsFactory {
             addOption("--socket-timeout", "12")
             addOption("--retries", "0")
             addOption("--extractor-retries", "0")
+        } else if (site in AUTH_CONSERVATIVE_METADATA_PLATFORMS) {
+            // 严格限制高风控/登录态平台的元数据重试次数，避免 401/403/429 时连续轰炸触发封控
+            addOption("--retries", "1")
+            addOption("--extractor-retries", "1")
+        } else {
+            addOption("--retries", "2")
+            addOption("--extractor-retries", "1")
         }
     }
 
@@ -83,20 +113,31 @@ object YtDlpOptionsFactory {
         addCookieFile(cookieFile)
         addOutputOptions()
 
-        // 安全通道只降低并发/分片压力，不改变选流与导出类型
-        addOption("--concurrent-fragments", if (safeTransport || site == LinkNormalizer.PLATFORM_X) "1" else TransferPolicy.FRAGMENTS.toString())
+        // 安全通道与高风控社交平台收紧分片并发与重试次数，防止触发限流或账号风控
+        val fragments = when {
+            safeTransport || site == LinkNormalizer.PLATFORM_X -> 1
+            site in STRICT_RISK_PLATFORMS -> 2
+            else -> TransferPolicy.FRAGMENTS
+        }
+        addOption("--concurrent-fragments", fragments.toString())
         addOption("--abort-on-unavailable-fragments")
         if (site == LinkNormalizer.PLATFORM_X) {
             addOption("--external-downloader", "native")
             addOption("--retries", "1")
             addOption("--fragment-retries", "1")
             addOption("--extractor-retries", "0")
+        } else if (site in STRICT_RISK_PLATFORMS) {
+            addOption("--retries", "2")
+            addOption("--fragment-retries", "2")
+            addOption("--extractor-retries", "0")
         } else if (!safeTransport) {
-            addOption("--retries", "10")
-            addOption("--fragment-retries", "10")
-        } else {
             addOption("--retries", "3")
             addOption("--fragment-retries", "3")
+            addOption("--extractor-retries", "1")
+        } else {
+            addOption("--retries", "2")
+            addOption("--fragment-retries", "2")
+            addOption("--extractor-retries", "0")
         }
 
         addSiteHeaders(this, site)
@@ -166,27 +207,21 @@ object YtDlpOptionsFactory {
                 // Safari UA makes Instagram's API return an empty-media login error.
             }
             LinkNormalizer.PLATFORM_FACEBOOK -> {
-                request.addOption(
-                    "--add-header",
-                    "User-Agent:Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
-                )
+                request.addOption("--add-header", "User-Agent:$DESKTOP_CHROME_UA")
             }
             LinkNormalizer.PLATFORM_PINTEREST -> {
-                request.addOption(
-                    "--add-header",
-                    "User-Agent:Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
-                )
+                request.addOption("--add-header", "User-Agent:$DESKTOP_CHROME_UA")
             }
             LinkNormalizer.PLATFORM_DOUYIN -> {
-                request.addOption("--add-header", "User-Agent:Mozilla/5.0 (iPhone; CPU iPhone OS 16_6 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/16.6 Mobile/15E148 Safari/604.1")
+                request.addOption("--add-header", "User-Agent:$MOBILE_SAFARI_UA")
                 request.addOption("--add-header", "Referer:https://www.douyin.com/")
             }
             LinkNormalizer.PLATFORM_KUAISHOU -> {
-                request.addOption("--add-header", "User-Agent:Mozilla/5.0 (iPhone; CPU iPhone OS 16_6 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/16.6 Mobile/15E148 Safari/604.1")
+                request.addOption("--add-header", "User-Agent:$MOBILE_SAFARI_UA")
                 request.addOption("--add-header", "Referer:https://www.kuaishou.com/")
             }
             LinkNormalizer.PLATFORM_XHS -> {
-                request.addOption("--add-header", "User-Agent:Mozilla/5.0 (iPhone; CPU iPhone OS 16_6 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/16.6 Mobile/15E148 Safari/604.1")
+                request.addOption("--add-header", "User-Agent:$MOBILE_SAFARI_UA")
                 request.addOption("--add-header", "Referer:https://www.xiaohongshu.com/")
             }
             LinkNormalizer.PLATFORM_TIKTOK -> {

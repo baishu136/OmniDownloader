@@ -10,6 +10,16 @@ namespace OmniDownloader.WinUI.Tests;
 public sealed class DomainLogicAndApiTests
 {
     [Fact]
+    public void ExtractLinks_PreservesNestedTargetAndSeparatesAdjacentShares()
+    {
+        const string first = "https://example.org/go?url=https://cdn.example/a(b)?token=a%3Db+c";
+        const string second = "https://b23.tv/demo";
+        var text = "复制「" + first.Replace("https://", @"https\://") + second + "」，打开 av123 AV123";
+        Assert.Equal(new[] { first, second, "av123" }, OmniDomainLogic.ExtractLinks(text, false));
+        Assert.Equal(new[] { "https://a.example/a(b)" }, OmniDomainLogic.ExtractLinks("(https://a.example/a(b))", false));
+    }
+
+    [Fact]
     public void ExtractLinks_SmartMode_ExtractsAndDeduplicatesUrlsAndBv()
     {
         const string text = """

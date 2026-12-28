@@ -520,7 +520,7 @@ internal static class LivingMotionBenchmarkProbe
             _window.Vm.SettingsVm.SelectedBackdropStyle = tier == MotionQualityLevel.Off ? "acrylic" : "solid";
             _window.Vm.NavigateTo("tasks");
             await Task.Delay(120);
-            _window.Vm.NavigateTo("rules");
+            _window.Vm.NavigateTo("settings", "rules");
             await Task.Delay(120);
             if (tier == MotionQualityLevel.Off)
             {
@@ -569,10 +569,10 @@ internal static class LivingMotionBenchmarkProbe
         {
             _window.Vm.SettingsVm.SelectedTheme = theme;
             _window.Vm.SettingsVm.SelectedBackdropStyle = backdrop;
-            _window.Vm.NavigateTo("rules");
+            _window.Vm.NavigateTo("settings", "rules");
             await Task.Delay(540);
 
-            var rulesPage = _window.ActiveWorkspacePage as RulesPage;
+            var rulesPage = _window.ActiveWorkspacePage as SettingsPage;
             var ts = rulesPage is not null ? FindDescendant<ToggleSwitch>(rulesPage) : null;
             var cb = rulesPage is not null ? FindDescendant<CheckBox>(rulesPage) : null;
             Checks[$"s6-rules-controls-ready-{theme}"] = ts is not null && cb is not null;
@@ -718,9 +718,9 @@ internal static class LivingMotionBenchmarkProbe
             }
 
             // 验证规则页保存/排序/筛选/播放暂停连贯形变图标
-            _window.Vm.NavigateTo("rules");
+            _window.Vm.NavigateTo("settings", "rules");
             await Task.Delay(540);
-            var rulesPage = _window.ActiveWorkspacePage as RulesPage;
+            var rulesPage = _window.ActiveWorkspacePage as SettingsPage;
             var saveIcon = rulesPage is not null ? FindDescendant<SemanticSaveIcon>(rulesPage) : null;
             var addIcon = rulesPage is not null ? FindDescendant<SemanticPlusAddIcon>(rulesPage) : null;
             var jsonIcon = rulesPage is not null ? FindDescendant<SemanticCodeJsonIcon>(rulesPage) : null;

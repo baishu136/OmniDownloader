@@ -115,38 +115,50 @@ def test_resolve_safe_subpath_sandbox_boundary(isolated_rule_state):
 
 
 def test_quality_fallback_and_collection_filtering_and_dedup(isolated_rule_state):
-    rule = DownloadRule.model_validate({
-        "name": "合集精选 1080p 规则",
-        "priority": 10,
-        "triggers": ["collection", "batch", "clipboard", "manual"],
-        "match": {
-            "platforms": ["哔哩哔哩"],
-            "mediaTypes": ["video"],
-            "titleKeywords": ["教程"],
-        },
-        "collection": {
-            "mode": "episodes",
-            "episodes": "1, 3-4",
-            "excludeKeywords": ["花絮"],
-            "skipDownloaded": True,
-        },
-        "download": {"mode": "VIDEO_WITH_AUDIO"},
-        "quality": {
-            "strategy": "target_resolution",
-            "resolution": 2160,
-            "codec": "av01",
-            "minFps": 60,
-            "fallback": "closest_lower",
-        },
-        "files": {
-            "categoryDir": "{platform}/{author}",
-            "collectionSubfolder": True,
-            "filenameTemplate": "{episodeIndex}_{title}",
-            "duplicatePolicy": "skip",
-        },
-        "execution": {"action": "auto_download", "maxTasks": 50},
-    })
-    rule_store.upsert_rule(rule)
+    def make_rule_payload(name: str, category: str, skip_downloaded: bool = True):
+        return {
+            "name": name,
+            "category": category,
+            "priority": 10,
+            "match": {
+                "platforms": ["哔哩哔哩"],
+                "mediaTypes": ["video"],
+                "titleKeywords": ["教程"],
+            },
+            "collection": {
+                "mode": "episodes",
+                "episodes": "1, 3-4",
+                "excludeKeywords": ["花絮"],
+                "skipDownloaded": skip_downloaded,
+            },
+            "download": {"mode": "VIDEO_WITH_AUDIO"},
+            "quality": {
+                "strategy": "target_resolution",
+                "resolution": 2160,
+                "codec": "av01",
+                "minFps": 60,
+                "fallback": "closest_lower",
+            },
+            "files": {
+                "categoryDir": "{platform}/{author}",
+                "collectionSubfolder": True,
+                "filenameTemplate": "{episodeIndex}_{title}",
+                "duplicatePolicy": "skip",
+            },
+            "execution": {"action": "auto_download", "maxTasks": 50},
+        }
+
+    col_rule = DownloadRule.model_validate(make_rule_payload("合集精选 1080p 规则", "collection"))
+    rule_store.upsert_rule(col_rule)
+    rule_store.upsert_rule(DownloadRule.model_validate(make_rule_payload("快速解析 1080p 规则", "quick_parse")))
+    batch_rule = DownloadRule.model_validate(make_rule_payload("批量 1080p 规则", "batch"))
+    rule_store.upsert_rule(batch_rule)
+
+    # 分类严格隔离：仅保留 collection 规则时不应匹配 batch 触发器
+    legacy_batch, _ = parse_and_validate_rule_json(json.dumps({"name": "旧批量", "triggers": ["batch"]}))
+    assert legacy_batch[0].category.value == "batch"
+    defaulted_col, _ = parse_and_validate_rule_json(json.dumps({"name": "默认归入合集"}), default_category="collection")
+    assert defaulted_col[0].category.value == "collection"
 
     sample_formats = [
         FormatOption(formatId="1080_avc", resolutionLabel="1080p", width=1920, height=1080, fps=30, vcodec="avc1.640032", ext="mp4"),
@@ -182,7 +194,8 @@ def test_quality_fallback_and_collection_filtering_and_dedup(isolated_rule_state
     assert len(plan["plannedTasks"]) == 2
     assert [t["episodeIndex"] for t in plan["plannedTasks"]] == [1, 4]
     assert any("帧率" in w or "编码" in w or "分辨率" in w for w in plan["warnings"])
-    assert "01_P1 入门" in plan["plannedTasks"][0]["filenameOverride"]
+    assert plan["plannedTasks"][0]["filenameOverride"] == ""
+    assert "P1 入门" in plan["plannedTasks"][0]["plannedPath"]
     assert "哔哩哔哩" in plan["plannedTasks"][0]["outputDirOverride"]
 
     # 2. 跨入口去重：登记 P1 已下载文件后，再从 clipboard 入口进来 P1 自动被跳过，仅剩 P4
@@ -215,9 +228,11 @@ def test_quality_fallback_and_collection_filtering_and_dedup(isolated_rule_state
     assert any(s["index"] == 1 and "已下载" in s["reason"] for s in plan2["skippedItems"])
 
     # 即便规则未启用合集级 skipDownloaded，全局去重校验仍会将其记录在 dedupSkipped 中防重
-    rule_no_skip = rule.model_copy(deep=True)
-    rule_no_skip.collection.skip_downloaded = False
-    rule_store.upsert_rule(rule_no_skip)
+    qp_no_skip = DownloadRule.model_validate(make_rule_payload("快速解析 1080p 规则", "quick_parse", skip_downloaded=False))
+    for r in rule_store.list_rules():
+        if r.category.value == "quick_parse":
+            qp_no_skip.id = r.id
+    rule_store.upsert_rule(qp_no_skip)
     plan2_dedup = asyncio.run(rule_engine.evaluate_url(
         meta.url,
         trigger=RuleTrigger.CLIPBOARD,
@@ -236,6 +251,16 @@ def test_quality_fallback_and_collection_filtering_and_dedup(isolated_rule_state
         dry_run=True,
     ))
     assert [t["episodeIndex"] for t in plan3["plannedTasks"]] == [1, 4]
+
+    # 4. 分类隔离断言：删除 batch 规则后，BATCH 入口不再匹配 collection 或 quick_parse 规则
+    rule_store.delete_rule(batch_rule.id)
+    plan_isolated = asyncio.run(rule_engine.evaluate_url(
+        meta.url,
+        trigger=RuleTrigger.BATCH,
+        analyze_media_fn=mock_analyze,
+        dry_run=True,
+    ))
+    assert plan_isolated["matched"] is False
 
 
 def test_enqueue_batch_row_mixed_rules_and_disabled_fallback(isolated_rule_state, monkeypatch):

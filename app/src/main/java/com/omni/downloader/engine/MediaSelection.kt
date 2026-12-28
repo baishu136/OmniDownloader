@@ -86,10 +86,10 @@ internal object MediaSelection {
         }.toMap()
         when {
             host == "bilibili.com" || host.endsWith(".bilibili.com") -> {
-                val id = Regex("/video/([^/]+)").find(path)?.groupValues?.get(1) ?: return null
-                "bilibili:$id:p${query["p"]?.toIntOrNull()?.coerceAtLeast(1) ?: 1}"
+                LinkNormalizer.contentId(value, LinkNormalizer.PLATFORM_BILIBILI)?.let { "bilibili:$it" }
             }
-            host == "youtu.be" || host == "youtube.com" || host.endsWith(".youtube.com") -> {
+            host == "youtu.be" || host == "youtube.com" || host.endsWith(".youtube.com") ||
+                host == "youtube-nocookie.com" || host.endsWith(".youtube-nocookie.com") -> {
                 val id = if (host == "youtu.be") path.trimStart('/').substringBefore('/')
                     else query["v"] ?: Regex("/(?:shorts|embed|live)/([^/]+)").find(path)?.groupValues?.get(1)
                 id?.takeIf { it.isNotBlank() }?.let { "youtube:$it" }

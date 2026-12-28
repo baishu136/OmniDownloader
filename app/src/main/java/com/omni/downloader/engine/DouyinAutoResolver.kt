@@ -26,6 +26,10 @@ internal object DouyinAutoResolver {
         synchronized(cache) { cache.keys.removeAll { it.startsWith("$id|") } }
     }
 
+    fun clearAll() {
+        synchronized(cache) { cache.clear() }
+    }
+
     suspend fun resolve(context: Context, url: String, proxy: String, forceRefresh: Boolean = false,
         onPhase: (String) -> Unit = {},
         budget: DouyinResolutionBudget = DouyinResolutionBudget(),
@@ -54,11 +58,13 @@ internal object DouyinAutoResolver {
                 }
                 val resolved = if (hasSharePlay) {
                     // 四档（原画 4K / 1080P / 基础 720P / 540P）一次性全并发直探，避免串行等待
-                    DomesticDirectExtractor.probeShareHdFallback(metadata, budgetMillis = minOf(3_800L, millis.coerceAtLeast(2_200L)))
+                    DomesticDirectExtractor.probeShareHdFallback(metadata, budgetMillis = minOf(3_800L, millis))
                 } else {
+                    val start = System.nanoTime()
                     val probed = DomesticDirectExtractor.confirmDouyinMetadata(metadata, verifyHighest = true, budgetMillis = millis, remember = false)
-                    if (DouyinQualityPolicy.needsPage(probed)) {
-                        DomesticDirectExtractor.probeShareHdFallback(probed, budgetMillis = minOf(3_200L, millis.coerceAtLeast(2_000L)))
+                    val remaining = millis - TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start)
+                    if (remaining > 0 && DouyinQualityPolicy.needsPage(probed)) {
+                        DomesticDirectExtractor.probeShareHdFallback(probed, budgetMillis = minOf(3_200L, remaining))
                     } else probed
                 }
                 LocalTranscodeOptions.augmentFormats(resolved)
@@ -67,6 +73,8 @@ internal object DouyinAutoResolver {
             enrich = enrich)
         currentCoroutineContext().ensureActive(); validate()
         result.getOrNull()?.let { confirmed ->
+            SafeLog.i("DouyinResolution", "resolved formats=" + confirmed.availableVideoFormats.size +
+                " evidence=" + confirmed.accessEvidence.lastOrNull().orEmpty())
             DomesticDirectExtractor.rememberMetadata(confirmed, expectedScope = domesticScope)
             synchronized(cache) {
                 if (cache.size >= 32) cache.remove(cache.keys.first())

@@ -12,9 +12,34 @@ public final class BilibiliExtractor{
         guard code==0 else{throw OmniPlatform.error([-101,-400].contains(code) ? "AUTH_REQUIRED":code == -10403 ? "ACCESS_DENIED":"EXTRACTOR_CHANGED",json["message"] as? String ?? "B站接口未返回可用内容")}
         guard let data=json["data"] as? [String:Any] ?? json["result"] as? [String:Any] else{throw OmniPlatform.error("EXTRACTOR_CHANGED","B站数据不完整")};return data
     }
-    public func extractBvid(from url:String)->String?{
-        guard let regex=try? NSRegularExpression(pattern:#"(BV[a-zA-Z0-9]{10}|av\d+)"#,options:.caseInsensitive),let match=regex.firstMatch(in:url,range:NSRange(url.startIndex...,in:url)) else{return nil};return (url as NSString).substring(with:match.range(at:1))
+    public func extractBvid(from url: String) -> String? {
+        guard let parts = URLComponents(string: url) else { return nil }
+        for segment in parts.path.split(separator: "/") {
+            let value = String(segment)
+            if value.range(of: #"(?i)^BV[a-z0-9]{10}$"#, options: .regularExpression) != nil {
+                return "BV" + String(value.dropFirst(2))
+            }
+            if value.range(of: #"(?i)^av[0-9]+$"#, options: .regularExpression) != nil { return value.lowercased() }
+        }
+        if let bv = parts.queryItems?.first(where: { $0.name == "bvid" })?.value,
+           bv.range(of: #"(?i)^BV[a-z0-9]{10}$"#, options: .regularExpression) != nil {
+            return "BV" + String(bv.dropFirst(2))
+        }
+        if let aid = parts.queryItems?.first(where: { $0.name == "aid" })?.value,
+           aid.range(of: #"^[0-9]+$"#, options: .regularExpression) != nil { return "av" + aid }
+        return nil
     }
+
+    static func requestedPage(_ url: String, count: Int) throws -> Int {
+        let query = URLComponents(string: url)?.queryItems ?? []
+        guard let item = query.first(where: { $0.name == "p" }) ?? query.first(where: { $0.name == "page" }) else { return 1 }
+        guard let raw = item.value, raw.range(of: #"^[0-9]{1,9}$"#, options: .regularExpression) != nil,
+              let number = Int(raw), number >= 1, number <= max(1, count) else {
+            throw OmniPlatform.error("CONTENT_UNAVAILABLE", "目标视频没有可定位分集")
+        }
+        return number
+    }
+
     static func coverURL(archive:String,firstFrame:String="")->String{
         // first_frame previews a part; pic is the uploader's official cover.
         let source=archive.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty ? firstFrame:archive
@@ -30,22 +55,36 @@ public final class BilibiliExtractor{
                 let episode=NativeMediaParser.number(entry["id"]);guard episode>0 else{return nil}
                 return Item(url:"https://www.bilibili.com/bangumi/play/ep\(episode)",bvid:entry["bvid"] as? String ?? "",cid:(entry["cid"] as? NSNumber)?.int64Value ?? 0,episode:episode,title:title+" · "+(entry["long_title"] as? String ?? entry["title"] as? String ?? ""),author:"",thumbnail:entry["cover"] as? String ?? season["cover"] as? String ?? "",duration:(entry["duration"] as? NSNumber)?.int64Value ?? 0,exclusive:false)
             }
-            guard let chosen=rows.first(where:{$0.episode.map{String($0)}==id}) ?? (kind=="ss" ? rows.first:nil) else{throw OmniPlatform.error("NO_MEDIA","番剧列表没有目标分集")};return(chosen,rows)
+            let selected = kind == "ss" ? rows.first : rows.first { $0.episode == Int(id) }
+            guard let chosen = selected else { throw OmniPlatform.error("NO_MEDIA", "番剧列表没有目标分集") }
+            return (chosen, rows)
         }
         guard let identifier=extractBvid(from:url) else{throw OmniPlatform.error("NO_MEDIA","需要 B站 BV、av、ep 或 ss 内容链接")}
         let data=try await api(identifier.lowercased().hasPrefix("av") ? "x/web-interface/view?aid="+String(identifier.dropFirst(2)):"x/web-interface/view?bvid="+identifier)
         guard let bvid=data["bvid"] as? String,!bvid.isEmpty else{throw OmniPlatform.error("MEDIA_ID_MISMATCH","B站没有返回目标视频 ID")}
+        if identifier.hasPrefix("BV") {
+            guard bvid == identifier else { throw OmniPlatform.error("MEDIA_ID_MISMATCH", "B站返回了其他视频") }
+        } else if let aid = (data["aid"] as? NSNumber)?.int64Value, aid != Int64(identifier.dropFirst(2)) {
+            throw OmniPlatform.error("MEDIA_ID_MISMATCH", "B站返回了其他视频")
+        }
         let title=data["title"] as? String ?? bvid,author=(data["owner"] as? [String:Any])?["name"] as? String ?? ""
         let thumbnail=(data["pic"] as? String ?? "").replacingOccurrences(of:"http://",with:"https://")
-        let pages=data["pages"] as? [[String:Any]] ?? [],requested=URLComponents(string:url)?.queryItems?.first{$0.name=="p"}?.value.flatMap(Int.init) ?? 1
+        let pages = data["pages"] as? [[String:Any]] ?? []
+        let requested = try Self.requestedPage(url, count: pages.count)
         let exclusive=(data["is_upower_exclusive"] as? Bool)==true || (data["is_upower_play"] as? Bool)==true
         var rows=pages.enumerated().compactMap{index,page->Item? in
             let cid=(page["cid"] as? NSNumber)?.int64Value ?? 0;guard cid>0 else{return nil}
             return Item(url:"https://www.bilibili.com/video/\(bvid)?p=\(index+1)",bvid:bvid,cid:cid,episode:nil,title:pages.count>1 ? title+" · P\(index+1) "+(page["part"] as? String ?? ""):title,author:author,thumbnail:Self.coverURL(archive:thumbnail,firstFrame:page["first_frame"] as? String ?? ""),duration:Int64(NativeMediaParser.number(page["duration"]))*1000,exclusive:exclusive)
         }
-        if rows.isEmpty,let cid=(data["cid"] as? NSNumber)?.int64Value,cid>0{rows=[Item(url:"https://www.bilibili.com/video/"+bvid,bvid:bvid,cid:cid,episode:nil,title:title,author:author,thumbnail:thumbnail,duration:Int64(NativeMediaParser.number(data["duration"]))*1000,exclusive:exclusive)]}
-        let selected=rows.first(where:{$0.mediaId==media}) ?? (rows.indices.contains(requested-1) ? rows[requested-1]:rows.first)
-        guard let chosen=selected else{throw OmniPlatform.error("NO_MEDIA","目标视频没有可定位分集")}
+        if pages.isEmpty,let cid=(data["cid"] as? NSNumber)?.int64Value,cid>0{rows=[Item(url:"https://www.bilibili.com/video/"+bvid,bvid:bvid,cid:cid,episode:nil,title:title,author:author,thumbnail:thumbnail,duration:Int64(NativeMediaParser.number(data["duration"]))*1000,exclusive:exclusive)]}
+        let selected: Item?
+        if let media = media, !media.isEmpty {
+            selected = rows.first { $0.mediaId == media }
+        } else {
+            // Missing CID rows must never shift the requested part onto a different item.
+            selected = pages.isEmpty ? rows.first : rows.first { $0.url.hasSuffix("?p=\(requested)") }
+        }
+        guard let chosen = selected else { throw OmniPlatform.error("MEDIA_ID_MISMATCH", "原分集已不可定位，请重新解析") }
         if pages.count<=1,let season=data["ugc_season"] as? [String:Any],let sections=season["sections"] as? [[String:Any]]{
             let group=sections.flatMap{$0["episodes"] as? [[String:Any]] ?? []}.compactMap{episode->Item? in
                 guard let bv=episode["bvid"] as? String,let cid=(episode["cid"] as? NSNumber)?.int64Value,cid>0 else{return nil}
@@ -96,7 +135,14 @@ public final class BilibiliExtractor{
         guard scope==PlatformSession.shared.generation("哔哩哔哩") else{throw CancellationError()}
         var result=metadata(pair.0,video:streams.0,audio:streams.1)
         result.sourceScope=scope
-        if pair.1.count>1{result.multiMediaList=pair.1.prefix(200).map{metadata($0)}}
+        if pair.1.count > 1, let index = pair.1.firstIndex(where: { $0.mediaId == pair.0.mediaId }) {
+            // Keep the requested part even when it falls outside the first 200 entries.
+            let start = min((index / 200) * 200, max(0, pair.1.count - 200))
+            let current = result
+            result.multiMediaList = pair.1.dropFirst(start).prefix(200).map {
+                $0.mediaId == current.mediaId ? current : metadata($0)
+            }
+        }
         MediaSources.shared.remember(result);return result
     }
     public func extractHeightFromResolution(_ label:String)->Int{
@@ -107,7 +153,8 @@ public final class BilibiliExtractor{
         let scope=PlatformSession.shared.generation("哔哩哔哩"),pair=try await item(task.url,media:task.mediaId),payload=try await play(pair.0),streams=formats(payload)
         if let id=task.mediaId,id != pair.0.mediaId{throw OmniPlatform.error("MEDIA_ID_MISMATCH","原分集已不可定位，请重新解析")}
         guard scope==PlatformSession.shared.generation("哔哩哔哩") else{throw CancellationError()}
-        let requested=task.selectedVideoFormatId ?? "",height=extractHeightFromResolution(task.selectedResolution)
+        let requested = task.selectedVideoFormatId ?? ""
+        let height = task.maximumShortEdge != nil && requested.isEmpty ? 0 : extractHeightFromResolution(task.selectedResolution)
         let eligible=streams.0.filter{MediaQuality.meets($0,task)}
         let exact=eligible.first{$0.formatId==requested} ?? eligible.first{!requested.isEmpty && $0.formatId.split(separator:":").dropLast().joined(separator:":")==requested.split(separator:":").dropLast().joined(separator:":")}
         let chosen=exact ?? eligible.first{height>0 && min($0.width,$0.height)==height} ?? eligible.first{height==0 || min($0.width,$0.height)>=height}

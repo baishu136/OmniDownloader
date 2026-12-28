@@ -24,18 +24,23 @@ LOGIN_URLS = {
     'Pixiv': 'https://www.pixiv.net/', '抖音': 'https://www.douyin.com/',
     '哔哩哔哩': 'https://passport.bilibili.com/login',
     'Instagram': 'https://www.instagram.com/', 'Facebook': 'https://www.facebook.com/',
-    'TikTok': 'https://www.tiktok.com/', '快手': 'https://www.kuaishou.com/',
+    'TikTok': 'https://www.tiktok.com/login?redirect_url=https%3A%2F%2Fwww.tiktok.com%2F', '快手': 'https://www.kuaishou.com/',
     '微博': 'https://weibo.com/', 'Reddit': 'https://www.reddit.com/login/',
-    'Twitch': 'https://www.twitch.tv/login', 'Pinterest': 'https://www.pinterest.com/login/'}
+    'Twitch': 'https://www.twitch.tv/login',
+    '优酷': 'https://www.youku.com/',
+    '爱奇艺': 'https://www.iqiyi.com/', 'AcFun': 'https://www.acfun.cn/login/'}
 AUTH_NAMES = {
     'YouTube': {'SAPISID', '__Secure-1PAPISID', '__Secure-3PAPISID'},
     'X (Twitter)': {'auth_token'}, '小红书': {'web_session'}, 'Pixiv': {'PHPSESSID'},
     '抖音': {'sessionid', 'sessionid_ss'}, '哔哩哔哩': {'SESSDATA'},
     'Instagram': {'sessionid'}, 'Facebook': {'c_user'},
-    'TikTok': {'sessionid', 'sessionid_ss'}, '微博': {'SUB'},
+    'TikTok': {'sessionid', 'sessionid_ss', 'sid_tt'}, '微博': {'SUB'},
     '快手': {'kuaishou.server.web_st', 'kuaishou.server.webday7_st'},
     '小黑盒': {'user_pkey', 'pkey'}, 'Reddit': {'reddit_session'},
-    'Twitch': {'auth-token'}, 'Pinterest': {'_pinterest_sess'}}
+    'Twitch': {'auth-token'},
+    '优酷': {'P_pck_rm', 'yktk', 'P_sck'},
+    '爱奇艺': {'P00001'},
+    'AcFun': {'acPasstoken', 'auth_key'}}
 
 
 def cookie_text(platform, cookies):

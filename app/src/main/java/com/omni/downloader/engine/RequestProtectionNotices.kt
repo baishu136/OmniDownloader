@@ -33,4 +33,10 @@ internal object RequestProtectionNotices {
     suspend fun acknowledge(warning:RequestProtectionWarning)=withContext(Dispatchers.IO) {
         guards[warning.platform]?.acknowledge(warning.id);refresh()
     }
+    /** 平台会话被重新登录、导入、清除或禁用后，同步清除旧的 AUTH_REQUIRED 阻断，防止新会话首次解析即被本地拦截死锁。 */
+    fun clearAuthWarning(platform: String) {
+        val guard = guards[platform] ?: return
+        runCatching { guard.clearAuthWarning() }
+        refresh()
+    }
 }

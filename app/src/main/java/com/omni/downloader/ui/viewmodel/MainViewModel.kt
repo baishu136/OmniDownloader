@@ -15,6 +15,7 @@ import com.omni.downloader.data.model.RelaySite
 import com.omni.downloader.data.model.TaskStatus
 import com.omni.downloader.data.model.VideoMetadata
 import com.omni.downloader.data.repository.DownloadRulesRepository
+import com.omni.downloader.data.repository.NamingRulesRepository
 import com.omni.downloader.data.repository.SessionPlatforms
 import com.omni.downloader.data.repository.SessionRepository
 import com.omni.downloader.data.repository.SettingsRepository
@@ -65,6 +66,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val repository = TaskRepository.getInstance(application)
     private val settingsRepository = SettingsRepository.getInstance(application)
     private val rulesRepository = DownloadRulesRepository.getInstance(application)
+    private val namingRepository = NamingRulesRepository.getInstance(application)
     private val _matchedRuleSaveCover = MutableStateFlow(false)
     val matchedRuleSaveCover: StateFlow<Boolean> = _matchedRuleSaveCover.asStateFlow()
     private var matchedRuleDuplicatePolicy = ""
@@ -273,7 +275,22 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 val router = MediaAnalysisRouter(
                     video = { url: String -> DownloadEngine.fetchVideoMetadata(getApplication(), url, proxy, processId,
                         onPhase = { if (generation == analysisGeneration) _analysisStage.value = it },
-                        resolutionDeadlineNanos = douyinBudget?.deadlineNanos).getOrThrow() },
+                        resolutionDeadlineNanos = douyinBudget?.deadlineNanos,
+                        onPreview = { candidate ->
+                            // Auto-download and rules must evaluate the final list of formats exactly once.
+                            if (!autoDownload && !rulesRepository.rulesEnabled.value && douyinScope != null) {
+                                withContext(Dispatchers.Main.immediate) {
+                                    if (generation == analysisGeneration &&
+                                        douyinScope == com.omni.downloader.engine.DouyinAutoResolver.scope(getApplication(), proxy)) {
+                                        if (!previewShown) {
+                                            showDestination(MediaPage.VIDEO)
+                                            applyVideoMetadata(candidate, target, false, null)
+                                            previewShown = true
+                                        } else updateProgressiveMetadata(candidate)
+                                    }
+                                }
+                            }
+                        }).getOrThrow() },
                     images = images@{ url: String ->
                         val imageUrl = MediaAnalysisRouter.imageInput(target, url)
                         val resolvedBiliUid = com.omni.downloader.engine.BilibiliProfileInput.userId(url)
@@ -395,10 +412,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 if (destination == MediaPage.IMAGES) imageError.value = detail
                 else { _errorDialogDetail.value = detail; _message.value = strings.vmAnalysisFailedDetail }
                 if (com.omni.downloader.engine.MediaErrors.codeOf(error) in setOf(MediaErrorCode.AUTH_REQUIRED, MediaErrorCode.CHALLENGE_REQUIRED)) {
-                    val platform = UrlSniffer.identifySite(resolvedUrl)
-                    loginRevision?.let { revision ->
-                        withContext(Dispatchers.IO) {
-                            SessionRepository.getInstance(getApplication()).markNeedsAuthIfCurrent(platform, revision)
+                    // 本地保护守卫尚未确认旧警告而拦截的请求并未发往远端，不应把刚保存的新会话误标为“需重新验证”
+                    val isLocalGuardBlock = detail.contains("请查看应用内警告") || detail.contains("平台要求等待")
+                    if (!isLocalGuardBlock) {
+                        val platform = UrlSniffer.identifySite(resolvedUrl)
+                        loginRevision?.let { revision ->
+                            withContext(Dispatchers.IO) {
+                                SessionRepository.getInstance(getApplication()).markNeedsAuthIfCurrent(platform, revision)
+                            }
                         }
                     }
                 }
@@ -517,13 +538,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         if (post.route in setOf("x_profile", "bilibili_profile")) posts.forEach { source ->
             com.omni.downloader.engine.ImagePostSnapshots.put(getApplication(), com.omni.downloader.engine.XProfileImages.manifest(source))
         }
-        val jobs = plans.mapIndexed { index, (source, batch) -> DownloadTask(
-            id = UUID.randomUUID().toString(), url = source.url, title = "${source.title.take(70)} (${if (archive) strings.vmImageArchiveTitle else "${index + 1}/${selected.size}"})",
-            author = source.author, thumbnailUrl = source.resources.firstOrNull { it.id == batch.first() }?.url.orEmpty(),
-            downloadType = if (archive) DownloadType.IMAGE_ZIP else DownloadType.IMAGE,
-            imagePlatform = source.platform, selectedImageIds = batch, mediaId = source.contentId, schemaVersion = 4,
-            collectionId = if (plans.size > 1) group else null, collectionTitle = post.title,
-            episodeIndex = index + 1, episodeTotal = plans.size
+        val jobs = plans.mapIndexed { index, (source, batch) -> namingRepository.applyToTask(
+            DownloadTask(
+                id = UUID.randomUUID().toString(), url = source.url, title = "${source.title.take(70)} (${if (archive) strings.vmImageArchiveTitle else "${index + 1}/${selected.size}"})",
+                author = source.author, thumbnailUrl = source.resources.firstOrNull { it.id == batch.first() }?.url.orEmpty(),
+                downloadType = if (archive) DownloadType.IMAGE_ZIP else DownloadType.IMAGE,
+                imagePlatform = source.platform, selectedImageIds = batch, mediaId = source.contentId, schemaVersion = 4,
+                collectionId = if (plans.size > 1) group else null, collectionTitle = post.title,
+                episodeIndex = index + 1, episodeTotal = plans.size
+            ),
+            platform = source.platform
         ) }
         repository.addTasks(jobs)
         startImageTasks(jobs)
@@ -640,7 +664,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun clearBilibiliCookie() {
         settingsRepository.clearBilibiliCookie()
-        com.omni.downloader.data.repository.SessionRepository.getInstance(getApplication()).clear("哔哩哔哩")
+        viewModelScope.launch {
+            com.omni.downloader.data.repository.SessionRepository.getInstance(getApplication())
+                .clearPlatformCompletely("哔哩哔哩")
+        }
     }
 
     private val _inputUrl = MutableStateFlow("")
@@ -817,9 +844,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val siteHost = try { android.net.Uri.parse(site.url).host } catch (_: Exception) { null }
             val inputHost = try { android.net.Uri.parse(extracted).host } catch (_: Exception) { null }
             inputHost != null && siteHost != null && inputHost.equals(siteHost, ignoreCase = true)
-        } || extracted.contains("greenvideo.cc", ignoreCase = true) ||
-             extracted.contains("x2twitter.com", ignoreCase = true) ||
-             extracted.contains("snapany.com", ignoreCase = true)
+        } || UrlSniffer.matchesHost(extracted, "greenvideo.cc", "x2twitter.com", "snapany.com")
 
         if (isRelaySiteHome && !UrlSniffer.isDirectMediaUrl(extracted)) {
             _message.value = strings.vmRelayAddressHint
@@ -842,7 +867,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     it.sourceUrl == selected.sourceUrl && it.formatId == selected.formatId
                 } ?: selected.formatId.takeIf { it.isNotBlank() }?.let { fid ->
                     data.availableVideoFormats.firstOrNull { it.formatId == fid }
-                } ?: selected
+                } ?: data.availableVideoFormats.firstOrNull()
             }
             else -> data.availableVideoFormats.firstOrNull()
         }
@@ -877,11 +902,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         expectedDurationMs = activeMeta.expectedDurationMs
                     )
                 )
+                val ruleCategory = if (data.multiMediaList.size > 1) {
+                    com.omni.downloader.engine.RuleCategory.COLLECTION
+                } else {
+                    com.omni.downloader.engine.RuleCategory.QUICK_PARSE
+                }
                 val matchedRule = DownloadRuleEngine.match(
                     rules = rulesRepository.rules.value,
                     rulesEnabled = rulesRepository.rulesEnabled.value,
-                    activeRuleId = rulesRepository.activeRuleId.value,
-                    context = ruleContext
+                    activeRuleId = rulesRepository.activeRuleIdFor(ruleCategory),
+                    context = ruleContext,
+                    category = ruleCategory
                 )
                 val rulePlan = matchedRule?.let { DownloadRuleEngine.planForVideo(activeMeta, it) }
                 if (rulePlan != null) {
@@ -958,48 +989,58 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             else -> format?.resolutionLabel ?: strings.vmDefaultQuality
         }
 
-        val task = DownloadTask(
-            id = UUID.randomUUID().toString().replace("-", "").take(12),
-            url = currentMeta.url,
-            title = currentMeta.title,
-            author = currentMeta.author,
-            thumbnailUrl = currentMeta.thumbnailUrl,
-            downloadType = type,
-            selectedResolution = resolutionLabel,
-            audioFormat = audioFormat,
-            schemaVersion = 3,
-            qualitySelection = qualityFor(type, format, audioFormat),
-            selectedVideoFormatId = exactFormatId(format),
-            sourceRef = format?.sourceRef.orEmpty(),
-            providerId = currentMeta.providerId,
-            selectedVideoIsMuxed = format?.let { !it.isVideoOnly && !it.isAudioOnly } ?: false,
-            mediaId = currentMeta.mediaId,
-            expectedDurationMs = format?.sourceDurationMs?.takeIf { it > 0 } ?: currentMeta.expectedDurationMs,
-            selectedWidth = format?.width ?: 0,
-            selectedHeight = format?.height ?: 0,
-            requireAudio = com.omni.downloader.engine.GifMediaPolicy.requiresAudio(currentMeta, format),
-            directMediaUrl = com.omni.downloader.engine.GifMediaPolicy.resolveDirectMediaUrl(currentMeta, format),
-            directMediaHeaders = DomesticMediaSource.headers(currentMeta.siteName) + format?.sourceHeaders.orEmpty(),
-            duplicatePolicy = matchedRuleDuplicatePolicy,
-            transcodeWidth = format?.localTranscodeWidth ?: 0,
-            transcodeHeight = format?.localTranscodeHeight ?: 0,
-            transcodeCodec = format?.localTranscodeCodec.orEmpty()
+        val task = namingRepository.applyToTask(
+            DownloadTask(
+                id = UUID.randomUUID().toString().replace("-", "").take(12),
+                url = currentMeta.url,
+                title = currentMeta.title,
+                author = currentMeta.author,
+                thumbnailUrl = currentMeta.thumbnailUrl,
+                downloadType = type,
+                selectedResolution = resolutionLabel,
+                audioFormat = audioFormat,
+                schemaVersion = 3,
+                qualitySelection = qualityFor(type, format, audioFormat),
+                selectedVideoFormatId = exactFormatId(format),
+                sourceRef = format?.sourceRef.orEmpty(),
+                providerId = currentMeta.providerId,
+                selectedVideoIsMuxed = format?.let { !it.isVideoOnly && !it.isAudioOnly } ?: false,
+                mediaId = currentMeta.mediaId,
+                expectedDurationMs = format?.sourceDurationMs?.takeIf { it > 0 } ?: currentMeta.expectedDurationMs,
+                selectedWidth = format?.takeUnless { it.isSynthetic }?.width ?: 0,
+                selectedHeight = format?.takeUnless { it.isSynthetic }?.height ?: 0,
+                requireAudio = com.omni.downloader.engine.GifMediaPolicy.requiresAudio(currentMeta, format),
+                directMediaUrl = com.omni.downloader.engine.GifMediaPolicy.resolveDirectMediaUrl(currentMeta, format),
+                directMediaHeaders = DomesticMediaSource.headers(currentMeta.siteName) + format?.sourceHeaders.orEmpty(),
+                duplicatePolicy = matchedRuleDuplicatePolicy,
+                transcodeWidth = format?.localTranscodeWidth ?: 0,
+                transcodeHeight = format?.localTranscodeHeight ?: 0,
+                transcodeCodec = format?.localTranscodeCodec.orEmpty()
+            ),
+            platform = currentMeta.siteName,
+            codec = format?.localTranscodeCodec.orEmpty(),
+            durationSec = DownloadRuleEngine.parseDurationSeconds(currentMeta.durationText, currentMeta.expectedDurationMs),
+            isCollection = false
         )
 
         repository.addTask(task)
         DownloadService.startDownload(context, task.id)
 
         if (saveCover && currentMeta.thumbnailUrl.isNotBlank()) {
-            val coverTask = DownloadTask(
-                id = UUID.randomUUID().toString().replace("-", "").take(12),
-                url = currentMeta.url,
-                title = strings.vmCoverSuffix.format(currentMeta.title),
-                author = currentMeta.author,
-                thumbnailUrl = currentMeta.thumbnailUrl,
-                downloadType = DownloadType.COVER,
-                selectedResolution = strings.vmCoverOriginal,
-                schemaVersion = 3,
-                audioFormat = AudioFormat.MP3
+            val coverTask = namingRepository.applyToTask(
+                DownloadTask(
+                    id = UUID.randomUUID().toString().replace("-", "").take(12),
+                    url = currentMeta.url,
+                    title = strings.vmCoverSuffix.format(currentMeta.title),
+                    author = currentMeta.author,
+                    thumbnailUrl = currentMeta.thumbnailUrl,
+                    downloadType = DownloadType.COVER,
+                    selectedResolution = strings.vmCoverOriginal,
+                    schemaVersion = 3,
+                    audioFormat = AudioFormat.MP3
+                ),
+                platform = currentMeta.siteName,
+                isCollection = false
             )
             repository.addTask(coverTask)
             DownloadService.startDownload(context, coverTask.id)
@@ -1029,16 +1070,20 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             .ifBlank { strings.vmRelayVideoTitle }
             .take(60)
 
-        val task = DownloadTask(
-            id = UUID.randomUUID().toString().replace("-", "").take(12),
-            url = cleanUrl,
-            title = safeTitle,
-            author = author ?: strings.vmRelayAuthor,
-            thumbnailUrl = thumbnailUrl,
-            downloadType = DownloadType.VIDEO_WITH_AUDIO,
-            selectedResolution = strings.vmRelayDirectLink,
-            schemaVersion = 3,
-            audioFormat = AudioFormat.MP3
+        val task = namingRepository.applyToTask(
+            DownloadTask(
+                id = UUID.randomUUID().toString().replace("-", "").take(12),
+                url = cleanUrl,
+                title = safeTitle,
+                author = author ?: strings.vmRelayAuthor,
+                thumbnailUrl = thumbnailUrl,
+                downloadType = DownloadType.VIDEO_WITH_AUDIO,
+                selectedResolution = strings.vmRelayDirectLink,
+                schemaVersion = 3,
+                audioFormat = AudioFormat.MP3
+            ),
+            isCollection = false,
+            authorOverride = author.orEmpty()
         )
         repository.addTask(task)
         DownloadService.startDownload(context, task.id)
@@ -1101,16 +1146,20 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             return
         }
 
-        val task = DownloadTask(
-            id = UUID.randomUUID().toString().replace("-", "").take(12),
-            url = currentMeta.url,
-            title = currentMeta.title,
-            author = currentMeta.author,
-            thumbnailUrl = currentMeta.thumbnailUrl,
-            downloadType = DownloadType.COVER,
-            selectedResolution = strings.vmCoverOriginal,
-            schemaVersion = 3,
-            audioFormat = AudioFormat.MP3
+        val task = namingRepository.applyToTask(
+            DownloadTask(
+                id = UUID.randomUUID().toString().replace("-", "").take(12),
+                url = currentMeta.url,
+                title = currentMeta.title,
+                author = currentMeta.author,
+                thumbnailUrl = currentMeta.thumbnailUrl,
+                downloadType = DownloadType.COVER,
+                selectedResolution = strings.vmCoverOriginal,
+                schemaVersion = 3,
+                audioFormat = AudioFormat.MP3
+            ),
+            platform = currentMeta.siteName,
+            isCollection = false
         )
 
         repository.addTask(task)
@@ -1179,47 +1228,61 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 DownloadType.GIF -> "GIF"
                 else -> subFormat?.resolutionLabel ?: resolutionLabel
             }
-            val task = DownloadTask(
-                id = UUID.randomUUID().toString().replace("-", "").take(12),
-                url = sub.url,
-                title = sub.title,
-                author = sub.author.ifBlank { meta.author },
-                thumbnailUrl = sub.thumbnailUrl.ifBlank { meta.thumbnailUrl },
-                downloadType = finalType,
-                selectedResolution = subResolutionLabel,
-                audioFormat = audioFormat,
-                schemaVersion = 3,
-                qualitySelection = policy,
-                selectedVideoFormatId = if (sub.siteName == "哔哩哔哩") "" else exactFormatId(subFormat),
-                sourceRef = subFormat?.sourceRef.orEmpty(),
-                providerId = sub.providerId.ifBlank { meta.providerId },
-                mediaId = sub.mediaId, expectedDurationMs = subFormat?.sourceDurationMs?.takeIf { it > 0 } ?: sub.expectedDurationMs,
-                selectedWidth = if (sub.siteName == "哔哩哔哩") 0 else subFormat?.width ?: 0,
-                selectedHeight = if (sub.siteName == "哔哩哔哩") 0 else subFormat?.height ?: 0,
-                requireAudio = com.omni.downloader.engine.GifMediaPolicy.requiresAudio(sub, subFormat),
-                selectedVideoIsMuxed = subFormat?.let { !it.isVideoOnly && !it.isAudioOnly } ?: false,
-                collectionId = collectionId,
-                collectionTitle = if (isCollection) collectionTitle else null,
-                episodeIndex = if (isCollection) index + 1 else 0,
-                episodeTotal = if (isCollection) totalEpisodes else 0,
-                directMediaUrl = com.omni.downloader.engine.GifMediaPolicy.resolveDirectMediaUrl(sub, subFormat),
-                directMediaHeaders = DomesticMediaSource.headers(sub.siteName) + subFormat?.sourceHeaders.orEmpty(),
-                transcodeWidth = subFormat?.localTranscodeWidth ?: 0,
-                transcodeHeight = subFormat?.localTranscodeHeight ?: 0,
-                transcodeCodec = subFormat?.localTranscodeCodec.orEmpty()
+            val task = namingRepository.applyToTask(
+                DownloadTask(
+                    id = UUID.randomUUID().toString().replace("-", "").take(12),
+                    url = sub.url,
+                    title = sub.title,
+                    author = sub.author.ifBlank { meta.author },
+                    thumbnailUrl = sub.thumbnailUrl.ifBlank { meta.thumbnailUrl },
+                    downloadType = finalType,
+                    selectedResolution = subResolutionLabel,
+                    audioFormat = audioFormat,
+                    schemaVersion = 3,
+                    qualitySelection = policy,
+                    selectedVideoFormatId = if (sub.siteName == "哔哩哔哩") "" else exactFormatId(subFormat),
+                    sourceRef = subFormat?.sourceRef.orEmpty(),
+                    providerId = sub.providerId.ifBlank { meta.providerId },
+                    mediaId = sub.mediaId, expectedDurationMs = subFormat?.sourceDurationMs?.takeIf { it > 0 } ?: sub.expectedDurationMs,
+                    selectedWidth = if (sub.siteName == "哔哩哔哩") 0 else subFormat?.width ?: 0,
+                    selectedHeight = if (sub.siteName == "哔哩哔哩") 0 else subFormat?.height ?: 0,
+                    requireAudio = com.omni.downloader.engine.GifMediaPolicy.requiresAudio(sub, subFormat),
+                    selectedVideoIsMuxed = subFormat?.let { !it.isVideoOnly && !it.isAudioOnly } ?: false,
+                    collectionId = collectionId,
+                    collectionTitle = if (isCollection) collectionTitle else null,
+                    episodeIndex = if (isCollection) index + 1 else 0,
+                    episodeTotal = if (isCollection) totalEpisodes else 0,
+                    directMediaUrl = com.omni.downloader.engine.GifMediaPolicy.resolveDirectMediaUrl(sub, subFormat),
+                    directMediaHeaders = DomesticMediaSource.headers(sub.siteName) + subFormat?.sourceHeaders.orEmpty(),
+                    transcodeWidth = subFormat?.localTranscodeWidth ?: 0,
+                    transcodeHeight = subFormat?.localTranscodeHeight ?: 0,
+                    transcodeCodec = subFormat?.localTranscodeCodec.orEmpty()
+                ),
+                platform = sub.siteName.ifBlank { meta.siteName },
+                codec = subFormat?.localTranscodeCodec.orEmpty(),
+                durationSec = DownloadRuleEngine.parseDurationSeconds(sub.durationText, sub.expectedDurationMs),
+                isCollection = isCollection
             )
             tasksToAdd.add(task)
 
             if (saveCover && sub.thumbnailUrl.isNotBlank()) {
-                val coverTask = DownloadTask(
-                    id = UUID.randomUUID().toString().replace("-", "").take(12),
-                    url = sub.url,
-                    title = strings.vmCoverSuffix.format(sub.title),
-                    author = sub.author.ifBlank { meta.author },
-                    thumbnailUrl = sub.thumbnailUrl,
-                    downloadType = DownloadType.COVER,
-                    selectedResolution = strings.vmCoverOriginal,
-                    audioFormat = AudioFormat.MP3
+                val coverTask = namingRepository.applyToTask(
+                    DownloadTask(
+                        id = UUID.randomUUID().toString().replace("-", "").take(12),
+                        url = sub.url,
+                        title = strings.vmCoverSuffix.format(sub.title),
+                        author = sub.author.ifBlank { meta.author },
+                        thumbnailUrl = sub.thumbnailUrl,
+                        downloadType = DownloadType.COVER,
+                        selectedResolution = strings.vmCoverOriginal,
+                        audioFormat = AudioFormat.MP3,
+                        collectionId = collectionId,
+                        collectionTitle = if (isCollection) collectionTitle else null,
+                        episodeIndex = if (isCollection) index + 1 else 0,
+                        episodeTotal = if (isCollection) totalEpisodes else 0
+                    ),
+                    platform = sub.siteName.ifBlank { meta.siteName },
+                    isCollection = isCollection
                 )
                 tasksToAdd.add(coverTask)
             }

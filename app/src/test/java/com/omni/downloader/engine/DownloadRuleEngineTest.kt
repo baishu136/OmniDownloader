@@ -148,4 +148,34 @@ class DownloadRuleEngineTest {
         assertEquals(AudioFormat.FLAC, plan.audioFormat)
         assertEquals("flac", plan.container)
     }
+
+    @Test
+    fun enforcesThreeCategoryIsolationAndSupportsJsonEditing() {
+        val imported = DownloadRuleEngine.parseImportedJson(
+            """{"name":"批量转音频","download":{"mode":"AUDIO_ONLY"}}""",
+            defaultCategory = RuleCategory.BATCH
+        ).getOrThrow()
+        assertEquals(RuleCategory.BATCH, imported[0].category)
+
+        val colRule = DownloadRule(id = "c1", name = "合集", category = RuleCategory.COLLECTION, match = RuleMatchConfig(platforms = listOf("哔哩哔哩")))
+        val batchRule = imported[0]
+        val qpRule = DownloadRule(id = "q1", name = "快解", category = RuleCategory.QUICK_PARSE, match = RuleMatchConfig(platforms = listOf("哔哩哔哩")))
+        val disabledQp = DownloadRule(id = "q0", name = "禁用快解", category = RuleCategory.QUICK_PARSE, enabled = false, priority = 999)
+        val allRules = listOf(colRule, batchRule, qpRule, disabledQp)
+        val ctx = RuleMatchContext(url = "https://www.bilibili.com/video/BV1xx411c7mD", platform = "哔哩哔哩", title = "demo")
+
+        assertEquals("c1", DownloadRuleEngine.match(allRules, true, DownloadRuleEngine.ACTIVE_AUTO, ctx, RuleCategory.COLLECTION)?.id)
+        assertEquals(batchRule.id, DownloadRuleEngine.match(allRules, true, DownloadRuleEngine.ACTIVE_AUTO, ctx, RuleCategory.BATCH)?.id)
+        assertEquals("q1", DownloadRuleEngine.match(allRules, true, DownloadRuleEngine.ACTIVE_AUTO, ctx, RuleCategory.QUICK_PARSE)?.id)
+        assertNull(DownloadRuleEngine.match(allRules, true, "c1", ctx, RuleCategory.BATCH))
+
+        val edited = DownloadRuleEngine.parseEditedRuleJson(
+            """{"name":"改名并切到合集","category":"collection","priority":300,"enabled":true}""",
+            batchRule
+        ).getOrThrow()
+        assertEquals(batchRule.id, edited.id)
+        assertEquals(RuleCategory.COLLECTION, edited.category)
+        assertEquals(300, edited.priority)
+        assertTrue(DownloadRuleEngine.parseEditedRuleJson("""[{"name":"arr"}]""", batchRule).isFailure)
+    }
 }

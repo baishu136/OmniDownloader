@@ -86,8 +86,23 @@ class NetscapeCookiesTest {
     }
 
     @Test
-    fun pinterestIsExcludedFromCookieLoginPlatforms() {
+    fun cookiePageExcludesPinterestAndXiguaAndIncludesNewAuthPlatforms() {
         assertFalse("Pinterest" in SessionPlatforms.all)
-        assertTrue(SessionPlatforms.domainsFor("Pinterest").isEmpty())
+        assertFalse("西瓜视频" in SessionPlatforms.all)
+        val added = mapOf(
+            "Twitch" to ("twitch.tv" to "auth-token"),
+            "优酷" to ("youku.com" to "yktk"),
+            "爱奇艺" to ("iqiyi.com" to "P00001"),
+            "AcFun" to ("acfun.cn" to "acPasstoken")
+        )
+        added.forEach { (platform, expected) ->
+            assertTrue("$platform should be in SessionPlatforms.all", platform in SessionPlatforms.all)
+            val domains = SessionPlatforms.domainsFor(platform)
+            assertTrue(expected.first in domains)
+            val cookie = ".${expected.first}\tTRUE\t/\tTRUE\t0\t${expected.second}\tsynthetic"
+            val parsed = NetscapeCookies.parse("$sample\n$cookie", domains, now)
+            assertEquals(listOf(expected.second), parsed.map { it.name })
+        }
+        assertTrue("iq.com" in SessionPlatforms.domainsFor("爱奇艺"))
     }
 }

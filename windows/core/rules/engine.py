@@ -23,8 +23,10 @@ from core.rules.planner import (
 )
 from core.rules.schema import (
     DownloadRule,
+    RuleCategory,
     RuleExecutionAction,
     RuleTrigger,
+    category_for_trigger,
 )
 from core.rules.store import compute_dedup_key, rule_store
 from engine.url_sniffer import UrlSniffer
@@ -50,7 +52,8 @@ class RuleEngine:
         if rule_id:
             target = next((r for r in rules if r.id == rule_id), None)
             return [target] if target else []
-        return [r for r in rules if r.enabled]
+        target_cat = category_for_trigger(trigger)
+        return [r for r in rules if r.enabled and r.category == target_cat]
 
     @classmethod
     async def evaluate_url(
@@ -395,6 +398,8 @@ class RuleEngine:
                     episode_index=idx if len(groups) > 1 else 0,
                     resolution_label="原图" if dtype == DownloadType.IMAGE.value else "ZIP",
                     ext=ext,
+                    url=data.get("url") or ctx.url,
+                    episode_total=len(groups) if len(groups) > 1 else 0,
                 )
                 snap = build_rule_snapshot(
                     rule,
@@ -571,6 +576,8 @@ class RuleEngine:
                     episode_index=ep_idx if is_multi else 0,
                     resolution_label=res_label,
                     ext=out_ext,
+                    url=ep_url,
+                    episode_total=len(multi) if is_multi else 0,
                 )
                 snap = build_rule_snapshot(
                     rule,
@@ -631,6 +638,8 @@ class RuleEngine:
                             media_id=meta.media_id or meta.url,
                             collection_title=col_title,
                             ext="jpg",
+                            url=cover_url,
+                            episode_total=len(multi) if is_multi else 0,
                         )
                         planned_tasks.append({
                             "url": cover_url,

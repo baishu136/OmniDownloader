@@ -17,6 +17,31 @@ class DouyinResolutionTest {
     private fun TestScope.budget(millis: Long = 15_000) =
         DouyinResolutionBudget((testScheduler.currentTime + millis) * 1_000_000) { testScheduler.currentTime * 1_000_000 }
 
+    @Test fun sharePlayUsesOneProbeAndSkipsDetailAndBrowser() = runTest {
+        val direct = metadata().copy(availableVideoFormats = listOf(
+            FormatOption("direct", "视频", sourceUrl = "https://aweme.snssdk.com/aweme/v1/play/?video_id=v123")))
+        var probes = 0
+        val result = DouyinResolution.resolve(url, budget(), Mutex(),
+            native = { Result.success(direct) },
+            capture = { error("Unexpected page") },
+            enrich = { fail("Unexpected detail"); null },
+            confirm = { _, window ->
+                probes++
+                assertEquals(4500L, window)
+                metadata(1080)
+            })
+        assertEquals(1, probes)
+        assertTrue("DOUYIN_PAGE_NOT_NEEDED" in result.getOrThrow().accessEvidence)
+    }
+
+    @Test fun probeCannotSubstituteAnotherWork() = runTest {
+        val result = runCatching {
+            DouyinResolution.resolve(url, budget(), Mutex(), native = { Result.success(metadata(1080)) },
+                capture = { null }, confirm = { data, _ -> data.copy(mediaId = "other") })
+        }
+        assertEquals(MediaErrorCode.MEDIA_ID_MISMATCH, MediaErrors.codeOf(result.exceptionOrNull()!!))
+    }
+
     @Test fun native720WithMatchingUploadNeedsNoWebPage() = runTest {
         var captures = 0; var probes = 0
         val result = DouyinResolution.resolve(url, budget(), Mutex(), native = { Result.success(metadata(reference = 720)) },
@@ -103,7 +128,7 @@ class DouyinResolutionTest {
     }
 
     @Test fun noMediaAndUnavailableTargetsDoNotLoadAnotherPage() = runTest {
-        for (code in listOf("NO_MEDIA", "CONTENT_UNAVAILABLE", "RATE_LIMITED")) {
+        for (code in listOf("NO_MEDIA", "CONTENT_UNAVAILABLE", "RATE_LIMITED", "AUTH_REQUIRED", "CHALLENGE_REQUIRED", "ACCESS_DENIED")) {
             val result = DouyinResolution.resolve(url, budget(), Mutex(), native = { Result.failure(Exception("[$code] fixture")) },
                 capture = { fail("fatal target must not be retried"); null }, confirm = { data, _ -> data })
             assertEquals(code, MediaErrors.codeOf(result.exceptionOrNull()!!).code)

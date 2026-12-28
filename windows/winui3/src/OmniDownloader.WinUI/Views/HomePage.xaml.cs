@@ -238,6 +238,15 @@ public sealed partial class HomePage : Page, ICachedWorkspacePage
     public bool HasSelectedImages(int count) => count > 0;
     public Visibility NonProfileVisibility(bool isProfile) => isProfile ? Visibility.Collapsed : Visibility.Visible;
 
+    public void FocusUrlInput()
+    {
+        DispatcherQueue?.TryEnqueue(() =>
+        {
+            UrlInputBox?.Focus(FocusState.Programmatic);
+            UrlInputBox?.SelectAll();
+        });
+    }
+
     private void UrlInputBox_PreviewKeyDown(object sender, KeyRoutedEventArgs e)
     {
         if (e.Key != VirtualKey.Enter)
@@ -245,14 +254,11 @@ public sealed partial class HomePage : Page, ICachedWorkspacePage
             return;
         }
 
-        // 仅拦截不带修饰键的回车以触发解析；Shift+Enter 保留原生换行输入。
+        // Enter 与 Ctrl+Enter 均触发解析；Shift+Enter 保留原生换行输入。
         var shiftDown = Microsoft.UI.Input.InputKeyboardSource
             .GetKeyStateForCurrentThread(VirtualKey.Shift)
             .HasFlag(Windows.UI.Core.CoreVirtualKeyStates.Down);
-        var ctrlDown = Microsoft.UI.Input.InputKeyboardSource
-            .GetKeyStateForCurrentThread(VirtualKey.Control)
-            .HasFlag(Windows.UI.Core.CoreVirtualKeyStates.Down);
-        if (shiftDown || ctrlDown)
+        if (shiftDown)
         {
             return;
         }

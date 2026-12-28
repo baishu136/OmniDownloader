@@ -37,19 +37,58 @@ object LinkNormalizer {
     const val PLATFORM_HEYBOX = "小黑盒"
     const val PLATFORM_WEIBO = "微博"
     const val PLATFORM_REDDIT = "Reddit"
+    const val PLATFORM_TWITCH = "Twitch"
+    const val PLATFORM_XIGUA = "西瓜视频"
+    const val PLATFORM_YOUKU = "优酷"
+    const val PLATFORM_IQIYI = "爱奇艺"
+    const val PLATFORM_ACFUN = "AcFun"
     const val PLATFORM_GENERIC = "网络视频"
 
     private const val MAX_REDIRECT_HOPS = 5
 
-    private val URL_REGEX = Regex("""https?://[a-zA-Z0-9_\-.]+(?::[0-9]+)?(?:[/?#][^\s]*)?""", RegexOption.IGNORE_CASE)
+    private val urlPattern = Regex("""https?://[^\s<>"'“”‘’，。；、（）【】！？「」『』]+""", RegexOption.IGNORE_CASE)
+    private val sharePattern = Regex(urlPattern.pattern + """|(?<![A-Za-z0-9])(?:BV[A-Za-z0-9]{10}|av[0-9]+)(?![A-Za-z0-9])""", RegexOption.IGNORE_CASE)
+    private val adjacentScheme = Regex("(?<!=)(?=https?://)", RegexOption.IGNORE_CASE)
     private val escapedScheme = Regex("""(https?)\\://""", RegexOption.IGNORE_CASE)
+    private val BV_REGEX = Regex("""[Bb][Vv][0-9A-Za-z]{10}""")
+    private val AV_REGEX = Regex("""[Aa][Vv][0-9]+""")
 
-    // Some messaging apps escape the colon when copying Markdown share text.
     internal fun unescapeShareScheme(text: String): String =
         if ('\\' in text) escapedScheme.replace(text, "$1://") else text
 
-    private val BV_REGEX = Regex("""[Bb][Vv][0-9A-Za-z]{8,}""")
-    private val AV_REGEX = Regex("""(?i)(?<![A-Za-z0-9])av(\d+)""")
+    internal fun shareLinks(text: String, includeIds: Boolean = false): Sequence<String> {
+        val raw = text.replace("\u200B", "").replace("\uFEFF", "")
+        val clean = adjacentScheme.replace(escapedScheme.replace(raw, "$1://"), "\n")
+        return (if (includeIds) sharePattern else urlPattern).findAll(clean).map { match ->
+            val value = match.value.trimEnd(',', ';', '!', '?', ']', '}')
+            if (!value.endsWith(')')) value else {
+                val excess = value.count { it == ')' } - value.count { it == '(' }
+                value.dropLast(excess.coerceIn(0, value.length - value.trimEnd(')').length))
+            }
+        }
+    }
+
+    private fun biliId(segment: String): String? = when {
+        BV_REGEX.matches(segment) -> "BV" + segment.drop(2)
+        AV_REGEX.matches(segment) -> segment.lowercase()
+        else -> null
+    }
+
+    internal fun biliArchiveId(url: String): String? {
+        val uri = runCatching { URI(url) }.getOrNull() ?: return null
+        uri.path.orEmpty().split('/').firstNotNullOfOrNull(::biliId)?.let { return it }
+        val query = parseQuery(uri.rawQuery)
+        return query["bvid"]?.takeIf(BV_REGEX::matches)?.let(::biliId)
+            ?: query["aid"]?.let { biliId("av$it") }
+    }
+
+    internal fun biliPage(url: String): Int? {
+        val query = parseQuery(URI(url).rawQuery)
+        val value = query["p"] ?: query["page"] ?: return 1
+        return value.takeIf { it.length in 1..9 && it.all { c -> c in '0'..'9' } }
+            ?.toIntOrNull()?.takeIf { it > 0 }
+    }
+
     private val WEIBO_POST_PATH = Regex("""/(?:status|detail|\d+)/([A-Za-z0-9]+)/?""")
     private val WEIBO_VIDEO_PATH = Regex("""/tv/show/(\d+:(?:[\da-fA-F]{32}|\d{16,}))/?""")
     private val WEIBO_VIDEO_ID = Regex("""\d+:(?:[\da-fA-F]{32}|\d{16,})""")
@@ -72,18 +111,10 @@ object LinkNormalizer {
     /** 从分享文本中提取第一个 URL；纯 BV/av 输入按 B 站处理。 */
     fun normalize(input: String): NormalizedLink {
         val original = input.trim()
-        val rawUrl = URL_REGEX.find(unescapeShareScheme(original))?.value?.trimEnd('。', '，', '！', '；', ')', '）', ']')
-            ?: original.substringBefore(' ')
-
-        val bv = BV_REGEX.find(rawUrl)?.value
-        if (bv != null && hostOf(rawUrl) == null) {
-            val url = "https://www.bilibili.com/video/$bv"
-            return NormalizedLink(original, PLATFORM_BILIBILI, url, contentId(url, PLATFORM_BILIBILI), false)
-        }
-        val av = AV_REGEX.find(rawUrl)?.value
-        if (av != null && hostOf(rawUrl) == null) {
-            val url = "https://www.bilibili.com/video/$av"
-            return NormalizedLink(original, PLATFORM_BILIBILI, url, contentId(url, PLATFORM_BILIBILI), false)
+        val rawUrl = shareLinks(original).firstOrNull() ?: original.substringBefore(' ')
+        biliId(rawUrl)?.let { id ->
+            val url = "https://www.bilibili.com/video/$id"
+            return NormalizedLink(original, PLATFORM_BILIBILI, url, "$id:p1", false)
         }
 
         val platform = platformOf(rawUrl)
@@ -111,7 +142,7 @@ object LinkNormalizer {
     fun platformOf(input: String): String {
         val raw = input.trim()
         val host = hostOf(raw)
-            ?: return if (BV_REGEX.containsMatchIn(raw) || AV_REGEX.containsMatchIn(raw)) {
+            ?: return if (biliId(raw) != null) {
                 PLATFORM_BILIBILI
             } else {
                 PLATFORM_GENERIC
@@ -136,6 +167,11 @@ object LinkNormalizer {
             hostMatches(host, "pixiv.net") -> PLATFORM_PIXIV
             hostMatches(host, "weibo.com") || hostMatches(host, "weibo.cn") -> PLATFORM_WEIBO
             hostMatches(host, "reddit.com") || host == "redd.it" || host == "i.redd.it" || host == "v.redd.it" -> PLATFORM_REDDIT
+            hostMatches(host, "twitch.tv") -> PLATFORM_TWITCH
+            hostMatches(host, "ixigua.com") -> PLATFORM_XIGUA
+            hostMatches(host, "youku.com") -> PLATFORM_YOUKU
+            hostMatches(host, "iqiyi.com") || hostMatches(host, "iq.com") -> PLATFORM_IQIYI
+            hostMatches(host, "acfun.cn") -> PLATFORM_ACFUN
             hostMatches(host, "xiaoheihe.cn") || hostMatches(host, "heybox.cn") -> PLATFORM_HEYBOX
             else -> PLATFORM_GENERIC
         }
@@ -173,7 +209,7 @@ object LinkNormalizer {
             PLATFORM_YOUTUBE -> query.containsKey("list")
             PLATFORM_BILIBILI -> path.contains("/list/") ||
                 query.containsKey("sid") || query.containsKey("season_id")
-            PLATFORM_DOUYIN -> query.containsKey("modal_id") || query.containsKey("mix_id") ||
+            PLATFORM_DOUYIN -> !query["mix_id"].isNullOrBlank() || !query["collection_id"].isNullOrBlank() ||
                 path.contains("/collection") || path.contains("/mix")
             PLATFORM_XHS -> path.contains("/collection")
             PLATFORM_KUAISHOU -> path.contains("/collection")
@@ -187,13 +223,9 @@ object LinkNormalizer {
         val query = parseQuery(uri.rawQuery)
         return when (platform) {
             PLATFORM_BILIBILI -> {
-                val id = Regex("/video/([^/]+)").find(path)?.groupValues?.get(1)
-                    ?: BV_REGEX.find(url)?.value
-                    ?: AV_REGEX.find(url)?.value
-                id?.let {
-                    val p = query["p"]?.toIntOrNull()?.coerceAtLeast(1) ?: 1
-                    "$it:p$p"
-                }
+                val id = biliArchiveId(url) ?: return null
+                val page = biliPage(url) ?: return null
+                "$id:p$page"
             }
             PLATFORM_YOUTUBE -> {
                 val id = query["v"]
@@ -210,7 +242,8 @@ object LinkNormalizer {
                 if (media.isBlank()) status else "$status:video$media"
             }
             PLATFORM_DOUYIN -> Regex("/(?:share/)?(?:video|note|slides|share_video|shipin|collection|mix)/(\\d+)").find(path)?.groupValues?.get(1)
-                ?: query["modal_id"] ?: query["mix_id"] ?: query["item_ids"] ?: query["aweme_id"]
+                ?: listOf("modal_id", "aweme_id", "item_ids", "video_id", "mix_id", "collection_id")
+                    .firstNotNullOfOrNull { key -> query[key]?.takeIf { it.isNotEmpty() && it.all { c -> c in '0'..'9' } } }
             PLATFORM_TIKTOK -> Regex("/(?:share/)?(?:video|photo)/(\\d+)").find(path)?.groupValues?.get(1)
             PLATFORM_KUAISHOU -> Regex("/(?:short-video|photo)/([A-Za-z0-9_-]+)").find(path)?.groupValues?.get(1)
             PLATFORM_XHS -> Regex("/(?:explore|discovery/item|item)/([0-9a-zA-Z]+)").find(path)?.groupValues?.get(1)
@@ -242,30 +275,38 @@ object LinkNormalizer {
     ): RedirectResult = withContext(Dispatchers.IO) {
         var current = startUrl
         val restrictToWeibo = isWeiboShortLink(startUrl)
+        val origin = runCatching { URI(startUrl) }.getOrNull() ?: return@withContext RedirectResult.Unavailable(startUrl, null)
         var hops = 0
+        val visited = mutableSetOf<String>()
 
         classifyPage(current)?.let { return@withContext it }
 
         while (hops < maxHops) {
             kotlinx.coroutines.currentCoroutineContext().ensureActive()
-            val builder = Request.Builder()
-                .url(current)
-                .header("User-Agent", userAgent)
-            if (!cookieHeader.isNullOrBlank() && platformOf(current) == platformOf(startUrl)) {
+            if (hostOf(current) == null || !visited.add(current))
+                return@withContext RedirectResult.Unavailable(current, null)
+            val builder = try {
+                Request.Builder().url(current).header("User-Agent", userAgent)
+            } catch (_: IllegalArgumentException) {
+                return@withContext RedirectResult.Unavailable(current, null)
+            }
+            val target = URI(current)
+            if (!cookieHeader.isNullOrBlank() && target.host.equals(origin.host, ignoreCase = true) &&
+                target.scheme.equals(origin.scheme, ignoreCase = true) && target.port == origin.port) {
                 builder.header("Cookie", cookieHeader)
             }
             val result = try {
                 awaitResponse(client.newCall(builder.build())).use { response ->
                     val code = response.code
                     val location = response.header("Location")
-                    if (code in 300..399 && !location.isNullOrBlank()) {
-                        val next = response.request.url.resolve(location)?.toString() ?: location
-                        HopResult.Redirect(next)
+                    if (code in 300..399) {
+                        val next = location?.takeIf { it.isNotBlank() }?.let { response.request.url.resolve(it) }
+                        if (next == null) HopResult.Unavailable(current, code) else HopResult.Redirect(next.toString())
                     } else if (code == 401 || code == 407) {
                         HopResult.Login(current)
-                    } else if (code == 403) {
+                    } else if (code == 403 || code == 412) {
                         HopResult.Challenge(current)
-                    } else if (code == 404 || code == 410 || code == 429 || code >= 500) {
+                    } else if (code >= 400) {
                         HopResult.Unavailable(current, code)
                     } else if (isShortLink(current)) {
                         // 短链域名本身返回 200 且无 Location（常见为反爬空壳/JS 拦截页），不可当成成功内容页
@@ -317,8 +358,7 @@ object LinkNormalizer {
                 )
             }
         }
-        // 超过预算时返回最终地址，由上层决定是否继续；不再无限跟随。
-        RedirectResult.Content(current)
+        RedirectResult.Unavailable(current, null)
     }
 
     private suspend fun awaitResponse(call: okhttp3.Call): okhttp3.Response = kotlinx.coroutines.suspendCancellableCoroutine { continuation ->
@@ -364,9 +404,16 @@ object LinkNormalizer {
         val uri = runCatching { URI(url) }.getOrNull() ?: return null
         val raw = parseQuery(uri.rawQuery)
         val redirect = raw["redirectPath"] ?: raw["redirect_path"] ?: raw["redirect_uri"] ?: return null
-        val decoded = runCatching { URLDecoder.decode(redirect, "UTF-8") }.getOrNull() ?: return null
-        if (!decoded.startsWith("http://") && !decoded.startsWith("https://")) return null
-        return applyQueryPolicy(decoded, platformOf(decoded))
+        val decoded = runCatching { URLDecoder.decode(redirect.replace("+", "%2B"), "UTF-8") }.getOrNull() ?: return null
+        val target = runCatching {
+            if (decoded.startsWith("/") && !decoded.startsWith("//")) uri.resolve(decoded).toString() else decoded
+        }.getOrNull() ?: return null
+        val dest = runCatching { URI(target) }.getOrNull() ?: return null
+        val sourceSite = platformOf(url)
+        if (hostOf(target) == null || dest.rawUserInfo != null || platformOf(target) != sourceSite) return null
+        if (sourceSite == PLATFORM_GENERIC && hostOf(url) != hostOf(target)) return null
+        if (sourceSite == PLATFORM_XHS && contentId(target, sourceSite) == null) return null
+        return applyQueryPolicy(target, sourceSite)
     }
 
     private fun unwrapXhsLogin(url: String): String? {
@@ -401,7 +448,7 @@ object LinkNormalizer {
             platform == PLATFORM_X && (host == "mobile.twitter.com" || host == "twitter.com") ->
                 rebuild(uri, "x.com", path, query)
 
-            platform == PLATFORM_TIKTOK && host != "www.tiktok.com" && host.endsWith(".tiktok.com") ->
+            platform == PLATFORM_TIKTOK && host == "m.tiktok.com" && !isShortLink(url) ->
                 rebuild(uri, "www.tiktok.com", path, query)
 
             platform == PLATFORM_WEIBO -> {
@@ -429,6 +476,7 @@ object LinkNormalizer {
     private fun applyQueryPolicy(url: String, platform: String): String {
         val uri = runCatching { URI(url) }.getOrNull() ?: return url
         val rawQuery = uri.rawQuery ?: return url
+        if (isShortLink(url)) return url
         if (rawQuery.isBlank()) return url
 
         val keepKeys: Set<String>? = when (platform) {
@@ -484,7 +532,9 @@ object LinkNormalizer {
         val map = linkedMapOf<String, String>()
         rawQuery.split('&').forEach { pair ->
             val index = pair.indexOf('=')
-            if (index > 0) {
+            if (index == -1 && pair.isNotEmpty()) {
+                map.putIfAbsent(pair, "")
+            } else if (index > 0) {
                 val key = pair.substring(0, index)
                 val value = pair.substring(index + 1)
                 map.putIfAbsent(key, value)

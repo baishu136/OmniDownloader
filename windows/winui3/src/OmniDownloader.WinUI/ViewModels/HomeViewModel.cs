@@ -370,7 +370,7 @@ public sealed partial class HomeViewModel : ObservableObject
     public ObservableCollection<SelectableImageItem> ImageItems { get; } = new();
     public ObservableCollection<RecentTaskItem> RecentTasks { get; } = new();
     public ObservableCollection<RelaySite> QuickRelaySites { get; } = new();
-    public ObservableCollection<RuleSelectorChoice> QuickRuleChoices => _main.RulesVm.QuickRuleChoices;
+    public ObservableCollection<RuleSelectorChoice> QuickRuleChoices => _main.RulesVm.QuickParseRuleChoices;
 
     private string _selectedRuleMode = "auto";
     private string _selectedRuleId = string.Empty;
@@ -733,13 +733,13 @@ public sealed partial class HomeViewModel : ObservableObject
         }
         if (!_main.RulesVm.RulesSystemEnabled)
         {
-            _main.Notify("下载规则系统当前已关闭，请前往「下载规则」页开启或使用「立即解析」", InfoBarSeverity.Warning);
+            _main.Notify("下载规则系统当前已关闭，请前往「设置 → 下载规则」开启或使用「立即解析」", InfoBarSeverity.Warning);
             return;
         }
 
         var ruleMode = SelectedRuleMode;
         var ruleId = SelectedRuleId;
-        if (!_main.RulesVm.TryValidateAndNormalizeRuleSelection(ref ruleMode, ref ruleId, out var ruleErr))
+        if (!_main.RulesVm.TryValidateAndNormalizeRuleSelection(ref ruleMode, ref ruleId, out var ruleErr, RuleCategories.QuickParse))
         {
             SelectedRuleMode = ruleMode;
             SelectedRuleId = ruleId;
@@ -785,7 +785,7 @@ public sealed partial class HomeViewModel : ObservableObject
             if (item.Status == "confirm_required")
             {
                 await _main.RulesVm.LoadOverviewAsync();
-                _main.Notify("命中规则「%s」，请前往「下载规则」页确认入队", InfoBarSeverity.Informational, item.RuleName);
+                _main.Notify("命中规则「%s」，请前往「设置 → 下载规则」确认入队", InfoBarSeverity.Informational, item.RuleName);
                 return;
             }
 
@@ -836,6 +836,105 @@ public sealed partial class HomeViewModel : ObservableObject
         InputUrl = url;
         _main.NavigateTo("home");
         _ = AnalyzeOrCancelAsync();
+    }
+
+    /// <summary>
+    /// 快捷键 Ctrl+Z+V 快速解析剪贴板：提取链接，若存在已启用的快速解析规则则优先尝试按规则执行，未命中直接解析。
+    /// </summary>
+    public async Task QuickParseClipboardAsync()
+    {
+        var clip = await NativeShellHelper.ReadClipboardTextAsync();
+        var extracted = ShortcutChordTracker.ExtractQuickParseUrl(clip);
+        if (string.IsNullOrWhiteSpace(extracted))
+        {
+            _main.Notify("剪贴板中未发现有效链接", InfoBarSeverity.Warning);
+            return;
+        }
+
+        InputUrl = extracted;
+        InputPastedFromClipboard?.Invoke();
+        _main.NavigateTo("home");
+
+        if (_main.IsBackendConnected &&
+            _main.RulesVm.RulesSystemEnabled &&
+            _main.RulesVm.HasEnabledRuleForCategory(RuleCategories.QuickParse))
+        {
+            IsAnalyzing = true;
+            HasAnalyzeError = false;
+            try
+            {
+                var resp = await _services.ApiClient.ExecuteRulesAsync(
+                    extracted,
+                    trigger: "clipboard",
+                    ruleMode: "auto",
+                    clientSource: "shortcut_quick_parse");
+                if (resp.Matched && resp.Results.Count > 0)
+                {
+                    var item = resp.Results[0];
+                    if (!string.IsNullOrWhiteSpace(item.Error))
+                    {
+                        ShowAnalyzeError(new OmniApiException(400, item.Error, item.ErrorCode));
+                        return;
+                    }
+                    if (item.Status == "queued")
+                    {
+                        _main.Notify("快速解析规则「%s」已加入 %d 个任务", InfoBarSeverity.Success, item.RuleName, item.PlannedCount);
+                        await _main.RefreshTasksAsync();
+                        _main.NavigateTo("tasks");
+                        return;
+                    }
+                    if (item.Status == "confirm_required")
+                    {
+                        await _main.RulesVm.LoadOverviewAsync();
+                        _main.Notify("命中快速解析规则「%s」，请前往「设置 → 下载规则」确认入队", InfoBarSeverity.Informational, item.RuleName);
+                        return;
+                    }
+                    if (item.Status is "dedup_skipped" or "ignored" or "skipped")
+                    {
+                        _main.Notify("快速解析规则「%s」：%s", InfoBarSeverity.Informational, item.RuleName,
+                            item.Status == "ignored" ? _services.Loc.T("已忽略该链接") : _services.Loc.T("已命中去重或筛选策略跳过"));
+                        return;
+                    }
+                    if (item.Status == "parse_only" && item.ParsedData is { } parsedEl)
+                    {
+                        var opts = new System.Text.Json.JsonSerializerOptions { PropertyNameCaseInsensitive = true };
+                        if (item.ParsedKind == "images")
+                        {
+                            var post = System.Text.Json.JsonSerializer.Deserialize<ImagePost>(parsedEl.GetRawText(), opts);
+                            if (post is not null)
+                            {
+                                CurrentVideoMetadata = null;
+                                LoadImagePost(post);
+                            }
+                        }
+                        else
+                        {
+                            var video = System.Text.Json.JsonSerializer.Deserialize<VideoMetadata>(parsedEl.GetRawText(), opts);
+                            if (video is not null)
+                            {
+                                ClearImagePost();
+                                CurrentVideoMetadata = video;
+                                VideoAnalyzedOptionsRequested?.Invoke(this, video);
+                            }
+                        }
+                        _main.Notify("已按快速解析规则「%s」完成解析", InfoBarSeverity.Success, item.RuleName);
+                        return;
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                ShowAnalyzeError(ex);
+                return;
+            }
+            finally
+            {
+                IsAnalyzing = false;
+            }
+        }
+
+        _main.Notify("已读取剪贴板链接，正在快速解析...", InfoBarSeverity.Informational);
+        await RunAnalyzeAsync(extracted);
     }
 
     private void SelectableImageItem_PropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs args)

@@ -5,6 +5,7 @@ from core.rules.output_helper import resolve_task_export_target
 from core.rules.schema import (
     DownloadRule,
     RuleBundle,
+    RuleCategory,
     RuleDuplicatePolicy,
     RuleExecutionAction,
     RuleFallbackStrategy,
@@ -12,6 +13,7 @@ from core.rules.schema import (
     RuleTrigger,
     RULE_SCHEMA_DOCS,
     apply_external_import_safety_guard,
+    category_for_trigger,
     export_rules_bundle,
     parse_and_validate_rule_json,
     resolve_safe_subpath,
@@ -22,6 +24,7 @@ from core.rules.store import RuleStore, compute_dedup_key, rule_store
 __all__ = [
     "DownloadRule",
     "RuleBundle",
+    "RuleCategory",
     "RuleDuplicatePolicy",
     "RuleEngine",
     "RuleExecutionAction",
@@ -31,6 +34,7 @@ __all__ = [
     "RuleTrigger",
     "RULE_SCHEMA_DOCS",
     "apply_external_import_safety_guard",
+    "category_for_trigger",
     "compute_dedup_key",
     "export_rules_bundle",
     "parse_and_validate_rule_json",

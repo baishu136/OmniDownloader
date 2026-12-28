@@ -63,13 +63,16 @@ class CustomCookieRepository private constructor(context: Context) {
     private val _profiles = MutableStateFlow<List<CustomCookieProfile>>(emptyList())
     val profiles: StateFlow<List<CustomCookieProfile>> = _profiles.asStateFlow()
 
-    private val httpClient = OkHttpClient.Builder()
-        .proxySelector(NetworkProxy)
-        .followRedirects(true)
-        .connectTimeout(10, TimeUnit.SECONDS)
-        .readTimeout(12, TimeUnit.SECONDS)
-        .callTimeout(15, TimeUnit.SECONDS)
-        .build()
+    private val httpClient = com.omni.downloader.engine.XNetwork.configure(
+        com.omni.downloader.engine.PixivNetwork.configure(
+            OkHttpClient.Builder()
+                .proxySelector(NetworkProxy)
+                .followRedirects(true)
+                .connectTimeout(10, TimeUnit.SECONDS)
+                .readTimeout(12, TimeUnit.SECONDS)
+                .callTimeout(15, TimeUnit.SECONDS)
+        )
+    ).build()
 
     init {
         reload()
@@ -163,6 +166,65 @@ class CustomCookieRepository private constructor(context: Context) {
         }
     }
 
+    /**
+     * 清理所有自定义档案中属于目标平台的 Cookie：
+     * - 仅属于该平台的档案直接删除；
+     * - 混合多平台的档案仅剔除目标平台域名行，保留其余平台。
+     * 返回受影响的档案数量。
+     */
+    fun clearPlatformCookies(platform: String): Int = synchronized(lock) {
+        val targetDomains = SessionPlatforms.domainsFor(platform)
+        if (targetDomains.isEmpty()) return@synchronized 0
+        fun matchesTarget(domain: String): Boolean {
+            val d = domain.trim().trimStart('.').lowercase(Locale.ROOT)
+            return targetDomains.any { t -> d == t || d.endsWith(".$t") }
+        }
+        val current = readIndex()
+        val updated = mutableListOf<CustomCookieProfile>()
+        val edit = prefs.edit()
+        var affected = 0
+        val nowSec = System.currentTimeMillis() / 1000L
+        for (profile in current) {
+            val overlaps = platform in profile.detectedPlatforms || profile.domains.any(::matchesTarget)
+            if (!overlaps) {
+                updated += profile
+                continue
+            }
+            val remainingRows = readRows(profile.id).filterNot { matchesTarget(it.domain) }
+            affected++
+            if (remainingRows.isEmpty()) {
+                edit.remove(dataKey(profile.id))
+            } else {
+                val domains = remainingRows.map { registrableDomain(it.domain) }.distinct().sorted()
+                val valid = remainingRows.count { it.expiresAt == 0L || it.expiresAt > nowSec }
+                val expired = remainingRows.size - valid
+                val earliest = remainingRows.mapNotNull { it.expiresAt.takeIf { exp -> exp > 0L } }.minOrNull() ?: 0L
+                val validity = when {
+                    valid == 0 -> "EXPIRED"
+                    earliest > 0L && earliest - nowSec < 7L * 24 * 3600 -> "EXPIRING_SOON"
+                    else -> "VALID"
+                }
+                edit.putString(dataKey(profile.id), SessionCrypto.encrypt(NetscapeCookies.serialize(remainingRows)))
+                updated += profile.copy(
+                    domains = domains,
+                    detectedPlatforms = detectPlatforms(domains),
+                    cookieCount = remainingRows.size,
+                    validCookieCount = valid,
+                    expiredCookieCount = expired,
+                    earliestExpiry = earliest,
+                    validityStatus = validity,
+                    updatedAt = System.currentTimeMillis()
+                )
+            }
+        }
+        if (affected > 0) {
+            writeIndex(updated, edit)
+            edit.commit()
+            _profiles.value = updated
+        }
+        affected
+    }
+
     suspend fun verifyOnline(id: String): Result<CustomCookieProfile> = withContext(Dispatchers.IO) {
         runCatching {
             val (profile, rows) = synchronized(lock) {
@@ -215,7 +277,8 @@ class CustomCookieRepository private constructor(context: Context) {
         val host = uri.host?.lowercase(Locale.ROOT) ?: return null
         val path = uri.path.orEmpty().ifBlank { "/" }
         val rows = matchingRowsForUrl(url).filter { row ->
-            (host == row.domain || (row.includeSubdomains && host.endsWith(".${row.domain}"))) &&
+            !SessionCookieHygiene.isTransientWafCookie(row.name) &&
+                (host == row.domain || (row.includeSubdomains && host.endsWith(".${row.domain}"))) &&
                 (!row.secure || uri.scheme.equals("https", true)) &&
                 path.startsWith(row.path)
         }
@@ -236,9 +299,11 @@ class CustomCookieRepository private constructor(context: Context) {
             if (allowed.isNotEmpty()) NetscapeCookies.parse(text, allowed) else parseAnyDomainNetscape(text).first
         } else emptyList()
         val merged = linkedMapOf<String, NetscapeCookies.CookieRow>()
-        // 先放自定义档案，再用内置会话覆盖同键，保证内置会话始终优先。
-        customRows.forEach { merged["${it.domain}|${it.path}|${it.name}"] = it }
-        builtinRows.forEach { merged["${it.domain}|${it.path}|${it.name}"] = it }
+        // 先放自定义档案，再用内置会话覆盖同键，保证内置会话始终优先；同时过滤短效 TLS 绑定 WAF 令牌。
+        customRows.filterNot { SessionCookieHygiene.isTransientWafCookie(it.name) }
+            .forEach { merged["${it.domain}|${it.path}|${it.name}"] = it }
+        builtinRows.filterNot { SessionCookieHygiene.isTransientWafCookie(it.name) }
+            .forEach { merged["${it.domain}|${it.path}|${it.name}"] = it }
         if (merged.isEmpty()) return builtinFile
         val dir = File(appContext.cacheDir, "session").apply { mkdirs() }
         val file = File.createTempFile("cookies_custom_${platform.hashCode()}_", ".txt", dir)
@@ -261,13 +326,14 @@ class CustomCookieRepository private constructor(context: Context) {
         val uri = runCatching { URI(target) }.getOrNull() ?: return "ERROR" to "验证地址无效"
         val host = uri.host?.lowercase(Locale.ROOT).orEmpty()
         val header = NetscapeCookies.header(rows.filter { row ->
-            (host == row.domain || (row.includeSubdomains && host.endsWith(".${row.domain}"))) &&
+            !SessionCookieHygiene.isTransientWafCookie(row.name) &&
+                (host == row.domain || (row.includeSubdomains && host.endsWith(".${row.domain}"))) &&
                 (!row.secure || uri.scheme.equals("https", true))
         })
         if (header.isBlank()) return "ERROR" to "没有匹配目标站点的 Cookie"
         val request = Request.Builder()
             .url(target)
-            .header("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/132.0.0.0 Mobile Safari/537.36")
+            .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/136.0.0.0 Safari/537.36")
             .header("Cookie", header)
             .build()
         return try {
@@ -377,6 +443,10 @@ class CustomCookieRepository private constructor(context: Context) {
             "Reddit" to listOf("reddit.com"),
             "小黑盒" to listOf("xiaoheihe.cn", "heybox.cn"),
             "Twitch" to listOf("twitch.tv"),
+            "西瓜视频" to listOf("ixigua.com"),
+            "优酷" to listOf("youku.com"),
+            "爱奇艺" to listOf("iqiyi.com", "iq.com"),
+            "AcFun" to listOf("acfun.cn"),
             "Vimeo" to listOf("vimeo.com"),
             "SoundCloud" to listOf("soundcloud.com"),
             "Niconico" to listOf("nicovideo.jp")
@@ -400,7 +470,9 @@ class CustomCookieRepository private constructor(context: Context) {
                     ?.takeIf { it.contains('.') }
                     ?: error("粘贴 Cookie 请求头时请填写目标站点 URL 或域名")
                 val rootDomain = registrableDomain(host)
-                val pairs = CookieHeaderParser.parse(rawText)
+                val pairs = CookieHeaderParser.parse(rawText).filterNot { (k, _) ->
+                    SessionCookieHygiene.isTransientWafCookie(k)
+                }
                 require(pairs.isNotEmpty()) { "未解析出有效的 Cookie 键值对" }
                 val exp = nowSec + 365L * 24 * 3600
                 pairs.map { (k, v) ->
@@ -412,7 +484,7 @@ class CustomCookieRepository private constructor(context: Context) {
                         expiresAt = exp,
                         name = k,
                         value = v,
-                        httpOnly = true
+                        httpOnly = !SessionCookieHygiene.isJsReadableCsrfCookie(k)
                     )
                 } to 0
             }

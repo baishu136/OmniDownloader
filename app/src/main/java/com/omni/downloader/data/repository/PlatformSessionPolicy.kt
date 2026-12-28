@@ -22,12 +22,13 @@ internal object PlatformSessionPolicy {
                     it.path == "/" && it.name in youtubeMarkers
             }
             "Instagram" -> present.any { it.name == "sessionid" }
-            "TikTok" -> present.any { it.name == "sessionid" || it.name == "sessionid_ss" }
+            "TikTok" -> present.any { it.name in setOf("sessionid", "sessionid_ss", "sid_tt", "sid_guard", "uid_tt") }
             "Facebook" -> present.any { it.name == "c_user" } && present.any { it.name == "xs" }
             "哔哩哔哩" -> present.any { it.name == "SESSDATA" }
             SessionPlatforms.XHS -> present.any { it.name == "web_session" }
             SessionPlatforms.WEIBO -> present.any { it.name == "SUB" }
             SessionPlatforms.REDDIT -> present.any { it.name == "reddit_session" || it.name == "token_v2" }
+            SessionPlatforms.TWITCH -> present.any { it.name == "auth-token" }
             else -> true // Sites without dependable login markers retain manual confirmation.
         }
     }

@@ -607,16 +607,22 @@ async def analyze_url(req: AnalyzeRequest):
         raise HTTPException(status_code=400, detail="链接不能为空")
 
     extracted_url = UrlSniffer.extract_url(raw_url) or raw_url
-    clean_url = await UrlSniffer.sanitize_and_resolve_url(extracted_url, config.proxy_url)
+    from engine.media_errors import sanitize
+    from urllib.parse import urlsplit
+    try:
+        clean_url = await UrlSniffer.sanitize_and_resolve_url(extracted_url, config.proxy_url)
+    except Exception as error:
+        raise HTTPException(400, sanitize(error)) from error
     site = UrlSniffer.identify_site(clean_url)
 
     # 0. 前置防呆：防止误将中转解析站本身网址当成视频源解析
     lower_clean = clean_url.lower()
+    host = (urlsplit(clean_url).hostname or '').lower()
     is_relay_site_home = any(
         site_item.get("url", "").lower().rstrip("/") == lower_clean.rstrip("/")
         for site_item in config.relay_sites
     ) or any(
-        k in lower_clean for k in ["greenvideo.cc", "x2twitter.com", "snapany.com"]
+        host == k or host.endswith("." + k) for k in ("greenvideo.cc", "x2twitter.com", "snapany.com")
     )
     if is_relay_site_home and not UrlSniffer.is_direct_media_url(clean_url):
         raise HTTPException(
@@ -628,6 +634,7 @@ async def analyze_url(req: AnalyzeRequest):
     unpacked_url, unpacked_title = UrlSniffer.unpack_direct_media_url(clean_url, "中转视频")
     if UrlSniffer.is_direct_media_url(unpacked_url):
         from core.models import FormatOption
+        extension = urlsplit(unpacked_url).path.lower().rsplit('.', 1)[-1]
         return VideoMetadata(
             url=unpacked_url,
             title=unpacked_title,
@@ -639,7 +646,7 @@ async def analyze_url(req: AnalyzeRequest):
                 FormatOption(
                     format_id="direct",
                     resolution_label="中转直链",
-                    ext="mp4",
+                    ext=extension if extension in {"mp3", "m4a", "webm", "flv"} else "mp4",
                     note="中转提取高清原片"
                 )
             ]
@@ -911,11 +918,21 @@ async def create_download_tasks(req: BatchCreateTaskRequest):
 async def analyze_media(req: AnalyzeRequest):
     from engine.platforms import platform
     from engine.media_errors import code, sanitize
-    from engine.reddit_images import is_share_url as is_reddit_share, parse_post_id as reddit_post_id
+    from engine.reddit_images import parse_post_id as reddit_post_id
+    from engine.url_sniffer import is_share_url
     from engine.youtube_images import parse_post_id as youtube_post_id
     from urllib.parse import urlsplit
-    raw = UrlSniffer.extract_url(req.url) or req.url
+    from engine.platforms import normalize
     from engine.profile_inputs import detect_profile
+    try:
+        raw = UrlSniffer.extract_url(req.url) or req.url.strip()
+        if re.fullmatch(r'(?i)(?:BV[a-z0-9]{10}|av[0-9]+)', raw):
+            raw = normalize(raw)
+        if platform(raw) == '哔哩哔哩' or is_share_url(raw):
+            raw = await UrlSniffer.sanitize_and_resolve_url(raw, config.proxy_url)
+    except Exception as error:
+        raise HTTPException(400, sanitize(error)) from error
+    req = req.model_copy(update={'url': raw})
     if detect_profile(raw):
         from engine.profile_service import profile_service
         from core.profile_models import ProfileParseRequest, ProfileError
@@ -927,28 +944,14 @@ async def analyze_media(req: AnalyzeRequest):
     site = platform(raw)
     bilibili_kind = None
     host = (urlsplit(raw).hostname or '').lower()
-    photo_share = (
-        host in ('t.cn', 'vm.tiktok.com', 'vt.tiktok.com')
-        or (site == 'TikTok' and urlsplit(raw).path.startswith('/t/'))
-        or is_reddit_share(raw)
-    )
-    if site == '哔哩哔哩' or photo_share:
-        # Resolve ambiguous shares before selecting video versus photo parsers.
-        try:
-            raw = await UrlSniffer.sanitize_and_resolve_url(raw, config.proxy_url)
-        except Exception as error:
-            raise HTTPException(400, sanitize(error)) from error
-        req = req.model_copy(update={'url': raw})
-        site = platform(raw)
-        host = (urlsplit(raw).hostname or '').lower()
-        if site == '哔哩哔哩':
-            from engine.media_resolver import content_id
-            from engine.bilibili_extractor import BilibiliDirectExtractor
-            path = urlsplit(raw).path.lower()
-            if content_id(raw, site):
-                bilibili_kind = 'images'
-            elif re.search(r'/(?:video/(?:bv[a-z0-9]{10}|av\d+)|bangumi/play/(?:ep|ss)\d+)(?:/|$)', path) or BilibiliDirectExtractor.extract_bvid(raw):
-                bilibili_kind = 'video'
+    if site == '哔哩哔哩':
+        from engine.media_resolver import content_id
+        from engine.bilibili_extractor import BilibiliDirectExtractor
+        path = urlsplit(raw).path.lower()
+        if content_id(raw, site):
+            bilibili_kind = 'images'
+        elif re.search(r'/(?:video/(?:bv[a-z0-9]{10}|av\d+)|bangumi/play/(?:ep|ss)\d+)(?:/|$)', path) or BilibiliDirectExtractor.extract_bvid(raw):
+            bilibili_kind = 'video'
     image_sites = {
         '抖音', '快手', '小红书', 'Pixiv', '哔哩哔哩', 'X (Twitter)',
         'Pinterest', 'Instagram', 'Facebook', '微博', 'TikTok',
@@ -963,6 +966,7 @@ async def analyze_media(req: AnalyzeRequest):
         or '/note/' in path_lower
         or '/opus/' in path_lower
         or (site == 'Instagram' and '/p/' in path_lower)
+        or (site == 'Pinterest' and '/pin/' in path_lower)
         or (site == 'Facebook' and any(seg in path_lower for seg in ('/share/p/', '/posts/', '/photo', '/permalink', '/media/set')))
         or (site == '微博' and not path_lower.startswith('/tv/') and host != 'video.weibo.com')
         or (site == 'TikTok' and '/photo/' in path_lower)
@@ -2325,6 +2329,7 @@ class RuleSettingsUpdateRequest(BaseModel):
 
 class RuleJsonPayloadRequest(BaseModel):
     jsonText: str
+    defaultCategory: Optional[str] = None
 
 
 class RuleReorderRequest(BaseModel):
@@ -2445,7 +2450,7 @@ async def update_rule_settings(req: RuleSettingsUpdateRequest, request: Request)
 async def validate_rule_json_endpoint(req: RuleJsonPayloadRequest):
     from core.rules import parse_and_validate_rule_json
     try:
-        rules, warnings = parse_and_validate_rule_json(req.jsonText)
+        rules, warnings = parse_and_validate_rule_json(req.jsonText, default_category=req.defaultCategory)
         return {
             "valid": True,
             "count": len(rules),
@@ -2461,7 +2466,7 @@ async def import_rules_bundle(req: RuleJsonPayloadRequest, request: Request):
     require_local_session_action(request)
     from core.rules import apply_external_import_safety_guard, parse_and_validate_rule_json, rule_store
     try:
-        raw_rules, parse_warnings = parse_and_validate_rule_json(req.jsonText)
+        raw_rules, parse_warnings = parse_and_validate_rule_json(req.jsonText, default_category=req.defaultCategory)
         safe_rules, safety_notes = apply_external_import_safety_guard(raw_rules)
         imported = [rule_store.upsert_rule(r).model_dump(by_alias=True, mode="json") for r in safe_rules]
         await task_manager.broadcast_event({"type": "rules_updated"})
@@ -2476,10 +2481,10 @@ async def import_rules_bundle(req: RuleJsonPayloadRequest, request: Request):
 
 
 @app.get("/api/rules/export")
-async def export_rules_bundle_endpoint(ruleId: str = ""):
+async def export_rules_bundle_endpoint(ruleId: str = "", category: str = ""):
     from core.rules import rule_store
     ids = [x.strip() for x in ruleId.split(",") if x.strip()] if ruleId else None
-    bundle = rule_store.export_bundle(ids)
+    bundle = rule_store.export_bundle(ids, category=category or None)
     return bundle
 
 
@@ -2761,6 +2766,163 @@ async def clear_rule_dedup_index(request: Request):
     require_local_session_action(request)
     from core.rules import rule_store
     cleared = rule_store.clear_dedup_index()
+    return {"status": "success", "cleared": cleared}
+
+
+# === Omni Naming Rules 独立命名规则 API ===
+
+class NamingDefaultUpdateRequest(BaseModel):
+    namingRulesEnabled: Optional[bool] = None
+    defaultNaming: Optional[Dict[str, Any]] = None
+
+
+class NamingJsonPayloadRequest(BaseModel):
+    jsonText: str
+
+
+class NamingPreviewRequest(BaseModel):
+    title: str = "4K HDR 演示视频"
+    author: str = "极客UP"
+    url: str = "https://www.bilibili.com/video/BV1xx411c7mD?p=2"
+    platform: str = "哔哩哔哩"
+    mediaId: str = "BV1xx411c7mD"
+    downloadType: str = "VIDEO_WITH_AUDIO"
+    collectionTitle: str = ""
+    episodeIndex: int = 0
+    episodeTotal: int = 0
+    resolutionLabel: str = "2160p"
+    codec: str = "AV1"
+    ext: str = "mp4"
+    durationSec: int = 185
+    isCollection: Optional[bool] = None
+    draftRuleJson: str = ""
+
+
+@app.get("/api/naming/overview")
+async def get_naming_overview():
+    from core.naming import naming_store
+    return naming_store.overview_payload()
+
+
+@app.post("/api/naming/default")
+async def update_naming_default(req: NamingDefaultUpdateRequest, request: Request):
+    require_local_session_action(request)
+    from core.naming import DefaultNamingConfig, naming_store
+    try:
+        default_cfg = DefaultNamingConfig.model_validate(req.defaultNaming) if req.defaultNaming is not None else None
+        settings, cfg = naming_store.update_default_and_settings(
+            default_naming=default_cfg,
+            naming_rules_enabled=req.namingRulesEnabled,
+        )
+        await task_manager.broadcast_event({"type": "naming_updated"})
+        return {
+            "status": "success",
+            "settings": settings.model_dump(by_alias=True, mode="json"),
+            "defaultNaming": cfg.model_dump(by_alias=True, mode="json"),
+        }
+    except Exception as exc:
+        raise HTTPException(400, str(exc)) from None
+
+
+@app.post("/api/naming/rules/validate")
+async def validate_naming_rule_json(req: NamingJsonPayloadRequest):
+    from core.naming import parse_and_validate_naming_json
+    try:
+        rules, warnings = parse_and_validate_naming_json(req.jsonText)
+        return {
+            "valid": True,
+            "count": len(rules),
+            "warnings": warnings,
+            "rules": [r.model_dump(by_alias=True, mode="json") for r in rules],
+        }
+    except ValueError as exc:
+        return {"valid": False, "error": str(exc), "count": 0, "warnings": [], "rules": []}
+
+
+@app.post("/api/naming/rules/import")
+async def import_naming_rules(req: NamingJsonPayloadRequest, request: Request):
+    require_local_session_action(request)
+    from core.naming import naming_store, parse_and_validate_naming_json
+    try:
+        rules, warnings = parse_and_validate_naming_json(req.jsonText)
+        imported = [naming_store.upsert_rule(r).model_dump(by_alias=True, mode="json") for r in rules]
+        await task_manager.broadcast_event({"type": "naming_updated"})
+        return {"status": "success", "importedCount": len(imported), "rules": imported, "warnings": warnings}
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from None
+
+
+@app.put("/api/naming/rules/{rule_id}")
+async def update_naming_rule(rule_id: str, request: Request):
+    require_local_session_action(request)
+    from core.naming import NamingRule, naming_store
+    from core.rules.schema import contains_sensitive_data
+    body = await request.json()
+    if contains_sensitive_data(body):
+        raise HTTPException(400, "命名规则禁止包含 Cookie、Token 或命令注入片段")
+    if isinstance(body, dict):
+        body["id"] = rule_id
+    try:
+        rule = NamingRule.model_validate(body)
+        saved = naming_store.upsert_rule(rule)
+        await task_manager.broadcast_event({"type": "naming_updated"})
+        return {"status": "success", "rule": saved.model_dump(by_alias=True, mode="json")}
+    except Exception as exc:
+        raise HTTPException(400, str(exc)) from None
+
+
+@app.delete("/api/naming/rules/{rule_id}")
+async def delete_naming_rule(rule_id: str, request: Request):
+    require_local_session_action(request)
+    from core.naming import naming_store
+    if not naming_store.delete_rule(rule_id):
+        raise HTTPException(404, "命名规则不存在")
+    await task_manager.broadcast_event({"type": "naming_updated"})
+    return {"status": "success"}
+
+
+@app.post("/api/naming/preview")
+async def preview_naming(req: NamingPreviewRequest):
+    from core.naming import naming_engine, parse_and_validate_naming_json
+    try:
+        candidate = None
+        if req.draftRuleJson.strip():
+            parsed, _ = parse_and_validate_naming_json(req.draftRuleJson)
+            candidate = parsed[0]
+        return naming_engine.resolve(
+            title=req.title,
+            author=req.author,
+            url=req.url,
+            platform=req.platform,
+            media_id=req.mediaId,
+            download_type=req.downloadType,
+            collection_title=req.collectionTitle,
+            episode_index=req.episodeIndex,
+            episode_total=req.episodeTotal,
+            resolution_label=req.resolutionLabel,
+            codec=req.codec,
+            ext=req.ext,
+            duration_sec=req.durationSec,
+            is_collection=req.isCollection,
+            system_fallback=req.title or "media",
+            consume_counter=False,
+            candidate_rule=candidate,
+        )
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from None
+
+
+@app.post("/api/naming/counters/reset")
+async def reset_naming_counters(request: Request):
+    require_local_session_action(request)
+    from core.naming import naming_store
+    try:
+        body = await request.json()
+        prefix = str(body.get("prefix") or "") if isinstance(body, dict) else ""
+    except Exception:
+        prefix = ""
+    cleared = naming_store.reset_counters(prefix=prefix)
+    await task_manager.broadcast_event({"type": "naming_updated"})
     return {"status": "success", "cleared": cleared}
 
 

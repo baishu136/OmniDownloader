@@ -460,6 +460,20 @@ public sealed class OmniApiClient : IDisposable
             ? SendJsonAsync<RuleSaveResponse>(HttpMethod.Post, "/api/rules", rule, ct)
             : SendJsonAsync<RuleSaveResponse>(HttpMethod.Put, $"/api/rules/{Uri.EscapeDataString(rule.Id)}", rule, ct);
 
+    public async Task<RuleSaveResponse> SaveRawRuleJsonAsync(string ruleId, string rawJson, CancellationToken ct = default)
+    {
+        var method = string.IsNullOrWhiteSpace(ruleId) ? HttpMethod.Post : HttpMethod.Put;
+        var path = string.IsNullOrWhiteSpace(ruleId) ? "/api/rules" : $"/api/rules/{Uri.EscapeDataString(ruleId)}";
+        using var req = new HttpRequestMessage(method, BuildRequestUri(path))
+        {
+            Content = new StringContent(rawJson, System.Text.Encoding.UTF8, "application/json")
+        };
+        using var resp = await _http.SendAsync(req, ct).ConfigureAwait(false);
+        await EnsureSuccessAsync(resp, ct).ConfigureAwait(false);
+        var body = await resp.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
+        return System.Text.Json.JsonSerializer.Deserialize<RuleSaveResponse>(body, JsonOptions) ?? new RuleSaveResponse();
+    }
+
     public Task<RuleSaveResponse> DuplicateRuleAsync(string ruleId, CancellationToken ct = default) =>
         SendJsonAsync<RuleSaveResponse>(HttpMethod.Post, $"/api/rules/{Uri.EscapeDataString(ruleId)}/duplicate", null, ct);
 
@@ -472,15 +486,18 @@ public sealed class OmniApiClient : IDisposable
     public Task<JsonElement> UpdateRuleSettingsAsync(RuleSettingsDto settings, CancellationToken ct = default) =>
         SendJsonAsync<JsonElement>(HttpMethod.Post, "/api/rules/settings", settings, ct);
 
-    public Task<RuleValidationResponse> ValidateRuleJsonAsync(string jsonText, CancellationToken ct = default) =>
-        SendJsonAsync<RuleValidationResponse>(HttpMethod.Post, "/api/rules/validate", new { jsonText }, ct);
+    public Task<RuleValidationResponse> ValidateRuleJsonAsync(string jsonText, string? defaultCategory = null, CancellationToken ct = default) =>
+        SendJsonAsync<RuleValidationResponse>(HttpMethod.Post, "/api/rules/validate", new { jsonText, defaultCategory }, ct);
 
-    public Task<RuleImportResponse> ImportRuleJsonAsync(string jsonText, CancellationToken ct = default) =>
-        SendJsonAsync<RuleImportResponse>(HttpMethod.Post, "/api/rules/import", new { jsonText }, ct);
+    public Task<RuleImportResponse> ImportRuleJsonAsync(string jsonText, string? defaultCategory = null, CancellationToken ct = default) =>
+        SendJsonAsync<RuleImportResponse>(HttpMethod.Post, "/api/rules/import", new { jsonText, defaultCategory }, ct);
 
-    public Task<string> ExportRulesBundleTextAsync(string ruleId = "", CancellationToken ct = default)
+    public Task<string> ExportRulesBundleTextAsync(string ruleId = "", string category = "", CancellationToken ct = default)
     {
-        var path = string.IsNullOrWhiteSpace(ruleId) ? "/api/rules/export" : $"/api/rules/export?ruleId={Uri.EscapeDataString(ruleId)}";
+        var qs = new List<string>();
+        if (!string.IsNullOrWhiteSpace(ruleId)) qs.Add($"ruleId={Uri.EscapeDataString(ruleId)}");
+        if (!string.IsNullOrWhiteSpace(category)) qs.Add($"category={Uri.EscapeDataString(category)}");
+        var path = qs.Count == 0 ? "/api/rules/export" : "/api/rules/export?" + string.Join("&", qs);
         return _http.GetStringAsync(BuildRequestUri(path), ct);
     }
 
@@ -507,6 +524,41 @@ public sealed class OmniApiClient : IDisposable
 
     public Task<JsonElement> ClearRuleDedupIndexAsync(CancellationToken ct = default) =>
         SendJsonAsync<JsonElement>(HttpMethod.Post, "/api/rules/dedup/clear", null, ct);
+
+    // === Omni Naming Rules 独立命名规则 ===
+
+    public Task<NamingOverviewResponse> GetNamingOverviewAsync(CancellationToken ct = default) =>
+        GetJsonAsync<NamingOverviewResponse>("/api/naming/overview", ct);
+
+    public Task<JsonElement> UpdateDefaultNamingAsync(DefaultNamingConfigDto defaultNaming, bool namingRulesEnabled, CancellationToken ct = default) =>
+        SendJsonAsync<JsonElement>(HttpMethod.Post, "/api/naming/default", new { namingRulesEnabled, defaultNaming }, ct);
+
+    public Task<NamingValidationResponse> ValidateNamingJsonAsync(string jsonText, CancellationToken ct = default) =>
+        SendJsonAsync<NamingValidationResponse>(HttpMethod.Post, "/api/naming/rules/validate", new { jsonText }, ct);
+
+    public Task<NamingImportResponse> ImportNamingJsonAsync(string jsonText, CancellationToken ct = default) =>
+        SendJsonAsync<NamingImportResponse>(HttpMethod.Post, "/api/naming/rules/import", new { jsonText }, ct);
+
+    public async Task<JsonElement> SaveRawNamingRuleJsonAsync(string ruleId, string rawJson, CancellationToken ct = default)
+    {
+        using var req = new HttpRequestMessage(HttpMethod.Put, BuildRequestUri($"/api/naming/rules/{Uri.EscapeDataString(ruleId)}"))
+        {
+            Content = new StringContent(rawJson, Encoding.UTF8, "application/json")
+        };
+        using var resp = await _http.SendAsync(req, ct).ConfigureAwait(false);
+        await EnsureSuccessAsync(resp, ct).ConfigureAwait(false);
+        var body = await resp.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
+        return JsonSerializer.Deserialize<JsonElement>(body, JsonOptions);
+    }
+
+    public Task<JsonElement> DeleteNamingRuleAsync(string ruleId, CancellationToken ct = default) =>
+        SendJsonAsync<JsonElement>(HttpMethod.Delete, $"/api/naming/rules/{Uri.EscapeDataString(ruleId)}", null, ct);
+
+    public Task<NamingPreviewResponse> PreviewNamingAsync(object payload, CancellationToken ct = default) =>
+        SendJsonAsync<NamingPreviewResponse>(HttpMethod.Post, "/api/naming/preview", payload, ct);
+
+    public Task<JsonElement> ResetNamingCountersAsync(string prefix = "", CancellationToken ct = default) =>
+        SendJsonAsync<JsonElement>(HttpMethod.Post, "/api/naming/counters/reset", new { prefix }, ct);
 
     // === 统一核心服务与三层插件管理 API ===
     public Task<CoreServiceInfoDto> GetCoreInfoAsync(CancellationToken ct = default) =>

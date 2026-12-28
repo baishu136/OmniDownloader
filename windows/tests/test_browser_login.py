@@ -259,18 +259,52 @@ def test_real_edge_normal_login_has_no_webdriver_and_retains_session_cookies(tmp
     finally:server.shutdown();server.server_close();thread.join(3)
 
 
-def test_pinterest_is_excluded_from_cookie_and_browser_login_services():
+def test_cookie_platforms_exclude_pinterest_and_match_spec_for_added_sites(broker, monkeypatch):
     from fastapi.testclient import TestClient
-    from core.browser_login import AUTH_NAMES, LOGIN_URLS
+    import core.browser_login as login
     from core.session_store import DOMAINS
+    from engine.platforms import HOSTS
     from omni_server import app
-    assert 'Pinterest' not in DOMAINS
-    assert 'Pinterest' not in LOGIN_URLS
-    assert 'Pinterest' not in AUTH_NAMES
+    spec = json.loads((Path(__file__).resolve().parents[2] / 'shared/omni_core/specs/platforms.json').read_text('utf8'))
+    by_id = {entry['id']: entry for entry in spec['platforms']}
+
+    # Pinterest 与西瓜视频保留媒体解析，但从内置 Cookie 页与登录会话移除
+    for excluded_name, excluded_id in (('Pinterest', 'pinterest'), ('西瓜视频', 'ixigua')):
+        assert excluded_name in HOSTS
+        assert excluded_name not in DOMAINS
+        assert excluded_name not in login.LOGIN_URLS
+        assert excluded_name not in login.AUTH_NAMES
+        assert by_id[excluded_id]['sessionDomains'] == []
+        assert by_id[excluded_id]['authMarkers'] == []
+
+    # 补齐的 5 个需 Cookie 平台与 platforms.json 单一真源严格对齐
+    expected = [
+        ('Reddit', 'reddit'),
+        ('Twitch', 'twitch'),
+        ('优酷', 'youku'),
+        ('爱奇艺', 'iqiyi'),
+        ('AcFun', 'acfun'),
+    ]
+    for name, spec_id in expected:
+        entry = by_id[spec_id]
+        assert name in HOSTS
+        assert DOMAINS[name] == tuple(entry['sessionDomains'])
+        assert login.AUTH_NAMES[name] <= set(entry['authMarkers']) and login.AUTH_NAMES[name]
+        assert login.LOGIN_URLS[name].startswith('https://')
+
+    manager, browser = broker
+    monkeypatch.setattr(login, 'browser_login', manager)
+    browser.cookies = rows() + [dict(rows()[0], domain='.twitch.tv', name='auth-token')]
     with TestClient(app) as client:
         platforms = [row['platform'] for row in client.get('/api/sessions').json()]
         assert 'Pinterest' not in platforms
-        assert client.post('/api/sessions/Pinterest/login').status_code == 400
+        assert '西瓜视频' not in platforms
+        for name, _ in expected:
+            assert name in platforms
+        assert client.post('/api/sessions/Twitch/login').status_code == 200
+        result = client.post('/api/sessions/Twitch/capture')
+        assert result.status_code == 200 and 'synthetic' not in result.text
+        assert [c.name for c in manager.store.jar('Twitch')] == ['auth-token']
 
 
 def test_bilibili_browser_login_opens_passport_and_collects_process_tree():
