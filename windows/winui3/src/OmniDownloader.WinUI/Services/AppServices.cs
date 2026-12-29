@@ -55,7 +55,9 @@ public sealed class AppServices : IDisposable
     internal void SetWindowVisibility(Window window, bool visible)
     {
         if (_isShuttingDown) return;
+        if (!_visibleWindows.ContainsKey(window)) window.Activated += TrackActivation;
         _visibleWindows[window] = visible;
+        UpdateActivity();
         if (ReferenceEquals(window, _mainWindow)) MainVm.SetMainWindowVisible(visible);
         Helpers.Motion.SetWindowVisibility(window, visible);
         MainVm.SetWindowActiveOrVisible(_visibleWindows.Values.Any(v => v));
@@ -63,7 +65,10 @@ public sealed class AppServices : IDisposable
 
     internal void RemoveWindowVisibility(Window window)
     {
+        window.Activated -= TrackActivation;
+        if (ReferenceEquals(window, _activeWindow)) _activeWindow = null;
         _visibleWindows.Remove(window);
+        UpdateActivity();
         Helpers.Motion.RemoveWindow(window);
         if (!_isShuttingDown)
         {
@@ -125,6 +130,24 @@ public sealed class AppServices : IDisposable
         MainVm.NavigateTo("tasks");
     }
 
+    internal PerformanceRuntime Performance { get; private set; } = null!;
+    private Window? _activeWindow;
+
+    private void TrackActivation(object sender, WindowActivatedEventArgs args)
+    {
+        if (args.WindowActivationState != WindowActivationState.Deactivated) _activeWindow = (Window)sender;
+        else if (ReferenceEquals(_activeWindow, sender)) _activeWindow = null;
+        UpdateActivity();
+    }
+
+    private void UpdateActivity()
+    {
+        if (_isShuttingDown || Performance is null) return;
+        Performance.Profile.SetActivity(_activeWindow is not null && _visibleWindows.GetValueOrDefault(_activeWindow)
+            ? WindowActivity.Foreground : _visibleWindows.Values.Any(v => v)
+            ? WindowActivity.Background : WindowActivity.MinimizedToTray);
+    }
+
     public LocalStateService LocalState { get; }
     /// <summary>组件仓库服务单例：跨次打开商店复用 10 分钟内存缓存，且只持有一个 HttpClient。</summary>
     public ComponentRegistryService Components { get; }
@@ -153,6 +176,7 @@ public sealed class AppServices : IDisposable
 
     public void AttachUiDispatcher(DispatcherQueue dispatcher)
     {
+        Performance ??= new PerformanceRuntime(dispatcher, LocalState);
         MainVm.AttachDispatcher(dispatcher);
     }
 
@@ -290,6 +314,7 @@ public sealed class AppServices : IDisposable
 
         LocalState.Flush();
         MainVm.PrepareShutdown();
+        Performance?.Dispose();
         CloseAllSecondaryWindows();
         Dialogs.Dispose();
         await BackendManager.ShutdownAllAssociatedAsync(ApiClient, stopAssociatedBackend).ConfigureAwait(false);
@@ -304,6 +329,7 @@ public sealed class AppServices : IDisposable
 
         LocalState.Flush();
         MainVm.PrepareShutdown();
+        Performance?.Dispose();
         CloseAllSecondaryWindows();
         Dialogs.Dispose();
         BackendManager.Dispose();

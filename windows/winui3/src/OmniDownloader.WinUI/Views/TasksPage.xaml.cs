@@ -118,6 +118,8 @@ public sealed partial class TasksPage : Page, ICachedWorkspacePage
         Loaded += (_, _) =>
         {
             if (Motion.IsTransitionGhost(this)) return;
+            PerformanceRuntime.Current.Idle += PrewarmCovers;
+            if (Content is ScrollViewer viewer) viewer.ViewChanged += CoverScrollChanged;
             if (_initializing)
             {
                 TaskFilterBar.SelectedItem = FilterItems.FirstOrDefault(i => i.Tag as string == Vm.FilterMode) ?? AllFilterItem;
@@ -156,6 +158,8 @@ public sealed partial class TasksPage : Page, ICachedWorkspacePage
         };
         Unloaded += (_, _) =>
         {
+            PerformanceRuntime.Current.Idle -= PrewarmCovers;
+            if (Content is ScrollViewer viewer) viewer.ViewChanged -= CoverScrollChanged;
             AppServices.Current.Loc.LanguageChanged -= OnLanguageChanged;
             Vm.PropertyChanged -= OnVmPropertyChanged;
             foreach (var entry in _cardWatchers.Values)
@@ -174,8 +178,43 @@ public sealed partial class TasksPage : Page, ICachedWorkspacePage
         Vm.SyncCopyFileComponentState();
     }
 
+    private void CoverScrollChanged(object? sender, ScrollViewerViewChangedEventArgs args) =>
+        PerformanceRuntime.Current.Interrupt();
+
+    private async void PrewarmCovers(CancellationToken ct)
+    {
+        if (!CanLayout || Content is not ScrollViewer viewer || !IsHitTestVisible ||
+            AppServices.Current.MainVm.SelectedNavKey != "tasks" || viewer.ViewportHeight <= 0) return;
+        try
+        {
+            int first = int.MaxValue, last = -1;
+            for (int i = 0; i < VisualTreeHelper.GetChildrenCount(TasksRepeater); i++)
+            {
+                if (VisualTreeHelper.GetChild(TasksRepeater, i) is not FrameworkElement element) continue;
+                int index = TasksRepeater.GetElementIndex(element);
+                if (index < 0) continue;
+                var top = element.TransformToVisual(viewer).TransformPoint(new Point()).Y;
+                if (top >= viewer.ViewportHeight || top + element.ActualHeight <= 0) continue;
+                first = Math.Min(first, index);
+                last = Math.Max(last, index);
+            }
+            if (last < 0) return;
+            var count = (int)Math.Ceiling((last - first + 1) * PerformanceRuntime.Current.Profile.Budget.PredecodeScreensAhead);
+            var width = NativeShellHelper.ThumbnailWidth(80, XamlRoot.RasterizationScale);
+            for (var i = last + 1; i <= last + count && i < Vm.VisibleEntries.Count; i++)
+            {
+                if (ct.IsCancellationRequested) return;
+                var group = Vm.VisibleEntries[i];
+                await NativeShellHelper.LoadImageAsync(group.ThumbnailUrl, width, ct, group.Primary.Id);
+            }
+        }
+        catch (OperationCanceledException) { }
+        catch (Exception ex) { PerformanceRuntime.Current.Log($"prewarm {ex.GetType().Name}"); }
+    }
+
     public void OnNavigationSettled()
     {
+        PerformanceRuntime.Current.Interrupt();
         var lang = AppServices.Current.Loc.CurrentLanguage;
         var langChanged = !string.Equals(_appliedLanguage, lang, StringComparison.Ordinal);
         if (langChanged)

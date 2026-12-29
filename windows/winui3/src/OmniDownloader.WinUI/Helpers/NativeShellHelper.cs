@@ -258,7 +258,18 @@ public static partial class NativeShellHelper
     private static extern IntPtr DefSubclassProc(IntPtr hWnd, uint uMsg, IntPtr wParam, IntPtr lParam);
 
     private const int MaxCachedImages = 72;
-    private const int MaxCachedBytes = 16 * 1024 * 1024;
+    private static long _encodedLimit = 16 * 1024 * 1024;
+    internal static long TrimEncodedImages(ResourceBudget budget)
+    {
+        lock (CacheLock)
+        {
+            var previous = _cachedBytesTotal;
+            _encodedLimit = Math.Min(16 * ResourceBudget.MiB, budget.ImageCacheMaxBytes / 8);
+            while (_cachedBytesTotal > _encodedLimit && ImageLruList.Last is { } last)
+                RemoveCachedImageBytes(last.Value.Url);
+            return previous - _cachedBytesTotal;
+        }
+    }
     private const int MaxFailedImageUrls = 256;
 
     /// <summary>
@@ -582,8 +593,8 @@ public static partial class NativeShellHelper
         var hasWarmBytes = TryGetCachedImageBytes(byteCacheKey, out _);
         var revealedBefore = IsThumbRevealedBefore(cacheKey);
 
-        var decodeWidth = GetThumbnailDecodeWidth(img);
-        if (decodeWidth <= 0) decodeWidth = 280;
+        var target = img.ActualWidth > 1 ? img.ActualWidth : Math.Max(1, GetThumbnailDecodeWidth(img));
+        var decodeWidth = ThumbnailWidth(target, img.XamlRoot?.RasterizationScale ?? 1);
 
         var bmp = await LoadImageAsync(url, decodePixelWidth: decodeWidth, ct: cts.Token, taskId: taskId);
         if (state.Generation != gen || cts.IsCancellationRequested || !img.IsLoaded) return;
@@ -2192,10 +2203,6 @@ public static partial class NativeShellHelper
         }
     }
 
-    /// <summary>
-    /// 使用桌面 HTTP 客户端安全拉取远程或本地预览图片并解码为 BitmapImage：
-    /// 内置并发去重、失败短时冷却与有界 LRU 字节缓存，且缩略图按 decodePixelWidth 降采样避免爆显存。
-    /// </summary>
     public static string? BackendBaseUrlOverride { get; set; }
 
     private static string GetBackendBaseUrl()
@@ -2262,12 +2269,20 @@ public static partial class NativeShellHelper
         return raw;
     }
 
-    /// <summary>
-    /// 使用桌面 HTTP 客户端安全拉取远程或本地预览图片并解码为 BitmapImage：
-    /// 内置并发去重、防盗链请求头、WebP/AVIF/代理失败自动回退本地服务端 /api/media/thumb 与有界 LRU 字节缓存。
-    /// </summary>
-    public static async Task<BitmapSource?> LoadImageAsync(string? url, int decodePixelWidth = 0, CancellationToken ct = default, string? taskId = null) =>
-        (await LoadImageWithBytesAsync(url, decodePixelWidth, ct, taskId)).Bitmap;
+    internal static int ThumbnailWidth(double dips, double dpi) =>
+        Math.Clamp((int)Math.Ceiling(dips * dpi / 32) * 32, 32, 2048);
+
+    public static async Task<BitmapSource?> LoadImageAsync(string? url, int decodePixelWidth = 0, CancellationToken ct = default, string? taskId = null)
+    {
+        if (ct.IsCancellationRequested) return null;
+        var key = (ResolveNormalizedImageUrl(url), taskId ?? "", decodePixelWidth);
+        var cache = PerformanceRuntime.Current.Images;
+        if (cache.Get<BitmapSource>(key) is { } hit) return hit;
+        var bitmap = (await LoadImageWithBytesAsync(url, decodePixelWidth, ct, taskId)).Bitmap;
+        if (bitmap is not null && decodePixelWidth > 0 && !ct.IsCancellationRequested)
+            cache.Put(key, bitmap, bitmap.PixelWidth, bitmap.PixelHeight);
+        return bitmap;
+    }
 
     /// <summary>同步返回解码后的位图与原始缓存字节，供音频播放器提取封面主色调使用，避免二次拉取。</summary>
     public static async Task<(BitmapSource? Bitmap, byte[]? Bytes)> LoadImageWithBytesAsync(
@@ -2501,7 +2516,7 @@ public static partial class NativeShellHelper
             ImageByteCache[url] = node;
             _cachedBytesTotal += bytes.Length;
 
-            while (ImageByteCache.Count > MaxCachedImages || _cachedBytesTotal > MaxCachedBytes)
+            while (ImageByteCache.Count > MaxCachedImages || _cachedBytesTotal > _encodedLimit)
             {
                 var tail = ImageLruList.Last;
                 if (tail is null) break;

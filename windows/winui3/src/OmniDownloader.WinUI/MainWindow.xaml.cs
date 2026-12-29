@@ -96,6 +96,8 @@ public sealed partial class MainWindow : Window
 #endif
 
         AppServices.Current.AttachUiDispatcher(DispatcherQueue);
+        PerformanceRuntime.Current.Profile.ActivityChanged += ResumePrewarm;
+        PerformanceRuntime.Current.Profile.BudgetChanged += BudgetAdjusted;
         AppServices.Current.Dialogs.Attach(this);
         LinkedMotionCoordinator.RegisterOverlayHost(RootGrid, ChoreographyOverlay);
 
@@ -434,6 +436,7 @@ public sealed partial class MainWindow : Window
 
     private void MarkRecentInput()
     {
+        PerformanceRuntime.Current.Interrupt();
         if (_idlePrewarmIndex < IdlePrewarmOrder.Length)
             _idlePrewarmDeferredUntilMs = Math.Max(_idlePrewarmDeferredUntilMs, Environment.TickCount64 + 450);
     }
@@ -1283,6 +1286,8 @@ public sealed partial class MainWindow : Window
         _titleBarNativeRegions?.Dispose();
         _titleBarNativeRegions = null;
         Activated -= MainWindow_Activated;
+        PerformanceRuntime.Current.Profile.ActivityChanged -= ResumePrewarm;
+        PerformanceRuntime.Current.Profile.BudgetChanged -= BudgetAdjusted;
         AppServices.Current.MiniModeStateChanged -= OnMiniModeStateChanged;
         _splash?.Dispose();
         AppServices.Current.RemoveWindowVisibility(this);
@@ -1424,6 +1429,14 @@ public sealed partial class MainWindow : Window
     private bool _idlePrewarmStarted;
     private long _idlePrewarmDeferredUntilMs;
 
+    private void BudgetAdjusted(OmniDownloader.WinUI.Core.Services.ResourceBudget budget) => ResumePrewarm();
+
+    private void ResumePrewarm()
+    {
+        if (PerformanceRuntime.Current.Profile.CanPrewarm) DeferIdlePagePrewarm();
+        else _idlePrewarmTimer?.Stop();
+    }
+
     private void ScheduleIdlePagePrewarm()
     {
         if (_isClosed || _idlePrewarmStarted) return;
@@ -1456,6 +1469,7 @@ public sealed partial class MainWindow : Window
             return;
         }
         if (_onboardingOverlay is not null) return; // Dismissal restarts the one-shot timer.
+        if (!PerformanceRuntime.Current.Profile.CanPrewarm) return;
         if (!Vm.IsMainWindowVisible || !Vm.IsWindowActiveOrVisible || WindowMoveSession.IsAnyActive ||
             Motion.IsAnyWindowDragging || _isClosingPromptOpen || WorkspaceContentHost.Content is not null)
         {
@@ -1478,7 +1492,7 @@ public sealed partial class MainWindow : Window
             DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
             {
                 if (_isClosed || _cachedPages.ContainsKey(route)) return;
-                if (Environment.TickCount64 < _idlePrewarmDeferredUntilMs || _onboardingOverlay is not null ||
+                if (!PerformanceRuntime.Current.Profile.CanPrewarm || Environment.TickCount64 < _idlePrewarmDeferredUntilMs || _onboardingOverlay is not null ||
                     Environment.TickCount64 - queuedAt > 24 || WindowMoveSession.IsAnyActive ||
                     !Vm.IsMainWindowVisible || !Vm.IsWindowActiveOrVisible)
                 {
@@ -2030,6 +2044,7 @@ public sealed partial class MainWindow : Window
             }
         }
 
+        PerformanceRuntime.Current.Interrupt();
         if (source is "invoked" or "sidebar")
         {
             DeferIdlePagePrewarm(600);

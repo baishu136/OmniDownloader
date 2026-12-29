@@ -89,28 +89,32 @@ public sealed class AppUpdateService
             await using (var remote = await resp.Content.ReadAsStreamAsync(ct).ConfigureAwait(false))
             await using (var local = new FileStream(partPath, FileMode.Create, FileAccess.Write, FileShare.None, 65536, useAsync: true))
             {
-                var buffer = new byte[65536];
-                long received = 0;
-                int lastReportedPct = -1;
-                long lastReportTicks = 0;
-                int read;
-                while ((read = await remote.ReadAsync(buffer, ct).ConfigureAwait(false)) > 0)
+                var buffer = System.Buffers.ArrayPool<byte>.Shared.Rent(65536);
+                try
                 {
-                    await local.WriteAsync(buffer.AsMemory(0, read), ct).ConfigureAwait(false);
-                    received += read;
-                    if (totalBytes > 0 && progressPercent is not null)
+                    long received = 0;
+                    int lastReportedPct = -1;
+                    long lastReportTicks = 0;
+                    int read;
+                    while ((read = await remote.ReadAsync(buffer, ct).ConfigureAwait(false)) > 0)
                     {
-                        var pct = Math.Clamp(received * 100.0 / totalBytes, 0, 99);
-                        var pctInt = (int)Math.Floor(pct);
-                        var now = Environment.TickCount64;
-                        if (pctInt != lastReportedPct && (now - lastReportTicks >= 100 || lastReportedPct < 0))
+                        await local.WriteAsync(buffer.AsMemory(0, read), ct).ConfigureAwait(false);
+                        received += read;
+                        if (totalBytes > 0 && progressPercent is not null)
                         {
-                            lastReportedPct = pctInt;
-                            lastReportTicks = now;
-                            progressPercent.Report(pct);
+                            var pct = Math.Clamp(received * 100.0 / totalBytes, 0, 99);
+                            var pctInt = (int)Math.Floor(pct);
+                            var now = Environment.TickCount64;
+                            if (pctInt != lastReportedPct && (now - lastReportTicks >= 100 || lastReportedPct < 0))
+                            {
+                                lastReportedPct = pctInt;
+                                lastReportTicks = now;
+                                progressPercent.Report(pct);
+                            }
                         }
                     }
                 }
+                finally { System.Buffers.ArrayPool<byte>.Shared.Return(buffer); }
             }
 
             var actualSha = AppUpdatePlanner.ComputeFileSha256(partPath);

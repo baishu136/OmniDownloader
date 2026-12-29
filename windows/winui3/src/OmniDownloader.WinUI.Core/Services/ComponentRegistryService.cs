@@ -627,16 +627,20 @@ public sealed class ComponentRegistryService
         await using var input = await response.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
         await using (var output = File.Create(tempPath))
         {
-            var buffer = new byte[81920];
-            long received = 0;
-            int read;
-            while ((read = await input.ReadAsync(buffer, ct).ConfigureAwait(false)) > 0)
+            var buffer = System.Buffers.ArrayPool<byte>.Shared.Rent(81920);
+            try
             {
-                await output.WriteAsync(buffer.AsMemory(0, read), ct).ConfigureAwait(false);
-                sha.TransformBlock(buffer, 0, read, null, 0);
-                received += read;
-                progress?.Report(new ComponentDownloadProgress(received, total));
+                long received = 0;
+                int read;
+                while ((read = await input.ReadAsync(buffer, ct).ConfigureAwait(false)) > 0)
+                {
+                    await output.WriteAsync(buffer.AsMemory(0, read), ct).ConfigureAwait(false);
+                    sha.TransformBlock(buffer, 0, read, null, 0);
+                    received += read;
+                    progress?.Report(new ComponentDownloadProgress(received, total));
+                }
             }
+            finally { System.Buffers.ArrayPool<byte>.Shared.Return(buffer); }
             sha.TransformFinalBlock(Array.Empty<byte>(), 0, 0);
         }
         var actual = Convert.ToHexString(sha.Hash ?? Array.Empty<byte>()).ToLowerInvariant();

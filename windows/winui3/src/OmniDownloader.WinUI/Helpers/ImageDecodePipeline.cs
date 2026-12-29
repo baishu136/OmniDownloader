@@ -1,5 +1,6 @@
 using System.Runtime.InteropServices.WindowsRuntime;
 using ImageMagick;
+using OmniDownloader.WinUI.Services;
 using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml.Media.Imaging;
 using Windows.Storage.Streams;
@@ -11,7 +12,6 @@ public sealed class ImageDecodePipeline : IDisposable
 {
     private static readonly HashSet<string> MagickExtensions = new(StringComparer.OrdinalIgnoreCase)
     { ".webp", ".avif", ".heic", ".heif", ".jxl", ".psd", ".tga", ".tiff", ".tif", ".svg", ".ico", ".dds", ".apng" };
-    private static readonly SemaphoreSlim DecodeGate = new(1, 1);
     private readonly CancellationTokenSource _lifetime = new();
     private readonly DispatcherQueue _dispatcher;
     private DispatcherQueueTimer? _timer;
@@ -42,6 +42,7 @@ public sealed class ImageDecodePipeline : IDisposable
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _lifetime.Token);
         var ct = linked.Token;
         ct.ThrowIfCancellationRequested();
+        using var lease = await PerformanceRuntime.Current.Decodes.EnterAsync(ct);
         ByteLength = bytes.LongLength;
         var extension = Path.GetExtension((fileName ?? "").Split('?', '#')[0]);
         var apng = bytes.Length >= 33 && bytes[0] == 137 && bytes.AsSpan().IndexOf("acTL"u8) >= 0;
@@ -59,7 +60,8 @@ public sealed class ImageDecodePipeline : IDisposable
                 HasAlpha = info.BitmapAlphaMode != Windows.Graphics.Imaging.BitmapAlphaMode.Ignore;
                 var scale = Math.Min(1.0, Math.Min(8192.0 / Math.Max(info.PixelWidth, info.PixelHeight),
                     Math.Sqrt(16_000_000.0 / ((double)info.PixelWidth * info.PixelHeight))));
-                if (decodeWidth > 0) scale = Math.Min(scale, (double)decodeWidth / info.PixelWidth);
+                if (decodeWidth > 0)
+                    scale = Math.Min(scale, Math.Min((double)decodeWidth / info.PixelWidth, 2d * decodeWidth / info.PixelHeight));
                 var wic = new BitmapImage { DecodePixelWidth = Math.Max(1, (int)(info.PixelWidth * scale)) };
                 stream.Seek(0);
                 await wic.SetSourceAsync(stream).AsTask(ct);
@@ -69,11 +71,10 @@ public sealed class ImageDecodePipeline : IDisposable
             catch (OperationCanceledException) { throw; }
             catch { /* Missing WIC codec: continue through the bundled decoder. */ }
         }
-        await DecodeGate.WaitAsync(ct);
         MagickImageCollection? frames = null;
         try
         {
-            frames = await Task.Run(() =>
+            frames = await PerformanceRuntime.RunDecode(() =>
             {
                 var collection = new MagickImageCollection();
                 try
@@ -91,7 +92,8 @@ public sealed class ImageDecodePipeline : IDisposable
                         image.AutoOrient(); image.ColorSpace = ColorSpace.sRGB;
                         var scale = Math.Min(1.0, Math.Min(8192.0 / Math.Max(image.Width, image.Height),
                             Math.Sqrt(16_000_000.0 / ((double)image.Width * image.Height))));
-                        if (decodeWidth > 0) scale = Math.Min(scale, (double)decodeWidth / image.Width);
+                        if (decodeWidth > 0)
+                            scale = Math.Min(scale, Math.Min((double)decodeWidth / image.Width, 2d * decodeWidth / image.Height));
                         if (scale < 1) image.Resize((uint)Math.Max(1, image.Width * scale), (uint)Math.Max(1, image.Height * scale));
                     }
                     return collection;
@@ -113,13 +115,13 @@ public sealed class ImageDecodePipeline : IDisposable
             }
             return Source;
         }
-        finally { frames?.Dispose(); DecodeGate.Release(); }
+        finally { frames?.Dispose(); }
     }
     private async Task UpdateFrameAsync(int frame, CancellationToken ct)
     {
         var collection = _frames;
         if (collection is null) return;
-        var pixels = await Task.Run(() =>
+        var pixels = await PerformanceRuntime.RunDecode(() =>
         {
             lock (collection)
             {

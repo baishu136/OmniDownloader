@@ -70,8 +70,10 @@ public sealed partial class NativeImageGalleryView : UserControl, IDisposable, I
         string Format,
         byte[] Bytes);
 
-    private const int ThumbnailTargetShortEdge = 480;
-    private const int ThumbnailMaxLongEdge = 960;
+    private int ThumbnailTargetShortEdge => NativeShellHelper.ThumbnailWidth(
+        _isGridMode ? 192 : _isSidebarOpen ? 128 : 88, XamlRoot?.RasterizationScale ?? 1);
+    private int _prewarmDirection = 1;
+    private readonly HashSet<int> _cachedPages = new();
 
     private readonly AppServices _services;
     private readonly IReadOnlyList<NativeImageEntry> _entries;
@@ -79,11 +81,7 @@ public sealed partial class NativeImageGalleryView : UserControl, IDisposable, I
     private readonly string _title;
     private readonly Window? _owner;
     private readonly Action _close;
-    private readonly SemaphoreSlim _thumbGate = new(4, 4);
     private readonly object _zipLock = new();
-    private readonly object _prefetchLock = new();
-    private readonly Dictionary<int, byte[]> _prefetchedBytes = new();
-    private readonly Dictionary<int, CachedDecodedPage> _decodedPageCache = new();
     private readonly HashSet<int> _thumbRequested = new();
     private readonly CancellationTokenSource _lifetime = new();
 
@@ -349,6 +347,8 @@ public sealed partial class NativeImageGalleryView : UserControl, IDisposable, I
         _services.Loc.LanguageChanged += LanguageChanged;
         Scroller.AddHandler(PointerWheelChangedEvent, new PointerEventHandler(Scroller_PointerWheelChanged), true);
         Loaded += OnLoaded;
+        _services.Performance.Idle += PrewarmGallery;
+        _services.Performance.Profile.BudgetChanged += GalleryBudgetChanged;
         Unloaded += OnUnloaded;
         ActualThemeChanged += ThemeChanged;
         SizeChanged += View_SizeChanged;
@@ -733,8 +733,9 @@ public sealed partial class NativeImageGalleryView : UserControl, IDisposable, I
         var entry = _entries[_index];
         var currentIndex = _index;
 
-        CachedDecodedPage? cachedHit;
-        lock (_prefetchLock) _decodedPageCache.TryGetValue(currentIndex, out cachedHit);
+        _services.Performance.Interrupt();
+        _prewarmDirection = direction < 0 ? -1 : 1;
+        var cachedHit = _services.Performance.Images.Get<CachedDecodedPage>((this, currentIndex));
         // 已适配的同尺寸缓存页可以直接交换图源，无需重排、二次缩放或等待旧图淡出。
         var direct = cachedHit is not null && !wasPending && !_inTransition && _fit &&
             _rotationDegrees == 0 && !_mirrored && Picture.Source is not null &&
@@ -783,7 +784,7 @@ public sealed partial class NativeImageGalleryView : UserControl, IDisposable, I
                 currentIndex,
                 gen,
                 direct);
-            PreloadAdjacentDecodedPages(currentIndex, direction);
+            _services.Performance.Interrupt();
             return;
         }
 
@@ -812,7 +813,7 @@ public sealed partial class NativeImageGalleryView : UserControl, IDisposable, I
                 }
                 else if (!string.IsNullOrEmpty(entry.ZipArchivePath))
                 {
-                    bytes = await Task.Run(() => ReadZipEntryBytes(entry.ZipArchivePath, entry.ZipEntryName), token);
+                    bytes = await PerformanceRuntime.RunDecode(() => ReadZipEntryBytes(entry.ZipArchivePath, entry.ZipEntryName), token);
                 }
                 else if (NativeShellHelper.TryGetCachedMediaBytes(entry.RemoteUrl, entry.TaskId, out var cachedBytes))
                 {
@@ -853,7 +854,7 @@ public sealed partial class NativeImageGalleryView : UserControl, IDisposable, I
             }
 
             ApplyDecodedPageResult(source, w, h, alpha, fmt, bytes, currentIndex, gen, direct: false);
-            PreloadAdjacentDecodedPages(currentIndex, direction);
+            _services.Performance.Interrupt();
         }
         catch (OperationCanceledException)
         {
@@ -1039,19 +1040,22 @@ public sealed partial class NativeImageGalleryView : UserControl, IDisposable, I
 
     private void StoreDecodedPageCache(int index, CachedDecodedPage page)
     {
-        lock (_prefetchLock)
-        {
-            if (!_decodedPageCache.ContainsKey(index) && _decodedPageCache.Count >= 5)
-            {
-                var furthest = _decodedPageCache.Keys.MaxBy(k =>
-                {
-                    var distance = Math.Abs(k - _index);
-                    return Math.Min(distance, _entries.Count - distance);
-                });
-                _decodedPageCache.Remove(furthest);
-            }
-            _decodedPageCache[index] = page;
-        }
+        if (_services.Performance.Profile.Budget.Cool) return;
+        if (_services.Performance.Images.Put((this, index), page, page.Width, page.Height,
+            () => _cachedPages.Remove(index), page.Bytes.LongLength)) _cachedPages.Add(index);
+    }
+
+    private void ReleasePageCache()
+    {
+        var images = _services.Performance.Images;
+        var before = images.Bytes;
+        foreach (var index in _cachedPages.ToArray()) images.Remove((this, index));
+        _services.Performance.Profile.ReportReleased(before - images.Bytes);
+    }
+
+    private void GalleryBudgetChanged(ResourceBudget budget)
+    {
+        if (budget.Cool || budget.HighMemoryPressure) ReleasePageCache();
     }
 
     private async Task SeedCurrentThumbnailFromBytesAsync(int entryIndex, byte[] bytes, string fileName)
@@ -1061,27 +1065,56 @@ public sealed partial class NativeImageGalleryView : UserControl, IDisposable, I
         if (item.Thumbnail is not null || !_thumbRequested.Add(entryIndex)) return;
         try
         {
+            using var lease = await _services.Performance.Decodes.EnterAsync(_lifetime.Token);
             var thumb = await DecodeThumbnailAsync(bytes, fileName, _lifetime.Token);
             if (!_disposed && thumb is not null) SetThumbnail(item, thumb);
         }
         catch { }
+        finally { _thumbRequested.Remove(entryIndex); }
     }
 
-    private void PreloadAdjacentDecodedPages(int center, int direction)
+    private void GalleryScrollChanged(object? sender, ScrollViewerViewChangedEventArgs args) =>
+        _services.Performance.Interrupt();
+
+    private void PrewarmGallery(CancellationToken idle)
     {
-        if (_disposed || _entries.Count < 2) return;
-        var step = direction < 0 ? -1 : 1;
+        if (_disposed || !IsLoaded || _transitionClosing || _entries.Count < 2 || idle.IsCancellationRequested) return;
+        if (_inTransition || _decodingPipeline is not null || Environment.TickCount64 - _lastPageTick < 300) return;
+        var ahead = _services.Performance.Profile.Budget.PredecodeScreensAhead;
+        var center = _index;
+        var screen = Math.Max(1, (int)Math.Ceiling(ActualWidth / 88));
+        if (_isGridMode || _isSidebarOpen)
+        {
+            var repeater = _isGridMode ? GridOverviewRepeater : SidebarGalleryRepeater;
+            var indices = Enumerable.Range(0, VisualTreeHelper.GetChildrenCount(repeater))
+                .Select(i => repeater.GetElementIndex((UIElement)VisualTreeHelper.GetChild(repeater, i)))
+                .Where(i => i >= 0).ToArray();
+            if (indices.Length == 0) return;
+            center = (indices.Max() + indices.Min()) / 2;
+            screen = Math.Max(2, (int)(ActualHeight / 160) * (_isGridMode ? (int)Math.Max(1, ActualWidth / 180) : 2));
+        }
+        var radius = (int)Math.Ceiling(screen * (.5 + ahead));
+        for (int offset = 0; offset <= radius; offset++)
+        {
+            if (center + offset < _thumbItems.Count) EnsureThumbnailAsync(_thumbItems[center + offset], idle);
+            if (offset > 0 && center >= offset) EnsureThumbnailAsync(_thumbItems[center - offset], idle);
+        }
+        if (!_isGridMode && ahead >= 1) PreloadAdjacentDecodedPages(_index, _prewarmDirection, idle, (int)ahead);
+    }
+
+    private void PreloadAdjacentDecodedPages(int center, int step, CancellationToken idle, int count)
+    {
         var targets = new[] { (center + step + _entries.Count) % _entries.Count, (center - step + _entries.Count) % _entries.Count };
-        var ct = _load?.Token ?? _lifetime.Token;
+        var lifetime = _load?.Token ?? _lifetime.Token;
         DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, async () =>
         {
-            foreach (var idx in targets)
+            if (_disposed || idle.IsCancellationRequested || lifetime.IsCancellationRequested) return;
+            using var linked = CancellationTokenSource.CreateLinkedTokenSource(idle, lifetime);
+            var ct = linked.Token;
+            foreach (var idx in targets.Distinct().Take(count))
             {
                 if (_disposed || ct.IsCancellationRequested) return;
-                lock (_prefetchLock)
-                {
-                    if (_decodedPageCache.ContainsKey(idx)) continue;
-                }
+                if (_cachedPages.Contains(idx)) continue;
                 try
                 {
                     var item = _entries[idx];
@@ -1092,20 +1125,10 @@ public sealed partial class NativeImageGalleryView : UserControl, IDisposable, I
                     if (data is null)
                     {
                         if (File.Exists(item.LocalFilePath)) data = await File.ReadAllBytesAsync(item.LocalFilePath, ct);
-                        else if (!string.IsNullOrEmpty(item.ZipArchivePath)) data = await Task.Run(() => ReadZipEntryBytes(item.ZipArchivePath, item.ZipEntryName), ct);
+                        else if (!string.IsNullOrEmpty(item.ZipArchivePath)) data = await PerformanceRuntime.RunDecode(() => ReadZipEntryBytes(item.ZipArchivePath, item.ZipEntryName), ct);
                         else if (NativeShellHelper.TryGetCachedMediaBytes(item.RemoteUrl, item.TaskId, out var cBytes)) data = cBytes;
                     }
                     if (data is not { Length: > 0 and <= 16 * 1024 * 1024 } || _disposed || ct.IsCancellationRequested) continue;
-                    // 预读和预解码共用同一份字节，避免同时读两次文件或重复解压。
-                    lock (_prefetchLock)
-                    {
-                        if (_prefetchedBytes.Count >= 4 && !_prefetchedBytes.ContainsKey(idx))
-                        {
-                            var furthest = _prefetchedBytes.Keys.MaxBy(k => Math.Abs(k - center));
-                            _prefetchedBytes.Remove(furthest);
-                        }
-                        _prefetchedBytes[idx] = data;
-                    }
                     using var dec = new ImageDecodePipeline(DispatcherQueue);
                     var src = await dec.DecodeAsync(data, name, cancellationToken: ct);
                     if (src is not null && dec.Width > 0 && dec.Height > 0 && !_disposed && !ct.IsCancellationRequested)
@@ -1141,16 +1164,8 @@ public sealed partial class NativeImageGalleryView : UserControl, IDisposable, I
 
     private bool TryTakePrefetchedBytes(int entryIndex, out byte[] bytes)
     {
-        lock (_prefetchLock)
-        {
-            if (_prefetchedBytes.TryGetValue(entryIndex, out var hit) && hit.Length > 0)
-            {
-                bytes = hit;
-                return true;
-            }
-        }
-        bytes = Array.Empty<byte>();
-        return false;
+        bytes = _services.Performance.Images.Get<CachedDecodedPage>((this, entryIndex))?.Bytes ?? [];
+        return bytes.Length != 0;
     }
 
     private byte[] ReadZipEntryBytes(string zipPath, string entryName)
@@ -1249,28 +1264,21 @@ public sealed partial class NativeImageGalleryView : UserControl, IDisposable, I
 
     private void PreloadNearbyThumbnails(int center)
     {
-        if (_disposed || _thumbItems.Count == 0) return;
-        var seen = new HashSet<int>();
-        void Enqueue(int idx)
-        {
-            if (idx >= 0 && idx < _thumbItems.Count && seen.Add(idx))
-            {
-                EnsureThumbnailAsync(_thumbItems[idx]);
-            }
-        }
+        if (_disposed || center < 0 || center >= _thumbItems.Count) return;
+        EnsureThumbnailAsync(_thumbItems[center]);
+        _services.Performance.Interrupt();
+    }
 
-        // 优先加载当前页及底部胶片带可见范围（中心向外扩散），其次加载侧边栏前排列表项
-        Enqueue(center);
-        for (int delta = 1; delta <= 8; delta++)
-        {
-            Enqueue(center + delta);
-            Enqueue(center - delta);
-        }
-        int sidebarLimit = Math.Min(_thumbItems.Count, 14);
-        for (int i = 0; i < sidebarLimit; i++)
-        {
-            Enqueue(i);
-        }
+    private bool Realized(int i) => FilmstripRepeater.TryGetElement(i) is not null ||
+        GridOverviewRepeater.TryGetElement(i) is not null || SidebarGalleryRepeater.TryGetElement(i) is not null;
+
+    private void ThumbClearing(ItemsRepeater sender, ItemsRepeaterElementClearingEventArgs args)
+    {
+        var i = sender.GetElementIndex(args.Element);
+        if (_disposed || i < 0 || i >= _thumbItems.Count) return;
+        var item = _thumbItems[i];
+        if (_services.Performance.Images.Get<ImageSource>(item) is null)
+            DispatcherQueue.TryEnqueue(() => { if (!_disposed && !Realized(i)) item.Thumbnail = null; });
     }
 
     private void ThumbRepeater_ElementPrepared(ItemsRepeater sender, ItemsRepeaterElementPreparedEventArgs args)
@@ -1326,75 +1334,71 @@ public sealed partial class NativeImageGalleryView : UserControl, IDisposable, I
 
     private void SetThumbnail(GalleryThumbItem item, ImageSource thumb)
     {
+        if (thumb is BitmapSource bitmap)
+            _services.Performance.Images.Put(item, thumb, bitmap.PixelWidth, bitmap.PixelHeight,
+                () => { if (!_disposed && !Realized(item.Index)) item.Thumbnail = null; });
         item.Thumbnail = thumb;
         if (item.Index == _index && _generation > 1 && _bytes is null &&
             _decodingPipeline is not null && !_inTransition && !_transitionClosing)
             ShowPageOverlay(thumb, preview: true);
     }
 
-    private async void EnsureThumbnailAsync(GalleryThumbItem item)
+    private async void EnsureThumbnailAsync(GalleryThumbItem item, CancellationToken idle = default)
     {
-        if (_disposed || item.Thumbnail is not null || !_thumbRequested.Add(item.Index)) return;
+        if (_disposed || idle.IsCancellationRequested) return;
+        if (item.Thumbnail is not null)
+        {
+            _services.Performance.Images.Get<ImageSource>(item);
+            return;
+        }
+        if (!_thumbRequested.Add(item.Index)) return;
         item.IsLoading = true;
-        var ct = _lifetime.Token;
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token, idle);
+        var ct = linked.Token;
         try
         {
-            await _thumbGate.WaitAsync(ct);
-            try
+            var entry = item.Entry;
+            ImageSource? thumb;
+            if (TryTakePrefetchedBytes(item.Index, out var bytes) ||
+                File.Exists(entry.LocalFilePath) || !string.IsNullOrEmpty(entry.ZipArchivePath))
             {
-                if (_disposed || ct.IsCancellationRequested || item.Thumbnail is not null) return;
-                var entry = item.Entry;
-                ImageSource? thumb = null;
-
-                if (TryTakePrefetchedBytes(item.Index, out var preBytes))
-                {
-                    var name = File.Exists(entry.LocalFilePath) ? entry.LocalFilePath : entry.ZipEntryName;
-                    thumb = await DecodeThumbnailAsync(preBytes, name, ct);
-                }
-                else if (File.Exists(entry.LocalFilePath))
-                {
-                    var bytes = await File.ReadAllBytesAsync(entry.LocalFilePath, ct);
-                    thumb = await DecodeThumbnailAsync(bytes, entry.LocalFilePath, ct);
-                }
-                else if (!string.IsNullOrEmpty(entry.ZipArchivePath))
-                {
-                    var bytes = await Task.Run(() => ReadZipEntryBytes(entry.ZipArchivePath, entry.ZipEntryName), ct);
-                    thumb = await DecodeThumbnailAsync(bytes, entry.ZipEntryName, ct);
-                }
-                else if (!string.IsNullOrWhiteSpace(entry.RemoteUrl))
-                {
-                    thumb = await NativeShellHelper.LoadImageAsync(entry.RemoteUrl, decodePixelWidth: ThumbnailTargetShortEdge, ct: ct, taskId: entry.TaskId);
-                }
-
-                if (!_disposed && !ct.IsCancellationRequested && thumb is not null)
-                {
-                    SetThumbnail(item, thumb);
-                }
+                using var lease = await _services.Performance.Decodes.EnterAsync(ct);
+                var local = File.Exists(entry.LocalFilePath);
+                if (bytes.Length == 0)
+                    bytes = local ? await File.ReadAllBytesAsync(entry.LocalFilePath, ct)
+                        : await PerformanceRuntime.RunDecode(() => ReadZipEntryBytes(entry.ZipArchivePath, entry.ZipEntryName), ct);
+                thumb = await DecodeThumbnailAsync(bytes, local ? entry.LocalFilePath : entry.ZipEntryName, ct);
             }
-            finally
+            else
             {
-                _thumbGate.Release();
+                thumb = (await NativeShellHelper.LoadImageWithBytesAsync(entry.RemoteUrl, ThumbnailTargetShortEdge, ct, entry.TaskId)).Bitmap;
             }
+            if (!_disposed && !ct.IsCancellationRequested && thumb is not null) SetThumbnail(item, thumb);
         }
         catch (OperationCanceledException) { }
         catch { }
         finally
         {
-            if (!_disposed) item.IsLoading = false;
+            _thumbRequested.Remove(item.Index);
+            if (!_disposed)
+            {
+                item.IsLoading = false;
+                if (idle.IsCancellationRequested && Realized(item.Index)) EnsureThumbnailAsync(item);
+            }
         }
     }
 
-    private static (int Width, int Height) ComputeThumbnailDecodeDimensions(uint origW, uint origH)
+    private static (int Width, int Height) ComputeThumbnailDecodeDimensions(uint origW, uint origH, int target)
     {
-        if (origW == 0 || origH == 0) return (ThumbnailTargetShortEdge, 0);
+        if (origW == 0 || origH == 0) return (target, 0);
         var minSide = Math.Min(origW, origH);
         var maxSide = Math.Max(origW, origH);
-        if (minSide <= ThumbnailTargetShortEdge && maxSide <= ThumbnailMaxLongEdge) return (0, 0);
+        if (minSide <= target && maxSide <= (target * 2)) return (0, 0);
 
-        double scale = ThumbnailTargetShortEdge / (double)minSide;
-        if (maxSide * scale > ThumbnailMaxLongEdge)
+        double scale = target / (double)minSide;
+        if (maxSide * scale > (target * 2))
         {
-            scale = ThumbnailMaxLongEdge / (double)maxSide;
+            scale = (target * 2) / (double)maxSide;
         }
         return ((int)Math.Max(1, Math.Round(origW * scale)), (int)Math.Max(1, Math.Round(origH * scale)));
     }
@@ -1403,7 +1407,6 @@ public sealed partial class NativeImageGalleryView : UserControl, IDisposable, I
     {
         if (bytes.Length == 0 || ct.IsCancellationRequested) return null;
         var ext = Path.GetExtension((fileName ?? "").Split('?', '#')[0]);
-        // 优先尝试轻量化 WIC 解码 480p 缩略图；对于 WebP/AVIF/JXL/PSD/APNG 走 Magick 480p 快速降采样
         if (!string.Equals(ext, ".webp", StringComparison.OrdinalIgnoreCase) &&
             !string.Equals(ext, ".avif", StringComparison.OrdinalIgnoreCase) &&
             !string.Equals(ext, ".heic", StringComparison.OrdinalIgnoreCase) &&
@@ -1416,7 +1419,7 @@ public sealed partial class NativeImageGalleryView : UserControl, IDisposable, I
                 await stream.WriteAsync(bytes.AsBuffer()).AsTask(ct);
                 stream.Seek(0);
                 var decoder = await BitmapDecoder.CreateAsync(stream).AsTask(ct);
-                var (dw, dh) = ComputeThumbnailDecodeDimensions(decoder.OrientedPixelWidth, decoder.OrientedPixelHeight);
+                var (dw, dh) = ComputeThumbnailDecodeDimensions(decoder.OrientedPixelWidth, decoder.OrientedPixelHeight, ThumbnailTargetShortEdge);
                 stream.Seek(0);
                 var wic = new BitmapImage();
                 if (dw > 0 && dh > 0)
@@ -1426,7 +1429,7 @@ public sealed partial class NativeImageGalleryView : UserControl, IDisposable, I
                 }
                 else
                 {
-                    wic.DecodePixelWidth = ThumbnailTargetShortEdge;
+                    wic.DecodePixelWidth = (int)decoder.OrientedPixelWidth;
                 }
                 await wic.SetSourceAsync(stream).AsTask(ct);
                 if (wic.PixelWidth > 0) return wic;
@@ -1435,13 +1438,14 @@ public sealed partial class NativeImageGalleryView : UserControl, IDisposable, I
             catch { }
         }
 
-        var raw = await Task.Run(() =>
+        var target = ThumbnailTargetShortEdge;
+        var raw = await PerformanceRuntime.RunDecode(() =>
         {
             ct.ThrowIfCancellationRequested();
             using var img = new MagickImage(bytes, new MagickReadSettings { FrameCount = 1 });
             img.AutoOrient();
             img.ColorSpace = ColorSpace.sRGB;
-            var (dw, dh) = ComputeThumbnailDecodeDimensions(img.Width, img.Height);
+            var (dw, dh) = ComputeThumbnailDecodeDimensions(img.Width, img.Height, target);
             if (dw > 0 && dh > 0 && (dw < img.Width || dh < img.Height))
             {
                 img.Resize(new MagickGeometry((uint)dw, (uint)dh) { IgnoreAspectRatio = false });
@@ -3217,11 +3221,10 @@ public sealed partial class NativeImageGalleryView : UserControl, IDisposable, I
         _load = null;
         _services.Loc.LanguageChanged -= LanguageChanged;
         _bytes = null;
-        lock (_prefetchLock)
-        {
-            _prefetchedBytes.Clear();
-            _decodedPageCache.Clear();
-        }
+        _services.Performance.Idle -= PrewarmGallery;
+        _services.Performance.Profile.BudgetChanged -= GalleryBudgetChanged;
+        ReleasePageCache();
+        foreach (var item in _thumbItems) _services.Performance.Images.Remove(item);
         _decodingPipeline?.Dispose();
         _decodingPipeline = null;
         Picture.Source = null;

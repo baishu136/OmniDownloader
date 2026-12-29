@@ -1,5 +1,6 @@
 using System.Runtime.InteropServices;
 using Microsoft.UI.Dispatching;
+using OmniDownloader.WinUI.Core.Services;
 
 namespace OmniDownloader.WinUI.Services;
 
@@ -8,6 +9,8 @@ internal sealed class MpvEngine : IDisposable
     const string Lib = "libmpv-2.dll";
     [DllImport(Lib)] static extern nint mpv_create();
     [DllImport(Lib)] static extern int mpv_initialize(nint h);
+    [DllImport(Lib)] static extern int mpv_command_string(nint h, string cmd);
+    [DllImport(Lib)] static extern int mpv_set_property_string(nint h, string key, string value);
     [DllImport(Lib)] static extern int mpv_set_option_string(nint h, string key, string value);
     [DllImport(Lib)] static extern int mpv_command_async(nint h, ulong id, nint[] args);
     [DllImport(Lib)] static extern int mpv_set_property_async(nint h, ulong id, string key, int type, ref double value);
@@ -21,6 +24,97 @@ internal sealed class MpvEngine : IDisposable
     [StructLayout(LayoutKind.Sequential)] struct Property { public nint Name; public int Format; public nint Data; }
     internal nint Handle { get; private set; }
     readonly DispatcherQueue queue;
+    readonly PerformanceRuntime runtime = PerformanceRuntime.Current;
+    private static readonly object idleGate = new();
+    private static nint idleHandle;
+    private static bool idleAudio;
+    private static long idleSince;
+    private static Timer? idleTimer;
+    private static long idleEpoch;
+    private static TimeSpan idleDelay;
+    private static bool shutdown;
+    private volatile ResourceBudget budget;
+
+    internal static void ConfigureIdle(TimeSpan delay, bool closing = false)
+    {
+        lock (idleGate)
+        {
+            shutdown |= closing;
+            idleDelay = delay;
+            ScheduleRelease();
+        }
+    }
+
+    private static void ScheduleRelease()
+    {
+        idleTimer?.Dispose();
+        idleTimer = null;
+        var epoch = ++idleEpoch;
+        if (idleHandle == 0) return;
+        var remaining = idleDelay - TimeSpan.FromMilliseconds(Environment.TickCount64 - idleSince);
+        if (shutdown || remaining <= TimeSpan.Zero)
+        {
+            var handle = idleHandle;
+            idleHandle = 0;
+            _ = Task.Run(() =>
+            {
+                mpv_terminate_destroy(handle);
+                PerformanceRuntime.Current.Log("mpv idle released");
+            });
+            return;
+        }
+        idleTimer = new Timer(_ =>
+        {
+            lock (idleGate)
+                if (idleEpoch == epoch) ScheduleRelease();
+        }, null, remaining, Timeout.InfiniteTimeSpan);
+    }
+
+    private static nint TakeIdle(bool audio)
+    {
+        lock (idleGate)
+        {
+            if (idleHandle == 0 || idleAudio != audio || shutdown) return 0;
+            var handle = idleHandle;
+            idleHandle = 0;
+            ScheduleRelease();
+            return handle;
+        }
+    }
+
+    private static bool Park(nint handle, bool audio)
+    {
+        // Release media/file handles before Completion, independently of the native instance TTL.
+        if (mpv_command_string(handle, "stop") < 0) return false;
+        lock (idleGate)
+        {
+            if (shutdown || idleHandle != 0 || idleDelay <= TimeSpan.Zero) return false;
+            idleHandle = handle;
+            idleAudio = audio;
+            idleSince = Environment.TickCount64;
+            ScheduleRelease();
+            return true;
+        }
+    }
+
+    private void BudgetUpdated(ResourceBudget next)
+    {
+        var previous = budget;
+        budget = next;
+        if (next.MpvDemuxerMaxBytes == previous.MpvDemuxerMaxBytes) return;
+        lock (gate)
+            if (!stopping && _initialized) mpv_wakeup(Handle);
+    }
+
+    private void ApplyBuffer(nint handle, ResourceBudget next, bool initial)
+    {
+        int SetLimit(string name, long limit) => initial
+            ? mpv_set_option_string(handle, name, limit.ToString(System.Globalization.CultureInfo.InvariantCulture))
+            : mpv_set_property_string(handle, name, limit.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        var forward = SetLimit("demuxer-max-bytes", next.MpvDemuxerMaxBytes);
+        var back = SetLimit("demuxer-max-back-bytes", next.MpvBackBytes);
+        runtime.Log($"mpv buffer={next.MpvDemuxerMaxBytes} back={next.MpvBackBytes} status={forward}/{back}");
+    }
     readonly Task worker;
     readonly TaskCompletionSource<nint> _initTcs = new(TaskCreationOptions.RunContinuationsAsynchronously);
     readonly List<Action> _pendingActions = new();
@@ -60,13 +154,15 @@ internal sealed class MpvEngine : IDisposable
     internal MpvEngine(DispatcherQueue dispatcher, bool audio)
     {
         queue = dispatcher;
-        // 将高耗时的 libmpv.dll 加载与上下文初始化异步移出 UI 线程，确保点击卡片后第 1 帧即可无缝展开
+        budget = runtime.Profile.Budget;
+        runtime.Profile.BudgetChanged += BudgetUpdated;
         worker = Task.Factory.StartNew(() => InitializeAndRun(audio), TaskCreationOptions.LongRunning);
     }
 
     void InitializeAndRun(bool audio)
     {
         nint handle = 0;
+        bool reusable = false;
         try
         {
             if (stopping)
@@ -74,15 +170,28 @@ internal sealed class MpvEngine : IDisposable
                 _initTcs.TrySetResult(0);
                 return;
             }
-            handle = mpv_create();
-            if (handle == 0) throw new InvalidOperationException("mpv_create");
-            foreach (var pair in new[] { "config=no", "hwdec=auto-safe", "keep-open=yes", "ytdl=no", "audio-display=no", "sub-auto=fuzzy", "volume-max=150", audio ? "vid=no" : "vo=libmpv" })
+            handle = TakeIdle(audio);
+            var applied = budget;
+            if (handle == 0)
             {
-                var parts = pair.Split('=');
-                if (mpv_set_option_string(handle, parts[0], parts[1]) < 0) throw new InvalidOperationException(pair);
+                handle = mpv_create();
+                if (handle == 0) throw new InvalidOperationException("mpv_create");
+                foreach (var pair in new[] { "config=no", "hwdec=auto-safe", "keep-open=yes", "ytdl=no", "audio-display=no", "sub-auto=fuzzy", "volume-max=150", audio ? "vid=no" : "vo=libmpv" })
+                {
+                    var parts = pair.Split('=');
+                    if (mpv_set_option_string(handle, parts[0], parts[1]) < 0) throw new InvalidOperationException(pair);
+                }
+                ApplyBuffer(handle, applied, true);
+                if (mpv_initialize(handle) < 0) throw new InvalidOperationException("mpv_initialize");
+                for (int i = 0; i < Keys.Length; i++) mpv_observe_property(handle, (ulong)i, Keys[i], i is 2 or 3 ? 3 : 5);
             }
-            if (mpv_initialize(handle) < 0) throw new InvalidOperationException("mpv_initialize");
-            for (int i = 0; i < Keys.Length; i++) mpv_observe_property(handle, (ulong)i, Keys[i], i is 2 or 3 ? 3 : 5);
+            else
+            {
+                while (Marshal.ReadInt32(mpv_wait_event(handle, 0)) != 0) { }
+                foreach (var key in new[] { "speed", "pause", "loop-file", "aid", "sid" })
+                    mpv_set_property_string(handle, key, key switch { "speed" => "1", "aid" or "sid" => "auto", _ => "no" });
+                ApplyBuffer(handle, applied, false);
+            }
 
             List<Action>? deferred = null;
             lock (gate)
@@ -106,7 +215,8 @@ internal sealed class MpvEngine : IDisposable
                 foreach (var act in deferred) act();
             }
             _initTcs.TrySetResult(handle);
-            RunLoop(handle);
+            RunLoop(handle, applied);
+            reusable = true;
         }
         catch
         {
@@ -124,7 +234,16 @@ internal sealed class MpvEngine : IDisposable
                 _pendingActions.Clear();
             }
             _initTcs.TrySetResult(0);
-            try { ReleaseRenderer?.Invoke(); }
+            try
+            {
+                ReleaseRenderer?.Invoke();
+                ReleaseRenderer = null;
+                if (reusable && Park(handle, audio))
+                {
+                    runtime.Log($"mpv idle delay={budget.MpvIdleDisposeDelay.TotalSeconds}s");
+                    handle = 0;
+                }
+            }
             finally
             {
                 if (handle != 0) mpv_terminate_destroy(handle);
@@ -187,7 +306,7 @@ internal sealed class MpvEngine : IDisposable
         finally { mpv_free(p); }
     }
 
-    void RunLoop(nint handle)
+    void RunLoop(nint handle, ResourceBudget applied)
     {
         // Preserve the last sample when a seek ends while paused. A leading-edge-only
         // throttle can leave the UI at the previous frame until playback resumes.
@@ -195,6 +314,12 @@ internal sealed class MpvEngine : IDisposable
         double? pendingPosition = null;
         while (!stopping)
         {
+            var current = budget;
+            if (applied.MpvDemuxerMaxBytes != current.MpvDemuxerMaxBytes)
+            {
+                ApplyBuffer(handle, current, false);
+                applied = current;
+            }
             var timeout = pendingPosition.HasValue ? Math.Max(0, nextPositionAt - Environment.TickCount64) / 1000d : -1;
             var e = Marshal.PtrToStructure<Event>(mpv_wait_event(handle, timeout));
             if (stopping) break;
@@ -245,6 +370,7 @@ internal sealed class MpvEngine : IDisposable
 
     public void Dispose()
     {
+        runtime.Profile.BudgetChanged -= BudgetUpdated;
         lock (gate)
         {
             if (stopping) return;
