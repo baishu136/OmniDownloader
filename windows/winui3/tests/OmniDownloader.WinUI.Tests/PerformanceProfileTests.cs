@@ -1,0 +1,136 @@
+using OmniDownloader.WinUI.Core.Services;
+using Xunit;
+
+namespace OmniDownloader.WinUI.Tests;
+
+public sealed class PerformanceProfileTests
+{
+    private sealed class Clock : TimeProvider
+    {
+        public long Seconds;
+        public TimerStub? Timer;
+        public override long TimestampFrequency => 1;
+        public override long GetTimestamp() => Seconds;
+        public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
+            => Timer = new TimerStub(() => callback(state), dueTime);
+
+        public sealed class TimerStub(Action callback, TimeSpan delay) : ITimer
+        {
+            public bool Cancelled;
+            public TimeSpan Delay => delay;
+            public void Fire() => callback();
+            public bool Change(TimeSpan dueTime, TimeSpan period) => throw new NotSupportedException();
+            public void Dispose() => Cancelled = true;
+            public ValueTask DisposeAsync() { Dispose(); return ValueTask.CompletedTask; }
+        }
+    }
+
+    [Theory]
+    [InlineData(8, 16, false, PerformanceTier.Eco)]
+    [InlineData(16, 4, false, PerformanceTier.Eco)]
+    [InlineData(16, 5, false, PerformanceTier.Eco)]
+    [InlineData(16, 6, false, PerformanceTier.Balanced)]
+    [InlineData(23, 16, false, PerformanceTier.Balanced)]
+    [InlineData(24, 12, false, PerformanceTier.Performance)]
+    [InlineData(32, 8, false, PerformanceTier.Balanced)]
+    [InlineData(32, 16, true, PerformanceTier.Balanced)]
+    [InlineData(16, 8, true, PerformanceTier.Eco)]
+    [InlineData(8, 4, true, PerformanceTier.Eco)]
+    public void UsesWeakerComponentAndPower(int gb, int cores, bool battery, PerformanceTier tier)
+    {
+        using var s = new PerformanceProfileService(new((ulong)gb << 30, cores, 45, battery), a => a());
+        Assert.Equal(tier, s.Budget.Tier);
+    }
+
+    [Theory]
+    [InlineData(PerformanceMode.Eco, 80, .5, 2, 48, 0, 30)]
+    [InlineData(PerformanceMode.Balanced, 192, 1, 4, 128, 30, 150)]
+    [InlineData(PerformanceMode.Performance, 448, 2, 8, 256, 60, 360)]
+    public void LiveModesAndHysteresis(PerformanceMode mode, int mb, double ahead, int decode, int mpv, int delay, int tray)
+    {
+        using var s = new PerformanceProfileService(new(32UL << 30, 16, 84, true), a => a());
+        s.SetMode(mode);
+        var b = s.Budget;
+        Assert.Equal(mb * ResourceBudget.MiB, b.ImageCacheMaxBytes);
+        Assert.Equal(ahead, b.PredecodeScreensAhead);
+        Assert.Equal(decode, b.DecodeConcurrency);
+        Assert.Equal(mpv * ResourceBudget.MiB, b.MpvDemuxerMaxBytes);
+        Assert.Equal(TimeSpan.FromSeconds(delay), b.MpvIdleDisposeDelay);
+        Assert.Equal(TimeSpan.FromSeconds(tray), b.TrayTrimDelay);
+        int changes = 0;
+        s.BudgetChanged += _ => changes++;
+        s.Sample(85, false);
+        Assert.False(s.CanPrewarm);
+        Assert.Equal(b.ImageCacheMaxBytes / 2, s.Budget.ImageCacheMaxBytes);
+        s.Sample(80, true);
+        Assert.True(s.Budget.HighMemoryPressure);
+        s.Sample(75, true);
+        Assert.Equal(b, s.Budget);
+        Assert.Equal(2, changes);
+        s.SetMode(PerformanceMode.Auto);
+        Assert.Equal(PerformanceTier.Balanced, s.Budget.Tier);
+        s.Sample(70, false);
+        Assert.Equal(PerformanceTier.Performance, s.Budget.Tier);
+    }
+
+    [Fact]
+    public void WarmWakeCancelsQueuedTrimAndLongIdleCollectsOnce()
+    {
+        var clock = new Clock();
+        using var s = new PerformanceProfileService(new(8UL << 30, 4, 20, false), a => a(), clock: clock);
+        int gc = 0;
+        s.CollectIdle += _ => gc++;
+        s.SetActivity(WindowActivity.MinimizedToTray);
+        var stale = clock.Timer!;
+        Assert.Equal(TimeSpan.FromSeconds(30), stale.Delay);
+        clock.Seconds = 9;
+        s.SetActivity(WindowActivity.Foreground);
+        Assert.True(stale.Cancelled);
+        clock.Seconds = 32;
+        stale.Fire();
+        Assert.False(s.Budget.Cool);
+        s.SetActivity(WindowActivity.Background);
+        clock.Seconds += 30;
+        clock.Timer!.Fire();
+        Assert.True(s.Budget.Cool);
+        s.ReportReleased(16 * ResourceBudget.MiB);
+        Assert.Equal(TimeSpan.FromSeconds(270), clock.Timer!.Delay);
+        clock.Seconds += 270;
+        clock.Timer.Fire();
+        s.Sample(50, false);
+        Assert.Equal(1, gc);
+        s.SetActivity(WindowActivity.Foreground);
+        Assert.True(s.CanPrewarm);
+    }
+
+    [Fact]
+    public void CacheChargesPixelsEvictsLeastRecentAndShrinks()
+    {
+        var lru = new PixelCache(800);
+        var evicted = false;
+        lru.Put("a", "a", 10, 10);
+        lru.Put("b", "b", 10, 10, () => evicted = true);
+        Assert.Equal("a", lru.Get<string>("a"));
+        lru.Put("c", "c", 10, 10);
+        Assert.True(evicted);
+        Assert.Equal(400, lru.Trim(400));
+        Assert.Null(lru.Get<string>("a"));
+        Assert.False(lru.Put("large", "big", int.MaxValue, int.MaxValue));
+        Assert.Equal(400, lru.Bytes);
+    }
+
+    [Fact]
+    public async Task DecodeQueueResizesAndCancelsWithoutInterruptingActiveWork()
+    {
+        var gate = new DecodeLimiter(1);
+        using var first = await gate.EnterAsync(default);
+        using var stop = new CancellationTokenSource();
+        var queued = gate.EnterAsync(stop.Token).AsTask();
+        stop.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => queued);
+        var next = gate.EnterAsync(default).AsTask();
+        Assert.False(next.IsCompleted);
+        gate.Resize(2);
+        using var second = await next.WaitAsync(TimeSpan.FromSeconds(1));
+    }
+}
