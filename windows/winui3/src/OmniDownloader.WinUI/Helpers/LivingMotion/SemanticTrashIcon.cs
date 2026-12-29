@@ -178,6 +178,18 @@ public sealed class SemanticTrashIcon : SemanticIconBase
             phase: SemanticMotionPhase.Action);
     }
 
+    public void ResetToResting(bool animate = true)
+    {
+        if (animate)
+        {
+            CloseLid();
+            return;
+        }
+        _lockedOpenForChoreography = false;
+        EnsureLidVisual();
+        ApplyLidStatic(0f, Vector3.Zero);
+    }
+
     public void CloseLid(int durationMs = MotionProfile.DeleteLidCloseDuration, int delayMs = 0)
     {
         _lockedOpenForChoreography = false;

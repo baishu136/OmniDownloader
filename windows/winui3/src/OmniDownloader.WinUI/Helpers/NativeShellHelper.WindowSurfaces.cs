@@ -304,17 +304,13 @@ public static partial class NativeShellHelper
     internal static void PrepareWorkspaceTopFrostForPageSwitch(Window window, FrameworkElement? nextPage = null)
     {
         if (window.Content is not FrameworkElement root || !MainSurfaces.TryGetValue(root, out var state)) return;
-        if (root.FindName("WorkspaceTopFrostHost") is not Border host) return;
-        var scroller = ResolveActiveScrollViewer(nextPage);
-        state.TopFrost.ObserveScroller(host, scroller, animateHandover: true);
+        state.TopFrost.SwitchPage(nextPage, animate: true);
     }
 
     internal static void SyncWorkspaceTopFrostScrollObserver(Window window, FrameworkElement? hostOrPage)
     {
         if (window.Content is not FrameworkElement root || !MainSurfaces.TryGetValue(root, out var state)) return;
-        if (root.FindName("WorkspaceTopFrostHost") is not Border host) return;
-        var scroller = ResolveActiveScrollViewer(hostOrPage);
-        state.TopFrost.ObserveScroller(host, scroller);
+        state.TopFrost.SwitchPage(hostOrPage, animate: false);
     }
 
 #if PERFORMANCE_PROBE
@@ -323,28 +319,19 @@ public static partial class NativeShellHelper
 
     private static ScrollViewer? ResolveActiveScrollViewer(FrameworkElement? hostOrPage)
     {
-        if (hostOrPage is Frame frame && frame.Content is Page framePage)
-        {
-            return FindMarkedWorkspaceScrollViewer(framePage)
-                ?? framePage.Content as ScrollViewer
-                ?? FindVisualChild<ScrollViewer>(framePage);
-        }
-        if (hostOrPage is Page directPage)
-        {
-            return FindMarkedWorkspaceScrollViewer(directPage)
-                ?? directPage.Content as ScrollViewer
-                ?? FindVisualChild<ScrollViewer>(directPage);
-        }
+        if (hostOrPage is Frame { Content: Page framePage }) hostOrPage = framePage;
         if (hostOrPage is Panel cacheHost)
         {
             foreach (var child in cacheHost.Children)
             {
-                if (child is Page { Visibility: Visibility.Visible } activePage)
-                {
-                    return activePage.Content as ScrollViewer ?? FindVisualChild<ScrollViewer>(activePage);
-                }
+                if (child is Page { Visibility: Visibility.Visible, IsHitTestVisible: true } activePage)
+                    return ResolveActiveScrollViewer(activePage);
             }
+            return null;
         }
+        if (hostOrPage is Views.SettingsPage settings) return settings.WorkspaceScroller;
+        if (hostOrPage is Page { Content: ScrollViewer root }) return root;
+        if (hostOrPage is Page other) return FindMarkedWorkspaceScrollViewer(other) ?? FindVisualChild<ScrollViewer>(other);
         return hostOrPage is not null ? FindVisualChild<ScrollViewer>(hostOrPage) : null;
     }
 
@@ -395,6 +382,7 @@ public static partial class NativeShellHelper
         private UIElement? _capturedContent;
         private long _extentToken;
         private long _handoverGen;
+        private bool _handoverPending;
         private ScrollContentPresenter? _presenter;
         private Visual? _source;
         private CompositionClip? _previousClip;
@@ -501,12 +489,28 @@ public static partial class NativeShellHelper
         /// <summary>顶部遮罩当前是否有可见内容（供切页交接判断是否需要淡入淡出）。</summary>
         internal bool IsShowing => _output is not null && _output.Opacity > 0.05f;
 
+        internal void SwitchPage(FrameworkElement? page, bool animate)
+        {
+            if (_host is null) return;
+            ObserveScroller(_host, ResolveActiveScrollViewer(page), animate);
+        }
+
         internal void ObserveScroller(Border? host, ScrollViewer? scroller) => ObserveScroller(host, scroller, animateHandover: false);
 
         internal void ObserveScroller(Border? host, ScrollViewer? scroller, bool animateHandover)
         {
-            if (ReferenceEquals(_scroller, scroller)) return;
+            if (ReferenceEquals(_scroller, scroller))
+            {
+                if (_handoverPending && host is not null)
+                {
+                    _handoverGen++;
+                    _handoverPending = false;
+                    ResetHostOpacity(host);
+                }
+                return;
+            }
 
+            _handoverPending = false;
             var handoverGen = ++_handoverGen;
             var wasShowing = IsShowing;
             var willShow = scroller is not null && scroller.ScrollableHeight > 0.1 && scroller.VerticalOffset > 0.5;
@@ -514,9 +518,11 @@ public static partial class NativeShellHelper
             // 旧页已滚动、目标页归顶：先柔和淡出旧遮罩，收尾后再真正重绑，避免硬切与跳闪
             if (animateHandover && host is not null && wasShowing && !willShow)
             {
+                _handoverPending = true;
                 FadeHost(host, 1f, 0f, 110, () =>
                 {
                     if (handoverGen != _handoverGen) return;
+                    _handoverPending = false;
                     RebindScroller(host, scroller, fadeIn: false);
                 });
                 return;
@@ -622,7 +628,9 @@ public static partial class NativeShellHelper
         private void Refresh()
         {
             if (_building || !_spec.Enabled || _host?.IsLoaded != true || _scroller?.IsLoaded != true) return;
-            if (_scroller.ScrollableHeight <= 0.1) { Release(); return; }
+            if (_scroller.ScrollableHeight <= 0.1) { if (_output is not null) Release(); return; }
+            // At the top the effect is fully transparent. ViewChanged starts it on first scroll.
+            if (_output is null && _scroller.VerticalOffset <= 0.01) return;
             if (_output is not null && !ReferenceEquals(_capturedContent, _scroller.Content)) Release();
             try
             {
@@ -936,7 +944,7 @@ public static partial class NativeShellHelper
             _geometryApplied = false;
             if (_source is not null && Equals(_source.Clip, _contentClip)) _source.Clip = _previousClip;
             if (_capturedContent is FrameworkElement contentElement) contentElement.LayoutUpdated -= OnContentLayoutUpdated;
-            if (_scroller is not null && Equals(ElementCompositionPreview.GetElementChildVisual(_scroller), _output))
+            if (_output is not null && _scroller is not null && Equals(ElementCompositionPreview.GetElementChildVisual(_scroller), _output))
                 ElementCompositionPreview.SetElementChildVisual(_scroller, null);
             if (_output is not null) { _output.Children.RemoveAll(); _output.Clip?.Dispose(); _output.Dispose(); }
             foreach (var resource in _resources.AsEnumerable().Reverse()) resource.Dispose();

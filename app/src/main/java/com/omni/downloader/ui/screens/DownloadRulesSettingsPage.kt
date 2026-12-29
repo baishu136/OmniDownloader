@@ -29,6 +29,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.omni.downloader.data.repository.DownloadRulesRepository
+import com.omni.downloader.data.repository.SettingsRepository
 import com.omni.downloader.engine.DownloadRule
 import com.omni.downloader.engine.DownloadRuleEngine
 import com.omni.downloader.engine.RuleCategory
@@ -47,9 +48,9 @@ internal fun DownloadRulesSettingsPage(
     val context = LocalContext.current
     val strings = LocalAppStrings.current
     val repository = remember(context) { DownloadRulesRepository.getInstance(context) }
-    val rulesEnabled by repository.rulesEnabled.collectAsStateWithLifecycle()
+    val settingsRepository = remember(context) { SettingsRepository.getInstance(context) }
     val rules by repository.rules.collectAsStateWithLifecycle()
-    val activeRuleIds by repository.activeRuleIds.collectAsStateWithLifecycle()
+    val quickMultiPolicy by settingsRepository.quickDownloadMultiPolicy.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
 
     var selectedCategory by remember { mutableStateOf(RuleCategory.QUICK_PARSE) }
@@ -61,7 +62,6 @@ internal fun DownloadRulesSettingsPage(
         rules.filter { RuleCategory.normalize(it.category) == selectedCategory }
             .sortedByDescending { it.priority }
     }
-    val activeRuleId = activeRuleIds[selectedCategory] ?: DownloadRuleEngine.ACTIVE_AUTO
 
     val filePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
         if (uri != null) scope.launch {
@@ -79,18 +79,34 @@ internal fun DownloadRulesSettingsPage(
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp + topPadding, bottom = 24.dp + bottomPadding),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        item(key = "rules_toggle_card") {
+        item(key = "rules_quick_multi_policy") {
             OmniCard {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(strings.rulesEnableTitle, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
-                    Switch(
-                        checked = rulesEnabled,
-                        onCheckedChange = repository::setRulesEnabled,
-                        modifier = Modifier.testTag("rules_master_switch")
-                    )
+                Text(
+                    text = "快速下载时下载合集、多集视频/多张图片链接的全部分集",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold
+                )
+                Spacer(Modifier.height(6.dp))
+                listOf(
+                    SettingsRepository.QUICK_MULTI_ASK to "每次询问",
+                    SettingsRepository.QUICK_MULTI_SINGLE to "仅链接定向集或首集",
+                    SettingsRepository.QUICK_MULTI_ALL to "一律下载全部视频"
+                ).forEach { (policyKey, label) ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { settingsRepository.setQuickDownloadMultiPolicy(policyKey) }
+                            .padding(vertical = 2.dp)
+                            .testTag("rules_quick_multi_$policyKey"),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        RadioButton(
+                            selected = quickMultiPolicy == policyKey,
+                            onClick = { settingsRepository.setQuickDownloadMultiPolicy(policyKey) }
+                        )
+                        Spacer(Modifier.width(4.dp))
+                        Text(text = label, style = MaterialTheme.typography.bodyMedium)
+                    }
                 }
             }
         }
@@ -146,29 +162,6 @@ internal fun DownloadRulesSettingsPage(
             }
         }
 
-        if (filteredRules.isNotEmpty()) {
-            item(key = "rules_auto_mode_$selectedCategory") {
-                val isAuto = activeRuleId == DownloadRuleEngine.ACTIVE_AUTO
-                OmniCard(
-                    modifier = Modifier
-                        .clickable { repository.setActiveRuleId(selectedCategory, DownloadRuleEngine.ACTIVE_AUTO) }
-                        .testTag("rules_active_auto")
-                ) {
-                    Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        RadioButton(
-                            selected = isAuto,
-                            onClick = { repository.setActiveRuleId(selectedCategory, DownloadRuleEngine.ACTIVE_AUTO) }
-                        )
-                        Spacer(Modifier.width(6.dp))
-                        Text(strings.rulesAutoMatchTitle, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
-                        if (rulesEnabled && isAuto) {
-                            OmniStatusPill(text = strings.rulesActiveBadge, color = MaterialTheme.colorScheme.primary)
-                        }
-                    }
-                }
-            }
-        }
-
         if (filteredRules.isEmpty()) {
             item(key = "rules_empty_$selectedCategory") {
                 OmniCard {
@@ -177,19 +170,11 @@ internal fun DownloadRulesSettingsPage(
             }
         } else {
             items(filteredRules, key = { it.id }) { rule ->
-                val isSelected = activeRuleId == rule.id
                 val tags = remember(rule) { summarizeRule(rule, strings) }
                 OmniCard(
-                    modifier = Modifier
-                        .clickable { repository.setActiveRuleId(selectedCategory, rule.id) }
-                        .testTag("rule_card_${rule.id}")
+                    modifier = Modifier.testTag("rule_card_${rule.id}")
                 ) {
                     Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
-                        RadioButton(
-                            selected = isSelected,
-                            onClick = { repository.setActiveRuleId(selectedCategory, rule.id) }
-                        )
-                        Spacer(Modifier.width(4.dp))
                         Column(modifier = Modifier.weight(1f)) {
                             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                 Text(
@@ -211,7 +196,7 @@ internal fun DownloadRulesSettingsPage(
                                         modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
                                     )
                                 }
-                                if (rulesEnabled && rule.enabled && isSelected) {
+                                if (rule.enabled) {
                                     OmniStatusPill(text = strings.rulesActiveBadge, color = MaterialTheme.colorScheme.primary)
                                 }
                             }

@@ -11,7 +11,9 @@
     NavigationCacheMode="Required">
     <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollMode="Disabled"
                   loc:Motion.AutoHideScrollBar="True" loc:NativeShellHelper.IsWorkspaceMainScroller="True">
-        <StackPanel MaxWidth="1040" Padding="24,18,24,28" Spacing="16">
+        <!-- 外层占满视口宽度，避免宽屏下带 MaxWidth 的 StackPanel 在 ScrollViewer 内偏移。 -->
+        <Grid HorizontalAlignment="Stretch">
+            <StackPanel MaxWidth="1040" HorizontalAlignment="Stretch" VerticalAlignment="Top" Padding="24,18,24,28" Spacing="16">
             <Grid ColumnSpacing="12">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="*" />
@@ -31,7 +33,7 @@
             </settings:WrapPanel>
             <TextBlock Text="{x:Bind Vm.UnifiedCoreSummaryText, Mode=OneWay}" FontSize="13"
                        TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-            <ItemsRepeater ItemsSource="{x:Bind Vm.CorePlugins, Mode=OneWay}">
+            <ItemsRepeater x:Name="CorePluginsRepeater" ItemsSource="{x:Bind Vm.CorePlugins, Mode=OneWay}">
                 <ItemsRepeater.Layout>
                     <StackLayout Spacing="8" />
                 </ItemsRepeater.Layout>
@@ -106,6 +108,7 @@
                     </DataTemplate>
                 </ItemsRepeater.ItemTemplate>
             </ItemsRepeater>
-        </StackPanel>
+            </StackPanel>
+        </Grid>
     </ScrollViewer>
 </Page>

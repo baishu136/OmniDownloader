@@ -58,12 +58,117 @@ enum ImagePostEngine {
         guard !post.resources.isEmpty || post.frameArchive != nil else{throw OmniPlatform.error("NO_MEDIA","目标作品没有可访问的图片")}
         guard scope==PlatformSession.shared.generation(site) else{throw CancellationError()};post.sourceScope=scope;MediaSources.shared.remember(post);return post
     }
+    private static let xWebBearer = "AAAAAAAAAAAAAAAAAAAAANRILgAAAAAAnNwIzUejRCOuH5E6I8xnZz4puTs%3D1Zv7ttfk8LF81IUq16cHjhLTvJu4FA33AGWWjCpTnA"
+    private static let xGraphQLURL = "https://x.com/i/api/graphql/2ICDjqPd81tulZcYrtpTuQ/TweetResultByRestId"
+    private static let xBrowserUA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/136.0.0.0 Safari/537.36"
+
+    private static func xPublicJSON(_ request: URLRequest) async throws -> [String: Any] {
+        // 匿名 Guest GraphQL 隔离用户会话 Cookie，避免公开回退混入或污染账户凭据
+        let config = try OmniNetwork.configuration()
+        config.httpCookieStorage = nil
+        config.httpShouldSetCookies = false
+        config.timeoutIntervalForRequest = 15
+        config.timeoutIntervalForResource = 25
+        let session = URLSession(configuration: config)
+        defer { session.finishTasksAndInvalidate() }
+        let (data, response) = try await session.data(for: request)
+        guard let http = response as? HTTPURLResponse else {
+            throw OmniPlatform.error("NETWORK_ERROR", "没有有效的网络响应")
+        }
+        guard (200...299).contains(http.statusCode) else {
+            let code = http.statusCode == 429 ? "RATE_LIMITED" : (http.statusCode == 401 || http.statusCode == 403) ? "AUTH_REQUIRED" : (http.statusCode == 404 || http.statusCode == 410) ? "CONTENT_UNAVAILABLE" : "NETWORK_ERROR"
+            throw OmniPlatform.error(code, "HTTP \(http.statusCode)")
+        }
+        guard data.count <= 4 * 1024 * 1024,
+              let object = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            throw OmniPlatform.error("EXTRACTOR_CHANGED", "X 公开接口响应格式异常")
+        }
+        return object
+    }
+
     static func xPost(_ url:String)async throws->[String:Any]{
         let id=OmniPlatform.identifier(url)
         guard id.range(of:#"^\d{8,24}$"#,options:.regularExpression) != nil else{throw OmniPlatform.error("MEDIA_ID_MISMATCH","需要目标 X 帖子")}
-        let token=JSContext()?.evaluateScript("((Number('\(id)')/1e15)*Math.PI).toString(36).replace(/(0+|\\.)/g,'')").toString() ?? ""
-        let item=try await XPublicResponse.confirmed(id:id){_ in try await json("https://cdn.syndication.twimg.com/tweet-result?id=\(id)&lang=en&token=\(token)",site:"X (Twitter)")}
-        let details=item["mediaDetails"] as? [[String:Any]] ?? []
+        let rawNode=try await XPublicResponse.confirmed(id:id){attempt in
+            var guestReq=URLRequest(url:URL(string:"https://api.x.com/1.1/guest/activate.json")!)
+            guestReq.httpMethod="POST"
+            guestReq.httpBody=Data()
+            guestReq.setValue("application/x-www-form-urlencoded",forHTTPHeaderField:"Content-Type")
+            guestReq.setValue(xBrowserUA,forHTTPHeaderField:"User-Agent")
+            guestReq.setValue("Bearer \(xWebBearer)",forHTTPHeaderField:"Authorization")
+            let guestObj=try await xPublicJSON(guestReq)
+            guard let guestToken=guestObj["guest_token"] as? String,!guestToken.isEmpty else{
+                throw OmniPlatform.error("MEDIA_UNCONFIRMED","未取得 X 访客令牌，请重试")
+            }
+            let variables: [String: Any] = ["tweetId":id,"withCommunity":false,"includePromotedContent":false,"withVoice":false]
+            let features: [String: Any] = [
+                "creator_subscriptions_tweet_preview_api_enabled":true,
+                "tweetypie_unmention_optimization_enabled":true,
+                "responsive_web_edit_tweet_api_enabled":true,
+                "graphql_is_translatable_rweb_tweet_is_translatable_enabled":true,
+                "view_counts_everywhere_api_enabled":true,
+                "longform_notetweets_consumption_enabled":true,
+                "responsive_web_twitter_article_tweet_consumption_enabled":false,
+                "tweet_awards_web_tipping_enabled":false,
+                "freedom_of_speech_not_reach_fetch_enabled":true,
+                "standardized_nudges_misinfo":true,
+                "tweet_with_visibility_results_prefer_gql_limited_actions_policy_enabled":true,
+                "longform_notetweets_rich_text_read_enabled":true,
+                "longform_notetweets_inline_media_enabled":true,
+                "responsive_web_graphql_exclude_directive_enabled":true,
+                "verified_phone_label_enabled":false,
+                "responsive_web_media_download_video_enabled":false,
+                "responsive_web_graphql_skip_user_profile_image_extensions_enabled":false,
+                "responsive_web_graphql_timeline_navigation_enabled":true,
+                "responsive_web_enhance_cards_enabled":false
+            ]
+            let fieldToggles: [String: Any] = ["withArticleRichContentState":false]
+            func jsonQuery(_ obj:[String:Any])throws->String{
+                String(data:try JSONSerialization.data(withJSONObject:obj),encoding:.utf8) ?? "{}"
+            }
+            var parts=URLComponents(string:xGraphQLURL)!
+            parts.queryItems=[
+                URLQueryItem(name:"variables",value:try jsonQuery(variables)),
+                URLQueryItem(name:"features",value:try jsonQuery(features)),
+                URLQueryItem(name:"fieldToggles",value:try jsonQuery(fieldToggles))
+            ]
+            guard let targetURL=parts.url else{throw OmniPlatform.error("MEDIA_ID_MISMATCH","无效的 X 请求地址")}
+            var tweetReq=URLRequest(url:targetURL)
+            tweetReq.setValue(xBrowserUA,forHTTPHeaderField:"User-Agent")
+            tweetReq.setValue("Bearer \(xWebBearer)",forHTTPHeaderField:"Authorization")
+            tweetReq.setValue(guestToken,forHTTPHeaderField:"x-guest-token")
+            if attempt>0{tweetReq.setValue("no-cache",forHTTPHeaderField:"Cache-Control")}
+            let payload=try await xPublicJSON(tweetReq)
+            if let errors=payload["errors"] as? [[String:Any]],!errors.isEmpty {
+                let msg=errors.compactMap{$0["message"] as? String}.first ?? ""
+                if !msg.isEmpty && msg.lowercased() != "dependency: unspecified" {
+                    if msg.lowercased().contains("not authorized"){throw OmniPlatform.error("AUTH_REQUIRED","官方公开接口未允许访问目标内容")}
+                    throw OmniPlatform.error("MEDIA_UNCONFIRMED","X 公开接口返回异常")
+                }
+            }
+            let result=((payload["data"] as? [String:Any])?["tweetResult"] as? [String:Any])?["result"] as? [String:Any] ?? [:]
+            let typename=result["__typename"] as? String ?? ""
+            if result["tombstone"] != nil{throw OmniPlatform.error("CONTENT_UNAVAILABLE","目标帖子当前不可用")}
+            if typename=="TweetUnavailable"{
+                let reason=result["reason"] as? String ?? ""
+                if ["NsfwLoggedOut","NsfwViewerHasNoStatedAge","Protected"].contains(reason){
+                    throw OmniPlatform.error("AUTH_REQUIRED","目标帖子需要登录后查看")
+                }
+                throw OmniPlatform.error("CONTENT_UNAVAILABLE","目标帖子当前不可用")
+            }
+            let unwrapped=typename=="TweetWithVisibilityResults" ? (result["tweet"] as? [String:Any] ?? [:]):result
+            let legacy=unwrapped["legacy"] as? [String:Any] ?? [:]
+            let restId=(unwrapped["rest_id"] as? String) ?? ""
+            let legacyId=(legacy["id_str"] as? String) ?? ""
+            if !restId.isEmpty && !legacyId.isEmpty && restId != legacyId{
+                throw OmniPlatform.error("MEDIA_ID_MISMATCH","帖子身份字段相互冲突")
+            }
+            var normalized=unwrapped
+            normalized["id_str"]=legacyId.isEmpty ? restId:legacyId
+            return normalized
+        }
+        let legacy=rawNode["legacy"] as? [String:Any] ?? [:]
+        let details=((legacy["extended_entities"] as? [String:Any])?["media"] as? [[String:Any]]) ?? []
         var media:[[String:Any]]=[],images:[[String:Any]]=[]
         for entry in details{
             if entry["type"] as? String=="photo"{
@@ -86,6 +191,8 @@ enum ImagePostEngine {
                 if !identity.isEmpty{media.append(["mediaId":identity,"formats":variants,"durationMs":NativeMediaParser.number(info["duration_millis"]),"isGif":entry["type"] as? String=="animated_gif","thumbnailUrl":entry["media_url_https"] as? String ?? ""])}
             }
         }
-        return ["contentId":id,"title":item["text"] as? String ?? "X_\(id)","author":(item["user"] as? [String:Any])?["screen_name"] as? String ?? "","images":images,"media":media]
+        let user=(((rawNode["core"] as? [String:Any])?["user_results"] as? [String:Any])?["result"] as? [String:Any])?["legacy"] as? [String:Any] ?? [:]
+        let title=(legacy["full_text"] as? String) ?? (legacy["text"] as? String) ?? "X_\(id)"
+        return ["contentId":id,"title":title,"author":user["screen_name"] as? String ?? "","images":images,"media":media]
     }
 }

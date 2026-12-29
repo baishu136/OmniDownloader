@@ -2,6 +2,7 @@ using System.Text.Json;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
+using OmniDownloader.WinUI.Core.Services;
 using OmniDownloader.WinUI.Services;
 using OmniDownloader.WinUI.Helpers;
 using OmniDownloader.WinUI.ViewModels;
@@ -37,7 +38,6 @@ public sealed partial class PluginsPage : Page, ICachedWorkspacePage
 
     public void OnNavigationSettled()
     {
-        Localized.RefreshTree(this);
         if (Main.SelectedNavKey == "plugins") _ = Vm.RefreshCorePluginsAsync();
     }
 
@@ -117,8 +117,28 @@ public sealed partial class PluginsPage : Page, ICachedWorkspacePage
 
     private async void DeleteCorePluginBtn_Click(object sender, RoutedEventArgs e)
     {
-        if (sender is not Button { Tag: string id }) return;
+        if (sender is not Button { Tag: string id } btn) return;
+        FrameworkElement? card = null;
+        DependencyObject? cur = btn;
+        while (cur is not null)
+        {
+            if (cur is Border b && VisualTreeHelper.GetParent(b) == CorePluginsRepeater)
+            {
+                card = b;
+                break;
+            }
+            cur = VisualTreeHelper.GetParent(cur);
+        }
+        var capture = await LivingDeleteChoreography.PrepareAfterRealDeleteAsync(card, btn, CorePluginsRepeater);
         await Vm.DeleteOrResetCorePluginAsync(id);
+        if (capture is not null)
+        {
+            LivingDeleteChoreography.Launch(capture, id);
+        }
+        else if (CorePluginsRepeater is not null && Motion.Enabled && Motion.QualityLevel != MotionQualityLevel.Off)
+        {
+            Motion.TriggerTopHairlineSweep(CorePluginsRepeater, durationMs: 320, monochrome: true);
+        }
     }
 
     private async void ShowExtensionDiagnostics_Click(object sender, RoutedEventArgs e)

@@ -55,6 +55,8 @@ public sealed class LocalClientState
     public bool ScreenCaptureAntiFlicker { get; set; } = false;
     public bool ShowRecentTasksOnHome { get; set; } = true;
     public bool HasCompletedOnboarding { get; set; } = false;
+    public string AcceptedUserAgreementVersion { get; set; } = string.Empty;
+    public string AcceptedUserAgreementHash { get; set; } = string.Empty;
     public bool FollowDefaultDownloadDir { get; set; } = true;
     public string VideoDownloadDir { get; set; } = string.Empty;
     public string ImageDownloadDir { get; set; } = string.Empty;
@@ -88,6 +90,8 @@ public sealed class LocalClientState
     public bool AutoUpdateEngine { get; set; } = true;
     public string LastAppUpdateCheckUtc { get; set; } = string.Empty;
     public string LastEngineUpdateCheckUtc { get; set; } = string.Empty;
+    /// <summary>用户自定义快捷键映射（actionId -> 规范化组合键；空字符串表示显式禁用）。</summary>
+    public Dictionary<string, string> CustomShortcuts { get; set; } = new(StringComparer.OrdinalIgnoreCase);
 }
 
 public sealed class LocalStateService : IDisposable
@@ -122,6 +126,7 @@ public sealed class LocalStateService : IDisposable
                 "OmniDownloader");
         _stateFilePath = Path.Combine(baseDir, "winui_state.json");
         Current = LoadInternal();
+        Current.CustomShortcuts = ShortcutBindingsService.SanitizeOverrides(Current.CustomShortcuts);
         EnsureOfficialComponentsRepositoryPresent(Current);
         var normalizedBackdrop = BackdropStyleLogic.NormalizeStyle(Current.BackdropStyle);
         if (!string.Equals(Current.BackdropStyle, normalizedBackdrop, StringComparison.Ordinal))

@@ -178,4 +178,33 @@ class DownloadRuleEngineTest {
         assertEquals(300, edited.priority)
         assertTrue(DownloadRuleEngine.parseEditedRuleJson("""[{"name":"arr"}]""", batchRule).isFailure)
     }
+
+    @Test
+    fun enforcesSingleEnabledRulePerCategoryWhileAllowingCrossCategory() {
+        val cLow = DownloadRule(id = "c1", name = "合集低优先", category = RuleCategory.COLLECTION, enabled = true, priority = 10)
+        val cHigh = DownloadRule(id = "c2", name = "合集高优先", category = RuleCategory.COLLECTION, enabled = true, priority = 200)
+        val bOne = DownloadRule(id = "b1", name = "批量1", category = RuleCategory.BATCH, enabled = true, priority = 50)
+        val bTwo = DownloadRule(id = "b2", name = "批量2", category = RuleCategory.BATCH, enabled = true, priority = 80)
+        val qOff = DownloadRule(id = "q1", name = "快解关闭", category = RuleCategory.QUICK_PARSE, enabled = false, priority = 100)
+
+        // 未指定 preferredId 时按分类保留优先级最高者，跨分类可共存
+        val byPriority = DownloadRuleEngine.enforceSingleEnabledPerCategory(listOf(cLow, cHigh, bOne, bTwo, qOff))
+        assertEquals(listOf("c2", "b2"), byPriority.filter { it.enabled }.map { it.id })
+
+        // 指定 preferredId 时优先保留该条，且不影响其他分类
+        val byPreferred = DownloadRuleEngine.enforceSingleEnabledPerCategory(listOf(cLow, cHigh, bOne, bTwo, qOff), preferredId = "c1")
+        assertEquals(listOf("c1", "b2"), byPreferred.filter { it.enabled }.map { it.id })
+
+        // 全部关闭时允许空启用态
+        val allOff = DownloadRuleEngine.enforceSingleEnabledPerCategory(listOf(cLow.copy(enabled = false), bOne.copy(enabled = false)))
+        assertTrue(allOff.none { it.enabled })
+    }
+
+    @Test
+    fun normalizesQuickDownloadMultiPolicyValues() {
+        assertEquals(com.omni.downloader.data.repository.SettingsRepository.QUICK_MULTI_ASK, com.omni.downloader.data.repository.SettingsRepository.normalizeQuickDownloadMultiPolicy(null))
+        assertEquals(com.omni.downloader.data.repository.SettingsRepository.QUICK_MULTI_ASK, com.omni.downloader.data.repository.SettingsRepository.normalizeQuickDownloadMultiPolicy("unknown"))
+        assertEquals(com.omni.downloader.data.repository.SettingsRepository.QUICK_MULTI_SINGLE, com.omni.downloader.data.repository.SettingsRepository.normalizeQuickDownloadMultiPolicy(" SINGLE "))
+        assertEquals(com.omni.downloader.data.repository.SettingsRepository.QUICK_MULTI_ALL, com.omni.downloader.data.repository.SettingsRepository.normalizeQuickDownloadMultiPolicy("All"))
+    }
 }

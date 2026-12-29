@@ -947,6 +947,28 @@ class ProfileService:
                     "tasks": [task.model_dump(by_alias=True) for task in existing if task is not None],
                 }
         from core.task_manager import task_manager
+        if not job.account_id:
+            # 默认会话下将已确认的作品原图快照交给 ImageEngine，避免紧接提交下载时重复请求平台 API。
+            try:
+                from engine.images import ImageEngine
+                from engine.profile_inputs import pixiv_artist_posts, x_profile_posts
+                if job.route == "pixiv_artist":
+                    from core.models import DownloadType
+                    wanted_artworks = {
+                        str(spec.get("media_id") or "")
+                        for spec in specs
+                        if spec.get("download_type") in (DownloadType.IMAGE, DownloadType.IMAGE_ZIP)
+                    }
+                    for source in pixiv_artist_posts(post):
+                        if source.content_id in wanted_artworks:
+                            ImageEngine.remember(source.public_dict())
+                elif job.route == "x_profile":
+                    wanted_tweets = {str(spec.get("media_id") or "") for spec in specs}
+                    for source in x_profile_posts(post):
+                        if source.content_id in wanted_tweets:
+                            ImageEngine.remember(source.public_dict())
+            except Exception:
+                pass
         created = []
         task_ids = []
         for spec in specs:

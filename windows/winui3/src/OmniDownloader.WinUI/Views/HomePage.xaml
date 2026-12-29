@@ -63,40 +63,9 @@
                             </Button>
                         </Grid>
 
-                        <!-- 解析动作区：左侧集成规则快速选择与按规则执行，右侧保留立即解析主按钮 -->
-                        <Grid x:Name="ActionButtonsGrid" ColumnSpacing="10" RowSpacing="8">
-                            <Grid.RowDefinitions>
-                                <RowDefinition Height="Auto" />
-                                <RowDefinition Height="Auto" />
-                            </Grid.RowDefinitions>
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="*" />
-                                <ColumnDefinition Width="Auto" />
-                            </Grid.ColumnDefinitions>
-
-                            <controls:WrapPanel x:Name="HomeRulePanel" Grid.Row="0" Grid.Column="0" HorizontalSpacing="8" VerticalSpacing="8" VerticalAlignment="Center">
-                                <ComboBox
-                                    x:Name="HomeRuleSelectorCombo"
-                                    MinWidth="196"
-                                    MaxWidth="280"
-                                    ItemsSource="{x:Bind Vm.QuickRuleChoices, Mode=OneWay}"
-                                    DisplayMemberPath="DisplayName"
-                                    SelectedIndex="0"
-                                    SelectionChanged="HomeRuleSelectorCombo_SelectionChanged" />
-                                <Button
-                                    IsEnabled="{x:Bind CanClickRuleRun(Vm.HasInput, Vm.IsAnalyzing), Mode=OneWay}"
-                                    Command="{x:Bind Vm.ExecuteWithRuleCommand}">
-                                    <StackPanel Orientation="Horizontal" Spacing="6">
-                                        <locui:SemanticFilterIcon IconSize="16" />
-                                        <TextBlock locui:Localized.Text="按规则执行" />
-                                    </StackPanel>
-                                </Button>
-                            </controls:WrapPanel>
-
+                        <Grid x:Name="ActionButtonsGrid">
                             <Button
                                 x:Name="AnalyzeActionBtn"
-                                Grid.Row="0"
-                                Grid.Column="1"
                                 MinWidth="168"
                                 Width="190"
                                 HorizontalAlignment="Right"

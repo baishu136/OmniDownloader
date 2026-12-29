@@ -5,6 +5,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
@@ -29,6 +30,8 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.RectangleShape
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
@@ -105,9 +108,11 @@ internal fun RetainedTabHost(
     var blockInput by remember { mutableStateOf(false) }
     // TAB_SLIDE 阶段：0=静止，1=旧页淡出中，2=新页淡入中
     var tabPhase by remember { mutableIntStateOf(0) }
+    var slideSign by remember { mutableIntStateOf(1) }
 
     val progress = transitionState.progress
     val tabShiftPx = with(density) { OmniMotion.TAB_SHIFT_DP.dp.toPx() }
+    val tabExitShiftPx = with(density) { OmniMotion.TAB_EXIT_SHIFT_DP.dp.toPx() }
     val edgeShadowPx = with(density) { OmniMotion.HIERARCHY_EDGE_SHADOW_DP.dp.toPx() }
     val visited = remember { mutableSetOf(selectedTab) }
     // 记录已完成至少一帧测量渲染的页面，仅对首次访问的页面等待 1 帧再启动动画
@@ -117,8 +122,11 @@ internal fun RetainedTabHost(
         if (transitionState.displayedTab == selectedTab) {
             if (transitionState.isTransitioning) {
                 try {
-                    val dur = if (transitionStyle == TabTransitionStyle.TAB_SLIDE) {
-                        OmniMotion.resolveDuration(OmniMotion.TAB_FADE_IN_MS, reducedMotion)
+                    val dur = if (tabPhase != 0) {
+                        // 折返到仍在显示的页时，只需恢复已经淡出的部分。
+                        blockInput = false
+                        val total = OmniMotion.resolveDuration(OmniMotion.TAB_FADE_IN_MS, reducedMotion)
+                        (total * (1f - progress.value.coerceIn(0f, 1f))).toInt().coerceAtLeast(1)
                     } else {
                         OmniMotion.resolveDuration(OmniMotion.HIERARCHY_EXIT_MS, reducedMotion)
                     }
@@ -145,17 +153,21 @@ internal fun RetainedTabHost(
         if (transitionStyle == TabTransitionStyle.TAB_SLIDE || reducedMotion) {
             // 同级 Tab 或减弱动效：顺序淡出再淡入，零文字重影，快速连点连续重定向
             transitionState.isTransitioning = true
-            transitionState.outgoingTab = if (reducedMotion && transitionStyle == TabTransitionStyle.PAGE_HIERARCHY) prev else null
+            transitionState.outgoingTab = null
             val outTotal = if (reducedMotion) OmniMotion.REDUCED_DURATION_MS / 2 else OmniMotion.TAB_FADE_OUT_MS
             val inTotal = if (reducedMotion) OmniMotion.REDUCED_DURATION_MS - outTotal else OmniMotion.TAB_FADE_IN_MS
             try {
-                if (tabPhase == 0) progress.snapTo(1f)
-                // 若正在淡入中途被打断，按当前剩余不透明度等比淡出，不发生硬跳
+                // 连点时保留当前页的偏移方向，完全透明后再切换到新方向。
+                if (tabPhase == 0) {
+                    slideSign = -newDir
+                    progress.snapTo(1f)
+                }
                 val outDuration = (outTotal * progress.value.coerceIn(0f, 1f)).toInt().coerceAtLeast(1)
                 tabPhase = 1
                 blockInput = true
                 progress.animateTo(0f, tween(outDuration, easing = OmniMotion.EmphasizedAccelerate))
                 transitionState.displayedTab = selectedTab
+                slideSign = newDir
                 tabPhase = 2
                 blockInput = false
                 progress.animateTo(1f, tween(inTotal, easing = OmniMotion.EmphasizedDecelerate))
@@ -264,16 +276,20 @@ internal fun RetainedTabHost(
                                 scaleX = 1f
                                 scaleY = 1f
                             } else if (isIncoming) {
-                                val s = 1f - 0.05f * p
+                                val s = 1f - 0.055f * p
                                 scaleX = s
                                 scaleY = s
                                 translationX = predictiveBackEdgeSign * w * 0.36f * p
+                                clip = p > 0.01f
+                                shape = if (p > 0.01f) RoundedCornerShape((OmniMotion.PREDICTIVE_BACK_CORNER_DP * p).dp) else RectangleShape
                                 // 前景页保持完全不透明，避免底层文字穿透白色卡片造成重影
                                 alpha = 1f
                             } else if (isBackReveal) {
-                                scaleX = 1f
-                                scaleY = 1f
+                                val bgScale = OmniMotion.HIERARCHY_BG_SCALE + (1f - OmniMotion.HIERARCHY_BG_SCALE) * p
+                                scaleX = bgScale
+                                scaleY = bgScale
                                 translationX = -predictiveBackEdgeSign * w * 0.18f * (1f - p)
+                                clip = false
                                 alpha = 1f
                             }
                             return@graphicsLayer
@@ -285,44 +301,61 @@ internal fun RetainedTabHost(
                             translationX = 0f
                             scaleX = 1f
                             scaleY = 1f
+                            clip = false
+                            shape = RectangleShape
                             return@graphicsLayer
                         }
 
-                        // 3. 同级 Tab 或减弱动效（顺序淡出淡入 + 可选 10dp 轻移）
+                        // 3. 同级 Tab 或减弱动效（非对称定向轻移 + 光学中心微缩放 + 顺序淡出淡入，零重影）
                         if (transitionStyle == TabTransitionStyle.TAB_SLIDE || reducedMotion) {
                             val p = progress.value.coerceIn(0f, 1f)
                             alpha = p
-                            scaleX = 1f
-                            scaleY = 1f
-                            translationX = if (reducedMotion || tabPhase == 0) {
-                                0f
-                            } else if (tabPhase == 1) {
-                                -transitionDir * tabShiftPx * (1f - p)
+                            clip = false
+                            transformOrigin = TransformOrigin(0.5f, 0.42f)
+                            if (reducedMotion || tabPhase == 0) {
+                                scaleX = 1f
+                                scaleY = 1f
+                                translationX = 0f
                             } else {
-                                transitionDir * tabShiftPx * (1f - p)
+                                val baseScale = if (tabPhase == 1) OmniMotion.TAB_SCALE_OUT else OmniMotion.TAB_SCALE_IN
+                                val s = baseScale + (1f - baseScale) * p
+                                val shiftPx = if (tabPhase == 1) tabExitShiftPx else tabShiftPx
+                                scaleX = s
+                                scaleY = s
+                                translationX = slideSign * shiftPx * (1f - p)
                             }
                             return@graphicsLayer
                         }
 
-                        // 4. 二级页 Shared Axis X 视差转场
+                        // 4. 二级页 Shared Axis X 视差 + 底层深景缩放转场
                         val t = progress.value.coerceIn(0f, 1f)
-                        scaleX = 1f
-                        scaleY = 1f
+                        clip = false
+                        transformOrigin = TransformOrigin.Center
                         if (transitionDir >= 0) {
-                            // 进入子页：旧页 25% 视差左退 + 遮罩，新页不透明自右侧推入（零穿透重影）
+                            // 进入子页：旧页 24% 视差左退 + 轻缩深景 + 遮罩，新页不透明自右侧推入（零穿透重影）
                             if (isOutgoing) {
+                                val bgScale = 1f - (1f - OmniMotion.HIERARCHY_BG_SCALE) * t
+                                scaleX = bgScale
+                                scaleY = bgScale
                                 translationX = -w * OmniMotion.HIERARCHY_PARALLAX_RATIO * t
                                 alpha = 1f
                             } else {
+                                scaleX = 1f
+                                scaleY = 1f
                                 translationX = w * (1f - t)
                                 alpha = 1f
                             }
                         } else {
-                            // 返回主页面：旧子页不透明向右滑出，主页面从左侧视差归位
+                            // 返回主页面：旧子页不透明向右滑出，主页面从左侧视差与深景缩放归位
                             if (isOutgoing) {
+                                scaleX = 1f
+                                scaleY = 1f
                                 translationX = w * t
                                 alpha = 1f
                             } else {
+                                val bgScale = OmniMotion.HIERARCHY_BG_SCALE + (1f - OmniMotion.HIERARCHY_BG_SCALE) * t
+                                scaleX = bgScale
+                                scaleY = bgScale
                                 translationX = -w * OmniMotion.HIERARCHY_PARALLAX_RATIO * (1f - t)
                                 alpha = 1f
                             }

@@ -14,6 +14,13 @@ final class MobileParityTests:XCTestCase {
         for _ in 0..<5{await Task.yield()}
         XCTAssertTrue(batch.rows.isEmpty);XCTAssertFalse(batch.running)
     }
+    func testMixedShareDelimitersKeepBalancedQuery() {
+        let link = "https://cdn.example/a(b)?ids=[1,2]"
+        XCTAssertEqual(UrlSniffer.extractFirstUrl(from: link), link)
+        XCTAssertEqual(BatchInput.links("[(" + link + ")],"), [link])
+        XCTAssertEqual(UrlSniffer.extractFirstUrl(from: "([https://cdn.example/x])"), "https://cdn.example/x")
+    }
+
     func testAdjacentSharesPreserveSignedQueryAndMixedCaseIds() {
         let first = "https://example.org/share?url=https://cdn.example/a(b)?token=a%3Db+c"
         let second = "https://b23.tv/demo"
@@ -146,6 +153,52 @@ final class MobileParityTests:XCTestCase {
         XCTAssertEqual(covered[0].saveCover,false)
         XCTAssertEqual(DownloadManager.includingCovers(covered).count,2)
     }
+    func testGalleryPositionsKeepResourceIdentityAndClampTheOpeningPage() {
+        let resources = (0..<1000).map { PostImageResource(id: "img\($0)", url: "https://example.com/\($0)") }
+        let items = IndexedPostImages(resources: resources)
+        XCTAssertEqual(items[728].offset, 728)
+        XCTAssertEqual(items[728].element.id, "img728")
+        XCTAssertEqual(items.clampedIndex(728), 728)
+        XCTAssertEqual(items.clampedIndex(-1), 0)
+        XCTAssertEqual(items.clampedIndex(1000), 999)
+        XCTAssertEqual(IndexedPostImages(resources: []).clampedIndex(5), 0)
+    }
+
+    @MainActor func testTaskListCountsCollectionsIndependentlyAcrossTabs() {
+        let url = "https://example.com/file"
+        let second = DownloadTask(id: "2", url: url, title: "second", collectionId: "c", episodeIndex: 2)
+        let first = DownloadTask(id: "1", url: url, title: "first", collectionId: "c", episodeIndex: 1)
+        var done = DownloadTask(id: "3", url: url, title: "done", collectionId: "c", episodeIndex: 3)
+        done.status = .completed
+        let single = DownloadTask(id: "s", url: url, title: "single", collectionId: "")
+        let rows = [second, single, done, first]
+        let active = DownloadManager.taskList(rows, completed: false)
+        let finished = DownloadManager.taskList(rows, completed: true)
+        XCTAssertEqual(active.items.map(\.id), ["col_c", "single_s"])
+        XCTAssertEqual(finished.items.map(\.id), ["col_c"])
+        XCTAssertEqual(finished.otherCount, active.items.count)
+        XCTAssertEqual(active.otherCount, finished.items.count)
+        guard let head = active.items.first, case let .collection(_, title, episodes) = head else { return XCTFail("Missing group") }
+        XCTAssertEqual(title, "second")
+        XCTAssertEqual(episodes.map(\.id), ["1", "2"])
+    }
+
+    @MainActor func testPendingInsertionsKeepLastDuplicateAndExistingProgress() {
+        let url = "https://example.com/video"
+        var existing = DownloadTask(id: "existing", url: url, title: "active")
+        existing.status = .downloading
+        existing.progress = 42
+        let first = DownloadTask(id: "a", url: url, title: "old")
+        let second = DownloadTask(id: "b", url: url, title: "with cover", saveCover: true)
+        var last = DownloadTask(id: "a", url: url, title: "new")
+        last.status = .failed
+        let result = DownloadManager.pendingInsertions([first, existing, second, last], existing: [existing])
+        XCTAssertEqual(result.map(\.id), ["b", "b-cover", "a"])
+        XCTAssertEqual(result.last?.title, "new")
+        XCTAssertTrue(result.allSatisfy { $0.status == .pending })
+        XCTAssertTrue(DownloadManager.pendingInsertions(result, existing: result).isEmpty)
+    }
+
     func testIOSOneZeroAccentAndDuplicatePolicy()throws {
         XCTAssertEqual(AccentPalette.normalize(nil),"system")
         XCTAssertEqual(AccentPalette.normalize("ff00aabb"),"#00AABB")

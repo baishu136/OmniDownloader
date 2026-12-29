@@ -241,6 +241,11 @@ class RuleEngine:
             }
 
         # === 第 4 & 5 步：下载计划生成 + 合集筛选 + 跨入口去重校验 ===
+        quick_multi_policy = (
+            settings.quick_download_multi_policy
+            if (not dry_run and trigger in (RuleTrigger.CLIPBOARD, RuleTrigger.MANUAL) and matched_rule.category == RuleCategory.QUICK_PARSE)
+            else "all"
+        )
         plan_res = cls._build_download_plan(
             matched_rule,
             trigger=trigger,
@@ -250,6 +255,7 @@ class RuleEngine:
             active_task_ids=active_task_ids,
             base_warnings=post_warnings,
             client_source=(fallback_options or {}).get("clientSource", ""),
+            quick_multi_policy=quick_multi_policy,
         )
         plan_res["evaluations"] = evaluations
         plan_res["parsed"] = parsed
@@ -302,6 +308,21 @@ class RuleEngine:
             media_id=getattr(meta, "media_id", "") or "",
         )
 
+    @staticmethod
+    def _pick_target_episode(multi: List[VideoMetadata], original_url: str) -> Tuple[int, VideoMetadata]:
+        """按链接定向集（URL 精确匹配或 ?p=N）挑选单集，未命中时回落首集。"""
+        clean = (original_url or "").strip().rstrip("/")
+        for idx, ep in enumerate(multi, start=1):
+            ep_url = (getattr(ep, "url", "") or "").strip().rstrip("/")
+            if ep_url and clean and ep_url == clean:
+                return (idx, ep)
+        m = re.search(r"[?&]p=(\d+)", clean, re.IGNORECASE)
+        if m:
+            p = int(m.group(1))
+            if 1 <= p <= len(multi):
+                return (p, multi[p - 1])
+        return (1, multi[0])
+
     @classmethod
     def _build_download_plan(
         cls,
@@ -314,6 +335,7 @@ class RuleEngine:
         active_task_ids: Optional[Set[str]] = None,
         base_warnings: Optional[List[str]] = None,
         client_source: str = "",
+        quick_multi_policy: str = "all",
     ) -> Dict[str, Any]:
         warnings = list(base_warnings or [])
         action = rule.execution.action
@@ -330,6 +352,33 @@ class RuleEngine:
                 "dedupSkipped": [],
                 "context": ctx.__dict__,
             }
+
+        # 快速下载识别到合集/多集视频/多张图片时，按三选一策略处理：ask 弹出解析结果、single 仅定向集或首集、all 下载全部
+        if quick_multi_policy == "ask" and action == RuleExecutionAction.AUTO_DOWNLOAD:
+            is_multi_res = (
+                (kind == "images" and isinstance(data, dict) and len(data.get("resources") or []) > 1)
+                or (kind != "images" and len(getattr(data, "multi_media_list", None) or []) > 1)
+            )
+            if is_multi_res:
+                return {
+                    "matched": True,
+                    "action": "parse_only",
+                    "status": "parse_only",
+                    "qualitySummary": "",
+                    "warnings": warnings,
+                    "plannedTasks": [],
+                    "skippedItems": [],
+                    "dedupSkipped": [],
+                    "context": {
+                        "url": ctx.url,
+                        "platform": ctx.platform,
+                        "mediaType": ctx.media_type,
+                        "title": ctx.title,
+                        "author": ctx.author,
+                        "durationSec": ctx.duration_sec,
+                        "isCollection": ctx.is_collection,
+                    },
+                }
 
         planned_tasks: List[Dict[str, Any]] = []
         skipped_items: List[Dict[str, Any]] = []
@@ -351,6 +400,8 @@ class RuleEngine:
                     "dedupSkipped": [],
                     "context": ctx.__dict__,
                 }
+            if quick_multi_policy == "single" and len(ids) > 1:
+                ids = ids[:1]
 
             dtype = DownloadType.IMAGE.value if (
                 rule.download.mode == DownloadType.IMAGE.value
@@ -446,7 +497,9 @@ class RuleEngine:
 
             # 对于多集作品，在合集/批量/剪贴板/或规则声明合集模式时支持筛选多集；
             # 若仅单个视频或仅当前分集，按单个条目处理
-            if is_multi:
+            if is_multi and quick_multi_policy == "single":
+                selected_pairs = [cls._pick_target_episode(multi, ctx.original_url)]
+            elif is_multi:
                 def _check_ep_downloaded(ep_idx: int, ep_item: VideoMetadata) -> Tuple[bool, str]:
                     ep_mid = ep_item.media_id or ep_item.url
                     q_s = quality_signature_for_rule(rule, dtype)

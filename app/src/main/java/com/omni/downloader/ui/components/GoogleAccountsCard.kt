@@ -47,7 +47,6 @@ internal fun GoogleAccountsCard(
                 modifier = Modifier.testTag("google_add")
             ) { Text(strings.googleAddAccount) }
         }
-        Text(strings.googleAccountsHint, style = MaterialTheme.typography.bodySmall)
         notice?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary) }
         if (!supported) Text(strings.googleUnsupported, color = MaterialTheme.colorScheme.error)
         repository.readError()?.let { Text(it, color = MaterialTheme.colorScheme.error) }

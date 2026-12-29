@@ -1,6 +1,7 @@
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using OmniDownloader.WinUI.Core.Services;
+using OmniDownloader.WinUI.Helpers;
 using OmniDownloader.WinUI.Services;
 
 namespace OmniDownloader.WinUI.Controls;
@@ -72,6 +73,7 @@ public sealed partial class AddCustomComponentDialog : ContentDialog
             args.Cancel = true;
             ErrorBar.Message = _services.Loc.T("请填写组件名称");
             ErrorBar.IsOpen = true;
+            Motion.PlayValidationShake(NameBox);
             return;
         }
 
@@ -80,6 +82,7 @@ public sealed partial class AddCustomComponentDialog : ContentDialog
             args.Cancel = true;
             ErrorBar.Message = OmniErrorCatalog.Format(OmniErrorCode.RepositoryUrlInvalid, _services.Loc.T("链接需为合法的 http:// 或 https:// 地址"));
             ErrorBar.IsOpen = true;
+            Motion.PlayValidationShake(LinkBox);
             return;
         }
 

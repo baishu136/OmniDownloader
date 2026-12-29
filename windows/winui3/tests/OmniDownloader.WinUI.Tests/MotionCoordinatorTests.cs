@@ -272,4 +272,19 @@ public sealed class MotionCoordinatorTests
         coordinator.SetDiagnosticPreference(null);
         Assert.True(coordinator.PreferenceEnabled);
     }
+
+    [Theory]
+    [InlineData(MotionQualityLevel.Full, 240)]
+    [InlineData(MotionQualityLevel.Light, 163)]
+    [InlineData(MotionQualityLevel.Off, 0)]
+    public void EffectiveQualityDrivesConsistentDurationScaling(MotionQualityLevel level, int expectedMs)
+    {
+        var coordinator = new MotionCoordinator();
+        var main = new object();
+        coordinator.UpdateOsPreference(true);
+        coordinator.SetWindowVisibility(main, true);
+        coordinator.SetUserQualityLevel(level);
+
+        Assert.Equal(expectedMs, MotionProfile.ScaleDuration(MotionProfile.WindowResizeDuration, coordinator.EffectiveQuality));
+    }
 }

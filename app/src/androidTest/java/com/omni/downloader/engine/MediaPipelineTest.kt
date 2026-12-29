@@ -79,6 +79,23 @@ class MediaPipelineTest {
         } finally { socket.close(); server.join(3000); work.deleteRecursively() }
     }
 
+    @Test fun libraryBootstrapUsesPinnedEngine() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val expected = context.assets.open("engine/yt-dlp.sha256").bufferedReader().use { it.readText().trim() }
+        val libraryResource = com.yausername.youtubedl_android.R.raw.ytdlp
+        assertEquals(com.omni.downloader.R.raw.ytdlp, libraryResource)
+        val digest = java.security.MessageDigest.getInstance("SHA-256")
+        context.resources.openRawResource(libraryResource).use { input ->
+            val buffer = ByteArray(65536)
+            while (true) {
+                val count = input.read(buffer)
+                if (count < 0) break
+                digest.update(buffer, 0, count)
+            }
+        }
+        assertEquals(expected, digest.digest().joinToString("") { "%02x".format(it) })
+    }
+
     @Test fun bundledRuntimeAndMediaStoreExport() = runBlocking {
         val instrument = InstrumentationRegistry.getInstrumentation()
         val context = instrument.targetContext

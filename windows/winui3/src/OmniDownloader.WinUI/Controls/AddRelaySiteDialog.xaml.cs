@@ -1,5 +1,6 @@
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using OmniDownloader.WinUI.Helpers;
 using OmniDownloader.WinUI.Services;
 
 namespace OmniDownloader.WinUI.Controls;
@@ -62,6 +63,8 @@ public sealed partial class AddRelaySiteDialog : ContentDialog
             args.Cancel = true;
             ErrorBar.Message = _services.Loc.T("请填写网站名称与有效网址");
             ErrorBar.IsOpen = true;
+            if (string.IsNullOrWhiteSpace(name)) Motion.PlayValidationShake(NameBox);
+            if (string.IsNullOrWhiteSpace(url)) Motion.PlayValidationShake(UrlBox);
             return;
         }
 

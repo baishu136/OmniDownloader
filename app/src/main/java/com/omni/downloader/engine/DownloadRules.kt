@@ -501,4 +501,27 @@ object DownloadRuleEngine {
             }
         }
     }
+
+    /** 确保同一分类下最多只有 1 条规则处于启用态；preferredId 存在且已启用时优先保留。 */
+    fun enforceSingleEnabledPerCategory(rules: List<DownloadRule>, preferredId: String? = null): List<DownloadRule> {
+        val keepByCategory = mutableMapOf<String, String>()
+        if (!preferredId.isNullOrBlank()) {
+            rules.firstOrNull { it.id == preferredId && it.enabled }?.let {
+                keepByCategory[RuleCategory.normalize(it.category)] = it.id
+            }
+        }
+        rules.filter { it.enabled }
+            .sortedByDescending { it.priority }
+            .forEach { rule ->
+                val cat = RuleCategory.normalize(rule.category)
+                keepByCategory.putIfAbsent(cat, rule.id)
+            }
+        return rules.map { rule ->
+            if (!rule.enabled) rule
+            else {
+                val cat = RuleCategory.normalize(rule.category)
+                if (keepByCategory[cat] == rule.id) rule else rule.copy(enabled = false)
+            }
+        }
+    }
 }

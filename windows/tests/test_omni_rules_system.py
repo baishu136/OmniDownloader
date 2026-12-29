@@ -376,3 +376,57 @@ def test_clipboard_api_ignores_noise_stops_on_auth_and_legacy_task_compat(isolat
     assert legacy.output_dir_override == ""
     assert legacy.duplicate_policy == "rename"
     assert legacy.rule_snapshot is None
+
+
+def test_quick_download_multi_policy_ask_single_all(isolated_rule_state, monkeypatch):
+    sample_formats = [
+        FormatOption(formatId="1080_avc", resolutionLabel="1080p", width=1920, height=1080, fps=30, vcodec="avc1", ext="mp4"),
+    ]
+    multi_meta = VideoMetadata(
+        url="https://www.bilibili.com/video/BV1multi12345",
+        mediaId="BV1multi12345:1",
+        title="多集演示",
+        author="Omni",
+        siteName="哔哩哔哩",
+        availableVideoFormats=sample_formats,
+        multiMediaList=[
+            VideoMetadata(url="https://www.bilibili.com/video/BV1multi12345?p=1", mediaId="BV1multi12345:1", title="P1", author="Omni", siteName="哔哩哔哩", availableVideoFormats=sample_formats),
+            VideoMetadata(url="https://www.bilibili.com/video/BV1multi12345?p=2", mediaId="BV1multi12345:2", title="P2", author="Omni", siteName="哔哩哔哩", availableVideoFormats=sample_formats),
+            VideoMetadata(url="https://www.bilibili.com/video/BV1multi12345?p=3", mediaId="BV1multi12345:3", title="P3", author="Omni", siteName="哔哩哔哩", availableVideoFormats=sample_formats),
+        ],
+    )
+
+    async def fake_analyze(req):
+        return {"kind": "video", "data": multi_meta}
+
+    created_batches = []
+    async def fake_create(req):
+        created_batches.append(req.tasks)
+        return {"count": len(req.tasks), "tasks": [{"id": f"t-{i}", "title": t.title} for i, t in enumerate(req.tasks)]}
+
+    monkeypatch.setattr(omni_server, "analyze_media", fake_analyze)
+    monkeypatch.setattr(omni_server, "create_download_tasks", fake_create)
+    client = TestClient(omni_server.app)
+
+    # 1. ask（默认）：弹出解析结果，不直接入队
+    r_ask = client.post("/api/quick-download", json={"url": "https://www.bilibili.com/video/BV1multi12345?p=2"})
+    assert r_ask.status_code == 200
+    assert r_ask.json()["status"] == "ask_required"
+    assert r_ask.json()["parsedKind"] == "video"
+    assert created_batches == []
+
+    # 2. single：仅下载链接定向集 ?p=2
+    rule_store.update_settings({"quickDownloadMultiPolicy": "single"})
+    r_single = client.post("/api/quick-download", json={"url": "https://www.bilibili.com/video/BV1multi12345?p=2"})
+    assert r_single.status_code == 200
+    assert r_single.json()["status"] == "queued"
+    assert len(created_batches[-1]) == 1
+    assert created_batches[-1][0].title == "P2"
+
+    # 3. all：下载全部分集
+    rule_store.update_settings({"quickDownloadMultiPolicy": "all"})
+    r_all = client.post("/api/quick-download", json={"url": "https://www.bilibili.com/video/BV1multi12345?p=2"})
+    assert r_all.status_code == 200
+    assert r_all.json()["status"] == "queued"
+    assert [t.title for t in created_batches[-1]] == ["P1", "P2", "P3"]
+

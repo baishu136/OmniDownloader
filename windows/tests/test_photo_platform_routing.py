@@ -321,3 +321,49 @@ def test_new_platform_thumbnails_preserve_expected_referers():
         'YouTube', {'Accept': 'image/jpeg,image/png,image/gif,image/webp,*/*;q=0.8', 'Referer': 'https://www.youtube.com/'})
     assert resolve_thumb_platform_and_headers('https://imgheybox.max-c.com/p.jpg', '小黑盒') == (
         '小黑盒', {'Accept': 'image/jpeg,image/png,image/gif,image/webp,*/*;q=0.8', 'Referer': 'https://www.xiaoheihe.cn/'})
+
+
+def test_reddit_json_403_falls_back_to_video_parser_without_breaking_auth_errors(monkeypatch):
+    calls = []
+
+    async def image(req):
+        calls.append('images')
+        raise HTTPException(400, '[AUTH_REQUIRED] Reddit 拒绝了当前匿名 JSON 请求')
+
+    async def video(req):
+        calls.append('video')
+        return {'url': req.url, 'extractor': 'Reddit'}
+
+    monkeypatch.setattr(omni_server, 'analyze_image_post', image)
+    monkeypatch.setattr(omni_server, 'analyze_url', video)
+    res = asyncio.run(omni_server.analyze_media(omni_server.AnalyzeRequest(
+        url='https://www.reddit.com/r/videos/comments/1abc2de/vid/')))
+    assert res['kind'] == 'video' and calls == ['images', 'video']
+
+    async def video_auth(req):
+        raise HTTPException(400, '[AUTH_REQUIRED] login needed')
+
+    monkeypatch.setattr(omni_server, 'analyze_url', video_auth)
+    with pytest.raises(HTTPException, match='AUTH_REQUIRED'):
+        asyncio.run(omni_server.analyze_media(omni_server.AnalyzeRequest(
+            url='https://www.reddit.com/r/videos/comments/1abc2de/vid/')))
+
+
+def test_instagram_template_login_word_reports_extractor_changed(monkeypatch):
+    fake_resp = SimpleNamespace(
+        url='https://www.instagram.com/p/C12345/',
+        text='<html><head><title>Post</title><script>var nav="login_btn";</script></head><body></body></html>',
+    )
+    monkeypatch.setattr(media, '_meta_html_page', lambda *a, **k: fake_resp)
+    with pytest.raises(media.MediaError) as err:
+        media.resolve_instagram_images(object(), 'https://www.instagram.com/p/C12345/')
+    assert err.value.code == 'EXTRACTOR_CHANGED'
+
+    gated_resp = SimpleNamespace(
+        url='https://www.instagram.com/accounts/login/?next=/p/C12345/',
+        text='<html><body>login</body></html>',
+    )
+    monkeypatch.setattr(media, '_meta_html_page', lambda *a, **k: gated_resp)
+    with pytest.raises(media.MediaError) as err2:
+        media.resolve_instagram_images(object(), 'https://www.instagram.com/p/C12345/')
+    assert err2.value.code == 'AUTH_REQUIRED'

@@ -13,6 +13,8 @@
 
   <ItemGroup>
     <EmbeddedResource Include="Assets\strings.json" />
+    <EmbeddedResource Include="..\..\..\..\shared\omni_core\specs\user_agreement.json" LogicalName="OmniDownloader.WinUI.Core.Assets.user_agreement.json" />
+    <EmbeddedResource Include="..\..\..\..\shared\omni_core\specs\terms_and_disclaimer.md" LogicalName="OmniDownloader.WinUI.Core.Assets.terms_and_disclaimer.md" />
   </ItemGroup>
 
   <ItemGroup>

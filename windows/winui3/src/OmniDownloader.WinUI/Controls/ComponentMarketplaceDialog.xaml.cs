@@ -159,7 +159,7 @@ public sealed partial class ComponentMarketplaceDialog : ContentDialog
             var list = ElementCompositionPreview.GetElementVisual(ListScroller);
             var compositor = skeleton.Compositor;
 
-            if (!Motion.Enabled)
+            if (!Motion.Enabled || Motion.QualityLevel == MotionQualityLevel.Off)
             {
                 skeleton.SafeStopAnimation("Opacity");
                 list.SafeStopAnimation("Opacity");
@@ -186,10 +186,10 @@ public sealed partial class ComponentMarketplaceDialog : ContentDialog
                 skeleton.StopAnimation("Opacity");
                 using var breathEase = Motion.CreateBezierEase(compositor, new MotionBezier(0.42f, 0f, 0.58f, 1.0f));
                 using var breathe = compositor.CreateScalarKeyFrameAnimation();
-                breathe.InsertKeyFrame(0f, 0.35f);
-                breathe.InsertKeyFrame(0.5f, 0.72f, breathEase);
-                breathe.InsertKeyFrame(1f, 0.35f, breathEase);
-                breathe.Duration = TimeSpan.FromMilliseconds(1400);
+                breathe.InsertKeyFrame(0f, 0.45f);
+                breathe.InsertKeyFrame(0.5f, 0.85f, breathEase);
+                breathe.InsertKeyFrame(1f, 0.45f, breathEase);
+                breathe.Duration = TimeSpan.FromMilliseconds(Math.Max(200, Motion.ScaledDuration(MotionProfile.SkeletonPulseDuration)));
                 breathe.IterationBehavior = AnimationIterationBehavior.Forever;
                 skeleton.StartAnimation("Opacity", breathe);
 
@@ -323,7 +323,15 @@ public sealed partial class ComponentMarketplaceDialog : ContentDialog
     {
         if (EmptyHint is null) return;
         EmptyHint.Text = _services.Loc.T(_sources.Count == 0 ? "暂无可用的组件仓库，请先添加仓库" : "没有匹配的组件");
-        EmptyHint.Visibility = Items.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+        var showEmpty = Items.Count == 0;
+        if (IsLoaded && Motion.Enabled && Motion.QualityLevel != MotionQualityLevel.Off)
+        {
+            Motion.SetVisible(EmptyHint, showEmpty, Motion.ScaledDuration(140), 4);
+        }
+        else
+        {
+            EmptyHint.Visibility = showEmpty ? Visibility.Visible : Visibility.Collapsed;
+        }
     }
 
     // ---------------- 顶栏仓库切换 ----------------

@@ -393,7 +393,6 @@ internal fun SettingsCategoryRow(page: SettingsPage, onClick: () -> Unit) {
     val strings = LocalAppStrings.current
     ListItem(
         headlineContent = { Text(page.title(strings)) },
-        supportingContent = { Text(page.summary(strings), maxLines = 2, overflow = TextOverflow.Ellipsis) },
         leadingContent = { Icon(page.icon, null, Modifier.size(24.dp), tint = MaterialTheme.colorScheme.primary) },
         trailingContent = { Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, Modifier.size(20.dp)) },
         colors = ListItemDefaults.colors(containerColor = Color.Transparent),

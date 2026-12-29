@@ -278,7 +278,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         resolutionDeadlineNanos = douyinBudget?.deadlineNanos,
                         onPreview = { candidate ->
                             // Auto-download and rules must evaluate the final list of formats exactly once.
-                            if (!autoDownload && !rulesRepository.rulesEnabled.value && douyinScope != null) {
+                            if (!autoDownload && rulesRepository.rules.value.none { it.enabled } && douyinScope != null) {
                                 withContext(Dispatchers.Main.immediate) {
                                     if (generation == analysisGeneration &&
                                         douyinScope == com.omni.downloader.engine.DouyinAutoResolver.scope(getApplication(), proxy)) {
@@ -397,6 +397,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                             value = content.post,
                             expiresAtMs = com.omni.downloader.engine.ParsedResultRetention.imageExpiresAt(content.post, System.currentTimeMillis())
                         )
+                        val isDirectPost = content.post.route !in setOf("x_profile", "pixiv_artist", "bilibili_profile")
+                        if (autoDownload && isDirectPost && content.post.resources.isNotEmpty()) {
+                            val policy = settingsRepository.quickDownloadMultiPolicy.value
+                            if (content.post.resources.size <= 1) {
+                                downloadImages(setOf(content.post.resources.first().id), archive = false)
+                            } else when (policy) {
+                                SettingsRepository.QUICK_MULTI_SINGLE -> downloadImages(setOf(content.post.resources.first().id), archive = false)
+                                SettingsRepository.QUICK_MULTI_ALL -> downloadImages(content.post.resources.map { it.id }.toSet(), archive = false)
+                                else -> Unit // 每次询问：保留解析结果页由用户勾选
+                            }
+                        }
                     }
                 }
             } catch (cancelled: CancellationException) {
@@ -953,9 +964,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 val shouldAutoDownload = (autoDownload || rulePlan?.autoDownload == true) && context != null
                 if (shouldAutoDownload) {
                     if (data.multiMediaList.size > 1) {
-                        // 发现链接是合集/多视频时，不直接下载，而是先弹出下载选项由用户自己决定如何下载
-                        _message.value = strings.vmCollectionDetected.format(data.multiMediaList.size)
-                        _showFormatSheet.value = true
+                        when (settingsRepository.quickDownloadMultiPolicy.value) {
+                            SettingsRepository.QUICK_MULTI_SINGLE -> startDownload(context!!, saveCover = rulePlan?.saveCover ?: false)
+                            SettingsRepository.QUICK_MULTI_ALL -> startDownloadAllMultiMedia(context!!)
+                            else -> {
+                                // 每次询问（默认）：识别到多视频/合集时弹出解析结果由用户决定
+                                _message.value = strings.vmCollectionDetected.format(data.multiMediaList.size)
+                                _showFormatSheet.value = true
+                            }
+                        }
                     } else {
                         startDownload(context!!, saveCover = rulePlan?.saveCover ?: false)
                     }

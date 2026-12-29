@@ -125,7 +125,7 @@ public sealed class MotionProfileTests
         Assert.True(MotionProfile.NavigationIndicatorMaxRetiringCount >= 1);
 
         // No hidden interval or long-distance travel before a cached page becomes readable.
-        // 方案一「柔光顺流」：入场 340ms（40ms 延迟接棒）、退场 180ms，全程无缩放
+        Assert.Equal(MotionProfile.PageEnterDelayMs + MotionProfile.PageEnterDuration, MotionProfile.PageTransitionTotalDuration);
         Assert.InRange(MotionProfile.PageEnterDuration, 300, 380);
         Assert.InRange(MotionProfile.PageEnterDistance, 10, 20);
         Assert.InRange(MotionProfile.PageEnterDelayMs, 20, 60);
@@ -208,5 +208,77 @@ public sealed class MotionProfileTests
             .ToArray();
         Assert.All(samples, v => Assert.InRange(v, 0.0, 1.0001));
         Assert.Equal(1.0, MotionProfile.EvaluateCubicBezier(MotionProfile.MenuOpenCurve, 1.0), 5);
+    }
+
+    [Fact]
+    public void MotionUpgradeTokensAndScaleDurationMatchQualityLevels()
+    {
+        Assert.Equal(0.68, MotionProfile.LightDurationScale);
+        Assert.Equal(240, MotionProfile.WindowResizeDuration);
+        Assert.Equal(90, MotionProfile.TooltipExitDuration);
+        Assert.Equal(140, MotionProfile.ProgressStateTransitionDuration);
+        Assert.Equal(650, MotionProfile.ScrollBarScrollHideDebounceMs);
+        Assert.Equal(180, MotionProfile.AutoGrowFlipDuration);
+        Assert.Equal(330, MotionProfile.InputArrivalPulseDuration);
+        Assert.Equal(160, MotionProfile.InputDeleteShowDuration);
+        Assert.Equal(110, MotionProfile.InputDeleteHideDuration);
+        Assert.Equal(160, MotionProfile.NoticeRefreshPulseDuration);
+        Assert.Equal(180, MotionProfile.MiniWindowEnterDuration);
+        Assert.Equal(160, MotionProfile.MiniStatusSwapDuration);
+        Assert.Equal(90, MotionProfile.CatalogSearchDebounceMs);
+        Assert.Equal(1100, MotionProfile.SkeletonPulseDuration);
+        Assert.Equal(1150, MotionProfile.SettingsHighlightPulseDuration);
+        Assert.True(MotionProfile.DraftImportStaggerCapMs <= 260);
+        Assert.True(MotionProfile.OnboardingStaggerCapMs <= 260);
+
+        Assert.Equal(240, MotionProfile.ScaleDuration(240, MotionQualityLevel.Full));
+        Assert.Equal(163, MotionProfile.ScaleDuration(240, MotionQualityLevel.Light));
+        Assert.Equal(1, MotionProfile.ScaleDuration(1, MotionQualityLevel.Light));
+        Assert.Equal(0, MotionProfile.ScaleDuration(240, MotionQualityLevel.Off));
+        Assert.Equal(0, MotionProfile.ScaleDuration(0, MotionQualityLevel.Full));
+    }
+
+    [Fact]
+    public void LinearColorInterpolationAvoidsGrayMidpointAndTransparentBlackFringe()
+    {
+        Assert.Equal((255, 0, 0, 0), MotionProfile.InterpolateColorLinear(255, 0, 0, 0, 255, 255, 255, 255, 0.0));
+        Assert.Equal((255, 255, 255, 255), MotionProfile.InterpolateColorLinear(255, 0, 0, 0, 255, 255, 255, 255, 1.0));
+
+        // 线性光空间 0 -> 255 中点亮度显著高于 sRGB 直线插值（128），消除深浅主题切换中段发灰
+        var (_, r, g, b) = MotionProfile.InterpolateColorLinear(255, 0, 0, 0, 255, 255, 255, 255, 0.5);
+        Assert.True(r > 170 && g > 170 && b > 170, $"Expected bright linear midpoint, got ({r},{g},{b})");
+
+        // 全透明向纯红渐变时，预乘 Alpha 保证 RGB 始终保持纯红而非混入黑底
+        var (a2, r2, g2, b2) = MotionProfile.InterpolateColorLinear(0, 0, 0, 0, 255, 255, 0, 0, 0.5);
+        Assert.InRange(a2, 126, 129);
+        Assert.Equal(255, r2);
+        Assert.Equal(0, g2);
+        Assert.Equal(0, b2);
+    }
+
+    [Fact]
+    public void InterruptibleRotationAccumulatesRemainingAngleAndClamps()
+    {
+        // 上一次已结束或首次点击：精确从 -90° 转回 0°
+        Assert.Equal(-90f, MotionProfile.AccumulateInterruptibleRotationDeg(300, 260, -90f));
+        Assert.Equal(-90f, MotionProfile.AccumulateInterruptibleRotationDeg(0, 0, 0f));
+
+        // 动画刚启动立刻连点：剩余角接近 -90°，叠加后接近 -180°
+        var rapid = MotionProfile.AccumulateInterruptibleRotationDeg(10, 260, -90f);
+        Assert.InRange(rapid, -180f, -150f);
+
+        // 连续高频点击被安全限幅在 [-270°, 270°]
+        Assert.Equal(-270f, MotionProfile.AccumulateInterruptibleRotationDeg(0, 260, -250f, -90f));
+        Assert.Equal(270f, MotionProfile.AccumulateInterruptibleRotationDeg(0, 260, 250f, 90f));
+    }
+
+    [Fact]
+    public void WindowResizeThrottleCoalescesHighRefreshStepsAndAlwaysHitsTarget()
+    {
+        Assert.False(MotionProfile.ShouldApplyWindowResizeStep(100, 100, 200, 50));
+        Assert.False(MotionProfile.ShouldApplyWindowResizeStep(101, 100, 200, 50));
+        Assert.False(MotionProfile.ShouldApplyWindowResizeStep(105, 100, 200, 4.0));
+        Assert.True(MotionProfile.ShouldApplyWindowResizeStep(102, 100, 200, 10.0));
+        Assert.True(MotionProfile.ShouldApplyWindowResizeStep(200, 199, 200, 1.0));
     }
 }

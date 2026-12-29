@@ -371,7 +371,26 @@ class MainActivity : ComponentActivity() {
                     accentColor = accentColor
                 ) {
                     val snackbarHostState = remember { SnackbarHostState() }
-                    AndroidUpdateNotice(appStrings)
+                    val settingsRepo = remember { com.omni.downloader.data.repository.SettingsRepository.getInstance(applicationContext) }
+                    val agreementDoc = remember { com.omni.downloader.data.repository.UserAgreement.current(applicationContext) }
+                    val acceptedAgreementVersion by settingsRepo.acceptedUserAgreementVersion.collectAsStateWithLifecycle()
+                    val acceptedAgreementHash by settingsRepo.acceptedUserAgreementHash.collectAsStateWithLifecycle()
+                    val agreementStatus = com.omni.downloader.data.repository.UserAgreement.evaluateStatus(
+                        acceptedAgreementVersion,
+                        acceptedAgreementHash,
+                        agreementDoc
+                    )
+                    if (agreementStatus != com.omni.downloader.data.repository.UserAgreementStatus.ACCEPTED) {
+                        com.omni.downloader.ui.components.UserAgreementDialog(
+                            document = agreementDoc,
+                            requireConsent = true,
+                            isUpdate = agreementStatus == com.omni.downloader.data.repository.UserAgreementStatus.NEEDS_UPDATE_ACCEPTANCE,
+                            onAccept = { settingsRepo.acceptUserAgreement(agreementDoc.version, agreementDoc.sha256) },
+                            onDeclineOrClose = { finishAffinity() }
+                        )
+                    } else {
+                        AndroidUpdateNotice(appStrings)
+                    }
                     val message by viewModel.message.collectAsStateWithLifecycle()
                     var currentTab by rememberSaveable { mutableStateOf(0) }
                     LaunchedEffect(Unit) { if (currentTab !in 0..3) currentTab = 0 }

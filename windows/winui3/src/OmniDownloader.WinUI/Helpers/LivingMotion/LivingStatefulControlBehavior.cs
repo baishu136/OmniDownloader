@@ -218,7 +218,8 @@ public static class LivingStatefulControlBehavior
             }
             CancelToggleBatch();
             _toggleGen++;
-            MarkActive(hovered ? HoverInDurationMs : HoverOutDurationMs);
+            var hoverDur = Motion.ScaledDuration(hovered ? HoverInDurationMs : HoverOutDurationMs);
+            MarkActive(hoverDur);
             if (_knob is not null)
             {
                 NeutralizeNativeKnobScale();
@@ -231,7 +232,7 @@ public static class LivingStatefulControlBehavior
                     v,
                     "Scale",
                     new Vector3(target, target, 1f),
-                    hovered ? HoverInDurationMs : HoverOutDurationMs,
+                    hoverDur,
                     hovered ? MotionProfile.EnterCurve : MotionProfile.NaturalExitCurve);
             }
         }
@@ -242,7 +243,7 @@ public static class LivingStatefulControlBehavior
             if (!CanAnimate(_ts) || _knob is null) { SettleImmediate(); return; }
 
             CancelToggleBatch();
-            var dur = MotionProfile.ToggleSwitchDuration;
+            var dur = Motion.ScaledDuration(MotionProfile.ToggleSwitchDuration);
             var stretchMs = Math.Max(48, (int)Math.Round(dur * 0.30));
             MarkActive(dur);
             var gen = ++_toggleGen;
@@ -565,7 +566,7 @@ public static class LivingStatefulControlBehavior
                 v,
                 "Scale",
                 hovered ? new Vector3(0.94f, 0.94f, 1f) : Vector3.One,
-                hovered ? MotionProfile.SemanticHoverInDuration : MotionProfile.SemanticHoverOutDuration,
+                Motion.ScaledDuration(hovered ? MotionProfile.SemanticHoverInDuration : MotionProfile.SemanticHoverOutDuration),
                 hovered ? MotionProfile.EnterCurve : MotionProfile.NaturalExitCurve);
         }
 
@@ -611,7 +612,7 @@ public static class LivingStatefulControlBehavior
                 _indetShape.StrokeThickness = 0f;
 
                 _checkShape.StrokeThickness = 1.35f;
-                CompositionVectorHelper.AnimateScalar(_checkGeo, "TrimEnd", 1f, checkDrawMs, MotionProfile.EnterCurve);
+                CompositionVectorHelper.AnimateScalar(_checkGeo, "TrimEnd", 1f, Motion.ScaledDuration(checkDrawMs), MotionProfile.EnterCurve);
             }
             else if (_cb.IsChecked is null && _indetShape is not null && _indetGeo is not null && _checkShape is not null && _checkGeo is not null)
             {
@@ -620,7 +621,7 @@ public static class LivingStatefulControlBehavior
                 _checkShape.StrokeThickness = 0f;
 
                 _indetShape.StrokeThickness = 1.35f;
-                CompositionVectorHelper.AnimateScalar(_indetGeo, "TrimEnd", 1f, 190, MotionProfile.EnterCurve);
+                CompositionVectorHelper.AnimateScalar(_indetGeo, "TrimEnd", 1f, Motion.ScaledDuration(190), MotionProfile.EnterCurve);
             }
             else if (_checkShape is not null && _checkGeo is not null && _indetShape is not null && _indetGeo is not null)
             {
@@ -645,11 +646,11 @@ public static class LivingStatefulControlBehavior
                 batch.Completed += _eraseCompleted;
                 if (_indetShape.StrokeThickness > 0.1f)
                 {
-                    CompositionVectorHelper.AnimateScalar(_indetGeo, "TrimEnd", 0f, eraseMs, MotionProfile.NaturalExitCurve);
+                    CompositionVectorHelper.AnimateScalar(_indetGeo, "TrimEnd", 0f, Motion.ScaledDuration(eraseMs), MotionProfile.NaturalExitCurve);
                 }
                 else
                 {
-                    CompositionVectorHelper.AnimateScalar(_checkGeo, "TrimEnd", 0f, eraseMs, MotionProfile.NaturalExitCurve);
+                    CompositionVectorHelper.AnimateScalar(_checkGeo, "TrimEnd", 0f, Motion.ScaledDuration(eraseMs), MotionProfile.NaturalExitCurve);
                 }
                 batch.End();
             }
@@ -760,7 +761,7 @@ public static class LivingStatefulControlBehavior
                 var w = ring.ActualWidth > 0 ? (float)ring.ActualWidth : 20f;
                 var h = ring.ActualHeight > 0 ? (float)ring.ActualHeight : 20f;
                 v.CenterPoint = new Vector3(w * 0.5f, h * 0.5f, 0f);
-                CompositionVectorHelper.AnimateVector3(v, "Scale", target, 170, MotionProfile.EnterCurve);
+                CompositionVectorHelper.AnimateVector3(v, "Scale", target, Motion.ScaledDuration(170), MotionProfile.EnterCurve);
             }
         }
 
@@ -780,11 +781,11 @@ public static class LivingStatefulControlBehavior
             {
                 v.StopAnimation("Scale");
                 v.Scale = new Vector3(0.05f, 0.05f, 1f);
-                CompositionVectorHelper.AnimateVector3(v, "Scale", Vector3.One, 220, MotionProfile.EnterCurve);
+                CompositionVectorHelper.AnimateVector3(v, "Scale", Vector3.One, Motion.ScaledDuration(220), MotionProfile.EnterCurve);
             }
             else
             {
-                CompositionVectorHelper.AnimateVector3(v, "Scale", new Vector3(0.05f, 0.05f, 1f), 170, MotionProfile.NaturalExitCurve);
+                CompositionVectorHelper.AnimateVector3(v, "Scale", new Vector3(0.05f, 0.05f, 1f), Motion.ScaledDuration(170), MotionProfile.NaturalExitCurve);
             }
         }
 
@@ -905,8 +906,8 @@ public static class LivingStatefulControlBehavior
                 "Scale",
                 new Vector3(1.14f, 1.14f, 1f),
                 new Vector3(rest, rest, 1f),
-                80,
-                120,
+                Motion.ScaledDuration(80),
+                Motion.ScaledDuration(120),
                 MotionProfile.CardExpandCurve,
                 MotionProfile.EnterCurve);
         }
@@ -959,7 +960,7 @@ public static class LivingStatefulControlBehavior
                 }
                 else
                 {
-                    CompositionVectorHelper.AnimateVector3(v, "Scale", new Vector3(targetScale, targetScale, 1f), 130, MotionProfile.EnterCurve);
+                    CompositionVectorHelper.AnimateVector3(v, "Scale", new Vector3(targetScale, targetScale, 1f), Motion.ScaledDuration(130), MotionProfile.EnterCurve);
                 }
             }
 
@@ -975,7 +976,7 @@ public static class LivingStatefulControlBehavior
                     bv,
                     "Scale",
                     new Vector3(1f, trackScaleY, 1f),
-                    active ? 150 : 140,
+                    Motion.ScaledDuration(active ? 150 : 140),
                     active ? MotionProfile.EnterCurve : MotionProfile.NaturalExitCurve);
             }
         }

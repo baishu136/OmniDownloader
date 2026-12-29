@@ -146,6 +146,22 @@ class SettingsRepository private constructor(context: Context) {
     private val _hasPromptedBilibiliLogin = MutableStateFlow(prefs.getBoolean(KEY_HAS_PROMPTED_BILIBILI_LOGIN, false))
     val hasPromptedBilibiliLogin: StateFlow<Boolean> = _hasPromptedBilibiliLogin.asStateFlow()
 
+    private val _acceptedUserAgreementVersion = MutableStateFlow(prefs.getString(KEY_USER_AGREEMENT_VERSION, "").orEmpty())
+    val acceptedUserAgreementVersion: StateFlow<String> = _acceptedUserAgreementVersion.asStateFlow()
+    private val _acceptedUserAgreementHash = MutableStateFlow(prefs.getString(KEY_USER_AGREEMENT_HASH, "").orEmpty())
+    val acceptedUserAgreementHash: StateFlow<String> = _acceptedUserAgreementHash.asStateFlow()
+
+    fun acceptUserAgreement(version: String, sha256: String) {
+        val cleanVersion = version.trim()
+        val cleanHash = sha256.trim().lowercase(Locale.ROOT)
+        _acceptedUserAgreementVersion.value = cleanVersion
+        _acceptedUserAgreementHash.value = cleanHash
+        prefs.edit()
+            .putString(KEY_USER_AGREEMENT_VERSION, cleanVersion)
+            .putString(KEY_USER_AGREEMENT_HASH, cleanHash)
+            .apply()
+    }
+
     private val _hasShownRelayCompatTip: MutableStateFlow<Boolean>
     val hasShownRelayCompatTip: StateFlow<Boolean>
 
@@ -159,6 +175,11 @@ class SettingsRepository private constructor(context: Context) {
         prefs.getString(KEY_THEME_MODE, "system").takeIf { it in setOf("system", "light", "dark") } ?: "system"
     )
     val themeMode: StateFlow<String> = _themeMode.asStateFlow()
+
+    private val _quickDownloadMultiPolicy = MutableStateFlow(
+        normalizeQuickDownloadMultiPolicy(prefs.getString(KEY_QUICK_DOWNLOAD_MULTI_POLICY, QUICK_MULTI_ASK))
+    )
+    val quickDownloadMultiPolicy: StateFlow<String> = _quickDownloadMultiPolicy.asStateFlow()
 
     init {
         com.omni.downloader.engine.NetworkProxy.configuredUrl = _proxyUrl.value
@@ -285,6 +306,12 @@ class SettingsRepository private constructor(context: Context) {
         prefs.edit().putString(KEY_THEME_MODE, clean).apply()
     }
 
+    fun setQuickDownloadMultiPolicy(policy: String) {
+        val clean = normalizeQuickDownloadMultiPolicy(policy)
+        _quickDownloadMultiPolicy.value = clean
+        prefs.edit().putString(KEY_QUICK_DOWNLOAD_MULTI_POLICY, clean).apply()
+    }
+
     fun addRelaySite(site: RelaySite) {
         val current = _relaySites.value.toMutableList()
         current.removeAll {
@@ -335,8 +362,19 @@ class SettingsRepository private constructor(context: Context) {
         private const val KEY_AUTO_UPDATE_ENGINE = "key_auto_update_engine"
         private const val KEY_BILIBILI_COOKIE = "key_bilibili_cookie"
         private const val KEY_HAS_PROMPTED_BILIBILI_LOGIN = "key_has_prompted_bilibili_login"
+        private const val KEY_USER_AGREEMENT_VERSION = "key_user_agreement_version"
+        private const val KEY_USER_AGREEMENT_HASH = "key_user_agreement_hash"
         private const val KEY_APP_LANGUAGE = "key_app_language"
         private const val KEY_THEME_MODE = "key_theme_mode"
+        private const val KEY_QUICK_DOWNLOAD_MULTI_POLICY = "key_quick_download_multi_policy"
+        const val QUICK_MULTI_ASK = "ask"
+        const val QUICK_MULTI_SINGLE = "single"
+        const val QUICK_MULTI_ALL = "all"
+
+        fun normalizeQuickDownloadMultiPolicy(value: String?): String = when (value?.trim()?.lowercase(Locale.ROOT)) {
+            QUICK_MULTI_SINGLE, QUICK_MULTI_ALL, QUICK_MULTI_ASK -> value.trim().lowercase(Locale.ROOT)
+            else -> QUICK_MULTI_ASK
+        }
         private const val KEY_RELAY_SITES = "key_relay_sites"
         private const val KEY_HAS_SHOWN_RELAY_COMPAT_TIP = "key_has_shown_relay_compat_tip"
         private const val KEY_APP_CONFIG_VERSION = "key_app_config_version"

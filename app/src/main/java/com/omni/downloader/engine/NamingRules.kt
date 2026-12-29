@@ -788,4 +788,13 @@ object NamingRuleEngine {
         if (buf.isNotEmpty() || args.isNotEmpty()) args += buf.toString().trim()
         return args
     }
+
+    /** 确保全部命名规则中最多只有 1 条处于启用态；preferredId 存在且已启用时优先保留。 */
+    fun enforceSingleEnabled(rules: List<NamingRule>, preferredId: String? = null): List<NamingRule> {
+        val keepId = preferredId?.takeIf { id -> rules.any { it.id == id && it.enabled } }
+            ?: rules.filter { it.enabled }.minByOrNull { it.priority }?.id
+        return rules.map { rule ->
+            if (rule.enabled && rule.id != keepId) rule.copy(enabled = false) else rule
+        }
+    }
 }

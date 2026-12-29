@@ -492,7 +492,10 @@ class GuardedHttp:
         retry_after = headers.get("retry-after")
         reset_at = headers.get("x-rate-limit-reset")
         blocked = False
-        if status == 429 or login or (lane == "api" and status in (401, 403)) or (status == 503 and retry_after is not None):
+        host = _host_of(getattr(response, "url", "") or "")
+        anonymous_syndication = host == "syndication.twimg.com" or host.endswith(".syndication.twimg.com")
+        account_auth_denied = lane == "api" and status in (401, 403) and not anonymous_syndication
+        if status == 429 or login or account_auth_denied or (status == 503 and retry_after is not None):
             self.guard.block(401 if login else status, retry_after, False, reset_at)
             blocked = True
         elif lane == "api" and 200 <= status < 300 and headers.get("x-rate-limit-remaining") == "0":

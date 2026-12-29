@@ -20,6 +20,13 @@ internal object XNetwork {
         host=="twimg.com" || host.endsWith(".twimg.com") -> "media"
         else->null
     }
+    internal fun shouldBlockStatus(host: String, lane: String, code: Int, loginRedirect: Boolean, hasRetryAfter: Boolean): Boolean {
+        val anonymousSyndication = host == "syndication.twimg.com" || host.endsWith(".syndication.twimg.com")
+        // 匿名 syndication 接口不携带账号凭据，其普通 401/403 不得锁定用户的 x.com 已登录会话
+        val accountAuthDenied = lane == "api" && code in setOf(401, 403) && !anonymousSyndication
+        return code == 429 || accountAuthDenied || loginRedirect || (code == 503 && hasRetryAfter)
+    }
+
     fun configure(builder:OkHttpClient.Builder,requestGuard:PixivRequestGuard?=null):OkHttpClient.Builder=builder
         .addInterceptor(Interceptor{chain->
             val lane=kind(chain.request().url.host) ?: return@Interceptor chain.proceed(chain.request())
@@ -34,11 +41,11 @@ internal object XNetwork {
             val admission=chain.request().tag(Admission::class.java)
             if(admission==null || admission.url!=chain.request().url.toString() || !admission.used.compareAndSet(false,true)) active.acquire(lane){chain.call().isCanceled()}
             val response=chain.proceed(chain.request())
+            val reqHost=chain.request().url.host
             val login=response.code in 300..399 && response.header("Location").orEmpty().let{it.contains("/i/flow/login") || it.contains("/account/access")}
             val remaining = response.header("x-rate-limit-remaining")?.trim()?.toLongOrNull()
             val reset = response.header("x-rate-limit-reset")?.trim()
-            if(response.code==429 || (lane=="api" && response.code in setOf(401,403)) || login ||
-                (response.code==503 && response.header("Retry-After")!=null)) {
+            if(shouldBlockStatus(reqHost,lane,response.code,login,response.header("Retry-After")!=null)) {
                 active.block(if(login)401 else response.code,response.header("Retry-After"),
                     resetAt=reset.takeIf { response.code == 429 || remaining == 0L })
                 response.close();active.acquire(lane)

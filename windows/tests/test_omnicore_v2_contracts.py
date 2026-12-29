@@ -39,6 +39,20 @@ def test_shared_core_sync_has_zero_drift():
     assert errors == [], f"共享核心资产漂移: {errors}"
 
 
+@pytest.mark.parametrize("invalid", [True, False, 1.9, 2.1, None])
+def test_api_version_does_not_truncate_malformed_values(invalid):
+    fixture = json.loads((CONFORMANCE / "fixtures" / "v2_js_plugin.json").read_text("utf-8"))
+    with pytest.raises(ValueError, match="apiVersion"):
+        normalize_plugin_manifest({**fixture, "apiVersion": invalid})
+
+
+def test_explicit_api_version_takes_precedence_over_schema_default():
+    fixture = json.loads((CONFORMANCE / "fixtures" / "v2_js_plugin.json").read_text("utf-8"))
+    fixture.pop("apiVersion")
+    assert normalize_plugin_manifest(fixture)["apiVersion"] == 2
+    assert normalize_plugin_manifest({**fixture, "apiVersion": 1})["apiVersion"] == 1
+
+
 def test_v1_and_v2_manifest_lossless_roundtrip(tmp_path):
     svc = OmniCoreService(target="windows", state_dir=tmp_path)
     expected = json.loads((CONFORMANCE / "expected" / "v2_manifest_roundtrip.json").read_text("utf-8"))

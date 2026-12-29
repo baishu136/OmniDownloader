@@ -160,7 +160,7 @@ public static class LivingPngIconFeedback
             var v = EnsureIconVisual();
             if (v is null) return;
 
-            var duration = hovered ? MotionProfile.SemanticHoverInDuration : MotionProfile.SemanticHoverOutDuration;
+            var duration = Motion.ScaledDuration(hovered ? MotionProfile.SemanticHoverInDuration : MotionProfile.SemanticHoverOutDuration);
             var curve = hovered ? MotionProfile.EnterCurve : MotionProfile.NaturalExitCurve;
             switch (_role)
             {
@@ -188,6 +188,19 @@ public static class LivingPngIconFeedback
             if (!Motion.Enabled || Motion.QualityLevel == MotionQualityLevel.Off || !_button.IsEnabled) return;
             var v = EnsureIconVisual();
             if (v is null) return;
+            var iw = _button.ActualWidth > 1 ? (float)_button.ActualWidth : 16f;
+            var ih = _button.ActualHeight > 1 ? (float)_button.ActualHeight : 16f;
+            v.CenterPoint = new Vector3(iw * 0.5f, ih * 0.5f, 0f);
+            // 按压瞬时叠加 140ms 中心微压回弹，与角色语义动作同帧播放。
+            CompositionVectorHelper.AnimateVector3Pulse(
+                v,
+                "Scale",
+                new Vector3(0.90f, 0.90f, 1f),
+                Vector3.One,
+                Motion.ScaledDuration(MotionProfile.PngIconPressBounceDuration / 2),
+                Motion.ScaledDuration(MotionProfile.PngIconPressBounceDuration / 2),
+                MotionProfile.EnterCurve,
+                MotionProfile.NaturalExitCurve);
 
             switch (_role)
             {
@@ -211,20 +224,20 @@ public static class LivingPngIconFeedback
                         catch { }
                     };
                     batch.Completed += _retryBatchCompleted;
-                    CompositionVectorHelper.AnimateScalar(v, "RotationAngleInDegrees", _retryDegrees, MotionProfile.RefreshIconDuration, MotionProfile.EnterCurve);
+                    CompositionVectorHelper.AnimateScalar(v, "RotationAngleInDegrees", _retryDegrees, Motion.ScaledDuration(MotionProfile.RefreshIconDuration), MotionProfile.EnterCurve);
                     batch.End();
                     break;
                 case PngSemanticRole.LocateFolder:
-                    CompositionVectorHelper.AnimateVector3Pulse(v, "Translation", new Vector3(0f, 0.45f, 0f), _hovered ? new Vector3(0f, -0.85f, 0f) : Vector3.Zero, 95, 125, MotionProfile.EnterCurve, MotionProfile.NaturalExitCurve);
+                    CompositionVectorHelper.AnimateVector3Pulse(v, "Translation", new Vector3(0f, 0.45f, 0f), _hovered ? new Vector3(0f, -0.85f, 0f) : Vector3.Zero, Motion.ScaledDuration(95), Motion.ScaledDuration(125), MotionProfile.EnterCurve, MotionProfile.NaturalExitCurve);
                     break;
                 case PngSemanticRole.CopyUrl:
-                    CompositionVectorHelper.AnimateVector3Pulse(v, "Translation", new Vector3(1.1f, -1.1f, 0f), _hovered ? new Vector3(0.65f, -0.65f, 0f) : Vector3.Zero, 95, 125, MotionProfile.EnterCurve, MotionProfile.NaturalExitCurve);
+                    CompositionVectorHelper.AnimateVector3Pulse(v, "Translation", new Vector3(1.1f, -1.1f, 0f), _hovered ? new Vector3(0.65f, -0.65f, 0f) : Vector3.Zero, Motion.ScaledDuration(95), Motion.ScaledDuration(125), MotionProfile.EnterCurve, MotionProfile.NaturalExitCurve);
                     break;
                 case PngSemanticRole.CopyPath:
-                    CompositionVectorHelper.AnimateVector3Pulse(v, "Translation", new Vector3(-0.95f, 0.95f, 0f), _hovered ? new Vector3(-0.55f, 0.55f, 0f) : Vector3.Zero, 95, 125, MotionProfile.EnterCurve, MotionProfile.NaturalExitCurve);
+                    CompositionVectorHelper.AnimateVector3Pulse(v, "Translation", new Vector3(-0.95f, 0.95f, 0f), _hovered ? new Vector3(-0.55f, 0.55f, 0f) : Vector3.Zero, Motion.ScaledDuration(95), Motion.ScaledDuration(125), MotionProfile.EnterCurve, MotionProfile.NaturalExitCurve);
                     break;
                 case PngSemanticRole.MediaPlay:
-                    CompositionVectorHelper.AnimateVector3Pulse(v, "Translation", new Vector3(1.75f, 0f, 0f), _hovered ? new Vector3(1.1f, 0f, 0f) : Vector3.Zero, 95, 125, MotionProfile.EnterCurve, MotionProfile.NaturalExitCurve);
+                    CompositionVectorHelper.AnimateVector3Pulse(v, "Translation", new Vector3(1.75f, 0f, 0f), _hovered ? new Vector3(1.1f, 0f, 0f) : Vector3.Zero, Motion.ScaledDuration(95), Motion.ScaledDuration(125), MotionProfile.EnterCurve, MotionProfile.NaturalExitCurve);
                     break;
             }
         }

@@ -6,6 +6,7 @@ using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Hosting;
 using Microsoft.UI.Xaml.Input;
 using OmniDownloader.WinUI.Core.Models;
+using OmniDownloader.WinUI.Core.Services;
 using OmniDownloader.WinUI.Helpers;
 using OmniDownloader.WinUI.Services;
 using Windows.ApplicationModel.DataTransfer;
@@ -117,7 +118,7 @@ public sealed partial class CustomCookieDialog : ContentDialog
     private void AnimateModeSwitch(FrameworkElement? outgoing, FrameworkElement? incoming, int direction)
     {
         var gen = ++_modeSwapGen;
-        if (!Motion.Enabled || XamlRoot is null)
+        if (!Motion.Enabled || Motion.QualityLevel == MotionQualityLevel.Off || XamlRoot is null)
         {
             if (outgoing is not null) outgoing.Visibility = Visibility.Collapsed;
             if (incoming is not null) incoming.Visibility = Visibility.Visible;
@@ -126,8 +127,37 @@ public sealed partial class CustomCookieDialog : ContentDialog
 
         try
         {
+            var host = incoming?.Parent as FrameworkElement;
+            if (host is not null && outgoing is not null && incoming is not null && outgoing != incoming)
+            {
+                var beforeH = outgoing.ActualHeight;
+                var hv = ElementCompositionPreview.GetElementVisual(host);
+                var clip = hv.Clip as InsetClip ?? hv.Compositor.CreateInsetClip(0f, 0f, 0f, 0f);
+                hv.Clip = clip;
+                host.LayoutUpdated += OnHostMeasured;
+                void OnHostMeasured(object? s, object args)
+                {
+                    host.LayoutUpdated -= OnHostMeasured;
+                    if (gen != _modeSwapGen) return;
+                    var afterH = incoming.ActualHeight;
+                    var diff = (float)(afterH - beforeH);
+                    if (MathF.Abs(diff) > 2f)
+                    {
+                        clip.StopAnimation("BottomInset");
+                        clip.BottomInset = Math.Max(0f, diff);
+                        CompositionVectorHelper.AnimateScalar(
+                            clip,
+                            "BottomInset",
+                            0f,
+                            Motion.ScaledDuration(MotionProfile.CookieModeHeightDuration),
+                            MotionProfile.CardExpandCurve);
+                    }
+                }
+            }
+
             if (outgoing is not null && outgoing != incoming)
             {
+                var outMs = Motion.ScaledDuration(95);
                 var ov = ElementCompositionPreview.GetElementVisual(outgoing);
                 ElementCompositionPreview.SetIsTranslationEnabled(outgoing, true);
                 var c = ov.Compositor;
@@ -135,11 +165,11 @@ public sealed partial class CustomCookieDialog : ContentDialog
                 using var op = c.CreateScalarKeyFrameAnimation();
                 op.InsertExpressionKeyFrame(0f, "this.StartingValue");
                 op.InsertKeyFrame(1f, 0f, ease);
-                op.Duration = TimeSpan.FromMilliseconds(95);
+                op.Duration = TimeSpan.FromMilliseconds(outMs);
                 using var tr = c.CreateVector3KeyFrameAnimation();
                 tr.InsertExpressionKeyFrame(0f, "this.StartingValue");
                 tr.InsertKeyFrame(1f, new Vector3(-12f * direction, 0f, 0f), ease);
-                tr.Duration = TimeSpan.FromMilliseconds(95);
+                tr.Duration = TimeSpan.FromMilliseconds(outMs);
                 var batch = c.CreateScopedBatch(CompositionBatchTypes.Animation);
                 ov.StartAnimation("Opacity", op);
                 ov.StartAnimation("Translation", tr);
@@ -158,6 +188,8 @@ public sealed partial class CustomCookieDialog : ContentDialog
 
             if (incoming is not null)
             {
+                var inOpMs = Motion.ScaledDuration(170);
+                var inTrMs = Motion.ScaledDuration(180);
                 var iv = ElementCompositionPreview.GetElementVisual(incoming);
                 ElementCompositionPreview.SetIsTranslationEnabled(incoming, true);
                 iv.Opacity = 0f;
@@ -168,12 +200,12 @@ public sealed partial class CustomCookieDialog : ContentDialog
                 using var op = c.CreateScalarKeyFrameAnimation();
                 op.InsertKeyFrame(0f, 0f);
                 op.InsertKeyFrame(1f, 1f, ease);
-                op.Duration = TimeSpan.FromMilliseconds(170);
+                op.Duration = TimeSpan.FromMilliseconds(inOpMs);
                 op.StopBehavior = AnimationStopBehavior.SetToFinalValue;
                 using var tr = c.CreateVector3KeyFrameAnimation();
                 tr.InsertKeyFrame(0f, new Vector3(14f * direction, 0f, 0f));
                 tr.InsertKeyFrame(1f, Vector3.Zero, ease);
-                tr.Duration = TimeSpan.FromMilliseconds(180);
+                tr.Duration = TimeSpan.FromMilliseconds(inTrMs);
                 tr.StopBehavior = AnimationStopBehavior.SetToFinalValue;
                 iv.StartAnimation("Opacity", op);
                 iv.StartAnimation("Translation", tr);
@@ -299,6 +331,10 @@ public sealed partial class CustomCookieDialog : ContentDialog
         ContentBox.Text = string.Empty;
         _capturedCookies = null;
         InspectBanner.Visibility = Visibility.Collapsed;
+        if (IsLoaded && Motion.Enabled && Motion.QualityLevel != MotionQualityLevel.Off)
+            Motion.AnimateExpandedContainer(InspectBanner, false);
+        else
+            Motion.SettleExpandedContainer(InspectBanner, false);
         ErrorBanner.IsOpen = false;
     }
 
@@ -308,7 +344,13 @@ public sealed partial class CustomCookieDialog : ContentDialog
         var content = ActiveCookieContent();
         if (string.IsNullOrWhiteSpace(content))
         {
-            if (_editing is null) InspectBanner.Visibility = Visibility.Collapsed;
+            if (_editing is null)
+            {
+                if (IsLoaded && Motion.Enabled && Motion.QualityLevel != MotionQualityLevel.Off)
+                    Motion.AnimateExpandedContainer(InspectBanner, false);
+                else
+                    Motion.SettleExpandedContainer(InspectBanner, false);
+            }
             return;
         }
 
@@ -357,7 +399,10 @@ public sealed partial class CustomCookieDialog : ContentDialog
             "&#xEA39;" => "\uEA39",
             _ => "\uE946"
         };
-        InspectBanner.Visibility = Visibility.Visible;
+        if (IsLoaded && Motion.Enabled && Motion.QualityLevel != MotionQualityLevel.Off)
+            Motion.AnimateExpandedContainer(InspectBanner, true);
+        else
+            InspectBanner.Visibility = Visibility.Visible;
     }
 
     private string ActiveCookieContent() => _mode switch

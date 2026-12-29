@@ -45,7 +45,28 @@ extension Notification.Name { static let omniAnalyzeURL=Notification.Name("omniA
             return [task,cover]
         }
     }
-    public func addTasks(_ rows:[DownloadTask]){for var task in Self.includingCovers(rows).reversed() where !tasks.contains(where:{$0.id==task.id}){task.status = .pending;tasks.insert(task,at:0)};saveTasks(force:true);pump()}
+    static func pendingInsertions(_ rows: [DownloadTask], existing: [DownloadTask]) -> [DownloadTask] {
+        guard !rows.isEmpty else { return [] }
+        var ids = Set(existing.map(\.id))
+        var additions: [DownloadTask] = []
+        additions.reserveCapacity(rows.count)
+        // 反向去重保留批次中最后一条，已有任务及其进度优先。
+        for var task in includingCovers(rows).reversed() where ids.insert(task.id).inserted {
+            task.status = .pending
+            additions.append(task)
+        }
+        additions.reverse()
+        return additions
+    }
+
+    public func addTasks(_ rows: [DownloadTask]) {
+        let additions = Self.pendingInsertions(rows, existing: tasks)
+        if !additions.isEmpty {
+            tasks.insert(contentsOf: additions, at: 0)
+            saveTasks(force: true)
+        }
+        pump()
+    }
     public func addBatchTasks(_ rows:[DownloadTask]){addTasks(rows)}
     private func pump(){
         let limit=max(1,min(5,UserDefaults.standard.object(forKey:"omni.concurrent") as? Int ?? 3))
@@ -162,14 +183,38 @@ extension Notification.Name { static let omniAnalyzeURL=Notification.Name("omniA
     public func pauseCollection(collectionId:String){for id in tasks.filter({$0.collectionId==collectionId && [.pending,.downloading,.processing].contains($0.status)}).map(\.id){pauseTask(id:id)}}
     public func resumeCollection(collectionId:String){for id in tasks.filter({$0.collectionId==collectionId && [.paused,.failed,.cancelled,.waitingForAuth].contains($0.status)}).map(\.id){resumeTask(id:id)}}
     public func retryCollection(collectionId:String){resumeCollection(collectionId:collectionId)}
-    public func getDisplayItems(completed:Bool)->[TaskDisplayItem]{
-        let filtered=tasks.filter{completed ? $0.status == .completed:$0.status != .completed}
-        var groups:[String:[DownloadTask]]=[:],emitted=Set<String>(),result:[TaskDisplayItem]=[]
-        for task in filtered{if let id=task.collectionId,!id.isEmpty{groups[id,default:[]].append(task)}}
-        for task in filtered{
-            if let id=task.collectionId,!id.isEmpty{if emitted.insert(id).inserted{result.append(.collection(collectionId:id,collectionTitle:task.collectionTitle ?? task.title,tasks:(groups[id] ?? []).sorted{$0.episodeIndex<$1.episodeIndex}))}}
-            else{result.append(.single(task:task))}
-        };return result
+    static func taskList(_ rows: [DownloadTask], completed: Bool) -> (items: [TaskDisplayItem], otherCount: Int) {
+        var hiddenCollections = Set<String>()
+        var hiddenSingles = 0
+        var groups: [String: [DownloadTask]] = [:]
+        var items: [TaskDisplayItem] = []
+        for task in rows {
+            let id = task.collectionId ?? ""
+            guard (task.status == .completed) == completed else {
+                // 另一页仅显示分组后的计数，无需复制或排序其分集。
+                if id.isEmpty { hiddenSingles += 1 } else { hiddenCollections.insert(id) }
+                continue
+            }
+            if id.isEmpty {
+                items.append(.single(task: task))
+            } else {
+                if groups[id] == nil {
+                    items.append(.collection(collectionId: id, collectionTitle: task.collectionTitle ?? task.title, tasks: []))
+                }
+                groups[id, default: []].append(task)
+            }
+        }
+        for index in items.indices {
+            guard case let .collection(id, title, _) = items[index],
+                  var episodes = groups.removeValue(forKey: id) else { continue }
+            episodes.sort { $0.episodeIndex < $1.episodeIndex }
+            items[index] = .collection(collectionId: id, collectionTitle: title, tasks: episodes)
+        }
+        return (items, hiddenSingles + hiddenCollections.count)
+    }
+
+    public func getDisplayItems(completed: Bool) -> [TaskDisplayItem] {
+        Self.taskList(tasks, completed: completed).items
     }
     public var displayItems:[TaskDisplayItem]{getDisplayItems(completed:false)+getDisplayItems(completed:true)}
 }

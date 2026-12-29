@@ -11,6 +11,8 @@ namespace OmniDownloader.WinUI.Core.Services;
 /// </summary>
 public sealed partial class LocalizationService : ObservableObject
 {
+    // 词典加载后只读，各窗口和测试实例仍独立选择语言。
+    private static readonly Dictionary<string, Dictionary<string, string>> Dictionaries = LoadEmbeddedDictionaries();
     public static LocalizationService Instance { get; } = new();
 
     private static readonly IReadOnlyList<(string Code, string DisplayName)> SupportedLanguageList = new[]
@@ -23,7 +25,6 @@ public sealed partial class LocalizationService : ObservableObject
 
     private static readonly Regex FormatPlaceholderRegex = new(@"%%|%[sd]", RegexOptions.Compiled);
 
-    private readonly Dictionary<string, Dictionary<string, string>> _dictionaries;
     private string _currentLanguage = "zh-CN";
 
     public event EventHandler<string>? LanguageChanged;
@@ -34,11 +35,6 @@ public sealed partial class LocalizationService : ObservableObject
 
     public string CurrentLanguageDisplayName =>
         SupportedLanguageList.FirstOrDefault(x => x.Code == _currentLanguage).DisplayName ?? "简体中文";
-
-    public LocalizationService()
-    {
-        _dictionaries = LoadEmbeddedDictionaries();
-    }
 
     private static Dictionary<string, Dictionary<string, string>> LoadEmbeddedDictionaries()
     {
@@ -114,11 +110,11 @@ public sealed partial class LocalizationService : ObservableObject
         if (string.IsNullOrEmpty(key)) return string.Empty;
 
         var template = key;
-        if (_dictionaries.TryGetValue(_currentLanguage, out var dict) && dict.TryGetValue(key, out var translated))
+        if (Dictionaries.TryGetValue(_currentLanguage, out var dict) && dict.TryGetValue(key, out var translated))
         {
             template = translated;
         }
-        else if (_dictionaries.TryGetValue("zh-CN", out var fallback) && fallback.TryGetValue(key, out var zh))
+        else if (Dictionaries.TryGetValue("zh-CN", out var fallback) && fallback.TryGetValue(key, out var zh))
         {
             template = zh;
         }
@@ -140,7 +136,7 @@ public sealed partial class LocalizationService : ObservableObject
     public bool TryTranslate(string key, out string value)
     {
         if (!string.IsNullOrEmpty(key) &&
-            _dictionaries.TryGetValue(_currentLanguage, out var dict) &&
+            Dictionaries.TryGetValue(_currentLanguage, out var dict) &&
             dict.TryGetValue(key, out var translated) &&
             !string.IsNullOrEmpty(translated))
         {

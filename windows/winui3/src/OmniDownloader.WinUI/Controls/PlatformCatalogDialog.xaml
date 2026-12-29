@@ -67,6 +67,14 @@
             <Grid Height="210">
                 <ProgressRing x:Name="LoadingRing" IsActive="True" HorizontalAlignment="Center" VerticalAlignment="Center" />
                 <ListView x:Name="ExtractorsListView" SelectionMode="None" Visibility="Collapsed" />
+                <TextBlock
+                    x:Name="EmptyHintText"
+                    locui:Localized.Text="未找到匹配的解析器"
+                    Style="{StaticResource CaptionTextBlockStyle}"
+                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                    HorizontalAlignment="Center"
+                    VerticalAlignment="Center"
+                    Visibility="Collapsed" />
             </Grid>
         </StackPanel>
     </StackPanel>

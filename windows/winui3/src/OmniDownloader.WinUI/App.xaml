@@ -217,7 +217,7 @@
                                 CornerRadius="{TemplateBinding CornerRadius}"
                                 Padding="{TemplateBinding Padding}">
                                 <Border.BackgroundTransition>
-                                    <BrushTransition Duration="0:0:0.12" />
+                                    <BrushTransition Duration="0:0:0" />
                                 </Border.BackgroundTransition>
                                 <VisualStateManager.VisualStateGroups>
                                     <VisualStateGroup x:Name="CommonStates">
@@ -278,7 +278,7 @@
                                 CornerRadius="{TemplateBinding CornerRadius}"
                                 Padding="{TemplateBinding Padding}">
                                 <Border.BackgroundTransition>
-                                    <BrushTransition Duration="0:0:0.12" />
+                                    <BrushTransition Duration="0:0:0" />
                                 </Border.BackgroundTransition>
                                 <VisualStateManager.VisualStateGroups>
                                     <VisualStateGroup x:Name="CommonStates">
@@ -410,7 +410,7 @@
                                 CornerRadius="{TemplateBinding CornerRadius}"
                                 Padding="{TemplateBinding Padding}">
                                 <Border.BackgroundTransition>
-                                    <BrushTransition Duration="0:0:0.12" />
+                                    <BrushTransition Duration="0:0:0" />
                                 </Border.BackgroundTransition>
                                 <VisualStateManager.VisualStateGroups>
                                     <VisualStateGroup x:Name="CommonStates">
@@ -480,7 +480,7 @@
                                 CornerRadius="{TemplateBinding CornerRadius}"
                                 Padding="{TemplateBinding Padding}">
                                 <Border.BackgroundTransition>
-                                    <BrushTransition Duration="0:0:0.12" />
+                                    <BrushTransition Duration="0:0:0" />
                                 </Border.BackgroundTransition>
                                 <VisualStateManager.VisualStateGroups>
                                     <VisualStateGroup x:Name="CommonStates">
@@ -588,7 +588,7 @@
                                 CornerRadius="{TemplateBinding CornerRadius}"
                                 Padding="{TemplateBinding Padding}">
                                 <Border.BackgroundTransition>
-                                    <BrushTransition Duration="0:0:0.12" />
+                                    <BrushTransition Duration="0:0:0" />
                                 </Border.BackgroundTransition>
                                 <VisualStateManager.VisualStateGroups>
                                     <VisualStateGroup x:Name="CommonStates">
@@ -662,7 +662,7 @@
                                 VerticalContentAlignment="{TemplateBinding VerticalContentAlignment}"
                                 AutomationProperties.AccessibilityView="Raw">
                                 <ContentPresenter.BackgroundTransition>
-                                    <BrushTransition Duration="0:0:0.12" />
+                                    <BrushTransition Duration="0:0:0" />
                                 </ContentPresenter.BackgroundTransition>
                                 <VisualStateManager.VisualStateGroups>
                                     <VisualStateGroup x:Name="CommonStates">
@@ -715,7 +715,7 @@
                                 CornerRadius="{TemplateBinding CornerRadius}"
                                 Padding="{TemplateBinding Padding}">
                                 <Border.BackgroundTransition>
-                                    <BrushTransition Duration="0:0:0.12" />
+                                    <BrushTransition Duration="0:0:0" />
                                 </Border.BackgroundTransition>
                                 <VisualStateManager.VisualStateGroups>
                                     <VisualStateGroup x:Name="CommonStates">
@@ -784,7 +784,7 @@
                                                 <ControlTemplate TargetType="Button">
                                                     <Grid x:Name="ButtonLayoutGrid" helpers:Motion.Feedback="True" Margin="{ThemeResource TextBoxInnerButtonMargin}" BorderBrush="{ThemeResource TextControlButtonBorderBrush}" BorderThickness="{TemplateBinding BorderThickness}" Background="{ThemeResource TextControlButtonBackground}" BackgroundSizing="{TemplateBinding BackgroundSizing}" CornerRadius="{TemplateBinding CornerRadius}">
                                                         <Grid.BackgroundTransition>
-                                                            <BrushTransition Duration="0:0:0.12" />
+                                                            <BrushTransition Duration="0:0:0" />
                                                         </Grid.BackgroundTransition>
                                                         <VisualStateManager.VisualStateGroups>
                                                             <VisualStateGroup x:Name="CommonStates">
@@ -879,7 +879,7 @@
                                 <ContentPresenter x:Name="HeaderContentPresenter" Grid.Row="0" Grid.Column="0" Grid.ColumnSpan="2" Content="{TemplateBinding Header}" ContentTemplate="{TemplateBinding HeaderTemplate}" FlowDirection="{TemplateBinding FlowDirection}" FontWeight="Normal" Foreground="{ThemeResource TextControlHeaderForeground}" Margin="{ThemeResource TextBoxTopHeaderMargin}" TextWrapping="Wrap" VerticalAlignment="Top" Visibility="Collapsed" x:DeferLoadStrategy="Lazy" />
                                 <Border x:Name="BorderElement" helpers:Motion.Feedback="True" Grid.Row="1" Grid.Column="0" Grid.RowSpan="1" Grid.ColumnSpan="2" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="{TemplateBinding CornerRadius}" Control.IsTemplateFocusTarget="True" MinWidth="{TemplateBinding MinWidth}" MinHeight="{TemplateBinding MinHeight}">
                                     <Border.BackgroundTransition>
-                                        <BrushTransition Duration="0:0:0.12" />
+                                        <BrushTransition Duration="0:0:0" />
                                     </Border.BackgroundTransition>
                                 </Border>
                                 <!-- Fixed inner light and full focus ring crossfade without changing input layout. -->
@@ -1082,7 +1082,7 @@
                                 <Border x:Name="HighlightBackground" Grid.Row="1" Grid.Column="0" Grid.ColumnSpan="2" Background="{ThemeResource ComboBoxBackgroundFocused}" BorderThickness="0" CornerRadius="{TemplateBinding CornerRadius}" Opacity="0" />
                                 <Border x:Name="Background" helpers:Motion.Feedback="True" Grid.Row="1" Grid.Column="0" Grid.ColumnSpan="2" Translation="0,0,1" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="{TemplateBinding CornerRadius}" Control.IsTemplateFocusTarget="True" MinWidth="{ThemeResource ComboBoxThemeMinWidth}">
                                     <Border.BackgroundTransition>
-                                        <BrushTransition Duration="0:0:0.12" />
+                                        <BrushTransition Duration="0:0:0" />
                                     </Border.BackgroundTransition>
                                 </Border>
                                 <ContentPresenter x:Name="ContentPresenter" Grid.Row="1" Grid.Column="0" Foreground="{TemplateBinding Foreground}" Margin="{TemplateBinding Padding}" HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}" VerticalAlignment="{TemplateBinding VerticalContentAlignment}">
@@ -1145,7 +1145,7 @@
                         <ControlTemplate TargetType="ComboBoxItem">
                             <Grid x:Name="LayoutRoot" helpers:Motion.Feedback="True" Background="{TemplateBinding Background}" BorderThickness="0" Margin="0,1" CornerRadius="{TemplateBinding CornerRadius}" Control.IsTemplateFocusTarget="True">
                                 <Grid.BackgroundTransition>
-                                    <BrushTransition Duration="0:0:0.12" />
+                                    <BrushTransition Duration="0:0:0" />
                                 </Grid.BackgroundTransition>
                                 <VisualStateManager.VisualStateGroups>
                                     <VisualStateGroup x:Name="CommonStates">
@@ -1304,7 +1304,7 @@
                         <ControlTemplate TargetType="MenuFlyoutItem">
                             <Grid x:Name="LayoutRoot" helpers:Motion.Feedback="True" Padding="{TemplateBinding Padding}" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}" Margin="0,1" CornerRadius="{TemplateBinding CornerRadius}">
                                 <Grid.BackgroundTransition>
-                                    <BrushTransition Duration="0:0:0.12" />
+                                    <BrushTransition Duration="0:0:0" />
                                 </Grid.BackgroundTransition>
                                 <VisualStateManager.VisualStateGroups>
                                     <VisualStateGroup x:Name="CommonStates">

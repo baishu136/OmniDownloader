@@ -32,9 +32,17 @@ internal static class TitleBarInteraction
         if (icon is not null) PressStates.Add(button, new PressState(button, icon));
     }
 
-    /// <summary>Changes a theme glyph between two brief fades; another request replaces the pending target.</summary>
-    internal static void SetThemeGlyph(FontIcon icon, string glyph) =>
-        GlyphStates.GetValue(icon, value => new GlyphState(value)).Set(glyph);
+    internal enum GlyphTransitionKind
+    {
+        Fade = 0,
+        ThemeRotate = 1,
+        PinSettle = 2,
+        Pulse = 3
+    }
+
+    /// <summary>Changes a theme glyph with optional semantic rotation/settle motion; another request replaces the pending target.</summary>
+    internal static void SetThemeGlyph(FontIcon icon, string glyph, GlyphTransitionKind kind = GlyphTransitionKind.Fade) =>
+        GlyphStates.GetValue(icon, value => new GlyphState(value)).Set(glyph, kind);
 
     private static object? Resource(FrameworkElement element, string key)
     {
@@ -408,30 +416,107 @@ internal static class TitleBarInteraction
             if (_subscribed && !Motion.Enabled) Settle();
         }
 
-        internal void Set(string glyph)
+        internal void Set(string glyph, GlyphTransitionKind kind)
         {
             if (_target == glyph) return;
             _target = glyph;
             CancelBatch();
-            var duration = Duration(_icon, "OmniTitleBarGlyphSwitchDuration");
-            if (!_icon.IsLoaded || !Motion.Enabled || duration <= TimeSpan.Zero) { Settle(); return; }
+            var rawDuration = Duration(_icon, "OmniTitleBarGlyphSwitchDuration");
+            var scaledMs = Motion.ScaledDuration((int)Math.Max(1, Math.Round(rawDuration.TotalMilliseconds)));
+            var duration = rawDuration <= TimeSpan.Zero ? TimeSpan.Zero : TimeSpan.FromMilliseconds(Math.Max(1, scaledMs));
+            if (!_icon.IsLoaded || !Motion.Enabled || Motion.QualityLevel == OmniDownloader.WinUI.Core.Services.MotionQualityLevel.Off || duration <= TimeSpan.Zero)
+            {
+                Settle();
+                return;
+            }
             try
             {
+                ElementCompositionPreview.SetIsTranslationEnabled(_icon, true);
                 _visual ??= ElementCompositionPreview.GetElementVisual(_icon);
+                RefreshCenterPoint();
                 var version = _version;
-                // Reversing to the currently displayed glyph simply restores opacity.
-                if (_icon.Glyph == _target) { Fade(1, duration, version, null); return; }
-                var half = TimeSpan.FromTicks(duration.Ticks / 2);
+                if (kind == GlyphTransitionKind.Pulse)
+                {
+                    _icon.Glyph = _target;
+                    PlayPulse(duration);
+                    return;
+                }
+                if (kind == GlyphTransitionKind.PinSettle)
+                {
+                    _icon.Glyph = _target;
+                    PlayPinSettle(duration);
+                    return;
+                }
+                var rotate = kind == GlyphTransitionKind.ThemeRotate;
+                if (_icon.Glyph == _target) { Fade(1, duration, version, null, rotate ? 0f : null, rotate ? 1f : null); return; }
+                var half = TimeSpan.FromTicks(Math.Max(TimeSpan.TicksPerMillisecond, duration.Ticks / 2));
                 Fade(0, half, version, () =>
                 {
                     _icon.Glyph = _target;
-                    Fade(1, half, version, null);
-                });
+                    if (_visual is not null && rotate)
+                    {
+                        _visual.RotationAngleInDegrees = -35f;
+                        _visual.Scale = new Vector3(0.76f, 0.76f, 1f);
+                    }
+                    Fade(1, half, version, null, rotate ? 0f : null, rotate ? 1f : null);
+                }, rotate ? 35f : null, rotate ? 0.76f : null);
             }
             catch (Exception error) when (CompositionUnavailable(error)) { Settle(); }
         }
 
-        private void Fade(float opacity, TimeSpan duration, int version, Action? next)
+        private void RefreshCenterPoint()
+        {
+            if (_visual is null) return;
+            var w = _icon.ActualWidth > 0 ? (float)_icon.ActualWidth : 16f;
+            var h = _icon.ActualHeight > 0 ? (float)_icon.ActualHeight : 16f;
+            _visual.CenterPoint = new Vector3(w * 0.5f, h * 0.5f, 0f);
+        }
+
+        private void PlayPinSettle(TimeSpan duration)
+        {
+            if (_visual is null) return;
+            var v = _visual;
+            var c = v.Compositor;
+            var durMs = Math.Max(1, (int)Math.Round(duration.TotalMilliseconds));
+            using var ease = PressState.CreateTitleBarEase(c);
+            v.StopAnimation("RotationAngleInDegrees");
+            v.StopAnimation("Translation");
+            v.RotationAngleInDegrees = -18f;
+            v.Properties.InsertVector3("Translation", new Vector3(0f, 1.5f, 0f));
+
+            using var rot = c.CreateScalarKeyFrameAnimation();
+            rot.InsertExpressionKeyFrame(0f, "this.StartingValue");
+            rot.InsertKeyFrame(1f, 0f, ease);
+            rot.Duration = TimeSpan.FromMilliseconds(durMs);
+            rot.StopBehavior = AnimationStopBehavior.SetToFinalValue;
+            v.StartAnimation("RotationAngleInDegrees", rot);
+
+            using var tr = c.CreateVector3KeyFrameAnimation();
+            tr.InsertExpressionKeyFrame(0f, "this.StartingValue");
+            tr.InsertKeyFrame(1f, Vector3.Zero, ease);
+            tr.Duration = TimeSpan.FromMilliseconds(durMs);
+            tr.StopBehavior = AnimationStopBehavior.SetToFinalValue;
+            v.StartAnimation("Translation", tr);
+        }
+
+        private void PlayPulse(TimeSpan duration)
+        {
+            if (_visual is null) return;
+            var v = _visual;
+            var c = v.Compositor;
+            var durMs = Math.Max(80, (int)Math.Round(duration.TotalMilliseconds));
+            using var ease = PressState.CreateTitleBarEase(c);
+            v.StopAnimation("Scale");
+            using var sc = c.CreateVector3KeyFrameAnimation();
+            sc.InsertExpressionKeyFrame(0f, "this.StartingValue");
+            sc.InsertKeyFrame(0.45f, new Vector3(0.84f, 0.84f, 1f), ease);
+            sc.InsertKeyFrame(1f, Vector3.One, ease);
+            sc.Duration = TimeSpan.FromMilliseconds(durMs);
+            sc.StopBehavior = AnimationStopBehavior.SetToFinalValue;
+            v.StartAnimation("Scale", sc);
+        }
+
+        private void Fade(float opacity, TimeSpan duration, int version, Action? next, float? targetRotation = null, float? targetScale = null)
         {
             if (_visual is null || version != _version) return;
             var visual = _visual;
@@ -447,19 +532,41 @@ internal static class TitleBarInteraction
                     else
                     {
                         visual.StopAnimation("Opacity");
+                        visual.StopAnimation("RotationAngleInDegrees");
+                        visual.StopAnimation("Scale");
                         visual.Opacity = 1;
+                        visual.RotationAngleInDegrees = 0f;
+                        visual.Scale = Vector3.One;
                     }
                 }
                 catch (Exception error) when (CompositionUnavailable(error)) { Settle(); }
             };
             batch.Completed += _completed;
+            using var ease = PressState.CreateTitleBarEase(visual.Compositor);
             using var animation = visual.Compositor.CreateScalarKeyFrameAnimation();
             animation.InsertExpressionKeyFrame(0, "this.StartingValue");
-            using var ease = PressState.CreateTitleBarEase(visual.Compositor);
             animation.InsertKeyFrame(1, opacity, ease);
             animation.Duration = duration;
             animation.StopBehavior = AnimationStopBehavior.LeaveCurrentValue;
             visual.StartAnimation("Opacity", animation);
+            if (targetRotation is { } rotDeg)
+            {
+                using var rot = visual.Compositor.CreateScalarKeyFrameAnimation();
+                rot.InsertExpressionKeyFrame(0f, "this.StartingValue");
+                rot.InsertKeyFrame(1f, rotDeg, ease);
+                rot.Duration = duration;
+                rot.StopBehavior = AnimationStopBehavior.SetToFinalValue;
+                visual.StartAnimation("RotationAngleInDegrees", rot);
+            }
+            if (targetScale is { } s)
+            {
+                using var sc = visual.Compositor.CreateVector3KeyFrameAnimation();
+                sc.InsertExpressionKeyFrame(0f, "this.StartingValue");
+                sc.InsertKeyFrame(1f, new Vector3(s, s, 1f), ease);
+                sc.Duration = duration;
+                sc.StopBehavior = AnimationStopBehavior.SetToFinalValue;
+                visual.StartAnimation("Scale", sc);
+            }
             batch.End();
         }
 
@@ -485,7 +592,17 @@ internal static class TitleBarInteraction
             CancelBatch();
             _icon.Glyph = _target;
             if (_visual is null) return;
-            try { _visual.StopAnimation("Opacity"); _visual.Opacity = 1; }
+            try
+            {
+                _visual.StopAnimation("Opacity");
+                _visual.StopAnimation("RotationAngleInDegrees");
+                _visual.StopAnimation("Scale");
+                _visual.StopAnimation("Translation");
+                _visual.Opacity = 1;
+                _visual.RotationAngleInDegrees = 0f;
+                _visual.Scale = Vector3.One;
+                _visual.Properties.InsertVector3("Translation", Vector3.Zero);
+            }
             catch (Exception error) when (CompositionUnavailable(error)) { _visual = null; }
         }
     }

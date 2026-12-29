@@ -874,7 +874,7 @@ internal sealed partial class PlaybackView : UserControl, IDisposable, IMediaTra
             }
             else
             {
-                CompositionVectorHelper.AnimateVector3(bv, "Translation", target, Motion.ScaledDuration(55), MotionProfile.EnterCurve);
+                CompositionVectorHelper.AnimateVector3(bv, "Translation", target, Motion.ScaledDuration(MotionProfile.MediaBubbleFollowDuration), MotionProfile.EnterCurve);
             }
         }
 
@@ -978,10 +978,16 @@ internal sealed partial class PlaybackView : UserControl, IDisposable, IMediaTra
             {
                 var gen = ++_bubbleGen;
                 var bv = ElementCompositionPreview.GetElementVisual(_hoverBubble);
+                var bw = _hoverBubble.ActualWidth > 16 ? (float)_hoverBubble.ActualWidth : 56f;
+                var bh = _hoverBubble.ActualHeight > 8 ? (float)_hoverBubble.ActualHeight : 24f;
+                bv.CenterPoint = new System.Numerics.Vector3(bw * 0.5f, bh, 0f);
+                var popDur = Motion.ScaledDuration(MotionProfile.MediaBubblePopDuration);
                 if (!Motion.Enabled || Motion.QualityLevel == MotionQualityLevel.Off)
                 {
                     bv.StopAnimation("Opacity");
+                    bv.StopAnimation("Scale");
                     bv.Opacity = active ? 1f : 0f;
+                    bv.Scale = System.Numerics.Vector3.One;
                     _hoverBubble.Visibility = active ? Visibility.Visible : Visibility.Collapsed;
                     if (!active) _bubblePlaced = false;
                 }
@@ -989,8 +995,13 @@ internal sealed partial class PlaybackView : UserControl, IDisposable, IMediaTra
                 {
                     var wasCollapsed = _hoverBubble.Visibility == Visibility.Collapsed;
                     _hoverBubble.Visibility = Visibility.Visible;
-                    if (wasCollapsed) bv.Opacity = 0f;
-                    CompositionVectorHelper.AnimateScalar(bv, "Opacity", 1f, dur, MotionProfile.EnterCurve);
+                    if (wasCollapsed)
+                    {
+                        bv.Opacity = 0f;
+                        bv.Scale = new System.Numerics.Vector3(0.92f, 0.92f, 1f);
+                    }
+                    CompositionVectorHelper.AnimateScalar(bv, "Opacity", 1f, popDur, MotionProfile.EnterCurve);
+                    CompositionVectorHelper.AnimateVector3(bv, "Scale", System.Numerics.Vector3.One, popDur, MotionProfile.EnterCurve);
                 }
                 else if (_hoverBubble.Visibility == Visibility.Visible)
                 {
@@ -1000,9 +1011,11 @@ internal sealed partial class PlaybackView : UserControl, IDisposable, IMediaTra
                         batch.Dispose();
                         if (gen != _bubbleGen || _hovered || _dragging) return;
                         _hoverBubble.Visibility = Visibility.Collapsed;
+                        bv.Scale = System.Numerics.Vector3.One;
                         _bubblePlaced = false;
                     };
-                    CompositionVectorHelper.AnimateScalar(bv, "Opacity", 0f, dur, MotionProfile.NaturalExitCurve);
+                    CompositionVectorHelper.AnimateScalar(bv, "Opacity", 0f, popDur, MotionProfile.NaturalExitCurve);
+                    CompositionVectorHelper.AnimateVector3(bv, "Scale", new System.Numerics.Vector3(0.92f, 0.92f, 1f), popDur, MotionProfile.NaturalExitCurve);
                     batch.End();
                 }
             }

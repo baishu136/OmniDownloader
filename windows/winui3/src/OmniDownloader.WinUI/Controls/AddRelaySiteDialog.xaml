@@ -34,6 +34,6 @@
                 Click="FetchTitleBtn_Click" />
         </Grid>
 
-        <InfoBar x:Name="ErrorBar" IsOpen="False" IsClosable="False" Severity="Error" />
+        <InfoBar x:Name="ErrorBar" locui:Motion.InfoBarMotion="True" IsOpen="False" IsClosable="False" Severity="Error" />
     </StackPanel>
 </ContentDialog>

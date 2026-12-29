@@ -506,6 +506,15 @@ public sealed partial class MiniModeViewModel : ObservableObject
                 ClientSource = "winui_mini"
             });
 
+            if (resp.Status == "ask_required" && resp.ParsedData is { } parsedEl)
+            {
+                HasStatusError = false;
+                SetStatusLocalized("识别到多集内容，已在主窗口弹出解析结果");
+                _services.ShowMainWindow();
+                _main.RunOnUi(() => _main.HomeVm.PresentParsedQuickDownload(target, resp.ParsedKind, parsedEl));
+                return;
+            }
+
             if (resp.Status == "confirm_required")
             {
                 HasStatusError = false;

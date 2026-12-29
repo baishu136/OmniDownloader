@@ -75,7 +75,7 @@
                                 BorderThickness="1"
                                 CornerRadius="{TemplateBinding CornerRadius}">
                                 <Border.BackgroundTransition>
-                                    <BrushTransition Duration="0:0:0.12" />
+                                    <BrushTransition Duration="0:0:0" />
                                 </Border.BackgroundTransition>
                                 <VisualStateManager.VisualStateGroups>
                                     <VisualStateGroup x:Name="CommonStates">

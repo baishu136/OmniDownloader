@@ -117,6 +117,7 @@ struct DownloadRule: Codable, Identifiable, Equatable {
     var id: String = ""
     var name: String = ""
     var description: String = ""
+    var category: String = "quick_parse"
     var enabled: Bool = true
     var priority: Int = 100
     var match: RuleMatchConfig = RuleMatchConfig()
@@ -127,12 +128,13 @@ struct DownloadRule: Codable, Identifiable, Equatable {
     var updatedAt: Int64 = 0
 
     enum CodingKeys: String, CodingKey {
-        case id, name, description, enabled, priority, match, download, quality, files, execution, updatedAt
+        case id, name, description, category, enabled, priority, match, download, quality, files, execution, updatedAt
     }
 
-    init(id: String = "", name: String = "") {
+    init(id: String = "", name: String = "", category: String = "quick_parse") {
         self.id = id
         self.name = name
+        self.category = category
     }
 
     init(from decoder: Decoder) throws {
@@ -140,6 +142,7 @@ struct DownloadRule: Codable, Identifiable, Equatable {
         id = (try? c.decode(String.self, forKey: .id)) ?? ""
         name = (try? c.decode(String.self, forKey: .name)) ?? ""
         description = (try? c.decode(String.self, forKey: .description)) ?? ""
+        category = (try? c.decode(String.self, forKey: .category)) ?? "quick_parse"
         enabled = (try? c.decode(Bool.self, forKey: .enabled)) ?? true
         priority = (try? c.decode(Int.self, forKey: .priority)) ?? 100
         match = (try? c.decode(RuleMatchConfig.self, forKey: .match)) ?? RuleMatchConfig()
@@ -492,8 +495,12 @@ enum DownloadRuleEngine {
 final class DownloadRulesStore: ObservableObject {
     static let shared = DownloadRulesStore()
 
-    @Published var rulesEnabled: Bool {
-        didSet { defaults.set(rulesEnabled, forKey: Keys.enabled) }
+    /// 总开关已从界面移除，始终保持开启，由各条规则自己的同类互斥开关控制生效。
+    @Published var rulesEnabled: Bool = true {
+        didSet {
+            if !rulesEnabled { rulesEnabled = true }
+            defaults.set(true, forKey: Keys.enabled)
+        }
     }
     @Published private(set) var rules: [DownloadRule] = []
     @Published var activeRuleId: String {
@@ -508,22 +515,45 @@ final class DownloadRulesStore: ObservableObject {
         static let json = "omni.rules.json"
     }
 
+    static func normalizedCategory(_ raw: String) -> String {
+        switch raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
+        case "collection", "合集", "合集下载规则": return "collection"
+        case "batch", "批量", "批量下载规则": return "batch"
+        default: return "quick_parse"
+        }
+    }
+
+    static func enforceSingleEnabledPerCategory(_ input: [DownloadRule], preferredId: String? = nil) -> [DownloadRule] {
+        var keep: [String: String] = [:]
+        if let preferredId, let pref = input.first(where: { $0.id == preferredId && $0.enabled }) {
+            keep[normalizedCategory(pref.category)] = pref.id
+        }
+        for rule in input.filter(\.enabled).sorted(by: { $0.priority > $1.priority }) {
+            let cat = normalizedCategory(rule.category)
+            if keep[cat] == nil { keep[cat] = rule.id }
+        }
+        return input.map { rule in
+            guard rule.enabled else { return rule }
+            let cat = normalizedCategory(rule.category)
+            if keep[cat] == rule.id { return rule }
+            var copy = rule
+            copy.enabled = false
+            return copy
+        }
+    }
+
     private init() {
-        self.rulesEnabled = defaults.bool(forKey: Keys.enabled)
-        let loadedRules: [DownloadRule]
+        self.rulesEnabled = true
+        let decodedRules: [DownloadRule]
         if let raw = defaults.string(forKey: Keys.json), !raw.isEmpty, let data = raw.data(using: .utf8),
            let decoded = try? JSONDecoder().decode([DownloadRule].self, from: data) {
-            loadedRules = decoded
+            decodedRules = decoded
         } else {
-            loadedRules = []
+            decodedRules = []
         }
-        self.rules = loadedRules
-        let savedActive = defaults.string(forKey: Keys.activeId) ?? DownloadRuleEngine.activeAuto
-        if savedActive == DownloadRuleEngine.activeAuto || loadedRules.contains(where: { $0.id == savedActive }) {
-            self.activeRuleId = savedActive
-        } else {
-            self.activeRuleId = DownloadRuleEngine.activeAuto
-        }
+        let normalized = Self.enforceSingleEnabledPerCategory(decodedRules)
+        self.rules = normalized
+        self.activeRuleId = DownloadRuleEngine.activeAuto
     }
 
     @discardableResult
@@ -532,11 +562,11 @@ final class DownloadRulesStore: ObservableObject {
         guard rules.count + parsed.count <= DownloadRuleEngine.maxTotalRules else {
             throw OmniPlatform.error("INVALID_RULE", "规则总数不能超过 \(DownloadRuleEngine.maxTotalRules) 条")
         }
-        let wasEmpty = rules.isEmpty
-        rules.append(contentsOf: parsed)
-        if wasEmpty && parsed.count == 1 {
-            activeRuleId = parsed[0].id
-        }
+        let preferred = parsed.first(where: \.enabled)?.id
+        rules = Self.enforceSingleEnabledPerCategory(rules + parsed, preferredId: preferred)
+        // 无单选生效下拉后统一保持 activeAuto，让不同分类下各自启用的规则都能参与优先级匹配。
+        activeRuleId = DownloadRuleEngine.activeAuto
+        defaults.set(true, forKey: Keys.enabled)
         persist()
         return parsed.count
     }
@@ -559,15 +589,22 @@ final class DownloadRulesStore: ObservableObject {
 
     func toggleRuleEnabled(_ id: String, enabled: Bool) {
         guard let idx = rules.firstIndex(where: { $0.id == id }) else { return }
-        rules[idx].enabled = enabled
+        let cat = Self.normalizedCategory(rules[idx].category)
+        if enabled {
+            for i in rules.indices where Self.normalizedCategory(rules[i].category) == cat {
+                rules[i].enabled = (i == idx)
+            }
+        } else {
+            rules[idx].enabled = false
+        }
+        activeRuleId = DownloadRuleEngine.activeAuto
+        defaults.set(true, forKey: Keys.enabled)
         persist()
     }
 
     func deleteRule(_ id: String) {
         rules.removeAll { $0.id == id }
-        if activeRuleId == id {
-            activeRuleId = rules.first?.id ?? DownloadRuleEngine.activeAuto
-        }
+        activeRuleId = DownloadRuleEngine.activeAuto
         persist()
     }
 

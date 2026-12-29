@@ -48,7 +48,10 @@ internal sealed class OmniOptionMenu : ILivingMotionParticipant
     private Popup? _popup;
     private Border? _panel;
     private ScrollViewer? _scrollViewer;
+    private Grid? _itemsContainer;
+    private Border? _hoverPill;
     private StackPanel? _itemsHost;
+    private bool _hoverPillPlaced;
     private FrameworkElement? _anchor;
     private XamlRoot? _xamlRoot;
     private UIElement? _outsideInputRoot;
@@ -181,6 +184,17 @@ internal sealed class OmniOptionMenu : ILivingMotionParticipant
             Spacing = MotionProfile.MenuItemSpacing,
             Orientation = Orientation.Vertical
         };
+        _hoverPill = new Border
+        {
+            Background = hoverBrush,
+            CornerRadius = new CornerRadius(MotionProfile.MenuItemCornerRadius),
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            VerticalAlignment = VerticalAlignment.Top,
+            Height = MotionProfile.MenuItemMinHeight,
+            IsHitTestVisible = false,
+            Opacity = 0
+        };
+        _hoverPillPlaced = false;
 
         foreach (var item in items)
         {
@@ -189,9 +203,14 @@ internal sealed class OmniOptionMenu : ILivingMotionParticipant
             _itemsHost.Children.Add(btn);
         }
 
+        _itemsContainer = new Grid();
+        _itemsContainer.Children.Add(_hoverPill);
+        _itemsContainer.Children.Add(_itemsHost);
+        _itemsContainer.PointerExited += (_, _) => HideHoverPill();
+
         _scrollViewer = new ScrollViewer
         {
-            Content = _itemsHost,
+            Content = _itemsContainer,
             VerticalScrollBarVisibility = GlassEnvironment.HighContrast ? ScrollBarVisibility.Auto : ScrollBarVisibility.Hidden,
             HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
             HorizontalScrollMode = ScrollMode.Disabled,
@@ -286,10 +305,10 @@ internal sealed class OmniOptionMenu : ILivingMotionParticipant
             Padding = new Thickness(MotionProfile.MenuItemHorizontalPadding, 8, MotionProfile.MenuItemHorizontalPadding, 8),
             MinHeight = MotionProfile.MenuItemMinHeight,
             Background = TransparentBrush,
-            BackgroundTransition = new BrushTransition { Duration = TimeSpan.FromMilliseconds(110) },
             Opacity = item.IsEnabled ? 1.0 : 0.4,
             Child = rowGrid
         };
+        Motion.RegisterBrushTransition(itemBorder, MotionProfile.MenuItemHoverDuration);
 
         var itemStyle = Application.Current?.Resources.TryGetValue("OmniOptionMenuItemButtonStyle", out var stObj) == true
             ? stObj as Style
@@ -331,9 +350,13 @@ internal sealed class OmniOptionMenu : ILivingMotionParticipant
         btn.PointerEntered += (_, _) =>
         {
             hovered = true;
-            if (!_isClosingStarted && btn.IsEnabled) itemBorder.Background = hoverBrush;
+            if (!_isClosingStarted && btn.IsEnabled) MoveHoverPillTo(btn);
         };
-        btn.PointerExited += (_, _) => { hovered = false; itemBorder.Background = clearBrush; AnimateItemPress(false); };
+        btn.GotFocus += (_, _) =>
+        {
+            if (!_isClosingStarted && btn.IsEnabled) MoveHoverPillTo(btn);
+        };
+        btn.PointerExited += (_, _) => { hovered = false; AnimateItemPress(false); };
         btn.PointerPressed += (_, _) =>
         {
             if (!_isClosingStarted && btn.IsEnabled)
@@ -342,8 +365,8 @@ internal sealed class OmniOptionMenu : ILivingMotionParticipant
                 AnimateItemPress(true);
             }
         };
-        btn.PointerReleased += (_, _) => { itemBorder.Background = hovered ? hoverBrush : clearBrush; AnimateItemPress(false); };
-        btn.PointerCaptureLost += (_, _) => { itemBorder.Background = hovered ? hoverBrush : clearBrush; AnimateItemPress(false); };
+        btn.PointerReleased += (_, _) => { itemBorder.Background = clearBrush; if (hovered) MoveHoverPillTo(btn); AnimateItemPress(false); };
+        btn.PointerCaptureLost += (_, _) => { itemBorder.Background = clearBrush; AnimateItemPress(false); };
         btn.PointerCanceled += (_, _) => { hovered = false; itemBorder.Background = clearBrush; AnimateItemPress(false); };
         btn.Click += (_, _) =>
         {
@@ -352,6 +375,48 @@ internal sealed class OmniOptionMenu : ILivingMotionParticipant
         };
 
         return btn;
+    }
+
+    private void MoveHoverPillTo(Button btn)
+    {
+        if (_hoverPill is null || _itemsContainer is null || !btn.IsLoaded) return;
+        try
+        {
+            var pt = btn.TransformToVisual(_itemsContainer).TransformPoint(new Point(0, 0));
+            var h = btn.ActualHeight > 1 ? btn.ActualHeight : MotionProfile.MenuItemMinHeight;
+            if (Math.Abs(_hoverPill.Height - h) > 0.5) _hoverPill.Height = h;
+            var pv = ElementCompositionPreview.GetElementVisual(_hoverPill);
+            var targetOffset = new Vector3(0f, (float)pt.Y, 0f);
+            if (!_hoverPillPlaced || !Motion.Enabled || Motion.QualityLevel == MotionQualityLevel.Off)
+            {
+                _hoverPillPlaced = true;
+                pv.StopAnimation("Offset");
+                pv.Offset = targetOffset;
+                pv.Opacity = 1f;
+                return;
+            }
+            var dur = Motion.ScaledDuration(MotionProfile.OptionMenuHighlightSlideDuration);
+            CompositionVectorHelper.AnimateVector3(pv, "Offset", targetOffset, dur, MotionProfile.EnterCurve);
+            CompositionVectorHelper.AnimateScalar(pv, "Opacity", 1f, dur, MotionProfile.EnterCurve);
+        }
+        catch { }
+    }
+
+    private void HideHoverPill()
+    {
+        if (_hoverPill is null) return;
+        try
+        {
+            var pv = ElementCompositionPreview.GetElementVisual(_hoverPill);
+            if (!Motion.Enabled || Motion.QualityLevel == MotionQualityLevel.Off)
+            {
+                pv.StopAnimation("Opacity");
+                pv.Opacity = 0f;
+                return;
+            }
+            CompositionVectorHelper.AnimateScalar(pv, "Opacity", 0f, Motion.ScaledDuration(MotionProfile.OptionMenuHighlightSlideDuration), MotionProfile.FadeOutCurve);
+        }
+        catch { }
     }
 
     private void StartOpenReveal()
@@ -368,7 +433,7 @@ internal sealed class OmniOptionMenu : ILivingMotionParticipant
 
         var gen = ++_lifecycleGen;
         var isFull = Motion.QualityLevel == MotionQualityLevel.Full;
-        var durMs = isFull ? MotionProfile.MenuOpenDuration : 165;
+        var durMs = Math.Max(1, Motion.ScaledDuration(MotionProfile.MenuOpenDuration));
         using var openEase = isFull ? Motion.DropdownOvershootEase(_propSet.Compositor) : Motion.Ease(_propSet.Compositor);
         StartProgressAnimation(
             fromValue: 0f,
@@ -415,8 +480,7 @@ internal sealed class OmniOptionMenu : ILivingMotionParticipant
         }
 
         var gen = ++_lifecycleGen;
-        var isFull = Motion.QualityLevel == MotionQualityLevel.Full;
-        var durMs = isFull ? MotionProfile.MenuCloseDuration : 130;
+        var durMs = Math.Max(1, Motion.ScaledDuration(MotionProfile.MenuCloseDuration));
         using var closeEase = Motion.RevealEase(_propSet.Compositor);
         StartProgressAnimation(
             fromValue: null,

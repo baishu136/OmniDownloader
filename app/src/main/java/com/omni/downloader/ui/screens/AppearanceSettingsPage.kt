@@ -70,19 +70,13 @@ internal fun AppearanceSettingsPage(
                 }
                 Spacer(Modifier.height(10.dp))
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        Text(strings.amoledModeTitle, style = MaterialTheme.typography.bodyLarge)
-                        Text(strings.amoledModeDesc, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
+                    Text(strings.amoledModeTitle, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
                     Switch(checked = amoledEnabled, onCheckedChange = { viewModel.setAmoledEnabled(it) })
                 }
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                     Spacer(Modifier.height(8.dp))
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        Column(Modifier.weight(1f)) {
-                            Text(strings.dynamicColorTitle, style = MaterialTheme.typography.bodyLarge)
-                            Text(strings.dynamicColorDesc, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
+                        Text(strings.dynamicColorTitle, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
                         Switch(checked = dynamicColorEnabled, onCheckedChange = { viewModel.setDynamicColorEnabled(it) })
                     }
                 }
@@ -96,10 +90,7 @@ internal fun AppearanceSettingsPage(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Column(Modifier.weight(1f)) {
-                        Text(strings.accentColorTitle, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                        Text(strings.accentColorDesc, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
+                    Text(strings.accentColorTitle, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
                     if (accentColor != "system") {
                         TextButton(onClick = { viewModel.setAccentColor("system"); hexError = false }) {
                             Text(strings.accentResetDefault)

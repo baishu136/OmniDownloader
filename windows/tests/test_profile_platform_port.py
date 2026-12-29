@@ -992,3 +992,91 @@ def test_batch_manager_parallel_platforms_and_same_platform_serial(tmp_path, mon
         await manager.shutdown()
 
     asyncio.run(scenario())
+
+
+def test_pixiv_task_uses_preview_thumb_and_caches_snapshot_for_default_session(tmp_path, monkeypatch):
+    from core.config import config
+    from core.models import DownloadType
+    from core.profile_models import ProfileDownloadRequest, ProfileParseJob, ProfileResource
+    from core.task_manager import task_manager
+    from engine.images import ImageEngine
+    from engine.profile_service import ProfileService
+
+    resource_with_preview = ProfileResource(
+        id="102:p0",
+        url="https://i.pximg.net/img-original/img/2026/12/25/13/14/13/102_p0.png",
+        preview_url="https://i.pximg.net/c/540x540_70/img-master/img/2026/12/25/13/14/13/102_p0_master1200.jpg",
+        width=1000,
+        height=1400,
+        original=True,
+        watermark="SERVER_ORIGINAL",
+        headers={"Referer": "https://www.pixiv.net/"},
+        kind="IMAGE",
+        source_title="Demo",
+        artwork_id="102",
+    )
+    catalog = ImagePost(
+        platform=PLATFORM_PIXIV,
+        url="https://www.pixiv.net/users/42",
+        contentId="pixiv-user-42",
+        title="Artist 的作品",
+        author="Artist",
+        route="pixiv_artist",
+        artistUserId="42",
+        artistArtworkIds=["102"],
+        artistOffset=1,
+        artistComplete=True,
+        resources=[resource_with_preview],
+    )
+    specs = pixiv_artist_task_specs(catalog, ["102:p0"], False, prefix="preview-check")
+    assert specs[0]["thumbnail_url"] == resource_with_preview.preview_url
+
+    added = []
+
+    async def fake_add_task(**kwargs):
+        added.append(kwargs)
+        return type("FakeTask", (), {
+            "id": kwargs["task_id"],
+            "model_dump": lambda self, by_alias=True: {"id": kwargs["task_id"], "url": kwargs["url"]},
+        })()
+
+    monkeypatch.setattr(task_manager, "add_task", fake_add_task)
+    monkeypatch.setattr(task_manager, "get_task", lambda tid: None)
+    monkeypatch.setattr(ImageEngine, "_posts", {})
+
+    async def scenario():
+        service = ProfileService(store_file=tmp_path / "profiles.bin")
+        job_default = ProfileParseJob(
+            id="jobdef123",
+            url="https://www.pixiv.net/users/42",
+            canonicalUrl="https://www.pixiv.net/users/42",
+            platform=PLATFORM_PIXIV,
+            route="pixiv_artist",
+            status="completed",
+            title="Artist 的作品",
+            author="Artist",
+            profileUserId="42",
+            artistArtworkIds=["102"],
+            artistOffset=1,
+            artistComplete=True,
+            complete=True,
+            resources=[resource_with_preview],
+        )
+        service.jobs[job_default.id] = job_default
+        await service.create_download_tasks(job_default.id, ProfileDownloadRequest(selectedIds=["102:p0"]))
+        assert len(ImageEngine._posts) == 1
+        cached = next(iter(ImageEngine._posts.values()))[1]
+        assert cached["url"] == "https://www.pixiv.net/artworks/102"
+        assert cached["resources"][0]["id"] == "102:p0"
+        assert added[0]["download_type"] == DownloadType.IMAGE
+        assert added[0]["thumbnail_url"] == resource_with_preview.preview_url
+
+        # 自定义账号档案不能写入默认会话共享的 ImageEngine 内存快照
+        ImageEngine._posts.clear()
+        job_custom = job_default.model_copy(update={"id": "jobcust123", "account_id": "acct-a"})
+        service.jobs[job_custom.id] = job_custom
+        await service.create_download_tasks(job_custom.id, ProfileDownloadRequest(selectedIds=["102:p0"]))
+        assert len(ImageEngine._posts) == 0
+        await service.flush()
+
+    asyncio.run(scenario())

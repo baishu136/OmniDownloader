@@ -731,11 +731,6 @@ public sealed partial class HomeViewModel : ObservableObject
             _main.Notify("当前已选择“不使用规则”，请点击右侧「立即解析」走手动流程", InfoBarSeverity.Informational);
             return;
         }
-        if (!_main.RulesVm.RulesSystemEnabled)
-        {
-            _main.Notify("下载规则系统当前已关闭，请前往「设置 → 下载规则」开启或使用「立即解析」", InfoBarSeverity.Warning);
-            return;
-        }
 
         var ruleMode = SelectedRuleMode;
         var ruleId = SelectedRuleId;
@@ -838,6 +833,33 @@ public sealed partial class HomeViewModel : ObservableObject
         _ = AnalyzeOrCancelAsync();
     }
 
+    public void PresentParsedQuickDownload(string url, string parsedKind, System.Text.Json.JsonElement parsedData)
+    {
+        InputUrl = url;
+        _main.NavigateTo("home");
+        var opts = new System.Text.Json.JsonSerializerOptions { PropertyNameCaseInsensitive = true };
+        if (string.Equals(parsedKind, "images", StringComparison.OrdinalIgnoreCase))
+        {
+            var post = System.Text.Json.JsonSerializer.Deserialize<ImagePost>(parsedData.GetRawText(), opts);
+            if (post is not null)
+            {
+                CurrentVideoMetadata = null;
+                LoadImagePost(post);
+            }
+        }
+        else
+        {
+            var video = System.Text.Json.JsonSerializer.Deserialize<VideoMetadata>(parsedData.GetRawText(), opts);
+            if (video is not null)
+            {
+                ClearImagePost();
+                CurrentVideoMetadata = video;
+                VideoAnalyzedOptionsRequested?.Invoke(this, video);
+            }
+        }
+        _main.Notify("识别到多集视频或图文，请选择需要下载的内容", InfoBarSeverity.Informational);
+    }
+
     /// <summary>
     /// 快捷键 Ctrl+Z+V 快速解析剪贴板：提取链接，若存在已启用的快速解析规则则优先尝试按规则执行，未命中直接解析。
     /// </summary>
@@ -856,7 +878,6 @@ public sealed partial class HomeViewModel : ObservableObject
         _main.NavigateTo("home");
 
         if (_main.IsBackendConnected &&
-            _main.RulesVm.RulesSystemEnabled &&
             _main.RulesVm.HasEnabledRuleForCategory(RuleCategories.QuickParse))
         {
             IsAnalyzing = true;

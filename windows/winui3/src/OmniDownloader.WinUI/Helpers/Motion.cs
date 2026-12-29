@@ -39,7 +39,12 @@ public static partial class Motion
     private static long _lastLoadedSyncTickMs;
     private static Microsoft.UI.Dispatching.DispatcherQueue? _resourceDispatcher;
 
-    private static readonly ConditionalWeakTable<FrameworkElement, object> FeedbackTargets = new();
+    private sealed class FeedbackEntry(int baseDurationMs)
+    {
+        public int BaseDurationMs = baseDurationMs;
+    }
+
+    private static readonly ConditionalWeakTable<FrameworkElement, FeedbackEntry> FeedbackTargets = new();
     private static readonly List<WeakReference<FrameworkElement>> FeedbackSurfaces = new();
     private static int _feedbackAddsSincePrune;
     private static bool _everAppliedDisabledFeedback;
@@ -73,7 +78,8 @@ public static partial class Motion
     public static bool IsLightMotion => Enabled && QualityLevel == MotionQualityLevel.Light;
 
     /// <summary>按当前动效档位缩放动画时长（轻量档约 0.68 倍）。</summary>
-    public static int ScaledDuration(int fullMs) => IsLightMotion ? Math.Max(1, (int)Math.Round(fullMs * 0.68)) : fullMs;
+    public static int ScaledDuration(int fullMs)
+        => IsLightMotion ? MotionProfile.ScaleDuration(fullMs, MotionQualityLevel.Light) : fullMs;
 
     /// <summary>更新用户偏好的动效等级（完整 / 轻量 / 关闭），立即结算被停用的活跃动画并刷新控件反馈</summary>
     public static void SetUserQualityLevel(MotionQualityLevel level)
@@ -126,6 +132,26 @@ public static partial class Motion
         try
         {
             TopHairlineStates.GetValue(target, static el => new TopHairlineSweepState(el)).Play(durationMs, monochrome);
+        }
+        catch { }
+    }
+
+    internal static void PlayValidationShake(UIElement? target)
+    {
+        if (target is null || !Enabled || QualityLevel == MotionQualityLevel.Off) return;
+        if (target is FrameworkElement { IsLoaded: false }) return;
+        try
+        {
+            ElementCompositionPreview.SetIsTranslationEnabled(target, true);
+            var tv = ElementCompositionPreview.GetElementVisual(target);
+            CompositionVectorHelper.AnimateVector3Pulse(
+                tv,
+                "Translation",
+                0,
+                new CompositionVectorHelper.Vector3KeyframeStep(new Vector3(-4f, 0f, 0f), ScaledDuration(42), MotionProfile.EnterCurve),
+                new CompositionVectorHelper.Vector3KeyframeStep(new Vector3(4f, 0f, 0f), ScaledDuration(52), MotionProfile.EnterCurve),
+                new CompositionVectorHelper.Vector3KeyframeStep(new Vector3(-2.5f, 0f, 0f), ScaledDuration(44), MotionProfile.EnterCurve),
+                new CompositionVectorHelper.Vector3KeyframeStep(Vector3.Zero, ScaledDuration(42), MotionProfile.NaturalExitCurve));
         }
         catch { }
     }
@@ -535,21 +561,23 @@ public static partial class Motion
     {
         var enabled = PreferenceEnabled;
         if (!enabled) _everAppliedDisabledFeedback = true;
+        var baseDurationMs = FeedbackTargets.TryGetValue(surface, out var entry) ? entry.BaseDurationMs : MotionProfile.State;
+        var brushMs = enabled ? MotionProfile.ScaleDuration(baseDurationMs, Coordinator.UserQualityLevel) : 0;
         try
         {
-            SetBrushTransitionDuration(surface, TimeSpan.FromMilliseconds(enabled ? MotionProfile.State : 0));
+            SetBrushTransitionDuration(surface, TimeSpan.FromMilliseconds(brushMs));
         }
         catch (Exception ex)
         {
             WindowMaterialTrace.MarkMotion("feedback-bg-error", Coordinator.OsAnimationsEnabled, Coordinator.IsSuppressed, enabled, ex.Message);
         }
 
-        if (enabled && !_everAppliedDisabledFeedback) return;
+        if (enabled && !_everAppliedDisabledFeedback && Coordinator.UserQualityLevel == MotionQualityLevel.Full) return;
 
         try
         {
             var groups = VisualStateManager.GetVisualStateGroups(surface);
-            var targetDuration = new Duration(TimeSpan.FromMilliseconds(enabled ? MotionProfile.State : 0));
+            var targetDuration = new Duration(TimeSpan.FromMilliseconds(brushMs));
             foreach (var group in groups)
             {
                 foreach (var state in group.States)
@@ -575,11 +603,41 @@ public static partial class Motion
         }
     }
 
+    internal static void RegisterBrushTransition(FrameworkElement surface, int fullDurationMs = MotionProfile.State)
+    {
+        var clamped = Math.Max(0, fullDurationMs);
+        if (FeedbackTargets.TryGetValue(surface, out var existing))
+        {
+            existing.BaseDurationMs = clamped;
+        }
+        else
+        {
+            FeedbackTargets.Add(surface, new FeedbackEntry(clamped));
+            lock (Gate)
+            {
+                if (++_feedbackAddsSincePrune >= 64)
+                {
+                    _feedbackAddsSincePrune = 0;
+                    FeedbackSurfaces.RemoveAll(w => !w.TryGetTarget(out _));
+                }
+                FeedbackSurfaces.Add(new(surface));
+            }
+        }
+        SetFeedback(surface, true);
+        ApplyFeedback(surface);
+    }
+
+    internal static void SyncBrushTransition(FrameworkElement surface, int fullDurationMs = MotionProfile.State)
+    {
+        var brushMs = PreferenceEnabled ? MotionProfile.ScaleDuration(Math.Max(0, fullDurationMs), Coordinator.UserQualityLevel) : 0;
+        try { SetBrushTransitionDuration(surface, TimeSpan.FromMilliseconds(brushMs)); } catch { }
+    }
+
     private static void BindFeedback(FrameworkElement surface)
     {
         if (!FeedbackTargets.TryGetValue(surface, out _))
         {
-            FeedbackTargets.Add(surface, new object());
+            FeedbackTargets.Add(surface, new FeedbackEntry(MotionProfile.State));
             lock (Gate)
             {
                 if (++_feedbackAddsSincePrune >= 64)
@@ -633,6 +691,7 @@ public static partial class Motion
             {
                 surface.Loaded += FeedbackLoaded;
                 if (surface.IsLoaded) BindFeedback(surface);
+                else ApplyFeedback(surface);
             }
             else
             {
@@ -2176,26 +2235,31 @@ public static partial class Motion
         var last = from;
         try
         {
-            if (animate && Enabled && window.AppWindow is { IsVisible: true } visibleAppWindow && from != to)
+            if (animate && Enabled && QualityLevel != MotionQualityLevel.Off && window.AppWindow is { IsVisible: true } && from != to)
             {
+                var durationMs = Math.Max(1.0, ScaledDuration(MotionProfile.WindowResizeDuration));
                 var started = System.Diagnostics.Stopwatch.GetTimestamp();
+                var lastResizeTimestamp = started;
                 var tcs = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
                 EventHandler<object>? onRender = null;
                 onRender = (_, _) =>
                 {
-                    if (cancel.IsCancellationRequested || !Enabled || window.AppWindow is not { IsVisible: true } appWindow)
+                    if (cancel.IsCancellationRequested || !Enabled || QualityLevel == MotionQualityLevel.Off || window.AppWindow is not { IsVisible: true } appWindow)
                     {
                         tcs.TrySetResult();
                         return;
                     }
-                    var progress = Math.Min(1.0, System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds / 240.0);
+                    var elapsedMs = System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds;
+                    var progress = Math.Min(1.0, elapsedMs / durationMs);
                     var eased = MotionProfile.EvaluateCubicBezier(MotionProfile.EnterCurve, progress);
-                    var height = (int)Math.Round(from + (to - from) * eased);
-                    if (height != last)
+                    var height = progress >= 1.0 ? to : (int)Math.Round(from + (to - from) * eased);
+                    var sinceLastResizeMs = System.Diagnostics.Stopwatch.GetElapsedTime(lastResizeTimestamp).TotalMilliseconds;
+                    if (MotionProfile.ShouldApplyWindowResizeStep(height, last, to, sinceLastResizeMs))
                     {
                         try { appWindow.Resize(new Windows.Graphics.SizeInt32(width, height)); }
                         catch { tcs.TrySetResult(); return; }
                         last = height;
+                        lastResizeTimestamp = System.Diagnostics.Stopwatch.GetTimestamp();
                     }
                     if (progress >= 1.0)
                     {
@@ -2264,7 +2328,7 @@ public static partial class Motion
     /// <summary>优先使用 CompositionColorBrush + this.StartingValue 执行纯 GPU 颜色渐变。</summary>
     public static void AnimateColor(CompositionColorBrush brush, Color color, bool animate = true, int duration = MotionProfile.BackdropSurface)
     {
-        if (!animate || !Enabled)
+        if (!animate || !Enabled || QualityLevel == MotionQualityLevel.Off)
         {
             try { brush.StopAnimation("Color"); brush.Color = color; } catch { }
             return;
@@ -2272,11 +2336,12 @@ public static partial class Motion
         try
         {
             var compositor = brush.Compositor;
+            var scaledMs = Math.Max(1, ScaledDuration(MotionProfile.Bounded(duration)));
             using var anim = compositor.CreateColorKeyFrameAnimation();
             using var ease = Ease(compositor);
             anim.InsertExpressionKeyFrame(0f, "this.StartingValue");
             anim.InsertKeyFrame(1f, color, ease);
-            anim.Duration = TimeSpan.FromMilliseconds(MotionProfile.Bounded(duration));
+            anim.Duration = TimeSpan.FromMilliseconds(scaledMs);
             anim.StopBehavior = AnimationStopBehavior.SetToFinalValue;
             brush.StartAnimation("Color", anim);
         }
@@ -2310,17 +2375,18 @@ public static partial class Motion
             var elapsedMs = System.Diagnostics.Stopwatch.GetElapsedTime(_startedTimestamp).TotalMilliseconds;
             var progress = Math.Clamp(elapsedMs / _budgetMs, 0.0, 1.0);
             var t = MotionProfile.EvaluateCubicBezier(MotionProfile.EnterCurve, progress);
-            return Color.FromArgb(
-                (byte)Math.Clamp(Math.Round(_startColor.A + (_destination.A - _startColor.A) * t), 0, 255),
-                (byte)Math.Clamp(Math.Round(_startColor.R + (_destination.R - _startColor.R) * t), 0, 255),
-                (byte)Math.Clamp(Math.Round(_startColor.G + (_destination.G - _startColor.G) * t), 0, 255),
-                (byte)Math.Clamp(Math.Round(_startColor.B + (_destination.B - _startColor.B) * t), 0, 255));
+            var (a, r, g, b) = MotionProfile.InterpolateColorLinear(
+                _startColor.A, _startColor.R, _startColor.G, _startColor.B,
+                _destination.A, _destination.R, _destination.G, _destination.B,
+                t);
+            return Color.FromArgb(a, r, g, b);
         }
 
         public void Set(Color color, bool animate, int duration)
         {
             if (IsTimedOut()) Settle();
-            if (_storyboard is not null && _destination == color && animate && Enabled)
+            var canAnimate = animate && Enabled && QualityLevel != MotionQualityLevel.Off;
+            if (_storyboard is not null && _destination == color && canAnimate)
             {
                 return;
             }
@@ -2337,7 +2403,7 @@ public static partial class Motion
             Stop();
             _destination = color;
             _startColor = current;
-            if (!animate || !Enabled || current == color)
+            if (!canAnimate || current == color)
             {
                 try { Brush.Color = color; }
                 catch (Exception ex) { WindowMaterialTrace.MarkMotion("color-sealed-error", Coordinator.OsAnimationsEnabled, Coordinator.IsSuppressed, true, ex.Message); }
@@ -2349,18 +2415,28 @@ public static partial class Motion
                 WindowMaterialTrace.MarkMotion("color-sealed-error", Coordinator.OsAnimationsEnabled, Coordinator.IsSuppressed, true, ex.Message);
                 return;
             }
-            var boundedDuration = MotionProfile.Bounded(duration);
+            var scaledDuration = Math.Max(1, ScaledDuration(MotionProfile.Bounded(duration)));
             var animation = new ColorAnimationUsingKeyFrames
             {
-                Duration = new Duration(TimeSpan.FromMilliseconds(boundedDuration)),
+                Duration = new Duration(TimeSpan.FromMilliseconds(scaledDuration)),
                 EnableDependentAnimation = false
             };
-            animation.KeyFrames.Add(new DiscreteColorKeyFrame { KeyTime = KeyTime.FromTimeSpan(TimeSpan.Zero), Value = current });
-            animation.KeyFrames.Add(new SplineColorKeyFrame
+            // 采样线性光空间关键帧，避免 XAML sRGB 直线插值在深浅主题过渡中段发灰。
+            const int segments = 4;
+            for (var i = 0; i <= segments; i++)
             {
-                KeyTime = KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(boundedDuration)), Value = color,
-                KeySpline = new KeySpline { ControlPoint1 = new(MotionProfile.EnterCurve.X1, MotionProfile.EnterCurve.Y1), ControlPoint2 = new(MotionProfile.EnterCurve.X2, MotionProfile.EnterCurve.Y2) }
-            });
+                var p = i / (double)segments;
+                var eased = MotionProfile.EvaluateCubicBezier(MotionProfile.EnterCurve, p);
+                var (a, r, g, b) = MotionProfile.InterpolateColorLinear(
+                    current.A, current.R, current.G, current.B,
+                    color.A, color.R, color.G, color.B,
+                    eased);
+                animation.KeyFrames.Add(new LinearColorKeyFrame
+                {
+                    KeyTime = KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(scaledDuration * p)),
+                    Value = i == 0 ? current : (i == segments ? color : Color.FromArgb(a, r, g, b))
+                });
+            }
             Storyboard.SetTarget(animation, Brush);
             Storyboard.SetTargetProperty(animation, "Color");
             var storyboard = new Storyboard();
@@ -2369,7 +2445,7 @@ public static partial class Motion
             _storyboard = storyboard;
             _startedTickMs = Environment.TickCount64;
             _startedTimestamp = System.Diagnostics.Stopwatch.GetTimestamp();
-            _budgetMs = boundedDuration;
+            _budgetMs = scaledDuration;
             storyboard.Completed += _completion;
             lock (Gate)
             {
@@ -3946,6 +4022,8 @@ public static partial class Motion
     private sealed class ToolTipMotionState(FrameworkElement root)
     {
         private bool _attached;
+        private int _gen;
+        private float _lastShiftY = 4f;
         private readonly AuxTarget _aux = new(root, v =>
         {
             v.StopAnimation("Opacity");
@@ -3962,6 +4040,11 @@ public static partial class Motion
             _attached = true;
             root.Loaded += OnLoaded;
             root.Unloaded += OnUnloaded;
+            if (root is ToolTip tt)
+            {
+                tt.Opened += OnToolTipOpened;
+                tt.Closed += OnToolTipClosed;
+            }
             if (root.IsLoaded) PlayIn();
         }
 
@@ -3969,45 +4052,131 @@ public static partial class Motion
         {
             if (!_attached) return;
             _attached = false;
+            _gen++;
             root.Loaded -= OnLoaded;
             root.Unloaded -= OnUnloaded;
+            if (root is ToolTip tt)
+            {
+                tt.Opened -= OnToolTipOpened;
+                tt.Closed -= OnToolTipClosed;
+            }
             _aux.Settle();
         }
 
         private void OnLoaded(object sender, RoutedEventArgs e) => PlayIn();
-        private void OnUnloaded(object sender, RoutedEventArgs e) => _aux.Settle();
+        private void OnUnloaded(object sender, RoutedEventArgs e)
+        {
+            _gen++;
+            _aux.Settle();
+        }
+        private void OnToolTipOpened(object sender, RoutedEventArgs e) => PlayIn();
+        private void OnToolTipClosed(object sender, RoutedEventArgs e) => PlayOut();
+
+        private (Vector3 Center, float ShiftY) ResolveAnchorAndShift()
+        {
+            var w = root.ActualWidth > 0 ? (float)root.ActualWidth : 100f;
+            var h = root.ActualHeight > 0 ? (float)root.ActualHeight : 32f;
+            var placedBelow = false;
+            if (root is ToolTip tt)
+            {
+                var placement = tt.Placement;
+                if (tt.PlacementTarget is FrameworkElement target)
+                {
+                    if (placement == Microsoft.UI.Xaml.Controls.Primitives.PlacementMode.Mouse)
+                        placement = ToolTipService.GetPlacement(target);
+                    try
+                    {
+                        var tipPos = root.TransformToVisual(null).TransformPoint(new Point(0, 0));
+                        var targetPos = target.TransformToVisual(null).TransformPoint(new Point(0, 0));
+                        if (Math.Abs(tipPos.Y - targetPos.Y) > 1.0)
+                            placedBelow = tipPos.Y > targetPos.Y;
+                        else
+                            placedBelow = placement == Microsoft.UI.Xaml.Controls.Primitives.PlacementMode.Bottom;
+                    }
+                    catch
+                    {
+                        placedBelow = placement == Microsoft.UI.Xaml.Controls.Primitives.PlacementMode.Bottom;
+                    }
+                }
+                else
+                {
+                    placedBelow = placement == Microsoft.UI.Xaml.Controls.Primitives.PlacementMode.Bottom;
+                }
+            }
+            var anchorY = placedBelow ? 0f : h;
+            var shiftY = placedBelow ? -4f : 4f;
+            return (new Vector3(w * 0.5f, anchorY, 0f), shiftY);
+        }
 
         private void PlayIn()
         {
-            if (!Enabled || !root.IsLoaded) { _aux.Settle(); return; }
-            _aux.Start(MotionProfile.TooltipEnterDuration, (v, compositor) =>
+            var gen = ++_gen;
+            if (!Enabled || QualityLevel == MotionQualityLevel.Off || !root.IsLoaded) { _aux.Settle(); return; }
+            var enterMs = Math.Max(1, ScaledDuration(MotionProfile.TooltipEnterDuration));
+            var opacityMs = Math.Max(1, ScaledDuration(MotionProfile.TooltipIn));
+            _aux.Start(enterMs, (v, compositor) =>
             {
-                var w = root.ActualWidth > 0 ? (float)root.ActualWidth : 100f;
-                var h = root.ActualHeight > 0 ? (float)root.ActualHeight : 32f;
-                v.CenterPoint = new Vector3(w * 0.5f, h, 0f);
+                if (gen != _gen) return;
+                var (center, shiftY) = ResolveAnchorAndShift();
+                _lastShiftY = shiftY;
+                v.CenterPoint = center;
                 v.Opacity = 0f;
-                v.Properties.InsertVector3("Translation", new Vector3(0f, 4f, 0f));
+                v.Properties.InsertVector3("Translation", new Vector3(0f, shiftY, 0f));
                 v.Scale = new Vector3(0.96f, 0.96f, 1f);
 
                 using var ease = Ease(compositor);
                 using var op = compositor.CreateScalarKeyFrameAnimation();
                 op.InsertExpressionKeyFrame(0, "this.StartingValue");
                 op.InsertKeyFrame(1, 1f, ease);
-                op.Duration = TimeSpan.FromMilliseconds(110);
+                op.Duration = TimeSpan.FromMilliseconds(opacityMs);
                 op.StopBehavior = AnimationStopBehavior.SetToFinalValue;
                 v.StartAnimation("Opacity", op);
 
                 using var tr = compositor.CreateVector3KeyFrameAnimation();
                 tr.InsertExpressionKeyFrame(0, "this.StartingValue");
                 tr.InsertKeyFrame(1, Vector3.Zero, ease);
-                tr.Duration = TimeSpan.FromMilliseconds(MotionProfile.TooltipEnterDuration);
+                tr.Duration = TimeSpan.FromMilliseconds(enterMs);
                 tr.StopBehavior = AnimationStopBehavior.SetToFinalValue;
                 v.StartAnimation("Translation", tr);
 
                 using var sc = compositor.CreateVector3KeyFrameAnimation();
                 sc.InsertExpressionKeyFrame(0, "this.StartingValue");
                 sc.InsertKeyFrame(1, Vector3.One, ease);
-                sc.Duration = TimeSpan.FromMilliseconds(MotionProfile.TooltipEnterDuration);
+                sc.Duration = TimeSpan.FromMilliseconds(enterMs);
+                sc.StopBehavior = AnimationStopBehavior.SetToFinalValue;
+                v.StartAnimation("Scale", sc);
+            });
+        }
+
+        private void PlayOut()
+        {
+            var gen = ++_gen;
+            if (!Enabled || QualityLevel == MotionQualityLevel.Off || !root.IsLoaded) { _aux.Settle(); return; }
+            var exitMs = Math.Max(1, ScaledDuration(MotionProfile.TooltipExitDuration));
+            _aux.Start(exitMs, (v, compositor) =>
+            {
+                if (gen != _gen) return;
+                var (center, _) = ResolveAnchorAndShift();
+                v.CenterPoint = center;
+                using var ease = CreateBezierEase(compositor, MotionProfile.FadeOutCurve);
+                using var op = compositor.CreateScalarKeyFrameAnimation();
+                op.InsertExpressionKeyFrame(0, "this.StartingValue");
+                op.InsertKeyFrame(1, 0f, ease);
+                op.Duration = TimeSpan.FromMilliseconds(exitMs);
+                op.StopBehavior = AnimationStopBehavior.SetToFinalValue;
+                v.StartAnimation("Opacity", op);
+
+                using var tr = compositor.CreateVector3KeyFrameAnimation();
+                tr.InsertExpressionKeyFrame(0, "this.StartingValue");
+                tr.InsertKeyFrame(1, new Vector3(0f, _lastShiftY * 0.75f, 0f), ease);
+                tr.Duration = TimeSpan.FromMilliseconds(exitMs);
+                tr.StopBehavior = AnimationStopBehavior.SetToFinalValue;
+                v.StartAnimation("Translation", tr);
+
+                using var sc = compositor.CreateVector3KeyFrameAnimation();
+                sc.InsertExpressionKeyFrame(0, "this.StartingValue");
+                sc.InsertKeyFrame(1, new Vector3(0.96f, 0.96f, 1f), ease);
+                sc.Duration = TimeSpan.FromMilliseconds(exitMs);
                 sc.StopBehavior = AnimationStopBehavior.SetToFinalValue;
                 v.StartAnimation("Scale", sc);
             });
@@ -4304,32 +4473,51 @@ public static partial class Motion
         private int _animDurationMs;
         private double _animFromFrac;
         private double _animToFrac;
+        private double _renderedFrac;
+        private double _pendingTargetFrac = -1;
+        private bool _hasPending;
         private bool _animActive;
+        private bool _wasIndeterminate;
+        private long _indetToken;
+        private long _errorToken;
+        private long _pausedToken;
+        private Microsoft.UI.Dispatching.DispatcherQueueTimer? _flushTimer;
 
         public void Attach()
         {
             if (_attached) return;
             _attached = true;
             _lastValue = bar.Value;
+            _renderedFrac = ComputeFraction(bar.Value);
             _lastDataContext = bar.DataContext;
+            _wasIndeterminate = bar.IsIndeterminate;
             bar.ValueChanged += OnValueChanged;
             bar.DataContextChanged += OnDataContextChanged;
             bar.Unloaded += OnUnloaded;
+            _indetToken = bar.RegisterPropertyChangedCallback(ProgressBar.IsIndeterminateProperty, OnStatePropertyChanged);
+            _errorToken = bar.RegisterPropertyChangedCallback(ProgressBar.ShowErrorProperty, OnStatePropertyChanged);
+            _pausedToken = bar.RegisterPropertyChangedCallback(ProgressBar.ShowPausedProperty, OnStatePropertyChanged);
         }
 
         public void Detach()
         {
             if (!_attached) return;
             _attached = false;
+            StopFlushTimer();
             bar.ValueChanged -= OnValueChanged;
             bar.DataContextChanged -= OnDataContextChanged;
             bar.Unloaded -= OnUnloaded;
+            if (_indetToken != 0) { try { bar.UnregisterPropertyChangedCallback(ProgressBar.IsIndeterminateProperty, _indetToken); } catch { } _indetToken = 0; }
+            if (_errorToken != 0) { try { bar.UnregisterPropertyChangedCallback(ProgressBar.ShowErrorProperty, _errorToken); } catch { } _errorToken = 0; }
+            if (_pausedToken != 0) { try { bar.UnregisterPropertyChangedCallback(ProgressBar.ShowPausedProperty, _pausedToken); } catch { } _pausedToken = 0; }
             ResetImmediate();
         }
 
         private void OnUnloaded(object sender, RoutedEventArgs e)
         {
+            StopFlushTimer();
             _lastValue = bar.Value;
+            _renderedFrac = ComputeFraction(bar.Value);
             ResetImmediate();
         }
 
@@ -4337,10 +4525,39 @@ public static partial class Motion
         {
             if (!ReferenceEquals(_lastDataContext, args.NewValue))
             {
+                StopFlushTimer();
                 _lastDataContext = args.NewValue;
                 _lastValue = bar.Value;
+                _renderedFrac = ComputeFraction(bar.Value);
                 ResetImmediate();
             }
+        }
+
+        private void OnStatePropertyChanged(DependencyObject sender, DependencyProperty dp)
+        {
+            var indet = bar.IsIndeterminate;
+            var leftIndeterminate = _wasIndeterminate && !indet;
+            _wasIndeterminate = indet;
+
+            if (indet || bar.ShowError || bar.ShowPaused)
+            {
+                StopFlushTimer();
+                ResetImmediate();
+                return;
+            }
+            if (leftIndeterminate)
+            {
+                EnsureIndicator();
+                _renderedFrac = ComputeFraction(bar.Value);
+                PlaySoftRevealTransition();
+            }
+        }
+
+        private double ComputeFraction(double value)
+        {
+            var range = bar.Maximum - bar.Minimum;
+            if (range <= 0.0001) return 0.0;
+            return Math.Clamp((value - bar.Minimum) / range, 0.0, 1.0);
         }
 
         private void EnsureIndicator()
@@ -4359,13 +4576,69 @@ public static partial class Motion
             }
         }
 
+        private void StopFlushTimer()
+        {
+            _hasPending = false;
+            _pendingTargetFrac = -1;
+            _flushTimer?.Stop();
+        }
+
+        private void ScheduleFlush(long delayMs)
+        {
+            if (!_attached || !bar.IsLoaded) return;
+            if (_flushTimer is null)
+            {
+                _flushTimer = bar.DispatcherQueue.CreateTimer();
+                _flushTimer.IsRepeating = false;
+                _flushTimer.Tick += (_, _) =>
+                {
+                    if (!_attached || !_hasPending) return;
+                    var target = _pendingTargetFrac;
+                    _hasPending = false;
+                    _pendingTargetFrac = -1;
+                    ApplyClipToFraction(target, force: true);
+                };
+            }
+            _flushTimer.Stop();
+            _flushTimer.Interval = TimeSpan.FromMilliseconds(Math.Max(16, delayMs));
+            _flushTimer.Start();
+        }
+
+        private void PlaySoftRevealTransition()
+        {
+            if (_indicatorVisual is null || !Enabled || QualityLevel == MotionQualityLevel.Off || !bar.IsLoaded)
+            {
+                ResetImmediate();
+                return;
+            }
+            try
+            {
+                var v = _indicatorVisual;
+                v.StopAnimation("Opacity");
+                v.Opacity = 0.25f;
+                var durMs = Math.Max(1, ScaledDuration(MotionProfile.ProgressStateTransitionDuration));
+                using var anim = v.Compositor.CreateScalarKeyFrameAnimation();
+                using var ease = CreateBezierEase(v.Compositor, MotionProfile.EnterCurve);
+                anim.InsertExpressionKeyFrame(0f, "this.StartingValue");
+                anim.InsertKeyFrame(1f, 1f, ease);
+                anim.Duration = TimeSpan.FromMilliseconds(durMs);
+                anim.StopBehavior = AnimationStopBehavior.SetToFinalValue;
+                v.StartAnimation("Opacity", anim);
+            }
+            catch { ResetImmediate(); }
+        }
+
         private void ResetImmediate()
         {
             _animActive = false;
+            _hasPending = false;
+            _pendingTargetFrac = -1;
             if (_indicatorVisual is null) return;
             try
             {
                 _indicatorVisual.StopAnimation("Scale");
+                _indicatorVisual.StopAnimation("Opacity");
+                _indicatorVisual.Opacity = 1f;
                 _indicatorVisual.Scale = Vector3.One;
                 if (_indicatorClip is not null)
                 {
@@ -4384,6 +4657,7 @@ public static partial class Motion
             if (t >= 1.0)
             {
                 _animActive = false;
+                _renderedFrac = _animToFrac;
                 return _animToFrac;
             }
             var eased = MotionProfile.EvaluateCubicBezier(MotionProfile.SmoothProgressCurve, t);
@@ -4402,34 +4676,66 @@ public static partial class Motion
             var max = bar.Maximum;
             var min = bar.Minimum;
             var range = max - min;
-            if (range <= 0.0001) { ResetImmediate(); return; }
+            if (range <= 0.0001) { StopFlushTimer(); ResetImmediate(); return; }
 
-            // 回退重置、清零、异常暂停态、不确定态或未就绪时直接到位
-            if (!Enabled || !bar.IsLoaded || bar.Visibility != Visibility.Visible || bar.IsIndeterminate || bar.ShowError || bar.ShowPaused
-                || next <= min || next < prev)
+            if (!Enabled || QualityLevel == MotionQualityLevel.Off || !bar.IsLoaded || bar.Visibility != Visibility.Visible
+                || bar.IsIndeterminate || bar.ShowError || bar.ShowPaused || next <= min)
             {
+                StopFlushTimer();
+                _renderedFrac = ComputeFraction(next);
                 ResetImmediate();
                 return;
             }
 
-            var delta = next - prev;
-            if (next < max - 0.0001 && (delta / range) < 0.004) return;
-            var now = Environment.TickCount64;
-            if (next < max - 0.0001 && unchecked(now - _lastAnimTickMs) < 55) return;
-            _lastAnimTickMs = now;
+            // 重试回退时用短促柔和淡入代替硬闪切。
+            if (next < prev - 0.0001)
+            {
+                StopFlushTimer();
+                ResetImmediate();
+                _renderedFrac = ComputeFraction(next);
+                PlaySoftRevealTransition();
+                return;
+            }
 
-            var prevFrac = Math.Clamp((prev - min) / range, 0.0, 1.0);
-            var liveFrac = ResolveLiveFraction(prevFrac);
             var nextFrac = Math.Clamp((next - min) / range, 0.0, 1.0);
+            var isTerminal = next >= max - 0.0001;
+            var now = Environment.TickCount64;
+            var elapsedSinceTick = unchecked(now - _lastAnimTickMs);
+            var accumulatedDelta = nextFrac - ResolveLiveFraction(_renderedFrac);
+
+            if (!isTerminal && (accumulatedDelta < MotionProfile.ProgressMinDeltaFraction || elapsedSinceTick < MotionProfile.ProgressThrottleMs))
+            {
+                _pendingTargetFrac = nextFrac;
+                _hasPending = true;
+                var waitMs = Math.Max(16, MotionProfile.ProgressThrottleMs - elapsedSinceTick);
+                ScheduleFlush(waitMs);
+                return;
+            }
+
+            StopFlushTimer();
+            ApplyClipToFraction(nextFrac, force: isTerminal);
+        }
+
+        private void ApplyClipToFraction(double nextFrac, bool force)
+        {
+            if (_indicatorVisual is null || _indicatorClip is null) return;
+            _lastAnimTickMs = Environment.TickCount64;
+
+            var liveFrac = ResolveLiveFraction(_renderedFrac);
             if (nextFrac <= liveFrac + 0.0005)
             {
-                if (next >= max - 0.0001) ResetImmediate();
+                if (force && nextFrac >= 0.9995)
+                {
+                    _renderedFrac = 1.0;
+                    ResetImmediate();
+                }
                 return;
             }
 
             var trackWidth = bar.ActualWidth > 1.0 ? bar.ActualWidth : (_indicator?.ActualWidth ?? 0.0);
             if (trackWidth <= 1.0)
             {
+                _renderedFrac = nextFrac;
                 ResetImmediate();
                 return;
             }
@@ -4437,11 +4743,13 @@ public static partial class Motion
             var rightInset = Math.Max(0f, (float)((nextFrac - liveFrac) * trackWidth));
             if (rightInset < 0.5f)
             {
+                _renderedFrac = nextFrac;
                 ResetImmediate();
                 return;
             }
 
-            var durationMs = Math.Clamp((int)Math.Round(180.0 + Math.Min(1.0, (nextFrac - liveFrac) * 4.0) * 60.0), 180, 240);
+            var baseDurationMs = Math.Clamp((int)Math.Round(180.0 + Math.Min(1.0, (nextFrac - liveFrac) * 4.0) * 60.0), 180, 240);
+            var durationMs = Math.Max(1, ScaledDuration(baseDurationMs));
             try
             {
                 var v = _indicatorVisual;
@@ -4459,6 +4767,7 @@ public static partial class Motion
 
                 _animFromFrac = liveFrac;
                 _animToFrac = nextFrac;
+                _renderedFrac = nextFrac;
                 _animStartTimestamp = System.Diagnostics.Stopwatch.GetTimestamp();
                 _animDurationMs = durationMs;
                 _animActive = true;
@@ -4508,7 +4817,9 @@ public static partial class Motion
         {
             if (GetSuppressAutoMotion(bar) || !bar.IsLoaded || !Enabled || QualityLevel == MotionQualityLevel.Off)
             {
+                _pendingOpenFlip = false;
                 if (!bar.IsOpen) _lastKnownHeight = 0f;
+                SettleImmediate();
                 return;
             }
             if (bar.IsOpen)
@@ -4529,12 +4840,20 @@ public static partial class Motion
                     catch { }
                 }
             }
-            else if (_lastKnownHeight > 1.0f)
+            else
             {
+                // 极速关闭时无条件清除待展开标记，防止 SizeChanged 未到达导致 Opacity 永久残留 0。
                 _pendingOpenFlip = false;
-                var h = _lastKnownHeight;
-                _lastKnownHeight = 0f;
-                StartFlip(opening: false, height: h);
+                if (_lastKnownHeight > 1.0f)
+                {
+                    var h = _lastKnownHeight;
+                    _lastKnownHeight = 0f;
+                    StartFlip(opening: false, height: h);
+                }
+                else
+                {
+                    SettleImmediate();
+                }
             }
         }
 
@@ -4552,6 +4871,7 @@ public static partial class Motion
             }
             else if (!bar.IsOpen && _lastKnownHeight > 1.0f && !GetSuppressAutoMotion(bar) && Enabled && QualityLevel != MotionQualityLevel.Off)
             {
+                _pendingOpenFlip = false;
                 var collapseH = _lastKnownHeight;
                 _lastKnownHeight = 0f;
                 StartFlip(opening: false, height: collapseH);
@@ -4569,7 +4889,8 @@ public static partial class Motion
                 var v = ElementCompositionPreview.GetElementVisual(bar);
                 var c = v.Compositor;
                 _clip ??= c.CreateInsetClip(0f, 0f, 0f, 0f);
-                var durMs = opening ? 220 : 170;
+                var durMs = Math.Max(1, ScaledDuration(opening ? MotionProfile.InfoBarOpenDuration : MotionProfile.InfoBarCloseDuration));
+                var opMs = Math.Max(1, ScaledDuration(MotionProfile.InfoBarOpacityDuration));
                 var dur = TimeSpan.FromMilliseconds(durMs);
                 Volatile.Write(ref _animUntilMs, Environment.TickCount64 + durMs + 16L);
                 RegisterLivingParticipant(this);
@@ -4585,24 +4906,41 @@ public static partial class Motion
                 batch.Completed += _completed;
 
                 using var ease = CreateBezierEase(c, opening ? MotionProfile.CardExpandCurve : MotionProfile.CardCollapseCurve);
+                v.Clip = _clip;
+                _clip.StopAnimation("BottomInset");
+                v.StopAnimation("Opacity");
+
                 if (opening)
                 {
-                    v.Clip = _clip;
-                    _clip.StopAnimation("BottomInset");
                     _clip.BottomInset = height;
                     using var clipAnim = c.CreateScalarKeyFrameAnimation();
-                    clipAnim.InsertKeyFrame(0f, height);
+                    clipAnim.InsertExpressionKeyFrame(0f, "this.StartingValue");
                     clipAnim.InsertKeyFrame(1f, 0f, ease);
                     clipAnim.Duration = dur;
                     clipAnim.StopBehavior = AnimationStopBehavior.SetToFinalValue;
                     _clip.StartAnimation("BottomInset", clipAnim);
 
-                    v.StopAnimation("Opacity");
                     v.Opacity = 0f;
                     using var op = c.CreateScalarKeyFrameAnimation();
-                    op.InsertKeyFrame(0f, 0f);
+                    op.InsertExpressionKeyFrame(0f, "this.StartingValue");
                     op.InsertKeyFrame(1f, 1f, ease);
-                    op.Duration = TimeSpan.FromMilliseconds(150);
+                    op.Duration = TimeSpan.FromMilliseconds(opMs);
+                    op.StopBehavior = AnimationStopBehavior.SetToFinalValue;
+                    v.StartAnimation("Opacity", op);
+                }
+                else
+                {
+                    using var clipAnim = c.CreateScalarKeyFrameAnimation();
+                    clipAnim.InsertExpressionKeyFrame(0f, "this.StartingValue");
+                    clipAnim.InsertKeyFrame(1f, height, ease);
+                    clipAnim.Duration = dur;
+                    clipAnim.StopBehavior = AnimationStopBehavior.SetToFinalValue;
+                    _clip.StartAnimation("BottomInset", clipAnim);
+
+                    using var op = c.CreateScalarKeyFrameAnimation();
+                    op.InsertExpressionKeyFrame(0f, "this.StartingValue");
+                    op.InsertKeyFrame(1f, 0f, ease);
+                    op.Duration = TimeSpan.FromMilliseconds(Math.Min(opMs, durMs));
                     op.StopBehavior = AnimationStopBehavior.SetToFinalValue;
                     v.StartAnimation("Opacity", op);
                 }
@@ -4613,9 +4951,12 @@ public static partial class Motion
                     ElementCompositionPreview.SetIsTranslationEnabled(sibling, true);
                     var sv = ElementCompositionPreview.GetElementVisual(sibling);
                     sv.StopAnimation("Translation");
-                    sv.Properties.InsertVector3("Translation", new Vector3(0f, siblingStartY, 0f));
+                    var existing = sv.Properties.TryGetVector3("Translation", out var cur) == CompositionGetValueStatus.Succeeded
+                        ? cur
+                        : Vector3.Zero;
+                    sv.Properties.InsertVector3("Translation", new Vector3(existing.X, existing.Y + siblingStartY, existing.Z));
                     using var tr = c.CreateVector3KeyFrameAnimation();
-                    tr.InsertKeyFrame(0f, new Vector3(0f, siblingStartY, 0f));
+                    tr.InsertExpressionKeyFrame(0f, "this.StartingValue");
                     tr.InsertKeyFrame(1f, Vector3.Zero, ease);
                     tr.Duration = dur;
                     tr.StopBehavior = AnimationStopBehavior.SetToFinalValue;

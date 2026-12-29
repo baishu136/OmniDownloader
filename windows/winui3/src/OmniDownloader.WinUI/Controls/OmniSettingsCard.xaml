@@ -23,12 +23,13 @@
                             <Border
                                 x:Name="CardSurface"
                                 locui:GlassScene.Surface="True"
+                                locui:Motion.Feedback="True"
                                 Background="{TemplateBinding Background}"
                                 BorderBrush="{TemplateBinding BorderBrush}"
                                 BorderThickness="{TemplateBinding BorderThickness}"
                                 CornerRadius="{TemplateBinding CornerRadius}">
                                 <Border.BackgroundTransition>
-                                    <BrushTransition Duration="0:0:0.14" />
+                                    <BrushTransition Duration="0:0:0" />
                                 </Border.BackgroundTransition>
                                 <VisualStateManager.VisualStateGroups>
                                     <VisualStateGroup x:Name="CommonStates">

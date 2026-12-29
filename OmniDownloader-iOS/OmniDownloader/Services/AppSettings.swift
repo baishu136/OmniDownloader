@@ -30,6 +30,31 @@ public enum VideoContainer: String, Codable, CaseIterable, Identifiable {
     }
 }
 
+/// 快速下载识别到合集、多集视频或多张图片链接时的处理策略。
+public enum QuickDownloadMultiPolicy: String, Codable, CaseIterable, Identifiable {
+    case ask = "ask"
+    case single = "single"
+    case all = "all"
+
+    public var id: String { rawValue }
+
+    public var label: String {
+        switch self {
+        case .ask: return OmniLocalization.text("每次询问")
+        case .single: return OmniLocalization.text("仅链接定向集或首集")
+        case .all: return OmniLocalization.text("一律下载全部视频")
+        }
+    }
+
+    public static func normalize(_ raw: String?) -> QuickDownloadMultiPolicy {
+        switch (raw ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
+        case "single": return .single
+        case "all": return .all
+        default: return .ask
+        }
+    }
+}
+
 /// 全局应用设置集中仓库（外观、强调色、AMOLED、容器封装、重复策略、分类目录、GIF 参数、更新与并发）。
 @MainActor
 final class AppSettings: ObservableObject {
@@ -112,6 +137,22 @@ final class AppSettings: ObservableObject {
             defaults.set(clamped, forKey: Keys.maxConcurrent)
         }
     }
+    @Published var quickDownloadMultiPolicy: QuickDownloadMultiPolicy {
+        didSet { defaults.set(quickDownloadMultiPolicy.rawValue, forKey: Keys.quickDownloadMultiPolicy) }
+    }
+
+    // 用户协议同意记录（独立于应用版本号）
+    @Published private(set) var acceptedUserAgreementVersion: String
+    @Published private(set) var acceptedUserAgreementHash: String
+
+    func acceptUserAgreement(version: String, sha256: String) {
+        let cleanVersion = version.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleanHash = sha256.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        acceptedUserAgreementVersion = cleanVersion
+        acceptedUserAgreementHash = cleanHash
+        defaults.set(cleanVersion, forKey: Keys.acceptedUserAgreementVersion)
+        defaults.set(cleanHash, forKey: Keys.acceptedUserAgreementHash)
+    }
 
     static let gifFpsOptions = [10, 15, 20, 24, 30]
     static let gifWidthOptions = [320, 480, 640, 720, 1080]
@@ -133,6 +174,9 @@ final class AppSettings: ObservableObject {
         static let gifMaxDuration = "omni.gif.maxDurationSec"
         static let autoCheckUpdates = "omni.update.automatic"
         static let maxConcurrent = "omni.concurrent"
+        static let quickDownloadMultiPolicy = "omni.rules.quickMultiPolicy"
+        static let acceptedUserAgreementVersion = "omni.userAgreement.version"
+        static let acceptedUserAgreementHash = "omni.userAgreement.sha256"
     }
 
     enum DirectoryCategory {
@@ -164,6 +208,9 @@ final class AppSettings: ObservableObject {
         self.gifMaxDurationSec = rawDuration <= 0 ? 0 : min(120, max(1, rawDuration))
         self.autoCheckUpdates = defaults.object(forKey: Keys.autoCheckUpdates) as? Bool ?? true
         self.maxConcurrentDownloads = min(5, max(1, defaults.object(forKey: Keys.maxConcurrent) as? Int ?? 3))
+        self.quickDownloadMultiPolicy = QuickDownloadMultiPolicy.normalize(defaults.string(forKey: Keys.quickDownloadMultiPolicy))
+        self.acceptedUserAgreementVersion = defaults.string(forKey: Keys.acceptedUserAgreementVersion) ?? ""
+        self.acceptedUserAgreementHash = defaults.string(forKey: Keys.acceptedUserAgreementHash) ?? ""
         OmniPalette.applyAccent(savedAccent, amoled: savedAmoled)
         refreshFolderNames()
     }

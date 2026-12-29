@@ -21,7 +21,7 @@ internal static class NavigationMiniProbe
     private static MainWindow _window = null!;
     private static readonly Dictionary<string, bool> Checks = new();
     private static readonly List<object> Samples = new();
-    private static readonly string[] Routes = { "home", "batch", "tasks", "rules", "settings" };
+    private static readonly string[] Routes = { "home", "batch", "tasks", "plugins", "settings" };
     private static string _output = "";
     private static AppServices Services => AppServices.Current;
     private static Grid PageHost => (Grid)((FrameworkElement)_window.Content).FindName("PageCacheHost");
@@ -137,6 +137,7 @@ internal static class NavigationMiniProbe
             await Task.Delay(80);
             pages[route] = CurrentPage!;
         }
+        Checks["distinct-pages"] = pages.Values.Distinct().Count() == Routes.Length;
         var timings = new List<(string Route, double SyncMs, double RenderMs)>();
         for (var n = 0; n < 80; n++)
         {
@@ -145,10 +146,10 @@ internal static class NavigationMiniProbe
             var clock = Stopwatch.StartNew();
             _window.Vm.NavigateTo(route);
             var sync = clock.Elapsed.TotalMilliseconds;
-            var pageVisual = ElementCompositionPreview.GetElementVisual((UIElement)CurrentPage!);
-            var immediateOpacity = pageVisual.Opacity;
             var rendered = await Render();
             var elapsed = clock.Elapsed.TotalMilliseconds;
+            var pageVisual = ElementCompositionPreview.GetElementVisual((UIElement)CurrentPage!);
+            var firstRenderOpacity = pageVisual.Opacity;
             await Task.Delay(Math.Max(1, 35 - (int)clock.Elapsed.TotalMilliseconds));
             var opacityAfter50Ms = pageVisual.Opacity;
             var opacitySampleMs = clock.Elapsed.TotalMilliseconds;
@@ -160,7 +161,7 @@ internal static class NavigationMiniProbe
             if (n < 30 || n >= 75)
             {
                 Samples.Add(new { phase = "navigation", n, route, syncMs = sync, firstRenderMs = elapsed,
-                    immediateOpacity, opacityAfter50Ms, opacitySampleMs, taskEntries = _window.Vm.TasksVm.VisibleEntries.Count });
+                    firstRenderOpacity, opacityAfter50Ms, opacitySampleMs, taskEntries = _window.Vm.TasksVm.VisibleEntries.Count });
             }
             await Task.Delay(25);
         }
@@ -174,16 +175,19 @@ internal static class NavigationMiniProbe
         }
         var current = CurrentPage!;
         _window.Vm.NavigateTo("settings");
+        await Render();
         Checks["same-route-keeps-page"] = ReferenceEquals(current, CurrentPage);
         var rapid = Stopwatch.StartNew();
-        for (var n = 0; n < 120; n++) _window.Vm.NavigateTo(Routes[n % Routes.Length]);
-        Samples.Add(new { phase = "rapid-navigation", count = 120, elapsedMs = rapid.Elapsed.TotalMilliseconds });
+        for (var n = 0; n < 120; n++) _window.Vm.NavigateTo(Routes[(n + 3) % Routes.Length]);
+        Samples.Add(new { phase = "rapid-navigation", count = 120, enqueueMs = rapid.Elapsed.TotalMilliseconds });
         await Render();
         await Task.Delay(400);
-        Checks["rapid-final-page"] = ReferenceEquals(pages["settings"], CurrentPage);
+        Checks["rapid-final-page"] = ReferenceEquals(pages["tasks"], CurrentPage);
         var visual = ElementCompositionPreview.GetElementVisual((UIElement)CurrentPage!);
         Checks["rapid-final-opacity"] = visual.Opacity >= .99f;
         await Shot("navigation-final", _window);
+        _window.Vm.NavigateTo("settings");
+        await Render();
 
         var backend = Services.BackendManager;
         var children = Children();
@@ -287,8 +291,10 @@ internal static class NavigationMiniProbe
         card = vm.VisibleEntries.Single();
         Checks["hidden-copy-episodes-disabled"] = !card.IsCopyFileEnabled && card.Episodes.Count == 2 && card.Episodes.All(e => !e.IsCopyFileEnabled);
         vm.IsMultiSelectMode = true;
+        vm.UpdateGroupSelection(card, true);
         vm.SyncCopyFileComponentState();
-        Checks["disabled-component-always-exits-multiselect"] = !vm.IsMultiSelectMode;
+        Checks["disabled-copy-preserves-delete"] = vm.IsMultiSelectMode && vm.CanDeleteSelectedRecords && !vm.CanCopySelectedFiles;
+        vm.IsMultiSelectMode = false;
         disabled.RemoveAll(id => id == ComponentCatalog.CopyFileComponentId);
         vm.UpdateFromTasks(tasks);
         Checks["unchanged-copy-card-reused"] = ReferenceEquals(card, vm.VisibleEntries.Single());

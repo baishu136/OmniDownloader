@@ -108,6 +108,8 @@ public sealed partial class TasksPage : Page, ICachedWorkspacePage
     public TasksPage()
     {
         InitializeComponent();
+        if (TasksRepeater.Layout is Controls.StableStackLayout layout)
+            layout.ManagedItems = Vm.VisibleEntries;
         TaskFilterHitHost.AddHandler(UIElement.PointerPressedEvent, new PointerEventHandler(TaskFilterHitHost_PointerPressed), true);
         TaskFilterHitHost.AddHandler(UIElement.PointerReleasedEvent, new PointerEventHandler(TaskFilterHitHost_PointerReleased), true);
         // The SelectorBar template applies the XAML default during its first load.
@@ -296,10 +298,18 @@ public sealed partial class TasksPage : Page, ICachedWorkspacePage
                 var nowCompleted = group.IsCompleted;
                 if (!prevCompleted && nowCompleted && cardRoot.IsLoaded)
                 {
+                    if (cardRoot.FindName("ProgressSection") is FrameworkElement progressSection)
+                    {
+                        Motion.SetVisible(progressSection, false, Motion.ScaledDuration(MotionProfile.TaskCompletedFadeDuration), 0);
+                    }
                     Motion.TriggerTopHairlineSweep(cardRoot, durationMs: 320, monochrome: true);
                     if (PanelTransitionHelper.FindDescendantByTag(cardRoot, "SingleStatusBadge") is { } badge)
                     {
-                        PanelTransitionHelper.PlayCompactMicroSpringBounce(badge, 0.84f);
+                        PanelTransitionHelper.PlayCompactMicroSpringBounce(badge, 0.9f);
+                    }
+                    if (PanelTransitionHelper.FindDescendantByTag(cardRoot, "PrimaryActionBtn") is { } actionBtn)
+                    {
+                        PanelTransitionHelper.PlayCompactMicroSpringBounce(actionBtn, 0.9f);
                     }
                 }
                 prevCompleted = nowCompleted;
@@ -310,6 +320,13 @@ public sealed partial class TasksPage : Page, ICachedWorkspacePage
                 if (nowFailed != prevFailed)
                 {
                     SyncCardRetryMask(cardRoot, nowFailed, animate: cardRoot.IsLoaded);
+                    if (nowFailed && cardRoot.IsLoaded && Motion.Enabled && Motion.QualityLevel != MotionQualityLevel.Off
+                        && PanelTransitionHelper.FindDescendantByTag(cardRoot, "RetryActionBtn") is { } retryBtn)
+                    {
+                        var rv = ElementCompositionPreview.GetElementVisual(retryBtn);
+                        rv.Opacity = 0.2f;
+                        CompositionVectorHelper.AnimateScalar(rv, "Opacity", 1f, Motion.ScaledDuration(160), MotionProfile.EnterCurve);
+                    }
                     prevFailed = nowFailed;
                 }
             }
@@ -358,7 +375,7 @@ public sealed partial class TasksPage : Page, ICachedWorkspacePage
 
     private static void SyncCardRetryMask(Border cardRoot, bool visible, bool animate)
     {
-        if (PanelTransitionHelper.FindDescendantByTag(cardRoot, "RetryMask") is not { } mask) return;
+        if (cardRoot.FindName("RetryMask") is not FrameworkElement mask) return;
         var visual = ElementCompositionPreview.GetElementVisual(mask);
         if (!animate || !Motion.Enabled)
         {
@@ -391,16 +408,48 @@ public sealed partial class TasksPage : Page, ICachedWorkspacePage
         }
     }
 
-    /// <summary>多选模式切换时为可见卡片封面与标题列注入水平 FLIP（-28 → 0, 220ms）。</summary>
+    /// <summary>多选模式切换时仅对视口（含上下 2 项缓冲）内已实现卡片执行实测列宽 FLIP 与退出缩淡。</summary>
     private void AnimateMultiSelectColumnsFlip(bool enteringMultiSelect)
     {
-        if (!Motion.Enabled || TasksRepeater is null || Vm.VisibleEntries.Count == 0) return;
+        if (!Motion.Enabled || Motion.QualityLevel == MotionQualityLevel.Off || TasksRepeater is null || Vm.VisibleEntries.Count == 0) return;
         DispatcherQueue?.TryEnqueue(() =>
         {
-            if (!CanLayout || TasksRepeater is null) return;
-            var shiftX = enteringMultiSelect ? -28f : 24f;
+            if (!CanLayout || TasksRepeater is null || !Motion.Enabled || Motion.QualityLevel == MotionQualityLevel.Off) return;
             var dur = Motion.ScaledDuration(220);
-            for (var i = 0; i < Vm.VisibleEntries.Count; i++)
+            var exitCheckDur = Motion.ScaledDuration(MotionProfile.MultiSelectExitCheckDuration);
+            var viewer = Content as ScrollViewer;
+            var viewTop = 0.0;
+            var viewBottom = double.PositiveInfinity;
+            if (viewer is not null && viewer.ViewportHeight > 1)
+            {
+                viewTop = -240.0;
+                viewBottom = viewer.ViewportHeight + 240.0;
+            }
+
+            var visibleRange = new List<int>();
+            var childCount = VisualTreeHelper.GetChildrenCount(TasksRepeater);
+            for (var c = 0; c < childCount; c++)
+            {
+                if (VisualTreeHelper.GetChild(TasksRepeater, c) is not FrameworkElement el) continue;
+                var idx = TasksRepeater.GetElementIndex(el);
+                if (idx < 0 || idx >= Vm.VisibleEntries.Count) continue;
+                if (viewer is not null && viewer.ViewportHeight > 1)
+                {
+                    try
+                    {
+                        var top = el.TransformToVisual(viewer).TransformPoint(new Point(0, 0)).Y;
+                        if (top + el.ActualHeight < viewTop || top > viewBottom) continue;
+                    }
+                    catch { }
+                }
+                visibleRange.Add(idx);
+            }
+            if (visibleRange.Count == 0) return;
+            visibleRange.Sort();
+            var startIdx = Math.Max(0, visibleRange[0] - 2);
+            var endIdx = Math.Min(Vm.VisibleEntries.Count - 1, visibleRange[^1] + 2);
+
+            for (var i = startIdx; i <= endIdx; i++)
             {
                 if (TasksRepeater.TryGetElement(i) is not Border cardRoot) continue;
                 var outerGrid = cardRoot.Child as Grid;
@@ -408,16 +457,30 @@ public sealed partial class TasksPage : Page, ICachedWorkspacePage
                 var activeSection = mainStack.Children.FirstOrDefault(c => c is StackPanel sp && sp.Visibility == Visibility.Visible) as StackPanel;
                 if (activeSection?.Children.FirstOrDefault() is not Grid rowGrid || rowGrid.Children.Count < 3) continue;
 
-                if (enteringMultiSelect && rowGrid.Children[0] is FrameworkElement checkEl && checkEl.Visibility == Visibility.Visible)
+                var checkWidth = 28f;
+                if (rowGrid.Children[0] is FrameworkElement checkEl)
                 {
+                    var measured = (float)(checkEl.ActualWidth + checkEl.Margin.Left + checkEl.Margin.Right);
+                    if (measured > 4f) checkWidth = measured;
                     var cv = ElementCompositionPreview.GetElementVisual(checkEl);
-                    cv.CenterPoint = new Vector3(10f, 10f, 0f);
-                    cv.Opacity = 0f;
-                    cv.Scale = new Vector3(0.84f, 0.84f, 1f);
-                    CompositionVectorHelper.AnimateScalar(cv, "Opacity", 1f, Motion.ScaledDuration(160), MotionProfile.EnterCurve);
-                    CompositionVectorHelper.AnimateVector3(cv, "Scale", Vector3.One, Motion.ScaledDuration(180), MotionProfile.EnterCurve);
+                    var cw = checkEl.ActualWidth > 1 ? (float)checkEl.ActualWidth : 20f;
+                    var ch = checkEl.ActualHeight > 1 ? (float)checkEl.ActualHeight : 20f;
+                    cv.CenterPoint = new Vector3(cw * 0.5f, ch * 0.5f, 0f);
+                    if (enteringMultiSelect && checkEl.Visibility == Visibility.Visible)
+                    {
+                        cv.Opacity = 0f;
+                        cv.Scale = new Vector3(0.84f, 0.84f, 1f);
+                        CompositionVectorHelper.AnimateScalar(cv, "Opacity", 1f, Motion.ScaledDuration(160), MotionProfile.EnterCurve);
+                        CompositionVectorHelper.AnimateVector3(cv, "Scale", Vector3.One, Motion.ScaledDuration(180), MotionProfile.EnterCurve);
+                    }
+                    else if (!enteringMultiSelect)
+                    {
+                        CompositionVectorHelper.AnimateScalar(cv, "Opacity", 0f, exitCheckDur, MotionProfile.FadeOutCurve);
+                        CompositionVectorHelper.AnimateVector3(cv, "Scale", new Vector3(0.82f, 0.82f, 1f), exitCheckDur, MotionProfile.FadeOutCurve);
+                    }
                 }
 
+                var shiftX = enteringMultiSelect ? -checkWidth : checkWidth;
                 for (var col = 1; col <= 2; col++)
                 {
                     if (rowGrid.Children[col] is not FrameworkElement cell) continue;
@@ -621,16 +684,45 @@ public sealed partial class TasksPage : Page, ICachedWorkspacePage
         return _filterReserve;
     }
 
+    private int _lastFilterIndex;
+
     private void TaskFilterBar_SelectionChanged(SelectorBar sender, SelectorBarSelectionChangedEventArgs args)
     {
-        // 滑块由 Motion.AnimatedSelectorBar 统一驱动；筛选切换直接同步列表，不播放新增入场/重排动画，
-        // 避免首张卡片在切换瞬间淡入位移或受空状态延迟收起影响而抖动。
         if (!_initializing && IsLoaded && Vm is not null && sender.SelectedItem is SelectorBarItem item && item.Tag is string mode)
         {
+            var nextIdx = sender.Items.IndexOf(item);
+            var dir = nextIdx >= _lastFilterIndex ? 1f : -1f;
+            _lastFilterIndex = Math.Max(0, nextIdx);
+
             if (Content is ScrollViewer viewer) Motion.ReleaseScrollReserve(viewer);
             Motion.BeginSuppressNewItemEntrance(TasksRepeater);
             try { Vm.FilterMode = mode; }
             finally { Motion.EndSuppressNewItemEntrance(TasksRepeater); }
+
+            if (Motion.Enabled && Motion.QualityLevel != MotionQualityLevel.Off)
+            {
+                var dur = Motion.ScaledDuration(MotionProfile.TaskFilterSwitchDuration);
+                try
+                {
+                    ElementCompositionPreview.SetIsTranslationEnabled(TasksRepeater, true);
+                    var lv = ElementCompositionPreview.GetElementVisual(TasksRepeater);
+                    lv.StopAnimation("Translation");
+                    lv.StopAnimation("Opacity");
+                    lv.Properties.InsertVector3("Translation", new Vector3(dir * 8f, 0f, 0f));
+                    lv.Opacity = 0.45f;
+                    CompositionVectorHelper.AnimateVector3(lv, "Translation", Vector3.Zero, dur, MotionProfile.EnterCurve);
+                    CompositionVectorHelper.AnimateScalar(lv, "Opacity", 1f, dur, MotionProfile.EnterCurve);
+
+                    if (Vm.IsEmpty && EmptyStateCard is not null)
+                    {
+                        var ev = ElementCompositionPreview.GetElementVisual(EmptyStateCard);
+                        ev.StopAnimation("Opacity");
+                        ev.Opacity = 0f;
+                        CompositionVectorHelper.AnimateScalar(ev, "Opacity", 1f, dur, MotionProfile.EnterCurve);
+                    }
+                }
+                catch { }
+            }
         }
     }
 
@@ -1226,6 +1318,36 @@ public sealed partial class TasksPage : Page, ICachedWorkspacePage
         var cardRoot = FindTaskCardRoot(triggerBtn);
         trashIcon?.OpenWideForDelete();
 
+        var breathing = false;
+        Microsoft.UI.Dispatching.DispatcherQueueTimer? waitTimer = null;
+        if (Motion.Enabled && Motion.QualityLevel != MotionQualityLevel.Off && triggerBtn.IsLoaded)
+        {
+            waitTimer = DispatcherQueue?.CreateTimer();
+            if (waitTimer is not null)
+            {
+                waitTimer.IsRepeating = false;
+                waitTimer.Interval = TimeSpan.FromMilliseconds(MotionProfile.DeleteIpcWaitBreathingThresholdMs);
+                waitTimer.Tick += (_, _) =>
+                {
+                    if (!triggerBtn.IsLoaded) return;
+                    breathing = true;
+                    try
+                    {
+                        var bv = ElementCompositionPreview.GetElementVisual(triggerBtn);
+                        using var pulse = bv.Compositor.CreateScalarKeyFrameAnimation();
+                        pulse.InsertKeyFrame(0f, 1f);
+                        pulse.InsertKeyFrame(0.5f, 0.45f);
+                        pulse.InsertKeyFrame(1f, 1f);
+                        pulse.Duration = TimeSpan.FromMilliseconds(Math.Max(200, Motion.ScaledDuration(650)));
+                        pulse.IterationBehavior = AnimationIterationBehavior.Forever;
+                        bv.StartAnimation("Opacity", pulse);
+                    }
+                    catch { }
+                };
+                waitTimer.Start();
+            }
+        }
+
         var launched = false;
         try
         {
@@ -1242,10 +1364,37 @@ public sealed partial class TasksPage : Page, ICachedWorkspacePage
         }
         finally
         {
-            // 若用户取消确认框、后端失败、或处于 Off 降级未接管代理，自然闭合桶盖并归位
+            waitTimer?.Stop();
+            if (breathing)
+            {
+                try
+                {
+                    var bv = ElementCompositionPreview.GetElementVisual(triggerBtn);
+                    bv.StopAnimation("Opacity");
+                    bv.Opacity = 1f;
+                }
+                catch { }
+            }
             if (!launched)
             {
-                trashIcon?.CloseLid();
+                trashIcon?.ResetToResting(animate: true);
+                if (Motion.Enabled && Motion.QualityLevel != MotionQualityLevel.Off && triggerBtn.IsLoaded)
+                {
+                    try
+                    {
+                        ElementCompositionPreview.SetIsTranslationEnabled(triggerBtn, true);
+                        var tv = ElementCompositionPreview.GetElementVisual(triggerBtn);
+                        CompositionVectorHelper.AnimateVector3Pulse(
+                            tv,
+                            "Translation",
+                            0,
+                            new CompositionVectorHelper.Vector3KeyframeStep(new Vector3(-3.5f, 0f, 0f), Motion.ScaledDuration(40), MotionProfile.EnterCurve),
+                            new CompositionVectorHelper.Vector3KeyframeStep(new Vector3(3.5f, 0f, 0f), Motion.ScaledDuration(50), MotionProfile.EnterCurve),
+                            new CompositionVectorHelper.Vector3KeyframeStep(new Vector3(-2f, 0f, 0f), Motion.ScaledDuration(35), MotionProfile.EnterCurve),
+                            new CompositionVectorHelper.Vector3KeyframeStep(Vector3.Zero, Motion.ScaledDuration(35), MotionProfile.NaturalExitCurve));
+                    }
+                    catch { }
+                }
             }
         }
     }

@@ -170,6 +170,17 @@ public static class RuleCategories
         Batch => new() { "batch" },
         _ => new() { "manual", "clipboard" }
     };
+
+    /// <summary>返回开启同一分类下 activeRuleId 时需要同步关闭的其他已启用规则。</summary>
+    public static List<DownloadRuleDto> RulesToDisableInCategory(
+        IEnumerable<DownloadRuleDto> catalog, string? category, string activeRuleId)
+    {
+        var normCat = Normalize(category);
+        return catalog.Where(r =>
+            r.Enabled &&
+            string.Equals(Normalize(r.Category), normCat, StringComparison.Ordinal) &&
+            !string.Equals(r.Id, activeRuleId, StringComparison.Ordinal)).ToList();
+    }
 }
 
 public sealed class DownloadRuleDto
@@ -240,6 +251,19 @@ public sealed class DownloadRuleDto
     }
 }
 
+public static class QuickDownloadMultiPolicies
+{
+    public const string Ask = "ask";
+    public const string Single = "single";
+    public const string All = "all";
+
+    public static string Normalize(string? raw)
+    {
+        var key = (raw ?? string.Empty).Trim().ToLowerInvariant();
+        return key is Ask or Single or All ? key : Ask;
+    }
+}
+
 public sealed class RuleSettingsDto
 {
     [JsonPropertyName("rulesSystemEnabled")]
@@ -259,6 +283,9 @@ public sealed class RuleSettingsDto
 
     [JsonPropertyName("clipboardShowTrayNotice")]
     public bool ClipboardShowTrayNotice { get; set; } = true;
+
+    [JsonPropertyName("quickDownloadMultiPolicy")]
+    public string QuickDownloadMultiPolicy { get; set; } = QuickDownloadMultiPolicies.Ask;
 }
 
 public sealed class PendingConfirmationDto

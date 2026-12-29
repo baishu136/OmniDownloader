@@ -107,7 +107,8 @@ class MediaError(RuntimeError):
 
 def session(cookie_file=None, proxy=''):
     client = requests.Session()
-    client.trust_env = False
+    # 显式指定代理时隔离环境变量；留空时跟随系统/环境代理（与配置说明及主页解析客户端一致）。
+    client.trust_env = not bool(str(proxy or '').strip())
     from requests.adapters import HTTPAdapter
     from urllib3.util.retry import Retry
     retry = Retry(total=2, connect=2, read=1, status=1, backoff_factor=.4,
@@ -144,7 +145,14 @@ def check_response(response):
 def page(client, url):
     cached = pixiv_guard.cached_page(client, url)
     if cached is not None: return cached
-    response = client.get(url, timeout=(12, 25), stream=True)
+    for attempt in range(2):
+        try:
+            response = client.get(url, timeout=(12, 25), stream=True)
+            break
+        except requests.exceptions.SSLError:
+            if attempt >= 1:
+                raise
+            time.sleep(0.4)
     check_response(response)
     data = bytearray()
     for chunk in response.iter_content(65536):
@@ -551,7 +559,7 @@ def image_dimensions(data):
 def probe_image_dimensions(client, url, headers):
     # Isolated per-worker sessions avoid sharing mutable cookie state.
     with requests.Session() as probe:
-        probe.trust_env = False
+        probe.trust_env = client.trust_env
         probe.headers.update(client.headers); probe.proxies.update(client.proxies)
         probe.cookies.update(client.cookies)
         try:
@@ -832,25 +840,58 @@ def twitter_status(url, cookie_file=None, proxy='', public_only=False):
     import yt_dlp
     identifier = content_id(url, 'X (Twitter)')
     if not identifier: raise MediaError('MEDIA_ID_MISMATCH', '需要单条X帖子链接')
-    errors = []
+    hard_stop_words = (
+        'private', 'protected', 'suspended', 'login required', 'not authorized',
+        'could not authenticate', '[rate_limited]', '[auth_required]', '[challenge_required]',
+        '429', 'rate limit', 'certificate_verify_failed', 'certificate verify failed',
+    )
+    def verify_status_id(status):
+        actual = str((status.get('id_str') or status.get('id')) or '').strip() if isinstance(status, dict) else ''
+        if actual.isascii() and actual.isdigit():
+            if actual != identifier:
+                raise MediaError('MEDIA_ID_MISMATCH', '接口明确返回其他帖子，已拒绝使用')
+            return True
+        return False
+
     if not public_only:
-        try:
-            with yt_dlp.YoutubeDL(ydl_options(cookie_file, proxy)) as engine:
-                extractor = engine.get_info_extractor('Twitter')
-                extractor.initialize()
-                status = extractor._extract_status(identifier)
-                if str(status.get('id_str', status.get('id', ''))) == identifier and (status.get('extended_entities') or {}).get('media'):
-                    return status, 'graphql', identifier
-        except Exception as error:
-            message = str(error)
-            if any(word in message.lower() for word in ('private', 'protected', 'suspended', 'login required', 'not authorized',
-                '[rate_limited]', '[auth_required]', '[challenge_required]', '429', 'rate limit')): raise
-            errors.append(type(error).__name__)
-    # Public, official syndication endpoint, isolated from the account cookie jar.
-    # Calling the endpoint directly avoids yt-dlp's authenticated GraphQL preflight.
+        with yt_dlp.YoutubeDL(ydl_options(cookie_file, proxy)) as engine:
+            extractor = engine.get_info_extractor('Twitter')
+            extractor.initialize()
+            status = extractor._extract_status(identifier)
+            if verify_status_id(status):
+                return status, 'graphql', identifier
+            raise MediaError('MEDIA_UNCONFIRMED', 'X 接口未返回可确认的帖子ID，请重试或验证会话')
+
+    # Public, cookie-free Guest GraphQL endpoint. syndication.twimg.com now returns
+    # HTTP 403 globally, so real yt-dlp extractors must avoid poisoning the X guard.
     public_options = dict(ydl_options(None, proxy), socket_timeout=12, extractor_retries=0)
     with yt_dlp.YoutubeDL(public_options) as engine:
         extractor = engine.get_info_extractor('Twitter')
+        if hasattr(extractor, 'initialize') and hasattr(extractor, '_extract_status'):
+            extractor.initialize()
+            for attempt in range(2):
+                try:
+                    status = extractor._extract_status(identifier)
+                except MediaError:
+                    raise
+                except Exception as error:
+                    message = str(error).lower()
+                    denied = (any(word in message for word in hard_stop_words)
+                              or bool(re.search(r'\b(?:401|403|404)\b', message)))
+                    transient = not denied and any(word in message for word in (
+                        'unexpected_eof', 'unexpected eof', 'eof occurred', 'connection reset',
+                        'connection aborted', 'remote end closed', 'server disconnected', 'timed out', 'timeout'))
+                    if not transient: raise
+                    if attempt:
+                        raise MediaError('NETWORK_ERROR', 'X公开媒体接口连接连续中断，请检查代理节点到 x.com 的连接后重试') from None
+                    time.sleep(.4)
+                    continue
+                if verify_status_id(status):
+                    status['_omni_media'] = (status.get('extended_entities') or {}).get('media') or []
+                    return status, 'public_graphql', identifier
+                if attempt:
+                    raise MediaError('MEDIA_UNCONFIRMED', '官方公开接口未返回可确认的帖子ID，请重试或验证会话')
+                time.sleep(.4)
         token = extractor._generate_syndication_token(identifier)
         for attempt in range(2):
             headers = {'User-Agent': 'Googlebot'}
@@ -870,10 +911,7 @@ def twitter_status(url, cookie_file=None, proxy='', public_only=False):
                     raise MediaError('NETWORK_ERROR', 'X公开媒体接口连接连续中断，请检查代理节点到 cdn.syndication.twimg.com 的连接后重试') from None
                 time.sleep(.4)
                 continue
-            actual = str((status.get('id_str') or status.get('id')) or '').strip() if isinstance(status, dict) else ''
-            if actual.isascii() and actual.isdigit():
-                if actual != identifier:
-                    raise MediaError('MEDIA_ID_MISMATCH', '官方公开接口明确返回其他帖子，已拒绝使用')
+            if verify_status_id(status):
                 break
             if attempt:
                 raise MediaError('MEDIA_UNCONFIRMED', '官方公开接口未返回可确认的帖子ID，请重试或验证会话')
@@ -1311,7 +1349,15 @@ def resolve_instagram_images(client, url):
     metas = _extract_meta_tags(response.text)
     node, is_gated = _find_ig_media_node(scripts, shortcode)
     if node is None:
-        if is_gated or 'login' in response.text[:4000].lower():
+        resp_path = urlsplit(response.url).path.lower()
+        sample_html = response.text[:16000].lower()
+        login_wall = is_gated or resp_path.startswith('/accounts/login') or resp_path.startswith('/login') or any(
+            marker in sample_html for marker in (
+                'loginpage', 'login_form', 'loginandsignuppage',
+                'accounts/login/?next=', 'log in to continue', '"require_login":true',
+            )
+        )
+        if login_wall:
             raise MediaError('AUTH_REQUIRED', 'Instagram 该内容需要登录后查看，请在「设置 → 账号」登录 Instagram 或导入 Cookie')
         raise MediaError('EXTRACTOR_CHANGED', '未从 Instagram 页面解析出帖子媒体结构，请稍后重试或导入账号 Cookie')
 
@@ -1857,7 +1903,7 @@ def resolve_x_video(url, cookie_file=None, proxy=''):
             if not media_id:
                 match = re.search(r'/(?:ext_tw_video|amplify_video|tweet_video)/(\d+)', formats[0]['url'])
                 media_id = match[1] if match else identifier + ':' + str(index)
-            entries.append({'id': media_id, 'title': (status.get('text') or identifier)[:160], 'uploader': (status.get('user') or {}).get('name') or '',
+            entries.append({'id': media_id, 'title': (status.get('full_text') or status.get('text') or identifier)[:160], 'uploader': (status.get('user') or {}).get('name') or '',
                 'webpage_url': re.sub(r'/video/\d+', '', urlsplit(url)._replace(query='').geturl()) + f'/video/{index}',
                 'formats': formats, 'duration': (media.get('video_info') or {}).get('duration_millis', 0) / 1000,
                 '_omni_post_id': identifier, '_omni_route': route, '_omni_is_gif': media.get('type') == 'animated_gif', 'extractor': 'TwitterPublic'})
@@ -1906,16 +1952,26 @@ def download_images(url, platform, selected_ids, output, archive=False, cookie_f
                     by_id[identifier] = image
             partial = directory / f'image-{index:03}.part'
             size = 0; prefix = bytearray()
-            with client.get(image['url'], headers=image['headers'], timeout=(12, 30), stream=True) as response:
-                check_response(response)
-                with partial.open('wb') as stream:
-                    for chunk in response.iter_content(65536):
-                        if cancel and cancel.is_set(): raise MediaError('CANCELLED', '用户取消')
-                        size += len(chunk); total += len(chunk)
-                        if size > 100 * 1024 * 1024 or total > 1024 * 1024 * 1024:
-                            raise MediaError('POSTPROCESS_FAILED', '图片超过单张100MB或单任务1GB限制')
-                        if len(prefix) < 64: prefix.extend(chunk[:64-len(prefix)])
-                        stream.write(chunk)
+            for attempt in range(2):
+                size = 0; prefix = bytearray()
+                try:
+                    with client.get(image['url'], headers=image['headers'], timeout=(12, 30), stream=True) as response:
+                        check_response(response)
+                        with partial.open('wb') as stream:
+                            for chunk in response.iter_content(65536):
+                                if cancel and cancel.is_set(): raise MediaError('CANCELLED', '用户取消')
+                                size += len(chunk); total += len(chunk)
+                                if size > 100 * 1024 * 1024 or total > 1024 * 1024 * 1024:
+                                    raise MediaError('POSTPROCESS_FAILED', '图片超过单张100MB或单任务1GB限制')
+                                if len(prefix) < 64: prefix.extend(chunk[:64-len(prefix)])
+                                stream.write(chunk)
+                    break
+                except requests.exceptions.SSLError:
+                    partial.unlink(missing_ok=True)
+                    total -= size
+                    if attempt >= 1 or (cancel and cancel.is_set()):
+                        raise
+                    time.sleep(0.4)
             extension = image_extension(bytes(prefix))
             if size < 16: raise MediaError('POSTPROCESS_FAILED', '原图文件不完整')
             destination = directory / f'{post["contentId"]}_{index + 1:03}.{extension}'

@@ -1,0 +1,135 @@
+<ContentDialog
+    x:Class="OmniDownloader.WinUI.Controls.UserAgreementDialog"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:loc="using:OmniDownloader.WinUI.Helpers"
+    Closing="Dialog_Closing">
+
+    <Grid>
+        <!-- 简洁同意视图（首次启动 / 协议更新） -->
+        <StackPanel x:Name="ConsentView" Spacing="16" MinWidth="360" MaxWidth="420">
+            <StackPanel Spacing="6">
+                <TextBlock x:Name="ConsentTitleText"
+                           FontSize="20"
+                           FontWeight="SemiBold"
+                           Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
+                <TextBlock x:Name="ConsentNoteText"
+                           FontSize="13.5"
+                           TextWrapping="Wrap"
+                           Foreground="{ThemeResource TextFillColorPrimaryBrush}"
+                           Opacity="0.88" />
+            </StackPanel>
+
+            <Grid ColumnSpacing="8" VerticalAlignment="Center" Margin="0,2,0,4">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+
+                <HyperlinkButton x:Name="ViewTermsLinkBtn"
+                                 Grid.Column="0"
+                                 Padding="0,4"
+                                 HorizontalAlignment="Left"
+                                 VerticalAlignment="Center"
+                                 Click="ViewTermsLinkBtn_Click">
+                    <TextBlock x:Name="ViewTermsLinkText"
+                               FontSize="13.5"
+                               FontWeight="Medium"
+                               TextDecorations="Underline" />
+                </HyperlinkButton>
+
+                <ToggleButton x:Name="AgreeCircleToggle"
+                              Grid.Column="1"
+                              Width="32"
+                              Height="32"
+                              Padding="0"
+                              CornerRadius="16"
+                              Background="Transparent"
+                              BorderThickness="0"
+                              AutomationProperties.Name="同意用户协议与免责声明"
+                              Checked="AgreeCircleToggle_Changed"
+                              Unchecked="AgreeCircleToggle_Changed">
+                    <Grid Width="22" Height="22">
+                        <Ellipse x:Name="AgreeCircleBorder"
+                                 Width="22"
+                                 Height="22"
+                                 Stroke="{ThemeResource TextFillColorPrimaryBrush}"
+                                 StrokeThickness="1.8"
+                                 Fill="Transparent" />
+                        <Ellipse x:Name="AgreeCircleFill"
+                                 Width="22"
+                                 Height="22"
+                                 Fill="{ThemeResource AccentFillColorDefaultBrush}"
+                                 Visibility="Collapsed" />
+                        <FontIcon x:Name="AgreeCircleCheck"
+                                  Glyph="&#xE73E;"
+                                  FontSize="12"
+                                  Foreground="#FFFFFF"
+                                  HorizontalAlignment="Center"
+                                  VerticalAlignment="Center"
+                                  Visibility="Collapsed" />
+                    </Grid>
+                </ToggleButton>
+            </Grid>
+
+            <StackPanel Orientation="Horizontal"
+                        HorizontalAlignment="Right"
+                        Spacing="12"
+                        Margin="0,4,0,0">
+                <Button x:Name="StartUseBtn"
+                        Style="{StaticResource OmniPrimaryButtonStyle}"
+                        MinWidth="104"
+                        Padding="18,8"
+                        IsEnabled="False"
+                        Click="StartUseBtn_Click" />
+                <Button x:Name="ExitBtn"
+                        MinWidth="84"
+                        Padding="16,8"
+                        Click="ExitBtn_Click" />
+            </StackPanel>
+        </StackPanel>
+
+        <!-- 协议全文阅读视图（生效日期已融入正文最底部） -->
+        <Grid x:Name="DocumentView"
+              Visibility="Collapsed"
+              RowSpacing="12"
+              MinWidth="460"
+              MaxWidth="640"
+              MaxHeight="520">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="*" />
+                <RowDefinition Height="Auto" />
+            </Grid.RowDefinitions>
+
+            <TextBlock x:Name="DocTitleText"
+                       Grid.Row="0"
+                       FontSize="18"
+                       FontWeight="SemiBold"
+                       Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
+
+            <Border Grid.Row="1"
+                    CornerRadius="6"
+                    BorderThickness="1"
+                    BorderBrush="{ThemeResource OmniCardInnerBorderBrush}"
+                    Background="{ThemeResource SolidBackgroundFillColorSecondaryBrush}">
+                <ScrollViewer VerticalScrollBarVisibility="Auto"
+                              HorizontalScrollMode="Disabled"
+                              Padding="16,12,16,14"
+                              loc:Motion.AutoHideScrollBar="True">
+                    <StackPanel x:Name="ContentHost" Spacing="10" />
+                </ScrollViewer>
+            </Border>
+
+            <StackPanel Grid.Row="2"
+                        Orientation="Horizontal"
+                        HorizontalAlignment="Right"
+                        Spacing="12">
+                <Button x:Name="DocCloseBtn"
+                        MinWidth="88"
+                        Padding="16,8"
+                        Click="DocCloseBtn_Click" />
+            </StackPanel>
+        </Grid>
+    </Grid>
+</ContentDialog>

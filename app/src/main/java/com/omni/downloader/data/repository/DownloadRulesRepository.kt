@@ -21,18 +21,23 @@ class DownloadRulesRepository private constructor(context: Context) {
     private val appContext = context.applicationContext
     private val prefs = appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
-    private val _rulesEnabled = MutableStateFlow(prefs.getBoolean(KEY_ENABLED, false))
+    // 总开关已从界面移除，始终保持系统级开启，由各条规则自己的互斥开关控制生效
+    private val _rulesEnabled = MutableStateFlow(true)
     val rulesEnabled: StateFlow<Boolean> = _rulesEnabled.asStateFlow()
 
-    private val _rules = MutableStateFlow(DownloadRuleEngine.decodeStoredRules(prefs.getString(KEY_RULES_JSON, "").orEmpty()))
+    private val _rules = MutableStateFlow(
+        DownloadRuleEngine.enforceSingleEnabledPerCategory(
+            DownloadRuleEngine.decodeStoredRules(prefs.getString(KEY_RULES_JSON, "").orEmpty())
+        )
+    )
     val rules: StateFlow<List<DownloadRule>> = _rules.asStateFlow()
 
     private val _activeRuleIds = MutableStateFlow(loadInitialActiveIds(_rules.value))
     val activeRuleIds: StateFlow<Map<String, String>> = _activeRuleIds.asStateFlow()
 
     fun setRulesEnabled(enabled: Boolean) {
-        _rulesEnabled.value = enabled
-        prefs.edit().putBoolean(KEY_ENABLED, enabled).apply()
+        _rulesEnabled.value = true
+        prefs.edit().putBoolean(KEY_ENABLED, true).apply()
     }
 
     fun activeRuleIdFor(category: String): String =
@@ -62,17 +67,13 @@ class DownloadRulesRepository private constructor(context: Context) {
         if (existing.size + parsed.size > DownloadRuleEngine.MAX_TOTAL_RULES) {
             return Result.failure(IllegalArgumentException("规则总数不能超过 ${DownloadRuleEngine.MAX_TOTAL_RULES} 条"))
         }
-        val merged = existing + parsed
+        val preferred = parsed.firstOrNull { it.enabled }?.id
+        val merged = DownloadRuleEngine.enforceSingleEnabledPerCategory(existing + parsed, preferredId = preferred)
         _rules.value = merged
-        val nextActive = _activeRuleIds.value.toMutableMap()
-        if (parsed.size == 1) {
-            val cat = RuleCategory.normalize(parsed.first().category)
-            if (existing.none { RuleCategory.normalize(it.category) == cat }) {
-                nextActive[cat] = parsed.first().id
-            }
-        }
+        val nextActive = reconcileActiveIds(merged, _activeRuleIds.value)
         _activeRuleIds.value = nextActive
         prefs.edit()
+            .putBoolean(KEY_ENABLED, true)
             .putString(KEY_RULES_JSON, DownloadRuleEngine.encodeRules(merged))
             .putString(KEY_ACTIVE_PREFIX + RuleCategory.COLLECTION, nextActive[RuleCategory.COLLECTION] ?: DownloadRuleEngine.ACTIVE_AUTO)
             .putString(KEY_ACTIVE_PREFIX + RuleCategory.BATCH, nextActive[RuleCategory.BATCH] ?: DownloadRuleEngine.ACTIVE_AUTO)
@@ -107,11 +108,15 @@ class DownloadRulesRepository private constructor(context: Context) {
             ?: return Result.failure(IllegalArgumentException("未找到对应规则"))
         val updated = DownloadRuleEngine.parseEditedRuleJson(rawText, existing)
             .getOrElse { return Result.failure(it) }
-        val next = current.map { if (it.id == ruleId) updated else it }
+        val next = DownloadRuleEngine.enforceSingleEnabledPerCategory(
+            current.map { if (it.id == ruleId) updated else it },
+            preferredId = if (updated.enabled) ruleId else null
+        )
         _rules.value = next
         val nextActive = reconcileActiveIds(next, _activeRuleIds.value)
         _activeRuleIds.value = nextActive
         prefs.edit()
+            .putBoolean(KEY_ENABLED, true)
             .putString(KEY_RULES_JSON, DownloadRuleEngine.encodeRules(next))
             .putString(KEY_ACTIVE_PREFIX + RuleCategory.COLLECTION, nextActive[RuleCategory.COLLECTION] ?: DownloadRuleEngine.ACTIVE_AUTO)
             .putString(KEY_ACTIVE_PREFIX + RuleCategory.BATCH, nextActive[RuleCategory.BATCH] ?: DownloadRuleEngine.ACTIVE_AUTO)
@@ -121,9 +126,28 @@ class DownloadRulesRepository private constructor(context: Context) {
     }
 
     fun setRuleEnabled(ruleId: String, enabled: Boolean) {
-        val next = _rules.value.map { if (it.id == ruleId) it.copy(enabled = enabled) else it }
+        val target = _rules.value.firstOrNull { it.id == ruleId } ?: return
+        val cat = RuleCategory.normalize(target.category)
+        val next = _rules.value.map { rule ->
+            when {
+                rule.id == ruleId -> rule.copy(enabled = enabled)
+                enabled && RuleCategory.normalize(rule.category) == cat -> rule.copy(enabled = false)
+                else -> rule
+            }
+        }
         _rules.value = next
-        prefs.edit().putString(KEY_RULES_JSON, DownloadRuleEngine.encodeRules(next)).apply()
+        val nextActive = _activeRuleIds.value.toMutableMap().apply {
+            if (enabled) put(cat, ruleId)
+            else if (this[cat] == ruleId) put(cat, DownloadRuleEngine.ACTIVE_AUTO)
+        }
+        _activeRuleIds.value = nextActive
+        prefs.edit()
+            .putBoolean(KEY_ENABLED, true)
+            .putString(KEY_RULES_JSON, DownloadRuleEngine.encodeRules(next))
+            .putString(KEY_ACTIVE_PREFIX + RuleCategory.COLLECTION, nextActive[RuleCategory.COLLECTION] ?: DownloadRuleEngine.ACTIVE_AUTO)
+            .putString(KEY_ACTIVE_PREFIX + RuleCategory.BATCH, nextActive[RuleCategory.BATCH] ?: DownloadRuleEngine.ACTIVE_AUTO)
+            .putString(KEY_ACTIVE_PREFIX + RuleCategory.QUICK_PARSE, nextActive[RuleCategory.QUICK_PARSE] ?: DownloadRuleEngine.ACTIVE_AUTO)
+            .apply()
     }
 
     fun deleteRule(ruleId: String) {
@@ -154,13 +178,13 @@ class DownloadRulesRepository private constructor(context: Context) {
 
     private fun reconcileActiveIds(list: List<DownloadRule>, rawMap: Map<String, String>): Map<String, String> =
         RuleCategory.all.associateWith { cat ->
+            val enabledInCat = list.firstOrNull { it.enabled && RuleCategory.normalize(it.category) == cat }
             val candidate = rawMap[cat].orEmpty()
-            if (candidate == DownloadRuleEngine.ACTIVE_AUTO) {
-                DownloadRuleEngine.ACTIVE_AUTO
-            } else if (list.any { it.id == candidate && RuleCategory.normalize(it.category) == cat }) {
-                candidate
-            } else {
-                DownloadRuleEngine.ACTIVE_AUTO
+            when {
+                enabledInCat != null -> enabledInCat.id
+                candidate == DownloadRuleEngine.ACTIVE_AUTO -> DownloadRuleEngine.ACTIVE_AUTO
+                list.any { it.id == candidate && it.enabled && RuleCategory.normalize(it.category) == cat } -> candidate
+                else -> DownloadRuleEngine.ACTIVE_AUTO
             }
         }
 

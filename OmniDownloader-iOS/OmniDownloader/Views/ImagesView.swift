@@ -195,7 +195,7 @@ struct ImagesView: View {
     }
 
     private func imageGridSection(_ currentPost: ImagePost) -> some View {
-        let items = Array(currentPost.resources.enumerated())
+        let items = IndexedPostImages(resources: currentPost.resources)
         return LazyVGrid(columns: [GridItem(.adaptive(minimum: 145), spacing: 12)], spacing: 12) {
             ForEach(items, id: \.element.id) { index, image in
                 imageTile(index: index, image: image, platform: currentPost.platform)

@@ -311,21 +311,23 @@ internal static class LinkedMotionCoordinator
 
     /// <summary>
     /// 在可见列表顶部新加入条目的局部视觉呼应（如下载提交 → 最近任务卡、TXT 导入 → 草稿行），
-    /// 绝不执行跨屏飞行动画。
+    /// 绝不执行跨屏飞行动画；总交错时长封顶 260ms。
     /// </summary>
-    public static void PulseNewTopItems(ItemsRepeater? repeater, int maxCount = 6)
+    public static void PulseNewTopItems(ItemsRepeater? repeater, int maxCount = 6, int stepDelayMs = 24)
     {
         if (repeater is null || !repeater.IsLoaded || !Motion.Enabled || Motion.QualityLevel == MotionQualityLevel.Off) return;
         var count = VisualTreeHelper.GetChildrenCount(repeater);
         var animated = 0;
-        var cap = Math.Clamp(maxCount, 1, 6);
+        var cap = Math.Clamp(maxCount, 1, 8);
+        var boundedStep = Math.Clamp(stepDelayMs, 8, 32);
+        var itemDur = Math.Clamp(260 - Math.Min(cap - 1, 7) * boundedStep, 100, 240);
         for (var i = 0; i < count && animated < cap; i++)
         {
             if (VisualTreeHelper.GetChild(repeater, i) is not FrameworkElement child || !child.IsLoaded) continue;
             var idx = repeater.GetElementIndex(child);
             if (idx < 0 || idx >= cap) continue;
 
-            Motion.AnimateStaggeredItemEntrance(child, animated, shiftY: 10f, durationMs: 240, stepDelayMs: 24);
+            Motion.AnimateStaggeredItemEntrance(child, animated, shiftY: 10f, durationMs: itemDur, stepDelayMs: boundedStep);
             animated++;
         }
     }

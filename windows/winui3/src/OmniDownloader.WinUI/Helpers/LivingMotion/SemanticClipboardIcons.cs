@@ -78,26 +78,28 @@ public sealed class SemanticClipboardPasteIcon : SemanticIconBase
 
         if (hovered)
         {
-            Controller.AdvanceGeneration(SemanticMotionPhase.Anticipation, MotionProfile.SemanticHoverInDuration);
-            AnimateVisualTranslation(_clipVisual, new Vector3(0f, -0.90f, 0f), MotionProfile.SemanticHoverInDuration, MotionProfile.EnterCurve);
-            AnimateVisualRotation(_clipVisual, -3.5f, MotionProfile.SemanticHoverInDuration, MotionProfile.EnterCurve);
-            AnimateVisualTranslation(_paperVisual, new Vector3(0f, -0.75f, 0f), MotionProfile.SemanticHoverInDuration, MotionProfile.EnterCurve);
+            var hoverIn = Motion.ScaledDuration(MotionProfile.SemanticHoverInDuration);
+            Controller.AdvanceGeneration(SemanticMotionPhase.Anticipation, hoverIn);
+            AnimateVisualTranslation(_clipVisual, new Vector3(0f, -0.90f, 0f), hoverIn, MotionProfile.EnterCurve);
+            AnimateVisualRotation(_clipVisual, -3.5f, hoverIn, MotionProfile.EnterCurve);
+            AnimateVisualTranslation(_paperVisual, new Vector3(0f, -0.75f, 0f), hoverIn, MotionProfile.EnterCurve);
             if (IsDownloadVariant)
             {
-                AnimateVisualTranslation(_downloadArrowVisual, new Vector3(0f, 0.70f, 0f), MotionProfile.SemanticHoverInDuration, MotionProfile.EnterCurve);
+                AnimateVisualTranslation(_downloadArrowVisual, new Vector3(0f, 0.70f, 0f), hoverIn, MotionProfile.EnterCurve);
             }
         }
         else
         {
-            var gen = Controller.AdvanceGeneration(SemanticMotionPhase.Settlement, MotionProfile.SemanticHoverOutDuration);
-            AnimateVisualTranslation(_clipVisual, Vector3.Zero, MotionProfile.SemanticHoverOutDuration, MotionProfile.NaturalExitCurve);
-            AnimateVisualRotation(_clipVisual, 0f, MotionProfile.SemanticHoverOutDuration, MotionProfile.NaturalExitCurve);
-            AnimateVisualTranslation(_paperVisual, Vector3.Zero, MotionProfile.SemanticHoverOutDuration, MotionProfile.NaturalExitCurve);
+            var hoverOut = Motion.ScaledDuration(MotionProfile.SemanticHoverOutDuration);
+            var gen = Controller.AdvanceGeneration(SemanticMotionPhase.Settlement, hoverOut);
+            AnimateVisualTranslation(_clipVisual, Vector3.Zero, hoverOut, MotionProfile.NaturalExitCurve);
+            AnimateVisualRotation(_clipVisual, 0f, hoverOut, MotionProfile.NaturalExitCurve);
+            AnimateVisualTranslation(_paperVisual, Vector3.Zero, hoverOut, MotionProfile.NaturalExitCurve);
             if (IsDownloadVariant)
             {
-                AnimateVisualTranslation(_downloadArrowVisual, Vector3.Zero, MotionProfile.SemanticHoverOutDuration, MotionProfile.NaturalExitCurve);
+                AnimateVisualTranslation(_downloadArrowVisual, Vector3.Zero, hoverOut, MotionProfile.NaturalExitCurve);
             }
-            ScheduleSettlementMark(gen, MotionProfile.SemanticHoverOutDuration);
+            ScheduleSettlementMark(gen, hoverOut);
         }
     }
 
@@ -116,18 +118,19 @@ public sealed class SemanticClipboardPasteIcon : SemanticIconBase
             return;
         }
 
-        var gen = Controller.AdvanceGeneration(SemanticMotionPhase.Action, 300);
+        var actionDur = Motion.ScaledDuration(300);
+        var gen = Controller.AdvanceGeneration(SemanticMotionPhase.Action, actionDur);
         CompositionVectorHelper.AnimateVector3Pulse(
             _paperVisual,
             "Translation",
             new Vector3(0f, 0.95f, 0f),
             new Vector3(0f, IsHostHovered ? -0.50f : 0f, 0f),
-            115,
-            175,
+            Motion.ScaledDuration(115),
+            Motion.ScaledDuration(175),
             MotionProfile.EnterCurve,
             MotionProfile.NaturalExitCurve);
-        AnimateVisualTranslation(_clipVisual, new Vector3(0f, IsHostHovered ? -0.55f : 0f, 0f), 160, MotionProfile.NaturalExitCurve);
-        AnimateVisualRotation(_clipVisual, 0f, 160, MotionProfile.NaturalExitCurve);
+        AnimateVisualTranslation(_clipVisual, new Vector3(0f, IsHostHovered ? -0.55f : 0f, 0f), Motion.ScaledDuration(160), MotionProfile.NaturalExitCurve);
+        AnimateVisualRotation(_clipVisual, 0f, Motion.ScaledDuration(160), MotionProfile.NaturalExitCurve);
         if (IsDownloadVariant)
         {
             CompositionVectorHelper.AnimateVector3Pulse(
@@ -422,33 +425,56 @@ public sealed class SemanticCopyIcon : SemanticIconBase
         if (!ShouldAnimateSemantic) return;
 
         var gen = Controller.AdvanceGeneration(SemanticMotionPhase.Coordination, 1120);
-        AnimateVisualOpacity(_frontLinesVisual, 0.12f, 110, MotionProfile.NaturalExitCurve);
-        _checkGroupVisual.Opacity = 1f;
+        var holdMs = Motion.ScaledDuration(860);
+        var checkOutMs = Motion.ScaledDuration(180);
+        var linesInMs = Motion.ScaledDuration(200);
+        var linesOutMs = Motion.ScaledDuration(110);
+        var totalMs = Math.Max(holdMs + checkOutMs, holdMs + linesInMs);
+        var checkCompositor = _checkGroupVisual.Compositor;
+        var batch = checkCompositor.CreateScopedBatch(CompositionBatchTypes.Animation);
+        batch.Completed += (_, _) =>
+        {
+            batch.Dispose();
+            if (seq == Volatile.Read(ref _resultSeq)) Controller.MarkSettled(gen);
+        };
+
+        using (var linesOp = checkCompositor.CreateScalarKeyFrameAnimation())
+        using (var outEase = Motion.CreateBezierEase(checkCompositor, MotionProfile.NaturalExitCurve))
+        using (var inEase = Motion.CreateBezierEase(checkCompositor, MotionProfile.EnterCurve))
+        {
+            linesOp.InsertExpressionKeyFrame(0f, "this.StartingValue");
+            linesOp.InsertKeyFrame(Math.Clamp(linesOutMs / (float)totalMs, 0.02f, 0.4f), 0.12f, outEase);
+            linesOp.InsertKeyFrame(Math.Clamp(holdMs / (float)totalMs, 0.45f, 0.9f), 0.12f);
+            linesOp.InsertKeyFrame(1f, 1f, inEase);
+            linesOp.Duration = TimeSpan.FromMilliseconds(totalMs);
+            linesOp.StopBehavior = AnimationStopBehavior.SetToFinalValue;
+            _frontLinesVisual.StartAnimation("Opacity", linesOp);
+        }
+
+        using (var checkOp = checkCompositor.CreateScalarKeyFrameAnimation())
+        using (var outEase = Motion.CreateBezierEase(checkCompositor, MotionProfile.NaturalExitCurve))
+        {
+            checkOp.InsertKeyFrame(0f, 1f);
+            checkOp.InsertKeyFrame(Math.Clamp(holdMs / (float)totalMs, 0.45f, 0.9f), 1f);
+            checkOp.InsertKeyFrame(1f, 0f, outEase);
+            checkOp.Duration = TimeSpan.FromMilliseconds(holdMs + checkOutMs);
+            checkOp.StopBehavior = AnimationStopBehavior.SetToFinalValue;
+            _checkGroupVisual.StartAnimation("Opacity", checkOp);
+        }
+
         if (_checkClip is not null)
         {
             _checkClip.StopAnimation("RightInset");
             _checkClip.RightInset = 12.2f;
-            CompositionVectorHelper.AnimateScalar(_checkClip, "RightInset", 0f, 210, MotionProfile.EnterCurve, delayMs: 50);
+            CompositionVectorHelper.AnimateScalar(
+                _checkClip,
+                "RightInset",
+                0f,
+                Motion.ScaledDuration(210),
+                MotionProfile.EnterCurve,
+                delayMs: Motion.ScaledDuration(50));
         }
-
-        _ = RestoreCopyAppearanceAfterCheckAsync(seq, gen);
-    }
-
-    private async Task RestoreCopyAppearanceAfterCheckAsync(long seq, long gen)
-    {
-        try
-        {
-            await Task.Delay(860);
-            if (seq != Volatile.Read(ref _resultSeq)) return;
-            DispatcherQueue?.TryEnqueue(() =>
-            {
-                if (seq != Volatile.Read(ref _resultSeq)) return;
-                AnimateVisualOpacity(_checkGroupVisual, 0f, 180, MotionProfile.NaturalExitCurve);
-                AnimateVisualOpacity(_frontLinesVisual, 1f, 200, MotionProfile.EnterCurve);
-                Controller.MarkSettled(gen);
-            });
-        }
-        catch { }
+        batch.End();
     }
 
     protected override void OnSettleImmediate()
@@ -572,33 +598,56 @@ public sealed class SemanticSaveIcon : SemanticIconBase
         if (!ShouldAnimateSemantic) return;
 
         var gen = Controller.AdvanceGeneration(SemanticMotionPhase.Coordination, 1050);
-        AnimateVisualOpacity(_dataBlockVisual, 0.12f, 100, MotionProfile.NaturalExitCurve);
-        _checkGroupVisual.Opacity = 1f;
+        var holdMs = Motion.ScaledDuration(800);
+        var checkOutMs = Motion.ScaledDuration(180);
+        var linesInMs = Motion.ScaledDuration(200);
+        var linesOutMs = Motion.ScaledDuration(100);
+        var totalMs = Math.Max(holdMs + checkOutMs, holdMs + linesInMs);
+        var c = _checkGroupVisual.Compositor;
+        var batch = c.CreateScopedBatch(CompositionBatchTypes.Animation);
+        batch.Completed += (_, _) =>
+        {
+            batch.Dispose();
+            if (seq == Volatile.Read(ref _saveSeq)) Controller.MarkSettled(gen);
+        };
+
+        using (var dataOp = c.CreateScalarKeyFrameAnimation())
+        using (var outEase = Motion.CreateBezierEase(c, MotionProfile.NaturalExitCurve))
+        using (var inEase = Motion.CreateBezierEase(c, MotionProfile.EnterCurve))
+        {
+            dataOp.InsertExpressionKeyFrame(0f, "this.StartingValue");
+            dataOp.InsertKeyFrame(Math.Clamp(linesOutMs / (float)totalMs, 0.02f, 0.4f), 0.12f, outEase);
+            dataOp.InsertKeyFrame(Math.Clamp(holdMs / (float)totalMs, 0.45f, 0.9f), 0.12f);
+            dataOp.InsertKeyFrame(1f, 1f, inEase);
+            dataOp.Duration = TimeSpan.FromMilliseconds(totalMs);
+            dataOp.StopBehavior = AnimationStopBehavior.SetToFinalValue;
+            _dataBlockVisual.StartAnimation("Opacity", dataOp);
+        }
+
+        using (var checkOp = c.CreateScalarKeyFrameAnimation())
+        using (var outEase = Motion.CreateBezierEase(c, MotionProfile.NaturalExitCurve))
+        {
+            checkOp.InsertKeyFrame(0f, 1f);
+            checkOp.InsertKeyFrame(Math.Clamp(holdMs / (float)totalMs, 0.45f, 0.9f), 1f);
+            checkOp.InsertKeyFrame(1f, 0f, outEase);
+            checkOp.Duration = TimeSpan.FromMilliseconds(holdMs + checkOutMs);
+            checkOp.StopBehavior = AnimationStopBehavior.SetToFinalValue;
+            _checkGroupVisual.StartAnimation("Opacity", checkOp);
+        }
+
         if (_checkClip is not null)
         {
             _checkClip.StopAnimation("RightInset");
             _checkClip.RightInset = 11.0f;
-            CompositionVectorHelper.AnimateScalar(_checkClip, "RightInset", 0f, 200, MotionProfile.EnterCurve, delayMs: 40);
+            CompositionVectorHelper.AnimateScalar(
+                _checkClip,
+                "RightInset",
+                0f,
+                Motion.ScaledDuration(200),
+                MotionProfile.EnterCurve,
+                delayMs: Motion.ScaledDuration(40));
         }
-
-        _ = RestoreSaveLinesLaterAsync(seq, gen);
-    }
-
-    private async Task RestoreSaveLinesLaterAsync(long seq, long gen)
-    {
-        try
-        {
-            await Task.Delay(800);
-            if (seq != Volatile.Read(ref _saveSeq)) return;
-            DispatcherQueue?.TryEnqueue(() =>
-            {
-                if (seq != Volatile.Read(ref _saveSeq)) return;
-                AnimateVisualOpacity(_checkGroupVisual, 0f, 180, MotionProfile.NaturalExitCurve);
-                AnimateVisualOpacity(_dataBlockVisual, 1f, 200, MotionProfile.EnterCurve);
-                Controller.MarkSettled(gen);
-            });
-        }
-        catch { }
+        batch.End();
     }
 
     protected override void OnSettleImmediate()
@@ -687,33 +736,57 @@ public sealed class SemanticCopyPathIcon : SemanticIconBase
         var seq = Interlocked.Increment(ref _resultSeq);
         if (!ShouldAnimateSemantic) return;
 
-        var gen = Controller.AdvanceGeneration(SemanticMotionPhase.Coordination, 1050);
-        AnimateVisualOpacity(_pathGlyphVisual, 0.12f, 100, MotionProfile.NaturalExitCurve);
-        _checkVisual.Opacity = 1f;
+        var holdMs = Motion.ScaledDuration(820);
+        var checkOutMs = Motion.ScaledDuration(180);
+        var glyphInMs = Motion.ScaledDuration(200);
+        var glyphOutMs = Motion.ScaledDuration(100);
+        var totalMs = Math.Max(holdMs + checkOutMs, holdMs + glyphInMs);
+        var gen = Controller.AdvanceGeneration(SemanticMotionPhase.Coordination, totalMs);
+        var c = _checkVisual.Compositor;
+        var batch = c.CreateScopedBatch(CompositionBatchTypes.Animation);
+        batch.Completed += (_, _) =>
+        {
+            batch.Dispose();
+            if (seq == Volatile.Read(ref _resultSeq)) Controller.MarkSettled(gen);
+        };
+
+        using (var glyphOp = c.CreateScalarKeyFrameAnimation())
+        using (var outEase = Motion.CreateBezierEase(c, MotionProfile.NaturalExitCurve))
+        using (var inEase = Motion.CreateBezierEase(c, MotionProfile.EnterCurve))
+        {
+            glyphOp.InsertExpressionKeyFrame(0f, "this.StartingValue");
+            glyphOp.InsertKeyFrame(Math.Clamp(glyphOutMs / (float)totalMs, 0.02f, 0.4f), 0.12f, outEase);
+            glyphOp.InsertKeyFrame(Math.Clamp(holdMs / (float)totalMs, 0.45f, 0.9f), 0.12f);
+            glyphOp.InsertKeyFrame(1f, 1f, inEase);
+            glyphOp.Duration = TimeSpan.FromMilliseconds(totalMs);
+            glyphOp.StopBehavior = AnimationStopBehavior.SetToFinalValue;
+            _pathGlyphVisual.StartAnimation("Opacity", glyphOp);
+        }
+
+        using (var checkOp = c.CreateScalarKeyFrameAnimation())
+        using (var outEase = Motion.CreateBezierEase(c, MotionProfile.NaturalExitCurve))
+        {
+            checkOp.InsertKeyFrame(0f, 1f);
+            checkOp.InsertKeyFrame(Math.Clamp(holdMs / (float)totalMs, 0.45f, 0.9f), 1f);
+            checkOp.InsertKeyFrame(1f, 0f, outEase);
+            checkOp.Duration = TimeSpan.FromMilliseconds(holdMs + checkOutMs);
+            checkOp.StopBehavior = AnimationStopBehavior.SetToFinalValue;
+            _checkVisual.StartAnimation("Opacity", checkOp);
+        }
+
         if (_checkClip is not null)
         {
             _checkClip.StopAnimation("RightInset");
             _checkClip.RightInset = 12f;
-            CompositionVectorHelper.AnimateScalar(_checkClip, "RightInset", 0f, 200, MotionProfile.EnterCurve, delayMs: 40);
+            CompositionVectorHelper.AnimateScalar(
+                _checkClip,
+                "RightInset",
+                0f,
+                Motion.ScaledDuration(200),
+                MotionProfile.EnterCurve,
+                delayMs: Motion.ScaledDuration(40));
         }
-        _ = RestoreLaterAsync(seq, gen);
-    }
-
-    private async Task RestoreLaterAsync(long seq, long gen)
-    {
-        try
-        {
-            await Task.Delay(820);
-            if (seq != Volatile.Read(ref _resultSeq)) return;
-            DispatcherQueue?.TryEnqueue(() =>
-            {
-                if (seq != Volatile.Read(ref _resultSeq)) return;
-                AnimateVisualOpacity(_checkVisual, 0f, 180, MotionProfile.NaturalExitCurve);
-                AnimateVisualOpacity(_pathGlyphVisual, 1f, 200, MotionProfile.EnterCurve);
-                Controller.MarkSettled(gen);
-            });
-        }
-        catch { }
+        batch.End();
     }
 
     protected override void OnSettleImmediate()

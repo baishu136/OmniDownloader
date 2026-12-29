@@ -117,3 +117,13 @@ def test_quick_download_and_batch_enqueue_preserve_source_url(monkeypatch):
         assert resp.status_code == 200
         assert resp.json()["tasks"][0]["url"] == source_url
         assert created_urls[-1] == source_url
+
+
+def test_share_links_keep_balanced_brackets_and_strip_mixed_punctuation():
+    from engine.url_sniffer import share_links
+
+    link = "https://cdn.example/a(b)?ids=[1,2]"
+    assert list(share_links(f"[({link})], {link}")) == [link, link]
+    assert list(share_links("([https://cdn.example/x]) av123", include_ids=True)) == [
+        "https://cdn.example/x", "av123",
+    ]

@@ -224,7 +224,7 @@ internal sealed partial class PlaybackView
                 using var fade = _compositor.CreateScalarKeyFrameAnimation();
                 fade.InsertExpressionKeyFrame(0f, "this.StartingValue");
                 fade.InsertKeyFrame(1f, 0f, Helpers.Motion.CreateBezierEase(_compositor, MotionProfile.PageHandoverExitCurve));
-                fade.Duration = TimeSpan.FromMilliseconds(Helpers.Motion.QualityLevel == MotionQualityLevel.Light ? 300 : 480);
+                fade.Duration = TimeSpan.FromMilliseconds(Helpers.Motion.ScaledDuration(MotionProfile.MediaBackdropFadeDuration));
                 fade.StopBehavior = AnimationStopBehavior.SetToFinalValue;
                 closing.Visual.StartAnimation("Opacity", fade);
                 batch.Completed += (_, _) =>
@@ -334,7 +334,7 @@ internal sealed partial class PlaybackView
                         return;
                     }
 
-                    var fadeDur = TimeSpan.FromMilliseconds(Helpers.Motion.QualityLevel == MotionQualityLevel.Light ? 300 : 480);
+                    var fadeDur = TimeSpan.FromMilliseconds(Helpers.Motion.ScaledDuration(MotionProfile.MediaBackdropFadeDuration));
                     var batch = _compositor.CreateScopedBatch(CompositionBatchTypes.Animation);
                     using var anim = _compositor.CreateScalarKeyFrameAnimation();
                     anim.InsertExpressionKeyFrame(0f, "this.StartingValue");
@@ -450,8 +450,9 @@ internal sealed partial class PlaybackView
                     return;
                 }
 
-                var dur = pressed ? 90 : (hovered ? 160 : 185);
-                if (Helpers.Motion.QualityLevel == MotionQualityLevel.Light) dur = Math.Max(70, (int)Math.Round(dur * 0.72));
+                var dur = Helpers.Motion.ScaledDuration(pressed
+                    ? MotionProfile.MediaControlPressDuration
+                    : (hovered ? MotionProfile.MediaControlHoverInDuration : MotionProfile.MediaControlHoverOutDuration));
                 var curve = pressed ? MotionProfile.EnterCurve : (hovered ? MotionProfile.CardExpandCurve : MotionProfile.NaturalExitCurve);
                 Helpers.CompositionVectorHelper.AnimateVector3(v, "Scale", targetScale, dur, curve);
             }
@@ -475,7 +476,7 @@ internal sealed partial class PlaybackView
         MediaControlSettlers.Add(control, () => { hovered = false; pressed = false; ApplyState(false); });
     }
 
-    static void AnimateVisualPulse(UIElement? element, float peakScale = 1.09f, int durationMs = 220)
+    static void AnimateVisualPulse(UIElement? element, float peakScale = 1.09f, int durationMs = MotionProfile.MediaPulseDuration)
     {
         if (element is not FrameworkElement { IsLoaded: true } fe ||
             !Helpers.Motion.Enabled || Helpers.Motion.QualityLevel == MotionQualityLevel.Off)
@@ -489,7 +490,7 @@ internal sealed partial class PlaybackView
             {
                 v.CenterPoint = new Vector3((float)(fe.ActualWidth * 0.5), (float)(fe.ActualHeight * 0.5), 0f);
             }
-            var totalMs = Helpers.Motion.QualityLevel == MotionQualityLevel.Light ? (int)(durationMs * 0.72) : durationMs;
+            var totalMs = Helpers.Motion.ScaledDuration(durationMs);
             var compositor = v.Compositor;
             using var anim = compositor.CreateVector3KeyFrameAnimation();
             anim.InsertExpressionKeyFrame(0f, "this.StartingValue");
@@ -546,8 +547,8 @@ internal sealed partial class PlaybackView
 
             var dir = direction >= 0 ? 1f : -1f;
             var compositor = v.Compositor;
-            var outMs = Helpers.Motion.QualityLevel == MotionQualityLevel.Light ? 85 : 120;
-            var inMs = Helpers.Motion.QualityLevel == MotionQualityLevel.Light ? 170 : 240;
+            var outMs = Helpers.Motion.ScaledDuration(MotionProfile.MediaSwapOutDuration);
+            var inMs = Helpers.Motion.ScaledDuration(MotionProfile.MediaSwapInDuration);
 
             using var exitEase = Helpers.Motion.CreateBezierEase(compositor, MotionProfile.FadeOutCurve);
             var outBatch = compositor.CreateScopedBatch(CompositionBatchTypes.Animation);

@@ -1469,6 +1469,36 @@ public static class OmniDomainLogic
         @"https?://(?:(?!(?<!=)https?://)[^\s""'<>“”‘’，。；、（）【】！？「」『』])+|(?<![A-Za-z0-9])(?:BV[0-9A-Za-z]{10}|av[0-9]+)(?![A-Za-z0-9])",
         RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
+    private static string TrimShareSuffix(string raw)
+    {
+        const string punctuation = "。，,！!？?；;’\"";
+        int end = raw.Length;
+        while (end > 0 && punctuation.Contains(raw[end - 1])) end--;
+        if (end == 0 || raw[end - 1] is not (')' or ']' or '}')) return raw[..end];
+
+        int round = 0, square = 0, curly = 0;
+        foreach (var c in raw)
+        {
+            switch (c)
+            {
+                case '(': round--; break;
+                case ')': round++; break;
+                case '[': square--; break;
+                case ']': square++; break;
+                case '{': curly--; break;
+                case '}': curly++; break;
+            }
+        }
+        while (end > 0 && (raw[end - 1] switch
+        {
+            ')' => round-- > 0,
+            ']' => square-- > 0,
+            '}' => curly-- > 0,
+            var c => punctuation.Contains(c)
+        })) end--;
+        return raw[..end];
+    }
+
     /// <summary>
     /// 从分享文本或逐行输入中提取并去重媒体链接（每批上限 100 条）
     /// </summary>
@@ -1491,12 +1521,7 @@ public static class OmniDomainLogic
 
         foreach (var raw in candidates)
         {
-            var cleaned = raw.TrimEnd('。', '，', ',', '！', '!', '？', '?', '；', ';', ']', '}', '’', '"');
-            if (cleaned.EndsWith(')'))
-            {
-                int excess = cleaned.Count(c => c == ')') - cleaned.Count(c => c == '(');
-                while (excess-- > 0 && cleaned.EndsWith(')')) cleaned = cleaned[..^1];
-            }
+            var cleaned = TrimShareSuffix(raw);
             if (Regex.IsMatch(cleaned, @"^(?:BV[0-9A-Za-z]{10}|av[0-9]+)$", RegexOptions.IgnoreCase))
                 cleaned = (cleaned.StartsWith("av", StringComparison.OrdinalIgnoreCase) ? "av" : "BV") + cleaned[2..];
             if (string.IsNullOrWhiteSpace(cleaned) || !seen.Add(cleaned)) continue;
@@ -2213,6 +2238,12 @@ public sealed class QuickDownloadResponse
 
     [JsonPropertyName("warnings")]
     public List<string> Warnings { get; set; } = new();
+
+    [JsonPropertyName("parsedKind")]
+    public string ParsedKind { get; set; } = string.Empty;
+
+    [JsonPropertyName("parsedData")]
+    public System.Text.Json.JsonElement? ParsedData { get; set; }
 }
 
 public sealed class DeleteTaskResult

@@ -820,15 +820,16 @@ public sealed partial class TasksViewModel : ObservableObject
     // newer instances and authoritative progress rollbacks still reach the bindings.
     private bool TryRefreshStandaloneCards()
     {
-        if (_cardsDirty || FilterMode != "all" || _rawTasks.Count == 0 ||
+        if (FilterMode != "all" || _rawTasks.Count == 0 ||
             _rawTasks.Count != _visibleEntries.Count || _taskPositions.Count != _rawTasks.Count ||
-            IsMultiSelectMode || _selectedGroupKeys.Count != 0) return false;
+            IsMultiSelectMode || _selectedGroupKeys.Count != 0 || _cardsByKey.Count != _rawTasks.Count) return false;
 
         for (var i = 0; i < _rawTasks.Count; i++)
         {
             var task = _rawTasks[i];
             var card = _visibleEntries[i];
             if (!card.IsSingle || !string.IsNullOrWhiteSpace(task.CollectionId) ||
+                (_cardsDirty && (!_cardsByKey.TryGetValue(card.Entry.Key, out var indexed) || !ReferenceEquals(card, indexed))) ||
                 !card.Entry.Key.StartsWith("single:", StringComparison.Ordinal) ||
                 !card.Entry.Key.AsSpan("single:".Length).SequenceEqual(task.Id.AsSpan())) return false;
         }
@@ -851,7 +852,11 @@ public sealed partial class TasksViewModel : ObservableObject
     {
         using var timing = new Helpers.UiHangWatchdog.WorkSample("tasks-rebuild");
         forceRefresh |= _languageDirty;
-        if (!forceRefresh && TryRefreshStandaloneCards()) return;
+        if (!forceRefresh && TryRefreshStandaloneCards())
+        {
+            _cardsDirty = false;
+            return;
+        }
         _languageDirty = false;
         _cardsDirty = false;
         var grouped = OmniDomainLogic.FilterAndGroupTasks(_rawTasks, FilterMode);

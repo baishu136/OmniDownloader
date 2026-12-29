@@ -1,6 +1,7 @@
 package com.omni.downloader.engine
 
 import android.content.Context
+import com.omni.downloader.R
 import java.io.File
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
@@ -68,7 +69,7 @@ object BundledEngineInstaller {
         val temporary = File(output.parentFile, "yt-dlp.bootstrap.tmp")
         try {
             val digest = MessageDigest.getInstance("SHA-256")
-            context.assets.open("engine/yt-dlp").use { input ->
+            context.resources.openRawResource(R.raw.ytdlp).use { input ->
                 temporary.outputStream().use { stream ->
                     val buffer = ByteArray(65536)
                     while (true) {

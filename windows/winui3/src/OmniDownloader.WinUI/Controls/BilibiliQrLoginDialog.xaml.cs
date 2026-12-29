@@ -5,6 +5,7 @@ using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Hosting;
+using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Imaging;
 using OmniDownloader.WinUI.Core.Models;
 using OmniDownloader.WinUI.Core.Services;
@@ -95,12 +96,24 @@ public sealed partial class BilibiliQrLoginDialog : ContentDialog
     private void SetOverlay(bool visible, string title = "", bool showProgress = false, bool showRefresh = false)
     {
         if (_closed) return;
-        if (IsLoaded && Motion.Enabled) Motion.SetVisible(StateOverlay, visible, Core.Services.MotionProfile.Transient);
+        var canAnim = IsLoaded && Motion.Enabled && Motion.QualityLevel != MotionQualityLevel.Off;
+        if (canAnim) Motion.SetVisible(StateOverlay, visible, Motion.ScaledDuration(MotionProfile.Transient));
         else StateOverlay.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
         OverlayTitleText.Text = title;
-        OverlayRing.IsActive = visible && showProgress;
-        OverlayRing.Visibility = visible && showProgress ? Visibility.Visible : Visibility.Collapsed;
-        OverlayRefreshBtn.Visibility = visible && showRefresh ? Visibility.Visible : Visibility.Collapsed;
+        var wantRing = visible && showProgress;
+        var wantRefresh = visible && showRefresh;
+        OverlayRing.IsActive = wantRing;
+        if (canAnim)
+        {
+            var dur = Motion.ScaledDuration(MotionProfile.QrOverlaySwapDuration);
+            Motion.SetVisible(OverlayRing, wantRing, dur, 0);
+            Motion.SetVisible(OverlayRefreshBtn, wantRefresh, dur, 0);
+        }
+        else
+        {
+            OverlayRing.Visibility = wantRing ? Visibility.Visible : Visibility.Collapsed;
+            OverlayRefreshBtn.Visibility = wantRefresh ? Visibility.Visible : Visibility.Collapsed;
+        }
     }
 
     private void SetStatus(InfoBarSeverity severity, string message)
@@ -279,13 +292,33 @@ public sealed partial class BilibiliQrLoginDialog : ContentDialog
     private void PlayConfirmedPulseAndHide()
     {
         if (_closed) return;
-        if (!Motion.Enabled)
+        if (!Motion.Enabled || Motion.QualityLevel == MotionQualityLevel.Off)
         {
             Hide();
             return;
         }
         try
         {
+            var durMs = Math.Max(120, Motion.ScaledDuration(MotionProfile.QrConfirmDuration));
+            if (QrCard is Panel host)
+            {
+                var check = new FontIcon
+                {
+                    Glyph = "\uE73E",
+                    FontSize = 42,
+                    Foreground = new SolidColorBrush(Microsoft.UI.Colors.LimeGreen),
+                    HorizontalAlignment = HorizontalAlignment.Center,
+                    VerticalAlignment = VerticalAlignment.Center,
+                    IsHitTestVisible = false
+                };
+                host.Children.Add(check);
+                var cv = ElementCompositionPreview.GetElementVisual(check);
+                cv.CenterPoint = new Vector3(21f, 21f, 0f);
+                cv.Opacity = 0f;
+                cv.Scale = new Vector3(0.5f, 0.5f, 1f);
+                CompositionVectorHelper.AnimateScalar(cv, "Opacity", 1f, Math.Max(60, durMs / 2), MotionProfile.EnterCurve);
+                CompositionVectorHelper.AnimateVector3(cv, "Scale", Vector3.One, durMs, MotionProfile.EnterCurve);
+            }
             var visual = ElementCompositionPreview.GetElementVisual(QrCard);
             var w = QrCard.ActualWidth > 1 ? (float)QrCard.ActualWidth : 228f;
             var h = QrCard.ActualHeight > 1 ? (float)QrCard.ActualHeight : 228f;
@@ -301,8 +334,8 @@ public sealed partial class BilibiliQrLoginDialog : ContentDialog
                 "Scale",
                 new Vector3(1.035f, 1.035f, 1f),
                 Vector3.One,
-                Motion.ScaledDuration(80),
-                Motion.ScaledDuration(100),
+                Math.Max(40, durMs / 2),
+                Math.Max(40, durMs / 2),
                 MotionProfile.EnterCurve,
                 MotionProfile.EnterCurve);
             batch.End();

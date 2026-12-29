@@ -383,29 +383,53 @@ public sealed partial class NamingRulesViewModel : ObservableObject
         _ = SaveDefaultNamingAsync();
     }
 
+    public static List<string> IdsToDisableForSingleActive(IEnumerable<(string Id, bool Enabled)> rules, string activeId) =>
+        NamingRuleSelection.IdsToDisableForSingleActive(rules, activeId);
+
+    private async Task EnsureSingleEnabledRuleAsync(string? preferredId = null)
+    {
+        var enabled = Rules.Where(r => r.IsEnabled).ToList();
+        if (enabled.Count <= 1) return;
+        var keepId = !string.IsNullOrEmpty(preferredId) && enabled.Any(r => r.Id == preferredId)
+            ? preferredId
+            : enabled[0].Id;
+        foreach (var other in enabled.Where(r => r.Id != keepId))
+        {
+            var patched = PatchRuleEnabledJson(other.RawJson, other.Id, false);
+            await _services.ApiClient.SaveRawNamingRuleJsonAsync(other.Id, patched).ConfigureAwait(false);
+        }
+    }
+
+    private static string PatchRuleEnabledJson(string rawJson, string ruleId, bool enabled)
+    {
+        var node = System.Text.Json.Nodes.JsonNode.Parse(rawJson) as System.Text.Json.Nodes.JsonObject
+                   ?? new System.Text.Json.Nodes.JsonObject();
+        node["enabled"] = enabled;
+        node["id"] = ruleId;
+        return node.ToJsonString();
+    }
+
     public async Task SaveDefaultNamingAsync()
     {
         if (!_main.IsBackendConnected) return;
         var orderedFields = new List<DefaultNamingFieldDto>();
         foreach (var f in ActiveFields) orderedFields.Add(new DefaultNamingFieldDto { Key = f.Key, Enabled = true });
         foreach (var f in CandidateFields) orderedFields.Add(new DefaultNamingFieldDto { Key = f.Key, Enabled = false });
+        // 总开关已从界面移除：有启用规则时走启用规则，全部关闭时自动兜底默认命名
         var cfg = new DefaultNamingConfigDto
         {
-            Enabled = DefaultNamingEnabled,
+            Enabled = true,
             Separator = DefaultSeparator,
             MaxLength = DefaultMaxLength,
             Fields = orderedFields
         };
-        // Serialize writes with overview loads. Rapid moves replace queued snapshots,
-        // and a stale response must never replace the visible field order or preview.
-        var enabled = NamingRulesEnabled;
         var revision = Interlocked.Increment(ref _editRevision);
         Interlocked.Increment(ref _previewRevision);
         await _loadGate.WaitAsync().ConfigureAwait(false);
         try
         {
             if (revision != Volatile.Read(ref _editRevision)) return;
-            await _services.ApiClient.UpdateDefaultNamingAsync(cfg, enabled).ConfigureAwait(false);
+            await _services.ApiClient.UpdateDefaultNamingAsync(cfg, true).ConfigureAwait(false);
         }
         catch (Exception ex)
         {
@@ -488,8 +512,21 @@ public sealed partial class NamingRulesViewModel : ObservableObject
         if (string.IsNullOrWhiteSpace(rawJson)) return (false, _services.Loc.T("JSON 内容不能为空"));
         try
         {
+            var prevIds = Rules.Select(r => r.Id).ToHashSet(StringComparer.Ordinal);
             var resp = await _services.ApiClient.ImportNamingJsonAsync(rawJson).ConfigureAwait(false);
             await LoadOverviewAsync().ConfigureAwait(false);
+            var newlyEnabled = Rules.FirstOrDefault(r => !prevIds.Contains(r.Id) && r.IsEnabled)?.Id;
+            if (newlyEnabled is not null || Rules.Count(r => r.IsEnabled) > 1)
+            {
+                await EnsureSingleEnabledRuleAsync(newlyEnabled).ConfigureAwait(false);
+                if (!NamingRulesEnabled)
+                {
+                    _namingRulesEnabled = true;
+                    _defaultNamingEnabled = true;
+                    await SaveDefaultNamingAsync().ConfigureAwait(false);
+                }
+                await LoadOverviewAsync().ConfigureAwait(false);
+            }
             var warn = resp.Warnings.Count > 0 ? $" · {string.Join("；", resp.Warnings)}" : string.Empty;
             var msg = _services.Loc.T("成功导入 %d 条命名规则%s", resp.ImportedCount, warn);
             _main.Notify(msg, InfoBarSeverity.Success);
@@ -511,6 +548,12 @@ public sealed partial class NamingRulesViewModel : ObservableObject
             if (check.Count != 1) return (false, _services.Loc.T("编辑模式请保持为单条规则 JSON 对象"));
             await _services.ApiClient.SaveRawNamingRuleJsonAsync(ruleId, rawJson).ConfigureAwait(false);
             await LoadOverviewAsync().ConfigureAwait(false);
+            var edited = Rules.FirstOrDefault(r => r.Id == ruleId);
+            if (edited is { IsEnabled: true } && Rules.Count(r => r.IsEnabled) > 1)
+            {
+                await EnsureSingleEnabledRuleAsync(ruleId).ConfigureAwait(false);
+                await LoadOverviewAsync().ConfigureAwait(false);
+            }
             var msg = _services.Loc.T("命名规则 JSON 已保存");
             _main.Notify(msg, InfoBarSeverity.Success);
             return (true, msg);
@@ -525,16 +568,31 @@ public sealed partial class NamingRulesViewModel : ObservableObject
     {
         try
         {
-            var doc = JsonSerializer.Deserialize<Dictionary<string, object?>>(item.RawJson) ?? new();
-            doc["enabled"] = enabled;
-            doc["id"] = item.Id;
-            var patched = JsonSerializer.Serialize(doc);
+            if (enabled)
+            {
+                var disableIds = IdsToDisableForSingleActive(Rules.Select(r => (r.Id, r.IsEnabled)), item.Id);
+                foreach (var otherId in disableIds)
+                {
+                    var other = Rules.FirstOrDefault(r => r.Id == otherId);
+                    if (other is null) continue;
+                    var offJson = PatchRuleEnabledJson(other.RawJson, other.Id, false);
+                    await _services.ApiClient.SaveRawNamingRuleJsonAsync(other.Id, offJson).ConfigureAwait(false);
+                }
+                if (!NamingRulesEnabled || !DefaultNamingEnabled)
+                {
+                    _namingRulesEnabled = true;
+                    _defaultNamingEnabled = true;
+                    await SaveDefaultNamingAsync().ConfigureAwait(false);
+                }
+            }
+            var patched = PatchRuleEnabledJson(item.RawJson, item.Id, enabled);
             await _services.ApiClient.SaveRawNamingRuleJsonAsync(item.Id, patched).ConfigureAwait(false);
             await LoadOverviewAsync().ConfigureAwait(false);
         }
         catch (Exception ex)
         {
             _main.Notify(ex.Message, InfoBarSeverity.Error);
+            await LoadOverviewAsync().ConfigureAwait(false);
         }
     }
 

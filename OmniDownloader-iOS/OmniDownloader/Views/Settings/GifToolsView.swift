@@ -26,10 +26,7 @@ struct GifToolsView: View {
 
     var body: some View {
         List {
-            // 导入与说明
-            Section(
-                footer: Text(L("可同时选择多个本地视频文件，转换将在应用私有目录执行并导出到默认/图片目录。"))
-            ) {
+            Section {
                 Button {
                     importing = true
                 } label: {
@@ -37,14 +34,9 @@ struct GifToolsView: View {
                         Image(systemName: "plus.rectangle.on.folder.fill")
                             .font(.title3)
                             .foregroundColor(OmniPalette.primary)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(L("选择多个本地视频"))
-                                .font(.body.weight(.semibold))
-                                .foregroundColor(OmniPalette.onSurface)
-                            Text(L("支持 MP4 / MOV / MKV / WebM"))
-                                .font(.caption)
-                                .foregroundColor(OmniPalette.secondary)
-                        }
+                        Text(L("选择多个本地视频"))
+                            .font(.body.weight(.semibold))
+                            .foregroundColor(OmniPalette.onSurface)
                         Spacer()
                         Image(systemName: "chevron.right")
                             .font(.caption.weight(.semibold))
@@ -63,7 +55,7 @@ struct GifToolsView: View {
 
             // 转换参数
             Section(header: Text(L("转换参数"))) {
-                Picker(L("帧率 (FPS)"), selection: $settings.gifFps) {
+                Picker(L("帧率"), selection: $settings.gifFps) {
                     ForEach(AppSettings.gifFpsOptions, id: \.self) { fps in
                         Text("\(fps) FPS").tag(fps)
                     }

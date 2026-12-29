@@ -28,7 +28,7 @@
                 <Border Style="{StaticResource OmniCoreCardBorderStyle}">
                     <StackPanel Spacing="12">
                         <SelectorBar locui:Motion.AnimatedSelectorBar="True" x:Name="InputModeBar" SelectionChanged="InputModeBar_SelectionChanged">
-                            <SelectorBarItem x:Name="SmartModeItem" locui:Localized.Text="智能识别" Tag="smart" IsSelected="True" />
+                            <SelectorBarItem x:Name="SmartModeItem" locui:Localized.Text="多条填入" Tag="smart" IsSelected="True" />
                             <SelectorBarItem x:Name="ManualModeItem" locui:Localized.Text="逐条输入" Tag="manual" />
                         </SelectorBar>
 
@@ -82,7 +82,14 @@
                                 <ColumnDefinition Width="*" />
                                 <ColumnDefinition Width="Auto" />
                             </Grid.ColumnDefinitions>
-                            <TextBlock Grid.Column="0" Text="{x:Bind Vm.DraftHeader, Mode=OneWay}" Style="{StaticResource GroupHeaderTextStyle}" TextTrimming="CharacterEllipsis" />
+                            <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                                <TextBlock Text="{x:Bind Vm.DraftHeader, Mode=OneWay}" Style="{StaticResource GroupHeaderTextStyle}" TextTrimming="CharacterEllipsis" />
+                                <InfoBadge
+                                    x:Name="DraftCountBadge"
+                                    locui:Motion.BadgeMotion="True"
+                                    Value="{x:Bind Vm.DraftLinks.Count, Mode=OneWay}"
+                                    VerticalAlignment="Center" />
+                            </StackPanel>
                             <Button Grid.Column="1" Style="{StaticResource OmniDangerSubtleButtonStyle}" locui:Localized.Content="清空输入" HorizontalAlignment="Right" Command="{x:Bind Vm.ClearDraftCommand}" />
                         </Grid>
 

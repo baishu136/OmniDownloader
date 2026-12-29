@@ -166,7 +166,15 @@ internal object PixivNetwork {
             inspect(response,active)
         })
     internal fun inspect(response: Response, guard: PixivRequestGuard): Response {
-        val challenge=response.header("Content-Type").orEmpty().contains("text/html",true)
+        val isHtml = response.header("Content-Type").orEmpty().contains("text/html", true)
+        val challenge = if (!isHtml) false else if (response.code in setOf(404, 410)) {
+            // 失效图片（如 pximg 404）返回普通 HTML 错误页，不应锁死全局 Pixiv 会话
+            val sample = runCatching { response.peekBody(16 * 1024).string().lowercase() }.getOrDefault("")
+            listOf("cf-chl-", "challenge-platform", "verify you are human", "captcha", "complete a security check")
+                .any { it in sample }
+        } else {
+            true
+        }
         val loginRedirect=response.code in 300..399 && response.header("Location").orEmpty().lowercase().let {
             it.contains("/login") || it.contains("/captcha") || it.contains("/challenge")
         }

@@ -64,10 +64,7 @@ internal fun CustomCookieSection() {
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(strings.customCookieTitle, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                Text(strings.customCookieSubtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
+            Text(strings.customCookieTitle, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
             Spacer(Modifier.width(8.dp))
             Button(
                 shape = MaterialTheme.shapes.medium,
@@ -104,10 +101,8 @@ internal fun CustomCookieSection() {
                 Text(if (verifyingAll) strings.customCookieVerifying else strings.customCookieVerifyAll, style = MaterialTheme.typography.labelLarge)
             }
         }
-        Spacer(Modifier.height(8.dp))
-        if (profiles.isEmpty()) {
-            Text(strings.customCookieEmpty, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        } else {
+        if (profiles.isNotEmpty()) {
+            Spacer(Modifier.height(8.dp))
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 profiles.forEach { profile ->
                     val busy = profile.id in busyIds

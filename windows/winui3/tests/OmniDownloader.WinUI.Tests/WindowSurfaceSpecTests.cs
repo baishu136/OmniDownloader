@@ -138,6 +138,20 @@ public sealed class WindowSurfaceSpecTests
                         MaterialPaletteSpec.ContrastRatio(adapted.ButtonForeground, comboBg) >= 4.5,
                         $"{kind} dark={dark}: ComboBox contrast failed over {comboBg}");
                 }
+
+                // 透明材质下按钮与 ComboBox 共享一致的半透明磨砂层级；纯色保持不透明
+                if (kind == EffectiveBackdropKind.Solid)
+                {
+                    Assert.Equal((byte)255, adapted.ButtonRest.A);
+                }
+                else
+                {
+                    Assert.Equal(adapted.ComboBoxRest, adapted.ButtonRest);
+                    Assert.Equal(adapted.ComboBoxHover, adapted.ButtonHover);
+                    Assert.Equal(adapted.ComboBoxPressed, adapted.ButtonPressed);
+                    Assert.Equal(adapted.ComboBoxDisabled, adapted.ButtonDisabled);
+                    Assert.True(adapted.ButtonRest.A < 255, $"{kind} dark={dark}: Button should be translucent ({adapted.ButtonRest.A})");
+                }
             }
         }
     }

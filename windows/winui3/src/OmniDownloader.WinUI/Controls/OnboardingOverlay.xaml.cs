@@ -233,9 +233,38 @@ public sealed partial class OnboardingOverlay : UserControl, IDisposable
             SystemAccentDot.Background = dotBrush;
         }
         dotBrush.Color = NativeShellHelper.GetSystemAccentColor();
-        SystemAccentCheck.Visibility = string.Equals(norm, ThemeAccentHelper.SystemKey, StringComparison.OrdinalIgnoreCase)
-            ? Visibility.Visible
-            : Visibility.Collapsed;
+        var isSystem = string.Equals(norm, ThemeAccentHelper.SystemKey, StringComparison.OrdinalIgnoreCase);
+        var wasVisible = SystemAccentCheck.Visibility == Visibility.Visible;
+        SystemAccentCheck.Visibility = isSystem ? Visibility.Visible : Visibility.Collapsed;
+        if (isSystem && !wasVisible && IsLoaded && Motion.Enabled && Motion.QualityLevel != MotionQualityLevel.Off)
+        {
+            try
+            {
+                var cv = ElementCompositionPreview.GetElementVisual(SystemAccentCheck);
+                var cw = SystemAccentCheck.ActualWidth > 0 ? (float)SystemAccentCheck.ActualWidth : 16f;
+                var ch = SystemAccentCheck.ActualHeight > 0 ? (float)SystemAccentCheck.ActualHeight : 16f;
+                cv.CenterPoint = new Vector3(cw * 0.5f, ch * 0.5f, 0f);
+                cv.StopAnimation("Scale");
+                cv.Scale = new Vector3(0.6f, 0.6f, 1f);
+                using var spring = cv.Compositor.CreateSpringVector3Animation();
+                spring.DampingRatio = 0.72f;
+                spring.Period = TimeSpan.FromMilliseconds(Math.Max(28, Motion.ScaledDuration(46)));
+                spring.FinalValue = Vector3.One;
+                spring.StopBehavior = AnimationStopBehavior.SetToFinalValue;
+                cv.StartAnimation("Scale", spring);
+            }
+            catch { }
+        }
+        else if (!isSystem)
+        {
+            try
+            {
+                var cv = ElementCompositionPreview.GetElementVisual(SystemAccentCheck);
+                cv.StopAnimation("Scale");
+                cv.Scale = Vector3.One;
+            }
+            catch { }
+        }
     }
 
     private void LanguageCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
@@ -299,10 +328,11 @@ public sealed partial class OnboardingOverlay : UserControl, IDisposable
         var showCustom = !FollowDefaultToggle.IsOn;
         if (IsLoaded && Motion.Enabled && Motion.QualityLevel != MotionQualityLevel.Off)
         {
-            Motion.SetVisible(CategoryDirsPanel, showCustom, MotionProfile.Panel, 4);
+            Motion.AnimateExpandedContainer(CategoryDirsPanel, showCustom);
         }
         else
         {
+            Motion.SettleExpandedContainer(CategoryDirsPanel, showCustom);
             CategoryDirsPanel.Visibility = showCustom ? Visibility.Visible : Visibility.Collapsed;
         }
     }
@@ -425,7 +455,7 @@ public sealed partial class OnboardingOverlay : UserControl, IDisposable
             visual.StopAnimation("Opacity");
             visual.Opacity = 0f;
             var compositor = visual.Compositor;
-            var durationMs = Motion.QualityLevel == MotionQualityLevel.Light ? 150 : 260;
+            var durationMs = Motion.ScaledDuration(260);
             var batch = compositor.CreateScopedBatch(CompositionBatchTypes.Animation);
             _entranceBatch = batch;
             _entranceCompleted = (_, _) =>
@@ -458,7 +488,10 @@ public sealed partial class OnboardingOverlay : UserControl, IDisposable
 
     private void AnimateForm(bool entering, int durationMs)
     {
-        if (Motion.QualityLevel != MotionQualityLevel.Full) return;
+        if (Motion.QualityLevel == MotionQualityLevel.Off || !Motion.Enabled) return;
+        var scaledMs = Math.Max(1, durationMs);
+        var isLight = Motion.QualityLevel == MotionQualityLevel.Light;
+        var travelY = entering ? (isLight ? 6f : 16f) : (isLight ? 5f : 10f);
         ElementCompositionPreview.SetIsTranslationEnabled(GuideLayout, true);
         var form = ElementCompositionPreview.GetElementVisual(GuideLayout);
         var compositor = form.Compositor;
@@ -466,12 +499,56 @@ public sealed partial class OnboardingOverlay : UserControl, IDisposable
             ? compositor.CreateCubicBezierEasingFunction(new Vector2(0.16f, 1f), new Vector2(0.3f, 1f))
             : compositor.CreateCubicBezierEasingFunction(new Vector2(0.4f, 0f), new Vector2(1f, 1f));
         using var slide = compositor.CreateVector3KeyFrameAnimation();
-        if (entering) slide.InsertKeyFrame(0, new Vector3(0, 16, 0));
+        if (entering) slide.InsertKeyFrame(0, new Vector3(0, travelY, 0));
         else slide.InsertExpressionKeyFrame(0, "this.StartingValue");
-        slide.InsertKeyFrame(1, entering ? Vector3.Zero : new Vector3(0, 10, 0), easing);
-        slide.Duration = TimeSpan.FromMilliseconds(durationMs);
+        slide.InsertKeyFrame(1, entering ? Vector3.Zero : new Vector3(0, travelY, 0), easing);
+        slide.Duration = TimeSpan.FromMilliseconds(scaledMs);
         slide.StopBehavior = AnimationStopBehavior.SetToFinalValue;
         form.StartAnimation("Translation", slide);
+
+        if (!entering || isLight) return;
+
+        // Full 档对标题/表单分组/底部操作区施加 35ms 交错，总时长封顶 260ms。
+        var idx = 0;
+        foreach (var child in ContentColumn.Children)
+        {
+            if (child.Visibility != Visibility.Visible) continue;
+            AnimateStaggerBlock(child, idx++, compositor, easing);
+        }
+        if (FooterColumn is { Visibility: Visibility.Visible })
+        {
+            AnimateStaggerBlock(FooterColumn, idx, compositor, easing);
+        }
+    }
+
+    private static void AnimateStaggerBlock(UIElement element, int index, Compositor compositor, CompositionEasingFunction easing)
+    {
+        var delayMs = Math.Min(index * MotionProfile.OnboardingStaggerStepMs, 105);
+        var durMs = Math.Clamp(MotionProfile.OnboardingStaggerCapMs - delayMs, 120, 200);
+        ElementCompositionPreview.SetIsTranslationEnabled(element, true);
+        var v = ElementCompositionPreview.GetElementVisual(element);
+        v.StopAnimation("Opacity");
+        v.StopAnimation("Translation");
+        v.Opacity = 0f;
+        v.Properties.InsertVector3("Translation", new Vector3(0f, 10f, 0f));
+
+        using var op = compositor.CreateScalarKeyFrameAnimation();
+        op.InsertExpressionKeyFrame(0f, "this.StartingValue");
+        op.InsertKeyFrame(1f, 1f, easing);
+        op.DelayTime = TimeSpan.FromMilliseconds(delayMs);
+        op.DelayBehavior = AnimationDelayBehavior.SetInitialValueBeforeDelay;
+        op.Duration = TimeSpan.FromMilliseconds(durMs);
+        op.StopBehavior = AnimationStopBehavior.SetToFinalValue;
+        v.StartAnimation("Opacity", op);
+
+        using var tr = compositor.CreateVector3KeyFrameAnimation();
+        tr.InsertExpressionKeyFrame(0f, "this.StartingValue");
+        tr.InsertKeyFrame(1f, Vector3.Zero, easing);
+        tr.DelayTime = TimeSpan.FromMilliseconds(delayMs);
+        tr.DelayBehavior = AnimationDelayBehavior.SetInitialValueBeforeDelay;
+        tr.Duration = TimeSpan.FromMilliseconds(durMs);
+        tr.StopBehavior = AnimationStopBehavior.SetToFinalValue;
+        v.StartAnimation("Translation", tr);
     }
 
     private void SkipBtn_Click(object sender, RoutedEventArgs e) => Dismiss(skipped: true);

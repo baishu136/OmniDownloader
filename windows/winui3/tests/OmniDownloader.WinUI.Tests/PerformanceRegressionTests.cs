@@ -240,4 +240,30 @@ public sealed class PerformanceRegressionTests
         buffer.Invalidate();
         Assert.Empty(buffer.Drain().Tasks);
     }
+
+    [Fact]
+    public void HighRefreshWindowResizeNeverDropsFinalHeight()
+    {
+        const int from = 120;
+        const int to = 160;
+        var last = from;
+        var applied = 0;
+        var sinceLastMs = 0.0;
+        for (var frame = 1; frame <= 60; frame++)
+        {
+            const double frameMs = 4.16; // 240Hz
+            sinceLastMs += frameMs;
+            var progress = Math.Min(1.0, (frame * frameMs) / MotionProfile.WindowResizeDuration);
+            var eased = MotionProfile.EvaluateCubicBezier(MotionProfile.EnterCurve, progress);
+            var next = progress >= 1.0 ? to : (int)Math.Round(from + (to - from) * eased);
+            if (MotionProfile.ShouldApplyWindowResizeStep(next, last, to, sinceLastMs))
+            {
+                last = next;
+                sinceLastMs = 0.0;
+                applied++;
+            }
+        }
+        Assert.Equal(to, last);
+        Assert.InRange(applied, 1, 20);
+    }
 }

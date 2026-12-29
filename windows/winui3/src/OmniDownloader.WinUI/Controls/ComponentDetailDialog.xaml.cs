@@ -29,13 +29,18 @@ public sealed partial class ComponentDetailDialog : ContentDialog
     private void Dialog_Loaded(object sender, RoutedEventArgs e)
     {
         Loaded -= Dialog_Loaded;
-        if (!Motion.Enabled) return;
+        if (!Motion.Enabled || Motion.QualityLevel == MotionQualityLevel.Off) return;
         var idx = 0;
+        var badgeRow = StatusBadge.Parent as FrameworkElement;
+        if (badgeRow is { Visibility: Visibility.Visible })
+        {
+            Motion.AnimateStaggeredItemEntrance(badgeRow, idx++, shiftY: 6f, durationMs: Motion.ScaledDuration(180), stepDelayMs: 25);
+        }
         foreach (var child in DetailBlocksPanel.Children)
         {
             if (child is FrameworkElement block && block.Visibility == Visibility.Visible)
             {
-                Motion.AnimateStaggeredItemEntrance(block, idx++, shiftY: 8f, durationMs: 220, stepDelayMs: 35);
+                Motion.AnimateStaggeredItemEntrance(block, idx++, shiftY: 6f, durationMs: Motion.ScaledDuration(180), stepDelayMs: 25);
             }
         }
     }

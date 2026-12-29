@@ -27,7 +27,9 @@ public sealed partial class SettingsPage : Page
 {
     private static readonly Dictionary<string, double> CategoryScrollOffsets = new(StringComparer.OrdinalIgnoreCase);
 
-    private readonly HashSet<string> _loadedPanels = new(StringComparer.OrdinalIgnoreCase) { "general" };
+    private readonly Dictionary<string, FrameworkElement> _loadedPanels = new(StringComparer.OrdinalIgnoreCase);
+    private int _scrollRequest;
+    private string? _pendingCategory;
     private readonly List<WeakReference<FontIcon>> _swatchCheckIcons = new();
     private bool _eventsAttached;
     private bool _syncingControls;
@@ -45,6 +47,7 @@ public sealed partial class SettingsPage : Page
     public SettingsPage()
     {
         InitializeComponent();
+        _loadedPanels["general"] = PanelGeneral;
         Motion.HidePill(CategoryNavIndicator);
         AddHandler(UIElement.KeyDownEvent, new KeyEventHandler(SettingsPage_KeyDown), true);
         Loaded += SettingsPage_Loaded;
@@ -52,6 +55,7 @@ public sealed partial class SettingsPage : Page
         ActualThemeChanged += OnPageActualThemeChanged;
     }
 
+    internal ScrollViewer WorkspaceScroller => SettingsContentScroller;
     public SettingsViewModel Vm => AppServices.Current.MainVm.SettingsVm;
     public RulesViewModel RulesVm => AppServices.Current.MainVm.RulesVm;
     public NamingRulesViewModel NamingVm => AppServices.Current.MainVm.NamingVm;
@@ -73,24 +77,31 @@ public sealed partial class SettingsPage : Page
     {
         AttachEvents();
         Helpers.Localized.RegisterRoot(this);
-        Helpers.Localized.RefreshTree(this);
 
         // 先规范化当前分类并同步外观/控件状态，避免首次渲染闪烁
         var normalized = NormalizeCategoryKey(Vm.CurrentCategory);
         _activeCategory = normalized;
         EnsureCategoryPanelLoaded(normalized);
         SyncCategoryUiImmediate(normalized);
+        QueueCategoryRefresh(normalized);
         SyncCombosFromVm(refreshLocalizedSelection: true);
         SyncMiniCombosFromVm(refreshLocalizedSelection: true);
-        UpdateCategorySelection(animate: false);
         UpdateAppearanceSelectionAndContext();
 
         if (ActualWidth > 0) ApplyResponsiveWidth(ActualWidth);
+        DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
+        {
+            if (IsLoaded) InitializeShortcutsEditor();
+        });
         HandleSpecialCategoryRouteIntent(Vm.CurrentCategory);
     }
 
     private void SettingsPage_Unloaded(object sender, RoutedEventArgs e)
     {
+        CleanupCandidateDragOverlay();
+        CancelShortcutRecording();
+        _scrollRequest++;
+        _pendingCategory = null;
         SaveCurrentScrollOffset();
         DetachEvents();
         ClearSwatchWatchers();
@@ -146,6 +157,7 @@ public sealed partial class SettingsPage : Page
         DispatcherQueue?.TryEnqueue(() =>
         {
             UpdateCategorySelection(animate: false);
+            RefreshShortcutsEditor();
             SyncCombosFromVm(refreshLocalizedSelection: true);
             SyncMiniCombosFromVm(refreshLocalizedSelection: true);
             RefreshSearchResultsIfActive();
@@ -202,24 +214,11 @@ public sealed partial class SettingsPage : Page
         _ => "general"
     };
 
-    private FrameworkElement? GetPanelElement(string key) => key switch
-    {
-        "general" => PanelGeneral,
-        "appearance" => _loadedPanels.Contains("appearance") ? FindName(nameof(PanelAppearance)) as FrameworkElement : null,
-        "downloads" => _loadedPanels.Contains("downloads") ? FindName(nameof(PanelDownloads)) as FrameworkElement : null,
-        "rules" => _loadedPanels.Contains("rules") ? FindName(nameof(PanelRules)) as FrameworkElement : null,
-        "naming" => _loadedPanels.Contains("naming") ? FindName(nameof(PanelNaming)) as FrameworkElement : null,
-        "gif" => _loadedPanels.Contains("gif") ? FindName(nameof(PanelGif)) as FrameworkElement : null,
-        "network" => _loadedPanels.Contains("network") ? FindName(nameof(PanelNetwork)) as FrameworkElement : null,
-        "accounts" => _loadedPanels.Contains("accounts") ? FindName(nameof(PanelAccounts)) as FrameworkElement : null,
-        "engine" => _loadedPanels.Contains("engine") ? FindName(nameof(PanelEngine)) as FrameworkElement : null,
-        "about" => _loadedPanels.Contains("about") ? FindName(nameof(PanelAbout)) as FrameworkElement : null,
-        _ => PanelGeneral
-    };
+    private FrameworkElement? GetPanelElement(string key) => _loadedPanels.GetValueOrDefault(key);
 
     private FrameworkElement? EnsureCategoryPanelLoaded(string key)
     {
-        if (key == "general") return PanelGeneral;
+        if (GetPanelElement(key) is { } existing) return existing;
         var panelName = key switch
         {
             "appearance" => nameof(PanelAppearance),
@@ -235,9 +234,9 @@ public sealed partial class SettingsPage : Page
         };
 
         var el = FindName(panelName) as FrameworkElement;
-        if (el is not null && _loadedPanels.Add(key))
+        if (el is not null)
         {
-            Helpers.Localized.RefreshTree(el);
+            _loadedPanels[key] = el;
             if (key == "appearance")
             {
                 UpdateAppearanceGridColumns();
@@ -253,26 +252,21 @@ public sealed partial class SettingsPage : Page
             else if (key == "rules")
             {
                 SyncRulesCategorySelector();
-                _ = RulesVm.LoadOverviewIfStaleAsync();
             }
             else if (key == "naming")
             {
                 UpdateNamingGridColumns();
-                _ = NamingVm.LoadOverviewIfStaleAsync();
             }
-            else if (key == "engine")
+            else if (key is "engine" or "accounts")
             {
                 SyncCombosFromVm(refreshLocalizedSelection: true);
-                _ = Vm.EnsureEngineDiagnosticsLoadedAsync();
             }
-            else if (key == "accounts")
+            else if (key == "about")
             {
-                SyncCombosFromVm(refreshLocalizedSelection: true);
-                _ = Vm.EnsureAccountsDataLoadedAsync();
-            }
-            else if (key == "network")
-            {
-                _ = Vm.RefreshRelaySitesAsync();
+                if (FindName("UserAgreementVersionText") is TextBlock verText)
+                {
+                    verText.Text = UserAgreementService.Current.EffectiveDate;
+                }
             }
         }
         return el;
@@ -291,6 +285,24 @@ public sealed partial class SettingsPage : Page
         UpdateCategorySelection(animate: false);
     }
 
+    private void QueueCategoryRefresh(string key)
+    {
+        if (key is not ("accounts" or "rules" or "naming" or "engine" or "network")) return;
+        var generation = _catAnimGen;
+        DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
+        {
+            if (!IsLoaded || generation != _catAnimGen || key != _activeCategory) return;
+            _ = key switch
+            {
+                "accounts" => Vm.EnsureAccountsDataLoadedAsync(),
+                "rules" => RulesVm.LoadOverviewIfStaleAsync(),
+                "naming" => NamingVm.LoadOverviewIfStaleAsync(),
+                "engine" => Vm.EnsureEngineDiagnosticsLoadedAsync(),
+                _ => Vm.RefreshRelaySitesAsync()
+            };
+        });
+    }
+
     private void SwitchToCategory(string nextKey, bool animate)
     {
         SaveCurrentScrollOffset();
@@ -303,14 +315,8 @@ public sealed partial class SettingsPage : Page
 
         UpdateCategorySelection(animate);
 
-        // 触发后台数据按需同步
-        if (nextKey == "accounts") _ = Vm.EnsureAccountsDataLoadedAsync();
-        else if (nextKey == "rules") _ = RulesVm.LoadOverviewIfStaleAsync();
-        else if (nextKey == "naming") _ = NamingVm.LoadOverviewIfStaleAsync();
-        else if (nextKey == "engine") _ = Vm.EnsureEngineDiagnosticsLoadedAsync();
-        else if (nextKey == "network") _ = Vm.RefreshRelaySitesAsync();
-
         var gen = ++_catAnimGen;
+        QueueCategoryRefresh(nextKey);
         if (!animate || !Motion.Enabled || XamlRoot is null || ReferenceEquals(outgoing, incoming))
         {
             foreach (var spec in GetCategoryNavButtons())
@@ -329,7 +335,7 @@ public sealed partial class SettingsPage : Page
         foreach (var spec in GetCategoryNavButtons())
         {
             var panel = GetPanelElement(spec.Key);
-            if (panel is null || ReferenceEquals(panel, outgoing) || ReferenceEquals(panel, incoming)) continue;
+            if (panel is null || panel.Visibility == Visibility.Collapsed || ReferenceEquals(panel, outgoing) || ReferenceEquals(panel, incoming)) continue;
             panel.Visibility = Visibility.Collapsed;
             ResetVisual(panel);
         }
@@ -440,6 +446,7 @@ public sealed partial class SettingsPage : Page
 
     private void RestoreOrExecutePendingScroll(string categoryKey)
     {
+        var request = ++_scrollRequest;
         var targetName = _pendingHighlightTarget;
         var expanderName = _pendingAutoExpandName;
         _pendingHighlightTarget = null;
@@ -447,7 +454,7 @@ public sealed partial class SettingsPage : Page
 
         DispatcherQueue?.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
         {
-            if (!string.Equals(_activeCategory, categoryKey, StringComparison.Ordinal)) return;
+            if (request != _scrollRequest || _activeCategory != categoryKey) return;
 
             if (!string.IsNullOrWhiteSpace(targetName))
             {
@@ -455,11 +462,18 @@ public sealed partial class SettingsPage : Page
                 {
                     exp.IsExpanded = true;
                 }
-                UpdateLayout();
                 if (FindName(targetName) is FrameworkElement targetEl)
                 {
-                    ScrollTargetIntoView(targetEl);
-                    (targetEl as ISettingsSearchableItem)?.PulseSearchHighlight();
+                    // Let the expander finish its first layout without forcing the whole window to measure.
+                    void OnArranged(object? sender, object args)
+                    {
+                        SettingsContentScroller.LayoutUpdated -= OnArranged;
+                        if (!IsLoaded || request != _scrollRequest || categoryKey != _activeCategory) return;
+                        ScrollTargetIntoView(targetEl);
+                        (targetEl as ISettingsSearchableItem)?.PulseSearchHighlight();
+                    }
+                    SettingsContentScroller.LayoutUpdated += OnArranged;
+                    SettingsContentScroller.InvalidateArrange();
                     return;
                 }
             }
@@ -546,10 +560,16 @@ public sealed partial class SettingsPage : Page
 
     private void CategoryNavBtn_Click(object sender, RoutedEventArgs e)
     {
-        if (sender is Button { Tag: string tag })
+        if (sender is not Button { Tag: string tag }) return;
+        var queued = _pendingCategory is not null;
+        _pendingCategory = tag;
+        if (queued) return;
+        DispatcherQueue.TryEnqueue(() =>
         {
-            Vm.OpenCategory(tag);
-        }
+            var next = _pendingCategory;
+            _pendingCategory = null;
+            if (next is not null && IsLoaded) Vm.OpenCategory(next);
+        });
     }
 
     private void SettingsSearchBox_TextChanged(object sender, TextChangedEventArgs e)
@@ -565,16 +585,28 @@ public sealed partial class SettingsPage : Page
         }
     }
 
+    private void SetSearchSectionVisible(UIElement element, bool visible)
+    {
+        if (IsLoaded && Motion.Enabled && Motion.QualityLevel != MotionQualityLevel.Off)
+        {
+            Motion.SetVisible(element, visible, Motion.ScaledDuration(MotionProfile.SettingsSearchCrossfadeDuration), 6);
+        }
+        else
+        {
+            Motion.SetImmediateVisibility(element, visible);
+        }
+    }
+
     private void ApplySearchQuery(string? raw)
     {
         var q = (raw ?? string.Empty).Trim();
         var hasQuery = q.Length > 0;
-        CategoryBar.Visibility = hasQuery ? Visibility.Collapsed : Visibility.Visible;
-        SearchResultsCard.Visibility = hasQuery ? Visibility.Visible : Visibility.Collapsed;
+        SetSearchSectionVisible(CategoryBar, !hasQuery);
+        SetSearchSectionVisible(SearchResultsCard, hasQuery);
         if (!hasQuery) return;
         var results = SettingsSearchCatalog.Search(q, AppServices.Current.Loc);
         SearchResultsRepeater.ItemsSource = results;
-        SearchEmptyText.Visibility = results.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+        SetSearchSectionVisible(SearchEmptyText, results.Count == 0);
     }
 
     private void SettingsSearchBox_KeyDown(object sender, KeyRoutedEventArgs e)
@@ -600,6 +632,7 @@ public sealed partial class SettingsPage : Page
 
     private void NavigateToSearchEntry(SettingsSearchEntry entry)
     {
+        _pendingCategory = null;
         SettingsSearchBox.Text = string.Empty;
         if (entry.CategoryKey == "plugins")
         {
@@ -619,7 +652,6 @@ public sealed partial class SettingsPage : Page
         }
     }
 
-    // ==================== 窗口尺寸自适应 ====================
     private void Page_SizeChanged(object sender, SizeChangedEventArgs e)
     {
         if (Math.Abs(e.NewSize.Width - _lastPageWidth) < 1) return;
@@ -645,11 +677,11 @@ public sealed partial class SettingsPage : Page
         SettingsHeader.Padding = new Thickness(horizontal, 18, horizontal, 12);
         ContentStage.Padding = new Thickness(horizontal, 4, horizontal, 28);
 
-        if (_loadedPanels.Contains("appearance"))
+        if (_loadedPanels.ContainsKey("appearance"))
         {
             UpdateAppearanceGridColumns();
         }
-        if (_loadedPanels.Contains("naming"))
+        if (_loadedPanels.ContainsKey("naming"))
         {
             UpdateNamingGridColumns();
         }
@@ -768,7 +800,7 @@ public sealed partial class SettingsPage : Page
 
     private void UpdateAppearanceSelectionAndContext()
     {
-        if (!_loadedPanels.Contains("appearance")) return;
+        if (!_loadedPanels.ContainsKey("appearance")) return;
 
         // 使用应用当前主题的可变画刷，换色时就地更新，无需重排整组预览卡片。
         var accentBrush = WindowMaterialPalette.ResolveThemeBrush(this, "OmniNavigationIndicatorBrush")
@@ -839,11 +871,11 @@ public sealed partial class SettingsPage : Page
             if (AutoStartToggle is not null && AutoStartToggle.IsOn != Vm.AutoStartWithWindows)
                 AutoStartToggle.IsOn = Vm.AutoStartWithWindows;
 
-            if (_loadedPanels.Contains("appearance") && FindName(nameof(ThemeModeCombo)) is ComboBox themeCombo)
+            if (_loadedPanels.ContainsKey("appearance") && FindName(nameof(ThemeModeCombo)) is ComboBox themeCombo)
                 SelectComboByTag(themeCombo, NormalizeThemeTag(Vm.SelectedTheme));
-            if (_loadedPanels.Contains("engine") && FindName(nameof(GpuVendorCombo)) is ComboBox gpuCombo)
+            if (_loadedPanels.ContainsKey("engine") && FindName(nameof(GpuVendorCombo)) is ComboBox gpuCombo)
                 SelectComboByTag(gpuCombo, Vm.GpuPreferredVendor);
-            if (_loadedPanels.Contains("accounts") && FindName(nameof(SessionPlatformCombo)) is ComboBox sessCombo)
+            if (_loadedPanels.ContainsKey("accounts") && FindName(nameof(SessionPlatformCombo)) is ComboBox sessCombo)
                 sessCombo.SelectedValue = Vm.SelectedSessionPlatform;
 
             if (refreshLocalizedSelection)
@@ -851,9 +883,9 @@ public sealed partial class SettingsPage : Page
                 Localized.RefreshComboSelection(LanguageCombo);
                 Localized.RefreshComboSelection(PerformanceCombo);
                 Localized.RefreshComboSelection(CloseBehaviorCombo);
-                if (_loadedPanels.Contains("appearance") && FindName(nameof(ThemeModeCombo)) is ComboBox themeCb)
+                if (_loadedPanels.ContainsKey("appearance") && FindName(nameof(ThemeModeCombo)) is ComboBox themeCb)
                     Localized.RefreshComboSelection(themeCb);
-                if (_loadedPanels.Contains("engine") && FindName(nameof(GpuVendorCombo)) is ComboBox gpuCb)
+                if (_loadedPanels.ContainsKey("engine") && FindName(nameof(GpuVendorCombo)) is ComboBox gpuCb)
                     Localized.RefreshComboSelection(gpuCb);
             }
         }
@@ -865,7 +897,7 @@ public sealed partial class SettingsPage : Page
 
     private void SyncMiniCombosFromVm(bool refreshLocalizedSelection)
     {
-        if (!_loadedPanels.Contains("downloads")) return;
+        if (!_loadedPanels.ContainsKey("downloads")) return;
         _syncingMiniControls = true;
         try
         {
@@ -1482,6 +1514,11 @@ public sealed partial class SettingsPage : Page
     private void AboutOpenAfdian_Click(object sender, RoutedEventArgs e) =>
         _ = LaunchExternalUrlAsync("https://afdian.com/a/BaiShu123987");
 
+    private void AboutUserAgreement_Click(object sender, RoutedEventArgs e) =>
+        _ = AppServices.Current.Dialogs.ShowUserAgreementViewerAsync(
+            UserAgreementService.Current,
+            k => AppServices.Current.Loc.T(k));
+
     private static async Task LaunchExternalUrlAsync(string url)
     {
         if (PublicLinkPolicy.ToLaunchUri(url) is Uri uri)
@@ -1660,7 +1697,15 @@ public sealed partial class SettingsPage : Page
     {
         if (sender is not ToggleSwitch { Tag: RuleListItemVm item } ts) return;
         if (ts.IsOn == item.Rule.Enabled) return;
-        await RulesVm.ToggleRuleEnabledAsync(item.Rule, ts.IsOn);
+        ts.IsEnabled = false;
+        try
+        {
+            await RulesVm.ToggleRuleEnabledAsync(item.Rule, ts.IsOn);
+        }
+        finally
+        {
+            ts.IsEnabled = true;
+        }
     }
 
     private async void RulesDeleteBtn_Click(object sender, RoutedEventArgs e)
@@ -1740,7 +1785,15 @@ public sealed partial class SettingsPage : Page
     {
         if (sender is not ToggleSwitch { Tag: NamingRuleItemVm item } ts) return;
         if (ts.IsOn == item.IsEnabled) return;
-        await NamingVm.ToggleRuleEnabledAsync(item, ts.IsOn);
+        ts.IsEnabled = false;
+        try
+        {
+            await NamingVm.ToggleRuleEnabledAsync(item, ts.IsOn);
+        }
+        finally
+        {
+            ts.IsEnabled = true;
+        }
     }
 
     private async void NamingDeleteBtn_Click(object sender, RoutedEventArgs e)

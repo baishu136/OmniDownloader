@@ -29,8 +29,7 @@ struct SettingsView: View {
                         settingsRow(
                             icon: "paintpalette.fill",
                             tint: OmniPalette.primary,
-                            title: L("外观与语言"),
-                            subtitle: settings.accentColor == "system" ? L("主题模式、强调色与界面语言") : settings.accentColor
+                            title: L("外观与语言")
                         )
                     }
                     .accessibilityIdentifier("omni.settings.appearance")
@@ -44,8 +43,7 @@ struct SettingsView: View {
                         settingsRow(
                             icon: "folder.fill",
                             tint: .blue,
-                            title: L("下载与存储"),
-                            subtitle: "\(settings.defaultVideoContainer.label) · \(settings.duplicatePolicy.label)"
+                            title: L("下载与存储")
                         )
                     }
                     .accessibilityIdentifier("omni.settings.downloads")
@@ -56,10 +54,7 @@ struct SettingsView: View {
                         settingsRow(
                             icon: "slider.horizontal.3",
                             tint: .purple,
-                            title: L("下载规则"),
-                            subtitle: rulesStore.rulesEnabled
-                                ? OmniLocalization.fmt("已启用 · %d 条规则", rulesStore.rules.count)
-                                : L("导入或粘贴 JSON 自动匹配参数")
+                            title: L("下载规则")
                         )
                     }
                     .accessibilityIdentifier("omni.settings.rules")
@@ -70,8 +65,7 @@ struct SettingsView: View {
                         settingsRow(
                             icon: "puzzlepiece.extension.fill",
                             tint: .indigo,
-                            title: L("核心服务与插件"),
-                            subtitle: L("管理跨端 JSON/JS 插件与可编辑核心规范")
+                            title: L("核心服务与插件")
                         )
                     }
                     .accessibilityIdentifier("omni.settings.plugins")
@@ -82,10 +76,7 @@ struct SettingsView: View {
                         settingsRow(
                             icon: "photo.stack.fill",
                             tint: .orange,
-                            title: L("GIF 工具"),
-                            subtitle: activeGifCount > 0
-                                ? OmniLocalization.fmt("%d 个转换任务进行中", activeGifCount)
-                                : L("多文件本地视频批量转 GIF")
+                            title: L("GIF 工具")
                         )
                     }
                     .accessibilityIdentifier("omni.settings.gif")
@@ -99,8 +90,7 @@ struct SettingsView: View {
                         settingsRow(
                             icon: "network",
                             tint: .teal,
-                            title: L("网络代理"),
-                            subtitle: L("HTTP 与 SOCKS 代理连接")
+                            title: L("网络代理")
                         )
                     }
                     .accessibilityIdentifier("omni.settings.proxy")
@@ -111,8 +101,7 @@ struct SettingsView: View {
                         settingsRow(
                             icon: "server.rack",
                             tint: .indigo,
-                            title: L("中转站"),
-                            subtitle: L("添加、管理和删除解析站点")
+                            title: L("中转站")
                         )
                     }
                     .accessibilityIdentifier("omni.settings.relay")
@@ -123,8 +112,7 @@ struct SettingsView: View {
                         settingsRow(
                             icon: "person.crop.circle.fill",
                             tint: .pink,
-                            title: L("账号"),
-                            subtitle: L("Cookie 与登录管理")
+                            title: L("账号")
                         )
                     }
                     .accessibilityIdentifier("omni.settings.accounts")
@@ -138,8 +126,7 @@ struct SettingsView: View {
                         settingsRow(
                             icon: "cpu.fill",
                             tint: .green,
-                            title: L("下载引擎"),
-                            subtitle: updates.releaseURL != nil ? "\(L("发现新版本")) \(updates.version)" : L("运行状态与组件更新")
+                            title: L("下载引擎")
                         )
                     }
                     .accessibilityIdentifier("omni.settings.engine")
@@ -150,8 +137,7 @@ struct SettingsView: View {
                         settingsRow(
                             icon: "info.circle.fill",
                             tint: .gray,
-                            title: L("关于"),
-                            subtitle: "v\(AppSettings.appVersionString)"
+                            title: L("关于")
                         )
                     }
                     .accessibilityIdentifier("omni.settings.about")
@@ -165,22 +151,16 @@ struct SettingsView: View {
         }
     }
 
-    private func settingsRow(icon: String, tint: Color, title: String, subtitle: String) -> some View {
+    private func settingsRow(icon: String, tint: Color, title: String) -> some View {
         HStack(spacing: 12) {
             Image(systemName: icon)
                 .font(.system(size: 14, weight: .semibold))
                 .foregroundColor(.white)
                 .frame(width: 28, height: 28)
                 .background(tint, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title)
-                    .font(.body)
-                    .foregroundColor(OmniPalette.onSurface)
-                Text(subtitle)
-                    .font(.caption)
-                    .foregroundColor(OmniPalette.secondary)
-                    .lineLimit(1)
-            }
+            Text(title)
+                .font(.body)
+                .foregroundColor(OmniPalette.onSurface)
         }
         .padding(.vertical, 2)
     }
@@ -229,10 +209,7 @@ private struct DownloadsSettingsView: View {
             }
 
             // 分类独立保存目录
-            Section(
-                header: Text(L("保存目录")),
-                footer: Text(L("文件先保存到指定目录；相册权限不足时仍保留原文件。"))
-            ) {
+            Section(header: Text(L("保存目录"))) {
                 directoryRow(
                     title: L("默认目录"),
                     name: settings.defaultFolderName.isEmpty ? L("文件 → OmniDownloader → Downloads") : settings.defaultFolderName,
@@ -324,7 +301,7 @@ private struct DownloadsSettingsView: View {
                 Text(name)
                     .font(.caption)
                     .foregroundColor(OmniPalette.secondary)
-                    .lineLimit(1)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             Spacer()
             if canReset {
@@ -378,14 +355,14 @@ private struct ProxySettingsView: View {
     var body: some View {
         List {
             Section(
-                header: Text(L("代理地址")),
-                footer: Text(L("HTTP、HTTPS 与 SOCKS5；应用内代理需要 iOS 17 及以上。留空使用系统网络设置。"))
+                header: Text(L("代理服务器地址")),
+                footer: Text(L("留空时直连或跟随系统代理"))
             ) {
-                TextField("http://127.0.0.1:7890", text: $proxy)
+                TextField(L("http://127.0.0.1:7890 或 socks5://127.0.0.1:7891"), text: $proxy)
                     .textInputAutocapitalization(.never)
                     .disableAutocorrection(true)
                     .keyboardType(.URL)
-                Button(L("保存并应用")) {
+                Button(L("设置代理")) {
                     let old = UserDefaults.standard.string(forKey: "omni.proxy") ?? ""
                     UserDefaults.standard.set(proxy.trimmingCharacters(in: .whitespacesAndNewlines), forKey: "omni.proxy")
                     do {
@@ -399,6 +376,14 @@ private struct ProxySettingsView: View {
                     }
                 }
                 .font(.body.weight(.semibold))
+                if !proxy.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    Button(L("清空代理"), role: .destructive) {
+                        proxy = ""
+                        UserDefaults.standard.set("", forKey: "omni.proxy")
+                        OmniHaptics.lightTap()
+                        message = L("已清空代理设置")
+                    }
+                }
             }
             if !message.isEmpty {
                 Section {
@@ -425,12 +410,8 @@ private struct RelaySettingsView: View {
 
     var body: some View {
         List {
-            Section {
-                if preferences.relaySites.isEmpty {
-                    Text(L("暂未配置中转站"))
-                        .font(.subheadline)
-                        .foregroundColor(OmniPalette.secondary)
-                } else {
+            if !preferences.relaySites.isEmpty {
+                Section {
                     ForEach(preferences.relaySites) { site in
                         VStack(alignment: .leading, spacing: 2) {
                             Text(site.name).font(.body.weight(.medium))
@@ -450,8 +431,16 @@ private struct RelaySettingsView: View {
                 Button {
                     addingRelay = true
                 } label: {
-                    Label(L("添加中转网站"), systemImage: "plus.circle.fill")
+                    HStack {
+                        Spacer()
+                        Image(systemName: "plus")
+                            .font(.title3.weight(.medium))
+                            .foregroundColor(OmniPalette.primary)
+                        Spacer()
+                    }
+                    .padding(.vertical, 6)
                 }
+                .accessibilityLabel(L("添加中转网站"))
             }
         }
         .listStyle(.insetGrouped)
@@ -481,10 +470,7 @@ private struct AccountsSettingsView: View {
 
     var body: some View {
         List {
-            Section(
-                header: Text(L("内置平台会话")),
-                footer: Text(L("禁用后新请求不使用会话，已保存会话继续保留。登录状态保存在本机钥匙串。"))
-            ) {
+            Section(header: Text(L("内置平台会话"))) {
                 Picker(L("平台"), selection: $selectedSite) {
                     ForEach(OmniPlatform.cookiePlatforms, id: \.self) { site in
                         Text(L(site)).tag(site)
@@ -642,6 +628,7 @@ private struct EngineSettingsView: View {
 @MainActor
 private struct AboutSettingsView: View {
     @AppStorage("omni.language") private var language = "system"
+    @State private var showUserAgreement = false
     private func L(_ text: String) -> String { OmniLocalization.text(text, language: language) }
 
     var body: some View {
@@ -658,19 +645,24 @@ private struct AboutSettingsView: View {
                         .padding(.vertical, 4)
                         .background(OmniPalette.primaryContainer, in: Capsule())
                 }
-                Text("SwiftUI · WebKit · URLSession · FFmpegKit")
-                    .font(.caption)
-                    .foregroundColor(OmniPalette.secondary)
-            }
-
-            Section(header: Text(L("支持平台"))) {
-                OmniPlatformChips(collapsible: false)
-                    .padding(.vertical, 4)
             }
 
             Section(header: Text(L("开源与许可"))) {
                 Link("GitHub", destination: URL(string: "https://github.com/baishu136/OmniDownloader")!)
                 Link(L("第三方组件与许可证"), destination: URL(string: "https://github.com/jaywcjlove/ffmpeg-kit/tree/0bd85df8f9693061f6f979414662baaf876a3e20")!)
+            }
+
+            Section {
+                HStack {
+                    Spacer()
+                    Button(L("查看用户协议")) {
+                        showUserAgreement = true
+                    }
+                    .font(.footnote)
+                    .foregroundColor(OmniPalette.primary)
+                    Spacer()
+                }
+                .listRowBackground(Color.clear)
             }
         }
         .listStyle(.insetGrouped)
@@ -679,6 +671,13 @@ private struct AboutSettingsView: View {
         .navigationTitle(L("关于"))
         .navigationBarTitleDisplayMode(.inline)
         .omniHideTabBarOnPush()
+        .sheet(isPresented: $showUserAgreement) {
+            UserAgreementView(
+                document: UserAgreementService.current,
+                requireConsent: false,
+                isUpdate: false
+            )
+        }
     }
 }
 

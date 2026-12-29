@@ -86,7 +86,7 @@ def build():
         for name, data in sorted(files.items()):
             info = zipfile.ZipInfo(name, (2026, 11, 2, 0, 0, 0))
             info.compress_type = zipfile.ZIP_DEFLATED
-            archive.writestr(info, data)
+            archive.writestr(info, data, compresslevel=9)
     output.with_suffix('.sha256').write_text(hashlib.sha256(output.read_bytes()).hexdigest() + '\n', encoding='ascii')
     print(f'{len(files)} files, {output.stat().st_size} bytes')
 

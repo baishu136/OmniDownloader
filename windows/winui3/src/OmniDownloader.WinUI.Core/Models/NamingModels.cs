@@ -126,3 +126,12 @@ public sealed class NamingPreviewResponse
     [JsonPropertyName("ruleName")]
     public string RuleName { get; set; } = string.Empty;
 }
+
+public static class NamingRuleSelection
+{
+    /// <summary>返回开启 activeId 时需要同步关闭的其他已启用命名规则 ID。</summary>
+    public static List<string> IdsToDisableForSingleActive(IEnumerable<(string Id, bool Enabled)> rules, string activeId) =>
+        rules.Where(r => r.Enabled && !string.Equals(r.Id, activeId, StringComparison.Ordinal))
+             .Select(r => r.Id)
+             .ToList();
+}

@@ -223,8 +223,8 @@ struct HomeView: View {
                                 .transition(.opacity.combined(with: .scale(scale: 0.98)))
                         }
 
-                        // 规则状态提示（仅开启且有规则时呈现简洁一行）
-                        if rulesStore.rulesEnabled && !rulesStore.rules.isEmpty {
+                        // 规则状态提示（仅存在已启用规则时呈现简洁一行）
+                        if let activeRule = rulesStore.rules.first(where: \.enabled) {
                             HStack(spacing: 6) {
                                 Image(systemName: "slider.horizontal.3")
                                     .font(.caption)
@@ -233,16 +233,10 @@ struct HomeView: View {
                                     .font(.caption.weight(.medium))
                                     .foregroundColor(OmniPalette.secondary)
                                 Spacer()
-                                if rulesStore.activeRuleId == DownloadRuleEngine.activeAuto {
-                                    Text(L("自动匹配"))
-                                        .font(.caption2)
-                                        .foregroundColor(OmniPalette.secondary)
-                                } else if let target = rulesStore.rules.first(where: { $0.id == rulesStore.activeRuleId }) {
-                                    Text(target.name)
-                                        .font(.caption2.weight(.medium))
-                                        .foregroundColor(OmniPalette.primary)
-                                        .lineLimit(1)
-                                }
+                                Text(activeRule.name)
+                                    .font(.caption2.weight(.medium))
+                                    .foregroundColor(OmniPalette.primary)
+                                    .lineLimit(1)
                             }
                             .padding(.horizontal, 4)
                         }
@@ -642,29 +636,63 @@ struct HomeView: View {
             }
 
             if let plan = plan, plan.autoDownload, (plan.downloadType == .audioOnly || plan.downloadType == .gif || plan.selectedFormat != nil) {
+                let policy = AppSettings.shared.quickDownloadMultiPolicy
+                let multiList = value.multiMediaList
+                if multiList.count > 1 && policy == .ask {
+                    // 每次询问（默认）：识别到多集视频时弹出解析结果
+                    if browser.visible {
+                        pendingFormats = true
+                        browser.visible = false
+                    } else {
+                        showFormats = true
+                    }
+                    return
+                }
                 if browser.visible { browser.visible = false }
-                let chosen = plan.selectedFormat
-                let task = DownloadTask(
-                    url: value.url,
-                    title: value.title,
-                    author: value.author,
-                    thumbnailUrl: value.thumbnailUrl,
-                    downloadType: plan.downloadType,
-                    selectedResolution: chosen?.resolutionLabel ?? (plan.downloadType == .gif ? "GIF" : "best"),
-                    audioFormat: plan.audioFormat,
-                    selectedVideoFormatId: chosen?.formatId,
-                    mediaId: value.mediaId,
-                    expectedDurationMs: chosen?.sourceDurationMs ?? value.expectedDurationMs,
-                    selectedWidth: chosen?.width,
-                    selectedHeight: chosen?.height,
-                    saveCover: plan.saveCover,
-                    selectedFPS: chosen?.fps,
-                    selectedDynamicRange: chosen?.dynamicRange,
-                    selectedCodec: chosen?.vcodec,
-                    duplicatePolicy: plan.duplicatePolicy?.rawValue,
-                    videoContainer: plan.container.rawValue
-                )
-                downloadManager.addTask(task)
+                let targets: [VideoMetadata]
+                if multiList.count > 1 && policy == .all {
+                    targets = multiList
+                } else if multiList.count > 1 {
+                    let cleanInput = input.trimmingCharacters(in: .whitespacesAndNewlines)
+                    let matchedEp = multiList.first(where: { $0.url == cleanInput }) ?? multiList[0]
+                    targets = [matchedEp]
+                } else {
+                    targets = [value]
+                }
+                let groupId = targets.count > 1 ? UUID().uuidString : nil
+                let tasks: [DownloadTask] = targets.enumerated().map { idx, ep in
+                    let epPlan = targets.count > 1 ? (DownloadRuleEngine.plan(for: ep, rules: [plan.rule], rulesEnabled: true, activeRuleId: plan.rule.id) ?? plan) : plan
+                    let chosen = epPlan.selectedFormat ?? ep.availableVideoFormats.first
+                    return DownloadTask(
+                        url: ep.url,
+                        title: ep.title,
+                        author: ep.author,
+                        thumbnailUrl: ep.thumbnailUrl,
+                        downloadType: epPlan.downloadType,
+                        selectedResolution: chosen?.resolutionLabel ?? (epPlan.downloadType == .gif ? "GIF" : "best"),
+                        audioFormat: epPlan.audioFormat,
+                        collectionId: groupId,
+                        collectionTitle: groupId == nil ? nil : value.title,
+                        episodeIndex: groupId == nil ? 0 : idx + 1,
+                        episodeTotal: groupId == nil ? 0 : targets.count,
+                        selectedVideoFormatId: chosen?.formatId,
+                        mediaId: ep.mediaId,
+                        expectedDurationMs: chosen?.sourceDurationMs ?? ep.expectedDurationMs,
+                        selectedWidth: chosen?.width,
+                        selectedHeight: chosen?.height,
+                        saveCover: epPlan.saveCover,
+                        selectedFPS: chosen?.fps,
+                        selectedDynamicRange: chosen?.dynamicRange,
+                        selectedCodec: chosen?.vcodec,
+                        duplicatePolicy: epPlan.duplicatePolicy?.rawValue,
+                        videoContainer: epPlan.container.rawValue
+                    )
+                }
+                if tasks.count == 1, let singleTask = tasks.first {
+                    downloadManager.addTask(singleTask)
+                } else if !tasks.isEmpty {
+                    downloadManager.addTasks(tasks)
+                }
                 OmniHaptics.success()
                 withAnimation(OmniMotion.resolve(OmniMotion.smooth, reduceMotion: reduceMotion)) {
                     toast = OmniLocalization.fmt("已按规则「%s」自动加入下载队列", plan.rule.name)
@@ -686,6 +714,51 @@ struct HomeView: View {
                 retainedVideo = nil
             }
             if browser.visible { browser.visible = false }
+            let imgCtx = RuleMatchContext(
+                url: post.url,
+                originalUrl: input,
+                platform: post.platform,
+                mediaType: "images",
+                title: post.title,
+                author: post.author,
+                durationSec: 0
+            )
+            if let imgRule = DownloadRuleEngine.match(
+                rules: rulesStore.rules,
+                rulesEnabled: rulesStore.rulesEnabled,
+                activeRuleId: rulesStore.activeRuleId,
+                context: imgCtx
+            ), imgRule.execution.action == "auto_download", !post.resources.isEmpty {
+                let policy = AppSettings.shared.quickDownloadMultiPolicy
+                if post.resources.count > 1 && policy == .ask {
+                    imagePost = post
+                    return
+                }
+                let rows = (post.resources.count > 1 && policy == .single) ? Array(post.resources.prefix(1)) : post.resources
+                MediaSources.shared.remember(post)
+                let group = rows.count > 1 ? UUID().uuidString : nil
+                downloadManager.addTasks(rows.enumerated().map { index, row in
+                    DownloadTask(
+                        url: post.url,
+                        title: rows.count > 1 ? "\(post.title)_\(index + 1)" : post.title,
+                        author: post.author,
+                        thumbnailUrl: row.url,
+                        downloadType: .image,
+                        collectionId: group,
+                        collectionTitle: group == nil ? nil : post.title,
+                        episodeIndex: group == nil ? 0 : index + 1,
+                        episodeTotal: group == nil ? 0 : rows.count,
+                        mediaId: post.contentId,
+                        imagePlatform: post.platform,
+                        selectedImageIds: [row.id]
+                    )
+                })
+                OmniHaptics.success()
+                withAnimation(OmniMotion.resolve(OmniMotion.smooth, reduceMotion: reduceMotion)) {
+                    toast = OmniLocalization.fmt("已按规则「%s」自动加入下载队列", imgRule.name)
+                }
+                return
+            }
             imagePost = post
         }
     }

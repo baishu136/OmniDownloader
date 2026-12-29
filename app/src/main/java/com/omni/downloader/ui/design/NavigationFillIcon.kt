@@ -10,6 +10,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -24,7 +25,14 @@ import androidx.compose.ui.unit.dp
         tween(OmniMotion.resolveDuration(OmniMotion.TAB_DURATION, reducedMotion), easing = OmniMotion.EmphasizedDecelerate),
         label = "navigationIconFill"
     )
-    Box(modifier.size(24.dp).semantics { contentDescription = label }) {
+    // 选中过渡中段叠加轻量零过冲缩放呼吸，增强底栏切页响应感
+    val scale = if (reducedMotion) 1f else 0.94f + 0.06f * progress
+    Box(
+        modifier
+            .size(24.dp)
+            .graphicsLayer { scaleX = scale; scaleY = scale }
+            .semantics { contentDescription = label }
+    ) {
         Icon(outline, contentDescription = null, modifier = Modifier.size(24.dp).drawWithContent {
             clipRect(bottom = size.height * (1f - progress)) { this@drawWithContent.drawContent() }
         })

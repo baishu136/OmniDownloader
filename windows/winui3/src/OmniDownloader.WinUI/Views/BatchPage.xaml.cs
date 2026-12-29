@@ -1,6 +1,10 @@
+using System.Numerics;
+using Microsoft.UI.Composition;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Hosting;
 using Microsoft.UI.Xaml.Media;
+using OmniDownloader.WinUI.Core.Services;
 using OmniDownloader.WinUI.Helpers;
 using OmniDownloader.WinUI.Services;
 using OmniDownloader.WinUI.ViewModels;
@@ -119,7 +123,7 @@ public sealed partial class BatchPage : Page, ICachedWorkspacePage
         DispatcherQueue?.TryEnqueue(() =>
         {
             LinkedMotionCoordinator.PulseTargetArrival(DraftLinksBorder, "import-txt");
-            LinkedMotionCoordinator.PulseNewTopItems(DraftLinksRepeater, maxCount: 4);
+            LinkedMotionCoordinator.PulseNewTopItems(DraftLinksRepeater, maxCount: 8, stepDelayMs: MotionProfile.DraftImportStaggerStepMs);
         });
     }
 
@@ -252,14 +256,44 @@ public sealed partial class BatchPage : Page, ICachedWorkspacePage
 
     private void RemoveDraftBtn_Click(object sender, RoutedEventArgs e)
     {
-        if (sender is Button btn && btn.Tag is string url)
+        if (sender is not Button btn || btn.Tag is not string url) return;
+        var beforeY = LinkedMotionCoordinator.CaptureVisibleItemsTopY(DraftLinksRepeater, DraftLinksRepeater);
+        var row = btn.Parent as FrameworkElement;
+        if (row is not null && row.IsLoaded && Motion.Enabled && Motion.QualityLevel != MotionQualityLevel.Off)
         {
-            var beforeY = LinkedMotionCoordinator.CaptureVisibleItemsTopY(DraftLinksRepeater, DraftLinksRepeater);
-            Vm.RemoveDraftLinkCommand.Execute(url);
-            if (beforeY.Count > 0)
+            row.IsHitTestVisible = false;
+            ElementCompositionPreview.SetIsTranslationEnabled(row, true);
+            var rv = ElementCompositionPreview.GetElementVisual(row);
+            var dur = Motion.ScaledDuration(MotionProfile.DraftRemoveExitDuration);
+            var batch = rv.Compositor.CreateScopedBatch(CompositionBatchTypes.Animation);
+            batch.Completed += (_, _) =>
             {
-                DispatcherQueue?.TryEnqueue(() => LinkedMotionCoordinator.AnimateRepeaterReflow(DraftLinksRepeater, DraftLinksRepeater, beforeY, 0, Core.Services.MotionProfile.DeleteListReflowDuration));
-            }
+                batch.Dispose();
+                Vm.RemoveDraftLinkCommand.Execute(url);
+                if (beforeY.Count > 0)
+                {
+                    DispatcherQueue?.TryEnqueue(() => LinkedMotionCoordinator.AnimateRepeaterReflow(
+                        DraftLinksRepeater,
+                        DraftLinksRepeater,
+                        beforeY,
+                        0,
+                        Motion.ScaledDuration(MotionProfile.DeleteListReflowDuration)));
+                }
+            };
+            CompositionVectorHelper.AnimateScalar(rv, "Opacity", 0f, dur, MotionProfile.FadeOutCurve);
+            CompositionVectorHelper.AnimateVector3(rv, "Translation", new Vector3(-10f, 0f, 0f), dur, MotionProfile.FadeOutCurve);
+            batch.End();
+            return;
+        }
+        Vm.RemoveDraftLinkCommand.Execute(url);
+        if (beforeY.Count > 0)
+        {
+            DispatcherQueue?.TryEnqueue(() => LinkedMotionCoordinator.AnimateRepeaterReflow(
+                DraftLinksRepeater,
+                DraftLinksRepeater,
+                beforeY,
+                0,
+                Motion.ScaledDuration(MotionProfile.DeleteListReflowDuration)));
         }
     }
 
@@ -331,6 +365,36 @@ public sealed partial class BatchPage : Page, ICachedWorkspacePage
         var cardRoot = FindBatchCardRoot(triggerBtn);
         trashIcon?.OpenWideForDelete();
 
+        var breathing = false;
+        Microsoft.UI.Dispatching.DispatcherQueueTimer? waitTimer = null;
+        if (Motion.Enabled && Motion.QualityLevel != MotionQualityLevel.Off && triggerBtn.IsLoaded)
+        {
+            waitTimer = DispatcherQueue?.CreateTimer();
+            if (waitTimer is not null)
+            {
+                waitTimer.IsRepeating = false;
+                waitTimer.Interval = TimeSpan.FromMilliseconds(MotionProfile.DeleteIpcWaitBreathingThresholdMs);
+                waitTimer.Tick += (_, _) =>
+                {
+                    if (!triggerBtn.IsLoaded) return;
+                    breathing = true;
+                    try
+                    {
+                        var bv = ElementCompositionPreview.GetElementVisual(triggerBtn);
+                        using var pulse = bv.Compositor.CreateScalarKeyFrameAnimation();
+                        pulse.InsertKeyFrame(0f, 1f);
+                        pulse.InsertKeyFrame(0.5f, 0.45f);
+                        pulse.InsertKeyFrame(1f, 1f);
+                        pulse.Duration = TimeSpan.FromMilliseconds(Math.Max(200, Motion.ScaledDuration(650)));
+                        pulse.IterationBehavior = AnimationIterationBehavior.Forever;
+                        bv.StartAnimation("Opacity", pulse);
+                    }
+                    catch { }
+                };
+                waitTimer.Start();
+            }
+        }
+
         var launched = false;
         try
         {
@@ -347,9 +411,37 @@ public sealed partial class BatchPage : Page, ICachedWorkspacePage
         }
         finally
         {
+            waitTimer?.Stop();
+            if (breathing)
+            {
+                try
+                {
+                    var bv = ElementCompositionPreview.GetElementVisual(triggerBtn);
+                    bv.StopAnimation("Opacity");
+                    bv.Opacity = 1f;
+                }
+                catch { }
+            }
             if (!launched)
             {
-                trashIcon?.CloseLid();
+                trashIcon?.ResetToResting(animate: true);
+                if (Motion.Enabled && Motion.QualityLevel != MotionQualityLevel.Off && triggerBtn.IsLoaded)
+                {
+                    try
+                    {
+                        ElementCompositionPreview.SetIsTranslationEnabled(triggerBtn, true);
+                        var tv = ElementCompositionPreview.GetElementVisual(triggerBtn);
+                        CompositionVectorHelper.AnimateVector3Pulse(
+                            tv,
+                            "Translation",
+                            0,
+                            new CompositionVectorHelper.Vector3KeyframeStep(new Vector3(-3.5f, 0f, 0f), Motion.ScaledDuration(40), MotionProfile.EnterCurve),
+                            new CompositionVectorHelper.Vector3KeyframeStep(new Vector3(3.5f, 0f, 0f), Motion.ScaledDuration(50), MotionProfile.EnterCurve),
+                            new CompositionVectorHelper.Vector3KeyframeStep(new Vector3(-2f, 0f, 0f), Motion.ScaledDuration(35), MotionProfile.EnterCurve),
+                            new CompositionVectorHelper.Vector3KeyframeStep(Vector3.Zero, Motion.ScaledDuration(35), MotionProfile.NaturalExitCurve));
+                    }
+                    catch { }
+                }
             }
         }
     }

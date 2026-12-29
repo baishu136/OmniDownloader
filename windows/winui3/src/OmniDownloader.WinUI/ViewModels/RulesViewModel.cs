@@ -95,6 +95,7 @@ public sealed partial class RulesViewModel : ObservableObject
     private int _clipboardDebounceMs = 550;
     private int _clipboardDedupWindowSec = 20;
     private bool _clipboardShowTrayNotice = true;
+    private string _quickDownloadMultiPolicy = QuickDownloadMultiPolicies.Ask;
     private string _selectedCategory = RuleCategories.QuickParse;
     private bool _isLoading;
     private bool _hasPendingConfirmations;
@@ -174,6 +175,40 @@ public sealed partial class RulesViewModel : ObservableObject
         }
     }
 
+    public string QuickDownloadMultiPolicy
+    {
+        get => _quickDownloadMultiPolicy;
+        set
+        {
+            var normalized = QuickDownloadMultiPolicies.Normalize(value);
+            if (SetProperty(ref _quickDownloadMultiPolicy, normalized))
+            {
+                OnPropertyChanged(nameof(IsQuickMultiAsk));
+                OnPropertyChanged(nameof(IsQuickMultiSingle));
+                OnPropertyChanged(nameof(IsQuickMultiAll));
+                if (!_suppressPolicySync) _ = PersistRulePolicyAsync();
+            }
+        }
+    }
+
+    public bool IsQuickMultiAsk
+    {
+        get => string.Equals(_quickDownloadMultiPolicy, QuickDownloadMultiPolicies.Ask, StringComparison.Ordinal);
+        set { if (value) QuickDownloadMultiPolicy = QuickDownloadMultiPolicies.Ask; }
+    }
+
+    public bool IsQuickMultiSingle
+    {
+        get => string.Equals(_quickDownloadMultiPolicy, QuickDownloadMultiPolicies.Single, StringComparison.Ordinal);
+        set { if (value) QuickDownloadMultiPolicy = QuickDownloadMultiPolicies.Single; }
+    }
+
+    public bool IsQuickMultiAll
+    {
+        get => string.Equals(_quickDownloadMultiPolicy, QuickDownloadMultiPolicies.All, StringComparison.Ordinal);
+        set { if (value) QuickDownloadMultiPolicy = QuickDownloadMultiPolicies.All; }
+    }
+
     public string SelectedCategory
     {
         get => _selectedCategory;
@@ -203,7 +238,6 @@ public sealed partial class RulesViewModel : ObservableObject
     {
         get
         {
-            if (!RulesSystemEnabled) return _services.Loc.T("已关闭");
             if (!ClipboardWatchEnabled) return _services.Loc.T("未开启");
             if (ClipboardPaused) return _services.Loc.T("已暂停");
             return _services.Loc.T("监听中");
@@ -345,6 +379,7 @@ public sealed partial class RulesViewModel : ObservableObject
                     ClipboardDebounceMs = ov.Settings.ClipboardDebounceMs;
                     ClipboardDedupWindowSec = ov.Settings.ClipboardDedupWindowSec;
                     ClipboardShowTrayNotice = ov.Settings.ClipboardShowTrayNotice;
+                    QuickDownloadMultiPolicy = ov.Settings.QuickDownloadMultiPolicy;
                 }
                 finally
                 {
@@ -458,7 +493,8 @@ public sealed partial class RulesViewModel : ObservableObject
             ClipboardPaused = ClipboardPaused,
             ClipboardDebounceMs = ClipboardDebounceMs,
             ClipboardDedupWindowSec = ClipboardDedupWindowSec,
-            ClipboardShowTrayNotice = ClipboardShowTrayNotice
+            ClipboardShowTrayNotice = ClipboardShowTrayNotice,
+            QuickDownloadMultiPolicy = QuickDownloadMultiPolicy
         });
     }
 
@@ -471,14 +507,17 @@ public sealed partial class RulesViewModel : ObservableObject
 
     public async Task PersistRulePolicyAsync()
     {
+        // 「启用下载规则」总开关已移除，保持系统级开启，由各条规则开关独立控制生效
+        _rulesSystemEnabled = true;
         var dto = new RuleSettingsDto
         {
-            RulesSystemEnabled = RulesSystemEnabled,
+            RulesSystemEnabled = true,
             ClipboardWatchEnabled = ClipboardWatchEnabled,
             ClipboardPaused = ClipboardPaused,
             ClipboardDebounceMs = Math.Clamp(ClipboardDebounceMs, 200, 5000),
             ClipboardDedupWindowSec = Math.Clamp(ClipboardDedupWindowSec, 3, 3600),
-            ClipboardShowTrayNotice = ClipboardShowTrayNotice
+            ClipboardShowTrayNotice = ClipboardShowTrayNotice,
+            QuickDownloadMultiPolicy = QuickDownloadMultiPolicy
         };
         _main.RunOnUi(() =>
         {
@@ -496,6 +535,29 @@ public sealed partial class RulesViewModel : ObservableObject
         }
     }
 
+    public static List<DownloadRuleDto> RulesToDisableInCategory(
+        IEnumerable<DownloadRuleDto> catalog, string category, string activeRuleId) =>
+        RuleCategories.RulesToDisableInCategory(catalog, category, activeRuleId);
+
+    private async Task EnsureSingleEnabledInCategoryAsync(string category, string? preferredId = null)
+    {
+        var normCat = RuleCategories.Normalize(category);
+        var enabled = _catalogRules
+            .Where(r => r.Enabled && string.Equals(RuleCategories.Normalize(r.Category), normCat, StringComparison.Ordinal))
+            .ToList();
+        if (enabled.Count <= 1) return;
+        var keepId = !string.IsNullOrEmpty(preferredId) && enabled.Any(r => r.Id == preferredId)
+            ? preferredId
+            : enabled[0].Id;
+        foreach (var other in RulesToDisableInCategory(_catalogRules, normCat, keepId))
+        {
+            var off = other.Clone();
+            off.Enabled = false;
+            off.Category = normCat;
+            await _services.ApiClient.SaveRuleAsync(off).ConfigureAwait(false);
+        }
+    }
+
     public async Task<(bool Ok, string Message)> ImportJsonTextAsync(string rawJson, string? defaultCategory = null)
     {
         if (string.IsNullOrWhiteSpace(rawJson))
@@ -505,8 +567,29 @@ public sealed partial class RulesViewModel : ObservableObject
         var targetCat = RuleCategories.Normalize(defaultCategory ?? SelectedCategory);
         try
         {
+            var prevIds = _catalogRules.Select(r => r.Id).ToHashSet(StringComparer.Ordinal);
             var resp = await _services.ApiClient.ImportRuleJsonAsync(rawJson, targetCat).ConfigureAwait(false);
             await LoadOverviewAsync().ConfigureAwait(false);
+            var categories = _catalogRules.Select(r => RuleCategories.Normalize(r.Category)).Distinct(StringComparer.Ordinal).ToList();
+            var changed = false;
+            foreach (var cat in categories)
+            {
+                var catEnabled = _catalogRules
+                    .Where(r => r.Enabled && string.Equals(RuleCategories.Normalize(r.Category), cat, StringComparison.Ordinal))
+                    .ToList();
+                if (catEnabled.Count <= 1) continue;
+                var preferred = catEnabled.FirstOrDefault(r => !prevIds.Contains(r.Id))?.Id ?? catEnabled[0].Id;
+                await EnsureSingleEnabledInCategoryAsync(cat, preferred).ConfigureAwait(false);
+                changed = true;
+            }
+            if (!_rulesSystemEnabled)
+            {
+                await PersistRulePolicyAsync().ConfigureAwait(false);
+            }
+            if (changed)
+            {
+                await LoadOverviewAsync().ConfigureAwait(false);
+            }
             var warn = resp.Warnings.Count > 0 ? $" · {string.Join("；", resp.Warnings)}" : string.Empty;
             var msg = _services.Loc.T("成功导入 %d 条规则%s", resp.ImportedCount, warn);
             _main.Notify(msg, InfoBarSeverity.Success);
@@ -537,6 +620,16 @@ public sealed partial class RulesViewModel : ObservableObject
             }
             await _services.ApiClient.SaveRawRuleJsonAsync(ruleId, rawJson).ConfigureAwait(false);
             await LoadOverviewAsync().ConfigureAwait(false);
+            var saved = _catalogRules.FirstOrDefault(r => string.Equals(r.Id, ruleId, StringComparison.Ordinal));
+            if (saved is { Enabled: true })
+            {
+                var cat = RuleCategories.Normalize(saved.Category);
+                if (RulesToDisableInCategory(_catalogRules, cat, ruleId).Count > 0)
+                {
+                    await EnsureSingleEnabledInCategoryAsync(cat, ruleId).ConfigureAwait(false);
+                    await LoadOverviewAsync().ConfigureAwait(false);
+                }
+            }
             var msg = _services.Loc.T("规则 JSON 已保存");
             _main.Notify(msg, InfoBarSeverity.Success);
             return (true, msg);
@@ -549,11 +642,26 @@ public sealed partial class RulesViewModel : ObservableObject
 
     public async Task ToggleRuleEnabledAsync(DownloadRuleDto rule, bool enabled)
     {
+        var category = RuleCategories.Normalize(rule.Category);
         var copy = rule.Clone();
         copy.Enabled = enabled;
-        copy.Category = RuleCategories.Normalize(copy.Category);
+        copy.Category = category;
         try
         {
+            if (enabled)
+            {
+                foreach (var other in RulesToDisableInCategory(_catalogRules, category, copy.Id))
+                {
+                    var off = other.Clone();
+                    off.Enabled = false;
+                    off.Category = category;
+                    await _services.ApiClient.SaveRuleAsync(off).ConfigureAwait(false);
+                }
+                if (!_rulesSystemEnabled)
+                {
+                    await PersistRulePolicyAsync().ConfigureAwait(false);
+                }
+            }
             await _services.ApiClient.SaveRuleAsync(copy).ConfigureAwait(false);
             await LoadOverviewAsync().ConfigureAwait(false);
         }

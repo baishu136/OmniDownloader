@@ -8,6 +8,7 @@ using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Hosting;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
+using OmniDownloader.WinUI.Core.Services;
 
 namespace OmniDownloader.WinUI.Helpers;
 
@@ -49,8 +50,6 @@ public static partial class Motion
         private const double RevealDistanceDip = 44.0;
         private const double HideHysteresisDistanceDip = 58.0;
         private const int HideDebounceMs = 200;
-        private const int RevealDurationMs = 140;
-        private const int HideDurationMs = 180;
 
         private readonly ScrollViewer _viewer;
         private readonly PointerEventHandler _viewerPointerMovedHandler;
@@ -96,6 +95,7 @@ public static partial class Motion
             _viewer.Loaded += OnViewerLoaded;
             _viewer.Unloaded += OnViewerUnloaded;
             _viewer.SizeChanged += OnViewerSizeChanged;
+            _viewer.ViewChanged += OnViewerViewChanged;
             _viewer.AddHandler(UIElement.PointerMovedEvent, _viewerPointerMovedHandler, true);
             _viewer.AddHandler(UIElement.PointerEnteredEvent, _viewerPointerEnteredHandler, true);
             _viewer.AddHandler(UIElement.PointerExitedEvent, _viewerPointerExitedHandler, true);
@@ -113,6 +113,7 @@ public static partial class Motion
             _viewer.Loaded -= OnViewerLoaded;
             _viewer.Unloaded -= OnViewerUnloaded;
             _viewer.SizeChanged -= OnViewerSizeChanged;
+            _viewer.ViewChanged -= OnViewerViewChanged;
             _viewer.RemoveHandler(UIElement.PointerMovedEvent, _viewerPointerMovedHandler);
             _viewer.RemoveHandler(UIElement.PointerEnteredEvent, _viewerPointerEnteredHandler);
             _viewer.RemoveHandler(UIElement.PointerExitedEvent, _viewerPointerExitedHandler);
@@ -141,6 +142,20 @@ public static partial class Motion
         private void OnViewerSizeChanged(object sender, SizeChangedEventArgs e)
         {
             if (_verticalBar is null) EnsureScrollBarBound();
+        }
+
+        private void OnViewerViewChanged(object? sender, ScrollViewerViewChangedEventArgs e)
+        {
+            if (!_attached || !_viewer.IsLoaded || _viewer.ScrollableHeight <= 0.5) return;
+            SetShown(true);
+            if (!_overBar && !_nearRightEdge && !_isThumbDragging)
+            {
+                ScheduleHide(MotionProfile.ScrollBarScrollHideDebounceMs);
+            }
+            else
+            {
+                StopHideTimer();
+            }
         }
 
         private void OnViewerLayoutUpdated(object? sender, object e)
@@ -350,12 +365,12 @@ public static partial class Motion
             }
         }
 
-        private void ScheduleHide()
+        private void ScheduleHide(int debounceMs = HideDebounceMs)
         {
             if (!_attached || !_isVisible) return;
             _hideTimer ??= CreateHideTimer();
             _hideTimer.Stop();
-            _hideTimer.Interval = TimeSpan.FromMilliseconds(HideDebounceMs);
+            _hideTimer.Interval = TimeSpan.FromMilliseconds(debounceMs);
             _hideTimer.Start();
         }
 
@@ -391,7 +406,7 @@ public static partial class Motion
 
             if (_isVisible == show) return;
             _isVisible = show;
-            AnimateOpacity(show ? 1f : 0f, show ? RevealDurationMs : HideDurationMs, show);
+            AnimateOpacity(show ? 1f : 0f, show ? MotionProfile.ScrollBarRevealDuration : MotionProfile.ScrollBarHideDuration, show);
         }
 
         private void ApplyOpacityImmediate(float opacity)
@@ -413,7 +428,7 @@ public static partial class Motion
         {
             if (_barContentRoot is null) return;
             var gen = ++_animGeneration;
-            if (!Enabled || IsAnyWindowDragging)
+            if (!Enabled || QualityLevel == MotionQualityLevel.Off || IsAnyWindowDragging)
             {
                 ApplyOpacityImmediate(targetOpacity);
                 return;

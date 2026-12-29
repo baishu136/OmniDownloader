@@ -264,6 +264,9 @@ def resolve_reddit_images(client, url, *, page, resource, MediaError):
     except requests.HTTPError as error:
         status = getattr(error.response, 'status_code', None)
         if status in (401, 403):
+            ct = str((getattr(error.response, 'headers', None) or {}).get('Content-Type') or '').lower()
+            if 'text/html' in ct:
+                raise MediaError('AUTH_REQUIRED', 'Reddit 拒绝了当前匿名 JSON 请求，请登录 Reddit 会话或更换代理节点后重试') from error
             raise MediaError('AUTH_REQUIRED', 'Reddit 社区设为私密或需要登录访问') from error
         if status == 429:
             raise MediaError('RATE_LIMITED', 'Reddit 请求过于频繁，请稍后重试') from error

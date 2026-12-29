@@ -574,6 +574,11 @@ public sealed partial class NativeImageGalleryView : UserControl, IDisposable, I
         _inTransition = false;
         _sidebarAnimGen++;
         _filmstripAnimGen++;
+        if (_filmstripLayoutHandler is not null)
+        {
+            FilmstripHost.LayoutUpdated -= _filmstripLayoutHandler;
+            _filmstripLayoutHandler = null;
+        }
         _modeSwapGen++;
         _tabSwapGen++;
         _hudToastGen++;
@@ -1241,6 +1246,7 @@ public sealed partial class NativeImageGalleryView : UserControl, IDisposable, I
                     AnimationDesired = Motion.Enabled,
                     HorizontalAlignmentRatio = 0.5
                 });
+                UpdateFilmstripActiveIndicator(el, animate: true);
                 return;
             }
 
@@ -1251,6 +1257,7 @@ public sealed partial class NativeImageGalleryView : UserControl, IDisposable, I
                     AnimationDesired = false,
                     HorizontalAlignmentRatio = 0.5
                 });
+                UpdateFilmstripActiveIndicator(instantEl, animate: false);
                 return;
             }
 
@@ -2171,9 +2178,42 @@ public sealed partial class NativeImageGalleryView : UserControl, IDisposable, I
         catch { }
     }
 
+    private void UpdateFilmstripActiveIndicator(FrameworkElement itemEl, bool animate)
+    {
+        if (FilmstripActiveIndicator is null) return;
+        try
+        {
+            var pt = itemEl.TransformToVisual(FilmstripRepeater).TransformPoint(new Windows.Foundation.Point(0, 0));
+            var iv = ElementCompositionPreview.GetElementVisual(FilmstripActiveIndicator);
+            var targetOffset = new Vector3((float)pt.X, (float)pt.Y, 0f);
+            if (!animate || !Motion.Enabled || Motion.QualityLevel == MotionQualityLevel.Off || iv.Opacity < 0.05f)
+            {
+                iv.StopAnimation("Offset");
+                iv.Offset = targetOffset;
+                iv.Opacity = 1f;
+                return;
+            }
+            CompositionVectorHelper.AnimateVector3(
+                iv,
+                "Offset",
+                targetOffset,
+                Motion.ScaledDuration(MotionProfile.GalleryFilmstripIndicatorDuration),
+                MotionProfile.EnterCurve);
+            iv.Opacity = 1f;
+        }
+        catch { }
+    }
+
+    private EventHandler<object>? _filmstripLayoutHandler;
+
     private void AnimateFilmstripDrawer(bool show)
     {
         var gen = ++_filmstripAnimGen;
+        if (_filmstripLayoutHandler is not null)
+        {
+            FilmstripHost.LayoutUpdated -= _filmstripLayoutHandler;
+            _filmstripLayoutHandler = null;
+        }
         ElementCompositionPreview.SetIsTranslationEnabled(FilmstripHost, true);
         var pv = ElementCompositionPreview.GetElementVisual(FilmstripHost);
 
@@ -2195,11 +2235,10 @@ public sealed partial class NativeImageGalleryView : UserControl, IDisposable, I
 
         if (show)
         {
-            var enterDur = Motion.QualityLevel == MotionQualityLevel.Light ? 160 : 230;
+            var enterDur = Motion.ScaledDuration(MotionProfile.GalleryFilmstripEnterDuration);
             var wasHidden = FilmstripHost.Visibility != Visibility.Visible;
             if (!wasHidden)
             {
-                // 中途折返（仍在收起动画途中立即重新展开）：从当前实际视觉位置连续升起
                 var h = GetFilmstripClearanceHeight();
                 CompositionVectorHelper.AnimateVector3(pv, "Translation", Vector3.Zero, enterDur, MotionProfile.EnterCurve);
                 CompositionVectorHelper.AnimateScalar(pv, "Opacity", 1f, Math.Max(90, (int)(enterDur * 0.68f)), MotionProfile.EnterCurve);
@@ -2209,52 +2248,56 @@ public sealed partial class NativeImageGalleryView : UserControl, IDisposable, I
                 return;
             }
 
-            // 先于不可见态挂载完成单次冷布局与无动画居中定位，再自底部全高边界纯净升起，零阻塞、零二次抽搐
             pv.SafeStopAnimation("Opacity");
             pv.SafeStopAnimation("Translation");
             pv.Opacity = 0f;
-            pv.Properties.InsertVector3("Translation", new Vector3(0f, GetFilmstripClearanceHeight(), 0f));
+            var cachedH = GetFilmstripClearanceHeight();
+            pv.Properties.InsertVector3("Translation", new Vector3(0f, cachedH, 0f));
             FilmstripHost.Visibility = Visibility.Visible;
 
-            var launched = false;
-            void StartDrawerRise()
+            // 避免同步 UpdateLayout 阻塞：先用缓存高度启动升起，待首轮布局完成后异步校正滚动位置。
+            void BeginRise()
             {
-                if (launched || _disposed || gen != _filmstripAnimGen || _isSidebarOpen || _isGridMode) return;
-                launched = true;
+                if (_disposed || gen != _filmstripAnimGen || _isSidebarOpen || _isGridMode) return;
                 try
                 {
-                    if (FilmstripHost.ActualHeight < 12 || FilmstripScroller.ExtentWidth < 1)
-                    {
-                        FilmstripHost.UpdateLayout();
-                    }
                     var h = GetFilmstripClearanceHeight();
-                    ScrollFilmstripToCurrentImmediate(disableAnimation: true);
                     pv.SafeStopAnimation("Opacity");
                     pv.SafeStopAnimation("Translation");
                     pv.Properties.InsertVector3("Translation", new Vector3(0f, h, 0f));
                     pv.Opacity = 0f;
-
                     CompositionVectorHelper.AnimateVector3(pv, "Translation", Vector3.Zero, enterDur, MotionProfile.EnterCurve);
-                    CompositionVectorHelper.AnimateScalar(pv, "Opacity", 1f, Math.Max(95, (int)(enterDur * 0.72f)), MotionProfile.EnterCurve);
+                    CompositionVectorHelper.AnimateScalar(pv, "Opacity", 1f, Math.Max(90, (int)(enterDur * 0.72f)), MotionProfile.EnterCurve);
                     AnimateBottomHudElevation(h, enterDur, MotionProfile.EnterCurve);
                     if (_fit && !_isGridMode) Fit(animate: true);
                 }
                 catch { }
             }
 
-            DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Normal, StartDrawerRise);
+            _filmstripLayoutHandler = (_, _) =>
+            {
+                if (_filmstripLayoutHandler is not null)
+                {
+                    FilmstripHost.LayoutUpdated -= _filmstripLayoutHandler;
+                    _filmstripLayoutHandler = null;
+                }
+                if (_disposed || gen != _filmstripAnimGen) return;
+                ScrollFilmstripToCurrentImmediate(disableAnimation: true);
+            };
+            FilmstripHost.LayoutUpdated += _filmstripLayoutHandler;
+            DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Normal, BeginRise);
             return;
         }
 
         if (FilmstripHost.Visibility != Visibility.Visible)
         {
-            AnimateBottomHudElevation(0f, 150, MotionProfile.PageHandoverExitCurve);
+            AnimateBottomHudElevation(0f, Motion.ScaledDuration(150), MotionProfile.PageHandoverExitCurve);
             SyncGalleryHeroStageClearance(animate: true);
             return;
         }
 
         var exitH = GetFilmstripClearanceHeight();
-        var exitDur = Motion.QualityLevel == MotionQualityLevel.Light ? 120 : 170;
+        var exitDur = Motion.ScaledDuration(MotionProfile.GalleryFilmstripExitDuration);
         var batch = c.CreateScopedBatch(CompositionBatchTypes.Animation);
         using (var op = c.CreateScalarKeyFrameAnimation())
         using (var ease = Motion.CreateBezierEase(c, MotionProfile.FadeOutCurve))
@@ -2366,6 +2409,10 @@ public sealed partial class NativeImageGalleryView : UserControl, IDisposable, I
         batch.End();
     }
 
+    private long _lastRotateStartTs;
+    private int _lastRotateDurationMs;
+    private float _lastRotateStartDeg;
+
     private void Rotate_Click(object sender, RoutedEventArgs e)
     {
         if (_isGridMode) return;
@@ -2381,11 +2428,24 @@ public sealed partial class NativeImageGalleryView : UserControl, IDisposable, I
         {
             try
             {
+                var elapsedMs = _lastRotateStartTs > 0
+                    ? System.Diagnostics.Stopwatch.GetElapsedTime(_lastRotateStartTs).TotalMilliseconds
+                    : double.MaxValue;
+                var startDeg = MotionProfile.AccumulateInterruptibleRotationDeg(
+                    elapsedMs,
+                    _lastRotateDurationMs,
+                    _lastRotateStartDeg,
+                    stepDeg: -90f,
+                    curve: MotionProfile.EnterCurve);
+                var dur = Motion.ScaledDuration(MotionProfile.GalleryRotateDuration);
+                _lastRotateStartTs = System.Diagnostics.Stopwatch.GetTimestamp();
+                _lastRotateDurationMs = dur;
+                _lastRotateStartDeg = startDeg;
+
                 var pv = ElementCompositionPreview.GetElementVisual(Picture);
                 pv.CenterPoint = new Vector3((float)(Picture.Width * 0.5), (float)(Picture.Height * 0.5), 0f);
                 pv.StopAnimation("RotationAngleInDegrees");
-                pv.RotationAngleInDegrees = -90f;
-                var dur = Motion.ScaledDuration(260);
+                pv.RotationAngleInDegrees = startDeg;
                 CompositionVectorHelper.AnimateScalar(pv, "RotationAngleInDegrees", 0f, dur, MotionProfile.EnterCurve);
                 if (_fit && postFit > 0 && preFit > 0 && Math.Abs(preFit - postFit) > 0.01f)
                 {
@@ -2567,9 +2627,10 @@ public sealed partial class NativeImageGalleryView : UserControl, IDisposable, I
                 try
                 {
                     var tv = ElementCompositionPreview.GetElementVisual(BottomHudToast);
+                    var exitMs = Motion.ScaledDuration(MotionProfile.GalleryHudExitDuration);
                     var batch = tv.Compositor.CreateScopedBatch(CompositionBatchTypes.Animation);
-                    CompositionVectorHelper.AnimateScalar(tv, "Opacity", 0f, 160, MotionProfile.FadeOutCurve);
-                    CompositionVectorHelper.AnimateVector3(tv, "Translation", new Vector3(0f, 6f, 0f), 160, MotionProfile.FadeOutCurve);
+                    CompositionVectorHelper.AnimateScalar(tv, "Opacity", 0f, exitMs, MotionProfile.FadeOutCurve);
+                    CompositionVectorHelper.AnimateVector3(tv, "Translation", new Vector3(0f, 6f, 0f), exitMs, MotionProfile.FadeOutCurve);
                     batch.Completed += (_, _) =>
                     {
                         batch.Dispose();
@@ -2601,9 +2662,17 @@ public sealed partial class NativeImageGalleryView : UserControl, IDisposable, I
                     tv.StopAnimation("Translation");
                     tv.Opacity = 0f;
                     tv.Properties.InsertVector3("Translation", new Vector3(0f, 6f, 0f));
+                    CompositionVectorHelper.AnimateScalar(tv, "Opacity", 1f, Motion.ScaledDuration(140), MotionProfile.EnterCurve);
+                    CompositionVectorHelper.AnimateVector3(tv, "Translation", Vector3.Zero, Motion.ScaledDuration(160), MotionProfile.EnterCurve);
                 }
-                CompositionVectorHelper.AnimateScalar(tv, "Opacity", 1f, 140, MotionProfile.EnterCurve);
-                CompositionVectorHelper.AnimateVector3(tv, "Translation", Vector3.Zero, 160, MotionProfile.EnterCurve);
+                else
+                {
+                    // 持续更新（如连续缩放）时保持常亮，不再反复重启入场动画。
+                    tv.StopAnimation("Opacity");
+                    tv.StopAnimation("Translation");
+                    tv.Opacity = 1f;
+                    tv.Properties.InsertVector3("Translation", Vector3.Zero);
+                }
             }
             catch { }
         }
@@ -3191,6 +3260,11 @@ public sealed partial class NativeImageGalleryView : UserControl, IDisposable, I
         _disposed = true;
         _sidebarAnimGen++;
         _filmstripAnimGen++;
+        if (_filmstripLayoutHandler is not null)
+        {
+            FilmstripHost.LayoutUpdated -= _filmstripLayoutHandler;
+            _filmstripLayoutHandler = null;
+        }
         _modeSwapGen++;
         _tabSwapGen++;
         _hudToastGen++;

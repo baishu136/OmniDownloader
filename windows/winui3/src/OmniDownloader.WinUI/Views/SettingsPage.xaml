@@ -74,7 +74,7 @@
             <RowDefinition Height="*" />
         </Grid.RowDefinitions>
 
-        <StackPanel x:Name="SettingsHeader" Padding="24,18,24,12" MaxWidth="1040" Spacing="12">
+        <StackPanel x:Name="SettingsHeader" Padding="24,18,24,12" MaxWidth="1040" HorizontalAlignment="Stretch" Spacing="12">
             <Grid ColumnSpacing="12">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="Auto" />
@@ -190,7 +190,9 @@
                       VerticalScrollBarVisibility="Auto" locui:Motion.AutoHideScrollBar="True"
                       loc:NativeShellHelper.IsWorkspaceMainScroller="True"
                       ViewChanged="SettingsContentScroller_ViewChanged">
-                <StackPanel x:Name="ContentStage" MaxWidth="1040" Padding="24,4,24,28">
+            <!-- 外层占满视口宽度，规避 ScrollContentPresenter 对带 MaxWidth 直接子元素按固有宽度误偏移居中。 -->
+            <Grid HorizontalAlignment="Stretch">
+                <Grid x:Name="ContentStage" MaxWidth="1040" HorizontalAlignment="Stretch" VerticalAlignment="Top" Padding="24,4,24,28">
                     <!-- 各分类独立容器：默认只加载常规页，其余全部按需懒加载 -->
                     <Grid x:Name="CategoryPanelsHost">
 
@@ -278,46 +280,53 @@
                                 <settings:SettingsGroup x:Name="GroupKeyboardShortcuts"
                                                         loc:Localized.Title="快捷键">
                                     <Border Padding="14,12">
-                                        <Grid ColumnSpacing="16" RowSpacing="10">
-                                            <Grid.ColumnDefinitions>
-                                                <ColumnDefinition Width="Auto" />
-                                                <ColumnDefinition Width="*" />
-                                            </Grid.ColumnDefinitions>
-                                            <Grid.RowDefinitions>
-                                                <RowDefinition Height="Auto" />
-                                                <RowDefinition Height="Auto" />
-                                                <RowDefinition Height="Auto" />
-                                                <RowDefinition Height="Auto" />
-                                                <RowDefinition Height="Auto" />
-                                                <RowDefinition Height="Auto" />
-                                                <RowDefinition Height="Auto" />
-                                                <RowDefinition Height="Auto" />
-                                            </Grid.RowDefinitions>
+                                        <StackPanel Spacing="10">
+                                            <Grid ColumnSpacing="10">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="*" />
+                                                    <ColumnDefinition Width="Auto" />
+                                                </Grid.ColumnDefinitions>
+                                                <TextBlock Grid.Column="0"
+                                                           VerticalAlignment="Center"
+                                                           FontSize="12"
+                                                           Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                           TextWrapping="Wrap"
+                                                           loc:Localized.Text="点击按键录制，Esc 取消，Backspace/Delete 禁用" />
+                                                <Button x:Name="ResetAllShortcutsBtn"
+                                                        Grid.Column="1"
+                                                        Padding="10,4"
+                                                        FontSize="12"
+                                                        loc:Localized.Content="恢复默认"
+                                                        Click="ResetAllShortcutsBtn_Click" />
+                                            </Grid>
 
-                                            <Border Grid.Row="0" Grid.Column="0" Padding="8,3" CornerRadius="5" Background="{ThemeResource OmniTagSurfaceBrush}" BorderBrush="{ThemeResource OmniCardBorderBrush}" BorderThickness="1"><TextBlock Text="Ctrl + Z + V" FontFamily="Consolas" FontSize="12" FontWeight="SemiBold" /></Border>
-                                            <TextBlock Grid.Row="0" Grid.Column="1" VerticalAlignment="Center" loc:Localized.Text="快速解析剪贴板链接（优先匹配快速解析规则）" FontSize="12.5" TextWrapping="Wrap" />
+                                            <InfoBar x:Name="ShortcutConflictBar"
+                                                     loc:Motion.InfoBarMotion="True"
+                                                     IsOpen="False"
+                                                     IsClosable="True"
+                                                     Severity="Warning" />
 
-                                            <Border Grid.Row="1" Grid.Column="0" Padding="8,3" CornerRadius="5" Background="{ThemeResource OmniTagSurfaceBrush}" BorderBrush="{ThemeResource OmniCardBorderBrush}" BorderThickness="1"><TextBlock Text="Ctrl + L / K" FontFamily="Consolas" FontSize="12" /></Border>
-                                            <TextBlock Grid.Row="1" Grid.Column="1" VerticalAlignment="Center" loc:Localized.Text="聚焦首页链接输入框并全选" FontSize="12.5" TextWrapping="Wrap" />
+                                            <StackPanel x:Name="CustomShortcutsListPanel" Spacing="8" />
 
-                                            <Border Grid.Row="2" Grid.Column="0" Padding="8,3" CornerRadius="5" Background="{ThemeResource OmniTagSurfaceBrush}" BorderBrush="{ThemeResource OmniCardBorderBrush}" BorderThickness="1"><TextBlock Text="Enter / Ctrl + Enter" FontFamily="Consolas" FontSize="12" /></Border>
-                                            <TextBlock Grid.Row="2" Grid.Column="1" VerticalAlignment="Center" loc:Localized.Text="在首页输入框立即解析（Shift+Enter 换行）" FontSize="12.5" TextWrapping="Wrap" />
+                                            <Border Height="1" Background="{ThemeResource DividerStrokeColorDefaultBrush}" Margin="0,2" />
 
-                                            <Border Grid.Row="3" Grid.Column="0" Padding="8,3" CornerRadius="5" Background="{ThemeResource OmniTagSurfaceBrush}" BorderBrush="{ThemeResource OmniCardBorderBrush}" BorderThickness="1"><TextBlock Text="Ctrl + 1 / 2 / 3 / 4" FontFamily="Consolas" FontSize="12" /></Border>
-                                            <TextBlock Grid.Row="3" Grid.Column="1" VerticalAlignment="Center" loc:Localized.Text="切换首页 / 批量下载 / 下载任务 / 插件" FontSize="12.5" TextWrapping="Wrap" />
+                                            <Grid ColumnSpacing="16" RowSpacing="8">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="156" />
+                                                    <ColumnDefinition Width="*" />
+                                                </Grid.ColumnDefinitions>
+                                                <Grid.RowDefinitions>
+                                                    <RowDefinition Height="Auto" />
+                                                    <RowDefinition Height="Auto" />
+                                                </Grid.RowDefinitions>
 
-                                            <Border Grid.Row="4" Grid.Column="0" Padding="8,3" CornerRadius="5" Background="{ThemeResource OmniTagSurfaceBrush}" BorderBrush="{ThemeResource OmniCardBorderBrush}" BorderThickness="1"><TextBlock Text="Ctrl + ," FontFamily="Consolas" FontSize="12" /></Border>
-                                            <TextBlock Grid.Row="4" Grid.Column="1" VerticalAlignment="Center" loc:Localized.Text="打开设置" FontSize="12.5" TextWrapping="Wrap" />
+                                                <Border Grid.Row="0" Grid.Column="0" HorizontalAlignment="Left" Padding="8,3" CornerRadius="5" Background="{ThemeResource OmniTagSurfaceBrush}" BorderBrush="{ThemeResource OmniCardBorderBrush}" BorderThickness="1"><TextBlock Text="Enter / Ctrl + Enter" FontFamily="Consolas" FontSize="12" /></Border>
+                                                <TextBlock Grid.Row="0" Grid.Column="1" VerticalAlignment="Center" loc:Localized.Text="在首页输入框立即解析（Shift+Enter 换行）" FontSize="12.5" TextWrapping="Wrap" />
 
-                                            <Border Grid.Row="5" Grid.Column="0" Padding="8,3" CornerRadius="5" Background="{ThemeResource OmniTagSurfaceBrush}" BorderBrush="{ThemeResource OmniCardBorderBrush}" BorderThickness="1"><TextBlock Text="Ctrl + Shift + M" FontFamily="Consolas" FontSize="12" /></Border>
-                                            <TextBlock Grid.Row="5" Grid.Column="1" VerticalAlignment="Center" loc:Localized.Text="进入 / 退出小窗模式" FontSize="12.5" TextWrapping="Wrap" />
-
-                                            <Border Grid.Row="6" Grid.Column="0" Padding="8,3" CornerRadius="5" Background="{ThemeResource OmniTagSurfaceBrush}" BorderBrush="{ThemeResource OmniCardBorderBrush}" BorderThickness="1"><TextBlock Text="F5 / Ctrl + R" FontFamily="Consolas" FontSize="12" /></Border>
-                                            <TextBlock Grid.Row="6" Grid.Column="1" VerticalAlignment="Center" loc:Localized.Text="刷新当前页面数据" FontSize="12.5" TextWrapping="Wrap" />
-
-                                            <Border Grid.Row="7" Grid.Column="0" Padding="8,3" CornerRadius="5" Background="{ThemeResource OmniTagSurfaceBrush}" BorderBrush="{ThemeResource OmniCardBorderBrush}" BorderThickness="1"><TextBlock Text="Esc" FontFamily="Consolas" FontSize="12" /></Border>
-                                            <TextBlock Grid.Row="7" Grid.Column="1" VerticalAlignment="Center" loc:Localized.Text="关闭播放器与预览浮层" FontSize="12.5" TextWrapping="Wrap" />
-                                        </Grid>
+                                                <Border Grid.Row="1" Grid.Column="0" HorizontalAlignment="Left" Padding="8,3" CornerRadius="5" Background="{ThemeResource OmniTagSurfaceBrush}" BorderBrush="{ThemeResource OmniCardBorderBrush}" BorderThickness="1"><TextBlock Text="Esc" FontFamily="Consolas" FontSize="12" /></Border>
+                                                <TextBlock Grid.Row="1" Grid.Column="1" VerticalAlignment="Center" loc:Localized.Text="关闭播放器与预览浮层" FontSize="12.5" TextWrapping="Wrap" />
+                                            </Grid>
+                                        </StackPanel>
                                     </Border>
                                 </settings:SettingsGroup>
                             </StackPanel>
@@ -739,15 +748,7 @@
 
                         <StackPanel x:Name="PanelRules" x:Load="False" Spacing="24" Visibility="Collapsed">
                             <settings:SettingsGroup x:Name="GroupRulesMaster"
-                                                    loc:Localized.Title="下载规则">
-                                <settings:SettingsRow Glyph="&#xE71C;"
-                                                      loc:Localized.Title="启用下载规则">
-                                    <ToggleSwitch x:Name="RulesMasterToggle"
-                                                  loc:Localized.OnContent="开"
-                                                  loc:Localized.OffContent="关"
-                                                  IsOn="{x:Bind RulesVm.RulesSystemEnabled, Mode=TwoWay}" />
-                                </settings:SettingsRow>
-
+                                                    loc:Localized.Title="通知">
                                 <settings:SettingsRow Glyph="&#xE77F;"
                                                       loc:Localized.Title="剪贴板监听"
                                                       Description="{x:Bind RulesVm.ClipboardStatusSummary, Mode=OneWay}">
@@ -770,6 +771,26 @@
                                                   loc:Localized.OffContent="关"
                                                   IsOn="{x:Bind RulesVm.ClipboardShowTrayNotice, Mode=TwoWay}" />
                                 </settings:SettingsRow>
+                            </settings:SettingsGroup>
+
+                            <settings:SettingsGroup x:Name="GroupQuickMultiPolicy"
+                                                    loc:Localized.Title="快速下载时下载合集、多集视频/多张图片链接的全部分集">
+                                <Border Padding="14,12">
+                                    <StackPanel Spacing="6">
+                                        <RadioButton x:Name="QuickMultiAskRadio"
+                                                     GroupName="QuickMultiPolicy"
+                                                     loc:Localized.Content="每次询问"
+                                                     IsChecked="{x:Bind RulesVm.IsQuickMultiAsk, Mode=TwoWay}" />
+                                        <RadioButton x:Name="QuickMultiSingleRadio"
+                                                     GroupName="QuickMultiPolicy"
+                                                     loc:Localized.Content="仅链接定向集或首集"
+                                                     IsChecked="{x:Bind RulesVm.IsQuickMultiSingle, Mode=TwoWay}" />
+                                        <RadioButton x:Name="QuickMultiAllRadio"
+                                                     GroupName="QuickMultiPolicy"
+                                                     loc:Localized.Content="一律下载全部视频"
+                                                     IsChecked="{x:Bind RulesVm.IsQuickMultiAll, Mode=TwoWay}" />
+                                    </StackPanel>
+                                </Border>
                             </settings:SettingsGroup>
 
                             <settings:SettingsGroup loc:Localized.Title="待确认下载"
@@ -906,13 +927,6 @@
                                                     Grid.Row="0" Grid.Column="0"
                                                     VerticalAlignment="Top"
                                                     loc:Localized.Title="命名规则">
-                                <settings:SettingsRow Glyph="&#xE943;"
-                                                      loc:Localized.Title="启用 JSON 规则">
-                                    <ToggleSwitch loc:Localized.OnContent="开"
-                                                  loc:Localized.OffContent="关"
-                                                  IsOn="{x:Bind NamingVm.NamingRulesEnabled, Mode=TwoWay}" />
-                                </settings:SettingsRow>
-
                                 <Border Padding="14,14">
                                     <StackPanel Spacing="12">
                                         <settings:WrapPanel HorizontalSpacing="8" VerticalSpacing="8">
@@ -975,26 +989,6 @@
                                                 </DataTemplate>
                                             </ItemsRepeater.ItemTemplate>
                                         </ItemsRepeater>
-
-                                        <settings:SettingsExpander Glyph="&#xE946;" loc:Localized.Title="函数参考" IsExpanded="False">
-                                            <ItemsRepeater ItemsSource="{x:Bind NamingVm.FunctionDocs, Mode=OneWay}">
-                                                <ItemsRepeater.Layout>
-                                                    <StackLayout Spacing="6" />
-                                                </ItemsRepeater.Layout>
-                                                <ItemsRepeater.ItemTemplate>
-                                                    <DataTemplate x:DataType="models:NamingFunctionDocDto">
-                                                        <Grid ColumnSpacing="10">
-                                                            <Grid.ColumnDefinitions>
-                                                                <ColumnDefinition Width="Auto" />
-                                                                <ColumnDefinition Width="*" />
-                                                            </Grid.ColumnDefinitions>
-                                                            <TextBlock Grid.Column="0" Text="{x:Bind Expr}" FontFamily="Consolas" FontSize="11.5" />
-                                                            <TextBlock Grid.Column="1" Text="{x:Bind Desc}" FontSize="11.5" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" />
-                                                        </Grid>
-                                                    </DataTemplate>
-                                                </ItemsRepeater.ItemTemplate>
-                                            </ItemsRepeater>
-                                        </settings:SettingsExpander>
                                     </StackPanel>
                                 </Border>
                             </settings:SettingsGroup>
@@ -1003,11 +997,6 @@
                                                     Grid.Row="0" Grid.Column="1"
                                                     VerticalAlignment="Top"
                                                     loc:Localized.Title="默认命名">
-                                <settings:SettingsRow Glyph="&#xE8AC;" loc:Localized.Title="启用默认命名"
-                                                      loc:Localized.ToolTip="未命中任何 JSON 命名规则时按下方优先级排布生成文件名">
-                                    <ToggleSwitch MinWidth="0" OnContent="" OffContent=""
-                                                  IsOn="{x:Bind NamingVm.DefaultNamingEnabled, Mode=TwoWay}" />
-                                </settings:SettingsRow>
                                 <settings:SettingsRow Glyph="&#xE8C8;" loc:Localized.Title="字段分隔符"
                                                       loc:Localized.ToolTip="用于连接相邻非空字段，如 -、_、空格或自定义符号">
                                     <StackPanel Orientation="Horizontal" Spacing="5">
@@ -1019,7 +1008,8 @@
                                 </settings:SettingsRow>
 
                                 <Border Padding="16,12,16,16">
-                                    <StackPanel Spacing="12">
+                                    <Grid x:Name="NamingDefaultBodyGrid">
+                                        <StackPanel Spacing="12">
                                         <StackPanel Spacing="4">
                                             <Grid>
                                                 <TextBlock loc:Localized.Text="已选顺序" FontWeight="SemiBold" FontSize="13" />
@@ -1106,21 +1096,26 @@
                                                     </ItemsControl.ItemsPanel>
                                                     <ItemsControl.ItemTemplate>
                                                         <DataTemplate x:DataType="vm:DefaultNamingFieldItemVm">
-                                                            <Grid Tag="{x:Bind}" CornerRadius="6" CanDrag="True"
-                                                                  DragStarting="NamingField_DragStarting" DropCompleted="NamingField_DropCompleted">
+                                                            <Grid Tag="{x:Bind}" CornerRadius="6">
                                                                 <Button Tag="{x:Bind}" Content="{x:Bind Label}" FontSize="13"
                                                                         AutomationProperties.Name="{x:Bind Label}"
                                                                         Click="NamingCandidateChip_Click" Padding="13,6" CornerRadius="6" />
                                                                 <Border Tag="{x:Bind}" Background="Transparent" CornerRadius="6"
                                                                         locui:Motion.NavHoverSpread="True"
-                                                                        Tapped="NamingCandidate_Tapped" />
+                                                                        PointerPressed="NamingCandidate_PointerPressed"
+                                                                        PointerMoved="NamingCandidate_PointerMoved"
+                                                                        PointerReleased="NamingCandidate_PointerReleased"
+                                                                        PointerCanceled="NamingCandidate_PointerCanceled"
+                                                                        PointerCaptureLost="NamingCandidate_PointerCaptureLost" />
                                                             </Grid>
                                                         </DataTemplate>
                                                     </ItemsControl.ItemTemplate>
                                                 </ItemsControl>
                                             </StackPanel>
                                         </Border>
-                                    </StackPanel>
+                                        </StackPanel>
+                                        <Canvas x:Name="NamingDragOverlay" IsHitTestVisible="False" />
+                                    </Grid>
                                 </Border>
                             </settings:SettingsGroup>
                         </Grid>
@@ -1934,11 +1929,25 @@
                                             Padding="14,6"
                                             loc:Localized.Content="赞助支持" />
                                 </settings:SettingsRow>
+
+                                <settings:SettingsRow x:Name="RowAboutUserAgreement"
+                                                      Glyph="&#xE8A5;"
+                                                      loc:Localized.Title="用户协议与免责声明">
+                                    <settings:SettingsRow.BadgeContent>
+                                        <Border CornerRadius="4" Padding="8,2" Background="{ThemeResource OmniTagSurfaceBrush}">
+                                            <TextBlock x:Name="UserAgreementVersionText" FontSize="12" />
+                                        </Border>
+                                    </settings:SettingsRow.BadgeContent>
+                                    <Button Click="AboutUserAgreement_Click"
+                                            Padding="14,6"
+                                            loc:Localized.Content="查看协议" />
+                                </settings:SettingsRow>
                             </settings:SettingsGroup>
                         </StackPanel>
 
                     </Grid>
-                </StackPanel>
+                </Grid>
+            </Grid>
         </ScrollViewer>
     </Grid>
 </Page>

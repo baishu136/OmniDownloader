@@ -9,11 +9,26 @@ struct MainTabView: View {
     @Environment(\.colorScheme) private var colorScheme
     @AppStorage("omni.language") private var language = "system"
     @State private var selection = 0
+    @State private var showAgreementPrompt = false
+    @State private var agreementIsUpdate = false
+
+    private var agreementStatus: UserAgreementStatus {
+        UserAgreementService.evaluateStatus(
+            acceptedVersion: settings.acceptedUserAgreementVersion,
+            acceptedSha256: settings.acceptedUserAgreementHash,
+            current: UserAgreementService.current
+        )
+    }
 
     private func L(_ text: String) -> String { OmniLocalization.text(text, language: language) }
 
     private var activeCount: Int {
-        manager.tasks.filter { [.pending, .downloading, .processing].contains($0.status) }.count
+        manager.tasks.reduce(into: 0) { count, task in
+            switch task.status {
+            case .pending, .downloading, .processing: count += 1
+            default: break
+            }
+        }
     }
 
     /// 以具体 RGB 注入 tint，确保运行时切换强调色立即刷新。
@@ -72,6 +87,27 @@ struct MainTabView: View {
             guard let value = value, ["https", "http"].contains(value.scheme ?? "") else { return }
             selection = 0
             NotificationCenter.default.post(name: .omniAnalyzeURL, object: value.absoluteString)
+        }
+        .onAppear {
+            let status = agreementStatus
+            if status != .accepted {
+                agreementIsUpdate = status == .needsUpdateAcceptance
+                showAgreementPrompt = true
+            }
+        }
+        .overlay {
+            if showAgreementPrompt {
+                UserAgreementView(
+                    document: UserAgreementService.current,
+                    requireConsent: true,
+                    isUpdate: agreementIsUpdate,
+                    onAccept: {
+                        let doc = UserAgreementService.current
+                        settings.acceptUserAgreement(version: doc.version, sha256: doc.sha256)
+                        showAgreementPrompt = false
+                    }
+                )
+            }
         }
     }
 }

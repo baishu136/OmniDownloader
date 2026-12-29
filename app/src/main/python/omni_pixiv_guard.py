@@ -148,11 +148,29 @@ class GuardedAdapter(HTTPAdapter):
             response.close()
             self.guard.acquire(lane)
         if 'text/html' in response.headers.get('Content-Type', '').lower():
-            # Pixiv API/image endpoints should not return HTML. Treat unexpected
-            # HTML as a verification stop rather than consuming/retrying it.
-            self.guard.block(response.status_code, challenge=True)
-            response.close()
-            self.guard.acquire(lane)
+            # 普通 404/410 静态错误页（如失效图片）不是人机验证，不应锁死全局 Pixiv 会话；
+            # 含挑战特征或其它状态码的 HTML 仍按验证拦截处理。
+            is_challenge_html = True
+            if response.status_code in (404, 410):
+                if isinstance(getattr(response, '_content', None), (bytes, bytearray)):
+                    sample = bytes(response._content[:16384])
+                elif getattr(response, 'raw', None) is not None:
+                    try:
+                        sample = response.raw.read(16384, decode_content=True)
+                    except TypeError:
+                        sample = response.raw.read(16384)
+                else:
+                    sample = b''
+                response._content = sample
+                response._content_consumed = True
+                lowered = sample.decode('utf-8', 'replace').lower()
+                is_challenge_html = any(marker in lowered for marker in (
+                    'cf-chl-', 'challenge-platform', 'verify you are human', 'captcha', 'complete a security check'
+                ))
+            if is_challenge_html:
+                self.guard.block(response.status_code, challenge=True)
+                response.close()
+                self.guard.acquire(lane)
         return response
 
     def close(self):

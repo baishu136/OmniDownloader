@@ -73,6 +73,7 @@ public static class TextBoxAutoGrow
         private CompositionScopedBatch? _flipBatch;
         private TypedEventHandler<object, CompositionBatchCompletedEventArgs>? _flipCompleted;
         private readonly List<UIElement> _animatedSiblings = new();
+        private double _settledTargetHeight = -1;
         private int _flipGen;
 
         internal AutoGrowState(TextBox box)
@@ -216,21 +217,25 @@ public static class TextBoxAutoGrow
                     _minLines,
                     _maxLines);
 
-                var prevHeight = !double.IsNaN(_box.Height) && _box.Height > 0 ? _box.Height : _box.ActualHeight;
+                var currentLayoutH = !double.IsNaN(_box.Height) && _box.Height > 0 ? _box.Height : _box.ActualHeight;
+                var prevTargetH = _settledTargetHeight > 0 ? _settledTargetHeight : currentLayoutH;
                 if (double.IsNaN(_box.MinHeight) || Math.Abs(_box.MinHeight - minH) > 0.5) _box.MinHeight = minH;
                 if (double.IsNaN(_box.MaxHeight) || Math.Abs(_box.MaxHeight - maxH) > 0.5) _box.MaxHeight = maxH;
-                var heightChanged = double.IsNaN(_box.Height) || Math.Abs(_box.Height - targetH) > 0.5;
+                var heightChanged = double.IsNaN(_box.Height) || Math.Abs(prevTargetH - targetH) > 0.5;
                 if (force || heightChanged)
                 {
-                    _box.Height = targetH;
-                    var deltaH = targetH - prevHeight;
-                    if (!force && prevHeight > 0 && Math.Abs(deltaH) > 0.5 && Motion.Enabled && Motion.QualityLevel != MotionQualityLevel.Off && _box.IsLoaded)
-                    {
-                        PlayHeightFlip((float)deltaH);
-                    }
-                    else if (force)
+                    _settledTargetHeight = targetH;
+                    var deltaH = targetH - prevTargetH;
+                    var canAnimate = !force && currentLayoutH > 0 && Math.Abs(deltaH) > 0.5
+                        && Motion.Enabled && Motion.QualityLevel != MotionQualityLevel.Off && _box.IsLoaded;
+                    if (!canAnimate)
                     {
                         SettleFlipImmediate();
+                        _box.Height = targetH;
+                    }
+                    else
+                    {
+                        PlayHeightFlip((float)currentLayoutH, (float)targetH);
                     }
                 }
             }
@@ -240,7 +245,7 @@ public static class TextBoxAutoGrow
             }
         }
 
-        private void PlayHeightFlip(float deltaH)
+        private void PlayHeightFlip(float currentLayoutH, float targetH)
         {
             try
             {
@@ -250,11 +255,30 @@ public static class TextBoxAutoGrow
                 _boxClip ??= compositor.CreateInsetClip(0f, 0f, 0f, 0f);
                 _boxVisual.Clip = _boxClip;
 
+                // 收缩时先保留布局高度并通过 BottomInset 与兄弟位移同步收拢，结束后再提交 targetH，
+                // 保持“可视底边 = 布局底边 - BottomInset”在任意连击打断下连续。
+                float layoutDelta;
+                float clipTarget;
+                float siblingTargetY;
+                if (targetH >= currentLayoutH)
+                {
+                    layoutDelta = targetH - currentLayoutH;
+                    _box.Height = targetH;
+                    clipTarget = 0f;
+                    siblingTargetY = 0f;
+                }
+                else
+                {
+                    layoutDelta = 0f;
+                    clipTarget = currentLayoutH - targetH;
+                    siblingTargetY = -clipTarget;
+                }
+
                 CancelFlipBatch();
                 var gen = ++_flipGen;
-                const int durationMs = 180;
+                var durationMs = Math.Max(1, Motion.ScaledDuration(MotionProfile.AutoGrowFlipDuration));
                 var duration = TimeSpan.FromMilliseconds(durationMs);
-                using var ease = Motion.CreateBezierEase(compositor, MotionProfile.CardExpandCurve);
+                using var ease = Motion.CreateBezierEase(compositor, targetH >= currentLayoutH ? MotionProfile.CardExpandCurve : MotionProfile.CardCollapseCurve);
 
                 var batch = compositor.CreateScopedBatch(CompositionBatchTypes.Animation);
                 _flipBatch = batch;
@@ -266,20 +290,16 @@ public static class TextBoxAutoGrow
                 batch.Completed += _flipCompleted;
 
                 _boxClip.StopAnimation("BottomInset");
-                if (deltaH > 0f)
+                if (layoutDelta > 0f)
                 {
-                    _boxClip.BottomInset = deltaH;
-                    using var clipAnim = compositor.CreateScalarKeyFrameAnimation();
-                    clipAnim.InsertExpressionKeyFrame(0f, "this.StartingValue");
-                    clipAnim.InsertKeyFrame(1f, 0f, ease);
-                    clipAnim.Duration = duration;
-                    clipAnim.StopBehavior = AnimationStopBehavior.SetToFinalValue;
-                    _boxClip.StartAnimation("BottomInset", clipAnim);
+                    _boxClip.BottomInset += layoutDelta;
                 }
-                else
-                {
-                    _boxClip.BottomInset = 0f;
-                }
+                using var clipAnim = compositor.CreateScalarKeyFrameAnimation();
+                clipAnim.InsertExpressionKeyFrame(0f, "this.StartingValue");
+                clipAnim.InsertKeyFrame(1f, clipTarget, ease);
+                clipAnim.Duration = duration;
+                clipAnim.StopBehavior = AnimationStopBehavior.SetToFinalValue;
+                _boxClip.StartAnimation("BottomInset", clipAnim);
 
                 _animatedSiblings.Clear();
                 foreach (var sibling in siblings)
@@ -287,14 +307,17 @@ public static class TextBoxAutoGrow
                     ElementCompositionPreview.SetIsTranslationEnabled(sibling, true);
                     var sv = ElementCompositionPreview.GetElementVisual(sibling);
                     sv.StopAnimation("Translation");
-                    var existing = sv.Properties.TryGetVector3("Translation", out var cur) == Microsoft.UI.Composition.CompositionGetValueStatus.Succeeded
+                    var existing = sv.Properties.TryGetVector3("Translation", out var cur) == CompositionGetValueStatus.Succeeded
                         ? cur
                         : Vector3.Zero;
-                    sv.Properties.InsertVector3("Translation", new Vector3(existing.X, existing.Y - deltaH, existing.Z));
+                    if (layoutDelta > 0f)
+                    {
+                        sv.Properties.InsertVector3("Translation", new Vector3(existing.X, existing.Y - layoutDelta, existing.Z));
+                    }
 
                     using var tr = compositor.CreateVector3KeyFrameAnimation();
                     tr.InsertExpressionKeyFrame(0f, "this.StartingValue");
-                    tr.InsertKeyFrame(1f, Vector3.Zero, ease);
+                    tr.InsertKeyFrame(1f, new Vector3(0f, siblingTargetY, 0f), ease);
                     tr.Duration = duration;
                     tr.StopBehavior = AnimationStopBehavior.SetToFinalValue;
                     sv.StartAnimation("Translation", tr);
@@ -355,6 +378,13 @@ public static class TextBoxAutoGrow
         {
             _flipGen++;
             CancelFlipBatch();
+            if (_settledTargetHeight > 0 && (double.IsNaN(_box.Height) || Math.Abs(_box.Height - _settledTargetHeight) > 0.5))
+            {
+                var wasUpdating = _updating;
+                _updating = true;
+                try { _box.Height = _settledTargetHeight; }
+                finally { _updating = wasUpdating; }
+            }
             if (_boxClip is not null)
             {
                 try

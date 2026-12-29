@@ -193,3 +193,52 @@ def test_archive_preserves_bytes_and_excludes_signed_urls(tmp_path,monkeypatch):
         assert archive.testzip() is None
     with pytest.raises(media.MediaError,match='MEDIA_ID_MISMATCH'):
         media.download_images('https://www.pixiv.net/artworks/123','Pixiv',['other'],tmp_path,True)
+
+
+def test_session_trust_env_follows_system_proxy_only_when_proxy_blank():
+    direct_or_sys = media.session(None, '')
+    try:
+        assert direct_or_sys.trust_env is True
+    finally:
+        direct_or_sys.close()
+
+    explicit = media.session(None, 'http://127.0.0.1:7890')
+    try:
+        assert explicit.trust_env is False
+        assert explicit.proxies['https'] == 'http://127.0.0.1:7890'
+    finally:
+        explicit.close()
+
+
+def test_download_images_retries_transient_ssl_eof(tmp_path, monkeypatch):
+    import requests
+    png = bytes.fromhex('89504e470d0a1a0a') + b'pixiv-retry-fixture'
+    attempts = []
+    monkeypatch.setattr(media, 'resolve_images', lambda *a: {
+        'contentId': '123',
+        'url': 'https://www.pixiv.net/artworks/123',
+        'platform': 'Pixiv',
+        'resources': [{'id': '123:p0', 'url': 'https://i.pximg.net/img-original/img/123_p0.png',
+                       'headers': {'Referer': 'https://www.pixiv.net/'}, 'watermark': 'SERVER_ORIGINAL'}],
+    })
+    monkeypatch.setattr(media.time, 'sleep', lambda *_: None)
+
+    class Response:
+        status_code = 200
+        def __enter__(self): return self
+        def __exit__(self, *args): pass
+        def raise_for_status(self): pass
+        def iter_content(self, *args): yield png
+
+    class Client:
+        def get(self, *a, **k):
+            attempts.append(a[0])
+            if len(attempts) == 1:
+                raise requests.exceptions.SSLError('UNEXPECTED_EOF_WHILE_READING')
+            return Response()
+        def close(self): pass
+
+    monkeypatch.setattr(media, 'session', lambda *a: Client())
+    result = media.download_images('https://www.pixiv.net/artworks/123', 'Pixiv', ['123:p0'], tmp_path, False)
+    assert len(attempts) == 2
+    assert open(result['path'], 'rb').read() == png

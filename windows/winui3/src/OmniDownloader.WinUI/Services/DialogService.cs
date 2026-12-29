@@ -1,6 +1,8 @@
 using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Media;
+using OmniDownloader.WinUI.Core.Services;
 using OmniDownloader.WinUI.Helpers;
 
 namespace OmniDownloader.WinUI.Services;
@@ -98,6 +100,8 @@ public sealed class DialogService : IDisposable
         ApplySmokeResources(dialog, root, dark);
         NativeShellHelper.ConfigureDialogSurface(dialog, owner);
 
+        // NativeShellHelper.ConfigureDialogSurface 已明确禁止将居中的 BackgroundElement 交给 Composition，
+        // 否则 WinUI 命中测试会将偏移量翻倍导致弹窗内按钮无法点击；此处保留原生模板行为。
         if (root is not null)
         {
             void OnOwnerThemeChanged(FrameworkElement s, object args)
@@ -114,6 +118,18 @@ public sealed class DialogService : IDisposable
             root.ActualThemeChanged += OnOwnerThemeChanged;
             dialog.Closed += OnDialogClosed;
         }
+    }
+
+    private static FrameworkElement? FindNamedElement(DependencyObject root, string name)
+    {
+        var count = VisualTreeHelper.GetChildrenCount(root);
+        for (var i = 0; i < count; i++)
+        {
+            var child = VisualTreeHelper.GetChild(root, i);
+            if (child is FrameworkElement fe && string.Equals(fe.Name, name, StringComparison.Ordinal)) return fe;
+            if (FindNamedElement(child, name) is { } nested) return nested;
+        }
+        return null;
     }
 
     private async Task<ContentDialogResult> ShowSerialOnUiAsync(Func<ContentDialog> factory, [System.Runtime.CompilerServices.CallerMemberName] string caller = "")
@@ -539,6 +555,125 @@ public sealed class DialogService : IDisposable
         catch (OperationCanceledException)
         {
             return new CloseAppPromptResult(CloseAppDecision.Cancel, false);
+        }
+        finally
+        {
+            try { _dialogGate.Release(); } catch { }
+        }
+    }
+
+    public async Task<bool> ShowUserAgreementPromptAsync(UserAgreementDocument document, bool isUpdate, Func<string, string> t)
+    {
+        if (_disposed || _dispatcher is null) return false;
+        var cancelToken = _disposeCts.Token;
+        try
+        {
+            await _dialogGate.WaitAsync(cancelToken).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+            return false;
+        }
+
+        try
+        {
+            var tcs = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var enqueued = _dispatcher.TryEnqueue(async () =>
+            {
+                Controls.UserAgreementDialog? dialog = null;
+                try
+                {
+                    var xamlRoot = TryGetXamlRoot();
+                    if (xamlRoot is null)
+                    {
+                        tcs.TrySetResult(false);
+                        return;
+                    }
+                    dialog = new Controls.UserAgreementDialog(document, requireConsent: true, isUpdate, t);
+                    PrepareDialog(dialog, _owner, xamlRoot);
+                    _activeDialog = new WeakReference<ContentDialog>(dialog);
+                    await dialog.ShowAsync();
+                    tcs.TrySetResult(dialog.Accepted);
+                }
+                catch
+                {
+                    tcs.TrySetResult(false);
+                }
+                finally
+                {
+                    if (dialog is not null && _activeDialog is not null &&
+                        _activeDialog.TryGetTarget(out var current) && ReferenceEquals(current, dialog))
+                    {
+                        _activeDialog = null;
+                    }
+                }
+            });
+
+            if (!enqueued) return false;
+            return await tcs.Task.WaitAsync(cancelToken).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+            return false;
+        }
+        finally
+        {
+            try { _dialogGate.Release(); } catch { }
+        }
+    }
+
+    public async Task ShowUserAgreementViewerAsync(UserAgreementDocument document, Func<string, string> t)
+    {
+        if (_disposed || _dispatcher is null) return;
+        var cancelToken = _disposeCts.Token;
+        try
+        {
+            await _dialogGate.WaitAsync(cancelToken).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+            return;
+        }
+
+        try
+        {
+            var tcs = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var enqueued = _dispatcher.TryEnqueue(async () =>
+            {
+                Controls.UserAgreementDialog? dialog = null;
+                try
+                {
+                    var xamlRoot = TryGetXamlRoot();
+                    if (xamlRoot is null)
+                    {
+                        tcs.TrySetResult();
+                        return;
+                    }
+                    dialog = new Controls.UserAgreementDialog(document, requireConsent: false, isUpdate: false, t);
+                    PrepareDialog(dialog, _owner, xamlRoot);
+                    _activeDialog = new WeakReference<ContentDialog>(dialog);
+                    await dialog.ShowAsync();
+                    tcs.TrySetResult();
+                }
+                catch
+                {
+                    tcs.TrySetResult();
+                }
+                finally
+                {
+                    if (dialog is not null && _activeDialog is not null &&
+                        _activeDialog.TryGetTarget(out var current) && ReferenceEquals(current, dialog))
+                    {
+                        _activeDialog = null;
+                    }
+                }
+            });
+
+            if (!enqueued) return;
+            await tcs.Task.WaitAsync(cancelToken).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
         }
         finally
         {

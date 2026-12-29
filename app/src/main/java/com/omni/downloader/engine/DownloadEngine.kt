@@ -116,9 +116,9 @@ object DownloadEngine {
                     targetDir.deleteRecursively()
                 }
 
-                // 初始化核心引擎
-                YoutubeDL.getInstance().init(appContext)
+                // 先校验并安装同名原始资源，避免库首次启动时跳过摘要校验。
                 BundledEngineInstaller.install(appContext)
+                YoutubeDL.getInstance().init(appContext)
                 SharedPython.install(appContext)
                 try {
                     FFmpeg.getInstance().init(appContext)
@@ -362,6 +362,16 @@ object DownloadEngine {
                     kotlinx.coroutines.delay(800)
                     extractValidJson(YoutubeDL.getInstance().execute(request, processId).out) ?: error("[MEDIA_UNCONFIRMED] 重试后仍未取得目标媒体")
                 } else {
+                // yt-dlp 已用最新 GraphQL 确认该推文不含视频时直接转交 MediaAnalysisRouter 切换图文解析，避免浪费一次 API 槽位
+                if (site == LinkNormalizer.PLATFORM_X && message.contains("no video could be found") &&
+                    MediaErrors.classify(message) !in setOf(
+                        MediaErrorCode.AUTH_REQUIRED, MediaErrorCode.CHALLENGE_REQUIRED,
+                        MediaErrorCode.ACCESS_DENIED, MediaErrorCode.RATE_LIMITED,
+                        MediaErrorCode.CONTENT_UNAVAILABLE, MediaErrorCode.MEDIA_ID_MISMATCH
+                    )
+                ) {
+                    throw IllegalStateException("[NO_MEDIA] 该帖子不包含可下载的视频", first)
+                }
                 if (site != LinkNormalizer.PLATFORM_X || !XPublicPolicy.shouldTryPublic(message)) throw first
                 // Independent public endpoint: never sends the account cookie jar.
                 if (!proxyUrl.startsWith("https://", true)) {

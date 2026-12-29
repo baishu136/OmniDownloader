@@ -111,4 +111,23 @@ class NamingRuleEngineTest {
         )
         assertEquals("UP主A-BV123", out.filename)
     }
+
+    @Test
+    fun enforcesSingleEnabledNamingRuleGlobally() {
+        val rHigh = NamingRule(id = "r1", name = "高优先", enabled = true, priority = 10)
+        val rLow = NamingRule(id = "r2", name = "低优先", enabled = true, priority = 50)
+        val rOff = NamingRule(id = "r3", name = "已禁用", enabled = false, priority = 1)
+
+        // 命名规则按 priority 升序决定优先保留项
+        val byPriority = NamingRuleEngine.enforceSingleEnabled(listOf(rLow, rHigh, rOff))
+        assertEquals(listOf("r1"), byPriority.filter { it.enabled }.map { it.id })
+
+        // 指定 preferredId 时优先保留用户刚开启的那条
+        val byPreferred = NamingRuleEngine.enforceSingleEnabled(listOf(rLow, rHigh, rOff), preferredId = "r2")
+        assertEquals(listOf("r2"), byPreferred.filter { it.enabled }.map { it.id })
+
+        // 允许全部关闭（回落默认命名）
+        val allOff = NamingRuleEngine.enforceSingleEnabled(listOf(rHigh.copy(enabled = false), rLow.copy(enabled = false)))
+        assertTrue(allOff.none { it.enabled })
+    }
 }

@@ -60,12 +60,36 @@ object LinkNormalizer {
         val raw = text.replace("\u200B", "").replace("\uFEFF", "")
         val clean = adjacentScheme.replace(escapedScheme.replace(raw, "$1://"), "\n")
         return (if (includeIds) sharePattern else urlPattern).findAll(clean).map { match ->
-            val value = match.value.trimEnd(',', ';', '!', '?', ']', '}')
-            if (!value.endsWith(')')) value else {
-                val excess = value.count { it == ')' } - value.count { it == '(' }
-                value.dropLast(excess.coerceIn(0, value.length - value.trimEnd(')').length))
-            }
+            trimShareSuffix(match.value)
         }
+    }
+
+    private fun trimShareSuffix(value: String): String {
+        var end = value.length
+        while (end > 0 && value[end - 1] in ",;!?") end--
+        if (end == 0 || value[end - 1] !in ")]}") return value.substring(0, end)
+        var round = 0
+        var square = 0
+        var curly = 0
+        for (c in value) when (c) {
+            '(' -> round--
+            ')' -> round++
+            '[' -> square--
+            ']' -> square++
+            '{' -> curly--
+            '}' -> curly++
+        }
+        while (end > 0) {
+            when (value[end - 1]) {
+                ',', ';', '!', '?' -> Unit
+                ')' -> if (round-- <= 0) break
+                ']' -> if (square-- <= 0) break
+                '}' -> if (curly-- <= 0) break
+                else -> break
+            }
+            end--
+        }
+        return value.substring(0, end)
     }
 
     private fun biliId(segment: String): String? = when {

@@ -115,8 +115,15 @@ class MediaAnalysisRouterTest {
         assertEquals(MediaPage.IMAGES, MediaAnalysisRouter.knownPage("https://www.instagram.com/p/Df4f9doE5-h/"))
         assertEquals(MediaPage.VIDEO, MediaAnalysisRouter.knownPage("https://www.instagram.com/reel/C12345/"))
         assertEquals(MediaPage.VIDEO, MediaAnalysisRouter.knownPage("https://www.instagram.com/tv/C12345/"))
-        assertNull(MediaAnalysisRouter.knownPage("https://weibo.com/123456/AbCdEf123"))
+        assertEquals(MediaPage.IMAGES, MediaAnalysisRouter.knownPage("https://www.facebook.com/photo/?fbid=123456"))
+        assertEquals(MediaPage.IMAGES, MediaAnalysisRouter.knownPage("https://www.facebook.com/share/p/abc123/"))
+        assertEquals(MediaPage.VIDEO, MediaAnalysisRouter.knownPage("https://www.facebook.com/reel/123456"))
+        assertEquals(MediaPage.VIDEO, MediaAnalysisRouter.knownPage("https://fb.watch/abc123/"))
+        assertEquals(MediaPage.IMAGES, MediaAnalysisRouter.knownPage("https://weibo.com/123456/AbCdEf123"))
         assertEquals(MediaPage.VIDEO, MediaAnalysisRouter.knownPage("https://weibo.com/tv/show/1034:5001234567890123"))
+        assertEquals(MediaPage.VIDEO, MediaAnalysisRouter.knownPage("https://video.weibo.com/show?fid=1034:5001234567890123"))
+        assertEquals(MediaErrorCode.CONTENT_UNAVAILABLE, MediaErrors.classify("HTTP Error 403: Forbidden"))
+        assertEquals(MediaErrorCode.SOURCE_EXPIRED, MediaErrors.classify("stream signature expired"))
         for (url in listOf(
             "https://weibo.com/123456/AbCdEf123",
             "https://www.tiktok.com/@user/photo/1234567890",

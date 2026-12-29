@@ -140,14 +140,33 @@ internal sealed partial class PlaybackView
         }
 
         var gen = ++surfaceRevealGen;
+        var revealMs = Motion.ScaledDuration(160);
         var batch = sv.Compositor.CreateScopedBatch(CompositionBatchTypes.Animation);
         batch.Completed += (_, _) =>
         {
             batch.Dispose();
             if (disposed || transitionClosing || gen != surfaceRevealGen) return;
-            if (videoPosterImage is not null) videoPosterImage.Visibility = Visibility.Collapsed;
+            if (videoPosterImage is not null)
+            {
+                var pv = ElementCompositionPreview.GetElementVisual(videoPosterImage);
+                pv.StopAnimation("Opacity");
+                pv.Opacity = 1f;
+                videoPosterImage.Visibility = Visibility.Collapsed;
+            }
         };
-        CompositionVectorHelper.AnimateScalar(sv, "Opacity", 1f, Motion.ScaledDuration(140), MotionProfile.EnterCurve);
+        CompositionVectorHelper.AnimateScalar(sv, "Opacity", 1f, revealMs, MotionProfile.EnterCurve);
+        // 首帧淡入后半段交叉淡出封面图，避免硬消失产生闪烁。
+        if (videoPosterImage is { Visibility: Visibility.Visible })
+        {
+            var pv = ElementCompositionPreview.GetElementVisual(videoPosterImage);
+            CompositionVectorHelper.AnimateScalar(
+                pv,
+                "Opacity",
+                0f,
+                Motion.ScaledDuration(80),
+                MotionProfile.FadeOutCurve,
+                delayMs: Motion.ScaledDuration(80));
+        }
         batch.End();
     }
 
@@ -196,7 +215,67 @@ internal sealed partial class PlaybackView
         }
         if (tracksBtn is not null)
         {
-            tracksBtn.Visibility = (audioCount > 1 || subCount > 0) ? Visibility.Visible : Visibility.Collapsed;
+            var showTracks = audioCount > 1 || subCount > 0;
+            RevealToolbarButton(tracksBtn, showTracks);
+        }
+    }
+
+    private void RevealToolbarButton(FrameworkElement button, bool show)
+    {
+        var wasVisible = button.Visibility == Visibility.Visible;
+        if (wasVisible == show) return;
+        if (!IsLoaded || !Motion.Enabled || Motion.QualityLevel == MotionQualityLevel.Off)
+        {
+            button.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+            return;
+        }
+        try
+        {
+            var v = ElementCompositionPreview.GetElementVisual(button);
+            var w = button.ActualWidth > 1 ? (float)button.ActualWidth : 32f;
+            var h = button.ActualHeight > 1 ? (float)button.ActualHeight : 32f;
+            v.CenterPoint = new Vector3(w * 0.5f, h * 0.5f, 0f);
+            var dur = Motion.ScaledDuration(MotionProfile.MediaTracksRevealDuration);
+            if (show)
+            {
+                button.Visibility = Visibility.Visible;
+                v.StopAnimation("Opacity");
+                v.StopAnimation("Scale");
+                v.Opacity = 0f;
+                v.Scale = new Vector3(0.85f, 0.85f, 1f);
+                CompositionVectorHelper.AnimateScalar(v, "Opacity", 1f, dur, MotionProfile.EnterCurve);
+                CompositionVectorHelper.AnimateVector3(v, "Scale", Vector3.One, dur, MotionProfile.EnterCurve);
+            }
+            else
+            {
+                var batch = v.Compositor.CreateScopedBatch(CompositionBatchTypes.Animation);
+                batch.Completed += (_, _) =>
+                {
+                    batch.Dispose();
+                    if (!disposed) button.Visibility = Visibility.Collapsed;
+                };
+                CompositionVectorHelper.AnimateScalar(v, "Opacity", 0f, dur, MotionProfile.FadeOutCurve);
+                CompositionVectorHelper.AnimateVector3(v, "Scale", new Vector3(0.85f, 0.85f, 1f), dur, MotionProfile.FadeOutCurve);
+                batch.End();
+            }
+            // 为邻近按钮注入轻量 FLIP 让位。
+            if (button.Parent is Panel parent)
+            {
+                var idx = parent.Children.IndexOf(button);
+                var shift = show ? 12f : -12f;
+                for (var i = Math.Max(0, idx - 1); i < Math.Min(parent.Children.Count, idx + 2); i++)
+                {
+                    if (i == idx || parent.Children[i] is not FrameworkElement neighbor || neighbor.Visibility != Visibility.Visible) continue;
+                    ElementCompositionPreview.SetIsTranslationEnabled(neighbor, true);
+                    var nv = ElementCompositionPreview.GetElementVisual(neighbor);
+                    nv.Properties.InsertVector3("Translation", new Vector3(shift, 0f, 0f));
+                    CompositionVectorHelper.AnimateVector3(nv, "Translation", Vector3.Zero, dur, MotionProfile.EnterCurve);
+                }
+            }
+        }
+        catch
+        {
+            button.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
         }
     }
 
@@ -423,6 +502,23 @@ internal sealed partial class PlaybackView
         videoQueueButton.Padding = new Thickness(9, 0, 9, 0);
         videoQueueButton.Flyout = playlist;
         videoQueueButton.Visibility = items.Count > 1 ? Visibility.Visible : Visibility.Collapsed;
+        if (items.Count > 1 && Motion.Enabled && Motion.QualityLevel != MotionQualityLevel.Off)
+        {
+            var qv = ElementCompositionPreview.GetElementVisual(videoQueueButton);
+            qv.Opacity = 0f;
+            qv.Scale = new Vector3(0.85f, 0.85f, 1f);
+            videoQueueButton.Loaded += (s, _) =>
+            {
+                if (s is FrameworkElement fe)
+                {
+                    var v = ElementCompositionPreview.GetElementVisual(fe);
+                    v.CenterPoint = new Vector3((float)Math.Max(16, fe.ActualWidth * 0.5), (float)Math.Max(16, fe.ActualHeight * 0.5), 0f);
+                    var dur = Motion.ScaledDuration(MotionProfile.MediaTracksRevealDuration);
+                    CompositionVectorHelper.AnimateScalar(v, "Opacity", 1f, dur, MotionProfile.EnterCurve);
+                    CompositionVectorHelper.AnimateVector3(v, "Scale", Vector3.One, dur, MotionProfile.EnterCurve);
+                }
+            };
+        }
         var leftHeader = new Grid { ColumnSpacing = 8, VerticalAlignment = VerticalAlignment.Center };
         leftHeader.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         leftHeader.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });

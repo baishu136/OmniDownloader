@@ -33,7 +33,7 @@ internal static class SettingsSearchCatalog
         new("RowCloseBehavior", "general", "常规", "关闭主窗口行为", "控制点击右上角关闭按钮时退出或隐藏到托盘", "close tray exit minimize 托盘 退出 关闭"),
         new("RowHomeRecent", "general", "常规", "在首页显示最近下载任务", "在首页下方展示近期任务卡片以便快速预览与操作", "home recent tasks 首页 最近任务"),
         new("RowOnboarding", "general", "常规", "首次使用引导", "重新设置语言、外观、保存目录和网络代理", "onboarding guide 引导 新手"),
-        new("GroupKeyboardShortcuts", "general", "常规", "快捷键", "Ctrl+Z+V 快速解析等", "shortcut hotkey keyboard ctrl+z+v 快捷键 热键 快速解析 剪贴板"),
+        new("GroupKeyboardShortcuts", "general", "常规", "快捷键", "支持自定义录制、冲突检测、禁用与恢复默认", "shortcut hotkey keyboard custom rebind ctrl+z+v 快捷键 热键 自定义 录制 改键 绑定 快速解析 剪贴板"),
 
         // 2. 外观
         new("GroupTheme", "appearance", "外观", "主题模式", "支持跟随系统、浅色与深色模式，并即时平滑切换", "theme dark light system 主题 深色 浅色 跟随系统"),
@@ -47,11 +47,11 @@ internal static class SettingsSearchCatalog
         new("RowFollowDefaultDir", "downloads", "下载与输出", "各媒体分类独立目录", "开启后可分别为视频、图片与音频配置单独保存目录", "video image audio directory folder 分类 独立 目录"),
         new("RowMaxConcurrent", "downloads", "下载与输出", "最大并发下载任务数", "限制同时进行的下载队列数量（1–10）", "concurrent max tasks queue 并发 队列 同时下载"),
 
-        new("GroupRulesMaster", "rules", "下载规则", "下载规则", "规则开关与剪贴板监听", "rules json collection batch quick parse clipboard 规则 下载规则 合集 批量 快速解析 剪贴板"),
+        new("GroupRulesMaster", "rules", "下载规则", "通知", "剪贴板监听与托盘提示", "clipboard tray notice notification 剪贴板 托盘 通知 提示"),
         new("GroupRulesJson", "rules", "下载规则", "JSON 规则", "导入、编辑与粘贴 JSON", "import edit paste json rule 导入 编辑 粘贴 json 规则"),
 
         new("GroupNamingDefault", "naming", "命名规则", "默认命名", "字段顺序与分隔符", "naming filename default order author title url 命名 默认命名 文件名 优先级 UP主 链接"),
-        new("GroupNamingRules", "naming", "命名规则", "命名规则", "JSON 规则与函数", "naming rule json function counter seq collection 命名规则 函数 递增 计数器 合集"),
+        new("GroupNamingRules", "naming", "命名规则", "命名规则", "JSON 规则", "naming rule json counter seq collection 命名规则 递增 计数器 合集"),
 
         // 3.5 视频转 GIF
         new("GroupGifConvert", "gif", "视频转 GIF", "本地视频转 GIF", "批量将本地视频转换为 GIF 动图，支持文件选择、拖放与粘贴文件", "gif video convert batch paste drop local 视频转gif 动图 转换 批量 粘贴 拖放", "GroupGifConvert"),
@@ -78,7 +78,8 @@ internal static class SettingsSearchCatalog
         new("RowAppVersion", "about", "关于", "版本与运行信息", "查看当前客户端版本号与本地安全凭据说明", "about version 版本 关于"),
         new("RowPlatformCatalog", "about", "关于", "支持的平台与解析器目录", "浏览 yt-dlp 与原生支持的上千个媒体站点目录", "catalog sites platforms 支持平台 目录 1600"),
         new("RowAboutGitHub", "about", "关于", "GitHub", "项目开源仓库", "github repo source code 开源 仓库"),
-        new("RowAboutAfdian", "about", "关于", "爱发电", "赞助支持", "afdian sponsor donate 爱发电 赞助")
+        new("RowAboutAfdian", "about", "关于", "爱发电", "赞助支持", "afdian sponsor donate 爱发电 赞助"),
+        new("RowAboutUserAgreement", "about", "关于", "用户协议与免责声明", "查看当前生效的用户协议与免责声明", "terms agreement license disclaimer 用户协议 免责声明 条款")
     ];
 
     internal static List<SettingsSearchMatch> Search(string? query, LocalizationService loc)

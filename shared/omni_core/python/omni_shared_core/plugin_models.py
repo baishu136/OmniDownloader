@@ -76,7 +76,10 @@ def normalize_plugin_manifest(raw: Any) -> dict[str, Any]:
 
     default_api_ver = 2 if schema == PLUGIN_SCHEMA_V2 else 1
     try:
-        api_version = int(raw.get("apiVersion", default_api_ver))
+        requested = raw.get("apiVersion", default_api_ver)
+        if isinstance(requested, bool) or not isinstance(requested, (int, str)):
+            raise ValueError
+        api_version = int(requested)
     except (TypeError, ValueError) as exc:
         raise ValueError("[INVALID_INPUT] apiVersion 必须是整数") from exc
     if api_version not in (1, 2):

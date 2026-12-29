@@ -25,18 +25,9 @@ struct CustomCookieSection: View {
                         .font(.caption.weight(.semibold))
                 }
                 .textCase(nil)
-            },
-            footer: Text(L("内置平台登录优先于自定义档案。Cookie 加密存储于本机钥匙串，界面永不回显明文。"))
+            }
         ) {
-            if store.profiles.isEmpty {
-                HStack(spacing: 10) {
-                    Image(systemName: "key.horizontal")
-                        .foregroundColor(OmniPalette.secondary)
-                    Text(L("暂无自定义 Cookie 档案"))
-                        .font(.subheadline)
-                        .foregroundColor(OmniPalette.secondary)
-                }
-            } else {
+            if !store.profiles.isEmpty {
                 ForEach(store.profiles) { profile in
                     profileRow(profile)
                         .swipeActions(edge: .trailing, allowsFullSwipe: false) {

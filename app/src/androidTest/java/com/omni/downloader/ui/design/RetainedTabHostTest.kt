@@ -89,6 +89,34 @@ class RetainedTabHostTest {
         compose.onNodeWithText("row100").assertIsDisplayed()
         compose.runOnIdle { assertSame(firstToken, tokens[0]); assertEquals(1, collectors.get()) }
     }
+    @Test fun earlyReversalReleasesTheVisibleTabBeforeAFullFadeIn() {
+        var selected by mutableIntStateOf(0)
+        val state = HierarchyTransitionState(0)
+        compose.mainClock.autoAdvance = false
+        try {
+            compose.setContent {
+                RetainedTabHost(selected, 2, Modifier.fillMaxSize(), hierarchyState = state) { tab ->
+                    Text("tab $tab")
+                }
+            }
+            compose.runOnUiThread { selected = 1 }
+            compose.mainClock.advanceTimeBy(48)
+            compose.runOnUiThread {
+                assertEquals(0, state.displayedTab)
+                assertTrue(state.isTransitioning)
+                selected = 0
+            }
+            compose.mainClock.advanceTimeBy(128)
+            compose.runOnUiThread {
+                assertFalse(state.isTransitioning)
+                assertEquals(0, state.displayedTab)
+                assertEquals(1f, state.progress.value, 0.001f)
+            }
+        } finally {
+            compose.mainClock.autoAdvance = true
+        }
+    }
+
     @Test fun rapidTabRetargetRestoresContentAndRetainsIdentity() {
         var selected by mutableIntStateOf(0)
         val tokens = arrayOfNulls<Any>(3)

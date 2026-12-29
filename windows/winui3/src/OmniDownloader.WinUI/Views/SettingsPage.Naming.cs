@@ -1,8 +1,10 @@
 using System.Numerics;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Hosting;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
+using OmniDownloader.WinUI.Core.Services;
 using OmniDownloader.WinUI.Helpers;
 using OmniDownloader.WinUI.ViewModels;
 using Windows.ApplicationModel.DataTransfer;
@@ -40,35 +42,474 @@ public sealed partial class SettingsPage
     private long _settleVersion;
     private ThemeShadow? _dragShadow;
 
+    private DefaultNamingFieldItemVm? _candField;
+    private FrameworkElement? _candChipHost;
+    private UIElement? _candChipButton;
+    private Border? _candProxy;
+    private FontIcon? _candProxyHandle;
+    private TextBlock? _candProxyLabel;
+    private StackPanel? _candProxyActions;
+    private Point _candPressInOverlay;
+    private Rect _candStartRect;
+    private double _candAnchorX;
+    private double _candAnchorY;
+    private double _candLabelStartLeft;
+    private double _candOrderOriginX;
+    private double _candOrderOriginY;
+    private double _candActiveCardW;
+    private double _candActiveCardH;
+    private double _candRowStride;
+    private bool _candDragging;
+    private bool _candMorphed;
+    private bool _candSettling;
+    private bool _candRenderHooked;
+    private int _candSlot = -1;
+    private Point _candPointerInOverlay;
+    private float _candMorphProgress;
+    private float _candMorphStart;
+    private float _candMorphTarget;
+    private long _candMorphStartTicks;
+    private double _candMorphDurationMs;
+    private Point _candSettleFrom;
+    private Point _candSettleTo;
+    private bool _candSettleCommit;
+    private int _candSettleSlot = -1;
+    private long _candSettleStartTicks;
+    private double _candSettleDurationMs;
+    private long _candVersion;
+
     private void NamingCandidateChip_Click(object sender, RoutedEventArgs e)
     {
-        if (sender is Button { Tag: DefaultNamingFieldItemVm field } && _draggedField is null && _pointerField is null)
+        if (sender is Button { Tag: DefaultNamingFieldItemVm field } && _draggedField is null && _pointerField is null && _candField is null)
             NamingVm.AddCandidate(field.Key);
     }
 
-    private void NamingCandidate_Tapped(object sender, TappedRoutedEventArgs e)
+    private void NamingCandidate_PointerPressed(object sender, PointerRoutedEventArgs e)
     {
-        if (sender is Border { Tag: DefaultNamingFieldItemVm field } && _draggedField is null && _pointerField is null)
+        if (_pointerSettling || _candSettling || sender is not Border { Tag: DefaultNamingFieldItemVm field } hitBorder) return;
+        if (FindName(nameof(NamingDragOverlay)) is not Canvas overlay) return;
+        var pt = e.GetCurrentPoint(overlay);
+        if (pt.PointerDeviceType == Microsoft.UI.Input.PointerDeviceType.Mouse && !pt.Properties.IsLeftButtonPressed) return;
+
+        var host = VisualTreeHelper.GetParent(hitBorder) as FrameworkElement ?? hitBorder;
+        var chipPos = host.TransformToVisual(overlay).TransformPoint(new Point());
+        var startRect = new Rect(chipPos.X, chipPos.Y, Math.Max(host.ActualWidth, 40), Math.Max(host.ActualHeight, 28));
+
+        _candField = field;
+        _candChipHost = host;
+        _candChipButton = host is Grid g && g.Children.Count > 0 ? g.Children[0] : null;
+        _candPressInOverlay = pt.Position;
+        _candPointerInOverlay = pt.Position;
+        _candStartRect = startRect;
+        _candAnchorX = Math.Clamp(pt.Position.X - startRect.X, 0, startRect.Width);
+        _candAnchorY = Math.Clamp(pt.Position.Y - startRect.Y, 0, startRect.Height);
+        _candDragging = false;
+        _candMorphed = false;
+        _candSlot = -1;
+
+        hitBorder.CapturePointer(e.Pointer);
+        e.Handled = true;
+    }
+
+    private void BeginCandidateProxyDrag()
+    {
+        if (_candField is not { } field || FindName(nameof(NamingDragOverlay)) is not Canvas overlay) return;
+        _candDragging = true;
+        Interlocked.Increment(ref _candVersion);
+
+        var zoneRef = NamingOrder.ActualHeight > 0 ? (FrameworkElement)NamingOrder : NamingOrderZone;
+        var orderOrigin = zoneRef.TransformToVisual(overlay).TransformPoint(new Point());
+        _candOrderOriginX = orderOrigin.X;
+        _candOrderOriginY = orderOrigin.Y;
+        _candActiveCardW = Math.Max(zoneRef.ActualWidth, _candStartRect.Width);
+        if (NamingOrder.ContainerFromIndex(0) is FrameworkElement firstRow && firstRow.ActualHeight > 8)
         {
-            e.Handled = true;
-            NamingVm.AddCandidate(field.Key);
+            _candRowStride = firstRow.ActualHeight;
+            _candActiveCardH = Math.Max(firstRow.ActualHeight - 8, 34);
+        }
+        else
+        {
+            _candRowStride = 44;
+            _candActiveCardH = 38;
+        }
+
+        var isDark = ActualTheme == ElementTheme.Dark;
+        var fgBrush = (NamingDefaultBodyGrid.Resources.TryGetValue("TextFillColorSecondaryBrush", out var rb) ? rb : null) as Brush
+                      ?? (Application.Current.Resources.TryGetValue("TextFillColorSecondaryBrush", out var ab) ? ab : null) as Brush;
+        var handle = new FontIcon
+        {
+            Glyph = "\uE76F",
+            FontSize = 14,
+            HorizontalAlignment = HorizontalAlignment.Left,
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(10, 0, 0, 0),
+            Opacity = 0
+        };
+        if (fgBrush is not null) handle.Foreground = fgBrush;
+        var label = new TextBlock
+        {
+            Text = field.Label,
+            FontSize = 13,
+            HorizontalAlignment = HorizontalAlignment.Left,
+            VerticalAlignment = VerticalAlignment.Center,
+            TextTrimming = TextTrimming.CharacterEllipsis
+        };
+        label.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+        _candLabelStartLeft = Math.Max(8, (_candStartRect.Width - label.DesiredSize.Width) * 0.5);
+        label.Margin = new Thickness(_candLabelStartLeft, 0, 0, 0);
+
+        var actions = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Spacing = 2,
+            HorizontalAlignment = HorizontalAlignment.Right,
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(0, 0, 6, 0),
+            Opacity = 0,
+            Children =
+            {
+                new Border { Width = 24, Height = 24, Child = new FontIcon { Glyph = "\uE70E", FontSize = 11 } },
+                new Border { Width = 24, Height = 24, Child = new FontIcon { Glyph = "\uE70D", FontSize = 11 } },
+                new Border { Width = 24, Height = 24, Child = new FontIcon { Glyph = "\uE711", FontSize = 11 } }
+            }
+        };
+
+        var grid = new Grid();
+        grid.Children.Add(handle);
+        grid.Children.Add(label);
+        grid.Children.Add(actions);
+
+        _dragShadow ??= new ThemeShadow();
+        var proxy = new Border
+        {
+            Width = _candStartRect.Width,
+            Height = _candStartRect.Height,
+            CornerRadius = new CornerRadius(6),
+            BorderThickness = new Thickness(1),
+            Background = isDark ? DarkDragBg : LightDragBg,
+            BorderBrush = isDark ? DarkDragBorder : LightDragBorder,
+            Shadow = _dragShadow,
+            Child = grid,
+            IsHitTestVisible = false,
+            Translation = new Vector3(0, 0, 20f)
+        };
+
+        _candProxy = proxy;
+        _candProxyHandle = handle;
+        _candProxyLabel = label;
+        _candProxyActions = actions;
+        _candMorphProgress = 0f;
+        _candMorphStart = 0f;
+        _candMorphTarget = 0f;
+
+        overlay.Children.Clear();
+        overlay.Children.Add(proxy);
+        ApplyCandidateProxyVisual(0f, _candStartRect.X, _candStartRect.Y);
+
+        if (_candChipButton is not null)
+        {
+            if (Motion.Enabled && Motion.QualityLevel != MotionQualityLevel.Off)
+            {
+                var bv = ElementCompositionPreview.GetElementVisual(_candChipButton);
+                CompositionVectorHelper.AnimateScalar(bv, "Opacity", 0.3f, Motion.ScaledDuration(MotionProfile.NamingDragFadeDuration), MotionProfile.FadeOutCurve);
+            }
+            else
+            {
+                _candChipButton.Opacity = 0.3;
+            }
         }
     }
 
-    private void NamingField_DragStarting(UIElement sender, DragStartingEventArgs args)
+    private void NamingCandidate_PointerMoved(object sender, PointerRoutedEventArgs e)
     {
-        if (sender is not FrameworkElement { Tag: DefaultNamingFieldItemVm field }) return;
-        _draggedField = field;
-        args.Data.Properties["NamingField"] = field.Key;
-        args.Data.RequestedOperation = DataPackageOperation.Move;
-        sender.Opacity = 0.4;
+        if (_candField is null || _candSettling) return;
+        if (FindName(nameof(NamingDragOverlay)) is not Canvas overlay) return;
+        var pt = e.GetCurrentPoint(overlay).Position;
+        _candPointerInOverlay = pt;
+
+        if (!_candDragging)
+        {
+            var dx = pt.X - _candPressInOverlay.X;
+            var dy = pt.Y - _candPressInOverlay.Y;
+            if (Math.Sqrt(dx * dx + dy * dy) < NamingDragThreshold) return;
+            BeginCandidateProxyDrag();
+        }
+
+        // 进入已选区底部下方 28px 时触发形变为完整卡片；向下退出至 48px 时平滑缩回芯片（迟滞防抖）
+        var pointerYInOrder = NamingOrder.ActualHeight > 0
+            ? e.GetCurrentPoint(NamingOrder).Position.Y
+            : e.GetCurrentPoint(NamingOrderZone).Position.Y;
+        var enterThreshold = NamingOrder.ActualHeight > 0 ? NamingOrder.ActualHeight + 28.0 : NamingOrderZone.ActualHeight + 24.0;
+        var exitThreshold = enterThreshold + 20.0;
+        var wantMorph = _candMorphed ? pointerYInOrder <= exitThreshold : pointerYInOrder <= enterThreshold;
+
+        if (wantMorph != _candMorphed)
+        {
+            _candMorphed = wantMorph;
+            StartCandidateMorph(wantMorph ? 1f : 0f);
+            if (!wantMorph)
+            {
+                _candSlot = -1;
+                ShowNamingGap(-1);
+            }
+        }
+
+        if (_candMorphed)
+        {
+            var slot = NamingSlotFromY(pointerYInOrder);
+            if (slot != _candSlot)
+            {
+                _candSlot = slot;
+                ShowNamingGap(slot);
+            }
+        }
+
+        if (!_candRenderHooked)
+        {
+            var pos = ComputeCandidateProxyTargetPosition(_candMorphProgress);
+            ApplyCandidateProxyVisual(_candMorphProgress, pos.X, pos.Y);
+        }
+        e.Handled = true;
     }
 
-    private void NamingField_DropCompleted(UIElement sender, DropCompletedEventArgs args)
+    private int NamingSlotFromY(double yInOrder)
     {
-        sender.Opacity = 1;
-        _draggedField = null;
-        ResetNamingTarget();
+        for (var i = 0; i < NamingVm.ActiveFields.Count; i++)
+        {
+            if (NamingOrder.ContainerFromIndex(i) is not FrameworkElement row) continue;
+            var top = row.TransformToVisual(NamingOrder).TransformPoint(new Point()).Y;
+            if (yInOrder < top + row.ActualHeight * 0.5) return i;
+        }
+        return NamingVm.ActiveFields.Count;
+    }
+
+    private Point ComputeCandidateProxyTargetPosition(float t)
+    {
+        var chipLeft = _candPointerInOverlay.X - _candAnchorX;
+        var chipTop = _candPointerInOverlay.Y - _candAnchorY;
+        var cardLeft = _candOrderOriginX;
+        var cardTop = _candPointerInOverlay.Y - _candActiveCardH * 0.5;
+        return new Point(chipLeft + (cardLeft - chipLeft) * t, chipTop + (cardTop - chipTop) * t);
+    }
+
+    private void StartCandidateMorph(float target)
+    {
+        _candMorphStart = _candMorphProgress;
+        _candMorphTarget = target;
+        if (!Motion.Enabled || Motion.QualityLevel == MotionQualityLevel.Off)
+        {
+            _candMorphProgress = target;
+            var pos = ComputeCandidateProxyTargetPosition(target);
+            ApplyCandidateProxyVisual(target, pos.X, pos.Y);
+            return;
+        }
+        _candMorphStartTicks = System.Diagnostics.Stopwatch.GetTimestamp();
+        _candMorphDurationMs = Math.Max(80, Motion.ScaledDuration(190));
+        EnsureCandidateRenderHook();
+    }
+
+    private void ApplyCandidateProxyVisual(float t, double left, double top)
+    {
+        if (_candProxy is not { } proxy) return;
+        var clamped = Math.Clamp(t, 0f, 1f);
+        var w = _candStartRect.Width + (_candActiveCardW - _candStartRect.Width) * clamped;
+        var h = _candStartRect.Height + (_candActiveCardH - _candStartRect.Height) * clamped;
+        proxy.Width = Math.Max(16, w);
+        proxy.Height = Math.Max(16, h);
+        proxy.CornerRadius = new CornerRadius(6 + clamped);
+        Canvas.SetLeft(proxy, left);
+        Canvas.SetTop(proxy, top);
+
+        if (_candProxyHandle is not null)
+        {
+            _candProxyHandle.Opacity = Math.Clamp((clamped - 0.15f) / 0.7f, 0f, 1f);
+            _candProxyHandle.Translation = new Vector3((1f - clamped) * -6f, 0, 0);
+        }
+        if (_candProxyLabel is not null)
+        {
+            _candProxyLabel.FontSize = 13 + clamped;
+            var marginLeft = _candLabelStartLeft + (34.0 - _candLabelStartLeft) * clamped;
+            var rightPad = 6.0 + 78.0 * clamped;
+            _candProxyLabel.Margin = new Thickness(marginLeft, 0, rightPad, 0);
+        }
+        if (_candProxyActions is not null)
+        {
+            _candProxyActions.Opacity = Math.Clamp((clamped - 0.25f) / 0.75f, 0f, 1f);
+            _candProxyActions.Translation = new Vector3((1f - clamped) * 8f, 0, 0);
+        }
+    }
+
+    private void NamingCandidate_PointerReleased(object sender, PointerRoutedEventArgs e)
+    {
+        if (_candField is null || _candSettling) return;
+        if (sender is UIElement ui) ui.ReleasePointerCapture(e.Pointer);
+        FinishCandidateDrag(commit: true);
+        e.Handled = true;
+    }
+
+    private void NamingCandidate_PointerCanceled(object sender, PointerRoutedEventArgs e) =>
+        FinishCandidateDrag(commit: false);
+
+    private void NamingCandidate_PointerCaptureLost(object sender, PointerRoutedEventArgs e)
+    {
+        if (_candField is not null && !_candSettling) FinishCandidateDrag(commit: true);
+    }
+
+    private void FinishCandidateDrag(bool commit)
+    {
+        if (_candField is not { } field) return;
+        if (!_candDragging)
+        {
+            _candField = null;
+            _candChipHost = null;
+            _candChipButton = null;
+            if (commit) NamingVm.AddCandidate(field.Key);
+            return;
+        }
+
+        var doCommit = commit && _candMorphed;
+        var slot = Math.Clamp(_candSlot < 0 ? NamingVm.ActiveFields.Count : _candSlot, 0, NamingVm.ActiveFields.Count);
+        var fromPos = _candProxy is not null
+            ? new Point(Canvas.GetLeft(_candProxy), Canvas.GetTop(_candProxy))
+            : ComputeCandidateProxyTargetPosition(_candMorphProgress);
+        var toPos = doCommit
+            ? new Point(_candOrderOriginX, _candOrderOriginY + slot * _candRowStride + 4.0)
+            : new Point(_candStartRect.X, _candStartRect.Y);
+
+        if (!Motion.Enabled || Motion.QualityLevel == MotionQualityLevel.Off || _candProxy is null)
+        {
+            CommitCandidateDragEnd(field, doCommit, slot);
+            return;
+        }
+
+        _candSettling = true;
+        _candSettleCommit = doCommit;
+        _candSettleSlot = slot;
+        _candSettleFrom = fromPos;
+        _candSettleTo = toPos;
+        _candMorphStart = _candMorphProgress;
+        _candMorphTarget = doCommit ? 1f : 0f;
+        _candSettleStartTicks = System.Diagnostics.Stopwatch.GetTimestamp();
+        _candSettleDurationMs = Math.Max(90, Motion.ScaledDuration(doCommit ? 170 : 150));
+        EnsureCandidateRenderHook();
+    }
+
+    private void EnsureCandidateRenderHook()
+    {
+        if (_candRenderHooked) return;
+        _candRenderHooked = true;
+        CompositionTarget.Rendering += CandidateDrag_Rendering;
+    }
+
+    private void UnhookCandidateRenderHook()
+    {
+        if (!_candRenderHooked) return;
+        _candRenderHooked = false;
+        CompositionTarget.Rendering -= CandidateDrag_Rendering;
+    }
+
+    private void CandidateDrag_Rendering(object? sender, object e)
+    {
+        if (_candProxy is null || _candField is not { } field)
+        {
+            CleanupCandidateDragOverlay();
+            return;
+        }
+
+        var now = System.Diagnostics.Stopwatch.GetTimestamp();
+        if (_candSettling)
+        {
+            var elapsedMs = (now - _candSettleStartTicks) * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
+            var raw = Math.Clamp(elapsedMs / _candSettleDurationMs, 0.0, 1.0);
+            var eased = (float)(1.0 - Math.Pow(1.0 - raw, 3.0));
+            _candMorphProgress = _candMorphStart + (_candMorphTarget - _candMorphStart) * eased;
+            var x = _candSettleFrom.X + (_candSettleTo.X - _candSettleFrom.X) * eased;
+            var y = _candSettleFrom.Y + (_candSettleTo.Y - _candSettleFrom.Y) * eased;
+            ApplyCandidateProxyVisual(_candMorphProgress, x, y);
+            if (raw >= 1.0)
+            {
+                CommitCandidateDragEnd(field, _candSettleCommit, _candSettleSlot);
+            }
+            return;
+        }
+
+        var morphElapsedMs = (now - _candMorphStartTicks) * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
+        var mRaw = Math.Clamp(morphElapsedMs / _candMorphDurationMs, 0.0, 1.0);
+        var mEased = (float)(1.0 - Math.Pow(1.0 - mRaw, 3.0));
+        _candMorphProgress = _candMorphStart + (_candMorphTarget - _candMorphStart) * mEased;
+        var pos = ComputeCandidateProxyTargetPosition(_candMorphProgress);
+        ApplyCandidateProxyVisual(_candMorphProgress, pos.X, pos.Y);
+        if (mRaw >= 1.0)
+        {
+            UnhookCandidateRenderHook();
+        }
+    }
+
+    private void CommitCandidateDragEnd(DefaultNamingFieldItemVm field, bool commit, int slot)
+    {
+        var btn = _candChipButton;
+        UnhookCandidateRenderHook();
+        if (FindName(nameof(NamingDragOverlay)) is Canvas overlay) overlay.Children.Clear();
+        _candProxy = null;
+        _candProxyHandle = null;
+        _candProxyLabel = null;
+        _candProxyActions = null;
+        _candField = null;
+        _candChipHost = null;
+        _candChipButton = null;
+        _candDragging = false;
+        _candMorphed = false;
+        _candSettling = false;
+        _candSlot = -1;
+
+        if (btn is not null)
+        {
+            var bv = ElementCompositionPreview.GetElementVisual(btn);
+            bv.StopAnimation("Opacity");
+            bv.Opacity = 1f;
+            btn.Opacity = 1;
+        }
+
+        if (commit)
+        {
+            // 落盘瞬间短暂关闭 RepositionThemeTransition 并清理让位偏移，避免与无缝代理重合后再跳帧
+            var savedTransitions = NamingOrder.ItemContainerTransitions;
+            NamingOrder.ItemContainerTransitions = null;
+            ShowNamingGap(-1);
+            ClearAllCardTransforms();
+            NamingVm.PlaceField(field, slot);
+            DispatcherQueue?.TryEnqueue(() => NamingOrder.ItemContainerTransitions = savedTransitions);
+        }
+        else
+        {
+            ShowNamingGap(-1);
+        }
+    }
+
+    private void CleanupCandidateDragOverlay()
+    {
+        Interlocked.Increment(ref _candVersion);
+        UnhookCandidateRenderHook();
+        if (_candChipButton is not null)
+        {
+            var bv = ElementCompositionPreview.GetElementVisual(_candChipButton);
+            bv.StopAnimation("Opacity");
+            bv.Opacity = 1f;
+            _candChipButton.Opacity = 1;
+        }
+        if (FindName(nameof(NamingDragOverlay)) is Canvas overlay) overlay.Children.Clear();
+        _candProxy = null;
+        _candProxyHandle = null;
+        _candProxyLabel = null;
+        _candProxyActions = null;
+        _candField = null;
+        _candChipHost = null;
+        _candChipButton = null;
+        _candDragging = false;
+        _candMorphed = false;
+        _candSettling = false;
+        _candSlot = -1;
+        if (_pointerField is null) ShowNamingGap(-1);
     }
 
     private static bool IsInsideButton(DependencyObject? src, DependencyObject stopAt)
@@ -138,12 +579,12 @@ public sealed partial class SettingsPage
         var isDark = ActualTheme == ElementTheme.Dark;
         card.Background = isDark ? DarkDragBg : LightDragBg;
         card.BorderBrush = isDark ? DarkDragBorder : LightDragBorder;
-        card.CenterPoint = new Vector3((float)(card.ActualWidth / 2.0), (float)(card.ActualHeight / 2.0), 0);
+        card.CenterPoint = new Vector3((float)card.ActualWidth * 0.5f, (float)card.ActualHeight * 0.5f, 0f);
         _dragShadow ??= new ThemeShadow();
         card.Shadow = _dragShadow;
         card.TranslationTransition = null;
-        card.ScaleTransition = Motion.Enabled
-            ? new Vector3Transition { Duration = TimeSpan.FromMilliseconds(Motion.ScaledDuration(120)) }
+        card.ScaleTransition = Motion.Enabled && Motion.QualityLevel != MotionQualityLevel.Off
+            ? new Vector3Transition { Duration = TimeSpan.FromMilliseconds(Motion.ScaledDuration(MotionProfile.NamingDragFadeDuration)) }
             : null;
         card.Scale = new Vector3(1.012f, 1.012f, 1f);
         NamingInsertionLine.Visibility = Visibility.Collapsed;
@@ -173,7 +614,26 @@ public sealed partial class SettingsPage
         if (overCand != _pointerOverCandidate)
         {
             _pointerOverCandidate = overCand;
-            NamingCandidateZone.BorderBrush = overCand ? NamingInsertionLine.Background : null;
+            card.CenterPoint = new Vector3((float)card.ActualWidth * 0.5f, (float)card.ActualHeight * 0.5f, 0f);
+            card.Scale = overCand ? new Vector3(0.95f, 0.95f, 1f) : new Vector3(1.012f, 1.012f, 1f);
+            if (Motion.Enabled && Motion.QualityLevel != MotionQualityLevel.Off)
+            {
+                var targetColor = (NamingInsertionLine.Background as SolidColorBrush)?.Color ?? Microsoft.UI.Colors.DodgerBlue;
+                if (NamingCandidateZone.BorderBrush is not SolidColorBrush zoneBrush)
+                {
+                    zoneBrush = new SolidColorBrush(Windows.UI.Color.FromArgb(0, targetColor.R, targetColor.G, targetColor.B));
+                    NamingCandidateZone.BorderBrush = zoneBrush;
+                }
+                Motion.AnimateColor(
+                    zoneBrush,
+                    overCand ? targetColor : Windows.UI.Color.FromArgb(0, targetColor.R, targetColor.G, targetColor.B),
+                    animate: true,
+                    duration: Motion.ScaledDuration(MotionProfile.NamingCandidateBorderDuration));
+            }
+            else
+            {
+                NamingCandidateZone.BorderBrush = overCand ? NamingInsertionLine.Background : null;
+            }
         }
 
         if (overCand)
@@ -213,7 +673,9 @@ public sealed partial class SettingsPage
     }
 
     private Vector3Transition? MakeReorderTransition(int fullMs = 175) =>
-        Motion.Enabled ? new Vector3Transition { Duration = TimeSpan.FromMilliseconds(Motion.ScaledDuration(fullMs)) } : null;
+        Motion.Enabled && Motion.QualityLevel != MotionQualityLevel.Off
+            ? new Vector3Transition { Duration = TimeSpan.FromMilliseconds(Motion.ScaledDuration(fullMs)) }
+            : null;
 
     private UIElement? GetActiveCard(int index)
     {

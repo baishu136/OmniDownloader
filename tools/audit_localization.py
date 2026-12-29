@@ -75,6 +75,10 @@ def winui_ui_keys():
         for raw_val in re.findall(r'(?:\bLoc\.T|\.T|\bT|\.Format|Notify)\(\s*"((?:\\.|[^"\\\n])+)"', text):
             value = _unescape(raw_val)
             if HAN.search(value): keys.add(value)
+        if path.name == 'ShortcutBindings.cs':
+            keys.update(_unescape(v) for v in re.findall(
+                r'\bnew\s*\(\s*ShortcutActionIds\.\w+\s*,\s*"((?:\\.|[^"\\])*)"', text
+            ) if HAN.search(v))
     ui = ROOT / 'windows/winui3/src/OmniDownloader.WinUI'
     for file, fields in (
         ('Views/SettingsPage.xaml.cs', slice(1, 3)),

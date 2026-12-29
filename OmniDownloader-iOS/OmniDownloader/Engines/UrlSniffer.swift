@@ -18,12 +18,18 @@ public class UrlSniffer {
 
     private static func cleanShare(_ raw: String) -> String {
         var value = raw
-        while let last = value.last, "]},;!?".contains(last) { value.removeLast() }
-        if value.last == ")" {
-            var excess = value.filter { $0 == ")" }.count - value.filter { $0 == "(" }.count
-            while excess > 0 && value.last == ")" {
+        while let last = value.last, ",;!?".contains(last) { value.removeLast() }
+        if let last = value.last, ")]}".contains(last) {
+            var excess: [Character: Int] = [")": 0, "]": 0, "}": 0]
+            let pairs: [Character: Character] = ["(": ")", "[": "]", "{": "}"]
+            for character in value {
+                if let closing = pairs[character] { excess[closing, default: 0] -= 1 }
+                else if excess[character] != nil { excess[character, default: 0] += 1 }
+            }
+            while let tail = value.last {
+                if excess[tail, default: 0] > 0 { excess[tail, default: 0] -= 1 }
+                else if !",;!?".contains(tail) { break }
                 value.removeLast()
-                excess -= 1
             }
         }
         if value.lowercased().hasPrefix("bv") { return "https://www.bilibili.com/video/BV" + String(value.dropFirst(2)) }

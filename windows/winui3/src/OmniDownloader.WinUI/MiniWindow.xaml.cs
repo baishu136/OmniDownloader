@@ -1,6 +1,9 @@
+using System.Numerics;
+using Microsoft.UI.Composition;
 using Microsoft.UI.Dispatching;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Hosting;
 using Microsoft.UI.Xaml.Media.Imaging;
 using OmniDownloader.WinUI.Core.Services;
 using OmniDownloader.WinUI.Helpers;
@@ -28,6 +31,7 @@ public sealed partial class MiniWindow : Window
     private string _lastDisplaySignature = string.Empty;
     private int _fitWidthDip, _fitHeightPx;
     private bool _fitted, _autoHeight = true, _fitPending;
+    private CancellationTokenSource? _resizeCts;
     private readonly DispatcherQueueTimer _geometryTimer;
     private readonly BorderlessWindowChromeHelper? _chrome;
     private TitleBarNativeRegions? _titleBarNativeRegions;
@@ -101,11 +105,13 @@ public sealed partial class MiniWindow : Window
         {
             ClampIntoWorkArea(Scale, WorkArea);
         }
+        PlayShowEntrance();
     }
 
     public void RestoreOrActivate()
     {
         if (_closed) return;
+        var wasHidden = !AppWindow.IsVisible;
         if (AppWindow.Presenter is OverlappedPresenter presenter && presenter.State == OverlappedPresenterState.Minimized) presenter.Restore();
         AppWindow.Show();
         Activate();
@@ -113,6 +119,48 @@ public sealed partial class MiniWindow : Window
         ApplyTopmost(force: true);
         if (_fitPending) FitCompactHeight();
         Services.SetWindowVisibility(this, true);
+        if (wasHidden && RootGrid.IsLoaded) PlayShowEntrance();
+    }
+
+    private void PlayShowEntrance()
+    {
+        if (_closed || RootGrid is null) return;
+        try
+        {
+            var v = ElementCompositionPreview.GetElementVisual(RootGrid);
+            if (!Motion.Enabled || Motion.QualityLevel == MotionQualityLevel.Off)
+            {
+                v.StopAnimation("Opacity");
+                v.StopAnimation("Scale");
+                v.Opacity = 1f;
+                v.Scale = Vector3.One;
+                return;
+            }
+            var w = RootGrid.ActualWidth > 0 ? (float)RootGrid.ActualWidth : DefaultMiniWidthDip;
+            var h = RootGrid.ActualHeight > 0 ? (float)RootGrid.ActualHeight : DefaultMiniHeightDip;
+            v.CenterPoint = new Vector3(w * 0.5f, h * 0.5f, 0f);
+            v.StopAnimation("Opacity");
+            v.StopAnimation("Scale");
+            v.Opacity = 0f;
+            v.Scale = new Vector3(0.96f, 0.96f, 1f);
+            var durMs = Math.Max(1, Motion.ScaledDuration(MotionProfile.MiniWindowEnterDuration));
+            var c = v.Compositor;
+            using var ease = Motion.Ease(c);
+            using var op = c.CreateScalarKeyFrameAnimation();
+            op.InsertExpressionKeyFrame(0f, "this.StartingValue");
+            op.InsertKeyFrame(1f, 1f, ease);
+            op.Duration = TimeSpan.FromMilliseconds(durMs);
+            op.StopBehavior = AnimationStopBehavior.SetToFinalValue;
+            v.StartAnimation("Opacity", op);
+
+            using var sc = c.CreateVector3KeyFrameAnimation();
+            sc.InsertExpressionKeyFrame(0f, "this.StartingValue");
+            sc.InsertKeyFrame(1f, Vector3.One, ease);
+            sc.Duration = TimeSpan.FromMilliseconds(durMs);
+            sc.StopBehavior = AnimationStopBehavior.SetToFinalValue;
+            v.StartAnimation("Scale", sc);
+        }
+        catch { }
     }
 
     private double Scale => NativeShellHelper.WindowScale(this);
@@ -207,18 +255,37 @@ public sealed partial class MiniWindow : Window
         var targetPx = Math.Min((int)Math.Ceiling(targetDip * scale), area.Height);
         _fitWidthDip = (int)Math.Round(AppWindow.Size.Width / scale);
         _fitPending = false;
-        if (Math.Abs(AppWindow.Size.Height - targetPx) <= 2)
+        var currentHeight = AppWindow.Size.Height;
+        if (Math.Abs(currentHeight - targetPx) <= 2)
         {
-            _fitHeightPx = AppWindow.Size.Height;
+            _fitHeightPx = currentHeight;
             _fitted = true;
             _autoHeight = true;
             return;
         }
+        CancelPendingResize();
+        var cts = new CancellationTokenSource();
+        _resizeCts = cts;
+        _ = FitCompactHeightAsync(AppWindow.Size.Width, currentHeight, targetPx, area, cts);
+    }
+
+    private void CancelPendingResize()
+    {
+        var cts = _resizeCts;
+        _resizeCts = null;
+        if (cts is null) return;
+        try { cts.Cancel(); } catch { }
+        try { cts.Dispose(); } catch { }
+    }
+
+    private async Task FitCompactHeightAsync(int widthPx, int fromPx, int targetPx, RectInt32 area, CancellationTokenSource cts)
+    {
         _resizing = true;
         try
         {
-            AppWindow.Resize(new SizeInt32(AppWindow.Size.Width, targetPx));
-            // A grown compact height must not push the window below the work area.
+            var animate = Motion.Enabled && Motion.QualityLevel != MotionQualityLevel.Off;
+            await Motion.ResizeHeightAsync(this, widthPx, fromPx, targetPx, animate, cts.Token);
+            if (_closed || cts.IsCancellationRequested) return;
             var position = AppWindow.Position;
             var clampedY = Math.Clamp(position.Y, area.Y, area.Y + Math.Max(0, area.Height - targetPx));
             if (clampedY != position.Y) AppWindow.Move(new PointInt32(position.X, clampedY));
@@ -227,9 +294,16 @@ public sealed partial class MiniWindow : Window
             _autoHeight = true;
             SaveBounds();
         }
+        catch (OperationCanceledException) { }
+        catch { }
         finally
         {
-            _resizing = false;
+            if (ReferenceEquals(_resizeCts, cts))
+            {
+                _resizeCts = null;
+                _resizing = false;
+            }
+            try { cts.Dispose(); } catch { }
         }
     }
 
@@ -498,6 +572,7 @@ public sealed partial class MiniWindow : Window
         SaveBounds();
         Services.LocalState.Flush();
         _closed = true;
+        CancelPendingResize();
         Closed -= WindowClosed;
         Activated -= Window_Activated;
         RootGrid.ActualThemeChanged -= RootGrid_ActualThemeChanged;

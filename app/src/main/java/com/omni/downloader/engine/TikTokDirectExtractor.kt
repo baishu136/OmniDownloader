@@ -39,6 +39,14 @@ object TikTokDirectExtractor {
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(25, TimeUnit.SECONDS)
         .build()
+    // 第三方公共解析接口仅作快速首探，限制短超时以便异常时及时降级 yt-dlp
+    private val publicApiClient = OkHttpClient.Builder().proxySelector(NetworkProxy)
+        .followRedirects(true)
+        .followSslRedirects(true)
+        .connectTimeout(6, TimeUnit.SECONDS)
+        .readTimeout(8, TimeUnit.SECONDS)
+        .callTimeout(10, TimeUnit.SECONDS)
+        .build()
 
     // 缓存已解析出的直链以供下载时直接复用（带 TTL、容量上限与代理作用域隔离）
     private val directStreamCache = object : LinkedHashMap<String, DirectStreamInfo>(32, 0.75f, true) {
@@ -82,6 +90,9 @@ object TikTokDirectExtractor {
         try {
             val resolvedUrl = followRedirects(rawUrl)
             Log.d(TAG, "TikTok 解析重定向目标: $resolvedUrl")
+            if (resolvedUrl.lowercase(Locale.ROOT).contains("/photo/")) {
+                return@withContext Result.failure(Exception("[NO_MEDIA] 该 TikTok 链接为图文帖，请使用图文解析提取原图"))
+            }
 
             // 提取数字视频 ID
             val idMatcher = Pattern.compile("""/video/(\d+)""").matcher(resolvedUrl)
@@ -102,11 +113,16 @@ object TikTokDirectExtractor {
                 .header("User-Agent", MOBILE_UA)
                 .build()
 
-            val body = httpClient.newCall(req).execute().use { resp ->
+            val body = publicApiClient.newCall(req).execute().use { resp ->
                 if (!resp.isSuccessful) {
                     return@withContext Result.failure(IOException("TikWM 接口 HTTP ${resp.code}"))
                 }
-                resp.body?.string() ?: return@withContext Result.failure(Exception("TikWM 返回为空响应"))
+                val contentType = resp.header("Content-Type").orEmpty().lowercase(Locale.ROOT)
+                val text = resp.body?.string() ?: return@withContext Result.failure(Exception("TikWM 返回为空响应"))
+                if (contentType.contains("text/html") || !text.trimStart().startsWith("{")) {
+                    return@withContext Result.failure(IOException("TikWM 返回非 JSON 响应"))
+                }
+                text
             }
             val json = JSONObject(body)
 

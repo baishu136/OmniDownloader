@@ -133,20 +133,16 @@ public static class MotionProfile
     public const int CardCollapseDurationLight = 140;
     public const float CardExpandShiftDip = 6.0f;
 
-    // === Living Motion 工作区切页「景深压入 × 顺势接管」(Fluent Depth Handover) ===
-    // 方向严格跟随侧边栏顺序：direction = Math.Sign(NavOrder(target) - NavOrder(previous))，
-    // 向下切为 +1、向上切为 -1、同级或首次切入为 0。
-    // 入场（新页顺势接管前景）：位移 direction * 14 → 0，景深 0.986 → 1.0，不透明度 0.15 → 1.0（前 100ms 到位）。
-    // 退场（旧页压入背景退散）：位移 0 → -direction * 6，景深 1.0 → 0.975，不透明度 1.0 → 0；时长必须显著短于入场，避免新旧文字重影。
-    public const int PageEnterDuration = 340;      // Full：柔光顺流入场
-    public const int PageEnterDurationLight = 220; // Light
-    public const int PageExitDuration = 180;       // Full：退场
-    public const int PageExitDurationLight = 130;  // Light
+    // 旧页提前退场，减少两页文字重叠。为合成器在 400 ms 内回写最终态留出余量。
+    public const int PageEnterDuration = 300;
+    public const int PageEnterDurationLight = 200;
+    public const int PageExitDuration = 150;
+    public const int PageExitDurationLight = 120;
     public const float PageEnterDistance = 16.0f;  // Full：+direction * 16 DIP → 0
     public const float PageEnterDistanceLight = 10.0f;
     public const float PageExitDistance = 10.0f;   // Full：0 → -direction * 10 DIP
     public const float PageExitDistanceLight = 6.0f;
-    public const int PageEnterDelayMs = 40;        // 入场延迟接棒
+    public const int PageEnterDelayMs = 20;
     public const int PageStaleExitFadeMs = 110;    // 多余旧页柔和淡出
     public const float PageEnterScale = 0.986f;    // Full：CenterPoint 恒置于页面中心
     public const float PageEnterScaleLight = 0.992f;
@@ -155,7 +151,7 @@ public static class MotionProfile
     public const float PageEnterStartOpacity = 0.15f;
     public const int PageEnterOpacityRevealMs = 100;   // 前 100ms 即到达 1.0，保证首帧可读、无长时间半透明重影
     public const int PageEnterDelay = 0;
-    public const int PageTransitionTotalDuration = PageEnterDuration;
+    public const int PageTransitionTotalDuration = PageEnterDelayMs + PageEnterDuration;
     public const int PageTransitionOverlap = 0;
 
     // === Living Motion Android OmniOptionMenu 移植参数（第 09 / 17 节确认参数） ===
@@ -274,6 +270,150 @@ public static class MotionProfile
     public const int ActionIconExecuteDuration = 300;
     public const int SemanticHoverInDuration = 180;
     public const int SemanticHoverOutDuration = 145;
+
+    // === 动效内核与全局调度令牌 ===
+    public const double LightDurationScale = 0.68;
+    public const int WindowResizeDuration = 240;
+    public const int WindowResizeMinStepPx = 2;
+    public const int WindowResizeThrottleMs = 10;
+    public const int TooltipExitDuration = 90;
+    public const int ProgressStateTransitionDuration = 140;
+    public const double ProgressMinDeltaFraction = 0.004;
+    public const int ProgressThrottleMs = 55;
+    public const int InfoBarOpenDuration = 220;
+    public const int InfoBarCloseDuration = 170;
+    public const int InfoBarOpacityDuration = 150;
+    public const int ScrollBarRevealDuration = 140;
+    public const int ScrollBarHideDuration = 180;
+    public const int ScrollBarScrollHideDebounceMs = 650;
+    public const int AutoGrowFlipDuration = 180;
+    public const int InputArrivalPulseDuration = 330;
+    public const int InputDeleteShowDuration = 160;
+    public const int InputDeleteHideDuration = 110;
+    public const int MenuItemHoverDuration = 110;
+    public const int NoticeRefreshPulseDuration = 160;
+    public const int MiniWindowEnterDuration = 180;
+    public const int MiniStatusSwapDuration = 160;
+    public const int OnboardingStaggerStepMs = 35;
+    public const int OnboardingStaggerCapMs = 260;
+    public const int FormatTileSelectionDuration = 160;
+    public const int FormatTileBadgeExitDuration = 110;
+    public const int FormatTilePressDuration = 110;
+    public const int FormatModeSwitchDuration = 180;
+    public const int FormatPanelFlipDuration = 180;
+    public const int SizeBadgeDuration = 160;
+    public const int CatalogSearchDebounceMs = 90;
+    public const int DeleteIpcWaitBreathingThresholdMs = 120;
+    public const int DeleteFailureShakeDuration = 160;
+    public const int MultiSelectExitCheckDuration = 110;
+    public const int TaskFilterSwitchDuration = 130;
+    public const int TaskCompletedFadeDuration = 140;
+    public const int DraftRemoveExitDuration = 120;
+    public const int DraftImportStaggerStepMs = 22;
+    public const int DraftImportStaggerCapMs = 260;
+    public const int MediaBackdropFadeDuration = 480;
+    public const int MediaControlPressDuration = 90;
+    public const int MediaControlHoverInDuration = 160;
+    public const int MediaControlHoverOutDuration = 185;
+    public const int MediaPulseDuration = 220;
+    public const int MediaSwapOutDuration = 120;
+    public const int MediaSwapInDuration = 240;
+    public const int MediaBubbleFollowDuration = 45;
+    public const int MediaBubblePopDuration = 140;
+    public const int MediaTracksRevealDuration = 160;
+    public const int GalleryRotateDuration = 260;
+    public const int GalleryFilmstripEnterDuration = 230;
+    public const int GalleryFilmstripExitDuration = 170;
+    public const int GalleryFilmstripIndicatorDuration = 180;
+    public const int GalleryHudExitDuration = 140;
+    public const int ImageViewerSlideDuration = 180;
+    public const int SkeletonPulseDuration = 1100;
+    public const int OptionMenuHighlightSlideDuration = 120;
+    public const int CookieModeHeightDuration = 200;
+    public const int QrOverlaySwapDuration = 140;
+    public const int QrConfirmDuration = 220;
+    public const int WebLoadProgressFadeDuration = 160;
+    public const int ValidationShakeDuration = 180;
+    public const int SettingsSearchCrossfadeDuration = 160;
+    public const int SettingsHighlightPulseDuration = 1150;
+    public const int NamingDragFadeDuration = 120;
+    public const int NamingCandidateBorderDuration = 140;
+    public const int PngIconPressBounceDuration = 140;
+
+    /// <summary>连点 90° 旋转时估算当前剩余角并叠加新步进，防止硬重置跳角。</summary>
+    public static float AccumulateInterruptibleRotationDeg(
+        double elapsedMs,
+        int lastDurationMs,
+        float lastStartDeg,
+        float stepDeg = -90f,
+        MotionBezier? curve = null)
+    {
+        var rem = 0f;
+        if (lastDurationMs > 0 && elapsedMs >= 0 && elapsedMs < lastDurationMs)
+        {
+            var progress = Math.Clamp(elapsedMs / lastDurationMs, 0.0, 1.0);
+            var eased = EvaluateCubicBezier(curve ?? EnterCurve, progress);
+            rem = (float)(lastStartDeg * (1.0 - eased));
+        }
+        return Math.Clamp(rem + stepDeg, -270f, 270f);
+    }
+
+    /// <summary>按动效档位缩放时长：Off 返回 0，Light 按统一倍率缩放并至少保留 1ms。</summary>
+    public static int ScaleDuration(int fullMs, MotionQualityLevel level)
+    {
+        if (fullMs <= 0 || level == MotionQualityLevel.Off) return 0;
+        return level == MotionQualityLevel.Light
+            ? Math.Max(1, (int)Math.Round(fullMs * LightDurationScale))
+            : fullMs;
+    }
+
+    /// <summary>高刷显示器窗口高度动画步进节流：尾帧必达终值，中间帧同时满足最小像素步进与合并间隔。</summary>
+    public static bool ShouldApplyWindowResizeStep(
+        int currentHeight,
+        int lastHeight,
+        int targetHeight,
+        double elapsedSinceLastResizeMs,
+        int minStepPx = WindowResizeMinStepPx,
+        double throttleMs = WindowResizeThrottleMs)
+    {
+        if (currentHeight == lastHeight) return false;
+        if (currentHeight == targetHeight) return true;
+        return Math.Abs(currentHeight - lastHeight) >= Math.Max(1, minStepPx)
+            && elapsedSinceLastResizeMs >= Math.Max(0.0, throttleMs);
+    }
+
+    /// <summary>在线性光空间（gamma 2.2）与预乘 Alpha 下插值 ARGB 颜色，消除主题切换中段发灰与透明黑边。</summary>
+    public static (byte A, byte R, byte G, byte B) InterpolateColorLinear(
+        byte a1, byte r1, byte g1, byte b1,
+        byte a2, byte r2, byte g2, byte b2,
+        double t)
+    {
+        var k = Math.Clamp(t, 0.0, 1.0);
+        if (k <= 0.0) return (a1, r1, g1, b1);
+        if (k >= 1.0) return (a2, r2, g2, b2);
+
+        const double gamma = 2.2;
+        const double invGamma = 1.0 / gamma;
+
+        var fa1 = a1 / 255.0;
+        var fa2 = a2 / 255.0;
+        var fa = fa1 + (fa2 - fa1) * k;
+        if (fa <= 1e-6) return (0, 0, 0, 0);
+
+        static double LerpPreMul(byte c1, double aStart, byte c2, double aEnd, double alphaOut, double ratio)
+        {
+            var l1 = Math.Pow(c1 / 255.0, gamma) * aStart;
+            var l2 = Math.Pow(c2 / 255.0, gamma) * aEnd;
+            var unpremul = Math.Clamp((l1 + (l2 - l1) * ratio) / alphaOut, 0.0, 1.0);
+            return Math.Pow(unpremul, invGamma) * 255.0;
+        }
+
+        return (
+            (byte)Math.Clamp(Math.Round(fa * 255.0), 0, 255),
+            (byte)Math.Clamp(Math.Round(LerpPreMul(r1, fa1, r2, fa2, fa, k)), 0, 255),
+            (byte)Math.Clamp(Math.Round(LerpPreMul(g1, fa1, g2, fa2, fa, k)), 0, 255),
+            (byte)Math.Clamp(Math.Round(LerpPreMul(b1, fa1, b2, fa2, fa, k)), 0, 255));
+    }
 
     // === 第 16 节核心非线性运动曲线 ===
     public static readonly MotionBezier EnterCurve = new(0.16f, 1.0f, 0.30f, 1.0f);

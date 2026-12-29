@@ -62,23 +62,28 @@ object OmniMotion {
     const val MEDIUM = 300
     const val SLOW = 420
 
-    /** 同级 Tab 切换：总时长 240ms（轻移 10dp + 顺序淡入淡出，零重影）。 */
-    const val TAB_DURATION = 240
-    const val TAB_FADE_OUT_MS = 80
-    const val TAB_FADE_IN_MS = 160
-    const val TAB_FADE_IN_DELAY_MS = 80
-    const val TAB_SLIDE_DURATION = 240
-    const val TAB_SHIFT_DP = 10
+    /** 同级 Tab 切换：总时长 248ms（定向轻移 + 微缩放 + 顺序淡入淡出，零重影）。 */
+    const val TAB_DURATION = 248
+    const val TAB_FADE_OUT_MS = 72
+    const val TAB_FADE_IN_MS = 176
+    const val TAB_FADE_IN_DELAY_MS = 72
+    const val TAB_SLIDE_DURATION = 248
+    const val TAB_SHIFT_DP = 14
+    const val TAB_EXIT_SHIFT_DP = 10
+    const val TAB_SCALE_OUT = 0.986f
+    const val TAB_SCALE_IN = 0.982f
 
-    /** 二级页 / 子页 Shared Axis X：进入 320ms，退出 240ms，旧页 25% 视差退场 + 极淡遮罩。 */
-    const val HIERARCHY_ENTER_MS = 320
-    const val HIERARCHY_EXIT_MS = 240
+    /** 二级页 / 子页 Shared Axis X：进入 300ms，退出 230ms，底层视差 + 轻缩深景 + 边缘柔影。 */
+    const val HIERARCHY_ENTER_MS = 300
+    const val HIERARCHY_EXIT_MS = 230
     const val PAGE_ENTER_DURATION = HIERARCHY_ENTER_MS
     const val PAGE_EXIT_DURATION = HIERARCHY_EXIT_MS
-    const val HIERARCHY_PARALLAX_RATIO = 0.25f
-    const val HIERARCHY_SCRIM_ALPHA = 0.08f
-    const val HIERARCHY_EDGE_SHADOW_DP = 14
-    const val HIERARCHY_EDGE_SHADOW_ALPHA = 0.09f
+    const val HIERARCHY_PARALLAX_RATIO = 0.24f
+    const val HIERARCHY_BG_SCALE = 0.972f
+    const val HIERARCHY_SCRIM_ALPHA = 0.10f
+    const val HIERARCHY_EDGE_SHADOW_DP = 18
+    const val HIERARCHY_EDGE_SHADOW_ALPHA = 0.11f
+    const val PREDICTIVE_BACK_CORNER_DP = 24
 
     /** 二级页顶栏标题 Shared Axis X 联动区间（与页面主转场同帧进度，零重叠、零脱节）。 */
     const val HIERARCHY_TITLE_ENTER_SHIFT_DP = 28

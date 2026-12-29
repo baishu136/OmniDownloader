@@ -492,12 +492,8 @@ internal sealed class WorkspaceMorphCoordinator
 
         if (_phase == MorphPhase.EnteringWaitLayout)
         {
-            ForceSettleImmediate(runPendingClose: false);
-            finalizeClose();
-            _phase = MorphPhase.Idle;
-            _origin = null;
-            _activeContent = null;
-            return true;
+            // 未完成首帧布局即关闭时，保留当前裁剪与覆盖层直接反向收敛，避免硬清闪烁。
+            UnhookPendingLayout();
         }
 
         EnsureTemplateParts();
@@ -1253,6 +1249,22 @@ internal sealed class WorkspaceMorphCoordinator
         var cardOff = new Vector2((float)targetRect.X, (float)targetRect.Y);
         var cardSize = new Vector2((float)Math.Max(1.0, targetRect.Width), (float)Math.Max(1.0, targetRect.Height));
         var cardR = new Vector2((float)Math.Max(4.0, _origin!.CardRadius.TopLeft), (float)Math.Max(4.0, _origin.CardRadius.TopLeft));
+
+        if (wasMidEnter)
+        {
+            var p = Math.Clamp(elapsedEnterMs / (double)fullEnterMs, 0.0, 1.0);
+            var e = (float)MotionProfile.EvaluateCubicBezier(MotionProfile.MediaMorphEnterCurve, p);
+            var startRect = _origin!.CardBounds;
+            var startRad = (float)Math.Max(4.0, _origin.CardRadius.TopLeft);
+            clipGeo.Offset = new Vector2(
+                (float)startRect.X * (1f - e),
+                (float)startRect.Y * (1f - e));
+            clipGeo.Size = new Vector2(
+                (float)(startRect.Width + (fullW - startRect.Width) * e),
+                (float)(startRect.Height + (fullH - startRect.Height) * e));
+            clipGeo.CornerRadius = new Vector2(startRad * (1f - e), startRad * (1f - e));
+            mediaVisual.Opacity = Math.Clamp(e / MotionProfile.MediaMorphEnterMediaRevealEndRatio, 0f, 1f);
+        }
 
         // 1) 容器外框几何：全程使用完整 exitDur 顺滑长减速落位，彻底消除提前刹停再原地消失造成的落位抽搐
         using (var offAnim = compositor.CreateVector2KeyFrameAnimation())

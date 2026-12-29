@@ -95,6 +95,19 @@ class PixivRequestGuardTest {
         val error=runCatching {PixivNetwork.inspect(response(Request.Builder().url("https://i.pximg.net/test").build(),200,"<html>captcha</html>","text/html"),guard)}.exceptionOrNull()!!
         assertEquals(MediaErrorCode.CHALLENGE_REQUIRED,MediaErrors.codeOf(error))
     }
+    @Test fun notFoundStaticHtmlDoesNotLockPixivButChallengeHtmlStillBlocks() {
+        val cleanGuard=PixivRequestGuard(temp.newFolder(),{10000L})
+        val ok=PixivNetwork.inspect(response(Request.Builder().url("https://i.pximg.net/missing.jpg").build(),404,"<html><h1>404 Not Found</h1></html>","text/html"),cleanGuard)
+        assertEquals(404,ok.code)
+        assertNull(cleanGuard.warning())
+
+        val challengeGuard=PixivRequestGuard(temp.newFolder(),{10000L})
+        val err=runCatching {
+            PixivNetwork.inspect(response(Request.Builder().url("https://i.pximg.net/missing.jpg").build(),404,"<html>cf-chl-challenge</html>","text/html"),challengeGuard)
+        }.exceptionOrNull()!!
+        assertEquals(MediaErrorCode.CHALLENGE_REQUIRED,MediaErrors.codeOf(err))
+        assertNotNull(challengeGuard.warning())
+    }
     @Test fun metadataCacheAvoidsDuplicateCallsAndSeparatesCookiesAndErrors() {
         var calls=0;var clock=10000L
         val client=OkHttpClient.Builder().addInterceptor(PixivMetadataCache{clock}).addInterceptor { chain ->calls++;response(chain.request())}.build()

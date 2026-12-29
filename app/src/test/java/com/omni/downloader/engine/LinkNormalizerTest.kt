@@ -21,6 +21,16 @@ class LinkNormalizerTest {
     }
 
     @Test
+    fun shareSuffixKeepsBalancedDelimitersAndRemovesMixedWrappers() {
+        val link = "https://cdn.example/a(b)?ids=[1,2]"
+        val wrapped = "[(" + link + ")],"
+        assertEquals(link, UrlSniffer.extractUrl(link))
+        assertEquals(link, UrlSniffer.extractUrl(wrapped))
+        assertEquals(listOf(link), BatchInput.links(wrapped))
+        assertEquals("https://cdn.example/x", UrlSniffer.extractUrl("([https://cdn.example/x])"))
+    }
+
+    @Test
     fun singleAndBatchKeepSignedNestedValuesAndBalancedParentheses() {
         val first = "https://example.com/go?url=https://cdn.test/a(b)?token=a%3Db+c"
         val second = "https://b23.tv/test"

@@ -434,6 +434,13 @@ class RuleSettingsState(BaseModel):
     clipboard_debounce_ms: int = Field(550, ge=200, le=5000, alias="clipboardDebounceMs")
     clipboard_dedup_window_sec: int = Field(20, ge=3, le=3600, alias="clipboardDedupWindowSec")
     clipboard_show_tray_notice: bool = Field(True, alias="clipboardShowTrayNotice")
+    quick_download_multi_policy: Literal["ask", "single", "all"] = Field("ask", alias="quickDownloadMultiPolicy")
+
+    @field_validator("quick_download_multi_policy", mode="before")
+    @classmethod
+    def _normalize_quick_multi_policy(cls, v: Any) -> str:
+        s = str(v or "").strip().lower()
+        return s if s in ("ask", "single", "all") else "ask"
 
     model_config = {"populate_by_name": True}
 

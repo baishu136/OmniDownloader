@@ -213,6 +213,7 @@ public static class WindowSurfaceSpec
             comboDisabled = new(comboDisabledAlpha, 245, 246, 248);
         }
 
+        var preserveOpaqueButtons = (dark && pureBlackDark) || kind == EffectiveBackdropKind.Solid;
         return spec with
         {
             TitleBarSurface = new(0, 0, 0, 0),
@@ -228,6 +229,11 @@ public static class WindowSurfaceSpec
             CardHoverBorder = surfaces.CardBorder,
             InnerCardSurface = surfaces.InnerCardSurface,
             InnerCardBorder = surfaces.CardBorder,
+            ButtonRest = preserveOpaqueButtons ? spec.ButtonRest : comboRest,
+            ButtonHover = preserveOpaqueButtons ? spec.ButtonHover : comboHover,
+            ButtonPressed = preserveOpaqueButtons ? spec.ButtonPressed : comboPressed,
+            ButtonDisabled = preserveOpaqueButtons ? spec.ButtonDisabled : comboDisabled,
+            DangerBgDisabled = preserveOpaqueButtons ? spec.DangerBgDisabled : comboDisabled,
             InputRest = surfaces.CardSurface,
             InputHover = surfaces.CardHover,
             InputFocused = surfaces.CardPressed,

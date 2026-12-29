@@ -31,21 +31,14 @@ struct AppearanceSettingsView: View {
                 .listRowInsets(EdgeInsets(top: 10, leading: 16, bottom: 10, trailing: 16))
                 .onChange(of: settings.appearance) { _ in OmniHaptics.selection() }
 
-                Toggle(isOn: $settings.amoledEnabled) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(L("深色模式纯黑背景"))
-                        Text(L("启用后深色背景切换为 AMOLED 纯黑"))
-                            .font(.caption)
-                            .foregroundColor(OmniPalette.secondary)
-                    }
-                }
-                .onChange(of: settings.amoledEnabled) { _ in OmniHaptics.lightTap() }
+                Toggle(L("深色模式纯黑背景"), isOn: $settings.amoledEnabled)
+                    .onChange(of: settings.amoledEnabled) { _ in OmniHaptics.lightTap() }
             }
 
             // 主题强调色
             Section(
                 header: Text(L("主题强调色")),
-                footer: !hexNotice.isEmpty ? Text(hexNotice) : Text(L("支持输入 #RRGGBB 或 #AARRGGBB 自定义主色调，自动适配深浅对比度。"))
+                footer: hexNotice.isEmpty ? nil : Text(hexNotice)
             ) {
                 LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 12), count: 5), spacing: 14) {
                     ForEach(AccentPalette.presets) { preset in

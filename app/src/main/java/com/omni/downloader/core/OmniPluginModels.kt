@@ -33,7 +33,7 @@ data class OmniDeclarativeSpec(
 @Serializable
 data class OmniPluginManifest(
     val schema: String = SCHEMA_V1,
-    val apiVersion: Int = 1,
+    val apiVersion: Int = if (schema == SCHEMA_V2) 2 else 1,
     val minCoreVersion: String = "1.0.0",
     val id: String,
     val name: String,
@@ -64,8 +64,7 @@ data class OmniPluginManifest(
 ) {
     fun normalized(): OmniPluginManifest {
         require(schema in SUPPORTED_SCHEMAS) { "[INVALID_INPUT] 不支持的插件 schema: $schema" }
-        val cleanApiVersion = if (schema == SCHEMA_V2 && apiVersion == 1) 2 else apiVersion
-        require(cleanApiVersion in setOf(1, 2)) { "[INVALID_INPUT] 不支持的 apiVersion: $cleanApiVersion" }
+        require(apiVersion in 1..2) { "[INVALID_INPUT] 不支持的 apiVersion: $apiVersion" }
         val cleanSha = sha256?.trim()?.lowercase()?.takeIf { it.isNotEmpty() }
         if (cleanSha != null) {
             require(cleanSha.matches(Regex("^[0-9a-f]{64}$"))) { "[INVALID_INPUT] sha256 须为 64 位小写十六进制字符串" }
@@ -120,7 +119,6 @@ data class OmniPluginManifest(
         val normProfile = resourceProfile.trim().lowercase().takeIf { it in VALID_RESOURCE_PROFILES } ?: "standard"
         val normTrust = trustLevel.trim().lowercase().takeIf { it in VALID_TRUST_LEVELS } ?: TRUST_UNVERIFIED_LOCAL
         return copy(
-            apiVersion = cleanApiVersion,
             minCoreVersion = minCoreVersion.trim().ifEmpty { "1.0.0" }.take(40),
             id = cleanId,
             name = cleanName,

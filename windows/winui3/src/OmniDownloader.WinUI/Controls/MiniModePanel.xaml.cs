@@ -24,9 +24,10 @@ public sealed partial class MiniModePanel : UserControl
     private bool _hasStatusErrorOverride;
     private string? _lastBottomLine;
     private bool _lastTaskActive;
-    private int _progressGen;
-    private CompositionScopedBatch? _progressBatch;
-    private TypedEventHandler<object, CompositionBatchCompletedEventArgs>? _progressCompleted;
+    private int _statusTextGen;
+    private long _statusAnimUntilMs;
+    private CompositionScopedBatch? _statusBatch;
+    private TypedEventHandler<object, CompositionBatchCompletedEventArgs>? _statusCompleted;
 
     public MiniModePanel()
     {
@@ -44,7 +45,8 @@ public sealed partial class MiniModePanel : UserControl
         _attached = false;
         AppServices.Current.Loc.LanguageChanged -= OnLanguageChanged;
         Vm.PropertyChanged -= Vm_PropertyChanged;
-        CancelProgressBatch();
+        _statusTextGen++;
+        CancelStatusBatch();
         Bindings.StopTracking();
     }
 
@@ -101,8 +103,20 @@ public sealed partial class MiniModePanel : UserControl
 
     private void AnimateStatusTextSwap()
     {
-        if (MiniStatusText is null || !MiniStatusText.IsLoaded || !Motion.Enabled || Motion.QualityLevel == MotionQualityLevel.Off)
+        if (MiniStatusText is null) return;
+        CancelStatusBatch();
+        var gen = ++_statusTextGen;
+        if (!MiniStatusText.IsLoaded || !Motion.Enabled || Motion.QualityLevel == MotionQualityLevel.Off)
         {
+            try
+            {
+                var rv = ElementCompositionPreview.GetElementVisual(MiniStatusText);
+                rv.StopAnimation("Translation");
+                rv.StopAnimation("Opacity");
+                rv.Properties.InsertVector3("Translation", Vector3.Zero);
+                rv.Opacity = 1f;
+            }
+            catch { }
             return;
         }
         try
@@ -110,127 +124,57 @@ public sealed partial class MiniModePanel : UserControl
             ElementCompositionPreview.SetIsTranslationEnabled(MiniStatusText, true);
             var v = ElementCompositionPreview.GetElementVisual(MiniStatusText);
             var c = v.Compositor;
-            v.StopAnimation("Translation");
-            v.StopAnimation("Opacity");
-            v.Properties.InsertVector3("Translation", new Vector3(0f, 4f, 0f));
-            v.Opacity = 0.25f;
+            var durMs = Math.Max(1, Motion.ScaledDuration(MotionProfile.MiniStatusSwapDuration));
+            if (_statusAnimUntilMs <= Environment.TickCount64)
+            {
+                v.Properties.InsertVector3("Translation", new Vector3(0f, 4f, 0f));
+                v.Opacity = 0.15f;
+            }
+            _statusAnimUntilMs = Environment.TickCount64 + durMs + 16L;
+
+            var batch = c.CreateScopedBatch(CompositionBatchTypes.Animation);
+            _statusBatch = batch;
+            _statusCompleted = (_, _) =>
+            {
+                if (gen != _statusTextGen || !ReferenceEquals(_statusBatch, batch)) return;
+                CancelStatusBatch();
+                _statusAnimUntilMs = 0;
+                try
+                {
+                    v.StopAnimation("Translation");
+                    v.StopAnimation("Opacity");
+                    v.Properties.InsertVector3("Translation", Vector3.Zero);
+                    v.Opacity = 1f;
+                }
+                catch { }
+            };
+            batch.Completed += _statusCompleted;
 
             using var ease = Motion.Ease(c);
             using var tr = c.CreateVector3KeyFrameAnimation();
             tr.InsertExpressionKeyFrame(0f, "this.StartingValue");
             tr.InsertKeyFrame(1f, Vector3.Zero, ease);
-            tr.Duration = TimeSpan.FromMilliseconds(160);
+            tr.Duration = TimeSpan.FromMilliseconds(durMs);
             tr.StopBehavior = AnimationStopBehavior.SetToFinalValue;
             v.StartAnimation("Translation", tr);
 
             using var op = c.CreateScalarKeyFrameAnimation();
             op.InsertExpressionKeyFrame(0f, "this.StartingValue");
             op.InsertKeyFrame(1f, 1f, ease);
-            op.Duration = TimeSpan.FromMilliseconds(140);
+            op.Duration = TimeSpan.FromMilliseconds(durMs);
             op.StopBehavior = AnimationStopBehavior.SetToFinalValue;
             v.StartAnimation("Opacity", op);
+            batch.End();
         }
-        catch { }
+        catch { CancelStatusBatch(); }
     }
 
-    private void SyncTaskProgressBar(bool active, bool animate)
+    private void CancelStatusBatch()
     {
-        if (MiniTaskProgressBar is null) return;
-        CancelProgressBatch();
-        var gen = ++_progressGen;
-        try
-        {
-            var v = ElementCompositionPreview.GetElementVisual(MiniTaskProgressBar);
-            var c = v.Compositor;
-            var w = MiniTaskProgressBar.ActualWidth > 0 ? (float)MiniTaskProgressBar.ActualWidth : 280f;
-            v.CenterPoint = new Vector3(w * 0.5f, 2f, 0f);
-
-            if (!animate || !MiniTaskProgressBar.IsLoaded || !Motion.Enabled || Motion.QualityLevel == MotionQualityLevel.Off)
-            {
-                v.StopAnimation("Scale");
-                v.StopAnimation("Opacity");
-                v.Scale = Vector3.One;
-                v.Opacity = active ? 1f : 0f;
-                MiniTaskProgressBar.Visibility = active ? Visibility.Visible : Visibility.Collapsed;
-                return;
-            }
-
-            if (active)
-            {
-                var wasCollapsed = MiniTaskProgressBar.Visibility != Visibility.Visible;
-                MiniTaskProgressBar.Visibility = Visibility.Visible;
-                if (wasCollapsed)
-                {
-                    v.Scale = new Vector3(1f, 0f, 1f);
-                    v.Opacity = 0f;
-                }
-                using var ease = Motion.Ease(c);
-                using var sc = c.CreateVector3KeyFrameAnimation();
-                sc.InsertExpressionKeyFrame(0f, "this.StartingValue");
-                sc.InsertKeyFrame(1f, Vector3.One, ease);
-                sc.Duration = TimeSpan.FromMilliseconds(180);
-                sc.StopBehavior = AnimationStopBehavior.SetToFinalValue;
-                v.StartAnimation("Scale", sc);
-
-                using var op = c.CreateScalarKeyFrameAnimation();
-                op.InsertExpressionKeyFrame(0f, "this.StartingValue");
-                op.InsertKeyFrame(1f, 1f, ease);
-                op.Duration = TimeSpan.FromMilliseconds(140);
-                op.StopBehavior = AnimationStopBehavior.SetToFinalValue;
-                v.StartAnimation("Opacity", op);
-            }
-            else
-            {
-                if (MiniTaskProgressBar.Visibility != Visibility.Visible) return;
-                var batch = c.CreateScopedBatch(CompositionBatchTypes.Animation);
-                _progressBatch = batch;
-                _progressCompleted = (_, _) =>
-                {
-                    if (gen != _progressGen || !ReferenceEquals(_progressBatch, batch)) return;
-                    CancelProgressBatch();
-                    try
-                    {
-                        if (!Vm.IsTrackedTaskActive)
-                        {
-                            MiniTaskProgressBar.Visibility = Visibility.Collapsed;
-                            v.Scale = Vector3.One;
-                            v.Opacity = 0f;
-                        }
-                    }
-                    catch { }
-                };
-                batch.Completed += _progressCompleted;
-
-                using var ease = Motion.CreateBezierEase(c, MotionProfile.FadeOutCurve);
-                using var sc = c.CreateVector3KeyFrameAnimation();
-                sc.InsertExpressionKeyFrame(0f, "this.StartingValue");
-                sc.InsertKeyFrame(1f, new Vector3(1f, 0f, 1f), ease);
-                sc.Duration = TimeSpan.FromMilliseconds(140);
-                sc.StopBehavior = AnimationStopBehavior.SetToFinalValue;
-                v.StartAnimation("Scale", sc);
-
-                using var op = c.CreateScalarKeyFrameAnimation();
-                op.InsertExpressionKeyFrame(0f, "this.StartingValue");
-                op.InsertKeyFrame(1f, 0f, ease);
-                op.Duration = TimeSpan.FromMilliseconds(140);
-                op.StopBehavior = AnimationStopBehavior.SetToFinalValue;
-                v.StartAnimation("Opacity", op);
-
-                batch.End();
-            }
-        }
-        catch
-        {
-            MiniTaskProgressBar.Visibility = active ? Visibility.Visible : Visibility.Collapsed;
-        }
-    }
-
-    private void CancelProgressBatch()
-    {
-        var batch = _progressBatch;
-        var completed = _progressCompleted;
-        _progressBatch = null;
-        _progressCompleted = null;
+        var batch = _statusBatch;
+        var completed = _statusCompleted;
+        _statusBatch = null;
+        _statusCompleted = null;
         if (batch is null) return;
         try
         {
@@ -238,6 +182,18 @@ public sealed partial class MiniModePanel : UserControl
             batch.Dispose();
         }
         catch { }
+    }
+
+    private void SyncTaskProgressBar(bool active, bool animate)
+    {
+        if (MiniTaskProgressBar is null) return;
+        if (!animate || !MiniTaskProgressBar.IsLoaded || !Motion.Enabled || Motion.QualityLevel == MotionQualityLevel.Off)
+        {
+            Motion.SettleExpandedContainer(MiniTaskProgressBar, active);
+            MiniTaskProgressBar.Visibility = active ? Visibility.Visible : Visibility.Collapsed;
+            return;
+        }
+        Motion.AnimateExpandedContainer(MiniTaskProgressBar, active);
     }
 
     private void UpdateStatusForeground()

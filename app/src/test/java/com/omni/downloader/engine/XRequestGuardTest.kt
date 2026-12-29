@@ -69,4 +69,30 @@ class XRequestGuardTest {
         assertEquals(MediaErrorCode.RATE_LIMITED,
             MediaErrors.codeOf(runCatching { x.acquire("api") }.exceptionOrNull()!!))
     }
+
+    @Test fun anonymousSyndication403DoesNotLockAccountButRateLimitsAndXAuthStillBlock() {
+        assertFalse(XNetwork.shouldBlockStatus("cdn.syndication.twimg.com", "api", 403, loginRedirect = false, hasRetryAfter = false))
+        assertFalse(XNetwork.shouldBlockStatus("cdn.syndication.twimg.com", "api", 401, loginRedirect = false, hasRetryAfter = false))
+        assertTrue(XNetwork.shouldBlockStatus("cdn.syndication.twimg.com", "api", 429, loginRedirect = false, hasRetryAfter = false))
+        assertTrue(XNetwork.shouldBlockStatus("cdn.syndication.twimg.com", "api", 503, loginRedirect = false, hasRetryAfter = true))
+        assertTrue(XNetwork.shouldBlockStatus("api.x.com", "api", 403, loginRedirect = false, hasRetryAfter = false))
+        assertTrue(XNetwork.shouldBlockStatus("x.com", "api", 401, loginRedirect = false, hasRetryAfter = false))
+        assertTrue(XNetwork.shouldBlockStatus("cdn.syndication.twimg.com", "api", 302, loginRedirect = true, hasRetryAfter = false))
+    }
+
+    @Test fun graphqlVisibilityAndConflictChecksProtectTweetIdentity() {
+        val conflict = org.json.JSONObject()
+            .put("rest_id", "123")
+            .put("legacy", org.json.JSONObject().put("id_str", "999"))
+        val err = runCatching { XPublicExtractor.confirmedStatus("123") { conflict } }.exceptionOrNull()!!
+        assertEquals(MediaErrorCode.MEDIA_ID_MISMATCH, MediaErrors.codeOf(err))
+
+        val wrapped = org.json.JSONObject()
+            .put("__typename", "TweetWithVisibilityResults")
+            .put("tweet", org.json.JSONObject().put("rest_id", "123").put("legacy", org.json.JSONObject().put("id_str", "123")))
+        assertEquals(wrapped, XPublicExtractor.confirmedStatus("123") { wrapped })
+
+        val unavailable = org.json.JSONObject().put("__typename", "TweetUnavailable").put("reason", "NsfwLoggedOut")
+        assertEquals(unavailable, XPublicExtractor.confirmedStatus("123") { unavailable })
+    }
 }

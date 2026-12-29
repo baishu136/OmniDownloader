@@ -61,7 +61,7 @@
                CornerRadius="{TemplateBinding CornerRadius}"
                Padding="{TemplateBinding Padding}">
         <Border.BackgroundTransition>
-         <BrushTransition Duration="0:0:0.12"/>
+         <BrushTransition Duration="0:0:0"/>
         </Border.BackgroundTransition>
         <VisualStateManager.VisualStateGroups>
          <VisualStateGroup x:Name="CommonStates">
@@ -457,13 +457,21 @@
                       HorizontalScrollBarVisibility="Auto" VerticalScrollMode="Disabled"
                       VerticalScrollBarVisibility="Disabled" HorizontalAlignment="Center"
                       VerticalAlignment="Center">
-         <ItemsRepeater x:Name="FilmstripRepeater" VerticalAlignment="Top"
-                        ItemTemplate="{StaticResource FilmstripItemTemplate}"
-                        ElementPrepared="ThumbRepeater_ElementPrepared" ElementClearing="ThumbClearing">
+         <Grid>
+          <Border x:Name="FilmstripActiveIndicator"
+                  Width="64" Height="46" CornerRadius="4"
+                  BorderThickness="2"
+                  BorderBrush="{ThemeResource AccentFillColorDefaultBrush}"
+                  HorizontalAlignment="Left" VerticalAlignment="Top"
+                  IsHitTestVisible="False" Opacity="0"/>
+          <ItemsRepeater x:Name="FilmstripRepeater" VerticalAlignment="Top"
+                         ItemTemplate="{StaticResource FilmstripItemTemplate}"
+                         ElementPrepared="ThumbRepeater_ElementPrepared" ElementClearing="ThumbClearing">
           <ItemsRepeater.Layout>
            <StackLayout Orientation="Horizontal" Spacing="8"/>
           </ItemsRepeater.Layout>
          </ItemsRepeater>
+         </Grid>
         </ScrollViewer>
        </Grid>
       </Border>

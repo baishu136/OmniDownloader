@@ -229,6 +229,20 @@ struct MediaShareSheet: UIViewControllerRepresentable {
     func updateUIViewController(_ controller: UIActivityViewController, context: Context) {}
 }
 
+// 保留稳定的资源 ID 和页码，避免每次滑动或勾选都复制整组图片。
+struct IndexedPostImages: RandomAccessCollection {
+    let resources: [PostImageResource]
+    var startIndex: Int { resources.startIndex }
+    var endIndex: Int { resources.endIndex }
+    subscript(index: Int) -> (offset: Int, element: PostImageResource) {
+        (index, resources[index])
+    }
+
+    func clampedIndex(_ index: Int) -> Int {
+        Swift.max(startIndex, Swift.min(index, endIndex - 1))
+    }
+}
+
 /// WebKit 沙箱无脚本渲染动态 GIF / 高清原图预览。
 struct ImagePreviewPage: UIViewRepresentable {
     let resource: PostImageResource
@@ -246,30 +260,42 @@ struct ImagePreviewPage: UIViewRepresentable {
     }
 
     func updateUIView(_ web: WKWebView, context: Context) {
-        guard context.coordinator.source != resource.url else { return }
+        guard context.coordinator.source != resource.url || context.coordinator.site != site else { return }
         context.coordinator.source = resource.url
+        context.coordinator.site = site
         context.coordinator.task?.cancel()
+        web.stopLoading()
         if let url = URL(string: resource.url) {
-            context.coordinator.task = Task { @MainActor in
+            context.coordinator.task = Task { @MainActor [weak web] in
                 do {
                     let (data, _) = try await OmniNetwork.data(url, site: site, timeout: 20)
                     try Task.checkCancellation()
-                    guard let source = CGImageSourceCreateWithData(data as CFData, nil),
-                          let type = CGImageSourceGetType(source),
-                          let mime = UTType(type as String)?.preferredMIMEType else {
+                    guard let mime = await Self.contentType(for: data) else {
                         throw OmniPlatform.error("NO_MEDIA", OmniLocalization.text("图片无法解码"))
                     }
-                    web.load(data, mimeType: mime, characterEncodingName: "UTF-8", baseURL: URL(string: "https://localhost.invalid/")!)
-                } catch is CancellationError {
+                    try Task.checkCancellation()
+                    web?.load(data, mimeType: mime, characterEncodingName: "UTF-8", baseURL: URL(string: "https://localhost.invalid/")!)
                 } catch {
-                    web.loadHTMLString("<html><body style='color:white;background:black;font:17px sans-serif'>\(OmniLocalization.text("图片暂时无法加载，请重试或下载原图。"))</body></html>", baseURL: nil)
+                    // URLSession 取消也可能返回 URLError，旧页的错误不能覆盖新图。
+                    guard !Task.isCancelled else { return }
+                    web?.loadHTMLString("<html><body style='color:white;background:black;font:17px sans-serif'>\(OmniLocalization.text("图片暂时无法加载，请重试或下载原图。"))</body></html>", baseURL: nil)
                 }
             }
         }
     }
 
     func makeCoordinator() -> Coordinator { Coordinator() }
-    final class Coordinator { var source = ""; var task: Task<Void, Never>? }
+    private nonisolated static func contentType(for data: Data) async -> String? {
+        guard !Task.isCancelled, let source = CGImageSourceCreateWithData(data as CFData, nil),
+              let type = CGImageSourceGetType(source) else { return nil }
+        return UTType(type as String)?.preferredMIMEType
+    }
+
+    final class Coordinator {
+        var source: String?
+        var site: String?
+        var task: Task<Void, Never>?
+    }
     static func dismantleUIView(_ web: WKWebView, coordinator: Coordinator) {
         coordinator.task?.cancel()
         web.stopLoading()
@@ -277,29 +303,35 @@ struct ImagePreviewPage: UIViewRepresentable {
 }
 
 struct ImageGallery: View {
-    let resources: [PostImageResource]
+    let resources: IndexedPostImages
     let site: String
-    let start: Int
     @Environment(\.presentationMode) private var presentation
-    @State private var index = 0
+    @State private var index: Int
+
+    init(resources: [PostImageResource], site: String, start: Int) {
+        let images = IndexedPostImages(resources: resources)
+        self.resources = images
+        self.site = site
+        _index = State(initialValue: images.clampedIndex(start))
+    }
 
     var body: some View {
         OmniNavigationContainer {
             TabView(selection: $index) {
-                ForEach(Array(resources.enumerated()), id: \.element.id) { i, resource in
+                ForEach(resources, id: \.element.id) { i, resource in
                     ImagePreviewPage(resource: resource, site: site).tag(i)
                 }
             }
             .tabViewStyle(.page(indexDisplayMode: .never))
             .background(Color.black.ignoresSafeArea())
-            .navigationTitle("\(index + 1) / \(resources.count)")
+            .navigationTitle("\(resources.isEmpty ? 0 : index + 1) / \(resources.count)")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button(OmniLocalization.text("关闭")) { presentation.wrappedValue.dismiss() }
                 }
             }
-            .onAppear { index = start }
+            .onChange(of: resources.count) { _ in index = resources.clampedIndex(index) }
         }
     }
 }

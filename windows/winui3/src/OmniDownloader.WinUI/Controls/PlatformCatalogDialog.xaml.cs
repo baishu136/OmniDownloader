@@ -176,7 +176,7 @@ public sealed partial class PlatformCatalogDialog : ContentDialog
     private void RevealExtractorsFromSpinner(bool hasList)
     {
         if (_closed) return;
-        if (!Motion.Enabled)
+        if (!Motion.Enabled || Motion.QualityLevel == MotionQualityLevel.Off)
         {
             LoadingRing.IsActive = false;
             LoadingRing.Visibility = Visibility.Collapsed;
@@ -227,7 +227,7 @@ public sealed partial class PlatformCatalogDialog : ContentDialog
         {
             _searchTimer = DispatcherQueue.CreateTimer();
             _searchTimer.IsRepeating = false;
-            _searchTimer.Interval = TimeSpan.FromMilliseconds(55);
+            _searchTimer.Interval = TimeSpan.FromMilliseconds(MotionProfile.CatalogSearchDebounceMs);
             _searchTimer.Tick += (_, _) =>
             {
                 if (!_closed) ApplyFilter();
@@ -280,6 +280,29 @@ public sealed partial class PlatformCatalogDialog : ContentDialog
             ? _services.Loc.T("共匹配 %d 个解析器，当前展示前 300 项（输入关键词缩小范围）", filtered.Count)
             : _services.Loc.T("共 %d 个解析器", filtered.Count);
 
-        ExtractorsListView.ItemsSource = filtered.Take(300).ToList();
+        var items = filtered.Take(300).ToList();
+        var isEmpty = items.Count == 0 && !string.IsNullOrEmpty(query);
+        ExtractorsListView.ItemsSource = items;
+        if (IsLoaded && Motion.Enabled && Motion.QualityLevel != MotionQualityLevel.Off)
+        {
+            Motion.SetVisible(EmptyHintText, isEmpty, Motion.ScaledDuration(140), 4);
+            Motion.SetVisible(ExtractorsListView, !isEmpty, Motion.ScaledDuration(120), 0);
+            if (!isEmpty)
+            {
+                try
+                {
+                    var lv = ElementCompositionPreview.GetElementVisual(ExtractorsListView);
+                    lv.StopAnimation("Opacity");
+                    lv.Opacity = 0.45f;
+                    CompositionVectorHelper.AnimateScalar(lv, "Opacity", 1f, Motion.ScaledDuration(120), MotionProfile.EnterCurve);
+                }
+                catch { }
+            }
+        }
+        else
+        {
+            EmptyHintText.Visibility = isEmpty ? Visibility.Visible : Visibility.Collapsed;
+            ExtractorsListView.Visibility = isEmpty ? Visibility.Collapsed : Visibility.Visible;
+        }
     }
 }

@@ -13,6 +13,9 @@ namespace OmniDownloader.WinUI.Controls;
 /// </summary>
 public sealed class StableStackLayout : VirtualizingLayout
 {
+    // GetItemAt marshals through WinRT for every offscreen row during each layout.
+    internal IReadOnlyList<object>? ManagedItems { get; set; }
+
     private const double DefaultEstimatedHeight = 112.0;
     private const double RecycleHysteresisDip = 280.0;
     private const double InitialViewportFallbackHeight = 960.0;
@@ -108,7 +111,9 @@ public sealed class StableStackLayout : VirtualizingLayout
         var spacing = Math.Max(0.0, Spacing);
         var childConstraint = new Size(availableSize.Width, double.PositiveInfinity);
 
-        var nextRealized = new HashSet<int>();
+        var items = ManagedItems?.Count == itemCount ? ManagedItems : null;
+        var nextRealized = state.SpareIndices;
+        nextRealized.Clear();
         state.ArrangeSlots.Clear();
 
         double y = 0.0;
@@ -116,7 +121,7 @@ public sealed class StableStackLayout : VirtualizingLayout
 
         for (var i = 0; i < itemCount; i++)
         {
-            var item = context.GetItemAt(i);
+            var item = items is not null ? items[i] : context.GetItemAt(i);
             var estimatedHeight = state.GetEstimatedHeight(item);
             var yTop = y;
             var yBottom = yTop + estimatedHeight;
@@ -152,6 +157,7 @@ public sealed class StableStackLayout : VirtualizingLayout
             }
         }
 
+        state.SpareIndices = state.RealizedIndices;
         state.RealizedIndices = nextRealized;
         var finalWidth = double.IsInfinity(availableSize.Width) ? maxChildWidth : availableSize.Width;
         return new Size(finalWidth, y);
@@ -182,6 +188,7 @@ public sealed class StableStackLayout : VirtualizingLayout
         private double _averageHeight = DefaultEstimatedHeight;
         private int _sampleCount;
 
+        public HashSet<int> SpareIndices { get; set; } = new();
         public HashSet<int> RealizedIndices { get; set; } = new();
         public List<ArrangeSlot> ArrangeSlots { get; } = new();
 

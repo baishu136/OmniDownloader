@@ -6,7 +6,7 @@ from urllib.parse import urlsplit
 import requests
 import yt_dlp
 
-VERSION = '1.0.0'
+VERSION = '1.0.1'
 
 
 def compatible_login_service(schema):
@@ -18,7 +18,7 @@ def compatible_login_service(schema):
     if not match:
         return False
     version = tuple(map(int, match.groups()))
-    return version == (1, 0, 0) or version >= (1, 7, 63)
+    return (1, 0, 0) <= version < (1, 7, 0) or version >= (1, 7, 63)
 
 
 @functools.lru_cache(maxsize=1)

@@ -9,6 +9,17 @@ namespace OmniDownloader.WinUI.Tests;
 
 public sealed class DomainLogicAndApiTests
 {
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void ExtractLinks_RetainsBalancedBracketsInsideMixedWrappers(bool manual)
+    {
+        const string link = "https://cdn.example/a(b)?ids=[1,2]";
+        Assert.Equal(new[] { link }, OmniDomainLogic.ExtractLinks(link, manual));
+        Assert.Equal(new[] { link }, OmniDomainLogic.ExtractLinks(link + ")],", manual));
+        Assert.Equal(new[] { "https://cdn.example/x" }, OmniDomainLogic.ExtractLinks("https://cdn.example/x])", manual));
+    }
+
     [Fact]
     public void ExtractLinks_PreservesNestedTargetAndSeparatesAdjacentShares()
     {

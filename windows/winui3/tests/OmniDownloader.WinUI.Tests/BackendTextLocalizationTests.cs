@@ -9,6 +9,19 @@ namespace OmniDownloader.WinUI.Tests;
 /// </summary>
 public sealed class BackendTextLocalizationTests
 {
+    [Fact]
+    public async Task ParallelLanguageSelectionKeepsShortcutMessagesIndependent()
+    {
+        var checks = new[] { ("en", "Unassigned"), ("ja", "未割り当て"), ("zh-CN", "未绑定"), ("zh-TW", "未綁定") };
+        await Task.WhenAll(checks.Select(pair => Task.Run(() =>
+        {
+            var loc = Loc(pair.Item1);
+            Assert.Equal(pair.Item2, loc.T("未绑定"));
+            Assert.Contains("Ctrl+P", loc.T("与「%s」冲突，请更换其他组合键", "Ctrl+P"));
+            Assert.Equal("missing-key", loc.T("missing-key"));
+        })));
+    }
+
     private static LocalizationService Loc(string language)
     {
         var loc = new LocalizationService();

@@ -97,10 +97,60 @@ public sealed partial class CustomCookieBrowserWindow : Window
         }
         catch (Exception ex)
         {
-            LoadProgress.Visibility = Visibility.Collapsed;
+            FadeOutLoadProgress();
             StatusBanner.Title = _services.Loc.T("内置网页初始化失败");
             StatusBanner.Message = ex.Message;
             StatusBanner.IsOpen = true;
+        }
+    }
+
+    private int _loadProgressGen;
+
+    private void ShowLoadProgress()
+    {
+        _loadProgressGen++;
+        LoadProgress.Visibility = Visibility.Visible;
+        try
+        {
+            var v = Microsoft.UI.Xaml.Hosting.ElementCompositionPreview.GetElementVisual(LoadProgress);
+            v.StopAnimation("Opacity");
+            v.Opacity = 1f;
+        }
+        catch { }
+    }
+
+    private void FadeOutLoadProgress()
+    {
+        var gen = ++_loadProgressGen;
+        if (!Motion.Enabled || Motion.QualityLevel == Core.Services.MotionQualityLevel.Off || !LoadProgress.IsLoaded)
+        {
+            LoadProgress.Visibility = Visibility.Collapsed;
+            return;
+        }
+        try
+        {
+            var v = Microsoft.UI.Xaml.Hosting.ElementCompositionPreview.GetElementVisual(LoadProgress);
+            var batch = v.Compositor.CreateScopedBatch(Microsoft.UI.Composition.CompositionBatchTypes.Animation);
+            batch.Completed += (_, _) =>
+            {
+                batch.Dispose();
+                if (gen == _loadProgressGen)
+                {
+                    LoadProgress.Visibility = Visibility.Collapsed;
+                    v.Opacity = 1f;
+                }
+            };
+            CompositionVectorHelper.AnimateScalar(
+                v,
+                "Opacity",
+                0f,
+                Motion.ScaledDuration(Core.Services.MotionProfile.WebLoadProgressFadeDuration),
+                Core.Services.MotionProfile.FadeOutCurve);
+            batch.End();
+        }
+        catch
+        {
+            LoadProgress.Visibility = Visibility.Collapsed;
         }
     }
 
@@ -108,7 +158,7 @@ public sealed partial class CustomCookieBrowserWindow : Window
     {
         DispatcherQueue?.TryEnqueue(() =>
         {
-            LoadProgress.Visibility = Visibility.Visible;
+            ShowLoadProgress();
             UrlDisplayText.Text = args.Uri;
             BackBtn.IsEnabled = sender.CanGoBack;
         });
@@ -118,7 +168,7 @@ public sealed partial class CustomCookieBrowserWindow : Window
     {
         DispatcherQueue?.TryEnqueue(async () =>
         {
-            LoadProgress.Visibility = Visibility.Collapsed;
+            FadeOutLoadProgress();
             UrlDisplayText.Text = sender.Source;
             BackBtn.IsEnabled = sender.CanGoBack;
             await RefreshLiveCookieCountAsync();

@@ -1,5 +1,6 @@
 """Build versioned outputs without stopping or replacing a running older release."""
 import argparse
+import filecmp
 import hashlib
 import os
 from pathlib import Path
@@ -9,13 +10,24 @@ import zipfile
 from tools.prepare_runtime import prepare
 
 BASE = Path(__file__).resolve().parent
-VERSION = '1.0.0'
+VERSION = '1.0.1'
 
 
 def validate_winui_media(output):
     for name in ('libmpv-2.dll', 'LICENSE.LGPL', 'libEGL.dll', 'libGLESv2.dll', 'LICENSES.chromium.html', 'LICENSE', 'OmniGraphics.dll'):
         if not (Path(output) / name).is_file():
             raise FileNotFoundError(name)
+
+
+def deduplicate_ffmpeg(output: Path) -> None:
+    # PyInstaller 的 imageio_ffmpeg 钩子可能再次收集已锁定的 bin/ffmpeg.exe。
+    internal = output / '_internal'
+    primary = internal / 'bin' / 'ffmpeg.exe'
+    if not primary.is_file() or primary.stat().st_size == 0:
+        return
+    for bundled in (internal / 'imageio_ffmpeg' / 'binaries').glob('ffmpeg-win-*.exe'):
+        if bundled.is_file() and filecmp.cmp(primary, bundled, shallow=False):
+            bundled.unlink()
 
 
 def main():
@@ -78,6 +90,7 @@ def main():
         subprocess.run(command, cwd=BASE, env=build_env, check=True)
         icon_stamp.write_text(icon_hash)
         result = BASE / 'dist' / VERSION / name
+        deduplicate_ffmpeg(result)
         import shutil
         for document in ('runtime-lock.json', 'THIRD_PARTY_NOTICES.md', 'README.md'):
             if (BASE / document).is_file(): shutil.copy2(BASE / document, result / document)

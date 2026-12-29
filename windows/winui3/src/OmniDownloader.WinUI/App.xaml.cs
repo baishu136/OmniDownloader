@@ -9,6 +9,7 @@ namespace OmniDownloader.WinUI;
 /// </summary>
 public partial class App : Application
 {
+    private readonly Task _localizationReady = Task.Run(static () => Core.Services.LocalizationService.Instance);
     private MainWindow? _mainWindow;
     private SingleInstanceGuard? _singleInstanceGuard;
 
@@ -76,7 +77,7 @@ public partial class App : Application
         }
     }
 
-    protected override void OnLaunched(LaunchActivatedEventArgs args)
+    protected override async void OnLaunched(LaunchActivatedEventArgs args)
     {
         Motion.Initialize(Microsoft.UI.Dispatching.DispatcherQueue.GetForCurrentThread());
         // 设置已移除手调动效档位，常规运行时默认完整动效并由系统动画偏好统一控制
@@ -176,7 +177,7 @@ public partial class App : Application
 
         try
         {
-            // 在创建任何窗口与 XAML 控件前预置可原地更新的 Light / Default 强调色画刷字典
+            await _localizationReady;
             NativeShellHelper.InitializeThemeResources(AppServices.Current.LocalState.Current.AccentColor);
         }
         catch (Exception ex)

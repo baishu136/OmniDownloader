@@ -39,6 +39,7 @@ internal sealed class SplashTransition : IDisposable
     private readonly KeyEventHandler _keyInput;
 
     private CompositionScopedBatch? _batch;
+    private CompositionScopedBatch? _iconBatch;
     private DispatcherQueueTimer? _stageTimer;
     private Action? _stageAction;
     private long _stageGen;
@@ -175,7 +176,7 @@ internal sealed class SplashTransition : IDisposable
 
     private void PreferencesChanged()
     {
-        if (!Motion.IsFullMotion) SettleImmediate();
+        if (!Motion.Enabled || Motion.QualityLevel == MotionQualityLevel.Off) SettleImmediate();
     }
 
     public async void Start(Action onExitStarted)
@@ -230,18 +231,27 @@ internal sealed class SplashTransition : IDisposable
         var compositor = _bodyVisual.Compositor;
         using var ease = Motion.Ease(compositor);
 
-        var batch = compositor.CreateScopedBatch(CompositionBatchTypes.Animation);
-        _batch = batch;
-        batch.Completed += (_, _) =>
+        using var iconExitEase = Motion.CreateBezierEase(compositor, MotionProfile.PageExitCurve);
+        var iconDurationMs = Math.Max(1, Motion.ScaledDuration(MotionProfile.SplashIconTimelineDuration));
+        var iconDuration = TimeSpan.FromMilliseconds(iconDurationMs);
+        var titleDelay = Motion.ScaledDuration(MotionProfile.SplashTitleDelay);
+        var titleDuration = Math.Max(1, Motion.ScaledDuration(MotionProfile.SplashTitleDuration));
+        var navDelay = Motion.ScaledDuration(MotionProfile.SplashNavDelay);
+        var navDuration = Math.Max(1, Motion.ScaledDuration(MotionProfile.SplashNavDuration));
+        var bodyDelay = Motion.ScaledDuration(MotionProfile.SplashBodyDelay);
+        var bodyDuration = Math.Max(1, Motion.ScaledDuration(MotionProfile.SplashBodyDuration));
+
+        // 图标批次独立收尾，确保开屏遮罩紧贴图标退隐结束即折叠；定时器仅作超时兜底。
+        var iconBatch = compositor.CreateScopedBatch(CompositionBatchTypes.Animation);
+        _iconBatch = iconBatch;
+        iconBatch.Completed += (_, _) =>
         {
-            if (gen != _gen) return;
-            SettleImmediate();
+            if (gen != _gen || !ReferenceEquals(_iconBatch, iconBatch)) return;
+            _iconBatch = null;
+            try { iconBatch.Dispose(); } catch (System.Runtime.InteropServices.COMException) { }
+            CollapseOverlay();
         };
 
-        using var iconExitEase = Motion.CreateBezierEase(compositor, MotionProfile.PageExitCurve);
-
-        // 单条 390ms 多关键帧时间线统一驱动开屏图标入场与退隐，避免双 StartAnimation 互相覆盖
-        var iconDuration = TimeSpan.FromMilliseconds(MotionProfile.SplashIconTimelineDuration);
         using (var iconOpacity = compositor.CreateScalarKeyFrameAnimation())
         {
             iconOpacity.InsertKeyFrame(0f, 0f);
@@ -269,23 +279,32 @@ internal sealed class SplashTransition : IDisposable
             iconShift.StopBehavior = AnimationStopBehavior.SetToFinalValue;
             _iconVisual.StartAnimation("Translation", iconShift);
         }
+        iconBatch.End();
 
-        // 190–490ms：标题栏
-        Vector(_titleVisual, "Translation", Vector3.Zero, MotionProfile.SplashTitleDuration, MotionProfile.SplashTitleDelay, ease);
-        Scalar(_titleVisual, "Opacity", 1f, MotionProfile.SplashTitleDuration, MotionProfile.SplashTitleDelay, ease);
+        var batch = compositor.CreateScopedBatch(CompositionBatchTypes.Animation);
+        _batch = batch;
+        batch.Completed += (_, _) =>
+        {
+            if (gen != _gen) return;
+            SettleImmediate();
+        };
 
-        // 190–540ms：侧边栏
-        Vector(_navigationVisual, "Translation", Vector3.Zero, MotionProfile.SplashNavDuration, MotionProfile.SplashNavDelay, ease);
-        Scalar(_navigationVisual, "Opacity", 1f, MotionProfile.SplashNavDuration, MotionProfile.SplashNavDelay, ease);
+        // 标题栏
+        Vector(_titleVisual, "Translation", Vector3.Zero, titleDuration, titleDelay, ease);
+        Scalar(_titleVisual, "Opacity", 1f, titleDuration, titleDelay, ease);
 
-        // 240–580ms：主工作区景深落位（透明度在 0.45 关键帧即达 1.0）
-        Vector(_bodyVisual, "Scale", Vector3.One, MotionProfile.SplashBodyDuration, MotionProfile.SplashBodyDelay, ease);
-        Vector(_bodyVisual, "Translation", Vector3.Zero, MotionProfile.SplashBodyDuration, MotionProfile.SplashBodyDelay, ease);
-        Scalar(_bodyVisual, "Opacity", 1f, MotionProfile.SplashBodyDuration, MotionProfile.SplashBodyDelay, ease, revealAt: 0.45f);
+        // 侧边栏
+        Vector(_navigationVisual, "Translation", Vector3.Zero, navDuration, navDelay, ease);
+        Scalar(_navigationVisual, "Opacity", 1f, navDuration, navDelay, ease);
+
+        // 主工作区景深落位（透明度在 0.45 关键帧即达 1.0）
+        Vector(_bodyVisual, "Scale", Vector3.One, bodyDuration, bodyDelay, ease);
+        Vector(_bodyVisual, "Translation", Vector3.Zero, bodyDuration, bodyDelay, ease);
+        Scalar(_bodyVisual, "Opacity", 1f, bodyDuration, bodyDelay, ease, revealAt: 0.45f);
 
         batch.End();
 
-        ScheduleStage(MotionProfile.SplashIconTimelineDuration + 20, CollapseOverlay);
+        ScheduleStage(MotionProfile.SplashWatchdogMs, CollapseOverlay);
     }
 
     /// <summary>柔顺打断：取消后续延迟阶段，所有未到位元素以 this.StartingValue 加速收敛，绝不硬设跳变。</summary>
@@ -299,9 +318,21 @@ internal sealed class SplashTransition : IDisposable
         var compositor = _bodyVisual.Compositor;
         using var ease = Motion.Ease(compositor);
 
-        // 图标：90ms 从当前值淡出后收起开屏层
-        Scalar(_iconVisual, "Opacity", 0f, MotionProfile.SplashInterruptIconFadeMs, 0, ease);
-        ScheduleStage(MotionProfile.SplashInterruptIconFadeMs + 24, CollapseOverlay);
+        var iconFadeMs = Math.Max(1, Motion.ScaledDuration(MotionProfile.SplashInterruptIconFadeMs));
+        var settleMs = Math.Max(1, Motion.ScaledDuration(MotionProfile.SplashInterruptSettleMs));
+
+        var iconBatch = compositor.CreateScopedBatch(CompositionBatchTypes.Animation);
+        _iconBatch = iconBatch;
+        iconBatch.Completed += (_, _) =>
+        {
+            if (gen != _gen || !ReferenceEquals(_iconBatch, iconBatch)) return;
+            _iconBatch = null;
+            try { iconBatch.Dispose(); } catch (System.Runtime.InteropServices.COMException) { }
+            CollapseOverlay();
+        };
+        Scalar(_iconVisual, "Opacity", 0f, iconFadeMs, 0, ease);
+        iconBatch.End();
+        ScheduleStage(MotionProfile.SplashWatchdogMs, CollapseOverlay);
 
         var batch = compositor.CreateScopedBatch(CompositionBatchTypes.Animation);
         _batch = batch;
@@ -311,16 +342,16 @@ internal sealed class SplashTransition : IDisposable
             SettleImmediate();
         };
 
-        Accelerate(_titleVisual, ease);
-        Accelerate(_navigationVisual, ease);
-        Accelerate(_bodyVisual, ease);
+        Accelerate(_titleVisual, ease, settleMs);
+        Accelerate(_navigationVisual, ease, settleMs);
+        Accelerate(_bodyVisual, ease, settleMs);
         batch.End();
 
-        static void Accelerate(Visual visual, CompositionEasingFunction ease)
+        static void Accelerate(Visual visual, CompositionEasingFunction ease, int durationMs)
         {
-            Scalar(visual, "Opacity", 1f, MotionProfile.SplashInterruptSettleMs, 0, ease);
-            Vector(visual, "Translation", Vector3.Zero, MotionProfile.SplashInterruptSettleMs, 0, ease);
-            Vector(visual, "Scale", Vector3.One, MotionProfile.SplashInterruptSettleMs, 0, ease);
+            Scalar(visual, "Opacity", 1f, durationMs, 0, ease);
+            Vector(visual, "Translation", Vector3.Zero, durationMs, 0, ease);
+            Vector(visual, "Scale", Vector3.One, durationMs, 0, ease);
         }
     }
 
@@ -417,6 +448,12 @@ internal sealed class SplashTransition : IDisposable
 
     private void CancelBatch()
     {
+        var iconBatch = _iconBatch;
+        _iconBatch = null;
+        if (iconBatch is not null)
+        {
+            try { iconBatch.Dispose(); } catch (System.Runtime.InteropServices.COMException) { }
+        }
         var batch = _batch;
         _batch = null;
         if (batch is null) return;

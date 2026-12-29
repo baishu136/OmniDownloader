@@ -142,22 +142,21 @@ internal fun GifSettingsPage(
             OmniCard {
                 Text(strings.gifParamsTitle, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                 Spacer(Modifier.height(8.dp))
-                Text("${strings.gifFpsLabel}: ${gifFps} fps", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(strings.gifFpsLabel, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     listOf(10, 15, 20, 24, 30).forEach { value ->
                         FilterChip(selected = gifFps == value, onClick = { settings.setGifFps(value) }, label = { Text("${value}fps") })
                     }
                 }
                 Spacer(Modifier.height(6.dp))
-                Text("${strings.gifWidthLabel}: ${gifMaxWidth} px", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(strings.gifWidthLabel, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     listOf(320, 480, 640, 720, 1080).forEach { value ->
                         FilterChip(selected = gifMaxWidth == value, onClick = { settings.setGifMaxWidth(value) }, label = { Text("${value}px") })
                     }
                 }
                 Spacer(Modifier.height(6.dp))
-                val durText = if (gifMaxDuration <= 0) strings.gifDurationUnlimited else "${gifMaxDuration}s"
-                Text("${strings.gifDurationLabel}: $durText", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(strings.gifDurationLabel, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     listOf(0, 10, 15, 30, 60).forEach { value ->
                         FilterChip(
@@ -202,7 +201,6 @@ internal fun GifSettingsPage(
                         }
                     }
                 }
-                Text(strings.gifBackgroundHint, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 if (entries.isEmpty()) Text(strings.gifEmpty, style = MaterialTheme.typography.bodyMedium)
             }
         }

@@ -15,8 +15,12 @@ struct CollectionTaskCard: View {
     private func L(_ text: String) -> String { OmniLocalization.text(text, language: language) }
 
     var body: some View {
-        let done = tasks.filter { $0.status == .completed }.count
-        let averageProgress = tasks.reduce(Float(0)) { $0 + $1.progress } / Float(max(1, tasks.count))
+        let totals = tasks.reduce(into: (done: 0, progress: Float(0))) { result, task in
+            if task.status == .completed { result.done += 1 }
+            result.progress += task.progress
+        }
+        let done = totals.done
+        let averageProgress = totals.progress / Float(max(1, tasks.count))
 
         VStack(alignment: .leading, spacing: 12) {
             Button {
@@ -107,7 +111,7 @@ struct CollectionTaskCard: View {
                 LazyVStack(spacing: 10) {
                     ForEach(tasks) { TaskCard(task: $0) }
                 }
-                .transition(.opacity.combined(with: .move(edge: .top)))
+                .transition(reduceMotion ? .opacity : .opacity.combined(with: .move(edge: .top)))
             }
         }
         .padding(14)

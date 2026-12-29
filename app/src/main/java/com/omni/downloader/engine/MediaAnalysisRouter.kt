@@ -96,7 +96,6 @@ class MediaAnalysisRouter<V, I>(
                         MediaPage.VIDEO
                     }
                 }
-                LinkNormalizer.PLATFORM_WEIBO -> if (path.contains("/tv/show/")) MediaPage.VIDEO else null
                 LinkNormalizer.PLATFORM_TIKTOK -> when {
                     path.contains("/photo/") -> MediaPage.IMAGES
                     path.contains("/video/") -> MediaPage.VIDEO
@@ -105,6 +104,17 @@ class MediaAnalysisRouter<V, I>(
                 LinkNormalizer.PLATFORM_INSTAGRAM -> when {
                     path.contains("/p/") -> MediaPage.IMAGES
                     path.contains("/reel/") || path.contains("/reels/") || path.contains("/tv/") -> MediaPage.VIDEO
+                    else -> null
+                }
+                LinkNormalizer.PLATFORM_FACEBOOK -> when {
+                    listOf("/posts/", "/share/p/", "/photo", "/permalink", "/media/set").any { path.contains(it) } -> MediaPage.IMAGES
+                    listOf("/videos/", "/reel/", "/reels/", "/share/v/", "/share/r/").any { path.contains(it) } ||
+                        uri.host?.equals("fb.watch", true) == true -> MediaPage.VIDEO
+                    else -> null
+                }
+                LinkNormalizer.PLATFORM_WEIBO -> when {
+                    path.contains("/tv/show/") || uri.host?.equals("video.weibo.com", true) == true -> MediaPage.VIDEO
+                    LinkNormalizer.contentId(link.contentUrl, LinkNormalizer.PLATFORM_WEIBO) != null -> MediaPage.IMAGES
                     else -> null
                 }
                 LinkNormalizer.PLATFORM_REDDIT -> when {

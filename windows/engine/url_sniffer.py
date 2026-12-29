@@ -23,10 +23,18 @@ _API_PATHS = ('/api/', '/ajax/', '/extract/', '/video-tool', 'cnsimpleextract', 
 def share_links(text, include_ids=False):
     text = re.sub(r'(https?)\\://', r'\1://', text.replace('\u200b', '').replace('\ufeff', ''), flags=re.I)
     for match in (_SHARE_REGEX if include_ids else URL_REGEX).finditer(text):
-        value = match[0].rstrip("]},;!?")
-        if value.endswith(')'):
-            excess = max(0, value.count(')') - value.count('('))
-            value = value[:max(len(value.rstrip(')')), len(value) - excess)]
+        value = match[0].rstrip(",;!?")
+        if value.endswith((")", "]", "}")):
+            excess = {right: value.count(right) - value.count(left) for left, right in ("()", "[]", "{}")}
+            end = len(value)
+            while end:
+                tail = value[end - 1]
+                if tail in excess and excess[tail] > 0:
+                    excess[tail] -= 1
+                elif tail not in ",;!?":
+                    break
+                end -= 1
+            value = value[:end]
         if value[:2].lower() == 'av':
             value = value.lower()
         elif value[:2].lower() == 'bv':

@@ -55,7 +55,6 @@ public sealed partial class HomePage : Page, ICachedWorkspacePage
             try { Bindings.Update(); } catch { }
         }
 
-        SyncRuleSelectorSelection();
         if (Vm.CurrentVideoMetadata is not null) ShowVideoOptions(Vm.CurrentVideoMetadata);
     }
 
@@ -63,7 +62,6 @@ public sealed partial class HomePage : Page, ICachedWorkspacePage
     {
         if (isFirstActivation) return;
         Vm.SyncCopyFileComponentState();
-        SyncRuleSelectorSelection();
     }
 
     public void OnNavigationSettled()
@@ -76,7 +74,6 @@ public sealed partial class HomePage : Page, ICachedWorkspacePage
             _appliedLanguage = lang;
             Localized.RefreshTree(this);
             try { Bindings.Update(); } catch { }
-            SyncRuleSelectorSelection();
         }
         if (Vm.CurrentVideoMetadata is not null) ShowVideoOptions(Vm.CurrentVideoMetadata);
     }
@@ -104,7 +101,6 @@ public sealed partial class HomePage : Page, ICachedWorkspacePage
         Vm.ImageViewerRequested += Vm_ImageViewerRequested;
         Vm.InputPastedFromClipboard += Vm_InputPastedFromClipboard;
         AppServices.Current.Loc.LanguageChanged += Loc_LanguageChanged;
-        AppServices.Current.MainVm.RulesVm.RulesCatalogUpdated += RulesVm_RulesCatalogUpdated;
     }
 
     private void DetachVmEvents()
@@ -116,7 +112,6 @@ public sealed partial class HomePage : Page, ICachedWorkspacePage
         Vm.ImageViewerRequested -= Vm_ImageViewerRequested;
         Vm.InputPastedFromClipboard -= Vm_InputPastedFromClipboard;
         AppServices.Current.Loc.LanguageChanged -= Loc_LanguageChanged;
-        AppServices.Current.MainVm.RulesVm.RulesCatalogUpdated -= RulesVm_RulesCatalogUpdated;
     }
 
     private void Vm_InputPastedFromClipboard()
@@ -124,42 +119,10 @@ public sealed partial class HomePage : Page, ICachedWorkspacePage
         LinkedMotionCoordinator.PulseTargetArrival(UrlInputBox, "paste");
     }
 
-    private void RulesVm_RulesCatalogUpdated(object? sender, EventArgs e) => SyncRuleSelectorSelection();
-
-    private void SyncRuleSelectorSelection()
-    {
-        if (HomeRuleSelectorCombo is null || Vm is null) return;
-        Vm.EnsureValidRuleSelection();
-        var choices = Vm.QuickRuleChoices;
-        if (choices.Count == 0) return;
-
-        var idx = -1;
-        for (var i = 0; i < choices.Count; i++)
-        {
-            if (string.Equals(choices[i].Mode, Vm.SelectedRuleMode, StringComparison.Ordinal) &&
-                string.Equals(choices[i].RuleId, Vm.SelectedRuleId, StringComparison.Ordinal))
-            {
-                idx = i;
-                break;
-            }
-        }
-        if (idx < 0)
-        {
-            idx = 0;
-            Vm.SelectedRuleMode = choices[0].Mode;
-            Vm.SelectedRuleId = choices[0].RuleId;
-        }
-        if (HomeRuleSelectorCombo.SelectedIndex != idx)
-        {
-            HomeRuleSelectorCombo.SelectedIndex = idx;
-        }
-    }
-
     private void Loc_LanguageChanged(object? sender, string e)
     {
         _appliedLanguage = AppServices.Current.Loc.CurrentLanguage;
         try { Bindings.Update(); } catch { }
-        SyncRuleSelectorSelection();
     }
 
     private bool _responsiveQueued;
@@ -196,19 +159,11 @@ public sealed partial class HomePage : Page, ICachedWorkspacePage
 
         if (narrow)
         {
-            Grid.SetColumnSpan(HomeRulePanel, 2);
-            Grid.SetRow(AnalyzeActionBtn, 1);
-            Grid.SetColumn(AnalyzeActionBtn, 0);
-            Grid.SetColumnSpan(AnalyzeActionBtn, 2);
             AnalyzeActionBtn.Width = w < 320 ? double.NaN : 190;
             AnalyzeActionBtn.HorizontalAlignment = w < 320 ? HorizontalAlignment.Stretch : HorizontalAlignment.Right;
         }
         else
         {
-            Grid.SetColumnSpan(HomeRulePanel, 1);
-            Grid.SetRow(AnalyzeActionBtn, 0);
-            Grid.SetColumn(AnalyzeActionBtn, 1);
-            Grid.SetColumnSpan(AnalyzeActionBtn, 1);
             AnalyzeActionBtn.Width = 190;
             AnalyzeActionBtn.HorizontalAlignment = HorizontalAlignment.Right;
         }
@@ -217,17 +172,6 @@ public sealed partial class HomePage : Page, ICachedWorkspacePage
     public string InlineIconGlyph(bool hasInput) => hasInput ? "\uE711" : "\uE77F";
 
     public bool CanClickAnalyze(bool hasInput, bool isAnalyzing) => hasInput || isAnalyzing;
-
-    public bool CanClickRuleRun(bool hasInput, bool isAnalyzing) => hasInput && !isAnalyzing;
-
-    private void HomeRuleSelectorCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
-    {
-        if (HomeRuleSelectorCombo?.SelectedItem is RuleSelectorChoice choice)
-        {
-            Vm.SelectedRuleMode = choice.Mode;
-            Vm.SelectedRuleId = choice.RuleId;
-        }
-    }
 
     public string AnalyzeButtonText(bool isAnalyzing) =>
         isAnalyzing ? Vm.Loc.BtnAnalyzing : Vm.Loc.BtnAnalyze;
@@ -297,6 +241,8 @@ public sealed partial class HomePage : Page, ICachedWorkspacePage
 
     private void ShowVideoOptions(VideoMetadata metadata)
     {
+        var replacingExpanded = FormatOptionsCard.Visibility == Visibility.Visible
+            && FormatOptionsHost.Content is FormatSelectorPanel;
         if (FormatOptionsHost.Content is FormatSelectorPanel current)
         {
             if (ReferenceEquals(current.Metadata, metadata)) return;
@@ -306,6 +252,22 @@ public sealed partial class HomePage : Page, ICachedWorkspacePage
         var panel = new FormatSelectorPanel(AppServices.Current, metadata);
         panel.SubmitRequested += SubmitVideoTasks;
         FormatOptionsHost.Content = panel;
+        if (replacingExpanded && Motion.Enabled && Motion.QualityLevel != MotionQualityLevel.Off)
+        {
+            try
+            {
+                ElementCompositionPreview.SetIsTranslationEnabled(panel, true);
+                var pv = ElementCompositionPreview.GetElementVisual(panel);
+                pv.StopAnimation("Opacity");
+                pv.StopAnimation("Translation");
+                pv.Opacity = 0.25f;
+                pv.Properties.InsertVector3("Translation", new Vector3(0f, 8f, 0f));
+                var dur = Motion.ScaledDuration(180);
+                CompositionVectorHelper.AnimateScalar(pv, "Opacity", 1f, dur, MotionProfile.EnterCurve);
+                CompositionVectorHelper.AnimateVector3(pv, "Translation", Vector3.Zero, dur, MotionProfile.EnterCurve);
+            }
+            catch { }
+        }
     }
 
     private void ImageItemsRepeater_ElementPrepared(ItemsRepeater sender, ItemsRepeaterElementPreparedEventArgs args)
@@ -371,6 +333,20 @@ public sealed partial class HomePage : Page, ICachedWorkspacePage
         }
     }
 
+    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<FrameworkElement, object> ImageCardSizeHooks = new();
+
+    private static void SyncThumbCenterPoint(FrameworkElement thumbInner)
+    {
+        try
+        {
+            var tv = ElementCompositionPreview.GetElementVisual(thumbInner);
+            var w = thumbInner.ActualWidth > 1 ? (float)thumbInner.ActualWidth : 120f;
+            var h = thumbInner.ActualHeight > 1 ? (float)thumbInner.ActualHeight : 142f;
+            tv.CenterPoint = new Vector3(w * 0.5f, h * 0.5f, 0f);
+        }
+        catch { }
+    }
+
     private static void ApplyImageCardSelectionVisual(Grid cardRoot, bool selected, bool animate)
     {
         var borderOverlay = cardRoot.Children.Count >= 2 ? cardRoot.Children[1] as Border : null;
@@ -385,11 +361,12 @@ public sealed partial class HomePage : Page, ICachedWorkspacePage
             thumbInner = previewGrid;
         }
 
+        var canAnimate = animate && Motion.Enabled && Motion.QualityLevel != MotionQualityLevel.Off;
         if (borderOverlay is not null)
         {
             var bv = ElementCompositionPreview.GetElementVisual(borderOverlay);
             var targetOpacity = selected ? 0.65f : 0f;
-            if (animate && Motion.Enabled)
+            if (canAnimate)
             {
                 CompositionVectorHelper.AnimateScalar(
                     bv,
@@ -407,12 +384,18 @@ public sealed partial class HomePage : Page, ICachedWorkspacePage
 
         if (thumbInner is not null)
         {
+            if (!ImageCardSizeHooks.TryGetValue(thumbInner, out _))
+            {
+                ImageCardSizeHooks.Add(thumbInner, new object());
+                thumbInner.SizeChanged += (s, _) =>
+                {
+                    if (s is FrameworkElement fe) SyncThumbCenterPoint(fe);
+                };
+            }
             var tv = ElementCompositionPreview.GetElementVisual(thumbInner);
-            var w = thumbInner.ActualWidth > 1 ? (float)thumbInner.ActualWidth : 120f;
-            var h = thumbInner.ActualHeight > 1 ? (float)thumbInner.ActualHeight : 142f;
-            tv.CenterPoint = new Vector3(w * 0.5f, h * 0.5f, 0f);
+            SyncThumbCenterPoint(thumbInner);
             var targetScale = selected ? new Vector3(0.975f, 0.975f, 1f) : Vector3.One;
-            if (animate && Motion.Enabled)
+            if (canAnimate)
             {
                 CompositionVectorHelper.AnimateVector3(
                     tv,

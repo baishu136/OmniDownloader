@@ -167,7 +167,11 @@ object MediaErrors {
             ) -> MediaErrorCode.NETWORK_ERROR
 
             text.containsAny(
-                "403", "expired", "signature", "过期", "token expired"
+                "http error 403", "403 forbidden", "status code 403", "http 403"
+            ) -> MediaErrorCode.CONTENT_UNAVAILABLE
+
+            text.containsAny(
+                "expired", "signature", "过期", "token expired"
             ) -> MediaErrorCode.SOURCE_EXPIRED
 
             text.containsAny(

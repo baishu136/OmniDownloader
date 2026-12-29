@@ -5,6 +5,7 @@ import UniformTypeIdentifiers
 @MainActor
 struct DownloadRulesSettingsView: View {
     @ObservedObject private var store = DownloadRulesStore.shared
+    @ObservedObject private var settings = AppSettings.shared
     @AppStorage("omni.language") private var language = "system"
     @State private var importingFile = false
     @State private var showingPasteSheet = false
@@ -17,20 +18,31 @@ struct DownloadRulesSettingsView: View {
 
     var body: some View {
         List {
-            // 主开关与导入入口
-            Section(
-                footer: Text(L("规则兼容 .omnirule.json 格式，支持单条对象、数组或包含 rules 的 JSON，仅支持导入/粘贴管理。"))
-            ) {
-                Toggle(isOn: $store.rulesEnabled) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(L("启用下载规则"))
-                        Text(L("解析完成后自动匹配并预选下载参数"))
-                            .font(.caption)
-                            .foregroundColor(OmniPalette.secondary)
+            // 快速下载多集/多图策略（三选一单选）
+            Section(header: Text(L("快速下载时下载合集、多集视频/多张图片链接的全部分集"))) {
+                ForEach(QuickDownloadMultiPolicy.allCases) { policy in
+                    let selected = settings.quickDownloadMultiPolicy == policy
+                    Button {
+                        OmniHaptics.selection()
+                        settings.quickDownloadMultiPolicy = policy
+                    } label: {
+                        HStack(spacing: 10) {
+                            Image(systemName: selected ? "checkmark.circle.fill" : "circle")
+                                .foregroundColor(selected ? OmniPalette.primary : OmniPalette.secondary)
+                            Text(policy.label)
+                                .foregroundColor(OmniPalette.onSurface)
+                            Spacer()
+                        }
                     }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("omni.rules.quickMulti.\(policy.rawValue)")
                 }
-                .onChange(of: store.rulesEnabled) { _ in OmniHaptics.lightTap() }
+            }
 
+            // 导入入口（已移除总开关，同类规则通过每条右侧开关互斥单选）
+            Section(
+                footer: Text(L("规则兼容 .omnirule.json 格式，支持单条对象、数组或包含 rules 的 JSON，同一类规则最多只可启用一个。"))
+            ) {
                 Button {
                     pasteDraft = ""
                     showingPasteSheet = true
@@ -57,25 +69,7 @@ struct DownloadRulesSettingsView: View {
                 }
             }
 
-            // 激活策略
-            if !store.rules.isEmpty {
-                Section(header: Text(L("生效规则"))) {
-                    activeChoiceRow(
-                        id: DownloadRuleEngine.activeAuto,
-                        title: L("自动按优先级匹配"),
-                        subtitle: L("从所有已启用规则中选取优先级最高且匹配的项")
-                    )
-                    ForEach(store.rules) { rule in
-                        activeChoiceRow(
-                            id: rule.id,
-                            title: rule.name,
-                            subtitle: rule.enabled ? OmniLocalization.fmt("优先级 %d", rule.priority) : L("已停用")
-                        )
-                    }
-                }
-            }
-
-            // 规则列表
+            // 规则列表（同类互斥单选）
             Section(header: Text(L("已导入规则") + (store.rules.isEmpty ? "" : " (\(store.rules.count))"))) {
                 if store.rules.isEmpty {
                     VStack(spacing: 10) {
@@ -147,29 +141,12 @@ struct DownloadRulesSettingsView: View {
         }
     }
 
-    private func activeChoiceRow(id: String, title: String, subtitle: String) -> some View {
-        let selected = store.activeRuleId == id
-        return Button {
-            OmniHaptics.selection()
-            store.activeRuleId = id
-        } label: {
-            HStack {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(title)
-                        .font(.subheadline.weight(selected ? .semibold : .regular))
-                        .foregroundColor(OmniPalette.onSurface)
-                    Text(subtitle)
-                        .font(.caption)
-                        .foregroundColor(OmniPalette.secondary)
-                }
-                Spacer()
-                Image(systemName: selected ? "checkmark.circle.fill" : "circle")
-                    .font(.body)
-                    .foregroundColor(selected ? OmniPalette.primary : OmniPalette.outline)
-            }
-            .contentShape(Rectangle())
+    private func categoryLabel(_ raw: String) -> String {
+        switch DownloadRulesStore.normalizedCategory(raw) {
+        case "collection": return L("合集")
+        case "batch": return L("批量")
+        default: return L("快速解析")
         }
-        .buttonStyle(.plain)
     }
 
     private func ruleRow(_ rule: DownloadRule) -> some View {
@@ -207,6 +184,13 @@ struct DownloadRulesSettingsView: View {
                             .padding(.horizontal, 6)
                             .padding(.vertical, 3)
                             .background(OmniPalette.primaryContainer, in: Capsule())
+
+                        Text(categoryLabel(rule.category))
+                            .font(.caption2.weight(.medium))
+                            .foregroundColor(OmniPalette.primary)
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 3)
+                            .background(OmniPalette.primaryContainer.opacity(0.6), in: Capsule())
 
                         ForEach(tags, id: \.self) { tag in
                             Text(tag)

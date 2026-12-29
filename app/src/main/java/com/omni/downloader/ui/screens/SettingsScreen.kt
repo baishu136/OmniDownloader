@@ -15,9 +15,12 @@ import com.omni.downloader.ui.design.OmniMotion
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -513,7 +516,7 @@ fun SettingsScreen(
                 }
 
                 if (page == SettingsPage.NETWORK) {
-                    // ==================== 网络代理 ====================
+                    // ==================== 网络代理（跟随 Windows 版） ====================
                     item(key = "settings_proxy_header") {
                         OmniSectionHeader(title = strings.proxySection, subtitle = strings.proxyHint)
                     }
@@ -532,27 +535,13 @@ fun SettingsScreen(
                                 shape = RoundedCornerShape(12.dp),
                                 textStyle = MaterialTheme.typography.bodyMedium
                             )
-                            Spacer(modifier = Modifier.height(8.dp))
-                            Row(
+                            Spacer(modifier = Modifier.height(10.dp))
+                            @OptIn(ExperimentalLayoutApi::class)
+                            FlowRow(
                                 modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.End
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                if (savedProxyUrl.isNotEmpty()) {
-                                    OutlinedButton(shape = MaterialTheme.shapes.medium,
-                                        onClick = {
-                                            invalidateProxyTest()
-                                            proxyInput = ""
-                                            viewModel.updateProxyUrl("")
-                                            Toast.makeText(context, strings.proxyCleared, Toast.LENGTH_SHORT).show()
-                                        },
-                                        modifier = Modifier.height(36.dp),
-                                        contentPadding = PaddingValues(horizontal = 12.dp),
-
-                                    ) {
-                                        Text(strings.clearProxy, style = MaterialTheme.typography.labelLarge)
-                                    }
-                                    Spacer(modifier = Modifier.width(8.dp))
-                                }
                                 Button(shape = MaterialTheme.shapes.medium,
                                     onClick = {
                                         try {
@@ -565,31 +554,45 @@ fun SettingsScreen(
                                     },
                                     modifier = Modifier.height(36.dp),
                                     contentPadding = PaddingValues(horizontal = 14.dp),
-
                                 ) {
                                     Text(strings.applyProxy, style = MaterialTheme.typography.labelLarge)
                                 }
-                            }
-                            OutlinedButton(shape = MaterialTheme.shapes.medium,
-                                enabled = !proxyTesting,
-                                modifier = Modifier.fillMaxWidth().testTag("proxy_test"),
-                                onClick = {
-                                    invalidateProxyTest()
-                                    val generation = proxyTestGeneration
-                                    val input = proxyInput
-                                    proxyTesting = true
-                                    proxyTestJob = proxyScope.launch {
-                                        try {
-                                            val results = com.omni.downloader.engine.ProxyConnectivityTester.test(input)
-                                            if (generation == proxyTestGeneration) proxyResults = results
-                                        } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
-                                        catch (error: Exception) {
-                                            if (generation == proxyTestGeneration) proxyError = if (error is IllegalArgumentException) error.message else strings.proxyTestFailed
-                                        } finally { if (generation == proxyTestGeneration) proxyTesting = false }
-                                    }
+                                OutlinedButton(shape = MaterialTheme.shapes.medium,
+                                    enabled = savedProxyUrl.isNotEmpty(),
+                                    onClick = {
+                                        invalidateProxyTest()
+                                        proxyInput = ""
+                                        viewModel.updateProxyUrl("")
+                                        Toast.makeText(context, strings.proxyCleared, Toast.LENGTH_SHORT).show()
+                                    },
+                                    modifier = Modifier.height(36.dp),
+                                    contentPadding = PaddingValues(horizontal = 12.dp),
+                                ) {
+                                    Text(strings.clearProxy, style = MaterialTheme.typography.labelLarge)
                                 }
-                            ) { Text(if (proxyTesting) strings.proxyTesting else strings.proxyTestAction) }
+                                OutlinedButton(shape = MaterialTheme.shapes.medium,
+                                    enabled = !proxyTesting,
+                                    modifier = Modifier.height(36.dp).testTag("proxy_test"),
+                                    contentPadding = PaddingValues(horizontal = 12.dp),
+                                    onClick = {
+                                        invalidateProxyTest()
+                                        val generation = proxyTestGeneration
+                                        val input = proxyInput
+                                        proxyTesting = true
+                                        proxyTestJob = proxyScope.launch {
+                                            try {
+                                                val results = com.omni.downloader.engine.ProxyConnectivityTester.test(input)
+                                                if (generation == proxyTestGeneration) proxyResults = results
+                                            } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+                                            catch (error: Exception) {
+                                                if (generation == proxyTestGeneration) proxyError = if (error is IllegalArgumentException) error.message else strings.proxyTestFailed
+                                            } finally { if (generation == proxyTestGeneration) proxyTesting = false }
+                                        }
+                                    }
+                                ) { Text(if (proxyTesting) strings.proxyTesting else strings.proxyTestAction, style = MaterialTheme.typography.labelLarge) }
+                            }
                             proxyResults?.let { results ->
+                                Spacer(modifier = Modifier.height(8.dp))
                                 Column(Modifier.testTag("proxy_result"), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                     results.forEach { result ->
                                         Text("${result.name}：${result.message} · ${result.elapsedMs} ms",
@@ -607,58 +610,45 @@ fun SettingsScreen(
                 if (page == SettingsPage.RELAY) {
                     // ==================== 中转网站 ====================
                     item(key = "settings_relay_header") {
-                        OmniSectionHeader(
-                            title = "${strings.relaySitesSection} (${relaySites.size})",
-                            subtitle = strings.relaySitesDesc,
-                            action = {
-                                Button(shape = MaterialTheme.shapes.medium,
-                                    onClick = {
-                                        if (!hasShownRelayCompatTip) {
-                                            showCompatDialog = true
-                                        } else {
-                                            showAddSiteDialog = true
-                                        }
-                                    },
-                                    modifier = Modifier.height(34.dp),
-                                    contentPadding = PaddingValues(horizontal = 11.dp),
-
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Outlined.Add,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(15.dp)
-                                    )
-                                    Spacer(modifier = Modifier.width(4.dp))
-                                    Text(strings.addRelaySiteBtn, style = MaterialTheme.typography.labelLarge)
-                                }
-                            }
-                        )
+                        OmniSectionHeader(title = "${strings.relaySitesSection} (${relaySites.size})")
                     }
-                    if (relaySites.isEmpty()) {
-                        item(key = "settings_relay_empty", contentType = "relay_empty") {
-                            OmniCard {
-                                Text(strings.relaySitesEmptySettings, style = MaterialTheme.typography.bodySmall,
-                                    modifier = Modifier.fillMaxWidth().padding(vertical = 18.dp))
-                            }
+                    items(relaySites, key = { "settings_relay_${it.id}" }, contentType = { "relay_setting" }) { site ->
+                        OmniCard(contentPadding = PaddingValues(10.dp)) {
+                            RelaySiteSettingsItem(site = site, onDelete = { siteToDelete = site })
                         }
-                    } else {
-                        items(relaySites, key = { "settings_relay_${it.id}" }, contentType = { "relay_setting" }) { site ->
-                            OmniCard(contentPadding = PaddingValues(10.dp)) {
-                                RelaySiteSettingsItem(site = site, onDelete = { siteToDelete = site })
+                    }
+                    item(key = "settings_relay_add_card", contentType = "relay_add") {
+                        OmniCard(
+                            modifier = Modifier
+                                .testTag("relay_add_card")
+                                .clickable {
+                                    if (!hasShownRelayCompatTip) {
+                                        showCompatDialog = true
+                                    } else {
+                                        showAddSiteDialog = true
+                                    }
+                                },
+                            contentPadding = PaddingValues(vertical = 16.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier.fillMaxWidth(),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Add,
+                                    contentDescription = strings.addRelaySiteBtn,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(26.dp)
+                                )
                             }
                         }
                     }
-
-
                 }
 
                 if (page == SettingsPage.ACCOUNTS) {
                     // ==================== 平台会话 ====================
                     item(key = "settings_session_header") {
-                        OmniSectionHeader(
-                            title = strings.sessionSection,
-                            subtitle = strings.sessionDesc
-                        )
+                        OmniSectionHeader(title = strings.sessionSection)
                     }
                     item(key = "settings_session_card") {
                         OmniCard {
@@ -693,11 +683,7 @@ fun SettingsScreen(
 
                             Spacer(modifier = Modifier.height(10.dp))
                             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                                Column(Modifier.weight(1f)) {
-                                    Text(strings.disableCookie, style = MaterialTheme.typography.titleSmall)
-                                    Text(strings.disableCookieHint.format(platformDisplayName(selectedSessionPlatform, strings)),
-                                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                }
+                                Text(strings.disableCookie, style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
                                 androidx.compose.material3.Switch(
                                     checked = info?.cookieEnabled == false,
                                     onCheckedChange = { disabled -> sessionRepository.setCookieEnabled(selectedSessionPlatform, !disabled) }
@@ -833,14 +819,7 @@ fun SettingsScreen(
 
                             Spacer(modifier = Modifier.height(10.dp))
                             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                                Column(Modifier.weight(1f)) {
-                                    Text(strings.disableCookie, style = MaterialTheme.typography.titleSmall)
-                                    Text(
-                                        strings.disableCookieHint.format(platformDisplayName("哔哩哔哩", strings)),
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
+                                Text(strings.disableCookie, style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
                                 androidx.compose.material3.Switch(
                                     checked = sessionProfiles["哔哩哔哩"]?.cookieEnabled == false,
                                     onCheckedChange = { disabled -> sessionRepository.setCookieEnabled("哔哩哔哩", !disabled) }
@@ -934,27 +913,16 @@ fun SettingsScreen(
                                 OmniIconBox(icon = Icons.Outlined.Folder, size = 36, corner = 10)
                                 Spacer(modifier = Modifier.width(12.dp))
                                 Column(modifier = Modifier.weight(1f)) {
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                        Text(
-                                            text = currentDownloadDir,
-                                            style = MaterialTheme.typography.bodyMedium,
-                                            fontWeight = FontWeight.Medium,
-                                            color = MaterialTheme.colorScheme.primary,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                            modifier = Modifier.weight(1f, fill = false)
-                                        )
-                                        if (savedDownloadPath.isNotBlank()) {
-                                            Spacer(modifier = Modifier.width(6.dp))
-                                            OmniStatusPill(text = strings.customBadge, color = MaterialTheme.colorScheme.primary)
-                                        }
-                                    }
-                                    Spacer(modifier = Modifier.height(2.dp))
                                     Text(
-                                        text = strings.storageSection,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        text = currentDownloadDir,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = FontWeight.Medium,
+                                        color = MaterialTheme.colorScheme.primary
                                     )
+                                    if (savedDownloadPath.isNotBlank()) {
+                                        Spacer(modifier = Modifier.height(4.dp))
+                                        OmniStatusPill(text = strings.customBadge, color = MaterialTheme.colorScheme.primary)
+                                    }
                                 }
                             }
 
@@ -998,10 +966,7 @@ fun SettingsScreen(
                     item(key = "settings_video_container") {
                         OmniCard(modifier = Modifier.testTag("settings_video_container")) {
                             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                                Column(Modifier.weight(1f)) {
-                                    Text(strings.videoContainerLabel, style = MaterialTheme.typography.titleMedium)
-                                    Text(strings.videoContainerDesc, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                }
+                                Text(strings.videoContainerLabel, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
                                 SettingDropdown(
                                     options = listOf(
                                         "mp4" to "MP4",
@@ -1020,10 +985,7 @@ fun SettingsScreen(
                     item(key = "settings_duplicate_policy") {
                         OmniCard(modifier = Modifier.testTag("settings_duplicate_policy")) {
                             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                                Column(Modifier.weight(1f)) {
-                                    Text(strings.duplicatePolicyTitle, style = MaterialTheme.typography.titleMedium)
-                                    Text(strings.duplicatePolicyDesc, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                }
+                                Text(strings.duplicatePolicyTitle, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
                                 SettingDropdown(
                                     options = listOf(
                                         "rename" to strings.duplicatePolicyRename,
@@ -1041,10 +1003,7 @@ fun SettingsScreen(
                     item(key = "settings_category_paths") {
                         OmniCard(modifier = Modifier.testTag("settings_image_path")) {
                             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                                Column(Modifier.weight(1f)) {
-                                    Text(strings.categoryDirsTitle, style = MaterialTheme.typography.titleMedium)
-                                    Text(strings.categoryDirsDesc, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                }
+                                Text(strings.categoryDirsTitle, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
                                 androidx.compose.material3.Switch(
                                     checked = followDefaultDownloadDir,
                                     onCheckedChange = viewModel::setFollowDefaultDownloadDir
@@ -1135,10 +1094,6 @@ fun SettingsScreen(
                                 style = MaterialTheme.typography.titleLarge,
                                 color = MaterialTheme.colorScheme.onSurface
                             )
-                            Spacer(Modifier.height(12.dp))
-                            Text(strings.appSubtitle, style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center,
-                                modifier = Modifier.padding(horizontal = 12.dp))
                         }
                     }
                     item(key = "settings_app_update") {
@@ -1148,18 +1103,12 @@ fun SettingsScreen(
                                 modifier = Modifier.fillMaxWidth(),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = strings.autoCheckUpdateTitle,
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        fontWeight = FontWeight.Medium
-                                    )
-                                    Text(
-                                        text = strings.autoCheckUpdateDesc,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
+                                Text(
+                                    text = strings.autoCheckUpdateTitle,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.Medium,
+                                    modifier = Modifier.weight(1f)
+                                )
                                 androidx.compose.material3.Switch(
                                     checked = autoCheckAppUpdate,
                                     onCheckedChange = viewModel::setAutoCheckAppUpdate,
@@ -1171,18 +1120,12 @@ fun SettingsScreen(
                                 modifier = Modifier.fillMaxWidth(),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = strings.autoDownloadUpdateTitle,
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        fontWeight = FontWeight.Medium
-                                    )
-                                    Text(
-                                        text = strings.autoDownloadUpdateDesc,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
+                                Text(
+                                    text = strings.autoDownloadUpdateTitle,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.Medium,
+                                    modifier = Modifier.weight(1f)
+                                )
                                 androidx.compose.material3.Switch(
                                     checked = autoDownloadAppUpdate,
                                     enabled = autoCheckAppUpdate,
@@ -1280,6 +1223,31 @@ fun SettingsScreen(
                                 Text("GitHub", fontWeight = FontWeight.SemiBold)
                                 Text("github.com/baishu136/OmniDownloader", style = MaterialTheme.typography.bodySmall)
                             }
+                        }
+                    }
+                    item(key = "settings_user_agreement") {
+                        var showAgreement by remember { mutableStateOf(false) }
+                        val agreementDoc = remember(context) {
+                            com.omni.downloader.data.repository.UserAgreement.current(context)
+                        }
+                        Box(
+                            modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            TextButton(
+                                onClick = { showAgreement = true },
+                                modifier = Modifier.testTag("settings-user-agreement")
+                            ) {
+                                Text("查看用户协议", style = MaterialTheme.typography.bodySmall)
+                            }
+                        }
+                        if (showAgreement) {
+                            com.omni.downloader.ui.components.UserAgreementDialog(
+                                document = agreementDoc,
+                                requireConsent = false,
+                                isUpdate = false,
+                                onDeclineOrClose = { showAgreement = false }
+                            )
                         }
                     }
 

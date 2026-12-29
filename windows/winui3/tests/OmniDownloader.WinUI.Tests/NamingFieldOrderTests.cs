@@ -20,4 +20,18 @@ public sealed class NamingFieldOrderTests
     {
         Assert.Equal(expected, NamingFieldOrder.Destination(count, origin, slot));
     }
+
+    [Fact]
+    public void NamingRuleSelection_DisablesAllOtherEnabledRules()
+    {
+        var rules = new[]
+        {
+            ("r1", true),
+            ("r2", false),
+            ("r3", true),
+            ("r4", true),
+        };
+        Assert.Equal(new[] { "r1", "r4" }, NamingRuleSelection.IdsToDisableForSingleActive(rules, "r3"));
+        Assert.Equal(new[] { "r1", "r3", "r4" }, NamingRuleSelection.IdsToDisableForSingleActive(rules, "r2"));
+    }
 }

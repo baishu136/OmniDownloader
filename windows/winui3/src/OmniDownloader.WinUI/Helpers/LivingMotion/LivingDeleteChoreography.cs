@@ -27,6 +27,7 @@ internal static class LivingDeleteChoreography
         Rect CardBounds,
         Rect TrashBtnBounds,
         ImageSource? CardSnapshot,
+        string? PreviewTitle,
         Dictionary<object, double> BeforeTopY,
         Brush? DangerBrush,
         Brush? CardBgBrush,
@@ -35,26 +36,37 @@ internal static class LivingDeleteChoreography
         Brush? PaperStrokeBrush,
         CornerRadius CardRadius);
 
+    private sealed class PendingReflowState
+    {
+        public readonly Dictionary<object, double> MergedBeforeY = new(ReferenceEqualityComparer.Instance);
+        public UIElement? ReferenceRoot;
+        public EventHandler<object>? LayoutHandler;
+        public Microsoft.UI.Dispatching.DispatcherQueueTimer? SafetyTimer;
+        public int Attempts;
+    }
+
+    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<ItemsRepeater, PendingReflowState> PendingReflows = new();
+
     /// <summary>
-    /// 在真实删除刚成功、尚未移除 VisibleEntries 数据前捕获卡片视觉副本与列表基线坐标。
-    /// 批量删除时调用方不进入此单卡快照逻辑，保持轻量聚合反馈。
+    /// 在真实删除刚成功、尚未移除 VisibleEntries 数据前捕获轻量卡片代理与列表基线坐标，
+    /// 避免默认调用 RenderTargetBitmap 阻塞主线程。
     /// </summary>
-    public static async Task<DeleteVisualCapture?> PrepareAfterRealDeleteAsync(
+    public static Task<DeleteVisualCapture?> PrepareAfterRealDeleteAsync(
         FrameworkElement? cardElement,
         FrameworkElement? trashButton,
         ItemsRepeater? repeater)
     {
         _ = trashButton;
-        if (cardElement is null || !cardElement.IsLoaded || !Motion.Enabled) return null;
-        if (Motion.QualityLevel == MotionQualityLevel.Off) return null;
+        if (cardElement is null || !cardElement.IsLoaded || !Motion.Enabled || Motion.QualityLevel == MotionQualityLevel.Off)
+            return Task.FromResult<DeleteVisualCapture?>(null);
 
         var overlay = LinkedMotionCoordinator.ResolveOverlayHost(cardElement);
-        if (overlay is null || !overlay.IsLoaded) return null;
+        if (overlay is null || !overlay.IsLoaded) return Task.FromResult<DeleteVisualCapture?>(null);
 
         if (!LinkedMotionCoordinator.AreInSameVisibleViewport(cardElement, overlay, out _, out _) &&
             !IsElementVisibleInsideOverlay(cardElement, overlay))
         {
-            return null;
+            return Task.FromResult<DeleteVisualCapture?>(null);
         }
 
         try
@@ -63,50 +75,54 @@ internal static class LivingDeleteChoreography
             if (double.IsNaN(cardOrigin.X) || double.IsNaN(cardOrigin.Y) ||
                 cardElement.ActualWidth < 8 || cardElement.ActualHeight < 8)
             {
-                return null;
+                return Task.FromResult<DeleteVisualCapture?>(null);
             }
 
             var cardBounds = new Rect(cardOrigin.X, cardOrigin.Y, cardElement.ActualWidth, cardElement.ActualHeight);
             var beforeTopY = LinkedMotionCoordinator.CaptureVisibleItemsTopY(repeater, overlay);
-
-            ImageSource? snapshot = null;
-            if (Motion.QualityLevel == MotionQualityLevel.Full)
-            {
-                try
-                {
-                    var rtb = new RenderTargetBitmap();
-                    var renderTask = rtb.RenderAsync(cardElement).AsTask();
-                    if (await Task.WhenAny(renderTask, Task.Delay(75)) == renderTask && rtb.PixelWidth > 0 && rtb.PixelHeight > 0)
-                    {
-                        snapshot = rtb;
-                    }
-                }
-                catch { }
-            }
+            var previewTitle = FindFirstVisibleTitle(cardElement);
 
             var cardBg = (cardElement as Border)?.Background ?? WindowMaterialPalette.ResolveThemeBrush(cardElement, "OmniCardSurfaceBrush");
             var cardBorder = (cardElement as Border)?.BorderBrush ?? WindowMaterialPalette.ResolveThemeBrush(cardElement, "OmniCardBorderBrush");
             var radius = (cardElement as Border)?.CornerRadius ?? new CornerRadius(8);
 
-            return new DeleteVisualCapture(
+            return Task.FromResult<DeleteVisualCapture?>(new DeleteVisualCapture(
                 overlay,
                 overlay,
                 repeater,
                 cardBounds,
                 default,
-                snapshot,
+                null,
+                previewTitle,
                 beforeTopY,
                 null,
                 cardBg,
                 cardBorder,
                 null,
                 null,
-                radius);
+                radius));
         }
         catch
         {
-            return null;
+            return Task.FromResult<DeleteVisualCapture?>(null);
         }
+    }
+
+    private static string? FindFirstVisibleTitle(DependencyObject root, int depth = 0)
+    {
+        if (depth > 8) return null;
+        var count = VisualTreeHelper.GetChildrenCount(root);
+        for (var i = 0; i < count; i++)
+        {
+            var child = VisualTreeHelper.GetChild(root, i);
+            if (child is TextBlock { Visibility: Visibility.Visible } tb && !string.IsNullOrWhiteSpace(tb.Text))
+            {
+                return tb.Text;
+            }
+            var nested = FindFirstVisibleTitle(child, depth + 1);
+            if (nested is not null) return nested;
+        }
+        return null;
     }
 
     private static bool IsElementVisibleInsideOverlay(FrameworkElement el, FrameworkElement overlay)
@@ -131,43 +147,68 @@ internal static class LivingDeleteChoreography
         if (capture.Repeater is not null && capture.BeforeTopY.Count > 0)
         {
             var repeater = capture.Repeater;
-            var attempts = 0;
-            Microsoft.UI.Dispatching.DispatcherQueueTimer? safetyTimer = null;
+            var state = PendingReflows.GetOrCreateValue(repeater);
+            // 连续删除时保留每项最早的基线 Y，将多次补位合并为同一次流畅滑动。
+            foreach (var kv in capture.BeforeTopY)
+            {
+                state.MergedBeforeY.TryAdd(kv.Key, kv.Value);
+            }
+            state.ReferenceRoot = capture.ReferenceRoot;
+            state.Attempts = 0;
+
             void Unhook()
             {
-                repeater.LayoutUpdated -= AfterLayout;
-                if (safetyTimer is not null)
+                if (state.LayoutHandler is not null)
                 {
-                    try { safetyTimer.Stop(); } catch { }
-                    safetyTimer = null;
+                    repeater.LayoutUpdated -= state.LayoutHandler;
+                    state.LayoutHandler = null;
                 }
+                if (state.SafetyTimer is not null)
+                {
+                    try { state.SafetyTimer.Stop(); } catch { }
+                    state.SafetyTimer = null;
+                }
+                state.MergedBeforeY.Clear();
             }
-            void AfterLayout(object? sender, object args)
+
+            if (state.LayoutHandler is null)
             {
-                if (!repeater.IsLoaded || !capture.OverlayHost.IsLoaded)
+                state.LayoutHandler = (_, _) =>
                 {
-                    Unhook();
-                    return;
-                }
-                var moved = LinkedMotionCoordinator.AnimateRepeaterReflow(
-                    repeater,
-                    capture.ReferenceRoot,
-                    capture.BeforeTopY,
-                    delayMs: isFull ? MotionProfile.DeleteReflowDelay : MotionProfile.DeleteReflowDelayLight,
-                    durationMs: isFull ? MotionProfile.DeleteReflowDuration : MotionProfile.DeleteReflowDurationLight);
-                if (moved > 0 || ++attempts >= 6)
-                {
-                    Unhook();
-                }
+                    if (!repeater.IsLoaded || !capture.OverlayHost.IsLoaded)
+                    {
+                        Unhook();
+                        return;
+                    }
+                    var moved = LinkedMotionCoordinator.AnimateRepeaterReflow(
+                        repeater,
+                        state.ReferenceRoot ?? capture.ReferenceRoot,
+                        state.MergedBeforeY,
+                        delayMs: isFull ? MotionProfile.DeleteReflowDelay : MotionProfile.DeleteReflowDelayLight,
+                        durationMs: isFull ? MotionProfile.DeleteReflowDuration : MotionProfile.DeleteReflowDurationLight);
+                    if (moved > 0 || ++state.Attempts >= 6)
+                    {
+                        Unhook();
+                    }
+                };
+                repeater.LayoutUpdated += state.LayoutHandler;
             }
-            repeater.LayoutUpdated += AfterLayout;
-            safetyTimer = repeater.DispatcherQueue?.CreateTimer();
-            if (safetyTimer is not null)
+
+            state.SafetyTimer?.Stop();
+            state.SafetyTimer ??= repeater.DispatcherQueue?.CreateTimer();
+            if (state.SafetyTimer is not null)
             {
-                safetyTimer.IsRepeating = false;
-                safetyTimer.Interval = TimeSpan.FromMilliseconds(140);
-                safetyTimer.Tick += (_, _) => Unhook();
-                safetyTimer.Start();
+                state.SafetyTimer.IsRepeating = false;
+                state.SafetyTimer.Interval = TimeSpan.FromMilliseconds(140);
+                state.SafetyTimer.Tick -= OnSafetyTick;
+                state.SafetyTimer.Tick += OnSafetyTick;
+                state.SafetyTimer.Start();
+            }
+
+            void OnSafetyTick(Microsoft.UI.Dispatching.DispatcherQueueTimer s, object e)
+            {
+                s.Tick -= OnSafetyTick;
+                Unhook();
             }
         }
 
@@ -179,7 +220,7 @@ internal static class LivingDeleteChoreography
     private sealed class DeleteCardSession(DeleteVisualCapture cap, object source) : ILinkedChoreographySession
     {
         private Border? _cardProxy;
-        private Image? _contentImage;
+        private UIElement? _contentNode;
         private CompositionScopedBatch? _batch;
         private TypedEventHandler<object, CompositionBatchCompletedEventArgs>? _completed;
         private bool _settled;
@@ -213,8 +254,22 @@ internal static class LivingDeleteChoreography
                 };
                 if (cap.CardSnapshot is not null)
                 {
-                    _contentImage = new Image { Source = cap.CardSnapshot, Stretch = Stretch.Fill, IsHitTestVisible = false };
-                    _cardProxy.Child = _contentImage;
+                    _contentNode = new Image { Source = cap.CardSnapshot, Stretch = Stretch.Fill, IsHitTestVisible = false };
+                    _cardProxy.Child = _contentNode;
+                }
+                else if (!string.IsNullOrWhiteSpace(cap.PreviewTitle))
+                {
+                    _contentNode = new TextBlock
+                    {
+                        Text = cap.PreviewTitle,
+                        Margin = new Thickness(14, 12, 14, 12),
+                        VerticalAlignment = VerticalAlignment.Center,
+                        TextTrimming = TextTrimming.CharacterEllipsis,
+                        MaxLines = 2,
+                        Opacity = 0.72,
+                        IsHitTestVisible = false
+                    };
+                    _cardProxy.Child = _contentNode;
                 }
                 Canvas.SetLeft(_cardProxy, cap.CardBounds.X);
                 Canvas.SetTop(_cardProxy, cap.CardBounds.Y);
@@ -264,10 +319,10 @@ internal static class LivingDeleteChoreography
                     visual.StartAnimation("Opacity", boxOpacity);
                 }
 
-                // 内容层提前 140ms 清场淡出，避免边缘与文字叠影
-                if (_contentImage is not null)
+                // 内容层提前淡出，避免边缘与文字叠影
+                if (_contentNode is not null)
                 {
-                    var contentVisual = ElementCompositionPreview.GetElementVisual(_contentImage);
+                    var contentVisual = ElementCompositionPreview.GetElementVisual(_contentNode);
                     using var contentOpacity = compositor.CreateScalarKeyFrameAnimation();
                     contentOpacity.InsertKeyFrame(0f, 1f);
                     contentOpacity.InsertKeyFrame(1f, 0f, exitEase);
@@ -305,7 +360,7 @@ internal static class LivingDeleteChoreography
                 catch { }
             }
 
-            _contentImage = null;
+            _contentNode = null;
             if (_cardProxy is not null)
             {
                 try { cap.OverlayHost.Children.Remove(_cardProxy); } catch { }

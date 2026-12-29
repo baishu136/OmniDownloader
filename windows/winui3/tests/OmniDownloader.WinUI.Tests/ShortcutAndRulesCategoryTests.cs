@@ -55,4 +55,99 @@ public sealed class ShortcutAndRulesCategoryTests
         Assert.Equal(new[] { "batch" }, RuleCategories.DefaultTriggers("batch"));
         Assert.Equal(new[] { "manual", "clipboard" }, RuleCategories.DefaultTriggers("quick_parse"));
     }
+
+    [Fact]
+    public void ShortcutBindingsService_NormalizesFormatsAndGuardsReservedKeys()
+    {
+        Assert.Equal("Ctrl+Shift+M", ShortcutBindingsService.Normalize("shift+ctrl+m"));
+        Assert.Equal("Ctrl+Comma", ShortcutBindingsService.Normalize("Ctrl+,"));
+        Assert.Equal("Ctrl + ,", ShortcutBindingsService.FormatDisplay("Ctrl+Comma"));
+        Assert.Equal("Ctrl + Z + V", ShortcutBindingsService.FormatDisplay("Ctrl+Z+V"));
+        Assert.Equal(string.Empty, ShortcutBindingsService.Normalize("none"));
+
+        Assert.True(ShortcutBindingsService.TryParse("C", out var plainC));
+        Assert.True(ShortcutBindingsService.IsReservedSystemOrTextShortcut(plainC));
+        Assert.True(ShortcutBindingsService.TryParse("Ctrl+C", out var ctrlC));
+        Assert.True(ShortcutBindingsService.IsReservedSystemOrTextShortcut(ctrlC));
+        Assert.True(ShortcutBindingsService.TryParse("Alt+F4", out var altF4));
+        Assert.True(ShortcutBindingsService.IsReservedSystemOrTextShortcut(altF4));
+        Assert.True(ShortcutBindingsService.TryParse("F8", out var f8));
+        Assert.False(ShortcutBindingsService.IsReservedSystemOrTextShortcut(f8));
+        Assert.True(ShortcutBindingsService.TryParse("Ctrl+Shift+Q", out var ctrlShiftQ));
+        Assert.False(ShortcutBindingsService.IsReservedSystemOrTextShortcut(ctrlShiftQ));
+    }
+
+    [Fact]
+    public void ShortcutBindingsService_DetectsConflictsDisablesAndMatchesAliases()
+    {
+        var overrides = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+
+        // 默认动作生效及默认别名兼容（Ctrl+K -> FocusUrl, F5 -> Refresh）
+        Assert.Equal(ShortcutActionIds.FocusUrl, ShortcutBindingsService.MatchAction(overrides, true, false, false, "K"));
+        Assert.Equal(ShortcutActionIds.Refresh, ShortcutBindingsService.MatchAction(overrides, false, false, false, "F5"));
+        Assert.Equal(ShortcutActionIds.NavSettings, ShortcutBindingsService.MatchAction(overrides, true, false, false, "Comma"));
+
+        // 改绑并验证冲突检测与别名让位
+        Assert.Equal(ShortcutActionIds.NavHome, ShortcutBindingsService.FindConflictActionId(overrides, ShortcutActionIds.ToggleMini, "Ctrl+1"));
+        overrides[ShortcutActionIds.ToggleMini] = "Ctrl+K";
+        Assert.Equal(ShortcutActionIds.ToggleMini, ShortcutBindingsService.MatchAction(overrides, true, false, false, "K"));
+        Assert.Null(ShortcutBindingsService.FindConflictActionId(overrides, ShortcutActionIds.ToggleMini, "Ctrl+K"));
+
+        // 显式禁用
+        overrides[ShortcutActionIds.NavPlugins] = string.Empty;
+        Assert.Equal(string.Empty, ShortcutBindingsService.ResolveEffectiveBinding(overrides, ShortcutActionIds.NavPlugins));
+        Assert.Null(ShortcutBindingsService.MatchAction(overrides, true, false, false, "4"));
+        Assert.True(ShortcutBindingsService.IsModified(overrides, ShortcutActionIds.NavPlugins));
+
+        // 持久化往返与非法项清洗
+        overrides["unknown_action"] = "Ctrl+Shift+9";
+        overrides[ShortcutActionIds.NavHome] = "Ctrl+C";
+        var dir = Path.Combine(Path.GetTempPath(), "omni-shortcuts-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        try
+        {
+            using (var s1 = new LocalStateService(dir))
+            {
+                s1.Current.CustomShortcuts = ShortcutBindingsService.SanitizeOverrides(overrides);
+                s1.Save();
+                s1.Flush();
+            }
+            using var s2 = new LocalStateService(dir);
+            Assert.Equal("Ctrl+K", s2.Current.CustomShortcuts[ShortcutActionIds.ToggleMini]);
+            Assert.Equal(string.Empty, s2.Current.CustomShortcuts[ShortcutActionIds.NavPlugins]);
+            Assert.False(s2.Current.CustomShortcuts.ContainsKey("unknown_action"));
+            Assert.False(s2.Current.CustomShortcuts.ContainsKey(ShortcutActionIds.NavHome));
+        }
+        finally
+        {
+            Directory.Delete(dir, true);
+        }
+    }
+
+    [Fact]
+    public void RuleCategories_RulesToDisableInCategory_OnlyTargetsSameCategory()
+    {
+        var catalog = new[]
+        {
+            new DownloadRuleDto { Id = "c1", Category = RuleCategories.Collection, Enabled = true },
+            new DownloadRuleDto { Id = "c2", Category = RuleCategories.Collection, Enabled = true },
+            new DownloadRuleDto { Id = "b1", Category = RuleCategories.Batch, Enabled = true },
+            new DownloadRuleDto { Id = "q1", Category = RuleCategories.QuickParse, Enabled = true },
+            new DownloadRuleDto { Id = "c3", Category = RuleCategories.Collection, Enabled = false },
+        };
+        var toDisable = RuleCategories.RulesToDisableInCategory(catalog, RuleCategories.Collection, "c2");
+        Assert.Equal(new[] { "c1" }, toDisable.Select(r => r.Id).ToArray());
+
+        var toDisableFromOff = RuleCategories.RulesToDisableInCategory(catalog, RuleCategories.Collection, "c3");
+        Assert.Equal(new[] { "c1", "c2" }, toDisableFromOff.Select(r => r.Id).ToArray());
+    }
+
+    [Fact]
+    public void QuickDownloadMultiPolicies_NormalizesValidAndUnknownValues()
+    {
+        Assert.Equal(QuickDownloadMultiPolicies.Ask, QuickDownloadMultiPolicies.Normalize(null));
+        Assert.Equal(QuickDownloadMultiPolicies.Ask, QuickDownloadMultiPolicies.Normalize("invalid"));
+        Assert.Equal(QuickDownloadMultiPolicies.Single, QuickDownloadMultiPolicies.Normalize(" SINGLE "));
+        Assert.Equal(QuickDownloadMultiPolicies.All, QuickDownloadMultiPolicies.Normalize("All"));
+    }
 }

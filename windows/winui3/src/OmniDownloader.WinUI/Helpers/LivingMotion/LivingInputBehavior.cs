@@ -246,17 +246,18 @@ public static class LivingInputBehavior
                 {
                     _arrivalRing.BorderBrush = accent;
                 }
+                var durMs = Math.Max(1, Motion.ScaledDuration(MotionProfile.InputArrivalPulseDuration));
                 var compositor = _arrivalRingVisual.Compositor;
                 using var op = compositor.CreateScalarKeyFrameAnimation();
                 using var enterEase = Motion.Ease(compositor);
                 using var exitEase = Motion.NaturalExitEase(compositor);
                 op.InsertExpressionKeyFrame(0f, "this.StartingValue");
-                op.InsertKeyFrame(90f / 330f, 0.85f, enterEase);
+                op.InsertKeyFrame(90f / MotionProfile.InputArrivalPulseDuration, 0.85f, enterEase);
                 op.InsertKeyFrame(1f, 0f, exitEase);
-                op.Duration = TimeSpan.FromMilliseconds(330);
+                op.Duration = TimeSpan.FromMilliseconds(durMs);
                 op.StopBehavior = AnimationStopBehavior.SetToFinalValue;
                 _arrivalRingVisual.StartAnimation("Opacity", op);
-                _controller.AdvanceGeneration(SemanticMotionPhase.Awareness, 330);
+                _controller.AdvanceGeneration(SemanticMotionPhase.Awareness, durMs);
             }
             catch { }
         }
@@ -295,33 +296,27 @@ public static class LivingInputBehavior
                 var compositor = _deleteVisual.Compositor;
                 if (shouldShow)
                 {
-                    var fromHidden = _deleteButton.Visibility != Visibility.Visible;
                     _deleteButton.Visibility = Visibility.Visible;
-                    if (fromHidden)
-                    {
-                        _deleteVisual.StopAnimation("Opacity");
-                        _deleteVisual.StopAnimation("Scale");
-                        _deleteVisual.Opacity = 0f;
-                        _deleteVisual.Scale = new System.Numerics.Vector3(0.86f, 0.86f, 1f);
-                    }
+                    var showMs = Math.Max(1, Motion.ScaledDuration(MotionProfile.InputDeleteShowDuration));
                     using var ease = Motion.Ease(compositor);
                     using var op = compositor.CreateScalarKeyFrameAnimation();
                     op.InsertExpressionKeyFrame(0f, "this.StartingValue");
                     op.InsertKeyFrame(1f, 1f, ease);
-                    op.Duration = TimeSpan.FromMilliseconds(160);
+                    op.Duration = TimeSpan.FromMilliseconds(showMs);
                     op.StopBehavior = AnimationStopBehavior.SetToFinalValue;
                     _deleteVisual.StartAnimation("Opacity", op);
 
                     using var sc = compositor.CreateVector3KeyFrameAnimation();
                     sc.InsertExpressionKeyFrame(0f, "this.StartingValue");
                     sc.InsertKeyFrame(1f, System.Numerics.Vector3.One, ease);
-                    sc.Duration = TimeSpan.FromMilliseconds(160);
+                    sc.Duration = TimeSpan.FromMilliseconds(showMs);
                     sc.StopBehavior = AnimationStopBehavior.SetToFinalValue;
                     _deleteVisual.StartAnimation("Scale", sc);
                 }
                 else
                 {
                     if (_deleteButton.Visibility != Visibility.Visible) return;
+                    var hideMs = Math.Max(1, Motion.ScaledDuration(MotionProfile.InputDeleteHideDuration));
                     var batch = compositor.CreateScopedBatch(CompositionBatchTypes.Animation);
                     _deleteBatch = batch;
                     _deleteCompleted = (_, _) =>
@@ -333,7 +328,7 @@ public static class LivingInputBehavior
                             if (!_shouldShowDelete)
                             {
                                 _deleteButton.Visibility = Visibility.Collapsed;
-                                _deleteVisual.Scale = System.Numerics.Vector3.One;
+                                _deleteVisual.Scale = new System.Numerics.Vector3(0.86f, 0.86f, 1f);
                                 _deleteVisual.Opacity = 0f;
                             }
                         }
@@ -345,14 +340,14 @@ public static class LivingInputBehavior
                     using var op = compositor.CreateScalarKeyFrameAnimation();
                     op.InsertExpressionKeyFrame(0f, "this.StartingValue");
                     op.InsertKeyFrame(1f, 0f, ease);
-                    op.Duration = TimeSpan.FromMilliseconds(110);
+                    op.Duration = TimeSpan.FromMilliseconds(hideMs);
                     op.StopBehavior = AnimationStopBehavior.SetToFinalValue;
                     _deleteVisual.StartAnimation("Opacity", op);
 
                     using var sc = compositor.CreateVector3KeyFrameAnimation();
                     sc.InsertExpressionKeyFrame(0f, "this.StartingValue");
                     sc.InsertKeyFrame(1f, new System.Numerics.Vector3(0.88f, 0.88f, 1f), ease);
-                    sc.Duration = TimeSpan.FromMilliseconds(110);
+                    sc.Duration = TimeSpan.FromMilliseconds(hideMs);
                     sc.StopBehavior = AnimationStopBehavior.SetToFinalValue;
                     _deleteVisual.StartAnimation("Scale", sc);
 
@@ -402,7 +397,7 @@ public static class LivingInputBehavior
             if (animate)
             {
                 CompositionVectorHelper.AnimateScalar(visual, "Opacity", value,
-                    MotionProfile.InputHoverDuration, value > 0 ? MotionProfile.EnterCurve : MotionProfile.NaturalExitCurve);
+                    Motion.ScaledDuration(MotionProfile.InputHoverDuration), value > 0 ? MotionProfile.EnterCurve : MotionProfile.NaturalExitCurve);
             }
             else
             {

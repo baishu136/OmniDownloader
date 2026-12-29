@@ -1,13 +1,17 @@
+using System.Numerics;
+using Microsoft.UI.Composition;
 using Microsoft.UI.Text;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
+using Microsoft.UI.Xaml.Hosting;
+using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
-using Microsoft.UI.Xaml.Media.Animation;
 using OmniDownloader.WinUI.Core.Models;
 using OmniDownloader.WinUI.Core.Services;
 using OmniDownloader.WinUI.Helpers;
 using OmniDownloader.WinUI.Services;
+using Windows.Foundation;
 
 namespace OmniDownloader.WinUI.Controls;
 
@@ -19,12 +23,55 @@ internal sealed partial class FormatTileButton : Button
     private bool _selected;
     private Border? _outline;
     private Border? _tint;
-    private Storyboard? _fade;
+    private readonly PointerEventHandler _pressedHandler;
+    private readonly PointerEventHandler _releasedHandler;
 
     internal FormatTileButton(Border badge, bool selected)
     {
         _badge = badge;
         _selected = selected;
+        _pressedHandler = (_, _) => AnimatePressScale(pressed: true);
+        _releasedHandler = (_, _) => AnimatePressScale(pressed: false);
+        AddHandler(UIElement.PointerPressedEvent, _pressedHandler, true);
+        AddHandler(UIElement.PointerReleasedEvent, _releasedHandler, true);
+        AddHandler(UIElement.PointerCanceledEvent, _releasedHandler, true);
+        AddHandler(UIElement.PointerCaptureLostEvent, _releasedHandler, true);
+        Unloaded += OnTileUnloaded;
+    }
+
+    private void OnTileUnloaded(object sender, RoutedEventArgs e)
+    {
+        RemoveHandler(UIElement.PointerPressedEvent, _pressedHandler);
+        RemoveHandler(UIElement.PointerReleasedEvent, _releasedHandler);
+        RemoveHandler(UIElement.PointerCanceledEvent, _releasedHandler);
+        RemoveHandler(UIElement.PointerCaptureLostEvent, _releasedHandler);
+        Unloaded -= OnTileUnloaded;
+        try
+        {
+            var v = ElementCompositionPreview.GetElementVisual(this);
+            v.StopAnimation("Scale");
+            v.Scale = Vector3.One;
+        }
+        catch { }
+    }
+
+    private void AnimatePressScale(bool pressed)
+    {
+        if (!IsLoaded || !Motion.Enabled || Motion.QualityLevel == MotionQualityLevel.Off) return;
+        try
+        {
+            var v = ElementCompositionPreview.GetElementVisual(this);
+            var w = ActualWidth > 1 ? (float)ActualWidth : 120f;
+            var h = ActualHeight > 1 ? (float)ActualHeight : 64f;
+            v.CenterPoint = new Vector3(w * 0.5f, h * 0.5f, 0f);
+            CompositionVectorHelper.AnimateVector3(
+                v,
+                "Scale",
+                pressed ? new Vector3(0.975f, 0.975f, 1f) : Vector3.One,
+                Motion.ScaledDuration(MotionProfile.FormatTilePressDuration),
+                MotionProfile.EnterCurve);
+        }
+        catch { }
     }
 
     protected override void OnApplyTemplate()
@@ -44,52 +91,61 @@ internal sealed partial class FormatTileButton : Button
 
     private void ApplySelection(bool animate)
     {
-        var fade = animate ? new Storyboard() : null;
-        void Show(Border? layer, int duration)
+        var canAnimate = animate && Motion.Enabled && Motion.QualityLevel != MotionQualityLevel.Off;
+        var targetOpacity = _selected ? 1f : 0f;
+        void Show(UIElement? layer, int fullMs)
         {
             if (layer is null) return;
-            var from = layer.Opacity;
-            layer.Opacity = _selected ? 1 : 0;
-            if (fade is null) return;
-            var opacity = new DoubleAnimation
+            try
             {
-                From = from, To = _selected ? 1 : 0, Duration = TimeSpan.FromMilliseconds(duration),
-                FillBehavior = FillBehavior.Stop
-            };
-            Storyboard.SetTarget(opacity, layer);
-            Storyboard.SetTargetProperty(opacity, "Opacity");
-            fade.Children.Add(opacity);
+                var lv = ElementCompositionPreview.GetElementVisual(layer);
+                if (!canAnimate)
+                {
+                    lv.StopAnimation("Opacity");
+                    lv.Opacity = targetOpacity;
+                    return;
+                }
+                CompositionVectorHelper.AnimateScalar(
+                    lv,
+                    "Opacity",
+                    targetOpacity,
+                    Motion.ScaledDuration(fullMs),
+                    _selected ? MotionProfile.EnterCurve : MotionProfile.FadeOutCurve);
+            }
+            catch { }
         }
 
-        Show(_outline, 160);
-        Show(_tint, 160);
-        Show(_badge, _selected ? 140 : 110);
-        _fade?.Stop();
-        _fade = fade;
-        fade?.Begin();
+        Show(_outline, MotionProfile.FormatTileSelectionDuration);
+        Show(_tint, MotionProfile.FormatTileSelectionDuration);
+        Show(_badge, _selected ? 140 : MotionProfile.FormatTileBadgeExitDuration);
 
-        var visual = Microsoft.UI.Xaml.Hosting.ElementCompositionPreview.GetElementVisual(_badge);
-        var small = new System.Numerics.Vector3(0.72f, 0.72f, 1f);
-        if (!animate)
+        var visual = ElementCompositionPreview.GetElementVisual(_badge);
+        var small = new Vector3(0.72f, 0.72f, 1f);
+        if (!canAnimate)
         {
             visual.StopAnimation("Scale");
-            visual.Scale = _selected ? System.Numerics.Vector3.One : small;
+            visual.Scale = _selected ? Vector3.One : small;
             return;
         }
 
-        visual.CenterPoint = new System.Numerics.Vector3((float)_badge.ActualWidth / 2, (float)_badge.ActualHeight / 2, 0);
+        visual.CenterPoint = new Vector3((float)_badge.ActualWidth * 0.5f, (float)_badge.ActualHeight * 0.5f, 0f);
         if (_selected)
         {
             using var spring = visual.Compositor.CreateSpringVector3Animation();
             spring.DampingRatio = 0.76f;
-            spring.Period = TimeSpan.FromMilliseconds(44);
-            spring.FinalValue = System.Numerics.Vector3.One;
-            spring.StopBehavior = Microsoft.UI.Composition.AnimationStopBehavior.SetToFinalValue;
+            spring.Period = TimeSpan.FromMilliseconds(Math.Max(28, Motion.ScaledDuration(44)));
+            spring.FinalValue = Vector3.One;
+            spring.StopBehavior = AnimationStopBehavior.SetToFinalValue;
             visual.StartAnimation("Scale", spring);
         }
         else
         {
-            CompositionVectorHelper.AnimateVector3(visual, "Scale", small, 110, MotionProfile.FadeOutCurve);
+            CompositionVectorHelper.AnimateVector3(
+                visual,
+                "Scale",
+                small,
+                Motion.ScaledDuration(MotionProfile.FormatTileBadgeExitDuration),
+                MotionProfile.FadeOutCurve);
         }
     }
 }
@@ -122,6 +178,11 @@ public sealed partial class FormatSelectorPanel : UserControl
     private double _currentTileWidth = 172;
     private int _currentLayoutMode = -1;
     private bool? _isCompactHeader;
+    private int _lastModePanelIndex = -1;
+    private int _sizeBadgeGen;
+    private CompositionScopedBatch? _sizeBadgeBatch;
+    private TypedEventHandler<object, CompositionBatchCompletedEventArgs>? _sizeBadgeCompleted;
+    private EventHandler<object>? _coverFlipLayoutHandler;
     private readonly List<(Grid Row, WrapPanel? Badges, double ResolutionWidth)> _formatHeaders = new();
 
     /// <summary>
@@ -226,6 +287,9 @@ public sealed partial class FormatSelectorPanel : UserControl
             _probeCts?.Cancel();
             _probeCts?.Dispose();
             _probeCts = null;
+            _sizeBadgeGen++;
+            CancelSizeBadgeBatch();
+            DetachCoverFlipHandler();
         };
 
         RenderMetadata();
@@ -313,6 +377,13 @@ public sealed partial class FormatSelectorPanel : UserControl
         };
         if (_isCompactHeader != compactHeader)
         {
+            Point? beforePos = null;
+            var canFlip = IsLoaded && Motion.Enabled && Motion.QualityLevel != MotionQualityLevel.Off && CoverActionPanel.Visibility == Visibility.Visible;
+            if (canFlip)
+            {
+                try { beforePos = CoverActionPanel.TransformToVisual(this).TransformPoint(new Point(0, 0)); }
+                catch { beforePos = null; }
+            }
             _isCompactHeader = compactHeader;
             if (compactHeader)
             {
@@ -333,6 +404,10 @@ public sealed partial class FormatSelectorPanel : UserControl
                 CoverActionPanel.Spacing = 4;
                 CoverActionPanel.HorizontalAlignment = HorizontalAlignment.Right;
                 SaveCoverDirectBtn.HorizontalAlignment = HorizontalAlignment.Stretch;
+            }
+            if (beforePos is { } startPt)
+            {
+                ScheduleCoverActionFlip(startPt);
             }
         }
 
@@ -405,6 +480,7 @@ public sealed partial class FormatSelectorPanel : UserControl
         MediaTitleText.Text = rawSite == "网络直链" && title == "中转视频" ? _services.Loc.T("中转视频") : title;
         SiteBadgeText.Text = _services.Loc.T(rawSite);
         GifBadge.Visibility = media.IsGif ? Visibility.Visible : Visibility.Collapsed;
+        SetBadgeVisible(GifBadge, media.IsGif);
 
         var author = string.IsNullOrWhiteSpace(media.Author) ? _metadata.Author : media.Author;
         if (author is "中转直链" or "小红书作者" or "快手创作者") author = _services.Loc.T(author);
@@ -414,11 +490,11 @@ public sealed partial class FormatSelectorPanel : UserControl
         {
             var acct = string.IsNullOrWhiteSpace(media.AccountName) ? _services.Loc.T("未验证") : media.AccountName;
             BiliAccessText.Text = _services.Loc.T("当前账号：%s · 访问状态：%s", acct, media.AccessState);
-            BiliAccessText.Visibility = Visibility.Visible;
+            SetBadgeVisible(BiliAccessText, true);
         }
         else
         {
-            BiliAccessText.Visibility = Visibility.Collapsed;
+            SetBadgeVisible(BiliAccessText, false);
         }
 
         var hasMulti = _metadata.MultiMediaList.Count > 1;
@@ -446,8 +522,129 @@ public sealed partial class FormatSelectorPanel : UserControl
         TriggerSelectedFormatProbeIfNeeded();
 
         var thumbUrl = string.IsNullOrWhiteSpace(media.ThumbnailUrl) ? _metadata.ThumbnailUrl : media.ThumbnailUrl;
-        CoverActionPanel.Visibility = string.IsNullOrWhiteSpace(thumbUrl) ? Visibility.Collapsed : Visibility.Visible;
+        SetBadgeVisible(CoverActionPanel, !string.IsNullOrWhiteSpace(thumbUrl));
         _ = LoadThumbnailAsync(thumbUrl);
+    }
+
+    private void SetBadgeVisible(UIElement element, bool visible)
+    {
+        if (IsLoaded && Motion.Enabled && Motion.QualityLevel != MotionQualityLevel.Off)
+        {
+            Motion.SetVisible(element, visible, Motion.ScaledDuration(MotionProfile.Transient), 4);
+        }
+        else
+        {
+            Motion.SetImmediateVisibility(element, visible);
+        }
+    }
+
+    private void ScheduleCoverActionFlip(Point beforePos)
+    {
+        DetachCoverFlipHandler();
+        _coverFlipLayoutHandler = (_, _) =>
+        {
+            DetachCoverFlipHandler();
+            if (_isClosed || !IsLoaded || !Motion.Enabled || Motion.QualityLevel == MotionQualityLevel.Off) return;
+            try
+            {
+                var afterPos = CoverActionPanel.TransformToVisual(this).TransformPoint(new Point(0, 0));
+                var dx = (float)(beforePos.X - afterPos.X);
+                var dy = (float)(beforePos.Y - afterPos.Y);
+                if (Math.Abs(dx) < 1f && Math.Abs(dy) < 1f) return;
+                ElementCompositionPreview.SetIsTranslationEnabled(CoverActionPanel, true);
+                var cv = ElementCompositionPreview.GetElementVisual(CoverActionPanel);
+                cv.StopAnimation("Translation");
+                cv.Properties.InsertVector3("Translation", new Vector3(dx, dy, 0f));
+                CompositionVectorHelper.AnimateVector3(
+                    cv,
+                    "Translation",
+                    Vector3.Zero,
+                    Motion.ScaledDuration(MotionProfile.FormatPanelFlipDuration),
+                    MotionProfile.EnterCurve);
+            }
+            catch { }
+        };
+        LayoutUpdated += _coverFlipLayoutHandler;
+    }
+
+    private void DetachCoverFlipHandler()
+    {
+        if (_coverFlipLayoutHandler is not null)
+        {
+            LayoutUpdated -= _coverFlipLayoutHandler;
+            _coverFlipLayoutHandler = null;
+        }
+    }
+
+    private void CancelSizeBadgeBatch()
+    {
+        var batch = _sizeBadgeBatch;
+        var completed = _sizeBadgeCompleted;
+        _sizeBadgeBatch = null;
+        _sizeBadgeCompleted = null;
+        if (batch is null) return;
+        try
+        {
+            if (completed is not null) batch.Completed -= completed;
+            batch.Dispose();
+        }
+        catch { }
+    }
+
+    private void SetEstimatedSizeBadgeVisible(bool visible)
+    {
+        CancelSizeBadgeBatch();
+        var gen = ++_sizeBadgeGen;
+        var v = ElementCompositionPreview.GetElementVisual(EstimatedTotalSizeBadge);
+        var w = EstimatedTotalSizeBadge.ActualWidth > 1 ? (float)EstimatedTotalSizeBadge.ActualWidth : 120f;
+        var h = EstimatedTotalSizeBadge.ActualHeight > 1 ? (float)EstimatedTotalSizeBadge.ActualHeight : 28f;
+        v.CenterPoint = new Vector3(w * 0.5f, h * 0.5f, 0f);
+
+        if (!IsLoaded || !Motion.Enabled || Motion.QualityLevel == MotionQualityLevel.Off)
+        {
+            v.StopAnimation("Opacity");
+            v.StopAnimation("Scale");
+            v.Opacity = visible ? 1f : 0f;
+            v.Scale = Vector3.One;
+            EstimatedTotalSizeBadge.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
+            return;
+        }
+
+        var dur = Motion.ScaledDuration(MotionProfile.SizeBadgeDuration);
+        if (visible)
+        {
+            var fromHidden = EstimatedTotalSizeBadge.Visibility != Visibility.Visible;
+            EstimatedTotalSizeBadge.Visibility = Visibility.Visible;
+            if (fromHidden)
+            {
+                v.StopAnimation("Opacity");
+                v.StopAnimation("Scale");
+                v.Opacity = 0f;
+                v.Scale = new Vector3(0.92f, 0.92f, 1f);
+            }
+            CompositionVectorHelper.AnimateScalar(v, "Opacity", 1f, dur, MotionProfile.EnterCurve);
+            CompositionVectorHelper.AnimateVector3(v, "Scale", Vector3.One, dur, MotionProfile.EnterCurve);
+        }
+        else if (EstimatedTotalSizeBadge.Visibility == Visibility.Visible)
+        {
+            var batch = v.Compositor.CreateScopedBatch(CompositionBatchTypes.Animation);
+            _sizeBadgeBatch = batch;
+            _sizeBadgeCompleted = (_, _) =>
+            {
+                if (gen != _sizeBadgeGen || !ReferenceEquals(_sizeBadgeBatch, batch)) return;
+                CancelSizeBadgeBatch();
+                if (!_isClosed)
+                {
+                    EstimatedTotalSizeBadge.Visibility = Visibility.Collapsed;
+                    v.Opacity = 0f;
+                    v.Scale = Vector3.One;
+                }
+            };
+            batch.Completed += _sizeBadgeCompleted;
+            CompositionVectorHelper.AnimateScalar(v, "Opacity", 0f, dur, MotionProfile.FadeOutCurve);
+            CompositionVectorHelper.AnimateVector3(v, "Scale", new Vector3(0.92f, 0.92f, 1f), dur, MotionProfile.FadeOutCurve);
+            batch.End();
+        }
     }
 
     private async Task LoadThumbnailAsync(string thumbUrl)
@@ -652,12 +849,30 @@ public sealed partial class FormatSelectorPanel : UserControl
             : formats[0].FormatId;
         _selectedFormatId = selectedFmtId;
 
+        var stagger = IsLoaded && Motion.Enabled && Motion.QualityLevel != MotionQualityLevel.Off;
+        var tileIndex = 0;
         foreach (var fmt in formats)
         {
             var isSelected = fmt.FormatId == selectedFmtId;
             var highlightCodec = duplicateResolutions.Contains(fmt.TileResolutionText);
             var tile = BuildFormatTile(fmt, isSelected, highlightCodec);
             VideoFormatGrid.Children.Add(tile);
+            if (stagger && tileIndex < 8)
+            {
+                var delayMs = Math.Min(tileIndex * 18, 126);
+                var durMs = Math.Clamp(220 - delayMs, 90, 180);
+                try
+                {
+                    ElementCompositionPreview.SetIsTranslationEnabled(tile, true);
+                    var tv = ElementCompositionPreview.GetElementVisual(tile);
+                    tv.Opacity = 0f;
+                    tv.Properties.InsertVector3("Translation", new Vector3(0f, 6f, 0f));
+                    CompositionVectorHelper.AnimateScalar(tv, "Opacity", 1f, Motion.ScaledDuration(durMs), MotionProfile.EnterCurve, delayMs: Motion.ScaledDuration(delayMs));
+                    CompositionVectorHelper.AnimateVector3(tv, "Translation", Vector3.Zero, Motion.ScaledDuration(durMs), MotionProfile.EnterCurve, delayMs: Motion.ScaledDuration(delayMs));
+                }
+                catch { }
+            }
+            tileIndex++;
         }
         UpdateFormatHeaders();
     }
@@ -871,15 +1086,40 @@ public sealed partial class FormatSelectorPanel : UserControl
     private void UpdateDownloadTypeUi()
     {
         var showVideo = _downloadType is "VIDEO_WITH_AUDIO" or "VIDEO_ONLY";
-        ContainerCombo.Visibility = showVideo ? Visibility.Visible : Visibility.Collapsed;
-        // Visibility and the motion target's semantic destination must agree.
-        // A direct Visibility write leaves an old arrival target marked visible;
-        // its completion or cached-page Unloaded cleanup can reopen the old type.
-        Motion.SetImmediateVisibility(VideoOptionsPanel, showVideo);
-        Motion.SetImmediateVisibility(AudioOptionsPanel, _downloadType == "AUDIO_ONLY");
-        Motion.SetImmediateVisibility(GifHintBar, _downloadType == "GIF");
-        var activePanel = showVideo ? (UIElement)VideoOptionsPanel : (_downloadType == "AUDIO_ONLY" ? AudioOptionsPanel : GifHintBar);
-        if (IsLoaded) Motion.Arrive(activePanel, MotionProfile.Transient, y: 4, initialOpacity: .72f);
+        var showAudio = _downloadType == "AUDIO_ONLY";
+        var showGif = _downloadType == "GIF";
+        var nextPanelIndex = showVideo ? 0 : (showAudio ? 1 : 2);
+        var panelChanged = _lastModePanelIndex != nextPanelIndex;
+        var dir = _lastModePanelIndex < 0 ? 0f : (nextPanelIndex >= _lastModePanelIndex ? 1f : -1f);
+        _lastModePanelIndex = nextPanelIndex;
+
+        SetBadgeVisible(ContainerCombo, showVideo);
+
+        var animatePanels = IsLoaded && panelChanged && Motion.Enabled && Motion.QualityLevel != MotionQualityLevel.Off;
+        if (!animatePanels)
+        {
+            PanelTransitionHelper.SetEdgeClipVisible(VideoOptionsPanel, showVideo, immediate: true);
+            PanelTransitionHelper.SetEdgeClipVisible(AudioOptionsPanel, showAudio, immediate: true);
+            PanelTransitionHelper.SetEdgeClipVisible(GifHintBar, showGif, immediate: true);
+        }
+        else
+        {
+            PanelTransitionHelper.SetEdgeClipVisible(VideoOptionsPanel, showVideo, EdgeAnchor.Top, 6f, 4f, MotionProfile.FormatModeSwitchDuration, 130);
+            PanelTransitionHelper.SetEdgeClipVisible(AudioOptionsPanel, showAudio, EdgeAnchor.Top, 6f, 4f, MotionProfile.FormatModeSwitchDuration, 130);
+            PanelTransitionHelper.SetEdgeClipVisible(GifHintBar, showGif, EdgeAnchor.Top, 6f, 4f, MotionProfile.FormatModeSwitchDuration, 130);
+            var incoming = showVideo ? (UIElement)VideoOptionsPanel : (showAudio ? AudioOptionsPanel : GifHintBar);
+            if (dir != 0f)
+            {
+                try
+                {
+                    ElementCompositionPreview.SetIsTranslationEnabled(incoming, true);
+                    var iv = ElementCompositionPreview.GetElementVisual(incoming);
+                    iv.Properties.InsertVector3("Translation", new Vector3(dir * 10f, 0f, 0f));
+                    CompositionVectorHelper.AnimateVector3(iv, "Translation", Vector3.Zero, Motion.ScaledDuration(MotionProfile.FormatModeSwitchDuration), MotionProfile.EnterCurve);
+                }
+                catch { }
+            }
+        }
 
         ResolutionHintText.Text = _services.Loc.T(_downloadType == "VIDEO_ONLY"
             ? "纯画面模式：自动去除音轨导出静音视频"
@@ -941,7 +1181,7 @@ public sealed partial class FormatSelectorPanel : UserControl
 
         if (estimate.Source == "empty")
         {
-            EstimatedTotalSizeBadge.Visibility = Visibility.Collapsed;
+            SetEstimatedSizeBadgeVisible(false);
             return;
         }
 
@@ -978,7 +1218,7 @@ public sealed partial class FormatSelectorPanel : UserControl
         }
 
         EstimatedTotalSizeText.Text = summary;
-        EstimatedTotalSizeBadge.Visibility = Visibility.Visible;
+        SetEstimatedSizeBadgeVisible(true);
     }
 
     private void TriggerSelectedFormatProbeIfNeeded()
@@ -1132,7 +1372,20 @@ public sealed partial class FormatSelectorPanel : UserControl
             }
             if (_tileSizeTexts.TryGetValue(videoFmt.FormatId, out var tb))
             {
-                tb.Text = FormatLocalizedTileSizeText(videoFmt);
+                var nextText = FormatLocalizedTileSizeText(videoFmt);
+                var changed = !string.Equals(tb.Text, nextText, StringComparison.Ordinal);
+                tb.Text = nextText;
+                if (changed && IsLoaded && Motion.Enabled && Motion.QualityLevel != MotionQualityLevel.Off)
+                {
+                    try
+                    {
+                        var sv = ElementCompositionPreview.GetElementVisual(tb);
+                        sv.StopAnimation("Opacity");
+                        sv.Opacity = 0.35f;
+                        CompositionVectorHelper.AnimateScalar(sv, "Opacity", 1f, Motion.ScaledDuration(MotionProfile.SizeBadgeDuration), MotionProfile.EnterCurve);
+                    }
+                    catch { }
+                }
             }
         }
         UpdateActionButtonsText();

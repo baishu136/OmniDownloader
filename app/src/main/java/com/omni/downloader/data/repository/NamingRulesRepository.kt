@@ -26,13 +26,18 @@ class NamingRulesRepository private constructor(context: Context) {
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
     private val counterLock = Any()
 
-    private val _defaultConfig = MutableStateFlow(NamingRuleEngine.decodeDefault(prefs.getString(KEY_DEFAULT, "").orEmpty()))
+    private val _defaultConfig = MutableStateFlow(
+        NamingRuleEngine.decodeDefault(prefs.getString(KEY_DEFAULT, "").orEmpty()).copy(enabled = true)
+    )
     val defaultConfig: StateFlow<DefaultNamingConfig> = _defaultConfig.asStateFlow()
 
-    private val _rulesEnabled = MutableStateFlow(prefs.getBoolean(KEY_RULES_ENABLED, true))
+    // 总开关已从界面移除：有启用规则时走启用规则，全部关闭时自动兜底默认命名
+    private val _rulesEnabled = MutableStateFlow(true)
     val rulesEnabled: StateFlow<Boolean> = _rulesEnabled.asStateFlow()
 
-    private val _rules = MutableStateFlow(NamingRuleEngine.decodeRules(prefs.getString(KEY_RULES, "").orEmpty()))
+    private val _rules = MutableStateFlow(
+        NamingRuleEngine.enforceSingleEnabled(NamingRuleEngine.decodeRules(prefs.getString(KEY_RULES, "").orEmpty()))
+    )
     val rules: StateFlow<List<NamingRule>> = _rules.asStateFlow()
 
     private val counters: MutableMap<String, CounterRecord> = loadCounters()
@@ -42,12 +47,12 @@ class NamingRulesRepository private constructor(context: Context) {
             .getOrDefault(mutableMapOf())
 
     private fun persistDefault(cfg: DefaultNamingConfig) {
-        val norm = cfg.normalized()
+        val norm = cfg.copy(enabled = true).normalized()
         _defaultConfig.value = norm
         prefs.edit().putString(KEY_DEFAULT, NamingRuleEngine.encodeDefault(norm)).apply()
     }
 
-    fun setDefaultEnabled(enabled: Boolean) = persistDefault(_defaultConfig.value.copy(enabled = enabled))
+    fun setDefaultEnabled(enabled: Boolean) = persistDefault(_defaultConfig.value.copy(enabled = true))
     fun setDefaultSeparator(sep: String) = persistDefault(_defaultConfig.value.copy(separator = sep))
     fun setDefaultMaxLength(maxLen: Int) = persistDefault(_defaultConfig.value.copy(maxLength = maxLen))
 
@@ -98,8 +103,8 @@ class NamingRulesRepository private constructor(context: Context) {
     }
 
     fun setRulesEnabled(enabled: Boolean) {
-        _rulesEnabled.value = enabled
-        prefs.edit().putBoolean(KEY_RULES_ENABLED, enabled).apply()
+        _rulesEnabled.value = true
+        prefs.edit().putBoolean(KEY_RULES_ENABLED, true).apply()
     }
 
     fun importJsonText(rawText: String): Result<Int> {
@@ -109,9 +114,10 @@ class NamingRulesRepository private constructor(context: Context) {
         if (existing.size + parsed.size > NamingRuleEngine.MAX_RULES) {
             return Result.failure(IllegalArgumentException("命名规则总数不能超过 ${NamingRuleEngine.MAX_RULES} 条"))
         }
-        val merged = existing + parsed
+        val preferred = parsed.firstOrNull { it.enabled }?.id
+        val merged = NamingRuleEngine.enforceSingleEnabled(existing + parsed, preferredId = preferred)
         _rules.value = merged
-        prefs.edit().putString(KEY_RULES, NamingRuleEngine.encodeRules(merged)).apply()
+        prefs.edit().putBoolean(KEY_RULES_ENABLED, true).putString(KEY_RULES, NamingRuleEngine.encodeRules(merged)).apply()
         return Result.success(parsed.size)
     }
 
@@ -140,16 +146,25 @@ class NamingRulesRepository private constructor(context: Context) {
             ?: return Result.failure(IllegalArgumentException("未找到对应命名规则"))
         val updated = NamingRuleEngine.parseEditedRuleJson(rawText, existing)
             .getOrElse { return Result.failure(it) }
-        val next = current.map { if (it.id == ruleId) updated else it }
+        val next = NamingRuleEngine.enforceSingleEnabled(
+            current.map { if (it.id == ruleId) updated else it },
+            preferredId = if (updated.enabled) ruleId else null
+        )
         _rules.value = next
-        prefs.edit().putString(KEY_RULES, NamingRuleEngine.encodeRules(next)).apply()
+        prefs.edit().putBoolean(KEY_RULES_ENABLED, true).putString(KEY_RULES, NamingRuleEngine.encodeRules(next)).apply()
         return Result.success(updated)
     }
 
     fun setRuleEnabled(ruleId: String, enabled: Boolean) {
-        val next = _rules.value.map { if (it.id == ruleId) it.copy(enabled = enabled) else it }
+        val next = _rules.value.map { rule ->
+            when {
+                rule.id == ruleId -> rule.copy(enabled = enabled)
+                enabled -> rule.copy(enabled = false)
+                else -> rule
+            }
+        }
         _rules.value = next
-        prefs.edit().putString(KEY_RULES, NamingRuleEngine.encodeRules(next)).apply()
+        prefs.edit().putBoolean(KEY_RULES_ENABLED, true).putString(KEY_RULES, NamingRuleEngine.encodeRules(next)).apply()
     }
 
     fun deleteRule(ruleId: String) {

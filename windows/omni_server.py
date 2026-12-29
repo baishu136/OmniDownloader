@@ -75,7 +75,7 @@ async def lifespan(application):
         await asyncio.to_thread(browser_login.shutdown)
 
 
-app = FastAPI(title="OmniDownloader API", description="全能多媒体下载器 Windows 后端接口", version="1.0.0", lifespan=lifespan)
+app = FastAPI(title="OmniDownloader API", description="全能多媒体下载器 Windows 后端接口", version="1.0.1", lifespan=lifespan)
 
 # 允许跨域以便调试
 app.add_middleware(
@@ -501,52 +501,62 @@ async def media_thumb_proxy(request: Request, url: str = '', platform: str = '',
                 candidates.append('https://' + clean_url[len('http://'):])
             with ctx as cookie:
                 with session(cookie, config.proxy_url) as client:
+                    import time
+                    import requests as _requests
                     from urllib.parse import urljoin, urlsplit
                     from engine.auth_policy import validate_public_http_url
                     for candidate in candidates:
-                        try:
-                            current = validate_public_http_url(candidate)
-                            origin_host = (urlsplit(current).hostname or '').lower()
-                            resp = None
-                            req_client = None
-                            close_extra = False
+                        for ssl_attempt in range(2):
                             try:
-                                for _ in range(4):
-                                    target_host = (urlsplit(current).hostname or '').lower()
-                                    # 跨源重定向不再携带原始站点 Cookie
-                                    next_client = client if target_host == origin_host else session(None, config.proxy_url)
-                                    if close_extra and req_client is not None and req_client is not next_client:
-                                        req_client.close()
-                                    req_client = next_client
-                                    close_extra = req_client is not client
-                                    cand = req_client.get(current, headers=req_headers, stream=True, timeout=(8, 15), allow_redirects=False)
-                                    if cand.status_code in (301, 302, 303, 307, 308):
-                                        loc = cand.headers.get('Location', '')
-                                        cand.close()
-                                        if not loc:
+                                current = validate_public_http_url(candidate)
+                                origin_host = (urlsplit(current).hostname or '').lower()
+                                resp = None
+                                req_client = None
+                                close_extra = False
+                                try:
+                                    for _ in range(4):
+                                        target_host = (urlsplit(current).hostname or '').lower()
+                                        # 跨源重定向不再携带原始站点 Cookie
+                                        next_client = client if target_host == origin_host else session(None, config.proxy_url)
+                                        if close_extra and req_client is not None and req_client is not next_client:
+                                            req_client.close()
+                                        req_client = next_client
+                                        close_extra = req_client is not client
+                                        cand = req_client.get(current, headers=req_headers, stream=True, timeout=(8, 15), allow_redirects=False)
+                                        if cand.status_code in (301, 302, 303, 307, 308):
+                                            loc = cand.headers.get('Location', '')
+                                            cand.close()
+                                            if not loc:
+                                                break
+                                            current = validate_public_http_url(urljoin(current, loc))
+                                            continue
+                                        resp = cand
+                                        break
+                                    if resp is None:
+                                        break
+                                    with resp:
+                                        if not resp.ok:
                                             break
-                                        current = validate_public_http_url(urljoin(current, loc))
-                                        continue
-                                    resp = cand
-                                    break
-                                if resp is None:
+                                        data = bytearray()
+                                        for chunk in resp.iter_content(65536):
+                                            data.extend(chunk)
+                                            if len(data) > 10 * 1024 * 1024:
+                                                raise ValueError('cover exceeds 10MB')
+                                        normalized = _normalize_thumb_bytes_for_winui(bytes(data))
+                                        if normalized is not None:
+                                            return normalized
+                                finally:
+                                    if close_extra and req_client is not None:
+                                        req_client.close()
+                                break
+                            except _requests.exceptions.SSLError:
+                                # 代理链路偶发 TLS EOF 时允许短暂重试一次，避免单张封面退回空白。
+                                if ssl_attempt == 0:
+                                    time.sleep(0.25)
                                     continue
-                                with resp:
-                                    if not resp.ok:
-                                        continue
-                                    data = bytearray()
-                                    for chunk in resp.iter_content(65536):
-                                        data.extend(chunk)
-                                        if len(data) > 10 * 1024 * 1024:
-                                            raise ValueError('cover exceeds 10MB')
-                                    normalized = _normalize_thumb_bytes_for_winui(bytes(data))
-                                    if normalized is not None:
-                                        return normalized
-                            finally:
-                                if close_extra and req_client is not None:
-                                    req_client.close()
-                        except Exception:
-                            continue
+                                break
+                            except Exception:
+                                break
 
         local_thumb = _extract_local_task_thumb_bytes(task_id)
         if local_thumb is not None:
@@ -987,11 +997,21 @@ async def analyze_media(req: AnalyzeRequest):
             data = await parser(req)
             return {'kind': kind, 'data': data}
         except Exception as error:
+            err_code = code(getattr(error, 'detail', str(error)))
             if index and site == '哔哩哔哩' and first_error is not None:
                 # An unknown Bilibili URL may need both parsers, but the image
                 # parser's "needs dynamic/opus" must not erase the real failure.
                 raise first_error
-            if index or len(parsers) == 1 or site not in image_sites or code(getattr(error, 'detail', str(error))) not in ('NO_MEDIA', 'MEDIA_UNCONFIRMED', 'EXTRACTOR_CHANGED'):
+            if index and site == 'Reddit' and first_error is not None and err_code not in ('NO_MEDIA', 'MEDIA_UNCONFIRMED'):
+                raise error
+            # Reddit 匿名 .json 被 403 拦截时，允许非画廊 comments 链接继续尝试 yt-dlp 视频提取
+            reddit_json_fallback = (
+                site == 'Reddit' and not reddit_gallery and not reddit_video
+                and kind == 'images' and err_code in ('AUTH_REQUIRED', 'EXTRACTOR_CHANGED')
+            )
+            if index or len(parsers) == 1 or site not in image_sites or (
+                err_code not in ('NO_MEDIA', 'MEDIA_UNCONFIRMED', 'EXTRACTOR_CHANGED') and not reddit_json_fallback
+            ):
                 raise
             first_error = error
 
@@ -1067,12 +1087,25 @@ async def quick_download(req: QuickDownloadRequest, request: Request):
     kind = parsed.get("kind", "video")
     data = parsed.get("data")
     task_items: List[CreateTaskItem] = []
+    quick_multi_policy = rule_store.get_settings().quick_download_multi_policy
 
     if kind == "images" and isinstance(data, dict):
         resources = data.get("resources") or []
         ids = [str(r.get("id")) for r in resources if r.get("id") is not None]
         if not ids:
             raise HTTPException(status_code=400, detail="未从目标图文页解析出可用图片资源")
+        if len(ids) > 1 and quick_multi_policy == "ask":
+            return {
+                "status": "ask_required",
+                "count": 0,
+                "tasks": [],
+                "ruleName": "",
+                "parsedKind": "images",
+                "parsedData": data,
+                "warnings": warnings,
+            }
+        if len(ids) > 1 and quick_multi_policy == "single":
+            ids = ids[:1]
         as_zip = req.download_type == DownloadType.IMAGE_ZIP
         dtype = DownloadType.IMAGE_ZIP if as_zip else DownloadType.IMAGE
         thumb = resources[0].get("url", "") if resources else ""
@@ -1106,7 +1139,26 @@ async def quick_download(req: QuickDownloadRequest, request: Request):
                 ))
     else:
         meta: VideoMetadata = data
-        target_media = meta.multi_media_list[0] if (not getattr(meta, "available_video_formats", None) and getattr(meta, "multi_media_list", None)) else meta
+        multi = list(getattr(meta, "multi_media_list", None) or [])
+        if len(multi) > 1 and quick_multi_policy == "ask":
+            return {
+                "status": "ask_required",
+                "count": 0,
+                "tasks": [],
+                "ruleName": "",
+                "parsedKind": "video",
+                "parsedData": meta.model_dump(by_alias=True),
+                "warnings": warnings,
+            }
+
+        if len(multi) > 1 and quick_multi_policy == "all":
+            episode_pairs = [(i, ep) for i, ep in enumerate(multi, start=1)]
+        elif len(multi) > 1:
+            episode_pairs = [rule_engine._pick_target_episode(multi, target_url)]
+        else:
+            single_media = multi[0] if (not getattr(meta, "available_video_formats", None) and multi) else meta
+            episode_pairs = [(0, single_media)]
+
         dtype = req.download_type
         if dtype in (DownloadType.IMAGE, DownloadType.IMAGE_ZIP):
             dtype = DownloadType.VIDEO_WITH_AUDIO
@@ -1122,35 +1174,41 @@ async def quick_download(req: QuickDownloadRequest, request: Request):
             allowLowerQuality=req.allow_lower_quality,
             dynamicRangePreference=(req.dynamic_range_preference or "auto").strip(),
         )
-        formats = list(getattr(target_media, "available_video_formats", None) or getattr(meta, "available_video_formats", None) or [])
-        picked_fmt = None
-        final_sel = raw_sel
-        if dtype in (DownloadType.VIDEO_WITH_AUDIO, DownloadType.VIDEO_ONLY) and formats:
-            try:
-                final_sel, picked_fmt, _, q_warns = select_quality_from_formats(
-                    raw_sel,
-                    formats,
-                    fallback_strategy="closest_lower" if req.allow_lower_quality else "exact_or_fail",
-                    has_target_resolution=has_target,
-                )
-                warnings.extend(q_warns)
-            except ValueError as exc:
-                raise HTTPException(status_code=400, detail=str(exc)) from None
+        col_id = f"mini-col-{int(__import__('time').time() * 1000)}" if len(episode_pairs) > 1 else None
+        for ep_idx, target_media in episode_pairs:
+            formats = list(getattr(target_media, "available_video_formats", None) or getattr(meta, "available_video_formats", None) or [])
+            picked_fmt = None
+            final_sel = raw_sel
+            if dtype in (DownloadType.VIDEO_WITH_AUDIO, DownloadType.VIDEO_ONLY) and formats:
+                try:
+                    final_sel, picked_fmt, _, q_warns = select_quality_from_formats(
+                        raw_sel,
+                        formats,
+                        fallback_strategy="closest_lower" if req.allow_lower_quality else "exact_or_fail",
+                        has_target_resolution=has_target,
+                    )
+                    warnings.extend(q_warns)
+                except ValueError as exc:
+                    raise HTTPException(status_code=400, detail=str(exc)) from None
 
-        res_label = picked_fmt.resolution_label if picked_fmt else (f"{req.max_height}p" if req.max_height > 0 else "best")
-        task_items.append(CreateTaskItem(
-            url=_preserve_source_url(target_media.url or meta.url, target_url),
-            title=target_media.title or meta.title,
-            downloadType=dtype,
-            selectedResolution=picked_fmt.format_id if picked_fmt else res_label,
-            selectedVideoFormatId=picked_fmt.format_id if picked_fmt else "",
-            qualitySelection=final_sel,
-            mediaId=target_media.media_id or meta.media_id,
-            audioFormat=req.audio_format,
-            thumbnailUrl=target_media.thumbnail_url or meta.thumbnail_url,
-            author=target_media.author or meta.author,
-            clientSource=req.client_source or "winui_mini",
-        ))
+            res_label = picked_fmt.resolution_label if picked_fmt else (f"{req.max_height}p" if req.max_height > 0 else "best")
+            task_items.append(CreateTaskItem(
+                url=_preserve_source_url(target_media.url or meta.url, target_url),
+                title=target_media.title or meta.title,
+                downloadType=dtype,
+                selectedResolution=picked_fmt.format_id if picked_fmt else res_label,
+                selectedVideoFormatId=picked_fmt.format_id if picked_fmt else "",
+                qualitySelection=final_sel,
+                mediaId=target_media.media_id or meta.media_id,
+                audioFormat=req.audio_format,
+                thumbnailUrl=target_media.thumbnail_url or meta.thumbnail_url,
+                author=target_media.author or meta.author,
+                collectionId=col_id,
+                collectionTitle=meta.title if col_id else None,
+                episodeIndex=ep_idx if col_id else 0,
+                episodeTotal=len(episode_pairs) if col_id else 0,
+                clientSource=req.client_source or "winui_mini",
+            ))
 
     created = await create_download_tasks(BatchCreateTaskRequest(tasks=task_items))
     return {
@@ -2325,6 +2383,7 @@ class RuleSettingsUpdateRequest(BaseModel):
     clipboardDebounceMs: Optional[int] = None
     clipboardDedupWindowSec: Optional[int] = None
     clipboardShowTrayNotice: Optional[bool] = None
+    quickDownloadMultiPolicy: Optional[str] = None
 
 
 class RuleJsonPayloadRequest(BaseModel):

@@ -162,15 +162,18 @@ def test_resolve_reddit_share_and_http_errors():
     assert cid == POST_ID and title == 'From Share' and len(images) == 1
     assert calls[1] == f'https://www.reddit.com/comments/{POST_ID}.json?raw_json=1'
 
-    def failing_page(status):
+    def failing_page(status, content_type='application/json'):
         def _inner(_client, _url):
-            resp = SimpleNamespace(status_code=status)
+            resp = SimpleNamespace(status_code=status, headers={'Content-Type': content_type})
             raise requests.HTTPError(response=resp)
         return _inner
 
     with pytest.raises(MediaError, match='AUTH_REQUIRED'):
         reddit.resolve_reddit_images(SimpleNamespace(headers={}), f'https://www.reddit.com/comments/{POST_ID}',
                                      page=failing_page(403), resource=resource, MediaError=MediaError)
+    with pytest.raises(MediaError, match='匿名 JSON 请求'):
+        reddit.resolve_reddit_images(SimpleNamespace(headers={}), f'https://www.reddit.com/comments/{POST_ID}',
+                                     page=failing_page(403, 'text/html'), resource=resource, MediaError=MediaError)
     with pytest.raises(MediaError, match='RATE_LIMITED'):
         reddit.resolve_reddit_images(SimpleNamespace(headers={}), f'https://www.reddit.com/comments/{POST_ID}',
                                      page=failing_page(429), resource=resource, MediaError=MediaError)

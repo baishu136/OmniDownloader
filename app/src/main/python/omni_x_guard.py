@@ -18,6 +18,11 @@ else:
 _local = threading.local()
 
 
+def _is_anonymous_syndication(url):
+    host = (urlsplit(url or '').hostname or '').lower()
+    return host == 'syndication.twimg.com' or host.endswith('.syndication.twimg.com')
+
+
 def kind(url):
     host = (urlsplit(url).hostname or '').lower()
     if any(host == domain or host.endswith('.' + domain) for domain in ('x.com', 'twitter.com', 'syndication.twimg.com')) or host == 't.co': return 'api'
@@ -41,11 +46,13 @@ class XGuard(PixivGuard):
             except (ValueError, TypeError): pass
         self.block(status, str(max(0, (wait + 999) // 1000)), challenge)
 
-    def headers(self, lane, status, headers):
+    def headers(self, lane, status, headers, url=''):
         values = {k.lower(): v for k, v in headers.items()}
         location = values.get('location', '')
         login = 300 <= status < 400 and any(p in location for p in ('/i/flow/login', '/account/access'))
-        if status == 429 or lane == 'api' and status in (401, 403) or login or status == 503 and 'retry-after' in values:
+        # syndication.twimg.com never carries account cookies; a plain 401/403 there must not lock the user's X session.
+        account_auth_denied = lane == 'api' and status in (401, 403) and not _is_anonymous_syndication(url)
+        if status == 429 or account_auth_denied or login or status == 503 and 'retry-after' in values:
             self.defer(401 if login else status, values)
             self.acquire(lane)
         # Let the last successful response finish; stop subsequent requests.
@@ -119,7 +126,7 @@ def install_requests(guard):
             self.mount(prefix, adapter)
         response = original(self, request, **kwargs)
         try:
-            guard.headers(lane, response.status_code, response.headers)
+            guard.headers(lane, response.status_code, response.headers, response.url or request.url)
             guard.redirected(lane, response.url, response.headers)
             if response._content is not False and len(response.content) <= 65536:
                 guard.body(lane, response.content, response.headers.get('Content-Type', '').lower(), response.headers)
@@ -177,10 +184,10 @@ def install_ytdlp(guard):
         try:
             try: response = original(self, request)
             except HTTPError as error:
-                if not ticket['observed']: guard.headers(lane, error.status, error.response.headers)
+                if not ticket['observed']: guard.headers(lane, error.status, error.response.headers, getattr(error.response, 'url', None) or url)
                 raise
             try:
-                if not ticket['observed']: guard.headers(lane, response.status, response.headers)
+                if not ticket['observed']: guard.headers(lane, response.status, response.headers, response.url or url)
                 guard.redirected(lane, response.url, response.headers)
                 content_type = response.headers.get('Content-Type', '').lower()
                 return CheckedResponse(response, lane) if lane == 'api' and any(t in content_type for t in ('json', 'html')) else response

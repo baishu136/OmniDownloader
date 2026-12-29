@@ -41,6 +41,10 @@ class OmniCoreV2ContractTest {
 
             // 2. V2 全字段清单导入 -> 存储 -> 导出 -> 再解析，零字段丢失
             val v2Text = File(conf, "fixtures/v2_js_plugin.json").readText(Charsets.UTF_8)
+            val explicitV1 = v2Text.replace("\"apiVersion\": 2", "\"apiVersion\": 1")
+            assertEquals(1, OmniPluginManifest.parseAndValidate(explicitV1).apiVersion)
+            val implicit = v2Text.replace("\"apiVersion\": 2,", "")
+            assertEquals(2, OmniPluginManifest.parseAndValidate(implicit).apiVersion)
             val imported = store.importPlugin(v2Text)
             assertFalse(imported.manifest.enabled)
             assertEquals(false, imported.manifest.authorized)

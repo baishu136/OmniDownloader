@@ -11,17 +11,17 @@ struct TasksView: View {
     private func L(_ text: String) -> String { OmniLocalization.text(text, language: language) }
 
     var body: some View {
-        let activeItems = manager.getDisplayItems(completed: false)
-        let doneItems = manager.getDisplayItems(completed: true)
-        let items = selected == 1 ? doneItems : activeItems
+        let (items, otherCount) = DownloadManager.taskList(manager.tasks, completed: selected == 1)
+        let activeCount = selected == 1 ? otherCount : items.count
+        let doneCount = selected == 1 ? items.count : otherCount
 
         OmniNavigationContainer {
             VStack(spacing: 12) {
                 OmniTaskTabs(
                     selection: $selected,
                     titles: [
-                        activeItems.isEmpty ? L("进行中") : "\(L("进行中")) (\(activeItems.count))",
-                        doneItems.isEmpty ? L("已完成") : "\(L("已完成")) (\(doneItems.count))"
+                        activeCount == 0 ? L("进行中") : "\(L("进行中")) (\(activeCount))",
+                        doneCount == 0 ? L("已完成") : "\(L("已完成")) (\(doneCount))"
                     ]
                 )
                 .padding(.horizontal, 16)

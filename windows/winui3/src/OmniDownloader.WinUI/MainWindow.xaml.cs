@@ -5,6 +5,7 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Hosting;
 using Microsoft.UI.Xaml.Input;
+using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Animation;
 using OmniDownloader.WinUI.Controls;
 using OmniDownloader.WinUI.Core.Models;
@@ -39,6 +40,8 @@ public sealed partial class MainWindow : Window
     private bool _isExiting;
     private bool _isClosingPromptOpen;
     private bool _onboardingAutoChecked;
+    private bool _userAgreementAccepted;
+    private bool _userAgreementPrompting;
     private readonly ShortcutChordTracker _shortcutTracker = new();
     private KeyEventHandler? _globalKeyUpHandler;
     private bool _isAlwaysOnTop;
@@ -212,7 +215,12 @@ public sealed partial class MainWindow : Window
         else
         {
             StartupIcon.Source = TitleAppIcon.Source;
-            var deferSplashForOnboarding = !localState.HasCompletedOnboarding;
+            var agreementStatus = UserAgreementService.EvaluateStatus(
+                localState.AcceptedUserAgreementVersion,
+                localState.AcceptedUserAgreementHash,
+                UserAgreementService.Current);
+            _userAgreementAccepted = agreementStatus == UserAgreementStatus.Accepted;
+            var deferSplashForOnboarding = !localState.HasCompletedOnboarding || !_userAgreementAccepted;
             try { _initialBackdrop = new InitialBackdropCover(this, NativeShellHelper.StartupSurface(RootGrid), icon: false); }
             catch (System.Runtime.InteropServices.COMException) { _initialBackdrop = null; }
             try { _initialSurface = new InitialWindowSurface(this, NativeShellHelper.StartupSurface(RootGrid), icon: false, suppressSystemTransition: Motion.Enabled); }
@@ -271,6 +279,10 @@ public sealed partial class MainWindow : Window
         if (_isAlwaysOnTop)
         {
             NativeShellHelper.SetAlwaysOnTop(this, true);
+        }
+        if (!_userAgreementAccepted)
+        {
+            ScheduleStartupAgreementAndOnboardingCheck();
         }
     }
 
@@ -453,22 +465,10 @@ public sealed partial class MainWindow : Window
         MarkRecentInput();
         if (_isClosed || _isExiting) return;
 
-        var key = e.Key;
-        var isPotentialShortcutKey = key is Windows.System.VirtualKey.Z
-            or Windows.System.VirtualKey.V
-            or Windows.System.VirtualKey.Escape
-            or Windows.System.VirtualKey.F5
-            or Windows.System.VirtualKey.R
-            or Windows.System.VirtualKey.M
-            or Windows.System.VirtualKey.L
-            or Windows.System.VirtualKey.K
-            or Windows.System.VirtualKey.Number1
-            or Windows.System.VirtualKey.Number2
-            or Windows.System.VirtualKey.Number3
-            or Windows.System.VirtualKey.Number4
-            or (Windows.System.VirtualKey)188;
-        if (!isPotentialShortcutKey) return;
+        // 正在设置页录制自定义快捷键时放行所有按键，避免误触全局动作
+        if (ShortcutKeyHelper.IsRecordingShortcut) return;
 
+        var key = e.Key;
         var ctrlDown = Microsoft.UI.Input.InputKeyboardSource
             .GetKeyStateForCurrentThread(Windows.System.VirtualKey.Control)
             .HasFlag(Windows.UI.Core.CoreVirtualKeyStates.Down);
@@ -479,24 +479,30 @@ public sealed partial class MainWindow : Window
             .GetKeyStateForCurrentThread(Windows.System.VirtualKey.Shift)
             .HasFlag(Windows.UI.Core.CoreVirtualKeyStates.Down);
 
-        var isTextInputFocused = key == Windows.System.VirtualKey.V && ctrlDown &&
-            RootGrid.XamlRoot is { } focusRoot &&
-            FocusManager.GetFocusedElement(focusRoot) is TextBox or PasswordBox or RichEditBox;
-
-        // Ctrl+Z+V 快速解析剪贴板（保留文本框内正常 Ctrl+Z 撤销与松开 Z 后的 Ctrl+V 粘贴）
-        if (_shortcutTracker.ProcessKeyDown(
-                isZ: key == Windows.System.VirtualKey.Z,
-                isV: key == Windows.System.VirtualKey.V,
-                ctrlDown: ctrlDown,
-                altDown: altDown,
-                shiftDown: shiftDown,
-                isRepeat: e.KeyStatus.WasKeyDown,
-                isTextInputFocused: isTextInputFocused,
-                nowMs: Environment.TickCount64))
+        var shortcuts = AppServices.Current.LocalState.Current.CustomShortcuts;
+        var quickParseBinding = ShortcutBindingsService.ResolveEffectiveBinding(shortcuts, ShortcutActionIds.QuickParse);
+        if (string.Equals(quickParseBinding, ShortcutBindingsService.CtrlZVChordToken, StringComparison.OrdinalIgnoreCase)
+            && key is Windows.System.VirtualKey.Z or Windows.System.VirtualKey.V)
         {
-            e.Handled = true;
-            _ = Vm.HomeVm.QuickParseClipboardAsync();
-            return;
+            var isTextInputFocused = key == Windows.System.VirtualKey.V && ctrlDown &&
+                RootGrid.XamlRoot is { } focusRoot &&
+                FocusManager.GetFocusedElement(focusRoot) is TextBox or PasswordBox or RichEditBox;
+
+            // Ctrl+Z+V 快速解析剪贴板（保留文本框内正常 Ctrl+Z 撤销与松开 Z 后的 Ctrl+V 粘贴）
+            if (_shortcutTracker.ProcessKeyDown(
+                    isZ: key == Windows.System.VirtualKey.Z,
+                    isV: key == Windows.System.VirtualKey.V,
+                    ctrlDown: ctrlDown,
+                    altDown: altDown,
+                    shiftDown: shiftDown,
+                    isRepeat: e.KeyStatus.WasKeyDown,
+                    isTextInputFocused: isTextInputFocused,
+                    nowMs: Environment.TickCount64))
+            {
+                e.Handled = true;
+                _ = Vm.HomeVm.QuickParseClipboardAsync();
+                return;
+            }
         }
 
         if (key == Windows.System.VirtualKey.Escape)
@@ -523,43 +529,42 @@ public sealed partial class MainWindow : Window
             return;
         }
 
+        if (ShortcutKeyHelper.IsModifierKey(key)) return;
+        var keyName = ShortcutKeyHelper.ToKeyName(key);
+        if (keyName is null) return;
+
         var hasOpenPopup = RootGrid.XamlRoot is { } popupRoot &&
             Microsoft.UI.Xaml.Media.VisualTreeHelper.GetOpenPopupsForXamlRoot(popupRoot).Any(p => p.Child is not ToolTip);
 
         // 有弹窗/菜单打开时不触发页面跳转类快捷键，避免打断表单输入
-        if (hasOpenPopup || altDown) return;
+        if (hasOpenPopup) return;
 
-        if ((e.Key == Windows.System.VirtualKey.F5 && !ctrlDown && !shiftDown) ||
-            (ctrlDown && !shiftDown && e.Key == Windows.System.VirtualKey.R))
+        var actionId = ShortcutBindingsService.MatchAction(shortcuts, ctrlDown, altDown, shiftDown, keyName);
+        if (actionId is null) return;
+
+        switch (actionId)
         {
-            e.Handled = true;
-            switch (_committedNavKey)
-            {
-                case "tasks": _ = Vm.RefreshTasksAsync(); break;
-                case "batch": _ = Vm.BatchVm.RefreshBatchesAsync(); break;
-                case "plugins": _ = Vm.SettingsVm.RefreshCorePluginsAsync(); break;
-                case "settings" when Vm.SettingsVm.CurrentCategory == "naming": _ = Vm.NamingVm.LoadOverviewAsync(); break;
-                case "settings": _ = Vm.RulesVm.LoadOverviewAsync(); break;
-                default: _ = Vm.RefreshTasksAsync(); break;
-            }
-            return;
-        }
-
-        if (!ctrlDown) return;
-
-        if (shiftDown && e.Key == Windows.System.VirtualKey.M)
-        {
-            e.Handled = true;
-            TitleMiniModeBtn_Click(this, new RoutedEventArgs());
-            return;
-        }
-
-        if (shiftDown) return;
-
-        switch (e.Key)
-        {
-            case Windows.System.VirtualKey.L:
-            case Windows.System.VirtualKey.K:
+            case ShortcutActionIds.QuickParse:
+                e.Handled = true;
+                _ = Vm.HomeVm.QuickParseClipboardAsync();
+                break;
+            case ShortcutActionIds.Refresh:
+                e.Handled = true;
+                switch (_committedNavKey)
+                {
+                    case "tasks": _ = Vm.RefreshTasksAsync(); break;
+                    case "batch": _ = Vm.BatchVm.RefreshBatchesAsync(); break;
+                    case "plugins": _ = Vm.SettingsVm.RefreshCorePluginsAsync(); break;
+                    case "settings" when Vm.SettingsVm.CurrentCategory == "naming": _ = Vm.NamingVm.LoadOverviewAsync(); break;
+                    case "settings": _ = Vm.RulesVm.LoadOverviewAsync(); break;
+                    default: _ = Vm.RefreshTasksAsync(); break;
+                }
+                break;
+            case ShortcutActionIds.ToggleMini:
+                e.Handled = true;
+                TitleMiniModeBtn_Click(this, new RoutedEventArgs());
+                break;
+            case ShortcutActionIds.FocusUrl:
                 e.Handled = true;
                 Vm.NavigateTo("home");
                 if (_cachedPages.TryGetValue("home", out var hp) && hp is HomePage homePage)
@@ -567,23 +572,23 @@ public sealed partial class MainWindow : Window
                     homePage.FocusUrlInput();
                 }
                 break;
-            case Windows.System.VirtualKey.Number1:
+            case ShortcutActionIds.NavHome:
                 e.Handled = true;
                 Vm.NavigateTo("home");
                 break;
-            case Windows.System.VirtualKey.Number2:
+            case ShortcutActionIds.NavBatch:
                 e.Handled = true;
                 Vm.NavigateTo("batch");
                 break;
-            case Windows.System.VirtualKey.Number3:
+            case ShortcutActionIds.NavTasks:
                 e.Handled = true;
                 Vm.NavigateTo("tasks");
                 break;
-            case Windows.System.VirtualKey.Number4:
+            case ShortcutActionIds.NavPlugins:
                 e.Handled = true;
                 Vm.NavigateTo("plugins");
                 break;
-            case (Windows.System.VirtualKey)188: // Ctrl+,
+            case ShortcutActionIds.NavSettings:
                 e.Handled = true;
                 Vm.NavigateTo("settings");
                 break;
@@ -725,11 +730,62 @@ public sealed partial class MainWindow : Window
     private int _miniPlaybackAnimGen;
     private CompositionScopedBatch? _miniPlaybackBatch;
     private TypedEventHandler<object, CompositionBatchCompletedEventArgs>? _miniPlaybackCompleted;
+    private EventHandler<object>? _miniMarginRenderHandler;
+    private double _miniMarginTarget;
+
+    private void AnimatePageCacheBottomMargin(double targetBottom, int durationMs, bool animate)
+    {
+        StopMiniMarginAnimation();
+        _miniMarginTarget = targetBottom;
+        if (PageCacheHost is null) return;
+        var current = PageCacheHost.Margin.Bottom;
+        if (!animate || !Motion.Enabled || Motion.QualityLevel == MotionQualityLevel.Off || Math.Abs(targetBottom - current) < 0.5 || durationMs <= 0)
+        {
+            PageCacheHost.Margin = new Thickness(0, 0, 0, targetBottom);
+            return;
+        }
+        var from = current;
+        var lastApplied = current;
+        var started = System.Diagnostics.Stopwatch.GetTimestamp();
+        var lastStepTs = started;
+        _miniMarginRenderHandler = (_, _) =>
+        {
+            if (_isClosed || PageCacheHost is null || !Motion.Enabled || Motion.QualityLevel == MotionQualityLevel.Off)
+            {
+                StopMiniMarginAnimation();
+                if (PageCacheHost is not null) PageCacheHost.Margin = new Thickness(0, 0, 0, _miniMarginTarget);
+                return;
+            }
+            var elapsed = System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds;
+            var progress = Math.Min(1.0, elapsed / durationMs);
+            var eased = MotionProfile.EvaluateCubicBezier(MotionProfile.EnterCurve, progress);
+            var value = progress >= 1.0 ? _miniMarginTarget : from + (_miniMarginTarget - from) * eased;
+            var sinceStep = System.Diagnostics.Stopwatch.GetElapsedTime(lastStepTs).TotalMilliseconds;
+            if (progress >= 1.0 || (Math.Abs(value - lastApplied) >= 1.0 && sinceStep >= 8.0))
+            {
+                PageCacheHost.Margin = new Thickness(0, 0, 0, Math.Max(0, value));
+                lastApplied = value;
+                lastStepTs = System.Diagnostics.Stopwatch.GetTimestamp();
+            }
+            if (progress >= 1.0) StopMiniMarginAnimation();
+        };
+        CompositionTarget.Rendering += _miniMarginRenderHandler;
+    }
+
+    private void StopMiniMarginAnimation()
+    {
+        if (_miniMarginRenderHandler is not null)
+        {
+            CompositionTarget.Rendering -= _miniMarginRenderHandler;
+            _miniMarginRenderHandler = null;
+        }
+    }
 
     internal void SetMiniPlayback(FrameworkElement? bar)
     {
         if (_isClosed || MiniPlayback is null) return;
         CancelMiniPlaybackBatch();
+        StopMiniMarginAnimation();
         var gen = ++_miniPlaybackAnimGen;
         ElementCompositionPreview.SetIsTranslationEnabled(MiniPlayback, true);
 
@@ -738,6 +794,7 @@ public sealed partial class MainWindow : Window
             var fromHidden = MiniPlayback.Visibility != Visibility.Visible || MiniPlayback.Content is null;
             MiniPlayback.Content = bar;
             MiniPlayback.Visibility = Visibility.Visible;
+            var barReserve = (MiniPlayback.ActualHeight > 1 ? MiniPlayback.ActualHeight : (bar.ActualHeight > 1 ? bar.ActualHeight : 56)) + 16;
             try
             {
                 var v = ElementCompositionPreview.GetElementVisual(MiniPlayback);
@@ -749,6 +806,7 @@ public sealed partial class MainWindow : Window
                     v.Opacity = 1f;
                     v.Scale = Vector3.One;
                     v.Properties.InsertVector3("Translation", Vector3.Zero);
+                    AnimatePageCacheBottomMargin(barReserve, 0, animate: false);
                     return;
                 }
                 var w = MiniPlayback.ActualWidth > 0 ? (float)MiniPlayback.ActualWidth : 340f;
@@ -760,13 +818,15 @@ public sealed partial class MainWindow : Window
                     v.SafeStopAnimation("Translation");
                     v.SafeStopAnimation("Scale");
                     v.Opacity = 0f;
-                    v.Properties.InsertVector3("Translation", new Vector3(0f, 20f, 0f));
+                    v.Properties.InsertVector3("Translation", new Vector3(0f, h, 0f));
                     v.Scale = new Vector3(0.96f, 0.96f, 1f);
                 }
 
+                var enterMs = Math.Max(1, Motion.ScaledDuration(220));
+                var opacityMs = Math.Max(1, Motion.ScaledDuration(150));
                 var c = v.Compositor;
                 using var ease = Motion.Ease(c);
-                var dur = TimeSpan.FromMilliseconds(MotionProfile.MiniPlaybackEnterDuration);
+                var dur = TimeSpan.FromMilliseconds(enterMs);
 
                 using var tr = c.CreateVector3KeyFrameAnimation();
                 tr.InsertExpressionKeyFrame(0f, "this.StartingValue");
@@ -785,9 +845,11 @@ public sealed partial class MainWindow : Window
                 using var op = c.CreateScalarKeyFrameAnimation();
                 op.InsertExpressionKeyFrame(0f, "this.StartingValue");
                 op.InsertKeyFrame(1f, 1f, ease);
-                op.Duration = TimeSpan.FromMilliseconds(150);
+                op.Duration = TimeSpan.FromMilliseconds(opacityMs);
                 op.StopBehavior = AnimationStopBehavior.SetToFinalValue;
                 v.StartAnimation("Opacity", op);
+
+                AnimatePageCacheBottomMargin(barReserve, enterMs, animate: true);
             }
             catch { }
             return;
@@ -796,12 +858,14 @@ public sealed partial class MainWindow : Window
         if (MiniPlayback.Content is null)
         {
             MiniPlayback.Visibility = Visibility.Collapsed;
+            AnimatePageCacheBottomMargin(0, 0, animate: false);
             return;
         }
         if (!Motion.Enabled || Motion.QualityLevel == MotionQualityLevel.Off || !MiniPlayback.IsLoaded)
         {
             MiniPlayback.Content = null;
             MiniPlayback.Visibility = Visibility.Collapsed;
+            AnimatePageCacheBottomMargin(0, 0, animate: false);
             return;
         }
         try
@@ -811,6 +875,8 @@ public sealed partial class MainWindow : Window
             var w = MiniPlayback.ActualWidth > 0 ? (float)MiniPlayback.ActualWidth : 340f;
             var h = MiniPlayback.ActualHeight > 0 ? (float)MiniPlayback.ActualHeight : 56f;
             v.CenterPoint = new Vector3(w * 0.5f, h, 0f);
+            var exitMs = Math.Max(1, Motion.ScaledDuration(MotionProfile.MiniPlaybackExitDuration));
+            AnimatePageCacheBottomMargin(0, exitMs, animate: true);
 
             var batch = c.CreateScopedBatch(CompositionBatchTypes.Animation);
             _miniPlaybackBatch = batch;
@@ -837,11 +903,11 @@ public sealed partial class MainWindow : Window
             batch.Completed += _miniPlaybackCompleted;
 
             using var ease = Motion.CreateBezierEase(c, MotionProfile.FadeOutCurve);
-            var dur = TimeSpan.FromMilliseconds(MotionProfile.MiniPlaybackExitDuration);
+            var dur = TimeSpan.FromMilliseconds(exitMs);
 
             using var tr = c.CreateVector3KeyFrameAnimation();
             tr.InsertExpressionKeyFrame(0f, "this.StartingValue");
-            tr.InsertKeyFrame(1f, new Vector3(0f, 12f, 0f), ease);
+            tr.InsertKeyFrame(1f, new Vector3(0f, h, 0f), ease);
             tr.Duration = dur;
             tr.StopBehavior = AnimationStopBehavior.SetToFinalValue;
             v.StartAnimation("Translation", tr);
@@ -1076,6 +1142,59 @@ public sealed partial class MainWindow : Window
         }
     }
 
+    private void ScheduleStartupAgreementAndOnboardingCheck()
+    {
+        if (_isClosed || _isExiting || _userAgreementPrompting) return;
+        DispatcherQueue?.TryEnqueue(async () => await EnsureStartupAgreementThenOnboardingAsync());
+    }
+
+    private async Task EnsureStartupAgreementThenOnboardingAsync()
+    {
+        if (_isClosed || _isExiting || _userAgreementPrompting) return;
+        var state = AppServices.Current.LocalState;
+        var doc = UserAgreementService.Current;
+        var status = UserAgreementService.EvaluateStatus(
+            state.Current.AcceptedUserAgreementVersion,
+            state.Current.AcceptedUserAgreementHash,
+            doc);
+
+        if (status == UserAgreementStatus.Accepted)
+        {
+            _userAgreementAccepted = true;
+            if (!state.Current.HasCompletedOnboarding && _onboardingOverlay is null)
+            {
+                ShowOnboardingOverlay(replay: false);
+            }
+            return;
+        }
+
+        _userAgreementPrompting = true;
+        try
+        {
+            var isUpdate = status == UserAgreementStatus.NeedsUpdateAcceptance;
+            var accepted = await AppServices.Current.Dialogs.ShowUserAgreementPromptAsync(
+                doc, isUpdate, k => AppServices.Current.Loc.T(k));
+            if (_isClosed || _isExiting) return;
+            if (!accepted)
+            {
+                await PerformFullExitAsync();
+                return;
+            }
+            state.Current.AcceptedUserAgreementVersion = doc.Version;
+            state.Current.AcceptedUserAgreementHash = doc.Sha256;
+            state.Save();
+            _userAgreementAccepted = true;
+            if (!state.Current.HasCompletedOnboarding && _onboardingOverlay is null)
+            {
+                ShowOnboardingOverlay(replay: false);
+            }
+        }
+        finally
+        {
+            _userAgreementPrompting = false;
+        }
+    }
+
     private void ShowOnboardingOverlay(bool replay)
     {
         if (_isClosed || _isExiting) return;
@@ -1307,6 +1426,7 @@ public sealed partial class MainWindow : Window
         Vm.ExpandMainTasksRequested -= Vm_ExpandMainTasksRequested;
         Vm.ApplicationRestartRequested -= Vm_ApplicationRestartRequested;
         _miniPlaybackAnimGen++;
+        StopMiniMarginAnimation();
         CancelMiniPlaybackBatch();
         _noticeAnimGen++;
         CancelNoticeBatch();
@@ -1414,9 +1534,9 @@ public sealed partial class MainWindow : Window
         if (!_onboardingAutoChecked)
         {
             _onboardingAutoChecked = true;
-            if (!_startInTray && !AppServices.Current.LocalState.Current.HasCompletedOnboarding)
+            if (!_startInTray)
             {
-                ShowOnboardingOverlay(replay: false);
+                ScheduleStartupAgreementAndOnboardingCheck();
             }
         }
         PlayInitialEntrance();
@@ -1904,9 +2024,8 @@ public sealed partial class MainWindow : Window
         if (_updatingNav || _isClosed) return;
         if (args.SelectedItem is NavigationViewItem item && item.Tag is string key && PageRoutes.ContainsKey(key))
         {
-            // 若 ItemInvoked 刚同步提交相同目标页，直接忽略 WinUI 补发的重复 SelectionChanged，避免重启动画或二义回跳
-            if (string.Equals(_intendedNavKey, key, StringComparison.Ordinal) &&
-                string.Equals(_committedNavKey, key, StringComparison.Ordinal))
+            // ItemInvoked 与 SelectionChanged 可能在同一轮输入中先后到达。
+            if (string.Equals(_intendedNavKey, key, StringComparison.Ordinal))
             {
                 return;
             }
@@ -1930,6 +2049,8 @@ public sealed partial class MainWindow : Window
     private string _committedNavKey = "home";
     private string _visualAnchorNavKey = "home";
     private long _navIntentVersion;
+    private bool _navQueued;
+    private string? _pendingSettingsCategory;
 
     internal string IntendedNavKey => _intendedNavKey;
     internal string CommittedNavKey => _committedNavKey;
@@ -2050,17 +2171,29 @@ public sealed partial class MainWindow : Window
             DeferIdlePagePrewarm(600);
         }
 
-        var version = ++_navIntentVersion;
+        _navIntentVersion++;
         Vm.AdvanceRouteEpoch();
         _intendedNavKey = key;
-        _visualAnchorNavKey = key;
+        _pendingSettingsCategory = settingsCategory;
+        if (_navQueued) return;
+        _navQueued = true;
+        // Let the input handler return before inflating XAML. Only the last pending route can commit.
+        if (!DispatcherQueue.TryEnqueue(CommitPendingNavigation)) _navQueued = false;
+    }
 
-        // 0ms 即时同步侧栏高亮与合成层指示条目标（不阻塞 Compositor 提交也不等待异步队列）
+    private void CommitPendingNavigation()
+    {
+        _navQueued = false;
+        if (_isClosed) return;
+        var version = _navIntentVersion;
+        var key = _intendedNavKey;
+        var category = _pendingSettingsCategory;
+        _pendingSettingsCategory = null;
+        _visualAnchorNavKey = key;
         SetNavSelectionItemWithoutEvent(ResolveNavItem(key));
         TriggerImmediateNavPillUpdate(key, animate: true);
-        RecordNavTimeline("intended", key, version, $"src={source}:cat={settingsCategory ?? "-"}");
-
-        CommitNavigationCore(key, version, settingsCategory);
+        RecordNavTimeline("intended", key, version);
+        CommitNavigationCore(key, version, category);
     }
 
     private void CommitNavigationCore(string key, long intentVersion, string? settingsCategory)
@@ -2073,9 +2206,6 @@ public sealed partial class MainWindow : Window
         UiHangWatchdog.Record("nav-committed", key);
         var previousKey = _committedNavKey;
         var previousPage = _activePage;
-        var navItem = ResolveNavItem(key);
-        SetNavSelectionItemWithoutEvent(navItem);
-        _visualAnchorNavKey = key;
 
         if (string.Equals(previousKey, key, StringComparison.Ordinal) &&
             previousPage is not null &&
@@ -2301,13 +2431,15 @@ public sealed partial class MainWindow : Window
     private void ArmDeferredNavigationSettle(long intentVersion)
     {
         _navSettleVersion = intentVersion;
-        _pageRecoveryTimer ??= DispatcherQueue.CreateTimer();
+        if (_pageRecoveryTimer is null)
+        {
+            _pageRecoveryTimer = DispatcherQueue.CreateTimer();
+            _pageRecoveryTimer.IsRepeating = false;
+            _pageRecoveryTimer.Interval = TimeSpan.FromMilliseconds(MotionProfile.PageTransitionTotalDuration + 160);
+            _pageRecoveryTimer.Tick += CheckPageTransition;
+        }
         _pageRecoveryTimer.Stop();
-        _pageRecoveryTimer.IsRepeating = false;
-        _pageRecoveryTimer.Interval = TimeSpan.FromMilliseconds(MotionProfile.PageTransitionTotalDuration + 160);
         _pageRecoveryDue = Environment.TickCount64 + (long)_pageRecoveryTimer.Interval.TotalMilliseconds;
-        _pageRecoveryTimer.Tick -= CheckPageTransition;
-        _pageRecoveryTimer.Tick += CheckPageTransition;
         _pageRecoveryTimer.Start();
         if (_navSettleTimer is null)
         {
@@ -2341,7 +2473,14 @@ public sealed partial class MainWindow : Window
 
     private void OnNavigationSettleTick(Microsoft.UI.Dispatching.DispatcherQueueTimer sender, object args)
     {
-        if (_isClosed || _navSettleVersion != _navIntentVersion) return;
+        var version = _navSettleVersion;
+        if (_isClosed || version != _navIntentVersion) return;
+        DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () => SettleNavigation(version));
+    }
+
+    private void SettleNavigation(long version)
+    {
+        if (_isClosed || version != _navIntentVersion || _deferredColdTargetPage is not null) return;
         Motion.RefreshSystemPreference("page-navigated");
         if (_activePage is { } settledPage)
         {
@@ -2372,9 +2511,73 @@ public sealed partial class MainWindow : Window
     private CompositionScopedBatch? _noticeBatch;
     private TypedEventHandler<object, CompositionBatchCompletedEventArgs>? _noticeCompleted;
 
+    private static FrameworkElement? FindNamedDescendant(DependencyObject root, string name)
+    {
+        var count = VisualTreeHelper.GetChildrenCount(root);
+        for (var i = 0; i < count; i++)
+        {
+            var child = VisualTreeHelper.GetChild(root, i);
+            if (child is FrameworkElement fe && string.Equals(fe.Name, name, StringComparison.Ordinal)) return fe;
+            if (FindNamedDescendant(child, name) is { } nested) return nested;
+        }
+        return null;
+    }
+
+    private void PulseNoticeRefresh()
+    {
+        if (_isClosed || !GlobalNotice.IsLoaded || !Motion.Enabled || Motion.QualityLevel == MotionQualityLevel.Off) return;
+        try
+        {
+            var durMs = Math.Max(1, Motion.ScaledDuration(MotionProfile.NoticeRefreshPulseDuration));
+            var v = ElementCompositionPreview.GetElementVisual(GlobalNotice);
+            var c = v.Compositor;
+            var w = GlobalNotice.ActualWidth > 0 ? (float)GlobalNotice.ActualWidth : 460f;
+            var h = GlobalNotice.ActualHeight > 0 ? (float)GlobalNotice.ActualHeight : 48f;
+            v.CenterPoint = new Vector3(w * 0.5f, h * 0.5f, 0f);
+            using var ease = Motion.Ease(c);
+            using var pulse = c.CreateVector3KeyFrameAnimation();
+            pulse.InsertExpressionKeyFrame(0f, "this.StartingValue");
+            pulse.InsertKeyFrame(0.42f, new Vector3(1.015f, 1.015f, 1f), ease);
+            pulse.InsertKeyFrame(1f, Vector3.One, ease);
+            pulse.Duration = TimeSpan.FromMilliseconds(durMs);
+            pulse.StopBehavior = AnimationStopBehavior.SetToFinalValue;
+            v.StartAnimation("Scale", pulse);
+
+            if (FindNamedDescendant(GlobalNotice, "Message") is FrameworkElement msg)
+            {
+                ElementCompositionPreview.SetIsTranslationEnabled(msg, true);
+                var mv = ElementCompositionPreview.GetElementVisual(msg);
+                mv.SafeStopAnimation("Opacity");
+                mv.SafeStopAnimation("Translation");
+                mv.Opacity = 0.35f;
+                mv.Properties.InsertVector3("Translation", new Vector3(0f, 3f, 0f));
+                using var op = c.CreateScalarKeyFrameAnimation();
+                op.InsertExpressionKeyFrame(0f, "this.StartingValue");
+                op.InsertKeyFrame(1f, 1f, ease);
+                op.Duration = TimeSpan.FromMilliseconds(durMs);
+                op.StopBehavior = AnimationStopBehavior.SetToFinalValue;
+                mv.StartAnimation("Opacity", op);
+
+                using var tr = c.CreateVector3KeyFrameAnimation();
+                tr.InsertExpressionKeyFrame(0f, "this.StartingValue");
+                tr.InsertKeyFrame(1f, Vector3.Zero, ease);
+                tr.Duration = TimeSpan.FromMilliseconds(durMs);
+                tr.StopBehavior = AnimationStopBehavior.SetToFinalValue;
+                mv.StartAnimation("Translation", tr);
+            }
+        }
+        catch { }
+    }
+
     private void NoticeStateChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs args)
     {
-        if (args.PropertyName != nameof(Vm.IsNoticeOpen) || _isClosed) return;
+        if (_isClosed) return;
+        if (args.PropertyName == nameof(Vm.NoticeMessage) && Vm.IsNoticeOpen && GlobalNotice.Visibility == Visibility.Visible)
+        {
+            PulseNoticeRefresh();
+            return;
+        }
+        if (args.PropertyName != nameof(Vm.IsNoticeOpen)) return;
         CancelNoticeBatch();
         var gen = ++_noticeAnimGen;
         ElementCompositionPreview.SetIsTranslationEnabled(GlobalNotice, true);
@@ -2412,9 +2615,11 @@ public sealed partial class MainWindow : Window
                     v.Scale = new Vector3(0.985f, 0.985f, 1f);
                 }
 
+                var enterMs = Math.Max(1, Motion.ScaledDuration(MotionProfile.NoticeEnterDuration));
+                var opMs = Math.Max(1, Motion.ScaledDuration(140));
                 var c = v.Compositor;
                 using var ease = Motion.Ease(c);
-                var dur = TimeSpan.FromMilliseconds(MotionProfile.NoticeEnterDuration);
+                var dur = TimeSpan.FromMilliseconds(enterMs);
 
                 using var tr = c.CreateVector3KeyFrameAnimation();
                 tr.InsertExpressionKeyFrame(0f, "this.StartingValue");
@@ -2433,7 +2638,7 @@ public sealed partial class MainWindow : Window
                 using var op = c.CreateScalarKeyFrameAnimation();
                 op.InsertExpressionKeyFrame(0f, "this.StartingValue");
                 op.InsertKeyFrame(1f, 1f, ease);
-                op.Duration = TimeSpan.FromMilliseconds(140);
+                op.Duration = TimeSpan.FromMilliseconds(opMs);
                 op.StopBehavior = AnimationStopBehavior.SetToFinalValue;
                 v.StartAnimation("Opacity", op);
             }
@@ -2457,6 +2662,7 @@ public sealed partial class MainWindow : Window
             {
                 var v = ElementCompositionPreview.GetElementVisual(GlobalNotice);
                 var c = v.Compositor;
+                var exitMs = Math.Max(1, Motion.ScaledDuration(MotionProfile.NoticeExitDuration));
                 var batch = c.CreateScopedBatch(CompositionBatchTypes.Animation);
                 _noticeBatch = batch;
                 _noticeCompleted = (_, _) =>
@@ -2482,7 +2688,7 @@ public sealed partial class MainWindow : Window
                 batch.Completed += _noticeCompleted;
 
                 using var ease = Motion.CreateBezierEase(c, MotionProfile.FadeOutCurve);
-                var dur = TimeSpan.FromMilliseconds(MotionProfile.NoticeExitDuration);
+                var dur = TimeSpan.FromMilliseconds(exitMs);
 
                 using var tr = c.CreateVector3KeyFrameAnimation();
                 tr.InsertExpressionKeyFrame(0f, "this.StartingValue");
@@ -2659,7 +2865,7 @@ public sealed partial class MainWindow : Window
 
         if (TitleThemeIcon is not null)
         {
-            TitleBarInteraction.SetThemeGlyph(TitleThemeIcon, effectiveDark ? "\uE706" : "\uE708");
+            TitleBarInteraction.SetThemeGlyph(TitleThemeIcon, effectiveDark ? "\uE706" : "\uE708", TitleBarInteraction.GlyphTransitionKind.ThemeRotate);
         }
         if (TitleThemeToggleBtn is not null)
         {
@@ -2670,7 +2876,7 @@ public sealed partial class MainWindow : Window
 
         if (TitlePinBtn is not null && TitlePinIcon is not null)
         {
-            TitleBarInteraction.SetThemeGlyph(TitlePinIcon, _isAlwaysOnTop ? "\uE77A" : "\uE718");
+            TitleBarInteraction.SetThemeGlyph(TitlePinIcon, _isAlwaysOnTop ? "\uE77A" : "\uE718", TitleBarInteraction.GlyphTransitionKind.PinSettle);
             TitlePinBtn.IsChecked = _isAlwaysOnTop;
             var name = loc.T(_isAlwaysOnTop ? "取消窗口置顶" : "窗口置顶");
             ToolTipService.SetToolTip(TitlePinBtn, name);
@@ -2680,7 +2886,7 @@ public sealed partial class MainWindow : Window
         if (TitleMiniModeBtn is not null && TitleMiniModeIcon is not null)
         {
             var miniActive = AppServices.Current.IsMiniModeActive;
-            TitleBarInteraction.SetThemeGlyph(TitleMiniModeIcon, miniActive ? "\uE944" : "\uE8A7");
+            TitleBarInteraction.SetThemeGlyph(TitleMiniModeIcon, miniActive ? "\uE944" : "\uE8A7", TitleBarInteraction.GlyphTransitionKind.Pulse);
             TitleMiniModeBtn.IsChecked = miniActive;
             var name = loc.T(miniActive ? "退出小窗模式" : "进入小窗模式");
             ToolTipService.SetToolTip(TitleMiniModeBtn, name);

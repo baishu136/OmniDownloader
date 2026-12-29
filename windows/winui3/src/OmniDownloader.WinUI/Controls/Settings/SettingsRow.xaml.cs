@@ -166,7 +166,7 @@ public sealed partial class SettingsRow : UserControl, ISettingsGroupItem, ISett
     {
         var gen = ++_highlightGen;
         HighlightOverlay.Visibility = Visibility.Visible;
-        if (!Motion.Enabled)
+        if (!Motion.Enabled || Motion.QualityLevel == OmniDownloader.WinUI.Core.Services.MotionQualityLevel.Off)
         {
             HighlightOverlay.Opacity = 0.7;
             var timer = DispatcherQueue?.CreateTimer();
@@ -191,14 +191,15 @@ public sealed partial class SettingsRow : UserControl, ISettingsGroupItem, ISett
         {
             var visual = ElementCompositionPreview.GetElementVisual(HighlightOverlay);
             var compositor = visual.Compositor;
+            var durMs = Math.Max(120, Motion.ScaledDuration(OmniDownloader.WinUI.Core.Services.MotionProfile.SettingsHighlightPulseDuration));
             using var easeIn = compositor.CreateCubicBezierEasingFunction(new Vector2(0.16f, 1f), new Vector2(0.30f, 1f));
             using var easeOut = compositor.CreateCubicBezierEasingFunction(new Vector2(0.35f, 0f), new Vector2(0.85f, 1f));
             using var anim = compositor.CreateScalarKeyFrameAnimation();
-            anim.InsertKeyFrame(0f, 0f);
+            anim.InsertExpressionKeyFrame(0f, "this.StartingValue");
             anim.InsertKeyFrame(0.16f, 0.92f, easeIn);
             anim.InsertKeyFrame(0.55f, 0.72f);
             anim.InsertKeyFrame(1f, 0f, easeOut);
-            anim.Duration = TimeSpan.FromMilliseconds(1150);
+            anim.Duration = TimeSpan.FromMilliseconds(durMs);
             anim.StopBehavior = AnimationStopBehavior.SetToFinalValue;
 
             var batch = compositor.CreateScopedBatch(CompositionBatchTypes.Animation);
