@@ -8,6 +8,7 @@ import sys
 import shutil
 import subprocess
 import asyncio
+from core.resource_budget import transcoders
 from pathlib import Path
 from typing import Optional, List
 from contextvars import ContextVar
@@ -100,13 +101,18 @@ class FFmpegHelper:
 
     @classmethod
     async def _run_command(cls, args: List[str]) -> bool:
+        async with transcoders.slot(cancel_context.get()):
+            return await cls._execute(args)
+
+    @classmethod
+    async def _execute(cls, args: List[str]) -> bool:
         ffmpeg_exe = get_ffmpeg_path()
         if not ffmpeg_exe:
             raise RuntimeError("未检测到可用的 FFmpeg 组件，请安装或检查配置")
 
         full_cmd = [ffmpeg_exe] + args
         # Windows 下隐藏控制台黑框 (CREATE_NO_WINDOW)
-        creation_flags = 0x08000000 if sys.platform == "win32" else 0
+        creation_flags = subprocess.CREATE_NO_WINDOW | subprocess.BELOW_NORMAL_PRIORITY_CLASS if sys.platform == "win32" else 0
 
         proc = await asyncio.create_subprocess_exec(
             *full_cmd,

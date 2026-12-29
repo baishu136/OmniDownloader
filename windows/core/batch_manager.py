@@ -7,6 +7,7 @@ import uuid
 import time
 from pathlib import Path
 from core.config import CONFIG_FILE
+from core.resource_budget import limits, parsers
 from core.session_store import protect
 from core.deferred_writer import DeferredSnapshotWriter
 
@@ -189,11 +190,11 @@ class BatchManager:
             try:
                 pending = [row for row in job['items'] if row['status'] == 'PENDING']
                 busy = set()
-                max_parallel = max(1, min(4, int(getattr(self, 'parallelism', 3) or 3)))
 
                 async def process(row):
                     try:
-                        row['taskIds'] = await asyncio.wait_for(enqueue(row, job['options']), timeout=150)
+                        async with parsers.slot():
+                            row['taskIds'] = await asyncio.wait_for(enqueue(row, job['options']), timeout=150)
                         if identifier not in self.jobs:
                             return
                         override_status = row.pop('_rule_status', None)
@@ -225,6 +226,7 @@ class BatchManager:
                     if not pending:
                         break
                     picked = None
+                    max_parallel = min(limits()[0], max(1, int(getattr(self, 'parallelism', 8) or 8)))
                     for row in pending:
                         group = self._platform_group(row.get('url', ''))
                         if group in busy:

@@ -53,6 +53,17 @@ def install_yt_dlp_no_window_guard() -> bool:
     except Exception:
         return False
 
+    # yt-dlp merges inside a synchronous download worker, outside FFmpegHelper.
+    from core.resource_budget import transcoders
+    from yt_dlp.postprocessor.ffmpeg import FFmpegPostProcessor
+    original = FFmpegPostProcessor.real_run_ffmpeg
+    if not getattr(original, "_omni_limited", False):
+        def limited(self, *args, **kwargs):
+            with transcoders.sync_slot():
+                return original(self, *args, **kwargs)
+        limited._omni_limited = True
+        FFmpegPostProcessor.real_run_ffmpeg = limited
+
     patched_any = False
     for target in (getattr(ytdlp_private_utils, "Popen", None), getattr(ytdlp_utils, "Popen", None)):
         if target is None or getattr(target, "_omni_no_window_guarded", False):
@@ -64,6 +75,8 @@ def install_yt_dlp_no_window_guard() -> bool:
             if sys.platform == "win32":
                 flags = int(kwargs.get("creationflags") or 0)
                 if not (flags & (_CREATE_NEW_CONSOLE | _DETACHED_PROCESS)):
+                    if args and isinstance(args[0], (list, tuple)) and args[0] and os.path.basename(str(args[0][0])).lower() in ("ffmpeg", "ffmpeg.exe"):
+                        flags |= subprocess.BELOW_NORMAL_PRIORITY_CLASS
                     kwargs["creationflags"] = flags | CREATE_NO_WINDOW
             return _orig(self, *args, **kwargs)
 

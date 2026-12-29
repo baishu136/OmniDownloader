@@ -8,6 +8,7 @@ import re
 import json
 import time
 import asyncio
+from core.resource_budget import below_normal
 import threading
 from pathlib import Path
 from typing import Optional, List, Dict, Any, Callable
@@ -375,7 +376,7 @@ class BilibiliDirectExtractor:
     @classmethod
     async def extract(cls, raw_url: str) -> VideoMetadata:
         """异步解析 B 站视频元数据与分P/清晰度"""
-        return await asyncio.to_thread(cls._extract_sync, raw_url)
+        return await asyncio.to_thread(below_normal, cls._extract_sync, raw_url)
 
     @classmethod
     def _extract_sync(cls, raw_url: str) -> VideoMetadata:

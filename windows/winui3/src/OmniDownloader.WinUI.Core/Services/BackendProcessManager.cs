@@ -329,6 +329,7 @@ public sealed class BackendProcessManager : IDisposable
                 psi.Environment["PYTHONUTF8"] = "1";
                 psi.Environment["PYTHONIOENCODING"] = "utf-8";
                 psi.Environment["OMNI_STATE_DIR"] = stateDir;
+                psi.Environment["OMNI_BUDGET_OWNER"] = Environment.ProcessId.ToString();
                 psi.Environment["OMNI_HEADLESS"] = "1";
                 _managedProcess = Process.Start(psi);
                 BindProcessToKillOnCloseJob(_managedProcess);
@@ -373,6 +374,7 @@ public sealed class BackendProcessManager : IDisposable
                 };
                 psi.Environment["OMNI_PORT"] = port.ToString();
                 psi.Environment["OMNI_STATE_DIR"] = stateDir;
+                psi.Environment["OMNI_BUDGET_OWNER"] = Environment.ProcessId.ToString();
                 psi.Environment["OMNI_HEADLESS"] = "1";
                 _managedProcess = Process.Start(psi);
                 BindProcessToKillOnCloseJob(_managedProcess);

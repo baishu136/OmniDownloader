@@ -1,5 +1,6 @@
 """Session-aware extraction and explicit per-media quality selection."""
 import asyncio
+from core.resource_budget import below_normal
 import copy
 import os
 import hashlib
@@ -234,7 +235,7 @@ class YtDlpEngine:
 
     @classmethod
     async def extract(cls, raw_url, site_name=''):
-        return await asyncio.to_thread(cls._extract_sync, raw_url, site_name)
+        return await asyncio.to_thread(below_normal, cls._extract_sync, raw_url, site_name)
 
     @classmethod
     def _extract_sync(cls, raw_url, site_name=''):
