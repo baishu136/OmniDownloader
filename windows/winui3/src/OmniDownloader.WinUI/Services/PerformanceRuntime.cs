@@ -25,7 +25,7 @@ internal sealed class PerformanceRuntime : IDisposable
     {
         this.queue = queue;
         directory = Path.GetDirectoryName(state.StateFilePath)!;
-        Profile = new(HardwareSample.Read(), action => queue.TryEnqueue(() => action()));
+        Profile = new(HardwareSample.Read(), action => queue.TryEnqueue(() => action()), state.Current.PerformanceMode);
         Images = new(Profile.Budget.ImageCacheMaxBytes);
         Decodes = new(Profile.Budget.DecodeConcurrency);
         idle = queue.CreateTimer();

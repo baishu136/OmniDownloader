@@ -28,6 +28,7 @@ internal static class SettingsSearchCatalog
     [
         // 1. 常规
         new("RowLanguage", "general", "常规", "界面语言", "支持简体中文、繁體中文、English 与 日本語", "language lang 中文 english japanese 简体 繁体 语言"),
+        new("RowPerformanceMode", "general", "常规", "性能模式", "", "performance eco balanced auto 节能 均衡 内存 缓存 省电 效能 省電 パフォーマンス"),
         new("RowAutoStart", "general", "常规", "开机自动启动", "随 Windows 登录自动后台启动客户端", "startup boot autostart 开机 自启"),
         new("RowCloseBehavior", "general", "常规", "关闭主窗口行为", "控制点击右上角关闭按钮时退出或隐藏到托盘", "close tray exit minimize 托盘 退出 关闭"),
         new("RowHomeRecent", "general", "常规", "在首页显示最近下载任务", "在首页下方展示近期任务卡片以便快速预览与操作", "home recent tasks 首页 最近任务"),

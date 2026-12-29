@@ -1,7 +1,23 @@
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using OmniDownloader.WinUI.Core.Models;
 
 namespace OmniDownloader.WinUI.Core.Services;
+
+internal sealed class PerformanceModeConverter : JsonConverter<PerformanceMode>
+{
+    public override PerformanceMode Read(ref Utf8JsonReader reader, Type type, JsonSerializerOptions options)
+    {
+        if (reader.TokenType == JsonTokenType.String &&
+            Enum.TryParse<PerformanceMode>(reader.GetString(), true, out var mode) && Enum.IsDefined(mode))
+            return mode;
+        reader.Skip();
+        return PerformanceMode.Auto;
+    }
+
+    public override void Write(Utf8JsonWriter writer, PerformanceMode value, JsonSerializerOptions options) =>
+        writer.WriteStringValue(value.ToString());
+}
 
 /// <summary>
 /// 小窗模式自定义下载默认参数持久化对象
@@ -26,6 +42,8 @@ public sealed class LocalClientState
     public double PlaybackVolume { get; set; } = 100;
     public bool PlaybackMuted { get; set; }
     public string Language { get; set; } = LocalizationService.ResolveSystemDefaultLanguage();
+    [JsonConverter(typeof(PerformanceModeConverter))]
+    public PerformanceMode PerformanceMode { get; set; } = PerformanceMode.Auto;
     public string Theme { get; set; } = "dark"; // auto | light | dark
     public string BackdropStyle { get; set; } = "acrylic"; // auto | solid | acrylic | aero | halftone
     public string MotionLevel { get; set; } = "full"; // full | light | off

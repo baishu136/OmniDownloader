@@ -263,6 +263,19 @@ public sealed partial class SettingsViewModel : ObservableObject
         }
     }
 
+    public PerformanceMode PerformanceMode
+    {
+        get => _services.LocalState.Current.PerformanceMode;
+        set
+        {
+            if (PerformanceMode == value) return;
+            _services.LocalState.Current.PerformanceMode = value;
+            _services.LocalState.SaveDeferred();
+            _services.Performance.Profile.SetMode(value);
+            OnPropertyChanged();
+        }
+    }
+
     public string SelectedLanguage
     {
         get => _selectedLanguage;

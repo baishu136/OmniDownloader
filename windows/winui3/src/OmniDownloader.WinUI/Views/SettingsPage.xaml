@@ -211,6 +211,18 @@
                                         </ComboBox>
                                     </settings:SettingsRow>
 
+                                    <settings:SettingsRow x:Name="RowPerformanceMode"
+                                                          Glyph="&#xE9D9;"
+                                                          loc:Localized.Title="性能模式">
+                                        <ComboBox x:Name="PerformanceCombo" MinWidth="168"
+                                                  SelectionChanged="PerformanceCombo_SelectionChanged">
+                                            <ComboBoxItem x:Name="AutoPerformanceItem" Tag="Auto" />
+                                            <ComboBoxItem Tag="Eco" loc:Localized.Content="节能" />
+                                            <ComboBoxItem Tag="Balanced" loc:Localized.Content="均衡" />
+                                            <ComboBoxItem Tag="Performance" loc:Localized.Content="性能" />
+                                        </ComboBox>
+                                    </settings:SettingsRow>
+
                                     <settings:SettingsRow x:Name="RowAutoStart"
                                                           Glyph="&#xE7E8;"
                                                           loc:Localized.Title="开机自动启动">

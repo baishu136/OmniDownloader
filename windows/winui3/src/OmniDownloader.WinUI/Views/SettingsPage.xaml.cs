@@ -111,6 +111,7 @@ public sealed partial class SettingsPage : Page
         _eventsAttached = true;
 
         AppServices.Current.Loc.LanguageChanged += Loc_LanguageChanged;
+        AppServices.Current.Performance.Profile.AutoTierChanged += RefreshAutoTier;
         Vm.PropertyChanged += Vm_PropertyChanged;
         Vm.MiniVm.PropertyChanged += MiniVm_PropertyChanged;
         Vm.AddRelaySiteDialogRequested += Vm_AddRelaySiteDialogRequested;
@@ -128,6 +129,7 @@ public sealed partial class SettingsPage : Page
         _eventsAttached = false;
 
         AppServices.Current.Loc.LanguageChanged -= Loc_LanguageChanged;
+        AppServices.Current.Performance.Profile.AutoTierChanged -= RefreshAutoTier;
         Vm.PropertyChanged -= Vm_PropertyChanged;
         Vm.MiniVm.PropertyChanged -= MiniVm_PropertyChanged;
         Vm.AddRelaySiteDialogRequested -= Vm_AddRelaySiteDialogRequested;
@@ -831,6 +833,8 @@ public sealed partial class SettingsPage : Page
         try
         {
             SelectComboByTag(LanguageCombo, Vm.SelectedLanguage);
+            RefreshAutoTier();
+            SelectComboByTag(PerformanceCombo, Vm.PerformanceMode.ToString());
             SelectComboByTag(CloseBehaviorCombo, Vm.CloseBehaviorMode);
             if (AutoStartToggle is not null && AutoStartToggle.IsOn != Vm.AutoStartWithWindows)
                 AutoStartToggle.IsOn = Vm.AutoStartWithWindows;
@@ -845,6 +849,7 @@ public sealed partial class SettingsPage : Page
             if (refreshLocalizedSelection)
             {
                 Localized.RefreshComboSelection(LanguageCombo);
+                Localized.RefreshComboSelection(PerformanceCombo);
                 Localized.RefreshComboSelection(CloseBehaviorCombo);
                 if (_loadedPanels.Contains("appearance") && FindName(nameof(ThemeModeCombo)) is ComboBox themeCb)
                     Localized.RefreshComboSelection(themeCb);
@@ -917,6 +922,29 @@ public sealed partial class SettingsPage : Page
                 return;
             }
         }
+    }
+
+    private void RefreshAutoTier()
+    {
+        var services = AppServices.Current;
+        var tier = services.Performance.Profile.AutoTier switch
+        {
+            PerformanceTier.Eco => services.Loc.T("节能"),
+            PerformanceTier.Balanced => services.Loc.T("均衡"),
+            _ => services.Loc.T("性能")
+        };
+        var label = services.Loc.T("自动（当前：%s）", tier);
+        if (Equals(AutoPerformanceItem.Content, label)) return;
+        AutoPerformanceItem.Content = label;
+        if (AutoPerformanceItem.IsSelected) Localized.RefreshComboSelection(PerformanceCombo);
+    }
+
+    private void PerformanceCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_syncingControls || Localized.IsRefreshingSelection) return;
+        if (PerformanceCombo.SelectedItem is ComboBoxItem { Tag: string tag } &&
+            Enum.TryParse<PerformanceMode>(tag, out var mode))
+            Vm.PerformanceMode = mode;
     }
 
     private void LanguageCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)

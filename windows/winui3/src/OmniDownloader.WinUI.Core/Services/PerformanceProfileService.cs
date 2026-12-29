@@ -58,6 +58,8 @@ public sealed class PerformanceProfileService : IDisposable
     private long freed;
     public HardwareSample Hardware { get; private set; }
     public PerformanceTier HardwareTier { get; }
+    public PerformanceTier AutoTier => Hardware.OnBattery && HardwareTier > PerformanceTier.Eco ? HardwareTier - 1 : HardwareTier;
+    public event Action? AutoTierChanged;
     public PerformanceMode Mode { get; private set; }
     public WindowActivity Activity { get; private set; } = WindowActivity.Foreground;
     public ResourceBudget Budget { get; private set; }
@@ -92,7 +94,7 @@ public sealed class PerformanceProfileService : IDisposable
             PerformanceMode.Performance => PerformanceTier.Performance,
             PerformanceMode.Balanced => PerformanceTier.Balanced,
             PerformanceMode.Eco => PerformanceTier.Eco,
-            _ => Hardware.OnBattery && HardwareTier > PerformanceTier.Eco ? HardwareTier - 1 : HardwareTier
+            _ => AutoTier
         };
         int cores = Hardware.Cores;
         var (mb, ahead, decode, parse, mux, mpv, idle, trim) = tier switch
@@ -113,16 +115,17 @@ public sealed class PerformanceProfileService : IDisposable
     {
         if (disposed || Mode == mode) return;
         Mode = mode;
-        Update();
+        Update(force: true);
     }
 
     public void Sample(int memoryLoad, bool onBattery)
     {
         if (disposed) return;
+        var previous = AutoTier;
         Hardware = Hardware with { MemoryLoad = memoryLoad, OnBattery = onBattery };
-        var next = pressure ? memoryLoad > 75 : memoryLoad >= 85;
-        pressure = next;
+        pressure = pressure ? memoryLoad > 75 : memoryLoad >= 85;
         Update();
+        if (previous != AutoTier) AutoTierChanged?.Invoke();
     }
 
     public void SetActivity(WindowActivity state)
@@ -147,7 +150,7 @@ public sealed class PerformanceProfileService : IDisposable
         if (freed >= 8 * ResourceBudget.MiB) Schedule(TimeSpan.FromMinutes(5));
     }
 
-    private void Update()
+    private void Update(bool force = false)
     {
         timer?.Dispose();
         timer = null;
@@ -162,7 +165,7 @@ public sealed class PerformanceProfileService : IDisposable
             }
             else Schedule(next.TrayTrimDelay);
         }
-        if (Budget != next)
+        if (force || Budget != next)
         {
             Budget = next;
             BudgetChanged?.Invoke(next);

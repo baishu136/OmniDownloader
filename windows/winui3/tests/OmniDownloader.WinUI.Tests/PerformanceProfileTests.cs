@@ -1,3 +1,4 @@
+using System.Text.Json;
 using OmniDownloader.WinUI.Core.Services;
 using Xunit;
 
@@ -5,6 +6,36 @@ namespace OmniDownloader.WinUI.Tests;
 
 public sealed class PerformanceProfileTests
 {
+    [Fact]
+    public void OldAndUnknownSettingsKeepPreferencesAndDefaultToAuto()
+    {
+        foreach (var json in new[] { "{}", """{"PerformanceMode":"Future"}""", """{"PerformanceMode":{"value":3}}""" })
+            Assert.Equal(PerformanceMode.Auto, JsonSerializer.Deserialize<LocalClientState>(json)!.PerformanceMode);
+
+        foreach (var mode in Enum.GetValues<PerformanceMode>())
+        {
+            var json = JsonSerializer.Serialize(new LocalClientState { PerformanceMode = mode, Language = "ja" });
+            var result = JsonSerializer.Deserialize<LocalClientState>(json)!;
+            Assert.Equal(mode, result.PerformanceMode);
+            Assert.Equal("ja", result.Language);
+        }
+    }
+
+    [Theory]
+    [InlineData("zh-CN", "性能模式", "自动（当前：均衡）", "节能", "性能")]
+    [InlineData("zh-TW", "效能模式", "自動（目前：平衡）", "節能", "效能")]
+    [InlineData("en", "Performance mode", "Auto (current: Balanced)", "Eco", "Performance")]
+    [InlineData("ja", "パフォーマンスモード", "自動（現在：バランス）", "省電力", "高性能")]
+    public void LocalizedModeLabels(string language, string title, string auto, string eco, string performance)
+    {
+        var loc = new LocalizationService();
+        loc.SetLanguage(language);
+        Assert.Equal(title, loc.T("性能模式"));
+        Assert.Equal(auto, loc.T("自动（当前：%s）", loc.T("均衡")));
+        Assert.Equal(eco, loc.T("节能"));
+        Assert.Equal(performance, loc.T("性能"));
+    }
+
     private sealed class Clock : TimeProvider
     {
         public long Seconds;
