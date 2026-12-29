@@ -36,6 +36,28 @@ public sealed class PerformanceProfileTests
         Assert.Equal(performance, loc.T("性能"));
     }
 
+    [Fact]
+    public async Task LoweringDecodeLimitDrainsActiveLeasesAndSkipsCancelledPrewarm()
+    {
+        var limiter = new DecodeLimiter(2);
+        using var first = await limiter.EnterAsync(default);
+        using var second = await limiter.EnterAsync(default);
+        limiter.Resize(1);
+        using var stop = new CancellationTokenSource();
+        var idle = limiter.EnterAsync(stop.Token).AsTask();
+        var visible = limiter.EnterAsync(default).AsTask();
+        var next = limiter.EnterAsync(default).AsTask();
+        stop.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => idle);
+        first.Dispose();
+        Assert.False(visible.IsCompleted);
+        second.Dispose();
+        using var current = await visible.WaitAsync(TimeSpan.FromSeconds(1));
+        Assert.False(next.IsCompleted);
+        current.Dispose();
+        using var last = await next.WaitAsync(TimeSpan.FromSeconds(1));
+    }
+
     private sealed class Clock : TimeProvider
     {
         public long Seconds;

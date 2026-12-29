@@ -51,41 +51,40 @@ public sealed class DecodeLimiter(int limit)
 {
     private readonly object gate = new();
     private int active;
-    private TaskCompletionSource changed = NewSignal();
-    private static TaskCompletionSource NewSignal() => new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private readonly Queue<TaskCompletionSource> waiting = new();
 
     public void Resize(int value)
     {
         lock (gate)
         {
             limit = Math.Max(1, value);
-            Wake();
+            GrantAvailable();
         }
     }
 
     public async ValueTask<IDisposable> EnterAsync(CancellationToken token)
     {
-        while (true)
+        TaskCompletionSource waiter;
+        lock (gate)
         {
-            Task signal;
-            lock (gate)
+            token.ThrowIfCancellationRequested();
+            if (active < limit)
             {
-                token.ThrowIfCancellationRequested();
-                if (active < limit)
-                {
-                    active++;
-                    return new Lease(this);
-                }
-                signal = changed.Task;
+                active++;
+                return new Lease(this);
             }
-            await signal.WaitAsync(token).ConfigureAwait(false);
+            waiter = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            waiting.Enqueue(waiter);
         }
+        using var registration = token.Register(() => waiter.TrySetCanceled(token));
+        await waiter.Task.ConfigureAwait(false);
+        return new Lease(this);
     }
 
-    private void Wake()
+    private void GrantAvailable()
     {
-        changed.TrySetResult();
-        changed = NewSignal();
+        while (active < limit && waiting.TryDequeue(out var waiter))
+            if (waiter.TrySetResult()) active++;
     }
 
     private sealed class Lease(DecodeLimiter owner) : IDisposable
@@ -98,7 +97,7 @@ public sealed class DecodeLimiter(int limit)
                 if (released) return;
                 released = true;
                 owner.active--;
-                owner.Wake();
+                owner.GrantAvailable();
             }
         }
     }

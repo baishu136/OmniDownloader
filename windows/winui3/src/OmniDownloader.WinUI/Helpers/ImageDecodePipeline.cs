@@ -3,6 +3,7 @@ using ImageMagick;
 using OmniDownloader.WinUI.Services;
 using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml.Media.Imaging;
+using Windows.Graphics.Imaging;
 using Windows.Storage.Streams;
 
 namespace OmniDownloader.WinUI.Helpers;
@@ -36,6 +37,26 @@ public sealed class ImageDecodePipeline : IDisposable
     }
     public ImageDecodePipeline(DispatcherQueue dispatcher) => _dispatcher = dispatcher;
 
+    // BitmapImage can report the original dimensions until it is rendered. Prewarmed
+    // thumbnails need a fixed-size surface even when they never enter the visual tree.
+    internal static async Task<WriteableBitmap> DecodeThumbnailAsync(BitmapDecoder decoder, int width, int height, CancellationToken ct)
+    {
+        var rotated = decoder.PixelWidth != decoder.OrientedPixelWidth;
+        var transform = new BitmapTransform
+        {
+            ScaledWidth = (uint)(rotated ? height : width),
+            ScaledHeight = (uint)(rotated ? width : height),
+            InterpolationMode = BitmapInterpolationMode.Linear
+        };
+        using var pixels = await decoder.GetSoftwareBitmapAsync(BitmapPixelFormat.Bgra8, BitmapAlphaMode.Premultiplied,
+            transform, ExifOrientationMode.RespectExifOrientation, ColorManagementMode.ColorManageToSRgb).AsTask(ct);
+        ct.ThrowIfCancellationRequested();
+        var bitmap = new WriteableBitmap(pixels.PixelWidth, pixels.PixelHeight);
+        pixels.CopyToBuffer(bitmap.PixelBuffer);
+        bitmap.Invalidate();
+        return bitmap;
+    }
+
     public async Task<BitmapSource?> DecodeAsync(byte[] bytes, string? fileName = null, int decodeWidth = 0,
         bool animate = true, CancellationToken cancellationToken = default)
     {
@@ -58,10 +79,16 @@ public sealed class ImageDecodePipeline : IDisposable
                 var codec = info.DecoderInformation;
                 Format = codec.FileExtensions.FirstOrDefault()?.TrimStart('.').ToUpperInvariant() ?? "—";
                 HasAlpha = info.BitmapAlphaMode != Windows.Graphics.Imaging.BitmapAlphaMode.Ignore;
+                if (decodeWidth > 0)
+                {
+                    var w = info.OrientedPixelWidth;
+                    var h = info.OrientedPixelHeight;
+                    var ratio = Math.Min(1d, Math.Min((double)decodeWidth / w, 2d * decodeWidth / h));
+                    Source = await DecodeThumbnailAsync(info, Math.Max(1, (int)(w * ratio)), Math.Max(1, (int)(h * ratio)), ct);
+                    return Source;
+                }
                 var scale = Math.Min(1.0, Math.Min(8192.0 / Math.Max(info.PixelWidth, info.PixelHeight),
                     Math.Sqrt(16_000_000.0 / ((double)info.PixelWidth * info.PixelHeight))));
-                if (decodeWidth > 0)
-                    scale = Math.Min(scale, Math.Min((double)decodeWidth / info.PixelWidth, 2d * decodeWidth / info.PixelHeight));
                 var wic = new BitmapImage { DecodePixelWidth = Math.Max(1, (int)(info.PixelWidth * scale)) };
                 stream.Seek(0);
                 await wic.SetSourceAsync(stream).AsTask(ct);

@@ -828,7 +828,6 @@ public sealed partial class NativeImageGalleryView : UserControl, IDisposable, I
             token.ThrowIfCancellationRequested();
             if (bytes is null) throw new InvalidOperationException(_services.Loc.T("图片加载失败"));
 
-            // 复用已读字节同步补全当前页的 480p 预览缩略图，避免重复磁盘/ZIP I/O
             if (_thumbItems[currentIndex].Thumbnail is null)
             {
                 _ = SeedCurrentThumbnailFromBytesAsync(currentIndex, bytes, name);
@@ -1130,7 +1129,7 @@ public sealed partial class NativeImageGalleryView : UserControl, IDisposable, I
                     }
                     if (data is not { Length: > 0 and <= 16 * 1024 * 1024 } || _disposed || ct.IsCancellationRequested) continue;
                     using var dec = new ImageDecodePipeline(DispatcherQueue);
-                    var src = await dec.DecodeAsync(data, name, cancellationToken: ct);
+                    var src = await dec.DecodeAsync(data, name, animate: false, cancellationToken: ct);
                     if (src is not null && dec.Width > 0 && dec.Height > 0 && !_disposed && !ct.IsCancellationRequested)
                     {
                         StoreDecodedPageCache(idx, new CachedDecodedPage(src, dec.Width, dec.Height, dec.HasAlpha, dec.Format, data));
@@ -1420,19 +1419,8 @@ public sealed partial class NativeImageGalleryView : UserControl, IDisposable, I
                 stream.Seek(0);
                 var decoder = await BitmapDecoder.CreateAsync(stream).AsTask(ct);
                 var (dw, dh) = ComputeThumbnailDecodeDimensions(decoder.OrientedPixelWidth, decoder.OrientedPixelHeight, ThumbnailTargetShortEdge);
-                stream.Seek(0);
-                var wic = new BitmapImage();
-                if (dw > 0 && dh > 0)
-                {
-                    wic.DecodePixelWidth = dw;
-                    wic.DecodePixelHeight = dh;
-                }
-                else
-                {
-                    wic.DecodePixelWidth = (int)decoder.OrientedPixelWidth;
-                }
-                await wic.SetSourceAsync(stream).AsTask(ct);
-                if (wic.PixelWidth > 0) return wic;
+                return await ImageDecodePipeline.DecodeThumbnailAsync(decoder,
+                    dw > 0 ? dw : (int)decoder.OrientedPixelWidth, dh > 0 ? dh : (int)decoder.OrientedPixelHeight, ct);
             }
             catch (OperationCanceledException) { throw; }
             catch { }
