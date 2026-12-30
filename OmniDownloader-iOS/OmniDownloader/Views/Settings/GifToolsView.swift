@@ -38,13 +38,18 @@ struct GifToolsView: View {
                             .font(.body.weight(.semibold))
                             .foregroundColor(OmniPalette.onSurface)
                         Spacer()
-                        Image(systemName: "chevron.right")
-                            .font(.caption.weight(.semibold))
-                            .foregroundColor(OmniPalette.secondary)
+                        if manager.importingGifVideos {
+                            ProgressView()
+                        } else {
+                            Image(systemName: "chevron.right")
+                                .font(.caption.weight(.semibold))
+                                .foregroundColor(OmniPalette.secondary)
+                        }
                     }
                     .padding(.vertical, 4)
                 }
                 .buttonStyle(.plain)
+                .disabled(manager.importingGifVideos)
 
                 if !notice.isEmpty {
                     Text(notice)
@@ -143,12 +148,14 @@ struct GifToolsView: View {
             do {
                 let urls = try result.get()
                 guard !urls.isEmpty else { return }
-                let outcome = manager.addLocalGifVideos(urls)
-                OmniHaptics.success()
-                if outcome.skipped > 0 {
-                    notice = OmniLocalization.fmt("已加入 %d 个任务，跳过 %d 个", outcome.added, outcome.skipped)
-                } else {
-                    notice = OmniLocalization.fmt("已加入 %d 个 GIF 转换任务", outcome.added)
+                Task {
+                    let outcome = await manager.addLocalGifVideos(urls)
+                    if outcome.added > 0 { OmniHaptics.success() } else { OmniHaptics.warning() }
+                    if outcome.skipped > 0 {
+                        notice = OmniLocalization.fmt("已加入 %d 个任务，跳过 %d 个", outcome.added, outcome.skipped)
+                    } else {
+                        notice = OmniLocalization.fmt("已加入 %d 个 GIF 转换任务", outcome.added)
+                    }
                 }
             } catch {
                 OmniHaptics.warning()

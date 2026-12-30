@@ -319,8 +319,8 @@ struct PluginsSettingsView: View {
                             }
                         }
                     }
-                    if let specId = editingSpecId {
-                        ToolbarItem(placement: .bottomBar) {
+                    ToolbarItem(placement: .bottomBar) {
+                        if let specId = editingSpecId {
                             Button(L("恢复默认规范"), role: .destructive) {
                                 core.specs.resetOverride(specId)
                                 editorText = core.specs.getSpecText(specId)

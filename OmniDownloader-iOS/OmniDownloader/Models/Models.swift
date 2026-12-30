@@ -50,7 +50,7 @@ public enum TaskStatus: String, Codable {
 public struct FormatOption: Identifiable, Codable, Equatable {
     public var id: String { formatId }
     public let formatId: String
-    public let resolutionLabel: String
+    public var resolutionLabel: String
     public let ext: String
     public let width: Int
     public let height: Int

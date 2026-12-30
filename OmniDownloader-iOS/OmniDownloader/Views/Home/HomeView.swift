@@ -283,14 +283,22 @@ struct HomeView: View {
             pruneExpiredOrChangedRetention(for: newValue)
         }
         .fileImporter(isPresented: $importingTxt, allowedContentTypes: [.plainText]) { result in
-            switch result {
-            case .success(let url):
-                batch.importText(from: url) {
-                    OmniHaptics.success()
-                    input = batch.draft
+            do {
+                let url = try result.get()
+                let access = url.startAccessingSecurityScopedResource()
+                defer { if access { url.stopAccessingSecurityScopedResource() } }
+                let size = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
+                guard size <= 1_048_576 else { throw OmniPlatform.error("BATCH_LIMIT", "TXT 最大 1 MiB") }
+                let data = try Data(contentsOf: url)
+                guard data.count <= 1_048_576,
+                      let text = String(data: data, encoding: .utf8) ?? String(data: data, encoding: .utf16) else {
+                    throw OmniPlatform.error("INVALID_INPUT", "请使用 UTF-8 或 UTF-16 文本")
                 }
-            case .failure(let err):
-                error = err.localizedDescription
+                batch.draft = text
+                input = text
+                OmniHaptics.success()
+            } catch {
+                self.error = error.localizedDescription
             }
         }
         .sheet(item: $imagePost) { post in
@@ -594,17 +602,16 @@ struct HomeView: View {
         guard pb.changeCount != lastCheckedPasteboardChange else { return }
         lastCheckedPasteboardChange = pb.changeCount
         guard pb.hasURLs || pb.hasStrings else { return }
-        pb.detectPatterns(for: [.probableWebURL]) { result in
-            guard case .success(let patterns) = result, patterns.contains(.probableWebURL) else { return }
-            Task { @MainActor in
-                guard let text = UIPasteboard.general.string else { return }
-                let links = BatchInput.links(text)
-                guard let first = links.first, NativeMediaParser.safeURL(first) else { return }
-                let preview = links.count > 1 ? "\(first) (+\(links.count - 1))" : first
-                if input.trimmingCharacters(in: .whitespacesAndNewlines) != text.trimmingCharacters(in: .whitespacesAndNewlines) {
-                    withAnimation(OmniMotion.resolve(OmniMotion.largeTransition, reduceMotion: reduceMotion)) {
-                        clipboardCandidate = links.count > 1 ? text.trimmingCharacters(in: .whitespacesAndNewlines) : preview
-                    }
+        Task {
+            guard let patterns = try? await UIPasteboard.general.detectPatterns(for: [.probableWebURL]),
+                  patterns.contains(.probableWebURL),
+                  let text = UIPasteboard.general.string else { return }
+            let links = BatchInput.links(text)
+            guard let first = links.first, NativeMediaParser.safeURL(first) else { return }
+            let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            if input.trimmingCharacters(in: .whitespacesAndNewlines) != trimmed {
+                withAnimation(OmniMotion.resolve(OmniMotion.largeTransition, reduceMotion: reduceMotion)) {
+                    clipboardCandidate = links.count > 1 ? trimmed : first
                 }
             }
         }
@@ -1223,12 +1230,11 @@ struct HomeView: View {
             if browser.visible { browser.visible = false }
             let imgCtx = RuleMatchContext(
                 url: post.url,
-                originalUrl: input,
                 platform: post.platform,
-                mediaType: "images",
                 title: post.title,
                 author: post.author,
-                durationSec: 0
+                durationSec: 0,
+                mediaType: "images"
             )
             if let imgRule = DownloadRuleEngine.match(
                 rules: rulesStore.rules,
