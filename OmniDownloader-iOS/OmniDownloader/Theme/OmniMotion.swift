@@ -1,21 +1,36 @@
 import SwiftUI
 import UIKit
 
-/// OmniDownloader iOS 1.0 统一动效规范与渐进增强工具。
-/// - 主语言：Apple Fluid Interfaces 零过冲物理弹簧，可随时打断。
-/// - 全局响应系统“减少动态效果”（accessibilityReduceMotion）。
+/// OmniDownloader iOS 统一动效规范（FlClash 极简物理曲线 × 零过冲大转场 × 无障碍降级）。
+/// 所有动效仅驱动 GPU 合成属性（opacity / offset / scaleEffect / clipShape / matchedGeometryEffect）。
 enum OmniMotion {
-    static let quick = Animation.interactiveSpring(response: 0.26, dampingFraction: 0.88, blendDuration: 0.12)
-    static let smooth = Animation.spring(response: 0.36, dampingFraction: 0.86, blendDuration: 0.15)
-    static let sheet = Animation.spring(response: 0.40, dampingFraction: 0.88, blendDuration: 0.15)
-    static let subtleFade = Animation.easeOut(duration: 0.16)
+    /// 大转场（Tab 切换、解析结果展开、合集分集抽屉、底部 Sheet、Undo Toast）：零过冲稳健减速。
+    static let largeTransition = Animation.timingCurve(0.05, 0.7, 0.1, 1.0, duration: 0.30)
 
-    static func resolve(_ animation: Animation, reduceMotion: Bool) -> Animation? {
-        reduceMotion ? subtleFade : animation
+    /// 临界阻尼弹簧（用于需要自然物理收敛且禁止过冲的容器展开/收起）。
+    static let criticalSpring = Animation.spring(response: 0.34, dampingFraction: 1.0, blendDuration: 0.12)
+
+    /// 局部微交互（底栏选中胶囊、分段滑块、开关、多选栏浮出）：极克制微弹性，可随时打断。
+    static let microSpring = Animation.spring(response: 0.34, dampingFraction: 0.86, blendDuration: 0.12)
+
+    /// 按钮/卡片按压反馈：0.14s 非阻塞瞬时响应。
+    static let press = Animation.timingCurve(0.2, 0.0, 0.0, 1.0, duration: 0.14)
+
+    /// 系统「减弱动态效果」开启时的降级过渡（0.12s 纯透明度，禁用位移与缩放弹性）。
+    static let reducedMotionFade = Animation.easeOut(duration: 0.12)
+
+    // 兼容既有调用别称
+    static let quick = press
+    static let smooth = largeTransition
+    static let sheet = largeTransition
+    static let subtleFade = reducedMotionFade
+
+    static func resolve(_ animation: Animation, reduceMotion: Bool) -> Animation {
+        reduceMotion ? reducedMotionFade : animation
     }
 
     static func numeric(reduceMotion: Bool) -> Animation? {
-        reduceMotion ? nil : smooth
+        reduceMotion ? nil : microSpring
     }
 }
 
@@ -42,6 +57,40 @@ enum OmniHaptics {
     }
 }
 
+/// 全局悬浮底栏显隐协调器：二级页面推入时自增隐藏深度，返回时自动恢复，兼容 iOS 15–18。
+@MainActor
+final class FloatingTabBarState: ObservableObject {
+    @Published private(set) var hiddenDepth: Int = 0
+    var isHidden: Bool { hiddenDepth > 0 }
+
+    func pushHidden() {
+        hiddenDepth += 1
+    }
+
+    func popHidden() {
+        hiddenDepth = max(0, hiddenDepth - 1)
+    }
+}
+
+private struct HideFloatingTabBarModifier: ViewModifier {
+    @EnvironmentObject private var tabBarState: FloatingTabBarState
+    @State private var didHide = false
+
+    func body(content: Content) -> some View {
+        content
+            .onAppear {
+                guard !didHide else { return }
+                didHide = true
+                tabBarState.pushHidden()
+            }
+            .onDisappear {
+                guard didHide else { return }
+                didHide = false
+                tabBarState.popHidden()
+            }
+    }
+}
+
 /// 兼容 iOS 15 的轻量导航容器：iOS 16+ 使用 NavigationStack，iOS 15 使用 NavigationView(.stack)。
 struct OmniNavigationContainer<Content: View>: View {
     @ViewBuilder let content: () -> Content
@@ -60,21 +109,37 @@ struct OmniNavigationContainer<Content: View>: View {
     }
 }
 
-/// 精致原生按压微缩反馈（零过冲弹簧 + 柔和透明度变化）。
+/// 统一按压微缩反馈（0.95 缩放 + 0.14s 响应，非阻塞、可打断，遵循 Reduce Motion）。
 struct OmniFluidPressStyle: ButtonStyle {
-    var scale: CGFloat = 0.97
+    var scale: CGFloat = 0.95
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.isEnabled) private var isEnabled
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .scaleEffect(configuration.isPressed && isEnabled && !reduceMotion ? scale : 1.0)
-            .opacity(configuration.isPressed && isEnabled ? 0.86 : 1.0)
-            .animation(reduceMotion ? nil : OmniMotion.quick, value: configuration.isPressed)
+            .opacity(configuration.isPressed && isEnabled ? 0.84 : 1.0)
+            .animation(OmniMotion.resolve(OmniMotion.press, reduceMotion: reduceMotion), value: configuration.isPressed)
+    }
+}
+
+/// iPad / 横屏宽屏居中限宽容器，防止卡片在宽屏上无限拉伸。
+struct OmniResponsiveContainer: ViewModifier {
+    var maxWidth: CGFloat = 720
+
+    func body(content: Content) -> some View {
+        content
+            .frame(maxWidth: maxWidth)
+            .frame(maxWidth: .infinity)
     }
 }
 
 extension View {
+    /// 宽屏居中限宽适配（iPhone 满宽，iPad 分屏/横屏居中收敛）。
+    func omniResponsiveWidth(_ maxWidth: CGFloat = 720) -> some View {
+        modifier(OmniResponsiveContainer(maxWidth: maxWidth))
+    }
+
     /// iOS 17+ 数值滚轮平滑过渡（百分比、速度、任务计数）。
     @ViewBuilder func omniNumericTransition() -> some View {
         if #available(iOS 17.0, *) {
@@ -113,7 +178,7 @@ extension View {
         }
     }
 
-    /// iOS 17+ 符号微弹反馈（切换 Tab、复制成功等）。
+    /// iOS 17+ 符号微弹反馈（切换状态、复制成功等）。
     @ViewBuilder func omniSymbolBounce<V: Equatable>(value: V) -> some View {
         if #available(iOS 17.0, *) {
             self.symbolEffect(.bounce, value: value)
@@ -122,12 +187,24 @@ extension View {
         }
     }
 
-    /// iOS 16+ 列表进入二级页时自动隐藏底栏。
+    /// 跨版本隐藏根页面系统导航栏，避免在自定义大标题上方残留空白顶栏。
+    @ViewBuilder func omniHideNavigationBar() -> some View {
+        if #available(iOS 16.0, *) {
+            self.toolbar(.hidden, for: .navigationBar)
+        } else {
+            self.navigationBarHidden(true)
+        }
+    }
+
+    /// 二级页面推入时自动隐藏自定义悬浮底栏（并兼容系统 TabBar 隐藏）。
     @ViewBuilder func omniHideTabBarOnPush() -> some View {
         if #available(iOS 16.0, *) {
-            self.toolbar(.hidden, for: .tabBar)
+            self
+                .toolbar(.hidden, for: .tabBar)
+                .modifier(HideFloatingTabBarModifier())
         } else {
             self
+                .modifier(HideFloatingTabBarModifier())
         }
     }
 

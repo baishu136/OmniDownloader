@@ -4,22 +4,22 @@ import WebKit
 import ImageIO
 import UniformTypeIdentifiers
 
-/// 兼容旧调用的精致按压样式（委托至 OmniFluidPressStyle 语义）。
+/// 兼容旧调用的精致按压样式（委托至 0.95 缩放 + 0.14s 非阻塞按压曲线）。
 struct OmniPressStyle: ButtonStyle {
-    var cornerRadius: CGFloat = 14
+    var cornerRadius: CGFloat = OmniRadius.control
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.isEnabled) private var enabled
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .scaleEffect(configuration.isPressed && enabled && !reduceMotion ? 0.975 : 1.0)
-            .opacity(configuration.isPressed && enabled ? 0.86 : 1.0)
+            .scaleEffect(configuration.isPressed && enabled && !reduceMotion ? 0.95 : 1.0)
+            .opacity(configuration.isPressed && enabled ? 0.84 : 1.0)
             .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
-            .animation(reduceMotion ? nil : OmniMotion.quick, value: configuration.isPressed)
+            .animation(OmniMotion.resolve(OmniMotion.press, reduceMotion: reduceMotion), value: configuration.isPressed)
     }
 }
 
-/// 统一主/次操作胶囊按钮，全面采用原生 SF Symbols。
+/// 统一主/次操作胶囊按钮（极简无彩色高对比反转 + 1px 细线）。
 struct OmniAction: View {
     let title: String
     let icon: String
@@ -42,21 +42,25 @@ struct OmniAction: View {
                     .minimumScaleFactor(0.8)
             }
             .padding(.horizontal, 14)
-            .frame(maxWidth: .infinity, minHeight: 46)
+            .frame(maxWidth: .infinity, minHeight: 44)
             .foregroundColor(
                 disabled
-                    ? OmniPalette.onSurface.opacity(0.38)
+                    ? OmniPalette.onSurface.opacity(0.36)
                     : prominent ? (tonal ? OmniPalette.onPrimaryContainer : OmniPalette.onPrimary) : OmniPalette.onSurface
             )
             .background(
                 disabled
-                    ? OmniPalette.onSurface.opacity(0.10)
+                    ? OmniPalette.onSurface.opacity(0.08)
                     : prominent ? (tonal ? OmniPalette.primaryContainer : OmniPalette.primary) : OmniPalette.surfaceVariant,
                 in: Capsule()
             )
+            .overlay(
+                Capsule()
+                    .stroke(prominent && !tonal ? Color.clear : OmniPalette.hairline, lineWidth: max(0.5, OmniRadius.hairline))
+            )
             .contentShape(Capsule())
         }
-        .buttonStyle(OmniFluidPressStyle(scale: 0.97))
+        .buttonStyle(OmniFluidPressStyle(scale: 0.95))
         .disabled(disabled)
     }
 }

@@ -70,6 +70,15 @@ final class BackgroundTransfer:NSObject,URLSessionDownloadDelegate,@unchecked Se
         guard let record=record else{return}
         if let range=record.range,let response=downloadTask.response as? HTTPURLResponse,!Self.acceptsRange(response,range){downloadTask.cancel();return}
         if record.scope != PlatformSession.shared.generation(record.site){downloadTask.cancel();return}
+        if let taskId = downloadTask.taskDescription, !taskId.isEmpty {
+            Task { @MainActor in
+                TaskProgressStore.shared.recordTransfer(
+                    taskId: taskId,
+                    totalBytesWritten: totalBytesWritten,
+                    totalBytesExpected: totalBytesExpectedToWrite
+                )
+            }
+        }
         if totalBytesExpectedToWrite>0{record.progress(Float(totalBytesWritten)/Float(totalBytesExpectedToWrite))}
     }
     func urlSession(_ session:URLSession,downloadTask:URLSessionDownloadTask,didFinishDownloadingTo location:URL){

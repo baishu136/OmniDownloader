@@ -85,6 +85,17 @@ final class AppSettings: ObservableObject {
             OmniPalette.applyAccent(accentColor, amoled: amoledEnabled)
         }
     }
+    @Published var liquidGlassEnabled: Bool {
+        didSet { defaults.set(liquidGlassEnabled, forKey: Keys.liquidGlassEnabled) }
+    }
+    @Published var updateChannel: String {
+        didSet {
+            let clean = updateChannel == "nightly" ? "nightly" : "stable"
+            if clean != updateChannel { updateChannel = clean; return }
+            defaults.set(clean, forKey: Keys.updateChannel)
+        }
+    }
+    @Published private(set) var activeProxyAddress: String = ""
 
     // 封装与重复文件策略
     @Published var defaultVideoContainer: VideoContainer {
@@ -162,6 +173,10 @@ final class AppSettings: ObservableObject {
         static let appearance = "com.omni.downloader.appearance"
         static let accentColor = "omni.accentColor"
         static let amoledEnabled = "omni.amoledEnabled"
+        static let liquidGlassEnabled = "omni.liquidGlass"
+        static let updateChannel = "omni.update.channel"
+        static let proxy = "omni.proxy"
+        static let savedProxy = "omni.proxy.saved"
         static let defaultVideoContainer = "omni.defaultVideoContainer"
         static let duplicatePolicy = "omni.duplicatePolicy"
         static let followDefaultDir = "omni.followDefaultDir"
@@ -199,6 +214,10 @@ final class AppSettings: ObservableObject {
         self.accentColor = savedAccent
         let savedAmoled = defaults.bool(forKey: Keys.amoledEnabled)
         self.amoledEnabled = savedAmoled
+        self.liquidGlassEnabled = defaults.object(forKey: Keys.liquidGlassEnabled) as? Bool ?? true
+        let savedChannel = defaults.string(forKey: Keys.updateChannel) ?? "stable"
+        self.updateChannel = savedChannel == "nightly" ? "nightly" : "stable"
+        self.activeProxyAddress = (defaults.string(forKey: Keys.proxy) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         self.defaultVideoContainer = VideoContainer.normalize(defaults.string(forKey: Keys.defaultVideoContainer))
         self.duplicatePolicy = DuplicateFilePolicy.fromKey(defaults.string(forKey: Keys.duplicatePolicy))
         self.followDefaultDirectory = defaults.object(forKey: Keys.followDefaultDir) as? Bool ?? true
@@ -284,8 +303,48 @@ final class AppSettings: ObservableObject {
         return (fps, width, dur)
     }
 
+    var isProxyEnabled: Bool {
+        !activeProxyAddress.isEmpty
+    }
+
+    var savedProxyAddress: String {
+        let live = activeProxyAddress
+        if !live.isEmpty { return live }
+        return (defaults.string(forKey: Keys.savedProxy) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    func refreshProxyState() {
+        activeProxyAddress = (defaults.string(forKey: Keys.proxy) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// 切换代理开关：关闭时保留历史地址以便一键恢复，开启时自动校验恢复。
+    @discardableResult
+    func setProxyEnabled(_ enabled: Bool) -> Bool {
+        if !enabled {
+            if !activeProxyAddress.isEmpty {
+                defaults.set(activeProxyAddress, forKey: Keys.savedProxy)
+            }
+            defaults.set("", forKey: Keys.proxy)
+            activeProxyAddress = ""
+            return true
+        }
+        let candidate = savedProxyAddress
+        guard !candidate.isEmpty else { return false }
+        let old = defaults.string(forKey: Keys.proxy) ?? ""
+        defaults.set(candidate, forKey: Keys.proxy)
+        do {
+            _ = try OmniNetwork.configuration()
+            activeProxyAddress = candidate
+            return true
+        } catch {
+            defaults.set(old, forKey: Keys.proxy)
+            refreshProxyState()
+            return false
+        }
+    }
+
     /// 用于触发 SwiftUI 动态主题刷新而不重建导航树。
-    var themeRevision: String { "\(appearance)|\(accentColor)|\(amoledEnabled)" }
+    var themeRevision: String { "\(appearance)|\(accentColor)|\(amoledEnabled)|\(liquidGlassEnabled)" }
 
     /// 当前强调色对应的动态 Tint（跟随系统时返回默认蓝）。
     var accentTintColor: Color {

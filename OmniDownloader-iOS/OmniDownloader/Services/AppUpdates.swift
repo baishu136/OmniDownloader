@@ -40,8 +40,9 @@ enum ReleaseVersion {
             guard let releases = try JSONSerialization.jsonObject(with: data) as? [[String: Any]] else { throw URLError(.cannotParseResponse) }
             let current = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.0"
             let isOneZeroSeries = current.hasPrefix("1.0")
+            let includePrerelease = (UserDefaults.standard.string(forKey: AppSettings.Keys.updateChannel) ?? "stable") == "nightly"
             var found: (String, URL)?
-            for item in releases where item["draft"] as? Bool != true && item["prerelease"] as? Bool != true {
+            for item in releases where item["draft"] as? Bool != true && (includePrerelease || item["prerelease"] as? Bool != true) {
                 guard let tag = item["tag_name"] as? String else { continue }
                 let cleanTag = tag.hasPrefix("v") ? String(tag.dropFirst()) : tag
                 // 避免 1.0 系列客户端误报旧版 1.7.x 多平台标签。
