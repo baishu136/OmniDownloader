@@ -1,4 +1,5 @@
 import SwiftUI
+import UniformTypeIdentifiers
 import WebKit
 
 struct SniffedMediaItem: Identifiable, Equatable {
@@ -10,13 +11,17 @@ struct SniffedMediaItem: Identifiable, Equatable {
     let timestamp = Date()
 }
 
-/// iOS 1.0 极简原生首页：移除大尺寸品牌 Logo，保留解析保留卡片、下载规则自动化、22 平台顺序与中转嗅探。
+/// 极致简化的统一解析首页：纯净 Omni 顶栏、单/批量自动识别输入卡、单行剪贴板胶囊、条件实时速率条与内联解析结果卡。
 @MainActor
 struct HomeView: View {
+    var onOpenTasks: () -> Void = {}
+
     @EnvironmentObject private var downloadManager: DownloadManager
     @ObservedObject private var preferences = CookieStore.shared
     @ObservedObject private var updates = AppUpdates.shared
     @ObservedObject private var rulesStore = DownloadRulesStore.shared
+    @ObservedObject private var settings = AppSettings.shared
+    @StateObject private var batch = BatchDownloads.shared
     @StateObject private var browser = PlatformBrowser()
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -32,7 +37,6 @@ struct HomeView: View {
     @State private var imagePost: ImagePost?
     @State private var retainedVideo: ParsedResultRetention.Entry<VideoMetadata>?
     @State private var retainedImage: ParsedResultRetention.Entry<ImagePost>?
-    @State private var showCatalog = false
     @State private var showFormats = false
     @State private var analysis: Task<Void, Never>?
     @State private var generation = UUID()
@@ -45,19 +49,44 @@ struct HomeView: View {
     @State private var bilibiliLogin = false
     @State private var retryAfterLogin = false
 
+    // 单行剪贴板胶囊状态（按 changeCount 去重，避免重复触发系统粘贴提示）
+    @State private var clipboardCandidate: String?
+    @State private var lastCheckedPasteboardChange = -1
+
+    // 内联解析结果快捷选择状态
+    @State private var inlineDownloadType: DownloadType = .videoWithAudio
+    @State private var inlineFormatId: String = ""
+    @State private var inlineAudioFormat: AudioFormat = .mp3
+    @State private var importingTxt = false
+    @State private var toastDismissTask: Task<Void, Never>?
+
     private func L(_ text: String) -> String { OmniLocalization.text(text, language: language) }
 
     private var currentScope: String {
         PlatformSession.shared.generation(OmniPlatform.detect(input))
     }
 
+    private var detectedLinks: [String] {
+        let trimmed = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return [] }
+        return BatchInput.links(trimmed)
+    }
+
+    private var isMultiLinkMode: Bool {
+        detectedLinks.count >= 2 || input.contains("\n") && detectedLinks.count > 1
+    }
+
+    private var isBusy: Bool {
+        analyzing || batch.running
+    }
+
     private var validRetainedVideo: VideoMetadata? {
-        guard let entry = retainedVideo, entry.isValid(for: input, scope: currentScope) else { return nil }
+        guard !isMultiLinkMode, let entry = retainedVideo, entry.isValid(for: input, scope: currentScope) else { return nil }
         return entry.value
     }
 
     private var validRetainedImage: ImagePost? {
-        guard let entry = retainedImage, entry.isValid(for: input, scope: currentScope) else { return nil }
+        guard !isMultiLinkMode, let entry = retainedImage, entry.isValid(for: input, scope: currentScope) else { return nil }
         return entry.value
     }
 
@@ -73,128 +102,68 @@ struct HomeView: View {
                         .accessibilityHidden(true)
                 }
 
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 16) {
-                        // 平台徽标栏（严格 22 项顺序，默认折叠）
-                        OmniPlatformChips(collapsible: true)
+                ScrollView(showsIndicators: false) {
+                    VStack(alignment: .leading, spacing: 14) {
+                        // 1. 纯净顶栏：仅保留左侧 Omni 标题
+                        HStack {
+                            Text("Omni")
+                                .font(.system(size: 30, weight: .bold))
+                                .foregroundColor(OmniPalette.onSurface)
+                                .accessibilityAddTraits(.isHeader)
+                            Spacer()
+                        }
+                        .padding(.top, 8)
+                        .padding(.bottom, 2)
 
-                        // 更新提示条
-                        if let url = updates.releaseURL {
-                            Link(destination: url) {
-                                HStack(spacing: 10) {
-                                    Image(systemName: "arrow.down.app.fill")
-                                        .font(.title3)
-                                        .foregroundColor(OmniPalette.primary)
-                                    VStack(alignment: .leading, spacing: 2) {
-                                        Text("\(L("发现 iOS 更新")) \(updates.version)")
-                                            .font(.subheadline.weight(.semibold))
-                                            .foregroundColor(OmniPalette.onSurface)
-                                        Text(L("点击前往查看更新内容"))
-                                            .font(.caption)
-                                            .foregroundColor(OmniPalette.secondary)
-                                    }
-                                    Spacer()
-                                    Image(systemName: "chevron.right")
-                                        .font(.caption.weight(.semibold))
-                                        .foregroundColor(OmniPalette.secondary)
-                                }
-                                .padding(14)
-                                .omniCard(radius: 16)
-                            }
+                        // 2. 统一智能输入卡（自动区分单条解析与多条批量队列）
+                        smartInputCard
+
+                        // 3. 单行剪贴板胶囊（仅检测到有效链接且未填充时显示）
+                        if let clipUrl = clipboardCandidate, !clipUrl.isEmpty, clipUrl != input.trimmingCharacters(in: .whitespacesAndNewlines) {
+                            clipboardCapsule(clipUrl)
+                                .transition(reduceMotion ? .opacity : .opacity.combined(with: .offset(y: -6)))
                         }
 
-                        // 核心链接解析卡
-                        VStack(spacing: 12) {
-                            HStack(spacing: 10) {
-                                Image(systemName: "link")
-                                    .font(.body.weight(.medium))
-                                    .foregroundColor(OmniPalette.primary)
-                                TextField(L("粘贴视频或图文链接…"), text: $input)
-                                    .textInputAutocapitalization(.never)
-                                    .disableAutocorrection(true)
-                                    .keyboardType(.URL)
-                                    .submitLabel(.go)
-                                    .onSubmit { start(input) }
-                                    .accessibilityIdentifier("omni.video.url")
+                        // 4. 条件显示实时速率条（仅队列存在活跃下载时呈现，空闲时彻底隐藏）
+                        HomeActiveSpeedStrip(language: language, onOpenTasks: onOpenTasks)
 
-                                if !input.isEmpty {
-                                    Button {
-                                        OmniHaptics.lightTap()
-                                        input = ""
-                                    } label: {
-                                        Image(systemName: "xmark.circle.fill")
-                                            .font(.body)
-                                            .foregroundColor(OmniPalette.secondary.opacity(0.75))
-                                            .frame(width: 32, height: 32)
-                                    }
-                                    .accessibilityLabel(L("清空"))
-                                }
-                            }
-                            .padding(.horizontal, 14)
-                            .padding(.vertical, 10)
-                            .background(OmniPalette.surfaceVariant.opacity(0.75), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-
-                            HStack(spacing: 10) {
-                                OmniAction(title: L("粘贴剪贴板"), icon: "doc.on.clipboard", disabled: analyzing, action: paste)
-                                OmniAction(
-                                    title: L(analyzing ? "取消解析" : "立即解析"),
-                                    icon: analyzing ? "xmark" : "bolt.fill",
-                                    prominent: true,
-                                    disabled: !analyzing && input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                                ) {
-                                    if analyzing { cancel() } else { start(input) }
-                                }
-                                .accessibilityIdentifier("omni.action.analyze")
-                            }
-
-                            if analyzing {
-                                HStack(spacing: 8) {
-                                    ProgressView()
-                                        .scaleEffect(0.85)
-                                    Text(stage)
-                                        .font(.caption)
-                                        .foregroundColor(OmniPalette.secondary)
-                                    Spacer()
-                                }
-                                .accessibilityIdentifier("omni.analysis.stage")
-                                .transition(.opacity)
-                            }
-                        }
-                        .padding(16)
-                        .omniCard(radius: 20)
-
-                        // 规则自动入队或操作轻提示
+                        // 5. 操作轻提示
                         if !toast.isEmpty {
                             HStack(spacing: 8) {
                                 Image(systemName: "checkmark.circle.fill")
+                                    .font(.subheadline)
                                     .foregroundColor(OmniPalette.success)
                                 Text(toast)
-                                    .font(.subheadline)
+                                    .font(.footnote.weight(.medium))
                                     .foregroundColor(OmniPalette.onSurface)
-                                Spacer()
+                                Spacer(minLength: 4)
                                 Button {
-                                    withAnimation(OmniMotion.resolve(OmniMotion.quick, reduceMotion: reduceMotion)) {
+                                    withAnimation(OmniMotion.resolve(OmniMotion.largeTransition, reduceMotion: reduceMotion)) {
                                         toast = ""
                                     }
                                 } label: {
                                     Image(systemName: "xmark")
-                                        .font(.caption.weight(.bold))
+                                        .font(.caption2.weight(.bold))
                                         .foregroundColor(OmniPalette.secondary)
+                                        .frame(width: 24, height: 24)
                                 }
+                                .buttonStyle(.plain)
                             }
-                            .padding(12)
-                            .omniCard(radius: 14)
-                            .transition(.opacity.combined(with: .scale(scale: 0.98)))
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 11)
+                            .omniCard(radius: OmniRadius.card)
+                            .transition(.opacity)
                         }
 
-                        // 错误卡片
+                        // 6. 错误提示卡
                         if !error.isEmpty {
                             VStack(alignment: .leading, spacing: 10) {
                                 HStack(alignment: .top, spacing: 8) {
                                     Image(systemName: "exclamationmark.triangle.fill")
+                                        .font(.subheadline)
                                         .foregroundColor(OmniPalette.error)
                                     Text(error)
-                                        .font(.subheadline)
+                                        .font(.footnote)
                                         .foregroundColor(OmniPalette.error)
                                         .textSelection(.enabled)
                                 }
@@ -203,142 +172,103 @@ struct HomeView: View {
                                         validate()
                                     } label: {
                                         Label(L("打开内置浏览器验证"), systemImage: "safari")
-                                            .font(.subheadline.weight(.semibold))
+                                            .font(.caption.weight(.semibold))
+                                            .foregroundColor(OmniPalette.onPrimary)
+                                            .padding(.horizontal, 12)
+                                            .padding(.vertical, 7)
+                                            .background(OmniPalette.primary, in: Capsule())
                                     }
-                                    .buttonStyle(.borderedProminent)
+                                    .buttonStyle(OmniFluidPressStyle())
                                 }
                             }
                             .padding(14)
                             .frame(maxWidth: .infinity, alignment: .leading)
-                            .omniCard(radius: 16)
+                            .omniCard(radius: OmniRadius.card)
                             .transition(.opacity)
                         }
 
-                        // 已保留的解析结果卡（未清空/更换链接且未过期时可随时重开）
-                        if let cachedVideo = validRetainedVideo {
-                            retainedVideoCard(cachedVideo)
-                                .transition(.opacity.combined(with: .scale(scale: 0.98)))
-                        } else if let cachedPost = validRetainedImage {
-                            retainedImageCard(cachedPost)
-                                .transition(.opacity.combined(with: .scale(scale: 0.98)))
+                        // 7. 内联解析结果卡片（零过冲平滑展开）
+                        if let parsedVideo = validRetainedVideo {
+                            inlineVideoResultCard(parsedVideo)
+                                .transition(
+                                    reduceMotion
+                                        ? .opacity
+                                        : .opacity.combined(with: .offset(y: 10))
+                                )
+                        } else if let parsedPost = validRetainedImage {
+                            inlineImageResultCard(parsedPost)
+                                .transition(
+                                    reduceMotion
+                                        ? .opacity
+                                        : .opacity.combined(with: .offset(y: 10))
+                                )
                         }
 
-                        // 规则状态提示（仅存在已启用规则时呈现简洁一行）
-                        if let activeRule = rulesStore.rules.first(where: \.enabled) {
-                            HStack(spacing: 6) {
-                                Image(systemName: "slider.horizontal.3")
-                                    .font(.caption)
-                                    .foregroundColor(OmniPalette.primary)
-                                Text(L("下载规则已启用"))
-                                    .font(.caption.weight(.medium))
-                                    .foregroundColor(OmniPalette.secondary)
-                                Spacer()
-                                Text(activeRule.name)
-                                    .font(.caption2.weight(.medium))
-                                    .foregroundColor(OmniPalette.primary)
-                                    .lineLimit(1)
-                            }
-                            .padding(.horizontal, 4)
+                        // 8. 批量队列进度区（仅在触发多链接解析后展示）
+                        if batch.running || !batch.rows.isEmpty {
+                            inlineBatchStatusCard
+                                .transition(reduceMotion ? .opacity : .opacity.combined(with: .offset(y: 8)))
                         }
 
-                        // 中转站快捷入口
+                        // 9. 用户自配中转站（仅在用户主动添加过中转站时以单行紧凑胶囊呈现）
                         if !preferences.relaySites.isEmpty {
-                            VStack(alignment: .leading, spacing: 10) {
-                                Text(L("备用中转"))
-                                    .font(.subheadline.weight(.semibold))
-                                    .foregroundColor(OmniPalette.secondary)
-                                    .padding(.horizontal, 4)
-                                ForEach(preferences.relaySites) { site in
-                                    HStack(spacing: 12) {
-                                        Text(String(site.name.prefix(1)).uppercased())
-                                            .font(.headline)
-                                            .foregroundColor(OmniPalette.onPrimaryContainer)
-                                            .frame(width: 40, height: 40)
-                                            .background(OmniPalette.primaryContainer, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                                        VStack(alignment: .leading, spacing: 2) {
-                                            Text(site.name)
-                                                .font(.subheadline.weight(.semibold))
-                                            Text(URL(string: site.url)?.host ?? site.url)
-                                                .font(.caption)
-                                                .foregroundColor(OmniPalette.secondary)
-                                                .lineLimit(1)
-                                        }
-                                        Spacer()
+                            ScrollView(.horizontal, showsIndicators: false) {
+                                HStack(spacing: 8) {
+                                    ForEach(preferences.relaySites) { site in
                                         Button {
                                             OmniHaptics.lightTap()
                                             activeRelay = site
                                         } label: {
-                                            Label(L("解析"), systemImage: "bolt.fill")
-                                                .font(.caption.weight(.semibold))
-                                                .padding(.horizontal, 12)
-                                                .padding(.vertical, 7)
-                                                .foregroundColor(OmniPalette.onPrimaryContainer)
-                                                .background(OmniPalette.primaryContainer, in: Capsule())
+                                            HStack(spacing: 5) {
+                                                Image(systemName: "arrow.triangle.branch")
+                                                    .font(.caption2.weight(.semibold))
+                                                Text(site.name)
+                                                    .font(.caption.weight(.medium))
+                                                    .lineLimit(1)
+                                            }
+                                            .foregroundColor(OmniPalette.secondary)
+                                            .padding(.horizontal, 10)
+                                            .padding(.vertical, 6)
+                                            .background(OmniPalette.surface, in: Capsule())
+                                            .overlay(Capsule().stroke(OmniPalette.hairline, lineWidth: max(0.5, OmniRadius.hairline)))
                                         }
                                         .buttonStyle(OmniFluidPressStyle())
                                     }
-                                    .padding(12)
-                                    .omniCard(radius: 16)
                                 }
                             }
                         }
 
-                        // 进行中任务预览
-                        let active = downloadManager.tasks.filter { [.pending, .downloading, .processing].contains($0.status) }
-                        if !active.isEmpty {
-                            VStack(alignment: .leading, spacing: 10) {
-                                HStack {
-                                    Text(L("进行中"))
-                                        .font(.subheadline.weight(.semibold))
-                                        .foregroundColor(OmniPalette.secondary)
-                                    Text("\(active.count)")
-                                        .font(.caption.monospaced().bold())
-                                        .foregroundColor(OmniPalette.onPrimaryContainer)
-                                        .padding(.horizontal, 7)
-                                        .padding(.vertical, 2)
-                                        .background(OmniPalette.primaryContainer, in: Capsule())
-                                        .omniNumericTransition()
+                        // 10. 极简更新提示条（仅检测到新版本时出现）
+                        if let url = updates.releaseURL {
+                            Link(destination: url) {
+                                HStack(spacing: 8) {
+                                    Image(systemName: "arrow.down.circle")
+                                        .font(.footnote.weight(.semibold))
+                                        .foregroundColor(OmniPalette.onSurface)
+                                    Text("\(L("发现 iOS 更新")) \(updates.version)")
+                                        .font(.footnote.weight(.medium))
+                                        .foregroundColor(OmniPalette.onSurface)
                                     Spacer()
+                                    Image(systemName: "chevron.right")
+                                        .font(.caption2.weight(.semibold))
+                                        .foregroundColor(OmniPalette.secondary)
                                 }
-                                .padding(.horizontal, 4)
-                                ForEach(active.prefix(2)) { task in
-                                    TaskCard(task: task)
-                                }
+                                .padding(.horizontal, 14)
+                                .padding(.vertical, 10)
+                                .omniCard(radius: OmniRadius.card)
                             }
                         }
-
-                        // 引擎能力诚实说明
-                        Text(L("iOS 使用原生与网页引擎；部分平台需要在浏览器验证，实际能力以解析结果为准。"))
-                            .font(.caption2)
-                            .foregroundColor(OmniPalette.secondary.opacity(0.85))
-                            .padding(.horizontal, 4)
-                            .padding(.top, 2)
                     }
                     .padding(.horizontal, 16)
-                    .padding(.vertical, 12)
+                    .padding(.top, 4)
+                    .padding(.bottom, 116)
+                    .omniResponsiveWidth(720)
                 }
                 .omniScrollDismissKeyboard()
                 .background(Color.clear.contentShape(Rectangle()).onTapGesture { omniHideKeyboard() })
             }
-            .navigationTitle("OmniDownloader")
-            .navigationBarTitleDisplayMode(.large)
+            .omniHideNavigationBar()
             .toolbar {
-                ToolbarItem(placement: .navigationBarTrailing) {
-                    HStack(spacing: 10) {
-                        Text("v\(AppSettings.appVersionString)")
-                            .font(.caption2.monospaced().weight(.semibold))
-                            .foregroundColor(OmniPalette.onPrimaryContainer)
-                            .padding(.horizontal, 7)
-                            .padding(.vertical, 3)
-                            .background(OmniPalette.primaryContainer, in: Capsule())
-                        Button {
-                            showCatalog = true
-                        } label: {
-                            Image(systemName: "list.bullet.rectangle")
-                        }
-                        .accessibilityLabel(L("yt-dlp 支持的平台（参考名录）"))
-                    }
-                }
                 ToolbarItemGroup(placement: .keyboard) {
                     Spacer()
                     Button(L("完成")) { omniHideKeyboard() }
@@ -346,14 +276,25 @@ struct HomeView: View {
                 }
             }
         }
+        .onAppear {
+            checkClipboardIfNeeded()
+        }
         .onChange(of: input) { newValue in
             pruneExpiredOrChangedRetention(for: newValue)
         }
+        .fileImporter(isPresented: $importingTxt, allowedContentTypes: [.plainText]) { result in
+            switch result {
+            case .success(let url):
+                batch.importText(from: url) {
+                    OmniHaptics.success()
+                    input = batch.draft
+                }
+            case .failure(let err):
+                error = err.localizedDescription
+            }
+        }
         .sheet(item: $imagePost) { post in
             ImagesView(initialPost: post, embedded: true)
-        }
-        .sheet(isPresented: $showCatalog) {
-            PlatformCatalogView()
         }
         .sheet(isPresented: $showFormats, onDismiss: {
             if pendingBrowser {
@@ -412,80 +353,652 @@ struct HomeView: View {
             if let url = $0.object as? String { input = url; start(url) }
         }
         .onChange(of: scenePhase) {
-            if $0 == .background { cancel() }
-            if $0 == .active { pruneExpiredOrChangedRetention(for: input) }
+            if $0 == .background {
+                cancel()
+                batch.cancel()
+            }
+            if $0 == .active {
+                pruneExpiredOrChangedRetention(for: input)
+                checkClipboardIfNeeded()
+            }
         }
-        .onDisappear { if !browser.visible { cancel() } }
+        .onDisappear {
+            toastDismissTask?.cancel()
+            if !browser.visible { cancel() }
+        }
     }
 
-    private func retainedVideoCard(_ value: VideoMetadata) -> some View {
-        Button {
-            OmniHaptics.lightTap()
-            metadata = value
-            matchedRulePlan = DownloadRuleEngine.plan(
-                for: value,
-                rules: rulesStore.rules,
-                rulesEnabled: rulesStore.rulesEnabled,
-                activeRuleId: rulesStore.activeRuleId
+    // MARK: - 统一智能输入卡
+
+    private var smartInputCard: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            ZStack(alignment: .topTrailing) {
+                smartTextField
+                    .padding(.trailing, input.isEmpty ? 0 : 30)
+
+                if !input.isEmpty {
+                    Button {
+                        OmniHaptics.lightTap()
+                        withAnimation(OmniMotion.resolve(OmniMotion.microSpring, reduceMotion: reduceMotion)) {
+                            input = ""
+                            error = ""
+                            retainedVideo = nil
+                            retainedImage = nil
+                        }
+                    } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .font(.system(size: 17))
+                            .foregroundColor(OmniPalette.secondary.opacity(0.75))
+                            .frame(width: 28, height: 28)
+                    }
+                    .buttonStyle(OmniFluidPressStyle())
+                    .accessibilityLabel(L("清空"))
+                    .transition(reduceMotion ? .opacity : .scale(scale: 0.75).combined(with: .opacity))
+                }
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 10)
+            .background(OmniPalette.surfaceVariant.opacity(0.65), in: RoundedRectangle(cornerRadius: OmniRadius.inner, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: OmniRadius.inner, style: .continuous)
+                    .stroke(OmniPalette.hairline, lineWidth: max(0.5, OmniRadius.hairline))
             )
-            showFormats = true
-        } label: {
-            HStack(spacing: 12) {
+
+            // 多行/多链接自动识别提示行（无需手动切换单条/批量模式）
+            if isMultiLinkMode {
+                HStack(spacing: 8) {
+                    Text(OmniLocalization.fmt("已识别 %d 条链接", detectedLinks.count))
+                        .font(.caption.weight(.medium).monospacedDigit())
+                        .foregroundColor(OmniPalette.onSurface)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 4)
+                        .background(OmniPalette.surfaceVariant, in: Capsule())
+                        .omniNumericTransition()
+
+                    Spacer()
+
+                    Button {
+                        OmniHaptics.lightTap()
+                        importingTxt = true
+                    } label: {
+                        Label(L("导入 TXT"), systemImage: "doc.text")
+                            .font(.caption.weight(.medium))
+                            .foregroundColor(OmniPalette.secondary)
+                    }
+                    .buttonStyle(OmniFluidPressStyle())
+                    .disabled(isBusy)
+                }
+                .transition(.opacity)
+            }
+
+            // 卡片底部主解析按钮
+            let hasInput = !input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            Button {
+                OmniHaptics.lightTap()
+                omniHideKeyboard()
+                if batch.running {
+                    batch.cancel()
+                    browser.close()
+                } else if analyzing {
+                    cancel()
+                } else {
+                    triggerSmartParse()
+                }
+            } label: {
+                HStack(spacing: 7) {
+                    if isBusy {
+                        ProgressView()
+                            .scaleEffect(0.8)
+                            .tint(OmniPalette.onPrimary)
+                    } else {
+                        Image(systemName: isMultiLinkMode ? "square.stack.3d.up.fill" : "arrow.down.circle.fill")
+                            .font(.subheadline.weight(.semibold))
+                    }
+                    Text(primaryButtonTitle)
+                        .font(.subheadline.weight(.semibold))
+                        .lineLimit(1)
+                }
+                .frame(maxWidth: .infinity, minHeight: 44)
+                .foregroundColor((!isBusy && !hasInput) ? OmniPalette.onSurface.opacity(0.36) : OmniPalette.onPrimary)
+                .background(
+                    (!isBusy && !hasInput) ? OmniPalette.onSurface.opacity(0.08) : OmniPalette.primary,
+                    in: RoundedRectangle(cornerRadius: OmniRadius.inner, style: .continuous)
+                )
+            }
+            .buttonStyle(OmniFluidPressStyle(scale: 0.95))
+            .disabled(!isBusy && !hasInput)
+            .accessibilityIdentifier("omni.action.analyze")
+
+            if analyzing && !stage.isEmpty {
+                HStack(spacing: 6) {
+                    Text(stage)
+                        .font(.caption)
+                        .foregroundColor(OmniPalette.secondary)
+                    Spacer()
+                }
+                .accessibilityIdentifier("omni.analysis.stage")
+                .transition(.opacity)
+            }
+        }
+        .padding(14)
+        .omniCard(radius: OmniRadius.card)
+        .animation(OmniMotion.resolve(OmniMotion.largeTransition, reduceMotion: reduceMotion), value: isMultiLinkMode)
+        .animation(OmniMotion.resolve(OmniMotion.microSpring, reduceMotion: reduceMotion), value: input.isEmpty)
+    }
+
+    @ViewBuilder
+    private var smartTextField: some View {
+        if #available(iOS 16.0, *) {
+            TextField(L("粘贴视频、图文或多条链接…"), text: $input, axis: .vertical)
+                .font(.subheadline)
+                .foregroundColor(OmniPalette.onSurface)
+                .lineLimit(1...5)
+                .textInputAutocapitalization(.never)
+                .disableAutocorrection(true)
+                .keyboardType(.URL)
+                .submitLabel(.go)
+                .onSubmit { triggerSmartParse() }
+                .frame(minHeight: 28, alignment: .topLeading)
+                .accessibilityIdentifier("omni.video.url")
+        } else {
+            ZStack(alignment: .topLeading) {
+                if input.isEmpty {
+                    Text(L("粘贴视频、图文或多条链接…"))
+                        .font(.subheadline)
+                        .foregroundColor(OmniPalette.secondary.opacity(0.72))
+                        .padding(.top, 6)
+                        .padding(.leading, 4)
+                        .allowsHitTesting(false)
+                }
+                TextEditor(text: $input)
+                    .font(.subheadline)
+                    .foregroundColor(OmniPalette.onSurface)
+                    .textInputAutocapitalization(.never)
+                    .disableAutocorrection(true)
+                    .frame(minHeight: 36, maxHeight: 110)
+                    .accessibilityIdentifier("omni.video.url")
+            }
+        }
+    }
+
+    private var primaryButtonTitle: String {
+        if batch.running { return L("停止批量解析") }
+        if analyzing { return L("取消解析") }
+        if isMultiLinkMode { return OmniLocalization.fmt("解析 (%d)", detectedLinks.count) }
+        return L("解析")
+    }
+
+    // MARK: - 单行剪贴板胶囊
+
+    private func clipboardCapsule(_ url: String) -> some View {
+        HStack(spacing: 10) {
+            Image(systemName: "doc.on.clipboard")
+                .font(.caption.weight(.semibold))
+                .foregroundColor(OmniPalette.secondary)
+
+            Text(compactDisplayURL(url))
+                .font(.caption.monospaced())
+                .foregroundColor(OmniPalette.onSurface)
+                .lineLimit(1)
+                .truncationMode(.middle)
+
+            Spacer(minLength: 4)
+
+            Button {
+                OmniHaptics.lightTap()
+                let target = url
+                withAnimation(OmniMotion.resolve(OmniMotion.largeTransition, reduceMotion: reduceMotion)) {
+                    clipboardCandidate = nil
+                    input = target
+                }
+                triggerSmartParse(overrideInput: target)
+            } label: {
+                Text(L("解析"))
+                    .font(.caption.weight(.semibold))
+                    .foregroundColor(OmniPalette.onPrimary)
+                    .padding(.horizontal, 11)
+                    .padding(.vertical, 5)
+                    .background(OmniPalette.primary, in: Capsule())
+            }
+            .buttonStyle(OmniFluidPressStyle())
+        }
+        .padding(.leading, 12)
+        .padding(.trailing, 8)
+        .padding(.vertical, 7)
+        .background(OmniPalette.surface, in: Capsule())
+        .overlay(Capsule().stroke(OmniPalette.hairline, lineWidth: max(0.5, OmniRadius.hairline)))
+        .contentShape(Capsule())
+        .onTapGesture {
+            OmniHaptics.lightTap()
+            let target = url
+            withAnimation(OmniMotion.resolve(OmniMotion.largeTransition, reduceMotion: reduceMotion)) {
+                clipboardCandidate = nil
+                input = target
+            }
+            triggerSmartParse(overrideInput: target)
+        }
+    }
+
+    private func compactDisplayURL(_ raw: String) -> String {
+        let links = BatchInput.links(raw)
+        let target = links.first ?? raw
+        let suffix = links.count > 1 ? " (+\(links.count - 1))" : ""
+        guard let parts = URLComponents(string: target), let host = parts.host else { return target + suffix }
+        let cleanHost = host.hasPrefix("www.") ? String(host.dropFirst(4)) : host
+        let path = parts.path.isEmpty || parts.path == "/" ? "" : parts.path
+        return cleanHost + path + suffix
+    }
+
+    private func checkClipboardIfNeeded() {
+        let pb = UIPasteboard.general
+        guard pb.changeCount != lastCheckedPasteboardChange else { return }
+        lastCheckedPasteboardChange = pb.changeCount
+        guard pb.hasURLs || pb.hasStrings else { return }
+        pb.detectPatterns(for: [.probableWebURL]) { result in
+            guard case .success(let patterns) = result, patterns.contains(.probableWebURL) else { return }
+            Task { @MainActor in
+                guard let text = UIPasteboard.general.string else { return }
+                let links = BatchInput.links(text)
+                guard let first = links.first, NativeMediaParser.safeURL(first) else { return }
+                let preview = links.count > 1 ? "\(first) (+\(links.count - 1))" : first
+                if input.trimmingCharacters(in: .whitespacesAndNewlines) != text.trimmingCharacters(in: .whitespacesAndNewlines) {
+                    withAnimation(OmniMotion.resolve(OmniMotion.largeTransition, reduceMotion: reduceMotion)) {
+                        clipboardCandidate = links.count > 1 ? text.trimmingCharacters(in: .whitespacesAndNewlines) : preview
+                    }
+                }
+            }
+        }
+    }
+
+    // MARK: - 内联解析结果卡片
+
+    private func inlineVideoResultCard(_ value: VideoMetadata) -> some View {
+        let formats = MediaQuality.sorted(value.availableVideoFormats.filter { !$0.isAudioOnly })
+        let activeFormat = formats.first(where: { $0.formatId == inlineFormatId }) ?? formats.first
+        let estimatedSize = inlineDownloadType == .videoWithAudio || inlineDownloadType == .videoOnly
+            ? (activeFormat?.approximateSize ?? "")
+            : ""
+
+        return VStack(alignment: .leading, spacing: 12) {
+            HStack(alignment: .top, spacing: 12) {
                 OmniRemoteImage(url: value.thumbnailUrl, site: value.siteName)
-                    .frame(width: 72, height: 48)
-                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-                VStack(alignment: .leading, spacing: 3) {
+                    .frame(width: 84, height: 56)
+                    .clipShape(RoundedRectangle(cornerRadius: OmniRadius.inner, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: OmniRadius.inner, style: .continuous)
+                            .stroke(OmniPalette.hairline, lineWidth: max(0.5, OmniRadius.hairline))
+                    )
+
+                VStack(alignment: .leading, spacing: 5) {
                     Text(value.title)
                         .font(.subheadline.weight(.semibold))
                         .foregroundColor(OmniPalette.onSurface)
                         .lineLimit(2)
-                    Text(L(value.siteName) + " · " + L("点击继续选择画质"))
-                        .font(.caption)
-                        .foregroundColor(OmniPalette.primary)
-                        .lineLimit(1)
+
+                    HStack(spacing: 6) {
+                        if !value.siteName.isEmpty {
+                            Text(L(value.siteName))
+                                .font(.caption2.weight(.medium))
+                                .foregroundColor(OmniPalette.secondary)
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 2)
+                                .background(OmniPalette.surfaceVariant, in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+                        }
+                        if !value.durationText.isEmpty {
+                            Text(value.durationText)
+                                .font(.caption2.monospacedDigit())
+                                .foregroundColor(OmniPalette.secondary)
+                        }
+                        if value.multiMediaList.count > 1 {
+                            Text(OmniLocalization.fmt("%d 集", value.multiMediaList.count))
+                                .font(.caption2.weight(.medium).monospacedDigit())
+                                .foregroundColor(OmniPalette.onSurface)
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 2)
+                                .background(OmniPalette.surfaceVariant, in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+                        }
+                    }
                 }
                 Spacer(minLength: 0)
-                Image(systemName: "chevron.right")
-                    .font(.caption.weight(.semibold))
-                    .foregroundColor(OmniPalette.secondary)
             }
-            .padding(12)
-            .omniCard(radius: 16)
+
+            // 格式与画质选择胶囊条
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 6) {
+                    ForEach(formats.prefix(6)) { option in
+                        let selected = inlineDownloadType == .videoWithAudio && (activeFormat?.formatId == option.formatId)
+                        Button {
+                            OmniHaptics.selection()
+                            withAnimation(OmniMotion.resolve(OmniMotion.microSpring, reduceMotion: reduceMotion)) {
+                                inlineDownloadType = .videoWithAudio
+                                inlineFormatId = option.formatId
+                            }
+                        } label: {
+                            HStack(spacing: 4) {
+                                Text(FormatSpecBadges.neutralTierText(for: option))
+                                    .font(.caption.weight(.semibold).monospacedDigit())
+                                if option.fps >= 50 {
+                                    Text("\(option.fps)")
+                                        .font(.caption2.monospacedDigit())
+                                        .opacity(0.75)
+                                }
+                            }
+                            .foregroundColor(selected ? OmniPalette.onPrimary : OmniPalette.onSurface)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 6)
+                            .background(selected ? OmniPalette.primary : OmniPalette.surfaceVariant, in: RoundedRectangle(cornerRadius: OmniRadius.control, style: .continuous))
+                        }
+                        .buttonStyle(OmniFluidPressStyle())
+                    }
+
+                    if !value.isGif {
+                        let audioSelected = inlineDownloadType == .audioOnly
+                        Button {
+                            OmniHaptics.selection()
+                            withAnimation(OmniMotion.resolve(OmniMotion.microSpring, reduceMotion: reduceMotion)) {
+                                inlineDownloadType = .audioOnly
+                            }
+                        } label: {
+                            Text(L("音频"))
+                                .font(.caption.weight(.semibold))
+                                .foregroundColor(audioSelected ? OmniPalette.onPrimary : OmniPalette.onSurface)
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 6)
+                                .background(audioSelected ? OmniPalette.primary : OmniPalette.surfaceVariant, in: RoundedRectangle(cornerRadius: OmniRadius.control, style: .continuous))
+                        }
+                        .buttonStyle(OmniFluidPressStyle())
+                    }
+
+                    let gifSelected = inlineDownloadType == .gif
+                    Button {
+                        OmniHaptics.selection()
+                        withAnimation(OmniMotion.resolve(OmniMotion.microSpring, reduceMotion: reduceMotion)) {
+                            inlineDownloadType = .gif
+                        }
+                    } label: {
+                        Text("GIF")
+                            .font(.caption.weight(.semibold))
+                            .foregroundColor(gifSelected ? OmniPalette.onPrimary : OmniPalette.onSurface)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 6)
+                            .background(gifSelected ? OmniPalette.primary : OmniPalette.surfaceVariant, in: RoundedRectangle(cornerRadius: OmniRadius.control, style: .continuous))
+                    }
+                    .buttonStyle(OmniFluidPressStyle())
+                }
+            }
+
+            // 预估体积 + 加入队列 / 更多选项
+            HStack(spacing: 8) {
+                if !estimatedSize.isEmpty {
+                    Text(estimatedSize)
+                        .font(.caption.monospacedDigit())
+                        .foregroundColor(OmniPalette.secondary)
+                        .omniNumericTransition()
+                }
+                Spacer(minLength: 4)
+
+                Button {
+                    OmniHaptics.lightTap()
+                    metadata = value
+                    matchedRulePlan = DownloadRuleEngine.plan(
+                        for: value,
+                        rules: rulesStore.rules,
+                        rulesEnabled: rulesStore.rulesEnabled,
+                        activeRuleId: rulesStore.activeRuleId
+                    )
+                    showFormats = true
+                } label: {
+                    Text(L("更多选项"))
+                        .font(.caption.weight(.semibold))
+                        .foregroundColor(OmniPalette.onSurface)
+                        .padding(.horizontal, 12)
+                        .frame(minHeight: 34)
+                        .background(OmniPalette.surfaceVariant, in: RoundedRectangle(cornerRadius: OmniRadius.control, style: .continuous))
+                }
+                .buttonStyle(OmniFluidPressStyle())
+
+                Button {
+                    OmniHaptics.success()
+                    enqueueInlineVideo(value, selectedOption: activeFormat)
+                } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: "arrow.down")
+                            .font(.caption.weight(.bold))
+                        Text(L("加入队列"))
+                            .font(.caption.weight(.semibold))
+                    }
+                    .foregroundColor(OmniPalette.onPrimary)
+                    .padding(.horizontal, 14)
+                    .frame(minHeight: 34)
+                    .background(OmniPalette.primary, in: RoundedRectangle(cornerRadius: OmniRadius.control, style: .continuous))
+                }
+                .buttonStyle(OmniFluidPressStyle())
+            }
         }
-        .buttonStyle(OmniFluidPressStyle())
+        .padding(14)
+        .omniCard(radius: OmniRadius.card)
     }
 
-    private func retainedImageCard(_ post: ImagePost) -> some View {
-        Button {
-            OmniHaptics.lightTap()
-            imagePost = post
-        } label: {
+    private func inlineImageResultCard(_ post: ImagePost) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 12) {
                 OmniRemoteImage(
                     url: post.resources.first?.url ?? "",
                     site: post.platform,
                     previewUrl: post.resources.first?.previewUrl
                 )
-                .frame(width: 60, height: 60)
-                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-                VStack(alignment: .leading, spacing: 3) {
+                .frame(width: 64, height: 64)
+                .clipShape(RoundedRectangle(cornerRadius: OmniRadius.inner, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: OmniRadius.inner, style: .continuous)
+                        .stroke(OmniPalette.hairline, lineWidth: max(0.5, OmniRadius.hairline))
+                )
+
+                VStack(alignment: .leading, spacing: 4) {
                     Text(post.title)
                         .font(.subheadline.weight(.semibold))
                         .foregroundColor(OmniPalette.onSurface)
                         .lineLimit(2)
                     Text("\(L(post.platform)) · \(post.resources.count) \(L("张图片"))")
-                        .font(.caption)
-                        .foregroundColor(OmniPalette.primary)
+                        .font(.caption.monospacedDigit())
+                        .foregroundColor(OmniPalette.secondary)
                 }
                 Spacer(minLength: 0)
-                Image(systemName: "chevron.right")
+            }
+
+            HStack(spacing: 8) {
+                Button {
+                    OmniHaptics.lightTap()
+                    imagePost = post
+                } label: {
+                    Text(L("选择图片"))
+                        .font(.caption.weight(.semibold))
+                        .foregroundColor(OmniPalette.onSurface)
+                        .frame(maxWidth: .infinity, minHeight: 36)
+                        .background(OmniPalette.surfaceVariant, in: RoundedRectangle(cornerRadius: OmniRadius.control, style: .continuous))
+                }
+                .buttonStyle(OmniFluidPressStyle())
+
+                Button {
+                    OmniHaptics.success()
+                    enqueueAllImages(post)
+                } label: {
+                    Text(L("加入队列"))
+                        .font(.caption.weight(.semibold))
+                        .foregroundColor(OmniPalette.onPrimary)
+                        .frame(maxWidth: .infinity, minHeight: 36)
+                        .background(OmniPalette.primary, in: RoundedRectangle(cornerRadius: OmniRadius.control, style: .continuous))
+                }
+                .buttonStyle(OmniFluidPressStyle())
+            }
+        }
+        .padding(14)
+        .omniCard(radius: OmniRadius.card)
+    }
+
+    private var inlineBatchStatusCard: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 8) {
+                Text(L("批量队列"))
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundColor(OmniPalette.onSurface)
+                Text("\(batch.rows.filter { $0.state == "已加入" }.count)/\(batch.rows.count)")
+                    .font(.caption.monospacedDigit())
+                    .foregroundColor(OmniPalette.secondary)
+                    .omniNumericTransition()
+                Spacer()
+                if batch.rows.contains(where: { $0.state == "失败" }) && !batch.running {
+                    Button(L("重试失败项")) {
+                        OmniHaptics.lightTap()
+                        startBatch(retry: true)
+                    }
                     .font(.caption.weight(.semibold))
+                    .foregroundColor(OmniPalette.onSurface)
+                }
+                if !batch.running {
+                    Button(L("清空")) {
+                        OmniHaptics.lightTap()
+                        withAnimation(OmniMotion.resolve(OmniMotion.largeTransition, reduceMotion: reduceMotion)) {
+                            batch.clear()
+                        }
+                    }
+                    .font(.caption)
+                    .foregroundColor(OmniPalette.secondary)
+                }
+            }
+
+            if !batch.notice.isEmpty {
+                Text(batch.notice)
+                    .font(.caption)
                     .foregroundColor(OmniPalette.secondary)
             }
-            .padding(12)
-            .omniCard(radius: 16)
+
+            ForEach(batch.rows.prefix(8)) { row in
+                HStack(spacing: 8) {
+                    Text(L(row.state))
+                        .font(.caption2.weight(.semibold))
+                        .foregroundColor(
+                            row.state == "失败" ? OmniPalette.error
+                            : row.state == "已加入" ? OmniPalette.success
+                            : OmniPalette.secondary
+                        )
+                        .frame(width: 44, alignment: .leading)
+                    Text(compactDisplayURL(row.url))
+                        .font(.caption.monospaced())
+                        .foregroundColor(OmniPalette.onSurface)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                    Spacer(minLength: 4)
+                    if row.count > 0 {
+                        Text("+\(row.count)")
+                            .font(.caption2.monospacedDigit().weight(.semibold))
+                            .foregroundColor(OmniPalette.secondary)
+                    }
+                }
+                .padding(.vertical, 2)
+            }
         }
-        .buttonStyle(OmniFluidPressStyle())
+        .padding(14)
+        .omniCard(radius: OmniRadius.card)
+    }
+
+    // MARK: - 业务调度逻辑（完整复用既有解析、规则、合集与批量能力）
+
+    private func showTransientToast(_ text: String) {
+        toastDismissTask?.cancel()
+        withAnimation(OmniMotion.resolve(OmniMotion.largeTransition, reduceMotion: reduceMotion)) {
+            toast = text
+        }
+        toastDismissTask = Task {
+            try? await Task.sleep(nanoseconds: 3_000_000_000)
+            guard !Task.isCancelled else { return }
+            withAnimation(OmniMotion.resolve(OmniMotion.largeTransition, reduceMotion: reduceMotion)) {
+                toast = ""
+            }
+        }
+    }
+
+    private func enqueueInlineVideo(_ value: VideoMetadata, selectedOption: FormatOption?) {
+        MediaSources.shared.remember(value)
+        let kind = inlineDownloadType
+        let container = settings.defaultVideoContainer.rawValue
+        let dup = settings.duplicatePolicy.rawValue
+        let task = DownloadTask(
+            url: value.url,
+            title: value.title,
+            author: value.author,
+            thumbnailUrl: value.thumbnailUrl,
+            downloadType: kind,
+            selectedResolution: kind == .gif ? "GIF" : (kind == .audioOnly ? inlineAudioFormat.rawValue.uppercased() : (selectedOption?.resolutionLabel ?? L("最高可用"))),
+            audioFormat: inlineAudioFormat,
+            selectedVideoFormatId: selectedOption?.formatId,
+            mediaId: value.mediaId,
+            expectedDurationMs: selectedOption?.sourceDurationMs ?? value.expectedDurationMs,
+            selectedWidth: selectedOption?.width,
+            selectedHeight: selectedOption?.height,
+            saveCover: false,
+            selectedFPS: selectedOption?.fps,
+            selectedDynamicRange: selectedOption?.dynamicRange,
+            selectedCodec: selectedOption?.vcodec,
+            duplicatePolicy: dup,
+            videoContainer: container
+        )
+        downloadManager.addTask(task)
+        showTransientToast(L("已加入下载队列"))
+    }
+
+    private func enqueueAllImages(_ post: ImagePost) {
+        guard !post.resources.isEmpty else { return }
+        MediaSources.shared.remember(post)
+        let group = post.resources.count > 1 ? UUID().uuidString : nil
+        downloadManager.addTasks(post.resources.enumerated().map { index, row in
+            DownloadTask(
+                url: post.url,
+                title: post.resources.count > 1 ? "\(post.title)_\(index + 1)" : post.title,
+                author: post.author,
+                thumbnailUrl: row.url,
+                downloadType: .image,
+                collectionId: group,
+                collectionTitle: group == nil ? nil : post.title,
+                episodeIndex: group == nil ? 0 : index + 1,
+                episodeTotal: group == nil ? 0 : post.resources.count,
+                mediaId: post.contentId,
+                imagePlatform: post.platform,
+                selectedImageIds: [row.id]
+            )
+        })
+        showTransientToast(L("已加入下载队列"))
+    }
+
+    private func triggerSmartParse(overrideInput: String? = nil) {
+        let raw = overrideInput ?? input
+        let links = BatchInput.links(raw)
+        if links.count >= 2 {
+            error = ""
+            batch.draft = raw
+            startBatch(retry: false)
+        } else {
+            start(raw)
+        }
+    }
+
+    private func startBatch(retry: Bool) {
+        batch.start(manager: downloadManager, capture: { url in
+            do { return .video(try await MediaResolver.analyze(url)) }
+            catch MediaRouting.images(let post) { return .images(post) }
+            catch is CancellationError { throw CancellationError() }
+            catch {
+                try Task.checkCancellation()
+                let message = error.localizedDescription
+                if ["MEDIA_ID_MISMATCH", "NO_MEDIA", "RATE_LIMITED", "ACCESS_DENIED", "DRM", "PREVIEW_ONLY"].contains(where: message.contains) {
+                    throw error
+                }
+                if OmniPlatform.detect(url) == "YouTube" {
+                    throw OmniPlatform.error("BROWSER_ASSIST_REQUIRED", "YouTube 需要单条验证播放器")
+                }
+                return try await browser.capture(url)
+            }
+        }, retry: retry)
     }
 
     private func pruneExpiredOrChangedRetention(for currentInput: String) {
@@ -500,12 +1013,6 @@ struct HomeView: View {
         }
         if let entry = retainedImage, !entry.isValid(for: currentInput, scope: currentScope) {
             retainedImage = nil
-        }
-    }
-
-    private func paste() {
-        if let text = UIPasteboard.general.string {
-            input = text
         }
     }
 
@@ -533,10 +1040,11 @@ struct HomeView: View {
         }
         input = value
 
-        // 若同一链接仍在保留期内且无待重试任务，直接重开结果面板
+        // 若同一链接仍在保留期内且无待重试任务，直接展开结果面板
         if downloadManager.pendingRetry == nil {
             let scope = PlatformSession.shared.generation(OmniPlatform.detect(value))
             if let entry = retainedVideo, entry.isValid(for: value, scope: scope) {
+                seedInlineSelection(for: entry.value)
                 metadata = entry.value
                 matchedRulePlan = DownloadRuleEngine.plan(
                     for: entry.value,
@@ -544,7 +1052,6 @@ struct HomeView: View {
                     rulesEnabled: rulesStore.rulesEnabled,
                     activeRuleId: rulesStore.activeRuleId
                 )
-                showFormats = true
                 return
             }
             if let entry = retainedImage, entry.isValid(for: value, scope: scope) {
@@ -604,6 +1111,12 @@ struct HomeView: View {
         }
     }
 
+    private func seedInlineSelection(for value: VideoMetadata) {
+        let sorted = MediaQuality.sorted(value.availableVideoFormats.filter { !$0.isAudioOnly })
+        inlineDownloadType = value.isGif ? .gif : .videoWithAudio
+        inlineFormatId = sorted.first?.formatId ?? ""
+    }
+
     private func accept(_ result: CapturedTarget) async {
         switch result {
         case .video(let original):
@@ -613,14 +1126,14 @@ struct HomeView: View {
             guard !Task.isCancelled else { return }
 
             let scope = PlatformSession.shared.generation(value.siteName)
-            withAnimation(OmniMotion.resolve(OmniMotion.smooth, reduceMotion: reduceMotion)) {
+            seedInlineSelection(for: value)
+            withAnimation(OmniMotion.resolve(OmniMotion.largeTransition, reduceMotion: reduceMotion)) {
                 retainedVideo = ParsedResultRetention.makeVideoEntry(value, inputURL: input, scope: scope)
                 retainedImage = nil
             }
             metadata = value
             MediaSources.shared.remember(value)
 
-            // 命中下载规则时自动入队或预选参数
             let plan = DownloadRuleEngine.plan(
                 for: value,
                 rules: rulesStore.rules,
@@ -639,7 +1152,6 @@ struct HomeView: View {
                 let policy = AppSettings.shared.quickDownloadMultiPolicy
                 let multiList = value.multiMediaList
                 if multiList.count > 1 && policy == .ask {
-                    // 每次询问（默认）：识别到多集视频时弹出解析结果
                     if browser.visible {
                         pendingFormats = true
                         browser.visible = false
@@ -694,22 +1206,17 @@ struct HomeView: View {
                     downloadManager.addTasks(tasks)
                 }
                 OmniHaptics.success()
-                withAnimation(OmniMotion.resolve(OmniMotion.smooth, reduceMotion: reduceMotion)) {
-                    toast = OmniLocalization.fmt("已按规则「%s」自动加入下载队列", plan.rule.name)
-                }
+                showTransientToast(OmniLocalization.fmt("已按规则「%s」自动加入下载队列", plan.rule.name))
                 return
             }
 
             if browser.visible {
-                pendingFormats = true
                 browser.visible = false
-            } else {
-                showFormats = true
             }
 
         case .images(let post):
             let scope = PlatformSession.shared.generation(post.platform)
-            withAnimation(OmniMotion.resolve(OmniMotion.smooth, reduceMotion: reduceMotion)) {
+            withAnimation(OmniMotion.resolve(OmniMotion.largeTransition, reduceMotion: reduceMotion)) {
                 retainedImage = ParsedResultRetention.makeImageEntry(post, inputURL: input, scope: scope)
                 retainedVideo = nil
             }
@@ -754,12 +1261,9 @@ struct HomeView: View {
                     )
                 })
                 OmniHaptics.success()
-                withAnimation(OmniMotion.resolve(OmniMotion.smooth, reduceMotion: reduceMotion)) {
-                    toast = OmniLocalization.fmt("已按规则「%s」自动加入下载队列", imgRule.name)
-                }
+                showTransientToast(OmniLocalization.fmt("已按规则「%s」自动加入下载队列", imgRule.name))
                 return
             }
-            imagePost = post
         }
     }
 
@@ -794,6 +1298,56 @@ struct HomeView: View {
                 browser.notice = error.localizedDescription
                 self.error = error.localizedDescription
             }
+        }
+    }
+}
+
+/// 独立观察聚合速率的条件状态条（仅队列存在活跃下载时呈现，空闲时零占位，隔离高频刷新）。
+@MainActor
+private struct HomeActiveSpeedStrip: View {
+    let language: String
+    let onOpenTasks: () -> Void
+
+    @ObservedObject private var aggregate = TaskProgressStore.shared.aggregate
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private func L(_ text: String) -> String { OmniLocalization.text(text, language: language) }
+
+    var body: some View {
+        if aggregate.activeCount > 0 {
+            Button {
+                OmniHaptics.lightTap()
+                onOpenTasks()
+            } label: {
+                HStack(spacing: 8) {
+                    Circle()
+                        .fill(OmniPalette.primary)
+                        .frame(width: 6, height: 6)
+
+                    Text(OmniLocalization.fmt("进行中 %d 项", aggregate.activeCount))
+                        .font(.caption.weight(.semibold).monospacedDigit())
+                        .foregroundColor(OmniPalette.onSurface)
+                        .omniNumericTransition()
+
+                    Spacer(minLength: 4)
+
+                    if !aggregate.formattedSpeed.isEmpty {
+                        Text(aggregate.formattedSpeed)
+                            .font(.caption.monospacedDigit().weight(.medium))
+                            .foregroundColor(OmniPalette.secondary)
+                            .omniNumericTransition()
+                    }
+
+                    Image(systemName: "chevron.right")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundColor(OmniPalette.secondary)
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 10)
+                .omniCard(radius: OmniRadius.card)
+            }
+            .buttonStyle(OmniFluidPressStyle())
+            .transition(reduceMotion ? .opacity : .opacity.combined(with: .offset(y: -4)))
         }
     }
 }
