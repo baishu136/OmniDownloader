@@ -51,8 +51,9 @@ final class NavigationTests: XCTestCase {
         let parseTab = waitForTab(app, id: "omni.tab.parse", title: "解析", timeout: 5)
         XCTAssertTrue(parseTab.exists)
         parseTab.tap()
-        XCTAssertTrue(waitForTab(app, id: "omni.tab.parse", title: "解析", timeout: 3).isHittable)
-        XCTAssertTrue(waitForTab(app, id: "omni.tab.settings", title: "设置", timeout: 3).isHittable)
+        let parseReady = XCTNSPredicateExpectation(predicate: NSPredicate(format: "isHittable == true"), object: waitForTab(app, id: "omni.tab.parse", title: "解析", timeout: 3))
+        let settingsReady = XCTNSPredicateExpectation(predicate: NSPredicate(format: "isHittable == true"), object: waitForTab(app, id: "omni.tab.settings", title: "设置", timeout: 3))
+        XCTAssertEqual(XCTWaiter.wait(for: [parseReady, settingsReady], timeout: 5), .completed)
         let image = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
         image.name = "iOS-dark-landscape"
         image.lifetime = .keepAlways

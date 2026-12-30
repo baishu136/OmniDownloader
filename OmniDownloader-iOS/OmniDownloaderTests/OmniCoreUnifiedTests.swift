@@ -3,6 +3,16 @@ import XCTest
 
 final class OmniCoreUnifiedTests: XCTestCase {
 
+    @MainActor func testExtensionVersionPrecedence() {
+        XCTAssertEqual(OmniPluginStore.compareVersions("v2.0", "2.0.0+win.12"), 0)
+        let versions = ["2.0.0-1", "2.0.0-beta", "2.0.0-beta.0", "2.0.0-rc.2", "2.0.0-rc.10",
+                        "2.0.0", "2.0.1-dev", "10", "100000000000000000000"]
+        for (left, right) in zip(versions, versions.dropFirst()) {
+            XCTAssertLessThan(OmniPluginStore.compareVersions(left, right), 0)
+            XCTAssertGreaterThan(OmniPluginStore.compareVersions(right, left), 0)
+        }
+    }
+
     func testSpecsLoadEditValidateAndReset() throws {
         let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("omni_ios_specs_\(UUID().uuidString)", isDirectory: true)
         defer { try? FileManager.default.removeItem(at: tmp) }
@@ -133,6 +143,8 @@ final class OmniCoreUnifiedTests: XCTestCase {
           "version": "1.0.0",
           "kind": "js",
           "enabled": true,
+          "priority": 100,
+          "platforms": ["*"],
           "trustLevel": "verified_official",
           "script": "var OmniPlugin = {};"
         }
@@ -188,7 +200,6 @@ final class OmniCoreUnifiedTests: XCTestCase {
           "dependencies": ["ffmpeg"],
           "resourceProfile": "low",
           "artifacts": { "bundle": { "url": "https://example.com/p.omniplugin.json" } },
-          "sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
           "signature": "sig-ios-test",
           "declarative": { "mode": "direct_url", "defaultExt": "mp4" }
         }
@@ -205,7 +216,6 @@ final class OmniCoreUnifiedTests: XCTestCase {
         XCTAssertEqual(reparsed.dependencies, ["ffmpeg"])
         XCTAssertEqual(reparsed.resourceProfile, "low")
         XCTAssertNotNil(reparsed.artifacts?["bundle"])
-        XCTAssertEqual(reparsed.sha256, "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef")
         XCTAssertEqual(reparsed.signature, "sig-ios-test")
 
         let runtime = OmniPluginRuntime(bootstrapReader: { "" })

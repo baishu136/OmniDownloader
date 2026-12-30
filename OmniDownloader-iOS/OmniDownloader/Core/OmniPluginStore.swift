@@ -142,23 +142,37 @@ public final class OmniPluginStore: ObservableObject {
     }
 
     public static func compareVersions(_ left: String, _ right: String) -> Int {
-        func split(_ s: String) -> [String] {
-            let trimmed = s.trimmingCharacters(in: .whitespacesAndNewlines).trimmingCharacters(in: CharacterSet(charactersIn: "vV"))
-            let parts = trimmed.split(whereSeparator: { $0 == "." || $0 == "-" || $0 == "+" }).map(String.init)
-            return parts.isEmpty ? ["0"] : parts
+        func split(_ value: String) -> ([String], [String]) {
+            let version = value.trimmingCharacters(in: .whitespacesAndNewlines)
+                .drop(while: { $0 == "v" || $0 == "V" }).prefix(while: { $0 != "+" })
+            guard !version.isEmpty else { return ([], []) }
+            let parts = version.split(separator: "-", maxSplits: 1, omittingEmptySubsequences: false)
+            let core = parts[0].split(separator: ".").map(String.init)
+            let pre = parts.count == 2 ? parts[1].split(separator: ".").map(String.init) : []
+            return (core, pre)
         }
-        let a = split(left), b = split(right)
+        func compareIdentifier(_ a: String, _ b: String) -> Int {
+            let numericA = a.utf8.allSatisfy { (48...57).contains($0) }
+            let numericB = b.utf8.allSatisfy { (48...57).contains($0) }
+            if numericA != numericB { return numericA ? -1 : 1 }
+            let x = numericA ? String(a.drop(while: { $0 == "0" })) : a.lowercased()
+            let y = numericB ? String(b.drop(while: { $0 == "0" })) : b.lowercased()
+            if numericA && x.count != y.count { return x.count < y.count ? -1 : 1 }
+            if x == y { return 0 }
+            return x < y ? -1 : 1
+        }
+        let (a, aPre) = split(left), (b, bPre) = split(right)
         for i in 0..<max(a.count, b.count) {
-            let av = i < a.count ? a[i] : "0"
-            let bv = i < b.count ? b[i] : "0"
-            if let an = Int(av), let bn = Int(bv) {
-                if an != bn { return an < bn ? -1 : 1 }
-            } else {
-                let cmp = av.lowercased().compare(bv.lowercased())
-                if cmp != .orderedSame { return cmp == .orderedAscending ? -1 : 1 }
-            }
+            let cmp = compareIdentifier(i < a.count ? a[i] : "0", i < b.count ? b[i] : "0")
+            if cmp != 0 { return cmp }
         }
-        return 0
+        if aPre.isEmpty != bPre.isEmpty { return aPre.isEmpty ? 1 : -1 }
+        for (x, y) in zip(aPre, bPre) {
+            let cmp = compareIdentifier(x, y)
+            if cmp != 0 { return cmp }
+        }
+        if aPre.count == bPre.count { return 0 }
+        return aPre.count < bPre.count ? -1 : 1
     }
 
     private func computePayloadSha256(_ manifest: OmniPluginManifest) -> String {

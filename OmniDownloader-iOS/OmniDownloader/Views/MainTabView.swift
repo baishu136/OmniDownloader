@@ -7,6 +7,7 @@ struct MainTabView: View {
     @EnvironmentObject private var manager: DownloadManager
     @EnvironmentObject private var settings: AppSettings
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
     @AppStorage("omni.language") private var language = "system"
     @StateObject private var tabBarState = FloatingTabBarState()
     @State private var selection = 0
@@ -62,7 +63,7 @@ struct MainTabView: View {
                             onSelect: selectTab
                         )
                         .padding(.horizontal, 20)
-                        .padding(.bottom, 10)
+                        .padding(.bottom, verticalSizeClass == .compact ? 4 : 10)
                     }
                 }
                 .transition(
