@@ -154,59 +154,69 @@ private struct FloatingLiquidTabBar: View {
     var body: some View {
         HStack(spacing: 4) {
             ForEach(items, id: \.index) { item in
-                let isSelected = selection == item.index
-                Button {
-                    onSelect(item.index)
-                } label: {
-                    HStack(spacing: 6) {
-                        ZStack(alignment: .topTrailing) {
-                            Image(systemName: isSelected ? item.activeIcon : item.icon)
-                                .font(.system(size: 15, weight: isSelected ? .semibold : .medium))
-                                .frame(width: 20, height: 20)
-
-                            // 任务活跃数徽标：为 0 时缩放淡出。
-                            if item.index == 1 {
-                                Text(aggregate.activeCount > 99 ? "99+" : "\(aggregate.activeCount)")
-                                    .font(.system(size: 9.5, weight: .bold).monospacedDigit())
-                                    .foregroundColor(isSelected ? OmniPalette.primary : OmniPalette.onPrimary)
-                                    .padding(.horizontal, 4.5)
-                                    .frame(minWidth: 15, minHeight: 15)
-                                    .background(
-                                        isSelected ? OmniPalette.onPrimary : OmniPalette.primary,
-                                        in: Capsule()
-                                    )
-                                    .offset(x: 9, y: -6)
-                                    .scaleEffect(aggregate.activeCount > 0 ? 1 : (reduceMotion ? 1 : 0.4))
-                                    .opacity(aggregate.activeCount > 0 ? 1 : 0)
-                                    .animation(OmniMotion.resolve(OmniMotion.microSpring, reduceMotion: reduceMotion), value: aggregate.activeCount)
-                                    .omniNumericTransition()
-                            }
-                        }
-
-                        Text(L(item.titleKey))
-                            .font(.system(size: 13, weight: isSelected ? .semibold : .medium))
-                            .lineLimit(1)
-                    }
-                    .foregroundColor(isSelected ? OmniPalette.onPrimary : OmniPalette.secondary)
-                    .padding(.horizontal, 14)
-                    .frame(minWidth: 84, height: 44)
-                    .background {
-                        if isSelected {
-                            Capsule()
-                                .fill(OmniPalette.primary)
-                                .matchedGeometryEffect(id: "omni.floating.tab.pill", in: namespace)
-                        }
-                    }
-                    .contentShape(Capsule())
-                }
-                .buttonStyle(OmniFluidPressStyle(scale: 0.95))
-                .accessibilityIdentifier(item.accessibilityId)
-                .accessibilityLabel(L(item.titleKey))
-                .accessibilityAddTraits(isSelected ? .isSelected : [])
+                tabButton(for: item)
             }
         }
         .padding(5)
         .omniLiquidGlass(in: Capsule(), shadowRadius: 18, shadowY: 8)
         .fixedSize(horizontal: true, vertical: true)
+    }
+
+    private func tabButton(for item: TabItem) -> some View {
+        let isSelected = selection == item.index
+        return Button {
+            onSelect(item.index)
+        } label: {
+            HStack(spacing: 6) {
+                tabIcon(for: item, isSelected: isSelected)
+                Text(L(item.titleKey))
+                    .font(.system(size: 13, weight: isSelected ? .semibold : .medium))
+                    .lineLimit(1)
+            }
+            .foregroundColor(isSelected ? OmniPalette.onPrimary : OmniPalette.secondary)
+            .padding(.horizontal, 14)
+            .frame(minWidth: 84, height: 44)
+            .background(tabSelectionBackground(isSelected: isSelected))
+            .contentShape(Capsule())
+        }
+        .buttonStyle(OmniFluidPressStyle(scale: 0.95))
+        .accessibilityIdentifier(item.accessibilityId)
+        .accessibilityLabel(L(item.titleKey))
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+    }
+
+    @ViewBuilder
+    private func tabSelectionBackground(isSelected: Bool) -> some View {
+        if isSelected {
+            Capsule()
+                .fill(OmniPalette.primary)
+                .matchedGeometryEffect(id: "omni.floating.tab.pill", in: namespace)
+        }
+    }
+
+    private func tabIcon(for item: TabItem, isSelected: Bool) -> some View {
+        ZStack(alignment: .topTrailing) {
+            Image(systemName: isSelected ? item.activeIcon : item.icon)
+                .font(.system(size: 15, weight: isSelected ? .semibold : .medium))
+                .frame(width: 20, height: 20)
+
+            if item.index == 1 {
+                let badgeText = aggregate.activeCount > 99 ? "99+" : "\(aggregate.activeCount)"
+                let badgeFg = isSelected ? OmniPalette.primary : OmniPalette.onPrimary
+                let badgeBg = isSelected ? OmniPalette.onPrimary : OmniPalette.primary
+                let badgeScale: CGFloat = aggregate.activeCount > 0 ? 1 : (reduceMotion ? 1 : 0.4)
+                Text(badgeText)
+                    .font(.system(size: 9.5, weight: .bold).monospacedDigit())
+                    .foregroundColor(badgeFg)
+                    .padding(.horizontal, 4.5)
+                    .frame(minWidth: 15, minHeight: 15)
+                    .background(badgeBg, in: Capsule())
+                    .offset(x: 9, y: -6)
+                    .scaleEffect(badgeScale)
+                    .opacity(aggregate.activeCount > 0 ? 1 : 0)
+                    .animation(OmniMotion.resolve(OmniMotion.microSpring, reduceMotion: reduceMotion), value: aggregate.activeCount)
+                    .omniNumericTransition()
+            }
+        }
     }
 }
