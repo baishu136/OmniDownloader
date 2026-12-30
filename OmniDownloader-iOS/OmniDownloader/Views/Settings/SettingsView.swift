@@ -3,166 +3,349 @@ import Photos
 import UniformTypeIdentifiers
 import ffmpegkit
 
-/// iOS 1.0 原生分组设置主页：全 NavigationLink 推入二级页，支持边缘侧滑返回与自动隐藏底栏。
+/// FlClash 极简无彩色分组设置主页：外观与材质、网络与解析引擎、平台 Cookie 会话及全量既有设置项。
 @MainActor
 struct SettingsView: View {
     @EnvironmentObject private var manager: DownloadManager
     @ObservedObject private var settings = AppSettings.shared
+    @ObservedObject private var sessions = PlatformSession.shared
     @ObservedObject private var rulesStore = DownloadRulesStore.shared
     @ObservedObject private var updates = AppUpdates.shared
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @AppStorage("omni.language") private var language = "system"
 
     private func L(_ text: String) -> String { OmniLocalization.text(text, language: language) }
 
-    private var activeGifCount: Int {
-        manager.tasks.filter { $0.downloadType == .gif && [.pending, .downloading, .processing].contains($0.status) }.count
+    private var appearanceIndexBinding: Binding<Int> {
+        Binding(
+            get: {
+                switch settings.appearance {
+                case "light": return 1
+                case "dark": return 2
+                default: return 0
+                }
+            },
+            set: { idx in
+                let modes = ["system", "light", "dark"]
+                if modes.indices.contains(idx) {
+                    settings.appearance = modes[idx]
+                }
+            }
+        )
+    }
+
+    private var channelIndexBinding: Binding<Int> {
+        Binding(
+            get: { settings.updateChannel == "nightly" ? 1 : 0 },
+            set: { settings.updateChannel = $0 == 1 ? "nightly" : "stable" }
+        )
+    }
+
+    private var configuredCookieSites: [(site: String, count: Int)] {
+        OmniPlatform.cookiePlatforms.compactMap { site in
+            let n = sessions.count(site)
+            return n > 0 ? (site, n) : nil
+        }
     }
 
     var body: some View {
         OmniNavigationContainer {
-            List {
-                // 外观与语言
-                Section {
-                    NavigationLink {
-                        AppearanceSettingsView()
-                    } label: {
-                        settingsRow(
-                            icon: "paintpalette.fill",
-                            tint: OmniPalette.primary,
-                            title: L("外观与语言")
-                        )
+            ScrollView(showsIndicators: false) {
+                VStack(alignment: .leading, spacing: 18) {
+                    HStack {
+                        Text(L("偏好设置"))
+                            .font(.system(size: 30, weight: .bold))
+                            .foregroundColor(OmniPalette.onSurface)
+                            .accessibilityAddTraits(.isHeader)
+                        Spacer()
                     }
-                    .accessibilityIdentifier("omni.settings.appearance")
+                    .padding(.top, 8)
+                    .padding(.bottom, 2)
+
+                    // 1. 外观与材质
+                    settingsGroup(title: L("外观与材质")) {
+                        VStack(alignment: .leading, spacing: 10) {
+                            HStack {
+                                rowIcon("circle.lefthalf.filled")
+                                Text(L("深色模式"))
+                                    .font(.subheadline.weight(.medium))
+                                    .foregroundColor(OmniPalette.onSurface)
+                                Spacer()
+                            }
+                            OmniTaskTabs(
+                                selection: appearanceIndexBinding,
+                                titles: [L("跟随系统"), L("浅色"), L("深色")]
+                            )
+                        }
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 12)
+
+                        hairlineDivider
+
+                        HStack(spacing: 12) {
+                            rowIcon("square.on.square.dashed")
+                            Text(L("液态玻璃材质"))
+                                .font(.subheadline.weight(.medium))
+                                .foregroundColor(OmniPalette.onSurface)
+                            Spacer()
+                            Toggle("", isOn: $settings.liquidGlassEnabled)
+                                .labelsHidden()
+                                .tint(OmniPalette.primary)
+                                .onChange(of: settings.liquidGlassEnabled) { _ in OmniHaptics.lightTap() }
+                        }
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 10)
+
+                        hairlineDivider
+
+                        NavigationLink {
+                            AppearanceSettingsView()
+                        } label: {
+                            navRowContent(icon: "globe", title: L("外观与语言"))
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("omni.settings.appearance")
+                    }
+
+                    // 2. 网络与解析引擎
+                    settingsGroup(title: L("网络与解析引擎")) {
+                        HStack(spacing: 12) {
+                            rowIcon("network")
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(L("HTTP / SOCKS 代理"))
+                                    .font(.subheadline.weight(.medium))
+                                    .foregroundColor(OmniPalette.onSurface)
+                                if !settings.savedProxyAddress.isEmpty {
+                                    Text(settings.savedProxyAddress)
+                                        .font(.caption2.monospaced())
+                                        .foregroundColor(OmniPalette.secondary)
+                                        .lineLimit(1)
+                                }
+                            }
+                            Spacer()
+                            if !settings.savedProxyAddress.isEmpty {
+                                Toggle("", isOn: Binding(
+                                    get: { settings.isProxyEnabled },
+                                    set: { enabled in
+                                        OmniHaptics.lightTap()
+                                        _ = settings.setProxyEnabled(enabled)
+                                    }
+                                ))
+                                .labelsHidden()
+                                .tint(OmniPalette.primary)
+                            }
+                        }
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 10)
+
+                        hairlineDivider
+
+                        NavigationLink {
+                            ProxySettingsView()
+                        } label: {
+                            navRowContent(
+                                icon: "slider.horizontal.2.rectangle.and.arrow.triangle.2.circlepath",
+                                title: L("网络代理"),
+                                trailing: settings.isProxyEnabled ? L("已开启") : L("直连")
+                            )
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("omni.settings.proxy")
+
+                        hairlineDivider
+
+                        VStack(alignment: .leading, spacing: 10) {
+                            HStack {
+                                rowIcon("cpu")
+                                Text(L("引擎通道"))
+                                    .font(.subheadline.weight(.medium))
+                                    .foregroundColor(OmniPalette.onSurface)
+                                Spacer()
+                            }
+                            OmniTaskTabs(
+                                selection: channelIndexBinding,
+                                titles: ["Stable", "Nightly"]
+                            )
+                        }
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 12)
+
+                        hairlineDivider
+
+                        NavigationLink {
+                            EngineSettingsView()
+                        } label: {
+                            navRowContent(icon: "wrench.and.screwdriver", title: L("下载引擎"))
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("omni.settings.engine")
+                    }
+
+                    // 3. 平台 Cookie 会话
+                    settingsGroup(title: L("平台 Cookie 会话")) {
+                        if !configuredCookieSites.isEmpty {
+                            ScrollView(.horizontal, showsIndicators: false) {
+                                HStack(spacing: 6) {
+                                    ForEach(configuredCookieSites, id: \.site) { item in
+                                        HStack(spacing: 5) {
+                                            Circle()
+                                                .fill(OmniPalette.success)
+                                                .frame(width: 5.5, height: 5.5)
+                                            Text(L(item.site))
+                                                .font(.caption2.weight(.semibold))
+                                                .foregroundColor(OmniPalette.onSurface)
+                                            Text("\(item.count)")
+                                                .font(.caption2.monospacedDigit())
+                                                .foregroundColor(OmniPalette.secondary)
+                                        }
+                                        .padding(.horizontal, 9)
+                                        .padding(.vertical, 5)
+                                        .background(OmniPalette.surfaceVariant, in: Capsule())
+                                    }
+                                }
+                                .padding(.horizontal, 14)
+                                .padding(.vertical, 10)
+                            }
+                            hairlineDivider
+                        }
+
+                        NavigationLink {
+                            AccountsSettingsView()
+                        } label: {
+                            navRowContent(
+                                icon: "person.crop.circle",
+                                title: L("账号"),
+                                trailing: configuredCookieSites.isEmpty
+                                    ? L("未导入")
+                                    : OmniLocalization.fmt("%d 个平台", configuredCookieSites.count)
+                            )
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("omni.settings.accounts")
+                    }
+
+                    // 4. 下载与工具
+                    settingsGroup(title: L("下载与工具")) {
+                        NavigationLink {
+                            DownloadsSettingsView()
+                        } label: {
+                            navRowContent(icon: "folder", title: L("下载与存储"))
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("omni.settings.downloads")
+
+                        hairlineDivider
+
+                        NavigationLink {
+                            DownloadRulesSettingsView()
+                        } label: {
+                            navRowContent(icon: "slider.horizontal.3", title: L("下载规则"))
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("omni.settings.rules")
+
+                        hairlineDivider
+
+                        NavigationLink {
+                            PluginsSettingsView()
+                        } label: {
+                            navRowContent(icon: "puzzlepiece.extension", title: L("核心服务与插件"))
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("omni.settings.plugins")
+
+                        hairlineDivider
+
+                        NavigationLink {
+                            GifToolsView()
+                        } label: {
+                            navRowContent(icon: "photo.stack", title: L("GIF 工具"))
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("omni.settings.gif")
+
+                        hairlineDivider
+
+                        NavigationLink {
+                            RelaySettingsView()
+                        } label: {
+                            navRowContent(icon: "server.rack", title: L("中转站"))
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("omni.settings.relay")
+                    }
+
+                    // 5. 系统与关于
+                    settingsGroup(title: L("系统")) {
+                        NavigationLink {
+                            AboutSettingsView()
+                        } label: {
+                            navRowContent(icon: "info.circle", title: L("关于"), trailing: "v\(AppSettings.appVersionString)")
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("omni.settings.about")
+                    }
                 }
-
-                // 下载与自动化
-                Section(header: Text(L("下载与工具"))) {
-                    NavigationLink {
-                        DownloadsSettingsView()
-                    } label: {
-                        settingsRow(
-                            icon: "folder.fill",
-                            tint: .blue,
-                            title: L("下载与存储")
-                        )
-                    }
-                    .accessibilityIdentifier("omni.settings.downloads")
-
-                    NavigationLink {
-                        DownloadRulesSettingsView()
-                    } label: {
-                        settingsRow(
-                            icon: "slider.horizontal.3",
-                            tint: .purple,
-                            title: L("下载规则")
-                        )
-                    }
-                    .accessibilityIdentifier("omni.settings.rules")
-
-                    NavigationLink {
-                        PluginsSettingsView()
-                    } label: {
-                        settingsRow(
-                            icon: "puzzlepiece.extension.fill",
-                            tint: .indigo,
-                            title: L("核心服务与插件")
-                        )
-                    }
-                    .accessibilityIdentifier("omni.settings.plugins")
-
-                    NavigationLink {
-                        GifToolsView()
-                    } label: {
-                        settingsRow(
-                            icon: "photo.stack.fill",
-                            tint: .orange,
-                            title: L("GIF 工具")
-                        )
-                    }
-                    .accessibilityIdentifier("omni.settings.gif")
-                }
-
-                // 网络与账号
-                Section(header: Text(L("网络与账号"))) {
-                    NavigationLink {
-                        ProxySettingsView()
-                    } label: {
-                        settingsRow(
-                            icon: "network",
-                            tint: .teal,
-                            title: L("网络代理")
-                        )
-                    }
-                    .accessibilityIdentifier("omni.settings.proxy")
-
-                    NavigationLink {
-                        RelaySettingsView()
-                    } label: {
-                        settingsRow(
-                            icon: "server.rack",
-                            tint: .indigo,
-                            title: L("中转站")
-                        )
-                    }
-                    .accessibilityIdentifier("omni.settings.relay")
-
-                    NavigationLink {
-                        AccountsSettingsView()
-                    } label: {
-                        settingsRow(
-                            icon: "person.crop.circle.fill",
-                            tint: .pink,
-                            title: L("账号")
-                        )
-                    }
-                    .accessibilityIdentifier("omni.settings.accounts")
-                }
-
-                // 引擎与关于
-                Section(header: Text(L("系统"))) {
-                    NavigationLink {
-                        EngineSettingsView()
-                    } label: {
-                        settingsRow(
-                            icon: "cpu.fill",
-                            tint: .green,
-                            title: L("下载引擎")
-                        )
-                    }
-                    .accessibilityIdentifier("omni.settings.engine")
-
-                    NavigationLink {
-                        AboutSettingsView()
-                    } label: {
-                        settingsRow(
-                            icon: "info.circle.fill",
-                            tint: .gray,
-                            title: L("关于")
-                        )
-                    }
-                    .accessibilityIdentifier("omni.settings.about")
-                }
+                .padding(.horizontal, 16)
+                .padding(.top, 4)
+                .padding(.bottom, 116)
+                .omniResponsiveWidth(720)
             }
-            .listStyle(.insetGrouped)
-            .omniHideScrollBackground()
             .background(OmniPalette.background.ignoresSafeArea())
-            .navigationTitle(L("偏好设置"))
-            .navigationBarTitleDisplayMode(.large)
+            .omniHideNavigationBar()
+            .onAppear {
+                settings.refreshProxyState()
+            }
         }
     }
 
-    private func settingsRow(icon: String, tint: Color, title: String) -> some View {
-        HStack(spacing: 12) {
-            Image(systemName: icon)
-                .font(.system(size: 14, weight: .semibold))
-                .foregroundColor(.white)
-                .frame(width: 28, height: 28)
-                .background(tint, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+    private func settingsGroup<Content: View>(title: String, @ViewBuilder content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: 7) {
             Text(title)
-                .font(.body)
-                .foregroundColor(OmniPalette.onSurface)
+                .font(.caption.weight(.semibold))
+                .foregroundColor(OmniPalette.secondary)
+                .padding(.horizontal, 4)
+
+            VStack(spacing: 0) {
+                content()
+            }
+            .omniCard(radius: OmniRadius.card)
         }
-        .padding(.vertical, 2)
+    }
+
+    private var hairlineDivider: some View {
+        Rectangle()
+            .fill(OmniPalette.hairline)
+            .frame(height: max(0.5, OmniRadius.hairline))
+            .padding(.leading, 44)
+    }
+
+    private func rowIcon(_ name: String) -> some View {
+        Image(systemName: name)
+            .font(.system(size: 14, weight: .medium))
+            .foregroundColor(OmniPalette.onSurface)
+            .frame(width: 24, height: 24)
+    }
+
+    private func navRowContent(icon: String, title: String, trailing: String? = nil) -> some View {
+        HStack(spacing: 12) {
+            rowIcon(icon)
+            Text(title)
+                .font(.subheadline.weight(.medium))
+                .foregroundColor(OmniPalette.onSurface)
+            Spacer(minLength: 8)
+            if let trailing = trailing, !trailing.isEmpty {
+                Text(trailing)
+                    .font(.caption.monospacedDigit())
+                    .foregroundColor(OmniPalette.secondary)
+            }
+            Image(systemName: "chevron.right")
+                .font(.caption2.weight(.semibold))
+                .foregroundColor(OmniPalette.secondary.opacity(0.75))
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 12)
+        .contentShape(Rectangle())
     }
 }
 
@@ -363,14 +546,20 @@ private struct ProxySettingsView: View {
                     .disableAutocorrection(true)
                     .keyboardType(.URL)
                 Button(L("设置代理")) {
+                    let trimmed = proxy.trimmingCharacters(in: .whitespacesAndNewlines)
                     let old = UserDefaults.standard.string(forKey: "omni.proxy") ?? ""
-                    UserDefaults.standard.set(proxy.trimmingCharacters(in: .whitespacesAndNewlines), forKey: "omni.proxy")
+                    UserDefaults.standard.set(trimmed, forKey: "omni.proxy")
+                    if !trimmed.isEmpty {
+                        UserDefaults.standard.set(trimmed, forKey: AppSettings.Keys.savedProxy)
+                    }
                     do {
                         _ = try OmniNetwork.configuration()
+                        AppSettings.shared.refreshProxyState()
                         OmniHaptics.success()
                         message = L("代理设置已保存，请重新解析原链接")
                     } catch {
                         UserDefaults.standard.set(old, forKey: "omni.proxy")
+                        AppSettings.shared.refreshProxyState()
                         OmniHaptics.warning()
                         message = error.localizedDescription
                     }
@@ -380,6 +569,8 @@ private struct ProxySettingsView: View {
                     Button(L("清空代理"), role: .destructive) {
                         proxy = ""
                         UserDefaults.standard.set("", forKey: "omni.proxy")
+                        UserDefaults.standard.set("", forKey: AppSettings.Keys.savedProxy)
+                        AppSettings.shared.refreshProxyState()
                         OmniHaptics.lightTap()
                         message = L("已清空代理设置")
                     }

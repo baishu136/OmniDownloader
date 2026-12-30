@@ -602,6 +602,8 @@
 				"991F94ACE57BF30F7C201943",
 				"30789A7340C479C330BF2D17",
 				"98B74B005639172D79BA07C3",
+				"6E083F7F28814415058C0D77",
+				"F409E2C36376637D96AFEC2C",
 			);
 			"sourceTree" = "<group>";
 		};
@@ -787,6 +789,8 @@
 				"352A100AF294AE17E457CC09",
 				"20C58AC64F70C30B6B5D5FE2",
 				"B333CFEE22F6A34C1B996979",
+				"A3F591EA467AEBEE1F35275C",
+				"781F986B830E9EA45DB007B7",
 			);
 			"runOnlyForDeploymentPostprocessing" = "0";
 		};
@@ -1758,6 +1762,26 @@
 		"21EA5BFF2996EC1881FD8798" = {
 			"isa" = "PBXBuildFile";
 			"fileRef" = "98B74B005639172D79BA07C3";
+		};
+		"6E083F7F28814415058C0D77" = {
+			"isa" = "PBXFileReference";
+			"lastKnownFileType" = "sourcecode.swift";
+			"path" = "OmniDownloader/Services/TaskProgressStore.swift";
+			"sourceTree" = "<group>";
+		};
+		"A3F591EA467AEBEE1F35275C" = {
+			"isa" = "PBXBuildFile";
+			"fileRef" = "6E083F7F28814415058C0D77";
+		};
+		"F409E2C36376637D96AFEC2C" = {
+			"isa" = "PBXFileReference";
+			"lastKnownFileType" = "sourcecode.swift";
+			"path" = "OmniDownloader/Views/Tasks/TaskProgressMicroView.swift";
+			"sourceTree" = "<group>";
+		};
+		"781F986B830E9EA45DB007B7" = {
+			"isa" = "PBXBuildFile";
+			"fileRef" = "F409E2C36376637D96AFEC2C";
 		};
 	};
 	"rootObject" = "777777778888999900000001";

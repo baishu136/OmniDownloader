@@ -1,97 +1,573 @@
 import SwiftUI
 
-/// 原生下载任务列表页：毛玻璃顶栏、滑动胶囊分段器、数值滚动与极简空状态。
+/// 任务管理页（对齐 Android 卡片架构 × FlClash 细线视觉）：
+/// 顶部全部暂停/继续与多选胶囊、带计数横向筛选栏 + 清已完成、合集聚合与分集抽屉、多选液态玻璃批量栏、4.5s 液态玻璃 Undo Toast。
 @MainActor
 struct TasksView: View {
+    private enum TaskFilter: Int, CaseIterable, Identifiable {
+        case all = 0
+        case active = 1
+        case completed = 2
+        case failed = 3
+
+        var id: Int { rawValue }
+
+        var titleKey: String {
+            switch self {
+            case .all: return "全部"
+            case .active: return "进行中"
+            case .completed: return "已完成"
+            case .failed: return "失败"
+            }
+        }
+    }
+
     @EnvironmentObject private var manager: DownloadManager
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @AppStorage("omni.language") private var language = "system"
-    @State private var selected = 0
-    @State private var clearing = false
+
+    @State private var filter: TaskFilter = .all
+    @State private var isSelecting = false
+    @State private var selectedItemIds = Set<String>()
+    @State private var undoRecords: [DownloadManager.RemovedTaskRecord] = []
+    @State private var undoMessage = ""
+    @State private var undoTimerTask: Task<Void, Never>?
+    @State private var infoToast = ""
+    @State private var infoTimerTask: Task<Void, Never>?
+    @State private var batchSaving = false
+    @Namespace private var filterNamespace
 
     private func L(_ text: String) -> String { OmniLocalization.text(text, language: language) }
 
-    var body: some View {
-        let (items, otherCount) = DownloadManager.taskList(manager.tasks, completed: selected == 1)
-        let activeCount = selected == 1 ? otherCount : items.count
-        let doneCount = selected == 1 ? items.count : otherCount
+    /// 按筛选维度聚合任务（同一合集聚合为单张卡片，保证计数与渲染一致）。
+    private func displayItems(for targetFilter: TaskFilter) -> [TaskDisplayItem] {
+        var groups: [String: [DownloadTask]] = [:]
+        var ordered: [TaskDisplayItem] = []
 
-        OmniNavigationContainer {
-            VStack(spacing: 12) {
-                OmniTaskTabs(
-                    selection: $selected,
-                    titles: [
-                        activeCount == 0 ? L("进行中") : "\(L("进行中")) (\(activeCount))",
-                        doneCount == 0 ? L("已完成") : "\(L("已完成")) (\(doneCount))"
-                    ]
-                )
-                .padding(.horizontal, 16)
-                .padding(.top, 4)
-
-                if items.isEmpty {
-                    Spacer()
-                    VStack(spacing: 10) {
-                        Image(systemName: selected == 1 ? "checkmark.circle" : "tray")
-                            .font(.system(size: 40, weight: .light))
-                            .foregroundColor(OmniPalette.secondary.opacity(0.65))
-                        Text(L(selected == 1 ? "暂无已完成任务" : "暂无下载任务"))
-                            .font(.subheadline)
-                            .foregroundColor(OmniPalette.secondary)
-                    }
-                    Spacer()
-                } else {
-                    ScrollView {
-                        LazyVStack(spacing: 12) {
-                            ForEach(items) { item in
-                                switch item {
-                                case .single(let task):
-                                    TaskCard(task: task)
-                                case .collection(let id, let title, let tasks):
-                                    CollectionTaskCard(collectionId: id, collectionTitle: title, tasks: tasks)
-                                }
-                            }
-                        }
-                        .padding(.horizontal, 16)
-                        .padding(.vertical, 6)
-                        .padding(.bottom, 16)
-                    }
+        for task in manager.tasks {
+            let id = task.collectionId ?? ""
+            if id.isEmpty {
+                ordered.append(.single(task: task))
+            } else {
+                if groups[id] == nil {
+                    ordered.append(.collection(collectionId: id, collectionTitle: task.collectionTitle ?? task.title, tasks: []))
                 }
+                groups[id, default: []].append(task)
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-            .background(OmniPalette.background.ignoresSafeArea())
-            .navigationTitle(L("下载任务"))
-            .navigationBarTitleDisplayMode(.large)
-            .toolbar {
-                ToolbarItem(placement: .navigationBarTrailing) {
-                    Menu {
-                        Button {
-                            OmniHaptics.lightTap()
-                            manager.pauseAll()
-                        } label: {
-                            Label(L("全部暂停"), systemImage: "pause.circle")
-                        }
-                        Button {
-                            OmniHaptics.lightTap()
-                            manager.resumeAll()
-                        } label: {
-                            Label(L("继续未完成任务"), systemImage: "play.circle")
-                        }
-                        Divider()
-                        Button(role: .destructive) {
-                            clearing = true
-                        } label: {
-                            Label(L("清空已完成记录"), systemImage: "trash")
-                        }
-                    } label: {
-                        Image(systemName: "ellipsis.circle")
-                            .font(.body)
-                    }
-                    .accessibilityLabel(L("任务操作"))
+        }
+
+        var assembled: [TaskDisplayItem] = []
+        assembled.reserveCapacity(ordered.count)
+        for item in ordered {
+            switch item {
+            case .single(let task):
+                if matches(task, filter: targetFilter) {
+                    assembled.append(.single(task: task))
+                }
+            case .collection(let cid, let title, _):
+                guard var episodes = groups.removeValue(forKey: cid) else { continue }
+                episodes.sort { $0.episodeIndex < $1.episodeIndex }
+                if matchesCollection(episodes, filter: targetFilter) {
+                    assembled.append(.collection(collectionId: cid, collectionTitle: title, tasks: episodes))
                 }
             }
         }
-        .confirmationDialog(L("清空已完成记录会保留已下载的文件"), isPresented: $clearing, titleVisibility: .visible) {
-            Button(L("清空记录"), role: .destructive) { manager.clearCompletedTasks() }
-            Button(L("取消"), role: .cancel) {}
+        return assembled
+    }
+
+    private func matches(_ task: DownloadTask, filter: TaskFilter) -> Bool {
+        switch filter {
+        case .all: return true
+        case .active: return [.pending, .analyzing, .downloading, .processing, .paused].contains(task.status)
+        case .completed: return task.status == .completed
+        case .failed: return [.failed, .waitingForAuth, .cancelled].contains(task.status)
+        }
+    }
+
+    private func matchesCollection(_ episodes: [DownloadTask], filter: TaskFilter) -> Bool {
+        switch filter {
+        case .all: return !episodes.isEmpty
+        case .active:
+            return episodes.contains { [.pending, .analyzing, .downloading, .processing, .paused].contains($0.status) }
+        case .completed:
+            return !episodes.isEmpty && episodes.allSatisfy { $0.status == .completed }
+        case .failed:
+            return episodes.contains { [.failed, .waitingForAuth, .cancelled].contains($0.status) }
+        }
+    }
+
+    private var hasAnyActive: Bool {
+        manager.tasks.contains { [.pending, .analyzing, .downloading, .processing].contains($0.status) }
+    }
+
+    private var hasAnyResumable: Bool {
+        manager.tasks.contains { [.paused, .failed, .cancelled].contains($0.status) }
+    }
+
+    private var completedRecordCount: Int {
+        manager.tasks.filter { $0.status == .completed }.count
+    }
+
+    var body: some View {
+        let allItems = displayItems(for: .all)
+        let activeItems = displayItems(for: .active)
+        let completedItems = displayItems(for: .completed)
+        let failedItems = displayItems(for: .failed)
+        let currentItems: [TaskDisplayItem] = {
+            switch filter {
+            case .all: return allItems
+            case .active: return activeItems
+            case .completed: return completedItems
+            case .failed: return failedItems
+            }
+        }()
+
+        let counts: [TaskFilter: Int] = [
+            .all: allItems.count,
+            .active: activeItems.count,
+            .completed: completedItems.count,
+            .failed: failedItems.count
+        ]
+
+        OmniNavigationContainer {
+            ZStack(alignment: .bottom) {
+                OmniPalette.background.ignoresSafeArea()
+
+                VStack(spacing: 10) {
+                    // 1. 顶部栏：左侧标题 + 右侧「全部暂停/继续」与「多选」细线胶囊
+                    HStack(spacing: 8) {
+                        Text(L("任务"))
+                            .font(.system(size: 30, weight: .bold))
+                            .foregroundColor(OmniPalette.onSurface)
+                            .accessibilityAddTraits(.isHeader)
+
+                        Spacer(minLength: 8)
+
+                        if hasAnyActive || hasAnyResumable {
+                            headerCapsuleButton(
+                                title: L(hasAnyActive ? "全部暂停" : "全部继续"),
+                                icon: hasAnyActive ? "pause.fill" : "play.fill"
+                            ) {
+                                if hasAnyActive {
+                                    manager.pauseAll()
+                                } else {
+                                    manager.resumeAll()
+                                }
+                            }
+                        }
+
+                        if !allItems.isEmpty {
+                            headerCapsuleButton(
+                                title: L(isSelecting ? "完成" : "多选"),
+                                icon: isSelecting ? "checkmark" : "checkmark.circle",
+                                active: isSelecting
+                            ) {
+                                withAnimation(OmniMotion.resolve(OmniMotion.microSpring, reduceMotion: reduceMotion)) {
+                                    isSelecting.toggle()
+                                    if !isSelecting { selectedItemIds.removeAll() }
+                                }
+                            }
+                        }
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.top, 8)
+                    .omniResponsiveWidth(720)
+
+                    // 2. 横向筛选胶囊条 + 右侧「清已完成」快捷按钮
+                    HStack(spacing: 8) {
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: 6) {
+                                ForEach(TaskFilter.allCases) { item in
+                                    let isSelected = filter == item
+                                    let count = counts[item] ?? 0
+                                    Button {
+                                        guard filter != item else { return }
+                                        OmniHaptics.selection()
+                                        withAnimation(OmniMotion.resolve(OmniMotion.microSpring, reduceMotion: reduceMotion)) {
+                                            filter = item
+                                        }
+                                    } label: {
+                                        ZStack {
+                                            if isSelected {
+                                                Capsule()
+                                                    .fill(OmniPalette.primary)
+                                                    .matchedGeometryEffect(id: "omni.tasks.filter.pill", in: filterNamespace)
+                                            }
+                                            HStack(spacing: 4) {
+                                                Text(L(item.titleKey))
+                                                    .font(.caption.weight(isSelected ? .semibold : .medium))
+                                                if count > 0 {
+                                                    Text("\(count)")
+                                                        .font(.caption2.monospacedDigit().weight(.semibold))
+                                                        .opacity(isSelected ? 0.85 : 0.72)
+                                                        .omniNumericTransition()
+                                                }
+                                            }
+                                            .foregroundColor(isSelected ? OmniPalette.onPrimary : OmniPalette.secondary)
+                                            .padding(.horizontal, 11)
+                                            .frame(minHeight: 30)
+                                        }
+                                        .background(
+                                            isSelected ? Color.clear : OmniPalette.surface,
+                                            in: Capsule()
+                                        )
+                                        .overlay(
+                                            Capsule().stroke(isSelected ? Color.clear : OmniPalette.hairline, lineWidth: max(0.5, OmniRadius.hairline))
+                                        )
+                                    }
+                                    .buttonStyle(OmniFluidPressStyle())
+                                }
+                            }
+                        }
+
+                        if completedRecordCount > 0 && !isSelecting {
+                            Button {
+                                OmniHaptics.lightTap()
+                                let removed = manager.removeCompletedRecords()
+                                if !removed.isEmpty {
+                                    presentUndoToast(records: removed, message: OmniLocalization.fmt("已清除 %d 条已完成记录", removed.count))
+                                }
+                            } label: {
+                                Text(L("清已完成"))
+                                    .font(.caption.weight(.medium))
+                                    .foregroundColor(OmniPalette.secondary)
+                                    .padding(.horizontal, 10)
+                                    .frame(minHeight: 30)
+                                    .background(OmniPalette.surface, in: Capsule())
+                                    .overlay(Capsule().stroke(OmniPalette.hairline, lineWidth: max(0.5, OmniRadius.hairline)))
+                            }
+                            .buttonStyle(OmniFluidPressStyle())
+                            .transition(.opacity)
+                        }
+                    }
+                    .padding(.horizontal, 16)
+                    .omniResponsiveWidth(720)
+
+                    // 3. 任务列表或极简空状态
+                    if currentItems.isEmpty {
+                        Spacer()
+                        VStack(spacing: 10) {
+                            Image(systemName: emptyIcon(for: filter))
+                                .font(.system(size: 34, weight: .light))
+                                .foregroundColor(OmniPalette.secondary.opacity(0.6))
+                            Text(L(emptyText(for: filter)))
+                                .font(.subheadline)
+                                .foregroundColor(OmniPalette.secondary)
+                        }
+                        .padding(.bottom, 84)
+                        Spacer()
+                    } else {
+                        ScrollView(showsIndicators: false) {
+                            LazyVStack(spacing: 10) {
+                                ForEach(currentItems) { item in
+                                    switch item {
+                                    case .single(let task):
+                                        TaskCard(
+                                            task: task,
+                                            isSelecting: isSelecting,
+                                            isSelected: selectedItemIds.contains(item.id),
+                                            onToggleSelect: { toggleSelection(item.id) },
+                                            onDirectRemove: { removeDirectly($0) },
+                                            onNotice: { showInfoToast($0) }
+                                        )
+                                    case .collection(let cid, let title, let tasks):
+                                        CollectionTaskCard(
+                                            collectionId: cid,
+                                            collectionTitle: title,
+                                            tasks: tasks,
+                                            isSelecting: isSelecting,
+                                            isSelected: selectedItemIds.contains(item.id),
+                                            onToggleSelect: { toggleSelection(item.id) },
+                                            onDirectRemove: { removeDirectly($0) }
+                                        )
+                                    }
+                                }
+                            }
+                            .padding(.horizontal, 16)
+                            .padding(.top, 2)
+                            .padding(.bottom, isSelecting ? 176 : 116)
+                            .omniResponsiveWidth(720)
+                        }
+                    }
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+
+                // 4. 顶层悬浮浮层（多选批量操作栏 + 4.5s 液态玻璃 Undo Toast / 轻提示）
+                VStack(spacing: 8) {
+                    if !infoToast.isEmpty {
+                        HStack(spacing: 8) {
+                            Image(systemName: "checkmark.circle.fill")
+                                .font(.caption)
+                                .foregroundColor(OmniPalette.success)
+                            Text(infoToast)
+                                .font(.caption.weight(.medium))
+                                .foregroundColor(OmniPalette.onSurface)
+                                .lineLimit(2)
+                        }
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 10)
+                        .omniLiquidGlass(in: Capsule(), shadowRadius: 12, shadowY: 4)
+                        .transition(reduceMotion ? .opacity : .opacity.combined(with: .offset(y: 10)))
+                    }
+
+                    if !undoRecords.isEmpty {
+                        undoToastBar
+                            .transition(reduceMotion ? .opacity : .opacity.combined(with: .offset(y: 14)))
+                    }
+
+                    if isSelecting {
+                        multiSelectBatchBar(currentItems: currentItems)
+                            .transition(reduceMotion ? .opacity : .opacity.combined(with: .offset(y: 16)))
+                    }
+                }
+                .padding(.horizontal, 16)
+                .padding(.bottom, 76)
+                .omniResponsiveWidth(720)
+            }
+            .omniHideNavigationBar()
+        }
+        .onChange(of: manager.tasks.count) { _ in
+            if manager.tasks.isEmpty && isSelecting {
+                isSelecting = false
+                selectedItemIds.removeAll()
+            }
+        }
+        .onDisappear {
+            undoTimerTask?.cancel()
+            infoTimerTask?.cancel()
+        }
+    }
+
+    // MARK: - 液态玻璃撤销胶囊（4.5s 自动关闭）
+
+    private var undoToastBar: some View {
+        HStack(spacing: 12) {
+            Text(undoMessage)
+                .font(.caption.weight(.medium))
+                .foregroundColor(OmniPalette.onSurface)
+                .lineLimit(1)
+
+            Spacer(minLength: 8)
+
+            Button {
+                OmniHaptics.success()
+                undoTimerTask?.cancel()
+                let records = undoRecords
+                withAnimation(OmniMotion.resolve(OmniMotion.largeTransition, reduceMotion: reduceMotion)) {
+                    undoRecords = []
+                    undoMessage = ""
+                }
+                manager.restoreTaskRecords(records)
+            } label: {
+                Text(L("撤销"))
+                    .font(.caption.weight(.semibold))
+                    .foregroundColor(OmniPalette.onPrimary)
+                    .padding(.horizontal, 12)
+                    .frame(minHeight: 28)
+                    .background(OmniPalette.primary, in: Capsule())
+            }
+            .buttonStyle(OmniFluidPressStyle())
+        }
+        .padding(.leading, 14)
+        .padding(.trailing, 8)
+        .padding(.vertical, 8)
+        .omniLiquidGlass(in: Capsule(), shadowRadius: 16, shadowY: 6)
+    }
+
+    // MARK: - 液态玻璃多选批量操作栏
+
+    private func multiSelectBatchBar(currentItems: [TaskDisplayItem]) -> some View {
+        let allSelected = !currentItems.isEmpty && currentItems.allSatisfy { selectedItemIds.contains($0.id) }
+        let selectedTasks = resolvedTasks(from: currentItems, ids: selectedItemIds)
+        let savableTasks = selectedTasks.filter {
+            $0.status == .completed && $0.localFilePath != nil && ![.audioOnly, .imageZip].contains($0.downloadType)
+        }
+
+        return HStack(spacing: 10) {
+            Button {
+                OmniHaptics.selection()
+                if allSelected {
+                    selectedItemIds.removeAll()
+                } else {
+                    selectedItemIds = Set(currentItems.map(\.id))
+                }
+            } label: {
+                Text(L(allSelected ? "取消全选" : "全选"))
+                    .font(.caption.weight(.semibold))
+                    .foregroundColor(OmniPalette.onSurface)
+                    .padding(.horizontal, 10)
+                    .frame(minHeight: 32)
+                    .background(OmniPalette.surfaceVariant.opacity(0.8), in: Capsule())
+            }
+            .buttonStyle(OmniFluidPressStyle())
+
+            Text(OmniLocalization.fmt("已选 %d 项", selectedItemIds.count))
+                .font(.caption.monospacedDigit().weight(.medium))
+                .foregroundColor(OmniPalette.secondary)
+                .omniNumericTransition()
+
+            Spacer(minLength: 4)
+
+            Button {
+                saveBatchToPhotos(savableTasks)
+            } label: {
+                Text(L(batchSaving ? "保存中" : "保存"))
+                    .font(.caption.weight(.semibold))
+                    .foregroundColor(savableTasks.isEmpty ? OmniPalette.secondary.opacity(0.45) : OmniPalette.onSurface)
+                    .padding(.horizontal, 12)
+                    .frame(minHeight: 32)
+                    .background(OmniPalette.surfaceVariant.opacity(0.85), in: Capsule())
+            }
+            .buttonStyle(OmniFluidPressStyle())
+            .disabled(savableTasks.isEmpty || batchSaving)
+
+            Button {
+                OmniHaptics.lightTap()
+                removeDirectly(selectedTasks)
+                withAnimation(OmniMotion.resolve(OmniMotion.microSpring, reduceMotion: reduceMotion)) {
+                    selectedItemIds.removeAll()
+                    isSelecting = false
+                }
+            } label: {
+                Text(L("删除"))
+                    .font(.caption.weight(.semibold))
+                    .foregroundColor(selectedTasks.isEmpty ? OmniPalette.error.opacity(0.4) : OmniPalette.error)
+                    .padding(.horizontal, 12)
+                    .frame(minHeight: 32)
+                    .background(OmniPalette.error.opacity(0.10), in: Capsule())
+            }
+            .buttonStyle(OmniFluidPressStyle())
+            .disabled(selectedTasks.isEmpty)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 9)
+        .omniLiquidGlass(in: RoundedRectangle(cornerRadius: OmniRadius.card, style: .continuous), shadowRadius: 16, shadowY: 6)
+    }
+
+    // MARK: - 辅助操作
+
+    private func headerCapsuleButton(title: String, icon: String, active: Bool = false, action: @escaping () -> Void) -> some View {
+        Button {
+            OmniHaptics.lightTap()
+            action()
+        } label: {
+            HStack(spacing: 4) {
+                Image(systemName: icon)
+                    .font(.system(size: 11, weight: .semibold))
+                Text(title)
+                    .font(.caption.weight(.semibold))
+                    .lineLimit(1)
+            }
+            .foregroundColor(active ? OmniPalette.onPrimary : OmniPalette.onSurface)
+            .padding(.horizontal, 10)
+            .frame(minHeight: 30)
+            .background(active ? OmniPalette.primary : OmniPalette.surface, in: Capsule())
+            .overlay(Capsule().stroke(active ? Color.clear : OmniPalette.hairline, lineWidth: max(0.5, OmniRadius.hairline)))
+        }
+        .buttonStyle(OmniFluidPressStyle())
+    }
+
+    private func toggleSelection(_ id: String) {
+        if !selectedItemIds.insert(id).inserted {
+            selectedItemIds.remove(id)
+        }
+    }
+
+    private func resolvedTasks(from items: [TaskDisplayItem], ids: Set<String>) -> [DownloadTask] {
+        var result: [DownloadTask] = []
+        for item in items where ids.contains(item.id) {
+            switch item {
+            case .single(let task): result.append(task)
+            case .collection(_, _, let tasks): result.append(contentsOf: tasks)
+            }
+        }
+        return result
+    }
+
+    private func removeDirectly(_ tasksToRemove: [DownloadTask]) {
+        let ids = Set(tasksToRemove.map(\.id))
+        let removed = manager.removeTaskRecords(ids: ids)
+        guard !removed.isEmpty else { return }
+        let msg = removed.count == 1
+            ? L("已移除 1 项任务")
+            : OmniLocalization.fmt("已移除 %d 项任务", removed.count)
+        presentUndoToast(records: removed, message: msg)
+    }
+
+    private func presentUndoToast(records: [DownloadManager.RemovedTaskRecord], message: String) {
+        undoTimerTask?.cancel()
+        withAnimation(OmniMotion.resolve(OmniMotion.largeTransition, reduceMotion: reduceMotion)) {
+            undoRecords = records
+            undoMessage = message
+        }
+        undoTimerTask = Task {
+            try? await Task.sleep(nanoseconds: 4_500_000_000)
+            guard !Task.isCancelled else { return }
+            withAnimation(OmniMotion.resolve(OmniMotion.largeTransition, reduceMotion: reduceMotion)) {
+                undoRecords = []
+                undoMessage = ""
+            }
+        }
+    }
+
+    private func showInfoToast(_ text: String) {
+        infoTimerTask?.cancel()
+        withAnimation(OmniMotion.resolve(OmniMotion.largeTransition, reduceMotion: reduceMotion)) {
+            infoToast = text
+        }
+        infoTimerTask = Task {
+            try? await Task.sleep(nanoseconds: 2_600_000_000)
+            guard !Task.isCancelled else { return }
+            withAnimation(OmniMotion.resolve(OmniMotion.largeTransition, reduceMotion: reduceMotion)) {
+                infoToast = ""
+            }
+        }
+    }
+
+    private func saveBatchToPhotos(_ tasksToSave: [DownloadTask]) {
+        guard !tasksToSave.isEmpty, !batchSaving else { return }
+        batchSaving = true
+        Task {
+            defer { batchSaving = false }
+            var saved = 0
+            for task in tasksToSave {
+                guard let path = task.localFilePath else { continue }
+                let url = URL(fileURLWithPath: path)
+                let isImage = [.image, .gif, .cover].contains(task.downloadType)
+                do {
+                    if isImage {
+                        try await MediaSaver.shared.saveImageToAlbum(fileUrl: url)
+                    } else {
+                        try await MediaSaver.shared.saveVideoToAlbum(fileUrl: url)
+                    }
+                    saved += 1
+                } catch {}
+            }
+            if saved > 0 {
+                OmniHaptics.success()
+                showInfoToast(OmniLocalization.fmt("已保存 %d 项到系统相册", saved))
+            } else {
+                OmniHaptics.warning()
+                showInfoToast(L("未能保存到相册，请检查相册权限"))
+            }
+        }
+    }
+
+    private func emptyIcon(for filter: TaskFilter) -> String {
+        switch filter {
+        case .all: return "tray"
+        case .active: return "arrow.down.circle"
+        case .completed: return "checkmark.circle"
+        case .failed: return "exclamationmark.circle"
+        }
+    }
+
+    private func emptyText(for filter: TaskFilter) -> String {
+        switch filter {
+        case .all: return "暂无下载任务"
+        case .active: return "暂无进行中任务"
+        case .completed: return "暂无已完成任务"
+        case .failed: return "暂无失败任务"
         }
     }
 }

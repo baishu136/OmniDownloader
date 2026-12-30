@@ -271,13 +271,14 @@ struct PluginsSettingsView: View {
         }
         .navigationTitle(L("核心服务与插件"))
         .navigationBarTitleDisplayMode(.inline)
+        .omniHideTabBarOnPush()
         .onAppear { refreshMeta() }
         .sheet(isPresented: $showEditor) {
-            NavigationStack {
+            OmniNavigationContainer {
                 VStack(spacing: 10) {
                     TextEditor(text: $editorText)
                         .font(.system(.caption, design: .monospaced))
-                        .autocorrectionDisabled(true)
+                        .disableAutocorrection(true)
                         .textInputAutocapitalization(.never)
                         .padding(8)
                         .background(OmniPalette.surfaceVariant.opacity(0.6), in: RoundedRectangle(cornerRadius: 12))
@@ -331,11 +332,11 @@ struct PluginsSettingsView: View {
             }
         }
         .sheet(item: $testingPlugin) { plugin in
-            NavigationStack {
+            OmniNavigationContainer {
                 Form {
                     Section(header: Text(L("测试输入"))) {
                         TextField(L("输入测试链接…"), text: $testURL)
-                            .autocorrectionDisabled(true)
+                            .disableAutocorrection(true)
                             .textInputAutocapitalization(.never)
                             .keyboardType(.URL)
                         Picker(L("能力钩子"), selection: $testCapability) {
@@ -378,7 +379,7 @@ struct PluginsSettingsView: View {
             }
         }
         .sheet(isPresented: $showDiagnostics) {
-            NavigationStack {
+            OmniNavigationContainer {
                 List {
                     if let d = diagnostics {
                         Section(header: Text(L("扩展运行时快照（按需刷新）"))) {

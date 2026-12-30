@@ -33,6 +33,9 @@ struct AppearanceSettingsView: View {
 
                 Toggle(L("深色模式纯黑背景"), isOn: $settings.amoledEnabled)
                     .onChange(of: settings.amoledEnabled) { _ in OmniHaptics.lightTap() }
+
+                Toggle(L("液态玻璃材质"), isOn: $settings.liquidGlassEnabled)
+                    .onChange(of: settings.liquidGlassEnabled) { _ in OmniHaptics.lightTap() }
             }
 
             // 主题强调色
