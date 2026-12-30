@@ -1,15 +1,10 @@
 package com.omni.downloader.ui.components
 
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.expandVertically
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -31,7 +26,6 @@ import coil.compose.AsyncImage
 import coil.request.CachePolicy
 import coil.request.ImageRequest
 import com.omni.downloader.data.model.DownloadTask
-import com.omni.downloader.data.model.DownloadType
 import com.omni.downloader.data.model.TaskStatus
 import com.omni.downloader.data.repository.TaskProgress
 import com.omni.downloader.ui.design.LocalTabActive
@@ -43,6 +37,48 @@ import com.omni.downloader.ui.theme.SuccessGreen
 import com.omni.downloader.ui.theme.WarningOrange
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
+
+private class EpisodeSummary(tasks: List<DownloadTask>) {
+    val active = ArrayList<DownloadTask>()
+    var completed = 0
+    var failed = 0
+    var hasCancelled = false
+    var hasPending = false
+    var cover = ""
+    var firstPlayable: DownloadTask? = null
+
+    init {
+        for (task in tasks) {
+            if (cover.isEmpty() && task.thumbnailUrl.isNotBlank()) cover = task.thumbnailUrl
+            when (task.status) {
+                TaskStatus.COMPLETED -> {
+                    completed++
+                    if (firstPlayable == null && task.localFilePath.isNotEmpty()) firstPlayable = task
+                }
+                TaskStatus.DOWNLOADING, TaskStatus.PROCESSING -> active.add(task)
+                TaskStatus.FAILED, TaskStatus.WAITING_FOR_AUTH -> failed++
+                TaskStatus.CANCELLED -> hasCancelled = true
+                TaskStatus.PENDING -> hasPending = true
+            }
+        }
+    }
+}
+
+@Composable
+private fun liveEpisodeProgress(
+    active: List<DownloadTask>,
+    provider: ((String) -> StateFlow<TaskProgress>)?
+): Map<String, State<TaskProgress>> {
+    if (provider == null || active.isEmpty() || !LocalTabActive.current) return emptyMap()
+    // 总进度与展开行共用订阅。卡片本身不读取高频的 State.value。
+    val states = HashMap<String, State<TaskProgress>>(active.size)
+    for (task in active) {
+        states[task.id] = key(task.id) {
+            remember(provider) { provider(task.id) }.collectAsStateWithLifecycle()
+        }
+    }
+    return states
+}
 
 /** Collection card with bounded lazy episode details and isolated live progress. */
 @Composable
@@ -62,23 +98,21 @@ fun CollectionTaskCard(
     val strings = LocalAppStrings.current
     val statusColors = com.omni.downloader.ui.theme.LocalStatusColors.current
 
+    val summary = remember(tasks) { EpisodeSummary(tasks) }
+    val progress = liveEpisodeProgress(summary.active, progressFlowProvider)
     val totalCount = tasks.size
-    val completedCount = tasks.count { it.status == TaskStatus.COMPLETED }
-    val failedCount = tasks.count { (it.status == TaskStatus.FAILED || it.status == TaskStatus.WAITING_FOR_AUTH) }
-    val activeTask = tasks.find { it.status == TaskStatus.DOWNLOADING || it.status == TaskStatus.PROCESSING }
+    val completedCount = summary.completed
+    val failedCount = summary.failed
     val isAllCompleted = completedCount == totalCount && totalCount > 0
-    val isDownloading = tasks.any { it.status == TaskStatus.DOWNLOADING || it.status == TaskStatus.PROCESSING }
-    val isPending = tasks.any { it.status == TaskStatus.PENDING } && !isDownloading
-    val hasFailed = tasks.any { (it.status == TaskStatus.FAILED || it.status == TaskStatus.WAITING_FOR_AUTH) || it.status == TaskStatus.CANCELLED }
-
-    val coverUrl = remember(tasks) {
-        tasks.firstOrNull { it.thumbnailUrl.isNotBlank() }?.thumbnailUrl ?: ""
-    }
+    val isDownloading = summary.active.isNotEmpty()
+    val isPending = summary.hasPending && !isDownloading
+    val hasFailed = failedCount > 0 || summary.hasCancelled
+    val coverUrl = summary.cover
 
     var expanded by rememberSaveable(collectionId) { mutableStateOf(false) }
-    var showDeleteDialog by remember { mutableStateOf(false) }
-    var deleteLocalFiles by remember { mutableStateOf(false) }
-    var showCancelDialog by remember { mutableStateOf(false) }
+    val episodeList = rememberSaveable(collectionId, saver = LazyListState.Saver) { LazyListState() }
+    var showDeleteDialog by remember(collectionId) { mutableStateOf(false) }
+    var showCancelDialog by remember(collectionId) { mutableStateOf(false) }
 
     Card(
         modifier = modifier.fillMaxWidth(),
@@ -205,15 +239,13 @@ fun CollectionTaskCard(
 
             Spacer(modifier = Modifier.height(12.dp))
 
-            // 进度条与子任务进度微组件：隔离高频 StateFlow 读取
             CollectionProgressSection(
-                tasks = tasks,
+                active = summary.active,
                 completedCount = completedCount,
                 totalCount = totalCount,
                 isAllCompleted = isAllCompleted,
-                activeTask = activeTask,
                 strings = strings,
-                progressFlowProvider = progressFlowProvider
+                progress = progress
             )
 
             // 可折叠分集明细列表
@@ -223,7 +255,7 @@ fun CollectionTaskCard(
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(6.dp))
                     .clickable { expanded = !expanded }
-                    .padding(vertical = 4.dp),
+                    .heightIn(min = 40.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -243,6 +275,7 @@ fun CollectionTaskCard(
 
             if (expanded) {
                 LazyColumn(
+                    state = episodeList,
                     modifier = Modifier.fillMaxWidth().padding(top = 4.dp).heightIn(max = 280.dp)
                 ) {
                     items(tasks, key = { it.id }, contentType = { "episode" }) { subTask ->
@@ -299,7 +332,7 @@ fun CollectionTaskCard(
                                 }
                                 TaskStatus.DOWNLOADING, TaskStatus.PROCESSING -> {
                                     Text(
-                                        text = "${episodeProgress(subTask, progressFlowProvider).toInt()}%",
+                                        text = "${(progress[subTask.id]?.value?.progress ?: subTask.progress).toInt()}%",
                                         style = MaterialTheme.typography.labelSmall,
                                         color = MaterialTheme.colorScheme.primary,
                                         fontWeight = FontWeight.Bold
@@ -358,7 +391,7 @@ fun CollectionTaskCard(
                 }
 
                 if (isAllCompleted) {
-                    val firstCompleted = tasks.firstOrNull { it.status == TaskStatus.COMPLETED && it.localFilePath.isNotEmpty() }
+                    val firstCompleted = summary.firstPlayable
                     if (firstCompleted != null) {
                         CollectionActionBtn(
                             icon = Icons.Outlined.PlayArrow,
@@ -398,6 +431,7 @@ fun CollectionTaskCard(
     }
 
     if (showDeleteDialog) {
+        var deleteLocalFiles by remember(collectionId) { mutableStateOf(false) }
         AlertDialog(
             onDismissRequest = { showDeleteDialog = false },
             title = {
@@ -483,45 +517,36 @@ fun CollectionTaskCard(
     }
 }
 
-/**
- * 局部隔离的合集进度微组件：
- * 高频子任务进度的监听严格限制在当前函数内部，使得上层 CollectionTaskCard 完全不受重组污染
- */
 @Composable
 private fun CollectionProgressSection(
-    tasks: List<DownloadTask>,
+    active: List<DownloadTask>,
     completedCount: Int,
     totalCount: Int,
     isAllCompleted: Boolean,
-    activeTask: DownloadTask?,
     strings: AppStrings,
-    progressFlowProvider: ((String) -> StateFlow<TaskProgress>)?
+    progress: Map<String, State<TaskProgress>>
 ) {
-    // 隐藏页面中不再订阅高频子任务进度，避免后台动画与可见页滚动抢帧
-    val isActive = LocalTabActive.current
-    val activeProgressState = if (isActive && activeTask != null && progressFlowProvider != null) {
-        progressFlowProvider(activeTask.id).collectAsStateWithLifecycle().value
-    } else null
+    val activeTask = active.firstOrNull()
+    val activeProgressState = activeTask?.let { progress[it.id]?.value }
     val currentProgress = activeProgressState?.progress ?: (activeTask?.progress ?: 0f)
     val currentSpeed = activeProgressState?.speedText ?: (activeTask?.speedText ?: "")
-    val currentEta = LocalAppStrings.current.progressText(activeProgressState?.etaText ?: (activeTask?.etaText ?: ""))
+    val currentEta = strings.progressText(activeProgressState?.etaText ?: (activeTask?.etaText ?: ""))
 
-    // Only the active episode changes per tick; sum the fixed portion once.
-    val fixedProgress = remember(tasks, activeTask?.id) {
-        tasks.sumOf { task ->
-            when {
-                task.id == activeTask?.id -> 0.0
-                task.status == TaskStatus.COMPLETED -> 100.0
-                task.status == TaskStatus.DOWNLOADING || task.status == TaskStatus.PROCESSING -> task.progress.coerceIn(0f, 100f).toDouble()
-                else -> 0.0
+    val overallProgress = remember(active, progress, completedCount, totalCount) {
+        derivedStateOf {
+            var sum = completedCount * 100f
+            for (task in active) {
+                sum += (progress[task.id]?.value?.progress ?: task.progress).coerceIn(0f, 100f)
             }
-        }.toFloat()
+            sum / totalCount.coerceAtLeast(1)
+        }
     }
-    val overallProgress = if (totalCount == 0) 0f else
-        ((fixedProgress + currentProgress.coerceIn(0f, 100f)) / totalCount).coerceIn(0f, 100f)
+    val percent by remember(overallProgress) { derivedStateOf { overallProgress.value.toInt() } }
+    val totalLabel = remember(strings, completedCount, totalCount, percent) {
+        strings.collectionTotalProgress.format(completedCount, totalCount, percent)
+    }
 
     Column(modifier = Modifier.fillMaxWidth()) {
-        // 1. 总进度条
         Column(modifier = Modifier.fillMaxWidth()) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -529,13 +554,13 @@ private fun CollectionProgressSection(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = String.format(strings.collectionTotalProgress, completedCount, totalCount, overallProgress.toInt()),
+                    text = totalLabel,
                     style = MaterialTheme.typography.bodySmall,
                     fontWeight = FontWeight.Medium,
                     color = MaterialTheme.colorScheme.onSurface
                 )
                 Text(
-                    text = "${overallProgress.toInt()}%",
+                    text = "$percent%",
                     style = MaterialTheme.typography.labelMedium,
                     fontWeight = FontWeight.Bold,
                     color = if (isAllCompleted) SuccessGreen else MaterialTheme.colorScheme.primary
@@ -545,7 +570,7 @@ private fun CollectionProgressSection(
             Spacer(modifier = Modifier.height(6.dp))
 
             LinearProgressIndicator(
-                progress = { (overallProgress / 100f).coerceIn(0f, 1f) },
+                progress = { (overallProgress.value / 100f).coerceIn(0f, 1f) },
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(7.dp)
@@ -555,7 +580,6 @@ private fun CollectionProgressSection(
             )
         }
 
-        // 2. 当前分集子进度
         if (activeTask != null) {
             Spacer(modifier = Modifier.height(10.dp))
             Surface(
@@ -576,7 +600,9 @@ private fun CollectionProgressSection(
                         )
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(
-                            text = String.format(strings.collectionCurrentSubTask, activeTask.episodeIndex, totalCount, activeTask.title),
+                            text = remember(strings, activeTask.episodeIndex, totalCount, activeTask.title) {
+                                strings.collectionCurrentSubTask.format(activeTask.episodeIndex, totalCount, activeTask.title)
+                            },
                             style = MaterialTheme.typography.labelMedium,
                             fontWeight = FontWeight.SemiBold,
                             maxLines = 1,
@@ -633,10 +659,4 @@ private fun CollectionActionBtn(
     com.omni.downloader.ui.design.OmniPillButton(
         text = text, icon = icon, primary = isPrimary, onClick = onClick
     )
-}
-
-@Composable
-private fun episodeProgress(task: DownloadTask, provider: ((String) -> StateFlow<TaskProgress>)?): Float {
-    val flow = remember(task.id, provider) { provider?.invoke(task.id) }
-    return if (LocalTabActive.current && flow != null) flow.collectAsStateWithLifecycle().value.progress else task.progress
 }

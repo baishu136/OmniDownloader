@@ -81,10 +81,10 @@ internal class HomeImageResults(
         }
     }
     if (active && currentPost != null) preview?.let { index ->
-        com.omni.downloader.ui.components.ImageViewer(currentPost!!.resources.size, index, { rememberImageRequest(requests,currentPost!!.resources[it],false) },
-            onDismiss = { preview = null }, onSave = { viewModel.downloadImages(setOf(currentPost!!.resources[it].id), false) },
-            itemLabel = { if(currentPost!!.resources[it].kind=="UGOIRA") strings.ugoiraCoverHint else null },
-            saveLabel = { if(currentPost!!.resources[it].kind=="UGOIRA") strings.downloadAnimation else strings.saveThisImage })
+        com.omni.downloader.ui.components.ImageViewer(currentPost.resources.size, index, { rememberImageRequest(requests,currentPost.resources[it],false) },
+            onDismiss = { preview = null }, onSave = { viewModel.downloadImages(setOf(currentPost.resources[it].id), false) },
+            itemLabel = { if(currentPost.resources[it].kind=="UGOIRA") strings.ugoiraCoverHint else null },
+            saveLabel = { if(currentPost.resources[it].kind=="UGOIRA") strings.downloadAnimation else strings.saveThisImage })
     }
     if (active && browser && browserUrl.isNotBlank()) com.omni.downloader.ui.components.DouyinImagesBrowser(browserUrl,
         onDismiss = { browser = false }, onCaptured = { item, url -> browser = false; viewModel.acceptBrowserImages(item, url) })
@@ -300,8 +300,11 @@ internal class ImageRequestCache(private val context: android.content.Context, p
 }
 
 @Composable private fun rememberImageRequest(cache: ImageRequestCache, image: ImageResource, thumbnail: Boolean): ImageRequest? {
-    val request by produceState(cache.peek(image,thumbnail),cache,image.id,image.url,image.previewUrl,thumbnail) {
-        value = cache.request(image,thumbnail)
+    // produceState 只会重启协程，旧值会一直显示到新请求返回。换图或切换账号时需一并重置状态。
+    return key(cache, image.id, image.url, image.previewUrl, thumbnail) {
+        val hit = remember { cache.peek(image, thumbnail) }
+        if (hit != null) hit else produceState<ImageRequest?>(null) {
+            value = cache.request(image, thumbnail)
+        }.value
     }
-    return request
 }

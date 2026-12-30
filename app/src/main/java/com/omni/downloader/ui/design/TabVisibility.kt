@@ -22,12 +22,12 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
@@ -57,6 +57,48 @@ internal enum class TabTransitionStyle {
     PAGE_HIERARCHY
 }
 
+@Stable
+internal class RootTabBackMotion {
+    private val progress = Animatable(0f)
+    private var source by mutableIntStateOf(-1)
+    private var edge by mutableIntStateOf(1)
+
+    suspend fun drag(tab: Int, sign: Int, fraction: Float) {
+        source = tab
+        edge = sign
+        progress.snapTo(fraction.coerceIn(0f, 1f))
+    }
+
+    suspend fun settle(committed: Boolean) {
+        if (progress.value == 0f) return
+        if (committed) {
+            // 退场页先保留手势位移，新页接管时不继承旧页的缩放。
+            progress.animateTo(0f, tween(OmniMotion.TAB_DURATION, easing = OmniMotion.EmphasizedAccelerate))
+        } else {
+            progress.animateTo(0f, OmniMotion.settledFloatSpring())
+        }
+    }
+
+    fun layer(state: HierarchyTransitionState, reducedMotion: Boolean) = Modifier.graphicsLayer {
+        val p = if (state.displayedTab == source) progress.value.coerceIn(0f, 1f) else 0f
+        scaleX = if (reducedMotion) 1f else 1f - 0.04f * p
+        scaleY = scaleX
+        translationX = if (reducedMotion) 0f else edge * 28.dp.toPx() * p
+        alpha = 1f - (if (reducedMotion) 0.25f else 0.12f) * p
+    }
+}
+
+private const val GESTURE_TRAVEL = 0.36f
+private const val GESTURE_PARALLAX = 0.18f
+private const val GESTURE_SHRINK = 0.055f
+
+// 手势进度不是页面位移。松手后只补齐剩余距离，反向打断时沿同一条轨迹返回。
+internal data class BackHandoff(val releasedAt: Float, val edge: Int) {
+    private fun settledFraction(p: Float) = ((p - releasedAt) / (1f - releasedAt)).coerceIn(0f, 1f)
+    fun gestureFraction(p: Float) = minOf(p, releasedAt) * (1f - settledFraction(p))
+    fun translation(p: Float) = edge * (GESTURE_TRAVEL * gestureFraction(p) + settledFraction(p))
+}
+
 /**
  * 共享二级页转场状态：供 `RetainedTabHost` 与外部 `SettingsToolbar` 在 Draw/Layer 阶段
  * 帧同步读取进度，确保页面推入、返回、打断折返及预测性返回手势与标题动画完全一致且零重组。
@@ -71,6 +113,8 @@ internal class HierarchyTransitionState(initialTab: Int) {
     var isTransitioning by mutableStateOf(false)
         internal set
     var transitionDir by mutableIntStateOf(1)
+        internal set
+    var backHandoff by mutableStateOf<BackHandoff?>(null)
         internal set
 }
 
@@ -109,14 +153,13 @@ internal fun RetainedTabHost(
     // TAB_SLIDE 阶段：0=静止，1=旧页淡出中，2=新页淡入中
     var tabPhase by remember { mutableIntStateOf(0) }
     var slideSign by remember { mutableIntStateOf(1) }
+    var entryTransform by remember { mutableStateOf(false) }
 
     val progress = transitionState.progress
     val tabShiftPx = with(density) { OmniMotion.TAB_SHIFT_DP.dp.toPx() }
     val tabExitShiftPx = with(density) { OmniMotion.TAB_EXIT_SHIFT_DP.dp.toPx() }
     val edgeShadowPx = with(density) { OmniMotion.HIERARCHY_EDGE_SHADOW_DP.dp.toPx() }
     val visited = remember { mutableSetOf(selectedTab) }
-    // 记录已完成至少一帧测量渲染的页面，仅对首次访问的页面等待 1 帧再启动动画
-    val renderedOnce = remember { mutableSetOf(selectedTab) }
 
     LaunchedEffect(selectedTab, reducedMotion) {
         if (transitionState.displayedTab == selectedTab) {
@@ -134,6 +177,7 @@ internal fun RetainedTabHost(
                 } finally {
                     if (isActive) {
                         transitionState.outgoingTab = null
+                        transitionState.backHandoff = null
                         tabPhase = 0
                         transitionState.isTransitioning = false
                         blockInput = false
@@ -154,13 +198,18 @@ internal fun RetainedTabHost(
             // 同级 Tab 或减弱动效：顺序淡出再淡入，零文字重影，快速连点连续重定向
             transitionState.isTransitioning = true
             transitionState.outgoingTab = null
+            transitionState.backHandoff = null
+            val reducedBack = if (transitionStyle == TabTransitionStyle.PAGE_HIERARCHY && newDir < 0)
+                predictiveBackHandoffProgress.coerceIn(0f, 1f) else 0f
+            if (reducedBack > 0f) onPredictiveBackHandoffConsumed?.invoke()
             val outTotal = if (reducedMotion) OmniMotion.REDUCED_DURATION_MS / 2 else OmniMotion.TAB_FADE_OUT_MS
             val inTotal = if (reducedMotion) OmniMotion.REDUCED_DURATION_MS - outTotal else OmniMotion.TAB_FADE_IN_MS
             try {
                 // 连点时保留当前页的偏移方向，完全透明后再切换到新方向。
                 if (tabPhase == 0) {
                     slideSign = -newDir
-                    progress.snapTo(1f)
+                    entryTransform = false
+                    progress.snapTo(1f - 0.35f * reducedBack)
                 }
                 val outDuration = (outTotal * progress.value.coerceIn(0f, 1f)).toInt().coerceAtLeast(1)
                 tabPhase = 1
@@ -168,6 +217,7 @@ internal fun RetainedTabHost(
                 progress.animateTo(0f, tween(outDuration, easing = OmniMotion.EmphasizedAccelerate))
                 transitionState.displayedTab = selectedTab
                 slideSign = newDir
+                entryTransform = true
                 tabPhase = 2
                 blockInput = false
                 progress.animateTo(1f, tween(inTotal, easing = OmniMotion.EmphasizedDecelerate))
@@ -188,29 +238,31 @@ internal fun RetainedTabHost(
             } else 0f
             // 若在推入/弹出中途立刻反向切换回上一页，从当前位置连续折返，杜绝硬跳
             val isReversal = wasTransitioning && prevOutgoing == selectedTab && newDir != prevDir
+            transitionState.backHandoff = when {
+                handoff > 0f -> BackHandoff(handoff, predictiveBackEdgeSign)
+                isReversal -> transitionState.backHandoff
+                else -> null
+            }
             val startFrom = when {
                 handoff > 0f -> handoff
                 isReversal -> (1f - progress.value.coerceIn(0f, 1f))
                 else -> 0f
             }
-            val isFirstVisit = selectedTab !in renderedOnce
             transitionState.outgoingTab = prev
             transitionState.displayedTab = selectedTab
             transitionState.isTransitioning = true
             blockInput = true
             val baseDuration = if (newDir >= 0) OmniMotion.HIERARCHY_ENTER_MS else OmniMotion.HIERARCHY_EXIT_MS
-            val duration = (baseDuration * (1f - startFrom)).toInt().coerceAtLeast(1)
+            val distance = if (handoff > 0f) GESTURE_TRAVEL * handoff else startFrom
+            val duration = (baseDuration * (1f - distance)).toInt().coerceAtLeast(1)
             try {
                 progress.snapTo(startFrom)
-                // 首次访问新子页时先让首帧完成测量与上传，避免 EmphasizedDecelerate 陡峭初段被掉帧吞掉
-                if (isFirstVisit && startFrom == 0f) {
-                    withFrameNanos { }
-                    renderedOnce.add(selectedTab)
-                }
+                // animateTo 首帧已保留起点，额外等一帧会让标题与新页一起停在原位。
                 progress.animateTo(1f, tween(duration, easing = OmniMotion.EmphasizedDecelerate))
             } finally {
                 if (isActive && transitionState.displayedTab == selectedTab) {
                     transitionState.outgoingTab = null
+                    transitionState.backHandoff = null
                     transitionState.isTransitioning = false
                     blockInput = false
                 }
@@ -222,9 +274,13 @@ internal fun RetainedTabHost(
     val outgoingTab = transitionState.outgoingTab
     val isTransitioning = transitionState.isTransitioning
     val transitionDir = transitionState.transitionDir
+    val handoff = transitionState.backHandoff
+    val pendingBack = selectedTab == predictiveBackTargetTab && predictiveBackHandoffProgress > 0f
+    fun backProgress() = if (pendingBack) predictiveBackHandoffProgress.coerceIn(0f, 0.99f)
+        else predictiveBackProgress?.value?.coerceIn(0f, 1f) ?: 0f
 
     val backTargetValid = transitionStyle == TabTransitionStyle.PAGE_HIERARCHY &&
-        predictiveBackActive &&
+        (predictiveBackActive || pendingBack) &&
         !isTransitioning &&
         predictiveBackTargetTab in 0 until tabCount &&
         predictiveBackTargetTab != displayedTab
@@ -268,18 +324,18 @@ internal fun RetainedTabHost(
                     .graphicsLayer {
                         val w = size.width
                         // 1. 预测性返回实时手势驱动（纯 GPU 层变换，零重组）
-                        if (backTargetValid && predictiveBackProgress != null) {
-                            val p = predictiveBackProgress.value.coerceIn(0f, 1f)
+                        if (backTargetValid) {
+                            val p = backProgress()
                             if (reducedMotion) {
                                 alpha = if (isIncoming) 1f - p * 0.35f else 1f
                                 translationX = 0f
                                 scaleX = 1f
                                 scaleY = 1f
                             } else if (isIncoming) {
-                                val s = 1f - 0.055f * p
+                                val s = 1f - GESTURE_SHRINK * p
                                 scaleX = s
                                 scaleY = s
-                                translationX = predictiveBackEdgeSign * w * 0.36f * p
+                                translationX = predictiveBackEdgeSign * w * GESTURE_TRAVEL * p
                                 clip = p > 0.01f
                                 shape = if (p > 0.01f) RoundedCornerShape((OmniMotion.PREDICTIVE_BACK_CORNER_DP * p).dp) else RectangleShape
                                 // 前景页保持完全不透明，避免底层文字穿透白色卡片造成重影
@@ -288,7 +344,7 @@ internal fun RetainedTabHost(
                                 val bgScale = OmniMotion.HIERARCHY_BG_SCALE + (1f - OmniMotion.HIERARCHY_BG_SCALE) * p
                                 scaleX = bgScale
                                 scaleY = bgScale
-                                translationX = -predictiveBackEdgeSign * w * 0.18f * (1f - p)
+                                translationX = -predictiveBackEdgeSign * w * GESTURE_PARALLAX * (1f - p)
                                 clip = false
                                 alpha = 1f
                             }
@@ -317,9 +373,9 @@ internal fun RetainedTabHost(
                                 scaleY = 1f
                                 translationX = 0f
                             } else {
-                                val baseScale = if (tabPhase == 1) OmniMotion.TAB_SCALE_OUT else OmniMotion.TAB_SCALE_IN
+                                val baseScale = if (entryTransform) OmniMotion.TAB_SCALE_IN else OmniMotion.TAB_SCALE_OUT
                                 val s = baseScale + (1f - baseScale) * p
-                                val shiftPx = if (tabPhase == 1) tabExitShiftPx else tabShiftPx
+                                val shiftPx = if (entryTransform) tabShiftPx else tabExitShiftPx
                                 scaleX = s
                                 scaleY = s
                                 translationX = slideSign * shiftPx * (1f - p)
@@ -327,38 +383,25 @@ internal fun RetainedTabHost(
                             return@graphicsLayer
                         }
 
-                        // 4. 二级页 Shared Axis X 视差 + 底层深景缩放转场
                         val t = progress.value.coerceIn(0f, 1f)
+                        val pop = if (transitionDir < 0) t else 1f - t
+                        val foreground = if (transitionDir < 0) isOutgoing else isIncoming
+                        alpha = 1f
                         clip = false
                         transformOrigin = TransformOrigin.Center
-                        if (transitionDir >= 0) {
-                            // 进入子页：旧页 24% 视差左退 + 轻缩深景 + 遮罩，新页不透明自右侧推入（零穿透重影）
-                            if (isOutgoing) {
-                                val bgScale = 1f - (1f - OmniMotion.HIERARCHY_BG_SCALE) * t
-                                scaleX = bgScale
-                                scaleY = bgScale
-                                translationX = -w * OmniMotion.HIERARCHY_PARALLAX_RATIO * t
-                                alpha = 1f
-                            } else {
-                                scaleX = 1f
-                                scaleY = 1f
-                                translationX = w * (1f - t)
-                                alpha = 1f
-                            }
+                        if (foreground) {
+                            val shrink = handoff?.gestureFraction(pop) ?: 0f
+                            scaleX = 1f - GESTURE_SHRINK * shrink
+                            scaleY = scaleX
+                            translationX = w * (handoff?.translation(pop) ?: pop)
+                            clip = shrink > 0.01f
+                            if (clip) shape = RoundedCornerShape((OmniMotion.PREDICTIVE_BACK_CORNER_DP * shrink).dp)
                         } else {
-                            // 返回主页面：旧子页不透明向右滑出，主页面从左侧视差与深景缩放归位
-                            if (isOutgoing) {
-                                scaleX = 1f
-                                scaleY = 1f
-                                translationX = w * t
-                                alpha = 1f
-                            } else {
-                                val bgScale = OmniMotion.HIERARCHY_BG_SCALE + (1f - OmniMotion.HIERARCHY_BG_SCALE) * t
-                                scaleX = bgScale
-                                scaleY = bgScale
-                                translationX = -w * OmniMotion.HIERARCHY_PARALLAX_RATIO * (1f - t)
-                                alpha = 1f
-                            }
+                            val parallax = if (handoff == null) OmniMotion.HIERARCHY_PARALLAX_RATIO
+                                else handoff.edge * GESTURE_PARALLAX
+                            scaleX = OmniMotion.HIERARCHY_BG_SCALE + (1f - OmniMotion.HIERARCHY_BG_SCALE) * pop
+                            scaleY = scaleX
+                            translationX = -w * parallax * (1f - pop)
                         }
                     }
                     .drawWithContent {
@@ -371,8 +414,8 @@ internal fun RetainedTabHost(
                         // 仅在转场/手势期间绘制底层视差暗遮罩与前景页左侧柔边阴影，避免高开销实时模糊
                         if (transitionStyle == TabTransitionStyle.PAGE_HIERARCHY && !reducedMotion) {
                             val scrimAlpha = when {
-                                backTargetValid && isBackReveal && predictiveBackProgress != null -> {
-                                    OmniMotion.HIERARCHY_SCRIM_ALPHA * (1f - predictiveBackProgress.value.coerceIn(0f, 1f))
+                                backTargetValid && isBackReveal -> {
+                                    OmniMotion.HIERARCHY_SCRIM_ALPHA * (1f - backProgress())
                                 }
                                 isTransitioning && transitionDir >= 0 && isOutgoing -> {
                                     OmniMotion.HIERARCHY_SCRIM_ALPHA * progress.value.coerceIn(0f, 1f)
@@ -385,25 +428,25 @@ internal fun RetainedTabHost(
                             if (scrimAlpha > 0.001f) {
                                 drawRect(scrimColor.copy(alpha = scrimAlpha))
                             }
-                            val edgeShadowAlpha = when {
-                                backTargetValid && isIncoming && predictiveBackProgress != null -> {
-                                    OmniMotion.HIERARCHY_EDGE_SHADOW_ALPHA * predictiveBackProgress.value.coerceIn(0f, 1f)
-                                }
-                                isTransitioning && transitionDir >= 0 && isIncoming -> {
-                                    OmniMotion.HIERARCHY_EDGE_SHADOW_ALPHA * (1f - progress.value.coerceIn(0f, 1f))
-                                }
-                                isTransitioning && transitionDir < 0 && isOutgoing -> {
-                                    OmniMotion.HIERARCHY_EDGE_SHADOW_ALPHA * (1f - progress.value.coerceIn(0f, 1f))
+                            val shadow = when {
+                                backTargetValid && isIncoming -> backProgress()
+                                isTransitioning && (if (transitionDir < 0) isOutgoing else isIncoming) -> {
+                                    val t = progress.value.coerceIn(0f, 1f)
+                                    val pop = if (transitionDir < 0) t else 1f - t
+                                    handoff?.gestureFraction(pop) ?: (1f - pop)
                                 }
                                 else -> 0f
                             }
-                            if (edgeShadowAlpha > 0.001f) {
-                                drawRect(
-                                    brush = edgeShadowBrush,
-                                    topLeft = Offset(-edgeShadowPx, 0f),
-                                    size = Size(edgeShadowPx, size.height),
-                                    alpha = edgeShadowAlpha
-                                )
+                            val edge = if (backTargetValid) predictiveBackEdgeSign else handoff?.edge ?: 1
+                            if (shadow > 0.001f) {
+                                scale(scaleX = edge.toFloat(), scaleY = 1f) {
+                                    drawRect(
+                                        brush = edgeShadowBrush,
+                                        topLeft = Offset(-edgeShadowPx, 0f),
+                                        size = Size(edgeShadowPx, size.height),
+                                        alpha = OmniMotion.HIERARCHY_EDGE_SHADOW_ALPHA * shadow
+                                    )
+                                }
                             }
                         }
                     }

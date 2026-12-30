@@ -6,6 +6,15 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class BatchDownloadTest {
+    @Test fun oversizedBatchesAreNotMisroutedAsSingleShares() {
+        val text = (1..101).joinToString("\n") { "https://example.org/$it" }
+        assertTrue(BatchInput.isBatchShare(text))
+        assertTrue(runCatching { BatchInput.links(text) }.isFailure)
+        assertFalse(BatchInput.isBatchShare("分享 https://example.org/a，https://example.org/a"))
+        assertFalse(BatchInput.isBatchShare("av123"))
+        assertTrue(BatchInput.isBatchShare("av123 和 av456"))
+    }
+
     @Test fun smartInputRecognizesChineseSharePunctuationAvIdsAndInvisibleCharacters() {
         assertEquals(listOf("https://b23.tv/share", "https://www.bilibili.com/video/av123"), BatchInput.links("分享 HTTPS://b23.tv/sha\u200Bre！视频 av123。"))
     }

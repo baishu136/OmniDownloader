@@ -154,6 +154,10 @@ object DownloadEngine {
         }
     }
 
+    internal fun defaultDownloadDirectory(
+        publicDownloads: File = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
+    ): File = File(publicDownloads, "OmniDownloader")
+
     fun getDownloadDir(context: Context? = null): File {
         if (context != null) {
             try {
@@ -166,8 +170,7 @@ object DownloadEngine {
                 }
             } catch (ignored: Exception) {}
         }
-        val publicDownload = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
-        val defaultDir = File(publicDownload, "OmniDownloader")
+        val defaultDir = defaultDownloadDirectory()
         if ((defaultDir.exists() && defaultDir.isDirectory) || defaultDir.mkdirs()) {
             return defaultDir
         }

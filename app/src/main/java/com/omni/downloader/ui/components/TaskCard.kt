@@ -114,10 +114,6 @@ fun TaskCard(
         }
     }
 
-    val resolvedProgressFlow = remember(task.id, progressFlow, progressFlowProvider) {
-        progressFlow ?: progressFlowProvider?.invoke(task.id)
-    }
-
     val targetStatusColor = when (task.status) {
         TaskStatus.COMPLETED -> statusColors.success
         TaskStatus.DOWNLOADING, TaskStatus.PROCESSING -> MaterialTheme.colorScheme.primary
@@ -196,16 +192,9 @@ fun TaskCard(
                 }
             }
 
-            // 进度条与速度区域：高频 StateFlow 读取完全隔离在该独立微组件内
             if (task.status == TaskStatus.DOWNLOADING || task.status == TaskStatus.PROCESSING) {
                 Spacer(modifier = Modifier.height(12.dp))
-                TaskDownloadingProgressSection(
-                    fallbackStatus = task.status,
-                    fallbackProgress = task.progress,
-                    fallbackSpeedText = task.speedText,
-                    fallbackEtaText = task.etaText,
-                    progressFlow = resolvedProgressFlow
-                )
+                TaskDownloadingProgressSection(task, progressFlow, progressFlowProvider)
             } else if ((task.status == TaskStatus.FAILED || task.status == TaskStatus.WAITING_FOR_AUTH) && task.errorMessage.isNotEmpty()) {
                 Spacer(modifier = Modifier.height(10.dp))
                 TaskErrorSection(errorMessage = task.errorMessage)
@@ -462,28 +451,18 @@ internal fun BadgeChip(text: String, color: Color) {
     }
 }
 
-/**
- * 局部隔离的下载进度微组件：
- * 高频进度变动的观察作用域被严格限制在当前函数内部，上层 TaskCard 完全不受重组污染。
- */
 @Composable
 private fun TaskDownloadingProgressSection(
-    fallbackStatus: TaskStatus,
-    fallbackProgress: Float,
-    fallbackSpeedText: String,
-    fallbackEtaText: String,
-    progressFlow: StateFlow<TaskProgress>? = null
+    task: DownloadTask,
+    progressFlow: StateFlow<TaskProgress>?,
+    provider: ((String) -> StateFlow<TaskProgress>)?
 ) {
-    // 页面不可见时不再订阅高频进度流：隐藏页常驻在组合树中，
-    // 继续收集会让进度动画持续占用帧，拖慢当前可见页面的滚动。
-    val isActive = LocalTabActive.current
-    val fallbackState = remember(fallbackProgress, fallbackStatus, fallbackSpeedText, fallbackEtaText) {
-        TaskProgress(fallbackProgress, fallbackSpeedText, fallbackEtaText, fallbackStatus)
-    }
-    val liveProgress = if (isActive && progressFlow != null) {
-        progressFlow.collectAsStateWithLifecycle().value
-    } else {
-        fallbackState
+    // 仓库会持有查过的进度流，历史卡片和不可见页不应触发查询。
+    val flow = if (LocalTabActive.current) {
+        remember(task.id, progressFlow, provider) { progressFlow ?: provider?.invoke(task.id) }
+    } else null
+    val liveProgress = flow?.collectAsStateWithLifecycle()?.value ?: remember(task) {
+        TaskProgress(task.progress, task.speedText, task.etaText, task.status)
     }
 
     Column(modifier = Modifier.fillMaxWidth()) {

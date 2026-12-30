@@ -13,10 +13,11 @@ public class UrlSniffer {
     private static func shareText(_ text: String) -> String {
         text.replacingOccurrences(of: "\u{200B}", with: "")
             .replacingOccurrences(of: "\u{FEFF}", with: "")
+            .replacingOccurrences(of: #"\/"#, with: "/")
             .replacingOccurrences(of: #"\://"#, with: "://")
     }
 
-    private static func cleanShare(_ raw: String) -> String {
+    private static func cleanShare(_ raw: String) -> String? {
         var value = raw
         while let last = value.last, ",;!?".contains(last) { value.removeLast() }
         if let last = value.last, ")]}".contains(last) {
@@ -37,12 +38,13 @@ public class UrlSniffer {
         if let separator = value.range(of: "://") {
             value = value[..<separator.lowerBound].lowercased() + String(value[separator.lowerBound...])
         }
-        return xhsTarget(value) ?? value
+        guard let parts = httpComponents(value) else { return nil }
+        return xhsTarget(value, components: parts) ?? value
     }
 
     // URLComponents decodes the wrapper once without interpreting '+' as a space.
-    private static func xhsTarget(_ value: String) -> String? {
-        guard let parts = httpComponents(value), parts.path == "/login" || parts.path == "/signin",
+    private static func xhsTarget(_ value: String, components: URLComponents? = nil) -> String? {
+        guard let parts = components ?? httpComponents(value), parts.path == "/login" || parts.path == "/signin",
               OmniPlatform.detect(value) == "小红书",
               let raw = parts.queryItems?.first(where: { ["redirectPath", "redirect_path", "redirect_uri"].contains($0.name) })?.value
         else { return nil }
@@ -53,20 +55,33 @@ public class UrlSniffer {
         return target
     }
 
-    static func batchLinks(from text: String) -> [String] {
+    static func batchLinks(from text: String, limit: Int = .max) -> [String] {
+        guard limit > 0 else { return [] }
         let input = shareText(text)
         let source = input as NSString
-        return batchRegex.matches(in: input, range: NSRange(location: 0, length: source.length))
-            .map { cleanShare(source.substring(with: $0.range)) }
+        var seen = Set<String>()
+        var links = [String]()
+        batchRegex.enumerateMatches(in: input, range: NSRange(location: 0, length: source.length)) { match, _, stop in
+            if Task.isCancelled { stop.pointee = true; return }
+            guard let match, let link = cleanShare(source.substring(with: match.range)),
+                  NativeMediaParser.safeURL(link), seen.insert(link).inserted else { return }
+            links.append(link)
+            if links.count == limit { stop.pointee = true }
+        }
+        return links
     }
 
     public static func extractFirstUrl(from text: String) -> String? {
         let input = shareText(text)
         let source = input as NSString
         let range = NSRange(location: 0, length: source.length)
-        if let match = urlRegex.firstMatch(in: input, range: range) {
-            return cleanShare(source.substring(with: match.range))
+        var first: String?
+        urlRegex.enumerateMatches(in: input, range: range) { match, _, stop in
+            guard let match, let link = cleanShare(source.substring(with: match.range)) else { return }
+            first = link
+            stop.pointee = true
         }
+        if let first { return first }
         guard let match = batchRegex.firstMatch(in: input, range: range), match.range == range else { return nil }
         return cleanShare(input)
     }
@@ -208,7 +223,8 @@ public class UrlSniffer {
     private static func httpComponents(_ text: String) -> URLComponents? {
         guard let parts = URLComponents(string: text),
               let scheme = parts.scheme?.lowercased(), scheme == "https" || scheme == "http",
-              let host = parts.host, !host.isEmpty, parts.user == nil else { return nil }
+                let host = parts.host, !host.isEmpty, parts.user == nil,
+                parts.port.map({ (1...65535).contains($0) }) ?? true else { return nil }
         return parts
     }
 

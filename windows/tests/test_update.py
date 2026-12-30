@@ -33,6 +33,19 @@ def test_native_only_when_marked():
     assert choose([dict(f('AI', 7680, 4320), is_upscaled=True), f('original', 3840, 2160)])['format_id'] == 'original'
 
 
+def test_codec_preference_normalizes_hevc_and_avc_families():
+    formats = [
+        f('16-7', 640, 360, 30, 'avc1.64001E'),
+        f('16-12', 640, 360, 30, 'hvc1.1.6.L120.90'),
+        f('16-13', 640, 360, 30, 'av01.0.08M.08'),
+    ]
+    picked = choose(formats, {'mode': 'EXACT_FORMAT', 'codecPreference': 'hev', 'allowLowerQuality': True}, '16-12')
+    assert picked['format_id'] == '16-12'
+    assert choose(formats, {'codecPreference': 'h265'})['format_id'] == '16-12'
+    assert choose(formats, {'codecPreference': 'h264'})['format_id'] == '16-7'
+    assert choose(formats, {'codecPreference': 'av1'})['format_id'] == '16-13'
+
+
 def test_no_recommendation_fallback():
     with pytest.raises(RuntimeError, match='MEDIA_ID_MISMATCH'): douyin_item([{'aweme_id': 'other'}], 'target')
     with pytest.raises(RuntimeError, match='NO_MEDIA'): douyin_item([{'aweme_id': 'target', 'images': [{}]}, {'aweme_id': 'other', 'video': {}}], 'target')

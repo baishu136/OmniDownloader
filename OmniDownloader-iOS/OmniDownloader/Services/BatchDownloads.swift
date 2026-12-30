@@ -2,9 +2,9 @@ import Foundation
 import Combine
 
 enum BatchInput {
-    static func links(_ text:String)->[String] {
-        var seen = Set<String>()
-        return UrlSniffer.batchLinks(from: text).filter { NativeMediaParser.safeURL($0) && seen.insert($0).inserted }
+    static func links(_ text: String) -> [String] {
+        // 超出上限时保留第 101 条，避免把超限输入当成可提交的前 100 条。
+        UrlSniffer.batchLinks(from: text, limit: 101)
     }
 }
 
@@ -29,11 +29,49 @@ struct BatchEntry:Identifiable,Codable {
     @Published var saveCover=false
     private var operation:Task<Void,Never>?
     private var epoch=UUID()
-    private let file:URL
+    private let file: URL
+    private let storage = Storage()
+    private var pendingSave: Task<Void, Never>?
     private struct Snapshot:Codable {
         let draft:String;let rows:[BatchEntry]
         var mode:DownloadType?;var audio:AudioFormat?;var height:Int?;var episodes:Bool?;var cover:Bool?
     }
+    private actor Storage {
+        func write(_ snapshot: Snapshot, to file: URL) throws {
+            // 已经开始的原子写入先完成，排队期间被新快照取代的写入直接跳过。
+            try Task.checkCancellation()
+            try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+            let data = try JSONEncoder().encode(snapshot)
+            try Task.checkCancellation()
+            try data.write(to: file, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+        }
+
+        func links(in text: String) -> [String] {
+            Task.isCancelled ? [] : BatchInput.links(text)
+        }
+
+        func readText(from url: URL) throws -> String {
+            try Task.checkCancellation()
+            let access = url.startAccessingSecurityScopedResource()
+            defer { if access { url.stopAccessingSecurityScopedResource() } }
+            let limit = 1_048_576
+            let handle = try FileHandle(forReadingFrom: url)
+            defer { try? handle.close() }
+            var data = Data()
+            while data.count <= limit {
+                try Task.checkCancellation()
+                guard let chunk = try handle.read(upToCount: min(65_536, limit + 1 - data.count)),
+                      !chunk.isEmpty else { break }
+                data.append(chunk)
+            }
+            guard data.count <= limit else { throw OmniPlatform.error("BATCH_LIMIT", "TXT 最大 1 MiB") }
+            guard let text = String(data: data, encoding: .utf8) ?? String(data: data, encoding: .utf16) else {
+                throw OmniPlatform.error("INVALID_INPUT", "请使用 UTF-8 或 UTF-16 文本")
+            }
+            return text
+        }
+    }
+
     init(file:URL?=nil) {
         self.file=file ?? FileManager.default.urls(for:.applicationSupportDirectory,in:.userDomainMask)[0].appendingPathComponent("omni-batch.json")
         if let data=try? Data(contentsOf:self.file),let saved=try? JSONDecoder().decode(Snapshot.self,from:data){
@@ -42,30 +80,80 @@ struct BatchEntry:Identifiable,Codable {
             allEpisodes=saved.episodes ?? true;saveCover=saved.cover ?? false
         }
     }
-    func save() {
-        do {
-            try FileManager.default.createDirectory(at:file.deletingLastPathComponent(),withIntermediateDirectories:true)
-            let data=try JSONEncoder().encode(Snapshot(draft:draft,rows:rows,mode:mode,audio:audioFormat,height:maxHeight,episodes:allEpisodes,cover:saveCover))
-            try data.write(to:file,options:[.atomic,.completeFileProtectionUntilFirstUserAuthentication])
-        }catch{notice=OmniLocalization.text("批量草稿保存失败")}
+    @discardableResult
+    func save(debounce: Bool = false) -> Task<Void, Never> {
+        pendingSave?.cancel()
+        let snapshot = Snapshot(draft: draft, rows: rows, mode: mode, audio: audioFormat,
+                                height: maxHeight, episodes: allEpisodes, cover: saveCover)
+        let task = Task { [weak self, storage, file] in
+            do {
+                if debounce { try await Task.sleep(nanoseconds: 250_000_000) }
+                try await storage.write(snapshot, to: file)
+            } catch {
+                if !Task.isCancelled { self?.notice = OmniLocalization.text("批量草稿保存失败") }
+            }
+        }
+        pendingSave = task
+        return task
     }
-    func prepare() {
-        guard !running else{return}
-        let urls=BatchInput.links(draft)
-        guard urls.count<=100 else{notice=OmniLocalization.text("单次最多 100 条链接，请拆分后导入");return}
-        let old=Dictionary(rows.map{($0.url,$0)},uniquingKeysWith:{first,_ in first})
-        rows=urls.map{old[$0] ?? BatchEntry(url:$0)};notice=urls.isEmpty ? OmniLocalization.text("没有找到可用链接"):OmniLocalization.fmt("已整理 %d 条链接", rows.count);save()
+
+    @discardableResult
+    func prepare(for operationScope: UUID? = nil) async -> Bool {
+        guard !running || operationScope == epoch else { return false }
+        let scope = epoch
+        let input = draft
+        let urls = await storage.links(in: input)
+        guard !Task.isCancelled, scope == epoch, draft == input else { return false }
+        guard urls.count <= 100 else {
+            notice = OmniLocalization.text("单次最多 100 条链接，请拆分后导入")
+            return false
+        }
+        let old = Dictionary(rows.map { ($0.url, $0) }, uniquingKeysWith: { first, _ in first })
+        rows = urls.map { old[$0] ?? BatchEntry(url: $0) }
+        notice = urls.isEmpty ? OmniLocalization.text("没有找到可用链接") : OmniLocalization.fmt("已整理 %d 条链接", rows.count)
+        save()
+        return !urls.isEmpty
     }
+
+    func importText(from url: URL, onSuccess: @escaping () -> Void) {
+        guard !running else { return }
+        let scope = UUID()
+        epoch = scope
+        running = true
+        operation = Task {
+            defer { if epoch == scope { running = false; operation = nil } }
+            do {
+                let text = try await storage.readText(from: url)
+                guard !Task.isCancelled, epoch == scope else { return }
+                draft = text
+                if await prepare(for: scope), !Task.isCancelled, epoch == scope { onSuccess() }
+            } catch {
+                if !Task.isCancelled && epoch == scope { notice = error.localizedDescription }
+            }
+        }
+    }
+
     func clear(){guard !running else{return};draft="";rows=[];notice="";save()}
     func cancel(){epoch=UUID();operation?.cancel();operation=nil;running=false;for i in rows.indices where rows[i].state=="解析中"{rows[i].state="等待"};save()}
     func start(manager:DownloadManager,capture:@escaping(String)async throws->CapturedTarget,retry:Bool=false) {
         guard !running else{return}
-        if !retry{prepare()}
-        guard !rows.isEmpty else{return}
-        let pending=rows.filter{retry ? $0.state=="失败":$0.state != "已加入"}.map(\.id)
-        let scope=UUID();epoch=scope;running=true;notice=""
-        operation=Task {
-            defer{if epoch==scope{running=false;save()}}
+        let scope = UUID()
+        epoch = scope
+        running = true
+        notice = ""
+        operation = Task {
+            defer {
+                if epoch == scope {
+                    running = false
+                    operation = nil
+                    save()
+                }
+            }
+            if !retry {
+                guard await prepare(for: scope), !Task.isCancelled, epoch == scope else { return }
+                notice = ""
+            }
+            let pending = rows.filter { retry ? $0.state == "失败" : $0.state != "已加入" }.map(\.id)
             for id in pending {
                 guard !Task.isCancelled,epoch==scope,let index=rows.firstIndex(where:{$0.id==id}) else{return}
                 if manager.tasks.contains(where:{$0.collectionId==id}){rows[index].state="已加入";continue}

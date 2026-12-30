@@ -25,36 +25,24 @@ from .security import CODE_PLUGIN_KINDS, TRUST_LEVELS
 
 
 def compare_versions(left: str, right: str) -> int:
-    """按点/短横线分段比较版本号，数字段按数值比较，非数字段按字典序忽略大小写比较。"""
-    def _split(val: str) -> list[str]:
-        cleaned = str(val or "").strip().lstrip("vV")
-        parts: list[str] = []
-        buf = ""
-        for ch in cleaned:
-            if ch in ".-+":
-                if buf:
-                    parts.append(buf)
-                    buf = ""
-            else:
-                buf += ch
-        if buf:
-            parts.append(buf)
-        return parts or ["0"]
+    """兼容 v 前缀和省略的零段。预发布低于同版正式版，构建标识不影响兼容性。"""
+    def identifier(value: str) -> tuple[int, int, str]:
+        if value.isascii() and value.isdigit():
+            digits = value.lstrip("0")
+            return 0, len(digits), digits
+        return 1, 0, value.lower()
 
-    a = _split(left)
-    b = _split(right)
-    for i in range(max(len(a), len(b))):
-        av = a[i] if i < len(a) else "0"
-        bv = b[i] if i < len(b) else "0"
-        if av.isdigit() and bv.isdigit():
-            ai, bi = int(av), int(bv)
-            if ai != bi:
-                return -1 if ai < bi else 1
-        else:
-            al, bl = av.lower(), bv.lower()
-            if al != bl:
-                return -1 if al < bl else 1
-    return 0
+    def key(version: str):
+        text = str(version or "").strip().lstrip("vV").partition("+")[0]
+        core, _, suffix = text.partition("-")
+        parts = [identifier(s) for s in core.split(".") if s]
+        while parts and parts[-1] == (0, 0, ""):
+            parts.pop()
+        pre = [identifier(s) for s in suffix.split(".") if s]
+        return parts, not pre, pre
+
+    a, b = key(left), key(right)
+    return (a > b) - (a < b)
 
 
 def detect_host_arch(target: str = "windows") -> str:

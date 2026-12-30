@@ -10,6 +10,16 @@ import org.junit.Test
 class LinkNormalizerTest {
 
     @Test
+    fun ignoresBrokenAuthoritiesAndUnescapesJsonSlashes() {
+        val link = "https://cdn.example/a/b?url=https://video.example/a%2Fb&sig=a+b%3D"
+        val text = "https:///bad https://[ https://a.example:99999/foo " + link.replace("/", "\\/")
+        assertEquals(link, UrlSniffer.extractUrl(text))
+        assertEquals(link, LinkNormalizer.normalize(text).contentUrl)
+        assertEquals(listOf(link), BatchInput.links(text + "\u00a0" + link))
+        assertEquals(null, UrlSniffer.extractUrl("https://] https://?q=1"))
+    }
+
+    @Test
     fun shortLinksRemainOnTheirOriginalHostUntilRedirect() {
         listOf("vm.tiktok.com/a", "vt.tiktok.com/b", "www.tiktok.com/t/demo", "v.douyin.com/share").forEach {
             val url = "https://$it?key=a%3Db+c"

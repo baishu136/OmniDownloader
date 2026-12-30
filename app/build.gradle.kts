@@ -1,3 +1,9 @@
+import com.android.zipflinger.ZipArchive
+import com.android.zipflinger.ZipMap
+import com.android.zipflinger.ZipSource
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
@@ -69,6 +75,31 @@ android {
             excludes += "META-INF/INDEX.LIST"
             excludes += "META-INF/*.version"
             excludes += "DebugProbesKt.bin"
+        }
+    }
+}
+
+// The runtime packs contain two link-time archives. Copy compressed entries directly
+// so Unix symlinks and executable modes survive, and never edit the cached AAR.
+tasks.matching { it.name.startsWith("merge") && it.name.endsWith("NativeLibs") }.configureEach {
+    doLast {
+        val staticLibraries = mapOf(
+            "libpython.zip.so" to "usr/lib/quickjs/libquickjs.a",
+            "libffmpeg.zip.so" to "usr/lib/libOpenCL.a"
+        )
+        outputs.files.asFileTree.matching {
+            include("**/libpython.zip.so", "**/libffmpeg.zip.so")
+        }.forEach { archive ->
+            val excluded = staticLibraries.getValue(archive.name)
+            val index = ZipMap.from(archive.toPath())
+            if (excluded in index.entries) {
+                val source = ZipSource(index)
+                index.entries.keys.filterNot { it == excluded }.forEach { source.select(it, it) }
+                val target = temporaryDir.resolve("${archive.parentFile.name}-${archive.name}")
+                Files.deleteIfExists(target.toPath())
+                ZipArchive(target.toPath()).use { it.add(source) }
+                Files.move(target.toPath(), archive.toPath(), StandardCopyOption.REPLACE_EXISTING)
+            }
         }
     }
 }

@@ -21,9 +21,9 @@ import androidx.activity.BackEventCompat
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.PredictiveBackHandler
 import androidx.activity.compose.setContent
-import androidx.compose.animation.core.Animatable
-import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.ui.graphics.graphicsLayer
+import com.omni.downloader.ui.design.RootTabBackMotion
+import com.omni.downloader.ui.design.HierarchyTransitionState
+import com.omni.downloader.ui.design.rememberHierarchyTransitionState
 import com.omni.downloader.ui.design.OmniMotion
 import com.omni.downloader.ui.design.performLightTabHaptic
 import kotlinx.coroutines.CancellationException
@@ -83,9 +83,11 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
+import androidx.compose.ui.platform.LocalFocusManager
 import com.omni.downloader.ui.design.LocalTabActive
+import com.omni.downloader.ui.design.LocalTabReselection
+import kotlinx.coroutines.flow.MutableSharedFlow
 import com.omni.downloader.ui.design.RetainedTabHost
-import com.omni.downloader.engine.UrlSniffer
 import com.omni.downloader.engine.AndroidAppUpdates
 import com.omni.downloader.ui.localization.AppStrings
 import com.omni.downloader.ui.localization.LocalAppStrings
@@ -99,8 +101,6 @@ import com.omni.downloader.ui.viewmodel.MainViewModel
 class MainActivity : ComponentActivity() {
 
     private val viewModel: MainViewModel by viewModels()
-    private val sharedLinkGeneration = mutableStateOf(0)
-    private val sharedTargetTab = mutableStateOf(0)
     private var automaticDouyin: com.omni.downloader.ui.components.AndroidDouyinPageCapture? = null
     private var splashFade: Animator? = null
     private var cancelFirstDrawWork: (() -> Unit)? = null
@@ -342,7 +342,7 @@ class MainActivity : ComponentActivity() {
         }
 
         checkAndRequestPermissions()
-        handleIntent(intent)
+        if (savedInstanceState == null) handleIntent(intent)
 
         setContent {
             val currentLanguage by viewModel.appLanguage.collectAsStateWithLifecycle()
@@ -363,7 +363,14 @@ class MainActivity : ComponentActivity() {
             // ViewModel 产生的提示文案在发出时就按当前语言本地化。
             LaunchedEffect(appStrings) { viewModel.updateStrings(appStrings) }
 
-            CompositionLocalProvider(LocalAppStrings provides appStrings) {
+            val reducedMotion = OmniMotion.rememberReducedMotion()
+            val reselections = remember { MutableSharedFlow<Unit>(extraBufferCapacity = 1) }
+            val focus = LocalFocusManager.current
+            CompositionLocalProvider(
+                LocalTabReselection provides reselections,
+                LocalAppStrings provides appStrings,
+                OmniMotion.LocalReducedMotion provides reducedMotion
+            ) {
                 OmniDownloaderTheme(
                     darkTheme = darkTheme,
                     amoled = amoledEnabled,
@@ -395,8 +402,10 @@ class MainActivity : ComponentActivity() {
                     var currentTab by rememberSaveable { mutableStateOf(0) }
                     LaunchedEffect(Unit) { if (currentTab !in 0..3) currentTab = 0 }
                     val mediaNavigation by viewModel.mediaNavigation.collectAsStateWithLifecycle()
-                    LaunchedEffect(sharedLinkGeneration.value) {
-                        if (sharedLinkGeneration.value > 0) currentTab = sharedTargetTab.value
+                    val share by viewModel.pendingShare.collectAsStateWithLifecycle()
+                    LaunchedEffect(share) {
+                        val request = share ?: return@LaunchedEffect
+                        if (viewModel.consumeShare(request)) currentTab = if (request.batch) 3 else 0
                     }
                     LaunchedEffect(mediaNavigation) {
                         mediaNavigation?.let { request ->
@@ -407,24 +416,22 @@ class MainActivity : ComponentActivity() {
                             }
                         }
                     }
-                    val reducedMotion = OmniMotion.rememberReducedMotion()
-                    val tabBackDrag = remember { Animatable(0f) }
+                    val tabState = rememberHierarchyTransitionState(currentTab.coerceIn(0, 3))
+                    val tabBack = remember { RootTabBackMotion() }
                     val tabBackScope = rememberCoroutineScope()
                     var tabBackReboundJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
-                    var tabBackEdgeSign by remember { mutableIntStateOf(1) }
                     PredictiveBackHandler(enabled = currentTab != 0) { events ->
                         tabBackReboundJob?.cancel()
+                        val source = currentTab
                         try {
                             events.collect { event ->
-                                tabBackEdgeSign = if (event.swipeEdge == BackEventCompat.EDGE_RIGHT) -1 else 1
-                                tabBackDrag.snapTo(event.progress.coerceIn(0f, 1f))
+                                val edge = if (event.swipeEdge == BackEventCompat.EDGE_RIGHT) -1 else 1
+                                tabBack.drag(source, edge, event.progress)
                             }
-                            currentTab = 0
-                            tabBackDrag.snapTo(0f)
+                            if (currentTab == source) currentTab = 0
+                            tabBackReboundJob = tabBackScope.launch { tabBack.settle(committed = true) }
                         } catch (_: CancellationException) {
-                            tabBackReboundJob = tabBackScope.launch {
-                                tabBackDrag.animateTo(0f, OmniMotion.settledFloatSpring())
-                            }
+                            tabBackReboundJob = tabBackScope.launch { tabBack.settle(committed = false) }
                         }
                     }
                     val protection by com.omni.downloader.engine.RequestProtectionNotices.warnings.collectAsStateWithLifecycle()
@@ -465,7 +472,12 @@ class MainActivity : ComponentActivity() {
                         bottomBar = {
                             OmniNavigationBar(
                                 currentTab = currentTab,
-                                onTabSelected = { currentTab = it },
+                                onTabSelected = { tab ->
+                                    if (currentTab == tab) {
+                                        focus.clearFocus()
+                                        reselections.tryEmit(Unit)
+                                    } else currentTab = tab
+                                },
                                 appStrings = appStrings
                             )
                         }
@@ -481,26 +493,8 @@ class MainActivity : ComponentActivity() {
                             onSelectTab = { currentTab = it },
                             viewModel = viewModel,
                             contentPadding = edgePadding,
-                            modifier = Modifier.graphicsLayer {
-                                val p = tabBackDrag.value.coerceIn(0f, 1f)
-                                if (p <= 0f) {
-                                    scaleX = 1f
-                                    scaleY = 1f
-                                    translationX = 0f
-                                    alpha = 1f
-                                } else if (reducedMotion) {
-                                    scaleX = 1f
-                                    scaleY = 1f
-                                    translationX = 0f
-                                    alpha = 1f - 0.25f * p
-                                } else {
-                                    val s = 1f - 0.04f * p
-                                    scaleX = s
-                                    scaleY = s
-                                    translationX = tabBackEdgeSign * 28.dp.toPx() * p
-                                    alpha = 1f - 0.12f * p
-                                }
-                            }
+                            tabState = tabState,
+                            modifier = tabBack.layer(tabState, reducedMotion)
                         )
                     }
                 }
@@ -639,10 +633,8 @@ class MainActivity : ComponentActivity() {
                     modifier = Modifier.testTag("nav_tab_${item.index}"),
                     selected = selected,
                     onClick = {
-                        if (currentTab != item.index) {
-                            view.performLightTabHaptic()
-                            onTabSelected(item.index)
-                        }
+                        if (currentTab != item.index) view.performLightTabHaptic()
+                        onTabSelected(item.index)
                     },
                     icon = {
                         NavigationFillIcon(item.icon, item.selectedIcon, item.label, selected,
@@ -666,6 +658,7 @@ class MainActivity : ComponentActivity() {
     @Composable
     private fun MainTabContent(
         currentTab: Int,
+        tabState: HierarchyTransitionState,
         onSelectTab: (Int) -> Unit,
         viewModel: MainViewModel,
         contentPadding: PaddingValues = PaddingValues(0.dp),
@@ -676,6 +669,7 @@ class MainActivity : ComponentActivity() {
         RetainedTabHost(
             selectedTab = if (currentTab in 0..3) currentTab else 0,
             tabCount = 4,
+            hierarchyState = tabState,
             modifier = modifier.fillMaxSize(),
             orderOf = { tab -> when (tab) { 0 -> 0; 3 -> 1; 1 -> 2; 2 -> 3; else -> tab } }
         ) { tab ->
@@ -694,31 +688,9 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun handleIntent(intent: Intent?) {
-        if (intent?.action == Intent.ACTION_SEND && intent.type == "text/plain") {
-            val sharedText = intent.getStringExtra(Intent.EXTRA_TEXT) ?: ""
-            val sharedLinks = runCatching { com.omni.downloader.engine.BatchInput.links(sharedText) }.getOrDefault(emptyList())
-            if (intent.getStringExtra("com.omni.downloader.TARGET") != "images" && sharedLinks.size > 1) {
-                viewModel.inputDrafts.update { it.copy(batchText = sharedText.take(100_000), batchManual = false) }
-                sharedTargetTab.value = 3; sharedLinkGeneration.value += 1
-                return
-            }
-            val url = UrlSniffer.extractUrl(sharedText) ?: sharedText
-            if (url.isNotBlank()) {
-                // Explicit share integrations may choose the photo-post workflow without typing
-                // the URL through an IME; ordinary shared links retain the video workflow.
-                if (intent.getStringExtra("com.omni.downloader.TARGET") == "images") {
-                    sharedTargetTab.value = 0
-                    viewModel.updateImageInput(url)
-                    viewModel.analyzeImages()
-                    sharedLinkGeneration.value += 1
-                    return
-                }
-                sharedTargetTab.value = 0
-                viewModel.updateInputUrl(url)
-                sharedLinkGeneration.value += 1
-                viewModel.startAnalyze(url)
-            }
-        }
+        if (intent?.action != Intent.ACTION_SEND || intent.type != "text/plain") return
+        val text = intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString() ?: return
+        viewModel.receiveShare(text, images = intent.getStringExtra("com.omni.downloader.TARGET") == "images")
     }
 
     private fun checkAndRequestPermissions() {

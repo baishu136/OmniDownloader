@@ -46,22 +46,33 @@ object LinkNormalizer {
 
     private const val MAX_REDIRECT_HOPS = 5
 
-    private val urlPattern = Regex("""https?://[^\s<>"'“”‘’，。；、（）【】！？「」『』]+""", RegexOption.IGNORE_CASE)
+    private val urlPattern = Regex("""https?://[^\s\p{Z}<>"'“”‘’，。；、（）【】！？「」『』]+""", RegexOption.IGNORE_CASE)
     private val sharePattern = Regex(urlPattern.pattern + """|(?<![A-Za-z0-9])(?:BV[A-Za-z0-9]{10}|av[0-9]+)(?![A-Za-z0-9])""", RegexOption.IGNORE_CASE)
     private val adjacentScheme = Regex("(?<!=)(?=https?://)", RegexOption.IGNORE_CASE)
     private val escapedScheme = Regex("""(https?)\\://""", RegexOption.IGNORE_CASE)
     private val BV_REGEX = Regex("""[Bb][Vv][0-9A-Za-z]{10}""")
     private val AV_REGEX = Regex("""[Aa][Vv][0-9]+""")
 
-    internal fun unescapeShareScheme(text: String): String =
-        if ('\\' in text) escapedScheme.replace(text, "$1://") else text
+    private val authorityEnd = charArrayOf('/', '?', '#')
+
+    private fun hasValidAuthority(value: String): Boolean {
+        // 只校验主机和端口，保留签名、路径和查询中的原始括号。
+        val end = value.indexOfAny(authorityEnd, value.indexOf("://") + 3)
+        return try {
+            val url = java.net.URL(if (end < 0) value else value.substring(0, end))
+            url.host.isNotEmpty() && url.userInfo == null && (url.port == -1 || url.port in 1..65535)
+        } catch (_: java.net.MalformedURLException) {
+            false
+        }
+    }
 
     internal fun shareLinks(text: String, includeIds: Boolean = false): Sequence<String> {
         val raw = text.replace("\u200B", "").replace("\uFEFF", "")
-        val clean = adjacentScheme.replace(escapedScheme.replace(raw, "$1://"), "\n")
+        val unescaped = if ('\\' in raw) escapedScheme.replace(raw.replace("\\/", "/"), "$1://") else raw
+        val clean = adjacentScheme.replace(unescaped, "\n")
         return (if (includeIds) sharePattern else urlPattern).findAll(clean).map { match ->
             trimShareSuffix(match.value)
-        }
+        }.filter { !it.startsWith("http", true) || hasValidAuthority(it) }
     }
 
     private fun trimShareSuffix(value: String): String {
@@ -92,7 +103,7 @@ object LinkNormalizer {
         return value.substring(0, end)
     }
 
-    private fun biliId(segment: String): String? = when {
+    internal fun biliId(segment: String): String? = when {
         BV_REGEX.matches(segment) -> "BV" + segment.drop(2)
         AV_REGEX.matches(segment) -> segment.lowercase()
         else -> null

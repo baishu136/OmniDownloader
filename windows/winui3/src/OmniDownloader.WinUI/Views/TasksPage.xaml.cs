@@ -201,6 +201,9 @@ public sealed partial class TasksPage : Page, ICachedWorkspacePage
                 last = Math.Max(last, index);
             }
             if (last < 0) return;
+            // 首帧只创建可见卡片，按性能预算在空闲时补齐滚动缓存。
+            if (TasksRepeater.VerticalCacheLength == 0 && !ct.IsCancellationRequested)
+                TasksRepeater.VerticalCacheLength = 0.5;
             var count = (int)Math.Ceiling((last - first + 1) * PerformanceRuntime.Current.Profile.Budget.PredecodeScreensAhead);
             var width = NativeShellHelper.ThumbnailWidth(80, XamlRoot.RasterizationScale);
             for (var i = last + 1; i <= last + count && i < Vm.VisibleEntries.Count; i++)
@@ -280,6 +283,8 @@ public sealed partial class TasksPage : Page, ICachedWorkspacePage
     private void TasksRepeater_ElementPrepared(ItemsRepeater sender, ItemsRepeaterElementPreparedEventArgs args)
     {
         if (args.Element is not Border cardRoot || cardRoot.DataContext is not TaskGroupViewModel group) return;
+        if (args.Index == 0 && sender.VerticalCacheLength == 0 && CanLayout)
+            PerformanceRuntime.Current.Interrupt();
         DetachCardWatcher(cardRoot);
         var prevCompleted = group.IsCompleted;
         var prevFailed = group.IsFailedOrCancelled;

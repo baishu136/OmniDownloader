@@ -15,6 +15,9 @@ public sealed class StableStackLayout : VirtualizingLayout
 {
     // GetItemAt marshals through WinRT for every offscreen row during each layout.
     internal IReadOnlyList<object>? ManagedItems { get; set; }
+#if PERFORMANCE_PROBE
+    internal Action<Rect, int, double>? SampleMeasure;
+#endif
 
     private const double DefaultEstimatedHeight = 112.0;
     private const double RecycleHysteresisDip = 280.0;
@@ -86,6 +89,9 @@ public sealed class StableStackLayout : VirtualizingLayout
         }
 
         var rect = context.RealizationRect;
+#if PERFORMANCE_PROBE
+        var started = System.Diagnostics.Stopwatch.GetTimestamp();
+#endif
         double realizeTop;
         double realizeBottom;
         if (double.IsInfinity(rect.Height) || double.IsInfinity(rect.Y))
@@ -159,6 +165,9 @@ public sealed class StableStackLayout : VirtualizingLayout
 
         state.SpareIndices = state.RealizedIndices;
         state.RealizedIndices = nextRealized;
+#if PERFORMANCE_PROBE
+        SampleMeasure?.Invoke(rect, nextRealized.Count, System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds);
+#endif
         var finalWidth = double.IsInfinity(availableSize.Width) ? maxChildWidth : availableSize.Width;
         return new Size(finalWidth, y);
     }

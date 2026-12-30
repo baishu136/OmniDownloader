@@ -242,3 +242,39 @@ def test_stale_requested_formats_do_not_corrupt_single_format_download(media_ser
     result = asyncio.run(YtDlpEngine.download(task, lambda *a: None, asyncio.Event()))
     actual = probe(result)
     assert (actual['width'], actual['height'], actual['audio']) == (320, 180, True)
+
+
+def test_audio_only_uses_probed_source_audio_duration_when_video_container_has_silent_outro(media_server, monkeypatch, tmp_path):
+    """回归测试：视频容器带片尾静音导致源音轨短于视频总时长时，完整转码的纯音频应以源音轨时长通过校验。"""
+    from core.models import AudioFormat
+    from engine.url_sniffer import UrlSniffer
+    url, directory = media_server
+    short_audio = directory / 'short_audio.m4a'
+    subprocess.run(
+        [get_ffmpeg_path(), '-y', '-f', 'lavfi', '-i', 'sine=frequency=440:duration=10', '-c:a', 'aac', str(short_audio)],
+        check=True, capture_output=True,
+    )
+    audio_url = url.replace('fixture.mp4', 'short_audio.m4a')
+    monkeypatch.setattr(config, 'download_dir', str(tmp_path / 'audio-out'))
+    info = {
+        'id': 'bili-silent-outro',
+        'title': 'silent outro audio',
+        'extractor': 'BilibiliNative',
+        'duration': 14.0,  # 视频容器比 10s 音轨长 4s（超过 2s 容差）
+        'formats': [
+            {'format_id': 'audio-30280', 'url': audio_url, 'ext': 'm4a', 'protocol': 'https', 'vcodec': 'none', 'acodec': 'mp4a.40.2'},
+        ],
+    }
+    YtDlpEngine._cache[YtDlpEngine._key(audio_url, UrlSniffer.identify_site(audio_url))] = (time.monotonic(), info)
+    task = DownloadTask(
+        id=uuid.uuid4().hex,
+        url=audio_url,
+        title='silent outro audio',
+        downloadType=DownloadType.AUDIO_ONLY,
+        audioFormat=AudioFormat.FLAC,
+    )
+    result = asyncio.run(YtDlpEngine.download(task, lambda *a: None, threading.Event()))
+    actual = probe(result)
+    assert Path(result).suffix == '.flac'
+    assert actual['audio'] is True
+    assert abs(actual['duration'] - 10.0) < 0.5

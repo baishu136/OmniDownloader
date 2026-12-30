@@ -15,6 +15,14 @@ BV = 'BV1xx411c7mD'
 VIDEO = f'https://www.bilibili.com/video/{BV}'
 
 
+def test_skip_broken_shares_and_preserve_json_escaped_target():
+    target = 'https://cdn.example/a/b?url=https://video.example/a%2Fb&sig=a+b%3D'
+    text = 'https:///bad https://[ https://a.example:99999/foo ' + target.replace('/', r'\/')
+    assert Sniffer.extract_url(text) == target
+    assert links(text + '\u00a0' + target) == [target]
+    assert Sniffer.extract_url('https://] https://?q=1') is None
+
+
 def test_share_single_batch_and_nested_query():
     first = 'https://example.org/go?url=https://cdn.example/a(b)?token=a%3Db+c'
     second = 'https://b23.tv/demo'

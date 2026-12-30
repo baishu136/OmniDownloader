@@ -2175,14 +2175,21 @@ public sealed partial class MainWindow : Window
         Vm.AdvanceRouteEpoch();
         _intendedNavKey = key;
         _pendingSettingsCategory = settingsCategory;
-        if (_navQueued) return;
+        if (_navQueued && !_resettingWorkspace) return;
         _navQueued = true;
+        // Recovery is already dispatched and must evict the failed page before returning.
+        if (_resettingWorkspace)
+        {
+            CommitPendingNavigation();
+            return;
+        }
         // Let the input handler return before inflating XAML. Only the last pending route can commit.
         if (!DispatcherQueue.TryEnqueue(CommitPendingNavigation)) _navQueued = false;
     }
 
     private void CommitPendingNavigation()
     {
+        if (!_navQueued) return;
         _navQueued = false;
         if (_isClosed) return;
         var version = _navIntentVersion;
@@ -2247,7 +2254,7 @@ public sealed partial class MainWindow : Window
         try
         {
             nextPage = GetOrCreateCachedPage(key, out isFirstActivation);
-            CancelDeferredColdTransition(nextPage, ref previousPage);
+            previousPage = CancelDeferredColdTransition(nextPage, previousPage);
             if (previousPage is not null && !ReferenceEquals(previousPage, nextPage))
             {
                 // 允许新旧两页短时并存：旧页保持可见由合成退场动画接管，仅立即让出命中与层级，
@@ -2301,17 +2308,15 @@ public sealed partial class MainWindow : Window
             return;
         }
 
-        // 仅做零分配合成器入场 + 轻量表单同步；耗时树扫描/系统配置查询/延迟请求均防抖后在停稳帧执行
-        // 方向严格跟随侧边栏顺序：向下切 +1（新页自下向上接管）、向上切 -1（完全反向）、同级或首次切入 0。
         var direction = Math.Sign(NavOrder(key) - NavOrder(previousKey));
-        var deferColdEntry = !ReferenceEquals(nextPage, previousPage)
+        var deferColdEntry = !_resettingWorkspace && !ReferenceEquals(nextPage, previousPage)
             && Motion.ShouldDeferFirstPageTransition(nextPage, direction, isFirstActivation);
         if (deferColdEntry)
         {
             Motion.PreparePageEnterFrame(nextPage, previousPage, PageCacheHost, direction);
             LaunchDeferredColdPageTransition(nextPage, previousPage, intentVersion, direction, isFirstActivation);
         }
-        else
+        else if (!_resettingWorkspace)
         {
             PageTransitionCoordinator.PlayTransition(nextPage, previousPage, OutgoingPageHost, 0, PageCacheHost, direction, isFirstActivation);
         }
@@ -2336,7 +2341,7 @@ public sealed partial class MainWindow : Window
         _deferredColdTimer?.Stop();
     }
 
-    private void CancelDeferredColdTransition(Page? nextPage, ref Page? previousPage)
+    private Page? CancelDeferredColdTransition(Page nextPage, Page? previousPage = null)
     {
         DetachDeferredColdHooks();
         var pendingTarget = _deferredColdTargetPage;
@@ -2350,10 +2355,8 @@ public sealed partial class MainWindow : Window
             // 上一冷页面尚未开始入场即被连点打断：立即结算折叠，防止残留在 Opacity = 0
             Motion.CollapseDeferredColdPage(pendingTarget);
         }
-        if (pendingBackdrop is not null && ReferenceEquals(previousPage, pendingTarget))
-        {
-            previousPage = pendingBackdrop;
-        }
+        return pendingBackdrop is not null && ReferenceEquals(previousPage, pendingTarget)
+            ? pendingBackdrop : previousPage;
     }
 
     private void LaunchDeferredColdPageTransition(

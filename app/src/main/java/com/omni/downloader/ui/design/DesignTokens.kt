@@ -21,6 +21,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
@@ -135,9 +136,11 @@ object OmniMotion {
         Settings.Global.getFloat(context.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f)
     }.getOrDefault(1f)
 
-    /** 响应式监听系统 `ANIMATOR_DURATION_SCALE`，用户切换减弱动效后实时生效。 */
+    internal val LocalReducedMotion = compositionLocalOf<Boolean?> { null }
+
     @Composable
     fun rememberReducedMotion(): Boolean {
+        LocalReducedMotion.current?.let { return it }
         val context = LocalContext.current
         var scale by remember(context) { mutableFloatStateOf(readAnimatorDurationScale(context)) }
         DisposableEffect(context) {

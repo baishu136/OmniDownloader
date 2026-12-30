@@ -1,5 +1,6 @@
 package com.omni.downloader.ui.screens
 
+import com.omni.downloader.ui.design.ScrollToTopOnReselect
 import android.content.ClipboardManager
 import android.content.Context
 import androidx.compose.foundation.background
@@ -8,6 +9,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.*
 import androidx.compose.material.icons.Icons
@@ -26,7 +28,11 @@ import com.omni.downloader.data.model.*
 import com.omni.downloader.engine.*
 import com.omni.downloader.ui.components.OmniOptionMenu
 import com.omni.downloader.ui.components.OmniOptionMenuItem
+import com.omni.downloader.ui.design.LocalTabActive
 import com.omni.downloader.ui.viewmodel.MainViewModel
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.launch
 
 @Composable fun BatchDownloadScreen(
     viewModel: MainViewModel,
@@ -39,7 +45,10 @@ import com.omni.downloader.ui.viewmodel.MainViewModel
     val draft by drafts.draft.collectAsStateWithLifecycle()
     val draftReady by drafts.ready.collectAsStateWithLifecycle()
     val batchReady by controller.ready.collectAsStateWithLifecycle()
-    val ready = draftReady && batchReady
+    val editing by controller.editingInput.collectAsStateWithLifecycle()
+    val ready = draftReady && batchReady && !editing
+    val scope = rememberCoroutineScope()
+    val tabActive by rememberUpdatedState(LocalTabActive.current)
     val draftError by drafts.error.collectAsStateWithLifecycle()
     val plan by controller.queue.plan.collectAsStateWithLifecycle()
     val running by controller.queue.running.collectAsStateWithLifecycle()
@@ -52,36 +61,61 @@ import com.omni.downloader.ui.viewmodel.MainViewModel
     val strings = LocalAppStrings.current
     val keyboard = LocalSoftwareKeyboardController.current
     val text = if (draft.batchManual) draft.batchEntry else draft.batchText
-    fun setText(value: String) { if (value.length <= 100_000) drafts.update { if (it.batchManual) it.copy(batchEntry = value) else it.copy(batchText = value) } }
-    fun add(pastedText: String? = null): List<String>? = try {
-        val current = drafts.draft.value
-        val value = pastedText ?: if (current.batchManual) current.batchEntry else current.batchText
-        val links = controller.addLinks(value, current.batchManual)
-        inputError = null; keyboard?.hide(); links
-    } catch (failure: Exception) { inputError = failure.message; null }
+    fun setText(value: String) {
+        if (value.length > 100_000) return
+        inputError = null
+        drafts.update { if (it.batchManual) it.copy(batchEntry = value) else it.copy(batchText = value) }
+    }
+    fun editInput(hideKeyboard: Boolean = false, action: suspend () -> Boolean) {
+        if (controller.editingInput.value) return
+        inputError = null
+        val source = drafts.draft.value
+        scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            try {
+                if (action() && hideKeyboard && tabActive) {
+                    val latest = drafts.draft.value
+                    if (latest.batchManual == source.batchManual &&
+                        (if (latest.batchManual) latest.batchEntry else latest.batchText).isEmpty()
+                    ) keyboard?.hide()
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                val latest = drafts.draft.value
+                if (latest.batchManual == source.batchManual && latest.batchText == source.batchText &&
+                    latest.batchEntry == source.batchEntry
+                ) inputError = failure.message
+            }
+        }
+    }
+    fun add(start: Boolean = false) = editInput(hideKeyboard = true) { controller.submitInput(start) }
     fun pasteAndAdd() {
+        if (controller.editingInput.value) return
         try {
             val value = (context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager)
                 .primaryClip?.getItemAt(0)?.coerceToText(context)?.toString().orEmpty()
             require(value.isNotBlank()) { strings.clipboardEmpty }
             require(value.length <= 100_000) { strings.batchTextTooLong }
             setText(value)
-            add(value)
+            add()
         } catch (failure: Exception) { inputError = failure.message ?: strings.clipboardReadFailed }
     }
     if (confirmClear) AlertDialog(onDismissRequest = { confirmClear = false }, title = { Text(strings.batchClearLinksTitle) },
         text = { Text(strings.batchClearLinksMessage) },
-        confirmButton = { TextButton(onClick = { controller.clearInput(); confirmClear = false }) { Text(strings.batchClearInput) } },
+        confirmButton = { TextButton(enabled = ready, onClick = { editInput { controller.removeInput() }; confirmClear = false }) { Text(strings.batchClearInput) } },
         dismissButton = { TextButton(onClick = { confirmClear = false }) { Text(strings.cancel) } })
     if (confirmHistory) AlertDialog(onDismissRequest = { confirmHistory = false }, title = { Text(strings.batchClearHistoryTitle) },
         text = { Text(strings.batchClearHistoryMessage) },
-        confirmButton = { TextButton(enabled = !running, modifier = Modifier.testTag("batch_confirm_clear_history"), onClick = { controller.clearHistory(); confirmHistory = false }) { Text(strings.batchClearHistory) } },
+        confirmButton = { TextButton(enabled = ready && !running, modifier = Modifier.testTag("batch_confirm_clear_history"), onClick = { controller.clearHistory(); confirmHistory = false }) { Text(strings.batchClearHistory) } },
         dismissButton = { TextButton(onClick = { confirmHistory = false }) { Text(strings.cancel) } })
     val layoutDir = androidx.compose.ui.platform.LocalLayoutDirection.current
+    val listState = rememberLazyListState()
+    ScrollToTopOnReselect(listState)
     val topBg = MaterialTheme.colorScheme.background
     Box(modifier = Modifier.fillMaxSize()) {
     LazyColumn(
         Modifier.fillMaxSize().testTag("batch_screen"),
+        state = listState,
         contentPadding = PaddingValues(
             start = 16.dp + contentPadding.calculateLeftPadding(layoutDir),
             end = 16.dp + contentPadding.calculateRightPadding(layoutDir),
@@ -96,10 +130,10 @@ import com.omni.downloader.ui.viewmodel.MainViewModel
                 FilterChip(selected = !draft.batchManual, onClick = { drafts.update { it.copy(batchManual = false) } }, label = { Text(strings.batchSmartMode) }, enabled = ready, modifier = Modifier.testTag("batch_smart_mode"))
                 FilterChip(selected = draft.batchManual, onClick = { drafts.update { it.copy(batchManual = true) } }, label = { Text(strings.batchManualMode) }, enabled = ready, modifier = Modifier.testTag("batch_manual_mode"))
             }
-            OutlinedTextField(value = text, onValueChange = ::setText, enabled = ready,
+            OutlinedTextField(value = text, onValueChange = ::setText, enabled = draftReady && batchReady,
                 label = { Text(if (draft.batchManual) strings.batchInputManual else strings.batchInputSmart) },
                 trailingIcon = {
-                    if (text.isNotEmpty()) IconButton(onClick = { setText(""); inputError = null }, enabled = ready,
+                    if (text.isNotEmpty()) IconButton(onClick = { setText("") }, enabled = ready,
                         modifier = Modifier.testTag("batch_clear_icon")) {
                         Icon(Icons.Outlined.Clear, contentDescription = strings.clear, modifier = Modifier.size(19.dp))
                     } else IconButton(onClick = ::pasteAndAdd, enabled = ready, modifier = Modifier.testTag("batch_paste_icon")) {
@@ -127,10 +161,10 @@ import com.omni.downloader.ui.viewmodel.MainViewModel
             Row { Checkbox(modifier = Modifier.testTag("batch_all_episodes"), checked = draft.batchOptions.allEpisodes, onCheckedChange = { value -> drafts.update { it.copy(batchOptions = it.batchOptions.copy(allEpisodes = value)) } }, enabled = ready && !running); Text(strings.batchAllEpisodes, Modifier.padding(top = 12.dp)) }
         }
         item {
-            Button(shape = MaterialTheme.shapes.medium, onClick = { add()?.let { controller.start(it.joinToString("\n"), drafts.draft.value.batchOptions, preservePending = true) } }, enabled = ready && !running && (text.isNotBlank() || draft.batchLinks.isNotEmpty()), modifier = Modifier.fillMaxWidth().testTag("batch_start")) { Text(strings.batchStart) }
+            Button(shape = MaterialTheme.shapes.medium, onClick = { add(start = true) }, enabled = ready && !running && (text.isNotBlank() || draft.batchLinks.isNotEmpty()), modifier = Modifier.fillMaxWidth().testTag("batch_start")) { Text(strings.batchStart) }
             if (running) { LinearProgressIndicator(Modifier.fillMaxWidth()); TextButton(onClick = controller::cancel) { Text(strings.batchStopAdding) } }
             if (!running && plan.items.any { !it.inputRetired && it.status != BatchStatus.QUEUED }) {
-                TextButton(onClick = controller::retry) { Text(strings.batchRetryPending) }
+                TextButton(enabled = ready, onClick = controller::retry) { Text(strings.batchRetryPending) }
             }
             (error ?: draftError)?.let { Text(it, color = MaterialTheme.colorScheme.error) }
             Text(strings.batchProgressSummary.format(
@@ -153,13 +187,13 @@ import com.omni.downloader.ui.viewmodel.MainViewModel
                     note?.let { Text(strings.localizeError(it), style = MaterialTheme.typography.bodySmall,
                         color = if (preparation?.status == BatchPreparationStatus.FAILED) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant) }
                 }
-                TextButton(onClick = { controller.removeLink(url) }) { Text(strings.batchRemove) }
+                TextButton(enabled = ready, onClick = { editInput { controller.removeInput(url) } }) { Text(strings.batchRemove) }
             } }
         }
         if (plan.items.isNotEmpty()) item {
             Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
                 Text(strings.batchHistoryTitle, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
-                TextButton(enabled = !running, onClick = { confirmHistory = true }, modifier = Modifier.testTag("batch_clear_history")) { Text(strings.batchClearHistory) }
+                TextButton(enabled = ready && !running, onClick = { confirmHistory = true }, modifier = Modifier.testTag("batch_clear_history")) { Text(strings.batchClearHistory) }
             }
         }
         items(plan.items, key = { it.id }) { item ->

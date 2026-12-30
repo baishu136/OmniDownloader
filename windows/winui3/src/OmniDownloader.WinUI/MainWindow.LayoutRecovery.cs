@@ -16,7 +16,7 @@ public sealed partial class MainWindow
     private Page? _failedPage;
     private int _layoutAttempts;
     private bool _resumeRecovery;
-    private bool _promptingRecovery;
+    private bool _resettingWorkspace;
     private long _lastRecoveryPrompt;
 #if PERFORMANCE_PROBE
     internal bool? ProbeResetChoice { get; set; }
@@ -26,7 +26,7 @@ public sealed partial class MainWindow
 
     internal void RecoverFromLayoutCycle()
     {
-        if (_isClosed || _isExiting || _layoutRecoveryQueued || _promptingRecovery) return;
+        if (_isClosed || _isExiting || _layoutRecoveryQueued || _resettingWorkspace) return;
         var requestedPage = _activePage;
         _layoutRecoveryQueued = DispatcherQueue.TryEnqueue(DispatcherQueuePriority.Normal, () =>
         {
@@ -180,6 +180,7 @@ public sealed partial class MainWindow
             PageCacheHost.Children.Remove(fresh);
             throw;
         }
+        CancelDeferredColdTransition(fresh);
         EvictPage(key, old);
         _cachedPages[key] = fresh;
         _activePage = fresh;
@@ -217,10 +218,9 @@ public sealed partial class MainWindow
             "zh-TW" => "頁面排版發生異常，已自動重載並返回首頁，下載任務仍會繼續進行。",
             _ => "页面排版出现异常，已自动重载并返回首页，下载任务仍会继续进行。"
         };
-        _promptingRecovery = true;
+        _resettingWorkspace = true;
         try
         {
-            // 不再弹出同步阻塞 Win32 MessageBoxW，直接无阻塞自愈回首页并通过 InfoBar 通知用户，避免弹窗导致界面卡死
             bool confirmed =
 #if PERFORMANCE_PROBE
                 ProbeResetChoice ?? true;
@@ -254,6 +254,6 @@ public sealed partial class MainWindow
                 }
             });
         }
-        finally { _promptingRecovery = false; }
+        finally { _resettingWorkspace = false; }
     }
 }

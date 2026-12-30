@@ -27,6 +27,23 @@ def height_from_legacy(value):
     return int(m[1]) if m else 0
 
 
+def codec_family(value):
+    text = str(value or '').strip().lower()
+    if not text or text == 'auto':
+        return ''
+    if text.startswith(('avc', 'h264', 'h.264', 'x264')):
+        return 'avc'
+    if text.startswith(('hev', 'hvc', 'hevc', 'h265', 'h.265', 'x265')):
+        return 'hev'
+    if text.startswith(('av01', 'av1')):
+        return 'av01'
+    if text.startswith(('vp09', 'vp9')):
+        return 'vp9'
+    if text.startswith(('vp08', 'vp8')):
+        return 'vp8'
+    return text
+
+
 def choose(formats, intent=None, exact_id=''):
     intent = intent or {}
     candidates = [f for f in formats if f.get('vcodec') != 'none' and (dimension(f) > 0 or f.get('vcodec') or (f.get('url') and f.get('ext') in ('mp4', 'webm', 'mkv', 'mov'))) and not f.get('has_drm')]
@@ -36,7 +53,13 @@ def choose(formats, intent=None, exact_id=''):
         candidates = [f for f in candidates if (str(f.get('dynamic_range') or '').upper() == 'SDR' if dynamic == 'SDR'
                       else bool(f.get('dynamic_range')) and str(f['dynamic_range']).upper() != 'SDR')]
     if codec != 'auto':
-        candidates = [f for f in candidates if str(f.get('vcodec', '')).startswith(codec)]
+        want_family = codec_family(codec)
+        want_raw = str(codec).strip().lower()
+        candidates = [
+            f for f in candidates
+            if (want_family and codec_family(f.get('vcodec', '')) == want_family)
+            or str(f.get('vcodec', '')).strip().lower().startswith(want_raw)
+        ]
     fps = intent.get('targetFps', 0)
     if fps:
         candidates = [f for f in candidates if (f.get('fps') or 0) >= fps]

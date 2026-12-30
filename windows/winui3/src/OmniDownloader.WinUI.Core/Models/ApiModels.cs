@@ -1500,17 +1500,18 @@ public static class OmniDomainLogic
     }
 
     /// <summary>
-    /// 从分享文本或逐行输入中提取并去重媒体链接（每批上限 100 条）
+    /// 从分享文本或逐行输入中提取并去重媒体链接
     /// </summary>
     public static IReadOnlyList<string> ExtractLinks(
         string? rawText,
         bool manualLineMode,
-        IEnumerable<string>? existingDrafts = null)
+        IEnumerable<string>? existingDrafts = null,
+        int maxResults = int.MaxValue)
     {
-        if (string.IsNullOrWhiteSpace(rawText)) return Array.Empty<string>();
+        if (maxResults <= 0 || string.IsNullOrWhiteSpace(rawText)) return Array.Empty<string>();
 
         rawText = rawText.Replace("\u200B", "").Replace("\uFEFF", "")
-            .Replace(@"\://", "://");
+            .Replace(@"\/", "/").Replace(@"\://", "://");
         var candidates = manualLineMode
             ? rawText.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries)
                 .Select(s => s.Trim())
@@ -1522,10 +1523,16 @@ public static class OmniDomainLogic
         foreach (var raw in candidates)
         {
             var cleaned = TrimShareSuffix(raw);
-            if (Regex.IsMatch(cleaned, @"^(?:BV[0-9A-Za-z]{10}|av[0-9]+)$", RegexOptions.IgnoreCase))
+            if (!manualLineMode && cleaned.StartsWith("http", StringComparison.OrdinalIgnoreCase))
+            {
+                if (!Uri.TryCreate(cleaned, UriKind.Absolute, out var uri) || uri.Host.Length == 0 ||
+                    uri.UserInfo.Length != 0 || uri.Port == 0) continue;
+            }
+            else if (Regex.IsMatch(cleaned, @"^(?:BV[0-9A-Za-z]{10}|av[0-9]+)$", RegexOptions.IgnoreCase))
                 cleaned = (cleaned.StartsWith("av", StringComparison.OrdinalIgnoreCase) ? "av" : "BV") + cleaned[2..];
             if (string.IsNullOrWhiteSpace(cleaned) || !seen.Add(cleaned)) continue;
             result.Add(cleaned);
+            if (result.Count >= maxResults) break;
         }
 
         return result;

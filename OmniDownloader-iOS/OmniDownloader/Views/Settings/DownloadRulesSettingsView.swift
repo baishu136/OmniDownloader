@@ -41,7 +41,7 @@ struct DownloadRulesSettingsView: View {
 
             // 导入入口（已移除总开关，同类规则通过每条右侧开关互斥单选）
             Section(
-                footer: Text(L("规则兼容 .omnirule.json 格式，支持单条对象、数组或包含 rules 的 JSON，同一类规则最多只可启用一个。"))
+                footer: Text(L(".omnirule.json 支持单条规则、数组或含 rules 的对象。每类仅可启用一条。"))
             ) {
                 Button {
                     pasteDraft = ""

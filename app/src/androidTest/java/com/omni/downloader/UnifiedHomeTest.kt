@@ -1,8 +1,13 @@
 package com.omni.downloader
 
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.graphics.Bitmap
+import android.view.View
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import androidx.lifecycle.ViewModelProvider
 import androidx.test.core.app.ActivityScenario
 import androidx.test.platform.app.InstrumentationRegistry
@@ -11,14 +16,105 @@ import com.omni.downloader.data.repository.*
 import com.omni.downloader.engine.StorageExporter
 import com.omni.downloader.ui.MainActivity
 import com.omni.downloader.ui.viewmodel.MainViewModel
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
 import java.io.File
 
 class UnifiedHomeTest {
+    @get:Rule val onboarding = ExistingUserRule()
     @get:Rule val compose = createEmptyComposeRule()
+
+    private fun withBlankHome(test: (ActivityScenario<MainActivity>, MainViewModel) -> Unit) {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val drafts = InputDraftRepository.getInstance(context)
+        runBlocking { drafts.awaitLoaded() }
+        val saved = drafts.draft.value
+        val settings = SettingsRepository.getInstance(context)
+        val prompted = settings.hasPromptedBilibiliLogin.value
+        val autoCheck = settings.autoCheckAppUpdate.value
+        try {
+            drafts.update { InputDraft() }
+            settings.setHasPromptedBilibiliLogin(true)
+            settings.setAutoCheckAppUpdate(false)
+            val scenario = ActivityScenario.launch(MainActivity::class.java)
+            try {
+                lateinit var model: MainViewModel
+                scenario.onActivity { model = ViewModelProvider(it)[MainViewModel::class.java] }
+                compose.onNodeWithTag("home_link_input").assertIsDisplayed()
+                test(scenario, model)
+            } finally {
+                scenario.close()
+            }
+        } finally {
+            settings.setAutoCheckAppUpdate(autoCheck)
+            settings.setHasPromptedBilibiliLogin(prompted)
+            drafts.update { saved }
+            runBlocking { withTimeout(5_000) { drafts.awaitSaved() } }
+        }
+    }
+
+    @Test fun blankDoneDismissesKeyboardAndReturningFromBatchKeepsDraftWithoutFocus() = withBlankHome { scenario, model ->
+        lateinit var decor: View
+        scenario.onActivity { decor = it.window.decorView }
+        fun assertKeyboardHidden() {
+            compose.waitUntil(5_000) {
+                compose.runOnUiThread {
+                    ViewCompat.getRootWindowInsets(decor)?.isVisible(WindowInsetsCompat.Type.ime()) == false
+                }
+            }
+        }
+        val field = compose.onNodeWithTag("home_link_input")
+        field.performClick().assertIsFocused().performImeAction()
+        field.assertIsNotFocused()
+        assertKeyboardHidden()
+        assertFalse(model.isAnalyzing.value)
+        field.performClick().performTextReplacement("home draft")
+        field.assertIsFocused()
+        compose.onNodeWithTag("nav_tab_3").performClick()
+        compose.onNodeWithTag("batch_input").assertIsDisplayed()
+        assertKeyboardHidden()
+        compose.onNodeWithTag("nav_tab_0").performClick()
+        field.assertIsDisplayed().assertTextContains("home draft").assertIsNotFocused()
+        assertKeyboardHidden()
+    }
+
+    @Test fun pasteOnlyKeepsBareBilibiliIdWithoutAnalysis() = withBlankHome { scenario, model ->
+        scenario.onActivity {
+            val clipboard = checkNotNull(it.getSystemService(ClipboardManager::class.java))
+            clipboard.setPrimaryClip(ClipData.newPlainText("input", "av123"))
+        }
+        compose.onNodeWithTag("home_paste").performClick()
+        compose.waitUntil(5_000) { model.inputUrl.value == "av123" }
+        compose.onNodeWithTag("home_link_input").assertTextContains("av123")
+        assertEquals("av123", model.imageInput.value)
+        assertFalse(model.isAnalyzing.value)
+        assertFalse(model.imageBusy.value)
+    }
+
+    @Test fun typingInSameEventCancelsClipboardAnalysis() = withBlankHome { scenario, model ->
+        lateinit var request: Job
+        scenario.onActivity { activity ->
+            val clipboard = checkNotNull(activity.getSystemService(ClipboardManager::class.java))
+            // 即使发生回归，中转站主页也会在本地校验阶段被拦截。
+            clipboard.setPrimaryClip(ClipData.newPlainText("input", "https://greenvideo.cc/"))
+            model.clearMessage()
+            request = model.checkClipboardAndPaste(activity, autoDownload = true)
+            model.updateInputUrl("new input")
+            assertNull(model.message.value)
+        }
+        runBlocking { withTimeout(5_000) { request.join() } }
+        compose.onNodeWithTag("home_link_input").assertTextContains("new input")
+        assertEquals("new input", model.inputUrl.value)
+        assertEquals("new input", model.imageInput.value)
+        assertFalse(model.isAnalyzing.value)
+        assertFalse(model.imageBusy.value)
+        assertNull(model.errorDialogDetail.value)
+    }
+
     @Test fun imagesUseHomeInputAndStorageControlsLiveInSettings(): Unit = runBlocking {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val drafts = InputDraftRepository.getInstance(context);drafts.awaitLoaded();drafts.update { InputDraft() }
@@ -67,7 +163,16 @@ class UnifiedHomeTest {
             compose.onNodeWithContentDescription("设置", useUnmergedTree = true).performClick()
             compose.onNodeWithTag("settings_category_DOWNLOADS").performClick()
             compose.onNodeWithTag("settings_page_DOWNLOADS").performScrollToNode(hasTestTag("settings_image_path"))
-            compose.onNodeWithText("选择图文文件夹").assertIsDisplayed()
+            val useDefault = settings.followDefaultDownloadDir.value
+            try {
+                if (useDefault) {
+                    compose.onNode(hasAnyAncestor(hasTestTag("settings_image_path")) and isToggleable())
+                        .performScrollTo().performClick()
+                }
+                compose.onNodeWithText("选择图文文件夹").performScrollTo().assertIsDisplayed()
+            } finally {
+                settings.setFollowDefaultDownloadDir(useDefault)
+            }
             val root = File(context.getExternalFilesDir(null), "unified-storage-test").apply { mkdirs() }
             val imageDir = File(root, "images").apply { mkdirs() };val videoDir = File(root, "videos").apply { mkdirs() }
             val source = File(root, "test.png")

@@ -150,6 +150,12 @@ internal fun SettingsToolbar(
         else -> transitionState?.transitionDir ?: 1
     }
 
+    val motionDir = effectiveDir * when {
+        isPendingLaunch && predictiveBackHandoffProgress > 0f -> predictiveBackEdgeSign
+        isTransitioning -> transitionState?.backHandoff?.edge ?: 1
+        else -> 1
+    }
+
     // 读取当前帧的归一化转场进度：手势拖动、手势接力、首帧待启动、常规动画均在同一坐标体系内衔接
     fun resolveProgress(): Float = when {
         backTargetValid -> predictiveBackProgress!!.value.coerceIn(0f, 1f)
@@ -235,7 +241,7 @@ internal fun SettingsToolbar(
                         val outRaw = (p / outEnd).coerceIn(0f, 1f)
                         val outEased = OmniMotion.EmphasizedAccelerate.transform(outRaw)
                         alpha = 1f - outEased
-                        translationX = if (reducedMotion) 0f else -effectiveDir * exitShiftPx * outEased
+                        translationX = if (reducedMotion) 0f else -motionDir * exitShiftPx * outEased
                     },
                     chromeLayer = {
                         val p = resolveProgress()
@@ -247,7 +253,7 @@ internal fun SettingsToolbar(
                         scaleX = s
                         scaleY = s
                         translationX = if (reducedMotion) 0f else {
-                            if (isRoot) arrowShiftPx * 0.5f * outEased else -effectiveDir * arrowShiftPx * 0.5f * outEased
+                            if (isRoot) arrowShiftPx * 0.5f * outEased else -motionDir * arrowShiftPx * 0.5f * outEased
                         }
                     }
                 )
@@ -263,7 +269,7 @@ internal fun SettingsToolbar(
                         val inRaw = ((p - inStart) / (1f - inStart)).coerceIn(0f, 1f)
                         val inEased = OmniMotion.EmphasizedDecelerate.transform(inRaw)
                         alpha = inEased
-                        translationX = if (reducedMotion) 0f else effectiveDir * enterShiftPx * (1f - inEased)
+                        translationX = if (reducedMotion) 0f else motionDir * enterShiftPx * (1f - inEased)
                     },
                     chromeLayer = {
                         val p = resolveProgress()
@@ -275,7 +281,7 @@ internal fun SettingsToolbar(
                         scaleX = s
                         scaleY = s
                         translationX = if (reducedMotion) 0f else {
-                            if (isRoot) arrowShiftPx * 0.6f * (1f - inEased) else effectiveDir * arrowShiftPx * (1f - inEased)
+                            if (isRoot) arrowShiftPx * 0.6f * (1f - inEased) else motionDir * arrowShiftPx * (1f - inEased)
                         }
                     }
                 )

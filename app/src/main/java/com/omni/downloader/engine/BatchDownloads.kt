@@ -33,6 +33,8 @@ class BatchDownloads(context: Context, private val scope: CoroutineScope,
     val error = _error.asStateFlow()
     private val _ready = MutableStateFlow(false)
     val ready = _ready.asStateFlow()
+    private val _editingInput = MutableStateFlow(false)
+    internal val editingInput = _editingInput.asStateFlow()
     val queue = BatchQueue(::submit, include = ::currentInput) { plan ->
         check(prefs.edit().putString("plan", SessionCrypto.encrypt(json.encodeToString(plan))).commit()) { "批次记录保存失败" }
     }
@@ -75,7 +77,10 @@ class BatchDownloads(context: Context, private val scope: CoroutineScope,
         }
         if (drafts != null) observer = scope.launch(Dispatchers.IO) {
             loaded.await(); drafts.awaitLoaded(); repository.awaitLoaded()
-            merge(drafts.draft.map { Unit }, repository.taskStructure.map { Unit }, queue.plan.map { Unit },
+            val inputChanges = drafts.draft.distinctUntilChanged { old, new ->
+                old.batchLinks == new.batchLinks && old.batchInputIds == new.batchInputIds && old.batchTasks == new.batchTasks
+            }
+            merge(inputChanges.map { Unit }, repository.taskStructure.map { Unit }, queue.plan.map { Unit },
                 settings.proxyUrl.map { Unit }, sessions.profiles.map { Unit }).collect {
                 synchronized(editLock) { reconcileInputs() }
             }
@@ -107,45 +112,97 @@ class BatchDownloads(context: Context, private val scope: CoroutineScope,
             batchInputIds = identities - completed) }
         syncPreparation()
     }
+    // 操作归属于批次，切页导致 UI 协程取消时也要完成已经提交的添加或启动。
+    private suspend fun editInput(edit: () -> BatchPlan?): Boolean {
+        if (!_editingInput.compareAndSet(false, true)) return false
+        return scope.async(start = CoroutineStart.UNDISPATCHED) {
+            try {
+                val plan = withContext(Dispatchers.IO) { synchronized(editLock) { edit() } }
+                if (plan != null) this@BatchDownloads.launch(plan, preservePending = true)
+                true
+            } finally {
+                _editingInput.value = false
+            }
+        }.await()
+    }
+
+    internal suspend fun submitInput(start: Boolean = false): Boolean {
+        if (start && job?.isActive == true) return false
+        val source = checkNotNull(drafts).draft.value
+        val text = if (source.batchManual) source.batchEntry else source.batchText
+        return editInput {
+            val links = addLinksLocked(text, source.batchManual, fromDraft = true, start = start)
+            if (start) buildPlan(links, source.batchOptions) else null
+        }
+    }
+
+    internal suspend fun removeInput(url: String? = null): Boolean {
+        val source = checkNotNull(drafts).draft.value
+        return editInput {
+            if (url == null) removeInputs(source.batchLinks.toSet(), clearText = true, source = source)
+            else removeInputs(setOf(url), clearText = false)
+            null
+        }
+    }
+
     fun addLinks(text: String, single: Boolean): List<String> = synchronized(editLock) {
+        addLinksLocked(text, single)
+    }
+
+    private fun addLinksLocked(text: String, single: Boolean, fromDraft: Boolean = false, start: Boolean = false): List<String> {
         val store = checkNotNull(drafts)
         check(store.ready.value && _ready.value) { "正在读取草稿与批次记录" }
         reconcileInputs()
         val current = store.draft.value
         val links = if (text.isBlank()) current.batchLinks else BatchInput.merge(current.batchLinks, text, single)
         require(links.isNotEmpty()) { "请先填入链接" }
+        if (start) {
+            // 新增链接已由 merge 校验。恢复的行必须仍是单条合法链接并且保持原有任务标识。
+            require(links.size <= 100) { "每批最多 100 条链接，请分批添加" }
+            require(links.sumOf { it.length + 1L } <= 100_000L) { "链接文本过长，请分批添加" }
+            require(current.batchLinks.all { BatchInput.links(it).singleOrNull() == it }) { "已填链接无效，请移除后重新添加" }
+        }
         val identities = links.associateWith { current.batchInputIds[it] ?: UUID.randomUUID().toString() }
-        store.update { it.copy(batchLinks = links, batchInputIds = identities, batchText = if (single) it.batchText else "", batchEntry = if (single) "" else it.batchEntry) }
+        store.update {
+            val clear = !fromDraft || (it.batchManual == single && (if (single) it.batchEntry else it.batchText) == text)
+            it.copy(batchLinks = links, batchInputIds = identities,
+                batchText = if (clear && !single) "" else it.batchText,
+                batchEntry = if (clear && single) "" else it.batchEntry)
+        }
         syncPreparation()
-        links
+        return links
     }
     fun removeLink(url: String) = synchronized(editLock) { removeInputs(setOf(url), false) }
     fun clearInput() = synchronized(editLock) { removeInputs(drafts?.draft?.value?.batchLinks.orEmpty().toSet(), true) }
-    private fun removeInputs(urls: Set<String>, clearText: Boolean) {
+    private fun removeInputs(urls: Set<String>, clearText: Boolean, source: InputDraft? = null) {
         preparation.remove(urls)
         queue.removeInputs(urls)
         drafts?.update { it.copy(batchLinks = it.batchLinks - urls, batchTasks = it.batchTasks - urls, batchInputIds = it.batchInputIds - urls,
-            batchText = if (clearText) "" else it.batchText, batchEntry = if (clearText) "" else it.batchEntry) }
+            batchText = if (clearText && (source == null || source.batchText == it.batchText)) "" else it.batchText,
+            batchEntry = if (clearText && (source == null || source.batchEntry == it.batchEntry)) "" else it.batchEntry) }
     }
     fun start(text: String, options: BatchOptions, preservePending: Boolean = false) {
-        if (job?.isActive == true) return
+        if (job?.isActive == true || _editingInput.value) return
         if (drafts != null && !_ready.value) { _error.value = "正在读取批次记录，请稍后重试"; return }
         val links = runCatching { BatchInput.links(text) }.getOrElse { _error.value = it.message; return }
         synchronized(editLock) {
             if (drafts != null && loaded.isCompleted) reconcileInputs()
-            val current = drafts?.draft?.value
-            launch(BatchPlan(links.map { BatchItem(id = current?.batchInputIds?.get(it) ?: current?.batchTasks?.get(it)?.rowId
-                ?: UUID.randomUUID().toString(), url = it) }, options), preservePending)
+            launch(buildPlan(links, options), preservePending)
         }
     }
-    fun retry() { if (job?.isActive != true) launch(null) }
+    private fun buildPlan(links: List<String>, options: BatchOptions): BatchPlan {
+        val current = drafts?.draft?.value
+        return BatchPlan(links.map { BatchItem(id = current?.batchInputIds?.get(it) ?: current?.batchTasks?.get(it)?.rowId
+            ?: UUID.randomUUID().toString(), url = it) }, options)
+    }
+    fun retry() { if (!_editingInput.value && job?.isActive != true) launch(null) }
     fun cancel() {
         job?.cancel(); preparation.stop()
         processIds.toList().forEach(DownloadEngine::cancelMetadata)
     }
     fun close() { cancel(); observer?.cancel(); preparation.close() }
     fun clearHistory() {
-        if (job?.isActive == true) return
+        if (job?.isActive == true || _editingInput.value) return
         job = scope.launch(Dispatchers.IO) {
             loaded.await()
             try { synchronized(editLock) { reconcileInputs(); queue.clearHistory() }; _error.value = null }

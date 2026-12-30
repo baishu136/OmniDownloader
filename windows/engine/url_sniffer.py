@@ -21,7 +21,9 @@ _API_PATHS = ('/api/', '/ajax/', '/extract/', '/video-tool', 'cnsimpleextract', 
 
 
 def share_links(text, include_ids=False):
-    text = re.sub(r'(https?)\\://', r'\1://', text.replace('\u200b', '').replace('\ufeff', ''), flags=re.I)
+    text = text.replace('\u200b', '').replace('\ufeff', '')
+    if '\\' in text:
+        text = re.sub(r'(https?)\\://', r'\1://', text.replace(r'\/', '/'), flags=re.I)
     for match in (_SHARE_REGEX if include_ids else URL_REGEX).finditer(text):
         value = match[0].rstrip(",;!?")
         if value.endswith((")", "]", "}")):
@@ -39,6 +41,8 @@ def share_links(text, include_ids=False):
             value = value.lower()
         elif value[:2].lower() == 'bv':
             value = 'BV' + value[2:]
+        elif not _http_parts(value):
+            continue
         if value:
             yield value
 
@@ -62,7 +66,8 @@ def is_share_url(url):
 def _http_parts(url):
     try:
         parts = urlsplit(url)
-        if parts.scheme in ('http', 'https') and parts.hostname and parts.username is None:
+        # Reading .port also rejects non-numeric and out-of-range ports.
+        if parts.scheme in ('http', 'https') and parts.hostname and parts.username is None and parts.port != 0:
             return parts
     except ValueError:
         pass

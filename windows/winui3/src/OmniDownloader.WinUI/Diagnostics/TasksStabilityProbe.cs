@@ -270,14 +270,25 @@ internal static class TasksStabilityProbe
         {
             var changes = 0;
             System.Collections.Specialized.NotifyCollectionChangedEventHandler changed = (_, _) => changes++;
+            var measures = new List<object>();
+            var layout = (Controls.StableStackLayout)((ItemsRepeater)CurrentPage.FindName("TasksRepeater")).Layout;
             _window.Vm.TasksVm.VisibleEntries.CollectionChanged += changed;
-            var watch = Stopwatch.StartNew();
-            _window.Vm.TasksVm.UpdateFromTasks(tasks);
-            var updateMs = watch.Elapsed.TotalMilliseconds;
-            await Task.Delay(100);
-            Root.UpdateLayout();
-            _window.Vm.TasksVm.VisibleEntries.CollectionChanged -= changed;
-            Samples.Add(new { name = "load-model", updateMs, readyMs = watch.Elapsed.TotalMilliseconds, collectionEvents = changes });
+            layout.SampleMeasure = (rect, count, ms) =>
+                measures.Add(new { y = rect.Y.ToString(), height = rect.Height.ToString(), count, ms });
+            try
+            {
+                var watch = Stopwatch.StartNew();
+                _window.Vm.TasksVm.UpdateFromTasks(tasks);
+                var updateMs = watch.Elapsed.TotalMilliseconds;
+                await Task.Delay(100);
+                Root.UpdateLayout();
+                Samples.Add(new { name = "load-model", updateMs, readyMs = watch.Elapsed.TotalMilliseconds, collectionEvents = changes, measures });
+            }
+            finally
+            {
+                layout.SampleMeasure = null;
+                _window.Vm.TasksVm.VisibleEntries.CollectionChanged -= changed;
+            }
         });
         await Shot("initial-1800");
         foreach (var width in new[] { 3000, 2400, 1500, 1100, 820, 1040, 820, 3000 })

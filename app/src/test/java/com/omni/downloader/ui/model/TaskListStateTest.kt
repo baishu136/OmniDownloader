@@ -30,4 +30,18 @@ class TaskListStateTest {
         assertTrue(state.pages[2].isEmpty())
         assertTrue(state.hasClearableTasks.all { it })
     }
+
+    @Test fun clearActionsReflectTheActualCleanupTargets() {
+        assertEquals(listOf(false, false, false), buildTaskListState(emptyList()).hasClearableTasks)
+        for (status in TaskStatus.values()) {
+            val expected = when (status) {
+                TaskStatus.WAITING_FOR_AUTH -> listOf(false, false, false)
+                TaskStatus.PENDING, TaskStatus.DOWNLOADING, TaskStatus.PROCESSING -> listOf(false, true, false)
+                TaskStatus.FAILED, TaskStatus.CANCELLED -> listOf(true, true, false)
+                TaskStatus.COMPLETED -> listOf(true, false, true)
+            }
+            val state = buildTaskListState(listOf(task("single", status)))
+            assertEquals(status.name, expected, state.hasClearableTasks)
+        }
+    }
 }

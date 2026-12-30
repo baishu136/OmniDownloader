@@ -15,10 +15,14 @@ from core.deferred_writer import DeferredSnapshotWriter
 def links(text):
     if len(text) > 100_000:
         raise ValueError('每批链接文本最多 100000 字符')
-    result = list(dict.fromkeys(share_links(text, include_ids=True)))
+    result = {}
+    for link in share_links(text, include_ids=True):
+        result[link] = None
+        if len(result) > 100:
+            break
     if not result or len(result) > 100:
         raise ValueError('请添加 1 至 100 条链接')
-    return result
+    return list(result)
 
 
 class BatchManager:

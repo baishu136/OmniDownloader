@@ -13,6 +13,18 @@ def test_batch_link_deduplication_and_limits():
         links('\n'.join(f'https://example.test/{i}' for i in range(101)))
 
 
+def test_batch_stops_after_first_distinct_overflow(monkeypatch):
+    def candidates(text, include_ids):
+        for i in range(101):
+            yield f'https://example.test/{i}'
+            yield f'https://example.test/{i}'
+        pytest.fail("scanned past the first overflow")
+
+    monkeypatch.setattr("core.batch_manager.share_links", candidates)
+    with pytest.raises(ValueError, match='100'):
+        links('oversized')
+
+
 def test_unified_analyze_falls_back_only_for_media_errors(monkeypatch):
     async def video(req):
         raise HTTPException(400, '[NO_MEDIA] image')

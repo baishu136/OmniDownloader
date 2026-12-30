@@ -21,10 +21,20 @@ for p in (str(WIN_DIR), str(SHARED_PY)):
 from core import core_service
 from omni_shared_core.extension_tx import (
     ExtensionTransactionManager,
+    compare_versions,
     compute_payload_sha256,
     normalize_registry_feed,
 )
 from omni_shared_core.service import OmniCoreService
+
+
+def test_extension_version_precedence():
+    assert compare_versions('v2.0', '2.0.0+win.12') == 0
+    ordered = ['2.0.0-1', '2.0.0-beta', '2.0.0-beta.0', '2.0.0-rc.2', '2.0.0-rc.10',
+               '2.0.0', '2.0.1-dev', '10', '100000000000000000000']
+    for left, right in zip(ordered, ordered[1:]):
+        assert compare_versions(left, right) < 0
+        assert compare_versions(right, left) > 0
 
 
 def test_transactional_install_update_preserve_config_and_rollback(tmp_path):
@@ -284,6 +294,10 @@ def test_official_components_registry_normalization_and_v2_endpoints(tmp_path, m
     assert ff["compatible"] is True
     assert ff["targets"] == ["windows"]
     assert feed["extensions"][1]["installState"] == "unavailable"
+    for installed, expected in [('7.1.0-rc.2', 'update_available'), ('7.1.0+win.2', 'installed')]:
+        effective = normalize_registry_feed(sample_v1_registry, host_arch="win-x64",
+                                            installed_versions={"ffmpeg-win-x64": installed})
+        assert effective["extensions"][0]["installState"] == expected
 
     # 2. FastAPI V2 扩展中心路由端到端验收
     with TestClient(omni_server.app) as client:

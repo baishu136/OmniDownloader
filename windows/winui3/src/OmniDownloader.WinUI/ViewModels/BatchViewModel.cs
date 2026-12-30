@@ -262,7 +262,8 @@ public sealed partial class BatchViewModel : ObservableObject
 
     public bool AddFromInputCore()
     {
-        var added = OmniDomainLogic.ExtractLinks(RawInputText, IsManualMode, DraftLinks);
+        // 多取一条以提示超限，避免遍历剩余分享文本。
+        var added = OmniDomainLogic.ExtractLinks(RawInputText, IsManualMode, DraftLinks, 101 - DraftLinks.Count);
         if (added.Count == 0 && DraftLinks.Count == 0)
         {
             ValidationError = _services.Loc.T("未识别到有效链接（支持 http/https 链接或 BV 号）");

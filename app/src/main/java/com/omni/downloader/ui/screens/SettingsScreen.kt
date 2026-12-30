@@ -1,5 +1,6 @@
 package com.omni.downloader.ui.screens
 
+import com.omni.downloader.ui.design.ScrollToTopOnReselect
 import android.net.Uri
 import android.content.Intent
 import android.os.Environment
@@ -168,11 +169,6 @@ fun SettingsScreen(
     val autoUpdateEngine by viewModel.autoUpdateEngine.collectAsStateWithLifecycle()
     val appUpdateState by viewModel.appUpdateState.collectAsStateWithLifecycle()
     val engineUpdateMeta by viewModel.engineUpdateMeta.collectAsStateWithLifecycle()
-    LaunchedEffect(selectedPage) {
-        if (selectedPage == SettingsPage.ENGINE) {
-            DownloadEngine.loadEngineUpdateMeta(context)
-        }
-    }
     val isUpdatingEngine by viewModel.isUpdatingEngine.collectAsStateWithLifecycle()
     val isAnyEngineUpdateRunning = isUpdatingEngine || engineUpdateMeta.isAutoUpdating
     val savedProxyUrl by viewModel.proxyUrl.collectAsStateWithLifecycle()
@@ -278,21 +274,13 @@ fun SettingsScreen(
     var engineDiagnostics by remember { mutableStateOf<EngineDiagnostics?>(null) }
     LaunchedEffect(tabActive, selectedPage, reducedMotion) {
         if (tabActive && selectedPage == SettingsPage.ENGINE) {
-            // 错峰加载：等二级页入场转场完成后再执行磁盘/引擎诊断探测，避免前 3–5 帧卡顿
+            // 转场结束后再读取引擎状态，快速离开可取消探测。
             delay(OmniMotion.resolveDuration(OmniMotion.HIERARCHY_ENTER_MS, reducedMotion).toLong())
             engineDiagnostics = withContext(Dispatchers.IO) {
+                DownloadEngine.loadEngineUpdateMeta(context)
                 EngineDiagnosticsProbe.probe(context)
             }
         }
-    }
-
-    // 仅在组合期做字符串拼接，不在主线程执行 File.exists()/mkdirs() 等磁盘 I/O，
-    // 这是之前切换到设置页时出现掉帧的主要原因之一。
-    val defaultDownloadDir = remember {
-        DownloadEngine.getDownloadDir().absolutePath
-    }
-    val currentDownloadDir = remember(savedDownloadPath, defaultDownloadDir) {
-        savedDownloadPath.ifBlank { defaultDownloadDir }
     }
 
     val dirPickerLauncher = rememberLauncherForActivityResult(
@@ -311,12 +299,12 @@ fun SettingsScreen(
         }
     }
 
-    val engineState by remember(selectedPage) {
+    val engineState by remember(tabActive, selectedPage) {
         flow {
             do {
                 val state = DownloadEngine.isReady() to DownloadEngine.getInitError()
                 emit(state)
-                if (selectedPage != SettingsPage.ENGINE || state.first || state.second != null) break
+                if (!tabActive || selectedPage != SettingsPage.ENGINE || state.first || state.second != null) break
                 delay(250)
             } while (true)
         }
@@ -327,6 +315,7 @@ fun SettingsScreen(
         rememberSaveable(saver = LazyListState.Saver) { LazyListState() }
     }
     val activePageListState = pageListStates[selectedPage.ordinal]
+    ScrollToTopOnReselect(activePageListState)
     val topInset = contentPadding.calculateTopPadding()
     val bottomInset = contentPadding.calculateBottomPadding()
     val toolbarHeight = 64.dp + topInset
@@ -900,11 +889,13 @@ fun SettingsScreen(
                 }
 
                 if (page == SettingsPage.DOWNLOADS) {
-                    // ==================== 存储 ====================
                     item(key = "settings_storage_header") {
                         OmniSectionHeader(title = strings.storageSection)
                     }
                     item(key = "settings_storage_card") {
+                        val currentDownloadDir = remember(savedDownloadPath) {
+                            savedDownloadPath.ifBlank { DownloadEngine.defaultDownloadDirectory().absolutePath }
+                        }
                         OmniCard {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
@@ -1280,10 +1271,8 @@ fun SettingsScreen(
     }
 
     if (tabActive && showPathDialog) {
-        var inputPath by remember { mutableStateOf(savedDownloadPath.ifEmpty { currentDownloadDir }) }
-        val defaultDownload = remember {
-            File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), "OmniDownloader").absolutePath
-        }
+        val defaultDownload = remember { DownloadEngine.defaultDownloadDirectory().absolutePath }
+        var inputPath by remember { mutableStateOf(savedDownloadPath.ifEmpty { defaultDownload }) }
         val moviesDir = remember {
             File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MOVIES), "OmniDownloader").absolutePath
         }

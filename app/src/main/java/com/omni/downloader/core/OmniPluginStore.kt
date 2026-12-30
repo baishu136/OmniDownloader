@@ -672,22 +672,34 @@ class OmniPluginStore(
         const val MAX_HISTORY_VERSIONS = 5
 
         fun compareVersions(left: String, right: String): Int {
-            fun split(v: String) = v.trim().trimStart('v', 'V').split('.', '-', '+').filter { it.isNotEmpty() }.ifEmpty { listOf("0") }
-            val a = split(left)
-            val b = split(right)
-            for (i in 0 until maxOf(a.size, b.size)) {
-                val av = a.getOrElse(i) { "0" }
-                val bv = b.getOrElse(i) { "0" }
-                val an = av.toLongOrNull()
-                val bn = bv.toLongOrNull()
-                if (an != null && bn != null) {
-                    if (an != bn) return an.compareTo(bn)
-                } else {
-                    val cmp = av.compareTo(bv, ignoreCase = true)
-                    if (cmp != 0) return cmp
-                }
+            fun split(value: String): Pair<List<String>, List<String>> {
+                val version = value.trim().trimStart('v', 'V').substringBefore('+')
+                val core = version.substringBefore('-').split('.').filter(String::isNotEmpty)
+                val pre = version.substringAfter('-', "").split('.').filter(String::isNotEmpty)
+                return core to pre
             }
-            return 0
+            val (a, aPre) = split(left)
+            val (b, bPre) = split(right)
+            for (i in 0 until maxOf(a.size, b.size)) {
+                val cmp = compareIdentifier(a.getOrElse(i) { "0" }, b.getOrElse(i) { "0" })
+                if (cmp != 0) return cmp
+            }
+            if (aPre.isEmpty() != bPre.isEmpty()) return if (aPre.isEmpty()) 1 else -1
+            for (i in 0 until minOf(aPre.size, bPre.size)) {
+                val cmp = compareIdentifier(aPre[i], bPre[i])
+                if (cmp != 0) return cmp
+            }
+            return aPre.size.compareTo(bPre.size)
+        }
+
+        private fun compareIdentifier(a: String, b: String): Int {
+            val numericA = a.all { it in '0'..'9' }
+            val numericB = b.all { it in '0'..'9' }
+            if (numericA != numericB) return if (numericA) -1 else 1
+            if (!numericA) return a.compareTo(b, ignoreCase = true)
+            val x = a.trimStart('0')
+            val y = b.trimStart('0')
+            return if (x.length != y.length) x.length.compareTo(y.length) else x.compareTo(y)
         }
 
         val BUILTIN_RESOLVERS = listOf(

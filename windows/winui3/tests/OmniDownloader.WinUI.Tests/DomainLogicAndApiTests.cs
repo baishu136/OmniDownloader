@@ -21,6 +21,24 @@ public sealed class DomainLogicAndApiTests
     }
 
     [Fact]
+    public void ExtractLinks_SkipsBrokenAuthoritiesAndUnescapesJsonSlashes()
+    {
+        const string link = "https://cdn.example/a/b?url=https://video.example/a%2Fb&sig=a+b%3D";
+        var escaped = link.Replace("/", @"\/");
+        var text = "https:///bad https://[ https://a.example:99999/foo " + escaped + "\u00a0" + link;
+        Assert.Equal(new[] { link }, OmniDomainLogic.ExtractLinks(text, false));
+        Assert.Equal(new[] { link }, OmniDomainLogic.ExtractLinks(escaped, true));
+        Assert.Empty(OmniDomainLogic.ExtractLinks("https://] https://?q=1", false));
+    }
+
+    [Fact]
+    public void ExtractLinks_StopsAfterDistinctNewCandidates()
+    {
+        const string text = "av1 av2 AV2 av3 av4";
+        Assert.Equal(new[] { "av2", "av3" }, OmniDomainLogic.ExtractLinks(text, false, new[] { "av1" }, 2));
+    }
+
+    [Fact]
     public void ExtractLinks_PreservesNestedTargetAndSeparatesAdjacentShares()
     {
         const string first = "https://example.org/go?url=https://cdn.example/a(b)?token=a%3Db+c";

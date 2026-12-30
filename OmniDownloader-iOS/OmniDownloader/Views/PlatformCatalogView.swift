@@ -1,18 +1,30 @@
 import SwiftUI
 
-/// 支持平台与 yt-dlp 解析器参考名录（顶部列出与 Windows/Android 1.0 完全一致的 22 个核心平台）。
-struct PlatformCatalogView: View {
-    @Environment(\.dismiss) private var dismiss
-    @AppStorage("omni.language") private var language = "system"
-    @State private var query = ""
+private actor ExtractorCatalog {
+    static let shared = ExtractorCatalog()
 
-    private func L(_ text: String) -> String { OmniLocalization.text(text, language: language) }
-
-    private let extractors: [String] = {
+    private lazy var names: [String] = {
         guard let url = Bundle.main.url(forResource: "ytdlp-extractors", withExtension: "txt"),
               let text = try? String(contentsOf: url, encoding: .utf8) else { return [] }
         return text.components(separatedBy: .newlines).filter { !$0.isEmpty }
     }()
+
+    func matches(_ query: String) -> [String] {
+        guard !Task.isCancelled else { return [] }
+        if query.isEmpty { return names }
+        return names.filter { $0.localizedCaseInsensitiveContains(query) }
+    }
+}
+
+struct PlatformCatalogView: View {
+    @Environment(\.dismiss) private var dismiss
+    @AppStorage("omni.language") private var language = "system"
+    @State private var query = ""
+    @State private var extractors = [String]()
+
+    private func L(_ text: String) -> String { OmniLocalization.text(text, language: language) }
+
+    private var search: String { query.trimmingCharacters(in: .whitespacesAndNewlines) }
 
     private func engineBadge(_ site: String) -> String {
         switch site {
@@ -26,14 +38,18 @@ struct PlatformCatalogView: View {
     }
 
     var body: some View {
+        let term = search
+        let platforms = OmniPlatform.all.filter {
+            term.isEmpty || $0.localizedCaseInsensitiveContains(term) || L($0).localizedCaseInsensitiveContains(term)
+        }
         OmniNavigationContainer {
             List {
-                if query.isEmpty {
+                if !platforms.isEmpty {
                     Section(
-                        header: Text(L("常用平台（22 项）")),
+                        header: Text(term.isEmpty ? L("常用平台（22 项）") : L("平台") + " · \(platforms.count)"),
                         footer: Text(L("iOS 使用原生与 WebKit 引擎，未内置 Python/yt-dlp；受登录、DRM 或签名限制的媒体可能无法下载。"))
                     ) {
-                        ForEach(OmniPlatform.all, id: \.self) { site in
+                        ForEach(platforms, id: \.self) { site in
                             HStack(spacing: 10) {
                                 Circle()
                                     .fill(OmniPlatform.dotColor(site))
@@ -53,13 +69,18 @@ struct PlatformCatalogView: View {
                 }
 
                 Section(header: Text("yt-dlp " + L("参考名录") + " · \(extractors.count)")) {
-                    ForEach(extractors.filter { query.isEmpty || $0.localizedCaseInsensitiveContains(query) }, id: \.self) { item in
+                    ForEach(extractors, id: \.self) { item in
                         Text(item)
                             .font(.subheadline)
                     }
                 }
             }
             .searchable(text: $query, prompt: L("搜索平台或解析器"))
+            .task(id: term) {
+                let matches = await ExtractorCatalog.shared.matches(term)
+                guard !Task.isCancelled, search == term else { return }
+                extractors = matches
+            }
             .navigationTitle(L("支持平台"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

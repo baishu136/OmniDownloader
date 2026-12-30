@@ -2,18 +2,125 @@ import XCTest
 @testable import OmniDownloader
 
 final class MobileParityTests:XCTestCase {
+    @MainActor func testBatchPausePreservesOrderProgressAndUnrelatedRows() {
+        let rows = (0..<1_000).map { index in
+            DownloadTask(id: "\(index)", url: "https://example.org/\(index)", title: "Test",
+                         status: index == 0 ? .completed : .downloading, progress: 42,
+                         speed: "1 MB/s", eta: "5s", collectionId: index < 900 ? "one" : "two")
+        }
+        let paused = DownloadManager.queueChange(rows, to: .paused) {
+            $0.collectionId == "one" && $0.status == .downloading
+        }
+        XCTAssertEqual(paused.ids.count, 899)
+        XCTAssertEqual(paused.rows.map(\.id), rows.map(\.id))
+        XCTAssertEqual(paused.rows[0].status, .completed)
+        XCTAssertEqual(paused.rows[1].status, .paused)
+        XCTAssertEqual(paused.rows[1].progress, 42)
+        XCTAssertTrue(paused.rows[1].eta.isEmpty)
+        XCTAssertTrue(paused.rows[1].speed.isEmpty)
+        XCTAssertEqual(paused.rows[900].status, .downloading)
+        XCTAssertEqual(paused.rows[900].speed, "1 MB/s")
+        let resumed = DownloadManager.queueChange(paused.rows, to: .pending) { $0.status == .paused }
+        XCTAssertEqual(resumed.ids, paused.ids)
+        XCTAssertEqual(resumed.rows[1].status, .pending)
+    }
+
+    func testLocalGifImportSkipsDuplicateAndActiveFilesWithoutChangingSource() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let source = folder.appendingPathComponent("input.mov")
+        let active = folder.appendingPathComponent("active.mov")
+        let data = Data([0, 1, 2, 3])
+        try data.write(to: source)
+        try data.write(to: active)
+        let copies = folder.appendingPathComponent("copies")
+        let rows = DownloadManager.copyGifSources([source, source, active], to: copies,
+                                                   excluding: ["active"], fallback: "GIF")
+        XCTAssertEqual(rows.count, 1)
+        let first = try XCTUnwrap(rows.first)
+        let output = try XCTUnwrap(URL(string: first.url))
+        XCTAssertNotEqual(output, source)
+        XCTAssertEqual(first.downloadType, .gif)
+        XCTAssertEqual(try Data(contentsOf: output), data)
+        XCTAssertEqual(try Data(contentsOf: source), data)
+    }
+
     @MainActor func testCancelledBatchCannotWriteIntoClearedRows()async throws {
         let file=FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString+".json")
         defer{try? FileManager.default.removeItem(at:file)}
         let batch=BatchDownloads(file:file);batch.draft="https://example.com/a.mp4"
         var pending:CheckedContinuation<CapturedTarget,Error>?
         batch.start(manager:DownloadManager(),capture:{_ in try await withCheckedThrowingContinuation{pending=$0}})
-        for _ in 0..<100{if pending != nil{break};await Task.yield()}
+        for _ in 0..<200 {
+            if pending != nil { break }
+            try await Task.sleep(nanoseconds: 5_000_000)
+        }
         guard let pending=pending else{batch.cancel();XCTFail("batch did not start");return}
         batch.cancel();batch.clear();pending.resume(throwing:URLError(.cancelled))
         for _ in 0..<5{await Task.yield()}
         XCTAssertTrue(batch.rows.isEmpty);XCTAssertFalse(batch.running)
+        await batch.save().value
+        XCTAssertTrue(BatchDownloads(file: file).rows.isEmpty)
     }
+
+    @MainActor func testOversizedDraftCannotStartPreviousRows() async throws {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: file) }
+        let batch = BatchDownloads(file: file)
+        batch.draft = "https://example.org/old"
+        await batch.prepare()
+        XCTAssertEqual(batch.rows.count, 1)
+        batch.draft = (0..<150).map { "https://example.org/\($0)" }.joined(separator: " ")
+        XCTAssertEqual(BatchInput.links(batch.draft).count, 101)
+        batch.start(manager: DownloadManager(), capture: { _ in
+            XCTFail("The previous draft was submitted")
+            throw CancellationError()
+        })
+        for _ in 0..<200 {
+            if !batch.running { break }
+            try await Task.sleep(nanoseconds: 5_000_000)
+        }
+        XCTAssertFalse(batch.running)
+        XCTAssertTrue(batch.notice.contains("100"))
+        XCTAssertEqual(batch.rows.first?.state, "等待")
+        await batch.save().value
+    }
+
+    @MainActor func testBatchImportAndDeferredSaveCannotUndoClear() async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let file = folder.appendingPathComponent("batch.json")
+        let txt = folder.appendingPathComponent("input.txt")
+        let batch = BatchDownloads(file: file)
+        try "https://example.org/first".write(to: txt, atomically: true, encoding: .utf16)
+        batch.importText(from: txt) { XCTFail("Cancelled import modified the draft") }
+        batch.cancel()
+        batch.clear()
+        batch.draft = "unsaved"
+        let stale = batch.save(debounce: true)
+        batch.clear()
+        await batch.save().value
+        await stale.value
+        XCTAssertEqual(BatchDownloads(file: file).draft, "")
+        batch.importText(from: txt) {}
+        for _ in 0..<200 {
+            if !batch.running { break }
+            try await Task.sleep(nanoseconds: 5_000_000)
+        }
+        XCTAssertEqual(batch.rows.map(\.url), ["https://example.org/first"])
+        await batch.save().value
+    }
+    func testSkipsBrokenAuthoritiesAndUnescapesJSONSlashes() {
+        let link = "https://cdn.example/a/b?url=https://video.example/a%2Fb&sig=a+b%3D"
+        let text = "https:///bad https://[ https://a.example:99999/foo " + link.replacingOccurrences(of: "/", with: "\\/")
+        XCTAssertEqual(UrlSniffer.extractFirstUrl(from: text), link)
+        XCTAssertEqual(BatchInput.links(text + "\u{00a0}" + link), [link])
+        XCTAssertNil(UrlSniffer.extractFirstUrl(from: "https://] https://?q=1"))
+        XCTAssertNil(UrlSniffer.extractFirstUrl(from: "https:///bad"))
+    }
+
     func testMixedShareDelimitersKeepBalancedQuery() {
         let link = "https://cdn.example/a(b)?ids=[1,2]"
         XCTAssertEqual(UrlSniffer.extractFirstUrl(from: link), link)
@@ -132,11 +239,13 @@ final class MobileParityTests:XCTestCase {
         XCTAssertEqual(try batch.makeTasks(.video(current), group: "single").map(\.url), [current.url])
     }
 
-    @MainActor func testBatchImagesAndQualityUseExistingTaskModel()throws {
+    @MainActor func testBatchImagesAndQualityUseExistingTaskModel() async throws {
         let file=FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString+".json")
         defer{try? FileManager.default.removeItem(at:file)}
         let batch=BatchDownloads(file:file)
-        batch.draft="https://example.com/a.mp4";batch.prepare();batch.save()
+        batch.draft = "https://example.com/a.mp4"
+        await batch.prepare()
+        await batch.save().value
         XCTAssertEqual(BatchDownloads(file:file).rows.count,1)
         let post=ImagePost(url:"https://m.weibo.cn/status/123456789",platform:"微博",contentId:"123456789",title:"photos",resources:[PostImageResource(id:"1",url:"https://example.com/a.jpg")])
         let tasks=try batch.makeTasks(.images(post),group:"group")

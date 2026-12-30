@@ -223,23 +223,12 @@ struct BatchDownloadView: View {
         .fileImporter(isPresented: $importing, allowedContentTypes: [.plainText]) { result in
             do {
                 let url = try result.get()
-                let access = url.startAccessingSecurityScopedResource()
-                defer { if access { url.stopAccessingSecurityScopedResource() } }
-                let size = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
-                guard size <= 1_048_576 else { throw OmniPlatform.error("BATCH_LIMIT", "TXT 最大 1 MiB") }
-                let data = try Data(contentsOf: url)
-                guard data.count <= 1_048_576,
-                      let text = String(data: data, encoding: .utf8) ?? String(data: data, encoding: .utf16) else {
-                    throw OmniPlatform.error("INVALID_INPUT", "请使用 UTF-8 或 UTF-16 文本")
-                }
-                batch.draft = text
-                batch.prepare()
-                OmniHaptics.success()
+                batch.importText(from: url) { OmniHaptics.success() }
             } catch {
                 batch.notice = error.localizedDescription
             }
         }
-        .onChange(of: batch.draft) { _ in batch.save() }
+        .onChange(of: batch.draft) { _ in batch.save(debounce: true) }
         .onChange(of: batch.mode) { _ in batch.save() }
         .onChange(of: batch.audioFormat) { _ in batch.save() }
         .onChange(of: batch.maxHeight) { _ in batch.save() }

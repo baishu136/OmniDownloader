@@ -40,15 +40,20 @@ object BatchInput {
         require(rows.size <= 100) { "加上未完成链接后超过 100 条，请先继续处理原批次" }
         return incoming.copy(items = rows)
     }
-    fun links(text: String): List<String> {
-        require(text.length <= 100_000) { "文本过长，请分批添加" }
-        val links = LinkNormalizer.shareLinks(text, includeIds = true).map { value ->
+    private fun candidates(text: String): Sequence<String> =
+        LinkNormalizer.shareLinks(text, includeIds = true).map { value ->
             val normalizedCase = if (value.contains("://")) value.substringBefore("://").lowercase() + "://" + value.substringAfter("://")
                 else if (value.startsWith("bv", true)) "BV" + value.substring(2) else value.lowercase()
             LinkNormalizer.normalize(normalizedCase).contentUrl
         }
             .filter { runCatching { URI(it).let { u -> u.scheme in setOf("http", "https") && u.host != null && u.userInfo == null } }.getOrDefault(false) }
-            .distinct().toList()
+            .distinct()
+
+    internal fun isBatchShare(text: String): Boolean = candidates(text).take(2).count() == 2
+
+    fun links(text: String): List<String> {
+        require(text.length <= 100_000) { "文本过长，请分批添加" }
+        val links = candidates(text).take(101).toList()
         require(links.isNotEmpty()) { "没有找到有效链接" }
         require(links.size <= 100) { "每批最多 100 条链接，请分批添加" }
         return links

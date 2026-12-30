@@ -17,30 +17,48 @@ internal data class TaskListState(
     val hasClearableTasks: List<Boolean> = List(3) { false }
 )
 
+private fun DownloadTask.isActiveTask() = status == TaskStatus.DOWNLOADING ||
+    status == TaskStatus.PROCESSING || status == TaskStatus.PENDING
+
 /** Run on Default, once per structural snapshot, never during composition. */
 internal fun buildTaskListState(tasks: List<DownloadTask>): TaskListState {
-    val collections = tasks.filter { it.collectionId != null }.groupBy { it.collectionId!! }
-    val seen = HashSet<String>()
+    val collections = HashMap<String, MutableList<DownloadTask>>()
+    var hasCompleted = false
+    var hasFailedOrCancelled = false
+    for (task in tasks) {
+        task.collectionId?.let { collections.getOrPut(it) { ArrayList() }.add(task) }
+        when (task.status) {
+            TaskStatus.COMPLETED -> hasCompleted = true
+            TaskStatus.FAILED, TaskStatus.CANCELLED -> hasFailedOrCancelled = true
+            else -> Unit
+        }
+    }
     val all = ArrayList<TaskDisplayItem>()
     val active = ArrayList<TaskDisplayItem>()
     val completed = ArrayList<TaskDisplayItem>()
     for (task in tasks) {
         val id = task.collectionId
-        val item = if (id == null) TaskDisplayItem.Single(task) else {
-            if (!seen.add(id)) continue
-            val group = collections.getValue(id).sortedBy { if (it.episodeIndex > 0) it.episodeIndex else Int.MAX_VALUE }
-            TaskDisplayItem.Collection(id, task.collectionTitle ?: group.first().title, group)
+        if (id == null) {
+            val item = TaskDisplayItem.Single(task)
+            all.add(item)
+            if (task.isActiveTask()) active.add(item)
+            if (task.status == TaskStatus.COMPLETED) completed.add(item)
+            continue
         }
+        val group = collections.remove(id) ?: continue
+        group.sortBy { if (it.episodeIndex > 0) it.episodeIndex else Int.MAX_VALUE }
+        val item = TaskDisplayItem.Collection(id, task.collectionTitle ?: group.first().title, group)
         all.add(item)
-        val members = when (item) {
-            is TaskDisplayItem.Single -> listOf(item.task)
-            is TaskDisplayItem.Collection -> item.tasks
-        }
-        if (members.any { it.status == TaskStatus.DOWNLOADING || it.status == TaskStatus.PROCESSING || it.status == TaskStatus.PENDING }) active.add(item)
-        if (members.all { it.status == TaskStatus.COMPLETED }) completed.add(item)
+        if (group.any { it.isActiveTask() }) active.add(item)
+        if (group.all { it.status == TaskStatus.COMPLETED }) completed.add(item)
     }
     return TaskListState(
         pages = listOf(all, active, completed),
-        hasClearableTasks = listOf(tasks.isNotEmpty(), tasks.any { it.status != TaskStatus.COMPLETED }, tasks.any { it.status == TaskStatus.COMPLETED })
+        // Cleanup targets individual episodes, including those in mixed-status collections.
+        hasClearableTasks = listOf(
+            hasCompleted || hasFailedOrCancelled,
+            active.isNotEmpty() || hasFailedOrCancelled,
+            hasCompleted
+        )
     )
 }

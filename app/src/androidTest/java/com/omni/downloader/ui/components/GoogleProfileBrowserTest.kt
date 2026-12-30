@@ -11,6 +11,7 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.webkit.WebViewCompat
 import com.omni.downloader.data.repository.*
+import com.omni.downloader.ui.localization.LocalAppStrings
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
 import org.junit.Assume.assumeTrue
@@ -136,11 +137,12 @@ class GoogleProfileBrowserTest {
             val origin = loginConfigFor(platform).cookieUrl
             runBlocking { fixture.sessions.importCookieHeader(platform, "auth_token=saved; ct0=ok").getOrThrow() }
             lateinit var controller: LoginBrowserController
-            val prompted = AtomicInteger()
+            val nextPage = page.url + "next"
+            val navigated = AtomicInteger()
             compose.setContent {
                 AndroidView(modifier = Modifier.fillMaxSize(), factory = { context ->
                     LoginBrowserController(context, platform, page.url, false, {}, {}, {},
-                        platformSignIn = true, onGoogleSignIn = { prompted.incrementAndGet() })
+                        platformSignIn = true, onLocation = { if (it == nextPage) navigated.incrementAndGet() })
                         .also { controller = it }.container
                 })
             }
@@ -151,9 +153,9 @@ class GoogleProfileBrowserTest {
                 jar = requireNotNull(controller.loginCookies())
                 assertNull(jar.getCookie(origin))
                 jar.setCookie(origin, "guest_id=temporary; Path=/; Secure") { ready.incrementAndGet() }
-                controller.navigate(loginConfigFor(SessionPlatforms.YOUTUBE).startUrl)
+                controller.navigate(nextPage)
             }
-            compose.waitUntil(10000) { prompted.get() == 1 && ready.get() == 1 }
+            compose.waitUntil(10000) { navigated.get() > 0 && ready.get() == 1 }
             compose.runOnIdle {
                 assertFalse(isGoogleAccountPage(controller.root.url))
                 controller.close()
@@ -164,13 +166,29 @@ class GoogleProfileBrowserTest {
         } }
     }
 
-    @Test fun youtubeShowsSystemBrowserAndImportBeforeAnyWebView() {
+    @Test fun youtubeAllowsImportWithoutConfirmingTheEmbeddedLogin() {
         val captured = AtomicInteger()
-        compose.setContent { MaterialTheme {
-            PlatformLoginSheet(SessionPlatforms.YOUTUBE, {}, { captured.incrementAndGet() })
-        } }
-        compose.onNodeWithTag("google_external_login").assertExists()
-        compose.onNodeWithTag("session_login_done").assertDoesNotExist()
-        assertEquals(0, captured.get())
+        val imported = AtomicInteger()
+        val dismissed = AtomicInteger()
+        Page().use { page ->
+            lateinit var importLabel: String
+            compose.setContent { MaterialTheme {
+                importLabel = LocalAppStrings.current.sessionImport
+                PlatformLoginSheet(
+                    SessionPlatforms.YOUTUBE,
+                    onDismissRequest = { dismissed.incrementAndGet() },
+                    onCookieCaptured = { captured.incrementAndGet() },
+                    initialUrl = page.url,
+                    onImport = { imported.incrementAndGet() }
+                )
+            } }
+            compose.onNodeWithTag("session_login_done").assertExists()
+            compose.onNodeWithText(importLabel).performClick()
+            compose.runOnIdle {
+                assertEquals(1, dismissed.get())
+                assertEquals(1, imported.get())
+                assertEquals(0, captured.get())
+            }
+        }
     }
 }

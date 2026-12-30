@@ -16,6 +16,17 @@ import java.security.MessageDigest
  */
 class OmniCoreV2ExtensionCenterTest {
 
+    @Test
+    fun extensionVersionPrecedence() {
+        assertEquals(0, OmniPluginStore.compareVersions("v2.0", "2.0.0+win.12"))
+        val versions = listOf("2.0.0-1", "2.0.0-beta", "2.0.0-beta.0", "2.0.0-rc.2", "2.0.0-rc.10",
+            "2.0.0", "2.0.1-dev", "10", "100000000000000000000")
+        versions.zipWithNext().forEach { (left, right) ->
+            assertTrue(OmniPluginStore.compareVersions(left, right) < 0)
+            assertTrue(OmniPluginStore.compareVersions(right, left) > 0)
+        }
+    }
+
     private fun sha256(text: String): String =
         MessageDigest.getInstance("SHA-256").digest(text.toByteArray(Charsets.UTF_8))
             .joinToString("") { "%02x".format(it) }

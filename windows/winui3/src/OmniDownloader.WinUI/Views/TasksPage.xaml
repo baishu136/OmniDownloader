@@ -149,7 +149,7 @@
                 </Border>
 
                 <!-- 任务与合集分组列表 -->
-                <ItemsRepeater x:Name="TasksRepeater" VerticalCacheLength="0.5" ItemsSource="{x:Bind Vm.VisibleEntries, Mode=OneWay}" locui:Motion.ItemsMotion="True" ElementPrepared="TasksRepeater_ElementPrepared" ElementClearing="TasksRepeater_ElementClearing">
+                <ItemsRepeater x:Name="TasksRepeater" VerticalCacheLength="0" ItemsSource="{x:Bind Vm.VisibleEntries, Mode=OneWay}" locui:Motion.ItemsMotion="True" ElementPrepared="TasksRepeater_ElementPrepared" ElementClearing="TasksRepeater_ElementClearing">
                     <ItemsRepeater.Layout>
                         <controls:StableStackLayout Spacing="6" />
                     </ItemsRepeater.Layout>
@@ -159,7 +159,6 @@
                                 <DataTemplate x:DataType="vm:TaskGroupViewModel">
                                     <Border Style="{StaticResource OmniCompactCardBorderStyle}" Padding="12,10">
                                         <Grid>
-                                            <!-- A. 单任务卡片内容（已完成封面/标题/摘要直开媒体；低频次要操作收入「更多」与右键菜单） -->
                                             <StackPanel
                                                 Spacing="6"
                                                 Background="Transparent"
@@ -265,7 +264,6 @@
                                                     </InfoBar.ActionButton>
                                                 </InfoBar>
 
-                                                <!-- 卡片精简操作行（移除常驻播放按钮；低频动作收窄菜单「更多」） -->
                                                 <controls:WrapPanel HorizontalSpacing="6" VerticalSpacing="6">
                                                     <Button
                                                         Style="{StaticResource OmniSubtleIconButtonStyle}"
@@ -274,7 +272,7 @@
                                                         Padding="0"
                                                         locui:Localized.ToolTip="在电脑中定位"
                                                         locui:Localized.Name="在电脑中定位"
-                                                        Visibility="{x:Bind IsCompleted, Mode=OneWay, Converter={StaticResource BoolToVis}}"
+                                                        x:Name="LocateSingle" x:Load="{x:Bind IsCompleted, Mode=OneWay}"
                                                         Tag="{x:Bind Primary, Mode=OneWay}"
                                                         Click="LocateTaskBtn_Click">
                                                         <locui:SemanticFolderIcon IconSize="16" />
@@ -291,7 +289,7 @@
                                                         Padding="10,4"
                                                         Height="30"
                                                         locui:Localized.ToolTip="复制文件到剪贴板（可直接 Ctrl+V 粘贴至微信/QQ/资源管理器等应用）"
-                                                        Visibility="{x:Bind CanShowSingleCopyActions, Mode=OneWay, Converter={StaticResource BoolToVis}}"
+                                                        x:Name="CopySingle" x:Load="{x:Bind CanShowSingleCopyActions, Mode=OneWay}"
                                                         Tag="{x:Bind Primary, Mode=OneWay}"
                                                         Click="CopyTaskFileBtn_Click">
                                                         <StackPanel Orientation="Horizontal" Spacing="6">

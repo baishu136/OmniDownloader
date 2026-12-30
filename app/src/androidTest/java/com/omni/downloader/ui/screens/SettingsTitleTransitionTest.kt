@@ -25,6 +25,7 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.unit.dp
 import androidx.test.platform.app.InstrumentationRegistry
+import com.omni.downloader.ui.design.HierarchyTransitionState
 import com.omni.downloader.ui.design.RetainedTabHost
 import com.omni.downloader.ui.design.TabTransitionStyle
 import com.omni.downloader.ui.design.rememberHierarchyTransitionState
@@ -39,6 +40,7 @@ import java.io.File
 
 class SettingsTitleTransitionTest {
     @get:Rule val compose = createComposeRule()
+    private lateinit var transition: HierarchyTransitionState
 
     private fun saveCapture(name: String) {
         val ctx = InstrumentationRegistry.getInstrumentation().targetContext
@@ -79,6 +81,7 @@ class SettingsTitleTransitionTest {
         onHandoffConsumed: () -> Unit
     ) {
         val state = rememberHierarchyTransitionState(page.ordinal)
+        transition = state
         val backState = backProgress.asState()
         CompositionLocalProvider(LocalAppStrings provides ZhHansStrings) {
             MaterialTheme {
@@ -135,7 +138,17 @@ class SettingsTitleTransitionTest {
 
         // 1. 进入子页：旧标题先退场，新标题随页面从右侧减速滑入
         compose.runOnUiThread { page = SettingsPage.ENGINE }
+        // 第一帧提交新选项并启动 LaunchedEffect，此后按动画时钟采样。
+        compose.mainClock.advanceTimeByFrame()
+        compose.runOnIdle {
+            assertEquals(SettingsPage.ENGINE.ordinal, transition.displayedTab)
+            assertTrue(transition.isTransitioning)
+        }
         compose.mainClock.advanceTimeBy(32)
+        compose.runOnIdle {
+            val p = transition.progress.value
+            assertTrue("First animated frame expected within 32ms, progress=$p", p > 0f && p < 1f)
+        }
         val enterMidOut = toolbarStripSignature()
         saveCapture("title_02_enter_early")
         compose.mainClock.advanceTimeBy(112)
@@ -184,6 +197,6 @@ class SettingsTitleTransitionTest {
         compose.mainClock.advanceTimeBy(500)
         val reversedSettled = toolbarStripSignature()
         assertEquals("Interrupted reversal must settle cleanly on root", rootRest, reversedSettled)
-        assertTrue(true)
+        compose.runOnIdle { assertTrue(!transition.isTransitioning) }
     }
 }

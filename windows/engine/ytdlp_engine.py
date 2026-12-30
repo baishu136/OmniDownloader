@@ -430,8 +430,19 @@ class YtDlpEngine:
                         subtitlesformat='srt/vtt/best',
                     )
                 final_paths = []
+                raw_audio_duration = 0.0
                 def hook(data):
+                    nonlocal raw_audio_duration
                     if cancel_event.is_set(): raise RuntimeError('[CANCELLED] 用户取消')
+                    if data.get('status') == 'finished' and task.download_type == DownloadType.AUDIO_ONLY:
+                        downloaded_path = data.get('filename')
+                        if downloaded_path and Path(downloaded_path).is_file():
+                            try:
+                                probed = probe_output(Path(downloaded_path))
+                                if probed.get('audio') and float(probed.get('duration') or 0) > 0:
+                                    raw_audio_duration = float(probed['duration'])
+                            except Exception:
+                                pass
                     total = data.get('total_bytes') or data.get('total_bytes_estimate') or 0
                     on_progress(data.get('downloaded_bytes', 0) / total * 90 if total else 0, '', '', TaskStatus.DOWNLOADING)
                 def post_hook(data):
@@ -497,7 +508,15 @@ class YtDlpEngine:
                 source = target
             else:
                 need_audio = (task.download_type == DownloadType.AUDIO_ONLY) or (require_audio and task.download_type == DownloadType.VIDEO_WITH_AUDIO)
-                verify(source, selected, expected_duration, need_audio)
+                verify_duration = expected_duration
+                if task.download_type == DownloadType.AUDIO_ONLY and raw_audio_duration > 0:
+                    # 源音轨原生短于视频容器（如片尾静音画面）时，以已完整落盘的原始音轨时长作为转码校验基准。
+                    if not expected_duration or (
+                        raw_audio_duration <= expected_duration + max(2.0, expected_duration * 0.01)
+                        and (expected_duration <= 60 or raw_audio_duration >= expected_duration * 0.5)
+                    ):
+                        verify_duration = raw_audio_duration
+                verify(source, selected, verify_duration, need_audio)
             ready.write_text(json.dumps({'signature': signature, 'file': source.name}), encoding='utf-8')
         if task.download_type in (DownloadType.VIDEO_WITH_AUDIO, DownloadType.VIDEO_ONLY):
             from engine.gif_media import inspect_gif

@@ -96,12 +96,29 @@ class MediaPipelineTest {
         assertEquals(expected, digest.digest().joinToString("") { "%02x".format(it) })
     }
 
+    @Test fun runtimePacksExcludeLinkTimeArchives() {
+        val nativeDir = File(InstrumentationRegistry.getInstrumentation().targetContext.applicationInfo.nativeLibraryDir)
+        java.util.zip.ZipFile(File(nativeDir, "libpython.zip.so")).use {
+            assertNotNull(it.getEntry("usr/lib/libpython3.12.so.1.0"))
+            assertNull(it.getEntry("usr/lib/quickjs/libquickjs.a"))
+        }
+        java.util.zip.ZipFile(File(nativeDir, "libffmpeg.zip.so")).use {
+            assertTrue(it.entries().asSequence().any { entry -> entry.name.startsWith("usr/lib/libavcodec.so.") })
+            assertNull(it.getEntry("usr/lib/libOpenCL.a"))
+        }
+    }
+
     @Test fun bundledRuntimeAndMediaStoreExport() = runBlocking {
         val instrument = InstrumentationRegistry.getInstrumentation()
         val context = instrument.targetContext
+        // 更新后的引擎应原样保留，首次安装或旧包仍须精确匹配内置版本。
+        val existing = BundledEngineInstaller.archiveInfo(context)
+        val expected = existing.version?.takeIf {
+            existing.ejsPresent && BundledEngineInstaller.compareVersions(it, BundledEngineInstaller.VERSION) >= 0
+        } ?: BundledEngineInstaller.VERSION
         DownloadEngine.ensureInitialized(context).getOrThrow()
         val version = YoutubeDL.getInstance().execute(YoutubeDLRequest("https://example.com/").apply { addOption("--version") })
-        assertEquals(BundledEngineInstaller.VERSION, version.out.trim())
+        assertEquals(expected, version.out.trim())
         val diagnostics = EngineDiagnosticsProbe.probe(context)
         assertEquals("3.12", diagnostics.pythonRuntime)
         assertTrue(diagnostics.ejsPresent)

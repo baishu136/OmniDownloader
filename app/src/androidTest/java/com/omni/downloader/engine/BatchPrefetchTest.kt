@@ -18,6 +18,13 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 
 class BatchPrefetchTest {
+    @Test fun shareExtractionUsesAndroidUrlParsingWithoutLosingSignatures() {
+        val link = "https://cdn.example/a/b?url=https://video.example/a%2Fb&sig=a+b%3D"
+        val text = "https:///bad https://[ https://a.example:99999/foo " + link.replace("/", "\\/")
+        assertEquals(link, UrlSniffer.extractUrl(text))
+        assertEquals(listOf(link), BatchInput.links(text + "\u00a0" + link))
+    }
+
     @Test fun addPreparesOnlyExplicitStartDownloadsAndCompletionRemovesOnlyThatLink() = runBlocking {
         val instrument = InstrumentationRegistry.getInstrumentation(); val context = instrument.targetContext
         val repository = TaskRepository.getInstance(context); repository.awaitLoaded()
@@ -68,9 +75,17 @@ class BatchPrefetchTest {
             withTimeout(60000) { while (controller.preparationStates.value[url]?.status !in setOf(BatchPreparationStatus.READY, BatchPreparationStatus.FAILED)) delay(50) }
             assertEquals(BatchPreparationStatus.READY, controller.preparationStates.value[url]?.status)
             assertEquals(before, repository.tasks.value.map { it.id }.toSet())
-            instrument.runOnMainSync { controller.addLinks(missing, true) }
+            withContext(Dispatchers.Main) {
+                drafts.update { it.copy(batchEntry = missing) }
+                val submission = async(start = CoroutineStart.UNDISPATCHED) { controller.submitInput() }
+                assertFalse(controller.submitInput())
+                drafts.update { it.copy(batchEntry = "next draft") }
+                assertTrue(submission.await())
+                assertEquals("next draft", drafts.draft.value.batchEntry)
+                drafts.update { it.copy(batchEntry = "") }
+            }
             withTimeout(45000) { while (controller.preparationStates.value[missing]?.status != BatchPreparationStatus.FAILED) delay(50) }
-            instrument.runOnMainSync { controller.start("$url\n$missing", BatchOptions(), true) }
+            assertTrue(withContext(Dispatchers.Main) { controller.submitInput(start = true) })
             withTimeout(90000) { while (url in drafts.draft.value.batchLinks) delay(50) }
             withTimeout(45000) { while (controller.queue.running.value) delay(50) }
             val tasks = repository.tasks.value.filter { it.id !in before }

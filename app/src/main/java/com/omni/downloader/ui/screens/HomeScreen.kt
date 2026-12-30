@@ -1,5 +1,6 @@
 package com.omni.downloader.ui.screens
 
+import com.omni.downloader.ui.design.ScrollToTopOnReselect
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -96,6 +97,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.rememberTextMeasurer
 import com.omni.downloader.ui.model.collapsedPlatformCount
+import com.omni.downloader.ui.design.scrollToTop
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -139,7 +142,6 @@ fun HomeScreen(
     contentPadding: PaddingValues = PaddingValues(0.dp)
 ) {
     val context = LocalContext.current
-    val keyboardController = LocalSoftwareKeyboardController.current
 
     val inputUrl by viewModel.inputUrl.collectAsStateWithLifecycle()
     val isAnalyzing by viewModel.isAnalyzing.collectAsStateWithLifecycle()
@@ -181,6 +183,7 @@ fun HomeScreen(
 
     val relayState = rememberRelaySitesState()
     val listState = rememberLazyListState()
+    ScrollToTopOnReselect(listState)
 
     val layoutDir = androidx.compose.ui.platform.LocalLayoutDirection.current
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
@@ -209,10 +212,7 @@ fun HomeScreen(
                     viewModel = viewModel,
                     inputUrl = inputUrl,
                     isAnalyzing = isAnalyzing || imageBusy,
-                    onAnalyze = {
-                        keyboardController?.hide()
-                        viewModel.startAnalyze()
-                    }
+                    onAnalyze = { viewModel.startAnalyze() }
                 )
             }
 
@@ -385,14 +385,14 @@ fun HomeScreen(
 @Composable private fun BoxScope.ImageBackToTop(list: LazyListState, enabled: Boolean, actionsIndex: Int, bottomPadding: Dp = 0.dp) {
     val visible by remember(list,enabled,actionsIndex) { derivedStateOf { enabled && list.firstVisibleItemIndex > actionsIndex } }
     val scope = rememberCoroutineScope()
+    val reducedMotion = OmniMotion.rememberReducedMotion()
     var returning by remember { mutableStateOf(false) }
     AnimatedVisibility(visible,modifier=Modifier.align(Alignment.BottomEnd).padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 16.dp + bottomPadding),enter=fadeIn(),exit=fadeOut()) {
         SmallFloatingActionButton(onClick = {
             if (!returning) scope.launch {
                 returning = true
                 try {
-                    if (list.firstVisibleItemIndex > 30) list.scrollToItem(8)
-                    list.animateScrollToItem(0)
+                    list.scrollToTop(reducedMotion)
                 } finally { returning = false }
             }
         },modifier=Modifier.size(48.dp).testTag("home_back_to_top")) {
@@ -479,6 +479,16 @@ private fun HomeInputPanel(
     val context = LocalContext.current
     val strings = LocalAppStrings.current
     val analysisStage by viewModel.analysisStage.collectAsStateWithLifecycle()
+    val focus = LocalFocusManager.current
+    val keyboard = LocalSoftwareKeyboardController.current
+    fun finishEditing() {
+        focus.clearFocus()
+        keyboard?.hide()
+    }
+    fun submit() {
+        finishEditing()
+        if (inputUrl.isNotBlank() && !isAnalyzing) onAnalyze()
+    }
 
     OmniCard(contentPadding = PaddingValues(14.dp)) {
         TextField(
@@ -503,7 +513,7 @@ private fun HomeInputPanel(
             },
             trailingIcon = {
                 if (inputUrl.isNotEmpty()) {
-                    IconButton(onClick = { viewModel.updateInputUrl("") }) {
+                    IconButton(modifier = Modifier.testTag("home_clear"), onClick = { viewModel.updateInputUrl("") }) {
                         Icon(
                             imageVector = Icons.Outlined.Clear,
                             contentDescription = strings.clear,
@@ -511,7 +521,7 @@ private fun HomeInputPanel(
                         )
                     }
                 } else {
-                    IconButton(onClick = { viewModel.checkClipboardAndPaste(context, autoDownload = false) }) {
+                    IconButton(modifier = Modifier.testTag("home_paste"), onClick = { viewModel.checkClipboardAndPaste(context) }) {
                         Icon(
                             imageVector = Icons.Outlined.ContentPaste,
                             contentDescription = strings.paste,
@@ -533,9 +543,7 @@ private fun HomeInputPanel(
                 cursorColor = MaterialTheme.colorScheme.primary
             ),
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-            keyboardActions = KeyboardActions(onDone = {
-                if (inputUrl.isNotBlank() && !isAnalyzing) onAnalyze()
-            })
+            keyboardActions = KeyboardActions(onDone = { submit() })
         )
 
         Spacer(modifier = Modifier.height(10.dp))
@@ -545,8 +553,12 @@ private fun HomeInputPanel(
             horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             FilledTonalButton(shape = MaterialTheme.shapes.medium,
-                onClick = { viewModel.checkClipboardAndPaste(context, autoDownload = true) },
+                onClick = {
+                    finishEditing()
+                    viewModel.checkClipboardAndPaste(context, autoDownload = true)
+                },
                 modifier = Modifier
+                    .testTag("home_analyze_clipboard")
                     .weight(1f)
                     .height(46.dp),
 
@@ -571,8 +583,9 @@ private fun HomeInputPanel(
             }
 
             Button(shape = MaterialTheme.shapes.medium,
-                onClick = onAnalyze,
+                onClick = ::submit,
                 modifier = Modifier
+                    .testTag("home_analyze")
                     .weight(1f)
                     .height(46.dp),
 

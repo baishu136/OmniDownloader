@@ -29,6 +29,9 @@ import com.omni.downloader.engine.MediaNavigationRequest
 import com.omni.downloader.engine.MediaPage
 import com.omni.downloader.engine.ParsedContent
 import com.omni.downloader.engine.DomesticMediaSource
+import com.omni.downloader.data.repository.InputDraft
+import com.omni.downloader.engine.LinkNormalizer
+import com.omni.downloader.engine.BatchInput
 import com.omni.downloader.engine.UrlSniffer
 import com.omni.downloader.service.DownloadService
 import kotlinx.coroutines.Dispatchers
@@ -164,16 +167,69 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         return true
     }
 
+    internal data class SharedInput(
+        val id: Long, val text: String, val batch: Boolean, val images: Boolean,
+        private val initial: InputDraft
+    ) {
+        fun stillCurrent(draft: InputDraft) = initial.batchText == draft.batchText &&
+            initial.batchEntry == draft.batchEntry && initial.batchManual == draft.batchManual
+    }
+
+    private companion object {
+        // 不同分享可能各自打开一个 Activity，但两者写入同一份草稿。仅主线程更新序号。
+        var latestShareId = 0L
+    }
+
+    private var shareJob: Job? = null
+    private var clipboardJob: Job? = null
+    private val _pendingShare = MutableStateFlow<SharedInput?>(null)
+    internal val pendingShare = _pendingShare.asStateFlow()
+
+    internal fun receiveShare(text: String, images: Boolean) {
+        clipboardJob?.cancel()
+        val id = ++latestShareId
+        shareJob?.cancel()
+        _pendingShare.value = null
+        if (text.length > 100_000) {
+            _message.value = strings.batchTextTooLong
+            return
+        }
+        shareJob = viewModelScope.launch {
+            inputDrafts.awaitLoaded()
+            val before = inputDrafts.draft.value
+            val result = withContext(Dispatchers.Default) {
+                val batch = !images && BatchInput.isBatchShare(text)
+                val input = if (batch) text else UrlSniffer.extractUrl(text) ?: text
+                if (input.isBlank()) null else SharedInput(id, input, batch, images, before)
+            } ?: return@launch
+            if (id != latestShareId || !result.stillCurrent(inputDrafts.draft.value)) return@launch
+            _pendingShare.value = result
+        }
+    }
+
+    internal fun consumeShare(request: SharedInput): Boolean {
+        if (!_pendingShare.compareAndSet(request, null) || request.id != latestShareId) return false
+        if (request.batch) {
+            // 分享可能在界面暂停时解析完成，恢复后不得覆盖等待期间的新输入。
+            var applied = false
+            inputDrafts.update {
+                if (request.stillCurrent(it)) {
+                    applied = true
+                    it.copy(batchText = request.text, batchManual = false)
+                } else it
+            }
+            return applied
+        } else {
+            updateInputUrl(request.text)
+            if (request.images) analyzeImages() else startAnalyze(request.text)
+        }
+        return true
+    }
+
     fun updateImageInput(value: String) = updateInputUrl(value)
 
     fun pasteImageLink(context: Context) {
-        try {
-            val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-            val text = clipboard?.primaryClip?.getItemAt(0)?.coerceToText(context)?.toString().orEmpty()
-            val url = UrlSniffer.extractUrl(text)
-            if (url.isNullOrBlank()) _message.value = strings.vmClipboardNoLink
-            else updateImageInput(url)
-        } catch (_: Exception) { _message.value = strings.vmClipboardUnreadable }
+        checkClipboardAndPaste(context)
     }
 
     fun analyzeImages() = startRoutedAnalysis(imageInput.value, MediaPage.IMAGES)
@@ -249,7 +305,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             if (generation != analysisGeneration) return
             _isAnalyzing.value = page == MediaPage.VIDEO
             imageBusy.value = page == MediaPage.IMAGES
-            _inputUrl.value = resolvedUrl; imageInput.value = resolvedUrl
+            setHomeInput(resolvedUrl)
             if (page != destination) _mediaNavigation.value = MediaNavigationRequest(generation, page)
             destination = page
         }
@@ -459,7 +515,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         com.omni.downloader.engine.DouyinAutoResolver.invalidate(url)
         cancelMediaAnalysis()
         val generation = analysisGeneration
-        _inputUrl.value = url
+        setHomeInput(url)
         _metadata.value = null; _showFormatSheet.value = false; _errorDialogDetail.value = null
         _isAnalyzing.value = true
         analysisJob = launchAnalysis launch@{
@@ -738,8 +794,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             inputDrafts.awaitLoaded()
             _inputUrl.value = inputDrafts.draft.value.home.ifBlank { inputDrafts.draft.value.images }
             imageInput.value = _inputUrl.value
-            launch { _inputUrl.collect { text -> inputDrafts.update { it.copy(home = text) } } }
-            launch { imageInput.collect { text -> inputDrafts.update { it.copy(images = text) } } }
             launch {
                 while (true) {
                     kotlinx.coroutines.delay(30_000L)
@@ -749,16 +803,27 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    private fun setHomeInput(url: String) {
+        imageInput.value = url
+        _inputUrl.value = url
+        // 旧草稿可能只有 images。清空或修改统一输入时，两个字段必须同时更新。
+        inputDrafts.update { it.copy(home = url, images = url) }
+    }
+
     fun updateInputUrl(url: String) {
-        val oldKey = com.omni.downloader.engine.ParsedResultRetention.keyOf(_inputUrl.value)
-        val newKey = com.omni.downloader.engine.ParsedResultRetention.keyOf(url)
-        if (url.isBlank() || newKey != oldKey) {
+        clipboardJob?.cancel()
+        shareJob?.cancel()
+        _pendingShare.value = null
+        val hasResult = analysisJob?.isActive == true || retainedVideo != null || retainedImages != null ||
+            _metadata.value != null || imagePost.value != null || _errorDialogDetail.value != null ||
+            imageError.value.isNotEmpty() || imageBrowserUrl.value.isNotEmpty() || _mediaNavigation.value != null
+        if (hasResult && (url.isBlank() || (url != _inputUrl.value &&
+                com.omni.downloader.engine.ParsedResultRetention.keyOf(url) !=
+                com.omni.downloader.engine.ParsedResultRetention.keyOf(_inputUrl.value)))) {
             cancelMediaAnalysis()
             clearRetainedResults()
         }
-        imageInput.value = url
-        _inputUrl.value = url
-        inputDrafts.update { it.copy(home = url) }
+        setHomeInput(url)
     }
 
     fun updateProxyUrl(url: String) {
@@ -820,29 +885,41 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _selectedAudioFormat.value = format
     }
 
-    fun checkClipboardAndPaste(context: Context, autoDownload: Boolean = false) {
-        try {
-            val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-            val item = clipboard?.primaryClip?.getItemAt(0)
-            val text = item?.text?.toString() ?: ""
-            val extracted = UrlSniffer.extractUrl(text)
-            if (!extracted.isNullOrEmpty()) {
-                updateInputUrl(extracted)
-                if (autoDownload) {
-                    _message.value = strings.vmPastedAnalyzing
-                    startAnalyze(rawUrl = extracted, autoDownload = true, context = context)
-                } else {
-                    _message.value = strings.vmPastedVideoLink
+    fun checkClipboardAndPaste(context: Context, autoDownload: Boolean = false): Job {
+        clipboardJob?.cancel()
+        shareJob?.cancel()
+        _pendingShare.value = null
+        return viewModelScope.launch {
+            val extracted = try {
+                // 剪贴板须在窗口持有焦点时读取，分享文本的扫描放在后台。
+                val clipboard = context.getSystemService(ClipboardManager::class.java)
+                val item = clipboard?.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)
+                val raw = item?.text ?: item?.uri?.toString().orEmpty()
+                withContext(Dispatchers.Default) {
+                    val text = raw.toString()
+                    UrlSniffer.extractUrl(text) ?: LinkNormalizer.biliId(text.trim())
                 }
-            } else {
-                _message.value = strings.vmClipboardNoLink
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                _message.value = strings.vmClipboardUnreadable
+                return@launch
             }
-        } catch (e: Exception) {
-            _message.value = strings.vmClipboardUnreadable
-        }
+            if (extracted.isNullOrEmpty()) {
+                _message.value = strings.vmClipboardNoLink
+                return@launch
+            }
+            clipboardJob = null
+            updateInputUrl(extracted)
+            if (autoDownload) {
+                _message.value = strings.vmPastedAnalyzing
+                startAnalyze(rawUrl = extracted, autoDownload = true, context = context)
+            } else _message.value = strings.vmPastedVideoLink
+        }.also { clipboardJob = it }
     }
 
     fun startAnalyze(rawUrl: String? = null, autoDownload: Boolean = false, context: Context? = null) {
+        clipboardJob?.cancel()
         val targetUrl = (rawUrl ?: _inputUrl.value).trim()
         val extracted = UrlSniffer.extractUrl(targetUrl) ?: targetUrl
         if (extracted.isBlank()) {
