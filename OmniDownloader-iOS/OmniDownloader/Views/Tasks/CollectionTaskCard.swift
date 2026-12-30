@@ -11,7 +11,6 @@ struct CollectionTaskCard: View {
     var onToggleSelect: (() -> Void)? = nil
     var onDirectRemove: (([DownloadTask]) -> Void)? = nil
 
-    @EnvironmentObject private var manager: DownloadManager
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @AppStorage("omni.language") private var language = "system"
     @State private var expanded = false
@@ -88,7 +87,7 @@ struct CollectionTaskCard: View {
                     HStack(alignment: .top, spacing: 11) {
                         ZStack(alignment: .bottomTrailing) {
                             if !coverUrl.isEmpty {
-                                OmniRemoteImage(url: coverUrl, site: platformLabel)
+                                OmniRemoteImage(url: coverUrl, site: platformLabel, maxPixelSize: 220)
                             } else {
                                 ZStack {
                                     OmniPalette.surfaceVariant
@@ -172,11 +171,11 @@ struct CollectionTaskCard: View {
 
                         if hasActive {
                             actionPill(title: L("暂停"), icon: "pause.fill", prominent: false) {
-                                manager.pauseCollection(collectionId: collectionId)
+                                DownloadManager.shared.pauseCollection(collectionId: collectionId)
                             }
                         } else if !allCompleted {
                             actionPill(title: L("继续下载"), icon: "play.fill", prominent: true) {
-                                manager.resumeCollection(collectionId: collectionId)
+                                DownloadManager.shared.resumeCollection(collectionId: collectionId)
                             }
                         }
 
@@ -187,7 +186,7 @@ struct CollectionTaskCard: View {
                             if let onDirectRemove = onDirectRemove {
                                 onDirectRemove(tasks)
                             } else {
-                                manager.deleteCollection(collectionId: collectionId, deleteFiles: false)
+                                DownloadManager.shared.deleteCollection(collectionId: collectionId, deleteFiles: false)
                             }
                         } label: {
                             HStack(spacing: 4) {
@@ -245,7 +244,7 @@ struct CollectionTaskCard: View {
         }
         .confirmationDialog(L("永久删除合集本地文件后无法撤销"), isPresented: $confirmPermanentDelete, titleVisibility: .visible) {
             Button(L("删除文件与记录"), role: .destructive) {
-                manager.deleteCollection(collectionId: collectionId, deleteFiles: true)
+                DownloadManager.shared.deleteCollection(collectionId: collectionId, deleteFiles: true)
             }
             Button(L("取消"), role: .cancel) {}
         }
@@ -294,11 +293,11 @@ struct CollectionTaskCard: View {
                 }
             } else if epActive {
                 miniEpisodeButton(title: L("取消"), prominent: false, destructive: true) {
-                    manager.cancelTask(id: episode.id)
+                    DownloadManager.shared.cancelTask(id: episode.id)
                 }
             } else {
                 miniEpisodeButton(title: L("重试"), prominent: true) {
-                    manager.retryTask(id: episode.id)
+                    DownloadManager.shared.retryTask(id: episode.id)
                 }
             }
         }

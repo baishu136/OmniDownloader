@@ -16,16 +16,18 @@ struct SniffedMediaItem: Identifiable, Equatable {
 struct HomeView: View {
     var onOpenTasks: () -> Void = {}
 
-    @EnvironmentObject private var downloadManager: DownloadManager
     @ObservedObject private var preferences = CookieStore.shared
     @ObservedObject private var updates = AppUpdates.shared
-    @ObservedObject private var rulesStore = DownloadRulesStore.shared
-    @ObservedObject private var settings = AppSettings.shared
     @StateObject private var batch = BatchDownloads.shared
     @StateObject private var browser = PlatformBrowser()
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @AppStorage("omni.language") private var language = "system"
+
+    // 仅在事件回调中读写的全局单例不订阅 ObservableObject，避免后台队列/设置变更触发整页 1800 行视图树重绘。
+    private var downloadManager: DownloadManager { .shared }
+    private var rulesStore: DownloadRulesStore { .shared }
+    private var settings: AppSettings { .shared }
 
     @State private var input = ""
     @State private var analyzing = false
@@ -59,6 +61,7 @@ struct HomeView: View {
     @State private var inlineAudioFormat: AudioFormat = .mp3
     @State private var importingTxt = false
     @State private var toastDismissTask: Task<Void, Never>?
+    @State private var cachedDetectedLinks: [String] = []
 
     private func L(_ text: String) -> String { OmniLocalization.text(text, language: language) }
 
@@ -67,9 +70,12 @@ struct HomeView: View {
     }
 
     private var detectedLinks: [String] {
-        let trimmed = input.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return [] }
-        return BatchInput.links(trimmed)
+        cachedDetectedLinks
+    }
+
+    private func refreshDetectedLinks(for raw: String) {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        cachedDetectedLinks = trimmed.isEmpty ? [] : BatchInput.links(trimmed)
     }
 
     private var isMultiLinkMode: Bool {
@@ -277,9 +283,11 @@ struct HomeView: View {
             }
         }
         .onAppear {
+            refreshDetectedLinks(for: input)
             checkClipboardIfNeeded()
         }
         .onChange(of: input) { newValue in
+            refreshDetectedLinks(for: newValue)
             pruneExpiredOrChangedRetention(for: newValue)
         }
         .fileImporter(isPresented: $importingTxt, allowedContentTypes: [.plainText]) { result in

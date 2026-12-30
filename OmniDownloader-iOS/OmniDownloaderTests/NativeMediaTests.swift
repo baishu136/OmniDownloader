@@ -1,4 +1,5 @@
 import XCTest
+import UIKit
 import ImageIO
 @testable import OmniDownloader
 
@@ -152,5 +153,74 @@ final class NativeMediaTests:XCTestCase {
         let exported=try await NativeMediaPipeline.execute(task,progress:{_,_ in})
         defer{try? FileManager.default.removeItem(at:exported)}
         XCTAssertEqual(try Data(contentsOf:exported),originalBytes,"Original muxed MP4 must remain byte-identical")
+    }
+
+    func testTaskDisplaySnapshotSinglePassBucketingAndSorting() {
+        var ep2 = DownloadTask(id: "c-2", url: "https://example.com/2", title: "Ep 2", downloadType: .videoWithAudio, collectionId: "col-1", collectionTitle: "Series", episodeIndex: 2, episodeTotal: 2)
+        ep2.status = .completed
+        var ep1 = DownloadTask(id: "c-1", url: "https://example.com/1", title: "Ep 1", downloadType: .videoWithAudio, collectionId: "col-1", collectionTitle: "Series", episodeIndex: 1, episodeTotal: 2)
+        ep1.status = .downloading
+        var doneSingle = DownloadTask(id: "s-done", url: "https://example.com/done", title: "Done", downloadType: .videoWithAudio)
+        doneSingle.status = .completed
+        var failedSingle = DownloadTask(id: "s-fail", url: "https://example.com/fail", title: "Fail", downloadType: .videoWithAudio)
+        failedSingle.status = .failed
+
+        let snapshot = TaskDisplaySnapshot.build(from: [ep2, doneSingle, ep1, failedSingle], revision: 7)
+        XCTAssertEqual(snapshot.revision, 7)
+        XCTAssertEqual(snapshot.allItems.count, 3)
+        XCTAssertEqual(snapshot.activeItems.count, 1)
+        XCTAssertEqual(snapshot.completedItems.count, 1)
+        XCTAssertEqual(snapshot.failedItems.count, 1)
+        XCTAssertTrue(snapshot.hasAnyActive)
+        XCTAssertTrue(snapshot.hasAnyResumable)
+        XCTAssertEqual(snapshot.completedRecordCount, 2)
+
+        if case .collection(_, _, let eps) = snapshot.allItems.first {
+            XCTAssertEqual(eps.map(\.episodeIndex), [1, 2])
+        } else {
+            XCTFail("Expected sorted collection item first")
+        }
+    }
+
+    func testImageCacheDownsampleAndAsyncFileSizeCache() async throws {
+        let renderer = UIGraphicsImageRenderer(size: CGSize(width: 800, height: 600))
+        let png = renderer.pngData { ctx in
+            UIColor.systemBlue.setFill()
+            ctx.fill(CGRect(x: 0, y: 0, width: 800, height: 600))
+        }
+        let thumb = OmniImageCache.downsample(data: png, maxPixelSize: 200)
+        XCTAssertNotNil(thumb)
+        if let cg = thumb?.cgImage {
+            XCTAssertLessThanOrEqual(max(cg.width, cg.height), 200)
+        }
+
+        let cache = OmniImageCache()
+        if let thumb = thumb {
+            cache.store(thumb, for: "https://example.com/cover.png", maxPixelSize: 200)
+            XCTAssertNotNil(cache.cachedImage(for: "https://example.com/cover.png", maxPixelSize: 200))
+            cache.clear()
+            XCTAssertNil(cache.cachedImage(for: "https://example.com/cover.png", maxPixelSize: 200))
+        }
+
+        let tempFile = FileManager.default.temporaryDirectory.appendingPathComponent("omni-size-test-\(UUID().uuidString).bin")
+        let payload = Data(repeating: 0xAB, count: 4096)
+        try payload.write(to: tempFile)
+        defer {
+            TaskFileSizeCache.shared.invalidate(tempFile.path)
+            try? FileManager.default.removeItem(at: tempFile)
+        }
+        let resolved = await TaskFileSizeCache.shared.resolve(path: tempFile.path)
+        XCTAssertEqual(resolved, 4096)
+        XCTAssertEqual(TaskFileSizeCache.shared.cachedSize(for: tempFile.path), 4096)
+        TaskFileSizeCache.shared.invalidate(tempFile.path)
+        XCTAssertNil(TaskFileSizeCache.shared.cachedSize(for: tempFile.path))
+    }
+
+    func testPrecompiledIdentifierRegexAndLocalization() {
+        XCTAssertEqual(OmniPlatform.identifier("https://www.bilibili.com/video/BV1xx411c7mD"), "BV1xx411c7mD")
+        XCTAssertEqual(OmniPlatform.identifier("https://x.com/user/status/1899999999999999999"), "1899999999999999999")
+        XCTAssertEqual(OmniPlatform.identifier("https://www.pixiv.net/artworks/123456789"), "123456789")
+        XCTAssertFalse(OmniLocalization.text("任务", language: "en").isEmpty)
+        XCTAssertEqual(OmniLocalization.fmt("展开分集 (%d)", 5, language: "zh-CN"), "展开分集 (5)")
     }
 }

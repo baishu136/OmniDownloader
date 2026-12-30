@@ -6,10 +6,8 @@ import ffmpegkit
 /// FlClash 极简无彩色分组设置主页：外观与材质、网络与解析引擎、平台 Cookie 会话及全量既有设置项。
 @MainActor
 struct SettingsView: View {
-    @EnvironmentObject private var manager: DownloadManager
     @ObservedObject private var settings = AppSettings.shared
     @ObservedObject private var sessions = PlatformSession.shared
-    @ObservedObject private var rulesStore = DownloadRulesStore.shared
     @ObservedObject private var updates = AppUpdates.shared
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @AppStorage("omni.language") private var language = "system"

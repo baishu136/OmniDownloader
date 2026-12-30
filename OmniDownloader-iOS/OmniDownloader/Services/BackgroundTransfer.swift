@@ -8,6 +8,7 @@ final class BackgroundTransfer:NSObject,URLSessionDownloadDelegate,@unchecked Se
         let continuation:CheckedContinuation<URL,Error>;let progress:(Float)->Void;let site:String;let scope:String;let resumeFile:URL
         var staged:URL?
         let range:String?
+        var lastProgressDispatch:TimeInterval=0
         init(_ continuation:CheckedContinuation<URL,Error>,progress:@escaping(Float)->Void,site:String,resumeFile:URL,range:String?){self.continuation=continuation;self.progress=progress;self.site=site;self.scope=PlatformSession.shared.generation(site);self.resumeFile=resumeFile;self.range=range}
     }
     private final class CancellationSlot:@unchecked Sendable{
@@ -66,10 +67,17 @@ final class BackgroundTransfer:NSObject,URLSessionDownloadDelegate,@unchecked Se
         },onCancel:{slot.cancel()})
     }
     func urlSession(_ session:URLSession,downloadTask:URLSessionDownloadTask,didWriteData bytesWritten:Int64,totalBytesWritten:Int64,totalBytesExpectedToWrite:Int64){
-        lock.lock();let record=records[key(session,downloadTask)];lock.unlock()
-        guard let record=record else{return}
+        let now = ProcessInfo.processInfo.systemUptime
+        let isFinal = totalBytesExpectedToWrite > 0 && totalBytesWritten >= totalBytesExpectedToWrite
+        lock.lock()
+        guard let record=records[key(session,downloadTask)] else{lock.unlock();return}
+        let shouldDispatch = isFinal || (now - record.lastProgressDispatch >= 0.20)
+        if shouldDispatch { record.lastProgressDispatch = now }
+        lock.unlock()
         if let range=record.range,let response=downloadTask.response as? HTTPURLResponse,!Self.acceptsRange(response,range){downloadTask.cancel();return}
         if record.scope != PlatformSession.shared.generation(record.site){downloadTask.cancel();return}
+        // 在后台 URLSession 代理线程前置节流，避免高速下载时每片 TCP 数据向 MainActor 派发无效 Task。
+        guard shouldDispatch else { return }
         if let taskId = downloadTask.taskDescription, !taskId.isEmpty {
             Task { @MainActor in
                 TaskProgressStore.shared.recordTransfer(

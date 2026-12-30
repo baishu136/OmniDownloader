@@ -604,6 +604,7 @@
 				"98B74B005639172D79BA07C3",
 				"6E083F7F28814415058C0D77",
 				"F409E2C36376637D96AFEC2C",
+				"C41F8E2A9B7D4031AA552001",
 			);
 			"sourceTree" = "<group>";
 		};
@@ -811,6 +812,7 @@
 				"B333CFEE22F6A34C1B996979",
 				"A3F591EA467AEBEE1F35275C",
 				"781F986B830E9EA45DB007B7",
+				"C41F8E2A9B7D4031AA552002",
 			);
 			"runOnlyForDeploymentPostprocessing" = "0";
 		};
@@ -1802,6 +1804,16 @@
 		"781F986B830E9EA45DB007B7" = {
 			"isa" = "PBXBuildFile";
 			"fileRef" = "F409E2C36376637D96AFEC2C";
+		};
+		"C41F8E2A9B7D4031AA552001" = {
+			"isa" = "PBXFileReference";
+			"lastKnownFileType" = "sourcecode.swift";
+			"path" = "OmniDownloader/Services/OmniImageCache.swift";
+			"sourceTree" = "<group>";
+		};
+		"C41F8E2A9B7D4031AA552002" = {
+			"isa" = "PBXBuildFile";
+			"fileRef" = "C41F8E2A9B7D4031AA552001";
 		};
 	};
 	"rootObject" = "777777778888999900000001";

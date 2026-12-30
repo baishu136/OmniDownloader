@@ -1,5 +1,117 @@
 import SwiftUI
 
+/// 任务列表单趟 O(N) 分桶快照：一次合集聚合与排序同时生成 4 个筛选桶及顶栏状态标志，避免每帧重复计算。
+struct TaskDisplaySnapshot {
+    let revision: UInt64
+    let allItems: [TaskDisplayItem]
+    let activeItems: [TaskDisplayItem]
+    let completedItems: [TaskDisplayItem]
+    let failedItems: [TaskDisplayItem]
+    let hasAnyActive: Bool
+    let hasAnyResumable: Bool
+    let completedRecordCount: Int
+
+    static let empty = TaskDisplaySnapshot(
+        revision: .max,
+        allItems: [],
+        activeItems: [],
+        completedItems: [],
+        failedItems: [],
+        hasAnyActive: false,
+        hasAnyResumable: false,
+        completedRecordCount: 0
+    )
+
+    static func build(from tasks: [DownloadTask], revision: UInt64 = 0) -> TaskDisplaySnapshot {
+        var groups: [String: [DownloadTask]] = [:]
+        var ordered: [TaskDisplayItem] = []
+        ordered.reserveCapacity(tasks.count)
+
+        var hasActive = false
+        var hasResumable = false
+        var completedRecords = 0
+
+        for task in tasks {
+            switch task.status {
+            case .pending, .analyzing, .downloading, .processing:
+                hasActive = true
+            case .paused, .failed, .cancelled:
+                hasResumable = true
+            case .completed:
+                completedRecords += 1
+            case .waitingForAuth:
+                break
+            }
+
+            let cid = task.collectionId ?? ""
+            if cid.isEmpty {
+                ordered.append(.single(task: task))
+            } else {
+                if groups[cid] == nil {
+                    ordered.append(.collection(collectionId: cid, collectionTitle: task.collectionTitle ?? task.title, tasks: []))
+                }
+                groups[cid, default: []].append(task)
+            }
+        }
+
+        var all: [TaskDisplayItem] = []
+        var active: [TaskDisplayItem] = []
+        var completed: [TaskDisplayItem] = []
+        var failed: [TaskDisplayItem] = []
+        all.reserveCapacity(ordered.count)
+
+        for item in ordered {
+            switch item {
+            case .single(let task):
+                let entry = TaskDisplayItem.single(task: task)
+                all.append(entry)
+                switch task.status {
+                case .pending, .analyzing, .downloading, .processing, .paused:
+                    active.append(entry)
+                case .completed:
+                    completed.append(entry)
+                case .failed, .waitingForAuth, .cancelled:
+                    failed.append(entry)
+                }
+            case .collection(let cid, let title, _):
+                guard var episodes = groups.removeValue(forKey: cid), !episodes.isEmpty else { continue }
+                episodes.sort { $0.episodeIndex < $1.episodeIndex }
+                let entry = TaskDisplayItem.collection(collectionId: cid, collectionTitle: title, tasks: episodes)
+                all.append(entry)
+                var colActive = false
+                var colAllDone = true
+                var colFailed = false
+                for ep in episodes {
+                    switch ep.status {
+                    case .pending, .analyzing, .downloading, .processing, .paused:
+                        colActive = true
+                        colAllDone = false
+                    case .completed:
+                        break
+                    case .failed, .waitingForAuth, .cancelled:
+                        colFailed = true
+                        colAllDone = false
+                    }
+                }
+                if colActive { active.append(entry) }
+                if colAllDone { completed.append(entry) }
+                if colFailed { failed.append(entry) }
+            }
+        }
+
+        return TaskDisplaySnapshot(
+            revision: revision,
+            allItems: all,
+            activeItems: active,
+            completedItems: completed,
+            failedItems: failed,
+            hasAnyActive: hasActive,
+            hasAnyResumable: hasResumable,
+            completedRecordCount: completedRecords
+        )
+    }
+}
+
 /// 任务管理页（对齐 Android 卡片架构 × FlClash 细线视觉）：
 /// 顶部全部暂停/继续与多选胶囊、带计数横向筛选栏 + 清已完成、合集聚合与分集抽屉、多选液态玻璃批量栏、4.5s 液态玻璃 Undo Toast。
 @MainActor
@@ -35,84 +147,26 @@ struct TasksView: View {
     @State private var infoToast = ""
     @State private var infoTimerTask: Task<Void, Never>?
     @State private var batchSaving = false
+    @State private var cachedSnapshot: TaskDisplaySnapshot = .empty
     @Namespace private var filterNamespace
 
     private func L(_ text: String) -> String { OmniLocalization.text(text, language: language) }
 
-    /// 按筛选维度聚合任务（同一合集聚合为单张卡片，保证计数与渲染一致）。
-    private func displayItems(for targetFilter: TaskFilter) -> [TaskDisplayItem] {
-        var groups: [String: [DownloadTask]] = [:]
-        var ordered: [TaskDisplayItem] = []
-
-        for task in manager.tasks {
-            let id = task.collectionId ?? ""
-            if id.isEmpty {
-                ordered.append(.single(task: task))
-            } else {
-                if groups[id] == nil {
-                    ordered.append(.collection(collectionId: id, collectionTitle: task.collectionTitle ?? task.title, tasks: []))
-                }
-                groups[id, default: []].append(task)
-            }
-        }
-
-        var assembled: [TaskDisplayItem] = []
-        assembled.reserveCapacity(ordered.count)
-        for item in ordered {
-            switch item {
-            case .single(let task):
-                if matches(task, filter: targetFilter) {
-                    assembled.append(.single(task: task))
-                }
-            case .collection(let cid, let title, _):
-                guard var episodes = groups.removeValue(forKey: cid) else { continue }
-                episodes.sort { $0.episodeIndex < $1.episodeIndex }
-                if matchesCollection(episodes, filter: targetFilter) {
-                    assembled.append(.collection(collectionId: cid, collectionTitle: title, tasks: episodes))
-                }
-            }
-        }
-        return assembled
-    }
-
-    private func matches(_ task: DownloadTask, filter: TaskFilter) -> Bool {
-        switch filter {
-        case .all: return true
-        case .active: return [.pending, .analyzing, .downloading, .processing, .paused].contains(task.status)
-        case .completed: return task.status == .completed
-        case .failed: return [.failed, .waitingForAuth, .cancelled].contains(task.status)
-        }
-    }
-
-    private func matchesCollection(_ episodes: [DownloadTask], filter: TaskFilter) -> Bool {
-        switch filter {
-        case .all: return !episodes.isEmpty
-        case .active:
-            return episodes.contains { [.pending, .analyzing, .downloading, .processing, .paused].contains($0.status) }
-        case .completed:
-            return !episodes.isEmpty && episodes.allSatisfy { $0.status == .completed }
-        case .failed:
-            return episodes.contains { [.failed, .waitingForAuth, .cancelled].contains($0.status) }
-        }
-    }
-
-    private var hasAnyActive: Bool {
-        manager.tasks.contains { [.pending, .analyzing, .downloading, .processing].contains($0.status) }
-    }
-
-    private var hasAnyResumable: Bool {
-        manager.tasks.contains { [.paused, .failed, .cancelled].contains($0.status) }
-    }
-
-    private var completedRecordCount: Int {
-        manager.tasks.filter { $0.status == .completed }.count
+    private var activeSnapshot: TaskDisplaySnapshot {
+        cachedSnapshot.revision == manager.tasksRevision
+            ? cachedSnapshot
+            : TaskDisplaySnapshot.build(from: manager.tasks, revision: manager.tasksRevision)
     }
 
     var body: some View {
-        let allItems = displayItems(for: .all)
-        let activeItems = displayItems(for: .active)
-        let completedItems = displayItems(for: .completed)
-        let failedItems = displayItems(for: .failed)
+        let snapshot = activeSnapshot
+        let allItems = snapshot.allItems
+        let activeItems = snapshot.activeItems
+        let completedItems = snapshot.completedItems
+        let failedItems = snapshot.failedItems
+        let hasAnyActive = snapshot.hasAnyActive
+        let hasAnyResumable = snapshot.hasAnyResumable
+        let completedRecordCount = snapshot.completedRecordCount
         let currentItems: [TaskDisplayItem] = {
             switch filter {
             case .all: return allItems
@@ -328,7 +382,13 @@ struct TasksView: View {
             }
             .omniHideNavigationBar()
         }
-        .onChange(of: manager.tasks.count) { _ in
+        .onAppear {
+            if cachedSnapshot.revision != manager.tasksRevision {
+                cachedSnapshot = TaskDisplaySnapshot.build(from: manager.tasks, revision: manager.tasksRevision)
+            }
+        }
+        .onChange(of: manager.tasksRevision) { rev in
+            cachedSnapshot = TaskDisplaySnapshot.build(from: manager.tasks, revision: rev)
             if manager.tasks.isEmpty && isSelecting {
                 isSelecting = false
                 selectedItemIds.removeAll()

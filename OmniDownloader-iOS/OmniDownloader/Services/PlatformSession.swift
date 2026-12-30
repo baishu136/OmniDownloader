@@ -58,25 +58,46 @@ enum OmniPlatform {
         let host = URL(string: text)?.host?.lowercased() ?? ""
         return all.first { site in (domains[site] ?? []).contains { owns(host, $0) } } ?? "通用媒体"
     }
+    private static let identifierRegexes: [String: NSRegularExpression] = {
+        let patterns: [String: String] = [
+            "微博": #"/(?:status|detail|[0-9]+)/([a-zA-Z0-9]+)"#,
+            "抖音": #"/(?:video|note|share/video|share/note)/(\d+)"#,
+            "X (Twitter)": #"/status/(\d+)"#,
+            "小红书": #"/(?:explore|discovery/item|item)/([a-zA-Z0-9]+)"#,
+            "快手": #"/(?:short-video|photo)/([a-zA-Z0-9]+)"#,
+            "Pixiv": #"/artworks/(\d+)"#,
+            "哔哩哔哩": #"/(?:video|opus|dynamic)/(BV[a-zA-Z0-9]{10}|av[0-9]+|\d+)"#,
+            "Instagram": #"/(?:p|reel)/([a-zA-Z0-9_-]+)"#,
+            "TikTok": #"/(?:video|photo)/(\d+)"#,
+            "Pinterest": #"/pin/(\d+)"#,
+            "Facebook": #"/(?:videos|reel)/(\d+)"#,
+            "小黑盒": #"/(?:app/bbs/link|bbs/link)/(\d+)"#
+        ]
+        var compiled: [String: NSRegularExpression] = [:]
+        compiled.reserveCapacity(patterns.count)
+        for (site, pattern) in patterns {
+            if let regex = try? NSRegularExpression(pattern: pattern) {
+                compiled[site] = regex
+            }
+        }
+        return compiled
+    }()
+
     static func identifier(_ text: String) -> String {
         let site = detect(text)
-        if let parts=URLComponents(string:text){
+        let parts = URLComponents(string: text)
+        if let parts = parts {
             if site=="抖音", let id=parts.queryItems?.first(where: { ["modal_id","aweme_id"].contains($0.name) })?.value,
                !id.isEmpty, id.allSatisfy(\.isNumber), !parts.path.contains("/video/"), !parts.path.contains("/note/") { return id }
             if site=="小黑盒",let id=parts.queryItems?.first(where:{$0.name=="link_id"})?.value,id.allSatisfy(\.isNumber){return id}
             if site=="Facebook",let id=parts.queryItems?.first(where:{$0.name=="v"})?.value,id.allSatisfy(\.isNumber){return id}
             if site=="哔哩哔哩",parts.host=="t.bilibili.com",let id=parts.path.split(separator:"/").first,id.allSatisfy(\.isNumber){return String(id)}
         }
-        let patterns: [String: String] = ["微博":#"/(?:status|detail|[0-9]+)/([a-zA-Z0-9]+)"#, "抖音":#"/(?:video|note|share/video|share/note)/(\d+)"#,
-            "X (Twitter)":#"/status/(\d+)"#, "小红书":#"/(?:explore|discovery/item|item)/([a-zA-Z0-9]+)"#,
-            "快手":#"/(?:short-video|photo)/([a-zA-Z0-9]+)"#, "Pixiv":#"/artworks/(\d+)"#,
-            "哔哩哔哩":#"/(?:video|opus|dynamic)/(BV[a-zA-Z0-9]{10}|av[0-9]+|\d+)"#, "Instagram":#"/(?:p|reel)/([a-zA-Z0-9_-]+)"#,
-            "TikTok":#"/(?:video|photo)/(\d+)"#, "Pinterest":#"/pin/(\d+)"#, "Facebook":#"/(?:videos|reel)/(\d+)"#, "小黑盒":#"/(?:app/bbs/link|bbs/link)/(\d+)"#]
-        if site == "YouTube", let parts = URLComponents(string: text) {
+        if site == "YouTube", let parts = parts {
             return parts.queryItems?.first(where: {$0.name == "v"})?.value ?? URL(string:text)?.lastPathComponent ?? ""
         }
-        let path = URLComponents(string: text)?.path ?? ""
-        guard let pattern = patterns[site], let regex = try? NSRegularExpression(pattern: pattern),
+        let path = parts?.path ?? ""
+        guard let regex = identifierRegexes[site],
               let match = regex.firstMatch(in: path, range: NSRange(path.startIndex..., in: path)),
               let range = Range(match.range(at: 1), in: path) else { return "" }
         return String(path[range])
@@ -101,14 +122,23 @@ final class PlatformSession: ObservableObject {
     private let service = "com.omni.downloader.platform-cookies.v2"
     private let defaults = UserDefaults.standard
     private let lock = NSRecursiveLock()
+    private var cookieCache: [String: [HTTPCookie]] = [:]
     private func query(_ site: String) -> [String: Any] { [kSecClass as String:kSecClassGenericPassword, kSecAttrService as String:service, kSecAttrAccount as String:site] }
     func enabled(_ site: String) -> Bool { !defaults.bool(forKey:"com.omni.downloader.cookieDisabled." + site) }
     func generation(_ site: String) -> String { "\(defaults.integer(forKey: "omni.cookie.revision."+site))|\(enabled(site))|\(UserDefaults.standard.string(forKey:"omni.proxy") ?? "")" }
     func setEnabled(_ site: String, _ enabled: Bool) { defaults.set(!enabled,forKey:"com.omni.downloader.cookieDisabled."+site); changed(site) }
     private func changed(_ site: String) {
+        lock.lock()
+        cookieCache.removeValue(forKey: site)
+        lock.unlock()
         defaults.set(defaults.integer(forKey:"omni.cookie.revision."+site)+1,forKey:"omni.cookie.revision."+site)
         DispatchQueue.main.async { self.revision += 1 }
         MediaSources.shared.invalidate(site)
+    }
+    func invalidateCache(_ site: String? = nil) {
+        lock.lock()
+        if let site = site { cookieCache.removeValue(forKey: site) } else { cookieCache.removeAll() }
+        lock.unlock()
     }
     func raw(_ site: String) throws -> Data {
         if site == "YouTube" { return try YouTubeCookies.shared.rawData() }
@@ -118,8 +148,30 @@ final class PlatformSession: ObservableObject {
         guard status == errSecSuccess, let data=item as? Data else { throw OmniPlatform.error("COOKIE_INVALID","无法读取本机会话") }
         return data
     }
-    func count(_ site: String) -> Int { (try? Self.parse(raw(site),site:site).count) ?? 0 }
-    func cookies(_ site: String) throws -> [HTTPCookie] { enabled(site) ? try Self.parse(raw(site),site:site) : [] }
+    private func cachedCookies(for site: String) throws -> [HTTPCookie] {
+        lock.lock()
+        if let hit = cookieCache[site] {
+            lock.unlock()
+            return hit
+        }
+        lock.unlock()
+        let parsed = try Self.parse(try raw(site), site: site)
+        lock.lock()
+        cookieCache[site] = parsed
+        lock.unlock()
+        return parsed
+    }
+    func count(_ site: String) -> Int {
+        let now = Date()
+        return ((try? cachedCookies(for: site)) ?? []).reduce(0) { acc, cookie in
+            acc + ((cookie.expiresDate.map { $0 > now } ?? true) ? 1 : 0)
+        }
+    }
+    func cookies(_ site: String) throws -> [HTTPCookie] {
+        guard enabled(site) else { return [] }
+        let now = Date()
+        return try cachedCookies(for: site).filter { $0.expiresDate.map { $0 > now } ?? true }
+    }
     static func parse(_ data: Data, site: String) throws -> [HTTPCookie] {
         guard data.count <= 1_048_576, let text=String(data:data,encoding:.utf8) else { throw OmniPlatform.error("COOKIE_INVALID","需要 1MB 以内的 UTF-8 Netscape Cookie 文件") }
         var result: [HTTPCookie]=[]
@@ -215,14 +267,106 @@ enum OmniNetwork {
         let cookie=PlatformSession.shared.header(site,url:url);if !cookie.isEmpty{request.setValue(cookie,forHTTPHeaderField:"Cookie")}
         return request
     }
+    private static let poolLock = NSLock()
+    private static var pooledProxyKey: String?
+    private static var pooledSession: URLSession?
+
+    /// 按代理配置复用的共享 URLSession，避免每次缩略图/API 请求重复 TCP/TLS 握手。
+    private static func sharedSession() throws -> URLSession {
+        let proxy = UserDefaults.standard.string(forKey: "omni.proxy")?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        poolLock.lock()
+        if let existing = pooledSession, pooledProxyKey == proxy {
+            poolLock.unlock()
+            return existing
+        }
+        poolLock.unlock()
+
+        let config = try configuration()
+        config.httpMaximumConnectionsPerHost = 6
+        let created = URLSession(configuration: config, delegate: PooledRedirectGuard(), delegateQueue: nil)
+
+        poolLock.lock()
+        let stale = pooledSession
+        pooledProxyKey = proxy
+        pooledSession = created
+        poolLock.unlock()
+        stale?.finishTasksAndInvalidate()
+        return created
+    }
+
+    static func invalidatePooledSession() {
+        poolLock.lock()
+        let stale = pooledSession
+        pooledSession = nil
+        pooledProxyKey = nil
+        poolLock.unlock()
+        stale?.finishTasksAndInvalidate()
+    }
+
+    private final class DataTaskCancelBox: @unchecked Sendable {
+        private let lock = NSLock()
+        private var task: URLSessionDataTask?
+        private var cancelled = false
+
+        func install(_ value: URLSessionDataTask) {
+            lock.lock()
+            task = value
+            let shouldCancel = cancelled
+            lock.unlock()
+            if shouldCancel { value.cancel() } else { value.resume() }
+        }
+
+        func cancel() {
+            lock.lock()
+            cancelled = true
+            let current = task
+            lock.unlock()
+            current?.cancel()
+        }
+    }
+
     static func data(_ url: URL, site: String,headers:[String:String]=[:],timeout:TimeInterval=12) async throws -> (Data,HTTPURLResponse) {
-        let config=try configuration();config.timeoutIntervalForRequest=timeout;config.timeoutIntervalForResource=timeout
-        let session=URLSession(configuration:config,delegate:RedirectGuard(site),delegateQueue:nil);defer{session.finishTasksAndInvalidate()}
-        let(data,response)=try await session.data(for:request(url,site:site,headers:headers))
+        try Task.checkCancellation()
+        let session = try sharedSession()
+        var req = request(url, site: site, headers: headers)
+        req.timeoutInterval = timeout
+        let box = DataTaskCancelBox()
+        let (data, response): (Data, URLResponse) = try await withTaskCancellationHandler(operation: {
+            try await withCheckedThrowingContinuation { continuation in
+                let task = session.dataTask(with: req) { body, resp, err in
+                    if let err = err {
+                        continuation.resume(throwing: err)
+                    } else if let body = body, let resp = resp {
+                        continuation.resume(returning: (body, resp))
+                    } else {
+                        continuation.resume(throwing: OmniPlatform.error("NETWORK_ERROR", "没有有效的网络响应"))
+                    }
+                }
+                task.taskDescription = site
+                box.install(task)
+            }
+        }, onCancel: { box.cancel() })
         guard let http=response as? HTTPURLResponse else{throw OmniPlatform.error("NETWORK_ERROR","没有有效的网络响应")}
         guard (200...299).contains(http.statusCode) else{throw OmniPlatform.error(http.statusCode==429 ? "RATE_LIMITED":http.statusCode==401 ? "AUTH_REQUIRED":"NETWORK_ERROR","HTTP \(http.statusCode)")}
         guard data.count<=16_777_216 else{throw OmniPlatform.error("EXTRACTOR_CHANGED","平台数据过大")};return(data,http)
     }
+
+    final class PooledRedirectGuard: NSObject, URLSessionTaskDelegate {
+        func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
+            guard let url = request.url, ["https", "http"].contains(url.scheme ?? ""), url.user == nil, url.password == nil else {
+                completionHandler(nil)
+                return
+            }
+            let site = task.taskDescription ?? ""
+            var next = request
+            next.setValue(nil, forHTTPHeaderField: "Cookie")
+            next.setValue(nil, forHTTPHeaderField: "Authorization")
+            let cookie = PlatformSession.shared.header(site, url: url)
+            if !cookie.isEmpty { next.setValue(cookie, forHTTPHeaderField: "Cookie") }
+            completionHandler(next)
+        }
+    }
+
     final class RedirectGuard:NSObject,URLSessionTaskDelegate {
         let site:String;init(_ site:String){self.site=site}
         func urlSession(_ session:URLSession,task:URLSessionTask,willPerformHTTPRedirection response:HTTPURLResponse,newRequest request:URLRequest,completionHandler:@escaping(URLRequest?)->Void){

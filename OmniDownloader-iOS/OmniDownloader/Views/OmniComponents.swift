@@ -175,12 +175,13 @@ struct OmniPageHeader: View {
     }
 }
 
-/// 远程图片异步加载器：缩略图优先走低分辨率预览 URL（ImagePreviewPolicy），失败自动回退原图。
+/// 远程图片异步加载器：内存缓存零闪烁命中 + 缩略图优先走低分辨率预览 URL + 后台 ImageIO 下采样。
 struct OmniRemoteImage: View {
     let url: String
     var site: String = ""
     var previewUrl: String? = nil
     var preferThumbnail: Bool = true
+    var maxPixelSize: Int = 360
     @State private var image: UIImage?
 
     private var requestCandidates: [String] {
@@ -192,11 +193,21 @@ struct OmniRemoteImage: View {
         return [url]
     }
 
+    private var cachedHit: UIImage? {
+        for candidate in requestCandidates {
+            if let hit = OmniImageCache.shared.cachedImage(for: candidate, maxPixelSize: maxPixelSize) {
+                return hit
+            }
+        }
+        return nil
+    }
+
     var body: some View {
+        let displayImage = image ?? cachedHit
         ZStack {
             OmniPalette.surfaceVariant
-            if let image = image {
-                Image(uiImage: image)
+            if let displayImage = displayImage {
+                Image(uiImage: displayImage)
                     .resizable()
                     .scaledToFill()
                     .transition(.opacity)
@@ -207,18 +218,19 @@ struct OmniRemoteImage: View {
             }
         }
         .clipped()
-        .task(id: "\(url)|\(previewUrl ?? "")|\(preferThumbnail)") {
-            image = nil
-            for candidate in requestCandidates {
-                guard let address = URL(string: candidate), NativeMediaParser.safeURL(candidate) else { continue }
-                let platform = site.isEmpty && (address.host ?? "").hasSuffix("pximg.net") ? "Pixiv" : site
-                if let pair = try? await OmniNetwork.data(address, site: platform, timeout: 8),
-                   !Task.isCancelled,
-                   let decoded = UIImage(data: pair.0) {
-                    withAnimation(.easeOut(duration: 0.16)) {
-                        image = decoded
-                    }
+        .task(id: "\(url)|\(previewUrl ?? "")|\(preferThumbnail)|\(maxPixelSize)") {
+            let candidates = requestCandidates
+            for candidate in candidates {
+                if let hit = OmniImageCache.shared.cachedImage(for: candidate, maxPixelSize: maxPixelSize) {
+                    image = hit
                     return
+                }
+            }
+            image = nil
+            if let decoded = await OmniImageCache.shared.load(candidates: candidates, site: site, maxPixelSize: maxPixelSize),
+               !Task.isCancelled {
+                withAnimation(.easeOut(duration: 0.16)) {
+                    image = decoded
                 }
             }
         }

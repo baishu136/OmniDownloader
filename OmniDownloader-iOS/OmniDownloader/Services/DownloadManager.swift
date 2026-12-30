@@ -9,8 +9,12 @@ extension Notification.Name { static let omniAnalyzeURL=Notification.Name("omniA
         public let originalIndex: Int
     }
     public static let shared=DownloadManager()
+    public private(set) var tasksRevision: UInt64 = 0
     @Published public private(set) var tasks:[DownloadTask]=[]{
-        didSet { TaskProgressStore.shared.syncTasks(tasks) }
+        didSet {
+            tasksRevision &+= 1
+            TaskProgressStore.shared.syncTasks(tasks)
+        }
     }
     @Published var pendingRetry:String?
     @Published private(set) var importingGifVideos = false
@@ -192,7 +196,10 @@ extension Notification.Name { static let omniAnalyzeURL=Notification.Name("omniA
     public func deleteTask(id:String,deleteFile:Bool=true){
         guard let task=tasks.first(where:{$0.id==id}) else{return}
         generations.removeValue(forKey:id);operations.removeValue(forKey:id)?.cancel()
-        if deleteFile,let path=task.localFilePath{try? FileManager.default.removeItem(at:URL(fileURLWithPath:path))}
+        if deleteFile,let path=task.localFilePath{
+            TaskFileSizeCache.shared.invalidate(path)
+            try? FileManager.default.removeItem(at:URL(fileURLWithPath:path))
+        }
         tasks.removeAll{$0.id==id};saveTasks(force:true);pump()
     }
     /// 直接移除队列记录（保留本地磁盘文件）并返回可撤销快照，供 4.5s Undo Toast 完整恢复。

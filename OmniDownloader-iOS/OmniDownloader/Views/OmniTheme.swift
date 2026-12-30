@@ -160,13 +160,13 @@ struct OmniLiquidGlass<S: InsettableShape>: ViewModifier {
     let shape: S
     var shadowRadius: CGFloat = 14
     var shadowY: CGFloat = 6
-    @ObservedObject private var settings = AppSettings.shared
+    @AppStorage(AppSettings.Keys.liquidGlassEnabled) private var liquidGlassEnabled = true
     @Environment(\.colorScheme) private var colorScheme
 
     func body(content: Content) -> some View {
         content
             .background {
-                if settings.liquidGlassEnabled {
+                if liquidGlassEnabled {
                     shape
                         .fill(.ultraThinMaterial)
                         .overlay(

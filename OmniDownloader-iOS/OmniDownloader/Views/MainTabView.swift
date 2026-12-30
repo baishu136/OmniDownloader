@@ -4,13 +4,13 @@ import UIKit
 /// 三段式液态玻璃悬浮底栏主框架：解析 / 任务 / 设置（取消独立批量标签页与浮动加号按钮）。
 @MainActor
 struct MainTabView: View {
-    @EnvironmentObject private var manager: DownloadManager
     @EnvironmentObject private var settings: AppSettings
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.verticalSizeClass) private var verticalSizeClass
     @AppStorage("omni.language") private var language = "system"
     @StateObject private var tabBarState = FloatingTabBarState()
     @State private var selection = 0
+    @State private var visitedTabs: Set<Int> = [0]
     @State private var showAgreementPrompt = false
     @State private var agreementIsUpdate = false
     @Namespace private var tabNamespace
@@ -29,22 +29,26 @@ struct MainTabView: View {
         ZStack(alignment: .bottom) {
             OmniPalette.background.ignoresSafeArea()
 
-            // 三页常驻视图树，仅驱动 GPU opacity 切换，保留滚动位置与解析中状态，快速连点可随时打断。
+            // 首屏仅挂载解析页以加速冷启动；任务/设置页首次切入后常驻，保留滚动位置且快速连点可随时打断。
             ZStack {
                 HomeView(onOpenTasks: { selectTab(1) })
                     .opacity(selection == 0 ? 1 : 0)
                     .allowsHitTesting(selection == 0)
                     .accessibilityHidden(selection != 0)
 
-                TasksView()
-                    .opacity(selection == 1 ? 1 : 0)
-                    .allowsHitTesting(selection == 1)
-                    .accessibilityHidden(selection != 1)
+                if visitedTabs.contains(1) {
+                    TasksView()
+                        .opacity(selection == 1 ? 1 : 0)
+                        .allowsHitTesting(selection == 1)
+                        .accessibilityHidden(selection != 1)
+                }
 
-                SettingsView()
-                    .opacity(selection == 2 ? 1 : 0)
-                    .allowsHitTesting(selection == 2)
-                    .accessibilityHidden(selection != 2)
+                if visitedTabs.contains(2) {
+                    SettingsView()
+                        .opacity(selection == 2 ? 1 : 0)
+                        .allowsHitTesting(selection == 2)
+                        .accessibilityHidden(selection != 2)
+                }
             }
             .animation(OmniMotion.resolve(OmniMotion.largeTransition, reduceMotion: reduceMotion), value: selection)
 
@@ -116,6 +120,7 @@ struct MainTabView: View {
 
     private func selectTab(_ index: Int) {
         guard selection != index else { return }
+        visitedTabs.insert(index)
         OmniHaptics.selection()
         omniHideKeyboard()
         withAnimation(OmniMotion.resolve(OmniMotion.microSpring, reduceMotion: reduceMotion)) {

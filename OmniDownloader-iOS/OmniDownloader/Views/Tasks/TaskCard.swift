@@ -12,7 +12,6 @@ struct TaskCard: View {
     var onDirectRemove: (([DownloadTask]) -> Void)? = nil
     var onNotice: ((String) -> Void)? = nil
 
-    @EnvironmentObject private var manager: DownloadManager
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @AppStorage("omni.language") private var language = "system"
     @State private var confirmPermanentDelete = false
@@ -20,6 +19,7 @@ struct TaskCard: View {
     @State private var share = false
     @State private var copied = false
     @State private var savingAlbum = false
+    @State private var cachedFileBytes: Int64?
 
     private func L(_ text: String) -> String { OmniLocalization.text(text, language: language) }
     private var isActive: Bool { [.pending, .analyzing, .downloading, .processing].contains(task.status) }
@@ -80,9 +80,7 @@ struct TaskCard: View {
         } else if task.downloadType == .imageZip {
             parts.append("ZIP")
         }
-        if let path = task.localFilePath,
-           let attrs = try? FileManager.default.attributesOfItem(atPath: path),
-           let size = attrs[.size] as? Int64, size > 0 {
+        if let size = cachedFileBytes ?? task.localFilePath.flatMap({ TaskFileSizeCache.shared.cachedSize(for: $0) }), size > 0 {
             parts.append(TaskProgressModel.formatBytes(size))
         } else if !task.selectedResolution.isEmpty && task.selectedResolution != "自适应最高画质 (推荐)" {
             parts.append(L(task.selectedResolution))
@@ -183,9 +181,16 @@ struct TaskCard: View {
         }
         .confirmationDialog(L("永久删除本地文件后无法撤销"), isPresented: $confirmPermanentDelete, titleVisibility: .visible) {
             Button(L("删除文件与记录"), role: .destructive) {
-                manager.deleteTask(id: task.id, deleteFile: true)
+                DownloadManager.shared.deleteTask(id: task.id, deleteFile: true)
             }
             Button(L("取消"), role: .cancel) {}
+        }
+        .task(id: task.localFilePath) {
+            guard let path = task.localFilePath, !path.isEmpty else {
+                cachedFileBytes = nil
+                return
+            }
+            cachedFileBytes = await TaskFileSizeCache.shared.resolve(path: path)
         }
         .sheet(isPresented: $preview) {
             if let path = task.localFilePath {
@@ -204,7 +209,8 @@ struct TaskCard: View {
             if !task.thumbnailUrl.isEmpty {
                 OmniRemoteImage(
                     url: task.thumbnailUrl,
-                    site: task.imagePlatform ?? OmniPlatform.detect(task.url)
+                    site: task.imagePlatform ?? OmniPlatform.detect(task.url),
+                    maxPixelSize: 220
                 )
             } else {
                 ZStack {
@@ -236,25 +242,25 @@ struct TaskCard: View {
         HStack(spacing: 6) {
             if isActive {
                 pillButton(title: L("暂停"), icon: "pause.fill", style: .secondary) {
-                    manager.pauseTask(id: task.id)
+                    DownloadManager.shared.pauseTask(id: task.id)
                 }
                 if hasHttpSource {
                     copyLinkPill
                 }
                 Spacer(minLength: 4)
                 pillButton(title: L("取消"), icon: "xmark", style: .subtle) {
-                    manager.cancelTask(id: task.id)
+                    DownloadManager.shared.cancelTask(id: task.id)
                 }
             } else if task.status == .paused {
                 pillButton(title: L("继续下载"), icon: "play.fill", style: .primary) {
-                    manager.resumeTask(id: task.id)
+                    DownloadManager.shared.resumeTask(id: task.id)
                 }
                 if hasHttpSource {
                     copyLinkPill
                 }
                 Spacer(minLength: 4)
                 pillButton(title: L("取消"), icon: "xmark", style: .subtle) {
-                    manager.cancelTask(id: task.id)
+                    DownloadManager.shared.cancelTask(id: task.id)
                 }
             } else if task.status == .completed {
                 if task.localFilePath != nil {
@@ -279,7 +285,7 @@ struct TaskCard: View {
             } else {
                 // 失败 / 等待验证 / 已取消
                 pillButton(title: L(task.status == .waitingForAuth ? "验证重试" : "重试下载"), icon: "arrow.clockwise", style: .primary) {
-                    manager.retryTask(id: task.id)
+                    DownloadManager.shared.retryTask(id: task.id)
                 }
                 if hasHttpSource {
                     copyLinkPill
@@ -382,7 +388,7 @@ struct TaskCard: View {
         if let onDirectRemove = onDirectRemove {
             onDirectRemove([task])
         } else {
-            manager.deleteTask(id: task.id, deleteFile: false)
+            DownloadManager.shared.deleteTask(id: task.id, deleteFile: false)
         }
     }
 }

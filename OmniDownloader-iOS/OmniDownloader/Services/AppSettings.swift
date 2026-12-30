@@ -315,6 +315,7 @@ final class AppSettings: ObservableObject {
 
     func refreshProxyState() {
         activeProxyAddress = (defaults.string(forKey: Keys.proxy) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        OmniNetwork.invalidatePooledSession()
     }
 
     /// 切换代理开关：关闭时保留历史地址以便一键恢复，开启时自动校验恢复。
@@ -326,6 +327,7 @@ final class AppSettings: ObservableObject {
             }
             defaults.set("", forKey: Keys.proxy)
             activeProxyAddress = ""
+            OmniNetwork.invalidatePooledSession()
             return true
         }
         let candidate = savedProxyAddress
@@ -335,6 +337,7 @@ final class AppSettings: ObservableObject {
         do {
             _ = try OmniNetwork.configuration()
             activeProxyAddress = candidate
+            OmniNetwork.invalidatePooledSession()
             return true
         } catch {
             defaults.set(old, forKey: Keys.proxy)
