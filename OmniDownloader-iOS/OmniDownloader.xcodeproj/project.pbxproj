@@ -634,6 +634,7 @@
 				"99999999AAAA000000000001",
 				"99999999AAAA000000000002",
 				"99999999AAAA000000000003",
+				"99999999AAAA000000000004",
 			);
 			"buildRules" = (
 			);
@@ -718,6 +719,25 @@
 				"21EA5BFF2996EC1881FD8798",
 			);
 			"runOnlyForDeploymentPostprocessing" = "0";
+		};
+		"99999999AAAA000000000004" = {
+			"alwaysOutOfDate" = "1";
+			"buildActionMask" = "2147483647";
+			"files" = (
+			);
+			"inputFileListPaths" = (
+			);
+			"inputPaths" = (
+			);
+			"isa" = "PBXShellScriptBuildPhase";
+			"name" = "Fix FFmpeg CoreMedia Link for iOS 26";
+			"outputFileListPaths" = (
+			);
+			"outputPaths" = (
+			);
+			"runOnlyForDeploymentPostprocessing" = "0";
+			"shellPath" = "/bin/bash";
+			"shellScript" = "/bin/bash \"${SRCROOT}/Scripts/fix_ffmpeg_coremedia_ios26.sh\"\n";
 		};
 		"99999999AAAA000000000001" = {
 			"isa" = "PBXSourcesBuildPhase";
