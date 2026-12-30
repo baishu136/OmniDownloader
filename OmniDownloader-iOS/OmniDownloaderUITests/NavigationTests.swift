@@ -24,10 +24,22 @@ final class NavigationTests: XCTestCase {
         return navTab(app, id: id, title: title)
     }
 
+    @MainActor private func acceptAgreementIfPresent(_ app: XCUIApplication) {
+        let checkbox = app.buttons["同意用户协议与免责声明"]
+        if checkbox.waitForExistence(timeout: 4) {
+            checkbox.tap()
+            let startBtn = app.buttons["开始使用"]
+            if startBtn.waitForExistence(timeout: 2) {
+                startBtn.tap()
+            }
+        }
+    }
+
     @MainActor func testDarkLandscapeLayout() {
         let app = XCUIApplication()
         app.launchArguments = ["-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN", "-omni.language", "zh-CN", "-com.omni.downloader.appearance", "dark"]
         app.launch()
+        acceptAgreementIfPresent(app)
         let urlInput = app.descendants(matching: .any)["omni.video.url"].firstMatch
         XCTAssertTrue(urlInput.waitForExistence(timeout: 15))
         XCUIDevice.shared.orientation = .landscapeRight
@@ -52,6 +64,7 @@ final class NavigationTests: XCTestCase {
         let app = XCUIApplication()
         app.launchArguments = ["-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN", "-omni.language", "zh-CN"]
         app.launch()
+        acceptAgreementIfPresent(app)
         let field = app.descendants(matching: .any)["omni.video.url"].firstMatch
         XCTAssertTrue(field.waitForExistence(timeout: 15))
         let analyze = app.buttons["omni.action.analyze"]

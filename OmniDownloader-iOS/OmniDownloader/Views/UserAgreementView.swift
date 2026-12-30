@@ -100,10 +100,12 @@ struct UserAgreementView: View {
                 } label: {
                     Text("开始使用")
                         .font(.subheadline.weight(.semibold))
+                        .foregroundColor(agreed ? OmniPalette.onPrimary : OmniPalette.onSurface.opacity(0.4))
                         .padding(.horizontal, 18)
                         .padding(.vertical, 8)
+                        .background(agreed ? OmniPalette.primary : OmniPalette.surfaceVariant, in: Capsule())
                 }
-                .buttonStyle(.borderedProminent)
+                .buttonStyle(.plain)
                 .disabled(!agreed)
 
                 Button {
