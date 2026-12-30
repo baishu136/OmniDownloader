@@ -367,11 +367,7 @@ struct PluginsSettingsView: View {
                 }
                 .navigationTitle(OmniLocalization.fmt("测试 · %s", plugin.manifest.name, language: language))
                 .navigationBarTitleDisplayMode(.inline)
-                .toolbar {
-                    ToolbarItem(placement: .cancellationAction) {
-                        Button(L("关闭")) { testingPlugin = nil }
-                    }
-                }
+                .navigationBarItems(leading: Button(L("关闭")) { testingPlugin = nil })
             }
         }
         .sheet(isPresented: $showDiagnostics) {
@@ -379,12 +375,12 @@ struct PluginsSettingsView: View {
                 List {
                     if let d = diagnostics {
                         Section(header: Text(L("扩展运行时快照（按需刷新）"))) {
-                            LabeledContent(L("核心版本"), value: d.hostCoreVersion)
-                            LabeledContent(L("已安装扩展"), value: "\(d.totalPlugins)")
-                            LabeledContent(L("已启用 / 已封禁"), value: "\(d.enabledPlugins) / \(d.blockedPlugins)")
-                            LabeledContent(L("运行中快照锁定"), value: "\(d.pinnedSnapshotCount)")
-                            LabeledContent(L("启动恢复事务数"), value: "\(d.recoveredOnBootCount)")
-                            LabeledContent(L("可回滚扩展"), value: d.rollbackCapableIds.isEmpty ? L("无") : d.rollbackCapableIds.joined(separator: ", "))
+                            HStack { Text(L("核心版本")); Spacer(); Text(d.hostCoreVersion).foregroundColor(.secondary) }
+                            HStack { Text(L("已安装扩展")); Spacer(); Text("\(d.totalPlugins)").foregroundColor(.secondary) }
+                            HStack { Text(L("已启用 / 已封禁")); Spacer(); Text("\(d.enabledPlugins) / \(d.blockedPlugins)").foregroundColor(.secondary) }
+                            HStack { Text(L("运行中快照锁定")); Spacer(); Text("\(d.pinnedSnapshotCount)").foregroundColor(.secondary) }
+                            HStack { Text(L("启动恢复事务数")); Spacer(); Text("\(d.recoveredOnBootCount)").foregroundColor(.secondary) }
+                            HStack { Text(L("可回滚扩展")); Spacer(); Text(d.rollbackCapableIds.isEmpty ? L("无") : d.rollbackCapableIds.joined(separator: ", ")).foregroundColor(.secondary) }
                         }
                     }
                     Section {
@@ -395,11 +391,7 @@ struct PluginsSettingsView: View {
                 }
                 .navigationTitle(L("扩展运行诊断"))
                 .navigationBarTitleDisplayMode(.inline)
-                .toolbar {
-                    ToolbarItem(placement: .cancellationAction) {
-                        Button(L("关闭")) { showDiagnostics = false }
-                    }
-                }
+                .navigationBarItems(leading: Button(L("关闭")) { showDiagnostics = false })
             }
         }
     }
