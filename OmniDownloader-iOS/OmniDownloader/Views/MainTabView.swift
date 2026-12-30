@@ -175,7 +175,7 @@ private struct FloatingLiquidTabBar: View {
             }
             .foregroundColor(isSelected ? OmniPalette.onPrimary : OmniPalette.secondary)
             .padding(.horizontal, 14)
-            .frame(minWidth: 84, height: 44)
+            .frame(minWidth: 84, minHeight: 44, maxHeight: 44)
             .background(tabSelectionBackground(isSelected: isSelected))
             .contentShape(Capsule())
         }
