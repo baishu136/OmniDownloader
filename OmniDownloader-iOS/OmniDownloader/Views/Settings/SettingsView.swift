@@ -109,21 +109,19 @@ struct SettingsView: View {
 
                     // 2. 网络与解析引擎
                     settingsGroup(title: L("网络与解析引擎")) {
-                        HStack(spacing: 12) {
-                            rowIcon("network")
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(L("HTTP / SOCKS 代理"))
-                                    .font(.subheadline.weight(.medium))
-                                    .foregroundColor(OmniPalette.onSurface)
-                                if !settings.savedProxyAddress.isEmpty {
+                        if !settings.savedProxyAddress.isEmpty {
+                            HStack(spacing: 12) {
+                                rowIcon("network")
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(L("HTTP / SOCKS 代理"))
+                                        .font(.subheadline.weight(.medium))
+                                        .foregroundColor(OmniPalette.onSurface)
                                     Text(settings.savedProxyAddress)
                                         .font(.caption2.monospaced())
                                         .foregroundColor(OmniPalette.secondary)
                                         .lineLimit(1)
                                 }
-                            }
-                            Spacer()
-                            if !settings.savedProxyAddress.isEmpty {
+                                Spacer()
                                 Toggle("", isOn: Binding(
                                     get: { settings.isProxyEnabled },
                                     set: { enabled in
@@ -134,17 +132,17 @@ struct SettingsView: View {
                                 .labelsHidden()
                                 .tint(OmniPalette.primary)
                             }
-                        }
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 10)
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 10)
 
-                        hairlineDivider
+                            hairlineDivider
+                        }
 
                         NavigationLink {
                             ProxySettingsView()
                         } label: {
                             navRowContent(
-                                icon: "slider.horizontal.2.rectangle.and.arrow.triangle.2.circlepath",
+                                icon: "network",
                                 title: L("网络代理"),
                                 trailing: settings.isProxyEnabled ? L("已开启") : L("直连")
                             )

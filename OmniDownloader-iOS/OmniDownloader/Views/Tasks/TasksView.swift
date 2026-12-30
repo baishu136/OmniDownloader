@@ -187,30 +187,29 @@ struct TasksView: View {
                                             filter = item
                                         }
                                     } label: {
-                                        ZStack {
+                                        HStack(spacing: 4) {
+                                            Text(L(item.titleKey))
+                                                .font(.caption.weight(isSelected ? .semibold : .medium))
+                                            if count > 0 {
+                                                Text("\(count)")
+                                                    .font(.caption2.monospacedDigit().weight(.semibold))
+                                                    .opacity(isSelected ? 0.85 : 0.72)
+                                                    .omniNumericTransition()
+                                            }
+                                        }
+                                        .foregroundColor(isSelected ? OmniPalette.onPrimary : OmniPalette.secondary)
+                                        .padding(.horizontal, 12)
+                                        .frame(height: 30)
+                                        .background {
                                             if isSelected {
                                                 Capsule()
                                                     .fill(OmniPalette.primary)
                                                     .matchedGeometryEffect(id: "omni.tasks.filter.pill", in: filterNamespace)
+                                            } else {
+                                                Capsule()
+                                                    .fill(OmniPalette.surface)
                                             }
-                                            HStack(spacing: 4) {
-                                                Text(L(item.titleKey))
-                                                    .font(.caption.weight(isSelected ? .semibold : .medium))
-                                                if count > 0 {
-                                                    Text("\(count)")
-                                                        .font(.caption2.monospacedDigit().weight(.semibold))
-                                                        .opacity(isSelected ? 0.85 : 0.72)
-                                                        .omniNumericTransition()
-                                                }
-                                            }
-                                            .foregroundColor(isSelected ? OmniPalette.onPrimary : OmniPalette.secondary)
-                                            .padding(.horizontal, 11)
-                                            .frame(minHeight: 30)
                                         }
-                                        .background(
-                                            isSelected ? Color.clear : OmniPalette.surface,
-                                            in: Capsule()
-                                        )
                                         .overlay(
                                             Capsule().stroke(isSelected ? Color.clear : OmniPalette.hairline, lineWidth: max(0.5, OmniRadius.hairline))
                                         )
@@ -218,7 +217,9 @@ struct TasksView: View {
                                     .buttonStyle(OmniFluidPressStyle())
                                 }
                             }
+                            .padding(.vertical, 1)
                         }
+                        .frame(height: 34)
 
                         if completedRecordCount > 0 && !isSelecting {
                             Button {
@@ -232,7 +233,7 @@ struct TasksView: View {
                                     .font(.caption.weight(.medium))
                                     .foregroundColor(OmniPalette.secondary)
                                     .padding(.horizontal, 10)
-                                    .frame(minHeight: 30)
+                                    .frame(height: 30)
                                     .background(OmniPalette.surface, in: Capsule())
                                     .overlay(Capsule().stroke(OmniPalette.hairline, lineWidth: max(0.5, OmniRadius.hairline)))
                             }
@@ -240,6 +241,7 @@ struct TasksView: View {
                             .transition(.opacity)
                         }
                     }
+                    .fixedSize(horizontal: false, vertical: true)
                     .padding(.horizontal, 16)
                     .omniResponsiveWidth(720)
 
