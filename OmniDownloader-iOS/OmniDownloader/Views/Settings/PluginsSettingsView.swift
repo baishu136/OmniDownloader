@@ -289,46 +289,42 @@ struct PluginsSettingsView: View {
                             .foregroundColor(.red)
                             .frame(maxWidth: .infinity, alignment: .leading)
                     }
+                    if let specId = editingSpecId {
+                        Button(L("恢复默认规范"), role: .destructive) {
+                            core.specs.resetOverride(specId)
+                            editorText = core.specs.getSpecText(specId)
+                            refreshMeta()
+                        }
+                        .font(.footnote.weight(.medium))
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    }
                 }
                 .padding()
                 .navigationTitle(editorTitle)
                 .navigationBarTitleDisplayMode(.inline)
-                .toolbar {
-                    ToolbarItem(placement: .cancellationAction) {
-                        Button(L("关闭")) { showEditor = false }
-                    }
-                    ToolbarItem(placement: .primaryAction) {
-                        Button(L("校验并保存")) {
-                            do {
-                                if let specId = editingSpecId {
-                                    try core.specs.saveOverride(specId, jsonText: editorText)
-                                    toast = L("规范校验通过并已热生效")
-                                } else if editorIsImport {
-                                    let saved = try store.importPlugin(editorText)
-                                    toast = L(saved.manifest.enabled
-                                        ? "插件已导入并热生效"
-                                        : "代码插件已安全导入（默认禁用，请审核后手动开启）")
-                                } else {
-                                    try store.upsertPlugin(editorText)
-                                    toast = L("校验通过并已热生效")
-                                }
-                                refreshMeta()
-                                showEditor = false
-                            } catch {
-                                editorError = error.localizedDescription
+                .navigationBarItems(
+                    leading: Button(L("关闭")) { showEditor = false },
+                    trailing: Button(L("校验并保存")) {
+                        do {
+                            if let specId = editingSpecId {
+                                try core.specs.saveOverride(specId, jsonText: editorText)
+                                toast = L("规范校验通过并已热生效")
+                            } else if editorIsImport {
+                                let saved = try store.importPlugin(editorText)
+                                toast = L(saved.manifest.enabled
+                                    ? "插件已导入并热生效"
+                                    : "代码插件已安全导入（默认禁用，请审核后手动开启）")
+                            } else {
+                                try store.upsertPlugin(editorText)
+                                toast = L("校验通过并已热生效")
                             }
+                            refreshMeta()
+                            showEditor = false
+                        } catch {
+                            editorError = error.localizedDescription
                         }
                     }
-                    ToolbarItem(placement: .bottomBar) {
-                        if let specId = editingSpecId {
-                            Button(L("恢复默认规范"), role: .destructive) {
-                                core.specs.resetOverride(specId)
-                                editorText = core.specs.getSpecText(specId)
-                                refreshMeta()
-                            }
-                        }
-                    }
-                }
+                )
             }
         }
         .sheet(item: $testingPlugin) { plugin in

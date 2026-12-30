@@ -602,16 +602,17 @@ struct HomeView: View {
         guard pb.changeCount != lastCheckedPasteboardChange else { return }
         lastCheckedPasteboardChange = pb.changeCount
         guard pb.hasURLs || pb.hasStrings else { return }
-        Task {
-            guard let patterns = try? await UIPasteboard.general.detectPatterns(for: [.probableWebURL]),
-                  patterns.contains(.probableWebURL),
-                  let text = UIPasteboard.general.string else { return }
-            let links = BatchInput.links(text)
-            guard let first = links.first, NativeMediaParser.safeURL(first) else { return }
-            let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-            if input.trimmingCharacters(in: .whitespacesAndNewlines) != trimmed {
-                withAnimation(OmniMotion.resolve(OmniMotion.largeTransition, reduceMotion: reduceMotion)) {
-                    clipboardCandidate = links.count > 1 ? trimmed : first
+        pb.detectPatterns(for: [.probableWebURL]) { result in
+            guard case .success(let patterns) = result, patterns.contains(.probableWebURL) else { return }
+            Task { @MainActor in
+                guard let text = UIPasteboard.general.string else { return }
+                let links = BatchInput.links(text)
+                guard let first = links.first, NativeMediaParser.safeURL(first) else { return }
+                let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+                if input.trimmingCharacters(in: .whitespacesAndNewlines) != trimmed {
+                    withAnimation(OmniMotion.resolve(OmniMotion.largeTransition, reduceMotion: reduceMotion)) {
+                        clipboardCandidate = links.count > 1 ? trimmed : first
+                    }
                 }
             }
         }
