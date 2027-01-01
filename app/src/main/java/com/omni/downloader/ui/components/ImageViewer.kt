@@ -1,5 +1,6 @@
 package com.omni.downloader.ui.components
 
+import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -32,6 +33,8 @@ import com.omni.downloader.ui.design.OmniModalContent
 import com.omni.downloader.ui.design.OmniMotion
 import com.omni.downloader.ui.design.OmniOverlaySystemBars
 import com.omni.downloader.ui.design.rememberOmniModalState
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalFoundationApi::class)
@@ -115,7 +118,7 @@ fun ImageViewer(
                     }
                     if (visible && page < count) {
                         val image = if (decodeReady) model(page) else null
-                        key(image) { ImagePage(page, image) }
+                        key(image) { ImagePage(page, image, modalState.reducedMotion) }
                     } else {
                         Spacer(Modifier.fillMaxSize())
                     }
@@ -135,14 +138,29 @@ fun ImageViewer(
     }
 }
 
-@OptIn(ExperimentalFoundationApi::class)
-@Composable
-private fun ImagePage(index: Int, image: Any?) {
-    var scale by remember { mutableFloatStateOf(1f) }
-    var offset by remember { mutableStateOf(Offset.Zero) }
-    var viewport by remember { mutableStateOf(IntSize.Zero) }
-    var aspect by remember { mutableFloatStateOf(0f) }
-    fun bounded(value: Offset): Offset {
+internal class ImageZoomState {
+    var scale by mutableFloatStateOf(1f)
+        private set
+    var offset by mutableStateOf(Offset.Zero)
+        private set
+    private var viewport = IntSize.Zero
+    private var aspect = 0f
+    private var animation: Job? = null
+    private var zoomingIn = false
+    val canPan: Boolean get() = scale > 1f || (animation?.isActive == true && zoomingIn)
+
+    fun resize(size: IntSize) {
+        if (size != viewport) animation?.cancel()
+        viewport = size
+        offset = bounded(offset)
+    }
+
+    fun setAspect(ratio: Float) {
+        aspect = ratio
+        offset = bounded(offset)
+    }
+
+    private fun bounded(value: Offset): Offset {
         // Fit 留下的黑边不能计入可平移区域。
         val width = viewport.width.toFloat()
         val height = viewport.height.toFloat()
@@ -152,35 +170,59 @@ private fun ImagePage(index: Int, image: Any?) {
         val dy = (fittedHeight * scale - height).coerceAtLeast(0f) / 2f
         return Offset(value.x.coerceIn(-dx, dx), value.y.coerceIn(-dy, dy))
     }
-    val transform = rememberTransformableState { zoom, pan, _ ->
+    fun transform(zoom: Float, pan: Offset) {
+        animation?.cancel()
         val previous = scale
         scale = (previous * zoom).coerceIn(1f, 8f)
         offset = bounded(offset * (scale / previous) + pan)
     }
+
+    fun doubleTap(scope: CoroutineScope, point: Offset, reducedMotion: Boolean) {
+        zoomingIn = if (animation?.isActive == true) !zoomingIn else scale <= 1f
+        animation?.cancel()
+        val start = scale
+        val origin = offset
+        val target = if (zoomingIn) 2.5f else 1f
+        val center = Offset(viewport.width / 2f, viewport.height / 2f)
+        val end = (center - point) * (target - 1f)
+        if (reducedMotion) {
+            scale = target
+            offset = bounded(end)
+            return
+        }
+        animation = scope.launch {
+            animate(0f, 1f, animationSpec = tween(OmniMotion.NORMAL, easing = OmniMotion.EmphasizedDecelerate)) { p, _ ->
+                scale = start + (target - start) * p
+                offset = bounded(origin + (end - origin) * p)
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun ImagePage(index: Int, image: Any?, reducedMotion: Boolean) {
+    val zoomState = remember { ImageZoomState() }
+    val scope = rememberCoroutineScope()
+    val transform = rememberTransformableState { zoom, pan, _ -> zoomState.transform(zoom, pan) }
     Box(
         modifier = Modifier.fillMaxSize().clipToBounds()
-            .onSizeChanged { viewport = it; offset = bounded(offset) }
-            .pointerInput(Unit) {
-                detectTapGestures(onDoubleTap = { point ->
-                    scale = if (scale > 1f) 1f else 2.5f
-                    offset = bounded((Offset(size.width / 2f, size.height / 2f) - point) * (scale - 1f))
-                })
+            .onSizeChanged(zoomState::resize)
+            .pointerInput(reducedMotion) {
+                detectTapGestures(onDoubleTap = { point -> zoomState.doubleTap(scope, point, reducedMotion) })
             }
-            .transformable(state = transform, canPan = { scale > 1f }),
+            .transformable(state = transform, canPan = { zoomState.canPan }),
         contentAlignment = Alignment.Center
     ) {
         if (image == null) {
             CircularProgressIndicator()
         } else {
             PageImage(index, image, Modifier.fillMaxSize().graphicsLayer {
-                scaleX = scale
-                scaleY = scale
-                translationX = offset.x
-                translationY = offset.y
-            }) { ratio ->
-                aspect = ratio
-                offset = bounded(offset)
-            }
+                scaleX = zoomState.scale
+                scaleY = zoomState.scale
+                translationX = zoomState.offset.x
+                translationY = zoomState.offset.y
+            }, zoomState::setAspect)
         }
     }
 }

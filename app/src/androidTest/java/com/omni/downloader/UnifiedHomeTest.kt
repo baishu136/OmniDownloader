@@ -72,7 +72,11 @@ class UnifiedHomeTest {
         field.assertIsNotFocused()
         assertKeyboardHidden()
         assertFalse(model.isAnalyzing.value)
-        field.performClick().performTextReplacement("home draft")
+        field.performClick()
+        compose.waitUntil(5_000) {
+            compose.onAllNodes(hasTestTag("home_link_input") and isFocused()).fetchSemanticsNodes().size == 1
+        }
+        field.performTextReplacement("home draft")
         field.assertIsFocused()
         compose.onNodeWithTag("nav_tab_3").performClick()
         compose.onNodeWithTag("batch_input").assertIsDisplayed()
@@ -80,6 +84,32 @@ class UnifiedHomeTest {
         compose.onNodeWithTag("nav_tab_0").performClick()
         field.assertIsDisplayed().assertTextContains("home draft").assertIsNotFocused()
         assertKeyboardHidden()
+    }
+
+    @Test fun stopCancelsAnalysisWithoutClearingDraftOrReadingClipboard() = withBlankHome { scenario, model ->
+        val url = "https://example.com/draft"
+        val worker = Job()
+        try {
+            scenario.onActivity {
+                model.updateInputUrl(url)
+                model.imageBusy.value = true
+                model.imageBrowserUrl.value = url
+                MainViewModel::class.java.getDeclaredField("analysisJob")
+                    .apply { isAccessible = true }.set(model, worker)
+            }
+            compose.onNodeWithTag("home_analyze_clipboard").assertDoesNotExist()
+            compose.onNodeWithTag("home_analyze").assertIsNotEnabled()
+            compose.onNodeWithTag("home_stop_analysis").assertIsEnabled().performClick()
+            compose.waitUntil(5_000) { worker.isCancelled && !model.imageBusy.value }
+            compose.onNodeWithTag("home_stop_analysis").assertDoesNotExist()
+            compose.onNodeWithTag("home_analyze_clipboard").assertIsEnabled()
+            compose.onNodeWithTag("home_analyze").assertIsEnabled()
+            assertEquals(url, model.inputUrl.value)
+            assertEquals("", model.imageBrowserUrl.value)
+            assertNull(model.errorDialogDetail.value)
+        } finally {
+            worker.cancel()
+        }
     }
 
     @Test fun pasteOnlyKeepsBareBilibiliIdWithoutAnalysis() = withBlankHome { scenario, model ->
@@ -95,6 +125,26 @@ class UnifiedHomeTest {
         assertFalse(model.imageBusy.value)
     }
 
+    @Test fun cancelledLongShareDoesNotReportRelayWarningForNewDraft() = withBlankHome { scenario, model ->
+        val share = "分享 ".repeat(25_000) + "https://greenvideo.cc/"
+        scenario.onActivity {
+            model.clearMessage()
+            model.startAnalyze(rawUrl = share)
+            assertTrue(model.isAnalyzing.value)
+            model.stopAnalysis()
+            model.updateInputUrl("new draft")
+        }
+        compose.waitForIdle()
+        assertFalse(model.isAnalyzing.value)
+        assertNull(model.errorDialogDetail.value)
+        assertNull(model.message.value)
+        assertEquals("new draft", model.inputUrl.value)
+
+        scenario.onActivity { model.startAnalyze(rawUrl = share) }
+        compose.waitUntil(5_000) { !model.isAnalyzing.value }
+        assertTrue(model.errorDialogDetail.value.orEmpty().contains("greenvideo.cc"))
+    }
+
     @Test fun typingInSameEventCancelsClipboardAnalysis() = withBlankHome { scenario, model ->
         lateinit var request: Job
         scenario.onActivity { activity ->
@@ -102,9 +152,12 @@ class UnifiedHomeTest {
             // 即使发生回归，中转站主页也会在本地校验阶段被拦截。
             clipboard.setPrimaryClip(ClipData.newPlainText("input", "https://greenvideo.cc/"))
             model.clearMessage()
-            request = model.checkClipboardAndPaste(activity, autoDownload = true)
-            model.updateInputUrl("new input")
-            assertNull(model.message.value)
+            repeat(20) {
+                request = model.checkClipboardAndPaste(activity, autoDownload = true)
+                model.updateInputUrl("new input")
+                assertTrue(request.isCancelled)
+                assertNull(model.message.value)
+            }
         }
         runBlocking { withTimeout(5_000) { request.join() } }
         compose.onNodeWithTag("home_link_input").assertTextContains("new input")

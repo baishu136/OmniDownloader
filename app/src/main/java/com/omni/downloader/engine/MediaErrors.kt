@@ -96,7 +96,23 @@ object MediaErrors {
         if (text.containsAny("invalid netscape format", "does not look like a netscape", "failed to load cookies", "cookieloaderror", "http.cookiejar.loaderror")) return MediaErrorCode.COOKIE_INVALID
         if (text.containsAny("tunnel connection failed", "unable to connect to proxy", "proxyerror", "https proxy", "socks proxy", "socks5", "proxy authentication")) return MediaErrorCode.PROXY_ERROR
         if (text.contains("no video could be found")) return MediaErrorCode.MEDIA_UNCONFIRMED
-        if (text.containsAny("isn't available to everyone", "can't be seen by certain audiences", "not available to everyone")) return MediaErrorCode.ACCESS_DENIED
+        if (text.containsAny(
+                "isn't available to everyone",
+                "can't be seen by certain audiences",
+                "not available to everyone",
+                "unable to access the reddit api",
+                "your ip address is unable to access",
+                "blocked by network security",
+                "your account does not have access",
+                "does not have access to this",
+                "vod_manifest_restricted",
+                "unauthorized_entitlements",
+                "this video is available to this channel's members",
+                "-6004",
+                "可疑违规",
+                "已限制播放"
+            )
+        ) return MediaErrorCode.ACCESS_DENIED
         if (httpStatus != null) {
             when (httpStatus) {
                 401, 407 -> return MediaErrorCode.AUTH_REQUIRED
@@ -112,7 +128,7 @@ object MediaErrors {
             ) -> MediaErrorCode.CHALLENGE_REQUIRED
 
             text.containsAny(
-                "sign in to confirm", "sign in", "log in", "login required",
+                "sign in to confirm", "sign in", "log in", "logged into", "login required",
                 "cookies are needed", "authentication", "account credentials",
                 "请登录", "需要登录", "登录后"
             ) -> MediaErrorCode.AUTH_REQUIRED

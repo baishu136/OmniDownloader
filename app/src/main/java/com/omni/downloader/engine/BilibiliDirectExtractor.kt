@@ -233,6 +233,252 @@ object BilibiliDirectExtractor {
      */
     fun extractBvid(url: String): String? = LinkNormalizer.biliArchiveId(url)
 
+    fun extractAuid(url: String): String? = LinkNormalizer.biliAudioId(url)
+
+    private fun parseAudioBpsKbps(rawBps: String, qtype: Int): Double {
+        val m = Regex("""([0-9]+(?:\.[0-9]+)?)\s*([kKmM])?""").find(rawBps.trim())
+        if (m != null) {
+            val value = m.groupValues[1].toDoubleOrNull() ?: 0.0
+            val unit = m.groupValues[2].lowercase(Locale.ROOT)
+            if (value > 0.0) return if (unit == "m") value * 1000.0 else value
+        }
+        return when (qtype) {
+            3 -> 900.0
+            2 -> 320.0
+            1 -> 192.0
+            else -> 128.0
+        }
+    }
+
+    private fun inferAudioExtAndCodec(cdnUrl: String, qtype: Int): Pair<String, String> {
+        val path = runCatching { java.net.URI(cdnUrl).path.lowercase(Locale.ROOT) }.getOrDefault("")
+        return when {
+            path.endsWith(".flac") || qtype == 3 -> "flac" to "flac"
+            path.endsWith(".mp3") -> "mp3" to "mp3"
+            else -> "m4a" to "mp4a.40.2"
+        }
+    }
+
+    private suspend fun fetchAudioJson(url: String, auid: String, cookieHeader: String): JSONObject {
+        val req = Request.Builder()
+            .url(url)
+            .header("User-Agent", PC_USER_AGENT)
+            .header("Referer", "https://www.bilibili.com/audio/au$auid")
+            .header("Origin", "https://www.bilibili.com")
+            .apply { if (cookieHeader.isNotBlank()) header("Cookie", cookieHeader) }
+            .build()
+        return BiliHttp.read(httpClient, req) { response ->
+            val raw = response.body?.string().orEmpty()
+            JSONObject(raw.ifBlank { "{}" })
+        }
+    }
+
+    private suspend fun fetchAudioPlay(auid: String, quality: Int, mid: String, cookieHeader: String): JSONObject {
+        val primary = fetchAudioJson(
+            "https://api.bilibili.com/audio/music-service-c/url?songid=$auid&quality=$quality&privilege=2&mid=${mid.ifBlank { "0" }}&platform=web",
+            auid, cookieHeader
+        )
+        if (primary.optInt("code", -1) == 0 && (primary.optJSONObject("data")?.optJSONArray("cdns")?.length() ?: 0) > 0) {
+            return primary
+        }
+        val fallback = fetchAudioJson(
+            "https://www.bilibili.com/audio/music-service-c/web/url?sid=$auid&privilege=2&quality=$quality",
+            auid, cookieHeader
+        )
+        return if (fallback.optInt("code", -1) == 0 && (fallback.optJSONObject("data")?.optJSONArray("cdns")?.length() ?: 0) > 0) {
+            fallback
+        } else primary
+    }
+
+    private fun extractCdnList(playData: JSONObject?): List<String> {
+        val arr = playData?.optJSONArray("cdns") ?: return emptyList()
+        return (0 until arr.length()).mapNotNull { arr.optString(it).takeIf { u -> u.startsWith("http") } }
+    }
+
+    private suspend fun extractAudio(context: Context, auid: String): Result<VideoMetadata> {
+        ensureCookies()
+        val cookieHeader = getCookieHeader()
+        val infoJson = fetchAudioJson(
+            "https://www.bilibili.com/audio/music-service-c/web/song/info?sid=$auid",
+            auid, cookieHeader
+        )
+        if (infoJson.optInt("code", -1) != 0) {
+            val code = infoJson.optInt("code", -1)
+            val tag = when (code) {
+                -101 -> "AUTH_REQUIRED"
+                -352, -412 -> "CHALLENGE_REQUIRED"
+                -403 -> "ACCESS_DENIED"
+                -404 -> "CONTENT_UNAVAILABLE"
+                else -> "EXTRACTOR_CHANGED"
+            }
+            return Result.failure(Exception("[$tag] B站音频信息接口反馈: ${infoJson.optString("message", "解析失败")}"))
+        }
+        val data = infoJson.optJSONObject("data")
+            ?: return Result.failure(Exception("[MEDIA_UNCONFIRMED] 未取得 B站音频元数据"))
+        val returnedId = data.optString("id")
+        if (returnedId.isNotBlank() && returnedId != auid) {
+            return Result.failure(Exception("[MEDIA_ID_MISMATCH] 平台未返回目标音频作品"))
+        }
+        val account = verifyAccount(context)
+        val playJson = fetchAudioPlay(auid, 3, account.id, cookieHeader)
+        if (playJson.optInt("code", -1) != 0) {
+            val code = playJson.optInt("code", -1)
+            val tag = when (code) {
+                -101 -> "AUTH_REQUIRED"
+                -403 -> "ACCESS_DENIED"
+                -404 -> "CONTENT_UNAVAILABLE"
+                else -> "EXTRACTOR_CHANGED"
+            }
+            return Result.failure(Exception("[$tag] B站音频播放接口反馈: ${playJson.optString("message", "获取失败")}"))
+        }
+        val playData = playJson.optJSONObject("data")
+        val cdns = extractCdnList(playData)
+        if (cdns.isEmpty()) {
+            return Result.failure(Exception("[ACCESS_DENIED] 当前账号未获取到该音频的播放地址，可能需要大会员或付费权益"))
+        }
+        val durationSec = data.optInt("duration", 0).coerceAtLeast(0)
+        val returnedType = playData?.optInt("type", 2) ?: 2
+        val (actualExt, actualCodec) = inferAudioExtAndCodec(cdns.first(), returnedType)
+        val qualitiesArr = playData?.optJSONArray("qualities")
+        val audioFormats = mutableListOf<FormatOption>()
+        if (qualitiesArr != null && qualitiesArr.length() > 0) {
+            val rows = (0 until qualitiesArr.length()).mapNotNull { qualitiesArr.optJSONObject(it) }
+                .sortedByDescending { it.optInt("type", 0) }
+            for (q in rows) {
+                val qtype = q.optInt("type", 0)
+                if (qtype > returnedType && !account.verified) continue
+                val kbps = parseAudioBpsKbps(q.optString("bps"), qtype)
+                val ext = if (qtype == 3) "flac" else actualExt
+                val codec = if (qtype == 3) "flac" else actualCodec
+                val estBytes = if (durationSec > 0 && kbps > 0) (kbps * 1000.0 / 8.0 * durationSec).toLong() else null
+                val desc = q.optString("desc").ifBlank { "音质 $qtype" }
+                audioFormats.add(
+                    FormatOption(
+                        formatId = "au-q$qtype",
+                        resolutionLabel = if (kbps > 0) "$desc (${kbps.toInt()}kbps)" else desc,
+                        ext = ext,
+                        isAudioOnly = true,
+                        acodec = codec,
+                        videoBitrateKbps = kbps,
+                        sizeBytes = estBytes,
+                        approximateSize = estBytes?.let { "约 ${formatBytes(it)}" } ?: "",
+                        note = q.optString("tag").ifBlank { "B站音乐" }
+                    )
+                )
+            }
+        }
+        if (audioFormats.isEmpty()) {
+            val kbps = parseAudioBpsKbps("", returnedType)
+            val estBytes = if (durationSec > 0 && kbps > 0) (kbps * 1000.0 / 8.0 * durationSec).toLong() else null
+            audioFormats.add(
+                FormatOption(
+                    formatId = "au-q$returnedType",
+                    resolutionLabel = "B站音频 (${kbps.toInt()}kbps)",
+                    ext = actualExt,
+                    isAudioOnly = true,
+                    acodec = actualCodec,
+                    videoBitrateKbps = kbps,
+                    sizeBytes = estBytes,
+                    approximateSize = estBytes?.let { "约 ${formatBytes(it)}" } ?: "",
+                    note = "B站音乐"
+                )
+            )
+        }
+        val title = data.optString("title").ifBlank { playData?.optString("title").orEmpty() }.ifBlank { "au$auid" }
+        val author = data.optString("author").ifBlank { data.optString("uname") }.ifBlank { "B站音乐人" }
+        val rawCover = data.optString("cover").ifBlank { playData?.optString("cover").orEmpty() }
+        val cover = when {
+            rawCover.startsWith("//") -> "https:$rawCover"
+            rawCover.startsWith("http://") -> "https://${rawCover.removePrefix("http://")}"
+            else -> rawCover
+        }
+        return Result.success(
+            VideoMetadata(
+                url = "https://www.bilibili.com/audio/au$auid",
+                mediaId = "au$auid",
+                expectedDurationMs = durationSec * 1000L,
+                accessState = "FULL",
+                accountId = account.id,
+                accountName = account.name,
+                accountVerifiedAt = account.checkedAt,
+                exclusiveType = "REGULAR",
+                accessEvidence = listOf("accountVerified=${account.verified}", "audioApi=music-service-c", "returnedType=$returnedType"),
+                title = title,
+                author = author,
+                durationText = formatDuration(durationSec),
+                thumbnailUrl = cover,
+                siteName = "哔哩哔哩",
+                availableVideoFormats = emptyList(),
+                availableAudioFormats = audioFormats,
+                multiMediaList = emptyList()
+            )
+        )
+    }
+
+    private suspend fun downloadAudio(
+        context: Context,
+        auid: String,
+        task: DownloadTask,
+        stagingDir: File,
+        publicDir: File,
+        onProgressUpdate: (progress: Float, speed: String, eta: String, status: TaskStatus) -> Unit
+    ): Result<String> {
+        ensureCookies()
+        val cookieHeader = getCookieHeader()
+        val account = verifyAccount(context)
+        val fid = task.selectedVideoFormatId.ifBlank { task.selectedResolution }.trim()
+        val wantQ = Regex("""au-q([0-3])""").matchEntire(fid)?.groupValues?.get(1)?.toIntOrNull() ?: 3
+        if (task.mediaId.isNotBlank() && task.mediaId != "au$auid") {
+            return Result.failure(Exception("[MEDIA_ID_MISMATCH] 音频作品身份已改变"))
+        }
+        onProgressUpdate(0f, "", "正在获取 B站音频直链...", TaskStatus.DOWNLOADING)
+        val playJson = fetchAudioPlay(auid, wantQ, account.id, cookieHeader)
+        if (playJson.optInt("code", -1) != 0) {
+            return Result.failure(Exception("[ACCESS_DENIED] B站音频播放接口反馈: ${playJson.optString("message", "获取失败")}"))
+        }
+        val playData = playJson.optJSONObject("data")
+        val cdns = extractCdnList(playData)
+        if (cdns.isEmpty()) {
+            return Result.failure(Exception("[ACCESS_DENIED] 当前账号未获取到该音频的播放地址，可能需要大会员或付费权益"))
+        }
+        val returnedType = playData?.optInt("type", wantQ) ?: wantQ
+        val (srcExt, _) = inferAudioExtAndCodec(cdns.first(), returnedType)
+        val targetExt = if (task.downloadType == DownloadType.AUDIO_ONLY) task.audioFormat.ext else srcExt
+        val cleanTitle = sanitizeFileName(task.title.ifBlank { "au$auid" })
+        val tempAudio = File(stagingDir, "bili_au_${task.id}_raw.$srcExt")
+        downloadStreamToFile(
+            url = cdns.first(),
+            backups = cdns.drop(1),
+            bvid = "au$auid",
+            dest = tempAudio,
+            startProgress = 0f,
+            progressWeight = 90f,
+            stepTitle = "下载音频数据",
+            onProgressUpdate = onProgressUpdate,
+            referer = "https://www.bilibili.com/audio/au$auid"
+        )
+        val actualStaging = if (srcExt.equals(targetExt, ignoreCase = true)) {
+            tempAudio
+        } else {
+            val converted = File(stagingDir, "bili_au_${task.id}_final.$targetExt")
+            onProgressUpdate(92f, "", "正在导出 ${targetExt.uppercase(Locale.ROOT)}...", TaskStatus.PROCESSING)
+            FFmpegExecutor.extractAudio(context, tempAudio, converted, targetExt).getOrThrow()
+            tempAudio.delete()
+            converted
+        }
+        val finalPublicFile = publishToPublicDir(
+            context = context,
+            source = actualStaging,
+            publicDir = publicDir,
+            primaryName = "$cleanTitle.$targetExt",
+            fallbackName = "bili_au_${auid}_${System.currentTimeMillis()}.$targetExt",
+            subdir = task.outputSubdir
+        )
+        actualStaging.delete()
+        onProgressUpdate(100f, "", "", TaskStatus.COMPLETED)
+        return Result.success(finalPublicFile.absolutePath)
+    }
+
     private fun requestedPage(url: String, count: Int): Int =
         LinkNormalizer.biliPage(url)?.takeIf { it <= count.coerceAtLeast(1) }
             ?: error("[CONTENT_UNAVAILABLE] 指定的分P不存在")
@@ -244,18 +490,20 @@ object BilibiliDirectExtractor {
         try {
             syncSession(context)
             var resolvedUrl = UrlSniffer.sanitizeAndResolveUrl(rawUrl)
-            var inputBvid = extractBvid(resolvedUrl)
+            var inputAuid = extractAuid(resolvedUrl)
+            var inputBvid = if (inputAuid == null) extractBvid(resolvedUrl) else null
 
-            // 若仍包含 b23.tv 且未提取出 inputBvid，进行直连页面重定向探测
-            if (inputBvid == null && resolvedUrl.contains("b23.tv")) {
+            // 若仍包含 b23.tv 且未提取出目标 ID，进行直连页面重定向探测
+            if (inputAuid == null && inputBvid == null && resolvedUrl.contains("b23.tv")) {
                 try {
                     val req = Request.Builder()
                         .url(resolvedUrl)
                         .header("User-Agent", PC_USER_AGENT)
                         .build()
                     val finalUrl = BiliHttp.read(httpClient, req) { it.request.url.toString() }
-                    inputBvid = extractBvid(finalUrl)
-                    if (inputBvid != null) {
+                    inputAuid = extractAuid(finalUrl)
+                    inputBvid = if (inputAuid == null) extractBvid(finalUrl) else null
+                    if (inputAuid != null || inputBvid != null) {
                         resolvedUrl = finalUrl
                     }
                 } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
@@ -263,8 +511,12 @@ object BilibiliDirectExtractor {
                 }
             }
 
+            if (inputAuid != null) {
+                return@withContext extractAudio(context, inputAuid)
+            }
+
             if (inputBvid == null) {
-                return@withContext Result.failure(IllegalArgumentException("未能识别到 B 站视频 ID (BV/av)，请确认链接是否有效"))
+                return@withContext Result.failure(IllegalArgumentException("未能识别到 B 站视频或音频 ID (BV/av/au)，请确认链接是否有效"))
             }
 
             ensureCookies()
@@ -522,8 +774,12 @@ object BilibiliDirectExtractor {
         onProgressUpdate: (progress: Float, speed: String, eta: String, status: TaskStatus) -> Unit
     ): Result<String> = withContext(Dispatchers.IO) {
         try {
+            val auid = extractAuid(task.url)
+            if (auid != null) {
+                return@withContext downloadAudio(context, auid, task, stagingDir, publicDir, onProgressUpdate)
+            }
             var bvid = extractBvid(task.url)
-                ?: return@withContext Result.failure(Exception("无法解析 B 站视频 ID"))
+                ?: return@withContext Result.failure(Exception("无法解析 B 站视频或音频 ID"))
 
             onProgressUpdate(0f, "", "正在获取高清直链...", TaskStatus.DOWNLOADING)
             ensureCookies()
@@ -803,10 +1059,11 @@ object BilibiliDirectExtractor {
     private suspend fun downloadStreamToFile(
         url: String, backups: List<String>, bvid: String, dest: File,
         startProgress: Float, progressWeight: Float, stepTitle: String,
-        onProgressUpdate: (Float, String, String, TaskStatus) -> Unit
+        onProgressUpdate: (Float, String, String, TaskStatus) -> Unit,
+        referer: String = "https://www.bilibili.com/video/$bvid"
     ) {
         BiliStreamDownloader(httpClient).download(url, backups, dest,
-            mapOf("User-Agent" to PC_USER_AGENT, "Referer" to "https://www.bilibili.com/video/$bvid")) { bytes, total, speed ->
+            mapOf("User-Agent" to PC_USER_AGENT, "Referer" to referer)) { bytes, total, speed ->
             val fraction = if (total > 0) bytes.toFloat() / total else 0f
             onProgressUpdate(startProgress + fraction * progressWeight,
                 if (speed > 0) formatBytes(speed) + "/s" else "",

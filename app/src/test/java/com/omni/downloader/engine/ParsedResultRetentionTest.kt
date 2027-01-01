@@ -8,8 +8,26 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import kotlinx.coroutines.runBlocking
 
 class ParsedResultRetentionTest {
+    @Test fun largeImageExpiryScanRunsOffTheCallerAndUsesEarliestDeadline() = runBlocking {
+        val caller = Thread.currentThread()
+        val link = "https://example.org/gallery"
+        val deadline = System.currentTimeMillis() / 1000L + 360L
+        val post = ImagePost("test", link, "id", "title", resources = List(2000) {
+            val expires = if (it == 1799) deadline else deadline + 60L
+            ImageResource("$it", "https://example.org/$it.jpg?expire=$expires")
+        })
+        val result = ParsedResultRetention.prepare("  $link  ", "original", post) { images, now ->
+            assertFalse(Thread.currentThread() === caller)
+            ParsedResultRetention.imageExpiresAt(images, now)
+        }
+        assertEquals(deadline * 1000L - 30_000L, result.expiresAtMs)
+        assertTrue(result.isValid(link, "original", System.currentTimeMillis()))
+        assertFalse(result.isValid(link, "changed", System.currentTimeMillis()))
+    }
+
     @Test
     fun retainsMatchingKeyWithinTtlAndRejectsChangedOrExpired() {
         val meta = VideoMetadata("https://www.bilibili.com/video/BV1test", "title")

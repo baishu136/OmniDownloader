@@ -195,12 +195,19 @@ fun FormatSelectorSheet(
         metadata
     }
     val supportsAudioExtraction = currentMedia.supportsAudioExtraction()
-    val availableModes = remember(supportsAudioExtraction) {
-        buildList {
-            add(DownloadType.VIDEO_WITH_AUDIO)
-            add(DownloadType.VIDEO_ONLY)
-            if (supportsAudioExtraction) add(DownloadType.AUDIO_ONLY)
-            add(DownloadType.GIF)
+    val isAudioOnlyMedia = !currentMedia.isGif &&
+        currentMedia.availableVideoFormats.isEmpty() &&
+        currentMedia.availableAudioFormats.isNotEmpty()
+    val availableModes = remember(supportsAudioExtraction, isAudioOnlyMedia) {
+        if (isAudioOnlyMedia) {
+            listOf(DownloadType.AUDIO_ONLY)
+        } else {
+            buildList {
+                add(DownloadType.VIDEO_WITH_AUDIO)
+                add(DownloadType.VIDEO_ONLY)
+                if (supportsAudioExtraction) add(DownloadType.AUDIO_ONLY)
+                add(DownloadType.GIF)
+            }
         }
     }
 

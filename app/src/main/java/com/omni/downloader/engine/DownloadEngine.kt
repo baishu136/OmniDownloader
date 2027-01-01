@@ -360,8 +360,47 @@ object DownloadEngine {
                 val output = YoutubeDL.getInstance().execute(request, processId).out
                 extractValidJson(output) ?: error("[MEDIA_UNCONFIRMED] 引擎没有返回媒体数据")
             } catch (first: Exception) {
-                val message = first.message.orEmpty().lowercase()
-                if (site == LinkNormalizer.PLATFORM_INSTAGRAM && MediaErrors.classify(message) == MediaErrorCode.NETWORK_ERROR) {
+                val rawFirstMsg = first.message.orEmpty()
+                val message = rawFirstMsg.lowercase()
+                if (FacebookImpersonationPolicy.isImpersonationUnavailable(rawFirstMsg) &&
+                    (requestContext.cookieFile != null || site == LinkNormalizer.PLATFORM_FACEBOOK)
+                ) {
+                    // 登录态页面触发 impersonation 强校验时，先对公开内容剥离 Cookie 以匿名模式重试一次
+                    var recovered: org.json.JSONObject? = null
+                    if (requestContext.cookieFile != null) {
+                        Log.w(TAG, "$site 登录态触发 impersonation 限制，自动切换匿名公开模式重试")
+                        val anonReq = YtDlpOptionsFactory.metadataRequest(
+                            url = cleanUrl,
+                            site = site,
+                            proxyUrl = proxyUrl,
+                            allowPlaylist = allowPlaylist,
+                            cookieFile = null
+                        )
+                        recovered = runCatching {
+                            extractValidJson(YoutubeDL.getInstance().execute(anonReq, processId).out)
+                        }.getOrNull()
+                    }
+                    if (recovered == null && site == LinkNormalizer.PLATFORM_FACEBOOK) {
+                        val pluginUrl = FacebookImpersonationPolicy.pluginVideoUrl(cleanUrl)
+                        if (pluginUrl != null) {
+                            Log.w(TAG, "Facebook 公开页重试未命中，尝试 plugins/video.php 嵌入页兜底")
+                            val pluginReq = YtDlpOptionsFactory.metadataRequest(
+                                url = pluginUrl,
+                                site = site,
+                                proxyUrl = proxyUrl,
+                                allowPlaylist = false,
+                                cookieFile = null
+                            )
+                            recovered = runCatching {
+                                extractValidJson(YoutubeDL.getInstance().execute(pluginReq, processId).out)
+                            }.getOrNull()
+                        }
+                    }
+                    recovered ?: throw first
+                } else if (site == LinkNormalizer.PLATFORM_REDDIT && RedditEmbedExtractor.shouldFallback(rawFirstMsg)) {
+                    Log.w(TAG, "Reddit API 受当前 IP 限制，自动切换官方嵌入页解析")
+                    RedditEmbedExtractor.extract(context, cleanUrl, proxyUrl)
+                } else if (site == LinkNormalizer.PLATFORM_INSTAGRAM && MediaErrors.classify(message) == MediaErrorCode.NETWORK_ERROR) {
                     kotlinx.coroutines.delay(800)
                     extractValidJson(YoutubeDL.getInstance().execute(request, processId).out) ?: error("[MEDIA_UNCONFIRMED] 重试后仍未取得目标媒体")
                 } else {
@@ -424,7 +463,9 @@ object DownloadEngine {
                 .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/136.0.0.0 Safari/537.36")
 
             // 根据目标地址配置防盗链 Referer
-            if (coverUrl.contains("bilibili.com") || coverUrl.contains("hdslb.com")) {
+            if (coverUrl.contains("pximg.net") || coverUrl.contains("pixiv.net")) {
+                requestBuilder.header("Referer", "https://www.pixiv.net/")
+            } else if (coverUrl.contains("bilibili.com") || coverUrl.contains("hdslb.com")) {
                 requestBuilder.header("Referer", "https://www.bilibili.com/")
             } else if (coverUrl.contains("douyin") || coverUrl.contains("iesdouyin")) {
                 requestBuilder.header("Referer", "https://www.douyin.com/")
@@ -843,7 +884,7 @@ object DownloadEngine {
         try {
             if(site==LinkNormalizer.PLATFORM_X) XGuardRuntime.ensureReady(context)
             if (site in setOf(LinkNormalizer.PLATFORM_X, LinkNormalizer.PLATFORM_FACEBOOK, LinkNormalizer.PLATFORM_INSTAGRAM,
-                    LinkNormalizer.PLATFORM_PINTEREST, LinkNormalizer.PLATFORM_WEIBO) ||
+                    LinkNormalizer.PLATFORM_PINTEREST, LinkNormalizer.PLATFORM_WEIBO, LinkNormalizer.PLATFORM_REDDIT) ||
                 (site == LinkNormalizer.PLATFORM_GENERIC && task.mediaId.isNotBlank())) {
                 var snapshot = MetadataSnapshots.get(context, cleanUrl, site, proxyUrl, task.mediaId)
                 if (snapshot == null) {
@@ -928,6 +969,27 @@ object DownloadEngine {
                     if (safeFile != null) {
                         // 不提前跳过后续 VIDEO_ONLY 剥音轨 / GIF 转换 / 统一导出，交回主流水线处理
                         safeFallbackFile = safeFile
+                    }
+                } else if (FacebookImpersonationPolicy.shouldRetryAnonymous(requestContext.cookieFile != null, rootMsg)) {
+                    Log.w(TAG, "$site 下载触发 impersonation 限制，自动切换匿名公开模式重试")
+                    onProgressUpdate(10f, "", "切换公开通道重试中...", TaskStatus.DOWNLOADING)
+                    val anonDownloadRequest = YtDlpOptionsFactory.downloadRequest(
+                        url = cleanUrl,
+                        site = site,
+                        proxyUrl = proxyUrl,
+                        plan = plan,
+                        outputPattern = "${stagingDir.absolutePath}/%(title).50s-%(id).30s.%(ext)s",
+                        cookieFile = null,
+                        infoFile = snapshotFile
+                    )
+                    YoutubeDL.getInstance().execute(anonDownloadRequest, task.id) { progress, etaInSeconds, line ->
+                        val etaStr = if (etaInSeconds > 0) "${etaInSeconds}秒" else ""
+                        val speed = parseSpeedFromLine(line)
+                        if (line.contains("[download] Destination:") || line.contains("[Merger] Merging formats into")) {
+                            val candidate = line.substringAfter(":").trim().trim('"', '\'')
+                            if (candidate.isNotEmpty()) lastReportedPath = candidate
+                        }
+                        onProgressUpdate(progress, speed, etaStr, if (progress >= 99.5f) TaskStatus.PROCESSING else TaskStatus.DOWNLOADING)
                     }
                 } else {
                     throw firstEx

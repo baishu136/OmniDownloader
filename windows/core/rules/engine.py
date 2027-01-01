@@ -49,9 +49,21 @@ class RuleEngine:
     @staticmethod
     def _candidate_rules(trigger: RuleTrigger, rule_id: str = "") -> List[DownloadRule]:
         rules = rule_store.list_rules()
+        if trigger == RuleTrigger.BACKGROUND:
+            configured = [r for r in rules if r.category == RuleCategory.BACKGROUND]
+            if rule_id:
+                return [r for r in configured if r.id == rule_id]
+            if configured:
+                return [r for r in configured if r.enabled]
+            # 已配置但被禁用的规则不能退回全量自动下载。
+            return [DownloadRule.model_validate({
+                "id": "builtin_background_video", "name": "后台快速下载",
+                "category": "background", "match": {"mediaTypes": ["video"]},
+                "execution": {"action": "auto_download"},
+            })]
         if rule_id:
             target = next((r for r in rules if r.id == rule_id), None)
-            return [target] if target else []
+            return [target] if target and target.category != RuleCategory.BACKGROUND else []
         target_cat = category_for_trigger(trigger)
         return [r for r in rules if r.enabled and r.category == target_cat]
 
@@ -98,6 +110,23 @@ class RuleEngine:
             }
 
         platform_hint = UrlSniffer.identify_site(extracted_url)
+        if trigger == RuleTrigger.BACKGROUND and platform_hint == "网络视频":
+            # 普通网页和本地服务地址不应因复制而发起网络请求。额外站点可由明确的域名规则指定。
+            from urllib.parse import urlsplit
+            from ipaddress import ip_address
+            parts = urlsplit(extracted_url)
+            host = (parts.hostname or "").rstrip(".").lower()
+            public = "." in host and not host.endswith((".local", ".localhost", ".internal"))
+            try:
+                public = ip_address(host).is_global
+            except ValueError:
+                pass
+            if not public:
+                candidates = []
+            elif not re.search(r"(?i)\.(mp4|mov|m4v|webm|mkv|flv|m3u8|mpd)$", parts.path):
+                candidates = [r for r in candidates if r.match.domains]
+            if not candidates:
+                return {"matched": False, "evaluations": [], "plannedTasks": []}
         evaluations: List[Dict[str, Any]] = []
         pre_passed: List[DownloadRule] = []
 
@@ -180,7 +209,9 @@ class RuleEngine:
         data = parsed.get("data")
         ctx = cls._build_context(trigger, extracted_url, kind, data, fallback_platform=platform_hint)
 
-        # === 第 3 步：解析后完整匹配 ===
+        if trigger == RuleTrigger.BACKGROUND and (kind != "video" or ctx.media_type != "video"):
+            return {"matched": False, "evaluations": evaluations, "plannedTasks": []}
+
         matched_rule: Optional[DownloadRule] = None
         post_warnings: List[str] = []
 
@@ -243,7 +274,7 @@ class RuleEngine:
         # === 第 4 & 5 步：下载计划生成 + 合集筛选 + 跨入口去重校验 ===
         quick_multi_policy = (
             settings.quick_download_multi_policy
-            if (not dry_run and trigger in (RuleTrigger.CLIPBOARD, RuleTrigger.MANUAL) and matched_rule.category == RuleCategory.QUICK_PARSE)
+            if not dry_run and matched_rule.category in (RuleCategory.QUICK_PARSE, RuleCategory.BACKGROUND)
             else "all"
         )
         plan_res = cls._build_download_plan(
@@ -359,7 +390,10 @@ class RuleEngine:
                 (kind == "images" and isinstance(data, dict) and len(data.get("resources") or []) > 1)
                 or (kind != "images" and len(getattr(data, "multi_media_list", None) or []) > 1)
             )
-            if is_multi_res:
+            if is_multi_res and rule.category == RuleCategory.BACKGROUND:
+                # 后台不抢占当前页面，沿用待确认队列。
+                action = RuleExecutionAction.CONFIRM
+            elif is_multi_res:
                 return {
                     "matched": True,
                     "action": "parse_only",

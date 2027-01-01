@@ -960,7 +960,11 @@ async def analyze_media(req: AnalyzeRequest):
         path = urlsplit(raw).path.lower()
         if content_id(raw, site):
             bilibili_kind = 'images'
-        elif re.search(r'/(?:video/(?:bv[a-z0-9]{10}|av\d+)|bangumi/play/(?:ep|ss)\d+)(?:/|$)', path) or BilibiliDirectExtractor.extract_bvid(raw):
+        elif (
+            re.search(r'/(?:video/(?:bv[a-z0-9]{10}|av\d+)|bangumi/play/(?:ep|ss)\d+|audio/au\d+)(?:/|$)', path)
+            or BilibiliDirectExtractor.extract_bvid(raw)
+            or BilibiliDirectExtractor.extract_auid(raw)
+        ):
             bilibili_kind = 'video'
     image_sites = {
         '抖音', '快手', '小红书', 'Pixiv', '哔哩哔哩', 'X (Twitter)',
@@ -998,12 +1002,12 @@ async def analyze_media(req: AnalyzeRequest):
             return {'kind': kind, 'data': data}
         except Exception as error:
             err_code = code(getattr(error, 'detail', str(error)))
-            if index and site == '哔哩哔哩' and first_error is not None:
-                # An unknown Bilibili URL may need both parsers, but the image
-                # parser's "needs dynamic/opus" must not erase the real failure.
-                raise first_error
-            if index and site == 'Reddit' and first_error is not None and err_code not in ('NO_MEDIA', 'MEDIA_UNCONFIRMED'):
-                raise error
+            if index and first_error is not None:
+                # 第二解析器若也仅返回无媒体/未确认/规则变化，保留首错以免视频页报“未发现图片”或反之
+                if site == '哔哩哔哩' or (site != 'Reddit' and err_code in ('NO_MEDIA', 'MEDIA_UNCONFIRMED', 'EXTRACTOR_CHANGED')):
+                    _raise_with_cookie_hint(first_error, site)
+                if site == 'Reddit' and err_code not in ('NO_MEDIA', 'MEDIA_UNCONFIRMED'):
+                    raise error
             # Reddit 匿名 .json 被 403 拦截时，允许非画廊 comments 链接继续尝试 yt-dlp 视频提取
             reddit_json_fallback = (
                 site == 'Reddit' and not reddit_gallery and not reddit_video
@@ -1012,8 +1016,28 @@ async def analyze_media(req: AnalyzeRequest):
             if index or len(parsers) == 1 or site not in image_sites or (
                 err_code not in ('NO_MEDIA', 'MEDIA_UNCONFIRMED', 'EXTRACTOR_CHANGED') and not reddit_json_fallback
             ):
-                raise
+                _raise_with_cookie_hint(error, site)
             first_error = error
+
+
+def _raise_with_cookie_hint(error: BaseException, site: str):
+    """公开可访平台在开启 Cookie 时失败，附带可操作提示但绝不伪造登录成功或绕过风控。"""
+    from core.session_store import DOMAINS, sessions
+    from engine.media_errors import code, sanitize
+    detail = sanitize(getattr(error, 'detail', str(error)))
+    err_code = code(detail)
+    if (
+        site in ('Instagram', 'Facebook', 'X (Twitter)')
+        and site in DOMAINS
+        and sessions.is_enabled(site)
+        and int(sessions.status(site).get('cookieCount') or 0) > 0
+        and err_code in ('AUTH_REQUIRED', 'CHALLENGE_REQUIRED', 'MEDIA_UNCONFIRMED', 'NO_MEDIA')
+        and '关闭' not in detail
+    ):
+        hint = '（提示：当前已启用该平台 Cookie；若会话已失效，可在「设置 → 账号」中更新或暂时关闭 Cookie 后重试）'
+        status_code = getattr(error, 'status_code', 400)
+        raise HTTPException(status_code, detail + hint) from error
+    raise error
 
 
 @app.post("/api/quick-download")
@@ -2378,6 +2402,7 @@ class BrowserAssistRequest(BaseModel):
 
 class RuleSettingsUpdateRequest(BaseModel):
     rulesSystemEnabled: Optional[bool] = None
+    backgroundDownloadEnabled: Optional[bool] = None
     clipboardWatchEnabled: Optional[bool] = None
     clipboardPaused: Optional[bool] = None
     clipboardDebounceMs: Optional[int] = None
@@ -2397,13 +2422,13 @@ class RuleReorderRequest(BaseModel):
 
 class RuleTestPreviewRequest(BaseModel):
     url: str
-    trigger: Literal["manual", "collection", "batch", "clipboard"] = "manual"
+    trigger: Literal["manual", "collection", "batch", "clipboard", "background"] = "manual"
     ruleId: str = ""
 
 
 class RuleExecuteRequest(BaseModel):
     text: str
-    trigger: Literal["manual", "collection", "batch", "clipboard"] = "manual"
+    trigger: Literal["manual", "collection", "batch", "clipboard", "background"] = "manual"
     ruleMode: Literal["auto", "specific", "bypass"] = "auto"
     ruleId: str = ""
     clientSource: str = ""
@@ -2588,9 +2613,20 @@ async def execute_rules_for_input(req: RuleExecuteRequest, request: Request):
     if not raw_text:
         return {"matched": False, "results": []}
 
-    if req.trigger == "clipboard":
+    background = trigger_enum == RuleTrigger.BACKGROUND
+
+    def watching():
+        policy = rule_store.get_settings()
+        return policy.rules_system_enabled and policy.background_download_enabled and not policy.clipboard_paused
+
+    if background and (not watching() or req.ruleMode != "auto" or req.ruleId):
+        return {"matched": False, "bypassed": True, "results": []}
+    if req.trigger in ("clipboard", "background"):
         try:
             urls = extract_all_links(raw_text)[:15]
+            if background:
+                from engine.platforms import normalize
+                urls = [normalize(link) for link in urls]
         except ValueError:
             urls = []
         if not urls:
@@ -2611,6 +2647,8 @@ async def execute_rules_for_input(req: RuleExecuteRequest, request: Request):
     }
 
     for url in urls:
+        if background and not watching():
+            break
         plan = await rule_engine.evaluate_url(
             url,
             trigger=trigger_enum,
@@ -2622,6 +2660,8 @@ async def execute_rules_for_input(req: RuleExecuteRequest, request: Request):
             record_audit=True,
             fallback_options={"clientSource": req.clientSource or req.trigger},
         )
+        if background and not watching():
+            break
         if not plan.get("matched"):
             results.append({"url": url, "matched": False, "reason": plan.get("reason", "")})
             continue

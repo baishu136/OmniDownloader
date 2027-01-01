@@ -365,6 +365,7 @@ public sealed partial class MainViewModel : ObservableObject
 
     public void NavigateTo(string pageKey, string? settingsCategory = null)
     {
+        if (pageKey == "plugins") (pageKey, settingsCategory) = ("settings", "plugins");
         var handler = NavigationRequested;
         if (handler is null)
         {

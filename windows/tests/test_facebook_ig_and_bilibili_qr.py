@@ -374,3 +374,113 @@ def test_bilibili_account_qr_poll_nav_and_logout(tmp_path, monkeypatch):
         assert out["hasSession"] is False
         assert fake_jar_holder["logout_called"]["biliCSRF"] == "csrf123"
         assert sessions.status("哔哩哔哩")["state"] == "MISSING"
+
+
+def test_ytdlp_curl_cffi_chrome99_impersonate_target_available():
+    import yt_dlp
+    from yt_dlp.networking.impersonate import ImpersonateTarget
+
+    with yt_dlp.YoutubeDL({"quiet": True}) as ydl:
+        rh = ydl._request_director.handlers.get("CurlCFFI")
+        assert rh is not None, "Windows 环境必须加载 CurlCFFI impersonate 处理器以支持 Facebook chrome-99"
+        assert rh.is_supported_target(ImpersonateTarget.from_str("chrome-99"))
+
+
+def test_facebook_resolve_falls_back_to_anonymous_when_impersonation_unavailable(monkeypatch):
+    import yt_dlp
+    from engine.ytdlp_engine import YtDlpEngine
+
+    YtDlpEngine._cache.clear()
+    calls = []
+
+    class FakeLoggedInYdl:
+        params = {"cookiefile": "fake_fb_cookies.txt", "proxy": "", "noplaylist": True}
+
+        def extract_info(self, url, download=False):
+            calls.append(("authed", url))
+            raise yt_dlp.utils.DownloadError(
+                "ERROR: [facebook] 1588355073030909: The extractor is attempting impersonation, "
+                "but none of these impersonate targets are available: chrome-99."
+            )
+
+    class FakeAnonYdl:
+        def __init__(self, opts):
+            self.opts = opts
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def extract_info(self, url, download=False):
+            calls.append(("anon", url, self.opts.get("cookiefile")))
+            return {"id": "1588355073030909", "title": "Capoo", "formats": [{"format_id": "hd", "ext": "mp4"}]}
+
+    monkeypatch.setattr(yt_dlp, "YoutubeDL", FakeAnonYdl)
+    info = YtDlpEngine._resolve(
+        "https://www.facebook.com/reel/1588355073030909/",
+        "Facebook",
+        FakeLoggedInYdl(),
+    )
+    assert info["id"] == "1588355073030909"
+    assert calls == [
+        ("authed", "https://www.facebook.com/reel/1588355073030909/"),
+        ("anon", "https://www.facebook.com/reel/1588355073030909/", None),
+    ]
+
+
+def test_generic_platform_resolve_falls_back_to_anonymous_when_impersonation_unavailable(monkeypatch):
+    import pytest
+    import yt_dlp
+    from engine.ytdlp_engine import YtDlpEngine
+
+    YtDlpEngine._cache.clear()
+    calls = []
+
+    class FakeLoggedInYdl:
+        params = {"cookiefile": "fake_ig_cookies.txt", "proxy": "", "noplaylist": True}
+
+        def extract_info(self, url, download=False):
+            calls.append(("authed", url))
+            raise yt_dlp.utils.DownloadError(
+                "ERROR: [instagram] abc: The extractor is attempting impersonation, "
+                "but none of these impersonate targets are available: chrome."
+            )
+
+    class FakeAnonYdl:
+        def __init__(self, opts):
+            self.opts = opts
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def extract_info(self, url, download=False):
+            calls.append(("anon", url, self.opts.get("cookiefile")))
+            return {"id": "abc", "title": "IG Reel", "formats": [{"format_id": "hd", "ext": "mp4"}]}
+
+    monkeypatch.setattr(yt_dlp, "YoutubeDL", FakeAnonYdl)
+    info = YtDlpEngine._resolve("https://www.instagram.com/reel/abc/", "Instagram", FakeLoggedInYdl())
+    assert info["id"] == "abc"
+    assert calls == [
+        ("authed", "https://www.instagram.com/reel/abc/"),
+        ("anon", "https://www.instagram.com/reel/abc/", None),
+    ]
+
+    # 无 Cookie 时不重复匿名重试，直接抛出原异常
+    YtDlpEngine._cache.clear()
+
+    class FakeAlreadyAnonYdl:
+        params = {"proxy": "", "noplaylist": True}
+
+        def extract_info(self, url, download=False):
+            raise yt_dlp.utils.DownloadError(
+                "ERROR: [bandcamp] track: The extractor is attempting impersonation, "
+                "but none of these impersonate targets are available: chrome."
+            )
+
+    with pytest.raises(yt_dlp.utils.DownloadError):
+        YtDlpEngine._resolve("https://example.bandcamp.com/track/demo", "网络视频", FakeAlreadyAnonYdl())

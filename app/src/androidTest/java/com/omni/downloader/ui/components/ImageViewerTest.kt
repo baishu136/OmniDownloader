@@ -1,6 +1,10 @@
 package com.omni.downloader.ui.components
 
 import android.graphics.Bitmap
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.unit.IntSize
+import kotlinx.coroutines.CoroutineScope
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.semantics.SemanticsActions
@@ -82,6 +86,50 @@ class ImageViewerTest {
         compose.onNodeWithText("2 / 2").assertIsDisplayed()
         compose.onNodeWithText("上一张").performClick()
         compose.onNodeWithText("1 / 2").assertIsDisplayed()
+    }
+
+    @Test fun zoomReversesFromLiveScaleAndYieldsToPan() {
+        val zoom = ImageZoomState()
+        lateinit var scope: CoroutineScope
+        compose.setContent { scope = rememberCoroutineScope() }
+        compose.mainClock.autoAdvance = false
+        try {
+            compose.runOnIdle {
+                zoom.resize(IntSize(600, 800))
+                zoom.setAspect(3f)
+                zoom.doubleTap(scope, Offset(120f, 230f), false)
+            }
+            compose.mainClock.advanceTimeBy(80)
+            compose.runOnIdle {
+                val mid = zoom.scale
+                assertTrue(mid > 1f && mid < 2.5f)
+                assertTrue(zoom.offset.x > 0f)
+                assertEquals(0f, zoom.offset.y)
+                zoom.doubleTap(scope, Offset.Zero, false)
+                assertEquals(mid, zoom.scale)
+            }
+            compose.mainClock.advanceTimeBy(320)
+            compose.runOnIdle {
+                assertFalse(zoom.canPan)
+                assertEquals(Offset.Zero, zoom.offset)
+                zoom.doubleTap(scope, Offset.Zero, false)
+            }
+            compose.mainClock.advanceTimeBy(96)
+            var interrupted = 0f
+            compose.runOnIdle {
+                zoom.transform(1f, Offset(-40f, 0f))
+                interrupted = zoom.scale
+            }
+            compose.mainClock.advanceTimeBy(320)
+            compose.runOnIdle {
+                assertEquals(interrupted, zoom.scale)
+                zoom.doubleTap(scope, Offset.Zero, true)
+                assertEquals(1f, zoom.scale)
+                assertEquals(Offset.Zero, zoom.offset)
+            }
+        } finally {
+            compose.mainClock.autoAdvance = true
+        }
     }
 
     @Test fun horizontalSwipePagesAtOriginalSizeButPansWhileZoomed() {

@@ -1,7 +1,122 @@
 import XCTest
+import Combine
 @testable import OmniDownloader
 
 final class MobileParityTests:XCTestCase {
+    func testImageRetryRequiresMatchingPostEvenWhenImageIdsRepeat() {
+        let url = "https://example.org/post/one"
+        var post = ImagePost(url: url, platform: "Pixiv", contentId: "one", title: "",
+                             resources: [PostImageResource(id: "0", url: url)])
+        var task = DownloadTask(url: url, title: "", downloadType: .imageZip, status: .waitingForAuth,
+                                mediaId: "one", imagePlatform: "Pixiv", selectedImageIds: ["0"])
+        XCTAssertTrue(post.canResume(task))
+        task.mediaId = "two"
+        XCTAssertFalse(post.canResume(task))
+        task.mediaId = "one"
+        task.imagePlatform = "other"
+        XCTAssertFalse(post.canResume(task))
+        task.imagePlatform = "Pixiv"
+        task.selectedImageIds = ["0", "1"]
+        XCTAssertFalse(post.canResume(task))
+        task.selectedImageIds = []
+        XCTAssertFalse(post.canResume(task))
+        post.frameArchive = url
+        XCTAssertTrue(post.canResume(task))
+        task.status = .cancelled
+        XCTAssertFalse(post.canResume(task))
+    }
+
+    @MainActor func testDeepLinkBackToHomeKeepsTabBarVisibleWithoutPoppingSettings() {
+        let bar = FloatingTabBarState()
+        bar.pushHidden(in: 2)
+        bar.pushHidden(in: 2)
+        XCTAssertTrue(bar.isHidden(in: 2))
+        XCTAssertFalse(bar.isHidden(in: 0))
+        bar.popHidden(in: 0)
+        bar.popHidden(in: 2)
+        XCTAssertTrue(bar.isHidden(in: 2))
+        XCTAssertFalse(bar.isHidden(in: 1))
+        bar.popHidden(in: 2)
+        XCTAssertFalse(bar.isHidden(in: 2))
+    }
+
+    @MainActor func testQueueCountAndTransferStatusFollowDifferentLifetimes() {
+        let store = TaskProgressStore()
+        let queued = (0..<1000).map {
+            DownloadTask(id: "queue-\($0)", url: "https://example.org", title: "", status: .pending)
+        }
+        var live = DownloadTask(id: "live", url: "https://example.org", title: "", status: .downloading)
+        store.syncTasks(queued + [live])
+        XCTAssertEqual(store.aggregate.activeCount, 1001)
+        XCTAssertNil(store.runningStatus(for: "queue-500"))
+        XCTAssertEqual(store.runningStatus(for: live.id), .downloading)
+        live.status = .processing
+        store.syncTasks(queued + [live])
+        XCTAssertEqual(store.runningStatus(for: live.id), .processing)
+        live.status = .completed
+        store.syncTasks(queued + [live])
+        XCTAssertNil(store.runningStatus(for: live.id))
+        XCTAssertEqual(store.aggregate.activeCount, 1000)
+        store.syncTasks([])
+        XCTAssertEqual(store.aggregate.activeCount, 0)
+    }
+
+    @MainActor func testProgressPublishesOneSnapshotAndKeepsFinalBytes() {
+        let store = TaskProgressStore()
+        let model = store.model(for: "sample")
+        var updates = 0
+        let observer = model.objectWillChange.sink { updates += 1 }
+        defer { observer.cancel() }
+        store.recordTransfer(taskId: "sample", totalBytesWritten: 3, totalBytesExpected: 10)
+        XCTAssertEqual(updates, 1)
+        store.recordTransfer(taskId: "sample", totalBytesWritten: 10, totalBytesExpected: 10)
+        XCTAssertEqual(model.downloadedBytes, 10)
+        XCTAssertEqual(updates, 2)
+        store.finish(taskId: "sample", progress: 100, stage: "done")
+        store.finish(taskId: "sample", progress: 100, stage: "done")
+        XCTAssertEqual(updates, 3)
+    }
+
+    func testCollectionProgressOnlyAddsLiveEpisodeOnce() {
+        var current = DownloadTask(id: "one", url: "https://example.org/a", title: "A", status: .downloading)
+        current.progress = 20
+        let done = DownloadTask(id: "two", url: "https://example.org/b", title: "B", status: .completed)
+        let summary = CollectionProgressSummary([current, done])
+        XCTAssertEqual(summary.progress(live: 10), 60)
+        XCTAssertEqual(summary.progress(live: 70), 85)
+        XCTAssertEqual(CollectionProgressSummary([]).progress(live: 70), 0)
+    }
+
+    func testFilteredSelectionCountsVisibleCardsAndOnlySavesCompletedMedia() {
+        var done = DownloadTask(id: "1", url: "https://example.org/a", title: "A", status: .completed)
+        done.localFilePath = "/a.mp4"
+        let pending = DownloadTask(id: "2", url: "https://example.org/b", title: "B")
+        let group = TaskDisplayItem.collection(collectionId: "g", collectionTitle: "G", tasks: [done, pending])
+        let hidden = TaskDisplayItem.single(task: pending)
+        let selection = TaskBatchSelection(items: [group], ids: [group.id, hidden.id])
+        XCTAssertEqual(selection.count, 1)
+        XCTAssertEqual(selection.tasks.map(\.id), ["1", "2"])
+        XCTAssertTrue(selection.canSave)
+        XCTAssertEqual(selection.savableTasks.map(\.id), ["1"])
+        XCTAssertFalse(TaskBatchSelection(items: [hidden], ids: [hidden.id]).canSave)
+    }
+
+    @MainActor func testTaskSnapshotGroupsOnlyOncePerRevision() {
+        let cache = TaskDisplaySnapshotCache()
+        var reads = 0
+        func rows() -> [DownloadTask] {
+            reads += 1
+            return [DownloadTask(id: "one", url: "https://example.org/one", title: "One", status: .downloading)]
+        }
+        for _ in 0..<20 {
+            XCTAssertEqual(cache.value(revision: 0, tasks: rows()).activeItems.count, 1)
+        }
+        XCTAssertEqual(reads, 1)
+        XCTAssertTrue(cache.value(revision: 1, tasks: []).allItems.isEmpty)
+        XCTAssertEqual(cache.value(revision: 2, tasks: rows()).activeItems.count, 1)
+        XCTAssertEqual(reads, 2)
+    }
+
     @MainActor func testBatchPausePreservesOrderProgressAndUnrelatedRows() {
         let rows = (0..<1_000).map { index in
             DownloadTask(id: "\(index)", url: "https://example.org/\(index)", title: "Test",
@@ -46,6 +161,35 @@ final class MobileParityTests:XCTestCase {
         XCTAssertEqual(try Data(contentsOf: source), data)
     }
 
+    @MainActor func testBatchStartupSaveAndClearCannotRaceRestoration() async throws {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: file) }
+        let draft = "https://example.com/old"
+        let saved = BatchDownloads(file: file)
+        saved.draft = draft
+        await saved.prepare()
+        await saved.save().value
+
+        let backgrounded = BatchDownloads(file: file)
+        backgrounded.cancel()
+        await backgrounded.save().value
+        XCTAssertFalse(backgrounded.restoring)
+        XCTAssertEqual(backgrounded.rows.first?.url, draft)
+        let edited = BatchDownloads(file: file)
+        edited.draft = "https://example.com/new"
+        await edited.waitUntilLoaded()
+        XCTAssertEqual(edited.draft, "https://example.com/new")
+        XCTAssertEqual(edited.rows.first?.url, draft)
+
+        let cleared = BatchDownloads(file: file)
+        cleared.clear()
+        await cleared.save().value
+        let reopened = BatchDownloads(file: file)
+        await reopened.waitUntilLoaded()
+        XCTAssertTrue(reopened.rows.isEmpty)
+        XCTAssertEqual(reopened.draft, "")
+    }
+
     @MainActor func testCancelledBatchCannotWriteIntoClearedRows()async throws {
         let file=FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString+".json")
         defer{try? FileManager.default.removeItem(at:file)}
@@ -61,7 +205,9 @@ final class MobileParityTests:XCTestCase {
         for _ in 0..<5{await Task.yield()}
         XCTAssertTrue(batch.rows.isEmpty);XCTAssertFalse(batch.running)
         await batch.save().value
-        XCTAssertTrue(BatchDownloads(file: file).rows.isEmpty)
+        let reopened = BatchDownloads(file: file)
+        await reopened.waitUntilLoaded()
+        XCTAssertTrue(reopened.rows.isEmpty)
     }
 
     @MainActor func testOversizedDraftCannotStartPreviousRows() async throws {
@@ -87,6 +233,53 @@ final class MobileParityTests:XCTestCase {
         await batch.save().value
     }
 
+    @MainActor func testImageRetentionIncludesArchiveAfterLargeGallery() async {
+        let now = ParsedResultRetention.nowMs()
+        let url = "https://example.com/gallery"
+        let rows = (0..<2000).map { PostImageResource(id: String($0), url: "\(url)/\($0).jpg") }
+        var post = ImagePost(url: url, platform: "test", contentId: "gallery", title: "", resources: rows)
+        post.frameArchive = "\(url).zip?expires=\(now + 120_000)"
+        let entry = await ParsedResultRetention.builder.images(post, input: url, scope: "account")
+        XCTAssertEqual(entry.expiresAtMs, now + 90_000)
+        XCTAssertTrue(entry.isValid(for: url, scope: "account", nowMs: now))
+        XCTAssertFalse(entry.isValid(for: url, scope: "changed", nowMs: now))
+    }
+
+    @MainActor func testHomePreviewTracksDraftAndEnforcesImportLimits() async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let batch = BatchDownloads(file: folder.appendingPathComponent("batch.json"))
+        let text = folder.appendingPathComponent("links.txt")
+        try "av123\nav456\nav123".write(to: text, atomically: true, encoding: .utf16)
+        batch.draft = try await batch.readDraftText(from: text)
+        let preview = await batch.preview(batch.draft)
+        XCTAssertEqual(preview.links.count, 2)
+        let accepted = await batch.prepare(preview: preview)
+        XCTAssertTrue(accepted)
+        XCTAssertEqual(batch.rows.map(\.url), preview.links)
+
+        batch.draft = "https://example.com/edited"
+        let changed = await batch.prepare(preview: preview)
+        XCTAssertTrue(changed)
+        XCTAssertEqual(batch.rows.map(\.url), [batch.draft])
+
+        batch.draft = (1...102).map { "https://example.com/\($0)" }.joined(separator: "\n")
+        let overflow = await batch.preview(batch.draft)
+        XCTAssertEqual(overflow.links.count, 101)
+        let rejected = await batch.prepare(preview: overflow)
+        XCTAssertFalse(rejected)
+        XCTAssertEqual(batch.rows.map(\.url), ["https://example.com/edited"])
+        try Data(repeating: 65, count: 1_048_577).write(to: text)
+        do {
+            _ = try await batch.readDraftText(from: text)
+            XCTFail("Oversized TXT accepted")
+        } catch {
+            XCTAssertTrue(error.localizedDescription.contains("BATCH_LIMIT"))
+        }
+        await batch.save().value
+    }
+
     @MainActor func testBatchImportAndDeferredSaveCannotUndoClear() async throws {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
@@ -103,7 +296,9 @@ final class MobileParityTests:XCTestCase {
         batch.clear()
         await batch.save().value
         await stale.value
-        XCTAssertEqual(BatchDownloads(file: file).draft, "")
+        let reopened = BatchDownloads(file: file)
+        await reopened.waitUntilLoaded()
+        XCTAssertEqual(reopened.draft, "")
         batch.importText(from: txt) {}
         for _ in 0..<200 {
             if !batch.running { break }
@@ -165,6 +360,9 @@ final class MobileParityTests:XCTestCase {
         }
         XCTAssertNil(BilibiliExtractor.shared.extractBvid(from: "https://www.bilibili.com/foo?codec=av01"))
         XCTAssertEqual(BilibiliExtractor.shared.extractBvid(from: "https://www.bilibili.com/foo?aid=123"), "av123")
+        XCTAssertEqual(BilibiliExtractor.shared.extractAuid(from: "https://m.bilibili.com/audio/au4516013"), "4516013")
+        XCTAssertEqual(BilibiliExtractor.shared.extractAuid(from: "https://www.bilibili.com/audio/detail?sid=4516013"), "4516013")
+        XCTAssertNil(BilibiliExtractor.shared.extractAuid(from: "https://example.com/audio/au4516013"))
     }
 
     func testSharingTextDeduplicatesAndKeepsSignedURL() {
@@ -246,7 +444,9 @@ final class MobileParityTests:XCTestCase {
         batch.draft = "https://example.com/a.mp4"
         await batch.prepare()
         await batch.save().value
-        XCTAssertEqual(BatchDownloads(file:file).rows.count,1)
+        let reopened = BatchDownloads(file: file)
+        await reopened.waitUntilLoaded()
+        XCTAssertEqual(reopened.rows.count, 1)
         let post=ImagePost(url:"https://m.weibo.cn/status/123456789",platform:"微博",contentId:"123456789",title:"photos",resources:[PostImageResource(id:"1",url:"https://example.com/a.jpg")])
         let tasks=try batch.makeTasks(.images(post),group:"group")
         XCTAssertEqual(tasks[0].downloadType,.imageZip);XCTAssertEqual(tasks[0].selectedImageIds,["1"])

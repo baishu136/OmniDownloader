@@ -39,10 +39,11 @@ UNSAFE_COMMAND_PATTERN = re.compile(
 
 
 class RuleCategory(str, Enum):
-    """下载规则三大分类：合集 / 批量 / 快速解析"""
+    """后台监听与手动快速解析分别匹配，避免旧规则自动执行。"""
     COLLECTION = "collection"
     BATCH = "batch"
     QUICK_PARSE = "quick_parse"
+    BACKGROUND = "background"
 
 
 class RuleTrigger(str, Enum):
@@ -51,10 +52,12 @@ class RuleTrigger(str, Enum):
     COLLECTION = "collection"
     BATCH = "batch"
     CLIPBOARD = "clipboard"
+    BACKGROUND = "background"
 
 
 def category_for_trigger(trigger: RuleTrigger) -> RuleCategory:
-    """将底层触发入口映射到三大规则分类。"""
+    if trigger == RuleTrigger.BACKGROUND:
+        return RuleCategory.BACKGROUND
     if trigger == RuleTrigger.COLLECTION:
         return RuleCategory.COLLECTION
     if trigger == RuleTrigger.BATCH:
@@ -65,6 +68,8 @@ def category_for_trigger(trigger: RuleTrigger) -> RuleCategory:
 def infer_category_from_triggers(triggers: Optional[List[Any]]) -> RuleCategory:
     """兼容旧版未声明 category 字段的规则 JSON，按 triggers 自动归类。"""
     values = {str(getattr(t, "value", t)).strip().lower() for t in (triggers or []) if t}
+    if values == {"background"}:
+        return RuleCategory.BACKGROUND
     if values == {"collection"}:
         return RuleCategory.COLLECTION
     if values == {"batch"}:
@@ -78,6 +83,8 @@ def infer_category_from_triggers(triggers: Optional[List[Any]]) -> RuleCategory:
 
 def default_triggers_for_category(category: RuleCategory) -> List[RuleTrigger]:
     """根据规则分类生成默认触发入口列表。"""
+    if category == RuleCategory.BACKGROUND:
+        return [RuleTrigger.BACKGROUND]
     if category == RuleCategory.COLLECTION:
         return [RuleTrigger.COLLECTION]
     if category == RuleCategory.BATCH:
@@ -98,6 +105,8 @@ def normalize_rule_category(raw: Any, default: Optional[RuleCategory] = None) ->
         "quick_parse": RuleCategory.QUICK_PARSE,
         "quickparse": RuleCategory.QUICK_PARSE,
         "quick": RuleCategory.QUICK_PARSE,
+        "background": RuleCategory.BACKGROUND,
+        "后台监听下载规则": RuleCategory.BACKGROUND,
         "clipboard": RuleCategory.QUICK_PARSE,
         "manual": RuleCategory.QUICK_PARSE,
         "快速解析": RuleCategory.QUICK_PARSE,
@@ -429,6 +438,7 @@ class DownloadRule(BaseModel):
 class RuleSettingsState(BaseModel):
     """规则系统与剪贴板监听全局配置"""
     rules_system_enabled: bool = Field(True, alias="rulesSystemEnabled")
+    background_download_enabled: bool = Field(False, alias="backgroundDownloadEnabled")
     clipboard_watch_enabled: bool = Field(False, alias="clipboardWatchEnabled")
     clipboard_paused: bool = Field(False, alias="clipboardPaused")
     clipboard_debounce_ms: int = Field(550, ge=200, le=5000, alias="clipboardDebounceMs")
@@ -584,8 +594,8 @@ RULE_SCHEMA_DOCS: List[Dict[str, str]] = [
     {"field": "schemaVersion", "type": "integer", "desc": "协议版本，当前固定为 1，兼容未来移动端与 Agent Edition"},
     {"field": "name / description", "type": "string", "desc": "规则名称（必填）与说明"},
     {"field": "enabled / priority", "type": "boolean / integer", "desc": "是否启用及优先级数字（数值越小优先级越高，默认 100）"},
-    {"field": "category", "type": "string", "desc": "规则分类：collection（合集下载规则）、batch（批量下载规则）、quick_parse（快速解析下载规则）"},
-    {"field": "triggers", "type": "string[]", "desc": "触发入口：manual（手动）、collection（合集）、batch（批量）、clipboard（剪贴板）"},
+    {"field": "category", "type": "string", "desc": "规则分类：collection（合集下载规则）、batch（批量下载规则）、quick_parse（快速解析下载规则）、background（后台监听下载规则）"},
+    {"field": "triggers", "type": "string[]", "desc": "触发入口：manual（手动）、collection（合集）、batch（批量）、clipboard（快捷键）、background（后台监听）"},
     {"field": "match.platforms", "type": "string[]", "desc": "平台名称筛选（无需枚举白名单，自动对接所有解析器提供的站点名）"},
     {"field": "match.domains / urlPatterns", "type": "string[]", "desc": "域名列表（如 bilibili.com）及 URL 匹配列表"},
     {"field": "match.urlMatchMode", "type": "string", "desc": "URL 匹配模式：contains | regex | wildcard"},

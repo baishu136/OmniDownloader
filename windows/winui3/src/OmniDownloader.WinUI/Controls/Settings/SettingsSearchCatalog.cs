@@ -33,7 +33,8 @@ internal static class SettingsSearchCatalog
         new("RowCloseBehavior", "general", "常规", "关闭主窗口行为", "控制点击右上角关闭按钮时退出或隐藏到托盘", "close tray exit minimize 托盘 退出 关闭"),
         new("RowHomeRecent", "general", "常规", "在首页显示最近下载任务", "在首页下方展示近期任务卡片以便快速预览与操作", "home recent tasks 首页 最近任务"),
         new("RowOnboarding", "general", "常规", "首次使用引导", "重新设置语言、外观、保存目录和网络代理", "onboarding guide 引导 新手"),
-        new("GroupKeyboardShortcuts", "general", "常规", "快捷键", "支持自定义录制、冲突检测、禁用与恢复默认", "shortcut hotkey keyboard custom rebind ctrl+z+v 快捷键 热键 自定义 录制 改键 绑定 快速解析 剪贴板"),
+        new("QuickPasteToggle", "general", "常规", "Ctrl+V 快速解析", "在窗口内粘贴链接即可解析，无需选中首页输入框", "ctrl+v ctrl v 快速解析 粘贴 快捷键"),
+        new("GroupKeyboardShortcuts", "general", "常规", "快捷键", "支持自定义录制、冲突检测、禁用与恢复默认", "shortcut hotkey keyboard custom rebind ctrl+v 快捷键 热键 自定义 录制 改键 绑定 快速解析 剪贴板"),
 
         // 2. 外观
         new("GroupTheme", "appearance", "外观", "主题模式", "支持跟随系统、浅色与深色模式，并即时平滑切换", "theme dark light system 主题 深色 浅色 跟随系统"),
@@ -47,7 +48,7 @@ internal static class SettingsSearchCatalog
         new("RowFollowDefaultDir", "downloads", "下载与输出", "各媒体分类独立目录", "开启后可分别为视频、图片与音频配置单独保存目录", "video image audio directory folder 分类 独立 目录"),
         new("RowMaxConcurrent", "downloads", "下载与输出", "最大并发下载任务数", "限制同时进行的下载队列数量（1–10）", "concurrent max tasks queue 并发 队列 同时下载"),
 
-        new("GroupRulesMaster", "rules", "下载规则", "通知", "剪贴板监听与托盘提示", "clipboard tray notice notification 剪贴板 托盘 通知 提示"),
+        new("GroupRulesMaster", "rules", "下载规则", "后台下载", "复制视频链接后自动下载", "clipboard tray notice notification 剪贴板 托盘 通知 提示 后台监听下载规则 自动下载"),
         new("GroupRulesJson", "rules", "下载规则", "JSON 规则", "导入、编辑与粘贴 JSON", "import edit paste json rule 导入 编辑 粘贴 json 规则"),
 
         new("GroupNamingDefault", "naming", "命名规则", "默认命名", "字段顺序与分隔符", "naming filename default order author title url 命名 默认命名 文件名 优先级 UP主 链接"),
@@ -71,7 +72,7 @@ internal static class SettingsSearchCatalog
         new("RowPrimaryParser", "engine", "组件与更新", "主要解析器偏好", "在智能混合、原生直连与 yt-dlp 引擎之间选择默认策略", "parser smart native ytdlp 解析器"),
         new("RowGpuToggle", "engine", "组件与更新", "GPU 硬件加速与偏好厂商", "启用 NVENC / AMF / QuickSync 视频转码并指定优先硬件后端", "gpu nvenc nvidia amd intel qsv hardware 显卡 硬件 加速", null),
         new("RowAutoCheckUpdates", "engine", "组件与更新", "应用与引擎自动更新", "配置启动时自动检查版本更新及 yt-dlp 更新通道", "update auto channel ytdlp stable nightly 更新 通道"),
-        new("GroupUnifiedCorePlugins", "plugins", "插件", "统一核心服务与插件", "管理跨端 JSON 声明式、JS 脚本、yt-dlp 与 Python 插件及可编辑核心规范", "plugin core spec json js ytdlp python 插件 核心 规范 编辑 扩展"),
+        new("PanelPlugins", "plugins", "插件", "统一核心服务与插件", "管理跨端 JSON 声明式、JS 脚本、yt-dlp 与 Python 插件及可编辑核心规范", "plugin core spec json js ytdlp python 插件 核心 规范 编辑 扩展"),
         new("GroupManagedComponents", "engine", "组件与更新", "扩展组件管理", "管理 FFmpeg、yt-dlp 等内置与自定义扩展组件及商店安装", "component ffmpeg ytdlp aria2 deno 插件 组件 商店"),
 
         // 7. 关于
@@ -91,7 +92,16 @@ internal static class SettingsSearchCatalog
         foreach (var entry in Entries)
         {
             var title = loc.T(entry.TitleKey);
-            var category = loc.T(entry.CategoryTitleKey);
+            var section = loc.T(entry.CategoryTitleKey);
+            var category = entry.CategoryKey switch
+            {
+                "appearance" => loc.T("常规"),
+                "gif" => loc.T("下载与输出"),
+                "naming" => loc.T("下载规则"),
+                "network" or "accounts" => loc.T("网络与账号"),
+                "about" => loc.T("组件与更新"),
+                _ => section
+            };
             var desc = loc.T(entry.DescriptionKey);
 
             var score = 0;
@@ -100,7 +110,7 @@ internal static class SettingsSearchCatalog
             else if (title.Contains(q, StringComparison.OrdinalIgnoreCase)) score = 60;
             else if (entry.TitleKey.Contains(q, StringComparison.OrdinalIgnoreCase)) score = 55;
             else if (desc.Contains(q, StringComparison.OrdinalIgnoreCase)) score = 35;
-            else if (category.Contains(q, StringComparison.OrdinalIgnoreCase)) score = 25;
+            else if (category.Contains(q, StringComparison.OrdinalIgnoreCase) || section.Contains(q, StringComparison.OrdinalIgnoreCase)) score = 25;
             else if (entry.Keywords.Contains(q, StringComparison.OrdinalIgnoreCase)) score = 20;
 
             if (score > 0)

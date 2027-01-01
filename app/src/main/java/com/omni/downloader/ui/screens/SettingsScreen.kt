@@ -49,6 +49,7 @@ import androidx.compose.material.icons.outlined.ArrowDropDown
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.CleaningServices
 import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.Info
@@ -60,8 +61,11 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import com.omni.downloader.ui.design.TabProgressIndicator
+import com.omni.downloader.ui.design.OmniDivider
+import com.omni.downloader.ui.components.GitHubCatButton
 import com.omni.downloader.ui.components.OmniOptionMenu
 import com.omni.downloader.ui.components.OmniOptionMenuItem
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -353,7 +357,8 @@ fun SettingsScreen(
                         OmniSettingRow(icon = Icons.Outlined.Language, title = strings.languageSection) {
                             SettingDropdown(options = listOf("zh-CN" to strings.languageZhCn, "zh-TW" to strings.languageZhTw,
                                 "en" to strings.languageEn, "ja" to strings.languageJa), currentValue = appLanguage,
-                                fallbackLabel = strings.languageZhCn, onSelect = viewModel::setAppLanguage)
+                                fallbackLabel = strings.languageZhCn, deferActionUntilClosed = false,
+                                onSelect = viewModel::setAppLanguage)
                         }
                     }
                     items(SettingsPage.entries.filter { it != SettingsPage.ROOT }, key = { it.name }, contentType = { "category" }) { category ->
@@ -473,11 +478,11 @@ fun SettingsScreen(
                                     Text(strings.updateEngine, style = MaterialTheme.typography.labelLarge)
                                 }
                             }
-                        }
-                    }
 
-                    item(key = "settings_engine_diagnostics") {
-                        OmniCard {
+                            Spacer(modifier = Modifier.height(14.dp))
+                            OmniDivider()
+                            Spacer(modifier = Modifier.height(12.dp))
+
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 verticalAlignment = Alignment.CenterVertically
@@ -761,17 +766,20 @@ fun SettingsScreen(
                     }
 
                     item(key="settings_google_accounts") {
+                        Spacer(modifier = Modifier.height(12.dp))
                         com.omni.downloader.ui.components.GoogleAccountsCard(selectedSessionPlatform,
                             onLegacy = { manageGooglePlatform = selectedSessionPlatform },
                             onImport = { importSessionPlatform = it; sessionPicker.launch(arrayOf("*/*")) })
                     }
 
                     item(key = "settings_custom_cookies") {
+                        Spacer(modifier = Modifier.height(12.dp))
                         com.omni.downloader.ui.components.CustomCookieSection()
                     }
 
                     // ==================== B站账号 ====================
                     item(key = "settings_bilibili_header") {
+                        Spacer(modifier = Modifier.height(8.dp))
                         OmniSectionHeader(title = strings.bilibiliCookieSection)
                     }
                     item(key = "settings_bilibili_card") {
@@ -951,12 +959,15 @@ fun SettingsScreen(
                                     Text(strings.chooseFolder, style = MaterialTheme.typography.labelLarge)
                                 }
                             }
-                        }
-                    }
 
-                    item(key = "settings_video_container") {
-                        OmniCard(modifier = Modifier.testTag("settings_video_container")) {
-                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            Spacer(modifier = Modifier.height(12.dp))
+                            OmniDivider()
+                            Spacer(modifier = Modifier.height(10.dp))
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth().testTag("settings_video_container"),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
                                 Text(strings.videoContainerLabel, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
                                 SettingDropdown(
                                     options = listOf(
@@ -970,12 +981,15 @@ fun SettingsScreen(
                                     onSelect = viewModel::setDefaultVideoContainer
                                 )
                             }
-                        }
-                    }
 
-                    item(key = "settings_duplicate_policy") {
-                        OmniCard(modifier = Modifier.testTag("settings_duplicate_policy")) {
-                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            Spacer(modifier = Modifier.height(10.dp))
+                            OmniDivider()
+                            Spacer(modifier = Modifier.height(10.dp))
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth().testTag("settings_duplicate_policy"),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
                                 Text(strings.duplicatePolicyTitle, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
                                 SettingDropdown(
                                     options = listOf(
@@ -988,46 +1002,48 @@ fun SettingsScreen(
                                     onSelect = viewModel::setDuplicatePolicy
                                 )
                             }
-                        }
-                    }
 
-                    item(key = "settings_category_paths") {
-                        OmniCard(modifier = Modifier.testTag("settings_image_path")) {
-                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                                Text(strings.categoryDirsTitle, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
-                                androidx.compose.material3.Switch(
-                                    checked = followDefaultDownloadDir,
-                                    onCheckedChange = viewModel::setFollowDefaultDownloadDir
-                                )
-                            }
-                            if (!followDefaultDownloadDir) {
-                                Spacer(Modifier.height(10.dp))
-                                Text(strings.videoDownloadPath, style = MaterialTheme.typography.labelLarge)
-                                Text(videoPath.ifBlank { strings.videoDefaultSystemDir }, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    OutlinedButton(shape = MaterialTheme.shapes.medium, onClick = { viewModel.setVideoDownloadPath("") }, enabled = videoPath.isNotBlank()) { Text(strings.followDefaultPathAction) }
-                                    Button(shape = MaterialTheme.shapes.medium, onClick = { videoDirectoryPicker.launch(null) }) { Text(strings.chooseFolder) }
-                                }
-                                Spacer(Modifier.height(8.dp))
-                                Text(strings.imageDownloadPath, style = MaterialTheme.typography.labelLarge)
-                                Text(imagePath.ifBlank { strings.imageDefaultSystemDir }, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    OutlinedButton(shape = MaterialTheme.shapes.medium, onClick = { imageSettings.setImageDownloadPath("") }, enabled = imagePath.isNotBlank()) { Text(strings.followDefaultPathAction) }
-                                    Button(shape = MaterialTheme.shapes.medium, onClick = { imageDirectoryPicker.launch(null) }) { Text(strings.chooseImageFolder) }
-                                }
-                                Spacer(Modifier.height(8.dp))
-                                Text(strings.audioDownloadPath, style = MaterialTheme.typography.labelLarge)
-                                Text(audioPath.ifBlank { strings.audioDefaultSystemDir }, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    OutlinedButton(shape = MaterialTheme.shapes.medium, onClick = { viewModel.setAudioDownloadPath("") }, enabled = audioPath.isNotBlank()) { Text(strings.followDefaultPathAction) }
-                                    Button(shape = MaterialTheme.shapes.medium, onClick = { audioDirectoryPicker.launch(null) }) { Text(strings.chooseFolder) }
-                                }
-                            }
-                        }
-                    }
+                            Spacer(modifier = Modifier.height(10.dp))
+                            OmniDivider()
+                            Spacer(modifier = Modifier.height(10.dp))
 
-                    item(key = "settings_clean_cache") {
-                        OmniCard {
+                            Column(modifier = Modifier.fillMaxWidth().testTag("settings_image_path")) {
+                                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                    Text(strings.categoryDirsTitle, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+                                    androidx.compose.material3.Switch(
+                                        checked = followDefaultDownloadDir,
+                                        onCheckedChange = viewModel::setFollowDefaultDownloadDir
+                                    )
+                                }
+                                if (!followDefaultDownloadDir) {
+                                    Spacer(Modifier.height(10.dp))
+                                    Text(strings.videoDownloadPath, style = MaterialTheme.typography.labelLarge)
+                                    Text(videoPath.ifBlank { strings.videoDefaultSystemDir }, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        OutlinedButton(shape = MaterialTheme.shapes.medium, onClick = { viewModel.setVideoDownloadPath("") }, enabled = videoPath.isNotBlank()) { Text(strings.followDefaultPathAction) }
+                                        Button(shape = MaterialTheme.shapes.medium, onClick = { videoDirectoryPicker.launch(null) }) { Text(strings.chooseFolder) }
+                                    }
+                                    Spacer(Modifier.height(8.dp))
+                                    Text(strings.imageDownloadPath, style = MaterialTheme.typography.labelLarge)
+                                    Text(imagePath.ifBlank { strings.imageDefaultSystemDir }, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        OutlinedButton(shape = MaterialTheme.shapes.medium, onClick = { imageSettings.setImageDownloadPath("") }, enabled = imagePath.isNotBlank()) { Text(strings.followDefaultPathAction) }
+                                        Button(shape = MaterialTheme.shapes.medium, onClick = { imageDirectoryPicker.launch(null) }) { Text(strings.chooseImageFolder) }
+                                    }
+                                    Spacer(Modifier.height(8.dp))
+                                    Text(strings.audioDownloadPath, style = MaterialTheme.typography.labelLarge)
+                                    Text(audioPath.ifBlank { strings.audioDefaultSystemDir }, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        OutlinedButton(shape = MaterialTheme.shapes.medium, onClick = { viewModel.setAudioDownloadPath("") }, enabled = audioPath.isNotBlank()) { Text(strings.followDefaultPathAction) }
+                                        Button(shape = MaterialTheme.shapes.medium, onClick = { audioDirectoryPicker.launch(null) }) { Text(strings.chooseFolder) }
+                                    }
+                                }
+                            }
+
+                            Spacer(modifier = Modifier.height(10.dp))
+                            OmniDivider()
+                            Spacer(modifier = Modifier.height(12.dp))
+
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 OmniIconBox(icon = Icons.Outlined.CleaningServices, size = 36, corner = 10)
                                 Spacer(modifier = Modifier.width(12.dp))
@@ -1196,23 +1212,97 @@ fun SettingsScreen(
                             }
                         }
                     }
-                    item(key = "settings_github") {
-                        OutlinedButton(shape = MaterialTheme.shapes.medium,
-                            onClick = {
-                                val url = "https://github.com/baishu136/OmniDownloader"
-                                val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url))
-                                try { context.startActivity(intent) }
-                                catch (_: android.content.ActivityNotFoundException) {
-                                    val clipboard = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
-                                    clipboard.setPrimaryClip(android.content.ClipData.newPlainText("GitHub", url))
-                                    Toast.makeText(context, url, Toast.LENGTH_LONG).show()
-                                }
-                            },
-                            modifier = Modifier.fillMaxWidth().testTag("settings-github")
+                    item(key = "settings_sponsor") {
+                        val openSponsor: () -> Unit = {
+                            val url = "https://afdian.com/a/BaiShu123987"
+                            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url))
+                            try {
+                                context.startActivity(intent)
+                            } catch (_: android.content.ActivityNotFoundException) {
+                                val clipboard = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                                clipboard.setPrimaryClip(android.content.ClipData.newPlainText(strings.sponsorTitle, url))
+                                Toast.makeText(context, url, Toast.LENGTH_LONG).show()
+                            }
+                        }
+                        Spacer(Modifier.height(12.dp))
+                        OmniCard(
+                            modifier = Modifier.testTag("settings-sponsor"),
+                            onClick = openSponsor
                         ) {
-                            Column(Modifier.padding(vertical = 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                                Text("GitHub", fontWeight = FontWeight.SemiBold)
-                                Text("github.com/baishu136/OmniDownloader", style = MaterialTheme.typography.bodySmall)
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                OmniIconBox(icon = Icons.Outlined.FavoriteBorder, size = 36, corner = 10)
+                                Spacer(modifier = Modifier.width(12.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = strings.sponsorTitle,
+                                        style = MaterialTheme.typography.bodyLarge,
+                                        fontWeight = FontWeight.Medium
+                                    )
+                                    Spacer(modifier = Modifier.height(1.dp))
+                                    Text(
+                                        text = "afdian.com/a/BaiShu123987",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                Spacer(modifier = Modifier.width(8.dp))
+                                FilledTonalButton(
+                                    onClick = openSponsor,
+                                    shape = MaterialTheme.shapes.medium,
+                                    modifier = Modifier.height(36.dp),
+                                    contentPadding = PaddingValues(horizontal = 12.dp)
+                                ) {
+                                    Text(strings.sponsorAction, style = MaterialTheme.typography.labelLarge)
+                                }
+                            }
+                        }
+                    }
+                    item(key = "settings_github") {
+                        val openGitHub: () -> Unit = {
+                            val url = "https://github.com/baishu136/OmniDownloader"
+                            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url))
+                            try {
+                                context.startActivity(intent)
+                            } catch (_: android.content.ActivityNotFoundException) {
+                                val clipboard = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                                clipboard.setPrimaryClip(android.content.ClipData.newPlainText("GitHub", url))
+                                Toast.makeText(context, url, Toast.LENGTH_LONG).show()
+                            }
+                        }
+                        Spacer(Modifier.height(12.dp))
+                        OmniCard(
+                            modifier = Modifier.testTag("settings-github"),
+                            onClick = openGitHub
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "GitHub",
+                                        style = MaterialTheme.typography.bodyLarge,
+                                        fontWeight = FontWeight.Medium
+                                    )
+                                    Spacer(modifier = Modifier.height(1.dp))
+                                    Text(
+                                        text = "github.com/baishu136/OmniDownloader",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                Spacer(modifier = Modifier.width(8.dp))
+                                GitHubCatButton(
+                                    onClick = openGitHub,
+                                    modifier = Modifier.testTag("settings-github-cat")
+                                )
                             }
                         }
                     }
@@ -1512,9 +1602,6 @@ fun SettingsScreen(
     }
 }
 
-/**
- * 轻量下拉选择器：外层只负责弹出菜单，选中项由调用方持久化。
- */
 @Composable
 private fun SettingDropdown(
     options: List<Pair<String, String>>,
@@ -1550,11 +1637,12 @@ private fun SettingDropdown(
 
         OmniOptionMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
             options.forEach { (code, label) ->
-                OmniOptionMenuItem(label = label, selected = code == currentValue,
-                    deferActionUntilClosed = deferActionUntilClosed, onClick = {
-                    onSelect(code)
-                    expanded = false
-                })
+                OmniOptionMenuItem(
+                    label = label,
+                    selected = code == currentValue,
+                    deferActionUntilClosed = deferActionUntilClosed,
+                    onClick = { onSelect(code) }
+                )
             }
         }
     }

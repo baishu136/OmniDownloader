@@ -109,6 +109,20 @@ object LinkNormalizer {
         else -> null
     }
 
+    private val BILI_AUDIO_PATH_REGEX = Regex("""/audio/au([0-9]+)(?:/|$)""", RegexOption.IGNORE_CASE)
+
+    internal fun biliAudioId(url: String): String? {
+        val uri = runCatching { URI(url) }.getOrNull() ?: return null
+        val host = uri.host?.lowercase().orEmpty()
+        if (host != "bilibili.com" && !host.endsWith(".bilibili.com")) return null
+        BILI_AUDIO_PATH_REGEX.find(uri.path.orEmpty())?.groupValues?.getOrNull(1)?.let { return it }
+        if (uri.path.orEmpty().contains("/audio/", ignoreCase = true)) {
+            val sid = parseQuery(uri.rawQuery)["sid"].orEmpty().trim()
+            if (sid.isNotEmpty() && sid.all { it in '0'..'9' }) return sid
+        }
+        return null
+    }
+
     internal fun biliArchiveId(url: String): String? {
         val uri = runCatching { URI(url) }.getOrNull() ?: return null
         uri.path.orEmpty().split('/').firstNotNullOfOrNull(::biliId)?.let { return it }
@@ -243,7 +257,7 @@ object LinkNormalizer {
         return when (platform) {
             PLATFORM_YOUTUBE -> query.containsKey("list")
             PLATFORM_BILIBILI -> path.contains("/list/") ||
-                query.containsKey("sid") || query.containsKey("season_id")
+                (!path.contains("/audio/", ignoreCase = true) && query.containsKey("sid")) || query.containsKey("season_id")
             PLATFORM_DOUYIN -> !query["mix_id"].isNullOrBlank() || !query["collection_id"].isNullOrBlank() ||
                 path.contains("/collection") || path.contains("/mix")
             PLATFORM_XHS -> path.contains("/collection")
@@ -258,6 +272,7 @@ object LinkNormalizer {
         val query = parseQuery(uri.rawQuery)
         return when (platform) {
             PLATFORM_BILIBILI -> {
+                biliAudioId(url)?.let { return "au$it" }
                 val id = biliArchiveId(url) ?: return null
                 val page = biliPage(url) ?: return null
                 "$id:p$page"

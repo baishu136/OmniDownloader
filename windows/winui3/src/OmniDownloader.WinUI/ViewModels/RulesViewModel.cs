@@ -84,6 +84,7 @@ public sealed partial class RulesViewModel : ObservableObject
     private readonly AppServices _services;
     private readonly MainViewModel _main;
     private readonly SemaphoreSlim _overviewGate = new(1, 1);
+    private int _policyRevision;
     private readonly List<DownloadRuleDto> _catalogRules = new();
     private long _lastOverviewUtcTicks;
     private string _quickChoiceSignature = string.Empty;
@@ -131,6 +132,7 @@ public sealed partial class RulesViewModel : ObservableObject
         {
             if (SetProperty(ref _clipboardWatchEnabled, value) && !_suppressPolicySync)
             {
+                ClipboardPaused = false;
                 OnPropertyChanged(nameof(ClipboardStatusSummary));
                 _ = PersistRulePolicyAsync();
             }
@@ -140,13 +142,12 @@ public sealed partial class RulesViewModel : ObservableObject
     public bool ClipboardPaused
     {
         get => _clipboardPaused;
-        set
+        private set
         {
             if (SetProperty(ref _clipboardPaused, value))
             {
                 OnPropertyChanged(nameof(ClipboardStatusSummary));
                 OnPropertyChanged(nameof(ClipboardPauseButtonText));
-                if (!_suppressPolicySync) _ = PersistRulePolicyAsync();
             }
         }
     }
@@ -238,7 +239,7 @@ public sealed partial class RulesViewModel : ObservableObject
     {
         get
         {
-            if (!ClipboardWatchEnabled) return _services.Loc.T("未开启");
+            if (!ClipboardWatchEnabled) return _services.Loc.T("仅在应用运行时监听剪贴板");
             if (ClipboardPaused) return _services.Loc.T("已暂停");
             return _services.Loc.T("监听中");
         }
@@ -288,12 +289,13 @@ public sealed partial class RulesViewModel : ObservableObject
             {
                 RuleCategories.Collection => _services.Loc.T("新建合集下载规则"),
                 RuleCategories.Batch => _services.Loc.T("新建批量下载规则"),
+                RuleCategories.Background => _services.Loc.T("后台监听下载规则"),
                 _ => _services.Loc.T("新建快速解析规则")
             },
             Category = cat,
             Triggers = RuleCategories.DefaultTriggers(cat),
             Priority = 100,
-            Execution = new RuleExecutionConfigDto { Action = "confirm", MaxTasks = 100 }
+            Execution = new RuleExecutionConfigDto { Action = cat == RuleCategories.Background ? "auto_download" : "confirm", MaxTasks = 100 }
         };
         var node = System.Text.Json.Nodes.JsonNode.Parse(template.ToFormattedJson()) as System.Text.Json.Nodes.JsonObject;
         if (node?["files"] is System.Text.Json.Nodes.JsonObject filesObj)
@@ -367,27 +369,32 @@ public sealed partial class RulesViewModel : ObservableObject
         try
         {
             _main.RunOnUi(() => IsLoading = true);
+            var revision = Volatile.Read(ref _policyRevision);
             var ov = await _services.ApiClient.GetRulesOverviewAsync().ConfigureAwait(false);
             _main.RunOnUi(() =>
             {
-                _suppressPolicySync = true;
-                try
+                // 概览返回前用户可能已改动开关，旧快照只更新规则列表。
+                if (revision == Volatile.Read(ref _policyRevision))
                 {
-                    RulesSystemEnabled = ov.Settings.RulesSystemEnabled;
-                    ClipboardWatchEnabled = ov.Settings.ClipboardWatchEnabled;
-                    ClipboardPaused = ov.Settings.ClipboardPaused;
-                    ClipboardDebounceMs = ov.Settings.ClipboardDebounceMs;
-                    ClipboardDedupWindowSec = ov.Settings.ClipboardDedupWindowSec;
-                    ClipboardShowTrayNotice = ov.Settings.ClipboardShowTrayNotice;
-                    QuickDownloadMultiPolicy = ov.Settings.QuickDownloadMultiPolicy;
-                }
-                finally
-                {
-                    _suppressPolicySync = false;
-                }
+                    _suppressPolicySync = true;
+                    try
+                    {
+                        RulesSystemEnabled = ov.Settings.RulesSystemEnabled;
+                        ClipboardWatchEnabled = ov.Settings.ClipboardWatchEnabled;
+                        ClipboardPaused = ov.Settings.ClipboardPaused;
+                        ClipboardDebounceMs = ov.Settings.ClipboardDebounceMs;
+                        ClipboardDedupWindowSec = ov.Settings.ClipboardDedupWindowSec;
+                        ClipboardShowTrayNotice = ov.Settings.ClipboardShowTrayNotice;
+                        QuickDownloadMultiPolicy = ov.Settings.QuickDownloadMultiPolicy;
+                    }
+                    finally
+                    {
+                        _suppressPolicySync = false;
+                    }
 
-                OnPropertyChanged(nameof(ClipboardStatusSummary));
-                RaisePolicyChanged();
+                    OnPropertyChanged(nameof(ClipboardStatusSummary));
+                    RaisePolicyChanged();
+                }
 
                 _catalogRules.Clear();
                 foreach (var r in ov.Rules)
@@ -507,7 +514,7 @@ public sealed partial class RulesViewModel : ObservableObject
 
     public async Task PersistRulePolicyAsync()
     {
-        // 「启用下载规则」总开关已移除，保持系统级开启，由各条规则开关独立控制生效
+        var revision = Interlocked.Increment(ref _policyRevision);
         _rulesSystemEnabled = true;
         var dto = new RuleSettingsDto
         {
@@ -525,13 +532,19 @@ public sealed partial class RulesViewModel : ObservableObject
             RaisePolicyChanged();
         });
         if (!_main.IsBackendConnected) return;
+        await _overviewGate.WaitAsync().ConfigureAwait(false);
         try
         {
-            await _services.ApiClient.UpdateRuleSettingsAsync(dto).ConfigureAwait(false);
+            if (revision == Volatile.Read(ref _policyRevision))
+                await _services.ApiClient.UpdateRuleSettingsAsync(dto).ConfigureAwait(false);
         }
         catch (Exception ex)
         {
             _main.Notify(ex.Message, InfoBarSeverity.Error);
+        }
+        finally
+        {
+            _overviewGate.Release();
         }
     }
 

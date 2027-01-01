@@ -1118,7 +1118,10 @@ class TaskManager:
                                 live_task.source_ref = working_task.source_ref
                             if working_task.plugin_version_snapshot is not None:
                                 live_task.plugin_version_snapshot = working_task.plugin_version_snapshot
-                elif site in ("抖音", "小红书", "快手", "小黑盒", "Pixiv"):
+                elif site in ("抖音", "小红书", "快手", "小黑盒", "Pixiv") or (
+                    str(working_task.selected_video_format_id or working_task.selected_resolution).startswith("auto_")
+                    and __import__("engine.platforms", fromlist=["PlatformEngine"]).PlatformEngine.has_snapshot(working_task.url)
+                ):
                     from engine.platforms import PlatformEngine
                     final_path = await PlatformEngine.download(working_task, on_progress, cancel_ev)
                 elif site == "哔哩哔哩":

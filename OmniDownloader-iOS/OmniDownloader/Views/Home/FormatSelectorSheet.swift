@@ -24,6 +24,7 @@ struct FormatSelectorSheet: View {
 
     private func L(_ text: String) -> String { OmniLocalization.text(text, language: language) }
     private var episodes: [VideoMetadata] { metadata.multiMediaList.isEmpty ? [metadata] : metadata.multiMediaList }
+    private var isAudioOnlyMedia: Bool { !metadata.isGif && metadata.availableVideoFormats.isEmpty && !metadata.availableAudioFormats.isEmpty }
     private func identity(_ item: VideoMetadata) -> String { item.mediaId ?? item.url }
 
     private var selectedOption: FormatOption? {
@@ -100,12 +101,16 @@ struct FormatSelectorSheet: View {
                 // 下载模式下拉 + 保存封面开关
                 HStack(spacing: 10) {
                     Menu {
-                        modeMenuItem(.videoWithAudio, L("视频"), "film")
-                        modeMenuItem(.videoOnly, L("纯画面"), "speaker.slash")
+                        if !isAudioOnlyMedia {
+                            modeMenuItem(.videoWithAudio, L("视频"), "film")
+                            modeMenuItem(.videoOnly, L("纯画面"), "speaker.slash")
+                        }
                         if !metadata.isGif {
                             modeMenuItem(.audioOnly, L("音频"), "music.note")
                         }
-                        modeMenuItem(.gif, "GIF", "photo.stack")
+                        if !isAudioOnlyMedia {
+                            modeMenuItem(.gif, "GIF", "photo.stack")
+                        }
                     } label: {
                         HStack(spacing: 6) {
                             Image(systemName: modeIcon(type))
@@ -271,13 +276,13 @@ struct FormatSelectorSheet: View {
             didSeed = true
             selectedEpisodes = Set(episodes.map(identity))
             if let plan = initialRulePlan {
-                type = metadata.isGif ? .gif : plan.downloadType
+                type = metadata.isGif ? .gif : (isAudioOnlyMedia ? .audioOnly : plan.downloadType)
                 audio = plan.audioFormat
                 container = plan.container
                 saveCover = plan.saveCover
                 selectedFormat = plan.selectedFormat?.formatId ?? ""
             } else {
-                type = metadata.isGif ? .gif : .videoWithAudio
+                type = metadata.isGif ? .gif : (isAudioOnlyMedia ? .audioOnly : .videoWithAudio)
                 container = settings.defaultVideoContainer
             }
         }

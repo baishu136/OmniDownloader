@@ -143,8 +143,9 @@ public static class RuleCategories
     public const string Collection = "collection";
     public const string Batch = "batch";
     public const string QuickParse = "quick_parse";
+    public const string Background = "background";
 
-    public static readonly IReadOnlyList<string> All = new[] { Collection, Batch, QuickParse };
+    public static readonly IReadOnlyList<string> All = new[] { Collection, Batch, QuickParse, Background };
 
     public static string Normalize(string? raw)
     {
@@ -153,6 +154,7 @@ public static class RuleCategories
         {
             Collection or "合集" or "合集下载规则" => Collection,
             Batch or "批量" or "批量下载规则" => Batch,
+            Background or "后台监听下载规则" => Background,
             _ => QuickParse
         };
     }
@@ -161,6 +163,7 @@ public static class RuleCategories
     {
         Collection => "合集下载规则",
         Batch => "批量下载规则",
+        Background => "后台监听下载规则",
         _ => "快速解析下载规则"
     };
 
@@ -168,6 +171,7 @@ public static class RuleCategories
     {
         Collection => new() { "collection" },
         Batch => new() { "batch" },
+        Background => new() { "background" },
         _ => new() { "manual", "clipboard" }
     };
 
@@ -269,7 +273,7 @@ public sealed class RuleSettingsDto
     [JsonPropertyName("rulesSystemEnabled")]
     public bool RulesSystemEnabled { get; set; } = true;
 
-    [JsonPropertyName("clipboardWatchEnabled")]
+    [JsonPropertyName("backgroundDownloadEnabled")]
     public bool ClipboardWatchEnabled { get; set; }
 
     [JsonPropertyName("clipboardPaused")]

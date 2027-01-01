@@ -3,6 +3,18 @@ import Combine
 
 extension Notification.Name { static let omniAnalyzeURL=Notification.Name("omniAnalyzeURL") }
 
+extension ImagePost {
+    func canResume(_ task: DownloadTask) -> Bool {
+        guard task.status == .waitingForAuth,
+              task.downloadType == .image || task.downloadType == .imageZip,
+              task.imagePlatform == nil || task.imagePlatform == platform,
+              task.mediaId.map({ $0 == contentId }) ?? (task.url == url) else { return false }
+        if frameArchive != nil { return task.downloadType == .imageZip }
+        let ids = Set(task.selectedImageIds ?? [])
+        return !ids.isEmpty && ids.isSubset(of: Set(resources.map(\.id)))
+    }
+}
+
 @MainActor public final class DownloadManager:ObservableObject{
     public struct RemovedTaskRecord: Equatable {
         public let task: DownloadTask
@@ -99,12 +111,12 @@ extension Notification.Name { static let omniAnalyzeURL=Notification.Name("omniA
                     guard let self=self,self.generations[task.id]==generation else{return}
                     let now=ProcessInfo.processInfo.systemUptime
                     if value<98,now-(self.progressTimes[task.id] ?? 0)<0.25{return};self.progressTimes[task.id]=now
-                    // 高频进度仅刷新单卡 TaskProgressStore，仅在状态跃迁（如 85% 进入处理阶段）时才触碰 tasks 数组，杜绝整页列表重绘。
-                    TaskProgressStore.shared.updateStage(taskId: task.id, progress: value, stage: message)
+                    // 完成后相册写入可能尚未结束，忽略这段时间里迟到的进度。
+                    let store = TaskProgressStore.shared
+                    guard let status = store.runningStatus(for: task.id) else { return }
+                    store.updateStage(taskId: task.id, progress: value, stage: message)
                     let targetStatus: TaskStatus = value >= 85 ? .processing : .downloading
-                    if let current = self.tasks.first(where: { $0.id == task.id }),
-                       [.downloading, .processing].contains(current.status),
-                       current.status != targetStatus {
+                    if status != targetStatus {
                         self.update(task.id){ item in
                             item.progress = value
                             item.eta = message
@@ -186,6 +198,7 @@ extension Notification.Name { static let omniAnalyzeURL=Notification.Name("omniA
     }
     func acceptRefreshed(_ metadata:VideoMetadata)->Bool{
         guard let id=pendingRetry,let index=tasks.firstIndex(where:{$0.id==id}) else{return false}
+        guard ![.image, .imageZip].contains(tasks[index].downloadType) else { return false }
         let old=tasks[index],rows=metadata.multiMediaList.isEmpty ? [metadata]:metadata.multiMediaList
         guard let row=rows.first(where:{old.mediaId==nil || $0.mediaId==old.mediaId}),!row.availableVideoFormats.isEmpty else{return false}
         guard let format=row.availableVideoFormats.first(where:{MediaQuality.meets($0,old)}) else{return false}
@@ -249,11 +262,12 @@ extension Notification.Name { static let omniAnalyzeURL=Notification.Name("omniA
     public func clearCompletedTasks(){tasks.removeAll{$0.status == .completed};saveTasks(force:true)}
     func resumeForegroundProcessing(){let ids=foregroundPaused;foregroundPaused.removeAll();for id in ids{if tasks.first(where:{$0.id==id})?.status == .paused{retryTask(id:id)}}}
     public func clearHistory(){guard !tasks.contains(where:{[.pending,.downloading,.processing].contains($0.status)}) else{return};operations.values.forEach{$0.cancel()};operations.removeAll();generations.removeAll();tasks.removeAll();saveTasks(force:true)}
-    func acceptRefreshedImages(_ post:ImagePost)->Bool{
-        guard let id=pendingRetry,let index=tasks.firstIndex(where:{$0.id==id}),[.image,.imageZip].contains(tasks[index].downloadType) else{return false}
-        let old=tasks[index],ids=Set(old.selectedImageIds ?? []),available=Set(post.resources.map(\.id))
-        guard ids.isSubset(of:available),!ids.isEmpty else{return false}
-        var replacement=DownloadTask(id:old.id,url:post.url,title:old.title,author:post.author,thumbnailUrl:old.thumbnailUrl,downloadType:old.downloadType,collectionId:old.collectionId,collectionTitle:old.collectionTitle,episodeIndex:old.episodeIndex,episodeTotal:old.episodeTotal,mediaId:post.contentId,imagePlatform:post.platform,selectedImageIds:Array(ids))
+    func acceptRefreshedImages(_ post: ImagePost) -> Bool {
+        guard let id = pendingRetry, let index = tasks.firstIndex(where: { $0.id == id }) else { return false }
+        let old = tasks[index]
+        guard post.canResume(old) else { return false }
+        MediaSources.shared.remember(post)
+        var replacement=DownloadTask(id:old.id,url:post.url,title:old.title,author:post.author,thumbnailUrl:old.thumbnailUrl,downloadType:old.downloadType,collectionId:old.collectionId,collectionTitle:old.collectionTitle,episodeIndex:old.episodeIndex,episodeTotal:old.episodeTotal,mediaId:post.contentId,imagePlatform:post.platform,selectedImageIds:old.selectedImageIds)
         replacement.createdAt=old.createdAt;tasks[index]=replacement;pendingRetry=nil;saveTasks(force:true);pump();return true
     }
     public func pauseAll() {

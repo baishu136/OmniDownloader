@@ -72,11 +72,16 @@ final class NavigationTests: XCTestCase {
         XCTAssertTrue(analyze.exists)
         XCTAssertFalse(analyze.isEnabled)
         XCTAssertGreaterThanOrEqual(analyze.frame.height, 44)
+        let importButton = app.buttons["omni.action.importText"]
+        XCTAssertTrue(importButton.isHittable)
+        XCTAssertGreaterThanOrEqual(importButton.frame.height, 44)
 
         field.tap()
         field.typeText("https://example.com/video")
         XCTAssertTrue(analyze.isEnabled)
+        XCTAssertFalse(importButton.exists)
         app.buttons["清空"].tap()
+        XCTAssertTrue(importButton.waitForExistence(timeout: 2))
         XCTAssertFalse(analyze.isEnabled)
         if app.keyboards.element.exists {
             let doneBtn = app.toolbars.buttons["完成"]

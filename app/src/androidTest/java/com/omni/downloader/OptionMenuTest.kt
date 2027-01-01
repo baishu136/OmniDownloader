@@ -111,6 +111,8 @@ class OptionMenuTest {
     }
     @Test fun backDismissesWithoutExecutingAnOptionAndCanReopen() {
         render(); open()
+        compose.onNodeWithTag("omni_option_menu").assertIsDisplayed()
+        compose.onNodeWithText("选项 0").assertIsSelected()
         InstrumentationRegistry.getInstrumentation().uiAutomation.executeShellCommand("input keyevent 4").use {
             java.io.FileInputStream(it.fileDescriptor).bufferedReader().readText()
         }

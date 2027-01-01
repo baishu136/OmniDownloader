@@ -216,11 +216,6 @@
                 </NavigationView.MenuItems>
 
                 <NavigationView.FooterMenuItems>
-                    <NavigationViewItem x:Name="NavPlugins" Content="{x:Bind Vm.Loc.NavPlugins, Mode=OneWay}" Tag="plugins" SizeChanged="NavAnchorItem_SizeChanged" locui:Motion.NavHoverSpread="True">
-                        <NavigationViewItem.Icon>
-                            <FontIcon Glyph="&#xEA86;" />
-                        </NavigationViewItem.Icon>
-                    </NavigationViewItem>
                     <NavigationViewItem x:Name="NavSettings" Content="{x:Bind Vm.Loc.NavSettings, Mode=OneWay}" Tag="settings" SizeChanged="NavAnchorItem_SizeChanged" locui:Motion.NavHoverSpread="True">
                         <NavigationViewItem.Icon>
                             <FontIcon Glyph="&#xE713;" />

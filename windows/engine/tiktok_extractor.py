@@ -10,7 +10,7 @@ import time
 import asyncio
 from pathlib import Path
 from typing import Optional, List, Dict, Any, Callable
-from urllib.parse import quote
+from urllib.parse import quote, urlsplit
 import requests
 
 from core.models import VideoMetadata, FormatOption, DownloadTask, DownloadType, TaskStatus
@@ -30,7 +30,8 @@ class TikTokDirectExtractor:
 
     @classmethod
     def is_supported(cls, url: str) -> bool:
-        return "tiktok.com" in url.lower()
+        host = (urlsplit(url).hostname or '').lower()
+        return host == 'tiktok.com' or host.endswith('.tiktok.com')
 
     @classmethod
     async def extract(cls, raw_url: str) -> VideoMetadata:
@@ -38,10 +39,15 @@ class TikTokDirectExtractor:
 
     @classmethod
     def _extract_sync(cls, raw_url: str) -> VideoMetadata:
-        # 跟随重定向
         proxies = {"http": config.proxy_url, "https": config.proxy_url} if config.proxy_url else None
-        resp = requests.head(raw_url, headers={"User-Agent": MOBILE_UA}, proxies=proxies, allow_redirects=True, timeout=12)
-        resolved_url = resp.url
+        # 对已有作品 ID 的链接发 HEAD 有时会跳转到 /notfound。
+        parts = urlsplit(raw_url)
+        if parts.hostname in ('tiktok.com', 'www.tiktok.com', 'm.tiktok.com') and re.fullmatch(
+                r'/@[^/]+/video/[0-9]+/?', parts.path):
+            resolved_url = 'https://www.tiktok.com' + parts.path.rstrip('/')
+        else:
+            resp = requests.head(raw_url, headers={"User-Agent": MOBILE_UA}, proxies=proxies, allow_redirects=True, timeout=12)
+            resolved_url = resp.url
 
         encoded = quote(resolved_url, safe="")
         api_url = f"https://www.tikwm.com/api/?url={encoded}&hd=1"
@@ -63,12 +69,19 @@ class TikTokDirectExtractor:
         if not play_url:
             raise RuntimeError("未获取到 TikTok 视频下载地址")
 
+        from engine.quality import label
+        width = int(data.get("width") or 0)
+        height = int(data.get("height") or 0)
+        res_label = label(width, height) if (width or height) else "无水印源视频（尺寸待确认）"
+
         formats = [
             FormatOption(
                 formatId=play_url,
-                resolutionLabel="1080P/超清无水印",
+                resolutionLabel=res_label,
+                width=width,
+                height=height,
                 ext="mp4",
-                note="TikWM 高清流"
+                note="TikWM 直连流"
             )
         ]
 

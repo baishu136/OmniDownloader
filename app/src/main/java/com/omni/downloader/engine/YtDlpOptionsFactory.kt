@@ -207,7 +207,7 @@ object YtDlpOptionsFactory {
                 // Safari UA makes Instagram's API return an empty-media login error.
             }
             LinkNormalizer.PLATFORM_FACEBOOK -> {
-                request.addOption("--add-header", "User-Agent:$DESKTOP_CHROME_UA")
+                // 保留上游提取器默认请求头与流下载防限速 UA（facebookexternalhit/1.1），避免全局桌面 UA 干扰提取
             }
             LinkNormalizer.PLATFORM_PINTEREST -> {
                 request.addOption("--add-header", "User-Agent:$DESKTOP_CHROME_UA")

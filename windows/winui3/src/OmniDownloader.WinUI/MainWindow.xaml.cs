@@ -28,7 +28,6 @@ public sealed partial class MainWindow : Window
         ["home"] = typeof(HomePage),
         ["batch"] = typeof(BatchPage),
         ["tasks"] = typeof(TasksPage),
-        ["plugins"] = typeof(PluginsPage),
         ["settings"] = typeof(SettingsPage)
     };
 
@@ -42,8 +41,7 @@ public sealed partial class MainWindow : Window
     private bool _onboardingAutoChecked;
     private bool _userAgreementAccepted;
     private bool _userAgreementPrompting;
-    private readonly ShortcutChordTracker _shortcutTracker = new();
-    private KeyEventHandler? _globalKeyUpHandler;
+    private bool _readingQuickPaste;
     private bool _isAlwaysOnTop;
     private TrayIconManager? _trayIcon;
     private ClipboardWatcherService? _clipboardWatcher;
@@ -185,8 +183,6 @@ public sealed partial class MainWindow : Window
 
         RootGrid.ActualThemeChanged += RootGrid_ActualThemeChanged;
         RootGrid.PreviewKeyDown += RootGrid_PreviewKeyDown;
-        _globalKeyUpHandler = new KeyEventHandler(RootGrid_PreviewKeyUp);
-        RootGrid.AddHandler(UIElement.PreviewKeyUpEvent, _globalKeyUpHandler, true);
         RootGrid.AddHandler(UIElement.PointerPressedEvent, new PointerEventHandler(OnClientPressed), true);
         RootGrid.AddHandler(UIElement.PointerWheelChangedEvent, new PointerEventHandler(OnPrewarmInput), true);
         Vm.ThemeAppearanceChanged += Vm_ThemeAppearanceChanged;
@@ -453,11 +449,28 @@ public sealed partial class MainWindow : Window
             _idlePrewarmDeferredUntilMs = Math.Max(_idlePrewarmDeferredUntilMs, Environment.TickCount64 + 450);
     }
 
-    private void RootGrid_PreviewKeyUp(object sender, KeyRoutedEventArgs e)
+    private async Task QuickPasteAsync(TextBox? input)
     {
-        _shortcutTracker.OnKeyUp(
-            isZ: e.Key == Windows.System.VirtualKey.Z,
-            isV: e.Key == Windows.System.VirtualKey.V);
+        if (_readingQuickPaste || Vm.HomeVm.IsAnalyzing) return;
+        _readingQuickPaste = true;
+        try
+        {
+            var clip = await NativeShellHelper.ReadClipboardTextAsync();
+            if (_isClosed || _isExiting || Vm.HomeVm.IsAnalyzing) return;
+            var link = ShortcutChordTracker.ExtractQuickParseUrl(clip);
+            if (link is null)
+            {
+                if (input is not null && input.FocusState != FocusState.Unfocused && clip.Length != 0)
+                    input.SelectedText = clip;
+                else if (input is null)
+                    Vm.Notify("剪贴板中未发现有效链接", InfoBarSeverity.Warning);
+                return;
+            }
+            _clipboardWatcher?.SuppressEcho(clip);
+            await Vm.HomeVm.QuickParseClipboardAsync(link);
+        }
+        catch (Exception ex) { Vm.Notify(ex.Message, InfoBarSeverity.Error); }
+        finally { _readingQuickPaste = false; }
     }
 
     private void RootGrid_PreviewKeyDown(object sender, KeyRoutedEventArgs e)
@@ -480,30 +493,6 @@ public sealed partial class MainWindow : Window
             .HasFlag(Windows.UI.Core.CoreVirtualKeyStates.Down);
 
         var shortcuts = AppServices.Current.LocalState.Current.CustomShortcuts;
-        var quickParseBinding = ShortcutBindingsService.ResolveEffectiveBinding(shortcuts, ShortcutActionIds.QuickParse);
-        if (string.Equals(quickParseBinding, ShortcutBindingsService.CtrlZVChordToken, StringComparison.OrdinalIgnoreCase)
-            && key is Windows.System.VirtualKey.Z or Windows.System.VirtualKey.V)
-        {
-            var isTextInputFocused = key == Windows.System.VirtualKey.V && ctrlDown &&
-                RootGrid.XamlRoot is { } focusRoot &&
-                FocusManager.GetFocusedElement(focusRoot) is TextBox or PasswordBox or RichEditBox;
-
-            // Ctrl+Z+V 快速解析剪贴板（保留文本框内正常 Ctrl+Z 撤销与松开 Z 后的 Ctrl+V 粘贴）
-            if (_shortcutTracker.ProcessKeyDown(
-                    isZ: key == Windows.System.VirtualKey.Z,
-                    isV: key == Windows.System.VirtualKey.V,
-                    ctrlDown: ctrlDown,
-                    altDown: altDown,
-                    shiftDown: shiftDown,
-                    isRepeat: e.KeyStatus.WasKeyDown,
-                    isTextInputFocused: isTextInputFocused,
-                    nowMs: Environment.TickCount64))
-            {
-                e.Handled = true;
-                _ = Vm.HomeVm.QuickParseClipboardAsync();
-                return;
-            }
-        }
 
         if (key == Windows.System.VirtualKey.Escape)
         {
@@ -545,8 +534,14 @@ public sealed partial class MainWindow : Window
         switch (actionId)
         {
             case ShortcutActionIds.QuickParse:
+                if (WorkspaceContentHost.Visibility == Visibility.Visible || RootGrid.XamlRoot is not { } root) return;
+                var focus = FocusManager.GetFocusedElement(root);
+                var homeInput = focus as TextBox;
+                if (focus is TextBox or PasswordBox or RichEditBox or AutoSuggestBox &&
+                    (_committedNavKey != "home" || homeInput?.Name != "UrlInputBox")) return;
+                if (Vm.HomeVm.IsAnalyzing || NativeShellHelper.HasClipboardFiles()) return;
                 e.Handled = true;
-                _ = Vm.HomeVm.QuickParseClipboardAsync();
+                if (!e.KeyStatus.WasKeyDown) _ = QuickPasteAsync(homeInput);
                 break;
             case ShortcutActionIds.Refresh:
                 e.Handled = true;
@@ -554,8 +549,9 @@ public sealed partial class MainWindow : Window
                 {
                     case "tasks": _ = Vm.RefreshTasksAsync(); break;
                     case "batch": _ = Vm.BatchVm.RefreshBatchesAsync(); break;
-                    case "plugins": _ = Vm.SettingsVm.RefreshCorePluginsAsync(); break;
-                    case "settings" when Vm.SettingsVm.CurrentCategory == "naming": _ = Vm.NamingVm.LoadOverviewAsync(); break;
+                    case "settings" when Vm.SettingsVm.CurrentCategory == "plugins": _ = Vm.SettingsVm.RefreshCorePluginsAsync(); break;
+                    case "settings" when Vm.SettingsVm.CurrentCategory is "rules" or "naming":
+                        _ = Task.WhenAll(Vm.NamingVm.LoadOverviewAsync(), Vm.RulesVm.LoadOverviewAsync()); break;
                     case "settings": _ = Vm.RulesVm.LoadOverviewAsync(); break;
                     default: _ = Vm.RefreshTasksAsync(); break;
                 }
@@ -563,30 +559,6 @@ public sealed partial class MainWindow : Window
             case ShortcutActionIds.ToggleMini:
                 e.Handled = true;
                 TitleMiniModeBtn_Click(this, new RoutedEventArgs());
-                break;
-            case ShortcutActionIds.FocusUrl:
-                e.Handled = true;
-                Vm.NavigateTo("home");
-                if (_cachedPages.TryGetValue("home", out var hp) && hp is HomePage homePage)
-                {
-                    homePage.FocusUrlInput();
-                }
-                break;
-            case ShortcutActionIds.NavHome:
-                e.Handled = true;
-                Vm.NavigateTo("home");
-                break;
-            case ShortcutActionIds.NavBatch:
-                e.Handled = true;
-                Vm.NavigateTo("batch");
-                break;
-            case ShortcutActionIds.NavTasks:
-                e.Handled = true;
-                Vm.NavigateTo("tasks");
-                break;
-            case ShortcutActionIds.NavPlugins:
-                e.Handled = true;
-                Vm.NavigateTo("plugins");
                 break;
             case ShortcutActionIds.NavSettings:
                 e.Handled = true;
@@ -1295,7 +1267,6 @@ public sealed partial class MainWindow : Window
         AppServices.Current.MainVm.SetWindowForeground(_workspaceWindowActive);
         if (!_workspaceWindowActive)
         {
-            _shortcutTracker.Reset();
             UiHangWatchdog.CancelClientPress();
             TitleBarInteraction.ResetControls(TitleThemeToggleBtn, TitlePinBtn, TitleMiniModeBtn);
             return;
@@ -1412,11 +1383,6 @@ public sealed partial class MainWindow : Window
         AppServices.Current.RemoveWindowVisibility(this);
         RootGrid.ActualThemeChanged -= RootGrid_ActualThemeChanged;
         RootGrid.PreviewKeyDown -= RootGrid_PreviewKeyDown;
-        if (_globalKeyUpHandler is not null)
-        {
-            RootGrid.RemoveHandler(UIElement.PreviewKeyUpEvent, _globalKeyUpHandler);
-            _globalKeyUpHandler = null;
-        }
         RootGrid.RemoveHandler(UIElement.PointerPressedEvent, new PointerEventHandler(OnClientPressed));
         RootGrid.RemoveHandler(UIElement.PointerWheelChangedEvent, new PointerEventHandler(OnPrewarmInput));
         RootGrid.Loaded -= RootGrid_Loaded;
@@ -1543,7 +1509,7 @@ public sealed partial class MainWindow : Window
         if (_splash is null) _ = ReleaseInitialSurfaceAsync();
     }
 
-    private static readonly string[] IdlePrewarmOrder = ["tasks", "batch", "settings", "plugins"];
+    private static readonly string[] IdlePrewarmOrder = ["tasks", "batch", "settings"];
     private Microsoft.UI.Dispatching.DispatcherQueueTimer? _idlePrewarmTimer;
     private int _idlePrewarmIndex;
     private bool _idlePrewarmStarted;
@@ -1736,14 +1702,13 @@ public sealed partial class MainWindow : Window
         {
             var resp = await AppServices.Current.ApiClient.ExecuteRulesAsync(
                 candidateText,
-                trigger: "clipboard",
+                trigger: "background",
                 ruleMode: "auto",
-                clientSource: "clipboard").ConfigureAwait(false);
+                clientSource: "background").ConfigureAwait(false);
             if (!resp.Matched) return;
 
             var queuedCount = resp.Results.Where(r => r.Status == "queued").Sum(r => Math.Max(r.PlannedCount, r.TaskIds.Count));
             var confirmCount = resp.Results.Count(r => r.Status == "confirm_required");
-            var parseOnlyItems = resp.Results.Where(r => r.Status == "parse_only").ToList();
 
             if (queuedCount > 0)
             {
@@ -1759,14 +1724,6 @@ public sealed partial class MainWindow : Window
             if (confirmCount > 0)
             {
                 _ = Vm.RulesVm.LoadOverviewAsync();
-            }
-            if (parseOnlyItems.Count > 0)
-            {
-                var firstUrl = parseOnlyItems[0].Url;
-                Vm.RunOnUi(() =>
-                {
-                    Vm.HomeVm.FillAndAnalyze(firstUrl);
-                });
             }
         }
         catch (Exception ex)
@@ -2063,7 +2020,6 @@ public sealed partial class MainWindow : Window
         "home" => 0,
         "batch" => 1,
         "tasks" => 2,
-        "plugins" => 3,
         "settings" => 4,
         _ => 0
     };
@@ -2111,7 +2067,6 @@ public sealed partial class MainWindow : Window
         {
             "batch" => new BatchPage(),
             "tasks" => new TasksPage(),
-            "plugins" => new PluginsPage(),
             "settings" => new SettingsPage(),
             _ => new HomePage()
         };
@@ -2770,7 +2725,6 @@ public sealed partial class MainWindow : Window
     {
         "batch" => NavBatch,
         "tasks" => NavTasks,
-        "plugins" => NavPlugins,
         "settings" => NavSettings,
         _ => NavHome
     };

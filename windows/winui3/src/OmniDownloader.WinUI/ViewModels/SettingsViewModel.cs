@@ -1813,7 +1813,9 @@ public sealed partial class SettingsViewModel : ObservableObject
             {
                 StartLoginStatusPolling(SelectedSessionPlatform);
             }
-            _main.Notify("正在打开普通 Edge 登录窗口。Google 登录后请返回目标平台，再点击保存会话并关闭。", InfoBarSeverity.Informational);
+            _main.Notify(status.Platform == "TikTok"
+                ? "选择「使用 Google 登录」，返回 TikTok 并确认已登录后再保存会话。"
+                : "正在打开普通 Edge 登录窗口。Google 登录后请返回目标平台，再点击保存会话并关闭。", InfoBarSeverity.Informational);
         }
         catch (OmniApiException ex) when (ex.StatusCode == 404)
         {
@@ -1923,7 +1925,9 @@ public sealed partial class SettingsViewModel : ObservableObject
         var loc = _services.Loc;
         var baseText = st.Phase switch
         {
+            "OPENING" when st.Platform == "TikTok" => loc.T("TikTok 优先使用 Google Chrome"),
             "OPENING" => loc.T("正在打开普通 Edge 登录窗口…"),
+            "WAITING_LOGIN" when st.Platform == "TikTok" => loc.T("选择「使用 Google 登录」，返回 TikTok 并确认已登录后再保存会话。"),
             "WAITING_LOGIN" => loc.T("请在普通 Edge 窗口中手动登录；此阶段不启用自动化。Google 登录后返回目标平台，再点击「保存会话并关闭」。"),
             "AWAITING_CAPTURE" => loc.T("窗口已关闭，仍可点击保存读取已落盘的会话。"),
             "CAPTURING" => loc.T("正在正常关闭专用窗口并保存会话，请勿同时重开。"),

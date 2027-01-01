@@ -12,6 +12,135 @@ public final class BilibiliExtractor{
         guard code==0 else{throw OmniPlatform.error([-101,-400].contains(code) ? "AUTH_REQUIRED":code == -10403 ? "ACCESS_DENIED":"EXTRACTOR_CHANGED",json["message"] as? String ?? "B站接口未返回可用内容")}
         guard let data=json["data"] as? [String:Any] ?? json["result"] as? [String:Any] else{throw OmniPlatform.error("EXTRACTOR_CHANGED","B站数据不完整")};return data
     }
+    public func extractAuid(from url: String) -> String? {
+        guard let parts = URLComponents(string: url),
+              let host = parts.host?.lowercased(),
+              host == "bilibili.com" || host.hasSuffix(".bilibili.com") else { return nil }
+        if let regex = try? NSRegularExpression(pattern: #"/audio/au([0-9]+)(?:/|$)"#, options: .caseInsensitive),
+           let match = regex.firstMatch(in: parts.path, range: NSRange(parts.path.startIndex..., in: parts.path)) {
+            return (parts.path as NSString).substring(with: match.range(at: 1))
+        }
+        if parts.path.lowercased().contains("/audio/"),
+           let sid = parts.queryItems?.first(where: { $0.name == "sid" })?.value,
+           sid.range(of: #"^[0-9]+$"#, options: .regularExpression) != nil {
+            return sid
+        }
+        return nil
+    }
+
+    private func parseAudioBitrateKbps(_ raw: Any?, qtype: Int) -> Double {
+        let text = String(describing: raw ?? "").lowercased()
+        if let regex = try? NSRegularExpression(pattern: #"([0-9]+(?:\.[0-9]+)?)\s*([km])?"#),
+           let match = regex.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)) {
+            let ns = text as NSString
+            let num = Double(ns.substring(with: match.range(at: 1))) ?? 0
+            if num > 0 {
+                let unit = match.range(at: 2).location != NSNotFound ? ns.substring(with: match.range(at: 2)) : ""
+                return unit == "m" ? num * 1000 : num
+            }
+        }
+        switch qtype {
+        case 3: return 900
+        case 2: return 320
+        case 1: return 192
+        default: return 128
+        }
+    }
+
+    private func inferAudioExt(_ cdnUrl: String, qtype: Int) -> String {
+        let path = URLComponents(string: cdnUrl)?.path.lowercased() ?? ""
+        if path.hasSuffix(".flac") || qtype == 3 { return "flac" }
+        if path.hasSuffix(".mp3") { return "mp3" }
+        return "m4a"
+    }
+
+    private func fetchAudioPlayData(auid: String, quality: Int) async throws -> [String: Any] {
+        let primaryURL = "https://api.bilibili.com/audio/music-service-c/url?songid=\(auid)&quality=\(quality)&privilege=2&mid=0&platform=web"
+        if let primary = try? await ImagePostEngine.json(primaryURL, site: "哔哩哔哩"),
+           NativeMediaParser.number(primary["code"]) == 0,
+           let data = primary["data"] as? [String: Any],
+           let cdns = data["cdns"] as? [String], cdns.contains(where: NativeMediaParser.safeURL) {
+            return data
+        }
+        let fallbackURL = "https://www.bilibili.com/audio/music-service-c/web/url?sid=\(auid)&privilege=2&quality=\(quality)"
+        let fallback = try await ImagePostEngine.json(fallbackURL, site: "哔哩哔哩")
+        let code = NativeMediaParser.number(fallback["code"])
+        guard code == 0, let data = fallback["data"] as? [String: Any] else {
+            throw OmniPlatform.error(code == -101 ? "AUTH_REQUIRED" : code == -403 ? "ACCESS_DENIED" : "EXTRACTOR_CHANGED", fallback["message"] as? String ?? "B站音频接口未返回可用内容")
+        }
+        return data
+    }
+
+    private func extractAudio(auid: String) async throws -> VideoMetadata {
+        let scope = PlatformSession.shared.generation("哔哩哔哩")
+        let infoJSON = try await ImagePostEngine.json("https://www.bilibili.com/audio/music-service-c/web/song/info?sid=\(auid)", site: "哔哩哔哩")
+        let code = NativeMediaParser.number(infoJSON["code"])
+        guard code == 0, let data = infoJSON["data"] as? [String: Any] else {
+            throw OmniPlatform.error(code == -101 ? "AUTH_REQUIRED" : code == -403 ? "ACCESS_DENIED" : code == -404 ? "CONTENT_UNAVAILABLE" : "EXTRACTOR_CHANGED", infoJSON["message"] as? String ?? "B站音频信息获取失败")
+        }
+        let playData = try await fetchAudioPlayData(auid: auid, quality: 3)
+        let cdns = (playData["cdns"] as? [String] ?? []).filter(NativeMediaParser.safeURL)
+        guard let firstCdn = cdns.first else {
+            throw OmniPlatform.error("ACCESS_DENIED", "当前账号未获取到该音频的播放地址，可能需要大会员或付费权益")
+        }
+        guard scope == PlatformSession.shared.generation("哔哩哔哩") else { throw CancellationError() }
+        let durationSec = max(0, NativeMediaParser.number(data["duration"]))
+        let returnedType = playData["type"] != nil ? NativeMediaParser.number(playData["type"]) : 2
+        let actualExt = inferAudioExt(firstCdn, qtype: returnedType)
+        let rawQualities = (playData["qualities"] as? [[String: Any]] ?? []).sorted {
+            NativeMediaParser.number($0["type"]) > NativeMediaParser.number($1["type"])
+        }
+        var audios: [FormatOption] = rawQualities.compactMap { row in
+            let qtype = NativeMediaParser.number(row["type"])
+            let kbps = parseAudioBitrateKbps(row["bps"], qtype: qtype)
+            let desc = (row["desc"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let labelText = (desc?.isEmpty == false ? desc! : "音质 \(qtype)") + " (\(Int(kbps.rounded()))kbps)"
+            let ext = qtype == 3 ? "flac" : actualExt
+            let sizeBytes: Int64? = (durationSec > 0 && kbps > 0) ? Int64(kbps * 1000.0 / 8.0 * Double(durationSec)) : nil
+            return FormatOption(
+                formatId: "au-q\(qtype)",
+                resolutionLabel: labelText,
+                ext: ext,
+                isAudioOnly: true,
+                sizeBytes: sizeBytes,
+                sourceUrl: firstCdn,
+                bitrateKbps: kbps
+            )
+        }
+        if audios.isEmpty {
+            let kbps = parseAudioBitrateKbps(nil, qtype: returnedType)
+            let sizeBytes: Int64? = (durationSec > 0 && kbps > 0) ? Int64(kbps * 1000.0 / 8.0 * Double(durationSec)) : nil
+            audios = [FormatOption(
+                formatId: "au-q\(returnedType)",
+                resolutionLabel: "B站音频 (\(Int(kbps.rounded()))kbps)",
+                ext: actualExt,
+                isAudioOnly: true,
+                sizeBytes: sizeBytes,
+                sourceUrl: firstCdn,
+                bitrateKbps: kbps
+            )]
+        }
+        let title = (data["title"] as? String ?? playData["title"] as? String ?? "au\(auid)").trimmingCharacters(in: .whitespacesAndNewlines)
+        let author = (data["author"] as? String ?? data["uname"] as? String ?? "B站音乐人").trimmingCharacters(in: .whitespacesAndNewlines)
+        let rawCover = (data["cover"] as? String ?? playData["cover"] as? String ?? "")
+        let cover = rawCover.hasPrefix("//") ? "https:" + rawCover : rawCover.replacingOccurrences(of: "http://", with: "https://")
+        var result = VideoMetadata(
+            url: "https://www.bilibili.com/audio/au\(auid)",
+            title: title.isEmpty ? "au\(auid)" : title,
+            author: author,
+            durationText: String(format: "%02d:%02d", durationSec / 60, durationSec % 60),
+            thumbnailUrl: cover,
+            siteName: "哔哩哔哩",
+            availableVideoFormats: [],
+            availableAudioFormats: audios,
+            mediaId: "au\(auid)",
+            expectedDurationMs: Int64(durationSec) * 1000
+        )
+        result.sourceScope = scope
+        MediaSources.shared.remember(result)
+        return result
+    }
+
     public func extractBvid(from url: String) -> String? {
         guard let parts = URLComponents(string: url) else { return nil }
         for segment in parts.path.split(separator: "/") {
@@ -130,7 +259,9 @@ public final class BilibiliExtractor{
         VideoMetadata(url:item.url,title:item.title,author:item.author,durationText:String(format:"%02d:%02d",Int(item.duration/60000),Int(item.duration/1000%60)),thumbnailUrl:item.thumbnail,siteName:"哔哩哔哩",availableVideoFormats:video,availableAudioFormats:audio,mediaId:item.mediaId,expectedDurationMs:item.duration)
     }
     public func extract(rawUrl:String)async throws->VideoMetadata{
-        let scope=PlatformSession.shared.generation("哔哩哔哩"),pair=try await item(rawUrl),data=try await play(pair.0),streams=formats(data)
+        let resolved=await UrlSniffer.resolveRedirects(for:rawUrl)
+        if let auid=extractAuid(from:resolved){return try await extractAudio(auid:auid)}
+        let scope=PlatformSession.shared.generation("哔哩哔哩"),pair=try await item(resolved),data=try await play(pair.0),streams=formats(data)
         guard !streams.0.isEmpty else{throw OmniPlatform.error("AUTH_REQUIRED","没有取得真实视频流，请检查登录状态与观看权限")}
         guard scope==PlatformSession.shared.generation("哔哩哔哩") else{throw CancellationError()}
         var result=metadata(pair.0,video:streams.0,audio:streams.1)
@@ -150,6 +281,21 @@ public final class BilibiliExtractor{
         guard let regex=try? NSRegularExpression(pattern:#"(\d{3,5})p"#),let match=regex.firstMatch(in:text,range:NSRange(text.startIndex...,in:text)) else{return 0};return Int((text as NSString).substring(with:match.range(at:1))) ?? 0
     }
     public func fetchStreamUrls(for task:DownloadTask)async throws->(videoUrl:String,audioUrl:String,realTitle:String){
+        if let auid=extractAuid(from:task.url){
+            let scope=PlatformSession.shared.generation("哔哩哔哩")
+            let requested=task.selectedVideoFormatId ?? task.selectedResolution
+            let wantQ:Int = {
+                if let range=requested.range(of:#"^au-q([0-3])$"#,options:.regularExpression),
+                   let last=requested[range].last,let q=Int(String(last)){return q}
+                return 3
+            }()
+            let playData=try await fetchAudioPlayData(auid:auid,quality:wantQ)
+            guard scope==PlatformSession.shared.generation("哔哩哔哩") else{throw CancellationError()}
+            guard let firstCdn=(playData["cdns"] as? [String] ?? []).first(where:NativeMediaParser.safeURL) else{
+                throw OmniPlatform.error("ACCESS_DENIED","当前账号未获取到该音频的播放地址，可能需要大会员或付费权益")
+            }
+            return("",firstCdn,task.title.isEmpty ? "au\(auid)" : task.title)
+        }
         let scope=PlatformSession.shared.generation("哔哩哔哩"),pair=try await item(task.url,media:task.mediaId),payload=try await play(pair.0),streams=formats(payload)
         if let id=task.mediaId,id != pair.0.mediaId{throw OmniPlatform.error("MEDIA_ID_MISMATCH","原分集已不可定位，请重新解析")}
         guard scope==PlatformSession.shared.generation("哔哩哔哩") else{throw CancellationError()}

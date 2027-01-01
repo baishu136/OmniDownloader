@@ -23,6 +23,7 @@ import coil.decode.BitmapFactoryDecoder
 import coil.size.Precision
 import coil.size.Scale
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.withContext
 import androidx.compose.ui.platform.LocalContext
 import com.omni.downloader.ui.viewmodel.MainViewModel
@@ -41,13 +42,37 @@ import com.omni.downloader.data.model.ImageResource
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 
+internal class GallerySelection(initial: List<ImageResource>) {
+    private var resources = initial
+    private var known = initial.associate { it.id to Unit }
+    private val picked = mutableStateMapOf<String, Unit>().apply { putAll(known) }
+    val selected: Set<String> get() = picked.keys
+
+    fun toggle(id: String) {
+        if (id in known && picked.remove(id) == null) picked[id] = Unit
+    }
+
+    fun selectAll() { picked.putAll(known) }
+    fun clear() { picked.clear() }
+
+    fun update(rows: List<ImageResource>) {
+        if (resources === rows) return
+        val current = rows.associate { it.id to Unit }
+        // 续扫只默认勾选新增图片，保留用户已经取消的选择。
+        known.keys.forEach { if (it !in current) picked.remove(it) }
+        picked.putAll(current.filterKeys { it !in known })
+        known = current
+        resources = rows
+    }
+}
+
 internal class HomeImageResults(
-    val post: ImagePost?, val selected: Set<String>, val error: String,
-    val onSelection: (Set<String>) -> Unit, val onPreview: (Int) -> Unit,
+    val post: ImagePost?, val selection: GallerySelection, val error: String,
+    val onPreview: (Int) -> Unit,
     val onSave: (Boolean) -> Unit, val imageModel: @Composable (Int) -> Any?,
     val onBrowser: (() -> Unit)?, val scanning: Boolean,
     val onStop: () -> Unit, val onContinue: () -> Unit,
-    val animationFormat: String, val onAnimationFormat: (String)->Unit,val saving:Boolean=false
+    val animationFormat: String, val onAnimationFormat: (String) -> Unit, val saving: StateFlow<Boolean>
 )
 
 @Composable internal fun rememberHomeImageResults(viewModel: MainViewModel, active: Boolean): HomeImageResults {
@@ -55,14 +80,10 @@ internal class HomeImageResults(
     val error by viewModel.imageError.collectAsStateWithLifecycle()
     val browserUrl by viewModel.imageBrowserUrl.collectAsStateWithLifecycle()
     val busy by viewModel.imageBusy.collectAsStateWithLifecycle()
-    val saving by viewModel.imageSaving.collectAsStateWithLifecycle()
     val animationFormat by viewModel.artistAnimationFormat.collectAsStateWithLifecycle()
-    var selected by remember(post?.contentId, post?.url) { mutableStateOf(post?.resources?.map { it.id }?.toSet().orEmpty()) }
-    var known by remember(post?.contentId, post?.url) { mutableStateOf(selected) }
-    LaunchedEffect(post) {
-        val current = post?.resources?.map { it.id }?.toSet().orEmpty()
-        selected = selected.intersect(current) + (current - known); known = current
-    }
+    val rows = post?.resources.orEmpty()
+    val selection = remember(post?.contentId, post?.url) { GallerySelection(rows) }
+    SideEffect { selection.update(rows) }
     var preview by remember(post?.contentId, post?.url) { mutableStateOf<Int?>(null) }
     var browser by remember { mutableStateOf(false) }
     val context = LocalContext.current
@@ -88,15 +109,16 @@ internal class HomeImageResults(
     }
     if (active && browser && browserUrl.isNotBlank()) com.omni.downloader.ui.components.DouyinImagesBrowser(browserUrl,
         onDismiss = { browser = false }, onCaptured = { item, url -> browser = false; viewModel.acceptBrowserImages(item, url) })
-    return HomeImageResults(currentPost, selected, strings.localizeError(error), { selected = it }, { preview = it },
-        { viewModel.downloadImages(selected, it) }, { rememberImageRequest(requests,requireNotNull(currentPost).resources[it],true) },
+    return HomeImageResults(currentPost, selection, strings.localizeError(error), { preview = it },
+        { viewModel.downloadImages(selection.selected, it) }, { rememberImageRequest(requests,requireNotNull(currentPost).resources[it],true) },
         if (error.isNotBlank() && browserUrl.isNotBlank()) ({ browser = true }) else null,
-        busy, viewModel::stopProfileAnalysis, { viewModel.startAnalyze() },animationFormat,{ viewModel.artistAnimationFormat.value=it },saving=saving)
+        busy, viewModel::stopAnalysis, { viewModel.startAnalyze() },animationFormat,{ viewModel.artistAnimationFormat.value=it }, saving = viewModel.imageSaving)
 }
 
 internal fun androidx.compose.foundation.lazy.LazyListScope.homeImageItems(state: HomeImageResults, columns: Int) {
     if (state.error.isNotBlank()) item("home_image_error") {
-        Text(state.error, color = MaterialTheme.colorScheme.error)
+        val stopped = state.error == LocalAppStrings.current.vmAnalysisStopped
+        Text(state.error, color = if (stopped) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error)
         state.onBrowser?.let { OutlinedButton(shape = MaterialTheme.shapes.medium, onClick = it) { Text(LocalAppStrings.current.verifyImagesAndExtract) } }
     }
     state.post?.let { post ->
@@ -127,13 +149,21 @@ internal fun androidx.compose.foundation.lazy.LazyListScope.homeImageItems(state
                 if (state.scanning) TextButton(onClick = state.onStop, modifier = Modifier.testTag("${tagPrefix}_stop")) { Text(strings.stopAnalyzing) }
                 else if (!post.profileComplete) TextButton(onClick = state.onContinue, modifier = Modifier.testTag("${tagPrefix}_continue")) { Text(strings.continueAnalyzing) }
             }
-            Text(strings.selectedCount.format(state.selected.size, post.resources.size), Modifier.testTag("images_selection_count"))
+            Text(strings.selectedCount.format(state.selection.selected.size, post.resources.size), Modifier.testTag("images_selection_count"))
         }
         item("home_image_actions") {
             val strings = LocalAppStrings.current
-            ImageSelectionActions(state.selected.isNotEmpty(),
-            { state.onSelection(post.resources.map { it.id }.toSet()) }, { state.onSelection(emptySet()) }, state.onSave,
-            if (post.route == "x_profile" || post.route == "bilibili_profile") strings.zipByPost else if(post.route=="pixiv_artist") strings.zipByArtwork else strings.zipArchive,saving=state.saving) }
+            val saving by state.saving.collectAsStateWithLifecycle()
+            val archiveLabel = when (post.route) {
+                "x_profile", "bilibili_profile" -> strings.zipByPost
+                "pixiv_artist" -> strings.zipByArtwork
+                else -> strings.zipArchive
+            }
+            ImageSelectionActions(
+                state.selection.selected.isNotEmpty(), state.selection::selectAll, state.selection::clear,
+                state.onSave, archiveLabel, saving = saving
+            )
+        }
         val rows = (post.resources.size + columns - 1) / columns
         items(rows, key = { "home_photo_row:${post.resources[it * columns].id}" }, contentType = { "photo_row" }) { row ->
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -141,8 +171,8 @@ internal fun androidx.compose.foundation.lazy.LazyListScope.homeImageItems(state
                     val index = row * columns + column
                     val image = post.resources.getOrNull(index)
                     if (image == null) Spacer(Modifier.weight(1f)) else key(image.id) {
-                        ImageSelectionCard(image, index, image.id in state.selected, state.imageModel(index),
-                            { state.onSelection(if (image.id in state.selected) state.selected - image.id else state.selected + image.id) },
+                        ImageSelectionCard(image, index, image.id in state.selection.selected, state.imageModel(index),
+                            { state.selection.toggle(image.id) },
                             { state.onPreview(index) }, Modifier.weight(1f))
                     }
                 }
@@ -151,14 +181,23 @@ internal fun androidx.compose.foundation.lazy.LazyListScope.homeImageItems(state
     }
 }
 
-@Composable private fun ArtistAnimationFormat(value: String,onValue: (String)->Unit) {
+@Composable
+private fun ArtistAnimationFormat(value: String, onValue: (String) -> Unit) {
     var expanded by remember { mutableStateOf(false) }
     val strings = LocalAppStrings.current
-    val labels=mapOf("ugoira_gif" to "GIF","ugoira_mp4" to "MP4","ugoira_zip" to strings.originalFramesZip)
+    val labels = remember(strings) {
+        mapOf("ugoira_gif" to "GIF", "ugoira_mp4" to "MP4", "ugoira_zip" to strings.originalFramesZip)
+    }
     Box {
-        TextButton(onClick={expanded=true},modifier=Modifier.testTag("pixiv_artist_format")){Text(strings.animationFormat.format(labels[value]))}
-        com.omni.downloader.ui.components.OmniOptionMenu(expanded,{expanded=false}) {
-            labels.forEach { (key,label) -> com.omni.downloader.ui.components.OmniOptionMenuItem(label,{expanded=false;onValue(key)},selected=value==key) }
+        TextButton(onClick = { expanded = true }, modifier = Modifier.testTag("pixiv_artist_format")) {
+            Text(strings.animationFormat.format(labels[value]))
+        }
+        com.omni.downloader.ui.components.OmniOptionMenu(expanded, { expanded = false }) {
+            labels.forEach { (key, label) ->
+                com.omni.downloader.ui.components.OmniOptionMenuItem(
+                    label, { onValue(key) }, selected = value == key, deferActionUntilClosed = false
+                )
+            }
         }
     }
 }

@@ -165,10 +165,23 @@ internal object PixivNetwork {
             val response=chain.proceed(chain.request())
             inspect(response,active)
         })
+    internal fun defaultRefererForHost(host: String): String? {
+        val h = host.lowercase()
+        return when {
+            h == "pximg.net" || h.endsWith(".pximg.net") -> "https://www.pixiv.net/"
+            h == "hdslb.com" || h.endsWith(".hdslb.com") -> "https://www.bilibili.com/"
+            h == "xhscdn.com" || h.endsWith(".xhscdn.com") -> "https://www.xiaohongshu.com/"
+            h == "sinaimg.cn" || h.endsWith(".sinaimg.cn") -> "https://weibo.com/"
+            else -> null
+        }
+    }
+
     internal fun inspect(response: Response, guard: PixivRequestGuard): Response {
+        val lane = PixivRequestGuard.hostKind(response.request.url.host)
         val isHtml = response.header("Content-Type").orEmpty().contains("text/html", true)
-        val challenge = if (!isHtml) false else if (response.code in setOf(404, 410)) {
-            // 失效图片（如 pximg 404）返回普通 HTML 错误页，不应锁死全局 Pixiv 会话
+        val checkHtmlMarkers = response.code in setOf(404, 410) || (lane == "media" && response.code == 403)
+        val challenge = if (!isHtml) false else if (checkHtmlMarkers) {
+            // 静态图床 403/404/410（如 pximg 防盗链或失效图片）返回普通错误页，只有含人机验证特征才锁死全局会话
             val sample = runCatching { response.peekBody(16 * 1024).string().lowercase() }.getOrDefault("")
             listOf("cf-chl-", "challenge-platform", "verify you are human", "captcha", "complete a security check")
                 .any { it in sample }
@@ -178,7 +191,9 @@ internal object PixivNetwork {
         val loginRedirect=response.code in 300..399 && response.header("Location").orEmpty().lowercase().let {
             it.contains("/login") || it.contains("/captcha") || it.contains("/challenge")
         }
-        if(challenge || loginRedirect || response.code in setOf(401,403,429) || (response.code==503 && response.header("Retry-After")!=null)) {
+        // 与 Windows request_guard.py 对齐：仅 API 域名的 401/403 视为账号鉴权风控，静态图床 403 不锁死全局会话
+        val authDenied = lane == "api" && response.code in setOf(401, 403)
+        if(challenge || loginRedirect || authDenied || response.code == 429 || (response.code==503 && response.header("Retry-After")!=null)) {
             guard.block(if(loginRedirect)401 else response.code,response.header("Retry-After"),challenge)
             response.close()
             guard.acquire("api") // Fail with the persisted cooldown and stable error code.

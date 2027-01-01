@@ -3,6 +3,7 @@ package com.omni.downloader.ui.components
 import android.os.Build
 import android.graphics.RenderEffect
 import android.graphics.Shader
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.tween
@@ -39,6 +40,7 @@ import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupPositionProvider
 import androidx.compose.ui.window.PopupProperties
 import kotlin.math.min
+import com.omni.downloader.ui.design.OmniMotion
 import com.omni.downloader.ui.theme.LocalMenuContainerColor
 
 /** Cherry Mobile's Android ActionMenu geometry, implemented with Compose rather than an RN runtime. */
@@ -69,8 +71,11 @@ fun OmniOptionMenu(
     alignStart: Boolean = false,
     content: @Composable ColumnScope.() -> Unit
 ) {
-    val progress = remember { Animatable(0f) }
     var visible by remember { mutableStateOf(false) }
+    if (!expanded && !visible) return
+
+    val progress = remember { Animatable(0f) }
+    val reduced = OmniMotion.rememberReducedMotion()
     var closing by remember { mutableStateOf(false) }
     var afterClose by remember { mutableStateOf<(() -> Unit)?>(null) }
     val dismiss by rememberUpdatedState(onDismissRequest)
@@ -85,14 +90,14 @@ fun OmniOptionMenu(
             }
         }
     }
-    LaunchedEffect(expanded) {
+    LaunchedEffect(expanded, reduced) {
         if (expanded) {
             closing = false
             afterClose = null
             visible = true
-            progress.animateTo(1f, tween(350, easing = CubicBezierEasing(.34f, 1.25f, .64f, 1f)))
+            progress.animateTo(1f, tween(OmniMotion.resolveDuration(350, reduced), easing = CubicBezierEasing(.34f, 1.25f, .64f, 1f)))
         } else {
-            progress.animateTo(0f, tween(250, easing = CubicBezierEasing(.22f, 1f, .36f, 1f)))
+            progress.animateTo(0f, tween(OmniMotion.resolveDuration(250, reduced), easing = CubicBezierEasing(.22f, 1f, .36f, 1f)))
             visible = false
             val action = afterClose
             afterClose = null
@@ -109,49 +114,58 @@ fun OmniOptionMenu(
         if (dimensions != previousDimensions && expanded) close()
         previousDimensions = dimensions
     }
-    if (expanded || visible) {
-        var opensAbove by remember { mutableStateOf(false) }
-        val placement = remember(density, alignStart) {
-            object : PopupPositionProvider {
-                override fun calculatePosition(anchorBounds: IntRect, windowSize: IntSize,
-                    layoutDirection: LayoutDirection, popupContentSize: IntSize): IntOffset {
-                    val position = OptionMenuPlacement.position(anchorBounds, windowSize, popupContentSize,
-                        with(density) { 16.dp.roundToPx() }, with(density) { 8.dp.roundToPx() }, alignStart)
-                    if (opensAbove != position.above) opensAbove = position.above
-                    return position.offset
-                }
+    var opensAbove by remember { mutableStateOf(false) }
+    val placement = remember(density, alignStart) {
+        object : PopupPositionProvider {
+            override fun calculatePosition(anchorBounds: IntRect, windowSize: IntSize,
+                layoutDirection: LayoutDirection, popupContentSize: IntSize): IntOffset {
+                val position = OptionMenuPlacement.position(anchorBounds, windowSize, popupContentSize,
+                    with(density) { 16.dp.roundToPx() }, with(density) { 8.dp.roundToPx() }, alignStart)
+                if (opensAbove != position.above) opensAbove = position.above
+                return position.offset
             }
         }
-        val dark = MaterialTheme.colorScheme.surface.luminance() < .5f
-        val background = LocalMenuContainerColor.current
-        val maxHeight = minOf(480.dp, (configuration.screenHeightDp.dp - 32.dp - with(density) { imeBottom.toDp() }).coerceAtLeast(32.dp))
-        Popup(popupPositionProvider = placement, onDismissRequest = { close() },
-            properties = PopupProperties(focusable = true, dismissOnBackPress = true, dismissOnClickOutside = true)) {
-            CompositionLocalProvider(LocalMenuInteraction provides MenuInteraction(expanded && !closing) { action, defer -> close(action, defer) }) {
-                Box(Modifier.widthIn(max = (configuration.screenWidthDp.dp - 32.dp).coerceAtLeast(32.dp))
-                    .width(208.dp).heightIn(max = maxHeight)
-                    .testTag("omni_option_menu")
-                    .semantics { paneTitle = menuPaneTitle; if (!expanded || closing) invisibleToUser() }
-                    .graphicsLayer {
-                        val p = progress.value
-                        alpha = (p * 4f).coerceIn(0f, 1f)
-                        shape = MenuRevealShape(p, opensAbove, 32.dp.toPx(), 20.8.dp.toPx())
-                        clip = true
-                        shadowElevation = 24.dp.toPx()
-                        ambientShadowColor = Color.Black.copy(alpha = if (dark) .6f else .15f)
-                        spotShadowColor = ambientShadowColor
-                    }.background(background)) {
-                    Column(Modifier.graphicsLayer {
-                        val p = progress.value
-                        alpha = p.coerceIn(0f, 1f)
-                        translationX = 40.dp.toPx() * (1f - p)
-                        scaleX = .97f + .03f * p; scaleY = scaleX
-                        if (Build.VERSION.SDK_INT >= 31) {
-                            val blur = (1f - p).coerceAtLeast(0f) * 2.dp.toPx()
-                            renderEffect = if (blur > .01f) RenderEffect.createBlurEffect(blur, blur, Shader.TileMode.DECAL).asComposeRenderEffect() else null
-                        }
-                    }.verticalScroll(rememberScrollState()).padding(8.dp), verticalArrangement = Arrangement.spacedBy(2.dp), content = content)
-                }
+    }
+    val dark = MaterialTheme.colorScheme.surface.luminance() < .5f
+    val background = LocalMenuContainerColor.current
+    val maxHeight = minOf(480.dp, (configuration.screenHeightDp.dp - 32.dp - with(density) { imeBottom.toDp() }).coerceAtLeast(32.dp))
+    Popup(popupPositionProvider = placement, onDismissRequest = { close() },
+        properties = PopupProperties(focusable = true, dismissOnBackPress = true, dismissOnClickOutside = true)) {
+        if (Build.VERSION.SDK_INT >= 33) {
+            // 可聚焦的 Popup 使用独立窗口，宿主 Activity 收不到它的预测返回。
+            val view = LocalView.current
+            val onBack by rememberUpdatedState { close() }
+            DisposableEffect(view) {
+                val dispatcher = view.findOnBackInvokedDispatcher()
+                val callback = android.window.OnBackInvokedCallback { onBack() }
+                dispatcher?.registerOnBackInvokedCallback(android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT, callback)
+                onDispose { dispatcher?.unregisterOnBackInvokedCallback(callback) }
+            }
+        }
+        CompositionLocalProvider(LocalMenuInteraction provides MenuInteraction(expanded && !closing) { action, defer -> close(action, defer) }) {
+            Box(Modifier.widthIn(max = (configuration.screenWidthDp.dp - 32.dp).coerceAtLeast(32.dp))
+                .width(208.dp).heightIn(max = maxHeight)
+                .testTag("omni_option_menu")
+                .semantics { paneTitle = menuPaneTitle; if (!expanded || closing) invisibleToUser() }
+                .graphicsLayer {
+                    val p = progress.value
+                    alpha = if (reduced) p.coerceIn(0f, 1f) else (p * 4f).coerceIn(0f, 1f)
+                    shape = MenuRevealShape(if (reduced) 1f else p, opensAbove, 32.dp.toPx(), 20.8.dp.toPx())
+                    clip = true
+                    shadowElevation = 24.dp.toPx()
+                    ambientShadowColor = Color.Black.copy(alpha = if (dark) .6f else .15f)
+                    spotShadowColor = ambientShadowColor
+                }.background(background)) {
+                Column(Modifier.graphicsLayer {
+                    val p = if (reduced) 1f else progress.value
+                    alpha = p.coerceIn(0f, 1f)
+                    translationX = 40.dp.toPx() * (1f - p)
+                    scaleX = .97f + .03f * p; scaleY = scaleX
+                    if (Build.VERSION.SDK_INT >= 31) {
+                        val blur = (1f - p).coerceAtLeast(0f) * 2.dp.toPx()
+                        renderEffect = if (blur > .01f) RenderEffect.createBlurEffect(blur, blur, Shader.TileMode.DECAL).asComposeRenderEffect() else null
+                    }
+                }.verticalScroll(rememberScrollState()).padding(8.dp), verticalArrangement = Arrangement.spacedBy(2.dp), content = content)
             }
         }
     }

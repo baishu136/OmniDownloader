@@ -79,7 +79,7 @@ fun BilibiliGuideDialog(
                         Spacer(Modifier.width(8.dp))
                         Button(
                             shape = MaterialTheme.shapes.medium,
-                            onClick = onLoginClick
+                            onClick = { modalState.dismiss(onLoginClick) }
                         ) {
                             Text(text = strings.bilibiliGuideLogin, fontWeight = FontWeight.Bold)
                         }

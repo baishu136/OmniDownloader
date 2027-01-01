@@ -90,7 +90,7 @@ fun RelaySiteCard(
                     Color(0xFF6366F1), Color(0xFFEC4899), Color(0xFFF59E0B),
                     Color(0xFF14B8A6), Color(0xFF3B82F6), Color(0xFF8B5CF6)
                 )
-                val color = palette[kotlin.math.abs(site.name.hashCode()) % palette.size]
+                val color = palette[kotlin.math.abs(site.name.hashCode() % palette.size)]
                 initial to color
             }
         }

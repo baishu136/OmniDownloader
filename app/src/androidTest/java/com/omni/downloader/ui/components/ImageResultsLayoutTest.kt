@@ -48,7 +48,7 @@ class ImageResultsLayoutTest {
         compose.onNodeWithTag("image_preview_29", useUnmergedTree = true).assertIsDisplayed().performClick()
         compose.runOnIdle { assertEquals(29, preview); assertEquals(29, chosen.size) }
         compose.onNodeWithTag("images_grid").performScrollToIndex(0)
-        compose.onNodeWithTag("images_selection_count").assertTextEquals("已选 30 / 29")
+        compose.onNodeWithTag("images_selection_count").assertTextEquals("已选 29 / 30")
     }
 
     @Test fun actionsStayPinnedAndKeepLiveSelectionAtEndOfList() {
@@ -118,7 +118,7 @@ class ImageResultsLayoutTest {
             assertTrue(saves.all { it.second.size == 30 })
         }
         compose.onNodeWithText("清空选择").performClick()
-        compose.onNodeWithTag("images_selection_count").assertTextEquals("已选 30 / 0")
+        compose.onNodeWithTag("images_selection_count").assertTextEquals("已选 0 / 30")
         compose.onNodeWithTag("images_save").assertIsNotEnabled()
         compose.onNodeWithTag("images_zip").assertIsNotEnabled()
         compose.onNodeWithText("全选").performClick()

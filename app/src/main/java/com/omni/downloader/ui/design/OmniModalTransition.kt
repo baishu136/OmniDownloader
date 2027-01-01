@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -30,72 +31,49 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogWindowProvider
 import androidx.core.view.WindowCompat
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 
-/**
- * 统一模态层 / 全屏预览 / 引导层转场控制器：
- * - Fade Through + 0.96 → 1.0 轻微缩放，Emphasized Decelerate，退场更快（220ms）。
- * - 开始退场瞬间立即将 `isExiting` 置为 true，阻断点击穿透。
- * - 接入 Predictive Back 实时跟手缩放与淡出，取消时以临界阻尼弹簧无过冲回弹。
- */
 internal class OmniModalState(
-    internal val progress: Animatable<Float, *>,
-    internal val backDrag: Animatable<Float, *>,
-    internal val reducedMotion: Boolean,
-    private val onRequestDismiss: () -> Unit
+    private val scope: CoroutineScope,
+    private val reduceMotion: State<Boolean>,
+    private val onDismiss: State<() -> Unit>
 ) {
+    val progress = Animatable(0f)
+    val backDrag = Animatable(0f)
+    val reducedMotion get() = reduceMotion.value
     var isExiting by mutableStateOf(false)
-        internal set
+        private set
 
-    fun dismiss() {
-        onRequestDismiss()
+    fun dismiss(onClosed: () -> Unit = { onDismiss.value() }) {
+        if (isExiting) return
+        isExiting = true
+        scope.launch {
+            val remaining = progress.value.coerceIn(0f, 1f)
+            val baseExit = OmniMotion.resolveDuration(OmniMotion.MODAL_EXIT_MS, reducedMotion)
+            val duration = (baseExit * remaining).toInt().coerceAtLeast(1)
+            progress.animateTo(0f, tween(duration, easing = OmniMotion.EmphasizedDecelerate))
+            // 父页面提前销毁时取消后续操作，避免从后台弹出下一层。
+            onClosed()
+        }
     }
 }
 
 @Composable
 internal fun rememberOmniModalState(onDismiss: () -> Unit): OmniModalState {
-    val reducedMotion = OmniMotion.rememberReducedMotion()
-    val progress = remember { Animatable(0f) }
-    val backDrag = remember { Animatable(0f) }
     val scope = rememberCoroutineScope()
-    val currentOnDismiss by rememberUpdatedState(onDismiss)
-
-    lateinit var state: OmniModalState
-    val performDismiss = remember(progress, backDrag, reducedMotion) {
-        {
-            if (!state.isExiting) {
-                state.isExiting = true
-                scope.launch {
-                    val remaining = progress.value.coerceIn(0f, 1f)
-                    val baseExit = OmniMotion.resolveDuration(OmniMotion.MODAL_EXIT_MS, reducedMotion)
-                    val duration = (baseExit * remaining).toInt().coerceAtLeast(1)
-                    try {
-                        progress.animateTo(
-                            targetValue = 0f,
-                            animationSpec = tween(duration, easing = OmniMotion.EmphasizedDecelerate)
-                        )
-                    } finally {
-                        currentOnDismiss()
-                    }
-                }
-            }
+    val reduced = rememberUpdatedState(OmniMotion.rememberReducedMotion())
+    val callback = rememberUpdatedState(onDismiss)
+    val state = remember(scope) { OmniModalState(scope, reduced, callback) }
+    LaunchedEffect(state) {
+        if (!state.isExiting) {
+            val enterMs = OmniMotion.resolveDuration(OmniMotion.MODAL_ENTER_MS, state.reducedMotion)
+            state.progress.animateTo(1f, tween(enterMs, easing = OmniMotion.EmphasizedDecelerate))
         }
     }
-    state = remember(progress, backDrag, reducedMotion) {
-        OmniModalState(progress, backDrag, reducedMotion, performDismiss)
-    }
-
-    LaunchedEffect(Unit) {
-        val enterMs = OmniMotion.resolveDuration(OmniMotion.MODAL_ENTER_MS, reducedMotion)
-        progress.animateTo(1f, tween(enterMs, easing = OmniMotion.EmphasizedDecelerate))
-    }
-
     return state
 }
 
-/**
- * 包裹 Dialog 内部内容，提供纯 `graphicsLayer` 的 Fade Through + 缩放、预测性返回跟手和退场瞬间禁用点击穿透。
- */
 @Composable
 internal fun OmniModalContent(
     state: OmniModalState,
@@ -108,14 +86,19 @@ internal fun OmniModalContent(
     var reboundJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
     PredictiveBackHandler(enabled = !state.isExiting) { backEvents ->
         reboundJob?.cancel()
+        val start = state.backDrag.value.coerceIn(0f, 1f)
         try {
             backEvents.collect { event ->
-                state.backDrag.snapTo(event.progress.coerceIn(0f, 1f))
+                val fraction = event.progress.coerceIn(0f, 1f)
+                state.backDrag.snapTo(start + (1f - start) * fraction)
             }
             state.dismiss()
         } catch (_: CancellationException) {
-            reboundJob = reboundScope.launch {
-                state.backDrag.animateTo(0f, OmniMotion.settledFloatSpring())
+            if (!state.isExiting) {
+                reboundJob = reboundScope.launch {
+                    if (state.reducedMotion) state.backDrag.snapTo(0f)
+                    else state.backDrag.animateTo(0f, OmniMotion.settledFloatSpring())
+                }
             }
         }
     }

@@ -17,6 +17,20 @@ public sealed partial class SettingsPage
     private string? _recordingActionId;
     private KeyEventHandler? _shortcutCaptureHandler;
 
+    public bool QuickPasteEnabled
+    {
+        get => ShortcutBindingsService.ResolveEffectiveBinding(
+            AppServices.Current.LocalState.Current.CustomShortcuts, ShortcutActionIds.QuickParse).Length > 0;
+        set
+        {
+            var state = AppServices.Current.LocalState;
+            if (value) state.Current.CustomShortcuts.Remove(ShortcutActionIds.QuickParse);
+            else state.Current.CustomShortcuts[ShortcutActionIds.QuickParse] = string.Empty;
+            state.SaveDeferred();
+            RefreshShortcutsEditor();
+        }
+    }
+
     private void InitializeShortcutsEditor()
     {
         if (CustomShortcutsListPanel is null) return;
@@ -34,6 +48,7 @@ public sealed partial class SettingsPage
             CustomShortcutsListPanel.Children.Clear();
             foreach (var spec in ShortcutBindingsService.AllActions)
             {
+                if (spec.ActionId == ShortcutActionIds.QuickParse) continue;
                 var row = new Grid { ColumnSpacing = 12 };
                 row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
                 row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -81,7 +96,7 @@ public sealed partial class SettingsPage
             }
         }
 
-        var anyModified = false;
+        var anyModified = !QuickPasteEnabled;
         foreach (var spec in ShortcutBindingsService.AllActions)
         {
             if (!_shortcutRows.TryGetValue(spec.ActionId, out var entry)) continue;
@@ -244,6 +259,7 @@ public sealed partial class SettingsPage
     {
         CancelShortcutRecording();
         AppServices.Current.LocalState.Current.CustomShortcuts.Clear();
+        QuickPasteToggle.IsOn = true;
         AppServices.Current.LocalState.SaveDeferred();
         if (ShortcutConflictBar is not null) ShortcutConflictBar.IsOpen = false;
         RefreshShortcutsEditor();

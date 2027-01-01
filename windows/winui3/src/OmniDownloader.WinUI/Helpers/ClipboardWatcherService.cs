@@ -18,7 +18,7 @@ public sealed class ClipboardWatcherService : IDisposable
     private const uint WmClipboardUpdate = 0x031D;
     private const int MaxCandidateTextLength = 24000;
     private static readonly Regex CandidateUrlHintRegex = new(
-        @"https?://[^\s<>""']{4,}|\bBV[A-Za-z0-9]{10}\b",
+        @"https?://[^\s<>""']{4,}|(?<![A-Za-z0-9])(?:BV[A-Za-z0-9]{10}|av[0-9]{1,12})(?![A-Za-z0-9])",
         RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
     private delegate IntPtr WndProcDelegate(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam);

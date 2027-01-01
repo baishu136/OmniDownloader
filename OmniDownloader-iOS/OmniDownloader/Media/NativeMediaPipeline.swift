@@ -137,9 +137,10 @@ enum NativeMediaPipeline {
             input=work.appendingPathComponent("input."+file.pathExtension);try? FileManager.default.removeItem(at:input);try FileManager.default.moveItem(at:file,to:input)
         }else if site=="哔哩哔哩"{
             let streams=try await BilibiliExtractor.shared.fetchStreamUrls(for:task)
-            let audioOnly=task.downloadType == .audioOnly
-            input=try await fetch(audioOnly ? streams.audioUrl:streams.videoUrl,site:site,task:task,work:work,name:audioOnly ? "input.m4a":"input.mp4",progress:{progress($0*70,"正在下载媒体…")})
-            if task.downloadType == .videoWithAudio,!streams.audioUrl.isEmpty{audio=try await fetch(streams.audioUrl,site:site,task:task,work:work,name:"audio.m4a",progress:{progress(70+$0*15,"正在下载音轨…")})}
+            let audioOnly=task.downloadType == .audioOnly || streams.videoUrl.isEmpty
+            let inputExt=audioOnly ? (streams.audioUrl.lowercased().contains(".flac") ? "flac":"m4a"):"mp4"
+            input=try await fetch(audioOnly ? streams.audioUrl:streams.videoUrl,site:site,task:task,work:work,name:"input.\(inputExt)",progress:{progress($0*70,"正在下载媒体…")})
+            if !audioOnly,task.downloadType == .videoWithAudio,!streams.audioUrl.isEmpty{audio=try await fetch(streams.audioUrl,site:site,task:task,work:work,name:"audio.m4a",progress:{progress(70+$0*15,"正在下载音轨…")})}
         }else{
             let metadata:VideoMetadata
             do{metadata=try MediaSources.shared.video(task)}

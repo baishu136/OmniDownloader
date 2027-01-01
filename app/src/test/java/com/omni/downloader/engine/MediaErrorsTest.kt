@@ -52,6 +52,14 @@ class MediaErrorsTest {
             MediaErrorCode.CONTENT_UNAVAILABLE,
             MediaErrors.classify("Video unavailable: removed by uploader")
         )
+        assertEquals(
+            MediaErrorCode.ACCESS_DENIED,
+            MediaErrors.classify("ERROR: [twitch:vod] 2973342439: Your account does not have access to this subscriber-only content")
+        )
+        assertEquals(
+            MediaErrorCode.AUTH_REQUIRED,
+            MediaErrors.classify("ERROR: [twitch:vod] 2973342439: You must be logged into an account that has access to this subscriber-only content.")
+        )
     }
 
     @Test

@@ -21,6 +21,7 @@ from engine.ffmpeg_helper import FFmpegHelper
 
 PC_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
 BV_PATTERN = re.compile(r"BV[a-zA-Z0-9]{10}|av[0-9]+", re.IGNORECASE)
+AU_PATTERN = re.compile(r"/audio/au([0-9]+)(?:/|$)", re.IGNORECASE)
 
 
 def _selected_part(url, identifier, data):
@@ -110,6 +111,8 @@ def _build_bili_video_formats(video_streams: list, duration_sec: float, audio_fo
             bitrate_bps=bw,
             duration_sec=duration_sec,
         )
+        qid = int(v.get("id") or 0)
+        dyn_range = "Dolby Vision" if qid == 126 else ("HDR" if qid == 125 else "")
         formats.append(FormatOption(
             formatId=f'{v.get("id")}-{v.get("codecid", 0)}',
             resolutionLabel=label(w, h),
@@ -117,6 +120,7 @@ def _build_bili_video_formats(video_streams: list, duration_sec: float, audio_fo
             height=h,
             fps=_parse_frame_rate(v.get("frame_rate")),
             vcodec=v.get("codecs") or "",
+            dynamicRange=dyn_range,
             isVideoOnly=True,
             ext="mp4",
             videoBitrateKbps=round(bw / 1000.0, 1) if bw > 0 else 0,
@@ -359,6 +363,241 @@ class BilibiliDirectExtractor:
         return result
 
     @classmethod
+    def extract_auid(cls, url: str) -> Optional[str]:
+        """从 URL 中识别提取 B 站音频 au 号（返回纯数字 sid）。"""
+        parts = urlsplit(url)
+        host = (parts.hostname or '').lower()
+        if not (host == 'bilibili.com' or host.endswith('.bilibili.com')):
+            return None
+        match = AU_PATTERN.search(parts.path)
+        if match:
+            return match.group(1)
+        if '/audio/' in parts.path.lower():
+            sid = parse_qs(parts.query).get('sid', [''])[0].strip()
+            if re.fullmatch(r'[0-9]+', sid):
+                return sid
+        return None
+
+    @classmethod
+    def _audio_headers(cls, auid: str) -> Dict[str, str]:
+        return {
+            "User-Agent": PC_UA,
+            "Referer": f"https://www.bilibili.com/audio/au{auid}",
+            "Origin": "https://www.bilibili.com",
+            "Accept-Language": "zh-CN,zh;q=0.9,en;q=0.8",
+            "Cookie": cls._get_cookie_header(),
+        }
+
+    @classmethod
+    def _fetch_audio_play(cls, auid: str, headers: Dict[str, str], quality: int = 3, mid: str = "0") -> dict:
+        """优先调用返回完整档位表与 320k 流的 music-service-c/url，失败时回退 web/url。"""
+        primary_url = (
+            f"https://api.bilibili.com/audio/music-service-c/url"
+            f"?songid={auid}&quality={quality}&privilege=2&mid={mid or '0'}&platform=web"
+        )
+        primary = cls._request_json(primary_url, headers, "音频播放")
+        if primary.get("code") == 0 and (primary.get("data") or {}).get("cdns"):
+            return primary
+        fallback_url = (
+            f"https://www.bilibili.com/audio/music-service-c/web/url"
+            f"?sid={auid}&privilege=2&quality={quality}"
+        )
+        fallback = cls._request_json(fallback_url, headers, "音频播放")
+        return fallback if (fallback.get("code") == 0 and (fallback.get("data") or {}).get("cdns")) else primary
+
+    @staticmethod
+    def _parse_audio_bps_kbps(raw_bps: Any, qtype: int) -> float:
+        text = str(raw_bps or "").strip().lower()
+        m = re.search(r"([0-9]+(?:\.[0-9]+)?)\s*(k|m)?", text)
+        if m:
+            val = float(m.group(1))
+            unit = m.group(2)
+            return val * 1000.0 if unit == "m" else val
+        return {3: 900.0, 2: 320.0, 1: 192.0, 0: 128.0}.get(int(qtype), 192.0)
+
+    @staticmethod
+    def _infer_audio_ext(cdn_url: str, qtype: int) -> tuple[str, str]:
+        path = urlsplit(cdn_url).path.lower()
+        if path.endswith(".flac") or qtype == 3:
+            return "flac", "flac"
+        if path.endswith(".mp3"):
+            return "mp3", "mp3"
+        return "m4a", "mp4a.40.2"
+
+    @classmethod
+    def _extract_audio_sync(cls, raw_url: str, auid: str) -> VideoMetadata:
+        from engine.size_helper import resolve_format_size_fields
+
+        headers = cls._audio_headers(auid)
+        info_resp = cls._request_json(
+            f"https://www.bilibili.com/audio/music-service-c/web/song/info?sid={auid}",
+            headers,
+            "音频信息",
+        )
+        _validate_api_response(info_resp, "音频信息")
+        data = info_resp.get("data") or {}
+        if not data or str(data.get("id") or "") not in ("", auid):
+            raise RuntimeError("[MEDIA_ID_MISMATCH] 平台未返回目标音频作品")
+
+        account = cls._verify_account(headers)
+        play_resp = cls._fetch_audio_play(auid, headers, quality=3, mid=account["id"] or "0")
+        _validate_api_response(play_resp, "音频播放")
+        play_data = play_resp.get("data") or {}
+        cdns = [u for u in (play_data.get("cdns") or []) if isinstance(u, str) and u.startswith("http")]
+        if not cdns:
+            raise RuntimeError("[ACCESS_DENIED] 当前账号未获取到该音频的播放地址，可能需要大会员或付费权益")
+
+        duration = int(data.get("duration") or 0)
+        returned_type = int(play_data.get("type") if play_data.get("type") is not None else 2)
+        actual_ext, actual_codec = cls._infer_audio_ext(cdns[0], returned_type)
+        qualities = play_data.get("qualities") or []
+        audio_formats: List[FormatOption] = []
+        if qualities:
+            for q in sorted(qualities, key=lambda x: int(x.get("type", 0)), reverse=True):
+                qtype = int(q.get("type", 0))
+                if qtype > returned_type and not account["verified"]:
+                    continue
+                kbps = cls._parse_audio_bps_kbps(q.get("bps"), qtype)
+                ext = "flac" if qtype == 3 else actual_ext
+                codec = "flac" if qtype == 3 else actual_codec
+                sz_bytes, sz_src, sz_text = resolve_format_size_fields(
+                    bitrate_kbps=kbps,
+                    duration_sec=float(duration),
+                )
+                desc = str(q.get("desc") or "").strip() or f"音质 {qtype}"
+                label_text = f"{desc} ({int(round(kbps))}kbps)" if kbps > 0 else desc
+                audio_formats.append(FormatOption(
+                    formatId=f"au-q{qtype}",
+                    resolutionLabel=label_text,
+                    ext=ext,
+                    isAudioOnly=True,
+                    acodec=codec,
+                    videoBitrateKbps=round(kbps, 1),
+                    sizeBytes=sz_bytes,
+                    sizeSource=sz_src,
+                    approximateSize=sz_text,
+                    note=str(q.get("tag") or "B站音乐").strip() or "B站音乐",
+                ))
+        if not audio_formats:
+            kbps = cls._parse_audio_bps_kbps("", returned_type)
+            sz_bytes, sz_src, sz_text = resolve_format_size_fields(
+                bitrate_kbps=kbps,
+                duration_sec=float(duration),
+            )
+            audio_formats.append(FormatOption(
+                formatId=f"au-q{returned_type}",
+                resolutionLabel=f"B站音频 ({int(round(kbps))}kbps)",
+                ext=actual_ext,
+                isAudioOnly=True,
+                acodec=actual_codec,
+                videoBitrateKbps=round(kbps, 1),
+                sizeBytes=sz_bytes,
+                sizeSource=sz_src,
+                approximateSize=sz_text,
+                note="B站音乐",
+            ))
+
+        title = str(data.get("title") or play_data.get("title") or f"au{auid}").strip()
+        author = str(data.get("author") or data.get("uname") or "B站音乐人").strip()
+        cover = str(data.get("cover") or play_data.get("cover") or "").strip()
+        if cover.startswith("//"):
+            cover = "https:" + cover
+        elif cover.startswith("http://"):
+            cover = "https://" + cover[7:]
+        canonical_url = f"https://www.bilibili.com/audio/au{auid}"
+
+        return VideoMetadata(
+            url=canonical_url,
+            mediaId=f"au{auid}",
+            expectedDurationMs=duration * 1000,
+            accessState="FULL" if cdns else "DENIED",
+            accountId=account["id"],
+            accountName=account["name"],
+            accountVerifiedAt=account["checkedAt"],
+            exclusiveType="REGULAR",
+            accessEvidence=[f"accountVerified={account['verified']}", "audioApi=music-service-c", f"returnedType={returned_type}"],
+            title=title,
+            author=author,
+            durationText=format_duration(duration),
+            thumbnailUrl=cover,
+            siteName="哔哩哔哩",
+            availableVideoFormats=[],
+            availableAudioFormats=audio_formats,
+            multiMediaList=[],
+        )
+
+    @classmethod
+    async def _download_audio(cls, task, auid: str, on_progress, cancel_event) -> str:
+        from engine.ytdlp_engine import YtDlpEngine
+
+        headers = cls._audio_headers(auid)
+        account = await asyncio.to_thread(cls._verify_account, headers)
+        fid = str(task.selected_video_format_id or task.selected_resolution or "").strip()
+        m_q = re.fullmatch(r"au-q([0-3])", fid)
+        want_q = int(m_q.group(1)) if m_q else 3
+
+        info_resp = await asyncio.to_thread(
+            cls._request_json,
+            f"https://www.bilibili.com/audio/music-service-c/web/song/info?sid={auid}",
+            headers,
+            "音频信息",
+        )
+        _validate_api_response(info_resp, "音频信息")
+        song = info_resp.get("data") or {}
+        if task.media_id and task.media_id != f"au{auid}":
+            raise ValueError("[MEDIA_ID_MISMATCH] 音频作品身份已改变")
+
+        play_resp = await asyncio.to_thread(cls._fetch_audio_play, auid, headers, want_q, account["id"] or "0")
+        _validate_api_response(play_resp, "音频播放")
+        play_data = play_resp.get("data") or {}
+        cdns = [u for u in (play_data.get("cdns") or []) if isinstance(u, str) and u.startswith("http")]
+        if not cdns:
+            raise RuntimeError("[ACCESS_DENIED] 当前账号未获取到该音频的播放地址，可能需要大会员或付费权益")
+
+        returned_type = int(play_data.get("type") if play_data.get("type") is not None else want_q)
+        ext, acodec = cls._infer_audio_ext(cdns[0], returned_type)
+        abr_kbps = cls._parse_audio_bps_kbps("", returned_type)
+        canonical_url = f"https://www.bilibili.com/audio/au{auid}"
+        info = dict(
+            id=f"au{auid}",
+            title=task.title or song.get("title") or f"au{auid}",
+            webpage_url=canonical_url,
+            extractor="BilibiliAudioNative",
+            duration=song.get("duration") or 0,
+            thumbnail=task.thumbnail_url or song.get("cover") or "",
+            formats=[dict(
+                format_id=f"au-q{returned_type}",
+                url=cdns[0],
+                _backup_urls=cdns[1:],
+                ext=ext,
+                vcodec="none",
+                acodec=acodec,
+                abr=abr_kbps,
+            )],
+            http_headers={"User-Agent": PC_UA, "Referer": canonical_url, "Origin": "https://www.bilibili.com"},
+        )
+        audio_task = task.model_copy(update={"download_type": DownloadType.AUDIO_ONLY}) if task.download_type in (DownloadType.VIDEO_WITH_AUDIO, DownloadType.VIDEO_ONLY) else task
+        cache_key = YtDlpEngine._key(audio_task.url, "哔哩哔哩")
+        with YtDlpEngine._lock:
+            YtDlpEngine._cache[cache_key] = (time.monotonic(), info)
+        try:
+            return await YtDlpEngine.download(audio_task, on_progress, cancel_event)
+        except Exception as exc:
+            if cancel_event.is_set():
+                raise
+            from engine.media_errors import code
+            if code(exc) not in ("NETWORK_ERROR", "ACCESS_DENIED", "CONTENT_UNAVAILABLE", "EXTRACTOR_CHANGED"):
+                raise
+            backups = info["formats"][0].get("_backup_urls") or []
+            if not backups:
+                raise
+            info["formats"][0]["url"] = backups.pop(0)
+            on_progress(0, "", "切换 B 站音频备用 CDN 节点重试", TaskStatus.DOWNLOADING)
+            with YtDlpEngine._lock:
+                YtDlpEngine._cache[cache_key] = (time.monotonic(), info)
+            return await YtDlpEngine.download(audio_task, on_progress, cancel_event)
+
+    @classmethod
     def extract_bvid(cls, url: str) -> Optional[str]:
         """从 URL 中识别提取 BV 号或 av 号"""
         parts = urlsplit(url)
@@ -380,6 +619,9 @@ class BilibiliDirectExtractor:
 
     @classmethod
     def _extract_sync(cls, raw_url: str) -> VideoMetadata:
+        auid = cls.extract_auid(raw_url)
+        if auid:
+            return cls._extract_audio_sync(raw_url, auid)
         bvid = cls.extract_bvid(raw_url)
         if not bvid:
             raise ValueError("未能识别到 B 站视频 ID (BV/av)，请检查链接")
@@ -624,6 +866,9 @@ class BilibiliDirectExtractor:
     async def download(cls, task, on_progress, cancel_event):
         from engine.ytdlp_engine import YtDlpEngine
         if YtDlpEngine.has_ready(task): return await YtDlpEngine.download(task, on_progress, cancel_event)
+        auid = cls.extract_auid(task.url)
+        if auid:
+            return await cls._download_audio(task, auid, on_progress, cancel_event)
         bvid = cls.extract_bvid(task.url)
         if not bvid: raise ValueError('无法解析B站视频ID')
         headers = {

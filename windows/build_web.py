@@ -97,8 +97,10 @@ def run_pyinstaller():
         "--collect-all", "yt_dlp",
         "--collect-all", "yt_dlp_ejs",
         "--collect-all", "websockets",
+        "--collect-all", "curl_cffi",
         "--copy-metadata", "yt-dlp",
         "--copy-metadata", "yt-dlp-ejs",
+        "--copy-metadata", "curl-cffi",
         "--hidden-import", "pystray",
         "--hidden-import", "PIL",
     ])

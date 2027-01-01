@@ -117,6 +117,15 @@ class PlatformEngine:
     _sources = {}
 
     @classmethod
+    def has_snapshot(cls, url: str) -> bool:
+        try:
+            raw = normalize(url)
+        except Exception:
+            return False
+        snap = cls._sources.get(raw)
+        return bool(snap and time.monotonic() - snap['created'] <= 600)
+
+    @classmethod
     async def extract(cls, raw, site):
         import threading
         cancelled = threading.Event()
@@ -144,7 +153,8 @@ class PlatformEngine:
             if meta.get('error'): raise RuntimeError('[AUTH_REQUIRED] 无法取得Ugoira帧资源')
             frames = meta['body']['frames']
             urls = [meta['body'].get('originalSrc') or meta['body']['src']]
-            formats = [FormatOption(formatId=f'ugoira_{ext}', resolutionLabel=f'Ugoira {ext.upper()}', ext=ext) for ext in ('mp4', 'gif', 'zip')]
+            uw, uh = int(data.get('width') or 0), int(data.get('height') or 0)
+            formats = [FormatOption(formatId=f'ugoira_{ext}', resolutionLabel=f'Ugoira {ext.upper()}', width=uw, height=uh, ext=ext) for ext in ('mp4', 'gif', 'zip')]
             title, author = data.get('title') or identifier, data.get('userName') or ''
             thumbnail = (data.get('urls') or {}).get('small') or ''
         elif site == '抖音':
@@ -202,9 +212,23 @@ class PlatformEngine:
             from engine.size_helper import resolve_format_size_fields
             dur_sec = float(info.get('duration_ms') or 0) / 1000.0
             formats, urls = [], []
+            seen_ids = set()
+            seen_stream_keys = set()
             for item in info['formats']:
                 source, w, h = item['url'], item['width'], item['height']
-                identity = hashlib.sha256(f"{urlsplit(source).netloc}{urlsplit(source).path}|{w}|{h}|{item['vcodec']}".encode()).hexdigest()[:16]
+                sp = urlsplit(source)
+                stream_key = (sp.netloc, sp.path, w, h, item['fps'], item['vcodec'])
+                if stream_key in seen_stream_keys:
+                    continue
+                seen_stream_keys.add(stream_key)
+                # 防止多镜像同路径导致 formatId 冲突触发 yt-dlp 静默追加 -0/-1 后缀
+                identity = hashlib.sha256(f"{sp.netloc}{sp.path}|{w}|{h}|{item['fps']}|{item['vcodec']}".encode()).hexdigest()[:16]
+                fid = 'ks_' + identity
+                if fid in seen_ids:
+                    fid = 'ks_' + hashlib.sha256(source.encode()).hexdigest()[:16]
+                if fid in seen_ids:
+                    continue
+                seen_ids.add(fid)
                 urls.append(source)
                 kbps = float(item.get('bitrateKbps') or 0)
                 sz_bytes, sz_src, sz_text = resolve_format_size_fields(
@@ -212,7 +236,7 @@ class PlatformEngine:
                     bitrate_kbps=kbps,
                     duration_sec=dur_sec,
                 )
-                formats.append(FormatOption(formatId='ks_' + identity, resolutionLabel=label(w, h) if w or h else '平台视频源（尺寸未知）',
+                formats.append(FormatOption(formatId=fid, resolutionLabel=label(w, h) if w or h else '平台视频源（尺寸未知）',
                                             width=w, height=h, fps=item['fps'], vcodec=item['vcodec'],
                                             videoBitrateKbps=kbps, sizeBytes=sz_bytes, sizeSource=sz_src, approximateSize=sz_text))
         elif site == '小红书':
@@ -311,7 +335,8 @@ class PlatformEngine:
         raw = normalize(task.url)
         snapshot = cls._sources.get(raw)
         cache_scope = (config.proxy_url, custom_cookie_generation(raw))
-        if not snapshot or time.monotonic() - snapshot['created'] > 600 or snapshot['generation'] != sessions.status(site)['generation'] or snapshot.get('scope') != cache_scope:
+        cur_gen = sessions.status(site)['generation'] if site in DOMAINS else 'none:0'
+        if not snapshot or time.monotonic() - snapshot['created'] > 600 or snapshot['generation'] != cur_gen or snapshot.get('scope') != cache_scope:
             await cls.extract(raw, site); snapshot = cls._sources[raw]
         work = YtDlpEngine.workspace(task)
         work.mkdir(parents=True, exist_ok=True)
@@ -325,9 +350,15 @@ class PlatformEngine:
         url = snapshot['urls'][source_index]
         if not snapshot['frames']:
             from engine.quality import choose
-            candidates = [dict(format_id=f.format_id, url=source, ext='mp4', vcodec=f.vcodec or 'unknown', acodec='unknown',
-                               width=f.width, height=f.height, fps=f.fps, http_headers={'Referer': raw},
-                               protocol='m3u8_native' if '.m3u8' in source else 'https') for f, source in zip(snapshot['formats'], snapshot['urls'])]
+            candidates, seen_cands = [], set()
+            for f, source in zip(snapshot['formats'], snapshot['urls']):
+                # 兼容旧快照或外部源中可能存在的重复 formatId，避免 yt-dlp 自动改名为 -0/-1
+                if f.format_id in seen_cands:
+                    continue
+                seen_cands.add(f.format_id)
+                candidates.append(dict(format_id=f.format_id, url=source, ext='mp4', vcodec=f.vcodec or 'unknown', acodec='unknown',
+                                       width=f.width, height=f.height, fps=f.fps, http_headers={'Referer': raw},
+                                       protocol='m3u8_native' if '.m3u8' in source else 'https'))
             intent = task.quality_selection.model_dump(by_alias=True) if task.quality_selection else {}
             exact = fid if fid not in ('', 'best') else ''
             selected = choose(candidates, intent, exact)

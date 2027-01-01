@@ -1,4 +1,4 @@
-"""User-driven Edge sign-in shared by the web and desktop clients.
+"""User-driven browser sign-in shared by the web and desktop clients.
 
 Only app-owned profiles are opened. Google SSO state remains in that profile;
 only the selected service's first-party cookies enter the encrypted vault.
@@ -24,7 +24,7 @@ LOGIN_URLS = {
     'Pixiv': 'https://www.pixiv.net/', '抖音': 'https://www.douyin.com/',
     '哔哩哔哩': 'https://passport.bilibili.com/login',
     'Instagram': 'https://www.instagram.com/', 'Facebook': 'https://www.facebook.com/',
-    'TikTok': 'https://www.tiktok.com/login?redirect_url=https%3A%2F%2Fwww.tiktok.com%2F', '快手': 'https://www.kuaishou.com/',
+    'TikTok': 'https://www.tiktok.com/login', '快手': 'https://www.kuaishou.com/',
     '微博': 'https://weibo.com/', 'Reddit': 'https://www.reddit.com/login/',
     'Twitch': 'https://www.twitch.tv/login',
     '优酷': 'https://www.youku.com/',
@@ -65,12 +65,39 @@ def cookie_text(platform, cookies):
     return '# Netscape HTTP Cookie File\n' + '\n'.join(rows[k] for k in sorted(rows)) + '\n', names, skipped
 
 
+_TIKTOK_CHROME_PROFILE = 'tiktok.com.chrome'
+
+
+def chrome_executable():
+    for key in ('PROGRAMFILES', 'PROGRAMFILES(X86)', 'LOCALAPPDATA'):
+        root = os.environ.get(key)
+        if root:
+            exe = Path(root) / 'Google/Chrome/Application/chrome.exe'
+            if exe.is_file():
+                return exe
+    return None
+
+
+def _uses_chrome(profile):
+    return Path(profile).name == _TIKTOK_CHROME_PROFILE
+
+
+def _login_executable(profile):
+    from engine.automatic_douyin import edge_executable
+    chrome = _uses_chrome(profile)
+    exe = chrome_executable() if chrome else edge_executable()
+    if not exe:
+        if chrome:
+            raise RuntimeError('[BROWSER_CLOSED] Chrome 不可用，请重新打开登录窗口')
+        raise RuntimeError('[EDGE_UNAVAILABLE] 请安装 Microsoft Edge 后重试')
+    return exe
+
+
 @contextmanager
 def edge_profile(profile, url='about:blank', proxy='', visible=True, *, _leased=False, _no_pages=False, _restore_session=False):
-    from engine.automatic_douyin import CDP, edge_executable
+    from engine.automatic_douyin import CDP
     from websockets.sync.client import connect
-    executable = edge_executable()
-    if not executable: raise RuntimeError('[EDGE_UNAVAILABLE] 请安装 Microsoft Edge 后重试')
+    executable = _login_executable(profile)
     profile = Path(profile)
     profile.mkdir(parents=True, exist_ok=True)
     with (nullcontext() if _leased else file_lock(profile.parent / (profile.name + '.lock'), timeout=.1)):
@@ -91,8 +118,9 @@ def edge_profile(profile, url='about:blank', proxy='', visible=True, *, _leased=
         _ensure_profile_unlocked(profile, reject_visible=True)
         command = [str(executable), '--remote-debugging-address=127.0.0.1', '--remote-debugging-port=0',
                    f'--user-data-dir={profile}', '--no-first-run', '--no-default-browser-check',
-                   '--disable-background-mode', '--edge-skip-compat-layer-relaunch',
+                   '--disable-background-mode',
                    '--no-startup-window' if _no_pages else '--new-window']
+        if not _uses_chrome(profile): command.append('--edge-skip-compat-layer-relaunch')
         if _restore_session: command += ['--restore-last-session']
         if not visible: command += ['--headless=new']
         if proxy:
@@ -111,7 +139,7 @@ def edge_profile(profile, url='about:blank', proxy='', visible=True, *, _leased=
                     time.sleep(.2)
                     if not _find_profile_browser_pids(profile):
                         raise RuntimeError('[PROFILE_BUSY] 浏览器未启动，请关闭先前登录窗口后重试')
-                if time.monotonic() > deadline: raise RuntimeError('[DEBUG_UNAVAILABLE] Edge 调试通道不可用，请检查浏览器策略')
+                if time.monotonic() > deadline: raise RuntimeError('[DEBUG_UNAVAILABLE] 浏览器会话通道不可用，请检查浏览器策略')
                 time.sleep(.1)
             lines = port_file.read_text('utf-8').splitlines()
             port = int(lines[0])
@@ -140,18 +168,20 @@ def edge_profile(profile, url='about:blank', proxy='', visible=True, *, _leased=
 
 def normal_edge_command(profile, url, proxy='', *, owner_bounds=None):
     """Interactive authentication must not advertise WebDriver or expose CDP."""
-    from engine.automatic_douyin import edge_executable
-    executable = edge_executable()
-    if not executable: raise RuntimeError('[EDGE_UNAVAILABLE] 请安装 Microsoft Edge 后重试')
+    executable = _login_executable(profile)
     command = [str(executable), f'--user-data-dir={Path(profile).resolve()}', '--no-first-run',
-               '--no-default-browser-check', '--disable-background-mode', '--restore-last-session',
-               '--new-window', '--edge-skip-compat-layer-relaunch']
+               '--no-default-browser-check', '--disable-background-mode',
+               '--new-window']
+    if not _uses_chrome(profile): command.append('--edge-skip-compat-layer-relaunch')
     if proxy:
         parsed = urlsplit(proxy)
         if parsed.scheme not in ('http', 'https', 'socks5', 'socks5h') or not parsed.hostname or not parsed.port or parsed.username or parsed.password:
             raise ValueError('[PROXY_UNSUPPORTED] 登录浏览器需要不含账号密码的 HTTP 或 SOCKS5 代理')
         command += ['--proxy-server=' + proxy.replace('socks5h://', 'socks5://')]
-    if url in {LOGIN_URLS[p] for p in ('YouTube', 'X (Twitter)', 'TikTok', 'Instagram', 'Facebook')}:
+    # TikTok 的 Google 授权由当前页面生成，避免恢复上次的回调页或复用旧参数。
+    if url != LOGIN_URLS['TikTok']:
+        command.append('--restore-last-session')
+    if url in {LOGIN_URLS[p] for p in ('YouTube', 'X (Twitter)', 'Instagram', 'Facebook')}:
         command.append('--app=' + url)
     else:
         command.append(url)
@@ -296,7 +326,7 @@ def _is_pid_alive(pid):
 
 
 def _find_profile_browser_pids(profile):
-    """定位绑定在指定独立登录档案目录上的全部 Edge 主进程（不含渲染/工具子进程）。"""
+    """只匹配使用该应用专用目录的浏览器主进程。"""
     if os.name != 'nt' or not profile: return []
     try:
         target_norm = os.path.normcase(os.path.realpath(str(Path(profile).resolve())))
@@ -329,17 +359,18 @@ def _find_profile_browser_pids(profile):
         try:
             entry = PROCESSENTRY32W()
             entry.dwSize = ctypes.sizeof(PROCESSENTRY32W)
-            edge_pids = []
+            browser_name = 'chrome.exe' if _uses_chrome(profile) else 'msedge.exe'
+            browser_pids = []
             if kernel32.Process32FirstW(snap, ctypes.byref(entry)):
                 while True:
-                    if str(entry.szExeFile).lower() == 'msedge.exe':
-                        edge_pids.append(int(entry.th32ProcessID))
+                    if str(entry.szExeFile).lower() == browser_name:
+                        browser_pids.append(int(entry.th32ProcessID))
                     if not kernel32.Process32NextW(snap, ctypes.byref(entry)):
                         break
         finally:
             kernel32.CloseHandle(snap)
 
-        for pid in edge_pids:
+        for pid in browser_pids:
             cmd = _process_command_line(pid)
             if not cmd or re.search(r'(?:^|\s)--type=', cmd): continue
             match = re.search(r'--user-data-dir=(?:"([^"]+)"|(\S+))', cmd)
@@ -494,17 +525,19 @@ def profile_browser_pid(profile):
     return pids[0] if pids else 0
 
 
-def ensure_session_restore(profile, proxy=''):
+def ensure_session_restore(profile, proxy='', *, restore_tabs=True):
     """Let Edge write its own protected preference; never patch Secure Preferences.
 
     Only an internal, hidden settings target is opened before interactive login.
     No Google page is opened in this configuration process.
     """
+    # Edge 的启动偏好独立于命令行。1 恢复上次页面，5 打开新标签页。
+    startup = 1 if restore_tabs else 5
     secure = Path(profile) / 'Default' / 'Secure Preferences'
     if secure.is_file():
         try:
             saved = json.loads(secure.read_text('utf-8'))
-            if saved.get('session', {}).get('restore_on_startup') == 1: return
+            if saved.get('session', {}).get('restore_on_startup') == startup: return
         except (ValueError, OSError, AttributeError):
             raise RuntimeError('[PROFILE_DATA_INVALID] 浏览器档案无法读取，原有数据已保留') from None
     from engine.automatic_douyin import CDP
@@ -538,11 +571,11 @@ def ensure_session_restore(profile, proxy=''):
                 if not isinstance(value, dict): raise RuntimeError('[SESSION_RESTORE_UNAVAILABLE] 浏览器未能确认会话恢复设置')
                 return value
             preference = evaluate(read)
-            if preference.get('value') == 1: return
+            if preference.get('value') == startup: return
             if preference.get('enforcement') == 'ENFORCED':
                 raise RuntimeError('[SESSION_POLICY_BLOCKED] 浏览器策略禁止会话恢复，请联系管理员或导入 Cookie 文件')
-            saved = evaluate("new Promise(r=>chrome.settingsPrivate.setPref('session.restore_on_startup',1,'',ok=>r({saved:ok})))")
-            if not saved.get('saved') or evaluate(read).get('value') != 1:
+            saved = evaluate(f"new Promise(r=>chrome.settingsPrivate.setPref('session.restore_on_startup',{startup},'',ok=>r({{saved:ok}})))")
+            if not saved.get('saved') or evaluate(read).get('value') != startup:
                 raise RuntimeError('[SESSION_RESTORE_UNAVAILABLE] 浏览器未能保存会话恢复设置')
 
 
@@ -576,7 +609,8 @@ class NormalEdge:
             self.pid = visible_pids[0]
             _focus_profile_windows(visible_pids)
             return
-        ensure_session_restore(self.profile, self.proxy)
+        if not _uses_chrome(self.profile):
+            ensure_session_restore(self.profile, self.proxy, restore_tabs=self.url != LOGIN_URLS['TikTok'])
         _wait_profile_released(self.profile, timeout=2.5)
         self.process = subprocess.Popen(normal_edge_command(self.profile, self.url, self.proxy, owner_bounds=self.owner_bounds),
                                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -669,6 +703,7 @@ class LoginJob:
         self.generation = manager.store.status(platform)['generation']
         self.stop, self.capture, self.finished = threading.Event(), threading.Event(), threading.Event()
         self.startup_done = threading.Event()
+        self.reopen_requested = threading.Event()
         self.lock = threading.RLock()
         self.result = dict(platform=platform, phase='OPENING', running=True, cookieCount=0,
                            capturedAt=0, errorCode='', errorMessage='', skippedPartitionedCookies=0)
@@ -702,6 +737,10 @@ class LoginJob:
                         raise ValueError('[SOURCE_EXPIRED] 会话已在其他窗口变化，请重新打开登录窗口')
                     explicit = self.capture.is_set()
                     if not explicit:
+                        if self.reopen_requested.is_set():
+                            self.reopen_requested.clear()
+                            if not browser.is_open():
+                                browser.reopen()
                         self.update(phase='WAITING_LOGIN' if browser.is_open() else 'AWAITING_CAPTURE')
                         self.stop.wait(.2)
                         continue
@@ -767,9 +806,13 @@ class BrowserLogin:
 
     def profile(self, platform):
         if platform not in LOGIN_URLS: raise ValueError('[UNSUPPORTED_PLATFORM] 不支持的平台')
-        # Stable ID independent of display-name ordering and application location.
-        path = self.root / DOMAINS[platform][0]
-        if self.root.resolve() != self.store.directory.parent.resolve() / 'login-profiles' or path.resolve() != self.root.resolve() / DOMAINS[platform][0]:
+        # 两种浏览器的用户数据目录不可混用，已有 Edge 登录资料保留原位。
+        chrome = platform == 'TikTok' and chrome_executable() is not None
+        return self._profile_path(_TIKTOK_CHROME_PROFILE if chrome else DOMAINS[platform][0])
+
+    def _profile_path(self, name):
+        path = self.root / name
+        if self.root.resolve() != self.store.directory.parent.resolve() / 'login-profiles' or path.resolve() != self.root.resolve() / name:
             raise RuntimeError('[UNSAFE_PROFILE] 浏览器目录不能指向应用数据目录之外')
         return path
 
@@ -792,6 +835,9 @@ class BrowserLogin:
                 job = self.jobs[platform] = LoginJob(self, platform, proxy, owner_bounds)
                 job.thread.start()
         if existing_job is not None:
+            if existing_job.status()['phase'] == 'AWAITING_CAPTURE':
+                existing_job.reopen_requested.set()
+                return existing_job.status()
             _focus_profile_windows(_find_profile_browser_pids(profile_path))
             return existing_job.status()
         # 短暂等待浏览器拉起结果，使启动期错误能够立即反馈至界面而非无声吞掉
@@ -817,7 +863,9 @@ class BrowserLogin:
         return dict(job.status(), session=self.store.status(platform))
 
     def clear(self, platform):
-        path = self.profile(platform)
+        paths = [self.profile(platform)]
+        if platform == 'TikTok':
+            paths = [self._profile_path(key) for key in (DOMAINS[platform][0], _TIKTOK_CHROME_PROFILE)]
         with self.lock:
             if platform in self._clearing: raise RuntimeError('[PROFILE_BUSY] 浏览器状态正在清理')
             self.store.clear(platform)  # Tombstone prevents late captures.
@@ -829,11 +877,12 @@ class BrowserLogin:
                 job.thread.join(timeout=15)
                 if job.thread.is_alive(): raise RuntimeError('[PROFILE_BUSY] 凭据已清除，请关闭登录窗口后再次清理浏览器状态')
             root = self.root.resolve()
-            if path.is_symlink() or path.resolve() != root / DOMAINS[platform][0] or root.parent != self.store.directory.parent.resolve():
-                raise RuntimeError('[UNSAFE_PROFILE] 拒绝删除许可目录以外的浏览器数据')
-            with file_lock(self.root / (path.name + '.lock'), timeout=.1):
-                _ensure_profile_unlocked(path, reject_visible=True)
-                if path.exists(): shutil.rmtree(path)
+            for path in paths:
+                if path.is_symlink() or path.resolve() != root / path.name or root.parent != self.store.directory.parent.resolve():
+                    raise RuntimeError('[UNSAFE_PROFILE] 拒绝删除许可目录以外的浏览器数据')
+                with file_lock(self.root / (path.name + '.lock'), timeout=.1):
+                    _ensure_profile_unlocked(path, reject_visible=True)
+                    if path.exists(): shutil.rmtree(path)
             return self.store.status(platform)
         finally:
             with self.lock: self._clearing.discard(platform)

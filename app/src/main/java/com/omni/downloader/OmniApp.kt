@@ -46,6 +46,14 @@ class OmniApp : Application(), ImageLoaderFactory {
         return imageLoaderInstance ?: synchronized(this) {
             imageLoaderInstance ?: ImageLoader.Builder(this)
                 .okHttpClient { com.omni.downloader.engine.XNetwork.configure(com.omni.downloader.engine.PixivNetwork.configure(okhttp3.OkHttpClient.Builder()
+                    // 封面/缩略图通过裸 URL 加载时自动补齐防盗链 Referer（如 pximg.net），避免触发 403 裂图与误报风控
+                    .addInterceptor { chain ->
+                        val req = chain.request()
+                        val referer = if (req.header("Referer").isNullOrBlank()) {
+                            com.omni.downloader.engine.PixivNetwork.defaultRefererForHost(req.url.host)
+                        } else null
+                        chain.proceed(if (referer != null) req.newBuilder().header("Referer", referer).build() else req)
+                    }
                     .proxySelector(com.omni.downloader.engine.NetworkProxy)
                     .dispatcher(okhttp3.Dispatcher().apply{maxRequests=8;maxRequestsPerHost=4})
                     .connectTimeout(12,java.util.concurrent.TimeUnit.SECONDS).readTimeout(25,java.util.concurrent.TimeUnit.SECONDS))).build() }

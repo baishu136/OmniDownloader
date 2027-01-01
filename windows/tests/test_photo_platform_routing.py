@@ -145,6 +145,22 @@ def test_short_link_does_not_fetch_anonymous_target_html(monkeypatch, short, tar
     assert calls == [short, 'closed']
 
 
+def test_tiktok_video_permalink_keeps_id_without_share_tracking_or_head(monkeypatch):
+    from urllib.parse import parse_qs, urlsplit
+    import engine.tiktok_extractor as tiktok
+    adapter = tiktok.TikTokDirectExtractor
+    assert not adapter.is_supported('https://example.org/?url=tiktok.com')
+    target = 'https://www.tiktok.com/@creator/video/7412345678901234567'
+    monkeypatch.setattr(tiktok.requests, 'head', lambda *a, **kw: pytest.fail('unexpected HEAD'))
+
+    def fake_get(url, **kwargs):
+        assert parse_qs(urlsplit(url).query)['url'] == [target]
+        return SimpleNamespace(json=lambda: {'code': 0, 'data': {'play': 'https://cdn.example/video.mp4'}})
+
+    monkeypatch.setattr(tiktok.requests, 'get', fake_get)
+    assert adapter._extract_sync(target + '?sender_device=pc&web_id=123').site_name == 'TikTok'
+
+
 def test_tiktok_video_adapter_recognizes_photo_payload_before_music_url(monkeypatch):
     from engine.tiktok_extractor import TikTokDirectExtractor
     import engine.tiktok_extractor as tiktok

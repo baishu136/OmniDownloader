@@ -132,6 +132,7 @@ class UrlSniffer:
                         if not target_is_short and target_site == '哔哩哔哩':
                             from engine.bilibili_extractor import BilibiliDirectExtractor
                             if (BilibiliDirectExtractor.extract_bvid(target)
+                                    or BilibiliDirectExtractor.extract_auid(target)
                                     or re.search(r'/bangumi/play/(?:ep|ss)\d+/?$', target_path)):
                                 return normalize(target)
                         if not target_is_short and content_id(target, target_site):

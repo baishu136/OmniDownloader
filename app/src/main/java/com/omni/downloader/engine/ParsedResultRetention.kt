@@ -2,6 +2,8 @@ package com.omni.downloader.engine
 
 import com.omni.downloader.data.model.ImagePost
 import com.omni.downloader.data.model.VideoMetadata
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import java.net.URI
 import java.util.Locale
 
@@ -25,6 +27,11 @@ internal object ParsedResultRetention {
             key.isNotEmpty() && key == requestKey && scope == requestScope && nowMs < expiresAtMs
     }
 
+    suspend fun <T> prepare(input: String, scope: String, value: T, expiry: (T, Long) -> Long): Entry<T> =
+        withContext(Dispatchers.Default) {
+            Entry(keyOf(input), scope, value, expiry(value, System.currentTimeMillis()))
+        }
+
     /** 归一化保留键（提取 URL 并去首尾空白），避免仅因空白变化误丢弃结果。 */
     fun keyOf(rawInput: String): String {
         val trimmed = rawInput.trim()
@@ -33,21 +40,21 @@ internal object ParsedResultRetention {
     }
 
     fun videoExpiresAt(metadata: VideoMetadata, nowMs: Long): Long {
-        val urls = buildList {
+        val urls = sequence {
             metadata.multiMediaList.forEach { sub ->
-                sub.availableVideoFormats.forEach { if (it.sourceUrl.isNotBlank()) add(it.sourceUrl) }
-                sub.availableAudioFormats.forEach { if (it.sourceUrl.isNotBlank()) add(it.sourceUrl) }
+                sub.availableVideoFormats.forEach { if (it.sourceUrl.isNotBlank()) yield(it.sourceUrl) }
+                sub.availableAudioFormats.forEach { if (it.sourceUrl.isNotBlank()) yield(it.sourceUrl) }
             }
-            metadata.availableVideoFormats.forEach { if (it.sourceUrl.isNotBlank()) add(it.sourceUrl) }
-            metadata.availableAudioFormats.forEach { if (it.sourceUrl.isNotBlank()) add(it.sourceUrl) }
+            metadata.availableVideoFormats.forEach { if (it.sourceUrl.isNotBlank()) yield(it.sourceUrl) }
+            metadata.availableAudioFormats.forEach { if (it.sourceUrl.isNotBlank()) yield(it.sourceUrl) }
         }
         return earliestExpiry(urls, nowMs)
     }
 
     fun imageExpiresAt(post: ImagePost, nowMs: Long): Long =
-        earliestExpiry(post.resources.map { it.url }, nowMs)
+        earliestExpiry(post.resources.asSequence().map { it.url }, nowMs)
 
-    private fun earliestExpiry(urls: List<String>, nowMs: Long): Long {
+    private fun earliestExpiry(urls: Sequence<String>, nowMs: Long): Long {
         var best = nowMs + DEFAULT_TTL_MS
         for (url in urls) {
             extractUrlExpiryMs(url)?.let { exp ->
@@ -60,6 +67,7 @@ internal object ParsedResultRetention {
 
     /** 解析常见 CDN 签名过期时间戳（十进制秒/毫秒、IG/FB 十六进制 oe、网宿 wsTime）。 */
     fun extractUrlExpiryMs(url: String): Long? {
+        if ('?' !in url) return null
         val uri = runCatching { URI(url) }.getOrNull() ?: return null
         val query = uri.rawQuery ?: return null
         val params = query.split('&').mapNotNull { pair ->

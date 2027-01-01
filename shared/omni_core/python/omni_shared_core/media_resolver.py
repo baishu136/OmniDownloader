@@ -1108,6 +1108,18 @@ def resolve_x_profile_page(url, cookie_file=None, proxy='', cursor='', expected_
         if engine.session: engine.session.close()
 
 
+def _pinterest_has_video(data):
+    """同时检测普通 video_list 与 Idea/Story Pin 内的嵌套视频块，避免漏抓视频并误返回封面。"""
+    if (data.get('videos') or {}).get('video_list'):
+        return True
+    for page_data in (data.get('story_pin_data') or {}).get('pages') or []:
+        if (page_data.get('video') or {}).get('video_list'):
+            return True
+        if any((block.get('video') or {}).get('video_list') for block in page_data.get('blocks') or []):
+            return True
+    return False
+
+
 def resolve_pinterest(url, cookie_file, proxy):
     import yt_dlp
     client = session(cookie_file, proxy)
@@ -1118,7 +1130,7 @@ def resolve_pinterest(url, cookie_file, proxy):
         extractor = engine.get_info_extractor('Pinterest')
         data = extractor._call_api('Pin', identifier, {'id': identifier, 'field_set_key': 'detailed'}).get('data') or {}
     if str(data.get('id')) != identifier: raise MediaError('MEDIA_ID_MISMATCH', 'Pin响应ID不匹配')
-    if (data.get('videos') or {}).get('video_list'): raise MediaError('NO_MEDIA', '这是视频Pin，请使用视频页')
+    if _pinterest_has_video(data): raise MediaError('NO_MEDIA', '这是视频Pin，请使用视频页')
     image = (data.get('images') or {}).get('orig') or {}
     resources = [resource(image.get('url'), identifier, 'Pinterest', image.get('width'), image.get('height'), True, 'original')]
     return response.url, identifier, data.get('title') or data.get('grid_title') or identifier, (data.get('closeup_attribution') or {}).get('full_name') or '', resources
@@ -1785,6 +1797,13 @@ def douyin_video_formats(item):
         data_size = int(address.get('data_size') or address.get('dataSize') or 0)
         kbps = (float(bitrate or 0) / 1000.0) if bitrate else 0.0
         dyn = str(address.get('dynamic_range') or address.get('dynamicRange') or rate.get('dynamic_range') or '').strip()
+        if not dyn:
+            # 抖音 HDR 信息通常在 rate.HDR_type / is_hdr / gear_name 中标记（非 play_addr.dynamic_range）
+            hdr_type = str(rate.get('HDR_type') or rate.get('hdr_type') or address.get('hdr_type') or '').strip()
+            hdr_bit = str(rate.get('HDR_bit') or rate.get('hdr_bit') or '').strip()
+            gear_l = str(name or '').lower()
+            if rate.get('is_hdr') in (1, True) or hdr_type in ('1', '2', 'hlg', 'HDR', 'HLG', 'dv', 'dolby_vision') or 'hdr' in gear_l:
+                dyn = 'Dolby Vision' if ('dv' in hdr_type.lower() or 'dolby' in gear_l) else ('HLG' if 'hlg' in hdr_type.lower() else ('HDR10' if hdr_bit == '10' else 'HDR'))
         picked = False
         for raw_url in raw_urls:
             url = _douyin_playback_url(raw_url)
@@ -1801,6 +1820,9 @@ def douyin_video_formats(item):
                                 http_headers={'Referer': 'https://www.douyin.com/'}))
             picked = True
             if uri_key: break
+    # 剔除与已知编码流同分辨率同体积的 unknown 编码兜底重复项
+    known_keys = {(f['width'], f['height'], f['sizeBytes']) for f in formats if f['vcodec'] != 'unknown' and f['width'] and f['height'] and f['sizeBytes']}
+    formats = [f for f in formats if not (f['vcodec'] == 'unknown' and (f['width'], f['height'], f['sizeBytes']) in known_keys)]
     return sorted(formats, key=lambda f: (f['width'] * f['height'], f['tbr'], f['fps']), reverse=True)
 
 

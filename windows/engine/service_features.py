@@ -155,7 +155,15 @@ def check_update(target='web', current_version=None, proxy_url='', force=False):
     return result
 
 
+_NON_VIDEO_EXTS = {'jpg', 'jpeg', 'png', 'webp', 'avif', 'gif', 'bmp', 'mhtml'}
+
+
 def has_video(format):
+    ext = str(format.get('ext') or '').strip().lower()
+    fid = str(format.get('format_id') or '').strip().lower()
+    # 排除微博 scrubber_hd 等雪碧图/预览图格式，避免混入视频清晰度列表
+    if ext in _NON_VIDEO_EXTS or 'scrubber' in fid or format.get('vcodec') == 'images':
+        return False
     return not format.get('has_drm') and urlsplit(format.get('url') or '').scheme in ('http', 'https') and (
         format.get('vcodec') not in ('none', None, '') or format.get('height') or format.get('width')
-        or (format.get('vcodec') != 'none' and format.get('ext') in ('mp4', 'webm', 'mkv', 'mov', 'flv', 'ts', 'avi', 'ogv')))
+        or (format.get('vcodec') != 'none' and ext in ('mp4', 'webm', 'mkv', 'mov', 'flv', 'ts', 'avi', 'ogv')))

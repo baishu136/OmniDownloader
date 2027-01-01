@@ -733,6 +733,8 @@ class AppStrings internal constructor(private val values: Array<String>) {
     val namingCandidateHint: String get() = values[665]
     val namingActiveEmptyHint: String get() = values[666]
     val namingRemoveItem: String get() = values[667]
+    val sponsorTitle: String get() = values[668]
+    val sponsorAction: String get() = values[669]
 }
 
 private class AppStringsBuilder {
@@ -1404,6 +1406,8 @@ private class AppStringsBuilder {
     lateinit var namingCandidateHint: String
     lateinit var namingActiveEmptyHint: String
     lateinit var namingRemoveItem: String
+    lateinit var sponsorTitle: String
+    lateinit var sponsorAction: String
 
     fun build(): AppStrings = AppStrings(arrayOf(
         navHome,
@@ -2073,7 +2077,9 @@ private class AppStringsBuilder {
         namingCandidateTitle,
         namingCandidateHint,
         namingActiveEmptyHint,
-        namingRemoveItem
+        namingRemoveItem,
+        sponsorTitle,
+        sponsorAction
     ))
 }
 
@@ -2749,6 +2755,8 @@ val ZhHansStrings = appStrings {
     namingCandidateHint = "点击添加，缺失项跳过"
     namingActiveEmptyHint = "点击下方候选添加"
     namingRemoveItem = "移回候选"
+    sponsorTitle = "爱发电"
+    sponsorAction = "赞助支持"
 }
 
 val ZhHantStrings = appStrings {
@@ -3420,6 +3428,8 @@ val ZhHantStrings = appStrings {
     namingCandidateHint = "點擊新增，缺失項略過"
     namingActiveEmptyHint = "點擊下方候選新增"
     namingRemoveItem = "移回候選"
+    sponsorTitle = "愛發電"
+    sponsorAction = "贊助支持"
 }
 
 val EnStrings = appStrings {
@@ -4091,6 +4101,8 @@ val EnStrings = appStrings {
     namingCandidateHint = "Tap to add; missing skipped"
     namingActiveEmptyHint = "Tap a candidate below"
     namingRemoveItem = "Remove to candidates"
+    sponsorTitle = "Afdian"
+    sponsorAction = "Sponsor"
 }
 
 val JaStrings = appStrings {
@@ -4762,6 +4774,8 @@ val JaStrings = appStrings {
     namingCandidateHint = "タップで追加・欠損はスキップ"
     namingActiveEmptyHint = "下の候補から追加"
     namingRemoveItem = "候補に戻す"
+    sponsorTitle = "Afdian"
+    sponsorAction = "スポンサー支援"
 }
 fun resolveAppStrings(languagePreference: String): AppStrings {
     return when (languagePreference) {

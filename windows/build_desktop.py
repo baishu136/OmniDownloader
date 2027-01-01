@@ -95,6 +95,8 @@ def run_pyinstaller():
         "--hidden-import", "fastapi.staticfiles",
         "--hidden-import", "yt_dlp",
         "--collect-all", "yt_dlp_ejs",
+        "--collect-all", "curl_cffi",
+        "--copy-metadata", "curl-cffi",
         "--hidden-import", "webview",
         "--hidden-import", "clr_loader",
         "--hidden-import", "pythonnet",

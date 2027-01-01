@@ -41,6 +41,21 @@ def broker(tmp_path):
     manager.shutdown()
 
 
+def test_tiktok_retry_after_closed_callback_and_google_only_session(broker):
+    manager, browser = broker
+    manager.open('TikTok')
+    browser.opened = False
+    wait(lambda: manager.status('TikTok')['phase'] == 'AWAITING_CAPTURE')
+    manager.open('TikTok')
+    wait(lambda: browser.opened and manager.status('TikTok')['phase'] == 'WAITING_LOGIN')
+    browser.cookies = [dict(rows()[0], domain='.google.com', name='sessionid')]
+    with pytest.raises(ValueError, match='LOGIN_REQUIRED'):
+        manager.save('TikTok')
+    assert manager.store.status('TikTok')['state'] == 'MISSING'
+    browser.cookies.append(dict(rows()[0], domain='.tiktok.com', name='sessionid'))
+    assert manager.save('TikTok')['session']['cookieCount'] == 1
+
+
 def test_google_sso_alone_never_overwrites_existing_target_credentials(broker):
     manager, browser = broker
     initial = cookie_text('YouTube', rows())[0]
@@ -201,6 +216,54 @@ def test_interactive_command_never_enables_automation_or_disables_security(tmp_p
     assert any(part.startswith('--user-data-dir=') for part in command)
     assert not any(any(flag in part for flag in ('remote-debugging','headless','enable-automation','disable-web-security','AutomationControlled','ignore-certificate')) for part in command)
     assert '--restore-last-session' in command
+
+
+def test_tiktok_google_signin_opens_fresh_standard_window(tmp_path):
+    from core.browser_login import LOGIN_URLS, normal_edge_command
+    command = normal_edge_command(tmp_path, LOGIN_URLS['TikTok'], 'http://127.0.0.1:7890',
+                                  owner_bounds=(30, 20, 1100, 850))
+    assert 'https://www.tiktok.com/login' in command
+    assert '--new-window' in command and '--restore-last-session' not in command
+    assert '--proxy-server=http://127.0.0.1:7890' in command
+    assert f'--user-data-dir={tmp_path.resolve()}' in command
+    assert not any(arg.startswith(('--app=', '--remote-debugging')) or 'redirect_url' in arg for arg in command)
+
+
+def test_tiktok_prefers_chrome_without_sharing_existing_edge_profile(broker, monkeypatch, tmp_path):
+    import core.browser_login as login
+    manager, _ = broker
+    monkeypatch.setattr(login, 'chrome_executable', lambda: None)
+    edge = manager.profile('TikTok')
+    assert edge.name == 'tiktok.com'
+    chrome = tmp_path / 'chrome.exe'
+    monkeypatch.setattr(login, 'chrome_executable', lambda: chrome)
+    profile = manager.profile('TikTok')
+    assert profile.parent == edge.parent and profile != edge
+    command = login.normal_edge_command(profile, login.LOGIN_URLS['TikTok'])
+    assert command[0] == str(chrome)
+    assert f'--user-data-dir={profile.resolve()}' in command
+    assert not any(s.startswith(('--app=', '--edge-', '--remote-debugging', '--restore-last-session')) for s in command)
+    assert manager.profile('YouTube').name == 'youtube.com'
+    for folder in (edge, profile):
+        folder.mkdir(parents=True)
+    monkeypatch.setattr(login, 'chrome_executable', lambda: None)
+    manager.clear('TikTok')
+    assert not edge.exists() and not profile.exists()
+
+
+def test_tiktok_profile_does_not_reuse_restore_tabs_preference(tmp_path, monkeypatch):
+    import core.browser_login as login
+    secure = tmp_path / 'Default' / 'Secure Preferences'
+    secure.parent.mkdir()
+    def unexpected(*args, **kwargs):
+        raise AssertionError('configuration required')
+    monkeypatch.setattr(login, 'edge_profile', unexpected)
+    secure.write_text('{"session":{"restore_on_startup":1}}')
+    login.ensure_session_restore(tmp_path)
+    with pytest.raises(AssertionError, match='configuration required'):
+        login.ensure_session_restore(tmp_path, restore_tabs=False)
+    secure.write_text('{"session":{"restore_on_startup":5}}')
+    login.ensure_session_restore(tmp_path, restore_tabs=False)
 
 
 def test_cancel_during_reader_cannot_import_late_credentials(broker):

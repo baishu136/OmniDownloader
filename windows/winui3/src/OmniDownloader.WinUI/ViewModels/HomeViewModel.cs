@@ -861,18 +861,10 @@ public sealed partial class HomeViewModel : ObservableObject
     }
 
     /// <summary>
-    /// 快捷键 Ctrl+Z+V 快速解析剪贴板：提取链接，若存在已启用的快速解析规则则优先尝试按规则执行，未命中直接解析。
+    /// 使用快速解析规则，未命中时走常规解析。
     /// </summary>
-    public async Task QuickParseClipboardAsync()
+    public async Task QuickParseClipboardAsync(string extracted)
     {
-        var clip = await NativeShellHelper.ReadClipboardTextAsync();
-        var extracted = ShortcutChordTracker.ExtractQuickParseUrl(clip);
-        if (string.IsNullOrWhiteSpace(extracted))
-        {
-            _main.Notify("剪贴板中未发现有效链接", InfoBarSeverity.Warning);
-            return;
-        }
-
         InputUrl = extracted;
         InputPastedFromClipboard?.Invoke();
         _main.NavigateTo("home");

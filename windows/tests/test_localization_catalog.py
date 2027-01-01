@@ -6,7 +6,8 @@ from tools.audit_localization import ROOT, audit, android_tables, owned_ui_keys
 def test_native_settings_titles_and_search_descriptions_are_audited():
     keys = owned_ui_keys()
     assert '开机自动启动' in keys
-    assert '切换到插件' in keys
+    assert 'Ctrl+V 快速解析' in keys
+    assert '后台监听下载规则' in keys
     assert '支持自定义录制、冲突检测、禁用与恢复默认' in keys
     assert '随 Windows 登录自动后台启动客户端' in keys
     assert 'startup boot autostart 开机 自启' not in keys

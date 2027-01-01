@@ -182,6 +182,51 @@ final class NativeMediaTests:XCTestCase {
         }
     }
 
+    func testOffscreenImageCancelsDownloadAndSeparatesSites() async {
+        let started = expectation(description: "fetch started")
+        let cancelled = expectation(description: "offscreen request cancelled")
+        let url = "https://example.com/cover.png"
+        let cache = OmniImageCache { _, _ in
+            started.fulfill()
+            do { try await Task.sleep(nanoseconds: 10_000_000_000) }
+            catch { cancelled.fulfill(); throw error }
+            return Data()
+        }
+        let request = Task { await cache.load(candidates: [url], site: "first", maxPixelSize: 200) }
+        await fulfillment(of: [started], timeout: 3)
+        request.cancel()
+        await fulfillment(of: [cancelled], timeout: 3)
+        let image = await request.value
+        XCTAssertNil(image)
+        cache.store(UIImage(), for: url, maxPixelSize: 200, site: "first")
+        XCTAssertNotNil(cache.cachedImage(for: url, maxPixelSize: 200, site: "first"))
+        XCTAssertNil(cache.cachedImage(for: url, maxPixelSize: 200, site: "second"))
+    }
+
+    func testReappearingThumbnailsReuseCacheUntilCleared() async {
+        let url = "https://example.org/thumbnail"
+        let renderer = UIGraphicsImageRenderer(size: CGSize(width: 16, height: 16))
+        let png = renderer.pngData { context in
+            context.fill(CGRect(x: 0, y: 0, width: 16, height: 16))
+        }
+        let loads = expectation(description: "first appearance and after memory warning")
+        loads.expectedFulfillmentCount = 2
+        loads.assertForOverFulfill = true
+        let cache = OmniImageCache { _, _ in
+            loads.fulfill()
+            return png
+        }
+        let first = await cache.load(candidates: [url], site: "first")
+        let reused = await cache.load(candidates: [url], site: "first")
+        XCTAssertNotNil(first)
+        XCTAssertTrue(first === reused)
+        cache.clear()
+        let fresh = await cache.load(candidates: [url], site: "first")
+        XCTAssertNotNil(fresh)
+        XCTAssertFalse(first === fresh)
+        await fulfillment(of: [loads], timeout: 2)
+    }
+
     func testImageCacheDownsampleAndAsyncFileSizeCache() async throws {
         let renderer = UIGraphicsImageRenderer(size: CGSize(width: 800, height: 600))
         let png = renderer.pngData { ctx in
@@ -209,6 +254,10 @@ final class NativeMediaTests:XCTestCase {
             TaskFileSizeCache.shared.invalidate(tempFile.path)
             try? FileManager.default.removeItem(at: tempFile)
         }
+        try FileManager.default.removeItem(at: tempFile)
+        let missing = await TaskFileSizeCache.shared.resolve(path: tempFile.path)
+        XCTAssertNil(missing)
+        try payload.write(to: tempFile)
         let resolved = await TaskFileSizeCache.shared.resolve(path: tempFile.path)
         XCTAssertEqual(resolved, 4096)
         XCTAssertEqual(TaskFileSizeCache.shared.cachedSize(for: tempFile.path), 4096)

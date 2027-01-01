@@ -60,8 +60,17 @@ class SettingsOptionMenuTest {
             compose.onNodeWithText("浅色").performClick()
             compose.waitUntil(3000) { settings.themeMode.value == "light" }
             compose.onNodeWithText("简体中文").performClick()
-            compose.onNodeWithText("English").performClick()
-            compose.waitUntil(3000) { settings.appLanguage.value == "en" }
+            compose.waitForIdle()
+            compose.mainClock.autoAdvance = false
+            try {
+                compose.onNodeWithText("English").assertIsDisplayed().performClick()
+                compose.runOnIdle { assertEquals("en", settings.appLanguage.value) }
+                compose.mainClock.advanceTimeByFrame()
+                compose.onNodeWithTag("omni_option_menu").assertExists()
+                compose.mainClock.advanceTimeBy(400)
+            } finally {
+                compose.mainClock.autoAdvance = true
+            }
             compose.onNodeWithTag("omni_option_menu").assertDoesNotExist()
             assertEquals("en", settings.appLanguage.value)
         } finally { scenario.close(); settings.setThemeMode(oldTheme); settings.setAppLanguage(oldLanguage) }

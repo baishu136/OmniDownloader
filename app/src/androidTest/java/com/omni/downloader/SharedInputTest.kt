@@ -9,9 +9,16 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.ViewModelStore
 import androidx.test.core.app.ActivityScenario
 import androidx.test.platform.app.InstrumentationRegistry
+import com.omni.downloader.data.model.ImagePost
 import com.omni.downloader.data.repository.InputDraftRepository
+import com.omni.downloader.data.repository.SessionRepository
+import com.omni.downloader.engine.ParsedResultRetention
+import com.omni.downloader.engine.UrlSniffer
 import com.omni.downloader.ui.MainActivity
 import com.omni.downloader.ui.viewmodel.MainViewModel
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import kotlin.concurrent.thread
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
@@ -23,6 +30,70 @@ import org.junit.Test
 class SharedInputTest {
     @get:Rule val onboarding = ExistingUserRule()
     @get:Rule val compose = createEmptyComposeRule()
+
+    @Test fun retainedImageLookupYieldsToEditsAndRestoresOnlyTheCurrentRequest() {
+        val instrument = InstrumentationRegistry.getInstrumentation()
+        val app = instrument.targetContext.applicationContext as Application
+        val drafts = InputDraftRepository.getInstance(app)
+        runBlocking { drafts.awaitLoaded() }
+        val before = drafts.draft.value
+        val store = ViewModelStore()
+        val url = "http://127.0.0.1:1/retained"
+        val site = UrlSniffer.identifySite(url)
+        val sessions = SessionRepository.getInstance(app)
+        val revision = sessions.requestGeneration(site)
+        val post = ImagePost(site, url, "local", "Cached")
+        val field = MainViewModel::class.java.getDeclaredField("retainedImages").apply { isAccessible = true }
+        lateinit var model: MainViewModel
+        fun start() {
+            model.updateInputUrl(url)
+            field.set(model, ParsedResultRetention.Entry(
+                url, "${model.proxyUrl.value}|$site|$revision", post, System.currentTimeMillis() + 60_000
+            ))
+            model.startAnalyze()
+        }
+        try {
+            instrument.runOnMainSync {
+                model = MainViewModel(app)
+                store.put("retained", model)
+                model.updateInputUrl(url)
+            }
+            // 模拟后台写入账号。无锁竞争时 IO 可能在主线程挂起前就已返回。
+            val lock = SessionRepository::class.java.getDeclaredField("lock").apply { isAccessible = true }.get(sessions)!!
+            val held = CountDownLatch(1)
+            val release = CountDownLatch(1)
+            val writer = thread {
+                synchronized(lock) {
+                    held.countDown()
+                    release.await(4, TimeUnit.SECONDS)
+                }
+            }
+            try {
+                assertTrue(held.await(3, TimeUnit.SECONDS))
+                instrument.runOnMainSync {
+                    start()
+                    assertNull(model.imagePost.value)
+                    model.updateInputUrl("new draft")
+                }
+            } finally {
+                release.countDown()
+                writer.join(5_000)
+            }
+            instrument.runOnMainSync {
+                assertEquals("new draft", model.inputUrl.value)
+                assertNull(model.imagePost.value)
+                assertFalse(model.isAnalyzing.value)
+                start()
+            }
+            runBlocking { withTimeout(5_000) { model.isAnalyzing.first { !it } } }
+            assertEquals(post, model.imagePost.value)
+            assertFalse(model.imageBusy.value)
+        } finally {
+            instrument.runOnMainSync { store.clear() }
+            drafts.update { it.copy(home = before.home, images = before.images) }
+            runBlocking { withTimeout(5_000) { drafts.awaitSaved() } }
+        }
+    }
 
     @Test fun pendingBatchShareCannotReplaceLaterTyping() {
         val instrument = InstrumentationRegistry.getInstrumentation()

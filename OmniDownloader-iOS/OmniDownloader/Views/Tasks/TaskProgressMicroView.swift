@@ -43,7 +43,8 @@ struct TaskProgressMicroView: View {
             return cleanedErrorText(task.errorMessage ?? L("下载失败"))
         }
         if isActive {
-            if !model.bytesSummary.isEmpty { return model.bytesSummary }
+            let summary = model.bytesSummary
+            if !summary.isEmpty { return summary }
             if !model.stageText.isEmpty { return L(model.stageText) }
             if !task.eta.isEmpty { return L(task.eta) }
             return L(task.status == .processing ? "处理中" : (task.status == .pending ? "等待中" : "下载中"))
@@ -77,7 +78,7 @@ struct TaskProgressMicroView: View {
                     .fill(barFillColor)
                     .scaleEffect(x: max(0.001, fraction), y: 1.0, anchor: .leading)
                     .opacity(fraction > 0 ? 1 : 0)
-                    .animation(OmniMotion.resolve(OmniMotion.largeTransition, reduceMotion: reduceMotion), value: fraction)
+                    .animation(reduceMotion ? nil : .linear(duration: 0.24), value: fraction)
             }
             .frame(height: 4)
             .clipped()
@@ -181,22 +182,48 @@ struct TaskStatusBadgeMicroView: View {
     }
 }
 
-/// 合集聚合进度微组件：观察当前正在传输的子集进度，避免合集进度刷新触发表单/兄弟卡片重绘。
+struct CollectionProgressSummary {
+    let activeEpisode: DownloadTask?
+    let failedCount: Int
+    private let base: Float
+    private let count: Int
+
+    init(_ tasks: [DownloadTask]) {
+        let current = tasks.first { $0.status == .downloading || $0.status == .processing }
+            ?? tasks.first { $0.status == .pending }
+        var sum: Float = 0
+        var failures = 0
+        for task in tasks {
+            if task.status == .failed || task.status == .waitingForAuth { failures += 1 }
+            if task.id != current?.id {
+                sum += task.status == .completed ? 100 : task.progress
+            }
+        }
+        activeEpisode = current
+        failedCount = failures
+        base = sum
+        count = tasks.count
+    }
+
+    func progress(live: Float) -> Float {
+        guard count > 0 else { return 0 }
+        return (base + (activeEpisode.map { max($0.progress, live) } ?? 0)) / Float(count)
+    }
+}
+
 @MainActor
 struct CollectionProgressMicroView: View {
-    let tasks: [DownloadTask]
-    let activeEpisode: DownloadTask?
+    private let summary: CollectionProgressSummary
+    private var activeEpisode: DownloadTask? { summary.activeEpisode }
     let language: String
     @ObservedObject private var activeModel: TaskProgressModel
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     init(tasks: [DownloadTask], language: String) {
-        self.tasks = tasks
-        let current = tasks.first(where: { [.downloading, .processing].contains($0.status) })
-            ?? tasks.first(where: { $0.status == .pending })
-        self.activeEpisode = current
+        let summary = CollectionProgressSummary(tasks)
+        self.summary = summary
         self.language = language
-        if let current = current {
+        if let current = summary.activeEpisode {
             self._activeModel = ObservedObject(
                 wrappedValue: TaskProgressStore.shared.model(
                     for: current.id,
@@ -211,29 +238,15 @@ struct CollectionProgressMicroView: View {
 
     private func L(_ text: String) -> String { OmniLocalization.text(text, language: language) }
 
-    private var weightedProgress: Float {
-        guard !tasks.isEmpty else { return 0 }
-        let sum = tasks.reduce(Float(0)) { partial, item in
-            if item.id == activeEpisode?.id {
-                return partial + max(item.progress, activeModel.progress)
-            }
-            return partial + (item.status == .completed ? 100 : item.progress)
-        }
-        return sum / Float(tasks.count)
-    }
-
-    private var hasFailure: Bool {
-        tasks.contains(where: { [.failed, .waitingForAuth].contains($0.status) })
-    }
-
     var body: some View {
-        let pct = weightedProgress
+        let pct = summary.progress(live: activeModel.progress)
+        let hasFailure = summary.failedCount > 0
         let fraction = CGFloat(max(0, min(100, pct))) / 100.0
         let leftText: String = {
             if let ep = activeEpisode {
                 return ep.title
             }
-            let failedCount = tasks.filter { [.failed, .waitingForAuth].contains($0.status) }.count
+            let failedCount = summary.failedCount
             if failedCount > 0 {
                 return OmniLocalization.fmt("%d 项失败，展开可单集重试", failedCount)
             }
@@ -258,7 +271,7 @@ struct CollectionProgressMicroView: View {
                     .fill(activeEpisode != nil ? OmniPalette.primary : (hasFailure ? OmniPalette.error : OmniPalette.warning))
                     .scaleEffect(x: max(0.001, fraction), y: 1.0, anchor: .leading)
                     .opacity(fraction > 0 ? 1 : 0)
-                    .animation(OmniMotion.resolve(OmniMotion.largeTransition, reduceMotion: reduceMotion), value: fraction)
+                    .animation(reduceMotion ? nil : .linear(duration: 0.24), value: fraction)
             }
             .frame(height: 4)
             .clipped()

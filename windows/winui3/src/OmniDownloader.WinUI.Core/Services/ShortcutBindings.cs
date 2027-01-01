@@ -3,11 +3,6 @@ namespace OmniDownloader.WinUI.Core.Services;
 public static class ShortcutActionIds
 {
     public const string QuickParse = "quick_parse";
-    public const string FocusUrl = "focus_url";
-    public const string NavHome = "nav_home";
-    public const string NavBatch = "nav_batch";
-    public const string NavTasks = "nav_tasks";
-    public const string NavPlugins = "nav_plugins";
     public const string NavSettings = "nav_settings";
     public const string ToggleMini = "toggle_mini";
     public const string Refresh = "refresh";
@@ -15,7 +10,7 @@ public static class ShortcutActionIds
 
 public sealed record ShortcutBindingSpec(string ActionId, string LabelKey, string DefaultBinding);
 
-public readonly record struct ParsedShortcut(bool Ctrl, bool Alt, bool Shift, string KeyName, bool IsCtrlZVChord = false);
+public readonly record struct ParsedShortcut(bool Ctrl, bool Alt, bool Shift, string KeyName);
 
 /// <summary>
 /// 自定义快捷键纯逻辑中心：负责规范化、格式化、冲突检测、保留键保护与动作匹配。
@@ -23,16 +18,9 @@ public readonly record struct ParsedShortcut(bool Ctrl, bool Alt, bool Shift, st
 /// </summary>
 public static class ShortcutBindingsService
 {
-    public const string CtrlZVChordToken = "Ctrl+Z+V";
-
     public static readonly IReadOnlyList<ShortcutBindingSpec> AllActions =
     [
-        new(ShortcutActionIds.QuickParse, "快速解析剪贴板链接（优先匹配快速解析规则）", CtrlZVChordToken),
-        new(ShortcutActionIds.FocusUrl, "聚焦首页链接输入框并全选", "Ctrl+L"),
-        new(ShortcutActionIds.NavHome, "切换到首页", "Ctrl+1"),
-        new(ShortcutActionIds.NavBatch, "切换到批量下载", "Ctrl+2"),
-        new(ShortcutActionIds.NavTasks, "切换到下载任务", "Ctrl+3"),
-        new(ShortcutActionIds.NavPlugins, "切换到插件", "Ctrl+4"),
+        new(ShortcutActionIds.QuickParse, "Ctrl+V 快速解析", "Ctrl+V"),
         new(ShortcutActionIds.NavSettings, "打开设置", "Ctrl+Comma"),
         new(ShortcutActionIds.ToggleMini, "进入 / 退出小窗模式", "Ctrl+Shift+M"),
         new(ShortcutActionIds.Refresh, "刷新当前页面数据", "Ctrl+R")
@@ -122,12 +110,6 @@ public static class ShortcutBindingsService
         if (string.IsNullOrWhiteSpace(raw)) return false;
 
         var compact = raw.Replace(" ", string.Empty).Trim();
-        if (string.Equals(compact, CtrlZVChordToken, StringComparison.OrdinalIgnoreCase))
-        {
-            parsed = new ParsedShortcut(Ctrl: true, Alt: false, Shift: false, KeyName: "V", IsCtrlZVChord: true);
-            return true;
-        }
-
         // 支持 Ctrl+, 等尾随逗号语法
         var parts = compact.EndsWith("+,", StringComparison.Ordinal)
             ? compact[..^2].Split('+', StringSplitOptions.RemoveEmptyEntries).Append(",").ToArray()
@@ -181,7 +163,6 @@ public static class ShortcutBindingsService
 
     public static string FormatNormalized(ParsedShortcut p)
     {
-        if (p.IsCtrlZVChord) return CtrlZVChordToken;
         var tokens = new List<string>(4);
         if (p.Ctrl) tokens.Add("Ctrl");
         if (p.Alt) tokens.Add("Alt");
@@ -193,7 +174,6 @@ public static class ShortcutBindingsService
     public static string FormatDisplay(string? raw)
     {
         if (!TryParse(raw, out var p)) return string.Empty;
-        if (p.IsCtrlZVChord) return "Ctrl + Z + V";
         var tokens = new List<string>(4);
         if (p.Ctrl) tokens.Add("Ctrl");
         if (p.Alt) tokens.Add("Alt");
@@ -207,7 +187,6 @@ public static class ShortcutBindingsService
     /// </summary>
     public static bool IsReservedSystemOrTextShortcut(ParsedShortcut p)
     {
-        if (p.IsCtrlZVChord) return false;
         if (string.IsNullOrEmpty(p.KeyName)) return true;
 
         var isFunc = FunctionKeys.Contains(p.KeyName);
@@ -226,6 +205,7 @@ public static class ShortcutBindingsService
         {
             if (string.IsNullOrWhiteSpace(raw) || raw.Trim().Equals("none", StringComparison.OrdinalIgnoreCase))
                 return string.Empty;
+            if (actionId == ShortcutActionIds.QuickParse) return "Ctrl+V";
             var norm = Normalize(raw);
             if (!string.IsNullOrEmpty(norm)) return norm;
         }
@@ -273,19 +253,12 @@ public static class ShortcutBindingsService
         foreach (var spec in AllActions)
         {
             var effective = ResolveEffectiveBinding(overrides, spec.ActionId);
-            if (string.IsNullOrEmpty(effective) || string.Equals(effective, CtrlZVChordToken, StringComparison.OrdinalIgnoreCase))
+            if (string.IsNullOrEmpty(effective))
                 continue;
             if (string.Equals(effective, candidate, StringComparison.OrdinalIgnoreCase))
                 return spec.ActionId;
         }
 
-        // 未被其他动作占用时，保留默认常用别名（Ctrl+K -> 聚焦输入，F5 -> 刷新页面）
-        if (ctrl && !alt && !shift && key == "K"
-            && string.Equals(ResolveEffectiveBinding(overrides, ShortcutActionIds.FocusUrl), "Ctrl+L", StringComparison.OrdinalIgnoreCase)
-            && FindConflictActionId(overrides, string.Empty, "Ctrl+K") is null)
-        {
-            return ShortcutActionIds.FocusUrl;
-        }
         if (!ctrl && !alt && !shift && key == "F5"
             && string.Equals(ResolveEffectiveBinding(overrides, ShortcutActionIds.Refresh), "Ctrl+R", StringComparison.OrdinalIgnoreCase)
             && FindConflictActionId(overrides, string.Empty, "F5") is null)
@@ -308,6 +281,7 @@ public static class ShortcutBindingsService
                 result[spec.ActionId] = string.Empty;
                 continue;
             }
+            if (spec.ActionId == ShortcutActionIds.QuickParse) continue;
             var norm = Normalize(binding);
             if (string.IsNullOrEmpty(norm)) continue;
             if (!TryParse(norm, out var parsed) || IsReservedSystemOrTextShortcut(parsed)) continue;

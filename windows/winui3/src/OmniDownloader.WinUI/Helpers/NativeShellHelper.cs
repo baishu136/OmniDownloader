@@ -1923,6 +1923,12 @@ public static partial class NativeShellHelper
         return Color.FromArgb(255, r, g, bl);
     }
 
+    public static bool HasClipboardFiles()
+    {
+        try { return Clipboard.GetContent().Contains(StandardDataFormats.StorageItems); }
+        catch { return false; }
+    }
+
     public static async Task<string> ReadClipboardTextAsync()
     {
         try

@@ -1,7 +1,7 @@
+import Combine
 import SwiftUI
 import UIKit
 
-/// 三段式液态玻璃悬浮底栏主框架：解析 / 任务 / 设置（取消独立批量标签页与浮动加号按钮）。
 @MainActor
 struct MainTabView: View {
     @EnvironmentObject private var settings: AppSettings
@@ -29,15 +29,17 @@ struct MainTabView: View {
         ZStack(alignment: .bottom) {
             OmniPalette.background.ignoresSafeArea()
 
-            // 首屏仅挂载解析页以加速冷启动；任务/设置页首次切入后常驻，保留滚动位置且快速连点可随时打断。
+            // 首次访问后保留各页的滚动位置和导航栈。
             ZStack {
                 HomeView(onOpenTasks: { selectTab(1) })
+                    .environment(\.omniTabIndex, 0)
                     .opacity(selection == 0 ? 1 : 0)
                     .allowsHitTesting(selection == 0)
                     .accessibilityHidden(selection != 0)
 
                 if visitedTabs.contains(1) {
                     TasksView()
+                        .environment(\.omniTabIndex, 1)
                         .opacity(selection == 1 ? 1 : 0)
                         .allowsHitTesting(selection == 1)
                         .accessibilityHidden(selection != 1)
@@ -45,6 +47,7 @@ struct MainTabView: View {
 
                 if visitedTabs.contains(2) {
                     SettingsView()
+                        .environment(\.omniTabIndex, 2)
                         .opacity(selection == 2 ? 1 : 0)
                         .allowsHitTesting(selection == 2)
                         .accessibilityHidden(selection != 2)
@@ -53,7 +56,7 @@ struct MainTabView: View {
             .animation(OmniMotion.resolve(OmniMotion.largeTransition, reduceMotion: reduceMotion), value: selection)
 
             // 底部向上渐隐遮罩 + 单一居中三段式液态玻璃悬浮胶囊底栏
-            if !tabBarState.isHidden {
+            if !tabBarState.isHidden(in: selection) {
                 VStack(spacing: 0) {
                     Spacer(minLength: 0)
                     ZStack(alignment: .bottom) {
@@ -79,7 +82,7 @@ struct MainTabView: View {
         }
         .environmentObject(tabBarState)
         .tint(OmniPalette.primary)
-        .animation(OmniMotion.resolve(OmniMotion.largeTransition, reduceMotion: reduceMotion), value: tabBarState.isHidden)
+        .animation(OmniMotion.resolve(OmniMotion.largeTransition, reduceMotion: reduceMotion), value: tabBarState.isHidden(in: selection))
         .onReceive(NotificationCenter.default.publisher(for: .omniAnalyzeURL)) { _ in selectTab(0) }
         .onReceive(NotificationCenter.default.publisher(for: .omniAnalyzeImages)) { _ in selectTab(0) }
         .onReceive(NotificationCenter.default.publisher(for: .omniShowImages)) { _ in selectTab(0) }
@@ -137,7 +140,7 @@ private struct FloatingLiquidTabBar: View {
     let language: String
     let onSelect: (Int) -> Void
 
-    @ObservedObject private var aggregate = TaskProgressStore.shared.aggregate
+    @State private var activeCount = 0
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private func L(_ text: String) -> String { OmniLocalization.text(text, language: language) }
@@ -165,6 +168,10 @@ private struct FloatingLiquidTabBar: View {
         .padding(5)
         .omniLiquidGlass(in: Capsule(), shadowRadius: 18, shadowY: 8)
         .fixedSize(horizontal: true, vertical: true)
+        // 速度变化不需要重新布局底栏和选中胶囊。
+        .onReceive(TaskProgressStore.shared.aggregate.$activeCount.removeDuplicates()) { count in
+            if activeCount != count { activeCount = count }
+        }
     }
 
     private func tabButton(for item: TabItem) -> some View {
@@ -193,35 +200,38 @@ private struct FloatingLiquidTabBar: View {
     @ViewBuilder
     private func tabSelectionBackground(isSelected: Bool) -> some View {
         if isSelected {
-            Capsule()
-                .fill(OmniPalette.primary)
-                .matchedGeometryEffect(id: "omni.floating.tab.pill", in: namespace)
+            if reduceMotion {
+                Capsule().fill(OmniPalette.primary)
+            } else {
+                Capsule()
+                    .fill(OmniPalette.primary)
+                    .matchedGeometryEffect(id: "omni.floating.tab.pill", in: namespace)
+            }
         }
     }
 
     private func tabIcon(for item: TabItem, isSelected: Bool) -> some View {
-        ZStack(alignment: .topTrailing) {
-            Image(systemName: isSelected ? item.activeIcon : item.icon)
-                .font(.system(size: 15, weight: isSelected ? .semibold : .medium))
-                .frame(width: 20, height: 20)
-
-            if item.index == 1 {
-                let badgeText = aggregate.activeCount > 99 ? "99+" : "\(aggregate.activeCount)"
-                let badgeFg = isSelected ? OmniPalette.primary : OmniPalette.onPrimary
-                let badgeBg = isSelected ? OmniPalette.onPrimary : OmniPalette.primary
-                let badgeScale: CGFloat = aggregate.activeCount > 0 ? 1 : (reduceMotion ? 1 : 0.4)
-                Text(badgeText)
-                    .font(.system(size: 9.5, weight: .bold).monospacedDigit())
-                    .foregroundColor(badgeFg)
-                    .padding(.horizontal, 4.5)
-                    .frame(minWidth: 15, minHeight: 15)
-                    .background(badgeBg, in: Capsule())
-                    .offset(x: 9, y: -6)
-                    .scaleEffect(badgeScale)
-                    .opacity(aggregate.activeCount > 0 ? 1 : 0)
-                    .animation(OmniMotion.resolve(OmniMotion.microSpring, reduceMotion: reduceMotion), value: aggregate.activeCount)
-                    .omniNumericTransition()
+        Image(systemName: isSelected ? item.activeIcon : item.icon)
+            .font(.system(size: 15, weight: isSelected ? .semibold : .medium))
+            .frame(width: 20, height: 20)
+            .overlay(alignment: .topTrailing) {
+                if item.index == 1 {
+                    let badgeText = activeCount > 99 ? "99+" : "\(activeCount)"
+                    let badgeFg = isSelected ? OmniPalette.primary : OmniPalette.onPrimary
+                    let badgeBg = isSelected ? OmniPalette.onPrimary : OmniPalette.primary
+                    let badgeScale: CGFloat = activeCount > 0 ? 1 : (reduceMotion ? 1 : 0.4)
+                    Text(badgeText)
+                        .font(.system(size: 9.5, weight: .bold).monospacedDigit())
+                        .foregroundColor(badgeFg)
+                        .padding(.horizontal, 4.5)
+                        .frame(minWidth: 15, minHeight: 15)
+                        .background(badgeBg, in: Capsule())
+                        .offset(x: 9, y: -6)
+                        .scaleEffect(badgeScale)
+                        .opacity(activeCount > 0 ? 1 : 0)
+                        .animation(OmniMotion.resolve(OmniMotion.microSpring, reduceMotion: reduceMotion), value: activeCount)
+                        .omniNumericTransition()
+                }
             }
-        }
     }
 }

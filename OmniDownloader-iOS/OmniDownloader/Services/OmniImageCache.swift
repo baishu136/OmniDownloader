@@ -2,13 +2,21 @@ import Foundation
 import UIKit
 import ImageIO
 
-/// 远程图片内存缓存与后台下采样管线：
-/// - 使用 NSCache 按解码后像素字节限额自动回收并响应系统内存告警；
-/// - 合并同一 URL 的并发请求，避免合集/多卡重复下载同一封面；
-/// - 后台线程经 ImageIO 按目标像素尺寸直接下采样并预解码，消除主线程全尺寸解码卡顿。
 final class OmniImageCache {
     static let shared = OmniImageCache()
 
+    private struct Flight {
+        let id: UUID
+        let task: Task<UIImage?, Never>
+        var readers: Int
+    }
+
+    private enum Lookup {
+        case cached(UIImage)
+        case pending(Flight)
+    }
+
+    private let download: @Sendable (URL, String) async throws -> Data
     private let cache: NSCache<NSString, UIImage> = {
         let store = NSCache<NSString, UIImage>()
         store.countLimit = 180
@@ -17,10 +25,13 @@ final class OmniImageCache {
     }()
 
     private let lock = NSLock()
-    private var inFlight: [String: Task<UIImage?, Never>] = [:]
+    private var inFlight: [String: Flight] = [:]
     private var memoryObserver: NSObjectProtocol?
 
-    init() {
+    init(download: @escaping @Sendable (URL, String) async throws -> Data = { url, platform in
+        try await OmniNetwork.data(url, site: platform, timeout: 8).0
+    }) {
+        self.download = download
         memoryObserver = NotificationCenter.default.addObserver(
             forName: UIApplication.didReceiveMemoryWarningNotification,
             object: nil,
@@ -36,68 +47,100 @@ final class OmniImageCache {
         }
     }
 
-    static func cacheKey(url: String, maxPixelSize: Int) -> String {
-        "\(maxPixelSize)|\(url)"
+    static func cacheKey(url: String, maxPixelSize: Int, site: String = "") -> String {
+        "\(maxPixelSize)|\(site.utf8.count):\(site)|\(url)"
     }
 
-    func cachedImage(for url: String, maxPixelSize: Int) -> UIImage? {
-        cache.object(forKey: Self.cacheKey(url: url, maxPixelSize: maxPixelSize) as NSString)
+    func cachedImage(for url: String, maxPixelSize: Int, site: String = "") -> UIImage? {
+        cache.object(forKey: Self.cacheKey(url: url, maxPixelSize: maxPixelSize, site: site) as NSString)
     }
 
-    func store(_ image: UIImage, for url: String, maxPixelSize: Int) {
+    func store(_ image: UIImage, for url: String, maxPixelSize: Int, site: String = "") {
         let cost = Self.estimatedCost(of: image)
-        cache.setObject(image, forKey: Self.cacheKey(url: url, maxPixelSize: maxPixelSize) as NSString, cost: cost)
+        cache.setObject(image, forKey: Self.cacheKey(url: url, maxPixelSize: maxPixelSize, site: site) as NSString, cost: cost)
     }
 
     func clear() {
+        lock.lock()
+        let pending = inFlight
+        inFlight.removeAll()
         cache.removeAllObjects()
+        lock.unlock()
+        for flight in pending.values { flight.task.cancel() }
     }
 
     func load(candidates: [String], site: String, maxPixelSize: Int = 360) async -> UIImage? {
         for candidate in candidates {
-            if let hit = cachedImage(for: candidate, maxPixelSize: maxPixelSize) {
+            if let hit = cachedImage(for: candidate, maxPixelSize: maxPixelSize, site: site) {
                 return hit
             }
         }
         for candidate in candidates {
             if Task.isCancelled { return nil }
             guard let address = URL(string: candidate), NativeMediaParser.safeURL(candidate) else { continue }
-            let key = Self.cacheKey(url: candidate, maxPixelSize: maxPixelSize)
-            let task = fetchTask(forKey: key) {
-                let platform = site.isEmpty && (address.host ?? "").hasSuffix("pximg.net") ? "Pixiv" : site
-                guard let pair = try? await OmniNetwork.data(address, site: platform, timeout: 8) else {
-                    return nil
-                }
-                return Self.downsample(data: pair.0, maxPixelSize: maxPixelSize)
+            let key = Self.cacheKey(url: candidate, maxPixelSize: maxPixelSize, site: site)
+            let lookup = acquire(key: key) { [download] in
+                let host = address.host?.lowercased() ?? ""
+                let platform = site.isEmpty && (host == "pximg.net" || host.hasSuffix(".pximg.net")) ? "Pixiv" : site
+                guard let data = try? await download(address, platform), !Task.isCancelled else { return nil }
+                return Self.downsample(data: data, maxPixelSize: maxPixelSize)
             }
-            if let decoded = await task.value {
-                return decoded
+            let flight: Flight
+            switch lookup {
+            case .cached(let image): return image
+            case .pending(let pending): flight = pending
             }
+            let image = await withTaskCancellationHandler(operation: {
+                await flight.task.value
+            }, onCancel: {
+                self.release(key: key, id: flight.id)
+            })
+            guard !Task.isCancelled else { return nil }
+            if let image = image { return image }
         }
         return nil
     }
 
-    private func fetchTask(forKey key: String, work: @escaping @Sendable () async -> UIImage?) -> Task<UIImage?, Never> {
+    private func acquire(key: String, work: @escaping @Sendable () async -> UIImage?) -> Lookup {
         lock.lock()
-        if let existing = inFlight[key] {
-            lock.unlock()
-            return existing
+        defer { lock.unlock() }
+        // 首次查缓存到拿锁之间，上一个请求可能已经写入并移出了 inFlight。
+        if let image = cache.object(forKey: key as NSString) { return .cached(image) }
+        if var existing = inFlight[key] {
+            existing.readers += 1
+            inFlight[key] = existing
+            return .pending(existing)
         }
+        let id = UUID()
         let task = Task.detached(priority: .utility) { [weak self] () -> UIImage? in
-            let decoded = await work()
-            if let self = self {
-                if let image = decoded {
-                    self.cache.setObject(image, forKey: key as NSString, cost: Self.estimatedCost(of: image))
-                }
-                self.lock.lock()
-                self.inFlight.removeValue(forKey: key)
-                self.lock.unlock()
-            }
-            return decoded
+            guard !Task.isCancelled else { return nil }
+            let image = await work()
+            return self?.finish(image, key: key, id: id)
         }
-        inFlight[key] = task
+        let flight = Flight(id: id, task: task, readers: 1)
+        inFlight[key] = flight
+        return .pending(flight)
+    }
+
+    // 共用封面只在最后一张卡片离屏时取消。旧请求不得清除同地址的新请求。
+    private func release(key: String, id: UUID) {
+        lock.lock()
+        guard var flight = inFlight[key], flight.id == id else { lock.unlock(); return }
+        flight.readers -= 1
+        inFlight[key] = flight.readers == 0 ? nil : flight
         lock.unlock()
-        return task
+        if flight.readers == 0 { flight.task.cancel() }
+    }
+
+    private func finish(_ image: UIImage?, key: String, id: UUID) -> UIImage? {
+        lock.lock()
+        defer { lock.unlock() }
+        guard inFlight[key]?.id == id else { return nil }
+        inFlight.removeValue(forKey: key)
+        if let image = image {
+            cache.setObject(image, forKey: key as NSString, cost: Self.estimatedCost(of: image))
+        }
+        return image
     }
 
     static func downsample(data: Data, maxPixelSize: Int) -> UIImage? {
@@ -163,10 +206,15 @@ final class TaskFileSizeCache {
             }
             return size
         }.value
+        guard !Task.isCancelled, resolved > 0 else { return nil }
+        remember(resolved, for: path)
+        return resolved
+    }
+
+    private func remember(_ size: Int64, for path: String) {
         lock.lock()
+        defer { lock.unlock() }
         if sizes.count >= 512 { sizes.removeAll() }
-        sizes[path] = resolved
-        lock.unlock()
-        return resolved > 0 ? resolved : nil
+        sizes[path] = size
     }
 }

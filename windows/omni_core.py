@@ -16,6 +16,18 @@ if "--plugin-worker" in sys.argv:
     from core.worker_pool import run_plugin_worker_stdio
     raise SystemExit(run_plugin_worker_stdio())
 
+# 隔离 yt-dlp 下载 Worker 模式：父进程取消时可直接强杀进程树释放并发槽位与阻塞 socket
+if "--ytdlp-worker" in sys.argv:
+    from pathlib import Path as _DlWorkerPath
+    _base = _DlWorkerPath(__file__).resolve().parent
+    if str(_base) not in sys.path:
+        sys.path.insert(0, str(_base))
+    from engine.engine_override import activate_engine_override as _act_ov, verify_override_or_rollback as _ver_ov
+    _act_ov()
+    _ver_ov()
+    from engine.ytdlp_engine import run_ytdlp_download_worker_stdio
+    raise SystemExit(run_ytdlp_download_worker_stdio())
+
 # 强制开启纯无头引擎模式（不暴露或挂载网页版界面），并防止无控制台句柄崩溃
 os.environ["OMNI_HEADLESS"] = "1"
 if sys.stdout is None or not hasattr(sys.stdout, "write"):

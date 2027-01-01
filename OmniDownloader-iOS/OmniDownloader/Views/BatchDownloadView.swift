@@ -228,6 +228,7 @@ struct BatchDownloadView: View {
                 batch.notice = error.localizedDescription
             }
         }
+        .disabled(batch.restoring)
         .onChange(of: batch.draft) { _ in batch.save(debounce: true) }
         .onChange(of: batch.mode) { _ in batch.save() }
         .onChange(of: batch.audioFormat) { _ in batch.save() }

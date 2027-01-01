@@ -10,7 +10,7 @@ using Windows.ApplicationModel.DataTransfer;
 
 namespace OmniDownloader.WinUI.Views;
 
-public sealed partial class PluginsPage : Page, ICachedWorkspacePage
+public sealed partial class PluginsPage : UserControl
 {
     private MainViewModel Main => AppServices.Current.MainVm;
     public SettingsViewModel Vm => Main.SettingsVm;
@@ -28,17 +28,13 @@ public sealed partial class PluginsPage : Page, ICachedWorkspacePage
 
     private void Main_PropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
     {
-        if (e.PropertyName == nameof(MainViewModel.SelectedNavKey) && Main.SelectedNavKey != "plugins")
-            Vm.CancelPendingCorePluginRequests();
-        if (e.PropertyName == nameof(MainViewModel.IsBackendConnected) && Main.SelectedNavKey == "plugins" && Main.IsBackendConnected)
+        if (Main.SelectedNavKey != "settings" || Vm.CurrentCategory != "plugins")
+        {
+            if (e.PropertyName == nameof(MainViewModel.SelectedNavKey)) Vm.CancelPendingCorePluginRequests();
+            return;
+        }
+        if (e.PropertyName == nameof(MainViewModel.IsBackendConnected) && Main.IsBackendConnected)
             _ = Vm.RefreshCorePluginsAsync();
-    }
-
-    public void OnCacheActivated(bool isFirstActivation) { }
-
-    public void OnNavigationSettled()
-    {
-        if (Main.SelectedNavKey == "plugins") _ = Vm.RefreshCorePluginsAsync();
     }
 
     private const string NewPluginTemplateJson = """

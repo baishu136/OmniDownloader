@@ -7,30 +7,26 @@ namespace OmniDownloader.WinUI.Tests;
 public sealed class ShortcutAndRulesCategoryTests
 {
     [Fact]
-    public void ShortcutChordTracker_TriggersCtrlZV_AndPreservesNormalUndoPaste()
+    public void QuickPasteDefaultsOnAndCannotRestoreRemovedActions()
     {
-        var tracker = new ShortcutChordTracker();
+        var legacy = new Dictionary<string, string> { ["quick_parse"] = "Ctrl+Z+V", ["nav_plugins"] = "F6" };
+        var bindings = ShortcutBindingsService.SanitizeOverrides(legacy);
+        Assert.Empty(bindings);
+        Assert.Equal(ShortcutActionIds.QuickParse, ShortcutBindingsService.MatchAction(bindings, true, false, false, "V"));
+        foreach (var key in new[] { "Z", "K", "L", "1", "2", "3", "4" })
+            Assert.Null(ShortcutBindingsService.MatchAction(bindings, true, false, false, key));
+        Assert.Null(ShortcutBindingsService.MatchAction(bindings, true, false, true, "V"));
+        bindings[ShortcutActionIds.QuickParse] = "";
+        Assert.Null(ShortcutBindingsService.MatchAction(bindings, true, false, false, "V"));
+    }
 
-        // 1. 文本框内先按 Ctrl+Z 松开 Z 再按 Ctrl+V -> 保留正常撤销+粘贴，不误触快速解析
-        Assert.False(tracker.ProcessKeyDown(isZ: true, isV: false, ctrlDown: true, altDown: false, shiftDown: false, isRepeat: false, isTextInputFocused: true, nowMs: 100));
-        tracker.OnKeyUp(isZ: true, isV: false);
-        Assert.False(tracker.ProcessKeyDown(isZ: false, isV: true, ctrlDown: true, altDown: false, shiftDown: false, isRepeat: false, isTextInputFocused: true, nowMs: 220));
-
-        // 2. 同时按住 Ctrl+Z 再按 V -> 命中快速解析，且长按重复不重复触发
-        Assert.False(tracker.ProcessKeyDown(isZ: true, isV: false, ctrlDown: true, altDown: false, shiftDown: false, isRepeat: false, isTextInputFocused: true, nowMs: 1000));
-        Assert.True(tracker.ProcessKeyDown(isZ: false, isV: true, ctrlDown: true, altDown: false, shiftDown: false, isRepeat: false, isTextInputFocused: true, nowMs: 1120));
-        Assert.False(tracker.ProcessKeyDown(isZ: false, isV: true, ctrlDown: true, altDown: false, shiftDown: false, isRepeat: true, isTextInputFocused: true, nowMs: 1180));
-
-        // 3. 松开并超过 hold 窗口后不误触
-        tracker.OnKeyUp(isZ: true, isV: true);
-        Assert.False(tracker.ProcessKeyDown(isZ: true, isV: false, ctrlDown: true, altDown: false, shiftDown: false, isRepeat: false, isTextInputFocused: false, nowMs: 2000));
-        Assert.False(tracker.ProcessKeyDown(isZ: false, isV: true, ctrlDown: true, altDown: false, shiftDown: false, isRepeat: false, isTextInputFocused: false, nowMs: 5000));
-
-        // 4. 非输入焦点快速滚动按键（Ctrl+Z -> 松开 Z -> 300ms 内 V）也触发
-        tracker.Reset();
-        Assert.False(tracker.ProcessKeyDown(isZ: true, isV: false, ctrlDown: true, altDown: false, shiftDown: false, isRepeat: false, isTextInputFocused: false, nowMs: 6000));
-        tracker.OnKeyUp(isZ: true, isV: false);
-        Assert.True(tracker.ProcessKeyDown(isZ: false, isV: true, ctrlDown: true, altDown: false, shiftDown: false, isRepeat: false, isTextInputFocused: false, nowMs: 6250));
+    [Fact]
+    public void BackgroundDownloadIsOptInEvenWithLegacyMonitoring()
+    {
+        var old = System.Text.Json.JsonSerializer.Deserialize<RuleSettingsDto>("""{"clipboardWatchEnabled":true}""");
+        Assert.False(old!.ClipboardWatchEnabled);
+        var current = System.Text.Json.JsonSerializer.Deserialize<RuleSettingsDto>("""{"backgroundDownloadEnabled":true}""");
+        Assert.True(current!.ClipboardWatchEnabled);
     }
 
     [Fact]
@@ -44,9 +40,10 @@ public sealed class ShortcutAndRulesCategoryTests
     }
 
     [Fact]
-    public void RuleCategories_NormalizeAndExposeThreeDistinctCategories()
+    public void RuleCategories_NormalizeAndExposeFourDistinctCategories()
     {
-        Assert.Equal(new[] { "collection", "batch", "quick_parse" }, RuleCategories.All);
+        Assert.Equal(new[] { "collection", "batch", "quick_parse", "background" }, RuleCategories.All);
+        Assert.Equal(new[] { "background" }, RuleCategories.DefaultTriggers("后台监听下载规则"));
         Assert.Equal("collection", RuleCategories.Normalize("合集下载规则"));
         Assert.Equal("batch", RuleCategories.Normalize("BATCH"));
         Assert.Equal("quick_parse", RuleCategories.Normalize("clipboard"));
@@ -62,7 +59,7 @@ public sealed class ShortcutAndRulesCategoryTests
         Assert.Equal("Ctrl+Shift+M", ShortcutBindingsService.Normalize("shift+ctrl+m"));
         Assert.Equal("Ctrl+Comma", ShortcutBindingsService.Normalize("Ctrl+,"));
         Assert.Equal("Ctrl + ,", ShortcutBindingsService.FormatDisplay("Ctrl+Comma"));
-        Assert.Equal("Ctrl + Z + V", ShortcutBindingsService.FormatDisplay("Ctrl+Z+V"));
+        Assert.Equal("Ctrl + V", ShortcutBindingsService.FormatDisplay("Ctrl+V"));
         Assert.Equal(string.Empty, ShortcutBindingsService.Normalize("none"));
 
         Assert.True(ShortcutBindingsService.TryParse("C", out var plainC));
@@ -82,26 +79,24 @@ public sealed class ShortcutAndRulesCategoryTests
     {
         var overrides = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
 
-        // 默认动作生效及默认别名兼容（Ctrl+K -> FocusUrl, F5 -> Refresh）
-        Assert.Equal(ShortcutActionIds.FocusUrl, ShortcutBindingsService.MatchAction(overrides, true, false, false, "K"));
         Assert.Equal(ShortcutActionIds.Refresh, ShortcutBindingsService.MatchAction(overrides, false, false, false, "F5"));
         Assert.Equal(ShortcutActionIds.NavSettings, ShortcutBindingsService.MatchAction(overrides, true, false, false, "Comma"));
 
         // 改绑并验证冲突检测与别名让位
-        Assert.Equal(ShortcutActionIds.NavHome, ShortcutBindingsService.FindConflictActionId(overrides, ShortcutActionIds.ToggleMini, "Ctrl+1"));
+        Assert.Equal(ShortcutActionIds.QuickParse, ShortcutBindingsService.FindConflictActionId(overrides, ShortcutActionIds.ToggleMini, "Ctrl+V"));
         overrides[ShortcutActionIds.ToggleMini] = "Ctrl+K";
         Assert.Equal(ShortcutActionIds.ToggleMini, ShortcutBindingsService.MatchAction(overrides, true, false, false, "K"));
         Assert.Null(ShortcutBindingsService.FindConflictActionId(overrides, ShortcutActionIds.ToggleMini, "Ctrl+K"));
 
         // 显式禁用
-        overrides[ShortcutActionIds.NavPlugins] = string.Empty;
-        Assert.Equal(string.Empty, ShortcutBindingsService.ResolveEffectiveBinding(overrides, ShortcutActionIds.NavPlugins));
+        overrides[ShortcutActionIds.QuickParse] = string.Empty;
+        Assert.Equal(string.Empty, ShortcutBindingsService.ResolveEffectiveBinding(overrides, ShortcutActionIds.QuickParse));
         Assert.Null(ShortcutBindingsService.MatchAction(overrides, true, false, false, "4"));
-        Assert.True(ShortcutBindingsService.IsModified(overrides, ShortcutActionIds.NavPlugins));
+        Assert.True(ShortcutBindingsService.IsModified(overrides, ShortcutActionIds.QuickParse));
 
         // 持久化往返与非法项清洗
         overrides["unknown_action"] = "Ctrl+Shift+9";
-        overrides[ShortcutActionIds.NavHome] = "Ctrl+C";
+        overrides["nav_home"] = "Ctrl+C";
         var dir = Path.Combine(Path.GetTempPath(), "omni-shortcuts-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(dir);
         try
@@ -114,9 +109,9 @@ public sealed class ShortcutAndRulesCategoryTests
             }
             using var s2 = new LocalStateService(dir);
             Assert.Equal("Ctrl+K", s2.Current.CustomShortcuts[ShortcutActionIds.ToggleMini]);
-            Assert.Equal(string.Empty, s2.Current.CustomShortcuts[ShortcutActionIds.NavPlugins]);
+            Assert.Equal(string.Empty, s2.Current.CustomShortcuts[ShortcutActionIds.QuickParse]);
             Assert.False(s2.Current.CustomShortcuts.ContainsKey("unknown_action"));
-            Assert.False(s2.Current.CustomShortcuts.ContainsKey(ShortcutActionIds.NavHome));
+            Assert.False(s2.Current.CustomShortcuts.ContainsKey("nav_home"));
         }
         finally
         {

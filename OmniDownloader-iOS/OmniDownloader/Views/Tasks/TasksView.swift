@@ -11,17 +11,6 @@ struct TaskDisplaySnapshot {
     let hasAnyResumable: Bool
     let completedRecordCount: Int
 
-    static let empty = TaskDisplaySnapshot(
-        revision: .max,
-        allItems: [],
-        activeItems: [],
-        completedItems: [],
-        failedItems: [],
-        hasAnyActive: false,
-        hasAnyResumable: false,
-        completedRecordCount: 0
-    )
-
     static func build(from tasks: [DownloadTask], revision: UInt64 = 0) -> TaskDisplaySnapshot {
         var groups: [String: [DownloadTask]] = [:]
         var ordered: [TaskDisplayItem] = []
@@ -112,8 +101,44 @@ struct TaskDisplaySnapshot {
     }
 }
 
-/// 任务管理页（对齐 Android 卡片架构 × FlClash 细线视觉）：
-/// 顶部全部暂停/继续与多选胶囊、带计数横向筛选栏 + 清已完成、合集聚合与分集抽屉、多选液态玻璃批量栏、4.5s 液态玻璃 Undo Toast。
+// 普通引用缓存不发布变更，避免同一任务版本在 body 和 onChange 中各做一次分组。
+final class TaskDisplaySnapshotCache {
+    private var snapshot: TaskDisplaySnapshot?
+
+    func value(revision: UInt64, tasks: @autoclosure () -> [DownloadTask]) -> TaskDisplaySnapshot {
+        if let snapshot = snapshot, snapshot.revision == revision { return snapshot }
+        let next = TaskDisplaySnapshot.build(from: tasks(), revision: revision)
+        snapshot = next
+        return next
+    }
+}
+
+struct TaskBatchSelection {
+    private let items: [TaskDisplayItem]
+
+    init(items: [TaskDisplayItem], ids: Set<String>) {
+        self.items = ids.isEmpty ? [] : items.filter { ids.contains($0.id) }
+    }
+
+    var count: Int { items.count }
+    var canSave: Bool { items.contains { Self.members($0).contains(where: Self.savable) } }
+
+    // 合集按卡片计数，仅在用户执行操作时展开分集。
+    var tasks: [DownloadTask] { items.flatMap(Self.members) }
+    var savableTasks: [DownloadTask] { items.flatMap { Self.members($0).filter(Self.savable) } }
+
+    private static func members(_ item: TaskDisplayItem) -> [DownloadTask] {
+        switch item {
+        case .single(let task): return [task]
+        case .collection(_, _, let tasks): return tasks
+        }
+    }
+
+    private static func savable(_ task: DownloadTask) -> Bool {
+        task.status == .completed && task.localFilePath != nil && task.downloadType != .audioOnly && task.downloadType != .imageZip
+    }
+}
+
 @MainActor
 struct TasksView: View {
     private enum TaskFilter: Int, CaseIterable, Identifiable {
@@ -147,19 +172,13 @@ struct TasksView: View {
     @State private var infoToast = ""
     @State private var infoTimerTask: Task<Void, Never>?
     @State private var batchSaving = false
-    @State private var cachedSnapshot: TaskDisplaySnapshot = .empty
+    @State private var snapshotCache = TaskDisplaySnapshotCache()
     @Namespace private var filterNamespace
 
     private func L(_ text: String) -> String { OmniLocalization.text(text, language: language) }
 
-    private var activeSnapshot: TaskDisplaySnapshot {
-        cachedSnapshot.revision == manager.tasksRevision
-            ? cachedSnapshot
-            : TaskDisplaySnapshot.build(from: manager.tasks, revision: manager.tasksRevision)
-    }
-
     var body: some View {
-        let snapshot = activeSnapshot
+        let snapshot = snapshotCache.value(revision: manager.tasksRevision, tasks: manager.tasks)
         let allItems = snapshot.allItems
         let activeItems = snapshot.activeItems
         let completedItems = snapshot.completedItems
@@ -188,7 +207,7 @@ struct TasksView: View {
                 OmniPalette.background.ignoresSafeArea()
 
                 VStack(spacing: 10) {
-                    // 1. 顶部栏：左侧标题 + 右侧「全部暂停/继续」与「多选」细线胶囊
+
                     HStack(spacing: 8) {
                         Text(L("任务"))
                             .font(.system(size: 30, weight: .bold))
@@ -227,7 +246,6 @@ struct TasksView: View {
                     .padding(.top, 8)
                     .omniResponsiveWidth(720)
 
-                    // 2. 横向筛选胶囊条 + 右侧「清已完成」快捷按钮
                     HStack(spacing: 8) {
                         ScrollView(.horizontal, showsIndicators: false) {
                             HStack(spacing: 6) {
@@ -237,9 +255,7 @@ struct TasksView: View {
                                     Button {
                                         guard filter != item else { return }
                                         OmniHaptics.selection()
-                                        withAnimation(OmniMotion.resolve(OmniMotion.microSpring, reduceMotion: reduceMotion)) {
-                                            filter = item
-                                        }
+                                        filter = item
                                     } label: {
                                         HStack(spacing: 4) {
                                             Text(L(item.titleKey))
@@ -255,7 +271,9 @@ struct TasksView: View {
                                         .padding(.horizontal, 12)
                                         .frame(height: 30)
                                         .background {
-                                            if isSelected {
+                                            if isSelected && reduceMotion {
+                                                Capsule().fill(OmniPalette.primary)
+                                            } else if isSelected {
                                                 Capsule()
                                                     .fill(OmniPalette.primary)
                                                     .matchedGeometryEffect(id: "omni.tasks.filter.pill", in: filterNamespace)
@@ -272,6 +290,7 @@ struct TasksView: View {
                                 }
                             }
                             .padding(.vertical, 1)
+                            .animation(OmniMotion.resolve(OmniMotion.microSpring, reduceMotion: reduceMotion), value: filter)
                         }
                         .frame(height: 34)
 
@@ -299,7 +318,6 @@ struct TasksView: View {
                     .padding(.horizontal, 16)
                     .omniResponsiveWidth(720)
 
-                    // 3. 任务列表或极简空状态
                     if currentItems.isEmpty {
                         Spacer()
                         VStack(spacing: 10) {
@@ -344,11 +362,11 @@ struct TasksView: View {
                             .padding(.bottom, isSelecting ? 176 : 116)
                             .omniResponsiveWidth(720)
                         }
+                        .id(filter)
                     }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
 
-                // 4. 顶层悬浮浮层（多选批量操作栏 + 4.5s 液态玻璃 Undo Toast / 轻提示）
                 VStack(spacing: 8) {
                     if !infoToast.isEmpty {
                         HStack(spacing: 8) {
@@ -382,17 +400,12 @@ struct TasksView: View {
             }
             .omniHideNavigationBar()
         }
-        .onAppear {
-            if cachedSnapshot.revision != manager.tasksRevision {
-                cachedSnapshot = TaskDisplaySnapshot.build(from: manager.tasks, revision: manager.tasksRevision)
-            }
+        .onChange(of: filter) { _ in
+            if !selectedItemIds.isEmpty { selectedItemIds.formIntersection(currentItems.lazy.map(\.id)) }
         }
-        .onChange(of: manager.tasksRevision) { rev in
-            cachedSnapshot = TaskDisplaySnapshot.build(from: manager.tasks, revision: rev)
-            if manager.tasks.isEmpty && isSelecting {
-                isSelecting = false
-                selectedItemIds.removeAll()
-            }
+        .onChange(of: manager.tasksRevision) { _ in
+            if !selectedItemIds.isEmpty { selectedItemIds.formIntersection(currentItems.lazy.map(\.id)) }
+            if manager.tasks.isEmpty && isSelecting { isSelecting = false }
         }
         .onDisappear {
             undoTimerTask?.cancel()
@@ -439,11 +452,9 @@ struct TasksView: View {
     // MARK: - 液态玻璃多选批量操作栏
 
     private func multiSelectBatchBar(currentItems: [TaskDisplayItem]) -> some View {
-        let allSelected = !currentItems.isEmpty && currentItems.allSatisfy { selectedItemIds.contains($0.id) }
-        let selectedTasks = resolvedTasks(from: currentItems, ids: selectedItemIds)
-        let savableTasks = selectedTasks.filter {
-            $0.status == .completed && $0.localFilePath != nil && ![.audioOnly, .imageZip].contains($0.downloadType)
-        }
+        let selection = TaskBatchSelection(items: currentItems, ids: selectedItemIds)
+        let allSelected = !currentItems.isEmpty && selection.count == currentItems.count
+        let canSave = selection.canSave
 
         return HStack(spacing: 10) {
             Button {
@@ -463,7 +474,7 @@ struct TasksView: View {
             }
             .buttonStyle(OmniFluidPressStyle())
 
-            Text(OmniLocalization.fmt("已选 %d 项", selectedItemIds.count))
+            Text(OmniLocalization.fmt("已选 %d 项", selection.count))
                 .font(.caption.monospacedDigit().weight(.medium))
                 .foregroundColor(OmniPalette.secondary)
                 .omniNumericTransition()
@@ -471,21 +482,21 @@ struct TasksView: View {
             Spacer(minLength: 4)
 
             Button {
-                saveBatchToPhotos(savableTasks)
+                saveBatchToPhotos(selection.savableTasks)
             } label: {
                 Text(L(batchSaving ? "保存中" : "保存"))
                     .font(.caption.weight(.semibold))
-                    .foregroundColor(savableTasks.isEmpty ? OmniPalette.secondary.opacity(0.45) : OmniPalette.onSurface)
+                    .foregroundColor(canSave ? OmniPalette.onSurface : OmniPalette.secondary.opacity(0.45))
                     .padding(.horizontal, 12)
                     .frame(minHeight: 32)
                     .background(OmniPalette.surfaceVariant.opacity(0.85), in: Capsule())
             }
             .buttonStyle(OmniFluidPressStyle())
-            .disabled(savableTasks.isEmpty || batchSaving)
+            .disabled(!canSave || batchSaving)
 
             Button {
                 OmniHaptics.lightTap()
-                removeDirectly(selectedTasks)
+                removeDirectly(selection.tasks)
                 withAnimation(OmniMotion.resolve(OmniMotion.microSpring, reduceMotion: reduceMotion)) {
                     selectedItemIds.removeAll()
                     isSelecting = false
@@ -493,13 +504,13 @@ struct TasksView: View {
             } label: {
                 Text(L("删除"))
                     .font(.caption.weight(.semibold))
-                    .foregroundColor(selectedTasks.isEmpty ? OmniPalette.error.opacity(0.4) : OmniPalette.error)
+                    .foregroundColor(selection.count == 0 ? OmniPalette.error.opacity(0.4) : OmniPalette.error)
                     .padding(.horizontal, 12)
                     .frame(minHeight: 32)
                     .background(OmniPalette.error.opacity(0.10), in: Capsule())
             }
             .buttonStyle(OmniFluidPressStyle())
-            .disabled(selectedTasks.isEmpty)
+            .disabled(selection.count == 0)
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 9)
@@ -533,17 +544,6 @@ struct TasksView: View {
         if !selectedItemIds.insert(id).inserted {
             selectedItemIds.remove(id)
         }
-    }
-
-    private func resolvedTasks(from items: [TaskDisplayItem], ids: Set<String>) -> [DownloadTask] {
-        var result: [DownloadTask] = []
-        for item in items where ids.contains(item.id) {
-            switch item {
-            case .single(let task): result.append(task)
-            case .collection(_, _, let tasks): result.append(contentsOf: tasks)
-            }
-        }
-        return result
     }
 
     private func removeDirectly(_ tasksToRemove: [DownloadTask]) {

@@ -48,6 +48,7 @@ public sealed partial class SettingsPage : Page
     {
         InitializeComponent();
         _loadedPanels["general"] = PanelGeneral;
+        _loadedPanels["appearance"] = PanelAppearance;
         Motion.HidePill(CategoryNavIndicator);
         AddHandler(UIElement.KeyDownEvent, new KeyEventHandler(SettingsPage_KeyDown), true);
         Loaded += SettingsPage_Loaded;
@@ -202,15 +203,11 @@ public sealed partial class SettingsPage : Page
 
     private static string NormalizeCategoryKey(string? raw) => (raw ?? string.Empty).Trim().ToLowerInvariant() switch
     {
-        "appearance" => "appearance",
-        "downloads" or "mini" => "downloads",
-        "rules" or "download-rules" => "rules",
-        "naming" or "naming-rules" => "naming",
-        "gif" or "video2gif" or "video-to-gif" => "gif",
-        "network" or "relay" => "network",
-        "accounts" => "accounts",
-        "engine" => "engine",
-        "about" => "about",
+        "downloads" or "mini" or "gif" or "video2gif" or "video-to-gif" => "downloads",
+        "rules" or "download-rules" or "naming" or "naming-rules" => "rules",
+        "network" or "relay" or "accounts" => "network",
+        "plugins" => "plugins",
+        "engine" or "about" => "engine",
         _ => "general"
     };
 
@@ -221,15 +218,11 @@ public sealed partial class SettingsPage : Page
         if (GetPanelElement(key) is { } existing) return existing;
         var panelName = key switch
         {
-            "appearance" => nameof(PanelAppearance),
             "downloads" => nameof(PanelDownloads),
             "rules" => nameof(PanelRules),
-            "naming" => nameof(PanelNaming),
-            "gif" => nameof(PanelGif),
             "network" => nameof(PanelNetwork),
-            "accounts" => nameof(PanelAccounts),
+            "plugins" => nameof(PanelPlugins),
             "engine" => nameof(PanelEngine),
-            "about" => nameof(PanelAbout),
             _ => nameof(PanelGeneral)
         };
 
@@ -237,12 +230,7 @@ public sealed partial class SettingsPage : Page
         if (el is not null)
         {
             _loadedPanels[key] = el;
-            if (key == "appearance")
-            {
-                UpdateAppearanceGridColumns();
-                UpdateAppearanceSelectionAndContext();
-            }
-            else if (key == "downloads")
+            if (key == "downloads")
             {
                 // x:Load 创建子树时，XAML 的初始 Collapsed 可能覆盖已应用的 Expanded 绑定。
                 // 首次显示前按当前偏好就位，后续开关变化仍由 Motion.Expanded 动画处理。
@@ -251,18 +239,18 @@ public sealed partial class SettingsPage : Page
             }
             else if (key == "rules")
             {
+                _loadedPanels["naming"] = PanelNaming;
                 SyncRulesCategorySelector();
-            }
-            else if (key == "naming")
-            {
                 UpdateNamingGridColumns();
             }
-            else if (key is "engine" or "accounts")
+            else if (key == "network")
             {
+                _loadedPanels["accounts"] = PanelAccounts;
                 SyncCombosFromVm(refreshLocalizedSelection: true);
             }
-            else if (key == "about")
+            else if (key == "engine")
             {
+                SyncCombosFromVm(refreshLocalizedSelection: true);
                 if (FindName("UserAgreementVersionText") is TextBlock verText)
                 {
                     verText.Text = UserAgreementService.Current.EffectiveDate;
@@ -287,18 +275,17 @@ public sealed partial class SettingsPage : Page
 
     private void QueueCategoryRefresh(string key)
     {
-        if (key is not ("accounts" or "rules" or "naming" or "engine" or "network")) return;
+        if (key is not ("plugins" or "rules" or "engine" or "network")) return;
         var generation = _catAnimGen;
         DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
         {
             if (!IsLoaded || generation != _catAnimGen || key != _activeCategory) return;
             _ = key switch
             {
-                "accounts" => Vm.EnsureAccountsDataLoadedAsync(),
-                "rules" => RulesVm.LoadOverviewIfStaleAsync(),
-                "naming" => NamingVm.LoadOverviewIfStaleAsync(),
+                "plugins" => Vm.RefreshCorePluginsAsync(),
+                "rules" => Task.WhenAll(RulesVm.LoadOverviewIfStaleAsync(), NamingVm.LoadOverviewIfStaleAsync()),
                 "engine" => Vm.EnsureEngineDiagnosticsLoadedAsync(),
-                _ => Vm.RefreshRelaySitesAsync()
+                _ => Task.WhenAll(Vm.RefreshRelaySitesAsync(), Vm.EnsureAccountsDataLoadedAsync())
             };
         });
     }
@@ -308,6 +295,8 @@ public sealed partial class SettingsPage : Page
         SaveCurrentScrollOffset();
         Motion.ReleaseScrollReserve(SettingsContentScroller);
         var prevKey = _activeCategory;
+        if (prevKey == "plugins") Vm.CancelPendingCorePluginRequests();
+        CancelShortcutRecording();
         _activeCategory = nextKey;
 
         var outgoing = GetPanelElement(prevKey);
@@ -423,11 +412,19 @@ public sealed partial class SettingsPage : Page
 
     private void HandleSpecialCategoryRouteIntent(string? rawRoute)
     {
-        if (string.Equals(rawRoute, "relay", StringComparison.OrdinalIgnoreCase))
+        var target = rawRoute?.ToLowerInvariant() switch
         {
-            _pendingHighlightTarget = "RelaySitesGroup";
-            RestoreOrExecutePendingScroll("network");
-        }
+            "relay" => "RelaySitesGroup",
+            "appearance" => nameof(PanelAppearance),
+            "accounts" => nameof(PanelAccounts),
+            "naming" or "naming-rules" => nameof(PanelNaming),
+            "gif" or "video2gif" or "video-to-gif" => nameof(PanelGif),
+            "about" => nameof(PanelAbout),
+            _ => null
+        };
+        if (target is null) return;
+        _pendingHighlightTarget = target;
+        RestoreOrExecutePendingScroll(_activeCategory);
     }
 
     private void SaveCurrentScrollOffset()
@@ -501,15 +498,11 @@ public sealed partial class SettingsPage : Page
     private (string Key, Button Btn)[] GetCategoryNavButtons() =>
     [
         ("general", NavBtnGeneral),
-        ("appearance", NavBtnAppearance),
         ("downloads", NavBtnDownloads),
         ("rules", NavBtnRules),
-        ("naming", NavBtnNaming),
-        ("gif", NavBtnGif),
         ("network", NavBtnNetwork),
-        ("accounts", NavBtnAccounts),
-        ("engine", NavBtnEngine),
-        ("about", NavBtnAbout)
+        ("plugins", NavBtnPlugins),
+        ("engine", NavBtnEngine)
     ];
 
     private void UpdateCategorySelection(bool animate)
@@ -634,21 +627,17 @@ public sealed partial class SettingsPage : Page
     {
         _pendingCategory = null;
         SettingsSearchBox.Text = string.Empty;
-        if (entry.CategoryKey == "plugins")
-        {
-            AppServices.Current.MainVm.NavigateTo("plugins");
-            return;
-        }
-        _pendingHighlightTarget = entry.TargetName;
+        var category = NormalizeCategoryKey(entry.CategoryKey);
+        _pendingHighlightTarget = category == "plugins" ? nameof(PanelPlugins) : entry.TargetName;
         _pendingAutoExpandName = entry.ExpanderName;
 
-        if (!string.Equals(_activeCategory, entry.CategoryKey, StringComparison.Ordinal))
+        if (!string.Equals(_activeCategory, category, StringComparison.Ordinal))
         {
-            Vm.OpenCategory(entry.CategoryKey);
+            Vm.OpenCategory(category);
         }
         else
         {
-            RestoreOrExecutePendingScroll(entry.CategoryKey);
+            RestoreOrExecutePendingScroll(category);
         }
     }
 
@@ -1071,7 +1060,7 @@ public sealed partial class SettingsPage : Page
 
     private void SettingsPage_KeyDown(object sender, KeyRoutedEventArgs e)
     {
-        if (e.Key != VirtualKey.V || !string.Equals(_activeCategory, "gif", StringComparison.Ordinal)) return;
+        if (e.Handled || e.Key != VirtualKey.V || _activeCategory != "downloads" || !NativeShellHelper.HasClipboardFiles()) return;
         var ctrl = Microsoft.UI.Input.InputKeyboardSource
             .GetKeyStateForCurrentThread(VirtualKey.Control)
             .HasFlag(Windows.UI.Core.CoreVirtualKeyStates.Down);

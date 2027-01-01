@@ -182,7 +182,16 @@ struct OmniRemoteImage: View {
     var previewUrl: String? = nil
     var preferThumbnail: Bool = true
     var maxPixelSize: Int = 360
-    @State private var image: UIImage?
+    private struct Request: Equatable {
+        let url: String
+        let site: String
+        let preview: String?
+        let thumbnail: Bool
+        let pixels: Int
+    }
+
+    @State private var loaded: (request: Request, image: UIImage)?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var requestCandidates: [String] {
         guard !url.isEmpty else { return [] }
@@ -195,7 +204,7 @@ struct OmniRemoteImage: View {
 
     private var cachedHit: UIImage? {
         for candidate in requestCandidates {
-            if let hit = OmniImageCache.shared.cachedImage(for: candidate, maxPixelSize: maxPixelSize) {
+            if let hit = OmniImageCache.shared.cachedImage(for: candidate, maxPixelSize: maxPixelSize, site: site) {
                 return hit
             }
         }
@@ -203,7 +212,8 @@ struct OmniRemoteImage: View {
     }
 
     var body: some View {
-        let displayImage = image ?? cachedHit
+        let request = Request(url: url, site: site, preview: previewUrl, thumbnail: preferThumbnail, pixels: maxPixelSize)
+        let displayImage = loaded?.request == request ? loaded?.image : cachedHit
         ZStack {
             OmniPalette.surfaceVariant
             if let displayImage = displayImage {
@@ -218,22 +228,22 @@ struct OmniRemoteImage: View {
             }
         }
         .clipped()
-        .task(id: "\(url)|\(previewUrl ?? "")|\(preferThumbnail)|\(maxPixelSize)") {
-            let candidates = requestCandidates
-            for candidate in candidates {
-                if let hit = OmniImageCache.shared.cachedImage(for: candidate, maxPixelSize: maxPixelSize) {
-                    image = hit
-                    return
-                }
+        .task(id: request) {
+            guard loaded?.request != request, !Task.isCancelled else { return }
+            if let hit = displayImage {
+                loaded = (request, hit)
+                return
             }
-            image = nil
+            let candidates = requestCandidates
+            loaded = nil
             if let decoded = await OmniImageCache.shared.load(candidates: candidates, site: site, maxPixelSize: maxPixelSize),
                !Task.isCancelled {
-                withAnimation(.easeOut(duration: 0.16)) {
-                    image = decoded
+                withAnimation(reduceMotion ? nil : .easeOut(duration: 0.16)) {
+                    loaded = (request, decoded)
                 }
             }
         }
+        .onDisappear { loaded = nil }
     }
 }
 
@@ -259,10 +269,53 @@ struct IndexedPostImages: RandomAccessCollection {
     }
 }
 
-/// WebKit 沙箱无脚本渲染动态 GIF / 高清原图预览。
-struct ImagePreviewPage: UIViewRepresentable {
+private enum PreviewPhase { case loading, ready, failed }
+
+private struct ImagePreviewPage: View {
     let resource: PostImageResource
     let site: String
+    @State private var phase: PreviewPhase = .loading
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private var placeholder: UIImage? {
+        let thumbnail = ImagePreviewPolicy.thumbnailURL(for: resource.url, previewURL: resource.previewUrl)
+        return OmniImageCache.shared.cachedImage(for: thumbnail, maxPixelSize: 360, site: site)
+            ?? OmniImageCache.shared.cachedImage(for: resource.url, maxPixelSize: 360, site: site)
+    }
+
+    var body: some View {
+        ZStack {
+            Color.black
+            if phase == .failed {
+                VStack(spacing: 12) {
+                    Text(OmniLocalization.text("图片暂时无法加载，请重试或下载原图。"))
+                        .foregroundColor(.white)
+                        .multilineTextAlignment(.center)
+                    Button(OmniLocalization.text("重试")) { phase = .loading }
+                        .buttonStyle(.borderedProminent)
+                        .accessibilityIdentifier("omni.image.retry")
+                }
+                .padding()
+            } else {
+                PreviewWebView(resource: resource, site: site) { phase = $0 }
+                    .opacity(phase == .ready ? 1 : 0)
+                    .allowsHitTesting(phase == .ready)
+                if phase == .loading {
+                    if let image = placeholder {
+                        Image(uiImage: image).resizable().scaledToFit().allowsHitTesting(false)
+                    }
+                    ProgressView().tint(.white).allowsHitTesting(false)
+                }
+            }
+        }
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: phase)
+    }
+}
+
+private struct PreviewWebView: UIViewRepresentable {
+    let resource: PostImageResource
+    let site: String
+    let onPhase: (PreviewPhase) -> Void
 
     func makeUIView(context: Context) -> WKWebView {
         let configuration = WKWebViewConfiguration()
@@ -272,6 +325,7 @@ struct ImagePreviewPage: UIViewRepresentable {
         web.isOpaque = false
         web.backgroundColor = .black
         web.scrollView.backgroundColor = .black
+        web.navigationDelegate = context.coordinator
         return web
     }
 
@@ -281,39 +335,45 @@ struct ImagePreviewPage: UIViewRepresentable {
         context.coordinator.site = site
         context.coordinator.task?.cancel()
         web.stopLoading()
-        if let url = URL(string: resource.url) {
-            context.coordinator.task = Task { @MainActor [weak web] in
-                do {
-                    let (data, _) = try await OmniNetwork.data(url, site: site, timeout: 20)
-                    try Task.checkCancellation()
-                    guard let mime = await Self.contentType(for: data) else {
-                        throw OmniPlatform.error("NO_MEDIA", OmniLocalization.text("图片无法解码"))
-                    }
-                    try Task.checkCancellation()
-                    web?.load(data, mimeType: mime, characterEncodingName: "UTF-8", baseURL: URL(string: "https://localhost.invalid/")!)
-                } catch {
-                    // URLSession 取消也可能返回 URLError，旧页的错误不能覆盖新图。
-                    guard !Task.isCancelled else { return }
-                    web?.loadHTMLString("<html><body style='color:white;background:black;font:17px sans-serif'>\(OmniLocalization.text("图片暂时无法加载，请重试或下载原图。"))</body></html>", baseURL: nil)
+        context.coordinator.task = Task { @MainActor [weak web] in
+            do {
+                guard let url = URL(string: resource.url), NativeMediaParser.safeURL(resource.url) else {
+                    throw URLError(.badURL)
                 }
+                let (data, _) = try await OmniNetwork.data(url, site: site, timeout: 20)
+                try Task.checkCancellation()
+                guard let mime = await Self.contentType(for: data) else { throw URLError(.cannotDecodeContentData) }
+                try Task.checkCancellation()
+                guard let web = web else { return }
+                web.load(data, mimeType: mime, characterEncodingName: "UTF-8", baseURL: URL(string: "https://localhost.invalid/")!)
+            } catch {
+                if !Task.isCancelled { onPhase(.failed) }
             }
         }
     }
 
-    func makeCoordinator() -> Coordinator { Coordinator() }
+    func makeCoordinator() -> Coordinator { Coordinator(onPhase: onPhase) }
     private nonisolated static func contentType(for data: Data) async -> String? {
         guard !Task.isCancelled, let source = CGImageSourceCreateWithData(data as CFData, nil),
               let type = CGImageSourceGetType(source) else { return nil }
         return UTType(type as String)?.preferredMIMEType
     }
 
-    final class Coordinator {
+    final class Coordinator: NSObject, WKNavigationDelegate {
+        let onPhase: (PreviewPhase) -> Void
         var source: String?
         var site: String?
         var task: Task<Void, Never>?
+
+        init(onPhase: @escaping (PreviewPhase) -> Void) { self.onPhase = onPhase }
+        func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) { onPhase(.ready) }
+        func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) { onPhase(.failed) }
+        func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) { onPhase(.failed) }
+        func webViewWebContentProcessDidTerminate(_ webView: WKWebView) { onPhase(.failed) }
     }
     static func dismantleUIView(_ web: WKWebView, coordinator: Coordinator) {
         coordinator.task?.cancel()
+        web.navigationDelegate = nil
         web.stopLoading()
     }
 }
@@ -335,12 +395,19 @@ struct ImageGallery: View {
         OmniNavigationContainer {
             TabView(selection: $index) {
                 ForEach(resources, id: \.element.id) { i, resource in
-                    ImagePreviewPage(resource: resource, site: site).tag(i)
+                    Group {
+                        if abs(i - resources.clampedIndex(index)) <= 1 {
+                            ImagePreviewPage(resource: resource, site: site).id(resource.url)
+                        } else {
+                            Color.black
+                        }
+                    }
+                    .tag(i)
                 }
             }
             .tabViewStyle(.page(indexDisplayMode: .never))
             .background(Color.black.ignoresSafeArea())
-            .navigationTitle("\(resources.isEmpty ? 0 : index + 1) / \(resources.count)")
+            .navigationTitle("\(resources.isEmpty ? 0 : resources.clampedIndex(index) + 1) / \(resources.count)")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {

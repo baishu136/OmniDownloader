@@ -10,7 +10,7 @@ extension Notification.Name {
 struct ImagesView: View {
     var initialPost: ImagePost? = nil
     var embedded = false
-    @EnvironmentObject private var manager: DownloadManager
+    private var manager: DownloadManager { .shared }
     @Environment(\.scenePhase) private var phase
     @Environment(\.dismiss) private var dismiss
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -78,7 +78,7 @@ struct ImagesView: View {
             if let incoming = $0.object as? ImagePost { accept(incoming) }
         }
         .onReceive(NotificationCenter.default.publisher(for: .omniAnalyzeImages)) {
-            if let url = $0.object as? String { input = url; start(url) }
+            if !embedded, let url = $0.object as? String { input = url; start(url) }
         }
         .onAppear {
             if let initialPost = initialPost, post == nil { accept(initialPost) }
@@ -333,13 +333,14 @@ struct ImagesView: View {
     }
 
     private func accept(_ value: ImagePost) {
+        preview = nil
         post = value
         input = value.url
         error = ""
         selected = Set(value.resources.map(\.id))
         MediaSources.shared.remember(value)
         if browser.visible { browser.visible = false }
-        _ = manager.acceptRefreshedImages(value)
+        if !embedded { _ = manager.acceptRefreshedImages(value) }
     }
 
     private func validate() {
@@ -362,19 +363,21 @@ struct ImagesView: View {
     private func download(zip: Bool) {
         guard let currentPost = post else { return }
         OmniHaptics.success()
+        let rows = currentPost.resources.filter { selected.contains($0.id) }
         if zip {
             manager.addTask(DownloadTask(
                 url: currentPost.url,
                 title: currentPost.title,
+                author: currentPost.author,
+                thumbnailUrl: rows.first?.url ?? "",
                 downloadType: .imageZip,
                 mediaId: currentPost.contentId,
                 imagePlatform: currentPost.platform,
-                selectedImageIds: Array(selected)
+                selectedImageIds: rows.map(\.id)
             ))
             if embedded { dismiss() }
             return
         }
-        let rows = currentPost.resources.filter { selected.contains($0.id) }
         let group = rows.count > 1 ? UUID().uuidString : nil
         manager.addTasks(rows.enumerated().map { index, row in
             DownloadTask(

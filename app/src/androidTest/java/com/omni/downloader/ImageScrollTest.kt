@@ -66,6 +66,24 @@ class ImageScrollTest {
             assertTrue(decoded.drawable.intrinsicWidth <= 512 && decoded.drawable.intrinsicHeight <= 512)
         } finally { source.delete() }
     }
+    @Test fun largeGalleryTogglesReadLatestSelectionAndMergeIncrementalResults() {
+        val rows = List(2_000) { com.omni.downloader.data.model.ImageResource(it.toString(), "https://example.com/$it") }
+        val selection = com.omni.downloader.ui.screens.GallerySelection(rows)
+        val visible = selection.selected
+        repeat(100) { selection.toggle(it.toString()) }
+        assertEquals(1_900, visible.size)
+        selection.update(rows.drop(50).reversed())
+        assertEquals(1_900, visible.size)
+        selection.clear()
+        selection.update(rows)
+        assertEquals((0..49).map { it.toString() }.toSet(), visible)
+        selection.selectAll()
+        selection.toggle("missing")
+        selection.toggle("42")
+        selection.toggle("42")
+        assertEquals(2_000, visible.size)
+    }
+
     @Test fun manyImageGridUsesStaticPreviewsAndPreservesOriginalViewer() {
         val instrument = InstrumentationRegistry.getInstrumentation(); val context = instrument.targetContext
         SettingsRepository.getInstance(context).setHasPromptedBilibiliLogin(true)

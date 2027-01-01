@@ -77,17 +77,11 @@ fun rememberRelaySitesState(): RelaySitesState {
     return remember(settings) { RelaySitesState(settings.homeRelayExpanded.value, settings::setHomeRelayExpanded) }
 }
 
-/**
- * 顶级 LazyColumn 平铺扩展函数：
- * 将中转站轻量卡片直接作为 LazyColumn 的子项进行惰性渲染，
- * 每次仅测量视口内单张卡片（~0.2ms），彻底消除了旧版内嵌输入框的卡顿。
- * 展开/收起时使用位置动画，新增或删除站点也有自然的位移动画。
- */
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 fun LazyListScope.relaySitesItems(
     relaySites: List<RelaySite>,
     relayState: RelaySitesState,
-    globalInputUrl: String,
+    currentInput: () -> String,
     onNavigateToSettings: (() -> Unit)? = null,
     onDeleteSite: ((siteId: String) -> Unit)? = null,
     context: Context
@@ -108,7 +102,6 @@ fun LazyListScope.relaySitesItems(
         contentType = { "relay_card" }
     ) { site ->
         val strings = LocalAppStrings.current
-        val currentInputUrl by rememberUpdatedState(globalInputUrl)
         val isCurrentResolving = relayState.resolvingSiteId == site.id
         val currentStatus = if (isCurrentResolving) relayState.resolvingStatus else ""
 
@@ -118,7 +111,7 @@ fun LazyListScope.relaySitesItems(
             isResolving = isCurrentResolving,
             resolvingStatus = currentStatus,
             onStartResolve = { targetSite ->
-                val finalUrl = currentInputUrl.trim()
+                val finalUrl = currentInput().trim()
                 if (finalUrl.isBlank()) {
                     Toast.makeText(context, strings.relayPasteFirst, Toast.LENGTH_SHORT).show()
                 } else {
@@ -129,7 +122,7 @@ fun LazyListScope.relaySitesItems(
                 relayState.cancelResolve()
             },
             onOpenManualBrowser = { targetSite ->
-                relayState.openManualBrowser(targetSite, currentInputUrl.trim())
+                relayState.openManualBrowser(targetSite, currentInput().trim())
             },
             onDeleteSite = onDeleteSite
         )

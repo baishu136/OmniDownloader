@@ -105,7 +105,7 @@ class YtDlpEngine:
             read_configured_po_tokens,
         )
         opts = {'quiet': True, 'no_warnings': False, 'ignoreerrors': False,
-                'socket_timeout': 25, 'logger': YtDlpSafeLogger(), 'retries': 2,
+                'socket_timeout': 15, 'logger': YtDlpSafeLogger(), 'retries': 2,
                 'fragment_retries': 2, 'concurrent_fragment_downloads': 4,
                 'buffersize': 262144, 'noplaylist': True, 'format_sort': ['res', 'fps']}
         if get_ffmpeg_path(): opts['ffmpeg_location'] = get_ffmpeg_path()
@@ -160,7 +160,30 @@ class YtDlpEngine:
                 if not info: raise RuntimeError('[MEDIA_UNCONFIRMED] 重试后仍未取得目标媒体')
                 with cls._lock: cls._cache[key] = (time.monotonic(), copy.deepcopy(info))
                 return info
-            if site != 'X (Twitter)' or not any(value in str(exc).lower() for value in ('no video could be found', '429', 'timed out', '502', '503', 'connection reset', 'connection aborted', 'remote end closed', 'unexpected_eof', 'server disconnected')): raise
+            err_lower = str(exc).lower()
+            if ydl.params.get('cookiefile') and (
+                'none of these impersonate targets are available' in err_lower
+                or ('attempting impersonation' in err_lower and 'impersonate' in err_lower)
+            ):
+                # 缺失 impersonate 后端时，任意带 Cookie 平台优先剥离登录态尝试公开匿名解析一次
+                anon_opts = cls._build_ydl_opts(proxy_url=ydl.params.get('proxy', ''), site=site, has_cookies=False)
+                anon_opts['noplaylist'] = ydl.params.get('noplaylist', True)
+                try:
+                    with yt_dlp.YoutubeDL(anon_opts) as anon_ydl:
+                        info = anon_ydl.extract_info(url, download=False)
+                except yt_dlp.utils.DownloadError:
+                    info = None
+                if info:
+                    with cls._lock: cls._cache[key] = (time.monotonic(), copy.deepcopy(info))
+                    return info
+                raise
+            if site == 'Reddit':
+                from engine.reddit_video import is_reddit_api_blocked, resolve_reddit_video
+                if is_reddit_api_blocked(str(exc)):
+                    info = resolve_reddit_video(url, proxy=ydl.params.get('proxy', ''))
+                    with cls._lock: cls._cache[key] = (time.monotonic(), copy.deepcopy(info))
+                    return info
+            if site != 'X (Twitter)' or not any(value in err_lower for value in ('no video could be found', '429', 'timed out', '502', '503', 'connection reset', 'connection aborted', 'remote end closed', 'unexpected_eof', 'server disconnected')): raise
             # A new public request avoids cached _selected_api and logged-in GraphQL preflight.
             from engine.media_resolver import resolve_x_video
             info = resolve_x_video(url, proxy=ydl.params.get('proxy', ''))
@@ -276,6 +299,7 @@ class YtDlpEngine:
         for f in sorted(info.get('formats') or [], key=score, reverse=True):
             if f.get('has_drm'): continue
             w, h = int(f.get('width') or 0), int(f.get('height') or 0)
+            ext_val = str(f.get('ext') or '').strip().lower()
             if f.get('vcodec') == 'none':
                 abr = float(f.get('abr') or f.get('tbr') or 0)
                 sz_bytes, sz_src, sz_text = resolve_format_size_fields(
@@ -303,7 +327,9 @@ class YtDlpEngine:
                         best_m4a_bytes, best_m4a_source = sz_bytes, sz_src
                     elif ext_val in ('webm', 'opus') and best_webm_bytes is None:
                         best_webm_bytes, best_webm_source = sz_bytes, sz_src
-            elif (site in ('网络视频', '微博') and has_video(f)) or w or h or (site == 'X (Twitter)' and 'video.twimg.com/tweet_video/' in f.get('url', '')):
+            elif ext_val not in ('jpg', 'jpeg', 'png', 'webp', 'avif', 'gif', 'bmp', 'mhtml') and 'scrubber' not in str(f.get('format_id') or '').lower() and f.get('vcodec') != 'images' and (
+                (site in ('网络视频', '微博') and has_video(f)) or w or h or (site == 'X (Twitter)' and 'video.twimg.com/tweet_video/' in f.get('url', ''))
+            ):
                 tbr = float(f.get('tbr') or f.get('vbr') or 0)
                 sz_bytes, sz_src, sz_text = resolve_format_size_fields(
                     exact_bytes=f.get('filesize'),
@@ -448,6 +474,16 @@ class YtDlpEngine:
                 def post_hook(data):
                     path = data.get('info_dict', {}).get('filepath')
                     if data.get('status') == 'finished' and path: final_paths.append(Path(path))
+                def _no_sleep_if_cancelled(n):
+                    if cancel_event.is_set():
+                        raise RuntimeError('[CANCELLED] 用户取消')
+                    return min(1.5, 0.4 * max(1, int(n or 1)))
+                opts['retry_sleep_functions'] = {
+                    'http': _no_sleep_if_cancelled,
+                    'fragment': _no_sleep_if_cancelled,
+                    'file_access': _no_sleep_if_cancelled,
+                    'extractor': _no_sleep_if_cancelled,
+                }
                 opts.update(progress_hooks=[hook], postprocessor_hooks=[post_hook])
                 selected, expected_duration, require_audio = None, 0, False
                 if cookie: opts['cookiefile'] = cookie
@@ -479,8 +515,13 @@ class YtDlpEngine:
                             opts['merge_output_format'] = 'mkv' if intent.get('container') == 'auto' else intent.get('container', 'mp4')
                     download_info = cls._prepare_download_info(info)
                     ydl.params.update(opts)
-                    with yt_dlp.YoutubeDL(opts) as downloader:
-                        result = downloader.process_ie_result(download_info, download=True)
+                    result = cls._execute_download_cancelable(
+                        opts=opts,
+                        download_info=download_info,
+                        hook=hook,
+                        post_hook=post_hook,
+                        cancel_event=cancel_event,
+                    )
                     output = result.get('filepath') or result.get('_filename')
                     paths = final_paths + ([Path(output)] if output else [])
                     paths += [Path(f['filepath']) for f in result.get('requested_downloads', []) if f.get('filepath')]
@@ -579,3 +620,234 @@ class YtDlpEngine:
         ready.unlink(missing_ok=True)
         on_progress(100, '', '', TaskStatus.PROCESSING)
         return str(destination)
+
+    @classmethod
+    def _worker_command(cls):
+        """返回支持 --ytdlp-worker 的隔离进程命令；桌面/Web 单体宿主返回 None 走进程内回退。"""
+        import sys
+        if os.environ.get('OMNI_YTDLP_SUBPROCESS', '1') == '0':
+            return None
+        if getattr(sys, 'frozen', False):
+            if Path(sys.executable).stem.lower() == 'omnidownloader_core':
+                return [sys.executable, '--ytdlp-worker']
+            return None
+        # 若单元测试 monkeypatch 了 yt_dlp.YoutubeDL，保留进程内执行以兼容 Mock
+        if not str(getattr(yt_dlp.YoutubeDL, '__module__', '')).startswith('yt_dlp'):
+            return None
+        entry = Path(__file__).resolve().parents[1] / 'omni_core.py'
+        return [sys.executable, str(entry), '--ytdlp-worker'] if entry.is_file() else None
+
+    @classmethod
+    def _kill_process_tree(cls, proc) -> None:
+        import subprocess
+        import sys
+        if proc is None or proc.poll() is not None:
+            return
+        try:
+            if sys.platform == 'win32':
+                from engine.subprocess_util import no_window_subprocess_kwargs
+                subprocess.run(
+                    ['taskkill', '/PID', str(proc.pid), '/T', '/F'],
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    timeout=5,
+                    **no_window_subprocess_kwargs(),
+                )
+            else:
+                proc.terminate()
+                try:
+                    proc.wait(timeout=2)
+                except subprocess.TimeoutExpired:
+                    proc.kill()
+        except Exception:
+            try:
+                proc.kill()
+            except Exception:
+                pass
+
+    @classmethod
+    def _execute_download_cancelable(cls, *, opts, download_info, hook, post_hook, cancel_event):
+        """优先在隔离子进程中执行 yt-dlp 下载，使取消时可立即强杀阻塞 socket 与 FFmpeg 进程树。"""
+        import json
+        import subprocess
+        import sys
+        from engine.subprocess_util import no_window_subprocess_kwargs
+
+        if cancel_event.is_set():
+            raise RuntimeError('[CANCELLED] 用户取消')
+
+        cmd = cls._worker_command()
+        if not cmd:
+            with yt_dlp.YoutubeDL(opts) as downloader:
+                return downloader.process_ie_result(download_info, download=True)
+
+        serializable_opts = {
+            k: v for k, v in opts.items()
+            if k not in ('logger', 'progress_hooks', 'postprocessor_hooks', 'retry_sleep_functions')
+        }
+        try:
+            payload = json.dumps({'opts': serializable_opts, 'info': download_info}, ensure_ascii=False).encode('utf-8')
+        except (TypeError, ValueError):
+            with yt_dlp.YoutubeDL(opts) as downloader:
+                return downloader.process_ie_result(download_info, download=True)
+        kwargs = no_window_subprocess_kwargs()
+        if sys.platform == 'win32':
+            kwargs['creationflags'] = int(kwargs.get('creationflags') or 0) | subprocess.BELOW_NORMAL_PRIORITY_CLASS
+        env = os.environ.copy()
+        env['PYTHONIOENCODING'] = 'utf-8'
+        env['PYTHONUTF8'] = '1'
+        proc = subprocess.Popen(
+            cmd,
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            env=env,
+            **kwargs,
+        )
+        stop_watch = threading.Event()
+        killed_by_cancel = [False]
+
+        def _watch_cancel():
+            while not stop_watch.wait(0.08):
+                if cancel_event.is_set():
+                    killed_by_cancel[0] = True
+                    cls._kill_process_tree(proc)
+                    return
+
+        stderr_tail = []
+
+        def _drain_stderr():
+            try:
+                for raw_line in iter(proc.stderr.readline, b''):
+                    if len(stderr_tail) < 20:
+                        stderr_tail.append(raw_line.decode('utf-8', errors='replace').rstrip())
+            except Exception:
+                pass
+
+        watcher = threading.Thread(target=_watch_cancel, daemon=True)
+        drainer = threading.Thread(target=_drain_stderr, daemon=True)
+        watcher.start()
+        drainer.start()
+        final_result = None
+        worker_error = None
+        try:
+            try:
+                proc.stdin.write(payload)
+                proc.stdin.close()
+            except Exception:
+                pass
+            for raw_line in iter(proc.stdout.readline, b''):
+                line = raw_line.decode('utf-8', errors='replace').strip()
+                if not line:
+                    continue
+                try:
+                    msg = json.loads(line)
+                except ValueError:
+                    continue
+                mtype = msg.get('type')
+                if mtype == 'progress':
+                    hook({
+                        'status': msg.get('status') or '',
+                        'downloaded_bytes': msg.get('downloaded_bytes') or 0,
+                        'total_bytes': msg.get('total_bytes') or 0,
+                        'total_bytes_estimate': msg.get('total_bytes_estimate') or 0,
+                        'filename': msg.get('filename') or '',
+                    })
+                elif mtype == 'post':
+                    post_hook({
+                        'status': msg.get('status') or '',
+                        'info_dict': {'filepath': msg.get('filepath') or ''},
+                    })
+                elif mtype == 'done':
+                    final_result = msg.get('result') or {}
+                elif mtype == 'error':
+                    worker_error = msg
+        finally:
+            stop_watch.set()
+            if killed_by_cancel[0] or cancel_event.is_set():
+                cls._kill_process_tree(proc)
+            try:
+                proc.wait(timeout=3)
+            except subprocess.TimeoutExpired:
+                cls._kill_process_tree(proc)
+            watcher.join(timeout=1)
+            drainer.join(timeout=1)
+
+        if killed_by_cancel[0] or cancel_event.is_set():
+            raise RuntimeError('[CANCELLED] 用户取消')
+        if worker_error is not None:
+            err_msg = str(worker_error.get('msg') or '下载失败')
+            if worker_error.get('exc_type') == 'DownloadError':
+                raise yt_dlp.utils.DownloadError(err_msg)
+            raise RuntimeError(err_msg)
+        if final_result is None:
+            tail = ' | '.join(stderr_tail[-3:])
+            raise RuntimeError(f'[POSTPROCESS_FAILED] 下载子进程异常退出（code={proc.returncode}）{": " + tail if tail else ""}')
+        return final_result
+
+
+def run_ytdlp_download_worker_stdio() -> int:
+    """隔离下载子进程入口：从 stdin 读取 JSON 任务，执行 yt-dlp 下载并以 JSONL 回传进度与结果。"""
+    import json
+    import sys
+
+    ipc_out = sys.stdout
+    # 屏蔽 yt-dlp/依赖库直接写 stdout，避免污染 JSONL 控制通道
+    sys.stdout = open(os.devnull, 'w', encoding='utf-8')
+    if sys.stderr is None or not hasattr(sys.stderr, 'write'):
+        sys.stderr = open(os.devnull, 'w', encoding='utf-8')
+
+    def _emit(obj: dict) -> None:
+        ipc_out.write(json.dumps(obj, ensure_ascii=False) + '\n')
+        ipc_out.flush()
+
+    try:
+        install_yt_dlp_no_window_guard()
+        raw_in = sys.stdin.buffer.read()
+        data = json.loads(raw_in.decode('utf-8'))
+        opts = dict(data.get('opts') or {})
+        download_info = data.get('info') or {}
+        last_emit = [0.0]
+
+        def _hook(item):
+            status = str(item.get('status') or '')
+            now = time.monotonic()
+            if status != 'finished' and (now - last_emit[0]) < 0.12:
+                return
+            last_emit[0] = now
+            _emit({
+                'type': 'progress',
+                'status': status,
+                'downloaded_bytes': int(item.get('downloaded_bytes') or 0),
+                'total_bytes': int(item.get('total_bytes') or 0),
+                'total_bytes_estimate': int(item.get('total_bytes_estimate') or 0),
+                'filename': str(item.get('filename') or ''),
+            })
+
+        def _post_hook(item):
+            path = (item.get('info_dict') or {}).get('filepath') or ''
+            if item.get('status') == 'finished' and path:
+                _emit({'type': 'post', 'status': 'finished', 'filepath': str(path)})
+
+        opts['logger'] = YtDlpSafeLogger()
+        opts['progress_hooks'] = [_hook]
+        opts['postprocessor_hooks'] = [_post_hook]
+        with yt_dlp.YoutubeDL(opts) as downloader:
+            result = downloader.process_ie_result(download_info, download=True) or {}
+        compact = {
+            'filepath': result.get('filepath') or '',
+            '_filename': result.get('_filename') or '',
+            'requested_downloads': [
+                {'filepath': f['filepath']}
+                for f in (result.get('requested_downloads') or [])
+                if isinstance(f, dict) and f.get('filepath')
+            ],
+        }
+        _emit({'type': 'done', 'result': compact})
+        return 0
+    except yt_dlp.utils.DownloadError as exc:
+        _emit({'type': 'error', 'exc_type': 'DownloadError', 'msg': sanitize(exc)})
+        return 1
+    except Exception as exc:
+        _emit({'type': 'error', 'exc_type': type(exc).__name__, 'msg': sanitize(exc)})
+        return 1

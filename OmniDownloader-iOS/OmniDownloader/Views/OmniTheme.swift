@@ -251,7 +251,9 @@ struct OmniTaskTabs: View {
                     }
                 } label: {
                     ZStack {
-                        if isSelected {
+                        if isSelected && reduceMotion {
+                            Capsule().fill(OmniPalette.primary)
+                        } else if isSelected {
                             Capsule()
                                 .fill(OmniPalette.primary)
                                 .matchedGeometryEffect(id: "omni.seg.pill", in: namespace)

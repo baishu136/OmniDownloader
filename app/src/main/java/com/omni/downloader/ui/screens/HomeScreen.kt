@@ -82,6 +82,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -145,7 +146,6 @@ fun HomeScreen(
 
     val inputUrl by viewModel.inputUrl.collectAsStateWithLifecycle()
     val isAnalyzing by viewModel.isAnalyzing.collectAsStateWithLifecycle()
-    val imageBusy by viewModel.imageBusy.collectAsStateWithLifecycle()
     val imageResults = rememberHomeImageResults(viewModel, isActive)
     val metadata by viewModel.metadata.collectAsStateWithLifecycle()
     val showSheet by viewModel.showFormatSheet.collectAsStateWithLifecycle()
@@ -162,9 +162,6 @@ fun HomeScreen(
 
     var showBilibiliGuideDialog by remember { mutableStateOf(false) }
     var showBilibiliLoginSheet by remember { mutableStateOf(false) }
-    var showMediaCapture by remember { mutableStateOf(false) }
-    var mediaCaptureUrl by remember { mutableStateOf("") }
-    var continueAfterVerification by remember { mutableStateOf(false) }
 
     // 首页常驻组合在后台时不应弹出引导弹窗，只有当前页面可见时才触发
     LaunchedEffect(hasPromptedBilibiliLogin, bilibiliCookie, isActive) {
@@ -211,7 +208,11 @@ fun HomeScreen(
                 HomeInputPanel(
                     viewModel = viewModel,
                     inputUrl = inputUrl,
-                    isAnalyzing = isAnalyzing || imageBusy,
+                    isAnalyzing = isAnalyzing || imageResults.scanning,
+                    showProfileStop = imageResults.scanning && when (imageResults.post?.route) {
+                        "x_profile", "pixiv_artist", "bilibili_profile" -> true
+                        else -> false
+                    },
                     onAnalyze = { viewModel.startAnalyze() }
                 )
             }
@@ -229,7 +230,7 @@ fun HomeScreen(
             relaySitesItems(
                 relaySites = relaySites,
                 relayState = relayState,
-                globalInputUrl = inputUrl,
+                currentInput = { viewModel.inputUrl.value },
                 onNavigateToSettings = onNavigateToSettings,
                 context = context
             )
@@ -474,6 +475,7 @@ private fun HomeInputPanel(
     viewModel: MainViewModel,
     inputUrl: String,
     isAnalyzing: Boolean,
+    showProfileStop: Boolean,
     onAnalyze: () -> Unit
 ) {
     val context = LocalContext.current
@@ -552,34 +554,40 @@ private fun HomeInputPanel(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            FilledTonalButton(shape = MaterialTheme.shapes.medium,
-                onClick = {
-                    finishEditing()
-                    viewModel.checkClipboardAndPaste(context, autoDownload = true)
-                },
-                modifier = Modifier
-                    .testTag("home_analyze_clipboard")
-                    .weight(1f)
-                    .height(46.dp),
+            val canStop = isAnalyzing && !showProfileStop
+            // 操作切换时丢弃尚未抬起的按压，避免松开“停止”时误触剪贴板下载。
+            key(canStop) {
+                FilledTonalButton(shape = MaterialTheme.shapes.medium,
+                    onClick = {
+                        finishEditing()
+                        if (canStop) viewModel.stopAnalysis()
+                        else viewModel.checkClipboardAndPaste(context, autoDownload = true)
+                    },
+                    modifier = Modifier
+                        .testTag(if (canStop) "home_stop_analysis" else "home_analyze_clipboard")
+                        .weight(1f)
+                        .height(46.dp),
 
-                contentPadding = PaddingValues(horizontal = 8.dp),
-                colors = ButtonDefaults.filledTonalButtonColors(
-                    containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
-                )
-            ) {
-                Icon(
-                    imageVector = Icons.Outlined.ContentPaste,
-                    contentDescription = null,
-                    modifier = Modifier.size(17.dp)
-                )
-                Spacer(modifier = Modifier.width(5.dp))
-                Text(
-                    text = strings.analyzeClipboard,
-                    style = MaterialTheme.typography.labelLarge,
-                    maxLines = 1,
-                    softWrap = false,
-                    overflow = TextOverflow.Ellipsis
-                )
+                    enabled = !showProfileStop,
+                    contentPadding = PaddingValues(horizontal = 8.dp),
+                    colors = ButtonDefaults.filledTonalButtonColors(
+                        containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
+                    )
+                ) {
+                    Icon(
+                        imageVector = if (canStop) Icons.Outlined.Clear else Icons.Outlined.ContentPaste,
+                        contentDescription = null,
+                        modifier = Modifier.size(17.dp)
+                    )
+                    Spacer(modifier = Modifier.width(5.dp))
+                    Text(
+                        text = if (canStop) strings.stopAnalyzing else strings.analyzeClipboard,
+                        style = MaterialTheme.typography.labelLarge,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
             }
 
             Button(shape = MaterialTheme.shapes.medium,
@@ -592,7 +600,6 @@ private fun HomeInputPanel(
                 contentPadding = PaddingValues(horizontal = 8.dp),
                 enabled = !isAnalyzing && inputUrl.isNotBlank()
             ) {
-                // 状态切换用短促淡入淡出，避免文字与图标瞬间跳变
                 Crossfade(
                     targetState = isAnalyzing,
                     animationSpec = tween(150, easing = OmniMotion.Standard),
@@ -603,7 +610,7 @@ private fun HomeInputPanel(
                             TabProgressIndicator(
                                 modifier = Modifier.size(16.dp),
                                 strokeWidth = 2.dp,
-                                color = MaterialTheme.colorScheme.onPrimary
+                                color = MaterialTheme.colorScheme.primary
                             )
                             Spacer(modifier = Modifier.width(6.dp))
                             Text(
@@ -639,9 +646,6 @@ private val PlatformChipHorizontalPadding = 10.dp
 private val PlatformChipVerticalPadding = 5.dp
 private val PlatformChipDotSize = 6.dp
 
-/**
- * 支持平台：以低饱和圆点 + 标签铺开，避免使用彩色整块背景造成视觉噪音。
- */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun HomePlatformChips() {
@@ -704,13 +708,14 @@ internal fun HomePlatformChips() {
     )
     BoxWithConstraints(Modifier.fillMaxWidth().testTag("home_platforms")) {
         val width = with(density) { maxWidth.roundToPx() }
-        // Only shape the labels needed to fill the first two rows at startup.
-        val (count, chipHeight) = remember(width, measurer, density, style, appStrings, expanded) {
+        val sizes = remember(displayedPlatforms, measurer, density, style) {
+            displayedPlatforms.map { (name, _) ->
+                lazy(LazyThreadSafetyMode.NONE) { measurer.measure(name, style, maxLines = 1).size }
+            }
+        }
+        val (count, chipHeight) = remember(width, sizes, density, expanded) {
             with(density) {
                 val chipInsets = 2 * (PlatformChipHorizontalPadding.roundToPx() + PlatformChipDotSize.roundToPx())
-                val sizes = displayedPlatforms.map { (name, _) ->
-                    lazy(LazyThreadSafetyMode.NONE) { measurer.measure(name, style, maxLines = 1).size }
-                }
                 val widths = sizes.asSequence().map { it.value.width + chipInsets }
                 val collapsed = collapsedPlatformCount(width, widths, chipSpacing.roundToPx(), toggleWidth.roundToPx())
                 val shown = if (expanded) sizes else sizes.take(collapsed)
@@ -745,13 +750,13 @@ internal fun HomePlatformChips() {
                         }
                     }
                 }
-                // 展开/收起按钮：点击后随流式布局立即下移至末尾，并将 "..." 平滑变形为 "^"
                 key("home_platforms_toggle") {
+                    val chevron = remember { Path() }
                     Box(
                         modifier = Modifier
                             .size(width = toggleWidth, height = chipHeight)
                             .clip(CircleShape)
-                            .background(toggleBgColor)
+                            .drawBehind { drawRect(toggleBgColor) }
                             .semantics {
                                 contentDescription = if (expanded) appStrings.collapsePlatforms else appStrings.expandPlatforms
                             }
@@ -781,13 +786,12 @@ internal fun HomePlatformChips() {
 
                             val chevronAlpha = ((p - 0.12f) / 0.48f).coerceIn(0f, 1f)
                             if (chevronAlpha > 0f) {
-                                val path = Path().apply {
-                                    moveTo(leftX, outerY)
-                                    lineTo(cx, centerY)
-                                    lineTo(rightX, outerY)
-                                }
+                                chevron.reset()
+                                chevron.moveTo(leftX, outerY)
+                                chevron.lineTo(cx, centerY)
+                                chevron.lineTo(rightX, outerY)
                                 drawPath(
-                                    path = path,
+                                    path = chevron,
                                     color = toggleDotColor.copy(alpha = toggleDotColor.alpha * chevronAlpha),
                                     style = Stroke(
                                         width = 1.9f.dp.toPx(),

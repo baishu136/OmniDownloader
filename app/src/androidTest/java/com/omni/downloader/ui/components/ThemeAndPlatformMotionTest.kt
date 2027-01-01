@@ -15,6 +15,8 @@ import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
+import com.omni.downloader.ui.design.OmniModalState
+import com.omni.downloader.ui.design.rememberOmniModalState
 import com.omni.downloader.ui.screens.HomePlatformChips
 import com.omni.downloader.ui.screens.SettingsPage
 import com.omni.downloader.ui.screens.SettingsToolbar
@@ -25,6 +27,77 @@ import org.junit.Test
 
 class ThemeAndPlatformMotionTest {
     @get:Rule val compose = createComposeRule()
+
+    @Test fun modalCommitsFirstActionOnlyAfterExitAndDropsItOnDisposal() {
+        var id by mutableIntStateOf(1)
+        var commits = 0
+        lateinit var modal: OmniModalState
+        compose.mainClock.autoAdvance = false
+        try {
+            compose.setContent {
+                key(id) { modal = rememberOmniModalState { commits += 10 } }
+            }
+            compose.mainClock.advanceTimeBy(400)
+            compose.runOnIdle {
+                modal.dismiss { commits++ }
+                modal.dismiss()
+                assertTrue(modal.isExiting)
+                assertEquals(0, commits)
+            }
+            compose.mainClock.advanceTimeBy(320)
+            compose.runOnIdle {
+                assertEquals(0f, modal.progress.value)
+                assertEquals(1, commits)
+                id++
+            }
+            compose.mainClock.advanceTimeBy(400)
+            compose.runOnIdle {
+                modal.dismiss { commits++ }
+                id++
+            }
+            compose.mainClock.advanceTimeBy(400)
+            compose.runOnIdle {
+                assertEquals(1, commits)
+                assertFalse(modal.isExiting)
+            }
+        } finally {
+            compose.mainClock.autoAdvance = true
+        }
+    }
+
+    @Test fun relayCardsReadLatestInputOnlyWhenPressed() {
+        val state = RelaySitesState()
+        val draft = mutableStateOf("old")
+        val reads = java.util.concurrent.atomic.AtomicInteger()
+        // 该名称的 hashCode 为 Int.MIN_VALUE，先取绝对值会溢出。
+        val site = com.omni.downloader.data.model.RelaySite("local", "polygenelubricants", "https://example.invalid/")
+        compose.setContent {
+            val context = androidx.compose.ui.platform.LocalContext.current
+            MaterialTheme {
+                androidx.compose.foundation.lazy.LazyColumn {
+                    relaySitesItems(
+                        listOf(site), state,
+                        currentInput = { reads.incrementAndGet(); draft.value },
+                        context = context
+                    )
+                }
+            }
+        }
+        compose.runOnIdle { draft.value = "  latest  " }
+        compose.runOnIdle { assertEquals(0, reads.get()) }
+        compose.onNodeWithText(site.name).performClick()
+        compose.runOnIdle {
+            assertEquals("latest", state.resolvingVideoUrl)
+            assertEquals(1, reads.get())
+            state.cancelResolve()
+            draft.value = " manual "
+        }
+        compose.onNodeWithContentDescription(com.omni.downloader.ui.localization.ZhHansStrings.relayWindowDebug).performClick()
+        compose.runOnIdle {
+            assertEquals("manual", state.manualBrowserUrl)
+            assertEquals(2, reads.get())
+        }
+    }
 
     @Test fun toolbarAndPageShareEveryThemeFrameIncludingReversal() {
         val dark = mutableStateOf(false)
@@ -108,6 +181,26 @@ class ThemeAndPlatformMotionTest {
         savePresentationScreenshot("theme-dark.png")
     }
 
+    @OptIn(androidx.compose.runtime.ExperimentalComposeApi::class)
+    @Test fun platformToggleDrawsWithoutRecomposingTheRowsEveryFrame() {
+        compose.setContent { MaterialTheme { Box(Modifier.width(320.dp)) { HomePlatformChips() } } }
+        compose.mainClock.autoAdvance = false
+        try {
+            compose.onNodeWithTag("home_platforms_toggle").performClick()
+            compose.mainClock.advanceTimeBy(64)
+            val running = androidx.compose.runtime.Recomposer.runningRecomposers.value
+            fun changes() = running.sumOf { it.changeCount }
+            val before = changes()
+            compose.mainClock.advanceTimeBy(128)
+            val frames = changes() - before
+            android.util.Log.i("OmniNavPerf", "Platform changes during 8 animation frames: $frames")
+            assertTrue("Recompositions during 8 frames: $frames", frames <= 2)
+        } finally {
+            compose.mainClock.autoAdvance = true
+        }
+        compose.onNodeWithTag("ytdlp_platforms_open").assertIsDisplayed()
+    }
+
     @Test fun narrowPlatformToggleStaysOnSecondRowAndExpansionChangesHeightSmoothly() {
         compose.setContent { MaterialTheme { Box(Modifier.width(320.dp)) { HomePlatformChips() } } }
         val before = compose.onNodeWithTag("home_platforms").fetchSemanticsNode().boundsInRoot
@@ -145,8 +238,11 @@ class ThemeAndPlatformMotionTest {
 
     @Test fun wideLayoutKeepsCatalogAccessibleEvenWhenTheChipsFit() {
         compose.setContent {
-            CompositionLocalProvider(LocalDensity provides Density(0.8f, 1f)) {
-                MaterialTheme { HomePlatformChips() }
+            BoxWithConstraints(Modifier.fillMaxWidth()) {
+                val wideDensity = Density(constraints.maxWidth / 1350f, 1f)
+                CompositionLocalProvider(LocalDensity provides wideDensity) {
+                    MaterialTheme { HomePlatformChips() }
+                }
             }
         }
         compose.onNodeWithText("Pixiv").assertIsDisplayed()

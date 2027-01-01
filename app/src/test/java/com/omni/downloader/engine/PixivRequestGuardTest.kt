@@ -101,12 +101,28 @@ class PixivRequestGuardTest {
         assertEquals(404,ok.code)
         assertNull(cleanGuard.warning())
 
+        val hotlinkGuard=PixivRequestGuard(temp.newFolder(),{10000L})
+        val hotlink403=PixivNetwork.inspect(response(Request.Builder().url("https://i.pximg.net/img-master/img/demo_master1200.jpg").build(),403,"<html><h1>403 Forbidden</h1></html>","text/html"),hotlinkGuard)
+        assertEquals(403,hotlink403.code)
+        assertNull(hotlinkGuard.warning())
+
+        val media429Guard=PixivRequestGuard(temp.newFolder(),{10000L})
+        val media429Err=runCatching {
+            PixivNetwork.inspect(response(Request.Builder().url("https://i.pximg.net/img-master/img/demo_master1200.jpg").build(),429,"rate limit","text/plain"),media429Guard)
+        }.exceptionOrNull()!!
+        assertEquals(MediaErrorCode.RATE_LIMITED,MediaErrors.codeOf(media429Err))
+        assertNotNull(media429Guard.warning())
+
         val challengeGuard=PixivRequestGuard(temp.newFolder(),{10000L})
         val err=runCatching {
             PixivNetwork.inspect(response(Request.Builder().url("https://i.pximg.net/missing.jpg").build(),404,"<html>cf-chl-challenge</html>","text/html"),challengeGuard)
         }.exceptionOrNull()!!
         assertEquals(MediaErrorCode.CHALLENGE_REQUIRED,MediaErrors.codeOf(err))
         assertNotNull(challengeGuard.warning())
+
+        assertEquals("https://www.pixiv.net/", PixivNetwork.defaultRefererForHost("i.pximg.net"))
+        assertEquals("https://www.bilibili.com/", PixivNetwork.defaultRefererForHost("i0.hdslb.com"))
+        assertNull(PixivNetwork.defaultRefererForHost("example.com"))
     }
     @Test fun metadataCacheAvoidsDuplicateCallsAndSeparatesCookiesAndErrors() {
         var calls=0;var clock=10000L

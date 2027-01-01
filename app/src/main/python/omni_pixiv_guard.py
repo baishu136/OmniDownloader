@@ -143,15 +143,15 @@ class GuardedAdapter(HTTPAdapter):
             self.guard.block(401)
             response.close()
             self.guard.acquire(lane)
-        if response.status_code in (401, 403, 429) or (response.status_code == 503 and response.headers.get('Retry-After')):
+        if response.status_code == 429 or (lane == 'api' and response.status_code in (401, 403)) or (response.status_code == 503 and response.headers.get('Retry-After')):
             self.guard.block(response.status_code, response.headers.get('Retry-After'))
             response.close()
             self.guard.acquire(lane)
         if 'text/html' in response.headers.get('Content-Type', '').lower():
-            # 普通 404/410 静态错误页（如失效图片）不是人机验证，不应锁死全局 Pixiv 会话；
+            # 普通 404/410 静态错误页及静态图床 403 防盗链页不是人机验证，不应锁死全局 Pixiv 会话；
             # 含挑战特征或其它状态码的 HTML 仍按验证拦截处理。
             is_challenge_html = True
-            if response.status_code in (404, 410):
+            if response.status_code in (404, 410) or (lane == 'media' and response.status_code == 403):
                 if isinstance(getattr(response, '_content', None), (bytes, bytearray)):
                     sample = bytes(response._content[:16384])
                 elif getattr(response, 'raw', None) is not None:

@@ -32,6 +32,8 @@ import com.omni.downloader.engine.DomesticMediaSource
 import com.omni.downloader.data.repository.InputDraft
 import com.omni.downloader.engine.LinkNormalizer
 import com.omni.downloader.engine.BatchInput
+import com.omni.downloader.engine.ParsedResultRetention
+import kotlinx.coroutines.CoroutineScope
 import com.omni.downloader.engine.UrlSniffer
 import com.omni.downloader.service.DownloadService
 import kotlinx.coroutines.Dispatchers
@@ -103,10 +105,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val imagePost = MutableStateFlow<com.omni.downloader.data.model.ImagePost?>(null)
     val imageBusy = MutableStateFlow(false)
     private val imageSavePreparing=MutableStateFlow(false)
-    private fun savingImages(task:DownloadTask)=task.status in setOf(TaskStatus.PENDING,TaskStatus.DOWNLOADING,TaskStatus.PROCESSING) &&
-        (task.downloadType in setOf(DownloadType.IMAGE,DownloadType.IMAGE_ZIP) || task.selectedVideoFormatId.startsWith("ugoira_"))
-    val imageSaving:StateFlow<Boolean> = combine(imageSavePreparing,repository.taskStructure){preparing,list->preparing || list.any(::savingImages)}
-        .stateIn(viewModelScope,SharingStarted.Eagerly,false)
+    private fun savingImages(task: DownloadTask): Boolean {
+        return when (task.status) {
+            TaskStatus.PENDING, TaskStatus.DOWNLOADING, TaskStatus.PROCESSING ->
+                task.downloadType == DownloadType.IMAGE || task.downloadType == DownloadType.IMAGE_ZIP ||
+                    task.selectedVideoFormatId.startsWith("ugoira_")
+            else -> false
+        }
+    }
+
+    val imageSaving: StateFlow<Boolean> = combine(imageSavePreparing, repository.taskStructure) { preparing, list ->
+        preparing || list.any(::savingImages)
+    }.flowOn(Dispatchers.Default).stateIn(viewModelScope, SharingStarted.Eagerly, false)
     val artistAnimationFormat = MutableStateFlow("ugoira_gif")
     val imageError = MutableStateFlow("")
     val imageBrowserUrl = MutableStateFlow("")
@@ -116,15 +126,19 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private var activeAnalysisInput = ""
     private var activeAnalysisOrigin = MediaPage.VIDEO
     private var profileScope = ""
-    private var retainedVideo: com.omni.downloader.engine.ParsedResultRetention.Entry<VideoMetadata>? = null
-    private var retainedImages: com.omni.downloader.engine.ParsedResultRetention.Entry<com.omni.downloader.data.model.ImagePost>? = null
+    private var retainedVideo: ParsedResultRetention.Entry<VideoMetadata>? = null
+    private var retainedImages: ParsedResultRetention.Entry<com.omni.downloader.data.model.ImagePost>? = null
     private val _mediaNavigation = MutableStateFlow<MediaNavigationRequest?>(null)
     val mediaNavigation = _mediaNavigation.asStateFlow()
 
-    private fun currentResultScope(url: String): String {
+    private suspend fun resultScope(url: String, proxy: String): String = withContext(Dispatchers.IO) {
         val site = UrlSniffer.identifySite(url)
         val sessionGen = SessionRepository.getInstance(getApplication()).requestGeneration(site)
-        return "${proxyUrl.value}|$site|$sessionGen"
+        "$proxy|$site|$sessionGen"
+    }
+
+    private suspend fun douyinSession(proxy: String) = withContext(Dispatchers.IO) {
+        com.omni.downloader.engine.DouyinAutoResolver.scope(getApplication(), proxy)
     }
 
     /** 定期清理已过期的保留解析结果，避免长期停留后仍复用失效直链。 */
@@ -239,6 +253,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         analysisGeneration++
         _analysisStage.value = ""
         analysisJob = null
+        activeAnalysisInput = ""
         analysisProcessId = null
         _isAnalyzing.value = false
         imageBusy.value = false
@@ -248,59 +263,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun startRoutedAnalysis(input: String, origin: MediaPage, autoDownload: Boolean = false, context: Context? = null) {
-        val target = (UrlSniffer.extractUrl(input) ?: input).trim()
-        if (target.isBlank()) { _message.value = strings.vmEnterLink; return }
-        if (analysisJob?.isActive == true && activeAnalysisInput == target && activeAnalysisOrigin == origin) return
-        val nowMs = System.currentTimeMillis()
-        pruneExpiredResults(nowMs)
-        val requestKey = com.omni.downloader.engine.ParsedResultRetention.keyOf(target)
-        val requestScope = currentResultScope(target)
-        if (!autoDownload) {
-            retainedVideo?.takeIf { it.isValid(requestKey, requestScope, nowMs) }?.let { cached ->
-                _metadata.value = cached.value
-                _showFormatSheet.value = true
-                _errorDialogDetail.value = null
-                if (origin != MediaPage.VIDEO) _mediaNavigation.value = MediaNavigationRequest(analysisGeneration, MediaPage.VIDEO)
-                return
-            }
-            retainedImages?.takeIf { it.isValid(requestKey, requestScope, nowMs) }?.let { cached ->
-                imagePost.value = cached.value
-                imageError.value = ""
-                if (origin != MediaPage.IMAGES) _mediaNavigation.value = MediaNavigationRequest(analysisGeneration, MediaPage.IMAGES)
-                return
-            }
-        }
+        if (analysisJob?.isActive == true && activeAnalysisInput == input && activeAnalysisOrigin == origin) return
+        pruneExpiredResults()
         cancelMediaAnalysis()
         val generation = analysisGeneration
-        val douyinBudget = if (com.omni.downloader.engine.LinkNormalizer.platformOf(target) == com.omni.downloader.engine.LinkNormalizer.PLATFORM_DOUYIN)
-            com.omni.downloader.engine.DouyinResolutionBudget() else null
         var previewShown = false
         val processId = "metadata-${UUID.randomUUID()}"
-        analysisProcessId = processId
-        activeAnalysisInput = target
+        activeAnalysisInput = input
         activeAnalysisOrigin = origin
         var destination = origin
-        var resolvedUrl = target
-        val profileHandle = com.omni.downloader.engine.XProfileInput.handle(target)
-        val artistId = com.omni.downloader.engine.PixivArtistInput.userId(target)
-        val bilibiliUid = com.omni.downloader.engine.BilibiliProfileInput.userId(target)
-        val currentProfileScope = when {
-            artistId != null -> com.omni.downloader.engine.PixivArtistExtractor.scope(getApplication(), proxyUrl.value)
-            bilibiliUid != null -> com.omni.downloader.engine.BilibiliProfileExtractor.scope(getApplication(), proxyUrl.value)
-            else -> com.omni.downloader.engine.XProfileImages.scope(getApplication(), proxyUrl.value)
-        }
-        val previousProfile = imagePost.value?.takeIf { profileScope == currentProfileScope && when(it.route) {
-            "x_profile" -> !it.profileComplete && com.omni.downloader.engine.XProfileInput.handle(it.url)?.lowercase() == profileHandle?.lowercase()
-            "pixiv_artist" -> !it.artistComplete && it.artistUserId==artistId
-            "bilibili_profile" -> !it.profileComplete && it.profileUserId == bilibiliUid
-            else -> false
-        } }
-        retainedVideo = null
-        retainedImages = null
-        _metadata.value = null; imagePost.value = previousProfile
-        profileScope = currentProfileScope
-        _showFormatSheet.value = false; _errorDialogDetail.value = null
-        imageError.value = ""; imageBrowserUrl.value = ""
+        var resolvedUrl = input
         fun showDestination(page: MediaPage) {
             if (generation != analysisGeneration) return
             _isAnalyzing.value = page == MediaPage.VIDEO
@@ -309,10 +281,56 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             if (page != destination) _mediaNavigation.value = MediaNavigationRequest(generation, page)
             destination = page
         }
-        showDestination(origin)
-        analysisJob = launchAnalysis launch@{
+        _isAnalyzing.value = origin == MediaPage.VIDEO
+        imageBusy.value = origin == MediaPage.IMAGES
+        analysisJob = viewModelScope.launch(Dispatchers.Main) launch@{
             var loginRevision: Long? = null
             try {
+                val (target, relayAddress) = withContext(Dispatchers.Default) {
+                    val url = ParsedResultRetention.keyOf(input)
+                    url to (origin == MediaPage.VIDEO && isRelayAddress(url))
+                }
+                if (target.isEmpty()) {
+                    _message.value = if (origin == MediaPage.VIDEO) strings.vmEnterVideoUrl else strings.vmEnterLink
+                    return@launch
+                }
+                if (relayAddress) {
+                    _message.value = strings.vmRelayAddressHint
+                    _errorDialogDetail.value = strings.vmRelayAddressDetail.format(target)
+                    return@launch
+                }
+                resolvedUrl = target
+                activeAnalysisInput = target
+                if (!autoDownload && restoreResult(target, origin)) return@launch
+                val douyinBudget = if (LinkNormalizer.platformOf(target) == LinkNormalizer.PLATFORM_DOUYIN)
+                    com.omni.downloader.engine.DouyinResolutionBudget() else null
+                analysisProcessId = processId
+                holdAnalysisLease()
+                val profileHandle = com.omni.downloader.engine.XProfileInput.handle(target)
+                val artistId = com.omni.downloader.engine.PixivArtistInput.userId(target)
+                val bilibiliUid = com.omni.downloader.engine.BilibiliProfileInput.userId(target)
+                val currentProfileScope = if (artistId == null && bilibiliUid == null && profileHandle == null) {
+                    ""
+                } else withContext(Dispatchers.IO) {
+                    when {
+                        artistId != null -> com.omni.downloader.engine.PixivArtistExtractor.scope(getApplication(), proxyUrl.value)
+                        bilibiliUid != null -> com.omni.downloader.engine.BilibiliProfileExtractor.scope(getApplication(), proxyUrl.value)
+                        else -> com.omni.downloader.engine.XProfileImages.scope(getApplication(), proxyUrl.value)
+                    }
+                }
+                val previousProfile = imagePost.value?.takeIf { currentProfileScope.isNotEmpty() && profileScope == currentProfileScope && when(it.route) {
+                    "x_profile" -> !it.profileComplete && com.omni.downloader.engine.XProfileInput.handle(it.url)?.lowercase() == profileHandle?.lowercase()
+                    "pixiv_artist" -> !it.artistComplete && it.artistUserId==artistId
+                    "bilibili_profile" -> !it.profileComplete && it.profileUserId == bilibiliUid
+                    else -> false
+                } }
+                retainedVideo = null
+                retainedImages = null
+                _metadata.value = null; imagePost.value = previousProfile
+                profileScope = currentProfileScope
+                _showFormatSheet.value = false; _errorDialogDetail.value = null
+                imageError.value = ""; imageBrowserUrl.value = ""
+                showDestination(origin)
                 resolvedUrl = UrlSniffer.sanitizeAndResolveUrl(target)
                 currentCoroutineContext().ensureActive()
                 // Browser assistance must receive the resolved target even when
@@ -326,8 +344,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 }
                 val proxy = proxyUrl.value
                 val douyinScope = if (site == com.omni.downloader.engine.LinkNormalizer.PLATFORM_DOUYIN)
-                    com.omni.downloader.engine.DouyinAutoResolver.scope(getApplication(), proxy) else null
+                    douyinSession(proxy) else null
                 if (site == com.omni.downloader.engine.LinkNormalizer.PLATFORM_DOUYIN) imageBrowserUrl.value = resolvedUrl
+                // 结果只复用于请求开始时的账号和代理。
+                val requestScope = resultScope(resolvedUrl, proxy)
                 val router = MediaAnalysisRouter(
                     video = { url: String -> DownloadEngine.fetchVideoMetadata(getApplication(), url, proxy, processId,
                         onPhase = { if (generation == analysisGeneration) _analysisStage.value = it },
@@ -337,7 +357,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                             if (!autoDownload && rulesRepository.rules.value.none { it.enabled } && douyinScope != null) {
                                 withContext(Dispatchers.Main.immediate) {
                                     if (generation == analysisGeneration &&
-                                        douyinScope == com.omni.downloader.engine.DouyinAutoResolver.scope(getApplication(), proxy)) {
+                                        douyinScope == douyinSession(proxy)) {
                                         if (!previewShown) {
                                             showDestination(MediaPage.VIDEO)
                                             applyVideoMetadata(candidate, target, false, null)
@@ -361,7 +381,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                             com.omni.downloader.engine.XProfileImages.manifest(collection)
                         } else if (resolvedBiliUid != null) {
                             val biliUrl = com.omni.downloader.engine.BilibiliProfileInput.canonicalUrl(resolvedBiliUid)
-                            val biliScope = com.omni.downloader.engine.BilibiliProfileExtractor.scope(getApplication(), proxy)
+                            val biliScope = withContext(Dispatchers.IO) {
+                                com.omni.downloader.engine.BilibiliProfileExtractor.scope(getApplication(), proxy)
+                            }
                             val resumeBili = previousProfile?.takeIf {
                                 profileScope == biliScope && it.route == "bilibili_profile" && !it.profileComplete && it.profileUserId == resolvedBiliUid
                             }
@@ -428,7 +450,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 )
                 val content = router.analyze(resolvedUrl, origin, ::showDestination)
                 currentCoroutineContext().ensureActive()
-                if (douyinScope != null && douyinScope != com.omni.downloader.engine.DouyinAutoResolver.scope(getApplication(), proxy))
+                if (douyinScope != null && douyinScope != douyinSession(proxy))
                     throw CancellationException(strings.vmAnalysisCancelled)
                 if (generation != analysisGeneration) return@launch
                 when (content) {
@@ -437,21 +459,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         if (previewShown) updateProgressiveMetadata(content.metadata)
                         else applyVideoMetadata(content.metadata, target, autoDownload && origin == MediaPage.VIDEO, context)
                         val settled = _metadata.value ?: content.metadata
-                        retainedVideo = com.omni.downloader.engine.ParsedResultRetention.Entry(
-                            key = com.omni.downloader.engine.ParsedResultRetention.keyOf(_inputUrl.value),
-                            scope = currentResultScope(resolvedUrl),
-                            value = settled,
-                            expiresAtMs = com.omni.downloader.engine.ParsedResultRetention.videoExpiresAt(settled, System.currentTimeMillis())
+                        retainedVideo = ParsedResultRetention.prepare(
+                            _inputUrl.value, requestScope, settled, ParsedResultRetention::videoExpiresAt
                         )
                     }
                     is ParsedContent.Images -> {
                         showDestination(MediaPage.IMAGES)
                         imagePost.value = content.post
-                        retainedImages = com.omni.downloader.engine.ParsedResultRetention.Entry(
-                            key = com.omni.downloader.engine.ParsedResultRetention.keyOf(_inputUrl.value),
-                            scope = currentResultScope(resolvedUrl),
-                            value = content.post,
-                            expiresAtMs = com.omni.downloader.engine.ParsedResultRetention.imageExpiresAt(content.post, System.currentTimeMillis())
+                        retainedImages = ParsedResultRetention.prepare(
+                            _inputUrl.value, requestScope, content.post, ParsedResultRetention::imageExpiresAt
                         )
                         val isDirectPost = content.post.route !in setOf("x_profile", "pixiv_artist", "bilibili_profile")
                         if (autoDownload && isDirectPost && content.post.resources.isNotEmpty()) {
@@ -492,19 +508,45 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 }
             } finally {
                 if (generation == analysisGeneration) {
-                    _isAnalyzing.value = false; imageBusy.value = false; analysisProcessId = null; _analysisStage.value = ""
+                    activeAnalysisInput = ""
+                    _isAnalyzing.value = false
+                    imageBusy.value = false
+                    analysisProcessId = null
+                    _analysisStage.value = ""
                 }
             }
         }
     }
 
-    private fun launchAnalysis(block: suspend kotlinx.coroutines.CoroutineScope.() -> Unit): Job {
+    private suspend fun restoreResult(requestKey: String, origin: MediaPage): Boolean {
+        if (retainedVideo?.key != requestKey && retainedImages?.key != requestKey) return false
+        val proxy = proxyUrl.value
+        val requestScope = resultScope(requestKey, proxy)
+        if (proxy != proxyUrl.value) return false
+        val nowMs = System.currentTimeMillis()
+        retainedVideo?.takeIf { it.isValid(requestKey, requestScope, nowMs) }?.let { cached ->
+            _metadata.value = cached.value
+            _showFormatSheet.value = true
+            _errorDialogDetail.value = null
+            if (origin != MediaPage.VIDEO) _mediaNavigation.value = MediaNavigationRequest(analysisGeneration, MediaPage.VIDEO)
+            return true
+        }
+        retainedImages?.takeIf { it.isValid(requestKey, requestScope, nowMs) }?.let { cached ->
+            imagePost.value = cached.value
+            imageError.value = ""
+            if (origin != MediaPage.IMAGES) _mediaNavigation.value = MediaNavigationRequest(analysisGeneration, MediaPage.IMAGES)
+            return true
+        }
+        return false
+    }
+
+    private fun CoroutineScope.holdAnalysisLease() {
         val token = UUID.randomUUID().toString()
         val context = getApplication<Application>()
-        val held = runCatching { DownloadService.analysisLease(context, token, true) }.isSuccess
-        return viewModelScope.launch(block = block).also { job -> job.invokeOnCompletion {
-            if (held) runCatching { DownloadService.analysisLease(context, token, false) }
-        } }
+        val job = checkNotNull(coroutineContext[Job])
+        if (runCatching { DownloadService.analysisLease(context, token, true) }.isSuccess) {
+            job.invokeOnCompletion { runCatching { DownloadService.analysisLease(context, token, false) } }
+        }
     }
 
     private val batchOwner = lazy { com.omni.downloader.engine.BatchDownloads(getApplication(), viewModelScope, inputDrafts) }
@@ -518,7 +560,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         setHomeInput(url)
         _metadata.value = null; _showFormatSheet.value = false; _errorDialogDetail.value = null
         _isAnalyzing.value = true
-        analysisJob = launchAnalysis launch@{
+        analysisJob = viewModelScope.launch launch@{
+            holdAnalysisLease()
             try {
                 val parsed = withContext(Dispatchers.Default) {
                     com.omni.downloader.engine.DouyinVideoParser.parseItem(item, url)
@@ -542,7 +585,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val processId = "metadata-${UUID.randomUUID()}"
         analysisProcessId = processId
         imageBusy.value = true
-        analysisJob = launchAnalysis launch@{
+        analysisJob = viewModelScope.launch launch@{
+            holdAnalysisLease()
             var file: File? = null
             try {
                 file = com.omni.downloader.engine.SafeFiles.createTempFile(
@@ -625,11 +669,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             catch(error:Exception){jobs.drop(index).forEach{repository.markFailed(it.id,strings.vmImageSaveStartFailed)};throw error}
         }
     }
-    fun stopProfileAnalysis() {
-        if (imagePost.value?.route !in setOf("x_profile","pixiv_artist","bilibili_profile")) return
+
+    fun stopAnalysis() {
+        if (!_isAnalyzing.value && !imageBusy.value) return
+        val partialProfile = imageBusy.value && when (imagePost.value?.route) {
+            "x_profile", "pixiv_artist", "bilibili_profile" -> true
+            else -> false
+        }
         cancelMediaAnalysis()
-        imageError.value = strings.vmAnalysisStopped
+        imageBrowserUrl.value = ""
+        if (partialProfile) imageError.value = strings.vmAnalysisStopped
     }
+
     val downloadPath: StateFlow<String> = settingsRepository.downloadPath
     val followDefaultDownloadDir: StateFlow<Boolean> = settingsRepository.followDefaultDownloadDir
     val videoDownloadPath: StateFlow<String> = settingsRepository.videoDownloadPath
@@ -818,8 +869,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             _metadata.value != null || imagePost.value != null || _errorDialogDetail.value != null ||
             imageError.value.isNotEmpty() || imageBrowserUrl.value.isNotEmpty() || _mediaNavigation.value != null
         if (hasResult && (url.isBlank() || (url != _inputUrl.value &&
-                com.omni.downloader.engine.ParsedResultRetention.keyOf(url) !=
-                com.omni.downloader.engine.ParsedResultRetention.keyOf(_inputUrl.value)))) {
+                ParsedResultRetention.keyOf(url) !=
+                ParsedResultRetention.keyOf(_inputUrl.value)))) {
             cancelMediaAnalysis()
             clearRetainedResults()
         }
@@ -889,7 +940,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         clipboardJob?.cancel()
         shareJob?.cancel()
         _pendingShare.value = null
-        return viewModelScope.launch {
+        // Main.immediate 可能在登记 clipboardJob 前完成短链接识别。同一事件中的手输应能先取消它。
+        return viewModelScope.launch(Dispatchers.Main) {
             val extracted = try {
                 // 剪贴板须在窗口持有焦点时读取，分享文本的扫描放在后台。
                 val clipboard = context.getSystemService(ClipboardManager::class.java)
@@ -920,27 +972,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun startAnalyze(rawUrl: String? = null, autoDownload: Boolean = false, context: Context? = null) {
         clipboardJob?.cancel()
-        val targetUrl = (rawUrl ?: _inputUrl.value).trim()
-        val extracted = UrlSniffer.extractUrl(targetUrl) ?: targetUrl
-        if (extracted.isBlank()) {
-            _message.value = strings.vmEnterVideoUrl
-            return
-        }
+        startRoutedAnalysis(rawUrl ?: _inputUrl.value, MediaPage.VIDEO, autoDownload, context)
+    }
 
-        // 前置防呆：防止误将中转解析站本身网址当成视频源解析
-        val isRelaySiteHome = settingsRepository.relaySites.value.any { site ->
-            val siteHost = try { android.net.Uri.parse(site.url).host } catch (_: Exception) { null }
-            val inputHost = try { android.net.Uri.parse(extracted).host } catch (_: Exception) { null }
-            inputHost != null && siteHost != null && inputHost.equals(siteHost, ignoreCase = true)
-        } || UrlSniffer.matchesHost(extracted, "greenvideo.cc", "x2twitter.com", "snapany.com")
-
-        if (isRelaySiteHome && !UrlSniffer.isDirectMediaUrl(extracted)) {
-            _message.value = strings.vmRelayAddressHint
-            _errorDialogDetail.value = strings.vmRelayAddressDetail.format(extracted)
-            return
-        }
-
-        startRoutedAnalysis(extracted, MediaPage.VIDEO, autoDownload, context)
+    private fun isRelayAddress(url: String): Boolean {
+        val host = runCatching { android.net.Uri.parse(url).host }.getOrNull() ?: return false
+        val relay = UrlSniffer.matchesHost(url, "greenvideo.cc", "x2twitter.com", "snapany.com") ||
+            settingsRepository.relaySites.value.any { site ->
+                val relayHost = runCatching { android.net.Uri.parse(site.url).host }.getOrNull()
+                host.equals(relayHost, ignoreCase = true)
+            }
+        return relay && !UrlSniffer.isDirectMediaUrl(url)
     }
 
     /** A late enhancement updates choices, never reopens a dismissed sheet or queues another task. */
@@ -969,20 +1011,32 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     extracted, data.url, data.multiMediaList.map { it.url }
                 )
                 val activeMeta = data.multiMediaList.getOrElse(_selectedMultiMediaIndex.value) { data }
+                val isAudioOnlyMedia = !activeMeta.isGif &&
+                    activeMeta.availableVideoFormats.isEmpty() &&
+                    activeMeta.availableAudioFormats.isNotEmpty()
                 _selectedVideoFormat.value = activeMeta.availableVideoFormats.firstOrNull()
+                    ?: activeMeta.availableAudioFormats.firstOrNull()
                 if (activeMeta.availableVideoFormats.isNotEmpty()) {
                     // 清除上一轮残留策略，防止渐进元数据增强时把用户的首次点选覆盖回首项
                     _qualityPolicy.value = null
                 }
-                // 已识别动图默认导出 GIF，普通视频保留音画合流。
-                _selectedDownloadType.value = if (activeMeta.isGif) DownloadType.GIF else DownloadType.VIDEO_WITH_AUDIO
+                // 已识别动图默认导出 GIF，纯音频默认 AUDIO_ONLY，普通视频保留音画合流。
+                _selectedDownloadType.value = when {
+                    activeMeta.isGif -> DownloadType.GIF
+                    isAudioOnlyMedia -> DownloadType.AUDIO_ONLY
+                    else -> DownloadType.VIDEO_WITH_AUDIO
+                }
                 _selectedAudioFormat.value = AudioFormat.MP3
 
                 val ruleContext = RuleMatchContext(
                     url = activeMeta.url.ifBlank { extracted },
                     originalUrl = extracted,
                     platform = activeMeta.siteName.ifBlank { UrlSniffer.identifySite(extracted) },
-                    mediaType = if (activeMeta.isGif) "gif" else "video",
+                    mediaType = when {
+                        activeMeta.isGif -> "gif"
+                        isAudioOnlyMedia -> "audio"
+                        else -> "video"
+                    },
                     title = activeMeta.title,
                     author = activeMeta.author,
                     durationSec = DownloadRuleEngine.parseDurationSeconds(

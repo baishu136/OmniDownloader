@@ -237,9 +237,17 @@ public sealed partial class FormatSelectorPanel : UserControl
         try
         {
             var first = CurrentMedia();
-            _downloadType = first.IsGif ? "GIF" : "VIDEO_WITH_AUDIO";
-            _selectedFormatId = first.AvailableVideoFormats.FirstOrDefault()?.FormatId ?? string.Empty;
+            var isAudioOnly = !first.IsGif && first.AvailableVideoFormats.Count == 0 && first.AvailableAudioFormats.Count > 0;
+            _downloadType = first.IsGif ? "GIF" : (isAudioOnly ? "AUDIO_ONLY" : "VIDEO_WITH_AUDIO");
+            _selectedFormatId = first.AvailableVideoFormats.FirstOrDefault()?.FormatId
+                ?? first.AvailableAudioFormats.FirstOrDefault()?.FormatId
+                ?? string.Empty;
 
+            foreach (var item in DownloadTypeCombo.Items.OfType<ComboBoxItem>())
+            {
+                var tag = item.Tag as string;
+                item.IsEnabled = !isAudioOnly || tag == "AUDIO_ONLY";
+            }
             SelectComboByTag(DownloadTypeCombo, _downloadType, fallbackIndex: 0);
             ContainerCombo.SelectedIndex = 0;
             CollectionRuleCombo.ItemsSource = _services.MainVm.RulesVm.CollectionRuleChoices;
@@ -515,7 +523,8 @@ public sealed partial class FormatSelectorPanel : UserControl
             UpdateEpisodesCountText();
         }
 
-        ThumbPlaceholderIcon.Glyph = media.IsGif ? "\uEB9F" : "\uE714";
+        var isAudioOnly = !media.IsGif && media.AvailableVideoFormats.Count == 0 && media.AvailableAudioFormats.Count > 0;
+        ThumbPlaceholderIcon.Glyph = media.IsGif ? "\uEB9F" : (isAudioOnly ? "\uE8D6" : "\uE714");
         UpdateDownloadTypeUi();
         RenderVideoFormats(media.AvailableVideoFormats);
         UpdateActionButtonsText();

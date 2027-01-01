@@ -57,36 +57,50 @@ enum OmniHaptics {
     }
 }
 
-/// 全局悬浮底栏显隐协调器：二级页面推入时自增隐藏深度，返回时自动恢复，兼容 iOS 15–18。
+private struct TabIndexKey: EnvironmentKey {
+    static let defaultValue = 0
+}
+
+extension EnvironmentValues {
+    var omniTabIndex: Int {
+        get { self[TabIndexKey.self] }
+        set { self[TabIndexKey.self] = newValue }
+    }
+}
+
+// 标签页会常驻。外部分享切回首页时，后台设置子页仍然在导航栈中。
 @MainActor
 final class FloatingTabBarState: ObservableObject {
-    @Published private(set) var hiddenDepth: Int = 0
-    var isHidden: Bool { hiddenDepth > 0 }
+    @Published private var hiddenDepth: [Int: Int] = [:]
 
-    func pushHidden() {
-        hiddenDepth += 1
+    func isHidden(in tab: Int) -> Bool { hiddenDepth[tab, default: 0] > 0 }
+
+    func pushHidden(in tab: Int) {
+        hiddenDepth[tab, default: 0] += 1
     }
 
-    func popHidden() {
-        hiddenDepth = max(0, hiddenDepth - 1)
+    func popHidden(in tab: Int) {
+        guard let depth = hiddenDepth[tab] else { return }
+        hiddenDepth[tab] = depth > 1 ? depth - 1 : nil
     }
 }
 
 private struct HideFloatingTabBarModifier: ViewModifier {
     @EnvironmentObject private var tabBarState: FloatingTabBarState
-    @State private var didHide = false
+    @Environment(\.omniTabIndex) private var tabIndex
+    @State private var hiddenTab: Int?
 
     func body(content: Content) -> some View {
         content
             .onAppear {
-                guard !didHide else { return }
-                didHide = true
-                tabBarState.pushHidden()
+                guard hiddenTab == nil else { return }
+                hiddenTab = tabIndex
+                tabBarState.pushHidden(in: tabIndex)
             }
             .onDisappear {
-                guard didHide else { return }
-                didHide = false
-                tabBarState.popHidden()
+                guard let tab = hiddenTab else { return }
+                hiddenTab = nil
+                tabBarState.popHidden(in: tab)
             }
     }
 }
@@ -134,6 +148,15 @@ struct OmniResponsiveContainer: ViewModifier {
     }
 }
 
+@available(iOS 17.0, *)
+private struct OmniNumericTransition: ViewModifier {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    func body(content: Content) -> some View {
+        content.contentTransition(reduceMotion ? .identity : .numericText())
+    }
+}
+
 extension View {
     /// 宽屏居中限宽适配（iPhone 满宽，iPad 分屏/横屏居中收敛）。
     func omniResponsiveWidth(_ maxWidth: CGFloat = 720) -> some View {
@@ -143,7 +166,7 @@ extension View {
     /// iOS 17+ 数值滚轮平滑过渡（百分比、速度、任务计数）。
     @ViewBuilder func omniNumericTransition() -> some View {
         if #available(iOS 17.0, *) {
-            self.contentTransition(.numericText())
+            self.modifier(OmniNumericTransition())
         } else {
             self
         }

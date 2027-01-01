@@ -415,6 +415,11 @@ def test_quick_download_multi_policy_ask_single_all(isolated_rule_state, monkeyp
     assert r_ask.json()["parsedKind"] == "video"
     assert created_batches == []
 
+    rule_store.update_settings({"backgroundDownloadEnabled": True})
+    background = client.post("/api/rules/execute", json={"text": multi_meta.url, "trigger": "background"})
+    assert background.json()["results"][0]["status"] == "confirm_required"
+    assert created_batches == []
+
     # 2. single：仅下载链接定向集 ?p=2
     rule_store.update_settings({"quickDownloadMultiPolicy": "single"})
     r_single = client.post("/api/quick-download", json={"url": "https://www.bilibili.com/video/BV1multi12345?p=2"})
@@ -430,3 +435,54 @@ def test_quick_download_multi_policy_ask_single_all(isolated_rule_state, monkeyp
     assert r_all.json()["status"] == "queued"
     assert [t.title for t in created_batches[-1]] == ["P1", "P2", "P3"]
 
+
+
+def test_background_download_is_opt_in_and_separate_from_shortcuts(isolated_rule_state, monkeypatch):
+    calls, queued = [], []
+    url = "https://www.bilibili.com/video/BV1xx411c7mD"
+
+    async def analyze(req):
+        calls.append(req.url)
+        if "album" in req.url:
+            return {"kind": "images", "data": {"title": "album", "resources": []}}
+        if "pause" in req.url:
+            rule_store.update_settings({"clipboardPaused": True})
+        return {"kind": "video", "data": VideoMetadata(
+            url=req.url, mediaId="BV1xx411c7mD", siteName="哔哩哔哩", title="video",
+            availableVideoFormats=[FormatOption(formatId="avc", resolutionLabel="1080p", width=1920,
+                                                height=1080, fps=30, vcodec="avc1", ext="mp4")])}
+
+    async def commit(plan, **kwargs):
+        queued.append(kwargs["rule_id"])
+        return ["fixture-id"]
+
+    monkeypatch.setattr(omni_server, "analyze_media", analyze)
+    monkeypatch.setattr(omni_server, "_commit_rule_plan_tasks", commit)
+    client = TestClient(omni_server.app)
+
+    def execute(text, trigger="background"):
+        response = client.post("/api/rules/execute", json={"trigger": trigger, "text": text})
+        assert response.status_code == 200, response.text
+        return response.json()
+
+    rule_store.update_settings({"clipboardWatchEnabled": True})
+    assert not execute(url)["matched"]
+    assert not calls
+    client.post("/api/rules/settings", json={"backgroundDownloadEnabled": True}).raise_for_status()
+    assert not execute("普通文本 https://example.com/document https://127.0.0.1/file.mp4")["matched"]
+    assert not calls
+    assert not execute(url + "?album")["matched"]
+    assert not execute(url, "clipboard")["matched"]
+    assert execute("分享 " + url + " " + url)["results"][0]["status"] == "queued"
+    assert queued == ["builtin_background_video"]
+    rule = DownloadRule.model_validate({"name": "后台规则", "category": "background", "enabled": False,
+                                        "execution": {"action": "auto_download"}})
+    rule_store.upsert_rule(rule)
+    assert not execute(url)["matched"]
+    rule.enabled = True
+    rule_store.upsert_rule(rule)
+    assert not execute(url, "manual")["matched"]
+    assert execute(url)["results"][0]["ruleId"] == rule.id
+    assert not execute(url + "?pause")["matched"]
+    assert not execute(url)["matched"]
+    assert queued == ["builtin_background_video", rule.id]

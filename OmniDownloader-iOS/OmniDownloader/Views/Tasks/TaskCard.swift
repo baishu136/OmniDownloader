@@ -19,7 +19,7 @@ struct TaskCard: View {
     @State private var share = false
     @State private var copied = false
     @State private var savingAlbum = false
-    @State private var cachedFileBytes: Int64?
+    @State private var cachedFile: (path: String, bytes: Int64)?
 
     private func L(_ text: String) -> String { OmniLocalization.text(text, language: language) }
     private var isActive: Bool { [.pending, .analyzing, .downloading, .processing].contains(task.status) }
@@ -80,7 +80,10 @@ struct TaskCard: View {
         } else if task.downloadType == .imageZip {
             parts.append("ZIP")
         }
-        if let size = cachedFileBytes ?? task.localFilePath.flatMap({ TaskFileSizeCache.shared.cachedSize(for: $0) }), size > 0 {
+        let size = task.localFilePath.flatMap { path in
+            cachedFile?.path == path ? cachedFile?.bytes : TaskFileSizeCache.shared.cachedSize(for: path)
+        }
+        if let size = size, size > 0 {
             parts.append(TaskProgressModel.formatBytes(size))
         } else if !task.selectedResolution.isEmpty && task.selectedResolution != "自适应最高画质 (推荐)" {
             parts.append(L(task.selectedResolution))
@@ -187,10 +190,12 @@ struct TaskCard: View {
         }
         .task(id: task.localFilePath) {
             guard let path = task.localFilePath, !path.isEmpty else {
-                cachedFileBytes = nil
+                cachedFile = nil
                 return
             }
-            cachedFileBytes = await TaskFileSizeCache.shared.resolve(path: path)
+            let bytes = await TaskFileSizeCache.shared.resolve(path: path)
+            guard !Task.isCancelled else { return }
+            cachedFile = bytes.map { (path, $0) }
         }
         .sheet(isPresented: $preview) {
             if let path = task.localFilePath {

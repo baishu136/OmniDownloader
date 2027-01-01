@@ -59,7 +59,22 @@
       "numericCode": 2003,
       "fallbackEligible": false,
       "userHintZh": "当前账号没有目标内容的可用访问权限",
-      "matchers": ["isn't available to everyone", "can't be seen by certain audiences", "not available to everyone"]
+      "matchers": [
+        "isn't available to everyone",
+        "can't be seen by certain audiences",
+        "not available to everyone",
+        "unable to access the reddit api",
+        "your ip address is unable to access",
+        "blocked by network security",
+        "your account does not have access",
+        "does not have access to this",
+        "vod_manifest_restricted",
+        "unauthorized_entitlements",
+        "this video is available to this channel's members",
+        "-6004",
+        "可疑违规",
+        "已限制播放"
+      ]
     },
     "ACCESS_UNCONFIRMED": {
       "numericCode": 2003,
@@ -71,7 +86,7 @@
       "numericCode": 2002,
       "fallbackEligible": false,
       "userHintZh": "需要登录后才能继续，请导入对应平台的会话",
-      "matchers": ["login", "log in", "sign in", "authentication", "cookies are needed", "http error 401", "需要登录", "请登录"]
+      "matchers": ["login", "log in", "logged into", "sign in", "authentication", "cookies are needed", "http error 401", "需要登录", "请登录"]
     },
     "TOKEN_MISSING": {
       "numericCode": 2002,

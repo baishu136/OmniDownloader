@@ -7,6 +7,18 @@ enum ParsedResultRetention {
     static let defaultTTLMs: Int64 = 15 * 60 * 1000
     static let safetyMarginMs: Int64 = 30_000
 
+    static let builder = Builder()
+
+    actor Builder {
+        func video(_ metadata: VideoMetadata, input: String, scope: String) -> Entry<VideoMetadata> {
+            ParsedResultRetention.makeVideoEntry(metadata, inputURL: input, scope: scope)
+        }
+
+        func images(_ post: ImagePost, input: String, scope: String) -> Entry<ImagePost> {
+            ParsedResultRetention.makeImageEntry(post, inputURL: input, scope: scope)
+        }
+    }
+
     struct Entry<T> {
         let key: String
         let scope: String
@@ -38,16 +50,20 @@ enum ParsedResultRetention {
     }
 
     static func makeImageEntry(_ post: ImagePost, inputURL: String, scope: String, nowMs: Int64 = nowMs()) -> Entry<ImagePost> {
-        let urls = post.resources.map(\.url) + (post.frameArchive.map { [$0] } ?? [])
-        return Entry(key: keyOf(inputURL), scope: scope, value: post, expiresAtMs: earliestExpiry(urls: urls, nowMs: nowMs))
+        var expiry = earliestExpiry(urls: post.resources.lazy.map(\.url), nowMs: nowMs)
+        if let archive = post.frameArchive {
+            expiry = min(expiry, earliestExpiry(urls: [archive], nowMs: nowMs))
+        }
+        return Entry(key: keyOf(inputURL), scope: scope, value: post, expiresAtMs: expiry)
     }
 
-    static func earliestExpiry(urls: [String], nowMs: Int64) -> Int64 {
+    static func earliestExpiry<URLs: Sequence>(urls: URLs, nowMs: Int64) -> Int64 where URLs.Element == String {
         var result = nowMs + defaultTTLMs
         let decimalKeys: Set<String> = ["expires", "expire", "deadline", "x-expires", "e", "validto"]
         let hexKeys: Set<String> = ["oe", "wstime"]
         for raw in urls {
-            guard let items = URLComponents(string: raw)?.queryItems else { continue }
+            if Task.isCancelled { return nowMs }
+            guard raw.contains("?"), let items = URLComponents(string: raw)?.queryItems else { continue }
             for item in items {
                 guard let value = item.value, !value.isEmpty else { continue }
                 let lowerName = item.name.lowercased()

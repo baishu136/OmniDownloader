@@ -37,6 +37,7 @@ struct HomeView: View {
     @State private var metadata: VideoMetadata?
     @State private var matchedRulePlan: RuleExecutionPlan?
     @State private var imagePost: ImagePost?
+    @State private var pendingImageDismissURL: String?
     @State private var retainedVideo: ParsedResultRetention.Entry<VideoMetadata>?
     @State private var retainedImage: ParsedResultRetention.Entry<ImagePost>?
     @State private var showFormats = false
@@ -52,7 +53,7 @@ struct HomeView: View {
     @State private var retryAfterLogin = false
 
     // 单行剪贴板胶囊状态（按 changeCount 去重，避免重复触发系统粘贴提示）
-    @State private var clipboardCandidate: String?
+    @State private var clipboardCandidate: BatchInput.Preview?
     @State private var lastCheckedPasteboardChange = -1
 
     // 内联解析结果快捷选择状态
@@ -61,38 +62,46 @@ struct HomeView: View {
     @State private var inlineAudioFormat: AudioFormat = .mp3
     @State private var importingTxt = false
     @State private var toastDismissTask: Task<Void, Never>?
-    @State private var cachedDetectedLinks: [String] = []
+    @State private var inputPreview: BatchInput.Preview?
+    @State private var submission: Task<Void, Never>?
+    @State private var fileRead: Task<Void, Never>?
 
     private func L(_ text: String) -> String { OmniLocalization.text(text, language: language) }
 
-    private var currentScope: String {
-        PlatformSession.shared.generation(OmniPlatform.detect(input))
+    private var editableInput: Binding<String> {
+        Binding(get: { input }, set: { value in
+            guard value != input else { return }
+            // 只中断手工修改前的请求，短链重定向写回输入框时保留当前请求。
+            if analyzing || submission != nil { cancel() }
+            input = value
+        })
+    }
+
+    private func matches<T>(_ entry: ParsedResultRetention.Entry<T>) -> Bool {
+        let links = detectedLinks
+        let key = links.count == 1 ? links[0] : input
+        guard entry.key == key, entry.expiresAtMs > ParsedResultRetention.nowMs() else { return false }
+        return entry.scope == PlatformSession.shared.generation(OmniPlatform.detect(key))
     }
 
     private var detectedLinks: [String] {
-        cachedDetectedLinks
+        guard let preview = inputPreview, preview.source == input else { return [] }
+        return preview.links
     }
 
-    private func refreshDetectedLinks(for raw: String) {
-        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        cachedDetectedLinks = trimmed.isEmpty ? [] : BatchInput.links(trimmed)
-    }
-
-    private var isMultiLinkMode: Bool {
-        detectedLinks.count >= 2 || input.contains("\n") && detectedLinks.count > 1
-    }
+    private var isMultiLinkMode: Bool { detectedLinks.count >= 2 }
 
     private var isBusy: Bool {
-        analyzing || batch.running
+        analyzing || batch.running || submission != nil
     }
 
     private var validRetainedVideo: VideoMetadata? {
-        guard !isMultiLinkMode, let entry = retainedVideo, entry.isValid(for: input, scope: currentScope) else { return nil }
+        guard !isMultiLinkMode, let entry = retainedVideo, matches(entry) else { return nil }
         return entry.value
     }
 
     private var validRetainedImage: ImagePost? {
-        guard !isMultiLinkMode, let entry = retainedImage, entry.isValid(for: input, scope: currentScope) else { return nil }
+        guard !isMultiLinkMode, let entry = retainedImage, matches(entry) else { return nil }
         return entry.value
     }
 
@@ -125,8 +134,8 @@ struct HomeView: View {
                         smartInputCard
 
                         // 3. 单行剪贴板胶囊（仅检测到有效链接且未填充时显示）
-                        if let clipUrl = clipboardCandidate, !clipUrl.isEmpty, clipUrl != input.trimmingCharacters(in: .whitespacesAndNewlines) {
-                            clipboardCapsule(clipUrl)
+                        if let candidate = clipboardCandidate, candidate.source != input {
+                            clipboardCapsule(candidate)
                                 .transition(reduceMotion ? .opacity : .opacity.combined(with: .offset(y: -6)))
                         }
 
@@ -282,34 +291,47 @@ struct HomeView: View {
                 }
             }
         }
-        .onAppear {
-            refreshDetectedLinks(for: input)
-            checkClipboardIfNeeded()
+        .onAppear { checkClipboardIfNeeded() }
+        .task(id: input) {
+            let raw = input
+            guard !raw.isEmpty else { inputPreview = nil; return }
+            guard inputPreview?.source != raw else { return }
+            do { try await Task.sleep(nanoseconds: 90_000_000) } catch { return }
+            guard !Task.isCancelled, input == raw, submission == nil, inputPreview?.source != raw else { return }
+            let result = await batch.preview(raw)
+            guard !Task.isCancelled, input == raw else { return }
+            inputPreview = result
+            pruneExpiredOrChangedRetention()
         }
         .onChange(of: input) { newValue in
-            refreshDetectedLinks(for: newValue)
-            pruneExpiredOrChangedRetention(for: newValue)
+            fileRead?.cancel()
+            fileRead = nil
+            if newValue.isEmpty || inputPreview?.source == newValue { pruneExpiredOrChangedRetention() }
         }
         .fileImporter(isPresented: $importingTxt, allowedContentTypes: [.plainText]) { result in
-            do {
-                let url = try result.get()
-                let access = url.startAccessingSecurityScopedResource()
-                defer { if access { url.stopAccessingSecurityScopedResource() } }
-                let size = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
-                guard size <= 1_048_576 else { throw OmniPlatform.error("BATCH_LIMIT", "TXT 最大 1 MiB") }
-                let data = try Data(contentsOf: url)
-                guard data.count <= 1_048_576,
-                      let text = String(data: data, encoding: .utf8) ?? String(data: data, encoding: .utf16) else {
-                    throw OmniPlatform.error("INVALID_INPUT", "请使用 UTF-8 或 UTF-16 文本")
+            guard case let .success(url) = result else {
+                if case let .failure(failure) = result { error = failure.localizedDescription }
+                return
+            }
+            fileRead?.cancel()
+            let original = input
+            fileRead = Task {
+                do {
+                    let text = try await batch.readDraftText(from: url)
+                    guard !Task.isCancelled, input == original, !isBusy else { return }
+                    batch.draft = text
+                    input = text
+                    OmniHaptics.success()
+                } catch let failure {
+                    if !Task.isCancelled { error = failure.localizedDescription }
                 }
-                batch.draft = text
-                input = text
-                OmniHaptics.success()
-            } catch {
-                self.error = error.localizedDescription
             }
         }
-        .sheet(item: $imagePost) { post in
+        .sheet(item: $imagePost, onDismiss: {
+            guard let url = pendingImageDismissURL else { return }
+            pendingImageDismissURL = nil
+            start(url)
+        }) { post in
             ImagesView(initialPost: post, embedded: true)
         }
         .sheet(isPresented: $showFormats, onDismiss: {
@@ -351,7 +373,12 @@ struct HomeView: View {
         .sheet(isPresented: $showYouTube, onDismiss: {
             if let value = pendingYouTube {
                 pendingYouTube = nil
-                Task { await accept(.video(value)) }
+                let epoch = generation
+                analyzing = true
+                analysis = Task {
+                    defer { if generation == epoch { analyzing = false; stage = "" } }
+                    await accept(.video(value))
+                }
             }
         }) {
             YouTubeBrowserSheet(url: youtubeURL) { pendingYouTube = $0 }
@@ -360,26 +387,32 @@ struct HomeView: View {
             RelayBrowserSheet(site: $0, initialVideoUrl: input)
         }
         .onReceive(NotificationCenter.default.publisher(for: .omniAnalyzeImages)) {
-            if let url = $0.object as? String { input = url; start(url) }
+            if let url = $0.object as? String { openIncoming(url) }
         }
         .onReceive(NotificationCenter.default.publisher(for: .omniShowImages)) {
-            if let post = $0.object as? ImagePost { imagePost = post }
+            if let post = $0.object as? ImagePost {
+                pendingImageDismissURL = nil
+                imagePost = post
+            }
         }
         .onReceive(NotificationCenter.default.publisher(for: .omniAnalyzeURL)) {
-            if let url = $0.object as? String { input = url; start(url) }
+            if let url = $0.object as? String { openIncoming(url) }
         }
         .onChange(of: scenePhase) {
             if $0 == .background {
+                pendingImageDismissURL = nil
+                fileRead?.cancel()
                 cancel()
                 batch.cancel()
             }
             if $0 == .active {
-                pruneExpiredOrChangedRetention(for: input)
+                pruneExpiredOrChangedRetention()
                 checkClipboardIfNeeded()
             }
         }
         .onDisappear {
             toastDismissTask?.cancel()
+            fileRead?.cancel()
             if !browser.visible { cancel() }
         }
     }
@@ -390,13 +423,24 @@ struct HomeView: View {
         VStack(alignment: .leading, spacing: 12) {
             ZStack(alignment: .topTrailing) {
                 smartTextField
-                    .padding(.trailing, input.isEmpty ? 0 : 30)
+                    .padding(.trailing, input.isEmpty ? 44 : 36)
 
-                if !input.isEmpty {
+                if input.isEmpty {
+                    Button { importingTxt = true } label: {
+                        Image(systemName: "doc.badge.plus")
+                            .foregroundColor(OmniPalette.secondary)
+                            .frame(width: 44, height: 44)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(OmniFluidPressStyle())
+                    .disabled(isBusy)
+                    .accessibilityLabel(L("导入 TXT"))
+                    .accessibilityIdentifier("omni.action.importText")
+                } else {
                     Button {
                         OmniHaptics.lightTap()
                         withAnimation(OmniMotion.resolve(OmniMotion.microSpring, reduceMotion: reduceMotion)) {
-                            input = ""
+                            editableInput.wrappedValue = ""
                             error = ""
                             retainedVideo = nil
                             retainedImage = nil
@@ -448,14 +492,14 @@ struct HomeView: View {
             }
 
             // 卡片底部主解析按钮
-            let hasInput = !input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            let hasInput = !input.isEmpty && (inputPreview?.source != input || inputPreview?.isBlank == false)
             Button {
                 OmniHaptics.lightTap()
                 omniHideKeyboard()
                 if batch.running {
                     batch.cancel()
                     browser.close()
-                } else if analyzing {
+                } else if analyzing || submission != nil {
                     cancel()
                 } else {
                     triggerSmartParse()
@@ -505,7 +549,7 @@ struct HomeView: View {
     @ViewBuilder
     private var smartTextField: some View {
         if #available(iOS 16.0, *) {
-            TextField(L("粘贴视频、图文或多条链接…"), text: $input, axis: .vertical)
+            TextField(L("粘贴视频、图文或多条链接…"), text: editableInput, axis: .vertical)
                 .font(.subheadline)
                 .foregroundColor(OmniPalette.onSurface)
                 .lineLimit(1...5)
@@ -526,7 +570,7 @@ struct HomeView: View {
                         .padding(.leading, 4)
                         .allowsHitTesting(false)
                 }
-                TextEditor(text: $input)
+                TextEditor(text: editableInput)
                     .font(.subheadline)
                     .foregroundColor(OmniPalette.onSurface)
                     .textInputAutocapitalization(.never)
@@ -539,36 +583,35 @@ struct HomeView: View {
 
     private var primaryButtonTitle: String {
         if batch.running { return L("停止批量解析") }
-        if analyzing { return L("取消解析") }
+        if analyzing || submission != nil { return L("取消解析") }
         if isMultiLinkMode { return OmniLocalization.fmt("解析 (%d)", detectedLinks.count) }
         return L("解析")
     }
 
     // MARK: - 单行剪贴板胶囊
 
-    private func clipboardCapsule(_ url: String) -> some View {
-        HStack(spacing: 10) {
-            Image(systemName: "doc.on.clipboard")
-                .font(.caption.weight(.semibold))
-                .foregroundColor(OmniPalette.secondary)
-
-            Text(compactDisplayURL(url))
-                .font(.caption.monospaced())
-                .foregroundColor(OmniPalette.onSurface)
-                .lineLimit(1)
-                .truncationMode(.middle)
-
-            Spacer(minLength: 4)
-
-            Button {
-                OmniHaptics.lightTap()
-                let target = url
-                withAnimation(OmniMotion.resolve(OmniMotion.largeTransition, reduceMotion: reduceMotion)) {
-                    clipboardCandidate = nil
-                    input = target
-                }
-                triggerSmartParse(overrideInput: target)
-            } label: {
+    private func clipboardCapsule(_ candidate: BatchInput.Preview) -> some View {
+        Button {
+            guard !isBusy else { return }
+            OmniHaptics.lightTap()
+            omniHideKeyboard()
+            withAnimation(OmniMotion.resolve(OmniMotion.largeTransition, reduceMotion: reduceMotion)) {
+                clipboardCandidate = nil
+                input = candidate.source
+                inputPreview = candidate
+            }
+            submit(candidate)
+        } label: {
+            HStack(spacing: 10) {
+                Image(systemName: "doc.on.clipboard")
+                    .font(.caption.weight(.semibold))
+                    .foregroundColor(OmniPalette.secondary)
+                Text(compactDisplayURL(candidate.links.first ?? "", count: candidate.links.count))
+                    .font(.caption.monospaced())
+                    .foregroundColor(OmniPalette.onSurface)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                Spacer(minLength: 4)
                 Text(L("解析"))
                     .font(.caption.weight(.semibold))
                     .foregroundColor(OmniPalette.onPrimary)
@@ -576,29 +619,19 @@ struct HomeView: View {
                     .padding(.vertical, 5)
                     .background(OmniPalette.primary, in: Capsule())
             }
-            .buttonStyle(OmniFluidPressStyle())
+            .padding(.leading, 12)
+            .padding(.trailing, 8)
+            .padding(.vertical, 7)
+            .background(OmniPalette.surface, in: Capsule())
+            .overlay(Capsule().stroke(OmniPalette.hairline, lineWidth: max(0.5, OmniRadius.hairline)))
+            .contentShape(Capsule())
         }
-        .padding(.leading, 12)
-        .padding(.trailing, 8)
-        .padding(.vertical, 7)
-        .background(OmniPalette.surface, in: Capsule())
-        .overlay(Capsule().stroke(OmniPalette.hairline, lineWidth: max(0.5, OmniRadius.hairline)))
-        .contentShape(Capsule())
-        .onTapGesture {
-            OmniHaptics.lightTap()
-            let target = url
-            withAnimation(OmniMotion.resolve(OmniMotion.largeTransition, reduceMotion: reduceMotion)) {
-                clipboardCandidate = nil
-                input = target
-            }
-            triggerSmartParse(overrideInput: target)
-        }
+        .buttonStyle(OmniFluidPressStyle())
+        .disabled(isBusy)
     }
 
-    private func compactDisplayURL(_ raw: String) -> String {
-        let links = BatchInput.links(raw)
-        let target = links.first ?? raw
-        let suffix = links.count > 1 ? " (+\(links.count - 1))" : ""
+    private func compactDisplayURL(_ target: String, count: Int = 1) -> String {
+        let suffix = count > 1 ? " (+\(count - 1))" : ""
         guard let parts = URLComponents(string: target), let host = parts.host else { return target + suffix }
         let cleanHost = host.hasPrefix("www.") ? String(host.dropFirst(4)) : host
         let path = parts.path.isEmpty || parts.path == "/" ? "" : parts.path
@@ -607,20 +640,21 @@ struct HomeView: View {
 
     private func checkClipboardIfNeeded() {
         let pb = UIPasteboard.general
-        guard pb.changeCount != lastCheckedPasteboardChange else { return }
-        lastCheckedPasteboardChange = pb.changeCount
+        let change = pb.changeCount
+        guard change != lastCheckedPasteboardChange else { return }
+        lastCheckedPasteboardChange = change
+        clipboardCandidate = nil
         guard pb.hasURLs || pb.hasStrings else { return }
         pb.detectPatterns(for: [.probableWebURL]) { result in
             guard case .success(let patterns) = result, patterns.contains(.probableWebURL) else { return }
             Task { @MainActor in
-                guard let text = UIPasteboard.general.string else { return }
-                let links = BatchInput.links(text)
-                guard let first = links.first, NativeMediaParser.safeURL(first) else { return }
-                let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-                if input.trimmingCharacters(in: .whitespacesAndNewlines) != trimmed {
-                    withAnimation(OmniMotion.resolve(OmniMotion.largeTransition, reduceMotion: reduceMotion)) {
-                        clipboardCandidate = links.count > 1 ? trimmed : first
-                    }
+                guard UIPasteboard.general.changeCount == change,
+                      let text = UIPasteboard.general.string else { return }
+                let candidate = await batch.preview(text)
+                guard UIPasteboard.general.changeCount == change, !candidate.links.isEmpty,
+                      candidate.source != input else { return }
+                withAnimation(OmniMotion.resolve(OmniMotion.largeTransition, reduceMotion: reduceMotion)) {
+                    clipboardCandidate = candidate
                 }
             }
         }
@@ -986,19 +1020,41 @@ struct HomeView: View {
         showTransientToast(L("已加入下载队列"))
     }
 
-    private func triggerSmartParse(overrideInput: String? = nil) {
-        let raw = overrideInput ?? input
-        let links = BatchInput.links(raw)
-        if links.count >= 2 {
-            error = ""
-            batch.draft = raw
-            startBatch(retry: false)
-        } else {
-            start(raw)
+    private func triggerSmartParse() {
+        guard !isBusy else { return }
+        let raw = input
+        guard !raw.isEmpty else { return }
+        if let preview = inputPreview, preview.source == raw {
+            submit(preview)
+            return
+        }
+        // 点击可能早于防抖预览返回。始终用点击当时的文本，输入变化后丢弃旧结果。
+        submission = Task {
+            let preview = await batch.preview(raw)
+            guard !Task.isCancelled else { return }
+            submission = nil
+            guard input == raw else { return }
+            inputPreview = preview
+            submit(preview)
         }
     }
 
-    private func startBatch(retry: Bool) {
+    private func submit(_ preview: BatchInput.Preview) {
+        guard !preview.isBlank else { return }
+        if preview.links.count > 100 {
+            error = L("单次最多 100 条链接，请拆分后导入")
+        } else if preview.links.count >= 2 {
+            error = ""
+            batch.draft = preview.source
+            startBatch(retry: false, preview: preview)
+        } else if let first = preview.links.first {
+            start(first)
+        } else {
+            error = L("请输入有效链接")
+        }
+    }
+
+    private func startBatch(retry: Bool, preview: BatchInput.Preview? = nil) {
         batch.start(manager: downloadManager, capture: { url in
             do { return .video(try await MediaResolver.analyze(url)) }
             catch MediaRouting.images(let post) { return .images(post) }
@@ -1010,35 +1066,37 @@ struct HomeView: View {
                     throw error
                 }
                 if OmniPlatform.detect(url) == "YouTube" {
-                    throw OmniPlatform.error("BROWSER_ASSIST_REQUIRED", "YouTube 需要单条验证播放器")
+                    throw OmniPlatform.error("BROWSER_ASSIST_REQUIRED", "请单独解析此 YouTube 链接以验证播放器")
                 }
                 return try await browser.capture(url)
             }
-        }, retry: retry)
+        }, retry: retry, preview: preview)
     }
 
-    private func pruneExpiredOrChangedRetention(for currentInput: String) {
-        let trimmed = currentInput.trimmingCharacters(in: .whitespacesAndNewlines)
-        if trimmed.isEmpty {
-            retainedVideo = nil
-            retainedImage = nil
-            return
-        }
-        if let entry = retainedVideo, !entry.isValid(for: currentInput, scope: currentScope) {
-            retainedVideo = nil
-        }
-        if let entry = retainedImage, !entry.isValid(for: currentInput, scope: currentScope) {
-            retainedImage = nil
-        }
+    private func pruneExpiredOrChangedRetention() {
+        if let entry = retainedVideo, !matches(entry) { retainedVideo = nil }
+        if let entry = retainedImage, !matches(entry) { retainedImage = nil }
     }
 
     private func cancel() {
+        submission?.cancel()
+        submission = nil
         generation = UUID()
         analysis?.cancel()
         analysis = nil
         analyzing = false
         stage = ""
         browser.close()
+    }
+
+    private func openIncoming(_ url: String) {
+        // 等图集退场再解析，避免缓存命中时新面板被旧弹窗遮挡。
+        if imagePost != nil || pendingImageDismissURL != nil {
+            pendingImageDismissURL = url
+            imagePost = nil
+        } else {
+            start(url)
+        }
     }
 
     private func start(_ raw: String) {
@@ -1134,6 +1192,9 @@ struct HomeView: View {
     }
 
     private func accept(_ result: CapturedTarget) async {
+        guard !Task.isCancelled else { return }
+        let request = generation
+        let source = input
         switch result {
         case .video(let original):
             stage = L("正在核对视频尺寸…")
@@ -1141,10 +1202,16 @@ struct HomeView: View {
             do { value = try await NativeMP4Probe.confirm(original) } catch { return }
             guard !Task.isCancelled else { return }
 
-            let scope = PlatformSession.shared.generation(value.siteName)
+            let scope = value.sourceScope ?? PlatformSession.shared.generation(value.siteName)
+            let entry = await ParsedResultRetention.builder.video(value, input: source, scope: scope)
+            guard !Task.isCancelled, generation == request, input == source else { return }
+            guard scope == PlatformSession.shared.generation(value.siteName) else {
+                error = L("媒体源已过期或账号/网络已变化，请重新解析原链接")
+                return
+            }
             seedInlineSelection(for: value)
             withAnimation(OmniMotion.resolve(OmniMotion.largeTransition, reduceMotion: reduceMotion)) {
-                retainedVideo = ParsedResultRetention.makeVideoEntry(value, inputURL: input, scope: scope)
+                retainedVideo = entry
                 retainedImage = nil
             }
             metadata = value
@@ -1231,12 +1298,19 @@ struct HomeView: View {
             }
 
         case .images(let post):
-            let scope = PlatformSession.shared.generation(post.platform)
+            let scope = post.sourceScope ?? PlatformSession.shared.generation(post.platform)
+            let entry = await ParsedResultRetention.builder.images(post, input: source, scope: scope)
+            guard !Task.isCancelled, generation == request, input == source else { return }
+            guard scope == PlatformSession.shared.generation(post.platform) else {
+                error = L("媒体源已过期或账号/网络已变化，请重新解析原链接")
+                return
+            }
             withAnimation(OmniMotion.resolve(OmniMotion.largeTransition, reduceMotion: reduceMotion)) {
-                retainedImage = ParsedResultRetention.makeImageEntry(post, inputURL: input, scope: scope)
+                retainedImage = entry
                 retainedVideo = nil
             }
             if browser.visible { browser.visible = false }
+            if downloadManager.acceptRefreshedImages(post) { return }
             let imgCtx = RuleMatchContext(
                 url: post.url,
                 platform: post.platform,
@@ -1292,7 +1366,7 @@ struct HomeView: View {
                     try await browser.prepare(input, login: true)
                     browser.present()
                 } catch {
-                    self.error = error.localizedDescription
+                    if !Task.isCancelled { self.error = error.localizedDescription }
                 }
             }
             return
@@ -1303,13 +1377,15 @@ struct HomeView: View {
         browser.present()
         analyzing = true
         stage = L("等待平台验证…")
+        let epoch = generation
         analysis = Task {
-            defer { analyzing = false; stage = "" }
+            defer { if generation == epoch { analyzing = false; stage = "" } }
             do {
                 let value = try await browser.capture(input, reuse: true, budget: 120)
                 await accept(value)
             } catch is CancellationError {
             } catch {
+                guard !Task.isCancelled, generation == epoch else { return }
                 browser.notice = error.localizedDescription
                 self.error = error.localizedDescription
             }

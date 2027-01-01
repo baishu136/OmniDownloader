@@ -4,24 +4,36 @@ import Combine
 /// 单条任务的独立轻量进度观察模型（仅被单卡内的 TaskProgressMicroView 订阅，隔离高频 250ms 刷新）。
 @MainActor
 final class TaskProgressModel: ObservableObject {
-    @Published var progress: Float = 0
-    @Published var downloadedBytes: Int64 = 0
-    @Published var totalBytes: Int64 = 0
-    @Published var speedBytesPerSec: Double = 0
-    @Published var etaSeconds: Double? = nil
-    @Published var stageText: String = ""
+    fileprivate struct Values: Equatable {
+        var progress: Float = 0
+        var downloadedBytes: Int64 = 0
+        var totalBytes: Int64 = 0
+        var speedBytesPerSec: Double = 0
+        var etaSeconds: Double? = nil
+        var stageText = ""
+    }
+
+    @Published private var values = Values()
+    var progress: Float { values.progress }
+    var downloadedBytes: Int64 { values.downloadedBytes }
+    var totalBytes: Int64 { values.totalBytes }
+    var speedBytesPerSec: Double { values.speedBytesPerSec }
+    var etaSeconds: Double? { values.etaSeconds }
+    var stageText: String { values.stageText }
+
+    // 一次采样只发布一个完整状态，避免卡片短暂显示新字节数和旧速率。
+    fileprivate func update(_ change: (inout Values) -> Void) {
+        var next = values
+        change(&next)
+        if next != values { values = next }
+    }
 
     fileprivate var lastSampleTime: TimeInterval = 0
     fileprivate var lastSampleBytes: Int64 = 0
     fileprivate var lastPublishTime: TimeInterval = 0
 
     func reset(progress initialProgress: Float = 0, stage: String = "") {
-        progress = initialProgress
-        downloadedBytes = 0
-        totalBytes = 0
-        speedBytesPerSec = 0
-        etaSeconds = nil
-        stageText = stage
+        update { $0 = Values(progress: initialProgress, stageText: stage) }
         lastSampleTime = 0
         lastSampleBytes = 0
         lastPublishTime = 0
@@ -92,7 +104,12 @@ final class TaskProgressStore {
 
     let aggregate = ActiveTransferSummary()
     private var models: [String: TaskProgressModel] = [:]
-    private var activeTaskIds = Set<String>()
+    private var runningStatuses: [String: TaskStatus] = [:]
+
+    func runningStatus(for id: String) -> TaskStatus? {
+        runningStatuses[id]
+    }
+
     private var lastAggregatePublish: TimeInterval = 0
 
     func model(for taskId: String, initialProgress: Float = 0, initialStage: String = "") -> TaskProgressModel {
@@ -100,8 +117,7 @@ final class TaskProgressStore {
             return existing
         }
         let created = TaskProgressModel()
-        created.progress = initialProgress
-        created.stageText = initialStage
+        created.reset(progress: initialProgress, stage: initialStage)
         models[taskId] = created
         return created
     }
@@ -114,11 +130,13 @@ final class TaskProgressStore {
             return
         }
         entry.lastPublishTime = now
-        entry.progress = clamped
-        entry.stageText = stage
-        if clamped >= 85 {
-            entry.speedBytesPerSec = 0
-            entry.etaSeconds = nil
+        entry.update {
+            $0.progress = clamped
+            $0.stageText = stage
+            if clamped >= 85 {
+                $0.speedBytesPerSec = 0
+                $0.etaSeconds = nil
+            }
         }
         refreshAggregateSpeed(force: false)
     }
@@ -127,64 +145,67 @@ final class TaskProgressStore {
     func recordTransfer(taskId: String, totalBytesWritten: Int64, totalBytesExpected: Int64) {
         let entry = model(for: taskId)
         let now = ProcessInfo.processInfo.systemUptime
+        let written = max(0, totalBytesWritten)
+        let total = max(0, totalBytesExpected)
+        var speed = entry.speedBytesPerSec
         if entry.lastSampleTime > 0 {
             let dt = now - entry.lastSampleTime
-            if dt >= 0.25 {
-                let delta = max(0, totalBytesWritten - entry.lastSampleBytes)
-                let instant = Double(delta) / dt
-                entry.speedBytesPerSec = entry.speedBytesPerSec > 0
-                    ? entry.speedBytesPerSec * 0.65 + instant * 0.35
-                    : instant
-                entry.lastSampleTime = now
-                entry.lastSampleBytes = totalBytesWritten
-            } else {
-                return
+            guard dt >= 0.25 || (total > 0 && written >= total) || written < entry.lastSampleBytes else { return }
+            if written < entry.lastSampleBytes {
+                speed = 0
+            } else if dt >= 0.25 {
+                let instant = Double(written - entry.lastSampleBytes) / dt
+                speed = speed > 0 ? speed * 0.65 + instant * 0.35 : instant
             }
-        } else {
-            entry.lastSampleTime = now
-            entry.lastSampleBytes = totalBytesWritten
         }
-
-        entry.downloadedBytes = max(0, totalBytesWritten)
-        entry.totalBytes = max(0, totalBytesExpected)
-        if totalBytesExpected > 0, entry.speedBytesPerSec > 512 {
-            let remaining = max(0, totalBytesExpected - totalBytesWritten)
-            entry.etaSeconds = Double(remaining) / entry.speedBytesPerSec
-        } else {
-            entry.etaSeconds = nil
+        entry.lastSampleTime = now
+        entry.lastSampleBytes = written
+        entry.update {
+            $0.downloadedBytes = written
+            $0.totalBytes = total
+            $0.speedBytesPerSec = speed
+            $0.etaSeconds = total > written && speed > 512 ? Double(total - written) / speed : nil
         }
         refreshAggregateSpeed(force: false)
     }
 
     func finish(taskId: String, progress: Float, stage: String = "") {
         guard let entry = models[taskId] else { return }
-        entry.progress = max(0, min(100, progress))
-        entry.speedBytesPerSec = 0
-        entry.etaSeconds = nil
-        entry.stageText = stage
+        entry.update {
+            $0.progress = max(0, min(100, progress))
+            $0.speedBytesPerSec = 0
+            $0.etaSeconds = nil
+            $0.stageText = stage
+        }
         refreshAggregateSpeed(force: true)
     }
 
     func syncTasks(_ tasks: [DownloadTask]) {
-        let liveIds = Set(tasks.map(\.id))
-        activeTaskIds = Set(tasks.compactMap { task in
-            [.pending, .analyzing, .downloading, .processing].contains(task.status) ? task.id : nil
-        })
-        // 清理已移除任务的孤立进度模型，防止长期运行内存泄漏。
-        for key in models.keys where !liveIds.contains(key) {
-            models.removeValue(forKey: key)
-        }
-        for task in tasks where !activeTaskIds.contains(task.id) {
-            if let entry = models[task.id] {
-                if entry.speedBytesPerSec != 0 { entry.speedBytesPerSec = 0 }
-                if entry.etaSeconds != nil { entry.etaSeconds = nil }
-                if task.status == .completed && entry.progress != 100 {
-                    entry.progress = 100
+        var liveIds = Set<String>()
+        liveIds.reserveCapacity(tasks.count)
+        var activeCount = 0
+        runningStatuses.removeAll(keepingCapacity: true)
+        for task in tasks {
+            guard liveIds.insert(task.id).inserted else { continue }
+            switch task.status {
+            case .pending, .analyzing:
+                activeCount += 1
+            case .downloading, .processing:
+                activeCount += 1
+                runningStatuses[task.id] = task.status
+            default:
+                models[task.id]?.update {
+                    $0.speedBytesPerSec = 0
+                    $0.etaSeconds = nil
+                    if task.status == .completed { $0.progress = 100 }
                 }
             }
         }
-        if aggregate.activeCount != activeTaskIds.count {
-            aggregate.activeCount = activeTaskIds.count
+        for key in models.keys where !liveIds.contains(key) {
+            models.removeValue(forKey: key)
+        }
+        if aggregate.activeCount != activeCount {
+            aggregate.activeCount = activeCount
         }
         refreshAggregateSpeed(force: true)
     }
@@ -193,7 +214,7 @@ final class TaskProgressStore {
         let now = ProcessInfo.processInfo.systemUptime
         if !force && now - lastAggregatePublish < 0.25 { return }
         lastAggregatePublish = now
-        let total = activeTaskIds.reduce(0.0) { partial, id in
+        let total = runningStatuses.keys.reduce(0.0) { partial, id in
             partial + (models[id]?.speedBytesPerSec ?? 0)
         }
         if abs(aggregate.totalSpeedBytesPerSec - total) > 512 || (total == 0 && aggregate.totalSpeedBytesPerSec != 0) {
