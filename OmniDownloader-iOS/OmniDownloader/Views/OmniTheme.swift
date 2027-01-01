@@ -182,7 +182,7 @@ struct OmniLiquidGlass<S: InsettableShape>: ViewModifier {
             }
             .overlay(
                 shape.strokeBorder(
-                    settings.liquidGlassEnabled ? OmniPalette.glassStroke : OmniPalette.hairline,
+                    liquidGlassEnabled ? OmniPalette.glassStroke : OmniPalette.hairline,
                     lineWidth: max(0.66, OmniRadius.hairline)
                 )
             )
